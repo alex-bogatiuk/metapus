@@ -41,6 +41,8 @@ type BaseDocumentHandler[T any, CreateDTO any, UpdateDTO any] struct {
 	mapUpdateDTO      func(dto UpdateDTO, existing T) (T, error)
 	mapToDTO          func(entity T) any
 	isPostImmediately func(dto CreateDTO) bool
+	newCreateDTO      func() CreateDTO
+	newUpdateDTO      func() UpdateDTO
 
 	// ResolveRefs batch-resolves FK → display names. Returns an opaque refs bag.
 	// If nil, no resolution is performed.
@@ -69,6 +71,11 @@ type BaseDocumentHandlerConfig[T any, CreateDTO any, UpdateDTO any] struct {
 	MapUpdateDTO      func(dto UpdateDTO, existing T) (T, error)
 	MapToDTO          func(entity T) any
 	IsPostImmediately func(dto CreateDTO) bool
+	// NewCreateDTO and NewUpdateDTO prepare the request body before it is
+	// decoded (a declared document's shape with its extensions); nil
+	// decodes into the zero value.
+	NewCreateDTO func() CreateDTO
+	NewUpdateDTO func() UpdateDTO
 
 	// ResolveRefs batch-resolves FK → display names. Returns an opaque refs bag.
 	// If nil, no resolution is performed. Called before FLS masking and DTO mapping.
@@ -104,6 +111,8 @@ func NewBaseDocumentHandler[T any, CreateDTO any, UpdateDTO any](
 		mapUpdateDTO:        cfg.MapUpdateDTO,
 		mapToDTO:            cfg.MapToDTO,
 		isPostImmediately:   cfg.IsPostImmediately,
+		newCreateDTO:        cfg.NewCreateDTO,
+		newUpdateDTO:        cfg.NewUpdateDTO,
 		resolveRefs:         cfg.ResolveRefs,
 		mapToDTOWithRefs:    cfg.MapToDTOWithRefs,
 		enrichReadResponse:  cfg.EnrichReadResponse,
@@ -265,6 +274,9 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Create(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	var req CreateDTO
+	if h.newCreateDTO != nil {
+		req = h.newCreateDTO()
+	}
 	if !h.BindJSON(c, &req) {
 		return
 	}
@@ -341,6 +353,9 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Update(c *gin.Context) {
 	}
 
 	var req UpdateDTO
+	if h.newUpdateDTO != nil {
+		req = h.newUpdateDTO()
+	}
 	if !h.BindJSON(c, &req) {
 		return
 	}
@@ -391,6 +406,9 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) UpdateAndRepost(c *gin.Co
 	}
 
 	var req UpdateDTO
+	if h.newUpdateDTO != nil {
+		req = h.newUpdateDTO()
+	}
 	if !h.BindJSON(c, &req) {
 		return
 	}

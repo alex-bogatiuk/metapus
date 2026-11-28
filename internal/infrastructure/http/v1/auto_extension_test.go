@@ -13,6 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -39,23 +40,35 @@ func TestExtendRefusesFieldsThePlatformCannotServe(t *testing.T) {
 		model any
 		want  string
 	}{
-		"owner":      {"Auto Shop", extPartShop{}, "lowercase identifier"},
-		"embedded":   {"shop", struct{ extPartShop }{}, "embedded field"},
-		"no column":  {"shop", struct{ Brand string `json:"brand"` }{}, "needs a db column"},
-		"snake case": {"shop", struct{ Brand string `db:"brand_name" json:"brand"` }{}, "snake case"},
-		"id":         {"shop", struct{ ID string `db:"id" json:"id"` }{}, "item's id"},
-		"reference":  {"shop", struct{ BrandID id.ID `db:"brand_id" json:"brandId" meta:"ref:brand"` }{}, "references in extensions"},
-		"calculated": {"shop", struct{ Total int `db:"total" json:"total" meta:"calc:a*b"` }{}, "OnWrite"},
-		"no fields":  {"shop", struct{}{}, "declares no fields"},
+		"owner":    {"Auto Shop", extPartShop{}, "lowercase identifier"},
+		"embedded": {"shop", struct{ extPartShop }{}, "embedded field"},
+		"no column": {"shop", struct {
+			Brand string `json:"brand"`
+		}{}, "needs a db column"},
+		"snake case": {"shop", struct {
+			Brand string `db:"brand_name" json:"brand"`
+		}{}, "snake case"},
+		"id": {"shop", struct {
+			ID string `db:"id" json:"id"`
+		}{}, "entity's id"},
+		"reference": {"shop", struct {
+			BrandID id.ID `db:"brand_id" json:"brandId" meta:"ref:brand"`
+		}{}, "references in extensions"},
+		"calculated": {"shop", struct {
+			Total int `db:"total" json:"total" meta:"calc:a*b"`
+		}{}, "OnWrite"},
+		"no fields": {"shop", struct{}{}, "declares no fields"},
 	}
 	for name, tc := range cases {
 		_, err := deriveExtensionSpec(tc.owner, "Магазин", def, reflect.TypeOf(tc.model))
 		require.ErrorContains(t, err, tc.want, name)
 	}
-	document := def
-	document.Kind = entity.DocumentKind
-	_, err := deriveExtensionSpec("shop", "Магазин", document, reflect.TypeFor[extPartShop]())
-	require.ErrorContains(t, err, "not a catalog")
+	other := def
+	other.Kind = "register"
+	_, err := deriveExtensionSpec("shop", "Магазин", other, reflect.TypeFor[extPartShop]())
+	require.ErrorContains(t, err, "neither a catalog nor a document")
+	_, err = deriveExtensionSpec("goods", "Магазин", autoReceiptDefinition, reflect.TypeFor[extPartShop]())
+	require.ErrorContains(t, err, "the table of its part goods", "doc_auto_receipts__goods is the part's table")
 }
 
 func TestExtensionIsNamedAfterItsCatalogAndAddOn(t *testing.T) {
@@ -189,3 +202,87 @@ func TestExtensionFieldsFollowTheFieldPolicies(t *testing.T) {
 	maskExtensions(ctx, "ext_part", []*extensionSpec{s}, []*extPart{item})
 	require.Equal(t, extPartShop{Brand: "MANN"}, *entity.ExtensionOf[extPartShop](item), "the read projection hides what the read policy hides")
 }
+
+type receiptShop struct {
+	Vehicle string `db:"vehicle" json:"vehicle" meta:"label:Автомобиль" binding:"max=17"`
+	Mileage int    `db:"mileage" json:"mileage" meta:"label:Пробег"`
+	Key     string `db:"key" json:"key" meta:"label:Ключ поиска,readOnly:true"`
+}
+
+func TestDocumentExtensionIsTheHeaderBesideTheParts(t *testing.T) {
+	t.Parallel()
+	ext := Extend[autoReceipt, receiptShop]("shop", "Магазин")
+	require.Equal(t, "doc_auto_receipts__shop", ext.Table())
+	var routes []string
+	for _, route := range ext.HTTPContracts().Routes {
+		routes = append(routes, route.Method+" "+route.Path)
+	}
+	require.Equal(t, []string{"GET /document/auto-receipts/:id", "POST /document/auto-receipts", "PUT /document/auto-receipts/:id",
+		"PUT /document/auto-receipts/:id/repost"}, routes, "a repost takes the update body")
+
+	reg := NewFactoryRegistry()
+	document := Document[autoReceipt](metadata.Presentation{Singular: "Приход", Plural: "Приходы"})
+	reg.RegisterExtension(ext)
+	reg.RegisterDocument(document)
+	reg.checkExtensionTargets()
+	shape := extendAutoShape(autoShapeFor[autoReceipt](), document.extensionSpecs())
+
+	request := AutoCreate[autoReceipt]{shape: shape}
+	require.NoError(t, json.Unmarshal([]byte(`{"date":"2026-11-28T10:00:00Z","warehouse":"Main","items":[{"productId":"`+id.New().String()+`","quantity":2}],"vehicle":"WVWZZZ1JZXW000001","mileage":120500,"postImmediately":true}`), &request))
+	require.True(t, request.value.FieldByName("PostImmediately").Bool())
+	model := newAutoModel[autoReceipt](request.value, entity.DocumentKind)
+	shape.applyAutoRequest(request.value, model)
+	require.Len(t, model.Items, 1)
+	require.Equal(t, receiptShop{Vehicle: "WVWZZZ1JZXW000001", Mileage: 120500}, *entity.ExtensionOf[receiptShop](model))
+	require.Error(t, json.UnmarshalStrict([]byte(`{"date":"2026-11-28T10:00:00Z","warehouse":"Main","key":"X"}`), &AutoCreate[autoReceipt]{shape: shape}), "a read-only field is not writable")
+
+	out, err := json.Marshal(shape.response(model, nil, nil))
+	require.NoError(t, err)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(out, &body))
+	require.Equal(t, "Main", body["warehouse"])
+	require.Equal(t, "WVWZZZ1JZXW000001", body["vehicle"])
+	require.EqualValues(t, 120500, body["mileage"])
+	require.Len(t, body["items"], 1)
+
+	def := metadata.Inspect(autoReceipt{}, "AutoReceipt", metadata.TypeDocument)
+	appendExtensionMetadata(&def, document)
+	var group string
+	for _, f := range def.Fields {
+		if f.Name == "mileage" {
+			group = f.Group
+		}
+	}
+	require.Equal(t, "Магазин", group)
+}
+
+func TestDocumentExtensionNeedsItsDeclaredDocument(t *testing.T) {
+	t.Parallel()
+	ext := func() ExtensionRegistration { return Extend[autoReceipt, receiptShop]("shop", "Магазин") }
+	orphan := NewFactoryRegistry()
+	orphan.RegisterCatalog(Catalog[extPart](metadata.Presentation{Singular: "Деталь", Plural: "Детали"}))
+	orphan.RegisterExtension(ext())
+	require.PanicsWithValue(t, "extension shop of auto_receipt: the document is not registered", orphan.checkExtensionTargets,
+		"a catalog of the same key would not do")
+
+	explicit := NewFactoryRegistry()
+	explicit.RegisterDocument(explicitReceipt{})
+	explicit.RegisterExtension(ext())
+	require.PanicsWithValue(t, "extension shop of auto_receipt: the document is not declared with Document", explicit.checkExtensionTargets)
+
+	reg := NewFactoryRegistry()
+	document := Document[autoReceipt](metadata.Presentation{Singular: "Приход", Plural: "Приходы"})
+	reg.RegisterDocument(document)
+	reg.RegisterExtension(Extend[autoReceipt, struct {
+		Warehouse string `db:"warehouse" json:"warehouse"`
+	}]("shop", "Магазин"))
+	require.PanicsWithValue(t, `extension shop of auto_receipt: json name "warehouse" is already a field of the document`, func() { document.extensionSpecs() })
+}
+
+// explicitReceipt is a document registered by hand, which serves no extensions.
+type explicitReceipt struct {
+	EntityRegistration[autoReceipt]
+}
+
+func (explicitReceipt) HTTPContracts() spec.Bundle              { return spec.Bundle{} }
+func (explicitReceipt) Build(DocumentDeps) DocumentRouteHandler { return nil }

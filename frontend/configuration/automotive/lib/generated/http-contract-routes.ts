@@ -6,4 +6,8 @@ export const httpRoutes = [
   { scope: "api", method: "GET", path: "/catalog/items/:id", request: null, requestFields: null, response: Wire.ItemAutomotiveResponseSchema, optionalRequest: false, extends: true },
   { scope: "api", method: "POST", path: "/catalog/items", request: Wire.ItemAutomotiveRequestSchema, requestFields: ["brand"], response: Wire.ItemAutomotiveResponseSchema, optionalRequest: false, extends: true },
   { scope: "api", method: "PUT", path: "/catalog/items/:id", request: Wire.ItemAutomotiveRequestSchema, requestFields: ["brand"], response: Wire.ItemAutomotiveResponseSchema, optionalRequest: false, extends: true },
+  { scope: "api", method: "GET", path: "/document/customer-order/:id", request: null, requestFields: null, response: Wire.CustomerOrderAutomotiveResponseSchema, optionalRequest: false, extends: true },
+  { scope: "api", method: "POST", path: "/document/customer-order", request: Wire.CustomerOrderAutomotiveRequestSchema, requestFields: ["vin", "mileage"], response: Wire.CustomerOrderAutomotiveResponseSchema, optionalRequest: false, extends: true },
+  { scope: "api", method: "PUT", path: "/document/customer-order/:id", request: Wire.CustomerOrderAutomotiveRequestSchema, requestFields: ["vin", "mileage"], response: Wire.CustomerOrderAutomotiveResponseSchema, optionalRequest: false, extends: true },
+  { scope: "api", method: "PUT", path: "/document/customer-order/:id/repost", request: Wire.CustomerOrderAutomotiveRequestSchema, requestFields: ["vin", "mileage"], response: Wire.CustomerOrderAutomotiveResponseSchema, optionalRequest: false, extends: true },
 ] as const satisfies readonly HTTPRouteContract[]

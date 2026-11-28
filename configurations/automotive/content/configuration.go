@@ -10,8 +10,9 @@
 // functional option instead of changing its add-on (docs/automotive).
 //
 // The add-on adds its fields to the base's objects (registry.Extend): the
-// brand and the normalized article of an item, in its own tables one to one
-// with the base's (db/configuration/automotive).
+// brand and the normalized article of an item, the VIN and the mileage of a
+// customer order, in its own tables one to one with the base's
+// (db/configuration/automotive).
 package content
 
 import (
@@ -36,9 +37,9 @@ type automotive struct{}
 
 func (automotive) Name() string { return Name }
 
-// APIVersion: the add-on is built for the platform API 3.10 (extensions of
-// the base's catalogs).
-func (automotive) APIVersion() string { return "3.10.0" }
+// APIVersion: the add-on is built for the platform API 3.11 (extensions of
+// the base's catalogs and documents).
+func (automotive) APIVersion() string { return "3.11.0" }
 
 func (automotive) Base() configuration.Configuration { return trade.Trade() }
 

@@ -22,6 +22,7 @@ import (
 	filterPkg "github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/extension_repo"
 	pgfilter "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/filter"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/keyset"
 )
@@ -74,7 +75,7 @@ type BaseCatalogRepo[T any] struct {
 
 	// extensions are the tables of add-on fields one to one with the
 	// catalog's that list filters and the search reach (RegisterExtensionTable).
-	extensions []*ExtensionTable
+	extensions extension_repo.Tables
 }
 
 // NewBaseCatalogRepo creates a new base catalog repository.
@@ -712,8 +713,8 @@ func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(filters []filterPkg.I
 			} else {
 				return nil, fmt.Errorf("invalid dot-notation field or unknown reference prefix: %s", item.Field)
 			}
-		} else if table := r.extensionOf(item.Field); table != nil {
-			cond, err := pgfilter.BuildReferenceFieldCondition(item, r.tableName, table.reference(), item.Field)
+		} else if r.extensions.Has(item.Field) {
+			cond, err := r.extensions.FilterCondition(item)
 			if err != nil {
 				return nil, err
 			}

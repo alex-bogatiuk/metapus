@@ -2,7 +2,9 @@ package content
 
 import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/item_automotive"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/customer_order_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
@@ -15,6 +17,13 @@ var ItemExtension = registry.Extend[item.Item, item_automotive.ItemAutomotive](N
 	OnWrite(item_automotive.BeforeWrite).
 	Search("normalized_article", item_automotive.NormalizeArticle)
 
+// CustomerOrderExtension is the add-on's extension of the base's customer
+// orders: the VIN and the mileage of the car the parts are for; the order
+// list search finds an order by a prefix of its VIN.
+var CustomerOrderExtension = registry.Extend[customer_order.CustomerOrder, customer_order_automotive.CustomerOrderAutomotive](Name, Group).
+	Search("vin", customer_order_automotive.NormalizeVIN)
+
 func register(reg *registry.Registry) {
 	reg.RegisterExtension(ItemExtension)
+	reg.RegisterExtension(CustomerOrderExtension)
 }

@@ -1,14 +1,15 @@
 // Package registry declares a configuration's catalogs and documents. A
 // model declared with Catalog or Document gets its storage, HTTP routes, wire
 // contracts, metadata, permissions and, for a document, posting. An add-on
-// declares its own fields for a catalog of its base or of the platform with
-// Extend.
+// declares its own fields for a catalog or a document of its base or of the
+// platform with Extend.
 package registry
 
 import (
 	"context"
 
 	core "github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
@@ -72,26 +73,39 @@ func Basis[S, T core.DefinitionProvider, PS DocumentModel[S], PT DocumentModel[T
 	return v1.Basis[S, T, PS, PT](label, fill)
 }
 
+// ExtensibleModel is satisfied by *T for a catalog or a document model T:
+// the models an add-on extends with Extend.
+type ExtensibleModel[T any] interface {
+	*T
+	core.Extensible
+	GetID() id.ID
+}
+
 type (
-	// Extension is an add-on's extension of a catalog, declared with Extend.
-	Extension[T core.DefinitionProvider, E any, PT CatalogModel[T]] = v1.Extension[T, E, PT]
+	// Extension is an add-on's extension of a catalog or a document,
+	// declared with Extend.
+	Extension[T core.DefinitionProvider, E any, PT ExtensibleModel[T]] = v1.Extension[T, E, PT]
 	// ExtensionRegistration is an extension to add with
 	// Registry.RegisterExtension.
 	ExtensionRegistration = v1.ExtensionRegistration
 )
 
 // Extend declares the fields E that the add-on addOn (its Name) adds to the
-// catalog of model T, of its base or of the platform: the exported fields of
-// E with a db column (the json name in snake case) and a json name, with
-// meta labels, readOnly and binding rules as on a model. They are stored in
-// the add-on's table <catalog table>__<addOn>, one row per item, whose id is
-// the item's id (PRIMARY KEY REFERENCES the catalog's table ON DELETE
-// CASCADE), created by the add-on's migration. The platform reads and writes
-// them with the item in its transaction and serves them beside the catalog's
-// fields: in its HTTP bodies, list and filters, in its form in the group
-// named group, in its file import and under its field policies. Compute the
+// catalog or the document of model T, of its base or of the platform,
+// declared with Catalog or Document: the exported fields of E with a db
+// column (the json name in snake case) and a json name, with meta labels,
+// readOnly and binding rules as on a model. They are stored in the add-on's
+// table <entity table>__<addOn>, one row per item or document, whose id is
+// its id (PRIMARY KEY REFERENCES the entity's table ON DELETE CASCADE),
+// created by the add-on's migration. The platform reads and writes them with
+// the item or the document's header in its transaction and serves them
+// beside the entity's fields: in its HTTP bodies, list, filters and search,
+// in its form in the group named group, in a catalog's file import and under
+// its field policies. A document's extension is saved with the header by
+// every save, posting and repost; its movements stay the base's. Compute the
 // extension's read-only fields in OnWrite; make the list search find items
-// by a column with Search. Add it with Registry.RegisterExtension.
-func Extend[T core.DefinitionProvider, E any, PT CatalogModel[T]](addOn, group string) *Extension[T, E, PT] {
+// or documents by a column with Search. Add it with
+// Registry.RegisterExtension.
+func Extend[T core.DefinitionProvider, E any, PT ExtensibleModel[T]](addOn, group string) *Extension[T, E, PT] {
 	return v1.Extend[T, E, PT](addOn, group)
 }

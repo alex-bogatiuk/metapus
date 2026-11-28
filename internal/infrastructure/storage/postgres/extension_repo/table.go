@@ -1,0 +1,267 @@
+// Package extension_repo stores the fields an add-on declares for a catalog
+// or a document of its base or of the platform (an extension): in the
+// add-on's own table one to one with the entity's, read and written with the
+// entity in its transaction. catalog_repo and document_repo serve the tables
+// with their entities; the entity's own table is never altered.
+package extension_repo
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+
+	"github.com/Masterminds/squirrel"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	filterPkg "github.com/alex-bogatiuk/metapus/internal/domain/filter"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+)
+
+// Table stores an extension of an entity: the fields an add-on declares for
+// the entity in a table of its own, one row per entity, whose id is the
+// entity's id (PRIMARY KEY, REFERENCES the entity's table ON DELETE
+// CASCADE). The add-on's migration creates it. An entity stored before the
+// add-on was installed has no row and reads as the extension's zero value.
+type Table struct {
+	entityName string
+	table      string
+	model      reflect.Type // the extension's struct
+	columns    []column
+	filter     map[string]filterPkg.FieldSpec
+	search     *Search
+}
+
+type column struct {
+	name  string
+	index []int
+}
+
+// Search makes the entity's list search also find entities by a column of
+// the extension: the query, normalized as the column's values are, is a
+// prefix of the column (an index on it serves the search).
+type Search struct {
+	Column    string
+	Normalize func(string) string
+}
+
+// NewTable describes the extension table of entityName whose rows hold
+// model (a struct of db-tagged fields); search, when set, is one of its
+// columns.
+func NewTable(entityName, table string, model reflect.Type, search *Search) *Table {
+	t := &Table{entityName: entityName, table: table, model: model, search: search}
+	for _, field := range reflect.VisibleFields(model) {
+		name, _, _ := strings.Cut(field.Tag.Get("db"), ",")
+		if field.Anonymous || !field.IsExported() || name == "" || name == "-" {
+			continue
+		}
+		t.columns = append(t.columns, column{name: name, index: field.Index})
+	}
+	t.filter = postgres.ExtractFilterFieldsOf(model, t.Columns()...)
+	if search != nil {
+		if _, ok := t.filter[search.Column]; !ok {
+			panic(fmt.Sprintf("extension %s: search column %q is not a column of %v", table, search.Column, model))
+		}
+	}
+	return t
+}
+
+// Name is the extension's table.
+func (t *Table) Name() string { return t.table }
+
+// Model is the extension's struct.
+func (t *Table) Model() reflect.Type { return t.model }
+
+// Columns are the extension's columns, without id.
+func (t *Table) Columns() []string {
+	names := make([]string, len(t.columns))
+	for i, c := range t.columns {
+		names[i] = c.name
+	}
+	return names
+}
+
+// HasColumn reports whether name is one of the extension's columns.
+func (t *Table) HasColumn(name string) bool {
+	_, ok := t.filter[name]
+	return ok
+}
+
+// Write stores value, a pointer to the extension's struct, as the row of
+// the entity entityID, in the transaction of ctx.
+func (t *Table) Write(ctx context.Context, entityID id.ID, value any) error {
+	v := reflect.ValueOf(value)
+	if v.Kind() != reflect.Pointer || v.Type().Elem() != t.model || v.IsNil() {
+		return apperror.NewInternal(fmt.Errorf("extension %s: value %T is not *%v", t.table, value, t.model))
+	}
+	v = v.Elem()
+	columns := make([]string, 0, len(t.columns)+1)
+	placeholders := make([]string, 0, len(t.columns)+1)
+	updates := make([]string, 0, len(t.columns))
+	args := make([]any, 0, len(t.columns)+1)
+	columns, placeholders, args = append(columns, "id"), append(placeholders, "$1"), append(args, entityID)
+	for i, c := range t.columns {
+		columns = append(columns, c.name)
+		placeholders = append(placeholders, fmt.Sprintf("$%d", i+2))
+		updates = append(updates, c.name+" = EXCLUDED."+c.name)
+		args = append(args, v.FieldByIndex(c.index).Interface())
+	}
+	sql := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) ON CONFLICT (id) DO UPDATE SET %s",
+		t.table, strings.Join(columns, ", "), strings.Join(placeholders, ", "), strings.Join(updates, ", "))
+	if _, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, sql, args...); err != nil {
+		return t.writeError(err)
+	}
+	return nil
+}
+
+func (t *Table) writeError(err error) error {
+	for _, c := range t.columns {
+		if postgres.UniqueViolationOn(err, c.name) {
+			return apperror.NewConflict("Значение уже занято другим элементом").WithDetail("field", c.name).WithCause(err)
+		}
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23514" { // check_violation
+		return apperror.NewValidation("Значение не подходит").WithCause(err)
+	}
+	if postgres.IsForeignKeyViolation(err) {
+		return apperror.NewBusinessRule("INVALID_REFERENCE", "Связанный элемент удален. Выберите другой.").WithCause(err)
+	}
+	return fmt.Errorf("write %s: %w", t.table, err)
+}
+
+// Load reads the rows of ids, in the transaction of ctx when there is one;
+// an entity without a row is absent from the result.
+func (t *Table) Load(ctx context.Context, ids []id.ID) (map[id.ID]any, error) {
+	result := make(map[id.ID]any, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	sql := fmt.Sprintf("SELECT id, %s FROM %s WHERE id = ANY($1)", strings.Join(t.Columns(), ", "), t.table)
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, sql, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", t.table, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var rowID id.ID
+		value := reflect.New(t.model)
+		targets := make([]any, 0, len(t.columns)+1)
+		targets = append(targets, &rowID)
+		for _, c := range t.columns {
+			targets = append(targets, value.Elem().FieldByIndex(c.index).Addr().Interface())
+		}
+		if err := rows.Scan(targets...); err != nil {
+			return nil, fmt.Errorf("read %s: %w", t.table, err)
+		}
+		result[rowID] = value.Interface()
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read %s: %w", t.table, err)
+	}
+	return result, nil
+}
+
+// Stored reads the stored extension of the entity, a zero one when it has
+// no row, without the reader's field policy: the write path compares it
+// with an edited value.
+func (t *Table) Stored(ctx context.Context, entityID id.ID) (any, error) {
+	rows, err := t.Load(ctx, []id.ID{entityID})
+	if err != nil {
+		return nil, err
+	}
+	if value, ok := rows[entityID]; ok {
+		return value, nil
+	}
+	return reflect.New(t.model).Interface(), nil
+}
+
+// ValueOf is the extension's value on an entity, nil when it has none.
+func (t *Table) ValueOf(item any) any {
+	extensible, ok := item.(entity.Extensible)
+	if !ok {
+		return nil
+	}
+	return extensible.ExtensionValues().Find(reflect.PointerTo(t.model))
+}
+
+// WriteOf stores the extension of an entity: its value, or a zero one, put
+// on the entity, when create is set and it has none. Without create an
+// entity without a value keeps the stored row.
+func (t *Table) WriteOf(ctx context.Context, item interface{ GetID() id.ID }, create bool) error {
+	value := t.ValueOf(item)
+	if value == nil {
+		if !create {
+			return nil
+		}
+		value = reflect.New(t.model).Interface()
+		if extensible, ok := item.(entity.Extensible); ok {
+			extensible.ExtensionValues().Put(value)
+		}
+	}
+	return t.Write(ctx, item.GetID(), value)
+}
+
+// Attach loads the extension of each entity and puts it on the entity: its
+// row, or a zero value for an entity without one.
+func (t *Table) Attach(ctx context.Context, items ...any) error {
+	type target struct {
+		id   id.ID
+		into entity.Extensible
+	}
+	targets := make([]target, 0, len(items))
+	ids := make([]id.ID, 0, len(items))
+	for _, item := range items {
+		extensible, ok := item.(entity.Extensible)
+		identified, hasID := item.(interface{ GetID() id.ID })
+		if !ok || !hasID {
+			continue
+		}
+		targets = append(targets, target{id: identified.GetID(), into: extensible})
+		ids = append(ids, identified.GetID())
+	}
+	rows, err := t.Load(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, target := range targets {
+		value, ok := rows[target.id]
+		if !ok {
+			value = reflect.New(t.model).Interface()
+		}
+		target.into.ExtensionValues().Put(value)
+	}
+	return nil
+}
+
+// reference lets a list filter reach the extension's columns as a table one
+// to one with the entity's.
+func (t *Table) reference() filterPkg.ReferenceFieldInfo {
+	return filterPkg.ReferenceFieldInfo{TableName: t.table, ForeignKey: "id", Fields: t.filter}
+}
+
+// searchCondition finds the entities of parent whose search column starts
+// with the normalized query; nil without a search, when the query
+// normalizes to nothing, or when the reader's field policy hides the column.
+func (t *Table) searchCondition(ctx context.Context, parent, query string) squirrel.Sqlizer {
+	if t.search == nil {
+		return nil
+	}
+	if policy := security.GetFieldPolicy(ctx, t.entityName, "read"); policy != nil && !policy.IsFieldAllowed(t.search.Column) {
+		return nil
+	}
+	normalized := strings.TrimSpace(query)
+	if t.search.Normalize != nil {
+		normalized = t.search.Normalize(normalized)
+	}
+	if normalized == "" {
+		return nil
+	}
+	pattern := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(normalized) + "%"
+	return squirrel.Expr(fmt.Sprintf("%s.id IN (SELECT id FROM %s WHERE %s LIKE ?)", parent, t.table, t.search.Column), pattern)
+}

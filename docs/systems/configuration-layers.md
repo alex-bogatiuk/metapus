@@ -64,7 +64,7 @@ func (automotive) BaseVersion() string               { return "1.0.0" }
 
 ## Этап B: реквизиты надстройки
 
-Срез 1 сделан: надстройка объявляет свои реквизиты к **справочнику** базы или платформы.
+Сделаны два среза: надстройка объявляет свои реквизиты к **справочнику** (срез 1) и к **шапке документа** (срез 2) базы или платформы. Механизм один и тот же, ниже — сначала справочник, потом отличия документа.
 
 ```go
 var ItemExtension = registry.Extend[item.Item, item_automotive.ItemAutomotive](Name, "Автобизнес").
@@ -95,11 +95,28 @@ func (automotive) Register(reg *registry.Registry) { reg.RegisterExtension(ItemE
 
 Справочники платформы расширяются тем же механизмом. Контрагенты тоже объявлены `Catalog`, но со своим сервисом; расширение оборачивает репозиторий сервиса (`CatalogService.WrapRepository`). Это проверяет интеграционный тест [`cmd/scaffold/extension_integration_test.go`](../../cmd/scaffold/extension_integration_test.go).
 
+**Реквизиты шапки документа (срез 2).** Объявление то же — `registry.Extend` к модели документа, объявленного `registry.Document`:
+
+```go
+var CustomerOrderExtension = registry.Extend[customer_order.CustomerOrder, customer_order_automotive.CustomerOrderAutomotive](Name, "Автобизнес").
+	Search("vin", customer_order_automotive.NormalizeVIN)
+```
+
+- Таблица — `<таблица документа>__<надстройка>` (`doc_customer_orders__automotive`, [`00002_automotive_customer_orders.sql`](../../db/configuration/automotive/00002_automotive_customer_orders.sql)), одна строка на документ. У табличных частей та же схема имени (`doc_customer_orders__goods`), поэтому имя надстройки не может совпадать с ключом табличной части документа: регистрация это проверяет.
+- Строку пишет `document_repo.ExtendedRepository` сразу после шапки, в той же транзакции: при создании, изменении, записи с проведением (`postImmediately`) и перепроведении после правки (`PUT /:id/repost`). Проведение, отмена проведения и пометка удаления сохранённого документа пишут его в том виде, в каком прочитали, поэтому строка расширения остаётся прежней, а хук `OnWrite` не вызывается.
+- Хуки расширения ставятся после хуков базы (`Configure`): `OnWrite` видит документ, уже дополненный базой (статус заказа по состоянию и т. п.). Запись с проведением запускает хуки создания и для уже сохранённого документа; тогда политики полей сравнивают с сохранённой строкой, как при изменении.
+- Пометка удаления документа не удаляет строку: документ удаляется мягко. Физическое удаление шапки забирает строку с собой (`ON DELETE CASCADE`).
+- HTTP, список, фильтры, поиск, форма (группа надстройки) и политики полей — как у справочника. Поиск `Search` добавляется к поиску по номеру. Маршрут перепроведения входит в контракты расширения документа (`PUT /:id/repost`), загрузки из файла у документов нет.
+- **Движения остаются движениями базы.** Реквизиты шапки описывают документ и ничего не двигают; движения надстройки к документам базы — отдельный срез.
+- Расширяется только объявленный документ (`registry.Document`); у документа с явной регистрацией (крипто) регистрация падает с понятной ошибкой. Это проверяют модульные тесты [`auto_extension_test.go`](../../internal/infrastructure/http/v1/auto_extension_test.go) и интеграционный тест документа в `cmd/scaffold/extension_integration_test.go`.
+
+Таблица расширения, её запись, чтение, фильтры и поиск — общий пакет [`extension_repo`](../../internal/infrastructure/storage/postgres/extension_repo) для справочников и документов; `catalog_repo` и `document_repo` только оборачивают им свои репозитории.
+
 Пока не сделано:
-- ссылки и формулы (`meta:"ref:…"`, `meta:"calc:…"`) в расширении — первым их ждёт справочник брендов `part_brand`;
+- ссылки и формулы (`meta:"ref:…"`, `meta:"calc:…"`) в расширении — первым их ждёт справочник брендов `part_brand`, а VIN заказа — справочник автомобилей;
 - сортировка списка по колонке расширения, поля расширения в отчётах и глобальном поиске;
-- расширение справочника с явной регистрацией (не `Catalog`) — регистрация падает с понятной ошибкой;
-- реквизиты надстройки к документам и строкам документов базы;
+- расширение справочника или документа с явной регистрацией (не `Catalog`/`Document`) — регистрация падает с понятной ошибкой;
+- реквизиты надстройки к строкам табличных частей и свои табличные части надстройки у документов базы;
 - движения надстройки к документам базы;
 - объявленные точки замены поведения базы (цена, себестоимость, заполнение на основании, статусы, нумерация).
 
@@ -114,7 +131,9 @@ configurations/trade/content/configuration.go
 configurations/automotive/content/configuration.go
 configurations/automotive/content/register.go
 internal/infrastructure/http/v1/auto_extension.go
+internal/infrastructure/storage/postgres/extension_repo/table.go
 internal/infrastructure/storage/postgres/catalog_repo/extension.go
+internal/infrastructure/storage/postgres/document_repo/extension.go
 frontend/lib/http-contracts.ts
 frontend/scripts/configure.cjs
 internal/architecture/configurations_test.go

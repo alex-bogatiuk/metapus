@@ -21,7 +21,8 @@ const routeKey = (contract: HTTPRouteContract) => `${contract.scope} ${contract.
  * Adds a configuration's generated route table (its own
  * configuration/<name>/lib/generated/http-contract-routes.ts). Registering the
  * same table again is a no-op; a route both tables declare is an error. A
- * route marked extends (an add-on's fields of a catalog of its base) is
+ * route marked extends (an add-on's fields of a catalog or a document of its
+ * base) is
  * merged into the registered route instead, which must exist: the base
  * registers before its add-on.
  */

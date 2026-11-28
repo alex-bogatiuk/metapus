@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"net/url"
@@ -27,6 +28,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/counterparty"
+	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
@@ -256,15 +258,215 @@ func TestPlatformCatalogExtensionIsServedWithTheCatalog(t *testing.T) {
 	require.Len(t, list["items"], 1)
 }
 
+var extOrderDefinition = entity.Definition{Kind: entity.DocumentKind, Key: "ext_order", Name: "ExtOrder", Route: "ext-orders", Table: "doc_ext_orders"}
+
+// extOrder is a document of a base; extOrderShop is the add-on «shop»'s
+// extension of its header.
+type extOrder struct {
+	entity.Document
+	Customer string `db:"customer" json:"customer" meta:"label:Покупатель"`
+}
+
+func (extOrder) EntityDefinition() entity.Definition { return extOrderDefinition }
+func (*extOrder) GetDocumentType() string            { return extOrderDefinition.Name }
+
+type extOrderShop struct {
+	Vehicle string `db:"vehicle" json:"vehicle" meta:"label:VIN"`
+	Mileage int    `db:"mileage" json:"mileage" meta:"label:Пробег"`
+	Key     string `db:"key" json:"key" meta:"label:Ключ VIN,readOnly:true"`
+}
+
+// An add-on's extension of a declared document is its header's: created
+// (alone or posted at once), read, updated (an omitted field kept), posted,
+// unposted, reposted after an edit and marked deleted with the document,
+// listed, filtered and searched by its fields, written in the document's
+// transaction (a failing extension rolls the document back) and under the
+// document's field policies.
+func TestDocumentExtensionIsServedWithTheHeader(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tenant := testsupport.NewSecurityTenants(t)[0]
+	ctx := context.Background()
+	scaffoldEntity(t, tenant, "ext_order", "document")
+	_, err := tenant.Pool.Exec(ctx, `ALTER TABLE doc_ext_orders ADD COLUMN customer TEXT NOT NULL DEFAULT '';
+		CREATE TABLE doc_ext_orders__shop (
+			id UUID PRIMARY KEY REFERENCES doc_ext_orders(id) ON DELETE CASCADE,
+			vehicle TEXT NOT NULL DEFAULT '' CHECK (vehicle <> 'BAD'),
+			mileage INT NOT NULL DEFAULT 0,
+			key TEXT NOT NULL DEFAULT '');
+		CREATE INDEX ON doc_ext_orders__shop (key text_pattern_ops)`)
+	require.NoError(t, err)
+
+	writes := 0
+	extension := v1.Extend[extOrder, extOrderShop]("shop", "Магазин").
+		OnWrite(func(_ context.Context, order *extOrder, ext *extOrderShop) error {
+			writes++
+			if ext.Vehicle == "FAIL" {
+				return apperror.NewValidation("VIN не принят").WithDetail("field", "vehicle")
+			}
+			ext.Key = normalizeProbe(ext.Vehicle)
+			return nil
+		}).
+		Search("key", normalizeProbe)
+	reg := v1.NewFactoryRegistry()
+	reg.RegisterExtension(extension)
+	reg.RegisterDocument(v1.Document[extOrder](metadata.Presentation{Singular: "Заказ", Plural: "Заказы"}))
+	admin := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
+	call := serveExtended(t, tenant, reg, []declaredModel{{extOrder{}, extOrderDefinition}}, admin, nil)
+	count := func(query string, args ...any) int {
+		var n int
+		require.NoError(t, tenant.Pool.QueryRow(ctx, query, args...).Scan(&n))
+		return n
+	}
+	stored := func(orderID string) (vehicle string, mileage int, key string) {
+		require.NoError(t, tenant.Pool.QueryRow(ctx, "SELECT vehicle, mileage, key FROM doc_ext_orders__shop WHERE id=$1", orderID).Scan(&vehicle, &mileage, &key))
+		return vehicle, mileage, key
+	}
+
+	status, created := call("POST", "/document/ext-orders", `{"number":"O-1","date":"2026-11-28T10:00:00Z","customer":"Иванов","vehicle":"wvw-zzz 1jz","mileage":120500}`)
+	require.Equal(t, 201, status, created)
+	require.Equal(t, "wvw-zzz 1jz", created["vehicle"])
+	require.Equal(t, "WVWZZZ1JZ", created["key"], "the write hook computes the read-only field")
+	require.Equal(t, false, created["posted"])
+	orderID := created["id"].(string)
+	vehicle, mileage, key := stored(orderID)
+	require.Equal(t, "wvw-zzz 1jz", vehicle)
+	require.Equal(t, 120500, mileage)
+	require.Equal(t, "WVWZZZ1JZ", key)
+
+	status, _ = call("POST", "/document/ext-orders", `{"number":"O-X","date":"2026-11-28T10:00:00Z","key":"X"}`)
+	require.Equal(t, 400, status, "a read-only extension field is not writable")
+
+	status, read := call("GET", "/document/ext-orders/"+orderID, "")
+	require.Equal(t, 200, status, read)
+	require.Equal(t, float64(120500), read["mileage"])
+
+	status, updated := call("PUT", "/document/ext-orders/"+orderID, `{"number":"O-1","date":"2026-11-28T10:00:00Z","customer":"Иванов И.","version":1}`)
+	require.Equal(t, 200, status, updated)
+	require.Equal(t, "wvw-zzz 1jz", updated["vehicle"], "an omitted extension field keeps its value")
+	require.Equal(t, float64(2), updated["version"])
+	status, updated = call("PUT", "/document/ext-orders/"+orderID, `{"number":"O-1","date":"2026-11-28T10:00:00Z","customer":"Иванов И.","mileage":121000,"version":2}`)
+	require.Equal(t, 200, status, updated)
+	require.Equal(t, float64(121000), updated["mileage"])
+	require.Equal(t, float64(3), updated["version"], "an extension change is a change of the document")
+
+	// Posting and unposting write the document as read: the extension stays.
+	before := writes
+	status, posted := call("POST", "/document/ext-orders/"+orderID+"/post", "")
+	require.Equal(t, 200, status, posted)
+	require.Equal(t, true, posted["posted"])
+	_, mileage, _ = stored(orderID)
+	require.Equal(t, 121000, mileage)
+	require.Equal(t, before, writes, "posting a saved document does not run the write hook")
+	status, unposted := call("POST", "/document/ext-orders/"+orderID+"/unpost", "")
+	require.Equal(t, 200, status, unposted)
+	_, mileage, _ = stored(orderID)
+	require.Equal(t, 121000, mileage)
+	status, posted = call("POST", "/document/ext-orders/"+orderID+"/post", "")
+	require.Equal(t, 200, status, posted)
+	version := posted["version"].(float64)
+
+	// A posted document changes by a repost, which writes the extension too.
+	status, reposted := call("PUT", "/document/ext-orders/"+orderID+"/repost", `{"number":"O-1","date":"2026-11-28T10:00:00Z","customer":"Иванов И.","vehicle":"XTA 2107","version":`+fmt.Sprint(version)+`}`)
+	require.Equal(t, 200, status, reposted)
+	require.Equal(t, true, reposted["posted"])
+	require.Equal(t, "XTA2107", reposted["key"])
+	vehicle, mileage, key = stored(orderID)
+	require.Equal(t, []any{"XTA 2107", 121000, "XTA2107"}, []any{vehicle, mileage, key})
+	version = reposted["version"].(float64)
+
+	// Saved and posted at once: the extension is written with the header.
+	status, atOnce := call("POST", "/document/ext-orders", `{"number":"O-2","date":"2026-11-28T11:00:00Z","customer":"Петров","vehicle":"Z94-CB41","postImmediately":true}`)
+	require.Equal(t, 201, status, atOnce)
+	require.Equal(t, true, atOnce["posted"])
+	require.Equal(t, "Z94CB41", atOnce["key"])
+	secondID := atOnce["id"].(string)
+	vehicle, _, _ = stored(secondID)
+	require.Equal(t, "Z94-CB41", vehicle)
+
+	// A document stored before the add-on was installed has no extension row.
+	legacyID := id.New().String()
+	_, err = tenant.Pool.Exec(ctx, `INSERT INTO doc_ext_orders (id, number, date, customer) VALUES ($1, 'O-0', '2026-11-27', 'Старый')`, legacyID)
+	require.NoError(t, err)
+	status, legacy := call("GET", "/document/ext-orders/"+legacyID, "")
+	require.Equal(t, 200, status, legacy)
+	require.Equal(t, "", legacy["vehicle"], "it reads as the zero extension")
+
+	numbers := func(query string) []string {
+		status, list := call("GET", "/document/ext-orders?limit=10&orderBy=number&"+query, "")
+		require.Equal(t, 200, status, list)
+		var result []string
+		for _, item := range list["items"].([]any) {
+			row := item.(map[string]any)
+			result = append(result, row["number"].(string)+":"+row["key"].(string))
+		}
+		return result
+	}
+	filter := func(items string) string { return "filter=" + url.QueryEscape(items) }
+	require.Equal(t, []string{"O-0:", "O-1:XTA2107", "O-2:Z94CB41"}, numbers(""), "the list carries the extension")
+	require.Equal(t, []string{"O-1:XTA2107"}, numbers(filter(`[{"field":"mileage","operator":"gt","value":100000}]`)))
+	require.Equal(t, []string{"O-0:", "O-1:XTA2107"}, numbers(filter(`[{"field":"vehicle","operator":"neq","value":"Z94-CB41"}]`)), "a document without a row is not that vehicle")
+	require.Equal(t, []string{"O-2:Z94CB41"}, numbers("search="+url.QueryEscape("z94 cb")), "the search finds the normalized VIN")
+	require.Equal(t, []string{"O-1:XTA2107"}, numbers("search="+url.QueryEscape("O-1")), "and still the number")
+
+	// A failing extension rolls the document back: its hook, its table's checks.
+	documents := func() int { return count("SELECT count(*) FROM doc_ext_orders") }
+	total := documents()
+	status, _ = call("POST", "/document/ext-orders", `{"number":"O-9","date":"2026-11-28T12:00:00Z","vehicle":"FAIL"}`)
+	require.Equal(t, 400, status)
+	status, _ = call("POST", "/document/ext-orders", `{"number":"O-9","date":"2026-11-28T12:00:00Z","vehicle":"BAD","postImmediately":true}`)
+	require.Equal(t, 400, status, "the extension table's CHECK")
+	require.Equal(t, total, documents(), "the document was not stored without its extension")
+	status, _ = call("PUT", "/document/ext-orders/"+orderID+"/repost", `{"number":"O-1","date":"2026-11-28T10:00:00Z","customer":"Сидоров","vehicle":"BAD","version":`+fmt.Sprint(version)+`}`)
+	require.Equal(t, 400, status)
+	status, read = call("GET", "/document/ext-orders/"+orderID, "")
+	require.Equal(t, 200, status, read)
+	require.Equal(t, "Иванов И.", read["customer"], "the header's own change rolled back with the extension's")
+	require.Equal(t, version, read["version"])
+
+	// The document's field policies cover the extension's fields.
+	clerk := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
+	hidden := serveExtended(t, tenant, reg, []declaredModel{{extOrder{}, extOrderDefinition}}, clerk, map[string]*security.FieldPolicy{
+		"ext_order:read":  {AllowedFields: []string{"*", "-mileage"}},
+		"ext_order:write": {AllowedFields: []string{"*", "-mileage"}},
+	})
+	status, masked := hidden("GET", "/document/ext-orders/"+orderID, "")
+	require.Equal(t, 200, status, masked)
+	require.Equal(t, float64(0), masked["mileage"], "a hidden field is not read")
+	require.Equal(t, "XTA2107", masked["key"])
+	status, saved := hidden("PUT", "/document/ext-orders/"+orderID+"/repost", `{"number":"O-1","date":"2026-11-28T10:00:00Z","customer":"Иванов И.","vehicle":"XTA 2107","mileage":0,"version":`+fmt.Sprint(version)+`}`)
+	require.Equal(t, 200, status, saved)
+	_, mileage, _ = stored(orderID)
+	require.Equal(t, 121000, mileage, "the masked form keeps the hidden value")
+	status, _ = hidden("PUT", "/document/ext-orders/"+orderID+"/repost", `{"number":"O-1","date":"2026-11-28T10:00:00Z","customer":"Иванов И.","mileage":5,"version":`+fmt.Sprint(saved["version"].(float64))+`}`)
+	require.Equal(t, 403, status, "a hidden field is not written")
+	status, _ = hidden("POST", "/document/ext-orders", `{"number":"O-8","date":"2026-11-28T12:00:00Z","mileage":5,"postImmediately":true}`)
+	require.Equal(t, 403, status, "nor filled in a new document")
+	status, _ = hidden("GET", "/document/ext-orders?"+filter(`[{"field":"mileage","operator":"gt","value":100000}]`), "")
+	require.Equal(t, 403, status, "a hidden field is no filter oracle")
+
+	// The deletion mark keeps the extension.
+	status, _ = call("POST", "/document/ext-orders/"+secondID+"/deletion-mark", `{"marked":true}`)
+	require.Equal(t, 200, status)
+	vehicle, _, _ = stored(secondID)
+	require.Equal(t, "Z94-CB41", vehicle)
+}
+
 // scaffoldCatalog creates the table of a catalog with the scaffold's migration.
 func scaffoldCatalog(t *testing.T, tenant *testsupport.SecurityTenant, name string) {
+	t.Helper()
+	scaffoldEntity(t, tenant, name, "catalog")
+}
+
+// scaffoldEntity creates the table of a catalog or a document (kind) with
+// the scaffold's migration.
+func scaffoldEntity(t *testing.T, tenant *testsupport.SecurityTenant, name, kind string) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := sql.Open("pgx", tenant.Pool.Config().ConnConfig.ConnString())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	root := t.TempDir()
-	require.NoError(t, run([]string{"--name", name, "--type", "catalog"}, root, io.Discard))
+	require.NoError(t, run([]string{"--name", name, "--type", kind}, root, io.Discard))
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS(filepath.Join(root, "db", "extensions", name)), goose.WithTableName(migration.ExtensionsVersionTable), goose.WithAllowOutofOrder(true))
 	require.NoError(t, err)
 	_, err = provider.Up(ctx)
@@ -279,7 +481,11 @@ func serveExtended(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.Fac
 	metaReg := metadata.NewRegistry()
 	served := map[string]bool{}
 	for _, entry := range models {
-		def := metadata.Inspect(entry.model, entry.def.Name, metadata.TypeCatalog)
+		kind := metadata.TypeCatalog
+		if entry.def.Kind == entity.DocumentKind {
+			kind = metadata.TypeDocument
+		}
+		def := metadata.Inspect(entry.model, entry.def.Name, kind)
 		def.Key, def.TableName, def.ReadPermission = entry.def.Key, entry.def.Table, entry.def.Permission()+":read"
 		metaReg.Register(def)
 		served[entry.def.Key] = true
@@ -302,6 +508,12 @@ func serveExtended(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.Fac
 	for _, catalog := range reg.Catalogs() {
 		if served[catalog.EntityDefinition().Key] {
 			v1.RegisterCatalogRoutes(router.Group("/catalog/"+catalog.RoutePrefix()), catalog.Build(v1.CatalogDeps{BaseHandler: base, Numerator: numerator.Noop()}), catalog.Permission())
+		}
+	}
+	for _, document := range reg.Documents() {
+		if served[document.EntityDefinition().Key] {
+			v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(v1.DocumentDeps{BaseHandler: base, Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil)}),
+				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 		}
 	}
 	return func(method, path, body string) (int, map[string]any) {

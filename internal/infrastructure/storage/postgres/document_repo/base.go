@@ -23,6 +23,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/cursor"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/extension_repo"
 	pgfilter "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/filter"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/keyset"
 )
@@ -75,6 +76,10 @@ type BaseDocumentRepo[T any] struct {
 	// writes check its statuses (entity.StatusModel) and keep its sequences
 	// (entity.SequenceRule).
 	definition entity.Definition
+
+	// extensions are the tables of add-on fields one to one with the
+	// document's that list filters and the search reach (RegisterExtensionTable).
+	extensions extension_repo.Tables
 }
 
 // NewBaseDocumentRepo creates a new base document repository.
@@ -533,7 +538,7 @@ func (r *BaseDocumentRepo[T]) GetByNumber(ctx context.Context, number string) (T
 
 // buildWhereConditions builds WHERE conditions from domain.ListFilter.
 // Handles standard filters (search, deletion_mark), RLS DataScope, and advanced filters.
-func (r *BaseDocumentRepo[T]) buildWhereConditions(f domain.ListFilter) ([]squirrel.Sqlizer, error) {
+func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain.ListFilter) ([]squirrel.Sqlizer, error) {
 	conditions := make([]squirrel.Sqlizer, 0, 8)
 
 	if !f.IncludeDeleted {
@@ -542,7 +547,7 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(f domain.ListFilter) ([]squir
 
 	if f.Search != "" {
 		// M5: 1С-style fuzzy search on document number
-		if cond := pgfilter.BuildSearchConditions(f.Search, []string{"number"}); cond != nil {
+		if cond := r.searchCondition(ctx, f.Search); cond != nil {
 			conditions = append(conditions, cond)
 		}
 	}
@@ -559,7 +564,7 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(f domain.ListFilter) ([]squir
 		// __search from AdvancedFilters is applied only if f.Search was empty
 		// to prevent duplicate conditions when both are present
 		if f.Search == "" {
-			if cond := pgfilter.BuildSearchConditions(searchQuery, []string{"number"}); cond != nil {
+			if cond := r.searchCondition(ctx, searchQuery); cond != nil {
 				conditions = append(conditions, cond)
 			}
 		}
@@ -594,6 +599,12 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(f domain.ListFilter) ([]squir
 				}
 
 				return nil, fmt.Errorf("invalid dot-notation field: %s", item.Field)
+			} else if r.extensions.Has(item.Field) {
+				cond, err := r.extensions.FilterCondition(item)
+				if err != nil {
+					return nil, err
+				}
+				conditions = append(conditions, cond)
 			} else {
 				headerFilters = append(headerFilters, item)
 			}
@@ -626,7 +637,7 @@ func (r *BaseDocumentRepo[T]) List(ctx context.Context, f domain.ListFilter) (do
 	}
 
 	// Build WHERE conditions
-	conditions, err := r.buildWhereConditions(f)
+	conditions, err := r.buildWhereConditions(ctx, f)
 	if err != nil {
 		return result, err
 	}
@@ -893,7 +904,7 @@ func reverseSlice[T any](s []T) {
 // SELECT id only — no JOINs, no full rows. Used for filter-based batch operations.
 // maxIDs is a safety limit: if more rows match, returns apperror.
 func (r *BaseDocumentRepo[T]) ListIDs(ctx context.Context, f domain.ListFilter, maxIDs int) ([]id.ID, error) {
-	conditions, err := r.buildWhereConditions(f)
+	conditions, err := r.buildWhereConditions(ctx, f)
 	if err != nil {
 		return nil, err
 	}

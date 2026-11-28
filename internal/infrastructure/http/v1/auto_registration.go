@@ -228,7 +228,8 @@ func (r *AutoDocument[T, PT]) HTTPContracts() spec.Bundle {
 
 func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 	def := r.EntityDefinition()
-	shape := autoShapeFor[T]()
+	specs := r.extensionSpecs()
+	shape := extendAutoShape(autoShapeFor[T](), specs)
 	repo := document_repo.NewDocumentRepoForDefinition(def, postgres.ExtractDBColumns[T](), func() PT { return new(T) })
 	service := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[PT]{
 		Definition: &def, Repo: repo, PostingEngine: deps.PostingEngine, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
@@ -238,9 +239,11 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 	for _, fn := range r.configure {
 		fn(service)
 	}
+	r.installExtensions(service)
 	decorated := domain.WithEventLog[PT](def.Key, deps.EventWriter)(service)
 	tables := r.referenceTables(shape)
 	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables)
+	resolveRefs, mapWithRefs = maskedExtensionMappers(def.Key, specs, shape, tables, resolveRefs, mapWithRefs)
 	r.storeBasisReader(service.GetByID)
 	handler := handlers.NewBaseDocumentHandler(deps.BaseHandler, handlers.BaseDocumentHandlerConfig[PT, AutoCreate[T], AutoUpdate[T]]{
 		Service:          decorated,
@@ -265,6 +268,8 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 		},
 		MapToDTO:            func(model PT) any { return shape.response(model, tables, nil) },
 		IsPostImmediately:   func(req AutoCreate[T]) bool { return req.value.FieldByName("PostImmediately").Bool() },
+		NewCreateDTO:        func() AutoCreate[T] { return AutoCreate[T]{shape: shape} },
+		NewUpdateDTO:        func() AutoUpdate[T] { return AutoUpdate[T]{shape: shape} },
 		MovementProviders:   deps.MovementProviders,
 		MovementRefResolver: deps.MovementRefResolver,
 		SettingsRepo:        deps.SettingsRepo,

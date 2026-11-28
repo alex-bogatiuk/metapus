@@ -155,6 +155,7 @@ func registerDocumentMetadata(factory documentMetadataRegistration, reg *metadat
 	var def metadata.EntityDef
 	if insp, ok := factory.(platform.Inspectable); ok {
 		def = metadata.Inspect(insp.EntityStruct(), factory.EntityName(), metadata.TypeDocument)
+		appendExtensionMetadata(&def, factory)
 	} else {
 		def = metadata.EntityDef{Name: factory.EntityName(), Type: metadata.TypeDocument}
 	}

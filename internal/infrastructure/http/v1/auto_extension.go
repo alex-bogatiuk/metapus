@@ -10,15 +10,19 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/document_repo"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/extension_repo"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
-// Extensions: an add-on declares fields of its own for a catalog of its base
-// or of the platform, and the platform serves them with the catalog.
+// Extensions: an add-on declares fields of its own for a catalog or a
+// document of its base or of the platform, and the platform serves them with
+// the catalog's items or the document's header.
 //
 //	type ItemAutomotive struct {
 //		Brand             string `db:"brand" json:"brand" meta:"label:Бренд"`
@@ -29,19 +33,21 @@ import (
 //		OnWrite(func(ctx context.Context, it *item.Item, ext *ItemAutomotive) error { ... }).
 //		Search("normalized_article", NormalizeArticle))
 //
-// The fields are stored in the add-on's table <catalog table>__<add-on>
-// (cat_items__automotive), one row per item, whose id is the item's id; the
-// add-on's migration creates it, and the catalog's table is never altered.
-// The platform reads and writes the row with the item in the item's
-// transaction, and the fields are on the wire flat, beside the catalog's
-// own: the item's create, update and read bodies, its list and its list
-// filters, its form (in a group named after the add-on), its file import and
-// its field policies all take them by their json and column names, so a
-// form, a filter or a file column treats them as the catalog's fields. An
-// update that omits an extension field keeps its stored value. A json name
-// or a column already used by the catalog fails the registration, so a base
-// that later adds a field of the same name breaks its add-on at its first
-// start, not silently.
+// The fields are stored in the add-on's table <entity table>__<add-on>
+// (cat_items__automotive, doc_customer_orders__automotive), one row per item
+// or document, whose id is its id; the add-on's migration creates it, and
+// the entity's table is never altered. The platform reads and writes the row
+// with the item or the document in its transaction, and the fields are on
+// the wire flat, beside the entity's own: the create, update and read
+// bodies, the list and its filters and search, the form (in a group named
+// after the add-on), a catalog's file import and the field policies all take
+// them by their json and column names, so a form, a filter or a file column
+// treats them as the entity's fields. An update that omits an extension
+// field keeps its stored value. A document's extension is header fields: it
+// is written with the header by every save, posting and repost, and the
+// document's movements stay the base's. A json name or a column already used
+// by the entity fails the registration, so a base that later adds a field of
+// the same name breaks its add-on at its first start, not silently.
 
 // extensionOwner is an add-on name: it names the extension table.
 var extensionOwner = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
@@ -54,7 +60,7 @@ type extensionSpec struct {
 	target entity.Definition
 	model  reflect.Type // the extension's struct
 	fields []extensionField
-	search *catalog_repo.ExtensionSearch
+	search *extension_repo.Search
 }
 
 // extensionField is one field of an extension.
@@ -64,8 +70,13 @@ type extensionField struct {
 	readOnly           bool
 }
 
-// table is the extension's table: <catalog table>__<add-on>.
+// table is the extension's table: <entity table>__<add-on>.
 func (s *extensionSpec) table() string { return s.target.Table + "__" + s.owner }
+
+// newTable is the storage of the extension's rows.
+func (s *extensionSpec) newTable() *extension_repo.Table {
+	return extension_repo.NewTable(s.target.Key, s.table(), s.model, s.search)
+}
 
 // contractName prefixes the extension's contracts: ItemAutomotive.
 func (s *extensionSpec) contractName() string {
@@ -83,8 +94,15 @@ func deriveExtensionSpec(owner, group string, target entity.Definition, model re
 	if !extensionOwner.MatchString(owner) {
 		return nil, fmt.Errorf("add-on name %q must be a lowercase identifier", owner)
 	}
-	if target.Kind != entity.CatalogKind {
-		return nil, fmt.Errorf("%s is not a catalog: extensions of documents come later", target.Key)
+	switch target.Kind {
+	case entity.CatalogKind, entity.DocumentKind:
+	default:
+		return nil, fmt.Errorf("%s is neither a catalog nor a document", target.Key)
+	}
+	for _, part := range target.Parts {
+		if part.Key == owner {
+			return nil, fmt.Errorf("the table of the extension %s of %s would be the table of its part %s", owner, target.Key, part.Key)
+		}
 	}
 	if model.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("extension %v must be a struct", model)
@@ -105,7 +123,7 @@ func deriveExtensionSpec(owner, group string, target entity.Definition, model re
 			return nil, fmt.Errorf("extension %v: field %s needs a db column and a json name", model, f.Name)
 		}
 		if column == "id" {
-			return nil, fmt.Errorf("extension %v: id is the item's id, not a field", model)
+			return nil, fmt.Errorf("extension %v: id is the entity's id, not a field", model)
 		}
 		if snakeCase(jsonName) != column {
 			return nil, fmt.Errorf("extension %v: field %s: column %q must be the json name %q in snake case", model, f.Name, column, jsonName)
@@ -145,7 +163,7 @@ func snakeCase(name string) string {
 }
 
 // checkTarget refuses an extension whose json names or columns the
-// catalog's shape already uses.
+// entity's shape already uses.
 func (s *extensionSpec) checkTarget(shape *autoShape) error {
 	jsonNames, columns := map[string]bool{}, map[string]bool{"id": true}
 	for _, t := range []reflect.Type{shape.read, shape.create, shape.update} {
@@ -160,10 +178,10 @@ func (s *extensionSpec) checkTarget(shape *autoShape) error {
 	}
 	for _, f := range s.fields {
 		if jsonNames[f.json] {
-			return fmt.Errorf("extension %s of %s: json name %q is already a field of the catalog", s.owner, s.target.Key, f.json)
+			return fmt.Errorf("extension %s of %s: json name %q is already a field of the %s", s.owner, s.target.Key, f.json, s.target.Kind)
 		}
 		if columns[f.column] {
-			return fmt.Errorf("extension %s of %s: column %q is already a column of the catalog", s.owner, s.target.Key, f.column)
+			return fmt.Errorf("extension %s of %s: column %q is already a column of the %s", s.owner, s.target.Key, f.column, s.target.Kind)
 		}
 	}
 	return nil
@@ -188,12 +206,16 @@ func (s *extensionSpec) valueOf(model any, create bool) reflect.Value {
 	return value.Elem()
 }
 
-// metadataFields are the extension's fields in the catalog's metadata, in
-// the add-on's form group. They have no column of the catalog's table, so
-// reports and authorized reads, which select the catalog's columns, leave
-// them out; the catalog's routes serve them.
+// metadataFields are the extension's fields in the entity's metadata, in
+// the add-on's form group. They have no column of the entity's table, so
+// reports and authorized reads, which select the entity's columns, leave
+// them out; the entity's routes serve them.
 func (s *extensionSpec) metadataFields() []metadata.FieldDef {
-	inspected := metadata.Inspect(reflect.New(s.model).Elem().Interface(), s.model.Name(), metadata.TypeCatalog)
+	kind := metadata.TypeCatalog
+	if s.target.Kind == entity.DocumentKind {
+		kind = metadata.TypeDocument
+	}
+	inspected := metadata.Inspect(reflect.New(s.model).Elem().Interface(), s.model.Name(), kind)
 	fields := make([]metadata.FieldDef, 0, len(inspected.Fields))
 	for _, f := range inspected.Fields {
 		f.DBColumn = ""
@@ -245,10 +267,10 @@ func optional(t reflect.Type) reflect.Type {
 
 func ownName(f extensionField) string { return f.name }
 
-// HTTPContracts of an extension are its parts of the catalog's create,
-// update and read bodies, <Catalog><AddOn>Request and Response, and the
-// catalog's routes they extend: the add-on's frontend route table merges
-// them into the base's (registerHTTPRoutes).
+// HTTPContracts of an extension are its parts of the entity's create,
+// update and read bodies, <Entity><AddOn>Request and Response, and the
+// entity's routes they extend (a document's repost too): the add-on's
+// frontend route table merges them into the base's (registerHTTPRoutes).
 func (s *extensionSpec) HTTPContracts() spec.Bundle {
 	name := s.contractName()
 	request, response := name+"Request", name+"Response"
@@ -262,6 +284,10 @@ func (s *extensionSpec) HTTPContracts() spec.Bundle {
 		spec.RouteContract{Scope: "api", Method: "POST", Path: base, Request: request, Response: response, Extends: true},
 		spec.RouteContract{Scope: "api", Method: "PUT", Path: base + "/:id", Request: request, Response: response, Extends: true},
 	)
+	if s.target.Kind == entity.DocumentKind {
+		bundle.Routes = append(bundle.Routes,
+			spec.RouteContract{Scope: "api", Method: "PUT", Path: base + "/:id/repost", Request: request, Response: response, Extends: true})
+	}
 	return bundle
 }
 
@@ -272,22 +298,32 @@ type ExtensionRegistration interface {
 	extension() *extensionSpec
 }
 
-// catalogExtension installs an extension on the service of its catalog.
-type catalogExtension[PT entity.CatalogEntity] interface {
-	install(service *domain.CatalogService[PT], spec *extensionSpec)
+// extensibleModel is satisfied by *T for a catalog or a document model T.
+type extensibleModel[T any] interface {
+	*T
+	entity.Extensible
+	GetID() id.ID
 }
 
-// Extension declares fields of the add-on owner for the catalog of model T:
-// the exported fields of E with a db column and a json name (meta labels,
-// readOnly and binding rules as on a model). See the package comment above.
-type Extension[T entity.DefinitionProvider, E any, PT catalogModel[T]] struct {
+// extensionHooks installs the checks and hooks of an extension on the hook
+// registry of its entity's service; the entity's registration wraps the
+// service's repository (catalog_repo or document_repo.ExtendedRepository).
+type extensionHooks[PT any] interface {
+	installHooks(hooks *domain.HookRegistry[PT], table *extension_repo.Table)
+}
+
+// Extension declares fields of the add-on owner for the catalog or the
+// document of model T: the exported fields of E with a db column and a json
+// name (meta labels, readOnly and binding rules as on a model). See the
+// package comment above.
+type Extension[T entity.DefinitionProvider, E any, PT extensibleModel[T]] struct {
 	spec    *extensionSpec
 	onWrite []func(context.Context, PT, *E) error
 }
 
-// Extend declares the add-on owner's extension E of the catalog of model T;
-// its fields are shown in the form group named group.
-func Extend[T entity.DefinitionProvider, E any, PT catalogModel[T]](owner, group string) *Extension[T, E, PT] {
+// Extend declares the add-on owner's extension E of the catalog or the
+// document of model T; its fields are shown in the form group named group.
+func Extend[T entity.DefinitionProvider, E any, PT extensibleModel[T]](owner, group string) *Extension[T, E, PT] {
 	var zero T
 	s, err := deriveExtensionSpec(owner, group, zero.EntityDefinition(), reflect.TypeFor[E]())
 	if err != nil {
@@ -296,17 +332,21 @@ func Extend[T entity.DefinitionProvider, E any, PT catalogModel[T]](owner, group
 	return &Extension[T, E, PT]{spec: s}
 }
 
-// OnWrite runs fn before every write of an item, in its transaction, after
-// the item and its extension are validated: fn computes the extension's
-// server-owned fields (meta:"readOnly:true") from the item.
+// OnWrite runs fn before every save of an item or a document, in its
+// transaction, after the base's own hooks and after the extension is
+// validated: fn computes the extension's server-owned fields
+// (meta:"readOnly:true") from the item or the document. A document runs it
+// when it is created or edited, posted with the save or reposted after an
+// edit; posting or unposting a saved document does not change it.
 func (x *Extension[T, E, PT]) OnWrite(fn func(ctx context.Context, item PT, ext *E) error) *Extension[T, E, PT] {
 	x.onWrite = append(x.onWrite, fn)
 	return x
 }
 
-// Search makes the catalog's list search also find an item whose column
-// starts with the query, normalized by normalize as the column's values are
-// (nil keeps the query as typed). The column should be indexed.
+// Search makes the list search of the catalog or the document also find an
+// item or a document whose column starts with the query, normalized by
+// normalize as the column's values are (nil keeps the query as typed). The
+// column should be indexed.
 func (x *Extension[T, E, PT]) Search(column string, normalize func(string) string) *Extension[T, E, PT] {
 	found := false
 	for _, f := range x.spec.fields {
@@ -315,42 +355,53 @@ func (x *Extension[T, E, PT]) Search(column string, normalize func(string) strin
 	if !found {
 		panic(fmt.Sprintf("extension %v: search column %q is not one of its columns", x.spec.model, column))
 	}
-	x.spec.search = &catalog_repo.ExtensionSearch{Column: column, Normalize: normalize}
+	x.spec.search = &extension_repo.Search{Column: column, Normalize: normalize}
 	return x
 }
 
-// Of is the extension's value on item, a zero one added when it has none.
+// Of is the extension's value on an item or a document, a zero one added
+// when it has none.
 func (x *Extension[T, E, PT]) Of(item PT) *E {
 	return x.spec.valueOf(any(item), true).Addr().Interface().(*E)
 }
 
-// Table is the extension's table, <catalog table>__<add-on>.
+// Table is the extension's table, <entity table>__<add-on>.
 func (x *Extension[T, E, PT]) Table() string { return x.spec.table() }
 
 func (x *Extension[T, E, PT]) extension() *extensionSpec { return x.spec }
 
 func (x *Extension[T, E, PT]) HTTPContracts() spec.Bundle { return x.spec.HTTPContracts() }
 
-// install stores the extension with the catalog's items and runs its checks
-// and hooks before every write: the field policies of its fields, its
-// Validate and its OnWrite hooks.
-func (x *Extension[T, E, PT]) install(service *domain.CatalogService[PT], s *extensionSpec) {
-	table := catalog_repo.NewExtensionTable(s.target.Key, s.table(), s.model, s.search)
-	var repo *catalog_repo.ExtendedRepository[PT]
-	service.WrapRepository(func(inner domain.CatalogRepository[PT]) domain.CatalogRepository[PT] {
-		repo = catalog_repo.NewExtendedRepository(inner, table)
-		return repo
-	})
-	entityName := service.EntityName()
-	service.Hooks().OnBeforeCreate(func(ctx context.Context, item PT) error {
-		return x.beforeWrite(ctx, entityName, item, reflect.Value{})
-	})
-	service.Hooks().OnBeforeUpdate(func(ctx context.Context, item PT) error {
-		stored, err := repo.LoadStored(ctx, item.GetID())
+// installHooks runs the extension's checks and hooks before every write:
+// the field policies of its fields, its Validate and its OnWrite hooks. A
+// document saved and posted at once runs the create hooks even when it was
+// saved before (version above 1): its stored extension is then the one the
+// field policies compare with.
+func (x *Extension[T, E, PT]) installHooks(hooks *domain.HookRegistry[PT], table *extension_repo.Table) {
+	entityName := x.spec.target.Key
+	stored := func(ctx context.Context, item PT) (reflect.Value, error) {
+		value, err := table.Stored(ctx, item.GetID())
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		return reflect.ValueOf(value).Elem(), nil
+	}
+	hooks.OnBeforeCreate(func(ctx context.Context, item PT) error {
+		if versioned, ok := any(item).(interface{ GetVersion() int }); !ok || versioned.GetVersion() <= 1 {
+			return x.beforeWrite(ctx, entityName, item, reflect.Value{})
+		}
+		previous, err := stored(ctx, item)
 		if err != nil {
 			return err
 		}
-		return x.beforeWrite(ctx, entityName, item, reflect.ValueOf(stored).Elem())
+		return x.beforeWrite(ctx, entityName, item, previous)
+	})
+	hooks.OnBeforeUpdate(func(ctx context.Context, item PT) error {
+		previous, err := stored(ctx, item)
+		if err != nil {
+			return err
+		}
+		return x.beforeWrite(ctx, entityName, item, previous)
 	})
 }
 
@@ -377,10 +428,11 @@ func (x *Extension[T, E, PT]) beforeWrite(ctx context.Context, entityName string
 }
 
 // checkExtensionWrite applies the write field policy to the extension's
-// writable fields, as the platform does to the catalog's own: a new item may
-// not fill a field the editor may not write; an edit may not change one, and
-// a field the editor can neither read nor write, which the masked form sent
-// back empty, keeps its stored value. stored is invalid for a new item.
+// writable fields, as the platform does to the entity's own: a new item or
+// document may not fill a field the editor may not write; an edit may not
+// change one, and a field the editor can neither read nor write, which the
+// masked form sent back empty, keeps its stored value. stored is invalid for
+// a new item or document.
 func checkExtensionWrite(ctx context.Context, entityName string, s *extensionSpec, value, stored reflect.Value) error {
 	write := security.GetFieldPolicy(ctx, entityName, "write")
 	if write == nil {
@@ -432,10 +484,10 @@ func maskExtensions[PT any](ctx context.Context, entityName string, specs []*ext
 	}
 }
 
-// RegisterExtension adds an add-on's extension of a catalog. The catalog may
-// be registered before or after it (the platform's catalogs come first, the
-// base's next, the add-on's last); the server refuses to start when it is
-// missing or is not a declared catalog (Catalog).
+// RegisterExtension adds an add-on's extension of a catalog or a document.
+// The entity may be registered before or after it (the platform's entities
+// come first, the base's next, the add-on's last); the server refuses to
+// start when it is missing or is not declared (Catalog, Document).
 func (r *FactoryRegistry) RegisterExtension(ext ExtensionRegistration) {
 	s := ext.extension()
 	for _, existing := range r.extensions {
@@ -470,41 +522,58 @@ func (r *FactoryRegistry) extensionsOf(key string) []ExtensionRegistration {
 	return result
 }
 
-// checkExtensionTargets refuses an extension whose catalog is not
-// registered or not declared with Catalog.
+// checkExtensionTargets refuses an extension whose catalog or document is
+// not registered or not declared with Catalog or Document.
 func (r *FactoryRegistry) checkExtensionTargets() {
 	for _, ext := range r.extensions {
 		s := ext.extension()
+		var targets []entity.DefinitionProvider
+		if s.target.Kind == entity.DocumentKind {
+			for _, d := range r.documents {
+				targets = append(targets, d)
+			}
+		} else {
+			for _, c := range r.catalogs {
+				targets = append(targets, c)
+			}
+		}
 		found := false
-		for _, c := range r.catalogs {
-			if c.EntityDefinition().Key != s.target.Key {
+		for _, target := range targets {
+			if target.EntityDefinition().Key != s.target.Key {
 				continue
 			}
-			if _, ok := c.(extensibleCatalog); !ok {
-				panic(fmt.Sprintf("extension %s of %s: the catalog is not declared with Catalog", s.owner, s.target.Key))
+			if _, ok := target.(extensibleEntity); !ok {
+				panic(fmt.Sprintf("extension %s of %s: the %s is not declared with %s", s.owner, s.target.Key, s.target.Kind, declaredWith(s.target.Kind)))
 			}
 			found = true
 		}
 		if !found {
-			panic(fmt.Sprintf("extension %s of %s: the catalog is not registered", s.owner, s.target.Key))
+			panic(fmt.Sprintf("extension %s of %s: the %s is not registered", s.owner, s.target.Key, s.target.Kind))
 		}
 	}
 }
 
-// extensibleCatalog is a declared catalog: it serves the extensions
-// registered for it.
-type extensibleCatalog interface {
+func declaredWith(kind entity.Kind) string {
+	if kind == entity.DocumentKind {
+		return "Document"
+	}
+	return "Catalog"
+}
+
+// extensibleEntity is a declared catalog or document: it serves the
+// extensions registered for it.
+type extensibleEntity interface {
 	extensionSpecs() []*extensionSpec
 }
 
-// extensionSpecs are the extensions of the catalog, checked against its shape.
-func (r *AutoCatalog[T, PT]) extensionSpecs() []*extensionSpec {
-	if r.registry == nil {
+// extensionSpecsOf are the extensions of the entity key, checked against
+// the entity's shape.
+func (a *autoRegistry) extensionSpecsOf(key string, base *autoShape) []*extensionSpec {
+	if a.registry == nil {
 		return nil
 	}
-	base := autoShapeFor[T]()
 	var specs []*extensionSpec
-	for _, ext := range r.registry.extensionsOf(r.EntityDefinition().Key) {
+	for _, ext := range a.registry.extensionsOf(key) {
 		s := ext.extension()
 		if err := s.checkTarget(base); err != nil {
 			panic(err.Error())
@@ -514,19 +583,29 @@ func (r *AutoCatalog[T, PT]) extensionSpecs() []*extensionSpec {
 	return specs
 }
 
-// appendExtensionMetadata adds the fields of the catalog's extensions to its
+// extensionSpecs are the extensions of the catalog, checked against its shape.
+func (r *AutoCatalog[T, PT]) extensionSpecs() []*extensionSpec {
+	return r.extensionSpecsOf(r.EntityDefinition().Key, autoShapeFor[T]())
+}
+
+// extensionSpecs are the extensions of the document, checked against its shape.
+func (r *AutoDocument[T, PT]) extensionSpecs() []*extensionSpec {
+	return r.extensionSpecsOf(r.EntityDefinition().Key, autoShapeFor[T]())
+}
+
+// appendExtensionMetadata adds the fields of the entity's extensions to its
 // metadata.
-func appendExtensionMetadata(def *metadata.EntityDef, factory CatalogRegistration) {
-	catalog, ok := factory.(extensibleCatalog)
+func appendExtensionMetadata(def *metadata.EntityDef, factory any) {
+	extensible, ok := factory.(extensibleEntity)
 	if !ok {
 		return
 	}
-	for _, s := range catalog.extensionSpecs() {
+	for _, s := range extensible.extensionSpecs() {
 		def.Fields = append(def.Fields, s.metadataFields()...)
 	}
 }
 
-// autoExtension is an extension's part of a catalog's shape: its fields go
+// autoExtension is an extension's part of an entity's shape: its fields go
 // into the merged request and response types under wire names of their own,
 // ExtN_<field>, so they never clash with the catalog's Go field names.
 type autoExtension struct {
@@ -536,8 +615,9 @@ type autoExtension struct {
 
 func (e autoExtension) wire(f extensionField) string { return fmt.Sprintf("Ext%d_%s", e.index, f.name) }
 
-// extendAutoShape is the shape of a catalog with its extensions: the
-// catalog's request and response types with the extensions' fields added.
+// extendAutoShape is the shape of a catalog or a document with its
+// extensions: its request and response types with the extensions' fields
+// added.
 func extendAutoShape(base *autoShape, specs []*extensionSpec) *autoShape {
 	if len(specs) == 0 {
 		return base
@@ -618,21 +698,50 @@ func labelExtensionImports[T entity.DefinitionProvider, PT catalogModel[T]](im *
 	}
 }
 
-// installExtensions installs the catalog's extensions on its service.
-func (r *AutoCatalog[T, PT]) installExtensions(service *domain.CatalogService[PT]) {
-	if r.registry == nil {
-		return
+// extensionHooksOf are the hooks of the extensions of the entity key, whose
+// model is *T.
+func extensionHooksOf[PT any](a *autoRegistry, key string) []extensionHooks[PT] {
+	if a.registry == nil {
+		return nil
 	}
-	for _, ext := range r.registry.extensionsOf(r.EntityDefinition().Key) {
-		installer, ok := ext.(catalogExtension[PT])
+	var result []extensionHooks[PT]
+	for _, ext := range a.registry.extensionsOf(key) {
+		hooks, ok := ext.(extensionHooks[PT])
 		if !ok {
-			panic(fmt.Sprintf("extension %s of %s is not declared for its model %v", ext.extension().owner, r.EntityDefinition().Key, reflect.TypeFor[T]()))
+			panic(fmt.Sprintf("extension %s of %s is not declared for its model %v", ext.extension().owner, key, reflect.TypeFor[PT]()))
 		}
-		installer.install(service, ext.extension())
+		result = append(result, hooks)
+	}
+	return result
+}
+
+// installExtensions stores the catalog's extensions with its items and runs
+// their checks and hooks before every write.
+func (r *AutoCatalog[T, PT]) installExtensions(service *domain.CatalogService[PT]) {
+	key := r.EntityDefinition().Key
+	for _, hooks := range extensionHooksOf[PT](&r.autoRegistry, key) {
+		table := hooks.(ExtensionRegistration).extension().newTable()
+		service.WrapRepository(func(inner domain.CatalogRepository[PT]) domain.CatalogRepository[PT] {
+			return catalog_repo.NewExtendedRepository(inner, table)
+		})
+		hooks.installHooks(service.Hooks(), table)
 	}
 }
 
-// maskedExtensionMappers wraps the reference mappers of a catalog with
+// installExtensions stores the document's extensions with its header and
+// runs their checks and hooks before every save.
+func (r *AutoDocument[T, PT]) installExtensions(service *domain.BaseHeaderDocumentService[PT]) {
+	key := r.EntityDefinition().Key
+	for _, hooks := range extensionHooksOf[PT](&r.autoRegistry, key) {
+		table := hooks.(ExtensionRegistration).extension().newTable()
+		service.WrapRepository(func(inner domain.HeaderDocumentRepository[PT]) domain.HeaderDocumentRepository[PT] {
+			return document_repo.NewExtendedRepository(inner, table)
+		})
+		hooks.installHooks(service.GetHooks(), table)
+	}
+}
+
+// maskedExtensionMappers wraps the reference mappers of an entity with
 // extensions: the read projections lose the extension fields the reader's
 // field policy hides before references resolve and the response is built.
 func maskedExtensionMappers[PT any](entityName string, specs []*extensionSpec, shape *autoShape, tables map[string]string,
@@ -653,6 +762,6 @@ func maskedExtensionMappers[PT any](entityName string, specs []*extensionSpec, s
 	return masked, mapWithRefs
 }
 
-// noRefs is the reference bag of a catalog without references: the masking
+// noRefs is the reference bag of an entity without references: the masking
 // of its extensions still runs before its responses are built.
 type noRefs struct{}

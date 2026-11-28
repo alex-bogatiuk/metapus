@@ -3,6 +3,16 @@
 import { z } from "zod"
 import type * as Wire from "@/configuration/automotive/types/generated/http-contracts"
 
+export const CustomerOrderAutomotiveRequestSchema: z.ZodType<Wire.CustomerOrderAutomotiveRequest> = z.lazy(() => z.strictObject({
+  "vin": z.string().nullable().optional(),
+  "mileage": z.number().int().nullable().optional(),
+}))
+
+export const CustomerOrderAutomotiveResponseSchema: z.ZodType<Wire.CustomerOrderAutomotiveResponse> = z.lazy(() => z.object({
+  "vin": z.string(),
+  "mileage": z.number().int(),
+}))
+
 export const ItemAutomotiveRequestSchema: z.ZodType<Wire.ItemAutomotiveRequest> = z.lazy(() => z.strictObject({
   "brand": z.string().nullable().optional(),
 }))
