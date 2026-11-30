@@ -23,6 +23,12 @@ cd "$root"
 changed=$( { git diff --name-only HEAD -- . "${consensus_excludes[@]}"
              git ls-files --others --exclude-standard -- . "${consensus_excludes[@]}"; } | sort -u)
 go_pkgs=$(printf '%s\n' "$changed" | grep '\.go$' | xargs -n1 dirname 2>/dev/null | sort -u | sed 's|^|./|' | while read -r d; do [[ -d $d ]] && echo "$d"; done)
+# Пакеты, у которых без тегов сборки есть файлы: пакет только с тегом
+# integration (testsupport) go test -short отвергает («build constraints
+# exclude all Go files»); его проверяют vet-integ и интеграционные тесты.
+# shellcheck disable=SC2086
+unit_pkgs=$( [[ -n $go_pkgs ]] && go list -e -f '{{if or .GoFiles .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' $go_pkgs 2>/dev/null |
+  sed "s|^$root/|./|" )
 
 fail=0 envfail=0
 step() {
@@ -63,7 +69,7 @@ step vet-integ  go vet -tags integration ./...
 step arch       go test -short ./internal/architecture/...
 if [[ -n $go_pkgs ]]; then
   # shellcheck disable=SC2086
-  step tests    go test -short -coverprofile="$cov_unit" $go_pkgs
+  step tests    go test -short -coverprofile="$cov_unit" $unit_pkgs
   step lint     golangci-lint run --new-from-rev=HEAD ./...
 fi
 step contracts  go run ./cmd/http-contracts -check

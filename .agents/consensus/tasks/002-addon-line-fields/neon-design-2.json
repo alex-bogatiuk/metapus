@@ -1,0 +1,70 @@
+{
+  "objections": [
+    {
+      "category": "architecture",
+      "evidence": "frontend/lib/http-contract-types.ts:10; frontend/lib/http-contracts.ts:100,125; frontend/configuration/trade/lib/generated/http-contract-routes.ts:38-46; .agents/consensus/tasks/002-addon-line-fields/spec.md:57-58",
+      "id": "N8",
+      "objection": "В `spec.md:57-58` указано, что `HTTPRouteContract` расширения получает `requestParts`/`responseParts` — карту `<part.Field> → схема строки надстройки`, но в `frontend/lib/http-contract-types.ts:10` поле `requestParts` уже занято картой списков имён полей `Readonly<Record<string, readonly string[]>>` (его читают `projectFormRequest`, `formRequestParts` и все сгенерированные маршруты `platform`/`trade`/`crypto`). Подмена типа `requestParts` на `z.ZodType` сломает существующие маршруты, а без отдельного `responseParts` на базовых response-only маршрутах (`GET /:id`, `POST /:id/post`, `unpost`, `deletion-mark`) `extendContract` не сможет проверить «падает, если у маршрута базы нет такой части». Также на ответах (где `goods` опционален — `z.array(...).optional()` в `trade/lib/generated/http-contract-schemas.ts:155`) валидация части ответа должна пропускать отсутствующий массив `goods`, проверяя строки только когда массив присутствует.",
+      "proposal": "Сохранить в `HTTPRouteContract` существующий `requestParts?: Readonly<Record<string, readonly string[]>>`, добавить `responseParts?: readonly string[]` у базовых маршрутов с табличными частями (для проверки наличия части на response-only маршрутах), а схемы строк расширений вынести в отдельные поля `requestPartSchemas` / `responsePartSchemas` (`Readonly<Record<string, z.ZodType>>`). В `extendContract` сливать имена полей в `requestParts[part]` (помечая поля надстройки для сохранения `null` в `projectRows`) и валидировать элементы массива их схемами (допуская `undefined` для опциональной части в ответе).",
+      "severity": "major",
+      "topic": "Конфликт типа `HTTPRouteContract.requestParts` с существующими маршрутами и отсутствие `responseParts` у базы"
+    },
+    {
+      "category": "correctness",
+      "evidence": "internal/infrastructure/http/v1/auto_dto.go:587; internal/infrastructure/http/v1/auto_extension.go:285-287; internal/infrastructure/http/v1/auto_extension_test.go:315; internal/infrastructure/http/contracts/generator.go:240-260; .agents/consensus/tasks/002-addon-line-fields/spec.md:31,52",
+      "id": "N9",
+      "objection": "Правка `spec.md:52` вводит для скалярных полей строки тип запроса с различением «нет ключа» и «`null`» («как `httpvalue.OptionalID` в срезе 3»), а `spec.md:31` сохраняет поддержку тегов по правилам среза 1 (включая `binding:\"max=...\"`, `binding:\"min=...\"`, см. `auto_extension.go:285-287`, `auto_extension_test.go:315`). В отличие от `OptionalID` (у UUID-ссылок не было `binding`-тегов), для struct-обёртки `Optional[T]` с `UnmarshalJSONFrom` возникают два реальных сбоя: 1) `binding.Validator.ValidateStruct` (`auto_dto.go:587`, `go-playground/validator`) не распаковывает struct-обёртку и либо падает на `binding:\"max=...\"`/`min=...`, либо пропускает валидацию; 2) `contracts/generator.go:257` (`hasCustomCodec`) отвергнет новый тип с `UnmarshalJSONFrom` при генерации TS/Zod.",
+      "proposal": "Явно зафиксировать в спеке поддержку `Optional[T]` в двух местах: 1) в `contracts/generator.go:describe` (разворачивать `Optional[T]` в `T | null` / `.nullable().optional()` по аналогии с `OptionalID`); 2) в валидации `binding`-тегов (зарегистрировать `CustomTypeFunc` для `Optional` в `binding.Validator` либо валидировать распакованные ненулевые значения), и добавить проверку поля строки с `binding:\"max=...\"` (явный `null` проходит, превышение длины даёт 400).",
+      "severity": "major",
+      "topic": "Несовместимость `Optional[T]` с `binding`-валидатором (`auto_dto.go:587`) и `hasCustomCodec` в генераторе контрактов"
+    },
+    {
+      "category": "tests",
+      "evidence": "internal/infrastructure/storage/postgres/extension_repo/table.go:122-131; internal/infrastructure/storage/postgres/pg_helpers.go:18-39; cmd/scaffold/extension_integration_test.go:429-437; .agents/consensus/tasks/002-addon-line-fields/spec.md:39,127",
+      "id": "N10",
+      "objection": "`spec.md:39` и критерий 6 (`spec.md:127`) требуют «переводятся как в `extension_repo.writeError`, с полем `<часть>.<json-имя>`» и в тесте — «нарушение `CHECK` таблицы надстройки — 400/422 с `details.field = \"<часть>.<json-имя>\"`». Это противоречит и `extension_repo.writeError`, и протоколу PostgreSQL: в `table.go:129-131` для `23514` (`check_violation`) возвращается `apperror.NewValidation(\"Значение не подходит\")` без `details.field`, потому что PostgreSQL не заполняет `PgError.ColumnName` и `Detail` с именем колонки для `CHECK` (передаётся только `ConstraintName`, который может быть произвольным или табличным `CHECK (a <= b)`). Кроме того, для `UNIQUE` (`23505`) `table.go:125` сейчас кладёт `c.name` (snake_case), а не json-имя.",
+      "proposal": "Привести `spec.md:39` и критерий 6 в соответствие с возможностями PostgreSQL: для `CHECK` (`23514`) проверять HTTP 400 и полный откат транзакции (как в `extension_integration_test.go:429-437`), не требуя `details.field` (либо явно указать извлечение `details.field` только для `UNIQUE` `23505`, где `pgErr.Detail` всегда содержит `Key (col)=...`, с переводом колонки в `<часть>.<json-имя>`, и для ошибок `Validate`).",
+      "severity": "major",
+      "topic": "Критерий 6 требует `details.field` при `CHECK` (`23514`), чего нет в `extension_repo.writeError` и протоколе PostgreSQL"
+    }
+  ],
+  "responses_to_lead": [
+    {
+      "argument": "Единая запись контракта расширения на маршрут и надстройку снимает конфликт `duplicate HTTP route contract` и покрывает маршруты, возвращающие документ. Конкретное противоречие по имени/типу поля `HTTPRouteContract.requestParts` вынесено отдельно в N8.",
+      "id": "N1",
+      "position": "accept"
+    },
+    {
+      "argument": "Проставление `Extension` у колонок части, пропуск в `ToFilterMeta`, HTTP 400 при ручном фильтре и критерий 9 полностью закрывают возражение.",
+      "id": "N2",
+      "position": "accept"
+    },
+    {
+      "argument": "Присвоение `line_id` до хуков, ключ `(документ, часть, надстройка)` с запретом одного `E` на две части, применение внутри `autoPart.apply` по `known`, добавление `WrapParts` и исправленные пути записи (`Post`/`Unpost`/`SetDeletionMark` vs `PostAndSave`) полностью закрывают возражение.",
+      "id": "N3",
+      "position": "accept"
+    },
+    {
+      "argument": "Явный `null` как очистка до нуля, сохранение `null` для колонок надстройки в `projectRows`, проверка ненулевости после `OnWriteLine` и самостоятельное удаление строк надстройки полностью решают проблему очистки и независимости от каскада. Технический конфликт `Optional[T]` с `binding`-валидатором и генератором контрактов вынесен в N9.",
+      "id": "N4",
+      "position": "accept"
+    },
+    {
+      "argument": "Пункты 1, 2, 4 и 5 приняты и закрыты хорошо (критерий 5 стал точным), но по п. 3 (`storeBasisReader`) настаиваю: конкретный путь утечки уже открыт сегодня без всякой точки замены. `registry.Basis[S, T]` публичен (`pkg/sdk/registry/registry.go:72`), и `RegisterBasis` (`basis.go:79-88`) позволяет надстройке зарегистрировать ввод собственного документа на основании документа базы — например `Basis[customer_order.CustomerOrder, automotive.VehicleInspection]` или `workshop_issue` (`docs/automotive/architecture.md:111-115`), поскольку это новая пара `(source, target)`. Внутри своего `fill(ctx, source, target)` надстройка вызывает `CustomerOrderExtension.Of(source)` и `CustomerOrderGoodsExtension.OfLine(source, line.LineID)` и переносит значения в `target`, который `basisRoutes` (`basis.go:260`) отдаёт клиенту. Контракт `v1.Basis` (`basis.go:44-45`) прямо гарантирует «the source is read as its GET reads it: with the user's record and field policies», но `storeBasisReader` (`basis.go:209-211`) вызывает только `security.MaskForRead` без `maskExtensions`. Вызов `maskExtensions` в `storeBasisReader` стоит одну строку и закрывает скрытую дыру FLS для всех будущих документов надстройки.",
+      "id": "N5",
+      "position": "insist"
+    },
+    {
+      "argument": "Вызов `Validate(ctx)` строки, запрет «голых» `id.ID`, чанкинг 65535 параметров и откат транзакции закрыты в `spec.md` и критериях 1, 6, 8. Несостыковка в критерии 6 с `details.field` при нарушении `CHECK` (`23514`) вынесена в N10.",
+      "id": "N6",
+      "position": "accept"
+    },
+    {
+      "argument": "Ввод на основании, копирование документа и строк (`copyRows` в критерии 10) и контракт `line_id` для будущих ТЧ и регистров зафиксированы точно.",
+      "id": "N7",
+      "position": "accept"
+    }
+  ],
+  "summary": "Спецификация сильно выросла: все три блокера первого раунда (N1–N3) и большинство замечаний по существу закрыты — порядок записи (`line_id` → FLS → `Validate` → `OnWriteLine` → запись после `SaveParts` с явным удалением) и единый контракт на маршрут архитектурно целостны, а критерии 1–11 почти полностью реализуемы. Остаются три конкретных `major`-противоречия, внесённых правками (тип `HTTPRouteContract.requestParts` и отсутствие `responseParts` у базы; `Optional[T]` против `binding`-валидатора и `hasCustomCodec` в генераторе; `details.field` при нарушении `CHECK` `23514` в критерии 6), и настаиваю на однострочном закрытии `maskExtensions` в `storeBasisReader` (N5 п. 3), т.к. `registry.Basis` уже публичен и позволяет надстройке вводить свои документы на основании документов базы в обход FLS.",
+  "verdict": "agree_with_changes"
+}

@@ -1,0 +1,26 @@
+Изменённых строк с операторами: 628, без покрытия: 58
+Профили: cover-unit-r1-lead.out, cover-int-r1-lead.out
+
+internal/core/entity/extension.go  LineExtensionValues  не покрыто 2 из 11 изменённых строк: 74-75
+internal/infrastructure/http/contracts/routes.go  generateRoutes  не покрыто 8 из 42 изменённых строк: 119-122,138-139,154-155
+internal/infrastructure/http/contracts/routes.go  requestFieldNames  не покрыто 2 из 3 изменённых строк: 239-240
+internal/infrastructure/http/contracts/routes.go  requestRowFields  не покрыто 2 из 3 изменённых строк: 216-217
+internal/infrastructure/http/httpvalue/optional.go  Optional.UnmarshalJSONFrom  не покрыто 6 из 6 изменённых строк: 19-24
+internal/infrastructure/http/httpvalue/optional.go  OptionalDecoding  не покрыто 2 из 13 изменённых строк: 62-63
+internal/infrastructure/http/v1/auto_extension.go  FactoryRegistry.RegisterExtension  не покрыто 1 из 13 изменённых строк: 601
+internal/infrastructure/http/v1/auto_extension.go  autoRegistry.extensionSpecsOf  не покрыто 2 из 7 изменённых строк: 682-683
+internal/infrastructure/http/v1/auto_extension.go  deriveExtension  не покрыто 2 из 12 изменённых строк: 161-162
+internal/infrastructure/http/v1/auto_part_extension.go  AutoDocument.installPartExtensions  не покрыто 2 из 41 изменённых строк: 240-241
+internal/infrastructure/http/v1/auto_part_extension.go  ExtendPart  не покрыто 2 из 29 изменённых строк: 49-50
+internal/infrastructure/http/v1/auto_part_extension.go  PartExtension.HTTPContracts  не покрыто 2 из 2 изменённых строк: 133-134
+internal/infrastructure/http/v1/auto_part_extension.go  PartExtension.Table  не покрыто 1 из 1 изменённых строк: 128
+internal/infrastructure/http/v1/auto_part_extension.go  PartExtension.writeLines  не покрыто 6 из 34 изменённых строк: 173-174,183-184,198-199
+internal/infrastructure/http/v1/auto_part_extension.go  autoShape.extendPart  не покрыто 1 из 12 изменённых строк: 292
+internal/infrastructure/http/v1/auto_part_extension.go  checkLineExtensionField  не покрыто 1 из 9 изменённых строк: 73
+internal/infrastructure/http/v1/auto_part_extension.go  extensionSpec.checkLineWrite  не покрыто 2 из 16 изменённых строк: 220,229
+internal/infrastructure/storage/postgres/document_repo/extended_parts.go  ExtendedParts.LoadParts  не покрыто 4 из 13 изменённых строк: 27-28,31-32
+internal/infrastructure/storage/postgres/document_repo/extended_parts.go  ExtendedParts.SaveParts  не покрыто 2 из 9 изменённых строк: 43-44
+internal/infrastructure/storage/postgres/extension_repo/line_table.go  LineTable.Replace  не покрыто 4 из 31 изменённых строк: 37-38,60-61
+internal/infrastructure/storage/postgres/extension_repo/line_table.go  LineTable.insert  не покрыто 2 из 12 изменённых строк: 74-75
+internal/infrastructure/storage/postgres/extension_repo/table.go  NewTable  не покрыто 1 из 7 изменённых строк: 62
+internal/infrastructure/storage/postgres/extension_repo/table.go  Table.writeError  не покрыто 1 из 1 изменённых строк: 135

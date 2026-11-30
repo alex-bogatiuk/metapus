@@ -1,0 +1,51 @@
+{
+  "remarks": [
+    {
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/httpvalue/optional.go:18",
+      "fix": "Добавить юнит-тест `optional_test.go` по образцу `optional_id_test.go`: пропуск ключа, `null`, значение и ошибка типа через `json.UnmarshalStrict`.",
+      "id": "N1",
+      "remark": "`Optional[T].UnmarshalJSONFrom` (строки 18–25) не покрыт тестами (6 из 6 строк в `coverage-r1.txt`): в рантайме `auto_dto` используется анонимный `OptionalType` + `OptionalDecoding`, а экспортируемый `Optional[T]` проверяется только генератором контрактов, без декодирования JSON.",
+      "severity": "minor"
+    },
+    {
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/auto_part_extension.go:212",
+      "fix": "Добавить в `TestDocumentLineExtension/fieldPolicy` (или модульный тест `checkLineWrite`) два подтеста: (1) роль «только чтение» — сохранение неизменённого `\"oc-90\"` даёт 200, явный `null`/сброс даёт 403; (2) добавление новой строки с пустой скрытой колонкой при закрытой записи даёт 200.",
+      "id": "N2",
+      "remark": "В `checkLineWrite` не покрыты строки 220 и 229 (`coverage-r1.txt`): типовой ERP-сценарий роли «только чтение» колонки строки (аналог прав «Просмотр» без «Редактирования» в 1С / `permlevel` read-only в ERPNext — `read` разрешает, `write` запрещает: неизменённое значение проходит, сброс в `null` даёт 403) и добавление новой строки без заполнения скрытой колонки. Реализация верна, но ветки не закреплены тестом.",
+      "severity": "minor"
+    },
+    {
+      "category": "architecture",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/auto_extension.go:359",
+      "fix": "Делегировать `Extension.HTTPContracts()` для документов в `groupedExtensionContracts([]ExtensionRegistration{x}, nil)` и обновить список маршрутов в `internal/infrastructure/http/v1/auto_extension_test.go:328`, убрав дублирование логики маршрутов документа.",
+      "id": "N3",
+      "remark": "`Extension[T, E, PT].HTTPContracts()` при прямом вызове (минуя `FactoryRegistry`) отдаёт для документа только 4 маршрута (без `post`/`unpost`/`deletion-mark`, закреплено старым тестом `auto_extension_test.go:328`), тогда как `PartExtension.HTTPContracts()` (`auto_part_extension.go:132`) и `FactoryRegistry.HTTPContractsWithBase` идут через `groupedExtensionContracts` и отдают все 7. На собранном приложении дефекта нет, но прямое поведение двух однородных методов разошлось.",
+      "severity": "minor"
+    },
+    {
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/contracts/part_extension_test.go:63",
+      "fix": "Вызвать `contracts.GenerateRoutes` (или `GenerateRoutesOn`) для `baseBundle.Routes` с проверкой `responseParts: [\"goods\"]`, а в `line_extension_integration_test.go:73` использовать `binding:\"min=2,max=16\"`, чтобы отчётливее отделить `null` от `\"\"`.",
+      "id": "N4",
+      "remark": "В `TestGeneratorPartExtension` свойство `ResponseParts` проверено на Go-структуре, но `GenerateRoutes` по `baseBundle.Routes` не вызван, из-за чего `contracts/routes.go:138-139` остались без покрытия в юнит-тестах (проверяются только через `cmd/http-contracts -check`). Также в `TestDocumentLineExtension/update` правило `binding:\"max=16\"` не отличает проход `null` от прохода `\"\"`.",
+      "severity": "nit"
+    },
+    {
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/factory_registry.go:6",
+      "fix": "Разделить импорты в `factory_registry.go` на 3 группы и добавить `auto_part_extension.go`, `extended_parts.go`, `line_table.go` в файловую карту `docs/systems/configuration-layers.md:136`.",
+      "id": "N5",
+      "remark": "В `factory_registry.go:6-19` новый импорт `\"slices\"` добавлен в существующий смешанный блок вместо 3 групп (`stdlib → external → internal` по `GLOBAL.md` §2), а в «Файловой карте» `docs/systems/configuration-layers.md:136-151` не перечислены новые ключевые файлы среза 4.",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Реализация задачи 002 соответствует согласованной спецификации и архитектурным границам Metapus. Все 12 критериев приёмки (1–11 и 5a) доказаны по существу через матрицу «критерий → тест» (модульные, фронтенд- и интеграционные тесты на PostgreSQL, сборка контрактов всех четырёх конфигураций, `internal/architecture`). ERP-сценарии (пересоздание строк с сохранением по `line_id`, проведение/перепроведение/`PostAndSave`/отмена/пометка без лишних записей частей, физическое `DeleteMarked` с каскадом, FLS на строках и маскирование источника при вводе на основании, копирование документа и строк F9, пачки по лимиту параметров PostgreSQL, откаты и трансляция `CHECK`/`UNIQUE`) проверены и работают без регрессий для документов без расширений и срезов 1–3. `pkg/sdk` содержит только алиас `PartExtension` и обёртку `ExtendPart`, версия поднята до 3.12.0, `CHANGELOG.md` и документация обновлены. Блокеров и существенных дефектов нет — одобряю, оставляя 3 `minor` и 2 `nit` на доведение тестового покрытия непокрытых веток из `coverage-r1.txt` и мелкую унификацию.",
+  "verdict": "approve"
+}
