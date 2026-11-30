@@ -3,12 +3,14 @@ package contracts
 import (
 	"bytes"
 	"fmt"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 )
 
 // RouteContract binds a method and path to concrete wire types. Paths are server
@@ -110,23 +112,58 @@ func generateRoutes(base *Layer, modules Modules, contracts []Contract, routes [
 			}
 			response = "z.union([" + strings.Join(alternatives, ", ") + "])"
 		}
-		fields, parts := "null", ""
-		if route.Request != "" {
-			requestType, own := shapes[route.Request]
-			if !own && base != nil {
-				requestType = base.shapes[route.Request]
+		shapeOf := func(name string) reflect.Type {
+			if shape, ok := shapes[name]; ok {
+				return shape
 			}
+			if base != nil {
+				return base.shapes[name]
+			}
+			return nil
+		}
+		fields := "null"
+		var partFields []string
+		if route.Request != "" {
+			requestType := shapeOf(route.Request)
 			names := requestFieldNames(requestType)
 			if names != nil {
 				fields = quotedList(names)
 			}
-			if rows := requestRowFields(requestType); len(rows) != 0 {
-				entries := make([]string, 0, len(rows))
-				for _, row := range rows {
-					entries = append(entries, strconv.Quote(row.name)+": "+quotedList(row.fields))
-				}
-				parts = ", requestParts: { " + strings.Join(entries, ", ") + " }"
+			for _, row := range requestRowFields(requestType) {
+				partFields = append(partFields, strconv.Quote(row.name)+": "+quotedList(row.fields))
 			}
+		}
+		parts := ""
+		if len(route.ResponseParts) != 0 {
+			parts += ", responseParts: " + quotedList(route.ResponseParts)
+		}
+		for _, direction := range []struct {
+			value   Direction
+			prop    string
+			schemas map[string]string
+		}{
+			{Input, "requestPartSchemas", route.RequestPartSchemas},
+			{Output, "responsePartSchemas", route.ResponsePartSchemas},
+		} {
+			keys := slices.Sorted(maps.Keys(direction.schemas))
+			entries := make([]string, 0, len(keys))
+			for _, part := range keys {
+				name := direction.schemas[part]
+				validator, err := schema(name, direction.value)
+				if err != nil {
+					return nil, err
+				}
+				entries = append(entries, strconv.Quote(part)+": "+validator)
+				if direction.value == Input {
+					partFields = append(partFields, strconv.Quote(part)+": "+quotedList(requestFieldNames(shapeOf(name))))
+				}
+			}
+			if len(entries) != 0 {
+				parts += ", " + direction.prop + ": { " + strings.Join(entries, ", ") + " }"
+			}
+		}
+		if len(partFields) != 0 {
+			parts += ", requestParts: { " + strings.Join(partFields, ", ") + " }"
 		}
 		extends := ""
 		if route.Extends {
@@ -175,6 +212,9 @@ type requestRows struct {
 // (a document table part), the fields one element accepts, so a form can send
 // rows without the response-only fields it displays.
 func requestRowFields(t reflect.Type) []requestRows {
+	if t == nil {
+		return nil
+	}
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -195,6 +235,9 @@ func requestRowFields(t reflect.Type) []requestRows {
 }
 
 func requestFieldNames(t reflect.Type) []string {
+	if t == nil {
+		return nil
+	}
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}

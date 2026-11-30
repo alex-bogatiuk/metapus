@@ -23,7 +23,8 @@ type Tenant struct {
 }
 
 // NewTenant creates a fresh tenant database in the integration test cluster
-// (METAPUS_TEST_DATABASE_DSN) and migrates it as the tenant command migrates
+// (METAPUS_TEST_DATABASE_DSN, or METAPUS_TEST_ADMIN_DSN for a direct run)
+// and migrates it as the tenant command migrates
 // a tenant of cfg: the platform's, cfg's and the extensions' migrations,
 // then cfg's permissions.
 func NewTenant(t *testing.T, cfg configuration.Configuration) *Tenant {

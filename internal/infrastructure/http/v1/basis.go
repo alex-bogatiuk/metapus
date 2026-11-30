@@ -199,7 +199,7 @@ func (r *AutoDocument[T, PT]) readForBasis(ctx context.Context, docID id.ID) (an
 // storeBasisReader keeps the built service's read for rules whose source is
 // this document: the document as GET reads it, record policies applied by
 // the service and the read field policy masked.
-func (r *AutoDocument[T, PT]) storeBasisReader(get func(context.Context, id.ID) (PT, error)) {
+func (r *AutoDocument[T, PT]) storeBasisReader(get func(context.Context, id.ID) (PT, error), specs []*extensionSpec) {
 	key := r.EntityDefinition().Key
 	r.reader.Store(&basisReader{read: func(ctx context.Context, docID id.ID) (any, error) {
 		doc, err := get(ctx, docID)
@@ -209,6 +209,7 @@ func (r *AutoDocument[T, PT]) storeBasisReader(get func(context.Context, id.ID) 
 		if policy := security.GetFieldPolicy(ctx, key, "read"); policy != nil {
 			security.MaskForRead(doc, policy)
 		}
+		maskExtensions(ctx, key, specs, []PT{doc})
 		return doc, nil
 	}})
 }

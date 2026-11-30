@@ -32,6 +32,9 @@ type RouteContract struct {
 	Request, Response   string
 	OptionalRequest     bool
 	ResponseVariants    []string
+	ResponseParts       []string // table parts of a base document response
+	// The add-on's row contracts, keyed by the JSON name of the table part.
+	RequestPartSchemas, ResponsePartSchemas map[string]string
 	// Extends marks an add-on's part of a route of a lower layer (an
 	// extension of a catalog): its request and response contracts are the
 	// fields the add-on adds, which the frontend merges into the route's.

@@ -40,10 +40,6 @@ type storedPart struct {
 	lineNo  []int
 }
 
-// maxPartParameters keeps a multi-row INSERT under PostgreSQL's limit of
-// bind parameters per statement.
-const maxPartParameters = 65535
-
 // NewPartStore derives the stores of def's parts from model T (a pointer to
 // the model struct). It panics on a part the model does not declare as
 // described on PartStore: that is a declaration error found at start-up.
@@ -163,7 +159,7 @@ func (s *PartStore[T]) SaveParts(ctx context.Context, doc T) error {
 		}
 		lines := source.FieldByIndex(p.field)
 		columns := append([]string{"document_id"}, p.columns...)
-		perChunk := maxPartParameters / len(columns)
+		perChunk := postgres.MaxBindParameters / len(columns)
 		for start := 0; start < lines.Len(); start += perChunk {
 			insert := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar).Insert(p.table).Columns(columns...)
 			for i := start; i < min(start+perChunk, lines.Len()); i++ {

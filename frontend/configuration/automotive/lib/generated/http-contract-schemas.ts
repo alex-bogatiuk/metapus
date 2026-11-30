@@ -13,6 +13,17 @@ export const CustomerOrderAutomotiveResponseSchema: z.ZodType<Wire.CustomerOrder
   "mileage": z.number().int(),
 }))
 
+export const CustomerOrderGoodsLineAutomotiveRequestSchema: z.ZodType<Wire.CustomerOrderGoodsLineAutomotiveRequest> = z.lazy(() => z.strictObject({
+  "requestedArticle": z.string().nullable().optional(),
+  "fitmentChecked": z.boolean().nullable().optional(),
+}))
+
+export const CustomerOrderGoodsLineAutomotiveResponseSchema: z.ZodType<Wire.CustomerOrderGoodsLineAutomotiveResponse> = z.lazy(() => z.object({
+  "requestedArticle": z.string(),
+  "requestedArticleNormalized": z.string(),
+  "fitmentChecked": z.boolean(),
+}))
+
 export const ItemAutomotiveRequestSchema: z.ZodType<Wire.ItemAutomotiveRequest> = z.lazy(() => z.strictObject({
   "brand": z.string().nullable().optional(),
 }))

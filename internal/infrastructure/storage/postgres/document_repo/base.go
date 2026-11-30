@@ -580,6 +580,9 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 
 				// 1. Check if prefix is a table part
 				if tp, ok := r.tableParts[prefix]; ok {
+					if _, allowed := tp.Fields[subfield]; !allowed {
+						return nil, apperror.NewValidation("invalid table part filter field").WithDetail("field", item.Field)
+					}
 					cond, err := pgfilter.BuildTablePartCondition(item, r.tableName, tp, subfield)
 					if err != nil {
 						return nil, err

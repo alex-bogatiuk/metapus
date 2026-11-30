@@ -3,10 +3,13 @@ import { httpRoutes } from "@/lib/generated/http-contract-routes"
 import type { HTTPRouteContract } from "@/lib/http-contract-types"
 import { jsonObjectSchema, type JsonObject, type JsonValue } from "@/lib/json-value"
 
-type IndexedRoute = { contract: HTTPRouteContract; segments: string[] }
+type RegisteredRoute = HTTPRouteContract & {
+  nullablePartFields?: Readonly<Record<string, readonly string[]>>
+}
+type IndexedRoute = { contract: RegisteredRoute; segments: string[] }
 
 // Literal segments precede parameters regardless of declaration order.
-function indexRoutes(contracts: readonly HTTPRouteContract[]): IndexedRoute[] {
+function indexRoutes(contracts: readonly RegisteredRoute[]): IndexedRoute[] {
   const parameters = (path: string) => path.split("/").filter(part => part.startsWith(":")).length
   return [...contracts].sort((left, right) => parameters(left.path) - parameters(right.path))
     .map(contract => ({ contract, segments: contract.path.split("/") }))
@@ -33,44 +36,112 @@ export function registerHTTPRoutes(table: readonly HTTPRouteContract[]): void {
   if (duplicate) throw new Error(`HTTP contract ${duplicate.scope} ${duplicate.method} ${duplicate.path} is already registered`)
   const missing = table.find(contract => contract.extends && !known.has(routeKey(contract)))
   if (missing) throw new Error(`HTTP contract ${missing.scope} ${missing.method} ${missing.path} extends a route that is not registered`)
-  registered.add(table)
   for (const extension of table.filter(contract => contract.extends)) {
     const key = routeKey(extension)
     known.set(key, extendContract(known.get(key)!, extension))
   }
   routes = indexRoutes([...known.values(), ...table.filter(contract => !contract.extends)])
+  registered.add(table)
 }
 
 /**
  * The route with an add-on's fields: the request takes the base's fields and
  * the add-on's, each part checked by its own schema; the response is both.
  */
-function extendContract(base: HTTPRouteContract, extension: HTTPRouteContract): HTTPRouteContract {
+function extendContract(base: RegisteredRoute, extension: HTTPRouteContract): RegisteredRoute {
+  const requestParts = { ...base.requestParts }
+  const nullablePartFields = { ...base.nullablePartFields }
+  for (const [part, fields] of Object.entries(extension.requestParts ?? {})) {
+    if (!base.request || !Object.hasOwn(requestParts, part)) missingPart(base, "request", part)
+    requestParts[part] = [...requestParts[part], ...fields]
+    nullablePartFields[part] = [...(nullablePartFields[part] ?? []), ...fields]
+  }
+  for (const part of Object.keys(extension.requestPartSchemas ?? {})) {
+    if (!base.request || !Object.hasOwn(base.requestParts ?? {}, part)) missingPart(base, "request", part)
+  }
+  for (const part of Object.keys(extension.responsePartSchemas ?? {})) {
+    if (!base.response || !base.responseParts?.includes(part)) missingPart(base, "response", part)
+  }
+
   let request = base.request
   let requestFields = base.requestFields
-  if (base.request && extension.request) {
-    const own = new Set(extension.requestFields ?? [])
+  if (base.request && (extension.request || extension.requestPartSchemas)) {
     const baseRequest = base.request
-    const extensionRequest = extension.request
+    const own = new Set(extension.requestFields ?? [])
     request = jsonObjectSchema.superRefine((value, ctx) => {
-      const parts: [z.ZodType, JsonObject][] = [
-        [baseRequest, Object.fromEntries(Object.entries(value).filter(([name]) => !own.has(name)))],
-        [extensionRequest, Object.fromEntries(Object.entries(value).filter(([name]) => own.has(name)))],
-      ]
-      for (const [schema, part] of parts) {
-        const result = schema.safeParse(part)
-        if (!result.success) {
-          for (const issue of result.error.issues) ctx.addIssue({ code: "custom", message: issue.message, path: issue.path })
-        }
+      const baseBody = Object.fromEntries(Object.entries(value).filter(([name]) => !own.has(name)))
+      for (const [part, schema] of Object.entries(extension.requestPartSchemas ?? {})) {
+        const rows = value[part]
+        if (!Array.isArray(rows)) continue
+        const fields = new Set(extension.requestParts?.[part] ?? [])
+        baseBody[part] = rows.map((row, index) => {
+          if (!isRow(row)) return row
+          const entries = Object.entries(row)
+          checkSchema(schema, Object.fromEntries(entries.filter(([name]) => fields.has(name))), ctx, [part, index])
+          return Object.fromEntries(entries.filter(([name]) => !fields.has(name)))
+        })
+      }
+      checkSchema(baseRequest, baseBody, ctx)
+      if (extension.request) {
+        checkSchema(extension.request, Object.fromEntries(Object.entries(value).filter(([name]) => own.has(name))), ctx)
       }
     })
     requestFields = [...(base.requestFields ?? []), ...(extension.requestFields ?? [])]
   }
-  const response = base.response && extension.response ? z.intersection(base.response, extension.response) : base.response
-  return { ...base, request, requestFields, response }
+
+  let response = base.response
+  if (response && extension.response) response = z.intersection(response, extension.response)
+  if (response && extension.responsePartSchemas) {
+    const baseResponse = response
+    response = jsonObjectSchema.superRefine((value, ctx) => {
+      const baseBody = { ...value }
+      for (const [part, schema] of Object.entries(extension.responsePartSchemas ?? {})) {
+        const rows = value[part]
+        if (!Array.isArray(rows)) continue
+        baseBody[part] = rows.map((row, index) => {
+          const own = checkSchema(schema, row, ctx, [part, index])
+          return isRow(row) && own
+            ? Object.fromEntries(Object.entries(row).filter(([name]) => !Object.hasOwn(own, name)))
+            : row
+        })
+      }
+      const parsed = checkSchema(baseResponse, baseBody, ctx)
+      for (const part of Object.keys(extension.responsePartSchemas ?? {})) {
+        const rows = baseBody[part]
+        const known = parsed?.[part]
+        if (!Array.isArray(rows) || !Array.isArray(known)) continue
+        rows.forEach((row, index) => {
+          const knownRow = known[index]
+          if (!isRow(row) || !isRow(knownRow)) return
+          const extra = Object.keys(row).filter(name => !Object.hasOwn(knownRow, name))
+          if (extra.length) ctx.addIssue({ code: "unrecognized_keys", keys: extra, path: [part, index] })
+        })
+      }
+    })
+  }
+  return { ...base, request, requestFields, requestParts, nullablePartFields, response }
 }
 
-export function findHTTPContract(scope: string, method: string, path: string): HTTPRouteContract | undefined {
+function missingPart(route: HTTPRouteContract, direction: "request" | "response", part: string): never {
+  throw new Error(`HTTP contract ${route.scope} ${route.method} ${route.path} has no ${direction} part ${part}`)
+}
+
+function checkSchema(schema: z.ZodType, value: JsonValue, ctx: z.RefinementCtx, prefix: PropertyKey[] = []): JsonObject | undefined {
+  const result = schema.safeParse(value)
+  if (!result.success) {
+    for (const issue of result.error.issues) ctx.addIssue({ code: "custom", message: issue.message, path: [...prefix, ...issue.path] })
+    return undefined
+  }
+  // Generated document and row schemas project JSON objects to their declared keys.
+  if (result.data && typeof result.data === "object" && !Array.isArray(result.data)) return result.data as JsonObject
+  return undefined
+}
+
+function isRow(value: JsonValue | undefined): value is JsonObject {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+export function findHTTPContract(scope: string, method: string, path: string): RegisteredRoute | undefined {
   const segments = path.split("?")[0].replace(/\/$/, "").split("/")
   return routes.find(({ contract, segments: expected }) => contract.scope === scope && contract.method === method &&
     expected.length === segments.length && expected.every((part, index) => part.startsWith(":") ? segments[index].length > 0 : part === segments[index]))?.contract
@@ -97,17 +168,18 @@ export function projectFormRequest(method: string, path: string, draft: JsonObje
   if (!contract?.request || !contract.requestFields) throw new Error(`No form request contract for ${method} ${path}`)
   const payload = Object.fromEntries(contract.requestFields
     .filter(name => Object.prototype.hasOwnProperty.call(draft, name))
-    .map(name => [name, projectRows(contract.requestParts?.[name], draft[name])]))
+    .map(name => [name, projectRows(contract.requestParts?.[name], draft[name], contract.nullablePartFields?.[name])]))
   contract.request.parse(payload)
   return payload
 }
 
 // A table part's rows carry response-only values (lineNo, reference displays,
 // read-only columns); the request takes only the fields its line contract declares.
-function projectRows(fields: readonly string[] | undefined, value: JsonValue): JsonValue {
+function projectRows(fields: readonly string[] | undefined, value: JsonValue, nullable: readonly string[] | undefined): JsonValue {
   if (!fields || !Array.isArray(value)) return value
-  return value.map(row => row !== null && typeof row === "object" && !Array.isArray(row)
-    ? Object.fromEntries(fields.filter(name => row[name] !== undefined && row[name] !== null).map(name => [name, row[name]]))
+  const nullableFields = new Set(nullable)
+  return value.map(row => isRow(row)
+    ? Object.fromEntries(fields.filter(name => row[name] !== undefined && (row[name] !== null || nullableFields.has(name))).map(name => [name, row[name]]))
     : row)
 }
 

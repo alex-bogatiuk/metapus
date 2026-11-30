@@ -353,7 +353,7 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 	for _, tp := range d.TableParts {
 		groupLabel := tp.Label
 		for _, col := range tp.Columns {
-			if skipFilterFields[col.Name] || col.WriteOnly {
+			if skipFilterFields[col.Name] || col.WriteOnly || col.Extension != nil {
 				continue
 			}
 			meta := FilterFieldMeta{

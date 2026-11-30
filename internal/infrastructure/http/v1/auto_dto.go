@@ -8,10 +8,12 @@ import (
 	"sync"
 
 	"github.com/gin-gonic/gin/binding"
+	"github.com/go-playground/validator/v10"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/document_repo"
 )
@@ -66,6 +68,7 @@ type autoPart struct {
 	readable     []string
 	refs         []autoRef
 	calcs        autoCalcs // calculated line fields, in order
+	extensions   []autoExtension
 }
 
 // autoRef is a reference field of the model and its display in the response.
@@ -401,7 +404,7 @@ func (s *autoShape) applyAutoRequest(request reflect.Value, model any) {
 		target.FieldByName(name).Set(value)
 	}
 	for _, part := range s.parts {
-		part.apply(request.FieldByName(part.field), target.FieldByName(part.field))
+		part.apply(request.FieldByName(part.field), target.FieldByName(part.field), model)
 	}
 	s.applyExtensions(request, model)
 }
@@ -430,14 +433,14 @@ func (s *autoShape) computeAutoCalcs(model any) error {
 // taken by an earlier line; that line keeps its read-only fields (filled by
 // the server, e.g. at posting) and takes the request's writable ones. Every
 // other line is new, with a new id. Lines are numbered by position.
-func (p autoPart) apply(requested, stored reflect.Value) {
+func (p autoPart) apply(requested, stored reflect.Value, model any) {
 	if requested.IsNil() {
 		if stored.IsNil() {
 			stored.Set(reflect.MakeSlice(stored.Type(), 0, 0))
 		}
 		return
 	}
-	known := map[id.ID]reflect.Value{}
+	known := make(map[id.ID]reflect.Value, stored.Len())
 	for i := 0; i < stored.Len(); i++ {
 		line := stored.Index(i)
 		known[line.FieldByName(p.lineID).Interface().(id.ID)] = line
@@ -459,6 +462,15 @@ func (p autoPart) apply(requested, stored reflect.Value) {
 		}
 		line.FieldByName(p.lineID).Set(reflect.ValueOf(lineID))
 		line.FieldByName(p.lineNo).SetInt(int64(i + 1))
+		if len(p.extensions) != 0 {
+			p.applyExtensions(model.(entity.Extensible), lineID, in)
+		}
+	}
+	for _, ext := range p.extensions {
+		values := ext.spec.lineValues(model.(entity.Extensible), false)
+		for removed := range known {
+			values.SetMapIndex(reflect.ValueOf(removed), reflect.Value{})
+		}
 	}
 	stored.Set(lines)
 }
@@ -489,6 +501,9 @@ func (s *autoShape) response(model any, tables map[string]string, refs postgres.
 				into.FieldByName(name).Set(line.FieldByName(name))
 			}
 			setRefDisplays(part.refs, nil, line, into, tables, refs)
+			if len(part.extensions) != 0 {
+				part.respondExtensions(model, line.FieldByName(part.lineID).Interface().(id.ID), into)
+			}
 		}
 		out.FieldByName(part.field).Set(projected)
 	}
@@ -568,7 +583,7 @@ func (r *AutoCreate[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if shape == nil {
 		shape = autoShapeFor[T]()
 	}
-	return decodeAuto(dec, shape.create, &r.value)
+	return decodeAuto(dec, shape.create, &r.value, shape.parts)
 }
 
 func (r *AutoUpdate[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
@@ -576,16 +591,31 @@ func (r *AutoUpdate[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if shape == nil {
 		shape = autoShapeFor[T]()
 	}
-	return decodeAuto(dec, shape.update, &r.value)
+	return decodeAuto(dec, shape.update, &r.value, shape.parts)
 }
 
-func decodeAuto(dec *jsontext.Decoder, t reflect.Type, out *reflect.Value) error {
+func decodeAuto(dec *jsontext.Decoder, t reflect.Type, out *reflect.Value, parts []autoPart) error {
 	value := reflect.New(t)
-	if err := json.UnmarshalDecode(dec, value.Interface()); err != nil {
+	var options []json.Options
+	for _, part := range parts {
+		if len(part.extensions) != 0 {
+			options = append(options, httpvalue.OptionalDecoding())
+			break
+		}
+	}
+	if err := json.UnmarshalDecode(dec, value.Interface(), options...); err != nil {
 		return err
 	}
 	if err := binding.Validator.ValidateStruct(value.Interface()); err != nil {
 		return err
+	}
+	if len(options) != 0 {
+		validate := binding.Validator.Engine().(*validator.Validate)
+		for _, part := range parts {
+			if err := part.validateExtensions(value.Elem().FieldByName(part.field), validate); err != nil {
+				return err
+			}
+		}
 	}
 	*out = value.Elem()
 	return nil

@@ -9,6 +9,10 @@ export interface HTTPRouteContract {
   /** Fields one element of each array-of-objects request field accepts (document table parts). */
   requestParts?: Readonly<Record<string, readonly string[]>>
   response: z.ZodType | null
+  /** Table parts of the base response and the add-on's row schema contributions. */
+  responseParts?: readonly string[]
+  requestPartSchemas?: Readonly<Record<string, z.ZodType>>
+  responsePartSchemas?: Readonly<Record<string, z.ZodType>>
   optionalRequest: boolean
   /**
    * An add-on's part of a route of its base (an extension of a catalog): its

@@ -31,6 +31,9 @@ type SecurityTenant struct {
 func NewSecurityTenants(t *testing.T, opts ...migration.Option) [2]*SecurityTenant {
 	t.Helper()
 	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
+	if dsn == "" {
+		dsn = os.Getenv("METAPUS_TEST_ADMIN_DSN")
+	}
 	require.NotEmpty(t, dsn, "explicit isolated PostgreSQL DSN is required")
 	target, err := url.Parse(dsn)
 	require.NoError(t, err)

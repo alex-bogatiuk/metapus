@@ -3,6 +3,8 @@ package metadata
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 )
 
@@ -96,4 +98,16 @@ func TestInspect_PaletteColorIsAColorEnum(t *testing.T) {
 	if len(field.EnumValues) != len(types.PaletteChoices) || field.EnumValues[0].Value != string(types.PaletteRed) || field.EnumValues[0].Label == "" {
 		t.Fatalf("palette colour must offer the palette in order with names, got %+v", field.EnumValues)
 	}
+}
+
+func TestToFilterMetaSkipsLineExtensionColumns(t *testing.T) {
+	def := EntityDef{TableParts: []TablePartDef{{Name: "goods", Columns: []FieldDef{
+		{Name: "quantity", Type: TypeInteger, DBColumn: "quantity"},
+		{Name: "requestedArticle", Type: TypeString, Extension: &ExtensionColumn{
+			Table: "doc_orders__goods__shop", Column: "requested_article",
+		}},
+	}}}}
+	fields := def.ToFilterMeta(nil)
+	require.Len(t, fields, 1)
+	require.Equal(t, "goods.quantity", fields[0].Key)
 }

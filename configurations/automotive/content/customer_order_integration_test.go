@@ -13,7 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
@@ -45,19 +48,7 @@ func TestAnAutomotiveCustomerOrderCarriesTheCar(t *testing.T) {
 	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, content.CustomerOrderExtension.Table()).Scan(&table))
 	require.True(t, table, "the add-on's migration creates the extension table")
 
-	customer, currency, warehouse, oil := id.New(), id.New(), id.New(), id.New()
-	for _, statement := range []struct {
-		sql  string
-		args []any
-	}{
-		{`INSERT INTO cat_counterparties (id, code, name) VALUES ($1, 'CU-1', 'Иванов')`, []any{customer}},
-		{`INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier) VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2, 100)`, []any{currency}},
-		{`INSERT INTO cat_warehouses (id, code, name) VALUES ($1, 'WH-1', 'Основной склад')`, []any{warehouse}},
-		{`INSERT INTO cat_items (id, code, name, article, unit) VALUES ($1, 'IT-1', 'Масло 5W-30', '152648', 'шт.')`, []any{oil}},
-	} {
-		_, err := db.Pool.Exec(ctx, statement.sql, statement.args...)
-		require.NoError(t, err, statement.sql)
-	}
+	customer, currency, warehouse, oil := seedCustomerOrderRefs(t, db)
 	order := func(number, car string) string {
 		return fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"goods":[{"itemId":%q,"quantity":1,"price":"0","amount":"0"}]%s}`,
 			number, customer, warehouse, currency, oil, car)
@@ -113,6 +104,89 @@ func TestAnAutomotiveCustomerOrderCarriesTheCar(t *testing.T) {
 	var indexed bool
 	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'doc_customer_orders__automotive' AND indexdef LIKE '%vin text_pattern_ops%')`).Scan(&indexed))
 	require.True(t, indexed, "the VIN is indexed for the prefix search")
+}
+
+func seedCustomerOrderRefs(t *testing.T, db *sdktest.Tenant) (id.ID, id.ID, id.ID, id.ID) {
+	t.Helper()
+	ctx := db.AdminContext()
+	customer, currency, warehouse, oil := id.New(), id.New(), id.New(), id.New()
+	for _, statement := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO cat_counterparties (id, code, name) VALUES ($1, 'CU-1', 'Иванов')`, []any{customer}},
+		{`INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier) VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2, 100)`, []any{currency}},
+		{`INSERT INTO cat_warehouses (id, code, name) VALUES ($1, 'WH-1', 'Основной склад')`, []any{warehouse}},
+		{`INSERT INTO cat_items (id, code, name, article, unit) VALUES ($1, 'IT-1', 'Масло 5W-30', '152648', 'шт.')`, []any{oil}},
+	} {
+		_, err := db.Pool.Exec(ctx, statement.sql, statement.args...)
+		require.NoError(t, err, statement.sql)
+	}
+	return customer, currency, warehouse, oil
+}
+
+func TestCustomerOrderGoodsAutomotive(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := sdktest.NewTenant(t, content.Automotive())
+	ctx := db.AdminContext()
+	customer, currency, warehouse, item := seedCustomerOrderRefs(t, db)
+	order := func(number, headerExtra, lineExtra string) string {
+		return fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"stateId":%q,"goods":[{"itemId":%q,"quantity":1,"price":"1","amount":"1"%s}]%s}`,
+			number, customer, warehouse, currency, order_state.Working, item, lineExtra, headerExtra)
+	}
+	call := serveCustomerOrders(t, db)
+	const path = "/document/customer-order"
+	status, withFields := call("POST", path, order("with fields", `,"vin":"WVWZZZ1JZXW000001"`, `,"requestedArticle":"oc-90","fitmentChecked":true`))
+	require.Equal(t, 201, status, withFields)
+	status, plain := call("POST", path, order("without fields", "", ""))
+	require.Equal(t, 201, status, plain)
+
+	withID, plainID := withFields["id"].(string), plain["id"].(string)
+	status, read := call("GET", path+"/"+withID, "")
+	require.Equal(t, 200, status, read)
+	require.Equal(t, "WVWZZZ1JZXW000001", read["vin"])
+	row := read["goods"].([]any)[0].(map[string]any)
+	require.Equal(t, "oc-90", row["requestedArticle"])
+	require.Equal(t, "OC90", row["requestedArticleNormalized"])
+	require.Equal(t, true, row["fitmentChecked"])
+	var rawArticle string
+	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT requested_article FROM doc_customer_orders__goods__automotive WHERE line_id=$1`, row["lineId"]).Scan(&rawArticle))
+	require.Equal(t, "oc-90", rawArticle)
+	for _, orderID := range []string{withID, plainID} {
+		status, posted := call("POST", path+"/"+orderID+"/post", "")
+		require.Equal(t, 200, status, posted)
+		require.Equal(t, true, posted["posted"])
+	}
+	withMovements, err := customer_orders.Register.Movements(ctx, id.MustParse(withID))
+	require.NoError(t, err)
+	plainMovements, err := customer_orders.Register.Movements(ctx, id.MustParse(plainID))
+	require.NoError(t, err)
+	require.Len(t, withMovements, 1)
+	require.Len(t, plainMovements, 1)
+	got, want := withMovements[0], plainMovements[0]
+	require.Equal(t, id.MustParse(withID), got.CustomerOrderID)
+	require.Equal(t, id.MustParse(plainID), want.CustomerOrderID)
+	require.Equal(t, item, got.ItemID)
+	require.Equal(t, want.ItemID, got.ItemID)
+	require.Equal(t, want.Quantity, got.Quantity)
+	require.Equal(t, want.RecordType, got.RecordType)
+	require.Equal(t, want.Period, got.Period)
+	for _, orderID := range []string{withID, plainID} {
+		movements, err := stock.Register.Movements(ctx, id.MustParse(orderID))
+		require.NoError(t, err)
+		require.Empty(t, movements, "the same order with no reserve does not move stock")
+	}
+
+	artifacts, _, err := configuration.HTTPArtifacts(content.Automotive())
+	require.NoError(t, err)
+	for _, artifact := range artifacts {
+		if artifact.Path == "frontend/configuration/automotive/lib/generated/http-contract-routes.ts" {
+			require.Contains(t, string(artifact.Data), "CustomerOrderGoodsLineAutomotiveResponseSchema")
+			require.Contains(t, string(artifact.Data), "CustomerOrderAutomotiveResponseSchema")
+			return
+		}
+	}
+	t.Fatal("the automotive route contracts were not generated")
 }
 
 // serveCustomerOrders mounts the customer orders of the assembled

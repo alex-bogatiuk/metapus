@@ -75,3 +75,6 @@ func snakeToCamel(s string) string {
 	}
 	return strings.Join(parts, "")
 }
+
+// MaxBindParameters is PostgreSQL's parameter limit for one statement.
+const MaxBindParameters = 65535

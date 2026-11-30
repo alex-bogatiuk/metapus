@@ -217,6 +217,14 @@ func (r *AutoDocument[T, PT]) HTTPContracts() spec.Bundle {
 	if def.Sequence.Restores != "" {
 		bundle.AddRoute(def, "GET", "/:id/sequence", "", "SequenceStateResponse")
 	}
+	for i := range bundle.Routes {
+		route := &bundle.Routes[i]
+		if route.Response == def.Name+"Response" {
+			for _, part := range def.Parts {
+				route.ResponseParts = append(route.ResponseParts, part.Field)
+			}
+		}
+	}
 	for _, part := range shape.parts {
 		bundle.Contracts = append(bundle.Contracts,
 			spec.Contract{Name: def.Name + part.contract + "LineRequest", Type: part.create, Direction: spec.Input},
@@ -239,11 +247,12 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 		fn(service)
 	}
 	r.installExtensions(service)
+	r.installPartExtensions(service, shape)
 	decorated := domain.WithEventLog[PT](def.Key, deps.EventWriter)(service)
 	tables := r.referenceTables(shape)
 	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables)
 	resolveRefs, mapWithRefs = maskedExtensionMappers(def.Key, specs, shape, tables, resolveRefs, mapWithRefs)
-	r.storeBasisReader(service.GetByID)
+	r.storeBasisReader(service.GetByID, specs)
 	handler := handlers.NewBaseDocumentHandler(deps.BaseHandler, handlers.BaseDocumentHandlerConfig[PT, AutoCreate[T], AutoUpdate[T]]{
 		Service:          decorated,
 		EntityName:       def.Key,

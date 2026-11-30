@@ -58,12 +58,15 @@ var extensionOwner = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // extensionSpec is the description of an extension that the registry, the
 // catalog's shape and its metadata share.
 type extensionSpec struct {
-	owner  string // the add-on that declares it
-	group  string // the form group of its fields
-	target entity.Definition
-	model  reflect.Type // the extension's struct
-	fields []extensionField
-	search *extension_repo.Search
+	owner       string // the add-on that declares it
+	group       string // the form group of its fields
+	target      entity.Definition
+	model       reflect.Type // the extension's struct
+	fields      []extensionField
+	search      *extension_repo.Search
+	part        *entity.Part
+	line        autoPart
+	targetModel reflect.Type
 }
 
 // extensionField is one field of an extension.
@@ -78,7 +81,12 @@ type extensionField struct {
 func (f extensionField) displayJSON() string { return strings.TrimSuffix(f.json, "Id") }
 
 // table is the extension's table: <entity table>__<add-on>.
-func (s *extensionSpec) table() string { return s.target.Table + "__" + s.owner }
+func (s *extensionSpec) table() string {
+	if s.part != nil {
+		return s.target.MustPartTable(s.part.Key) + "__" + s.owner
+	}
+	return s.target.Table + "__" + s.owner
+}
 
 // newTable is the storage of the extension's rows.
 func (s *extensionSpec) newTable() *extension_repo.Table {
@@ -89,6 +97,9 @@ func (s *extensionSpec) newTable() *extension_repo.Table {
 func (s *extensionSpec) contractName() string {
 	var b strings.Builder
 	b.WriteString(s.target.Name)
+	if s.part != nil {
+		b.WriteString(s.line.contract + "Line")
+	}
 	for part := range strings.SplitSeq(s.owner, "_") {
 		if part != "" {
 			b.WriteString(strings.ToUpper(part[:1]) + part[1:])
@@ -98,6 +109,10 @@ func (s *extensionSpec) contractName() string {
 }
 
 func deriveExtensionSpec(owner, group string, target entity.Definition, model reflect.Type) (*extensionSpec, error) {
+	return deriveExtension(owner, group, target, model, nil)
+}
+
+func deriveExtension(owner, group string, target entity.Definition, model reflect.Type, linePart *entity.Part) (*extensionSpec, error) {
 	if !extensionOwner.MatchString(owner) {
 		return nil, fmt.Errorf("add-on name %q must be a lowercase identifier", owner)
 	}
@@ -107,14 +122,14 @@ func deriveExtensionSpec(owner, group string, target entity.Definition, model re
 		return nil, fmt.Errorf("%s is neither a catalog nor a document", target.Key)
 	}
 	for _, part := range target.Parts {
-		if part.Key == owner {
+		if linePart == nil && part.Key == owner {
 			return nil, fmt.Errorf("the table of the extension %s of %s would be the table of its part %s", owner, target.Key, part.Key)
 		}
 	}
 	if model.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("extension %v must be a struct", model)
 	}
-	s := &extensionSpec{owner: owner, group: group, target: target, model: model}
+	s := &extensionSpec{owner: owner, group: group, target: target, model: model, part: linePart}
 	names := map[string]string{}
 	for i := 0; i < model.NumField(); i++ {
 		f := model.Field(i)
@@ -140,6 +155,17 @@ func deriveExtensionSpec(owner, group string, target entity.Definition, model re
 		}
 		if calcTag(f) != "" {
 			return nil, fmt.Errorf("extension %v: calculated field %s: an extension computes its fields in its OnWrite hook", model, f.Name)
+		}
+		if linePart != nil {
+			if !extensionOwner.MatchString(column) {
+				return nil, fmt.Errorf("extension %v: column %q must be in snake case", model, column)
+			}
+			if autoRefKey(f) != "" {
+				return nil, fmt.Errorf("extension %v: references are not allowed in line fields (%s)", model, f.Name)
+			}
+			if err := checkLineExtensionField(f.Type); err != nil {
+				return nil, fmt.Errorf("extension %v: field %s: %w", model, f.Name, err)
+			}
 		}
 		if other, taken := names[jsonName]; taken {
 			return nil, fmt.Errorf("extension %v: json name %q of %s is already used by %s", model, jsonName, f.Name, other)
@@ -286,7 +312,9 @@ func (s *extensionSpec) requestType(wire func(string) string) reflect.Type {
 			tag += ` binding:"` + b + `"`
 		}
 		t := optional(f.field.Type)
-		if f.refKey != "" {
+		if s.part != nil {
+			t = httpvalue.OptionalType(f.field.Type)
+		} else if f.refKey != "" {
 			t = reflect.TypeFor[httpvalue.OptionalID]()
 		}
 		fields = append(fields, reflect.StructField{Name: wire(f.name), Type: t, Tag: reflect.StructTag(tag)})
@@ -528,6 +556,10 @@ func maskExtensions[PT any](ctx context.Context, entityName string, specs []*ext
 	}
 	for _, s := range specs {
 		for _, item := range items {
+			if s.part != nil {
+				s.maskLines(policy, any(item).(entity.Extensible))
+				continue
+			}
 			value := s.valueOf(any(item), false)
 			if !value.IsValid() {
 				continue
@@ -549,21 +581,26 @@ func (r *FactoryRegistry) RegisterExtension(ext ExtensionRegistration) {
 	s := ext.extension()
 	for _, existing := range r.extensions {
 		other := existing.extension()
-		if other.target.Key == s.target.Key && (other.owner == s.owner || other.model == s.model) {
+		if s.part != nil && other.part != nil && other.model == s.model &&
+			(other.target.Key != s.target.Key || other.part.Key != s.part.Key) {
+			panic(fmt.Sprintf("line extension type %v is already used for %s.%s", s.model, other.target.Key, other.part.Key))
+		}
+		if other.target.Key != s.target.Key || partKey(other) != partKey(s) {
+			continue
+		}
+		if other.owner == s.owner || other.model == s.model {
 			panic(fmt.Sprintf("duplicate extension %s of %s", s.owner, s.target.Key))
 		}
-		if other.target.Key == s.target.Key {
-			for _, f := range s.fields {
-				for _, g := range other.fields {
-					if f.json == g.json || f.column == g.column {
-						panic(fmt.Sprintf("extension %s of %s: field %s is already declared by %s", s.owner, s.target.Key, f.json, other.owner))
-					}
-					switch {
-					case f.refKey != "" && (f.displayJSON() == g.json || g.refKey != "" && f.displayJSON() == g.displayJSON()):
-						panic(fmt.Sprintf("extension %s of %s: reference display %q is already declared by %s", s.owner, s.target.Key, f.displayJSON(), other.owner))
-					case g.refKey != "" && f.json == g.displayJSON():
-						panic(fmt.Sprintf("extension %s of %s: field %q is a reference display of %s", s.owner, s.target.Key, f.json, other.owner))
-					}
+		for _, f := range s.fields {
+			for _, g := range other.fields {
+				if f.json == g.json || f.column == g.column {
+					panic(fmt.Sprintf("extension %s of %s: field %s is already declared by %s", s.owner, s.target.Key, f.json, other.owner))
+				}
+				switch {
+				case f.refKey != "" && (f.displayJSON() == g.json || g.refKey != "" && f.displayJSON() == g.displayJSON()):
+					panic(fmt.Sprintf("extension %s of %s: reference display %q is already declared by %s", s.owner, s.target.Key, f.displayJSON(), other.owner))
+				case g.refKey != "" && f.json == g.displayJSON():
+					panic(fmt.Sprintf("extension %s of %s: field %q is a reference display of %s", s.owner, s.target.Key, f.json, other.owner))
 				}
 			}
 		}
@@ -638,7 +675,13 @@ func (a *autoRegistry) extensionSpecsOf(key string, base *autoShape) []*extensio
 	var specs []*extensionSpec
 	for _, ext := range a.registry.extensionsOf(key) {
 		s := ext.extension()
-		if err := s.checkTarget(base); err != nil {
+		var err error
+		if s.part == nil {
+			err = s.checkTarget(base)
+		} else if s.targetModel != base.model {
+			err = fmt.Errorf("extension %s of %s is not declared for its model %v", s.owner, key, base.model)
+		}
+		if err != nil {
 			panic(err.Error())
 		}
 		specs = append(specs, s)
@@ -664,7 +707,16 @@ func appendExtensionMetadata(def *metadata.EntityDef, factory any) {
 		return
 	}
 	for _, s := range extensible.extensionSpecs() {
-		def.Fields = append(def.Fields, s.metadataFields()...)
+		if s.part == nil {
+			def.Fields = append(def.Fields, s.metadataFields()...)
+			continue
+		}
+		for i := range def.TableParts {
+			part := &def.TableParts[i]
+			if part.Name == s.part.Field {
+				part.Columns = append(part.Columns, s.metadataFields()...)
+			}
+		}
 	}
 }
 
@@ -686,18 +738,16 @@ func extendAutoShape(base *autoShape, specs []*extensionSpec) *autoShape {
 		return base
 	}
 	shape := *base
-	fieldsOf := func(t reflect.Type) []reflect.StructField {
-		fields := make([]reflect.StructField, t.NumField())
-		for i := range fields {
-			fields[i] = t.Field(i)
-		}
-		return fields
-	}
+	shape.parts = slices.Clone(base.parts)
 	create, update, read := fieldsOf(base.create), fieldsOf(base.update), fieldsOf(base.read)
 	shape.extensions = nil
 	shape.refs = slices.Clone(base.refs)
 	for i, s := range specs {
 		ext := autoExtension{spec: s, index: i}
+		if s.part != nil {
+			shape.extendPart(ext)
+			continue
+		}
 		shape.extensions = append(shape.extensions, ext)
 		request := fieldsOf(s.requestType(ext.wire))
 		create = append(create, request...)
@@ -710,6 +760,14 @@ func extendAutoShape(base *autoShape, specs []*extensionSpec) *autoShape {
 				})
 			}
 		}
+	}
+	for _, part := range shape.parts {
+		if len(part.extensions) == 0 {
+			continue
+		}
+		setPartType(create, part.field, part.create)
+		setPartType(update, part.field, part.create)
+		setPartType(read, part.field, part.read)
 	}
 	shape.create, shape.update, shape.read = reflect.StructOf(create), reflect.StructOf(update), reflect.StructOf(read)
 	return &shape
@@ -768,6 +826,9 @@ func extensionHooksOf[PT any](a *autoRegistry, key string) []extensionHooks[PT] 
 	}
 	var result []extensionHooks[PT]
 	for _, ext := range a.registry.extensionsOf(key) {
+		if ext.extension().part != nil {
+			continue
+		}
 		hooks, ok := ext.(extensionHooks[PT])
 		if !ok {
 			panic(fmt.Sprintf("extension %s of %s is not declared for its model %v", ext.extension().owner, key, reflect.TypeFor[PT]()))
@@ -827,3 +888,11 @@ func maskedExtensionMappers[PT any](entityName string, specs []*extensionSpec, s
 // noRefs is the reference bag of an entity without references: the masking
 // of its extensions still runs before its responses are built.
 type noRefs struct{}
+
+func fieldsOf(t reflect.Type) []reflect.StructField {
+	fields := make([]reflect.StructField, t.NumField())
+	for i := range fields {
+		fields[i] = t.Field(i)
+	}
+	return fields
+}

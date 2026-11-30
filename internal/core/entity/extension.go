@@ -1,13 +1,19 @@
 package entity
 
-import "reflect"
+import (
+	"reflect"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
+)
 
 // Extensions are the values of an object's extensions: the fields an add-on
 // declares for an object of its base or of the platform (registry.Extend).
-// Each value is a pointer to the extension's struct, at most one per struct
-// type. The values live in the extensions' own tables, one row per object
-// (<table of the object>__<add-on>), and are loaded and written with the
-// object in its transaction; the object's own table never holds them.
+// Each value is a pointer to the extension's struct (a header or a catalog
+// item) or, for an extension of a table part's lines, a map of the lines'
+// values by line ID; at most one value per type. The values live in the
+// extensions' own tables (<table of the object>__<add-on>, or <part
+// table>__<add-on> by line_id), and are loaded and written with the object
+// in its transaction; the object's own tables never hold them.
 type Extensions []any
 
 // Extensible is an object that carries extension values: every catalog and
@@ -54,4 +60,20 @@ func ExtensionOf[E any](object Extensible) *E {
 	value := new(E)
 	values.Put(value)
 	return value
+}
+
+// LineExtensionValues returns the rows of a line extension. Each extension
+// occupies one slot of type map[id.ID]*E on the document.
+func LineExtensionValues(object Extensible, model reflect.Type, create bool) reflect.Value {
+	values := object.ExtensionValues()
+	rowType := reflect.MapOf(reflect.TypeFor[id.ID](), reflect.PointerTo(model))
+	if existing := values.Find(rowType); existing != nil {
+		return reflect.ValueOf(existing)
+	}
+	if !create {
+		return reflect.Zero(rowType)
+	}
+	rows := reflect.MakeMap(rowType)
+	values.Put(rows.Interface())
+	return rows
 }

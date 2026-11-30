@@ -37,7 +37,13 @@ func PlatformHTTPContractBundles(cfg Configuration, extensions ...func(*v1.Facto
 func OwnHTTPContractBundles(cfg Configuration) []spec.Bundle {
 	reg := v1.NewFactoryRegistry()
 	cfg.Register(reg)
-	return append([]spec.Bundle{reg.HTTPContracts()}, cfg.RouteContracts()...)
+	var baseRoutes []spec.RouteContract
+	if addOn, ok := cfg.(AddOn); ok {
+		base := v1.NewFactoryRegistry()
+		addOn.Base().Register(base)
+		baseRoutes = base.HTTPContracts().Routes
+	}
+	return append([]spec.Bundle{reg.HTTPContractsWithBase(baseRoutes)}, cfg.RouteContracts()...)
 }
 
 // HTTPArtifact is one generated frontend file, by its repository path.

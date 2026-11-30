@@ -11,6 +11,17 @@ export type CustomerOrderAutomotiveResponse = {
   "mileage": number
 }
 
+export type CustomerOrderGoodsLineAutomotiveRequest = {
+  "requestedArticle"?: string | null
+  "fitmentChecked"?: boolean | null
+}
+
+export type CustomerOrderGoodsLineAutomotiveResponse = {
+  "requestedArticle": string
+  "requestedArticleNormalized": string
+  "fitmentChecked": boolean
+}
+
 export type ItemAutomotiveRequest = {
   "brand"?: string | null
 }

@@ -123,3 +123,23 @@ test("selected lines move up and down as a block and stop at the edge", () => {
     expect(moveRows(rows, new Set(["e"]), 1)).toBeNull()
     expect(moveRows(rows, new Set(), 1)).toBeNull()
 })
+
+test("a row extension keeps an explicit clear and copies its writable cells using the form contract", () => {
+  const path = "/document/probe-receipts"
+  registerHTTPRoutes([{
+    scope: "api", method: "POST", path, request: null, requestFields: null, response: null, optionalRequest: false, extends: true,
+    requestParts: { items: ["requestedArticle", "fitmentChecked"] },
+    requestPartSchemas: { items: z.lazy(() => z.strictObject({
+      requestedArticle: z.string().nullable().optional(), fitmentChecked: z.boolean().nullable().optional(),
+    })) },
+  }])
+  const line = { lineId: "l1", productId: "p1", quantity: 2, requestedArticle: null, fitmentChecked: true, normalized: "OC90" }
+  const projected = projectFormRequest("POST", path, { date: "2026-11-30", items: [line, { productId: "p2", lineId: null }] })
+  expect(projected.items).toEqual([
+    { lineId: "l1", productId: "p1", quantity: 2, requestedArticle: null, fitmentChecked: true },
+    { productId: "p2" },
+  ])
+  const draft = { ...line, requestedArticle: "oc-90" }
+  const { rows, copied } = copyRows([draft], new Set(["l1"]), formRequestParts("POST", path).items)
+  expect(rows[1]).toEqual({ [ROW_KEY]: copied[0], productId: "p1", quantity: 2, requestedArticle: "oc-90", fitmentChecked: true })
+})

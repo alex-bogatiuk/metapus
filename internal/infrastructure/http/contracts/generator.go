@@ -240,6 +240,12 @@ func (g *generator) describe(t reflect.Type, direction Direction, inline bool) (
 	if t == reflect.TypeFor[httpvalue.OptionalID]() {
 		return g.representation("string | null", `z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable()`), nil
 	}
+	if elem, ok := httpvalue.OptionalElement(t); ok {
+		if elem.Kind() != reflect.Pointer {
+			elem = reflect.PointerTo(elem)
+		}
+		return g.describe(elem, direction, false)
+	}
 	if scalar, ok := scalarMapping(t, direction); ok {
 		validators := map[string]string{
 			"MinorUnits": "minorUnitsSchema", "number | string": "z.union([z.number().finite(), z.string()])",

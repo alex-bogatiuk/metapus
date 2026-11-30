@@ -109,3 +109,13 @@ type (
 func Extend[T core.DefinitionProvider, E any, PT ExtensibleModel[T]](addOn, group string) *Extension[T, E, PT] {
 	return v1.Extend[T, E, PT](addOn, group)
 }
+
+// PartExtension is the add-on's fields E of a document T's declared lines L.
+type PartExtension[T core.DefinitionProvider, L, E any, PT ExtensibleModel[T]] = v1.PartExtension[T, L, E, PT]
+
+// ExtendPart declares an add-on's fields E for the table part partKey of a
+// document T declared with Document. Its exported scalar fields are stored
+// in <part table>__<addOn> by line_id. Add it with Registry.RegisterExtension.
+func ExtendPart[T core.DefinitionProvider, L, E any, PT ExtensibleModel[T]](addOn, partKey string) *PartExtension[T, L, E, PT] {
+	return v1.ExtendPart[T, L, E, PT](addOn, partKey)
+}

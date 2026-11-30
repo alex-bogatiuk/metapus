@@ -27,6 +27,6 @@ func UnmarshalStrictWithOptions(data []byte, v any, options ...Options) error {
 // UnmarshalDecode reads the next value from dec into v with the options of
 // the enclosing call, e.g. inside an UnmarshalerFrom that decodes into a
 // type chosen at run time.
-func UnmarshalDecode(dec *jsontext.Decoder, v any) error {
-	return jsonv2.UnmarshalDecode(dec, v)
+func UnmarshalDecode(dec *jsontext.Decoder, v any, options ...Options) error {
+	return jsonv2.UnmarshalDecode(dec, v, options...)
 }

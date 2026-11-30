@@ -5,15 +5,17 @@ package v1
 
 import (
 	"fmt"
-	"github.com/alex-bogatiuk/metapus/internal/core/entity"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
-	"github.com/gin-gonic/gin"
+	"slices"
 	"strings"
 
+	"github.com/gin-gonic/gin"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
 )
 
@@ -219,6 +221,12 @@ func (r *FactoryRegistry) DatasetExecutors() map[string]readpolicy.DatasetExecut
 // HTTPContracts collects each registered module's wire boundary. There is no
 // separate catalog/document list in the generator.
 func (r *FactoryRegistry) HTTPContracts() spec.Bundle {
+	return r.HTTPContractsWithBase(nil)
+}
+
+// HTTPContractsWithBase supplies lower-layer routes when generating the
+// add-on's route extensions in isolation.
+func (r *FactoryRegistry) HTTPContractsWithBase(baseRoutes []spec.RouteContract) spec.Bundle {
 	var result spec.Bundle
 	add := func(provider spec.Provider) {
 		bundle := provider.HTTPContracts()
@@ -234,8 +242,8 @@ func (r *FactoryRegistry) HTTPContracts() spec.Bundle {
 	for _, registration := range r.CustomDocuments() {
 		add(registration)
 	}
-	for _, registration := range r.Extensions() {
-		add(registration)
-	}
+	extensions := groupedExtensionContracts(r.Extensions(), slices.Concat(baseRoutes, result.Routes))
+	result.Contracts = append(result.Contracts, extensions.Contracts...)
+	result.Routes = append(result.Routes, extensions.Routes...)
 	return result
 }

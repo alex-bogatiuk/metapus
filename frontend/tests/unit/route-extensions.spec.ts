@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test"
 import { z } from "zod"
 import { httpRoutes as tradeRoutes } from "../../configuration/trade/lib/generated/http-contract-routes"
 import { httpRoutes as automotiveRoutes } from "../../configuration/automotive/lib/generated/http-contract-routes"
-import { findHTTPContract, projectFormRequest, registerHTTPRoutes, validateHTTPBody } from "../../lib/http-contracts"
+import { findHTTPContract, formRequestParts, projectFormRequest, registerHTTPRoutes, validateHTTPBody } from "../../lib/http-contracts"
 import type { HTTPRouteContract } from "../../lib/http-contract-types"
 
 test.describe.configure({ mode: "serial" })
@@ -49,4 +49,48 @@ test("the merged request preserves omission and null for an add-on's reference",
   expect(projectFormRequest("PUT", path, draft)).not.toHaveProperty("brandId")
   expect(projectFormRequest("PUT", path, { ...draft, brandId: null })).toMatchObject({ brandId: null, brand: "MANN" })
   expect(() => projectFormRequest("PUT", path, { ...draft, brandId: "" })).toThrow()
+})
+
+test("document row contracts merge the base fields, writable extension fields and both response schemas", () => {
+  registerHTTPRoutes(tradeRoutes)
+  registerHTTPRoutes(automotiveRoutes)
+  const path = "/document/customer-order"
+  const contract = findHTTPContract("api", "POST", path)!
+  expect(contract.requestParts?.goods).toEqual([
+    "lineId", "itemId", "quantity", "reserve", "price", "amount", "requestedArticle", "fitmentChecked",
+  ])
+  expect(formRequestParts("POST", path).goods).toEqual(contract.requestParts?.goods)
+
+  const header = { date: "2026-11-28T10:00:00Z", customerId: "cu", warehouseId: "wh", currencyId: "rub", vin: "V" }
+  const line = { itemId: "it", quantity: 1, requestedArticle: "oc-90", fitmentChecked: true }
+  expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [line] }))).not.toThrow()
+  expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [{ ...line, extra: true }] }))).toThrow()
+  expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [{ ...line, fitmentChecked: 1 }] }))).toThrow()
+  expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [{ ...line, itemId: 1 }] }))).toThrow()
+
+  const part = { ...line, lineId: "l", lineNo: 1, reserve: 0, price: "0", amount: "0", cancelled: 0, released: 0, requestedArticleNormalized: "OC90" }
+  const doc = { ...header, id: "id", version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "", status: "open", mileage: 0 }
+  for (const route of [
+    findHTTPContract("api", "GET", path + "/id")!,
+    findHTTPContract("api", "POST", path + "/id/post")!,
+    findHTTPContract("api", "POST", path + "/id/unpost")!,
+    findHTTPContract("api", "POST", path + "/id/deletion-mark")!,
+  ]) {
+    expect(() => route.response!.parse(doc)).not.toThrow()
+    expect(() => route.response!.parse({ ...doc, goods: [part] })).not.toThrow()
+    expect(() => route.response!.parse({ ...doc, goods: [{ ...part, extra: true }] })).toThrow()
+    expect(() => route.response!.parse({ ...doc, goods: [{ ...part, requestedArticleNormalized: false }] })).toThrow()
+  }
+})
+
+test("a route extension cannot add an undeclared table part to a request or a response-only route", () => {
+  const extension = {
+    scope: "api", path: "/document/customer-order", method: "POST", request: null,
+    requestFields: null, response: null, optionalRequest: false, extends: true,
+  }
+  const schema = z.object({ extra: z.string() })
+  expect(() => registerHTTPRoutes([{ ...extension, requestParts: { missing: ["extra"] },
+    requestPartSchemas: { missing: schema } }])).toThrow("has no request part missing")
+  expect(() => registerHTTPRoutes([{ ...extension, method: "GET", path: extension.path + "/:id",
+    responsePartSchemas: { missing: schema } }])).toThrow("has no response part missing")
 })

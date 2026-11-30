@@ -54,19 +54,25 @@ type Search struct {
 // model (a struct of db-tagged fields); search, when set, is one of its
 // columns.
 func NewTable(entityName, table string, model reflect.Type, search *Search) *Table {
-	t := &Table{entityName: entityName, table: table, model: model, search: search}
+	t := newTable(entityName, table, model)
+	t.search = search
+	t.filter = postgres.ExtractFilterFieldsOf(model, t.Columns()...)
+	if search != nil {
+		if _, ok := t.filter[search.Column]; !ok {
+			panic(fmt.Sprintf("extension %s: search column %q is not a column of %v", table, search.Column, model))
+		}
+	}
+	return t
+}
+
+func newTable(entityName, table string, model reflect.Type) *Table {
+	t := &Table{entityName: entityName, table: table, model: model}
 	for _, field := range reflect.VisibleFields(model) {
 		name, _, _ := strings.Cut(field.Tag.Get("db"), ",")
 		if field.Anonymous || !field.IsExported() || name == "" || name == "-" {
 			continue
 		}
 		t.columns = append(t.columns, column{name: name, index: field.Index})
-	}
-	t.filter = postgres.ExtractFilterFieldsOf(model, t.Columns()...)
-	if search != nil {
-		if _, ok := t.filter[search.Column]; !ok {
-			panic(fmt.Sprintf("extension %s: search column %q is not a column of %v", table, search.Column, model))
-		}
 	}
 	return t
 }
@@ -119,10 +125,14 @@ func (t *Table) Write(ctx context.Context, entityID id.ID, value any) error {
 	return nil
 }
 
+func (t *Table) uniqueError(err error, field string) error {
+	return apperror.NewConflict("Значение уже занято другим элементом").WithDetail("field", field).WithCause(err)
+}
+
 func (t *Table) writeError(err error) error {
 	for _, c := range t.columns {
 		if postgres.UniqueViolationOn(err, c.name) {
-			return apperror.NewConflict("Значение уже занято другим элементом").WithDetail("field", c.name).WithCause(err)
+			return t.uniqueError(err, c.name)
 		}
 	}
 	var pgErr *pgconn.PgError
@@ -158,7 +168,11 @@ func (t *Table) Load(ctx context.Context, ids []id.ID) (map[id.ID]any, error) {
 		return result, nil
 	}
 	sql := fmt.Sprintf("SELECT id, %s FROM %s WHERE id = ANY($1)", strings.Join(t.Columns(), ", "), t.table)
-	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, sql, ids)
+	return t.load(ctx, sql, ids, result)
+}
+
+func (t *Table) load(ctx context.Context, sql string, arg any, result map[id.ID]any) (map[id.ID]any, error) {
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, sql, arg)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", t.table, err)
 	}

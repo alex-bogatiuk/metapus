@@ -23,7 +23,12 @@ var ItemExtension = registry.Extend[item.Item, item_automotive.ItemAutomotive](N
 var CustomerOrderExtension = registry.Extend[customer_order.CustomerOrder, customer_order_automotive.CustomerOrderAutomotive](Name, Group).
 	Search("vin", customer_order_automotive.NormalizeVIN)
 
+// CustomerOrderGoodsExtension records the requested article and fitment on each goods line.
+var CustomerOrderGoodsExtension = registry.ExtendPart[customer_order.CustomerOrder, customer_order.GoodsLine, customer_order_automotive.GoodsLineAutomotive](Name, "goods").
+	OnWriteLine(customer_order_automotive.BeforeWriteLine)
+
 func register(reg *registry.Registry) {
 	reg.RegisterExtension(ItemExtension)
 	reg.RegisterExtension(CustomerOrderExtension)
+	reg.RegisterExtension(CustomerOrderGoodsExtension)
 }

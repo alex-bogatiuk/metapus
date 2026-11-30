@@ -809,9 +809,6 @@ func scaffoldEntity(t *testing.T, tenant *testsupport.SecurityTenant, name, kind
 
 func extensionTenant(t *testing.T) *testsupport.SecurityTenant {
 	t.Helper()
-	if adminDSN := os.Getenv("METAPUS_TEST_ADMIN_DSN"); os.Getenv("METAPUS_TEST_DATABASE_DSN") == "" && adminDSN != "" {
-		t.Setenv("METAPUS_TEST_DATABASE_DSN", adminDSN)
-	}
 	return testsupport.NewSecurityTenants(t)[0]
 }
 
