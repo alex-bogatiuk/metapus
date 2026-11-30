@@ -47,6 +47,7 @@ for c in jsonl(os.path.join(task_dir, "cost.jsonl")):
 line = {
     "ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
     "task": task,
+    "architect": state.get("architect") or "neon",
     "status": state.get("status"),
     "design_rounds": state.get("design_round"),
     "review_cycles": state.get("review_cycle"),

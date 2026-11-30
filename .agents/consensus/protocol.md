@@ -7,14 +7,25 @@
 | Роль | Модель | Чем запускается | Права |
 |---|---|---|---|
 | **Главный архитектор (Lead)** | Claude Opus 5.5, high | сессия Claude Code | пишет спецификацию, ведёт цикл, последнее слово |
-| **Архитектор ERP-систем (Neon)** | `gemini-4-neon-xhigh` | `bin/neon` (`agy`, режим `plan`) | только чтение кода и веба, правок не делает |
+| **Архитектор ERP-систем (Neon)** — вариант `consensus` | `gemini-4-neon-xhigh` | `bin/neon` (`agy`, режим `plan`) | только чтение кода и веба, правок не делает |
+| **Архитектор ERP-систем (Astra)** — вариант `consensus-gpt` | `gpt-6.2-astra`, xhigh | `bin/astra` (`codex exec`, `read-only`) | только чтение кода и веба, правок не делает |
 | **Исполнитель (Sol)** | `gpt-6.2-sol`, xhigh | `bin/sol` (`codex exec`, `workspace-write`) | правит рабочее дерево, не коммитит |
 
-Описание характера и обязанностей каждой роли — в `roles/`.
+Описание характера и обязанностей каждой роли — в `roles/`; у Neon и Astra одна роль, `roles/architect.md`.
 
-**Субагенты запрещены** и Neon, и Sol: работа идёт последовательно, скорость не цель.
+### Варианты
+
+| Вариант | Скилл | Архитектор ERP | Вендоры |
+|---|---|---|---|
+| три вендора | `consensus` | Neon (Google) | Anthropic, Google, OpenAI |
+| два вендора | `consensus-gpt` | Astra (OpenAI) | Anthropic, OpenAI |
+
+Вариант выбирается при создании задачи и записывается в `state.json` (`"architect": "neon"` или `"astra"`); до конца задачи он не меняется. Архитектора Lead вызывает через `bin/architect`, который по этому полю запускает `bin/neon` или `bin/astra` с одним и тем же контрактом. Строка задачи в `tasks/summary.jsonl` несёт поле `architect`, чтобы варианты можно было сравнить. В остальном тексте «Neon» — архитектор ERP задачи, в варианте `consensus-gpt` это Astra.
+
+**Субагенты запрещены** и архитектору ERP, и Sol: работа идёт последовательно, скорость не цель.
 - Sol: `bin/sol` запускает Codex с `agents.enabled=false` (инструментов `spawn_agent` и других `collaboration.*` у модели нет) и выключенными фичами `multi_agent`, `multi_agent_v2`. Одних фич мало: с ними субагент всё равно запускался.
 - Neon: `bin/neon` ставит `METAPUS_CONSENSUS=1`, и хук `.agents/hooks.json` отвечает `deny` на `invoke_subagent`, `define_subagent`, `manage_subagents`, `send_message`. Каждая попытка пишется в `logs/blocked-subagents.jsonl`. Без переменной хук ничего не запрещает, поэтому обычная работа в Antigravity с этим репозиторием не меняется.
+- Astra: `bin/astra` запускает Codex так же, как Sol (`agents.enabled=false`, без `multi_agent*`), и ещё с `--ignore-user-config`: без MCP, плагинов и computer use из `~/.codex/config.toml`. Песочница `read-only` — запись на диск не проходит; веб-поиск включён. Codex требует строгую JSON-схему ответа, поэтому `bin/strict_schema.py` делает необязательные поля обязательными с `null`, а `bin/astra` выбрасывает `null` из ответа: схемы в `schemas/` общие для обоих архитекторов.
 
 ## Задача
 
@@ -34,7 +45,8 @@
 | `diff-rN.patch` | `bin/snapshot` | diff цикла N от `HEAD`, который смотрят архитекторы |
 | `diff-rN-delta.patch` | `bin/snapshot` | только то, что изменилось с цикла N−1 |
 | `tree-rN` | `bin/snapshot` | git-дерево рабочего дерева цикла N, база для следующей дельты |
-| `cost.jsonl` | `bin/neon`, `bin/sol` | токены и время каждого вызова |
+| `<архитектор>-design-N.json`, `<архитектор>-review-N.json` | `bin/architect` | ответы архитектора ERP по схеме, например `astra-design-1.json` |
+| `cost.jsonl` | `bin/neon`, `bin/astra`, `bin/sol` | токены и время каждого вызова |
 | `review-rN.md` | Lead | замечания обоих архитекторов и решение по циклу N |
 
 ## Этап 1. Проектирование
@@ -82,8 +94,8 @@
 | Поле | Значения |
 |---|---|
 | `stage` | `design`, `gates`, `review` |
-| `author` | `lead`, `neon`, `gates` — кто записал первым |
-| `found_by` | ревью: кто нашёл независимо — `["neon"]`, `["lead","neon"]` |
+| `author` | `lead`, `neon`, `astra`, `gates` — кто записал первым |
+| `found_by` | ревью: кто нашёл независимо — `["neon"]`, `["lead","astra"]` |
 | `missed_by` | ревью: кто из независимых ревьюеров замечание не нашёл, если Lead его принял — `["lead"]` или `[]` |
 | `severity` | `blocker`, `major`, `minor`, `nit` |
 | `category` | `architecture`, `correctness`, `domain`, `tests`, `performance`, `security`, `naming`, `docs`, `scope` |
@@ -104,3 +116,4 @@
 | Циклы доработки после ревью | 3 | `escalated`, к пользователю |
 | Возвраты от gates подряд | 3 | `escalated` |
 | Лимит подписки Sol | — | продолжение той же сессии после сброса (`sol.retry-at`) |
+| Лимит подписки Astra (общий с Sol) | — | тот же вызов после сброса (`astra.retry-at`) |

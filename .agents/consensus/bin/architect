@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Архитектор ERP-систем задачи: Neon (consensus) или Astra (consensus-gpt).
+#
+#   architect <task-dir> <thread> <call> <prompt-file> <schema-file>
+#
+# Кто это — поле "architect" в <task-dir>/state.json ("neon" по умолчанию):
+# вариант выбирается при создании задачи и до конца не меняется. Ответ —
+# <task-dir>/<architect>-<call>.json, например astra-design-1.json.
+set -euo pipefail
+
+task_dir=${1:?task dir}; thread=${2:?thread}; call=${3:?call}
+prompt_file=${4:?prompt file}; schema=${5:?schema file}
+here=$(cd "$(dirname "$0")" && pwd)
+
+arch=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("architect") or "neon")' \
+  "$task_dir/state.json")
+case $arch in
+  neon|astra) ;;
+  *) echo "architect: unknown architect '$arch' in $task_dir/state.json" >&2; exit 2 ;;
+esac
+exec "$here/$arch" "$task_dir" "$thread" "$arch-$call" "$prompt_file" "$schema"

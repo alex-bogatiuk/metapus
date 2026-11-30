@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Astra — архитектор ERP-систем в варианте consensus-gpt (Codex CLI, gpt-6.2-astra xhigh).
+#
+#   astra <task-dir> <thread> <out-name> <prompt-file> <schema-file>
+#
+# Тот же контракт, что у bin/neon. <thread> — нить разговора: design,
+# review-r1 …; первый вызов нити начинает сессию Codex (роль + промпт) и
+# сохраняет её id в <task-dir>/astra.<thread>.session, следующие продолжают её.
+# Ответ (JSON по схеме) — <task-dir>/<out-name>.json, события Codex —
+# <task-dir>/logs/<out-name>.codex.jsonl. Токены и время — в cost.jsonl.
+#
+# Только чтение: песочница read-only, правки и команды с записью не проходят.
+# --ignore-user-config убирает MCP, плагины и computer use из
+# ~/.codex/config.toml: у архитектора остаются shell для чтения и веб-поиск.
+# Субагенты выключены так же, как у Sol: agents.enabled=false плюс флаги
+# multi_agent*.
+#
+# Код выхода 75 — лимит подписки Codex (общий с Sol): время сброса в
+# <task-dir>/astra.retry-at; повтор — тот же вызов после `wait-until`.
+set -euo pipefail
+
+task_dir=${1:?task dir}; thread=${2:?thread}; out_name=${3:?out name}
+prompt_file=${4:?prompt file}; schema=${5:?schema file}
+here=$(cd "$(dirname "$0")" && pwd); source "$here/lib.sh"
+root=$(git -C "$here" rev-parse --show-toplevel)
+codex=${CODEX_BIN:-$HOME/.local/bin/codex}
+role="$root/.agents/consensus/roles/architect.md"
+mkdir -p "$task_dir/logs"
+[[ -r $role ]] || { echo "$(basename "$0"): no role file $role" >&2; exit 2; }
+
+events="$task_dir/logs/$out_name.codex.jsonl"
+last="$task_dir/logs/$out_name.last.json"
+out="$task_dir/$out_name.json"
+session_file="$task_dir/astra.$thread.session"
+strict="$task_dir/logs/$(basename "$schema" .json).strict.json"
+python3 "$here/strict_schema.py" "$schema" >"$strict"
+
+common=(
+  --ignore-user-config
+  -m "${ASTRA_MODEL:-gpt-6.2-astra}"
+  -c "model_reasoning_effort=\"${ASTRA_EFFORT:-xhigh}\""
+  -c 'sandbox_mode="read-only"'
+  -c 'web_search="live"'
+  -c 'agents.enabled=false'
+  --disable multi_agent
+  --disable multi_agent_v2
+  --output-schema "$strict"
+  --json
+  -o "$last"
+)
+
+cd "$root"
+rm -f "$task_dir/astra.retry-at" "$last"
+started=$SECONDS
+set +e
+if [[ -s "$session_file" ]]; then
+  "$codex" exec resume "${common[@]}" "$(cat "$session_file")" - <"$prompt_file" >"$events"
+else
+  { cat "$role"; printf '\n\n---\n\n'; cat "$prompt_file"; } |
+    "$codex" exec -C "$root" "${common[@]}" - >"$events"
+fi
+code=$?
+set -e
+
+set +e
+python3 "$here/codex_result.py" "$events" "$session_file" "$task_dir" astra "$out_name" \
+  "$((SECONDS - started))" "$task_dir/astra.retry-at" "$consensus_tempfail"
+result=$?
+set -e
+if (( result != 0 )); then exit "$result"; fi
+if (( code != 0 )); then echo "astra: codex exited $code; see $events" >&2; exit "$code"; fi
+
+# null — это необязательное поле исходной схемы, которого в ответе нет.
+python3 - "$last" "$out" "$events" <<'PY'
+import json, sys
+last, out, events = sys.argv[1:]
+try:
+    d = json.load(open(last))
+except (OSError, ValueError):
+    sys.exit(f"astra: the last message is not JSON; see {events}")
+
+def drop_nulls(v):
+    if isinstance(v, dict):
+        return {k: drop_nulls(x) for k, x in v.items() if x is not None}
+    if isinstance(v, list):
+        return [drop_nulls(x) for x in v]
+    return v
+
+json.dump(drop_nulls(d), open(out, "w"), ensure_ascii=False, indent=2)
+usage = {}
+for line in open(events):
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        continue
+    if ev.get("type") == "turn.completed":
+        usage = ev.get("usage") or {}
+print(f"{out}  input={usage.get('input_tokens')} cached={usage.get('cached_input_tokens')} "
+      f"output={usage.get('output_tokens')}")
+PY

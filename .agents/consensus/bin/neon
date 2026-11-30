@@ -15,11 +15,12 @@ set -euo pipefail
 
 task_dir=${1:?task dir}; thread=${2:?thread}; out_name=${3:?out name}
 prompt_file=${4:?prompt file}; schema=${5:?schema file}
-here=$(dirname "$0"); source "$here/lib.sh"
+here=$(cd "$(dirname "$0")" && pwd); source "$here/lib.sh"
 root=$(git -C "$here" rev-parse --show-toplevel)
 agy=${AGY_BIN:-$HOME/.local/bin/agy}
-role="$root/.agents/consensus/roles/neon.md"
+role="$root/.agents/consensus/roles/architect.md"
 mkdir -p "$task_dir/logs"
+[[ -r $role ]] || { echo "$(basename "$0"): no role file $role" >&2; exit 2; }
 
 raw="$task_dir/logs/$out_name.agy.json"
 out="$task_dir/$out_name.json"
