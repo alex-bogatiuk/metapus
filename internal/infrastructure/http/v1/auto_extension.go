@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/document_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/extension_repo"
@@ -66,9 +69,13 @@ type extensionSpec struct {
 // extensionField is one field of an extension.
 type extensionField struct {
 	name, json, column string
+	refKey             string
+	display            string // Go name of the reference display in the response
 	field              reflect.StructField
 	readOnly           bool
 }
+
+func (f extensionField) displayJSON() string { return strings.TrimSuffix(f.json, "Id") }
 
 // table is the extension's table: <entity table>__<add-on>.
 func (s *extensionSpec) table() string { return s.target.Table + "__" + s.owner }
@@ -128,8 +135,8 @@ func deriveExtensionSpec(owner, group string, target entity.Definition, model re
 		if snakeCase(jsonName) != column {
 			return nil, fmt.Errorf("extension %v: field %s: column %q must be the json name %q in snake case", model, f.Name, column, jsonName)
 		}
-		if autoRefKey(f) != "" {
-			return nil, fmt.Errorf("extension %v: reference field %s: references in extensions come later", model, f.Name)
+		if slices.Contains(strings.Split(f.Tag.Get("binding"), ","), "required") {
+			return nil, fmt.Errorf("extension %v: field %s: binding required is not allowed; check required fields in Validate or OnWrite", model, f.Name)
 		}
 		if calcTag(f) != "" {
 			return nil, fmt.Errorf("extension %v: calculated field %s: an extension computes its fields in its OnWrite hook", model, f.Name)
@@ -138,12 +145,47 @@ func deriveExtensionSpec(owner, group string, target entity.Definition, model re
 			return nil, fmt.Errorf("extension %v: json name %q of %s is already used by %s", model, jsonName, f.Name, other)
 		}
 		names[jsonName] = f.Name
-		s.fields = append(s.fields, extensionField{name: f.Name, json: jsonName, column: column, field: f, readOnly: autoReadOnly(f)})
+		field := extensionField{name: f.Name, json: jsonName, column: column, field: f, readOnly: autoReadOnly(f), refKey: autoRefKey(f)}
+		if err := field.checkReference(); err != nil {
+			return nil, fmt.Errorf("extension %v: field %s: %w", model, f.Name, err)
+		}
+		if field.refKey != "" {
+			displayJSON := field.displayJSON()
+			if other, taken := names[displayJSON]; taken {
+				return nil, fmt.Errorf("extension %v: reference display %q of %s is already used by %s", model, displayJSON, f.Name, other)
+			}
+			names[displayJSON] = f.Name
+			field.display = f.Name + "_Display"
+			for {
+				if _, taken := model.FieldByName(field.display); !taken {
+					break
+				}
+				field.display += "_"
+			}
+		}
+		s.fields = append(s.fields, field)
 	}
 	if len(s.fields) == 0 {
 		return nil, fmt.Errorf("extension %v declares no fields", model)
 	}
 	return s, nil
+}
+
+func (f extensionField) checkReference() error {
+	isPointer := f.field.Type == reflect.TypeFor[*id.ID]()
+	if f.refKey == "" {
+		if isPointer || f.field.Type == reflect.TypeFor[id.ID]() {
+			return fmt.Errorf("an ID field must declare meta:\"ref:<catalog>\"")
+		}
+		return nil
+	}
+	if !isPointer {
+		return fmt.Errorf("a reference must use *id.ID")
+	}
+	if !strings.HasSuffix(f.json, "Id") || f.json == "Id" {
+		return fmt.Errorf("a reference json name must end in Id and have a prefix")
+	}
+	return nil
 }
 
 // snakeCase is the column of a json name, as the frontend's filters and
@@ -183,6 +225,9 @@ func (s *extensionSpec) checkTarget(shape *autoShape) error {
 		if columns[f.column] {
 			return fmt.Errorf("extension %s of %s: column %q is already a column of the %s", s.owner, s.target.Key, f.column, s.target.Kind)
 		}
+		if f.refKey != "" && jsonNames[f.displayJSON()] {
+			return fmt.Errorf("extension %s of %s: reference display %q is already a field of the %s", s.owner, s.target.Key, f.displayJSON(), s.target.Kind)
+		}
 	}
 	return nil
 }
@@ -218,6 +263,7 @@ func (s *extensionSpec) metadataFields() []metadata.FieldDef {
 	inspected := metadata.Inspect(reflect.New(s.model).Elem().Interface(), s.model.Name(), kind)
 	fields := make([]metadata.FieldDef, 0, len(inspected.Fields))
 	for _, f := range inspected.Fields {
+		f.Extension = &metadata.ExtensionColumn{Table: s.table(), Column: f.DBColumn}
 		f.DBColumn = ""
 		if f.Group == "" {
 			f.Group = s.group
@@ -229,7 +275,7 @@ func (s *extensionSpec) metadataFields() []metadata.FieldDef {
 
 // requestType is the extension's part of a create or update body: every
 // writable field optional, so an update that omits one keeps it.
-func (s *extensionSpec) requestType(wire func(extensionField) string) reflect.Type {
+func (s *extensionSpec) requestType(wire func(string) string) reflect.Type {
 	var fields []reflect.StructField
 	for _, f := range s.fields {
 		if f.readOnly {
@@ -239,20 +285,31 @@ func (s *extensionSpec) requestType(wire func(extensionField) string) reflect.Ty
 		if b := f.field.Tag.Get("binding"); b != "" {
 			tag += ` binding:"` + b + `"`
 		}
-		fields = append(fields, reflect.StructField{Name: wire(f), Type: optional(f.field.Type), Tag: reflect.StructTag(tag)})
+		t := optional(f.field.Type)
+		if f.refKey != "" {
+			t = reflect.TypeFor[httpvalue.OptionalID]()
+		}
+		fields = append(fields, reflect.StructField{Name: wire(f.name), Type: t, Tag: reflect.StructTag(tag)})
 	}
 	return reflect.StructOf(fields)
 }
 
 // responseType is the extension's part of a response: every field.
-func (s *extensionSpec) responseType(wire func(extensionField) string) reflect.Type {
+func (s *extensionSpec) responseType(wire func(string) string) reflect.Type {
 	fields := make([]reflect.StructField, 0, len(s.fields))
 	for _, f := range s.fields {
 		tag := `json:"` + f.json
-		if _, options, ok := strings.Cut(f.field.Tag.Get("json"), ","); ok {
+		if f.refKey != "" {
+			tag += ",omitempty"
+			fields = append(fields, reflect.StructField{
+				Name: wire(f.display),
+				Type: reflect.TypeFor[*postgres.RefDisplay](),
+				Tag:  reflect.StructTag(`json:"` + f.displayJSON() + `,omitempty"`),
+			})
+		} else if _, options, ok := strings.Cut(f.field.Tag.Get("json"), ","); ok {
 			tag += "," + options
 		}
-		fields = append(fields, reflect.StructField{Name: wire(f), Type: f.field.Type, Tag: reflect.StructTag(tag + `"`)})
+		fields = append(fields, reflect.StructField{Name: wire(f.name), Type: f.field.Type, Tag: reflect.StructTag(tag + `"`)})
 	}
 	return reflect.StructOf(fields)
 }
@@ -265,7 +322,7 @@ func optional(t reflect.Type) reflect.Type {
 	return reflect.PointerTo(t)
 }
 
-func ownName(f extensionField) string { return f.name }
+func ownName(name string) string { return name }
 
 // HTTPContracts of an extension are its parts of the entity's create,
 // update and read bodies, <Entity><AddOn>Request and Response, and the
@@ -501,6 +558,12 @@ func (r *FactoryRegistry) RegisterExtension(ext ExtensionRegistration) {
 					if f.json == g.json || f.column == g.column {
 						panic(fmt.Sprintf("extension %s of %s: field %s is already declared by %s", s.owner, s.target.Key, f.json, other.owner))
 					}
+					switch {
+					case f.refKey != "" && (f.displayJSON() == g.json || g.refKey != "" && f.displayJSON() == g.displayJSON()):
+						panic(fmt.Sprintf("extension %s of %s: reference display %q is already declared by %s", s.owner, s.target.Key, f.displayJSON(), other.owner))
+					case g.refKey != "" && f.json == g.displayJSON():
+						panic(fmt.Sprintf("extension %s of %s: field %q is a reference display of %s", s.owner, s.target.Key, f.json, other.owner))
+					}
 				}
 			}
 		}
@@ -613,7 +676,7 @@ type autoExtension struct {
 	index int
 }
 
-func (e autoExtension) wire(f extensionField) string { return fmt.Sprintf("Ext%d_%s", e.index, f.name) }
+func (e autoExtension) wire(name string) string { return fmt.Sprintf("Ext%d_%s", e.index, name) }
 
 // extendAutoShape is the shape of a catalog or a document with its
 // extensions: its request and response types with the extensions' fields
@@ -632,6 +695,7 @@ func extendAutoShape(base *autoShape, specs []*extensionSpec) *autoShape {
 	}
 	create, update, read := fieldsOf(base.create), fieldsOf(base.update), fieldsOf(base.read)
 	shape.extensions = nil
+	shape.refs = slices.Clone(base.refs)
 	for i, s := range specs {
 		ext := autoExtension{spec: s, index: i}
 		shape.extensions = append(shape.extensions, ext)
@@ -639,6 +703,13 @@ func extendAutoShape(base *autoShape, specs []*extensionSpec) *autoShape {
 		create = append(create, request...)
 		update = append(update, request...)
 		read = append(read, fieldsOf(s.responseType(ext.wire))...)
+		for _, f := range s.fields {
+			if f.refKey != "" {
+				shape.refs = append(shape.refs, autoRef{
+					field: f.name, display: ext.wire(f.display), key: f.refKey, extension: s,
+				})
+			}
+		}
 	}
 	shape.create, shape.update, shape.read = reflect.StructOf(create), reflect.StructOf(update), reflect.StructOf(read)
 	return &shape
@@ -653,8 +724,17 @@ func (s *autoShape) applyExtensions(request reflect.Value, model any) {
 			if f.readOnly {
 				continue
 			}
-			in := request.FieldByName(ext.wire(f))
-			if !in.IsValid() || in.IsNil() {
+			in := request.FieldByName(ext.wire(f.name))
+			if !in.IsValid() {
+				continue
+			}
+			if f.refKey != "" {
+				if change := in.Interface().(httpvalue.OptionalID); change.Set {
+					value.FieldByName(f.name).Set(reflect.ValueOf(change.Value))
+				}
+				continue
+			}
+			if in.IsNil() {
 				continue
 			}
 			if in.Type() == f.field.Type {
@@ -675,25 +755,7 @@ func (s *autoShape) respondExtensions(model any, out reflect.Value) {
 			continue
 		}
 		for _, f := range ext.spec.fields {
-			out.FieldByName(ext.wire(f)).Set(value.FieldByName(f.name))
-		}
-	}
-}
-
-// labelExtensionImports names the import fields of the extensions by their
-// labels, as the catalog's own fields are named.
-func labelExtensionImports[T entity.DefinitionProvider, PT catalogModel[T]](im *importer[T, PT], shape *autoShape) {
-	labels := map[string]string{}
-	for _, ext := range shape.extensions {
-		for _, f := range ext.spec.fields {
-			if label := autoMetaValue(f.field, "label"); label != "" {
-				labels[ext.wire(f)] = label
-			}
-		}
-	}
-	for i, f := range im.fields {
-		if label, ok := labels[f.field.Name]; ok {
-			im.fields[i].label = label
+			out.FieldByName(ext.wire(f.name)).Set(value.FieldByName(f.name))
 		}
 	}
 }

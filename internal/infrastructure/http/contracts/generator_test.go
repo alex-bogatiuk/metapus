@@ -70,6 +70,19 @@ func TestByteCollectionsMatchHTTPCodec(t *testing.T) {
 	require.Contains(t, string(output), `"array": z.string()`)
 }
 
+func TestOptionalIDContract(t *testing.T) {
+	type request struct {
+		BrandID httpvalue.OptionalID `json:"brandId,omitempty"`
+	}
+	contracts := []Contract{Request[request]("BrandRequest")}
+	output, err := Generate(contracts)
+	require.NoError(t, err)
+	require.Contains(t, string(output), `"brandId"?: string | null`)
+	schemas, err := GenerateSchemas(contracts)
+	require.NoError(t, err)
+	require.Contains(t, string(schemas), `"brandId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional()`)
+}
+
 type customWire struct{ Internal string }
 
 func (customWire) MarshalJSON() ([]byte, error) { return []byte(`"custom"`), nil }

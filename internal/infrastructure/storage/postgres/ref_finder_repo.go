@@ -37,6 +37,7 @@ type refFieldSpec struct {
 	isTypedRef  bool   // true = TypedRef (ref_type + ref_id), false = FK (xxx_id)
 	dbColumn    string // DB column name for FK references (e.g. "counterparty_id")
 	isTablePart bool   // true when field lives in a lines table (PK = line_id, parent = document_id)
+	isExtension bool   // true when the table belongs to the owner and shares its id
 	entityDef   metadata.EntityDef
 }
 
@@ -267,10 +268,9 @@ func (r *RefFinderRepo) buildRefSpecs(targetEntityName string) []refFieldSpec {
 			continue
 		}
 
-		// Within the target's own table only the hierarchy parent refers to
-		// the same entity; other self-typed fields would match by name only.
-		if def.Name == targetEntityName {
-			for _, field := range def.Fields {
+		for _, field := range def.Fields {
+			// Within the target's main table only the hierarchy is scanned for self-references.
+			if def.Name == targetEntityName && field.Extension == nil {
 				if field.Type == metadata.TypeReference && field.ReferenceType == "parent" {
 					specs = append(specs, refFieldSpec{
 						tableName: tableName,
@@ -279,15 +279,14 @@ func (r *RefFinderRepo) buildRefSpecs(targetEntityName string) []refFieldSpec {
 						entityDef: def,
 					})
 				}
+				continue
 			}
-			continue
-		}
-
-		// Scan header fields
-		for _, field := range def.Fields {
 			if spec := r.fieldToSpec(field, tableName, "", def, targetEntityName); spec != nil {
 				specs = append(specs, *spec)
 			}
+		}
+		if def.Name == targetEntityName {
+			continue
 		}
 
 		// Only declared SQL parts are scanned; derived collections have no table.
@@ -327,13 +326,13 @@ func (r *RefFinderRepo) fieldToSpec(
 	case metadata.TypeReference:
 		// FK reference — check if the reference type matches target
 		if field.ReferenceType != "" && r.refTypeMatchesEntity(field.ReferenceType, targetEntityName) {
-			return &refFieldSpec{
-				tableName:  tableName,
-				fieldName:  fieldPrefix + field.Name,
-				isTypedRef: false,
-				dbColumn:   referenceColumn(field),
-				entityDef:  entityDef,
+			spec := &refFieldSpec{tableName: tableName, fieldName: fieldPrefix + field.Name, entityDef: entityDef}
+			if ext := field.Extension; ext != nil {
+				spec.tableName, spec.dbColumn, spec.isExtension = ext.Table, ext.Column, true
+			} else {
+				spec.dbColumn = referenceColumn(field)
 			}
+			return spec
 		}
 	}
 
@@ -344,17 +343,13 @@ func (r *RefFinderRepo) fieldToSpec(
 // Handles both single-word ("merchant" ↔ "Merchant" via EqualFold) and
 // multi-word ("crypto_invoice" ↔ "CryptoInvoice" via registry Key→Name lookup).
 func (r *RefFinderRepo) refTypeMatchesEntity(refType, targetEntityName string) bool {
-	// Direct case-insensitive match (single-word entities)
-	if strings.EqualFold(refType, targetEntityName) {
-		return true
+	if def, ok := r.registry.Get(refType); ok && def.Key == refType {
+		return def.Name == targetEntityName
 	}
-	// Registry lookup: snake_case ref tag → entity Key → entity Name
-	for _, def := range r.registry.List() {
-		if def.Key == refType && def.Name == targetEntityName {
-			return true
-		}
+	if name, ok := r.registry.GetEntityByRefType(refType); ok {
+		return name == targetEntityName
 	}
-	return false
+	return strings.EqualFold(refType, targetEntityName)
 }
 
 // buildFindQuery builds the SQL query for finding references to the target.

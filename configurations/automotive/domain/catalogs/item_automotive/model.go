@@ -3,9 +3,8 @@
 // normalized article, by which the shop finds a part whatever way a
 // supplier writes it (OC-90, OC 90, oc90).
 //
-// The brand is a string for now: the brand catalog (part_brand) with its
-// synonyms and quality classes comes with references in extensions. The
-// base's string Manufacturer stays for the items outside the auto business.
+// The brand stays a string until the brand catalog (part_brand) is introduced.
+// The base's string Manufacturer stays for items outside the auto business.
 package item_automotive
 
 import (

@@ -130,7 +130,22 @@ func (t *Table) writeError(err error) error {
 		return apperror.NewValidation("Значение не подходит").WithCause(err)
 	}
 	if postgres.IsForeignKeyViolation(err) {
-		return apperror.NewBusinessRule("INVALID_REFERENCE", "Связанный элемент удален. Выберите другой.").WithCause(err)
+		invalid := apperror.NewBusinessRule("INVALID_REFERENCE", "Связанный элемент удален. Выберите другой.").WithCause(err)
+		var fkErr *pgconn.PgError
+		if !errors.As(err, &fkErr) || fkErr == nil {
+			return invalid
+		}
+		conventionalName := postgres.ExtractForeignKeyField(err, t.table)
+		// PostgreSQL's detail carries the referencing column even for a named FK.
+		_, detail, _ := strings.Cut(fkErr.Detail, "(")
+		columnName, _, foundColumn := strings.Cut(detail, ")=")
+		for _, c := range t.columns {
+			jsonName, _, _ := strings.Cut(t.model.FieldByIndex(c.index).Tag.Get("json"), ",")
+			if (foundColumn && c.name == columnName) || (!foundColumn && jsonName == conventionalName) {
+				return invalid.WithDetail("field", jsonName)
+			}
+		}
+		return invalid
 	}
 	return fmt.Errorf("write %s: %w", t.table, err)
 }
@@ -237,12 +252,6 @@ func (t *Table) Attach(ctx context.Context, items ...any) error {
 		target.into.ExtensionValues().Put(value)
 	}
 	return nil
-}
-
-// reference lets a list filter reach the extension's columns as a table one
-// to one with the entity's.
-func (t *Table) reference() filterPkg.ReferenceFieldInfo {
-	return filterPkg.ReferenceFieldInfo{TableName: t.table, ForeignKey: "id", Fields: t.filter}
 }
 
 // searchCondition finds the entities of parent whose search column starts

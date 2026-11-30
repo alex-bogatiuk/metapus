@@ -25,6 +25,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
@@ -69,8 +70,14 @@ type importer[T entity.DefinitionProvider, PT catalogModel[T]] struct {
 	fields  []importField
 }
 
-func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Definition, shape *autoShape, service *domain.CatalogService[PT], tables map[string]string) *importer[T, PT] {
+func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Definition, shape *autoShape, service *domain.CatalogService[PT], known map[string]entity.Definition) *importer[T, PT] {
 	model := reflect.TypeFor[T]()
+	extensionFields := map[string]extensionField{}
+	for _, ext := range shape.extensions {
+		for _, f := range ext.spec.fields {
+			extensionFields[ext.wire(f.name)] = f
+		}
+	}
 	im := &importer[T, PT]{def: def, shape: shape, service: service}
 	for i := range shape.create.NumField() {
 		f := shape.create.Field(i)
@@ -84,7 +91,15 @@ func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Def
 				field.label = label
 			}
 			if key := autoRefKey(original); key != "" {
-				field.refKey, field.refTable = key, tables[key]
+				field.refKey, field.refTable = key, known[key].Table
+			}
+		} else if ext, ok := extensionFields[f.Name]; ok {
+			if label := autoMetaValue(ext.field, "label"); label != "" {
+				field.label = label
+			}
+			if ext.refKey != "" {
+				target := known[ext.refKey]
+				field.refKey, field.refTable = target.Key, target.Table
 			}
 		}
 		switch f.Name {
@@ -344,6 +359,17 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
 // of an item of the referenced catalog.
 func (im *importer[T, PT]) convert(ctx context.Context, f importField, text string, refs map[string]id.ID) (reflect.Value, error) {
 	t := f.field.Type
+	if t == reflect.TypeFor[httpvalue.OptionalID]() {
+		change := httpvalue.OptionalID{Set: true}
+		if text != "" {
+			found, err := lookupReference(ctx, f.refKey, f.refTable, text, f.parent, refs)
+			if err != nil {
+				return reflect.Value{}, err
+			}
+			change.Value = &found
+		}
+		return reflect.ValueOf(change), nil
+	}
 	pointer := t.Kind() == reflect.Pointer
 	base := t
 	if pointer {

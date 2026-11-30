@@ -262,6 +262,15 @@ type FieldDef struct {
 	// Group places the field in a named group of the generic form, overriding
 	// its automatic layout. Set via meta:"group:<title>".
 	Group string `json:"group,omitempty"`
+
+	// Extension is set for fields stored outside the entity's own table.
+	Extension *ExtensionColumn `json:"-"`
+}
+
+// ExtensionColumn identifies a column in an add-on's one-to-one table.
+type ExtensionColumn struct {
+	Table  string
+	Column string
 }
 
 // FilterFieldMeta is a flat, frontend-compatible representation of a filterable field.
@@ -333,7 +342,7 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 		if f.Type == TypeReference && d.RefEndpoints != nil {
 			meta.RefEndpoint = d.RefEndpoints[f.ReferenceType]
 			// Eagerly inline ref entity fields
-			if reg != nil {
+			if reg != nil && f.Extension == nil {
 				meta.enrichRefFields(f.ReferenceType, reg)
 			}
 		}
@@ -384,7 +393,7 @@ func (m *FilterFieldMeta) enrichRefFields(refType string, reg *Registry) {
 	m.RefEntityName = entityName
 	refFields := make([]FilterFieldMeta, 0)
 	for _, f := range refDef.Fields {
-		if skipFilterFields[f.Name] || f.WriteOnly {
+		if skipFilterFields[f.Name] || f.WriteOnly || f.Extension != nil {
 			continue
 		}
 		// Only include scalar fields (not references — no recursive nesting)

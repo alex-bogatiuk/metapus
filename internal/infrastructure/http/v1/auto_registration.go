@@ -160,8 +160,7 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 		NewCreateDTO: func() AutoCreate[T] { return AutoCreate[T]{shape: shape} },
 		NewUpdateDTO: func() AutoUpdate[T] { return AutoUpdate[T]{shape: shape} },
 	})
-	im := newImporter[T, PT](def, shape, service, tables)
-	labelExtensionImports(im, shape)
+	im := newImporter[T, PT](def, shape, service, r.knownReferences())
 	return importCatalogHandler[PT, AutoCreate[T], AutoUpdate[T]]{CatalogHandler: handler, preview: im.preview, run: im.run}
 }
 
@@ -313,33 +312,51 @@ func (a *autoRegistry) referenceTables(shape *autoShape) map[string]string {
 	if len(refs) == 0 {
 		return tables
 	}
-	known := map[string]string{}
-	if a.registry != nil {
-		add := func(reg any, def entity.Definition) {
-			known[def.Key] = def.Table
-			if provider, ok := reg.(platform.ReferenceProvider); ok {
-				for _, key := range provider.ReferenceTypes() {
-					if _, taken := known[key]; !taken {
-						known[key] = def.Table
-					}
+	known := a.knownReferences()
+	for _, ref := range refs {
+		target, ok := known[ref.key]
+		if !ok && ref.extension != nil && a.registry != nil {
+			for _, d := range a.registry.customDocuments {
+				if def := d.EntityDefinition(); def.Key == ref.key {
+					target, ok = def, true
+					break
 				}
 			}
 		}
-		for _, c := range a.registry.catalogs {
-			add(c, c.EntityDefinition())
-		}
-		for _, d := range a.registry.documents {
-			add(d, d.EntityDefinition())
-		}
-	}
-	for _, ref := range refs {
-		table, ok := known[ref.key]
 		if !ok {
 			panic(fmt.Sprintf("declared reference %s → %q: no registered entity answers to this key", ref.field, ref.key))
 		}
-		tables[ref.key] = table
+		if ref.extension != nil && target.Kind == entity.DocumentKind {
+			panic(fmt.Sprintf("extension %s of %s: field %s references %q; add-on references to documents are not supported yet",
+				ref.extension.owner, ref.extension.target.Key, ref.field, ref.key))
+		}
+		tables[ref.key] = target.Table
 	}
 	return tables
+}
+
+func (a *autoRegistry) knownReferences() map[string]entity.Definition {
+	known := map[string]entity.Definition{}
+	if a.registry == nil {
+		return known
+	}
+	add := func(reg any, def entity.Definition) {
+		known[def.Key] = def
+		if provider, ok := reg.(platform.ReferenceProvider); ok {
+			for _, key := range provider.ReferenceTypes() {
+				if _, taken := known[key]; !taken {
+					known[key] = def
+				}
+			}
+		}
+	}
+	for _, c := range a.registry.catalogs {
+		add(c, c.EntityDefinition())
+	}
+	for _, d := range a.registry.documents {
+		add(d, d.EntityDefinition())
+	}
+	return known
 }
 
 // autoReferenceMappers resolves the shape's references for a page of models

@@ -110,6 +110,25 @@ func TestExactFiltersIgnoreClientStorageHints(t *testing.T) {
 	}
 }
 
+func TestExtensionNullFilterIncludesMissingRows(t *testing.T) {
+	fields := map[string]filter.FieldSpec{"brand_id": {Kind: filter.NativeValue}}
+	tests := []struct {
+		give filter.ComparisonType
+		want string
+	}{
+		{filter.IsNull, "NOT EXISTS (SELECT 1 FROM catalog__addon WHERE catalog__addon.id = catalog.id AND catalog__addon.brand_id IS NOT NULL)"},
+		{filter.IsNotNull, "EXISTS (SELECT 1 FROM catalog__addon WHERE catalog__addon.id = catalog.id AND catalog__addon.brand_id IS NOT NULL)"},
+	}
+	for _, tt := range tests {
+		condition, err := BuildExtensionCondition(filter.Item{Field: "brand_id", Operator: tt.give}, "catalog", "catalog__addon", fields)
+		require.NoError(t, err)
+		sql, args, err := condition.ToSql()
+		require.NoError(t, err)
+		require.Equal(t, tt.want, sql)
+		require.Empty(t, args)
+	}
+}
+
 func TestExactFilterListsAndRelatedNegativeSemantics(t *testing.T) {
 	fields := map[string]filter.FieldSpec{"amount": {Kind: filter.MoneyValue}}
 	condition, err := BuildTablePartCondition(filter.Item{Field: "lines.amount", Operator: filter.NotInList, Value: []string{"1", "9007199254740993"}}, "parent", filter.TablePartInfo{TableName: "lines", ForeignKey: "document_id", Fields: fields}, "amount")

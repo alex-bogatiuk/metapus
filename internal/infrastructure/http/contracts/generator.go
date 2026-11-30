@@ -237,6 +237,9 @@ func (g *generator) describe(t reflect.Type, direction Direction, inline bool) (
 	if t == reflect.TypeFor[httpvalue.BusinessReference]() {
 		return g.representation("string", "z.string().min(1)"), nil
 	}
+	if t == reflect.TypeFor[httpvalue.OptionalID]() {
+		return g.representation("string | null", `z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable()`), nil
+	}
 	if scalar, ok := scalarMapping(t, direction); ok {
 		validators := map[string]string{
 			"MinorUnits": "minorUnitsSchema", "number | string": "z.union([z.number().finite(), z.string()])",

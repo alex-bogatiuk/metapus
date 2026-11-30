@@ -54,7 +54,7 @@ func (s *Tables) FilterCondition(item filterPkg.Item) (squirrel.Sqlizer, error) 
 	if table == nil {
 		return nil, fmt.Errorf("%s is not a column of an extension of %s", item.Field, s.parent)
 	}
-	return pgfilter.BuildReferenceFieldCondition(item, s.parent, table.reference(), item.Field)
+	return pgfilter.BuildExtensionCondition(item, s.parent, table.table, table.filter)
 }
 
 // SearchCondition is the list search: base, the entity's own condition

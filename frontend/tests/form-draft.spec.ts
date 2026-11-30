@@ -81,6 +81,39 @@ test("AutoForm keeps edits during save-and-close and sends the acknowledged vers
   expect(server.writes[1]).toMatchObject({ name: "Отправленное", code: "Ввод после отправки", version: 2 })
 })
 
+test("AutoForm sends null when an optional reference is cleared", async ({ page }) => {
+  await installSession(page)
+  const currency = {
+    id: ids.adjustment, code: "USD", name: "Доллар США", isoCode: "USD", symbol: "$",
+    version: 1, deletionMark: false, decimalPlaces: 2, isBase: false,
+  }
+  const tokenMeta = { ...metadata, fields: [
+    ...metadata.fields, { name: "currencyId", label: "Валюта", type: "reference", referenceType: "currency" },
+  ] }
+  const currencyMeta = { key: "currency", name: "Currency", type: "catalog", routePrefix: "currencies",
+    presentation: { singular: "Валюта", plural: "Валюты" }, fields: [] }
+  await page.route("**/api/v1/**", route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === "/api/v1/meta/entities") return json(route, [tokenMeta, currencyMeta])
+    if (path.startsWith("/api/v1/meta/")) return json(route, tokenMeta)
+    if (path === `/api/v1/catalog/currencies/${currency.id}`) return json(route, currency)
+    if (path === apiPath) {
+      if (route.request().method() === "PUT") return json(route, { ...tokenRecord, version: 2 })
+      return json(route, { ...tokenRecord, currencyId: currency.id })
+    }
+    return json(route, commonAPIResponse(path) ?? { items: [], total: 0 })
+  })
+
+  await page.goto(uiPath)
+  const picker = page.locator('[data-field="currencyId"]').getByRole("combobox")
+  await expect(picker).toHaveText(currency.name)
+  await picker.locator('div[role="button"]:not([title])').click()
+  await expect(picker).not.toHaveAttribute("data-has-value")
+  const save = page.waitForRequest(request => request.method() === "PUT" && new URL(request.url()).pathname === apiPath)
+  await page.getByRole("button", { name: "Записать", exact: true }).click()
+  expect((await save).postDataJSON()).toMatchObject({ currencyId: null })
+})
+
 test("switching application tabs restores dirty draft while the remount GET is pending", async ({ page }) => {
   const server = await setup(page)
   await field(page, "name").fill("Черновик при переключении")

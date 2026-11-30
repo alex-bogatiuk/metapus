@@ -3,9 +3,8 @@
 // the car the parts are ordered for, by its VIN and mileage. The shop picks
 // parts by the VIN and finds the customer's orders by it.
 //
-// The VIN is a string for now: the vehicle catalog with its owner, model and
-// mileage history comes with references in extensions. The order's movements
-// stay the base's: the fields describe the order and move nothing.
+// The VIN is stored as a string until the vehicle catalog is introduced.
+// The order's movements stay the base's.
 package customer_order_automotive
 
 import (

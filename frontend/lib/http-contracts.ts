@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { httpRoutes } from "@/lib/generated/http-contract-routes"
 import type { HTTPRouteContract } from "@/lib/http-contract-types"
-import type { JsonObject, JsonValue } from "@/lib/json-value"
+import { jsonObjectSchema, type JsonObject, type JsonValue } from "@/lib/json-value"
 
 type IndexedRoute = { contract: HTTPRouteContract; segments: string[] }
 
@@ -52,8 +52,8 @@ function extendContract(base: HTTPRouteContract, extension: HTTPRouteContract): 
     const own = new Set(extension.requestFields ?? [])
     const baseRequest = base.request
     const extensionRequest = extension.request
-    request = z.record(z.string(), z.unknown()).superRefine((value, ctx) => {
-      const parts: [z.ZodType, Record<string, unknown>][] = [
+    request = jsonObjectSchema.superRefine((value, ctx) => {
+      const parts: [z.ZodType, JsonObject][] = [
         [baseRequest, Object.fromEntries(Object.entries(value).filter(([name]) => !own.has(name)))],
         [extensionRequest, Object.fromEntries(Object.entries(value).filter(([name]) => own.has(name)))],
       ]

@@ -64,8 +64,9 @@ type referenceSource struct {
 	// owner is the entity whose objects hold the reference; nil for tables
 	// the registry does not describe.
 	owner *metadata.EntityDef
-	// header is the owner's table when table is one of its table parts.
-	header string
+	// header and ownerColumn join a part or extension to the owner's table.
+	header      string
+	ownerColumn string
 }
 
 // schemaColumns records which tables carry the columns deletion relies on.
@@ -124,7 +125,10 @@ func (r *MarkedObjectsRepo) referenceSources(ctx context.Context, target metadat
 			source.column = "ref_id"
 		}
 		if spec.isTablePart {
-			source.header = deriveTableName(owner)
+			source.header, source.ownerColumn = deriveTableName(owner), "document_id"
+		}
+		if spec.isExtension {
+			source.header, source.ownerColumn = deriveTableName(owner), "id"
 		}
 		covered[[2]string{source.table, source.column}] = true
 		sources = append(sources, source)
@@ -164,7 +168,7 @@ func (r *MarkedObjectsRepo) referenceSources(ctx context.Context, target metadat
 			}
 			if part := slices.IndexFunc(def.TableParts, func(tp metadata.TablePartDef) bool { return tp.SQLTable == table }); part >= 0 {
 				owner := def
-				source.owner, source.header = &owner, deriveTableName(def)
+				source.owner, source.header, source.ownerColumn = &owner, deriveTableName(def), "document_id"
 				source.field = def.TableParts[part].Name + "." + column
 				break
 			}
@@ -290,8 +294,9 @@ func incomingQuery(cols schemaColumns, source referenceSource, targetName string
 			column, table, column, typeFilter)
 		return fmt.Sprintf(sampled, posted, inner, table, liveReferenceSample), args
 	}
-	inner := fmt.Sprintf(`SELECT DISTINCT s.%s AS target, s.document_id AS source FROM %s s WHERE s.%s = ANY($1)%s`,
-		column, table, column, typeFilter)
+	ownerColumn := pgx.Identifier{source.ownerColumn}.Sanitize()
+	inner := fmt.Sprintf(`SELECT DISTINCT s.%s AS target, s.%s AS source FROM %s s WHERE s.%s = ANY($1)%s`,
+		column, ownerColumn, table, column, typeFilter)
 	return fmt.Sprintf(sampled, posted, inner, pgx.Identifier{source.header}.Sanitize(), liveReferenceSample), args
 }
 
@@ -694,6 +699,17 @@ func (r *MarkedObjectsRepo) deleteLayer(ctx context.Context, cols schemaColumns,
 			if _, err := querier.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE document_id = ANY($1)`, pgx.Identifier{part.SQLTable}.Sanitize()), ids); err != nil {
 				return fmt.Errorf("delete %s.%s: %w", name, part.Name, err)
 			}
+		}
+		deletedExtensions := make(map[string]bool)
+		for _, field := range def.Fields {
+			ext := field.Extension
+			if ext == nil || deletedExtensions[ext.Table] {
+				continue
+			}
+			if _, err := querier.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = ANY($1)`, pgx.Identifier{ext.Table}.Sanitize()), ids); err != nil {
+				return fmt.Errorf("delete extension %s: %w", ext.Table, err)
+			}
+			deletedExtensions[ext.Table] = true
 		}
 		table := deriveTableName(def)
 		notPosted := ""

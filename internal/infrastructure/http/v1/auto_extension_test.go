@@ -13,7 +13,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -30,6 +32,11 @@ type extPartShop struct {
 	Brand      string `db:"brand" json:"brand" meta:"label:Бренд"`
 	Original   bool   `db:"original" json:"original" meta:"label:Оригинал"`
 	Normalized string `db:"normalized" json:"normalized" meta:"label:Нормализованный,readOnly:true"`
+}
+
+type extPartReference struct {
+	BrandID    *id.ID `db:"brand_id" json:"brandId" meta:"label:Бренд,ref:part_alias"`
+	Normalized string `db:"normalized" json:"normalized" meta:"readOnly:true"`
 }
 
 func TestExtendRefusesFieldsThePlatformCannotServe(t *testing.T) {
@@ -53,7 +60,23 @@ func TestExtendRefusesFieldsThePlatformCannotServe(t *testing.T) {
 		}{}, "entity's id"},
 		"reference": {"shop", struct {
 			BrandID id.ID `db:"brand_id" json:"brandId" meta:"ref:brand"`
-		}{}, "references in extensions"},
+		}{}, "must use *id.ID"},
+		"untyped ID": {"shop", struct {
+			BrandID id.ID `db:"brand_id" json:"brandId"`
+		}{}, "must declare meta"},
+		"untyped ID pointer": {"shop", struct {
+			BrandID *id.ID `db:"brand_id" json:"brandId"`
+		}{}, "must declare meta"},
+		"reference name": {"shop", struct {
+			BrandID *id.ID `db:"brand" json:"brand" meta:"ref:ext_part"`
+		}{}, "must end in Id"},
+		"required": {"shop", struct {
+			Brand string `db:"brand" json:"brand" binding:"required,min=1"`
+		}{}, "binding required is not allowed"},
+		"display collision": {"shop", struct {
+			Brand   string `db:"brand" json:"brand"`
+			BrandID *id.ID `db:"brand_id" json:"brandId" meta:"ref:ext_part"`
+		}{}, `reference display "brand"`},
 		"calculated": {"shop", struct {
 			Total int `db:"total" json:"total" meta:"calc:a*b"`
 		}{}, "OnWrite"},
@@ -69,6 +92,91 @@ func TestExtendRefusesFieldsThePlatformCannotServe(t *testing.T) {
 	require.ErrorContains(t, err, "neither a catalog nor a document")
 	_, err = deriveExtensionSpec("goods", "Магазин", autoReceiptDefinition, reflect.TypeFor[extPartShop]())
 	require.ErrorContains(t, err, "the table of its part goods", "doc_auto_receipts__goods is the part's table")
+}
+
+func TestExtensionReferenceRegistration(t *testing.T) {
+	t.Parallel()
+	catalog := Catalog[extPart](metadata.Presentation{}).References("part_alias")
+	reg := NewFactoryRegistry()
+	reg.RegisterCatalog(catalog)
+	reg.RegisterExtension(Extend[extPart, extPartReference]("shop", "Магазин"))
+	shape := extendAutoShape(autoShapeFor[extPart](), catalog.extensionSpecs())
+	require.Equal(t, map[string]string{"part_alias": "cat_ext_parts"}, catalog.referenceTables(shape))
+
+	require.PanicsWithValue(t, `extension fleet of ext_part: field "brand" is a reference display of shop`, func() {
+		reg.RegisterExtension(Extend[extPart, extPartShop]("fleet", "Автопарк"))
+	})
+
+	other := NewFactoryRegistry()
+	otherCatalog := Catalog[extPart](metadata.Presentation{})
+	other.RegisterCatalog(otherCatalog)
+	other.RegisterExtension(Extend[extPart, struct {
+		ArticleID *id.ID `db:"article_id" json:"articleId" meta:"ref:ext_part"`
+	}]("shop", "Магазин"))
+	require.PanicsWithValue(t, `extension shop of ext_part: reference display "article" is already a field of the catalog`, func() {
+		otherCatalog.extensionSpecs()
+	})
+
+	docs := NewFactoryRegistry()
+	docCatalog := Catalog[extPart](metadata.Presentation{})
+	docs.RegisterCatalog(docCatalog)
+	docs.RegisterDocument(Document[autoReceipt](metadata.Presentation{}))
+	docs.RegisterExtension(Extend[extPart, struct {
+		ReceiptID *id.ID `db:"receipt_id" json:"receiptId" meta:"ref:auto_receipt"`
+	}]("shop", "Магазин"))
+	require.PanicsWithValue(t, `extension shop of ext_part: field ReceiptID references "auto_receipt"; add-on references to documents are not supported yet`,
+		func() { docCatalog.Build(CatalogDeps{}) })
+}
+
+func TestExtensionReferenceFilterMetadataAndContracts(t *testing.T) {
+	t.Parallel()
+	ext := Extend[extPart, extPartReference]("shop", "Магазин")
+	def := metadata.Inspect(extPart{}, "ExtPart", metadata.TypeCatalog)
+	def.Fields = append(def.Fields, ext.spec.metadataFields()...)
+	def.SetRefEndpoints(map[string]string{"part_alias": "/catalog/ext-parts"})
+	reg := metadata.NewRegistry()
+	reg.Register(def)
+	reg.RegisterReferenceMapping("part_alias", def.Name)
+	filters := map[string]metadata.FilterFieldMeta{}
+	for _, field := range def.ToFilterMeta(reg) {
+		filters[field.Key] = field
+	}
+	require.Equal(t, "/catalog/ext-parts", filters["brandId"].RefEndpoint)
+	require.Empty(t, filters["brandId"].RefFields)
+	source := metadata.EntityDef{
+		Fields:       []metadata.FieldDef{{Name: "partId", Type: metadata.TypeReference, ReferenceType: "part_alias"}},
+		RefEndpoints: def.RefEndpoints,
+	}
+	refFields := source.ToFilterMeta(reg)[0].RefFields
+	var keys []string
+	for _, field := range refFields {
+		keys = append(keys, field.Key)
+	}
+	require.Contains(t, keys, "article")
+	require.NotContains(t, keys, "normalized")
+
+	reads := postgres.NewAuthorizedReadService(reg, nil)
+	def.TableName = extPart{}.EntityDefinition().Table
+	reg.Register(def)
+	read, ok := reads.Definition(def.Name)
+	require.True(t, ok)
+	for _, field := range read.Fields {
+		require.NotContains(t, []string{"brand_id", "normalized"}, field.Column)
+	}
+
+	bundle := ext.HTTPContracts()
+	types, err := contracts.Generate(bundle.Contracts)
+	require.NoError(t, err)
+	require.Contains(t, string(types), `"brandId"?: string | null`)
+	require.Contains(t, string(types), `"brand"?: PostgresRefDisplay`)
+	schemas, err := contracts.GenerateSchemas(bundle.Contracts)
+	require.NoError(t, err)
+	require.Contains(t, string(schemas), `"brandId": z.guid().refine(`)
+	require.Contains(t, string(schemas), `"brand": PostgresRefDisplaySchema.optional()`)
+	routes, err := contracts.GenerateRoutesOn(nil, contracts.PlatformModules, bundle.Contracts, bundle.Routes)
+	require.NoError(t, err)
+	require.Contains(t, string(routes), `requestFields: ["brandId"]`)
+	require.Contains(t, string(routes), `response: Wire.ExtPartShopResponseSchema`)
 }
 
 func TestExtensionIsNamedAfterItsCatalogAndAddOn(t *testing.T) {

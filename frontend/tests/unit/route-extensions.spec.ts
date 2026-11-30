@@ -1,6 +1,7 @@
 // An add-on's route table merges its fields of a base catalog into the
 // base's routes (extends): «Автобизнес» adds the brand of an item.
 import { expect, test } from "@playwright/test"
+import { z } from "zod"
 import { httpRoutes as tradeRoutes } from "../../configuration/trade/lib/generated/http-contract-routes"
 import { httpRoutes as automotiveRoutes } from "../../configuration/automotive/lib/generated/http-contract-routes"
 import { findHTTPContract, projectFormRequest, registerHTTPRoutes, validateHTTPBody } from "../../lib/http-contracts"
@@ -35,4 +36,17 @@ test("the response carries the add-on's fields", () => {
   const item = { id: "0196", version: 1, deletionMark: false, code: "IT-1", name: "Фильтр", isFolder: false, attributes: {}, article: "W 712/75", manufacturer: "", unit: "шт" }
   expect(() => read.response!.parse({ ...item, brand: "MANN", normalizedArticle: "W71275" })).not.toThrow()
   expect(() => read.response!.parse(item)).toThrow()
+})
+
+test("the merged request preserves omission and null for an add-on's reference", () => {
+  registerHTTPRoutes([{
+    scope: "api", method: "PUT", path: "/catalog/items/:id", requestFields: ["brandId"],
+    request: z.strictObject({ brandId: z.guid().nullable().optional() }),
+    response: null, optionalRequest: false, extends: true,
+  }])
+  const path = "/catalog/items/0196"
+  const draft = { name: "Фильтр", brand: "MANN", version: 1 }
+  expect(projectFormRequest("PUT", path, draft)).not.toHaveProperty("brandId")
+  expect(projectFormRequest("PUT", path, { ...draft, brandId: null })).toMatchObject({ brandId: null, brand: "MANN" })
+  expect(() => projectFormRequest("PUT", path, { ...draft, brandId: "" })).toThrow()
 })

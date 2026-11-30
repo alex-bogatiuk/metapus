@@ -70,9 +70,20 @@ type autoPart struct {
 
 // autoRef is a reference field of the model and its display in the response.
 type autoRef struct {
-	field   string // model field holding the id.ID or *id.ID
-	display string // response field holding *postgres.RefDisplay
-	key     string // referenced entity key (meta ref)
+	field     string // model field holding the id.ID or *id.ID
+	display   string // response field holding *postgres.RefDisplay
+	key       string // referenced entity key (meta ref)
+	extension *extensionSpec
+}
+
+func (ref autoRef) value(model any, source reflect.Value) (id.ID, bool) {
+	if ref.extension != nil {
+		source = ref.extension.valueOf(model, false)
+		if !source.IsValid() {
+			return id.ID{}, false
+		}
+	}
+	return autoRefID(source.FieldByName(ref.field))
 }
 
 var autoShapes sync.Map // reflect.Type (model struct) → *autoShape
@@ -463,7 +474,7 @@ func (s *autoShape) response(model any, tables map[string]string, refs postgres.
 		out.FieldByName(name).Set(source.FieldByName(name))
 	}
 	s.respondExtensions(model, out)
-	setRefDisplays(s.refs, source, out, tables, refs)
+	setRefDisplays(s.refs, model, source, out, tables, refs)
 	for _, part := range s.parts {
 		lines := source.FieldByName(part.field)
 		if lines.IsNil() {
@@ -477,19 +488,19 @@ func (s *autoShape) response(model any, tables map[string]string, refs postgres.
 			for _, name := range part.readable {
 				into.FieldByName(name).Set(line.FieldByName(name))
 			}
-			setRefDisplays(part.refs, line, into, tables, refs)
+			setRefDisplays(part.refs, nil, line, into, tables, refs)
 		}
 		out.FieldByName(part.field).Set(projected)
 	}
 	return out.Interface()
 }
 
-func setRefDisplays(list []autoRef, source, out reflect.Value, tables map[string]string, refs postgres.ResolvedRefs) {
+func setRefDisplays(list []autoRef, model any, source, out reflect.Value, tables map[string]string, refs postgres.ResolvedRefs) {
 	if refs == nil {
 		return
 	}
 	for _, ref := range list {
-		if target, ok := autoRefID(source.FieldByName(ref.field)); ok {
+		if target, ok := ref.value(model, source); ok {
 			if display := refs.Get(tables[ref.key], target); display.ID != "" {
 				out.FieldByName(ref.display).Set(reflect.ValueOf(&display))
 			}
@@ -512,7 +523,7 @@ func (s *autoShape) collectRefs(resolver *postgres.ReferenceResolver, tables map
 	source := reflect.ValueOf(model).Elem()
 	add := func(list []autoRef, v reflect.Value) {
 		for _, ref := range list {
-			if target, ok := autoRefID(v.FieldByName(ref.field)); ok {
+			if target, ok := ref.value(model, v); ok {
 				resolver.Add(tables[ref.key], target)
 			}
 		}

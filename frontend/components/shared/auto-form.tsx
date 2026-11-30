@@ -289,11 +289,12 @@ function fieldToInput(
                 />
             )
         case "reference": {
+            const changeReference = (id: string) => handleChange(id === "" && !field.required ? null : id)
             if (field.referenceType === "user") {
                 return (
                     <UserPicker
                         value={typeof v === "string" ? v : ""}
-                        onChange={(userID) => handleChange(userID)}
+                        onChange={changeReference}
                         disabled={disabled || effectiveReadOnly}
                     />
                 )
@@ -304,7 +305,7 @@ function fieldToInput(
                     return (
                         <ReferenceField
                             value={typeof v === "string" ? v : ""}
-                            onChange={(id) => handleChange(id)}
+                            onChange={changeReference}
                             apiEndpoint={endpoint}
                             placeholder="Выберите…"
                             disabled={disabled}
@@ -318,7 +319,7 @@ function fieldToInput(
                 <Input
                     type="text"
                     value={String(v)}
-                    onChange={(e) => handleChange(e.target.value)}
+                    onChange={(e) => changeReference(e.target.value)}
                     disabled={disabled}
                     readOnly={effectiveReadOnly}
                     autoFocus={isFirstEditable}

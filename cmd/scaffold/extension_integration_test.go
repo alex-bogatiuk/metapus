@@ -3,21 +3,26 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
+	"github.com/xuri/excelize/v2"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -27,19 +32,27 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/counterparty"
+	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/internal/platformcontent"
+	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
-var extProbeDefinition = entity.Definition{Kind: entity.CatalogKind, Key: "ext_probe", Name: "ExtProbe", Route: "ext-probes", Table: "cat_ext_probes"}
+var extProbeDefinition = entity.Definition{
+	Kind: entity.CatalogKind, Key: "ext_probe", Name: "ExtProbe", Route: "ext-probes", Table: "cat_ext_probes",
+	Hierarchy: entity.CatalogMeta{Hierarchical: true, HierarchyType: entity.HierarchyGroupsAndItems},
+}
 
 // extProbe is a catalog of a base; extProbeShop is the add-on «shop»'s
 // extension of it.
@@ -66,9 +79,9 @@ func normalizeProbe(article string) string {
 // the catalog's field policies.
 func TestCatalogExtensionIsServedWithTheCatalog(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	tenant := testsupport.NewSecurityTenants(t)[0]
+	tenant := extensionTenant(t)
 	ctx := context.Background()
-	scaffoldCatalog(t, tenant, "ext_probe")
+	scaffoldEntity(t, tenant, "ext_probe", "catalog", "--hierarchical")
 	_, err := tenant.Pool.Exec(ctx, `ALTER TABLE cat_ext_probes ADD COLUMN article TEXT NOT NULL DEFAULT '';
 		CREATE TABLE cat_ext_probes__shop (
 			id UUID PRIMARY KEY REFERENCES cat_ext_probes(id) ON DELETE CASCADE,
@@ -235,7 +248,7 @@ type counterpartyShop struct {
 // repository) are extended the same way.
 func TestPlatformCatalogExtensionIsServedWithTheCatalog(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	tenant := testsupport.NewSecurityTenants(t)[0]
+	tenant := extensionTenant(t)
 	ctx := context.Background()
 	_, err := tenant.Pool.Exec(ctx, `CREATE TABLE cat_counterparties__shop (
 		id UUID PRIMARY KEY REFERENCES cat_counterparties(id) ON DELETE CASCADE,
@@ -284,7 +297,7 @@ type extOrderShop struct {
 // document's field policies.
 func TestDocumentExtensionIsServedWithTheHeader(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	tenant := testsupport.NewSecurityTenants(t)[0]
+	tenant := extensionTenant(t)
 	ctx := context.Background()
 	scaffoldEntity(t, tenant, "ext_order", "document")
 	_, err := tenant.Pool.Exec(ctx, `ALTER TABLE doc_ext_orders ADD COLUMN customer TEXT NOT NULL DEFAULT '';
@@ -451,6 +464,327 @@ func TestDocumentExtensionIsServedWithTheHeader(t *testing.T) {
 	require.Equal(t, "Z94-CB41", vehicle)
 }
 
+var extBrandDefinition = entity.Definition{Kind: entity.CatalogKind, Key: "ext_brand", Name: "ExtBrand", Route: "ext-brands", Table: "cat_ext_brands"}
+
+type extBrand struct{ entity.Catalog }
+
+func (extBrand) EntityDefinition() entity.Definition { return extBrandDefinition }
+
+type extBrandLink struct {
+	BrandID *id.ID `db:"brand_id" json:"brandId" meta:"label:Бренд,ref:brand_alias"`
+}
+
+type captureExtensionMetadata struct{ registry *metadata.Registry }
+
+func (m *captureExtensionMetadata) RegisterRoutes(ctx v1.RouteContext) { m.registry = ctx.Metadata }
+
+func TestExtensionReferences(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tenant := extensionTenant(t)
+	scaffoldEntity(t, tenant, "ext_brand", "catalog", "--migration-version=10001")
+	scaffoldEntity(t, tenant, "ext_probe", "catalog", "--migration-version=10002", "--hierarchical")
+	scaffoldEntity(t, tenant, "ext_order", "document", "--migration-version=10003")
+	ctx := context.Background()
+	_, err := tenant.Pool.Exec(ctx, `
+		ALTER TABLE cat_ext_probes ADD COLUMN article TEXT NOT NULL DEFAULT '';
+		ALTER TABLE doc_ext_orders ADD COLUMN customer TEXT NOT NULL DEFAULT '';
+		CREATE TABLE cat_ext_probes__shop (
+			id UUID PRIMARY KEY REFERENCES cat_ext_probes(id) ON DELETE CASCADE,
+			brand_id UUID REFERENCES cat_ext_brands(id));
+		CREATE INDEX ON cat_ext_probes__shop (brand_id) WHERE brand_id IS NOT NULL;
+		CREATE TABLE doc_ext_orders__shop (
+			id UUID PRIMARY KEY REFERENCES doc_ext_orders(id) ON DELETE CASCADE,
+			brand_id UUID CONSTRAINT order_brand REFERENCES cat_ext_brands(id));
+		CREATE INDEX ON doc_ext_orders__shop (brand_id) WHERE brand_id IS NOT NULL;
+		CREATE TABLE cat_ext_brands__shop (
+			id UUID PRIMARY KEY REFERENCES cat_ext_brands(id) ON DELETE CASCADE,
+			brand_id UUID REFERENCES cat_ext_brands(id));
+		CREATE INDEX ON cat_ext_brands__shop (brand_id) WHERE brand_id IS NOT NULL
+	`)
+	require.NoError(t, err)
+
+	reg := v1.NewFactoryRegistry()
+	reg.RegisterCatalog(v1.Catalog[extBrand](metadata.Presentation{Singular: "Бренд", Plural: "Бренды"}).References("brand_alias"))
+	reg.RegisterCatalog(v1.Catalog[extProbe](metadata.Presentation{Singular: "Деталь", Plural: "Детали"}))
+	reg.RegisterDocument(v1.Document[extOrder](metadata.Presentation{Singular: "Заказ", Plural: "Заказы"}))
+	reg.RegisterExtension(v1.Extend[extProbe, extBrandLink]("shop", "Магазин"))
+	reg.RegisterExtension(v1.Extend[extOrder, extBrandLink]("shop", "Магазин"))
+	reg.RegisterExtension(v1.Extend[extBrand, extBrandLink]("shop", "Магазин"))
+	capture := &captureExtensionMetadata{}
+	v1.NewRouter(v1.RouterConfig{
+		Registry: reg, Numerator: numerator.Noop(), Logger: logger.Default(), PostingEngine: posting.NewEngine(nil),
+		TenantManager:   &tenantdb.Manager{},
+		ProfileProvider: security_profile.NewCachedProfileProvider(nil, time.Minute, 10),
+		RouteModules:    []v1.RouteModule{capture},
+	})
+	meta := capture.registry
+	admin := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
+	router := extendedRouter(t, tenant, reg, meta, nil, admin, nil)
+	call := extendedJSON(t, router)
+	body := func(value any) string {
+		t.Helper()
+		data, err := json.Marshal(value)
+		require.NoError(t, err)
+		return string(data)
+	}
+	request := func(method, path string, want int, value any) map[string]any {
+		t.Helper()
+		data := ""
+		if value != nil {
+			data = body(value)
+		}
+		status, result := call(method, path, data)
+		require.Equal(t, want, status, result)
+		return result
+	}
+	const catalogs, documents, brands = "/catalog/ext-probes", "/document/ext-orders", "/catalog/ext-brands"
+	brand := request("POST", brands, 201, map[string]any{"code": "B-1", "name": "Bosch"})
+	brandID := brand["id"].(string)
+	otherBrand := request("POST", brands, 201, map[string]any{"code": "B-2", "name": "Bosch"})
+	otherID := otherBrand["id"].(string)
+	brandDisplay := map[string]any{"id": brandID, "name": "Bosch", "code": "B-1"}
+	assertBrand := func(row map[string]any) {
+		t.Helper()
+		require.Equal(t, brandID, row["brandId"])
+		require.Equal(t, brandDisplay, row["brand"])
+	}
+	const date = "2026-11-28T10:00:00Z"
+	part := request("POST", catalogs, 201, map[string]any{"code": "P-1", "name": "Фильтр", "brandId": brandID})
+	order := request("POST", documents, 201, map[string]any{"number": "O-1", "date": date, "customer": "Иванов", "brandId": brandID})
+	partPath, orderPath := catalogs+"/"+part["id"].(string), documents+"/"+order["id"].(string)
+
+	for _, tt := range []struct {
+		path, list, field string
+		record, update    map[string]any
+	}{
+		{partPath, catalogs, "name", part, map[string]any{"code": "P-1", "name": "Фильтр"}},
+		{orderPath, documents, "customer", order, map[string]any{"number": "O-1", "date": date, "customer": "Иванов"}},
+	} {
+		assertBrand(request("GET", tt.path, 200, nil))
+		items := request("GET", tt.list, 200, nil)["items"].([]any)
+		require.Len(t, items, 1)
+		assertBrand(items[0].(map[string]any))
+		assertBrand(tt.record)
+
+		tt.update["version"] = tt.record["version"]
+		unchanged := request("PUT", tt.path, 200, tt.update)
+		assertBrand(unchanged)
+		tt.update["version"] = unchanged["version"]
+		original := tt.update[tt.field]
+		tt.update[tt.field] = "Не записано"
+		tt.update["brandId"] = id.Nil().String()
+		request("PUT", tt.path, 400, tt.update)
+		tt.update["brandId"] = id.New().String()
+		failure := request("PUT", tt.path, 422, tt.update)
+		require.Equal(t, "INVALID_REFERENCE", failure["code"])
+		require.Equal(t, map[string]any{"field": "brandId"}, failure["details"])
+		afterFailure := request("GET", tt.path, 200, nil)
+		require.Equal(t, original, afterFailure[tt.field])
+		require.Equal(t, unchanged["version"], afterFailure["version"])
+		assertBrand(afterFailure)
+		tt.update[tt.field] = original
+
+		hiddenUser := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
+		entityKey := extProbeDefinition.Key
+		if tt.list == documents {
+			entityKey = extOrderDefinition.Key
+		}
+		hidden := extendedJSON(t, extendedRouter(t, tenant, reg, meta, nil, hiddenUser, map[string]*security.FieldPolicy{
+			entityKey + ":read":  {AllowedFields: []string{"*", "-brand_id"}},
+			entityKey + ":write": {AllowedFields: []string{"*", "-brand_id"}},
+		}))
+		status, masked := hidden("GET", tt.path, "")
+		require.Equal(t, 200, status, masked)
+		require.NotContains(t, masked, "brandId")
+		require.NotContains(t, masked, "brand")
+		tt.update["brandId"] = otherID
+		status, _ = hidden("PUT", tt.path, body(tt.update))
+		require.Equal(t, 403, status)
+		tt.update["brandId"] = nil
+		status, masked = hidden("PUT", tt.path, body(tt.update))
+		require.Equal(t, 200, status, masked)
+		assertBrand(request("GET", tt.path, 200, nil))
+
+		tt.update["version"] = masked["version"]
+		cleared := request("PUT", tt.path, 200, tt.update)
+		require.Nil(t, cleared["brandId"])
+		require.NotContains(t, cleared, "brand")
+		tt.update["version"] = cleared["version"]
+		tt.update["brandId"] = brandID
+		assertBrand(request("PUT", tt.path, 200, tt.update))
+	}
+
+	tree := request("GET", catalogs+"/tree", 200, nil)["items"].([]any)
+	require.Len(t, tree, 1)
+	assertBrand(tree[0].(map[string]any)["data"].(map[string]any))
+	for _, path := range []string{catalogs, documents} {
+		export := extendedRequest(router, "POST", path+"/export-list", `{"columns":[{"key":"brandId","label":"Бренд"}]}`)
+		require.Equal(t, 200, export.Code)
+		xlsx, err := excelize.OpenReader(bytes.NewReader(export.Body.Bytes()))
+		require.NoError(t, err)
+		rows, err := xlsx.GetRows(xlsx.GetSheetName(0))
+		require.NoError(t, err)
+		require.NoError(t, xlsx.Close())
+		require.Len(t, rows, 4)
+		require.Equal(t, [][]string{{"Бренд"}, {"Bosch"}}, rows[2:])
+	}
+
+	clerk := appctx.UserContext{UserID: id.New().String(), Permissions: []string{extProbeDefinition.Permission() + ":read"}}
+	clerkCall := extendedJSON(t, extendedRouter(t, tenant, reg, meta, nil, clerk, nil))
+	status, inaccessible := clerkCall("GET", partPath, "")
+	require.Equal(t, 200, status, inaccessible)
+	require.Equal(t, brandID, inaccessible["brandId"])
+	require.NotContains(t, inaccessible, "brand")
+
+	for _, sql := range []string{
+		`INSERT INTO cat_ext_probes (id, code, name) VALUES ($1, 'P-0', 'Без строки')`,
+		`INSERT INTO doc_ext_orders (id, number, date, customer) VALUES ($1, 'O-0', '2026-11-27', 'Без строки')`,
+	} {
+		_, err = tenant.Pool.Exec(ctx, sql, id.New())
+		require.NoError(t, err)
+	}
+	request("POST", catalogs, 201, map[string]any{"code": "P-2", "name": "Пустая ссылка", "brandId": nil})
+	request("POST", documents, 201, map[string]any{"number": "O-2", "date": date, "brandId": nil})
+	for _, tt := range []struct {
+		operator filter.ComparisonType
+		value    any
+		want     []string
+	}{
+		{filter.Equal, brandID, []string{"1"}},
+		{filter.InList, []string{brandID, otherID}, []string{"1"}},
+		{filter.NotEqual, brandID, []string{"0", "2"}},
+		{filter.IsNull, nil, []string{"0", "2"}},
+		{filter.IsNotNull, nil, []string{"1"}},
+	} {
+		query := url.QueryEscape(body([]map[string]any{{"field": "brand_id", "operator": tt.operator, "value": tt.value}}))
+		for _, list := range []struct{ path, key, prefix string }{{catalogs, "code", "P-"}, {documents, "number", "O-"}} {
+			items := request("GET", list.path+"?limit=20&orderBy="+list.key+"&filter="+query, 200, nil)["items"].([]any)
+			got := make([]string, 0, len(items))
+			for _, item := range items {
+				got = append(got, strings.TrimPrefix(item.(map[string]any)[list.key].(string), list.prefix))
+			}
+			require.Equal(t, tt.want, got, list.path+" "+string(tt.operator))
+		}
+	}
+
+	t.Run("import", func(t *testing.T) {
+		content := func(rows string) string { return base64.StdEncoding.EncodeToString([]byte(rows)) }
+		preview := request("POST", catalogs+"/import/preview", 200, map[string]any{
+			"fileName": "parts.csv", "content": content("Код;Бренд\nP-1;B-1\n"),
+		})
+		require.Contains(t, preview["fields"], map[string]any{"name": "brandId", "label": "Бренд", "reference": true, "required": false})
+		load := func(rows string, mapping map[string]string) map[string]any {
+			return request("POST", catalogs+"/import", 200, map[string]any{
+				"fileName": "parts.csv", "content": content(rows), "mapping": mapping, "matchByCode": true,
+			})
+		}
+		request("POST", brands, 201, map[string]any{"code": "B-3", "name": "Mann"})
+		mapping := map[string]string{"Код": "code", "Бренд": "brandId"}
+		for _, tt := range []struct{ text, displayKey string }{{"Mann", "name"}, {"B-1", "code"}} {
+			result := load("Код;Бренд\nP-1;"+tt.text+"\n", mapping)
+			require.Equal(t, true, result["applied"], result)
+			require.EqualValues(t, 1, result["updated"])
+			require.Equal(t, tt.text, request("GET", partPath, 200, nil)["brand"].(map[string]any)[tt.displayKey])
+		}
+		result := load("Код;Бренд\nP-1;Нет такого\nP-2;Bosch\n", mapping)
+		require.Equal(t, false, result["applied"])
+		errs := result["errors"].([]any)
+		require.Len(t, errs, 2)
+		require.Contains(t, errs[0].(map[string]any)["message"], "не найдено")
+		require.Contains(t, errs[1].(map[string]any)["message"], "неоднозначно")
+		result = load("Код;Наименование\nP-1;Фильтр (новое имя)\n", map[string]string{"Код": "code", "Наименование": "name"})
+		require.Equal(t, true, result["applied"], result)
+		assertBrand(request("GET", partPath, 200, nil))
+		result = load("Код;Бренд\nP-1;\n", mapping)
+		require.Equal(t, true, result["applied"], result)
+		require.Nil(t, request("GET", partPath, 200, nil)["brandId"])
+		result = load("Код;Бренд\nP-1;B-1\n", mapping)
+		require.Equal(t, true, result["applied"], result)
+	})
+
+	posted := request("POST", orderPath+"/post", 200, nil)
+	require.Equal(t, true, posted["posted"])
+	request("PUT", brands+"/"+otherID, 200, map[string]any{"code": "B-2", "name": "Bosch", "brandId": brandID, "version": otherBrand["version"]})
+	readCtx := readaccess.WithService(tenant.Context(admin), postgres.NewAuthorizedReadService(meta, nil))
+	related := postgres.NewRelatedDocRepo(meta)
+	relatedRequest := domain.RelatedDocumentsRequest{EntityName: extOrderDefinition.Name, EntityID: id.MustParse(order["id"].(string))}
+	_, err = related.FindRelatedDocuments(readCtx, relatedRequest)
+	require.NoError(t, err)
+	target := domain.MarkedObjectRef{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(brandID)}
+	refs, err := postgres.NewRefFinderRepo(meta).FindReferences(readCtx, domain.FindReferencesRequest{EntityName: target.EntityName, EntityID: target.EntityID})
+	require.NoError(t, err)
+	wantSources := map[string]string{extProbeDefinition.Name: part["id"].(string), extOrderDefinition.Name: order["id"].(string), extBrandDefinition.Name: otherID}
+	require.Len(t, refs, len(wantSources))
+	for _, ref := range refs {
+		require.Equal(t, wantSources[ref.SourceEntityName], ref.SourceID.String())
+		require.Equal(t, "brandId", ref.SourceField)
+		require.Equal(t, ref.SourceEntityName == extOrderDefinition.Name, ref.Posted)
+	}
+
+	mark := func(path string) { request("POST", path+"/deletion-mark", 200, map[string]bool{"marked": true}) }
+	mark(brands + "/" + brandID)
+	deleter := postgres.NewMarkedObjectsRepo(meta, nil)
+	result, err := deleter.DeleteMarked(readCtx, []domain.MarkedObjectRef{target})
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Skipped)
+
+	// Select both catalog owners so the posted document is the sole blocker.
+	mark(partPath)
+	mark(brands + "/" + otherID)
+	selected := []domain.MarkedObjectRef{
+		target,
+		{EntityName: extProbeDefinition.Name, EntityID: id.MustParse(part["id"].(string))},
+		{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(otherID)},
+	}
+	plan, err := deleter.PlanDeletion(readCtx, selected)
+	require.NoError(t, err)
+	index := slices.IndexFunc(plan.Items, func(item domain.MarkedObject) bool { return item.EntityID == target.EntityID })
+	require.GreaterOrEqual(t, index, 0)
+	plannedBrand := plan.Items[index]
+	require.Equal(t, domain.DeletionBlocked, plannedBrand.Status)
+	require.Equal(t, domain.BlockLiveReference, plannedBrand.Reason)
+	require.Len(t, plannedBrand.References, 3)
+	for _, ref := range plannedBrand.References {
+		require.Equal(t, "brandId", ref.SourceField)
+		require.Contains(t, []string{domain.SourceKindCatalog, domain.SourceKindDocument}, ref.SourceEntityType)
+	}
+	require.NotNil(t, plannedBrand.BlockedBy)
+	require.Equal(t, relatedRequest.EntityName, plannedBrand.BlockedBy.SourceEntityName)
+	require.Equal(t, relatedRequest.EntityID, plannedBrand.BlockedBy.SourceID)
+	require.Equal(t, domain.SourceKindDocument, plannedBrand.BlockedBy.SourceEntityType)
+	require.True(t, plannedBrand.BlockedBy.SourcePosted)
+
+	reposted := request("PUT", orderPath+"/repost", 200, map[string]any{"number": "O-1", "date": date, "version": posted["version"], "brandId": nil})
+	require.Equal(t, true, reposted["posted"])
+	require.Nil(t, reposted["brandId"])
+	require.NotContains(t, reposted, "brand")
+	_, err = related.FindRelatedDocuments(readCtx, relatedRequest)
+	require.NoError(t, err)
+
+	unposted := request("POST", orderPath+"/unpost", 200, nil)
+	require.Equal(t, false, unposted["posted"])
+	restored := request("PUT", orderPath, 200, map[string]any{"number": "O-1", "date": date, "version": unposted["version"], "brandId": brandID})
+	require.Equal(t, brandID, restored["brandId"])
+	mark(orderPath)
+	selected = append(selected, domain.MarkedObjectRef{EntityName: relatedRequest.EntityName, EntityID: relatedRequest.EntityID})
+	result, err = deleter.DeleteMarked(readCtx, selected)
+	require.NoError(t, err)
+	require.Equal(t, 4, result.Deleted, result.Items)
+
+	a := request("POST", brands, 201, map[string]any{"code": "A", "name": "A"})
+	b := request("POST", brands, 201, map[string]any{"code": "B", "name": "B", "brandId": a["id"]})
+	aID, bID := a["id"].(string), b["id"].(string)
+	request("PUT", brands+"/"+aID, 200, map[string]any{"code": "A", "name": "A", "version": a["version"], "brandId": bID})
+	mark(brands + "/" + aID)
+	mark(brands + "/" + bID)
+	result, err = deleter.DeleteMarked(readCtx, []domain.MarkedObjectRef{
+		{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(aID)},
+		{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(bID)},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, result.Deleted, result.Items)
+}
+
 // scaffoldCatalog creates the table of a catalog with the scaffold's migration.
 func scaffoldCatalog(t *testing.T, tenant *testsupport.SecurityTenant, name string) {
 	t.Helper()
@@ -459,25 +793,32 @@ func scaffoldCatalog(t *testing.T, tenant *testsupport.SecurityTenant, name stri
 
 // scaffoldEntity creates the table of a catalog or a document (kind) with
 // the scaffold's migration.
-func scaffoldEntity(t *testing.T, tenant *testsupport.SecurityTenant, name, kind string) {
+func scaffoldEntity(t *testing.T, tenant *testsupport.SecurityTenant, name, kind string, options ...string) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := sql.Open("pgx", tenant.Pool.Config().ConnConfig.ConnString())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	root := t.TempDir()
-	require.NoError(t, run([]string{"--name", name, "--type", kind}, root, io.Discard))
+	require.NoError(t, run(append([]string{"--name", name, "--type", kind}, options...), root, io.Discard))
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS(filepath.Join(root, "db", "extensions", name)), goose.WithTableName(migration.ExtensionsVersionTable), goose.WithAllowOutofOrder(true))
 	require.NoError(t, err)
 	_, err = provider.Up(ctx)
 	require.NoError(t, err)
 }
 
+func extensionTenant(t *testing.T) *testsupport.SecurityTenant {
+	t.Helper()
+	if adminDSN := os.Getenv("METAPUS_TEST_ADMIN_DSN"); os.Getenv("METAPUS_TEST_DATABASE_DSN") == "" && adminDSN != "" {
+		t.Setenv("METAPUS_TEST_DATABASE_DSN", adminDSN)
+	}
+	return testsupport.NewSecurityTenants(t)[0]
+}
+
 // serveExtended mounts the catalogs of models from reg on a router that reads
 // as principal under policies, and returns a JSON caller.
 func serveExtended(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext, policies map[string]*security.FieldPolicy) func(method, path, body string) (int, map[string]any) {
 	t.Helper()
-	ctx := context.Background()
 	metaReg := metadata.NewRegistry()
 	served := map[string]bool{}
 	for _, entry := range models {
@@ -490,42 +831,61 @@ func serveExtended(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.Fac
 		metaReg.Register(def)
 		served[entry.def.Key] = true
 	}
+	return extendedJSON(t, extendedRouter(t, tenant, reg, metaReg, served, principal, policies))
+}
+
+func extendedRouter(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, metaReg *metadata.Registry, served map[string]bool, principal appctx.UserContext, policies map[string]*security.FieldPolicy) *gin.Engine {
+	t.Helper()
 	engine, err := security.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(engine.Stop)
 	reads := postgres.NewAuthorizedReadService(metaReg, engine)
-	_, err = tenant.Pool.Exec(ctx, `INSERT INTO auth_users(id,email,password_hash) VALUES($1,$2,'fixture')`, principal.UserID, principal.UserID+"@extended.test")
+	_, err = tenant.Pool.Exec(context.Background(), `INSERT INTO auth_users(id,email,password_hash) VALUES($1,$2,'fixture')`, principal.UserID, principal.UserID+"@extended.test")
 	require.NoError(t, err)
+	permissions := make(map[string]struct{}, len(principal.Permissions))
+	for _, permission := range principal.Permissions {
+		permissions[permission] = struct{}{}
+	}
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		requestCtx := readaccess.WithService(tenant.Context(principal), reads)
 		c.Request = c.Request.WithContext(security.WithFieldPolicies(requestCtx, policies))
-		c.Set("permissions_set", map[string]struct{}{})
+		c.Set("permissions_set", permissions)
 		c.Next()
 	})
 	router.Use(middleware.ErrorHandler())
 	base := handlers.NewBaseHandler()
 	for _, catalog := range reg.Catalogs() {
-		if served[catalog.EntityDefinition().Key] {
+		if served == nil || served[catalog.EntityDefinition().Key] {
 			v1.RegisterCatalogRoutes(router.Group("/catalog/"+catalog.RoutePrefix()), catalog.Build(v1.CatalogDeps{BaseHandler: base, Numerator: numerator.Noop()}), catalog.Permission())
 		}
 	}
 	for _, document := range reg.Documents() {
-		if served[document.EntityDefinition().Key] {
+		if served == nil || served[document.EntityDefinition().Key] {
 			v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(v1.DocumentDeps{BaseHandler: base, Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil)}),
 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 		}
 	}
+	return router
+}
+
+func extendedJSON(t *testing.T, router http.Handler) func(method, path, body string) (int, map[string]any) {
+	t.Helper()
 	return func(method, path, body string) (int, map[string]any) {
 		t.Helper()
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(rec, req)
+		rec := extendedRequest(router, method, path, body)
 		var out map[string]any
 		if rec.Body.Len() > 0 {
 			_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		}
 		return rec.Code, out
 	}
+}
+
+func extendedRequest(router http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(rec, req)
+	return rec
 }

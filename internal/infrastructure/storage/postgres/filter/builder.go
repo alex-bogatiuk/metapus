@@ -163,18 +163,23 @@ func buildHierarchyCondition(item filter.ResolvedItem, tableName string) squirre
 // BuildTablePartCondition filters a parent by an authorized child column.
 func BuildTablePartCondition(item filter.Item, parentTable string, tp filter.TablePartInfo, column string) (squirrel.Sqlizer, error) {
 	return buildRelatedCondition(item, tp.Fields, tp.TableName, column,
-		tp.TableName+"."+tp.ForeignKey+" = "+parentTable+".id")
+		tp.TableName+"."+tp.ForeignKey+" = "+parentTable+".id", false)
 }
 
 // BuildReferenceFieldCondition filters a parent by a registered reference column.
 func BuildReferenceFieldCondition(item filter.Item, parentTable string, ref filter.ReferenceFieldInfo, column string) (squirrel.Sqlizer, error) {
 	return buildRelatedCondition(item, ref.Fields, ref.TableName, column,
-		ref.TableName+".id = "+parentTable+"."+ref.ForeignKey)
+		ref.TableName+".id = "+parentTable+"."+ref.ForeignKey, false)
+}
+
+// BuildExtensionCondition filters a one-to-one extension whose missing row reads as null.
+func BuildExtensionCondition(item filter.Item, parentTable, extensionTable string, fields map[string]filter.FieldSpec) (squirrel.Sqlizer, error) {
+	return buildRelatedCondition(item, fields, extensionTable, item.Field, extensionTable+".id = "+parentTable+".id", true)
 }
 
 // Negative related filters mean that no matching child exists. This preserves
 // the same NOT EXISTS semantics for table parts and nullable references.
-func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec, table, column, link string) (squirrel.Sqlizer, error) {
+func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec, table, column, link string, missingIsNull bool) (squirrel.Sqlizer, error) {
 	spec, ok := fields[column]
 	if !ok {
 		return nil, fmt.Errorf("invalid related filter column: %s", item.Field)
@@ -193,7 +198,15 @@ func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec,
 	case filter.NotContains:
 		op = filter.Contains
 	case filter.IsNotNull:
-		op = filter.IsNull
+		negate = !missingIsNull
+		if negate {
+			op = filter.IsNull
+		}
+	case filter.IsNull:
+		negate = missingIsNull
+		if negate {
+			op = filter.IsNotNull
+		}
 	default:
 		negate = false
 	}

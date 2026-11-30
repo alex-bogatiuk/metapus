@@ -1,1 +1,1 @@
-{"id": "001-addon-ref-fields", "plan_ref": "docs/automotive/architecture.md#7-этапы", "stage": "done", "design_round": 2, "review_cycle": 2, "gates_failures": 0, "status": "approved", "commit": null, "note": "ждёт разрешения пользователя на коммит"}
+{"id": "001-addon-ref-fields", "plan_ref": "docs/automotive/architecture.md#7-этапы", "stage": "done", "design_round": 2, "review_cycle": 2, "gates_failures": 0, "status": "approved", "commit": "Let add-on fields reference catalogs", "note": "закоммичено в main вместе с этим файлом; инфраструктура — 197722a6"}
