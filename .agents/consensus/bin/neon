@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Neon — архитектор ERP-систем (Antigravity CLI, gemini-4-neon-xhigh).
+#
+#   neon <task-dir> <thread> <out-name> <prompt-file> <schema-file>
+#
+# <thread> — нить разговора: design, review-r1, review-r2 …
+# Первый вызов нити начинает беседу agy (роль + промпт) и сохраняет её id в
+# <task-dir>/neon.<thread>.conversation; следующие продолжают её.
+# Ответ (JSON по схеме) — <task-dir>/<out-name>.json, полный вывод agy —
+# <task-dir>/logs/<out-name>.agy.json.
+#
+# Режим plan: правок нет. Субагенты запрещены хуком .agents/hooks.json,
+# который срабатывает при METAPUS_CONSENSUS=1.
+set -euo pipefail
+
+task_dir=${1:?task dir}; thread=${2:?thread}; out_name=${3:?out name}
+prompt_file=${4:?prompt file}; schema=${5:?schema file}
+here=$(dirname "$0"); source "$here/lib.sh"
+root=$(git -C "$here" rev-parse --show-toplevel)
+agy=${AGY_BIN:-$HOME/.local/bin/agy}
+role="$root/.agents/consensus/roles/neon.md"
+mkdir -p "$task_dir/logs"
+
+raw="$task_dir/logs/$out_name.agy.json"
+out="$task_dir/$out_name.json"
+conv_file="$task_dir/neon.$thread.conversation"
+
+settings='{"permissions": {"deny": ["write_file(*)", "command(rm)", "command(mv)", "command(cp)", "command(ln)", "command(chmod)", "command(touch)", "command(mkdir)", "command(tee)", "command(dd)", "command(truncate)", "command(sed -i)", "command(perl -i)", "command(git add)", "command(git commit)", "command(git push)", "command(git reset)", "command(git checkout)", "command(git switch)", "command(git restore)", "command(git stash)", "command(git apply)", "command(git am)", "command(git rebase)", "command(git merge)", "command(git clean)", "command(git rm)", "command(git mv)", "command(git tag)", "command(git branch -d)", "command(git branch -D)", "command(go generate)", "command(go mod)", "command(go get)", "command(go install)", "command(go run)", "command(make)", "command(npm)", "command(npx)", "command(pnpm)", "command(yarn)", "command(docker)", "command(curl)", "command(wget)", "command(ssh)", "command(scp)", "command(kill)", "command(pkill)", "command(sudo)"], "allow": ["read_file(*)", "read_url(*)", "command(*)"]}}'
+
+args=(
+  --model "${NEON_MODEL:-gemini-4-neon-xhigh}"
+  --mode plan
+  --sandbox
+  --output-format json
+  --json-schema "$schema"
+  --print-timeout "${NEON_TIMEOUT:-0}"
+  --settings "$settings"
+)
+
+if [[ -s "$conv_file" ]]; then
+  args+=(--conversation "$(cat "$conv_file")")
+  prompt=$(cat "$prompt_file")
+else
+  prompt=$(cat "$role"; printf '\n\n---\n\n'; cat "$prompt_file")
+fi
+
+cd "$root"
+export METAPUS_CONSENSUS=1 METAPUS_CONSENSUS_ROOT="$root"
+set +e
+"$agy" "${args[@]}" -p="$prompt" >"$raw"
+code=$?
+set -e
+
+python3 - "$raw" "$out" "$conv_file" "$task_dir" "$out_name" <<'PY'
+import datetime as dt, json, os, sys
+raw, out, conv, task_dir, name = sys.argv[1:]
+d = json.load(open(raw))
+with open(os.path.join(task_dir, "cost.jsonl"), "a") as f:
+    f.write(json.dumps({"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                        "agent": "neon", "call": name,
+                        "status": "error" if d.get("status") == "ERROR" or not d.get("response") else "ok",
+                        "seconds": round(d.get("duration_seconds") or 0), "turns": d.get("num_turns"),
+                        **(d.get("usage") or {})}) + "\n")
+if d.get("status") == "ERROR":
+    sys.exit("neon: " + (d.get("error") or "unknown error"))
+resp = d.get("response", "")
+if not resp:
+    # agy отменяет ход, если инструмент требует разрешения, которое
+    # headless-режим не может запросить; беседу не сохраняем.
+    sys.exit("neon: empty response (a tool was auto-denied?); see " + raw)
+if d.get("conversation_id"):
+    open(conv, "w").write(d["conversation_id"])
+try:
+    parsed = json.loads(resp) if isinstance(resp, str) else resp
+except ValueError:
+    parsed = {"unparsed": resp}
+json.dump(parsed, open(out, "w"), ensure_ascii=False, indent=2)
+u = d.get("usage", {})
+print(f"{out}  turns={d.get('num_turns')} tokens={u.get('total_tokens')} {d.get('duration_seconds')}s")
+PY
+exit $code

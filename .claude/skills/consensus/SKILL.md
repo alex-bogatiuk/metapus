@@ -29,30 +29,42 @@ description: >
 ## Шаги
 
 1. **Спецификация.** Изучи код и документы, создай `$C/tasks/<NNN>-<slug>/`, напиши черновик `spec.md` по `$C/templates/spec.md`. Срез — то, что можно закоммитить отдельно.
+   - Раздел «Сквозные механизмы платформы» заполни целиком: по каждой строке — влияние или «не затрагивает: почему». Для этого открой соответствующие документы `docs/systems/`, а не отвечай по памяти.
+   - У каждого критерия приёмки — тест, который его доказывает, и что именно он утверждает.
+   - Есть интеграционные тесты — запиши аргументы `go test` в `$T/integration` (например `-run Extension ./cmd/scaffold/...`): их запускают gates.
 2. **Neon, раунд 1.** Напиши промпт в `prompts/design-1.md`: путь к `spec.md`, документы и код для чтения, просьба оценить по схеме. Запусти:
    ```bash
    $C/bin/neon $T design neon-design-1 $T/prompts/design-1.md $C/schemas/design-verdict.json
    ```
    Это долго (xhigh) — запускай в фоне (`run_in_background`) и жди уведомления.
-3. **Ответ Lead.** В `design-discussion.md` — по каждому возражению: принято (что изменено в spec) / отклонено (почему). Если остались несогласованные `blocker`/`major` — раунд 2 (`design-2.md` с твоими ответами, тот же thread `design`, поле `responses_to_lead`). После раунда 2 решаешь ты. Запиши все возражения в `$C/remarks.jsonl` (`stage: design`). Статус spec → `agreed`.
+3. **Ответ Lead.** В `design-discussion.md` — по каждому возражению: принято (что изменено в spec) / отклонено (почему). Отклоняешь `blocker`/`major` из-за факта (PostgreSQL, Go, платформа) — сначала проверь его опытом и приложи команду и вывод. Если остались несогласованные `blocker`/`major` — следующий раунд (`design-N.md` с твоими ответами, тот же thread `design`, поле `responses_to_lead`). Раунд 3 — только при несогласованном `blocker`/`major` после раунда 2; после последнего решаешь ты. Запиши все возражения в `$C/remarks.jsonl` (`stage: design`). Статус spec → `agreed`.
 4. **Sol.** Промпт `prompts/impl-1.md`: «Реализуй `<путь к spec.md>`», плюс ничего лишнего. Запусти в фоне:
    ```bash
    $C/bin/sol $T 1 $T/prompts/impl-1.md
    ```
-5. **Gates.** `$C/bin/gates $T N`. Красное — верни Sol лог (`prompts/fix-gates-N.md`, тот же `bin/sol` с тем же N), запиши `author: gates` в журнал, `gates_failures++`. 3 подряд — `escalated`.
-6. **Ревью.** `$C/bin/snapshot $T N` — пишет `diff-rN.patch` со всеми изменениями рабочего дерева, включая новые файлы.
-   - Сначала **свои** замечания (не читая Neon), запиши их.
-   - Затем Neon: thread `review-rN`, схема `review-verdict.json`, промпт — пути к spec и diff, отчёт Sol.
-   - Сведи в `review-rN.md` по `$C/templates/review.md`. Отклонил `blocker`/`major` Neon — один раунд ответа в том же thread.
-   - Всё — в `remarks.jsonl` (`stage: review`, `round: N`).
-7. **Доработка или приёмка.** Есть принятые `blocker`/`major` → `prompts/rework-N.md` со списком, `bin/sol $T N+1 …`, затем снова 5–6. Лимит — 3 цикла, потом `escalated` и вопрос пользователю. Нет → проверь документацию, закоммить срез в `main` (без `.agents/consensus/tasks/*/logs`), `state.json`: `approved`, `commit`; строка в `$C/tasks/summary.jsonl`:
-   ```json
-   {"task":"001-slug","status":"approved","review_cycles":1,"gates_failures":0,
-    "remarks":{"spec_gap":2,"executor_error":1,"design_change":0,"pre_existing":0},"neon_rejected":1}
+   **Код выхода 75 — лимит подписки Codex.** Сессия сохранена, время сброса — в `$T/sol.retry-at`. Напиши `prompts/continue-N.md` («Ход прервался лимитом. Продолжи с того места, где остановился, и закончи отчётом.»), запиши время в `state.json` (`note`), скажи пользователю, когда продолжится, и запусти в фоне:
+   ```bash
+   $C/bin/wait-until "$(cat $T/sol.retry-at)" && $C/bin/sol $T N $T/prompts/continue-N.md
    ```
+   Без `sol.retry-at` (время не распознано) — спроси пользователя.
+5. **Gates.** `$C/bin/gates $T N` (в фоне: с интеграционными и фронтендом — пара минут).
+   - `0` — зелёное. `coverage-rN.txt` — изменённые строки без покрытия, это материал для ревью, не проверка.
+   - `1` — красное: верни Sol лог (`prompts/fix-gates-N.md`, тот же `bin/sol` с тем же N), запиши `author: gates` в журнал, `gates_failures++`. 3 подряд — `escalated`.
+   - `75` — окружение (нет Postgres на `:55432`): `docker start metapus-it-pg`, повтори. Sol не возвращай.
+   Если gates пропустили то, что потом нашло ревью, — это `tooling_gap`: чини `$C/bin/gates`, а не Sol.
+6. **Ревью.** `$C/bin/snapshot $T N` — пишет `diff-rN.patch` (всё от `HEAD`, включая новые файлы) и со второго цикла `diff-rN-delta.patch` (только изменения с прошлого цикла).
+   - Сначала **свои** замечания (не читая Neon) в `review-rN-lead.md`: матрица критериев из отчёта Sol — открыть каждый тест; изменённые функции — целиком; `coverage-rN.txt` — каждая строка.
+   - Затем Neon: thread `review-rN`, схема `review-verdict.json`, промпт — пути к spec, diff, отчёту Sol, `coverage-rN.txt`. Со второго цикла основной материал — дельта и замечания прошлого цикла, полный diff — для контекста.
+   - Сведи в `review-rN.md` по `$C/templates/review.md`. Отклонил `blocker`/`major` Neon — один раунд ответа в том же thread; спор о факте — с опытом.
+   - Всё — в `remarks.jsonl` (`stage: review`, `round: N`, `found_by`, `missed_by`).
+7. **Доработка или приёмка.** Есть принятые `blocker`/`major` → `prompts/rework-N.md` со списком, `bin/sol $T N+1 …`, затем снова 5–6. Лимит — 3 цикла, потом `escalated` и вопрос пользователю. Нет → проверь документацию, спроси пользователя и закоммить срез в `main` отдельным коммитом от файлов `$C` (пути `lib.sh` `consensus_excludes`, например `frontend/next-env.d.ts`, в коммит не входят). `state.json`: `approved`, `commit` — заголовок коммита. Итог:
+   ```bash
+   $C/bin/summary $T "<заметка: что было необычного>"
+   ```
+   Он собирает `state.json`, замечания задачи и `cost.jsonl` в строку `$C/tasks/summary.jsonl`.
 
 ## Правила
 - Субагентов Neon и Sol не запускают — это обеспечивают `bin/neon` и `bin/sol`. Не меняй их флаги ради скорости.
 - Работы Sol не коммить до приёмки. Не трогай рабочее дерево, пока Sol работает.
-- Квоты: при `RESOURCE_EXHAUSTED` у Neon — запиши в `state.json`, скажи пользователю, когда сброс, и не обходи роль Neon молча.
+- Квоты: токены и время каждого вызова пишут `bin/neon` и `bin/sol` в `$T/cost.jsonl`. При `RESOURCE_EXHAUSTED` у Neon — запиши в `state.json`, скажи пользователю, когда сброс, и не обходи роль Neon молча.
 - Пользователю после каждого этапа — одна-две строки: что решено, что дальше.

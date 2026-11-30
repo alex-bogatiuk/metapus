@@ -20,13 +20,13 @@
           },
           "cause": {
             "type": "string",
-            "enum": ["spec_gap", "executor_error", "design_change", "pre_existing"],
-            "description": "spec_gap: not in the spec; executor_error: in the spec but done wrong; design_change: architects changed their mind; pre_existing: problem existed before the task."
+            "enum": ["spec_gap", "executor_error", "design_change", "pre_existing", "tooling_gap"],
+            "description": "spec_gap: not in the spec; executor_error: in the spec but done wrong; design_change: architects changed their mind; pre_existing: problem existed before the task; tooling_gap: automated gates or the spec template should have caught it, not the executor."
           },
           "file": { "type": "string", "description": "path:line or path" },
           "remark": { "type": "string" },
           "fix": { "type": "string" },
-          "acceptance_criterion": { "type": "string", "description": "Which spec acceptance criterion this violates, if any." }
+          "acceptance_criterion": { "type": "string", "description": "Which spec acceptance criterion this violates or leaves unproven, if any." }
         }
       }
     },

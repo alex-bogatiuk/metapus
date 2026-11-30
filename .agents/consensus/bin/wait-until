@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Ждёт до момента времени: wait-until <ISO-8601 с часовым поясом>.
+# Для продолжения Sol после сброса лимита: wait-until "$(cat $T/sol.retry-at)" && bin/sol …
+set -euo pipefail
+at=${1:?time}
+secs=$(python3 -c 'import sys,datetime as d; print(max(0,int((d.datetime.fromisoformat(sys.argv[1])-d.datetime.now(d.timezone.utc)).total_seconds())))' "$at")
+echo "wait-until $at ($secs s)"
+sleep "$secs"

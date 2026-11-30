@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Sol — исполнитель (Codex CLI, gpt-6.2-sol xhigh).
+#
+#   sol <task-dir> <round> <prompt-file>
+#
+# Первый вызов для задачи начинает сессию Codex и сохраняет её id в
+# <task-dir>/sol.session; следующие продолжают её (codex exec resume).
+# Отчёт (последнее сообщение) — <task-dir>/sol-r<round>.md,
+# события — <task-dir>/logs/sol-r<round>.jsonl.
+#
+# Код выхода 75 — лимит подписки: время сброса в <task-dir>/sol.retry-at,
+# продолжение — `wait-until "$(cat sol.retry-at)" && sol <task> <round> <prompt «продолжи»>`.
+# Токены и время каждого вызова дописываются в <task-dir>/cost.jsonl.
+#
+# Субагенты выключены: agents.enabled=false убирает инструменты spawn_agent и
+# прочие collaboration.*; флаги multi_agent* — на случай, если их вернут
+# по умолчанию. Одних флагов multi_agent* мало: проверено на codex 0.172.
+set -euo pipefail
+
+task_dir=${1:?task dir}; round=${2:?round}; prompt_file=${3:?prompt file}
+here=$(dirname "$0"); source "$here/lib.sh"
+root=$(git -C "$here" rev-parse --show-toplevel)
+codex=${CODEX_BIN:-$HOME/.local/bin/codex}
+role="$root/.agents/consensus/roles/sol.md"
+mkdir -p "$task_dir/logs"
+
+out="$task_dir/sol-r$round.md"
+events="$task_dir/logs/sol-r$round.jsonl"
+session_file="$task_dir/sol.session"
+
+common=(
+  -m "${SOL_MODEL:-gpt-6.2-sol}"
+  -c "model_reasoning_effort=\"${SOL_EFFORT:-xhigh}\""
+  -c 'sandbox_mode="workspace-write"'
+  -c "sandbox_workspace_write.writable_roots=[\"$(go env GOCACHE)\",\"$HOME/Library/Caches/golangci-lint\"]"
+  # Сеть нужна интеграционным тестам: одноразовый Postgres на localhost:55432.
+  -c "sandbox_workspace_write.network_access=${SOL_NETWORK:-true}"
+  -c 'agents.enabled=false'
+  --disable multi_agent
+  --disable multi_agent_v2
+  --json
+  -o "$out"
+)
+
+cd "$root"
+rm -f "$task_dir/sol.retry-at"
+started=$SECONDS
+set +e
+if [[ -s "$session_file" ]]; then
+  "$codex" exec resume "${common[@]}" "$(cat "$session_file")" - <"$prompt_file" >"$events"
+else
+  { cat "$role"; printf '\n\n---\n\n'; cat "$prompt_file"; } |
+    "$codex" exec -C "$root" "${common[@]}" - >"$events"
+fi
+code=$?
+set -e
+
+# id сессии сохраняется и при сбое: прерванный ход (лимит, обрыв) продолжают
+# тем же `sol <task> <round> <prompt>` с промптом «продолжи».
+python3 - "$events" "$session_file" "$task_dir" "$round" "$((SECONDS - started))" "$consensus_tempfail" <<'PY'
+import datetime as dt, json, os, re, sys
+events, session, task_dir, rnd, seconds, tempfail = sys.argv[1:]
+error, usage = None, {}
+for line in open(events):
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        continue
+    tid = ev.get("thread_id")
+    if tid and not os.path.exists(session):
+        open(session, "w").write(tid)
+    if ev.get("type") in ("error", "turn.failed"):
+        error = ev.get("message") or (ev.get("error") or {}).get("message")
+    if ev.get("type") == "turn.completed":
+        usage = ev.get("usage") or {}
+
+def retry_at(msg):
+    # «… try again at 9:45 PM.» или «… try again at Nov 30th, 2026 9:45 PM.»
+    m = re.search(r"try again at ([^.]+(?:\.\d+)?[^.]*)", msg)
+    if not m:
+        return None
+    text = re.sub(r"(\d)(st|nd|rd|th)", r"\1", m.group(1)).strip()
+    now = dt.datetime.now().astimezone()
+    for fmt in ("%I:%M %p", "%b %d, %Y %I:%M %p", "%b %d %I:%M %p", "%H:%M"):
+        try:
+            t = dt.datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+        if fmt in ("%I:%M %p", "%H:%M"):
+            t = now.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
+            if t <= now:
+                t += dt.timedelta(days=1)
+        else:
+            t = t.replace(year=t.year if "%Y" in fmt else now.year, tzinfo=now.tzinfo)
+        return t + dt.timedelta(minutes=2)
+    return None
+
+limited = bool(error and re.search(r"usage limit|rate limit|try again at", error, re.I))
+status = "limit" if limited else ("error" if error else "ok")
+with open(os.path.join(task_dir, "cost.jsonl"), "a") as f:
+    f.write(json.dumps({"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                        "agent": "sol", "call": f"r{rnd}", "status": status, "seconds": int(seconds),
+                        **usage}) + "\n")
+if limited:
+    at = retry_at(error)
+    if at:
+        open(os.path.join(task_dir, "sol.retry-at"), "w").write(at.isoformat(timespec="seconds"))
+    print(f"sol: usage limit; retry at {at.isoformat(timespec='minutes') if at else 'unknown'}: {error}", file=sys.stderr)
+    sys.exit(int(tempfail))
+if error:
+    sys.exit("sol: " + error)
+PY
+
+echo "$out"
+exit $code

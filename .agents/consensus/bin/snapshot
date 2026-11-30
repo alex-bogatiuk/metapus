@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Diff цикла для ревью.
+#
+#   snapshot <task-dir> <round>
+#
+# Записывает рабочее дерево (без путей consensus_excludes) как git-дерево во
+# временном индексе — реальный индекс и рабочее дерево не меняются — и пишет:
+#   tree-r<round>              id дерева;
+#   diff-r<round>.patch        всё относительно HEAD, включая новые файлы;
+#   diff-r<round>-delta.patch  только изменения с прошлого цикла (если был).
+set -euo pipefail
+
+task_dir=$(cd "${1:?task dir}" && pwd); round=${2:?round}
+here=$(dirname "$0"); source "$here/lib.sh"
+root=$(git -C "$here" rev-parse --show-toplevel)
+cd "$root"
+
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+index=$tmp/index   # git не принимает пустой файл индекса — только отсутствующий
+tree=$(
+  export GIT_INDEX_FILE=$index
+  git read-tree HEAD
+  git add -A -- . "${consensus_excludes[@]}"
+  git write-tree
+)
+echo "$tree" >"$task_dir/tree-r$round"
+
+git diff HEAD "$tree" >"$task_dir/diff-r$round.patch"
+echo "$task_dir/diff-r$round.patch  $(grep -c '^diff --git' "$task_dir/diff-r$round.patch") files"
+
+prev="$task_dir/tree-r$((round - 1))"
+if [[ -s $prev ]]; then
+  git diff "$(cat "$prev")" "$tree" >"$task_dir/diff-r$round-delta.patch"
+  echo "$task_dir/diff-r$round-delta.patch  $(grep -c '^diff --git' "$task_dir/diff-r$round-delta.patch") files"
+fi

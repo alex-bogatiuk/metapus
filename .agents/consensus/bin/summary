@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Итог задачи в tasks/summary.jsonl: summary <task-dir> [заметка].
+
+Собирает state.json, замечания задачи из remarks.jsonl и cost.jsonl. Строка
+задачи заменяется, если уже есть, — команду можно повторять.
+"""
+import collections
+import datetime as dt
+import json
+import os
+import sys
+
+task_dir = os.path.abspath(sys.argv[1])
+note = " ".join(sys.argv[2:])
+base = os.path.dirname(os.path.dirname(task_dir))  # .agents/consensus
+state = json.load(open(os.path.join(task_dir, "state.json")))
+task = state["id"]
+
+
+def jsonl(path):
+    if not os.path.exists(path):
+        return []
+    return [json.loads(l) for l in open(path) if l.strip()]
+
+
+remarks = [r for r in jsonl(os.path.join(base, "remarks.jsonl")) if r["task"] == task]
+by = lambda key, rows: dict(collections.Counter(r.get(key) for r in rows))
+design = [r for r in remarks if r["stage"] == "design"]
+review = [r for r in remarks if r["stage"] == "review"]
+returned = [r for r in review if r.get("accepted") and r["severity"] in ("blocker", "major")]
+missed = collections.Counter(a for r in review if r.get("accepted") for a in r.get("missed_by", []))
+
+# tokens — некэшированный вход плюс выход, cached — чтение из кэша: у codex
+# input_tokens включает кэш (cached_input_tokens), у agy кэш идёт отдельно
+# (cache_read_tokens).
+cost = collections.defaultdict(lambda: {"calls": 0, "seconds": 0, "tokens": 0, "cached": 0, "failed": 0})
+for c in jsonl(os.path.join(task_dir, "cost.jsonl")):
+    a = cost[c["agent"]]
+    a["calls"] += 1
+    a["seconds"] += c.get("seconds") or 0
+    cached = c.get("cached_input_tokens") or c.get("cache_read_tokens") or 0
+    uncached = (c.get("input_tokens") or 0) - (c.get("cached_input_tokens") or 0)
+    a["tokens"] += uncached + (c.get("output_tokens") or 0)
+    a["cached"] += cached
+    a["failed"] += c.get("status") != "ok"
+
+line = {
+    "ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+    "task": task,
+    "status": state.get("status"),
+    "design_rounds": state.get("design_round"),
+    "review_cycles": state.get("review_cycle"),
+    "gates_failures": state.get("gates_failures"),
+    "remarks": len(remarks),
+    "design_by_cause": by("cause", design),
+    "review_by_cause": by("cause", review),
+    "review_by_severity": by("severity", review),
+    "returned_to_executor": len(returned),
+    "lead_overturned": sum(1 for r in remarks if r.get("overturned_lead")),
+    "missed_by": dict(missed),
+    "cost": dict(cost),
+}
+if note:
+    line["notes"] = note
+
+path = os.path.join(base, "tasks", "summary.jsonl")
+rows = [r for r in jsonl(path) if r.get("task") != task] + [line]
+with open(path, "w") as f:
+    f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+print(json.dumps(line, ensure_ascii=False, indent=1))

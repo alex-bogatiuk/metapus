@@ -1,3 +1,6 @@
 *.conversation
 *.session
 logs/
+
+# Корневой .gitignore исключает bin/ (сборки Go), а здесь — скрипты.
+!bin/

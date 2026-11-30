@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Автоматические проверки перед ревью архитекторов.
+#
+#   gates <task-dir> <round>
+#
+# Лог — <task-dir>/gates-r<round>.log, интеграционные — integration-r<round>.log,
+# изменённые строки без покрытия — coverage-r<round>.txt (подсказка, не проверка).
+# Код выхода: 0 — всё зелёное; 1 — красные проверки (вернуть Sol);
+# 75 — окружение (нет Postgres): исправить и повторить, Sol не возвращать.
+# Проверяется то, что затронуто незакоммиченными изменениями рабочего дерева.
+set -uo pipefail
+
+task_dir=$(cd "${1:?task dir}" && pwd); round=${2:?round}
+here=$(cd "$(dirname "$0")" && pwd); source "$here/lib.sh"
+root=$(git -C "$here" rev-parse --show-toplevel)
+log="$task_dir/gates-r$round.log"
+mkdir -p "$task_dir/logs"
+cov_unit="$task_dir/logs/cover-unit-r$round.out"
+cov_int="$task_dir/logs/cover-int-r$round.out"
+rm -f "$cov_unit" "$cov_int"
+cd "$root"
+
+changed=$( { git diff --name-only HEAD -- . "${consensus_excludes[@]}"
+             git ls-files --others --exclude-standard -- . "${consensus_excludes[@]}"; } | sort -u)
+go_pkgs=$(printf '%s\n' "$changed" | grep '\.go$' | xargs -n1 dirname 2>/dev/null | sort -u | sed 's|^|./|' | while read -r d; do [[ -d $d ]] && echo "$d"; done)
+
+fail=0 envfail=0
+step() {
+  local name=$1; shift
+  printf '\n== %s\n$ %s\n' "$name" "$*" >>"$log"
+  if "$@" >>"$log" 2>&1; then
+    echo "ok    $name"
+  else
+    echo "FAIL  $name"; fail=1
+  fi
+}
+
+# Интеграционные тесты: аргументы go test из <task-dir>/integration. Зелёные,
+# только если хоть один тест действительно прошёл: -run, не совпавший ни с
+# одним тестом, тоже даёт «ok».
+integration() {
+  local out="$task_dir/integration-r$round.log" coverpkg
+  coverpkg=$(printf '%s\n' "$go_pkgs" | grep -v '^$' | paste -sd, -)
+  # shellcheck disable=SC2046
+  METAPUS_TEST_ADMIN_DSN=${METAPUS_TEST_ADMIN_DSN:-$consensus_pg_dsn} \
+    go test -tags integration -p=1 -count=1 -v ${coverpkg:+-coverpkg="$coverpkg" -coverprofile="$cov_int"} \
+    $(cat "$task_dir/integration") >"$out" 2>&1
+  local code=$?
+  grep -E '^\s*--- (PASS|FAIL|SKIP)' "$out"
+  if (( code == 0 )) && ! grep -qE '^\s*--- PASS' "$out"; then
+    echo "ни один интеграционный тест не прошёл: проверьте -run в $task_dir/integration"
+    return 1
+  fi
+  return $code
+}
+
+: >"$log"
+printf 'changed files:\n%s\n' "$changed" >>"$log"
+
+step build      go build ./...
+step vet        go vet ./...
+step vet-integ  go vet -tags integration ./...
+step arch       go test -short ./internal/architecture/...
+if [[ -n $go_pkgs ]]; then
+  # shellcheck disable=SC2086
+  step tests    go test -short -coverprofile="$cov_unit" $go_pkgs
+  step lint     golangci-lint run --new-from-rev=HEAD ./...
+fi
+step contracts  go run ./cmd/http-contracts -check
+if [[ -s $task_dir/integration ]]; then
+  if (exec 3<>"/dev/tcp/127.0.0.1/$consensus_pg_port") 2>/dev/null; then
+    step integration integration
+  else
+    echo "ENV   integration: Postgres на :$consensus_pg_port недоступен (docker start metapus-it-pg)"
+    printf '\n== integration\nPostgres на :%s недоступен\n' "$consensus_pg_port" >>"$log"
+    envfail=1
+  fi
+fi
+if printf '%s\n' "$changed" | grep -q '^frontend/'; then
+  step typecheck bash -c 'cd frontend && npx tsc --noEmit'
+  step lint-fe   bash -c 'cd frontend && npm run lint'
+  step unit-fe   bash -c 'cd frontend && npm run test:unit'
+fi
+if [[ -n $go_pkgs ]]; then
+  cov="$task_dir/coverage-r$round.txt"
+  CONSENSUS_EXCLUDES=$(printf '%s\n' "${consensus_excludes[@]}") \
+    python3 "$here/diffcover.py" "$root" "$cov_unit" "$cov_int" >"$cov" 2>&1
+  echo "info  coverage: $(head -1 "$cov")"
+fi
+
+echo "log: $log"
+if (( fail )); then exit 1; fi
+if (( envfail )); then exit "$consensus_tempfail"; fi
+exit 0
