@@ -1,0 +1,52 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "objections"],
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["agree", "agree_with_changes", "disagree"]
+    },
+    "summary": {
+      "type": "string",
+      "description": "2-5 sentences: overall opinion of the design."
+    },
+    "objections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "severity", "category", "topic", "objection", "proposal", "evidence"],
+        "properties": {
+          "id": { "type": "string", "description": "N1, N2, ... stable across rounds" },
+          "severity": { "type": "string", "enum": ["blocker", "major", "minor", "nit"] },
+          "category": {
+            "type": "string",
+            "enum": ["architecture", "correctness", "domain", "tests", "performance", "security", "naming", "docs", "scope"]
+          },
+          "topic": { "type": "string" },
+          "objection": { "type": "string" },
+          "proposal": { "type": "string" },
+          "evidence": {
+            "type": "string",
+            "description": "Concrete mechanism or link: 1C object/BSP subsystem, SAP BO, ERPNext DocType, infostart.ru article URL, or file:line in this repo."
+          }
+        }
+      }
+    },
+    "responses_to_lead": {
+      "type": "array",
+      "description": "Round 2 only: answer to each Lead decision on your earlier objections.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "position"],
+        "properties": {
+          "id": { "type": "string" },
+          "position": { "type": "string", "enum": ["accept", "insist"] },
+          "argument": { "type": "string" }
+        }
+      }
+    }
+  }
+}

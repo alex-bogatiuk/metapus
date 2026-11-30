@@ -1,0 +1,56 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "3",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/storage/postgres/extension_repo/table.go:128-145",
+      "fix": "Внутри ветки `postgres.IsForeignKeyViolation(err)` извлекать `pgErr` явно через `var fkErr *pgconn.PgError; if errors.As(err, &fkErr)` и парсить `fkErr.Detail` только когда `fkErr != nil`. Добавить unit-тест `extension_repo/table_test.go` на `writeError` для именованного FK, типового FK и обёрнутой не-`PgError` ошибки с `\"23503\"`.",
+      "id": "N1",
+      "remark": "В `Table.writeError` ветка `if postgres.IsForeignKeyViolation(err)` разыменовывает `pgErr.Detail` без проверки `pgErr != nil`. При этом `postgres.IsForeignKeyViolation` (`pg_helpers.go:42-47`) проверяет подстроку `\"23503\"` / `\"violates foreign key constraint\"` в `err.Error()`, не гарантируя `*pgconn.PgError`: любая не-`PgError` ошибка (например, сетевая/прокси ошибка с портом или PID `23503`) вызовет panic. Кроме того, `pgErr` заполняется только побочным эффектом несвязанной проверки `23514` строкой выше — при перестановке веток сломаются все FK-ошибки. Пакет `extension_repo` не имеет unit-тестов (`[no test files]` в `gates-r1.log`).",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "8",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "frontend/tests/form-draft.spec.ts:84-115",
+      "fix": "Прогнать `cd frontend && npm run lint`, `npm run test:unit` (для `route-extensions.spec.ts`) и Playwright-тест `form-draft.spec.ts` и зафиксировать результат в проверках перед приёмкой.",
+      "id": "N2",
+      "remark": "Критерий 8 требует зелёный `npm run lint` и подтверждение очистки необязательной ссылки в `AutoForm`, но `gates-r1.log` выполнил только `npx tsc --noEmit` (отчёта Sol нет из-за лимита). По коду оба новых теста (`form-draft.spec.ts` и `route-extensions.spec.ts`) и правки в `auto-form.tsx` / `http-contracts.ts` выглядят корректно (проверка `eslint` по 4 изменённым файлам — 0 ошибок), однако сами фронтенд-тесты и полный `npm run lint` ещё не прогнаны.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "9",
+      "category": "domain",
+      "cause": "pre_existing",
+      "file": "internal/infrastructure/reporting/compiler/discovery.go:120-128",
+      "fix": "В `resolveRefChildren` пропускать поля с `ef.WriteOnly || ef.DBColumn == \"\"` (или `ef.Extension != nil`), чтобы дерево полей отчётов совпадало с тем, что допускает `compiler/resolver.go`.",
+      "id": "N3",
+      "remark": "`compiler/resolver.go:198,247` корректно отвергает поля с пустым `DBColumn`, поэтому отчёты не ломают SQL и не раскрывают данные (как до среза). Но `discovery.go:resolveRefChildren` не фильтрует `ef.DBColumn == \"\"` / `ef.Extension != nil`, из-за чего в дереве доступных полей отчёта (аналог настроек доступных полей 1С СКД) теперь видны не только примитивные поля расширений, но и их ссылки с рекурсивно раскрытыми дочерними полями (`item_id.brandId.name`), выбор которых приводит к 403 при выполнении отчёта. Проблема существовала до среза 001 для скалярных полей расширения.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "6",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "cmd/scaffold/extension_integration_test.go:351-383",
+      "fix": "Вызвать `PlanDeletion` до очистки `brandId` у проведённого `extOrder` (проверив блокировку с `SourceEntityType == \"document\"` и `SourcePosted == true`) и/или удалить помеченный непроведённый `extOrder` вместе с целевым брендом в `DeleteMarked`.",
+      "id": "N4",
+      "remark": "В `TestExtensionReferences` документ `extOrder` перепроводится с `brandId: nil` на строке 351 до запуска `PlanDeletion` и `DeleteMarked`. В результате запрос `incomingQuery` по таблице расширения документа `doc_ext_orders__shop` (где `ownerColumn = \"id\"` и читается `h.posted`) в тесте возвращает 0 строк, а совместное удаление помеченного документа и целевого справочника не проверяется (проверены только справочник `extProbe` и самоссылка `extBrand`). Для ERP-обработки удаления помеченных (аналог БСП `УдалениеПомеченныхОбъектов` в 1С) связка «документ (проведённый и помеченный) → справочник» — основной рабочий сценарий.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "3",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/httpvalue/optional_id.go:16-33",
+      "fix": "Проверять `kind := dec.PeekKind()` до `dec.ReadToken()` (допускать только `'n'` и `'\"'`), единообразно с `BusinessReference` и `StringDictionary`.",
+      "id": "N5",
+      "remark": "В отличие от соседних кодеков `BusinessReference` (`business_reference.go:13`) и `StringDictionary` (`string_dictionary.go:15`), `OptionalID.UnmarshalJSONFrom` вызывает `dec.ReadToken()` до проверки `dec.PeekKind()`, оставляя декодер внутри незакрытого `{`/`[` при ошибочных объектах/массивах. Сейчас это не ломает декодирование (ошибка прерывает разбор), но выбивается из контракта соседних кодеков.",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Реализация среза 001 в целом точная, аккуратная и соблюдает слои Metapus (`pkg/sdk` и списки исключений `internal/architecture` не затронуты, `FieldDef.Extension` изолирует расширения от `DBColumn`, `OptionalID` и Zod `z.guid()` согласованы, `isNull`/`isNotNull`, импорт, FLS и пакетное удаление A ↔ B реализованы корректно). Возвращаю на короткую доработку из-за одного реального дефекта: в `extension_repo/table.go:writeError` разыменовывается `pgErr.Detail` без проверки `pgErr != nil` в ветке `IsForeignKeyViolation` (которая матчит подстроку `\"23503\"` даже для не-`PgError` ошибок и опирается на побочный эффект несвязанной ветки `23514` выше). Заодно стоит закрыть непрогнанные проверки критерия 8 (`npm run lint`, `route-extensions.spec.ts`, `form-draft.spec.ts`) и усилить тест удаления помеченных ссылкой из документа.",
+  "verdict": "rework"
+}

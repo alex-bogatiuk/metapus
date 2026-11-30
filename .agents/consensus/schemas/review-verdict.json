@@ -1,0 +1,47 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "remarks"],
+  "properties": {
+    "verdict": { "type": "string", "enum": ["approve", "rework"] },
+    "summary": { "type": "string" },
+    "remarks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "severity", "category", "cause", "file", "remark", "fix"],
+        "properties": {
+          "id": { "type": "string", "description": "N1, N2, ..." },
+          "severity": { "type": "string", "enum": ["blocker", "major", "minor", "nit"] },
+          "category": {
+            "type": "string",
+            "enum": ["architecture", "correctness", "domain", "tests", "performance", "security", "naming", "docs", "scope"]
+          },
+          "cause": {
+            "type": "string",
+            "enum": ["spec_gap", "executor_error", "design_change", "pre_existing"],
+            "description": "spec_gap: not in the spec; executor_error: in the spec but done wrong; design_change: architects changed their mind; pre_existing: problem existed before the task."
+          },
+          "file": { "type": "string", "description": "path:line or path" },
+          "remark": { "type": "string" },
+          "fix": { "type": "string" },
+          "acceptance_criterion": { "type": "string", "description": "Which spec acceptance criterion this violates, if any." }
+        }
+      }
+    },
+    "responses_to_lead": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "position"],
+        "properties": {
+          "id": { "type": "string" },
+          "position": { "type": "string", "enum": ["accept", "insist"] },
+          "argument": { "type": "string" }
+        }
+      }
+    }
+  }
+}

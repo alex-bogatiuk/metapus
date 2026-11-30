@@ -1,0 +1,47 @@
+{
+  "objections": [],
+  "responses_to_lead": [
+    {
+      "argument": "Решение Lead лучше моего предложения: пустой FieldDef.DBColumn гарантирует fail-safe по умолчанию для всех текущих и будущих потребителей (reporting/compiler/resolver.go, authorized_read.go/CEL, search/service.go, statuses.go), а отдельное FieldDef.Extension читают только граф ссылок и ToFilterMeta. Единственная мелочь при реализации в internal/metadata/registry.go: проверять f.Extension != nil не только в ToFilterMeta (строка 336), но и в цикле enrichRefFields (строка 387), чтобы чужие объекты со ссылкой на расширенный справочник не отдавали в UI глубокие фильтры по его скалярным полям расширения (itemId.normalizedArticle).",
+      "id": "N1",
+      "position": "accept"
+    },
+    {
+      "argument": "Принято полностью: httpvalue.OptionalID, явный маппинг в contracts/generator.go (с отказом на нулевой UUID и с value-типом без указателя в requestType, чтобы fieldPresence не удвоил nullable; в Zod v4 в проекте уже используется z.uuid()), поддержка в auto_import.convert с явным правилом пустой ячейки при matchByCode и отправка null при очистке необязательной ссылки в auto-form.tsx полностью закрывают проблему.",
+      "id": "N2",
+      "position": "accept"
+    },
+    {
+      "argument": "Перенос ссылок на документы в «Что не входит» с явной ошибкой регистрации и фиксация пробела ReferenceTypes() в refEndpoints как pre_existing — взвешенное решение: реальный потребитель (рекламация → заказ-наряд) действительно на этапе 3, и срез 001 остаётся чистым.",
+      "id": "N3",
+      "position": "accept"
+    },
+    {
+      "argument": "Принято полностью: исправление isNull/isNotNull в filter/builder.go с проверкой в unit- и интеграционном тесте на объекте без строки расширения и со строкой NULL полностью закрывает дефект.",
+      "id": "N4",
+      "position": "accept"
+    },
+    {
+      "argument": "Настаиваю на удалении строк таблиц расширений перед удалением основной таблицы в ref_deleter_repo.go:deleteLayer (рядом с удалением def.TableParts на строках 690–697). Утверждение, что пакетное удаление одним DELETE не падает при ON DELETE CASCADE + NO ACTION, неверно для PostgreSQL: в отличие от самоссылки в самой таблице cat_items (где все удаляемые строки исчезают из cat_items до запуска AFTER-триггеров), здесь ссылающиеся строки лежат в отдельной таблице cat_items__automotive и удаляются построчно триггером RI_FKey_cascade_del (AFTER DELETE FOR EACH ROW). При цикле самоссылок внутри одной сущности (A ↔ B, который PlanMarkedDeletion в deletion_plan.go:71 помещает в один слой из-за singleEntity == true) ExecARDeleteTriggers ставит события в FIFO-очередь построчно: [cascade(A), noaction(A), cascade(B), noaction(B)]. При сбросе очереди AfterTriggerEndQuery сначала выполнит cascade(A) (удалив строку A, но строка B с original_item_id = A ещё в таблице!), а затем сразу noaction(A) — SELECT найдёт строку B и уронит DELETE с SQLSTATE 23503 до запуска cascade(B). Более того, даже одиночная петля A → A (явно разрешённая в deletion_plan.go:134) падает с 23503, если FK самоссылки добавлен в более поздней миграции с OID большей разрядности (например, 100000 vs 99999: RelationBuildTriggers сортирует триггеры через strcmp(tgname), и «RI_ConstraintTrigger_a_100000» сработает раньше «RI_ConstraintTrigger_a_99999»). Явный DELETE FROM <ext_table> WHERE id = ANY($1) в deleteLayer (~5 строк, симметрично TableParts) полностью снимает обе проблемы и проверяется парой A ↔ B в интеграционном тесте.",
+      "id": "N5",
+      "position": "insist"
+    },
+    {
+      "argument": "Принято полностью: частичный B-tree индекс WHERE <col> IS NOT NULL закреплён в правиле миграции, документации и интеграционном тесте.",
+      "id": "N6",
+      "position": "accept"
+    },
+    {
+      "argument": "Принято полностью: details.field у INVALID_REFERENCE в extension_repo/table.go, запрет binding:\"required\" на полях расширения и проверки суффикса Id + коллизий представления внутри расширения закрывают все замечания.",
+      "id": "N7",
+      "position": "accept"
+    },
+    {
+      "argument": "Принято полностью: разделение срезов 001/002 сохранено, а все пробелы критериев приёмки (включая unit-тест генератора контрактов, XLSX-экспорт, FLS-запись, repost, null/not_null, импорт по коду и matchByCode, проведённый документ, самоссылку и очистку в AutoForm) закрыты. Отказ от отдельного теста readOnly-ссылки обоснован.",
+      "id": "N8",
+      "position": "accept"
+    }
+  ],
+  "summary": "Правленая спецификация (draft r2) полностью закрыла 7 из 8 замечаний (включая все 3 блокера): решение Lead с отдельным полем FieldDef.Extension вместо заполнения DBColumn оказалось чище и безопаснее по умолчанию, а httpvalue.OptionalID, перенос ссылок на документы, исправление isNull/isNotNull, частичный индекс на FK, details.field и расширенные критерии приёмки делают срез 001 цельным и проверяемым. Новых проблем уровня blocker/major в r2 не обнаружено. Единственный пункт, на котором настаиваю (N5) — явное удаление строк таблиц расширений перед основной таблицей в MarkedObjectsRepo.deleteLayer (~5 строк по аналогии с TableParts), иначе пакетное удаление цикла самоссылок A ↔ B (и петли A → A при росте разрядности OID) будет падать в PostgreSQL с SQLSTATE 23503 из-за построчного чередования AFTER DELETE триггеров RI_FKey_cascade_del и RI_FKey_noaction_del.",
+  "verdict": "agree_with_changes"
+}

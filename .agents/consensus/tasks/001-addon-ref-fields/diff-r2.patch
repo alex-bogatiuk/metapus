@@ -1,0 +1,2020 @@
+diff --git a/cmd/scaffold/extension_integration_test.go b/cmd/scaffold/extension_integration_test.go
+index f0611c4d..992e7971 100644
+--- a/cmd/scaffold/extension_integration_test.go
++++ b/cmd/scaffold/extension_integration_test.go
+@@ -3,21 +3,26 @@
+ package main
+ 
+ import (
++	"bytes"
+ 	"context"
+ 	"database/sql"
+ 	"encoding/base64"
+ 	"fmt"
+ 	"io"
++	"net/http"
+ 	"net/http/httptest"
+ 	"net/url"
+ 	"os"
+ 	"path/filepath"
++	"slices"
+ 	"strings"
+ 	"testing"
++	"time"
+ 
+ 	"github.com/gin-gonic/gin"
+ 	"github.com/pressly/goose/v3"
+ 	"github.com/stretchr/testify/require"
++	"github.com/xuri/excelize/v2"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+@@ -27,19 +32,27 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/counterparty"
++	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
++	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
+ 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ 	"github.com/alex-bogatiuk/metapus/internal/platformcontent"
++	"github.com/alex-bogatiuk/metapus/pkg/logger"
+ )
+ 
+-var extProbeDefinition = entity.Definition{Kind: entity.CatalogKind, Key: "ext_probe", Name: "ExtProbe", Route: "ext-probes", Table: "cat_ext_probes"}
++var extProbeDefinition = entity.Definition{
++	Kind: entity.CatalogKind, Key: "ext_probe", Name: "ExtProbe", Route: "ext-probes", Table: "cat_ext_probes",
++	Hierarchy: entity.CatalogMeta{Hierarchical: true, HierarchyType: entity.HierarchyGroupsAndItems},
++}
+ 
+ // extProbe is a catalog of a base; extProbeShop is the add-on «shop»'s
+ // extension of it.
+@@ -66,9 +79,9 @@ func normalizeProbe(article string) string {
+ // the catalog's field policies.
+ func TestCatalogExtensionIsServedWithTheCatalog(t *testing.T) {
+ 	gin.SetMode(gin.TestMode)
+-	tenant := testsupport.NewSecurityTenants(t)[0]
++	tenant := extensionTenant(t)
+ 	ctx := context.Background()
+-	scaffoldCatalog(t, tenant, "ext_probe")
++	scaffoldEntity(t, tenant, "ext_probe", "catalog", "--hierarchical")
+ 	_, err := tenant.Pool.Exec(ctx, `ALTER TABLE cat_ext_probes ADD COLUMN article TEXT NOT NULL DEFAULT '';
+ 		CREATE TABLE cat_ext_probes__shop (
+ 			id UUID PRIMARY KEY REFERENCES cat_ext_probes(id) ON DELETE CASCADE,
+@@ -235,7 +248,7 @@ type counterpartyShop struct {
+ // repository) are extended the same way.
+ func TestPlatformCatalogExtensionIsServedWithTheCatalog(t *testing.T) {
+ 	gin.SetMode(gin.TestMode)
+-	tenant := testsupport.NewSecurityTenants(t)[0]
++	tenant := extensionTenant(t)
+ 	ctx := context.Background()
+ 	_, err := tenant.Pool.Exec(ctx, `CREATE TABLE cat_counterparties__shop (
+ 		id UUID PRIMARY KEY REFERENCES cat_counterparties(id) ON DELETE CASCADE,
+@@ -284,7 +297,7 @@ type extOrderShop struct {
+ // document's field policies.
+ func TestDocumentExtensionIsServedWithTheHeader(t *testing.T) {
+ 	gin.SetMode(gin.TestMode)
+-	tenant := testsupport.NewSecurityTenants(t)[0]
++	tenant := extensionTenant(t)
+ 	ctx := context.Background()
+ 	scaffoldEntity(t, tenant, "ext_order", "document")
+ 	_, err := tenant.Pool.Exec(ctx, `ALTER TABLE doc_ext_orders ADD COLUMN customer TEXT NOT NULL DEFAULT '';
+@@ -451,6 +464,327 @@ func TestDocumentExtensionIsServedWithTheHeader(t *testing.T) {
+ 	require.Equal(t, "Z94-CB41", vehicle)
+ }
+ 
++var extBrandDefinition = entity.Definition{Kind: entity.CatalogKind, Key: "ext_brand", Name: "ExtBrand", Route: "ext-brands", Table: "cat_ext_brands"}
++
++type extBrand struct{ entity.Catalog }
++
++func (extBrand) EntityDefinition() entity.Definition { return extBrandDefinition }
++
++type extBrandLink struct {
++	BrandID *id.ID `db:"brand_id" json:"brandId" meta:"label:Бренд,ref:brand_alias"`
++}
++
++type captureExtensionMetadata struct{ registry *metadata.Registry }
++
++func (m *captureExtensionMetadata) RegisterRoutes(ctx v1.RouteContext) { m.registry = ctx.Metadata }
++
++func TestExtensionReferences(t *testing.T) {
++	gin.SetMode(gin.TestMode)
++	tenant := extensionTenant(t)
++	scaffoldEntity(t, tenant, "ext_brand", "catalog", "--migration-version=10001")
++	scaffoldEntity(t, tenant, "ext_probe", "catalog", "--migration-version=10002", "--hierarchical")
++	scaffoldEntity(t, tenant, "ext_order", "document", "--migration-version=10003")
++	ctx := context.Background()
++	_, err := tenant.Pool.Exec(ctx, `
++		ALTER TABLE cat_ext_probes ADD COLUMN article TEXT NOT NULL DEFAULT '';
++		ALTER TABLE doc_ext_orders ADD COLUMN customer TEXT NOT NULL DEFAULT '';
++		CREATE TABLE cat_ext_probes__shop (
++			id UUID PRIMARY KEY REFERENCES cat_ext_probes(id) ON DELETE CASCADE,
++			brand_id UUID REFERENCES cat_ext_brands(id));
++		CREATE INDEX ON cat_ext_probes__shop (brand_id) WHERE brand_id IS NOT NULL;
++		CREATE TABLE doc_ext_orders__shop (
++			id UUID PRIMARY KEY REFERENCES doc_ext_orders(id) ON DELETE CASCADE,
++			brand_id UUID CONSTRAINT order_brand REFERENCES cat_ext_brands(id));
++		CREATE INDEX ON doc_ext_orders__shop (brand_id) WHERE brand_id IS NOT NULL;
++		CREATE TABLE cat_ext_brands__shop (
++			id UUID PRIMARY KEY REFERENCES cat_ext_brands(id) ON DELETE CASCADE,
++			brand_id UUID REFERENCES cat_ext_brands(id));
++		CREATE INDEX ON cat_ext_brands__shop (brand_id) WHERE brand_id IS NOT NULL
++	`)
++	require.NoError(t, err)
++
++	reg := v1.NewFactoryRegistry()
++	reg.RegisterCatalog(v1.Catalog[extBrand](metadata.Presentation{Singular: "Бренд", Plural: "Бренды"}).References("brand_alias"))
++	reg.RegisterCatalog(v1.Catalog[extProbe](metadata.Presentation{Singular: "Деталь", Plural: "Детали"}))
++	reg.RegisterDocument(v1.Document[extOrder](metadata.Presentation{Singular: "Заказ", Plural: "Заказы"}))
++	reg.RegisterExtension(v1.Extend[extProbe, extBrandLink]("shop", "Магазин"))
++	reg.RegisterExtension(v1.Extend[extOrder, extBrandLink]("shop", "Магазин"))
++	reg.RegisterExtension(v1.Extend[extBrand, extBrandLink]("shop", "Магазин"))
++	capture := &captureExtensionMetadata{}
++	v1.NewRouter(v1.RouterConfig{
++		Registry: reg, Numerator: numerator.Noop(), Logger: logger.Default(), PostingEngine: posting.NewEngine(nil),
++		TenantManager:   &tenantdb.Manager{},
++		ProfileProvider: security_profile.NewCachedProfileProvider(nil, time.Minute, 10),
++		RouteModules:    []v1.RouteModule{capture},
++	})
++	meta := capture.registry
++	admin := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
++	router := extendedRouter(t, tenant, reg, meta, nil, admin, nil)
++	call := extendedJSON(t, router)
++	body := func(value any) string {
++		t.Helper()
++		data, err := json.Marshal(value)
++		require.NoError(t, err)
++		return string(data)
++	}
++	request := func(method, path string, want int, value any) map[string]any {
++		t.Helper()
++		data := ""
++		if value != nil {
++			data = body(value)
++		}
++		status, result := call(method, path, data)
++		require.Equal(t, want, status, result)
++		return result
++	}
++	const catalogs, documents, brands = "/catalog/ext-probes", "/document/ext-orders", "/catalog/ext-brands"
++	brand := request("POST", brands, 201, map[string]any{"code": "B-1", "name": "Bosch"})
++	brandID := brand["id"].(string)
++	otherBrand := request("POST", brands, 201, map[string]any{"code": "B-2", "name": "Bosch"})
++	otherID := otherBrand["id"].(string)
++	brandDisplay := map[string]any{"id": brandID, "name": "Bosch", "code": "B-1"}
++	assertBrand := func(row map[string]any) {
++		t.Helper()
++		require.Equal(t, brandID, row["brandId"])
++		require.Equal(t, brandDisplay, row["brand"])
++	}
++	const date = "2026-11-28T10:00:00Z"
++	part := request("POST", catalogs, 201, map[string]any{"code": "P-1", "name": "Фильтр", "brandId": brandID})
++	order := request("POST", documents, 201, map[string]any{"number": "O-1", "date": date, "customer": "Иванов", "brandId": brandID})
++	partPath, orderPath := catalogs+"/"+part["id"].(string), documents+"/"+order["id"].(string)
++
++	for _, tt := range []struct {
++		path, list, field string
++		record, update    map[string]any
++	}{
++		{partPath, catalogs, "name", part, map[string]any{"code": "P-1", "name": "Фильтр"}},
++		{orderPath, documents, "customer", order, map[string]any{"number": "O-1", "date": date, "customer": "Иванов"}},
++	} {
++		assertBrand(request("GET", tt.path, 200, nil))
++		items := request("GET", tt.list, 200, nil)["items"].([]any)
++		require.Len(t, items, 1)
++		assertBrand(items[0].(map[string]any))
++		assertBrand(tt.record)
++
++		tt.update["version"] = tt.record["version"]
++		unchanged := request("PUT", tt.path, 200, tt.update)
++		assertBrand(unchanged)
++		tt.update["version"] = unchanged["version"]
++		original := tt.update[tt.field]
++		tt.update[tt.field] = "Не записано"
++		tt.update["brandId"] = id.Nil().String()
++		request("PUT", tt.path, 400, tt.update)
++		tt.update["brandId"] = id.New().String()
++		failure := request("PUT", tt.path, 422, tt.update)
++		require.Equal(t, "INVALID_REFERENCE", failure["code"])
++		require.Equal(t, map[string]any{"field": "brandId"}, failure["details"])
++		afterFailure := request("GET", tt.path, 200, nil)
++		require.Equal(t, original, afterFailure[tt.field])
++		require.Equal(t, unchanged["version"], afterFailure["version"])
++		assertBrand(afterFailure)
++		tt.update[tt.field] = original
++
++		hiddenUser := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
++		entityKey := extProbeDefinition.Key
++		if tt.list == documents {
++			entityKey = extOrderDefinition.Key
++		}
++		hidden := extendedJSON(t, extendedRouter(t, tenant, reg, meta, nil, hiddenUser, map[string]*security.FieldPolicy{
++			entityKey + ":read":  {AllowedFields: []string{"*", "-brand_id"}},
++			entityKey + ":write": {AllowedFields: []string{"*", "-brand_id"}},
++		}))
++		status, masked := hidden("GET", tt.path, "")
++		require.Equal(t, 200, status, masked)
++		require.NotContains(t, masked, "brandId")
++		require.NotContains(t, masked, "brand")
++		tt.update["brandId"] = otherID
++		status, _ = hidden("PUT", tt.path, body(tt.update))
++		require.Equal(t, 403, status)
++		tt.update["brandId"] = nil
++		status, masked = hidden("PUT", tt.path, body(tt.update))
++		require.Equal(t, 200, status, masked)
++		assertBrand(request("GET", tt.path, 200, nil))
++
++		tt.update["version"] = masked["version"]
++		cleared := request("PUT", tt.path, 200, tt.update)
++		require.Nil(t, cleared["brandId"])
++		require.NotContains(t, cleared, "brand")
++		tt.update["version"] = cleared["version"]
++		tt.update["brandId"] = brandID
++		assertBrand(request("PUT", tt.path, 200, tt.update))
++	}
++
++	tree := request("GET", catalogs+"/tree", 200, nil)["items"].([]any)
++	require.Len(t, tree, 1)
++	assertBrand(tree[0].(map[string]any)["data"].(map[string]any))
++	for _, path := range []string{catalogs, documents} {
++		export := extendedRequest(router, "POST", path+"/export-list", `{"columns":[{"key":"brandId","label":"Бренд"}]}`)
++		require.Equal(t, 200, export.Code)
++		xlsx, err := excelize.OpenReader(bytes.NewReader(export.Body.Bytes()))
++		require.NoError(t, err)
++		rows, err := xlsx.GetRows(xlsx.GetSheetName(0))
++		require.NoError(t, err)
++		require.NoError(t, xlsx.Close())
++		require.Len(t, rows, 4)
++		require.Equal(t, [][]string{{"Бренд"}, {"Bosch"}}, rows[2:])
++	}
++
++	clerk := appctx.UserContext{UserID: id.New().String(), Permissions: []string{extProbeDefinition.Permission() + ":read"}}
++	clerkCall := extendedJSON(t, extendedRouter(t, tenant, reg, meta, nil, clerk, nil))
++	status, inaccessible := clerkCall("GET", partPath, "")
++	require.Equal(t, 200, status, inaccessible)
++	require.Equal(t, brandID, inaccessible["brandId"])
++	require.NotContains(t, inaccessible, "brand")
++
++	for _, sql := range []string{
++		`INSERT INTO cat_ext_probes (id, code, name) VALUES ($1, 'P-0', 'Без строки')`,
++		`INSERT INTO doc_ext_orders (id, number, date, customer) VALUES ($1, 'O-0', '2026-11-27', 'Без строки')`,
++	} {
++		_, err = tenant.Pool.Exec(ctx, sql, id.New())
++		require.NoError(t, err)
++	}
++	request("POST", catalogs, 201, map[string]any{"code": "P-2", "name": "Пустая ссылка", "brandId": nil})
++	request("POST", documents, 201, map[string]any{"number": "O-2", "date": date, "brandId": nil})
++	for _, tt := range []struct {
++		operator filter.ComparisonType
++		value    any
++		want     []string
++	}{
++		{filter.Equal, brandID, []string{"1"}},
++		{filter.InList, []string{brandID, otherID}, []string{"1"}},
++		{filter.NotEqual, brandID, []string{"0", "2"}},
++		{filter.IsNull, nil, []string{"0", "2"}},
++		{filter.IsNotNull, nil, []string{"1"}},
++	} {
++		query := url.QueryEscape(body([]map[string]any{{"field": "brand_id", "operator": tt.operator, "value": tt.value}}))
++		for _, list := range []struct{ path, key, prefix string }{{catalogs, "code", "P-"}, {documents, "number", "O-"}} {
++			items := request("GET", list.path+"?limit=20&orderBy="+list.key+"&filter="+query, 200, nil)["items"].([]any)
++			got := make([]string, 0, len(items))
++			for _, item := range items {
++				got = append(got, strings.TrimPrefix(item.(map[string]any)[list.key].(string), list.prefix))
++			}
++			require.Equal(t, tt.want, got, list.path+" "+string(tt.operator))
++		}
++	}
++
++	t.Run("import", func(t *testing.T) {
++		content := func(rows string) string { return base64.StdEncoding.EncodeToString([]byte(rows)) }
++		preview := request("POST", catalogs+"/import/preview", 200, map[string]any{
++			"fileName": "parts.csv", "content": content("Код;Бренд\nP-1;B-1\n"),
++		})
++		require.Contains(t, preview["fields"], map[string]any{"name": "brandId", "label": "Бренд", "reference": true, "required": false})
++		load := func(rows string, mapping map[string]string) map[string]any {
++			return request("POST", catalogs+"/import", 200, map[string]any{
++				"fileName": "parts.csv", "content": content(rows), "mapping": mapping, "matchByCode": true,
++			})
++		}
++		request("POST", brands, 201, map[string]any{"code": "B-3", "name": "Mann"})
++		mapping := map[string]string{"Код": "code", "Бренд": "brandId"}
++		for _, tt := range []struct{ text, displayKey string }{{"Mann", "name"}, {"B-1", "code"}} {
++			result := load("Код;Бренд\nP-1;"+tt.text+"\n", mapping)
++			require.Equal(t, true, result["applied"], result)
++			require.EqualValues(t, 1, result["updated"])
++			require.Equal(t, tt.text, request("GET", partPath, 200, nil)["brand"].(map[string]any)[tt.displayKey])
++		}
++		result := load("Код;Бренд\nP-1;Нет такого\nP-2;Bosch\n", mapping)
++		require.Equal(t, false, result["applied"])
++		errs := result["errors"].([]any)
++		require.Len(t, errs, 2)
++		require.Contains(t, errs[0].(map[string]any)["message"], "не найдено")
++		require.Contains(t, errs[1].(map[string]any)["message"], "неоднозначно")
++		result = load("Код;Наименование\nP-1;Фильтр (новое имя)\n", map[string]string{"Код": "code", "Наименование": "name"})
++		require.Equal(t, true, result["applied"], result)
++		assertBrand(request("GET", partPath, 200, nil))
++		result = load("Код;Бренд\nP-1;\n", mapping)
++		require.Equal(t, true, result["applied"], result)
++		require.Nil(t, request("GET", partPath, 200, nil)["brandId"])
++		result = load("Код;Бренд\nP-1;B-1\n", mapping)
++		require.Equal(t, true, result["applied"], result)
++	})
++
++	posted := request("POST", orderPath+"/post", 200, nil)
++	require.Equal(t, true, posted["posted"])
++	request("PUT", brands+"/"+otherID, 200, map[string]any{"code": "B-2", "name": "Bosch", "brandId": brandID, "version": otherBrand["version"]})
++	readCtx := readaccess.WithService(tenant.Context(admin), postgres.NewAuthorizedReadService(meta, nil))
++	related := postgres.NewRelatedDocRepo(meta)
++	relatedRequest := domain.RelatedDocumentsRequest{EntityName: extOrderDefinition.Name, EntityID: id.MustParse(order["id"].(string))}
++	_, err = related.FindRelatedDocuments(readCtx, relatedRequest)
++	require.NoError(t, err)
++	target := domain.MarkedObjectRef{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(brandID)}
++	refs, err := postgres.NewRefFinderRepo(meta).FindReferences(readCtx, domain.FindReferencesRequest{EntityName: target.EntityName, EntityID: target.EntityID})
++	require.NoError(t, err)
++	wantSources := map[string]string{extProbeDefinition.Name: part["id"].(string), extOrderDefinition.Name: order["id"].(string), extBrandDefinition.Name: otherID}
++	require.Len(t, refs, len(wantSources))
++	for _, ref := range refs {
++		require.Equal(t, wantSources[ref.SourceEntityName], ref.SourceID.String())
++		require.Equal(t, "brandId", ref.SourceField)
++		require.Equal(t, ref.SourceEntityName == extOrderDefinition.Name, ref.Posted)
++	}
++
++	mark := func(path string) { request("POST", path+"/deletion-mark", 200, map[string]bool{"marked": true}) }
++	mark(brands + "/" + brandID)
++	deleter := postgres.NewMarkedObjectsRepo(meta, nil)
++	result, err := deleter.DeleteMarked(readCtx, []domain.MarkedObjectRef{target})
++	require.NoError(t, err)
++	require.Equal(t, 1, result.Skipped)
++
++	// Select both catalog owners so the posted document is the sole blocker.
++	mark(partPath)
++	mark(brands + "/" + otherID)
++	selected := []domain.MarkedObjectRef{
++		target,
++		{EntityName: extProbeDefinition.Name, EntityID: id.MustParse(part["id"].(string))},
++		{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(otherID)},
++	}
++	plan, err := deleter.PlanDeletion(readCtx, selected)
++	require.NoError(t, err)
++	index := slices.IndexFunc(plan.Items, func(item domain.MarkedObject) bool { return item.EntityID == target.EntityID })
++	require.GreaterOrEqual(t, index, 0)
++	plannedBrand := plan.Items[index]
++	require.Equal(t, domain.DeletionBlocked, plannedBrand.Status)
++	require.Equal(t, domain.BlockLiveReference, plannedBrand.Reason)
++	require.Len(t, plannedBrand.References, 3)
++	for _, ref := range plannedBrand.References {
++		require.Equal(t, "brandId", ref.SourceField)
++		require.Contains(t, []string{domain.SourceKindCatalog, domain.SourceKindDocument}, ref.SourceEntityType)
++	}
++	require.NotNil(t, plannedBrand.BlockedBy)
++	require.Equal(t, relatedRequest.EntityName, plannedBrand.BlockedBy.SourceEntityName)
++	require.Equal(t, relatedRequest.EntityID, plannedBrand.BlockedBy.SourceID)
++	require.Equal(t, domain.SourceKindDocument, plannedBrand.BlockedBy.SourceEntityType)
++	require.True(t, plannedBrand.BlockedBy.SourcePosted)
++
++	reposted := request("PUT", orderPath+"/repost", 200, map[string]any{"number": "O-1", "date": date, "version": posted["version"], "brandId": nil})
++	require.Equal(t, true, reposted["posted"])
++	require.Nil(t, reposted["brandId"])
++	require.NotContains(t, reposted, "brand")
++	_, err = related.FindRelatedDocuments(readCtx, relatedRequest)
++	require.NoError(t, err)
++
++	unposted := request("POST", orderPath+"/unpost", 200, nil)
++	require.Equal(t, false, unposted["posted"])
++	restored := request("PUT", orderPath, 200, map[string]any{"number": "O-1", "date": date, "version": unposted["version"], "brandId": brandID})
++	require.Equal(t, brandID, restored["brandId"])
++	mark(orderPath)
++	selected = append(selected, domain.MarkedObjectRef{EntityName: relatedRequest.EntityName, EntityID: relatedRequest.EntityID})
++	result, err = deleter.DeleteMarked(readCtx, selected)
++	require.NoError(t, err)
++	require.Equal(t, 4, result.Deleted, result.Items)
++
++	a := request("POST", brands, 201, map[string]any{"code": "A", "name": "A"})
++	b := request("POST", brands, 201, map[string]any{"code": "B", "name": "B", "brandId": a["id"]})
++	aID, bID := a["id"].(string), b["id"].(string)
++	request("PUT", brands+"/"+aID, 200, map[string]any{"code": "A", "name": "A", "version": a["version"], "brandId": bID})
++	mark(brands + "/" + aID)
++	mark(brands + "/" + bID)
++	result, err = deleter.DeleteMarked(readCtx, []domain.MarkedObjectRef{
++		{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(aID)},
++		{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(bID)},
++	})
++	require.NoError(t, err)
++	require.Equal(t, 2, result.Deleted, result.Items)
++}
++
+ // scaffoldCatalog creates the table of a catalog with the scaffold's migration.
+ func scaffoldCatalog(t *testing.T, tenant *testsupport.SecurityTenant, name string) {
+ 	t.Helper()
+@@ -459,25 +793,32 @@ func scaffoldCatalog(t *testing.T, tenant *testsupport.SecurityTenant, name stri
+ 
+ // scaffoldEntity creates the table of a catalog or a document (kind) with
+ // the scaffold's migration.
+-func scaffoldEntity(t *testing.T, tenant *testsupport.SecurityTenant, name, kind string) {
++func scaffoldEntity(t *testing.T, tenant *testsupport.SecurityTenant, name, kind string, options ...string) {
+ 	t.Helper()
+ 	ctx := context.Background()
+ 	db, err := sql.Open("pgx", tenant.Pool.Config().ConnConfig.ConnString())
+ 	require.NoError(t, err)
+ 	t.Cleanup(func() { _ = db.Close() })
+ 	root := t.TempDir()
+-	require.NoError(t, run([]string{"--name", name, "--type", kind}, root, io.Discard))
++	require.NoError(t, run(append([]string{"--name", name, "--type", kind}, options...), root, io.Discard))
+ 	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS(filepath.Join(root, "db", "extensions", name)), goose.WithTableName(migration.ExtensionsVersionTable), goose.WithAllowOutofOrder(true))
+ 	require.NoError(t, err)
+ 	_, err = provider.Up(ctx)
+ 	require.NoError(t, err)
+ }
+ 
++func extensionTenant(t *testing.T) *testsupport.SecurityTenant {
++	t.Helper()
++	if adminDSN := os.Getenv("METAPUS_TEST_ADMIN_DSN"); os.Getenv("METAPUS_TEST_DATABASE_DSN") == "" && adminDSN != "" {
++		t.Setenv("METAPUS_TEST_DATABASE_DSN", adminDSN)
++	}
++	return testsupport.NewSecurityTenants(t)[0]
++}
++
+ // serveExtended mounts the catalogs of models from reg on a router that reads
+ // as principal under policies, and returns a JSON caller.
+ func serveExtended(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext, policies map[string]*security.FieldPolicy) func(method, path, body string) (int, map[string]any) {
+ 	t.Helper()
+-	ctx := context.Background()
+ 	metaReg := metadata.NewRegistry()
+ 	served := map[string]bool{}
+ 	for _, entry := range models {
+@@ -490,38 +831,49 @@ func serveExtended(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.Fac
+ 		metaReg.Register(def)
+ 		served[entry.def.Key] = true
+ 	}
++	return extendedJSON(t, extendedRouter(t, tenant, reg, metaReg, served, principal, policies))
++}
++
++func extendedRouter(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, metaReg *metadata.Registry, served map[string]bool, principal appctx.UserContext, policies map[string]*security.FieldPolicy) *gin.Engine {
++	t.Helper()
+ 	engine, err := security.NewPolicyEngine()
+ 	require.NoError(t, err)
+ 	t.Cleanup(engine.Stop)
+ 	reads := postgres.NewAuthorizedReadService(metaReg, engine)
+-	_, err = tenant.Pool.Exec(ctx, `INSERT INTO auth_users(id,email,password_hash) VALUES($1,$2,'fixture')`, principal.UserID, principal.UserID+"@extended.test")
++	_, err = tenant.Pool.Exec(context.Background(), `INSERT INTO auth_users(id,email,password_hash) VALUES($1,$2,'fixture')`, principal.UserID, principal.UserID+"@extended.test")
+ 	require.NoError(t, err)
++	permissions := make(map[string]struct{}, len(principal.Permissions))
++	for _, permission := range principal.Permissions {
++		permissions[permission] = struct{}{}
++	}
+ 	router := gin.New()
+ 	router.Use(func(c *gin.Context) {
+ 		requestCtx := readaccess.WithService(tenant.Context(principal), reads)
+ 		c.Request = c.Request.WithContext(security.WithFieldPolicies(requestCtx, policies))
+-		c.Set("permissions_set", map[string]struct{}{})
++		c.Set("permissions_set", permissions)
+ 		c.Next()
+ 	})
+ 	router.Use(middleware.ErrorHandler())
+ 	base := handlers.NewBaseHandler()
+ 	for _, catalog := range reg.Catalogs() {
+-		if served[catalog.EntityDefinition().Key] {
++		if served == nil || served[catalog.EntityDefinition().Key] {
+ 			v1.RegisterCatalogRoutes(router.Group("/catalog/"+catalog.RoutePrefix()), catalog.Build(v1.CatalogDeps{BaseHandler: base, Numerator: numerator.Noop()}), catalog.Permission())
+ 		}
+ 	}
+ 	for _, document := range reg.Documents() {
+-		if served[document.EntityDefinition().Key] {
++		if served == nil || served[document.EntityDefinition().Key] {
+ 			v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(v1.DocumentDeps{BaseHandler: base, Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil)}),
+ 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
+ 		}
+ 	}
++	return router
++}
++
++func extendedJSON(t *testing.T, router http.Handler) func(method, path, body string) (int, map[string]any) {
++	t.Helper()
+ 	return func(method, path, body string) (int, map[string]any) {
+ 		t.Helper()
+-		rec := httptest.NewRecorder()
+-		req := httptest.NewRequest(method, path, strings.NewReader(body))
+-		req.Header.Set("Content-Type", "application/json")
+-		router.ServeHTTP(rec, req)
++		rec := extendedRequest(router, method, path, body)
+ 		var out map[string]any
+ 		if rec.Body.Len() > 0 {
+ 			_ = json.Unmarshal(rec.Body.Bytes(), &out)
+@@ -529,3 +881,11 @@ func serveExtended(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.Fac
+ 		return rec.Code, out
+ 	}
+ }
++
++func extendedRequest(router http.Handler, method, path, body string) *httptest.ResponseRecorder {
++	rec := httptest.NewRecorder()
++	req := httptest.NewRequest(method, path, strings.NewReader(body))
++	req.Header.Set("Content-Type", "application/json")
++	router.ServeHTTP(rec, req)
++	return rec
++}
+diff --git a/configurations/automotive/domain/catalogs/item_automotive/model.go b/configurations/automotive/domain/catalogs/item_automotive/model.go
+index e5292b21..63795b9e 100644
+--- a/configurations/automotive/domain/catalogs/item_automotive/model.go
++++ b/configurations/automotive/domain/catalogs/item_automotive/model.go
+@@ -3,9 +3,8 @@
+ // normalized article, by which the shop finds a part whatever way a
+ // supplier writes it (OC-90, OC 90, oc90).
+ //
+-// The brand is a string for now: the brand catalog (part_brand) with its
+-// synonyms and quality classes comes with references in extensions. The
+-// base's string Manufacturer stays for the items outside the auto business.
++// The brand stays a string until the brand catalog (part_brand) is introduced.
++// The base's string Manufacturer stays for items outside the auto business.
+ package item_automotive
+ 
+ import (
+diff --git a/configurations/automotive/domain/documents/customer_order_automotive/model.go b/configurations/automotive/domain/documents/customer_order_automotive/model.go
+index 28f22b61..2b61f6b9 100644
+--- a/configurations/automotive/domain/documents/customer_order_automotive/model.go
++++ b/configurations/automotive/domain/documents/customer_order_automotive/model.go
+@@ -3,9 +3,8 @@
+ // the car the parts are ordered for, by its VIN and mileage. The shop picks
+ // parts by the VIN and finds the customer's orders by it.
+ //
+-// The VIN is a string for now: the vehicle catalog with its owner, model and
+-// mileage history comes with references in extensions. The order's movements
+-// stay the base's: the fields describe the order and move nothing.
++// The VIN is stored as a string until the vehicle catalog is introduced.
++// The order's movements stay the base's.
+ package customer_order_automotive
+ 
+ import (
+diff --git a/db/migrations/README.md b/db/migrations/README.md
+index 23a24408..eacfde56 100644
+--- a/db/migrations/README.md
++++ b/db/migrations/README.md
+@@ -24,6 +24,7 @@ Tenant-база получает миграции из трёх источник
+ 
+ - **Платформенные миграции заморожены для конфигураций.** Платформа не знает о конфигурациях: её миграции не называют таблиц конфигураций (проверяет `internal/architecture`). Изменение платформенной схемы — это новая миграция в последовательности платформы. Применённую миграцию никто не правит: goose не перезапускает её на существующих тенантах, а эти тенанты принадлежат любым конфигурациям.
+ - **Конфигурация строится поверх платформы.** Её миграции могут ссылаться на таблицы платформы и добавлять к ним внешние ключи и `CHECK`-ограничения своих правил (например, список провайдеров интеграций в `00006`). Её версии идут от `00001` (у крипто — с `00006`, это наследие общей истории) и не доходят до `10000`. Проверяет `configurationtest.Check`.
++- **Ссылочный реквизит надстройки.** В таблице надстройки объявляйте nullable-колонку с `REFERENCES <таблица цели>(id)` и действием по умолчанию `NO ACTION`. Добавляйте частичный индекс на эту колонку с условием `WHERE <колонка> IS NOT NULL`.
+ - **Модули расширений применяются к тенанту любой конфигурации.** `cmd/scaffold` выбирает следующую свободную версию `10000+` по всем модулям. Модули добавляются в любом порядке, поэтому их история допускает версии не по порядку.
+ 
+ ---
+diff --git a/docs/automotive/architecture.md b/docs/automotive/architecture.md
+index fc2bfa98..851d8c3a 100644
+--- a/docs/automotive/architecture.md
++++ b/docs/automotive/architecture.md
+@@ -158,9 +158,11 @@ configurations/automotive/
+ 
+ | Механизм | Статус | Зачем |
+ |---|---|---|
+-| Реквизиты надстройки к справочникам базы **и платформы** | Есть (этап B, срез 1): `registry.Extend`, пока без ссылок и формул | Раздел 4.2: номенклатура, контрагенты |
+-| Реквизиты надстройки к шапке документов базы | Есть (этап B, срез 2): тот же `registry.Extend`, пока без ссылок и формул | VIN и пробег в заказе покупателя, реквизиты рекламации к претензии базы |
+-| Ссылки в реквизитах надстройки; реквизиты к строкам и табличные части надстройки у документов базы | Нет (этап B) | Бренд как `part_brand`, автомобиль как ссылка, заказ-наряд, ячейки |
++| Реквизиты надстройки к справочникам базы **и платформы** | Есть (этап B, срез 1), `registry.Extend` | Раздел 4.2: номенклатура, контрагенты |
++| Реквизиты надстройки к шапке документов базы | Есть (этап B, срез 2), `registry.Extend` | VIN и пробег в заказе покупателя, реквизиты рекламации к претензии базы |
++| Ссылки на справочники в реквизитах надстройки | Есть (этап B, срез 3) | Бренд как `part_brand`, автомобиль как ссылка |
++| Ссылки надстройки на документы | Нет | Заказ-наряд в рекламации |
++| Реквизиты к строкам и табличные части надстройки у документов базы | Нет (этап B) | Ячейки |
+ | Движения надстройки к документам базы | Нет (этап B) | Материалы в цехе, пробеги, рекомендации из документов базы |
+ | Точки замены поведения базы | Нет (этап B) | Расчёт цены (матрица наценок), поиск номенклатуры, заполнение на основании, обеспечение строки |
+ | Функциональные опции с зависимостями между ними | Нет | Ячейки, характеристики, серии, сервисные работы, претензионная работа в базе; каскад опций автосервиса в надстройке (раздел 2). Опция управляет интерфейсом, вводом на основании и проверками сервиса, но не схемой базы данных |
+@@ -178,7 +180,8 @@ configurations/automotive/
+ 1. **Платформа, этап B.**
+    - Реквизиты надстройки к справочникам базы и платформы — сделано (срез 1).
+    - Реквизиты надстройки к шапке документов базы — сделано (срез 2).
+-   - Ссылки в реквизитах надстройки, реквизиты к строкам и табличные части надстройки у документов базы.
++   - Ссылки на справочники в реквизитах надстройки — сделано (срез 3).
++   - Реквизиты к строкам и табличные части надстройки у документов базы.
+    - Движения надстройки к документам базы.
+    - Первые точки замены: расчёт цены, поиск номенклатуры.
+    - Затем функциональные опции, подчинённые справочники, массовая загрузка регистров сведений.
+@@ -243,15 +246,15 @@ configurations/automotive/
+ ### 8.5. Бренд номенклатуры — пока строка
+ 
+ У номенклатуры надстройка завела строковый бренд, а не ссылку на справочник `part_brand`.
+-- Ссылок в расширениях на срезе 1 нет, а бренд нужен сразу: по нему вместе с нормализованным артикулом позицию ищут в прайсах и кроссах.
+-- Строка не мешает справочнику. Когда появятся ссылки, рядом встанет `brand_id`, миграция надстройки заведёт бренды из строк, а строка уйдёт. До релиза это правка той же миграции, которая владеет таблицей.
++- На срезе 1 бренд нужен был для поиска в прайсах и кроссах по паре «бренд и нормализованный артикул». Ссылочные реквизиты появились на срезе 3.
++- С появлением справочника `part_brand` реквизит станет `brand_id`, а миграция надстройки заведёт бренды из строк. До релиза это правка той же миграции, которая владеет таблицей.
+ - Строковый «Производитель» базы не трогаем: он нужен неавтомобильным товарам.
+ 
+ ### 8.6. Автомобиль в заказе покупателя — пока VIN строкой
+ 
+ Заказу покупателя базы надстройка добавила VIN и пробег автомобиля, для которого заказаны запчасти ([`customer_order_automotive`](../../configurations/automotive/domain/documents/customer_order_automotive)).
+-- Магазин подбирает детали по VIN и ищет по нему заказы клиента, поэтому VIN нужен в заказе уже сейчас. Справочника автомобилей (`vehicle`: владелец, марка и модель, история пробегов) ещё нет, ссылок в расширениях тоже.
++- Магазин подбирает детали по VIN и ищет по нему заказы клиента, поэтому VIN нужен в заказе уже сейчас. Справочник автомобилей (`vehicle`: владелец, марка и модель, история пробегов) запланирован.
+ - VIN хранится нормализованным: верхний регистр, без пробелов и `-`. Непустой VIN — 17 латинских букв и цифр без I, O и Q (ISO 3779). Поиск списка заказов находит заказ по началу VIN, на колонке индекс.
+ - Пробег — целое число километров, не отрицательное. Это пробег на момент заказа, история пробегов автомобиля появится вместе со справочником и движениями надстройки.
+-- Когда появятся ссылки и справочник автомобилей, рядом с VIN встанет `vehicle_id`, а миграция надстройки заведёт автомобили по VIN. До релиза это правка той же миграции `00002`, которая владеет таблицей.
++- Когда появится справочник автомобилей, рядом с VIN встанет `vehicle_id`, а миграция надстройки заведёт автомобили по VIN. До релиза это правка той же миграции `00002`, которая владеет таблицей.
+ - Реквизиты описывают заказ и ничего не двигают: движения заказа — движения базы.
+diff --git a/docs/systems/configuration-layers.md b/docs/systems/configuration-layers.md
+index 984345cf..0006a23f 100644
+--- a/docs/systems/configuration-layers.md
++++ b/docs/systems/configuration-layers.md
+@@ -112,8 +112,12 @@ var CustomerOrderExtension = registry.Extend[customer_order.CustomerOrder, custo
+ 
+ Таблица расширения, её запись, чтение, фильтры и поиск — общий пакет [`extension_repo`](../../internal/infrastructure/storage/postgres/extension_repo) для справочников и документов; `catalog_repo` и `document_repo` только оборачивают им свои репозитории.
+ 
++**Ссылки на справочники (срез 3).** В расширении справочника или шапки документа ссылка объявляется полем `*id.ID` с тегом `meta:"ref:<ключ>"` и JSON-именем на `Id`, например `brandId`. Целью может быть справочник платформы, базы или надстройки, в том числе сам расширяемый справочник. Ключ берётся из объявления цели или её `ReferenceTypes()`. Ответ возвращает рядом представление `brand: {id, name, code}` с учётом прав чтения цели. Экспорт XLSX использует её наименование. Явный `null` очищает ссылку, пропуск поля в запросе сохраняет её. При загрузке из файла ссылка ищется по коду или наименованию, а пустая ячейка сопоставленной колонки очищает её. Для фильтра «не заполнено» объект без строки расширения равнозначен объекту с `NULL` в колонке.
++
++Миграция объявляет nullable-колонку как `REFERENCES <таблица цели>(id)` с действием `NO ACTION` по умолчанию и создаёт частичный индекс `CREATE INDEX … ON <таблица расширения> (<колонка>) WHERE <колонка> IS NOT NULL`. Граф ссылок показывает владельца каждого реквизита. При удалении помеченных строки расширений удаляются перед строками объектов.
++
+ Пока не сделано:
+-- ссылки и формулы (`meta:"ref:…"`, `meta:"calc:…"`) в расширении — первым их ждёт справочник брендов `part_brand`, а VIN заказа — справочник автомобилей;
++- ссылки расширений на документы и формулы (`meta:"calc:…"`) в расширениях;
+ - сортировка списка по колонке расширения, поля расширения в отчётах и глобальном поиске;
+ - расширение справочника или документа с явной регистрацией (не `Catalog`/`Document`) — регистрация падает с понятной ошибкой;
+ - реквизиты надстройки к строкам табличных частей и свои табличные части надстройки у документов базы;
+diff --git a/docs/systems/marked-deletion.md b/docs/systems/marked-deletion.md
+index dc80a2b3..5136e20f 100644
+--- a/docs/systems/marked-deletion.md
++++ b/docs/systems/marked-deletion.md
+@@ -38,10 +38,10 @@
+ 
+ `MarkedObjectsRepo.referenceSources` объединяет два источника:
+ 
+-- **Метаданные.** Поля-ссылки шапки и табличных частей, у которых `ReferenceType` совпадает с целью, а также `parentId` иерархии в собственной таблице. Столбец берётся из `FieldDef.DBColumn`. Метаданные находят ссылки и без внешнего ключа.
++- **Метаданные.** Поля-ссылки шапки, табличных частей и реквизитов надстройки, у которых `ReferenceType` совпадает с целью, а также `parentId` иерархии в собственной таблице. Столбец берётся из `FieldDef.DBColumn` или `FieldDef.Extension` для реквизита надстройки. Метаданные находят ссылки и без внешнего ключа.
+ - **Внешние ключи схемы.** Ключи `NO ACTION` и `RESTRICT` на таблицу цели, которые метаданные не описали. Ключи `CASCADE` и `SET NULL` удалению не мешают. Строки таблиц вне реестра всегда считаются живыми ссылками (`sourceEntityType: "system"`).
+ 
+-Помеченные источники читаются полностью, они нужны плану. Живые источники ограничены выборкой из 5 на столбец плюс точное число (`liveRefCount`). Источник из табличной части — её документ-владелец.
++Помеченные источники читаются полностью, они нужны плану. Живые источники ограничены выборкой из 5 на столбец плюс точное число (`liveRefCount`). Источник из табличной части — её документ-владелец. Источник из таблицы надстройки — справочник или документ, определяемый по общему `id`.
+ 
+ Удаляются только справочники и документы, у таблицы которых есть `deletion_mark`. Сканирование ограничено 500 объектами на тип (`truncated: true`).
+ 
+@@ -51,7 +51,7 @@
+ 
+ 1. Блокирует выбранные строки `FOR UPDATE`: только помеченные и непроведённые. Сущности блокируются по имени, строки по `id`, поэтому параллельные запуски не создают взаимоблокировку. Конкурирующая вставка ссылки с внешним ключом ждёт блокировки.
+ 2. Перестраивает план по заблокированным строкам.
+-3. Каждую группу выполняет в своей точке сохранения. Внутри слоя сначала удаляются табличные части, потом шапка. Ошибка откатывает всю группу и не трогает остальные.
++3. Каждую группу выполняет в своей точке сохранения. Внутри слоя таблицы частей и надстроек очищаются перед удалением объектов. Строки одной таблицы надстройки удаляются одним оператором на слой, поэтому взаимные ссылки объектов одного справочника проходят проверку `NO ACTION`. Ошибка откатывает всю группу и не трогает остальные.
+ 4. Пишет `catalog.delete` / `document.delete` с `details.operation = "delete_marked"` в журнал событий той же транзакции. Ошибка записи откатывает группу.
+ 
+ Сообщения об ошибках не раскрывают SQL (CWE-209). Подробности пишутся в серверный лог.
+diff --git a/frontend/components/shared/auto-form.tsx b/frontend/components/shared/auto-form.tsx
+index cc55de3a..4fc9ccd9 100644
+--- a/frontend/components/shared/auto-form.tsx
++++ b/frontend/components/shared/auto-form.tsx
+@@ -289,11 +289,12 @@ function fieldToInput(
+                 />
+             )
+         case "reference": {
++            const changeReference = (id: string) => handleChange(id === "" && !field.required ? null : id)
+             if (field.referenceType === "user") {
+                 return (
+                     <UserPicker
+                         value={typeof v === "string" ? v : ""}
+-                        onChange={(userID) => handleChange(userID)}
++                        onChange={changeReference}
+                         disabled={disabled || effectiveReadOnly}
+                     />
+                 )
+@@ -304,7 +305,7 @@ function fieldToInput(
+                     return (
+                         <ReferenceField
+                             value={typeof v === "string" ? v : ""}
+-                            onChange={(id) => handleChange(id)}
++                            onChange={changeReference}
+                             apiEndpoint={endpoint}
+                             placeholder="Выберите…"
+                             disabled={disabled}
+@@ -318,7 +319,7 @@ function fieldToInput(
+                 <Input
+                     type="text"
+                     value={String(v)}
+-                    onChange={(e) => handleChange(e.target.value)}
++                    onChange={(e) => changeReference(e.target.value)}
+                     disabled={disabled}
+                     readOnly={effectiveReadOnly}
+                     autoFocus={isFirstEditable}
+diff --git a/frontend/lib/http-contracts.ts b/frontend/lib/http-contracts.ts
+index 6ec3cc9c..f6ace1c6 100644
+--- a/frontend/lib/http-contracts.ts
++++ b/frontend/lib/http-contracts.ts
+@@ -1,7 +1,7 @@
+ import { z } from "zod"
+ import { httpRoutes } from "@/lib/generated/http-contract-routes"
+ import type { HTTPRouteContract } from "@/lib/http-contract-types"
+-import type { JsonObject, JsonValue } from "@/lib/json-value"
++import { jsonObjectSchema, type JsonObject, type JsonValue } from "@/lib/json-value"
+ 
+ type IndexedRoute = { contract: HTTPRouteContract; segments: string[] }
+ 
+@@ -52,8 +52,8 @@ function extendContract(base: HTTPRouteContract, extension: HTTPRouteContract):
+     const own = new Set(extension.requestFields ?? [])
+     const baseRequest = base.request
+     const extensionRequest = extension.request
+-    request = z.record(z.string(), z.unknown()).superRefine((value, ctx) => {
+-      const parts: [z.ZodType, Record<string, unknown>][] = [
++    request = jsonObjectSchema.superRefine((value, ctx) => {
++      const parts: [z.ZodType, JsonObject][] = [
+         [baseRequest, Object.fromEntries(Object.entries(value).filter(([name]) => !own.has(name)))],
+         [extensionRequest, Object.fromEntries(Object.entries(value).filter(([name]) => own.has(name)))],
+       ]
+diff --git a/frontend/next-env.d.ts b/frontend/next-env.d.ts
+index 9edff1c7..c4b7818f 100644
+--- a/frontend/next-env.d.ts
++++ b/frontend/next-env.d.ts
+@@ -1,6 +1,6 @@
+ /// <reference types="next" />
+ /// <reference types="next/image-types/global" />
+-import "./.next/types/routes.d.ts";
++import "./.next/dev/types/routes.d.ts";
+ 
+ // NOTE: This file should not be edited
+ // see https://nextjs.org/docs/app/api-reference/config/typescript for more information.
+diff --git a/frontend/tests/form-draft.spec.ts b/frontend/tests/form-draft.spec.ts
+index 5c982966..ce3643a2 100644
+--- a/frontend/tests/form-draft.spec.ts
++++ b/frontend/tests/form-draft.spec.ts
+@@ -81,6 +81,39 @@ test("AutoForm keeps edits during save-and-close and sends the acknowledged vers
+   expect(server.writes[1]).toMatchObject({ name: "Отправленное", code: "Ввод после отправки", version: 2 })
+ })
+ 
++test("AutoForm sends null when an optional reference is cleared", async ({ page }) => {
++  await installSession(page)
++  const currency = {
++    id: ids.adjustment, code: "USD", name: "Доллар США", isoCode: "USD", symbol: "$",
++    version: 1, deletionMark: false, decimalPlaces: 2, isBase: false,
++  }
++  const tokenMeta = { ...metadata, fields: [
++    ...metadata.fields, { name: "currencyId", label: "Валюта", type: "reference", referenceType: "currency" },
++  ] }
++  const currencyMeta = { key: "currency", name: "Currency", type: "catalog", routePrefix: "currencies",
++    presentation: { singular: "Валюта", plural: "Валюты" }, fields: [] }
++  await page.route("**/api/v1/**", route => {
++    const path = new URL(route.request().url()).pathname
++    if (path === "/api/v1/meta/entities") return json(route, [tokenMeta, currencyMeta])
++    if (path.startsWith("/api/v1/meta/")) return json(route, tokenMeta)
++    if (path === `/api/v1/catalog/currencies/${currency.id}`) return json(route, currency)
++    if (path === apiPath) {
++      if (route.request().method() === "PUT") return json(route, { ...tokenRecord, version: 2 })
++      return json(route, { ...tokenRecord, currencyId: currency.id })
++    }
++    return json(route, commonAPIResponse(path) ?? { items: [], total: 0 })
++  })
++
++  await page.goto(uiPath)
++  const picker = page.locator('[data-field="currencyId"]').getByRole("combobox")
++  await expect(picker).toHaveText(currency.name)
++  await picker.locator('div[role="button"]:not([title])').click()
++  await expect(picker).not.toHaveAttribute("data-has-value")
++  const save = page.waitForRequest(request => request.method() === "PUT" && new URL(request.url()).pathname === apiPath)
++  await page.getByRole("button", { name: "Записать", exact: true }).click()
++  expect((await save).postDataJSON()).toMatchObject({ currencyId: null })
++})
++
+ test("switching application tabs restores dirty draft while the remount GET is pending", async ({ page }) => {
+   const server = await setup(page)
+   await field(page, "name").fill("Черновик при переключении")
+diff --git a/frontend/tests/unit/route-extensions.spec.ts b/frontend/tests/unit/route-extensions.spec.ts
+index de9e2c44..0fe00b64 100644
+--- a/frontend/tests/unit/route-extensions.spec.ts
++++ b/frontend/tests/unit/route-extensions.spec.ts
+@@ -1,6 +1,7 @@
+ // An add-on's route table merges its fields of a base catalog into the
+ // base's routes (extends): «Автобизнес» adds the brand of an item.
+ import { expect, test } from "@playwright/test"
++import { z } from "zod"
+ import { httpRoutes as tradeRoutes } from "../../configuration/trade/lib/generated/http-contract-routes"
+ import { httpRoutes as automotiveRoutes } from "../../configuration/automotive/lib/generated/http-contract-routes"
+ import { findHTTPContract, projectFormRequest, registerHTTPRoutes, validateHTTPBody } from "../../lib/http-contracts"
+@@ -36,3 +37,16 @@ test("the response carries the add-on's fields", () => {
+   expect(() => read.response!.parse({ ...item, brand: "MANN", normalizedArticle: "W71275" })).not.toThrow()
+   expect(() => read.response!.parse(item)).toThrow()
+ })
++
++test("the merged request preserves omission and null for an add-on's reference", () => {
++  registerHTTPRoutes([{
++    scope: "api", method: "PUT", path: "/catalog/items/:id", requestFields: ["brandId"],
++    request: z.strictObject({ brandId: z.guid().nullable().optional() }),
++    response: null, optionalRequest: false, extends: true,
++  }])
++  const path = "/catalog/items/0196"
++  const draft = { name: "Фильтр", brand: "MANN", version: 1 }
++  expect(projectFormRequest("PUT", path, draft)).not.toHaveProperty("brandId")
++  expect(projectFormRequest("PUT", path, { ...draft, brandId: null })).toMatchObject({ brandId: null, brand: "MANN" })
++  expect(() => projectFormRequest("PUT", path, { ...draft, brandId: "" })).toThrow()
++})
+diff --git a/internal/infrastructure/http/contracts/generator.go b/internal/infrastructure/http/contracts/generator.go
+index da8121b7..58a4da52 100644
+--- a/internal/infrastructure/http/contracts/generator.go
++++ b/internal/infrastructure/http/contracts/generator.go
+@@ -237,6 +237,9 @@ func (g *generator) describe(t reflect.Type, direction Direction, inline bool) (
+ 	if t == reflect.TypeFor[httpvalue.BusinessReference]() {
+ 		return g.representation("string", "z.string().min(1)"), nil
+ 	}
++	if t == reflect.TypeFor[httpvalue.OptionalID]() {
++		return g.representation("string | null", `z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable()`), nil
++	}
+ 	if scalar, ok := scalarMapping(t, direction); ok {
+ 		validators := map[string]string{
+ 			"MinorUnits": "minorUnitsSchema", "number | string": "z.union([z.number().finite(), z.string()])",
+diff --git a/internal/infrastructure/http/contracts/generator_test.go b/internal/infrastructure/http/contracts/generator_test.go
+index 352c9d74..775a77c2 100644
+--- a/internal/infrastructure/http/contracts/generator_test.go
++++ b/internal/infrastructure/http/contracts/generator_test.go
+@@ -70,6 +70,19 @@ func TestByteCollectionsMatchHTTPCodec(t *testing.T) {
+ 	require.Contains(t, string(output), `"array": z.string()`)
+ }
+ 
++func TestOptionalIDContract(t *testing.T) {
++	type request struct {
++		BrandID httpvalue.OptionalID `json:"brandId,omitempty"`
++	}
++	contracts := []Contract{Request[request]("BrandRequest")}
++	output, err := Generate(contracts)
++	require.NoError(t, err)
++	require.Contains(t, string(output), `"brandId"?: string | null`)
++	schemas, err := GenerateSchemas(contracts)
++	require.NoError(t, err)
++	require.Contains(t, string(schemas), `"brandId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional()`)
++}
++
+ type customWire struct{ Internal string }
+ 
+ func (customWire) MarshalJSON() ([]byte, error) { return []byte(`"custom"`), nil }
+diff --git a/internal/infrastructure/http/v1/auto_dto.go b/internal/infrastructure/http/v1/auto_dto.go
+index 21eaa840..28fbf060 100644
+--- a/internal/infrastructure/http/v1/auto_dto.go
++++ b/internal/infrastructure/http/v1/auto_dto.go
+@@ -70,9 +70,20 @@ type autoPart struct {
+ 
+ // autoRef is a reference field of the model and its display in the response.
+ type autoRef struct {
+-	field   string // model field holding the id.ID or *id.ID
+-	display string // response field holding *postgres.RefDisplay
+-	key     string // referenced entity key (meta ref)
++	field     string // model field holding the id.ID or *id.ID
++	display   string // response field holding *postgres.RefDisplay
++	key       string // referenced entity key (meta ref)
++	extension *extensionSpec
++}
++
++func (ref autoRef) value(model any, source reflect.Value) (id.ID, bool) {
++	if ref.extension != nil {
++		source = ref.extension.valueOf(model, false)
++		if !source.IsValid() {
++			return id.ID{}, false
++		}
++	}
++	return autoRefID(source.FieldByName(ref.field))
+ }
+ 
+ var autoShapes sync.Map // reflect.Type (model struct) → *autoShape
+@@ -463,7 +474,7 @@ func (s *autoShape) response(model any, tables map[string]string, refs postgres.
+ 		out.FieldByName(name).Set(source.FieldByName(name))
+ 	}
+ 	s.respondExtensions(model, out)
+-	setRefDisplays(s.refs, source, out, tables, refs)
++	setRefDisplays(s.refs, model, source, out, tables, refs)
+ 	for _, part := range s.parts {
+ 		lines := source.FieldByName(part.field)
+ 		if lines.IsNil() {
+@@ -477,19 +488,19 @@ func (s *autoShape) response(model any, tables map[string]string, refs postgres.
+ 			for _, name := range part.readable {
+ 				into.FieldByName(name).Set(line.FieldByName(name))
+ 			}
+-			setRefDisplays(part.refs, line, into, tables, refs)
++			setRefDisplays(part.refs, nil, line, into, tables, refs)
+ 		}
+ 		out.FieldByName(part.field).Set(projected)
+ 	}
+ 	return out.Interface()
+ }
+ 
+-func setRefDisplays(list []autoRef, source, out reflect.Value, tables map[string]string, refs postgres.ResolvedRefs) {
++func setRefDisplays(list []autoRef, model any, source, out reflect.Value, tables map[string]string, refs postgres.ResolvedRefs) {
+ 	if refs == nil {
+ 		return
+ 	}
+ 	for _, ref := range list {
+-		if target, ok := autoRefID(source.FieldByName(ref.field)); ok {
++		if target, ok := ref.value(model, source); ok {
+ 			if display := refs.Get(tables[ref.key], target); display.ID != "" {
+ 				out.FieldByName(ref.display).Set(reflect.ValueOf(&display))
+ 			}
+@@ -512,7 +523,7 @@ func (s *autoShape) collectRefs(resolver *postgres.ReferenceResolver, tables map
+ 	source := reflect.ValueOf(model).Elem()
+ 	add := func(list []autoRef, v reflect.Value) {
+ 		for _, ref := range list {
+-			if target, ok := autoRefID(v.FieldByName(ref.field)); ok {
++			if target, ok := ref.value(model, v); ok {
+ 				resolver.Add(tables[ref.key], target)
+ 			}
+ 		}
+diff --git a/internal/infrastructure/http/v1/auto_extension.go b/internal/infrastructure/http/v1/auto_extension.go
+index 1fcff8f4..6d6eacd9 100644
+--- a/internal/infrastructure/http/v1/auto_extension.go
++++ b/internal/infrastructure/http/v1/auto_extension.go
+@@ -5,6 +5,7 @@ import (
+ 	"fmt"
+ 	"reflect"
+ 	"regexp"
++	"slices"
+ 	"strings"
+ 	"unicode"
+ 
+@@ -14,6 +15,8 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/document_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/extension_repo"
+@@ -66,10 +69,14 @@ type extensionSpec struct {
+ // extensionField is one field of an extension.
+ type extensionField struct {
+ 	name, json, column string
++	refKey             string
++	display            string // Go name of the reference display in the response
+ 	field              reflect.StructField
+ 	readOnly           bool
+ }
+ 
++func (f extensionField) displayJSON() string { return strings.TrimSuffix(f.json, "Id") }
++
+ // table is the extension's table: <entity table>__<add-on>.
+ func (s *extensionSpec) table() string { return s.target.Table + "__" + s.owner }
+ 
+@@ -128,8 +135,8 @@ func deriveExtensionSpec(owner, group string, target entity.Definition, model re
+ 		if snakeCase(jsonName) != column {
+ 			return nil, fmt.Errorf("extension %v: field %s: column %q must be the json name %q in snake case", model, f.Name, column, jsonName)
+ 		}
+-		if autoRefKey(f) != "" {
+-			return nil, fmt.Errorf("extension %v: reference field %s: references in extensions come later", model, f.Name)
++		if slices.Contains(strings.Split(f.Tag.Get("binding"), ","), "required") {
++			return nil, fmt.Errorf("extension %v: field %s: binding required is not allowed; check required fields in Validate or OnWrite", model, f.Name)
+ 		}
+ 		if calcTag(f) != "" {
+ 			return nil, fmt.Errorf("extension %v: calculated field %s: an extension computes its fields in its OnWrite hook", model, f.Name)
+@@ -138,7 +145,25 @@ func deriveExtensionSpec(owner, group string, target entity.Definition, model re
+ 			return nil, fmt.Errorf("extension %v: json name %q of %s is already used by %s", model, jsonName, f.Name, other)
+ 		}
+ 		names[jsonName] = f.Name
+-		s.fields = append(s.fields, extensionField{name: f.Name, json: jsonName, column: column, field: f, readOnly: autoReadOnly(f)})
++		field := extensionField{name: f.Name, json: jsonName, column: column, field: f, readOnly: autoReadOnly(f), refKey: autoRefKey(f)}
++		if err := field.checkReference(); err != nil {
++			return nil, fmt.Errorf("extension %v: field %s: %w", model, f.Name, err)
++		}
++		if field.refKey != "" {
++			displayJSON := field.displayJSON()
++			if other, taken := names[displayJSON]; taken {
++				return nil, fmt.Errorf("extension %v: reference display %q of %s is already used by %s", model, displayJSON, f.Name, other)
++			}
++			names[displayJSON] = f.Name
++			field.display = f.Name + "_Display"
++			for {
++				if _, taken := model.FieldByName(field.display); !taken {
++					break
++				}
++				field.display += "_"
++			}
++		}
++		s.fields = append(s.fields, field)
+ 	}
+ 	if len(s.fields) == 0 {
+ 		return nil, fmt.Errorf("extension %v declares no fields", model)
+@@ -146,6 +171,23 @@ func deriveExtensionSpec(owner, group string, target entity.Definition, model re
+ 	return s, nil
+ }
+ 
++func (f extensionField) checkReference() error {
++	isPointer := f.field.Type == reflect.TypeFor[*id.ID]()
++	if f.refKey == "" {
++		if isPointer || f.field.Type == reflect.TypeFor[id.ID]() {
++			return fmt.Errorf("an ID field must declare meta:\"ref:<catalog>\"")
++		}
++		return nil
++	}
++	if !isPointer {
++		return fmt.Errorf("a reference must use *id.ID")
++	}
++	if !strings.HasSuffix(f.json, "Id") || f.json == "Id" {
++		return fmt.Errorf("a reference json name must end in Id and have a prefix")
++	}
++	return nil
++}
++
+ // snakeCase is the column of a json name, as the frontend's filters and
+ // field policies derive it (camelToSnake).
+ func snakeCase(name string) string {
+@@ -183,6 +225,9 @@ func (s *extensionSpec) checkTarget(shape *autoShape) error {
+ 		if columns[f.column] {
+ 			return fmt.Errorf("extension %s of %s: column %q is already a column of the %s", s.owner, s.target.Key, f.column, s.target.Kind)
+ 		}
++		if f.refKey != "" && jsonNames[f.displayJSON()] {
++			return fmt.Errorf("extension %s of %s: reference display %q is already a field of the %s", s.owner, s.target.Key, f.displayJSON(), s.target.Kind)
++		}
+ 	}
+ 	return nil
+ }
+@@ -218,6 +263,7 @@ func (s *extensionSpec) metadataFields() []metadata.FieldDef {
+ 	inspected := metadata.Inspect(reflect.New(s.model).Elem().Interface(), s.model.Name(), kind)
+ 	fields := make([]metadata.FieldDef, 0, len(inspected.Fields))
+ 	for _, f := range inspected.Fields {
++		f.Extension = &metadata.ExtensionColumn{Table: s.table(), Column: f.DBColumn}
+ 		f.DBColumn = ""
+ 		if f.Group == "" {
+ 			f.Group = s.group
+@@ -229,7 +275,7 @@ func (s *extensionSpec) metadataFields() []metadata.FieldDef {
+ 
+ // requestType is the extension's part of a create or update body: every
+ // writable field optional, so an update that omits one keeps it.
+-func (s *extensionSpec) requestType(wire func(extensionField) string) reflect.Type {
++func (s *extensionSpec) requestType(wire func(string) string) reflect.Type {
+ 	var fields []reflect.StructField
+ 	for _, f := range s.fields {
+ 		if f.readOnly {
+@@ -239,20 +285,31 @@ func (s *extensionSpec) requestType(wire func(extensionField) string) reflect.Ty
+ 		if b := f.field.Tag.Get("binding"); b != "" {
+ 			tag += ` binding:"` + b + `"`
+ 		}
+-		fields = append(fields, reflect.StructField{Name: wire(f), Type: optional(f.field.Type), Tag: reflect.StructTag(tag)})
++		t := optional(f.field.Type)
++		if f.refKey != "" {
++			t = reflect.TypeFor[httpvalue.OptionalID]()
++		}
++		fields = append(fields, reflect.StructField{Name: wire(f.name), Type: t, Tag: reflect.StructTag(tag)})
+ 	}
+ 	return reflect.StructOf(fields)
+ }
+ 
+ // responseType is the extension's part of a response: every field.
+-func (s *extensionSpec) responseType(wire func(extensionField) string) reflect.Type {
++func (s *extensionSpec) responseType(wire func(string) string) reflect.Type {
+ 	fields := make([]reflect.StructField, 0, len(s.fields))
+ 	for _, f := range s.fields {
+ 		tag := `json:"` + f.json
+-		if _, options, ok := strings.Cut(f.field.Tag.Get("json"), ","); ok {
++		if f.refKey != "" {
++			tag += ",omitempty"
++			fields = append(fields, reflect.StructField{
++				Name: wire(f.display),
++				Type: reflect.TypeFor[*postgres.RefDisplay](),
++				Tag:  reflect.StructTag(`json:"` + f.displayJSON() + `,omitempty"`),
++			})
++		} else if _, options, ok := strings.Cut(f.field.Tag.Get("json"), ","); ok {
+ 			tag += "," + options
+ 		}
+-		fields = append(fields, reflect.StructField{Name: wire(f), Type: f.field.Type, Tag: reflect.StructTag(tag + `"`)})
++		fields = append(fields, reflect.StructField{Name: wire(f.name), Type: f.field.Type, Tag: reflect.StructTag(tag + `"`)})
+ 	}
+ 	return reflect.StructOf(fields)
+ }
+@@ -265,7 +322,7 @@ func optional(t reflect.Type) reflect.Type {
+ 	return reflect.PointerTo(t)
+ }
+ 
+-func ownName(f extensionField) string { return f.name }
++func ownName(name string) string { return name }
+ 
+ // HTTPContracts of an extension are its parts of the entity's create,
+ // update and read bodies, <Entity><AddOn>Request and Response, and the
+@@ -501,6 +558,12 @@ func (r *FactoryRegistry) RegisterExtension(ext ExtensionRegistration) {
+ 					if f.json == g.json || f.column == g.column {
+ 						panic(fmt.Sprintf("extension %s of %s: field %s is already declared by %s", s.owner, s.target.Key, f.json, other.owner))
+ 					}
++					switch {
++					case f.refKey != "" && (f.displayJSON() == g.json || g.refKey != "" && f.displayJSON() == g.displayJSON()):
++						panic(fmt.Sprintf("extension %s of %s: reference display %q is already declared by %s", s.owner, s.target.Key, f.displayJSON(), other.owner))
++					case g.refKey != "" && f.json == g.displayJSON():
++						panic(fmt.Sprintf("extension %s of %s: field %q is a reference display of %s", s.owner, s.target.Key, f.json, other.owner))
++					}
+ 				}
+ 			}
+ 		}
+@@ -613,7 +676,7 @@ type autoExtension struct {
+ 	index int
+ }
+ 
+-func (e autoExtension) wire(f extensionField) string { return fmt.Sprintf("Ext%d_%s", e.index, f.name) }
++func (e autoExtension) wire(name string) string { return fmt.Sprintf("Ext%d_%s", e.index, name) }
+ 
+ // extendAutoShape is the shape of a catalog or a document with its
+ // extensions: its request and response types with the extensions' fields
+@@ -632,6 +695,7 @@ func extendAutoShape(base *autoShape, specs []*extensionSpec) *autoShape {
+ 	}
+ 	create, update, read := fieldsOf(base.create), fieldsOf(base.update), fieldsOf(base.read)
+ 	shape.extensions = nil
++	shape.refs = slices.Clone(base.refs)
+ 	for i, s := range specs {
+ 		ext := autoExtension{spec: s, index: i}
+ 		shape.extensions = append(shape.extensions, ext)
+@@ -639,6 +703,13 @@ func extendAutoShape(base *autoShape, specs []*extensionSpec) *autoShape {
+ 		create = append(create, request...)
+ 		update = append(update, request...)
+ 		read = append(read, fieldsOf(s.responseType(ext.wire))...)
++		for _, f := range s.fields {
++			if f.refKey != "" {
++				shape.refs = append(shape.refs, autoRef{
++					field: f.name, display: ext.wire(f.display), key: f.refKey, extension: s,
++				})
++			}
++		}
+ 	}
+ 	shape.create, shape.update, shape.read = reflect.StructOf(create), reflect.StructOf(update), reflect.StructOf(read)
+ 	return &shape
+@@ -653,8 +724,17 @@ func (s *autoShape) applyExtensions(request reflect.Value, model any) {
+ 			if f.readOnly {
+ 				continue
+ 			}
+-			in := request.FieldByName(ext.wire(f))
+-			if !in.IsValid() || in.IsNil() {
++			in := request.FieldByName(ext.wire(f.name))
++			if !in.IsValid() {
++				continue
++			}
++			if f.refKey != "" {
++				if change := in.Interface().(httpvalue.OptionalID); change.Set {
++					value.FieldByName(f.name).Set(reflect.ValueOf(change.Value))
++				}
++				continue
++			}
++			if in.IsNil() {
+ 				continue
+ 			}
+ 			if in.Type() == f.field.Type {
+@@ -675,25 +755,7 @@ func (s *autoShape) respondExtensions(model any, out reflect.Value) {
+ 			continue
+ 		}
+ 		for _, f := range ext.spec.fields {
+-			out.FieldByName(ext.wire(f)).Set(value.FieldByName(f.name))
+-		}
+-	}
+-}
+-
+-// labelExtensionImports names the import fields of the extensions by their
+-// labels, as the catalog's own fields are named.
+-func labelExtensionImports[T entity.DefinitionProvider, PT catalogModel[T]](im *importer[T, PT], shape *autoShape) {
+-	labels := map[string]string{}
+-	for _, ext := range shape.extensions {
+-		for _, f := range ext.spec.fields {
+-			if label := autoMetaValue(f.field, "label"); label != "" {
+-				labels[ext.wire(f)] = label
+-			}
+-		}
+-	}
+-	for i, f := range im.fields {
+-		if label, ok := labels[f.field.Name]; ok {
+-			im.fields[i].label = label
++			out.FieldByName(ext.wire(f.name)).Set(value.FieldByName(f.name))
+ 		}
+ 	}
+ }
+diff --git a/internal/infrastructure/http/v1/auto_extension_test.go b/internal/infrastructure/http/v1/auto_extension_test.go
+index cd398275..26ada2e3 100644
+--- a/internal/infrastructure/http/v1/auto_extension_test.go
++++ b/internal/infrastructure/http/v1/auto_extension_test.go
+@@ -13,7 +13,9 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ )
+ 
+@@ -32,6 +34,11 @@ type extPartShop struct {
+ 	Normalized string `db:"normalized" json:"normalized" meta:"label:Нормализованный,readOnly:true"`
+ }
+ 
++type extPartReference struct {
++	BrandID    *id.ID `db:"brand_id" json:"brandId" meta:"label:Бренд,ref:part_alias"`
++	Normalized string `db:"normalized" json:"normalized" meta:"readOnly:true"`
++}
++
+ func TestExtendRefusesFieldsThePlatformCannotServe(t *testing.T) {
+ 	t.Parallel()
+ 	def := extensionPartDefinition
+@@ -53,7 +60,23 @@ func TestExtendRefusesFieldsThePlatformCannotServe(t *testing.T) {
+ 		}{}, "entity's id"},
+ 		"reference": {"shop", struct {
+ 			BrandID id.ID `db:"brand_id" json:"brandId" meta:"ref:brand"`
+-		}{}, "references in extensions"},
++		}{}, "must use *id.ID"},
++		"untyped ID": {"shop", struct {
++			BrandID id.ID `db:"brand_id" json:"brandId"`
++		}{}, "must declare meta"},
++		"untyped ID pointer": {"shop", struct {
++			BrandID *id.ID `db:"brand_id" json:"brandId"`
++		}{}, "must declare meta"},
++		"reference name": {"shop", struct {
++			BrandID *id.ID `db:"brand" json:"brand" meta:"ref:ext_part"`
++		}{}, "must end in Id"},
++		"required": {"shop", struct {
++			Brand string `db:"brand" json:"brand" binding:"required,min=1"`
++		}{}, "binding required is not allowed"},
++		"display collision": {"shop", struct {
++			Brand   string `db:"brand" json:"brand"`
++			BrandID *id.ID `db:"brand_id" json:"brandId" meta:"ref:ext_part"`
++		}{}, `reference display "brand"`},
+ 		"calculated": {"shop", struct {
+ 			Total int `db:"total" json:"total" meta:"calc:a*b"`
+ 		}{}, "OnWrite"},
+@@ -71,6 +94,91 @@ func TestExtendRefusesFieldsThePlatformCannotServe(t *testing.T) {
+ 	require.ErrorContains(t, err, "the table of its part goods", "doc_auto_receipts__goods is the part's table")
+ }
+ 
++func TestExtensionReferenceRegistration(t *testing.T) {
++	t.Parallel()
++	catalog := Catalog[extPart](metadata.Presentation{}).References("part_alias")
++	reg := NewFactoryRegistry()
++	reg.RegisterCatalog(catalog)
++	reg.RegisterExtension(Extend[extPart, extPartReference]("shop", "Магазин"))
++	shape := extendAutoShape(autoShapeFor[extPart](), catalog.extensionSpecs())
++	require.Equal(t, map[string]string{"part_alias": "cat_ext_parts"}, catalog.referenceTables(shape))
++
++	require.PanicsWithValue(t, `extension fleet of ext_part: field "brand" is a reference display of shop`, func() {
++		reg.RegisterExtension(Extend[extPart, extPartShop]("fleet", "Автопарк"))
++	})
++
++	other := NewFactoryRegistry()
++	otherCatalog := Catalog[extPart](metadata.Presentation{})
++	other.RegisterCatalog(otherCatalog)
++	other.RegisterExtension(Extend[extPart, struct {
++		ArticleID *id.ID `db:"article_id" json:"articleId" meta:"ref:ext_part"`
++	}]("shop", "Магазин"))
++	require.PanicsWithValue(t, `extension shop of ext_part: reference display "article" is already a field of the catalog`, func() {
++		otherCatalog.extensionSpecs()
++	})
++
++	docs := NewFactoryRegistry()
++	docCatalog := Catalog[extPart](metadata.Presentation{})
++	docs.RegisterCatalog(docCatalog)
++	docs.RegisterDocument(Document[autoReceipt](metadata.Presentation{}))
++	docs.RegisterExtension(Extend[extPart, struct {
++		ReceiptID *id.ID `db:"receipt_id" json:"receiptId" meta:"ref:auto_receipt"`
++	}]("shop", "Магазин"))
++	require.PanicsWithValue(t, `extension shop of ext_part: field ReceiptID references "auto_receipt"; add-on references to documents are not supported yet`,
++		func() { docCatalog.Build(CatalogDeps{}) })
++}
++
++func TestExtensionReferenceFilterMetadataAndContracts(t *testing.T) {
++	t.Parallel()
++	ext := Extend[extPart, extPartReference]("shop", "Магазин")
++	def := metadata.Inspect(extPart{}, "ExtPart", metadata.TypeCatalog)
++	def.Fields = append(def.Fields, ext.spec.metadataFields()...)
++	def.SetRefEndpoints(map[string]string{"part_alias": "/catalog/ext-parts"})
++	reg := metadata.NewRegistry()
++	reg.Register(def)
++	reg.RegisterReferenceMapping("part_alias", def.Name)
++	filters := map[string]metadata.FilterFieldMeta{}
++	for _, field := range def.ToFilterMeta(reg) {
++		filters[field.Key] = field
++	}
++	require.Equal(t, "/catalog/ext-parts", filters["brandId"].RefEndpoint)
++	require.Empty(t, filters["brandId"].RefFields)
++	source := metadata.EntityDef{
++		Fields:       []metadata.FieldDef{{Name: "partId", Type: metadata.TypeReference, ReferenceType: "part_alias"}},
++		RefEndpoints: def.RefEndpoints,
++	}
++	refFields := source.ToFilterMeta(reg)[0].RefFields
++	var keys []string
++	for _, field := range refFields {
++		keys = append(keys, field.Key)
++	}
++	require.Contains(t, keys, "article")
++	require.NotContains(t, keys, "normalized")
++
++	reads := postgres.NewAuthorizedReadService(reg, nil)
++	def.TableName = extPart{}.EntityDefinition().Table
++	reg.Register(def)
++	read, ok := reads.Definition(def.Name)
++	require.True(t, ok)
++	for _, field := range read.Fields {
++		require.NotContains(t, []string{"brand_id", "normalized"}, field.Column)
++	}
++
++	bundle := ext.HTTPContracts()
++	types, err := contracts.Generate(bundle.Contracts)
++	require.NoError(t, err)
++	require.Contains(t, string(types), `"brandId"?: string | null`)
++	require.Contains(t, string(types), `"brand"?: PostgresRefDisplay`)
++	schemas, err := contracts.GenerateSchemas(bundle.Contracts)
++	require.NoError(t, err)
++	require.Contains(t, string(schemas), `"brandId": z.guid().refine(`)
++	require.Contains(t, string(schemas), `"brand": PostgresRefDisplaySchema.optional()`)
++	routes, err := contracts.GenerateRoutesOn(nil, contracts.PlatformModules, bundle.Contracts, bundle.Routes)
++	require.NoError(t, err)
++	require.Contains(t, string(routes), `requestFields: ["brandId"]`)
++	require.Contains(t, string(routes), `response: Wire.ExtPartShopResponseSchema`)
++}
++
+ func TestExtensionIsNamedAfterItsCatalogAndAddOn(t *testing.T) {
+ 	t.Parallel()
+ 	ext := Extend[extPart, extPartShop]("auto_shop", "Магазин")
+diff --git a/internal/infrastructure/http/v1/auto_import.go b/internal/infrastructure/http/v1/auto_import.go
+index ae838880..9d931ef4 100644
+--- a/internal/infrastructure/http/v1/auto_import.go
++++ b/internal/infrastructure/http/v1/auto_import.go
+@@ -25,6 +25,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
+@@ -69,8 +70,14 @@ type importer[T entity.DefinitionProvider, PT catalogModel[T]] struct {
+ 	fields  []importField
+ }
+ 
+-func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Definition, shape *autoShape, service *domain.CatalogService[PT], tables map[string]string) *importer[T, PT] {
++func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Definition, shape *autoShape, service *domain.CatalogService[PT], known map[string]entity.Definition) *importer[T, PT] {
+ 	model := reflect.TypeFor[T]()
++	extensionFields := map[string]extensionField{}
++	for _, ext := range shape.extensions {
++		for _, f := range ext.spec.fields {
++			extensionFields[ext.wire(f.name)] = f
++		}
++	}
+ 	im := &importer[T, PT]{def: def, shape: shape, service: service}
+ 	for i := range shape.create.NumField() {
+ 		f := shape.create.Field(i)
+@@ -84,7 +91,15 @@ func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Def
+ 				field.label = label
+ 			}
+ 			if key := autoRefKey(original); key != "" {
+-				field.refKey, field.refTable = key, tables[key]
++				field.refKey, field.refTable = key, known[key].Table
++			}
++		} else if ext, ok := extensionFields[f.Name]; ok {
++			if label := autoMetaValue(ext.field, "label"); label != "" {
++				field.label = label
++			}
++			if ext.refKey != "" {
++				target := known[ext.refKey]
++				field.refKey, field.refTable = target.Key, target.Table
+ 			}
+ 		}
+ 		switch f.Name {
+@@ -344,6 +359,17 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
+ // of an item of the referenced catalog.
+ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text string, refs map[string]id.ID) (reflect.Value, error) {
+ 	t := f.field.Type
++	if t == reflect.TypeFor[httpvalue.OptionalID]() {
++		change := httpvalue.OptionalID{Set: true}
++		if text != "" {
++			found, err := lookupReference(ctx, f.refKey, f.refTable, text, f.parent, refs)
++			if err != nil {
++				return reflect.Value{}, err
++			}
++			change.Value = &found
++		}
++		return reflect.ValueOf(change), nil
++	}
+ 	pointer := t.Kind() == reflect.Pointer
+ 	base := t
+ 	if pointer {
+diff --git a/internal/infrastructure/http/v1/auto_registration.go b/internal/infrastructure/http/v1/auto_registration.go
+index 892f226e..0dcbb1f8 100644
+--- a/internal/infrastructure/http/v1/auto_registration.go
++++ b/internal/infrastructure/http/v1/auto_registration.go
+@@ -160,8 +160,7 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
+ 		NewCreateDTO: func() AutoCreate[T] { return AutoCreate[T]{shape: shape} },
+ 		NewUpdateDTO: func() AutoUpdate[T] { return AutoUpdate[T]{shape: shape} },
+ 	})
+-	im := newImporter[T, PT](def, shape, service, tables)
+-	labelExtensionImports(im, shape)
++	im := newImporter[T, PT](def, shape, service, r.knownReferences())
+ 	return importCatalogHandler[PT, AutoCreate[T], AutoUpdate[T]]{CatalogHandler: handler, preview: im.preview, run: im.run}
+ }
+ 
+@@ -313,35 +312,53 @@ func (a *autoRegistry) referenceTables(shape *autoShape) map[string]string {
+ 	if len(refs) == 0 {
+ 		return tables
+ 	}
+-	known := map[string]string{}
+-	if a.registry != nil {
+-		add := func(reg any, def entity.Definition) {
+-			known[def.Key] = def.Table
+-			if provider, ok := reg.(platform.ReferenceProvider); ok {
+-				for _, key := range provider.ReferenceTypes() {
+-					if _, taken := known[key]; !taken {
+-						known[key] = def.Table
+-					}
++	known := a.knownReferences()
++	for _, ref := range refs {
++		target, ok := known[ref.key]
++		if !ok && ref.extension != nil && a.registry != nil {
++			for _, d := range a.registry.customDocuments {
++				if def := d.EntityDefinition(); def.Key == ref.key {
++					target, ok = def, true
++					break
+ 				}
+ 			}
+ 		}
+-		for _, c := range a.registry.catalogs {
+-			add(c, c.EntityDefinition())
+-		}
+-		for _, d := range a.registry.documents {
+-			add(d, d.EntityDefinition())
+-		}
+-	}
+-	for _, ref := range refs {
+-		table, ok := known[ref.key]
+ 		if !ok {
+ 			panic(fmt.Sprintf("declared reference %s → %q: no registered entity answers to this key", ref.field, ref.key))
+ 		}
+-		tables[ref.key] = table
++		if ref.extension != nil && target.Kind == entity.DocumentKind {
++			panic(fmt.Sprintf("extension %s of %s: field %s references %q; add-on references to documents are not supported yet",
++				ref.extension.owner, ref.extension.target.Key, ref.field, ref.key))
++		}
++		tables[ref.key] = target.Table
+ 	}
+ 	return tables
+ }
+ 
++func (a *autoRegistry) knownReferences() map[string]entity.Definition {
++	known := map[string]entity.Definition{}
++	if a.registry == nil {
++		return known
++	}
++	add := func(reg any, def entity.Definition) {
++		known[def.Key] = def
++		if provider, ok := reg.(platform.ReferenceProvider); ok {
++			for _, key := range provider.ReferenceTypes() {
++				if _, taken := known[key]; !taken {
++					known[key] = def
++				}
++			}
++		}
++	}
++	for _, c := range a.registry.catalogs {
++		add(c, c.EntityDefinition())
++	}
++	for _, d := range a.registry.documents {
++		add(d, d.EntityDefinition())
++	}
++	return known
++}
++
+ // autoReferenceMappers resolves the shape's references for a page of models
+ // through the authorized reference reader; nil when it has none.
+ func autoReferenceMappers[PT any](shape *autoShape, tables map[string]string) (func(context.Context, ...PT) (any, error), func(PT, any) any) {
+diff --git a/internal/infrastructure/storage/postgres/extension_repo/table.go b/internal/infrastructure/storage/postgres/extension_repo/table.go
+index 4b0ed59b..528a0e7e 100644
+--- a/internal/infrastructure/storage/postgres/extension_repo/table.go
++++ b/internal/infrastructure/storage/postgres/extension_repo/table.go
+@@ -130,7 +130,22 @@ func (t *Table) writeError(err error) error {
+ 		return apperror.NewValidation("Значение не подходит").WithCause(err)
+ 	}
+ 	if postgres.IsForeignKeyViolation(err) {
+-		return apperror.NewBusinessRule("INVALID_REFERENCE", "Связанный элемент удален. Выберите другой.").WithCause(err)
++		invalid := apperror.NewBusinessRule("INVALID_REFERENCE", "Связанный элемент удален. Выберите другой.").WithCause(err)
++		var fkErr *pgconn.PgError
++		if !errors.As(err, &fkErr) || fkErr == nil {
++			return invalid
++		}
++		conventionalName := postgres.ExtractForeignKeyField(err, t.table)
++		// PostgreSQL's detail carries the referencing column even for a named FK.
++		_, detail, _ := strings.Cut(fkErr.Detail, "(")
++		columnName, _, foundColumn := strings.Cut(detail, ")=")
++		for _, c := range t.columns {
++			jsonName, _, _ := strings.Cut(t.model.FieldByIndex(c.index).Tag.Get("json"), ",")
++			if (foundColumn && c.name == columnName) || (!foundColumn && jsonName == conventionalName) {
++				return invalid.WithDetail("field", jsonName)
++			}
++		}
++		return invalid
+ 	}
+ 	return fmt.Errorf("write %s: %w", t.table, err)
+ }
+@@ -239,12 +254,6 @@ func (t *Table) Attach(ctx context.Context, items ...any) error {
+ 	return nil
+ }
+ 
+-// reference lets a list filter reach the extension's columns as a table one
+-// to one with the entity's.
+-func (t *Table) reference() filterPkg.ReferenceFieldInfo {
+-	return filterPkg.ReferenceFieldInfo{TableName: t.table, ForeignKey: "id", Fields: t.filter}
+-}
+-
+ // searchCondition finds the entities of parent whose search column starts
+ // with the normalized query; nil without a search, when the query
+ // normalizes to nothing, or when the reader's field policy hides the column.
+diff --git a/internal/infrastructure/storage/postgres/extension_repo/tables.go b/internal/infrastructure/storage/postgres/extension_repo/tables.go
+index 91b6cae7..91464af9 100644
+--- a/internal/infrastructure/storage/postgres/extension_repo/tables.go
++++ b/internal/infrastructure/storage/postgres/extension_repo/tables.go
+@@ -54,7 +54,7 @@ func (s *Tables) FilterCondition(item filterPkg.Item) (squirrel.Sqlizer, error)
+ 	if table == nil {
+ 		return nil, fmt.Errorf("%s is not a column of an extension of %s", item.Field, s.parent)
+ 	}
+-	return pgfilter.BuildReferenceFieldCondition(item, s.parent, table.reference(), item.Field)
++	return pgfilter.BuildExtensionCondition(item, s.parent, table.table, table.filter)
+ }
+ 
+ // SearchCondition is the list search: base, the entity's own condition
+diff --git a/internal/infrastructure/storage/postgres/filter/builder.go b/internal/infrastructure/storage/postgres/filter/builder.go
+index 7448e9ed..e1067006 100644
+--- a/internal/infrastructure/storage/postgres/filter/builder.go
++++ b/internal/infrastructure/storage/postgres/filter/builder.go
+@@ -163,18 +163,23 @@ func buildHierarchyCondition(item filter.ResolvedItem, tableName string) squirre
+ // BuildTablePartCondition filters a parent by an authorized child column.
+ func BuildTablePartCondition(item filter.Item, parentTable string, tp filter.TablePartInfo, column string) (squirrel.Sqlizer, error) {
+ 	return buildRelatedCondition(item, tp.Fields, tp.TableName, column,
+-		tp.TableName+"."+tp.ForeignKey+" = "+parentTable+".id")
++		tp.TableName+"."+tp.ForeignKey+" = "+parentTable+".id", false)
+ }
+ 
+ // BuildReferenceFieldCondition filters a parent by a registered reference column.
+ func BuildReferenceFieldCondition(item filter.Item, parentTable string, ref filter.ReferenceFieldInfo, column string) (squirrel.Sqlizer, error) {
+ 	return buildRelatedCondition(item, ref.Fields, ref.TableName, column,
+-		ref.TableName+".id = "+parentTable+"."+ref.ForeignKey)
++		ref.TableName+".id = "+parentTable+"."+ref.ForeignKey, false)
++}
++
++// BuildExtensionCondition filters a one-to-one extension whose missing row reads as null.
++func BuildExtensionCondition(item filter.Item, parentTable, extensionTable string, fields map[string]filter.FieldSpec) (squirrel.Sqlizer, error) {
++	return buildRelatedCondition(item, fields, extensionTable, item.Field, extensionTable+".id = "+parentTable+".id", true)
+ }
+ 
+ // Negative related filters mean that no matching child exists. This preserves
+ // the same NOT EXISTS semantics for table parts and nullable references.
+-func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec, table, column, link string) (squirrel.Sqlizer, error) {
++func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec, table, column, link string, missingIsNull bool) (squirrel.Sqlizer, error) {
+ 	spec, ok := fields[column]
+ 	if !ok {
+ 		return nil, fmt.Errorf("invalid related filter column: %s", item.Field)
+@@ -193,7 +198,15 @@ func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec,
+ 	case filter.NotContains:
+ 		op = filter.Contains
+ 	case filter.IsNotNull:
+-		op = filter.IsNull
++		negate = !missingIsNull
++		if negate {
++			op = filter.IsNull
++		}
++	case filter.IsNull:
++		negate = missingIsNull
++		if negate {
++			op = filter.IsNotNull
++		}
+ 	default:
+ 		negate = false
+ 	}
+diff --git a/internal/infrastructure/storage/postgres/filter/builder_test.go b/internal/infrastructure/storage/postgres/filter/builder_test.go
+index 76f03407..60546e9d 100644
+--- a/internal/infrastructure/storage/postgres/filter/builder_test.go
++++ b/internal/infrastructure/storage/postgres/filter/builder_test.go
+@@ -110,6 +110,25 @@ func TestExactFiltersIgnoreClientStorageHints(t *testing.T) {
+ 	}
+ }
+ 
++func TestExtensionNullFilterIncludesMissingRows(t *testing.T) {
++	fields := map[string]filter.FieldSpec{"brand_id": {Kind: filter.NativeValue}}
++	tests := []struct {
++		give filter.ComparisonType
++		want string
++	}{
++		{filter.IsNull, "NOT EXISTS (SELECT 1 FROM catalog__addon WHERE catalog__addon.id = catalog.id AND catalog__addon.brand_id IS NOT NULL)"},
++		{filter.IsNotNull, "EXISTS (SELECT 1 FROM catalog__addon WHERE catalog__addon.id = catalog.id AND catalog__addon.brand_id IS NOT NULL)"},
++	}
++	for _, tt := range tests {
++		condition, err := BuildExtensionCondition(filter.Item{Field: "brand_id", Operator: tt.give}, "catalog", "catalog__addon", fields)
++		require.NoError(t, err)
++		sql, args, err := condition.ToSql()
++		require.NoError(t, err)
++		require.Equal(t, tt.want, sql)
++		require.Empty(t, args)
++	}
++}
++
+ func TestExactFilterListsAndRelatedNegativeSemantics(t *testing.T) {
+ 	fields := map[string]filter.FieldSpec{"amount": {Kind: filter.MoneyValue}}
+ 	condition, err := BuildTablePartCondition(filter.Item{Field: "lines.amount", Operator: filter.NotInList, Value: []string{"1", "9007199254740993"}}, "parent", filter.TablePartInfo{TableName: "lines", ForeignKey: "document_id", Fields: fields}, "amount")
+diff --git a/internal/infrastructure/storage/postgres/ref_deleter_repo.go b/internal/infrastructure/storage/postgres/ref_deleter_repo.go
+index 157ee157..51995552 100644
+--- a/internal/infrastructure/storage/postgres/ref_deleter_repo.go
++++ b/internal/infrastructure/storage/postgres/ref_deleter_repo.go
+@@ -64,8 +64,9 @@ type referenceSource struct {
+ 	// owner is the entity whose objects hold the reference; nil for tables
+ 	// the registry does not describe.
+ 	owner *metadata.EntityDef
+-	// header is the owner's table when table is one of its table parts.
+-	header string
++	// header and ownerColumn join a part or extension to the owner's table.
++	header      string
++	ownerColumn string
+ }
+ 
+ // schemaColumns records which tables carry the columns deletion relies on.
+@@ -124,7 +125,10 @@ func (r *MarkedObjectsRepo) referenceSources(ctx context.Context, target metadat
+ 			source.column = "ref_id"
+ 		}
+ 		if spec.isTablePart {
+-			source.header = deriveTableName(owner)
++			source.header, source.ownerColumn = deriveTableName(owner), "document_id"
++		}
++		if spec.isExtension {
++			source.header, source.ownerColumn = deriveTableName(owner), "id"
+ 		}
+ 		covered[[2]string{source.table, source.column}] = true
+ 		sources = append(sources, source)
+@@ -164,7 +168,7 @@ func (r *MarkedObjectsRepo) referenceSources(ctx context.Context, target metadat
+ 			}
+ 			if part := slices.IndexFunc(def.TableParts, func(tp metadata.TablePartDef) bool { return tp.SQLTable == table }); part >= 0 {
+ 				owner := def
+-				source.owner, source.header = &owner, deriveTableName(def)
++				source.owner, source.header, source.ownerColumn = &owner, deriveTableName(def), "document_id"
+ 				source.field = def.TableParts[part].Name + "." + column
+ 				break
+ 			}
+@@ -290,8 +294,9 @@ func incomingQuery(cols schemaColumns, source referenceSource, targetName string
+ 			column, table, column, typeFilter)
+ 		return fmt.Sprintf(sampled, posted, inner, table, liveReferenceSample), args
+ 	}
+-	inner := fmt.Sprintf(`SELECT DISTINCT s.%s AS target, s.document_id AS source FROM %s s WHERE s.%s = ANY($1)%s`,
+-		column, table, column, typeFilter)
++	ownerColumn := pgx.Identifier{source.ownerColumn}.Sanitize()
++	inner := fmt.Sprintf(`SELECT DISTINCT s.%s AS target, s.%s AS source FROM %s s WHERE s.%s = ANY($1)%s`,
++		column, ownerColumn, table, column, typeFilter)
+ 	return fmt.Sprintf(sampled, posted, inner, pgx.Identifier{source.header}.Sanitize(), liveReferenceSample), args
+ }
+ 
+@@ -695,6 +700,17 @@ func (r *MarkedObjectsRepo) deleteLayer(ctx context.Context, cols schemaColumns,
+ 				return fmt.Errorf("delete %s.%s: %w", name, part.Name, err)
+ 			}
+ 		}
++		deletedExtensions := make(map[string]bool)
++		for _, field := range def.Fields {
++			ext := field.Extension
++			if ext == nil || deletedExtensions[ext.Table] {
++				continue
++			}
++			if _, err := querier.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = ANY($1)`, pgx.Identifier{ext.Table}.Sanitize()), ids); err != nil {
++				return fmt.Errorf("delete extension %s: %w", ext.Table, err)
++			}
++			deletedExtensions[ext.Table] = true
++		}
+ 		table := deriveTableName(def)
+ 		notPosted := ""
+ 		if cols.posted[table] {
+diff --git a/internal/infrastructure/storage/postgres/ref_finder_repo.go b/internal/infrastructure/storage/postgres/ref_finder_repo.go
+index 08f27ec8..7946fbd3 100644
+--- a/internal/infrastructure/storage/postgres/ref_finder_repo.go
++++ b/internal/infrastructure/storage/postgres/ref_finder_repo.go
+@@ -37,6 +37,7 @@ type refFieldSpec struct {
+ 	isTypedRef  bool   // true = TypedRef (ref_type + ref_id), false = FK (xxx_id)
+ 	dbColumn    string // DB column name for FK references (e.g. "counterparty_id")
+ 	isTablePart bool   // true when field lives in a lines table (PK = line_id, parent = document_id)
++	isExtension bool   // true when the table belongs to the owner and shares its id
+ 	entityDef   metadata.EntityDef
+ }
+ 
+@@ -267,10 +268,9 @@ func (r *RefFinderRepo) buildRefSpecs(targetEntityName string) []refFieldSpec {
+ 			continue
+ 		}
+ 
+-		// Within the target's own table only the hierarchy parent refers to
+-		// the same entity; other self-typed fields would match by name only.
+-		if def.Name == targetEntityName {
+-			for _, field := range def.Fields {
++		for _, field := range def.Fields {
++			// Within the target's main table only the hierarchy is scanned for self-references.
++			if def.Name == targetEntityName && field.Extension == nil {
+ 				if field.Type == metadata.TypeReference && field.ReferenceType == "parent" {
+ 					specs = append(specs, refFieldSpec{
+ 						tableName: tableName,
+@@ -279,16 +279,15 @@ func (r *RefFinderRepo) buildRefSpecs(targetEntityName string) []refFieldSpec {
+ 						entityDef: def,
+ 					})
+ 				}
++				continue
+ 			}
+-			continue
+-		}
+-
+-		// Scan header fields
+-		for _, field := range def.Fields {
+ 			if spec := r.fieldToSpec(field, tableName, "", def, targetEntityName); spec != nil {
+ 				specs = append(specs, *spec)
+ 			}
+ 		}
++		if def.Name == targetEntityName {
++			continue
++		}
+ 
+ 		// Only declared SQL parts are scanned; derived collections have no table.
+ 		for _, tp := range def.TableParts {
+@@ -327,13 +326,13 @@ func (r *RefFinderRepo) fieldToSpec(
+ 	case metadata.TypeReference:
+ 		// FK reference — check if the reference type matches target
+ 		if field.ReferenceType != "" && r.refTypeMatchesEntity(field.ReferenceType, targetEntityName) {
+-			return &refFieldSpec{
+-				tableName:  tableName,
+-				fieldName:  fieldPrefix + field.Name,
+-				isTypedRef: false,
+-				dbColumn:   referenceColumn(field),
+-				entityDef:  entityDef,
++			spec := &refFieldSpec{tableName: tableName, fieldName: fieldPrefix + field.Name, entityDef: entityDef}
++			if ext := field.Extension; ext != nil {
++				spec.tableName, spec.dbColumn, spec.isExtension = ext.Table, ext.Column, true
++			} else {
++				spec.dbColumn = referenceColumn(field)
+ 			}
++			return spec
+ 		}
+ 	}
+ 
+@@ -344,17 +343,13 @@ func (r *RefFinderRepo) fieldToSpec(
+ // Handles both single-word ("merchant" ↔ "Merchant" via EqualFold) and
+ // multi-word ("crypto_invoice" ↔ "CryptoInvoice" via registry Key→Name lookup).
+ func (r *RefFinderRepo) refTypeMatchesEntity(refType, targetEntityName string) bool {
+-	// Direct case-insensitive match (single-word entities)
+-	if strings.EqualFold(refType, targetEntityName) {
+-		return true
++	if def, ok := r.registry.Get(refType); ok && def.Key == refType {
++		return def.Name == targetEntityName
+ 	}
+-	// Registry lookup: snake_case ref tag → entity Key → entity Name
+-	for _, def := range r.registry.List() {
+-		if def.Key == refType && def.Name == targetEntityName {
+-			return true
+-		}
++	if name, ok := r.registry.GetEntityByRefType(refType); ok {
++		return name == targetEntityName
+ 	}
+-	return false
++	return strings.EqualFold(refType, targetEntityName)
+ }
+ 
+ // buildFindQuery builds the SQL query for finding references to the target.
+diff --git a/internal/metadata/registry.go b/internal/metadata/registry.go
+index 55c22a51..8a7b6249 100644
+--- a/internal/metadata/registry.go
++++ b/internal/metadata/registry.go
+@@ -262,6 +262,15 @@ type FieldDef struct {
+ 	// Group places the field in a named group of the generic form, overriding
+ 	// its automatic layout. Set via meta:"group:<title>".
+ 	Group string `json:"group,omitempty"`
++
++	// Extension is set for fields stored outside the entity's own table.
++	Extension *ExtensionColumn `json:"-"`
++}
++
++// ExtensionColumn identifies a column in an add-on's one-to-one table.
++type ExtensionColumn struct {
++	Table  string
++	Column string
+ }
+ 
+ // FilterFieldMeta is a flat, frontend-compatible representation of a filterable field.
+@@ -333,7 +342,7 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
+ 		if f.Type == TypeReference && d.RefEndpoints != nil {
+ 			meta.RefEndpoint = d.RefEndpoints[f.ReferenceType]
+ 			// Eagerly inline ref entity fields
+-			if reg != nil {
++			if reg != nil && f.Extension == nil {
+ 				meta.enrichRefFields(f.ReferenceType, reg)
+ 			}
+ 		}
+@@ -384,7 +393,7 @@ func (m *FilterFieldMeta) enrichRefFields(refType string, reg *Registry) {
+ 	m.RefEntityName = entityName
+ 	refFields := make([]FilterFieldMeta, 0)
+ 	for _, f := range refDef.Fields {
+-		if skipFilterFields[f.Name] || f.WriteOnly {
++		if skipFilterFields[f.Name] || f.WriteOnly || f.Extension != nil {
+ 			continue
+ 		}
+ 		// Only include scalar fields (not references — no recursive nesting)
+diff --git a/.agents/hooks.json b/.agents/hooks.json
+new file mode 100644
+index 00000000..42d90e08
+--- /dev/null
++++ b/.agents/hooks.json
+@@ -0,0 +1,16 @@
++{
++  "metapus-consensus-no-subagents": {
++    "PreToolUse": [
++      {
++        "matcher": "^(invoke_subagent|define_subagent|manage_subagents|send_message)$",
++        "hooks": [
++          {
++            "type": "command",
++            "command": "if [ \"${METAPUS_CONSENSUS:-}\" = 1 ]; then bash \"$METAPUS_CONSENSUS_ROOT/.agents/consensus/hooks/deny-subagents.sh\"; else cat >/dev/null; echo '{\"decision\":\"allow\"}'; fi",
++            "timeout": 10
++          }
++        ]
++      }
++    ]
++  }
++}
+diff --git a/.claude/skills/consensus/SKILL.md b/.claude/skills/consensus/SKILL.md
+new file mode 100644
+index 00000000..a6b7e956
+--- /dev/null
++++ b/.claude/skills/consensus/SKILL.md
+@@ -0,0 +1,58 @@
++---
++name: consensus
++description: >
++  Ведёт задачу из плана Metapus по регламенту «Консенсус двух архитекторов»:
++  Claude (главный архитектор) пишет спецификацию и согласует её с Neon
++  (Gemini через Antigravity CLI), Sol (GPT через Codex CLI) реализует, оба
++  архитектора ревьюят, замечания пишутся в .agents/consensus/. Используй,
++  когда пользователь просит взять следующую задачу плана, продолжить задачу
++  консенсуса, обсудить решение с Neon, отдать реализацию Sol или вызывает
++  /consensus.
++---
++
++# Консенсус двух архитекторов — оркестратор
++
++Ты — главный архитектор (Lead). Регламент — `.agents/consensus/protocol.md`, твоя роль — `.agents/consensus/roles/lead.md`. Прочитай оба перед началом. Для Go-кода загрузи скилл `metapus-architecture`.
++
++Все пути ниже — от корня репозитория; `C=.agents/consensus`.
++
++## Возобновление
++Если есть задача со статусом не `approved`/`escalated` в `$C/tasks/*/state.json` — продолжи её с этапа из `state.json`. Иначе бери следующий пункт плана (раздел «Этапы» `docs/automotive/architecture.md`, если пользователь не назвал другое).
++
++`state.json`:
++```json
++{"id":"001-slug","plan_ref":"docs/…#…","stage":"design|implement|gates|review|approved|escalated",
++ "design_round":0,"review_cycle":0,"gates_failures":0,"status":"active","commit":null}
++```
++Обновляй его после каждого шага — от него зависит возобновление.
++
++## Шаги
++
++1. **Спецификация.** Изучи код и документы, создай `$C/tasks/<NNN>-<slug>/`, напиши черновик `spec.md` по `$C/templates/spec.md`. Срез — то, что можно закоммитить отдельно.
++2. **Neon, раунд 1.** Напиши промпт в `prompts/design-1.md`: путь к `spec.md`, документы и код для чтения, просьба оценить по схеме. Запусти:
++   ```bash
++   $C/bin/neon $T design neon-design-1 $T/prompts/design-1.md $C/schemas/design-verdict.json
++   ```
++   Это долго (xhigh) — запускай в фоне (`run_in_background`) и жди уведомления.
++3. **Ответ Lead.** В `design-discussion.md` — по каждому возражению: принято (что изменено в spec) / отклонено (почему). Если остались несогласованные `blocker`/`major` — раунд 2 (`design-2.md` с твоими ответами, тот же thread `design`, поле `responses_to_lead`). После раунда 2 решаешь ты. Запиши все возражения в `$C/remarks.jsonl` (`stage: design`). Статус spec → `agreed`.
++4. **Sol.** Промпт `prompts/impl-1.md`: «Реализуй `<путь к spec.md>`», плюс ничего лишнего. Запусти в фоне:
++   ```bash
++   $C/bin/sol $T 1 $T/prompts/impl-1.md
++   ```
++5. **Gates.** `$C/bin/gates $T N`. Красное — верни Sol лог (`prompts/fix-gates-N.md`, тот же `bin/sol` с тем же N), запиши `author: gates` в журнал, `gates_failures++`. 3 подряд — `escalated`.
++6. **Ревью.** `$C/bin/snapshot $T N` — пишет `diff-rN.patch` со всеми изменениями рабочего дерева, включая новые файлы.
++   - Сначала **свои** замечания (не читая Neon), запиши их.
++   - Затем Neon: thread `review-rN`, схема `review-verdict.json`, промпт — пути к spec и diff, отчёт Sol.
++   - Сведи в `review-rN.md` по `$C/templates/review.md`. Отклонил `blocker`/`major` Neon — один раунд ответа в том же thread.
++   - Всё — в `remarks.jsonl` (`stage: review`, `round: N`).
++7. **Доработка или приёмка.** Есть принятые `blocker`/`major` → `prompts/rework-N.md` со списком, `bin/sol $T N+1 …`, затем снова 5–6. Лимит — 3 цикла, потом `escalated` и вопрос пользователю. Нет → проверь документацию, закоммить срез в `main` (без `.agents/consensus/tasks/*/logs`), `state.json`: `approved`, `commit`; строка в `$C/tasks/summary.jsonl`:
++   ```json
++   {"task":"001-slug","status":"approved","review_cycles":1,"gates_failures":0,
++    "remarks":{"spec_gap":2,"executor_error":1,"design_change":0,"pre_existing":0},"neon_rejected":1}
++   ```
++
++## Правила
++- Субагентов Neon и Sol не запускают — это обеспечивают `bin/neon` и `bin/sol`. Не меняй их флаги ради скорости.
++- Работы Sol не коммить до приёмки. Не трогай рабочее дерево, пока Sol работает.
++- Квоты: при `RESOURCE_EXHAUSTED` у Neon — запиши в `state.json`, скажи пользователю, когда сброс, и не обходи роль Neon молча.
++- Пользователю после каждого этапа — одна-две строки: что решено, что дальше.
+diff --git a/internal/infrastructure/http/httpvalue/optional_id.go b/internal/infrastructure/http/httpvalue/optional_id.go
+new file mode 100644
+index 00000000..63a653da
+--- /dev/null
++++ b/internal/infrastructure/http/httpvalue/optional_id.go
+@@ -0,0 +1,33 @@
++package httpvalue
++
++import (
++	"encoding/json/jsontext"
++	"fmt"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++)
++
++// OptionalID is an omitted, cleared (null), or populated reference in a request.
++type OptionalID struct {
++	Value *id.ID
++	Set   bool
++}
++
++func (r *OptionalID) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
++	token, err := dec.ReadToken()
++	if err != nil {
++		return err
++	}
++	switch token.Kind() {
++	case 'n':
++		*r = OptionalID{Set: true}
++		return nil
++	case '"':
++		value := token.String()
++		if parsed, err := id.Parse(value); len(value) == 36 && err == nil && !id.IsNil(parsed) {
++			*r = OptionalID{Value: &parsed, Set: true}
++			return nil
++		}
++	}
++	return fmt.Errorf("reference must be a non-zero UUID or null")
++}
+diff --git a/internal/infrastructure/http/httpvalue/optional_id_test.go b/internal/infrastructure/http/httpvalue/optional_id_test.go
+new file mode 100644
+index 00000000..0fa965cf
+--- /dev/null
++++ b/internal/infrastructure/http/httpvalue/optional_id_test.go
+@@ -0,0 +1,37 @@
++package httpvalue
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++)
++
++func TestOptionalID(t *testing.T) {
++	t.Parallel()
++	value := id.New()
++	tests := []struct {
++		name string
++		give string
++		want OptionalID
++	}{
++		{"omitted", `{}`, OptionalID{}},
++		{"cleared", `{"ref":null}`, OptionalID{Set: true}},
++		{"populated", `{"ref":"` + value.String() + `"}`, OptionalID{Value: &value, Set: true}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			var body struct {
++				Ref OptionalID `json:"ref"`
++			}
++			require.NoError(t, json.UnmarshalStrict([]byte(tt.give), &body))
++			require.Equal(t, tt.want, body.Ref)
++		})
++	}
++	for _, give := range []string{`""`, `"invalid"`, `"00000000-0000-0000-0000-000000000000"`, `"` + id.Compact(value) + `"`, `{}`, `[]`, `1`, `true`} {
++		var ref OptionalID
++		require.ErrorContains(t, json.Unmarshal([]byte(give), &ref), "non-zero UUID or null", give)
++	}
++}
+diff --git a/internal/infrastructure/storage/postgres/extension_repo/table_test.go b/internal/infrastructure/storage/postgres/extension_repo/table_test.go
+new file mode 100644
+index 00000000..5557556b
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/extension_repo/table_test.go
+@@ -0,0 +1,52 @@
++package extension_repo
++
++import (
++	"errors"
++	"fmt"
++	"reflect"
++	"testing"
++
++	"github.com/jackc/pgx/v5/pgconn"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++)
++
++func TestWriteErrorForeignKeyViolation(t *testing.T) {
++	t.Parallel()
++	type fields struct {
++		BrandID *id.ID `db:"brand_id" json:"brandId,omitempty"`
++	}
++	table := NewTable("item", "cat_items__shop", reflect.TypeFor[fields](), nil)
++	tests := []struct {
++		name string
++		give error
++		want map[string]any
++	}{
++		{
++			name: "named constraint uses detail",
++			give: &pgconn.PgError{Code: "23503", ConstraintName: "shop_brand", Detail: "Key (brand_id)=(missing) is not present in table."},
++			want: map[string]any{"field": "brandId"},
++		},
++		{
++			name: "default constraint without detail",
++			give: &pgconn.PgError{Code: "23503", ConstraintName: "cat_items__shop_brand_id_fkey"},
++			want: map[string]any{"field": "brandId"},
++		},
++		{
++			name: "wrapped non-Postgres error",
++			give: fmt.Errorf("driver: %w", errors.New("foreign key violation (SQLSTATE 23503)")),
++		},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			err := table.writeError(tt.give)
++			require.ErrorIs(t, err, tt.give)
++			appErr, ok := apperror.AsAppError(err)
++			require.True(t, ok)
++			require.Equal(t, "INVALID_REFERENCE", appErr.Code)
++			require.Equal(t, tt.want, appErr.Details)
++		})
++	}
++}

@@ -1,0 +1,16 @@
+{
+  "metapus-consensus-no-subagents": {
+    "PreToolUse": [
+      {
+        "matcher": "^(invoke_subagent|define_subagent|manage_subagents|send_message)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ \"${METAPUS_CONSENSUS:-}\" = 1 ]; then bash \"$METAPUS_CONSENSUS_ROOT/.agents/consensus/hooks/deny-subagents.sh\"; else cat >/dev/null; echo '{\"decision\":\"allow\"}'; fi",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
