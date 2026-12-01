@@ -9,6 +9,9 @@
 # Ответ (JSON по схеме) — <task-dir>/<out-name>.json, полный вывод agy —
 # <task-dir>/logs/<out-name>.agy.json.
 #
+# Роль — roles/architect.md; другой вариант задаёт свою через NEON_ROLE
+# (имя файла в roles/), например cyber-architect.md.
+#
 # Режим plan: правок нет. Субагенты запрещены хуком .agents/hooks.json,
 # который срабатывает при METAPUS_CONSENSUS=1.
 set -euo pipefail
@@ -18,7 +21,7 @@ prompt_file=${4:?prompt file}; schema=${5:?schema file}
 here=$(cd "$(dirname "$0")" && pwd); source "$here/lib.sh"
 root=$(git -C "$here" rev-parse --show-toplevel)
 agy=${AGY_BIN:-$HOME/.local/bin/agy}
-role="$root/.agents/consensus/roles/architect.md"
+role="$root/.agents/consensus/roles/${NEON_ROLE:-architect.md}"
 mkdir -p "$task_dir/logs"
 [[ -r $role ]] || { echo "$(basename "$0"): no role file $role" >&2; exit 2; }
 

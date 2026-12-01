@@ -22,6 +22,8 @@ description: >
 ## Возобновление
 Если есть задача со статусом не `approved`/`escalated` в `$C/tasks/*/state.json` — продолжи её с этапа из `state.json` с её архитектором (поле `architect`), каким бы скиллом ты ни был вызван. Иначе бери следующий пункт плана (раздел «Этапы» `docs/automotive/architecture.md`, если пользователь не назвал другое).
 
+Срез из утверждённого кибер-плана (`.agents/consensus/plans/<id>/handoff.md`) берётся только по слову пользователя: `plan_ref` — якорь среза, а его инварианты и тесты атак переходят в `spec.md` без ослабления. Если инвариант не выполнить, остановись и верни вопрос в план (`cyber-plan.md`, этап 5), а не решай внутри задачи.
+
 `state.json`:
 ```json
 {"id":"001-slug","plan_ref":"docs/…#…","stage":"design|implement|gates|review|approved|escalated",

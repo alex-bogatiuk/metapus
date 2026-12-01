@@ -1,0 +1,178 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "current_state",
+    "threat_model",
+    "invariants",
+    "architecture",
+    "controls",
+    "metrics",
+    "attack_paths",
+    "rejected_alternatives",
+    "open_questions"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "3-6 sentences: the core idea of your solution and why it is the best balance."
+    },
+    "current_state": {
+      "type": "string",
+      "description": "What the current Metapus system already protects and against which classes, with file:line; and where it fails."
+    },
+    "threat_model": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "adversary",
+          "capabilities",
+          "assets_at_risk"
+        ],
+        "properties": {
+          "adversary": {
+            "type": "string",
+            "description": "A1..A10 from cyber-baseline.md (A7a/A7b, A8a/A8b) or a plan-specific class defined in problem.md"
+          },
+          "capabilities": {
+            "type": "string"
+          },
+          "assets_at_risk": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "invariants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "statement",
+          "verified_by"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "I1, I2, ..."
+          },
+          "statement": {
+            "type": "string",
+            "description": "A property that must hold whatever single trust domain is compromised."
+          },
+          "verified_by": {
+            "type": "string",
+            "description": "How it is proven: test, attack test, audit, monitoring."
+          }
+        }
+      }
+    },
+    "architecture": {
+      "type": "string",
+      "description": "Components and trust domains, where keys and policy live, the signing flow, tiers and limits, delays, policy change, kill switch, recovery."
+    },
+    "controls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "control",
+          "enforced_at",
+          "mitigates",
+          "human_cost"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "C1, C2, ..."
+          },
+          "control": {
+            "type": "string"
+          },
+          "enforced_at": {
+            "type": "string",
+            "description": "Where the control is enforced: chain, signer, Vault policy, worker, API, process, monitoring."
+          },
+          "mitigates": {
+            "type": "string",
+            "description": "Adversary classes and attack paths it stops."
+          },
+          "human_cost": {
+            "type": "string",
+            "description": "Human actions it requires and how often (per day/week at the target volume); 'none' if automatic."
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": "string",
+      "description": "L per adversary class over E = D + R (formula and value, radius), L_fee, D, R, RTO/RPO, H (including reviewing notifications), P, C at the proposed parameters."
+    },
+    "attack_paths": {
+      "type": "array",
+      "description": "The residual paths your own design leaves open.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "adversary",
+          "path",
+          "stopped_by",
+          "residual_loss",
+          "detection",
+          "exceeds_budget"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "R1, R2, ... stable across rounds of the same thread"
+          },
+          "adversary": {
+            "type": "string",
+            "description": "A1..A10 from cyber-baseline.md (A7a/A7b, A8a/A8b) or a plan-specific class defined in problem.md"
+          },
+          "path": {
+            "type": "string",
+            "description": "Steps of the attack: what the adversary uses at each step (component, credential, file:line)."
+          },
+          "stopped_by": {
+            "type": "string",
+            "description": "Which control of the plan stops the path and at which step; 'nothing' if none."
+          },
+          "residual_loss": {
+            "type": "string",
+            "description": "Maximum loss if the path succeeds up to where it is stopped: formula from plan parameters and value."
+          },
+          "detection": {
+            "type": "string",
+            "description": "Who or what detects it, through which independent channel, and how fast (D)."
+          },
+          "exceeds_budget": {
+            "type": "boolean",
+            "description": "True if the loss exceeds the plan's loss budget L for this adversary class or an invariant of the plan is violated."
+          },
+          "evidence": {
+            "type": "string",
+            "description": "Incident write-up, standard clause, documentation link or file:line."
+          }
+        }
+      }
+    },
+    "rejected_alternatives": {
+      "type": "string",
+      "description": "Alternatives considered (MPC vs HSM vs on-chain multisig, approvals vs delays, etc.) and why rejected."
+    },
+    "open_questions": {
+      "type": "string",
+      "description": "Questions only the business or the user can answer (risk appetite, people, cost)."
+    }
+  }
+}
