@@ -223,6 +223,18 @@ func (b *evmBackend) pathConfigReadiness(ctx context.Context, req *logical.Reque
 	for key, value := range policyBundleStatus(bundleState) {
 		readiness[key] = value
 	}
+	control, err := b.getControlState(ctx, req.Storage, tenantID)
+	if err != nil {
+		return logical.ErrorResponse("control state unavailable"), nil
+	}
+	controlEnabled := bundleState.Active != nil && bundleState.Active.Bundle.Control.Enabled()
+	readiness["control_enabled"] = controlEnabled
+	readiness["control_epoch"] = control.Epoch
+	readiness["control_nonce"] = b.nonce(tenantID)
+	readiness["paused"] = control.Paused
+	readiness["paused_networks"] = control.PausedNetworks
+	readiness["pause_reasons"] = control.PauseReasons
+	readiness["armed"] = !controlEnabled || b.armed(tenantID)
 	return &logical.Response{Data: readiness}, nil
 }
 

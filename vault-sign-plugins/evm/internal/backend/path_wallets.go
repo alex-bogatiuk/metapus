@@ -57,6 +57,9 @@ func (b *evmBackend) pathWalletsDerive(ctx context.Context, req *logical.Request
 			return &logical.Response{Data: map[string]any{"address": existing["address"], "vault_key_id": existing["vault_key_id"], "derivation_path": derivationPath}}, nil
 		}
 	}
+	if !b.allowDerivation(tenantID, b.clock.Now()) {
+		return logical.ErrorResponse("wallet derivation rate limit reached; try again later"), nil
+	}
 	wallet, err := evm.DeriveWalletFromSeed(seed, derivationPath)
 	if err != nil {
 		return logical.ErrorResponse("failed to derive EVM wallet"), nil
@@ -101,4 +104,30 @@ func tenantStorageKey(tenantID string, parts ...string) string {
 func safeStoragePart(value string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(value))))
 	return hex.EncodeToString(sum[:])
+}
+
+// maxDerivationsPerHour bounds new wallet derivations per tenant: the address
+// service derives in batches, and a flood of new keys is a sign of abuse of
+// the derive path (P001 S3). Repeated derivations of an existing path are
+// not counted.
+const maxDerivationsPerHour = 600
+
+func (b *evmBackend) allowDerivation(tenantID string, now time.Time) bool {
+	b.controlMu.Lock()
+	defer b.controlMu.Unlock()
+	if b.derivations == nil {
+		b.derivations = map[string][]time.Time{}
+	}
+	recent := b.derivations[tenantID][:0]
+	for _, at := range b.derivations[tenantID] {
+		if now.Sub(at) < time.Hour {
+			recent = append(recent, at)
+		}
+	}
+	if len(recent) >= maxDerivationsPerHour {
+		b.derivations[tenantID] = recent
+		return false
+	}
+	b.derivations[tenantID] = append(recent, now)
+	return true
 }

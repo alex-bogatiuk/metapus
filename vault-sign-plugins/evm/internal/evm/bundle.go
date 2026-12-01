@@ -30,6 +30,9 @@ type PolicyBundle struct {
 	TransactionPolicy    TransactionPolicy   `json:"transaction_policy"`
 	TreasuryDestinations map[string][]string `json:"treasury_destinations"`
 	WithdrawalWindows    WithdrawalWindows   `json:"withdrawal_windows"`
+	// Control configures passkeys and the control plane (P001 S3). Without
+	// owner control keys the plugin keeps starting armed.
+	Control ControlPolicy `json:"control"`
 }
 
 // BundleKeys are the public keys the plugin trusts while the bundle is
@@ -80,6 +83,9 @@ func VerifyPolicyBundle(jws string, policyKey ed25519.PublicKey, tenantID string
 	}
 	if err := bundle.TransactionPolicy.Validate(); err != nil {
 		return bundle, fmt.Errorf("transaction policy: %w", err)
+	}
+	if err := bundle.Control.validate(); err != nil {
+		return bundle, fmt.Errorf("control: %w", err)
 	}
 	if bundle.ApprovalPolicyJWS == "" {
 		return bundle, fmt.Errorf("approval policy is required")

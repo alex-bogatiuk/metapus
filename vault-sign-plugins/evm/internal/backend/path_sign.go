@@ -60,6 +60,7 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	}
 	auth, err := evm.VerifyAuthorizationJWS(authorizationJWS, authorizationKey)
 	if err != nil || auth.TenantID != tenantID || auth.UnsignedFingerprint != envelope.UnsignedFingerprint {
+		b.recordSecurityEvent(ctx, req.Storage, tenantID, "authorization_rejected", "authorization does not verify or does not match tenant or envelope")
 		return logical.ErrorResponse("authorization does not match tenant or envelope"), nil
 	}
 	if auth.AssetStandard == evm.AssetStandardNative && auth.ContractAddress != "" {
@@ -96,6 +97,7 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	if auth.Purpose == "withdrawal" || auth.Purpose == "treasury_withdrawal" {
 		intentDigest, err = evm.ValidateApprovalBundleAndGetIntentDigest(approval, approvalKeys, auth, b.clock.Now())
 		if err != nil {
+			b.recordSecurityEvent(ctx, req.Storage, tenantID, "approval_rejected", err.Error())
 			return logical.ErrorResponse("approval bundle denied transaction: %v", err), nil
 		}
 		// With an active bundle only its own approval policy is accepted; an
@@ -111,6 +113,16 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 
 	b.signMu.Lock()
 	defer b.signMu.Unlock()
+	// While paused or not reconciled since start, nothing leaves the plugin,
+	// not even an already signed transaction.
+	if err := b.signingGate(ctx, req.Storage, tenantID, auth.NetworkIdentifier, effective); err != nil {
+		return logical.ErrorResponse("%v", err), nil
+	}
+	respond := func(signedAuth evm.SigningAuthorization, signed evm.SignedEnvelope, reused bool) *logical.Response {
+		data := auditFields(signedAuth, intentDigest, signed.TxHash, reused, effective)
+		data["signed_envelope"] = signed
+		return &logical.Response{Data: data}
+	}
 	if chain, ok := effective.transactionPolicy.Chains[auth.NetworkIdentifier]; !ok {
 		return logical.ErrorResponse("chain ID is not allowlisted"), nil
 	} else if !chain.Testnet {
@@ -130,7 +142,7 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 		if existing.UnsignedFingerprint != auth.UnsignedFingerprint {
 			return logical.ErrorResponse("authorization already signed a different envelope"), nil
 		}
-		return signedResponse(auth.AuthorizationID, existing.Signed, true), nil
+		return respond(auth, existing.Signed, true), nil
 	}
 
 	walletEntry, err := req.Storage.Get(ctx, walletStorageKey(tenantID, auth.SourceAddress))
@@ -156,7 +168,7 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	if reused, err := checkReplacementIntent(ctx, req.Storage, intentKey, auth, semanticDigest, intentDigest); err != nil {
 		return logical.ErrorResponse("replacement policy denied transaction: %v", err), nil
 	} else if reused != nil {
-		return signedResponse(auth.AuthorizationID, *reused, true), nil
+		return respond(auth, *reused, true), nil
 	}
 	allowed := make(map[string]bool, len(cfg.AllowedChainIDs))
 	for _, chainID := range cfg.AllowedChainIDs {
@@ -166,6 +178,7 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	signed, verified, err := evm.SignAuthorizedTransaction(wallet["private_key"], authorizationKey, authorizationJWS, approval, approvalKeys,
 		envelope, now, wallet["vault_key_id"], tenantID, allowed)
 	if err != nil {
+		b.recordSecurityEvent(ctx, req.Storage, tenantID, "signature_rejected", err.Error())
 		return logical.ErrorResponse("failed to sign transaction: %v", err), nil
 	}
 	maxFee, err := evm.CheckTransaction(envelope.Payload, verified, effective.transactionPolicy)
@@ -200,7 +213,7 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	if err := req.Storage.Put(ctx, &logical.StorageEntry{Key: signatureStorageKey(tenantID, verified.AuthorizationID), Value: encoded, SealWrap: true}); err != nil {
 		return logical.ErrorResponse("failed to persist signature record"), nil
 	}
-	return signedResponse(verified.AuthorizationID, signed, false), nil
+	return respond(verified, signed, false), nil
 }
 
 type signatureRecord struct {
@@ -298,8 +311,24 @@ func readSignature(ctx context.Context, storage logical.Storage, tenantID, autho
 	return &record, nil
 }
 
-func signedResponse(authorizationID string, signed evm.SignedEnvelope, reused bool) *logical.Response {
-	return &logical.Response{Data: map[string]any{"signed_envelope": signed, "authorization_id": authorizationID, "tx_id": signed.TxHash, "reused": reused}}
+// auditFields are the non-secret response fields Vault writes unhashed to
+// the audit log (audit-non-hmac-response-keys), so the independent alerter
+// in D_audit can count signatures itself (P001 I9). usd_cents uses the
+// bundle's conservative token price rounded up, as the plugin windows do.
+func auditFields(auth evm.SigningAuthorization, intentDigest, txID string, reused bool, policy effectivePolicy) map[string]any {
+	cents := int64(0)
+	if policy.bundle != nil {
+		if token, ok := policy.bundle.WithdrawalWindows.Window(auth.NetworkIdentifier, auth.AssetStandard, auth.ContractAddress); ok {
+			cents, _ = token.USDCents(auth.AmountMinorUnits)
+		}
+	}
+	return map[string]any{
+		"tx_id": txID, "authorization_id": auth.AuthorizationID, "intent_digest": intentDigest,
+		"basis_type": auth.BasisType, "basis_id": auth.BasisID, "purpose": auth.Purpose,
+		"amount_minor_units": auth.AmountMinorUnits.String(), "usd_cents": cents, "network": auth.NetworkIdentifier,
+		"contract_address": auth.ContractAddress, "destination_address": auth.DestinationAddress,
+		"reused": reused, "generation": auth.Generation,
+	}
 }
 
 func decodeUnsignedEnvelope(raw any) (evm.UnsignedEnvelope, error) {

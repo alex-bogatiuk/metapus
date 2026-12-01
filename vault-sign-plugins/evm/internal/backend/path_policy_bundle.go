@@ -169,12 +169,18 @@ func policyBundleStatus(state policyBundleState) map[string]any {
 func (b *evmBackend) periodic(ctx context.Context, req *logical.Request) error {
 	b.tickMu.Lock()
 	now := b.clock.Monotonic()
-	credit := time.Duration(0)
-	if b.ticked {
-		credit = min(now-b.lastTick, maxTickCredit)
+	first := !b.ticked
+	delta, credit := time.Duration(0), time.Duration(0)
+	if !first {
+		delta = now - b.lastTick
+		credit = min(delta, maxTickCredit)
 	}
 	b.lastTick, b.ticked = now, true
 	b.tickMu.Unlock()
+
+	if err := b.periodicClockGuard(ctx, req.Storage, delta, first); err != nil {
+		b.Logger().Error("clock guard failed", "error", err)
+	}
 
 	tenants, err := req.Storage.List(ctx, pendingPolicyIndexPrefix)
 	if err != nil {
@@ -247,7 +253,12 @@ func (b *evmBackend) effectivePolicy(ctx context.Context, storage logical.Storag
 	}
 	if state.Active != nil {
 		bundle := state.Active.Bundle
-		return effectivePolicy{cfg: bundleConfig(cfg, bundle), transactionPolicy: bundle.TransactionPolicy, bundle: &bundle, bundleJWS: state.Active.JWS}, nil
+		policy := effectivePolicy{cfg: bundleConfig(cfg, bundle), transactionPolicy: bundle.TransactionPolicy, bundle: &bundle, bundleJWS: state.Active.JWS}
+		control, err := b.getControlState(ctx, storage, tenantID)
+		if err != nil {
+			return effectivePolicy{}, err
+		}
+		return policy, applyControl(&policy, control)
 	}
 	policy, err := b.getTransactionPolicy(ctx, storage, tenantID)
 	if err != nil {

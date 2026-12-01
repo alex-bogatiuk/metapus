@@ -66,12 +66,14 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 	}
 	auth, err := tron.VerifyAuthorizationJWS(authorizationJWS, publicKey)
 	if err != nil {
+		b.recordSecurityEvent(ctx, req.Storage, tenantID, "authorization_rejected", err.Error())
 		return logical.ErrorResponse("invalid authorization: %v", err), nil
 	}
 	if auth.TenantID != tenantID {
 		return logical.ErrorResponse("authorization tenant_id does not match path tenant_id"), nil
 	}
 	if auth.UnsignedFingerprint != unsignedEnvelope.UnsignedFingerprint {
+		b.recordSecurityEvent(ctx, req.Storage, tenantID, "fields_tampered", "unsigned envelope fingerprint does not match authorization")
 		return logical.ErrorResponse("unsigned envelope fingerprint does not match authorization"), nil
 	}
 	if auth.Generation != unsignedEnvelope.Generation || auth.NetworkSequence != unsignedEnvelope.NetworkSequence {
@@ -133,6 +135,15 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 	b.signMu.Lock()
 	defer b.signMu.Unlock()
 
+	// While paused or not reconciled since start, nothing leaves the plugin,
+	// not even an already signed transaction.
+	if err := b.signingGate(ctx, req.Storage, tenantID, tron.PluginNetwork(auth), effective); err != nil {
+		return logical.ErrorResponse("%v", err), nil
+	}
+	audit := func(signedAuth tron.SigningAuthorization, txID string, reused bool) map[string]any {
+		return auditFields(signedAuth, intentDigest, txID, reused, effective)
+	}
+
 	if err := b.validateMerchantCustody(ctx, req.Storage, tenantID, tron.PluginNetwork(auth), auth.Purpose, auth.SourceAddress, auth.DestinationAddress, auth.MerchantID); err != nil {
 		return logical.ErrorResponse("merchant custody denied transaction: %v", err), nil
 	}
@@ -158,7 +169,7 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 		}
 		if stored != nil {
 			if stored.matches(auth, unsignedTx.TxID, intentDigest) {
-				return idempotentResponse(auth, stored.SignedTx, consumptionKind), nil
+				return idempotentResponse(auth, stored.SignedTx, consumptionKind, audit(auth, stored.SignedTx.TxID, true)), nil
 			}
 			return logical.ErrorResponse("%s already consumed by a different transaction or authorization", consumptionKind), nil
 		}
@@ -182,7 +193,7 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 		if stored.UnsignedFingerprint != auth.UnsignedFingerprint {
 			return logical.ErrorResponse("authorization already signed a different unsigned fingerprint"), nil
 		}
-		return idempotentResponse(auth, stored.SignedTx, "authorization"), nil
+		return idempotentResponse(auth, stored.SignedTx, "authorization", audit(auth, stored.SignedTx.TxID, true)), nil
 	}
 
 	walletEntry, err := req.Storage.Get(ctx, walletStorageKey(tenantID, auth.SourceAddress))
@@ -208,6 +219,7 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 		unsignedTx, now, walletData["vault_key_id"], tenantID,
 	)
 	if err != nil {
+		b.recordSecurityEvent(ctx, req.Storage, tenantID, "signature_rejected", err.Error())
 		return logical.ErrorResponse("failed to sign transaction: %v", err), nil
 	}
 	cost, err := tron.EstimateCost(unsignedTx, verifiedAuth, effective.transactionPolicy)
@@ -248,10 +260,10 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 	}
 
 	b.Logger().Info("successfully signed authorized transaction", "authorization_id", verifiedAuth.AuthorizationID, "basis_id", verifiedAuth.BasisID, "tx_id", signedTx.TxID, "tenant_id", tenantID)
-	return &logical.Response{Data: map[string]any{
-		"signed_envelope": tron.NewSignedEnvelope(verifiedAuth, signedTx), "authorization_id": verifiedAuth.AuthorizationID, "tx_id": signedTx.TxID,
-		"algorithm": "ECDSA secp256k1", "hash_type": "sha256(raw_data)", "message": "Transaction signed successfully",
-	}}, nil
+	response := audit(verifiedAuth, signedTx.TxID, false)
+	response["signed_envelope"] = tron.NewSignedEnvelope(verifiedAuth, signedTx)
+	response["algorithm"], response["hash_type"], response["message"] = "ECDSA secp256k1", "sha256(raw_data)", "Transaction signed successfully"
+	return &logical.Response{Data: response}, nil
 }
 
 type signatureRecord struct {
@@ -302,11 +314,30 @@ func putConsumptionRecord(ctx context.Context, storage logical.Storage, key stri
 	return storage.Put(ctx, &logical.StorageEntry{Key: key, Value: payload, SealWrap: true})
 }
 
-func idempotentResponse(auth tron.SigningAuthorization, signed tron.SignedTransaction, scope string) *logical.Response {
-	return &logical.Response{Data: map[string]any{
-		"signed_envelope": tron.NewSignedEnvelope(auth, signed), "authorization_id": auth.AuthorizationID, "tx_id": signed.TxID,
-		"message": fmt.Sprintf("Transaction signature returned from %s idempotency record", scope),
-	}}
+func idempotentResponse(auth tron.SigningAuthorization, signed tron.SignedTransaction, scope string, data map[string]any) *logical.Response {
+	data["signed_envelope"] = tron.NewSignedEnvelope(auth, signed)
+	data["message"] = fmt.Sprintf("Transaction signature returned from %s idempotency record", scope)
+	return &logical.Response{Data: data}
+}
+
+// auditFields are the non-secret response fields Vault writes unhashed to
+// the audit log (audit-non-hmac-response-keys), so the independent alerter
+// in D_audit can count signatures itself (P001 I9). usd_cents uses the
+// bundle's conservative token price rounded up, as the plugin windows do.
+func auditFields(auth tron.SigningAuthorization, intentDigest, txID string, reused bool, policy effectivePolicy) map[string]any {
+	cents := int64(0)
+	if policy.bundle != nil {
+		if token, ok := policy.bundle.WithdrawalWindows.Window(tron.PluginNetwork(auth), auth.AssetStandard, auth.ContractAddress); ok {
+			cents, _ = token.USDCents(auth.AmountMinorUnits)
+		}
+	}
+	return map[string]any{
+		"tx_id": txID, "authorization_id": auth.AuthorizationID, "intent_digest": intentDigest,
+		"basis_type": auth.BasisType, "basis_id": auth.BasisID, "purpose": auth.Purpose,
+		"amount_minor_units": auth.AmountMinorUnits.String(), "usd_cents": cents, "network": tron.PluginNetwork(auth),
+		"contract_address": auth.ContractAddress, "destination_address": auth.DestinationAddress,
+		"reused": reused, "generation": auth.Generation,
+	}
 }
 
 func approvalBundleEmpty(bundle tron.ApprovalBundle) bool {

@@ -28,6 +28,14 @@ type tronBackend struct {
 	tickMu   sync.Mutex
 	lastTick time.Duration
 	ticked   bool
+
+	// controlMu guards the per-process control state: whether a tenant was
+	// armed by reconcile-and-unpause since start, its current control
+	// nonce, and recent wallet derivations for rate limiting.
+	controlMu    sync.Mutex
+	armedTenants map[string]bool
+	nonces       map[string]string
+	derivations  map[string][]time.Time
 }
 
 // clock separates wall time from the process-monotonic time used to count
@@ -54,7 +62,7 @@ func backend() *tronBackend {
 			},
 		},
 		Paths: framework.PathAppend(
-			pathConfig(&b), pathTransactionPolicy(&b), pathPolicyBundle(&b),
+			pathConfig(&b), pathTransactionPolicy(&b), pathPolicyBundle(&b), pathControl(&b),
 			pathSweepDestinations(&b), pathMerchantCustody(&b),
 			pathWallets(&b),
 			pathSign(&b),

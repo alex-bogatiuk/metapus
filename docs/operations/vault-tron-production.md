@@ -317,6 +317,53 @@ go run ./cmd/crypto-policy-bundle verify -jws bundle.jws -public-key <текущ
 POST /v1/tron/tenants/<tenant-id>/config/policy-bundle   {"bundle_jws": "<JWS>"}
 ```
 
+## Управляющий контур
+
+Включается бандлом с секцией `control` (P001 S3): RP ID отдельного домена
+безопасности, origin страниц `control.<домен>` и `approve.<домен>`,
+согласующие с их passkey (P-256), ключи владельца `owner_control_keys`,
+резервный комплект ключей PS `standby_keys` и флаг этапа 1
+`owner_may_unpause_alone`. Без `owner_control_keys` плагин работает как
+раньше.
+
+С включённым контуром:
+- после старта процесса, unseal или restore плагин не подписывает
+  («signer disarmed»), пока не пройдёт `control/reconcile-and-unpause`;
+- `control/pause` (без assertion, идемпотентна; можно остановить одну сеть
+  через `network`) не меняет ни `control_epoch`, ни `control_nonce`;
+- остальные вызовы несут `issued_at`, `expires_at` (не дольше 15 мин, подписан
+  не раньше чем за 5 мин) и assertion WebAuthn над challenge =
+  SHA-256(`metapus-control-v1|plugin|tenant|epoch|nonce|action|params_digest|issued_at|expires_at`).
+  `control_epoch` хранится в Raft, `control_nonce` — только в памяти; оба
+  публикуются в readiness и меняются после каждого проверенного вызова,
+  поэтому assertion не повторить и после отката снимка;
+- плагин считает разных людей, а не ключи: два ключа одного согласующего —
+  один человек.
+
+| Вызов | Кто | Что делает |
+|---|---|---|
+| `control/reconcile-and-unpause` | два человека (два согласующих или согласующий и владелец); на этапе 1 — владелец один | сливает сверку только добавлением: consumed intents, строки и `authorization_id` становятся надгробиями, окна берут максимум по минуте, отзывы ключей и факт переключения PS сохраняются; затем снимает остановку |
+| `control/override` `revoke_credential` | один согласующий; последний ключ другого — второй человек или владелец | отзывает passkey |
+| `control/override` `lower_windows`, `remove_treasury_address`, `revoke_ps_keys` | два согласующих или владелец | только ужесточает: повышение окон отклоняется |
+| `control/cancel-pending-policy` | согласующий, origin control или approve | снимает ожидающий бандл |
+| `control/switch-ps-standby` | два согласующих и владелец | необратимо переключает четыре ключа PS на резервные, не больше раза на ревизию бандла |
+
+Контроль часов: если между тиками системные часы ушли от монотонных больше
+чем на 5 мин или при старте отстают от последнего сохранённого времени больше
+чем на 30 с, плагин останавливает подпись для всех тенантов с включённым
+контуром. Сверка продвигает сохранённое время.
+
+Ещё пути:
+- `security/events` — отклонённые авторизации, подписи и assertion,
+  подмена полей, остановки; основание для остановки тенанта в PS;
+- `wallets/inventory` — адреса, выведенные плагином, без ключей;
+- `wallets/derive` — не больше 600 новых адресов в час на тенант.
+
+Ответ `tx/sign`, в том числе повторный, содержит несекретные поля для
+алертера D_audit: `tx_id`, `authorization_id`, `intent_digest`, `basis_type`,
+`basis_id`, `purpose`, `amount_minor_units`, `usd_cents` (округление вверх),
+`network`, `contract_address`, `destination_address`, `reused`, `generation`.
+
 ## Сроки жизни артефактов
 
 Плагин отклоняет артефакт, выпущенный позже чем через 30 с от его часов или

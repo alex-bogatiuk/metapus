@@ -93,6 +93,9 @@ func (b *tronBackend) pathWalletsDerive(ctx context.Context, req *logical.Reques
 		}
 	}
 
+	if !b.allowDerivation(tenantID, b.clock.Now()) {
+		return logical.ErrorResponse("wallet derivation rate limit reached; try again later"), nil
+	}
 	wallet, err := tron.DeriveWalletFromSeed(seed, derivationPath)
 	if err != nil {
 		b.Logger().Error("failed to derive TRON wallet", "error", err, "tenant_id", tenantID)
@@ -190,4 +193,30 @@ func safeStoragePart(s string) string {
 	normalized := strings.ToLower(strings.TrimSpace(s))
 	sum := sha256.Sum256([]byte(normalized))
 	return hex.EncodeToString(sum[:])
+}
+
+// maxDerivationsPerHour bounds new wallet derivations per tenant: the address
+// service derives in batches, and a flood of new keys is a sign of abuse of
+// the derive path (P001 S3). Repeated derivations of an existing path are
+// not counted.
+const maxDerivationsPerHour = 600
+
+func (b *tronBackend) allowDerivation(tenantID string, now time.Time) bool {
+	b.controlMu.Lock()
+	defer b.controlMu.Unlock()
+	if b.derivations == nil {
+		b.derivations = map[string][]time.Time{}
+	}
+	recent := b.derivations[tenantID][:0]
+	for _, at := range b.derivations[tenantID] {
+		if now.Sub(at) < time.Hour {
+			recent = append(recent, at)
+		}
+	}
+	if len(recent) >= maxDerivationsPerHour {
+		b.derivations[tenantID] = recent
+		return false
+	}
+	b.derivations[tenantID] = append(recent, now)
+	return true
 }
