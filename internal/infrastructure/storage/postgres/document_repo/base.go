@@ -55,14 +55,15 @@ func NewDocumentRepoForDefinition[T any](def entity.Definition, selectCols []str
 // - TxManager is obtained from context per-request
 // - No tenant filtering in queries (isolation is physical)
 type BaseDocumentRepo[T any] struct {
-	filterFields    map[string]filter.FieldSpec
-	tableName       string
-	selectCols      []string
-	newFn           func() T
-	validCols       map[string]struct{}                  // whitelist for advanced filter columns
-	orderCols       map[string]struct{}                  // whitelist for ORDER BY columns
-	tableParts      map[string]filter.TablePartInfo      // table part name → child table info (for EXISTS subqueries)
-	referenceFields map[string]filter.ReferenceFieldInfo // field name → reference catalog info (for deep filtering)
+	filterFields      map[string]filter.FieldSpec
+	tableName         string
+	selectCols        []string
+	newFn             func() T
+	validCols         map[string]struct{}             // whitelist for advanced filter columns
+	orderCols         map[string]struct{}             // whitelist for ORDER BY columns
+	tableParts        map[string]filter.TablePartInfo // JSON name → child table info (for EXISTS subqueries)
+	tablePartPrefixes entity.TablePartFilterPrefixes
+	referenceFields   map[string]filter.ReferenceFieldInfo // field name → reference catalog info (for deep filtering)
 
 	// entityName is the logical entity name (e.g. "crypto_invoice") used for per-entity RLS.
 	entityName string
@@ -131,13 +132,17 @@ func (r *BaseDocumentRepo[T]) RegisterRLSDimension(dimensionName, dbColumn strin
 // so that dot-notation filters like "lines.token_id" are translated into
 // EXISTS subqueries instead of direct WHERE conditions on the main table.
 //
-// partName is the snake_case name that arrives from frontend (e.g. "lines").
+// partName is the JSON name of the part. Filters also accept its snake_case alias.
 // childTable comes from entity.Definition.PartTable (e.g. "doc_crypto_sweeps__lines").
 // foreignKey is the FK column in the child table (e.g. "document_id").
 // columns are the DB column names allowed for filtering.
 func (r *BaseDocumentRepo[T]) RegisterTablePart(partName, childTable, foreignKey string, fields map[string]filter.FieldSpec) {
 	if r.tableParts == nil {
 		r.tableParts = make(map[string]filter.TablePartInfo)
+		r.tablePartPrefixes = make(entity.TablePartFilterPrefixes)
+	}
+	if err := r.tablePartPrefixes.Register(partName); err != nil {
+		panic(fmt.Sprintf("document %q: %v", r.tableName, err))
 	}
 	r.tableParts[partName] = filter.TablePartInfo{
 		TableName:  childTable,
@@ -579,7 +584,8 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 				prefix, subfield := parts[0], parts[1]
 
 				// 1. Check if prefix is a table part
-				if tp, ok := r.tableParts[prefix]; ok {
+				if name, ok := r.tablePartPrefixes[prefix]; ok {
+					tp := r.tableParts[name]
 					if _, allowed := tp.Fields[subfield]; !allowed {
 						return nil, apperror.NewValidation("invalid table part filter field").WithDetail("field", item.Field)
 					}

@@ -36,15 +36,19 @@ func groupedExtensionContracts(extensions []ExtensionRegistration, baseRoutes []
 			groups[key] = group
 			order = append(order, group)
 		}
-		if s.part == nil {
+		if s.part == nil && s.added == nil {
 			group.header = s
 		} else {
 			group.parts = append(group.parts, s)
 		}
 		name := s.contractName()
+		request, response := s.line.create, s.line.read
+		if s.added == nil {
+			request, response = s.requestType(ownName), s.responseType(ownName)
+		}
 		bundle.Contracts = append(bundle.Contracts,
-			spec.Contract{Name: name + "Request", Type: s.requestType(ownName), Direction: spec.Input},
-			spec.Contract{Name: name + "Response", Type: s.responseType(ownName), Direction: spec.Output})
+			spec.Contract{Name: name + "Request", Type: request, Direction: spec.Input},
+			spec.Contract{Name: name + "Response", Type: response, Direction: spec.Output})
 	}
 	for _, group := range order {
 		bundle.Routes = append(bundle.Routes, group.routes(baseRoutes)...)
@@ -85,9 +89,19 @@ func (g *documentExtensionGroup) routes(baseRoutes []spec.RouteContract) []spec.
 			}
 			for _, part := range g.parts {
 				name := part.contractName()
-				ext.ResponsePartSchemas[part.part.Field] = name + "Response"
+				var field string
+				if part.added != nil {
+					field = part.added.Field
+					ext.ResponseParts = append(ext.ResponseParts, field)
+					if writesDocument {
+						ext.AddedRequestFields = append(ext.AddedRequestFields, field)
+					}
+				} else {
+					field = part.part.Field
+				}
+				ext.ResponsePartSchemas[field] = name + "Response"
 				if writesDocument {
-					ext.RequestPartSchemas[part.part.Field] = name + "Request"
+					ext.RequestPartSchemas[field] = name + "Request"
 				}
 			}
 		}

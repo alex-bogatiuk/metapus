@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
@@ -64,7 +63,8 @@ type extensionSpec struct {
 	model       reflect.Type // the extension's struct
 	fields      []extensionField
 	search      *extension_repo.Search
-	part        *entity.Part
+	part        *entity.Part // base part whose lines are extended
+	added       *entity.Part // add-on-owned part
 	line        autoPart
 	targetModel reflect.Type
 }
@@ -85,7 +85,11 @@ func (s *extensionSpec) table() string {
 	if s.part != nil {
 		return s.target.MustPartTable(s.part.Key) + "__" + s.owner
 	}
-	return s.target.Table + "__" + s.owner
+	table := s.target.Table + "__" + s.owner
+	if s.added != nil {
+		return table + "__" + s.added.Key
+	}
+	return table
 }
 
 // newTable is the storage of the extension's rows.
@@ -104,6 +108,9 @@ func (s *extensionSpec) contractName() string {
 		if part != "" {
 			b.WriteString(strings.ToUpper(part[:1]) + part[1:])
 		}
+	}
+	if s.added != nil {
+		b.WriteString(s.line.contract + "Line")
 	}
 	return b.String()
 }
@@ -147,7 +154,7 @@ func deriveExtension(owner, group string, target entity.Definition, model reflec
 		if column == "id" {
 			return nil, fmt.Errorf("extension %v: id is the entity's id, not a field", model)
 		}
-		if snakeCase(jsonName) != column {
+		if entity.SnakeCase(jsonName) != column {
 			return nil, fmt.Errorf("extension %v: field %s: column %q must be the json name %q in snake case", model, f.Name, column, jsonName)
 		}
 		if slices.Contains(strings.Split(f.Tag.Get("binding"), ","), "required") {
@@ -212,22 +219,6 @@ func (f extensionField) checkReference() error {
 		return fmt.Errorf("a reference json name must end in Id and have a prefix")
 	}
 	return nil
-}
-
-// snakeCase is the column of a json name, as the frontend's filters and
-// field policies derive it (camelToSnake).
-func snakeCase(name string) string {
-	var b strings.Builder
-	for i, r := range name {
-		if unicode.IsUpper(r) {
-			if i > 0 {
-				b.WriteByte('_')
-			}
-			r = unicode.ToLower(r)
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 // checkTarget refuses an extension whose json names or columns the
@@ -556,6 +547,10 @@ func maskExtensions[PT any](ctx context.Context, entityName string, specs []*ext
 	}
 	for _, s := range specs {
 		for _, item := range items {
+			if s.added != nil {
+				s.maskAddedLines(policy, item)
+				continue
+			}
 			if s.part != nil {
 				s.maskLines(policy, any(item).(entity.Extensible))
 				continue
@@ -584,6 +579,23 @@ func (r *FactoryRegistry) RegisterExtension(ext ExtensionRegistration) {
 		if s.part != nil && other.part != nil && other.model == s.model &&
 			(other.target.Key != s.target.Key || other.part.Key != s.part.Key) {
 			panic(fmt.Sprintf("line extension type %v is already used for %s.%s", s.model, other.target.Key, other.part.Key))
+		}
+		if s.added != nil && other.added != nil && s.model == other.model {
+			panic(fmt.Sprintf("add-on line type %v is already used for %s.%s", s.model, other.target.Key, other.added.Field))
+		}
+		if other.target.Key == s.target.Key && s.target.Kind == entity.DocumentKind && s.table() == other.table() &&
+			(s.added != nil || other.added != nil || partKey(s) != partKey(other)) {
+			panic(fmt.Sprintf("document %s: table %q is already used by another extension", s.target.Key, s.table()))
+		}
+		if s.added != nil || other.added != nil {
+			if other.target.Key == s.target.Key {
+				if s.added != nil {
+					s.checkAddedOverlap(other)
+				} else {
+					other.checkAddedOverlap(s)
+				}
+			}
+			continue
 		}
 		if other.target.Key != s.target.Key || partKey(other) != partKey(s) {
 			continue
@@ -642,8 +654,12 @@ func (r *FactoryRegistry) checkExtensionTargets() {
 			if target.EntityDefinition().Key != s.target.Key {
 				continue
 			}
-			if _, ok := target.(extensibleEntity); !ok {
+			declared, ok := target.(extensibleEntity)
+			if !ok {
 				panic(fmt.Sprintf("extension %s of %s: the %s is not declared with %s", s.owner, s.target.Key, s.target.Kind, declaredWith(s.target.Kind)))
+			}
+			if s.added != nil {
+				declared.extensionSpecs() // validate after base and add-on registrations are present
 			}
 			found = true
 		}
@@ -676,12 +692,21 @@ func (a *autoRegistry) extensionSpecsOf(key string, base *autoShape) []*extensio
 	for _, ext := range a.registry.extensionsOf(key) {
 		s := ext.extension()
 		var err error
-		if s.part == nil {
+		if s.added != nil {
+			if s.targetModel != base.model {
+				err = fmt.Errorf("add-on part is not declared for the document model %v", base.model)
+			} else {
+				err = s.checkAddedTarget(a, base)
+			}
+		} else if s.part == nil {
 			err = s.checkTarget(base)
 		} else if s.targetModel != base.model {
 			err = fmt.Errorf("extension %s of %s is not declared for its model %v", s.owner, key, base.model)
 		}
 		if err != nil {
+			if s.added != nil {
+				panic(fmt.Sprintf("add-on part %s.%s of %s: %v", s.owner, s.added.Key, key, err))
+			}
 			panic(err.Error())
 		}
 		specs = append(specs, s)
@@ -707,6 +732,10 @@ func appendExtensionMetadata(def *metadata.EntityDef, factory any) {
 		return
 	}
 	for _, s := range extensible.extensionSpecs() {
+		if s.added != nil {
+			def.TableParts = append(def.TableParts, s.addedMetadata())
+			continue
+		}
 		if s.part == nil {
 			def.Fields = append(def.Fields, s.metadataFields()...)
 			continue
@@ -744,6 +773,16 @@ func extendAutoShape(base *autoShape, specs []*extensionSpec) *autoShape {
 	shape.refs = slices.Clone(base.refs)
 	for i, s := range specs {
 		ext := autoExtension{spec: s, index: i}
+		if s.added != nil {
+			part := s.line
+			part.field = ext.wire("Part")
+			shape.parts = append(shape.parts, part)
+			request, response := part.wireFields(s.added.Field)
+			create = append(create, request)
+			update = append(update, request)
+			read = append(read, response)
+			continue
+		}
 		if s.part != nil {
 			shape.extendPart(ext)
 			continue
@@ -826,7 +865,7 @@ func extensionHooksOf[PT any](a *autoRegistry, key string) []extensionHooks[PT] 
 	}
 	var result []extensionHooks[PT]
 	for _, ext := range a.registry.extensionsOf(key) {
-		if ext.extension().part != nil {
+		if ext.extension().part != nil || ext.extension().added != nil {
 			continue
 		}
 		hooks, ok := ext.(extensionHooks[PT])

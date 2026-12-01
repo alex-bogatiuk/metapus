@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"iter"
 	"reflect"
 	"sync"
 )
@@ -85,44 +86,51 @@ func getOrCreateFlatMetadata(t reflect.Type) *flatTypeMetadata {
 
 	meta := &flatTypeMetadata{}
 	if t.Kind() == reflect.Struct {
-		meta.fields = flattenFields(t, nil)
+		meta.fields = flattenFields(t)
 	}
 
 	flatTypeCache.Store(t, meta)
 	return meta
 }
 
-// flattenFields recursively builds a flat list of (indexPath, dbTag) for all
-// "db"-tagged fields, resolving embedded structs at build time.
-func flattenFields(t reflect.Type, parentPath []int) []flatFieldInfo {
-	var result []flatFieldInfo
+// StructFieldsWithEmbedded walks a struct's declared fields in storage order,
+// descending into embedded structs without dropping shadowed fields. Every
+// field carries its full index path from the root struct.
+func StructFieldsWithEmbedded(t reflect.Type) iter.Seq[reflect.StructField] {
+	return func(yield func(reflect.StructField) bool) {
+		walkStructFieldsWithEmbedded(t, nil, yield)
+	}
+}
 
+func walkStructFieldsWithEmbedded(t reflect.Type, parentPath []int, yield func(reflect.StructField) bool) bool {
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
-		currentPath := append(append([]int(nil), parentPath...), i)
-
+		field.Index = append(append([]int(nil), parentPath...), i)
+		if !yield(field) {
+			return false
+		}
 		if field.Anonymous {
-			ft := field.Type
-			if ft.Kind() == reflect.Pointer {
-				ft = ft.Elem()
+			embedded := field.Type
+			if embedded.Kind() == reflect.Pointer {
+				embedded = embedded.Elem()
 			}
-			if ft.Kind() == reflect.Struct {
-				result = append(result, flattenFields(ft, currentPath)...)
+			if embedded.Kind() == reflect.Struct && !walkStructFieldsWithEmbedded(embedded, field.Index, yield) {
+				return false
 			}
-			continue
 		}
-
-		tag := field.Tag.Get("db")
-		if tag == "" || tag == "-" {
-			continue
-		}
-
-		result = append(result, flatFieldInfo{
-			indexPath: currentPath,
-			dbTag:     tag,
-		})
 	}
+	return true
+}
 
+func flattenFields(t reflect.Type) []flatFieldInfo {
+	var result []flatFieldInfo
+	for field := range StructFieldsWithEmbedded(t) {
+		tag := field.Tag.Get("db")
+		if field.Anonymous || tag == "" || tag == "-" {
+			continue
+		}
+		result = append(result, flatFieldInfo{indexPath: field.Index, dbTag: tag})
+	}
 	return result
 }
 

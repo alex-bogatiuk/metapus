@@ -2,15 +2,16 @@ package metadata
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
-
-	"github.com/shopspring/decimal"
 )
 
 // Reflect types for storage-scaled numeric types and compound references.
@@ -88,7 +89,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 				tp := TablePartDef{
 					Name:    partName,
 					Label:   label,
-					Columns: inspectColumns(elemType),
+					Columns: inspectColumns(elemType, false),
 				}
 				def.TableParts = append(def.TableParts, tp)
 				continue
@@ -153,10 +154,19 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 	}
 }
 
-func inspectColumns(t reflect.Type) []FieldDef {
-	cols := make([]FieldDef, 0)
-	for field := range t.Fields() {
-		if field.PkgPath != "" {
+// InspectTablePart describes a collection already bound to its storage table.
+func InspectTablePart(name, table, label string, line reflect.Type) TablePartDef {
+	return TablePartDef{Name: name, SQLTable: table, Label: label, Columns: inspectColumns(line, true)}
+}
+
+func inspectColumns(t reflect.Type, flatten bool) []FieldDef {
+	fields := t.Fields()
+	if flatten {
+		fields = slices.Values(reflect.VisibleFields(t))
+	}
+	cols := make([]FieldDef, 0, t.NumField())
+	for field := range fields {
+		if !field.IsExported() || (flatten && field.Anonymous) {
 			continue
 		}
 

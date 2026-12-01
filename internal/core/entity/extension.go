@@ -10,7 +10,8 @@ import (
 // declares for an object of its base or of the platform (registry.Extend).
 // Each value is a pointer to the extension's struct (a header or a catalog
 // item) or, for an extension of a table part's lines, a map of the lines'
-// values by line ID; at most one value per type. The values live in the
+// values by line ID, or a pointer to the slice of an add-on's own lines;
+// at most one value per type. The values live in the
 // extensions' own tables (<table of the object>__<add-on>, or <part
 // table>__<add-on> by line_id), and are loaded and written with the object
 // in its transaction; the object's own tables never hold them.
@@ -76,4 +77,21 @@ func LineExtensionValues(object Extensible, model reflect.Type, create bool) ref
 	rows := reflect.MakeMap(rowType)
 	values.Put(rows.Interface())
 	return rows
+}
+
+// AddedPartLines finds the slice of an add-on's table part. A missing slot
+// is distinct from a slot containing an empty slice.
+func AddedPartLines(object Extensible, line reflect.Type, create bool) reflect.Value {
+	values := object.ExtensionValues()
+	slice := reflect.SliceOf(line)
+	if found := values.Find(reflect.PointerTo(slice)); found != nil {
+		return reflect.ValueOf(found).Elem()
+	}
+	if !create {
+		return reflect.Value{}
+	}
+	rows := reflect.New(slice)
+	rows.Elem().Set(reflect.MakeSlice(slice, 0, 0))
+	values.Put(rows.Interface())
+	return rows.Elem()
 }

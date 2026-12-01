@@ -27,8 +27,12 @@ var CustomerOrderExtension = registry.Extend[customer_order.CustomerOrder, custo
 var CustomerOrderGoodsExtension = registry.ExtendPart[customer_order.CustomerOrder, customer_order.GoodsLine, customer_order_automotive.GoodsLineAutomotive](Name, "goods").
 	OnWriteLine(customer_order_automotive.BeforeWriteLine)
 
+// CustomerOrderRecommendations records suggested parts or work for the customer's vehicle.
+var CustomerOrderRecommendations = registry.AddPart[customer_order.CustomerOrder, customer_order_automotive.Recommendation](Name, "recommendations", "Рекомендации")
+
 func register(reg *registry.Registry) {
 	reg.RegisterExtension(ItemExtension)
 	reg.RegisterExtension(CustomerOrderExtension)
 	reg.RegisterExtension(CustomerOrderGoodsExtension)
+	reg.RegisterExtension(CustomerOrderRecommendations)
 }

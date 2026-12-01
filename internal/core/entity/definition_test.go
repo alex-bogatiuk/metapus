@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -47,6 +48,31 @@ func TestDefinitionTablePartNamesAreReservedAndExplicit(t *testing.T) {
 	edge.Parts = []Part{{Key: strings.Repeat("x", 63-len(base.Table)-2), Field: "lines"}}
 	if err := edge.Validate(); err != nil {
 		t.Fatalf("63-byte part name rejected: %v", err)
+	}
+}
+
+func TestDefinitionRejectsPartAndDerivedPartFilterPrefixCollisions(t *testing.T) {
+	tests := []struct {
+		name        string
+		givePart    string
+		giveDerived string
+	}{
+		{"camel stored", "visitReasons", "visit_reasons"},
+		{"snake stored", "visit_reasons", "visitReasons"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := Definition{
+				Kind: DocumentKind, Key: "visit", Name: "Visit", Route: "visits", Table: "doc_visits",
+				Parts:        []Part{{Key: "reasons", Field: tt.givePart}},
+				DerivedParts: []string{tt.giveDerived},
+			}
+			err := d.Validate()
+			want := fmt.Sprintf(`part filter prefix "visit_reasons" conflicts between parts %q and %q`, tt.givePart, tt.giveDerived)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("Validate: got %v, want %q", err, want)
+			}
+		})
 	}
 }
 

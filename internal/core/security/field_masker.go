@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 )
 
 // fieldMeta holds cached reflection information for a single struct field.
@@ -221,11 +222,15 @@ var _createEnvelopeFields = map[string]struct{}{
 	"updated_by":    {},
 }
 
-var _tablePartEnvelopeFields = map[string]struct{}{
-	"line_id":     {},
-	"id":          {},
-	"line_no":     {},
-	"document_id": {},
+// IsTablePartEnvelopeField identifies the system-managed columns exempt from
+// the write policy for a new line.
+func IsTablePartEnvelopeField(column string) bool {
+	switch column {
+	case "line_id", "id", "line_no", "document_id":
+		return true
+	default:
+		return false
+	}
 }
 
 // ValidateCreate checks that a newly constructed entity does not populate any
@@ -352,7 +357,7 @@ func validateTablePartsWrite(oldEntity, newEntity any, policy *FieldPolicy) erro
 						continue
 					}
 				} else {
-					if _, isEnv := _tablePartEnvelopeFields[colName]; isEnv || newField.IsZero() {
+					if IsTablePartEnvelopeField(colName) || newField.IsZero() {
 						continue
 					}
 				}
@@ -499,19 +504,26 @@ func restoreZero(dst, src reflect.Value) {
 
 // ValidateListQueryReadPolicy ensures that sorting and filter push-down on entity
 // lists cannot be used as an oracle to probe columns masked by a "read" FieldPolicy.
-func ValidateListQueryReadPolicy[T any](policy *FieldPolicy, orderBy, defaultOrderCol, search string, searchCols, filterFields []string) error {
+func ValidateListQueryReadPolicy[T any](policy *FieldPolicy, orderBy, defaultOrderCol, search string, searchCols, filterFields []string, partNames ...string) error {
 	if policy == nil {
 		return nil
 	}
 
-	tablePartSet := make(map[string]struct{})
-	t := reflect.TypeFor[T]()
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
+	if len(partNames) == 0 {
+		t := reflect.TypeFor[T]()
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if t.Kind() == reflect.Struct {
+			for _, part := range globalFieldCache.getTableParts(t) {
+				partNames = append(partNames, part.PartName)
+			}
+		}
 	}
-	if t.Kind() == reflect.Struct {
-		for _, part := range globalFieldCache.getTableParts(t) {
-			tablePartSet[part.PartName] = struct{}{}
+	tableParts := make(entity.TablePartFilterPrefixes, len(partNames))
+	for _, name := range partNames {
+		if err := tableParts.Register(name); err != nil {
+			return apperror.NewInternal(err)
 		}
 	}
 
@@ -550,8 +562,8 @@ func ValidateListQueryReadPolicy[T any](policy *FieldPolicy, orderBy, defaultOrd
 			continue
 		}
 		if prefix, subfield, hasDot := strings.Cut(rawField, "."); hasDot {
-			if _, isPart := tablePartSet[prefix]; isPart {
-				if !policy.IsTablePartFieldAllowed(prefix, subfield) {
+			if name, isPart := tableParts[prefix]; isPart {
+				if !policy.IsTablePartFieldAllowed(name, subfield) {
 					return apperror.NewForbidden(
 						fmt.Sprintf("filtering by restricted field '%s' is not allowed", rawField),
 					).WithDetail("field", rawField)

@@ -2,16 +2,21 @@ package document_repo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/squirrel"
 	"github.com/georgysavva/scany/v2/pgxscan"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
 
@@ -84,7 +89,13 @@ func derivePart(model reflect.Type, def entity.Definition, part entity.Part) (st
 	if column, _, _ := strings.Cut(f.Tag.Get("db"), ","); column != "-" {
 		return storedPart{}, fmt.Errorf("field %s must be tagged db:\"-\": its rows live in their own table", f.Name)
 	}
-	p := storedPart{json: part.Field, field: f.Index, elem: f.Type.Elem(), table: def.MustPartTable(part.Key)}
+	p, err := deriveStoredPart(part.Field, def.MustPartTable(part.Key), f.Type.Elem())
+	p.field = f.Index
+	return p, err
+}
+
+func deriveStoredPart(name, table string, model reflect.Type) (storedPart, error) {
+	p := storedPart{json: name, table: table, elem: model}
 	for _, lf := range reflect.VisibleFields(p.elem) {
 		if lf.Anonymous || !lf.IsExported() {
 			continue
@@ -115,79 +126,199 @@ func derivePart(model reflect.Type, def entity.Definition, part entity.Part) (st
 	return p, nil
 }
 
-// RegisterFilters lets list filters of repo reach the parts' lines by the
-// part's collection name and a line column, e.g. "items.product_id" (an
-// EXISTS subquery on the part table).
+// RegisterFilters lets list filters reach parts by collection name and line column.
 func (s *PartStore[T]) RegisterFilters(repo *BaseDocumentRepo[T]) {
 	for _, p := range s.parts {
-		repo.RegisterTablePart(p.json, p.table, "document_id", postgres.ExtractFilterFieldsOf(p.elem))
+		p.registerFilters(repo.RegisterTablePart)
 	}
 }
 
-// LoadParts reads every table part of doc, ordered by line number. A part
-// with no rows is an empty, non-nil slice.
+// LoadParts reads every table part of doc, ordered by line number.
 func (s *PartStore[T]) LoadParts(ctx context.Context, doc T) error {
-	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	target := reflect.ValueOf(doc).Elem()
 	for _, p := range s.parts {
-		query, args, err := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar).
-			Select(p.columns...).From(p.table).
-			Where(squirrel.Eq{"document_id": doc.GetID()}).
-			OrderBy("line_no").ToSql()
+		lines, err := p.load(ctx, doc.GetID())
 		if err != nil {
-			return fmt.Errorf("build %s query: %w", p.table, err)
-		}
-		lines := reflect.New(reflect.SliceOf(p.elem))
-		lines.Elem().Set(reflect.MakeSlice(reflect.SliceOf(p.elem), 0, 0))
-		if err := pgxscan.Select(ctx, querier, lines.Interface(), query, args...); err != nil {
-			return fmt.Errorf("load %s: %w", p.table, err)
+			return err
 		}
 		target.FieldByIndex(p.field).Set(lines.Elem())
 	}
 	return nil
 }
 
-// SaveParts replaces the stored rows of every table part with doc's lines,
-// assigning missing line ids and numbering lines from 1 on the model too.
+// SaveParts replaces the stored rows of every table part with doc's lines.
 func (s *PartStore[T]) SaveParts(ctx context.Context, doc T) error {
-	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
-	docID := doc.GetID()
 	source := reflect.ValueOf(doc).Elem()
 	for _, p := range s.parts {
-		if _, err := querier.Exec(ctx, "DELETE FROM "+p.table+" WHERE document_id = $1", docID); err != nil {
-			return fmt.Errorf("clear %s: %w", p.table, err)
-		}
-		lines := source.FieldByIndex(p.field)
-		columns := append([]string{"document_id"}, p.columns...)
-		perChunk := postgres.MaxBindParameters / len(columns)
-		for start := 0; start < lines.Len(); start += perChunk {
-			insert := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar).Insert(p.table).Columns(columns...)
-			for i := start; i < min(start+perChunk, lines.Len()); i++ {
-				line := lines.Index(i)
-				if lineID := line.FieldByIndex(p.lineID); id.IsNil(lineID.Interface().(id.ID)) {
-					lineID.Set(reflect.ValueOf(id.New()))
-				}
-				line.FieldByIndex(p.lineNo).SetInt(int64(i + 1))
-				values := postgres.StructToMap(line.Interface())
-				row := make([]any, 0, len(columns))
-				row = append(row, docID)
-				for _, column := range p.columns {
-					row = append(row, values[column])
-				}
-				insert = insert.Values(row...)
-			}
-			query, args, err := insert.ToSql()
-			if err != nil {
-				return fmt.Errorf("build %s insert: %w", p.table, err)
-			}
-			if _, err := querier.Exec(ctx, query, args...); err != nil {
-				if postgres.IsForeignKeyViolation(err) {
-					return apperror.NewBusinessRule("INVALID_REFERENCE", "Связанный элемент удален. Выберите другой.").
-						WithDetail("field", p.json+"."+postgres.ExtractForeignKeyField(err, p.table))
-				}
-				return fmt.Errorf("store %s: %w", p.table, err)
-			}
+		if err := p.save(ctx, doc.GetID(), source.FieldByIndex(p.field)); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// AddedPartStore adds an add-on's own rows after the wrapped document parts.
+type AddedPartStore[T PartDocument] struct {
+	inner domain.DocumentParts[T]
+	rows  storedPart
+}
+
+func NewAddedPartStore[T PartDocument](inner domain.DocumentParts[T], name, table string, line reflect.Type, repo *BaseDocumentRepo[T]) *AddedPartStore[T] {
+	rows, err := deriveStoredPart(name, table, line)
+	if err != nil {
+		panic(fmt.Sprintf("table part %s: %v", name, err))
+	}
+	rows.registerFilters(repo.RegisterTablePart)
+	return &AddedPartStore[T]{inner: inner, rows: rows}
+}
+
+func (s *AddedPartStore[T]) ReadLines(ctx context.Context, docID id.ID) (reflect.Value, error) {
+	return s.rows.load(ctx, docID)
+}
+
+func (s *AddedPartStore[T]) LoadParts(ctx context.Context, doc T) error {
+	if s.inner != nil {
+		if err := s.inner.LoadParts(ctx, doc); err != nil {
+			return err
+		}
+	}
+	return s.loadPart(ctx, doc)
+}
+
+func (s *AddedPartStore[T]) RestoreMissingParts(ctx context.Context, doc T) error {
+	if restorer, ok := s.inner.(domain.DocumentPartsRestorer[T]); ok {
+		if err := restorer.RestoreMissingParts(ctx, doc); err != nil {
+			return err
+		}
+	}
+	if entity.AddedPartLines(any(doc).(entity.Extensible), s.rows.elem, false).IsValid() {
+		return nil
+	}
+	return s.loadPart(ctx, doc)
+}
+
+func (s *AddedPartStore[T]) loadPart(ctx context.Context, doc T) error {
+	lines, err := s.ReadLines(ctx, doc.GetID())
+	if err != nil {
+		return err
+	}
+	any(doc).(entity.Extensible).ExtensionValues().Put(lines.Interface())
+	return nil
+}
+
+func (s *AddedPartStore[T]) SaveParts(ctx context.Context, doc T) error {
+	if s.inner != nil {
+		if err := s.inner.SaveParts(ctx, doc); err != nil {
+			return err
+		}
+	}
+	if lines := entity.AddedPartLines(any(doc).(entity.Extensible), s.rows.elem, false); lines.IsValid() {
+		return s.rows.save(ctx, doc.GetID(), lines)
+	}
+	return nil
+}
+
+func (p storedPart) registerFilters(register func(string, string, string, map[string]filter.FieldSpec)) {
+	register(p.json, p.table, "document_id", postgres.ExtractFilterFieldsOf(p.elem))
+}
+
+func (p storedPart) load(ctx context.Context, docID id.ID) (reflect.Value, error) {
+	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+	query, args, err := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar).
+		Select(p.columns...).From(p.table).Where(squirrel.Eq{"document_id": docID}).OrderBy("line_no").ToSql()
+	if err != nil {
+		return reflect.Value{}, fmt.Errorf("build %s query: %w", p.table, err)
+	}
+	slice := reflect.SliceOf(p.elem)
+	lines := reflect.New(slice)
+	lines.Elem().Set(reflect.MakeSlice(slice, 0, 0))
+	if err := pgxscan.Select(ctx, querier, lines.Interface(), query, args...); err != nil {
+		return reflect.Value{}, fmt.Errorf("load %s: %w", p.table, err)
+	}
+	return lines, nil
+}
+
+func (p storedPart) save(ctx context.Context, docID id.ID, lines reflect.Value) error {
+	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+	if _, err := querier.Exec(ctx, "DELETE FROM "+p.table+" WHERE document_id = $1", docID); err != nil {
+		return fmt.Errorf("clear %s: %w", p.table, err)
+	}
+	columns := append([]string{"document_id"}, p.columns...)
+	perChunk := postgres.MaxBindParameters / len(columns)
+	for start := 0; start < lines.Len(); start += perChunk {
+		insert := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar).Insert(p.table).Columns(columns...)
+		for i := start; i < min(start+perChunk, lines.Len()); i++ {
+			line := lines.Index(i)
+			if lineID := line.FieldByIndex(p.lineID); id.IsNil(lineID.Interface().(id.ID)) {
+				lineID.Set(reflect.ValueOf(id.New()))
+			}
+			line.FieldByIndex(p.lineNo).SetInt(int64(i + 1))
+			values := postgres.StructToMap(line.Interface())
+			row := make([]any, 0, len(columns))
+			row = append(row, docID)
+			for _, column := range p.columns {
+				row = append(row, values[column])
+			}
+			insert = insert.Values(row...)
+		}
+		query, args, err := insert.ToSql()
+		if err != nil {
+			return fmt.Errorf("build %s insert: %w", p.table, err)
+		}
+		if _, err := querier.Exec(ctx, query, args...); err != nil {
+			return p.writeError(err)
+		}
+	}
+	return nil
+}
+
+func (p storedPart) writeError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23514" {
+		return apperror.NewValidation("Значение не подходит").WithCause(err)
+	}
+	if postgres.IsForeignKeyViolation(err) {
+		invalid := apperror.NewBusinessRule("INVALID_REFERENCE", "Связанный элемент удален. Выберите другой.").WithCause(err)
+		if pgErr != nil {
+			if name := p.foreignKeyJSONField(pgErr); name != "" {
+				return invalid.WithDetail("field", p.json+"."+name)
+			}
+		}
+		return invalid
+	}
+	return fmt.Errorf("store %s: %w", p.table, err)
+}
+
+func (p storedPart) foreignKeyJSONField(err *pgconn.PgError) string {
+	_, detail, _ := strings.Cut(err.Detail, "(")
+	if column, _, ok := strings.Cut(detail, ")="); ok && column != "" {
+		return p.jsonFieldForColumn(column)
+	}
+	if name := p.jsonFieldForColumn(err.ConstraintName); name != "" {
+		return name
+	}
+	// PostgreSQL's standard constraint name contains the column between the
+	// table name and the _fkey suffix. Confirm it against this part's model.
+	if suffix, ok := strings.CutPrefix(err.ConstraintName, p.table+"_"); ok {
+		if column, ok := strings.CutSuffix(suffix, "_fkey"); ok {
+			return p.jsonFieldForColumn(column)
+		}
+	}
+	return ""
+}
+
+func (p storedPart) jsonFieldForColumn(column string) string {
+	if !slices.Contains(p.columns, column) {
+		return ""
+	}
+	for _, field := range reflect.VisibleFields(p.elem) {
+		dbName, _, _ := strings.Cut(field.Tag.Get("db"), ",")
+		if field.IsExported() && !field.Anonymous && dbName == column {
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name != "-" {
+				return name
+			}
+		}
+	}
+	return ""
 }

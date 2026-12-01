@@ -122,16 +122,17 @@ func generateRoutes(base *Layer, modules Modules, contracts []Contract, routes [
 			return nil
 		}
 		fields := "null"
+		names := slices.Clone(route.AddedRequestFields)
 		var partFields []string
 		if route.Request != "" {
 			requestType := shapeOf(route.Request)
-			names := requestFieldNames(requestType)
-			if names != nil {
-				fields = quotedList(names)
-			}
+			names = append(requestFieldNames(requestType), names...)
 			for _, row := range requestRowFields(requestType) {
 				partFields = append(partFields, strconv.Quote(row.name)+": "+quotedList(row.fields))
 			}
+		}
+		if names != nil {
+			fields = quotedList(names)
 		}
 		parts := ""
 		if len(route.ResponseParts) != 0 {

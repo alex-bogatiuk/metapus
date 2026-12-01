@@ -122,3 +122,50 @@ func TestGeneratorPartExtension(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, reflect.TypeFor[string](), elem)
 }
+
+type contractOrderNote struct {
+	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineNo int    `db:"line_no" json:"lineNo"`
+	Note   string `db:"note" json:"note"`
+}
+
+func TestGeneratorAddedPart(t *testing.T) {
+	base := v1.NewFactoryRegistry()
+	base.RegisterDocument(v1.Document[lineContractOrder](metadata.Presentation{}))
+	base.RegisterDocument(v1.Document[lineContractBasis](metadata.Presentation{}))
+	base.RegisterBasis(v1.Basis[lineContractBasis, lineContractOrder]("Order", func(context.Context, *lineContractBasis, *lineContractOrder) error { return nil }))
+	baseBundle := base.HTTPContracts()
+	addon := v1.NewFactoryRegistry()
+	addon.RegisterExtension(v1.Extend[lineContractOrder, contractOrderHeader]("shop", "Shop"))
+	addon.RegisterExtension(v1.ExtendPart[lineContractOrder, contractGoodsLine, contractOrderGoods]("shop", "goods"))
+	addon.RegisterExtension(v1.AddPart[lineContractOrder, contractOrderNote]("shop", "visit_notes", "Visit notes"))
+	ext := addon.HTTPContractsWithBase(baseBundle.Routes)
+	require.Len(t, ext.Routes, 8)
+	require.Len(t, ext.Contracts, 6)
+	baseLayer, err := contracts.NewLayer(contracts.PlatformModules, baseBundle.Contracts)
+	require.NoError(t, err)
+	routeTable, err := contracts.GenerateRoutesOn(baseLayer, contracts.PlatformModules, ext.Contracts, ext.Routes)
+	require.NoError(t, err)
+	for _, route := range ext.Routes {
+		t.Run(route.Method+" "+route.Path, func(t *testing.T) {
+			key := `method: "` + route.Method + `", path: "` + route.Path + `"`
+			table := string(routeTable)
+			require.Equal(t, 1, strings.Count(table, key))
+			line, _, _ := strings.Cut(table[strings.Index(table, key):], "\n")
+			require.Contains(t, line, `responseParts: ["visitNotes"]`)
+			require.Contains(t, line, `"visitNotes": Wire.ContractOrderShopVisitNotesLineResponseSchema`)
+			require.Contains(t, line, `"goods": Wire.ContractOrderGoodsLineShopResponseSchema`)
+			require.Contains(t, line, `response: Wire.ContractOrderShopResponseSchema`)
+			writes := route.Method == "PUT" || route.Path == "/document/contract-orders"
+			if writes {
+				require.Contains(t, line, `requestFields: ["vin", "visitNotes"]`)
+				require.Contains(t, line, `"visitNotes": ["lineId", "note"]`)
+				require.Contains(t, line, `"visitNotes": Wire.ContractOrderShopVisitNotesLineRequestSchema`)
+				require.Contains(t, line, `"goods": Wire.ContractOrderGoodsLineShopRequestSchema`)
+			} else {
+				require.Contains(t, line, `requestFields: null`)
+				require.NotContains(t, line, `requestParts:`)
+			}
+		})
+	}
+}

@@ -143,3 +143,19 @@ test("a row extension keeps an explicit clear and copies its writable cells usin
   const { rows, copied } = copyRows([draft], new Set(["l1"]), formRequestParts("POST", path).items)
   expect(rows[1]).toEqual({ [ROW_KEY]: copied[0], productId: "p1", quantity: 2, requestedArticle: "oc-90", fitmentChecked: true })
 })
+
+test("copying an add-on's own row keeps its fields and reference display", () => {
+  const path = "/document/probe-receipts"
+  registerHTTPRoutes([{
+    scope: "api", method: "POST", path, request: null, requestFields: ["recommendations"],
+    response: null, optionalRequest: false, extends: true,
+    requestParts: { recommendations: ["lineId", "itemId", "description"] },
+    requestPartSchemas: { recommendations: z.strictObject({
+      lineId: z.string().optional(), itemId: z.string().optional(), description: z.string(),
+    }) },
+  }])
+  const item = { id: "item", name: "Ремень" }
+  const original = { lineId: "old", lineNo: 1, itemId: "item", item, description: "Заменить", computed: 4 }
+  const { rows, copied } = copyRows([original], new Set(["old"]), formRequestParts("POST", path).recommendations)
+  expect(rows).toEqual([original, { [ROW_KEY]: copied[0], itemId: "item", item, description: "Заменить" }])
+})

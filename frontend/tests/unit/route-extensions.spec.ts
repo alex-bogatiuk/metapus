@@ -94,3 +94,29 @@ test("a route extension cannot add an undeclared table part to a request or a re
   expect(() => registerHTTPRoutes([{ ...extension, method: "GET", path: extension.path + "/:id",
     responsePartSchemas: { missing: schema } }])).toThrow("has no response part missing")
 })
+
+test("the add-on's own part joins document requests and responses", () => {
+  registerHTTPRoutes(tradeRoutes)
+  registerHTTPRoutes(automotiveRoutes)
+  const path = "/document/customer-order"
+  const create = findHTTPContract("api", "POST", path)!
+  const detail = findHTTPContract("api", "GET", path + "/id")!
+  const post = findHTTPContract("api", "POST", path + "/id/post")!
+  const list = findHTTPContract("api", "GET", path)!
+  expect(formRequestParts("POST", path).recommendations).toEqual(["lineId", "itemId", "description", "quantity", "urgent"])
+  const header = { date: "2026-11-28T10:00:00Z", customerId: "cu", warehouseId: "wh", currencyId: "rub", vin: "V" }
+  const line = { lineId: "old", itemId: "it", description: "Проверить ремень", quantity: 1, urgent: true }
+  const display = { id: "it", name: "Ремень", code: "R-01" }
+  const row = { ...line, lineNo: 1, item: display }
+  expect(() => validateHTTPBody(create, JSON.stringify({ ...header, recommendations: [line] }))).not.toThrow()
+  expect(() => validateHTTPBody(create, JSON.stringify({ ...header, recommendations: [{ ...line, extra: true }] }))).toThrow()
+  expect(() => validateHTTPBody(create, JSON.stringify({ ...header, recommendations: null }))).toThrow()
+  expect(projectFormRequest("POST", path, { ...header, id: "old-doc", recommendations: [row] })).toEqual({ ...header, recommendations: [line] })
+
+  const doc = { ...header, id: "id", version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "", status: "open", mileage: 0 }
+  expect(() => detail.response!.parse({ ...doc, recommendations: [] })).not.toThrow()
+  expect(() => detail.response!.parse({ ...doc, recommendations: [row] })).not.toThrow()
+  expect(() => detail.response!.parse({ ...doc, recommendations: [{ ...row, urgent: "yes" }] })).toThrow()
+  expect(() => post.response!.parse({ ...doc, posted: true, postedVersion: 1, recommendations: [row] })).not.toThrow()
+  expect(() => list.response!.parse({ items: [doc], hasMore: false, hasPrev: false, totalCount: 1 })).not.toThrow()
+})

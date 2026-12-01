@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
@@ -26,6 +27,8 @@ type BaseHeaderDocumentServiceConfig[T HeaderDocumentEntity] struct {
 	// Parts persists the document's table parts with it; nil for a
 	// document whose data lives in the header alone.
 	Parts DocumentParts[T]
+	// PartNames are registered table parts for list filter field policies.
+	PartNames []string
 }
 
 // DocumentParts loads and stores the table parts of a document together with
@@ -34,6 +37,12 @@ type BaseHeaderDocumentServiceConfig[T HeaderDocumentEntity] struct {
 type DocumentParts[T any] interface {
 	LoadParts(ctx context.Context, doc T) error
 	SaveParts(ctx context.Context, doc T) error
+}
+
+// DocumentPartsRestorer fills absent parts of a stored document before any
+// write hooks run. A part already present on the document is left as supplied.
+type DocumentPartsRestorer[T any] interface {
+	RestoreMissingParts(ctx context.Context, doc T) error
 }
 
 // BaseHeaderDocumentService provides generic business logic for documents
@@ -54,6 +63,7 @@ type BaseHeaderDocumentService[T HeaderDocumentEntity] struct {
 	// numberSeries numbers the document; nil without a Definition.
 	numberSeries *numerator.Config
 	parts        DocumentParts[T]
+	partNames    []string
 }
 
 // NewBaseHeaderDocumentService creates a new BaseHeaderDocumentService.
@@ -84,6 +94,7 @@ func NewBaseHeaderDocumentService[T HeaderDocumentEntity](cfg BaseHeaderDocument
 		numberSeries:     series,
 		EntityName:       cfg.EntityName,
 		parts:            cfg.Parts,
+		partNames:        slices.Clone(cfg.PartNames),
 	}
 }
 
@@ -93,6 +104,13 @@ func (s *BaseHeaderDocumentService[T]) loadParts(ctx context.Context, doc T) err
 		return nil
 	}
 	return s.parts.LoadParts(ctx, doc)
+}
+
+func (s *BaseHeaderDocumentService[T]) restoreMissingParts(ctx context.Context, doc T) error {
+	if restorer, ok := s.parts.(DocumentPartsRestorer[T]); ok {
+		return restorer.RestoreMissingParts(ctx, doc)
+	}
+	return nil
 }
 
 // saveParts stores the table parts of a document whose header was written.
@@ -280,6 +298,9 @@ func (s *BaseHeaderDocumentService[T]) Update(ctx context.Context, doc T) error 
 			doc.MarkUnposted()
 		}
 
+		if err := s.restoreMissingParts(ctx, doc); err != nil {
+			return err
+		}
 		if err := s.hooks.RunBeforeUpdate(ctx, doc); err != nil {
 			return err
 		}
@@ -442,6 +463,11 @@ func (s *BaseHeaderDocumentService[T]) PostAndSave(ctx context.Context, doc T) e
 				}
 			}
 		}
+		if doc.GetVersion() > 1 {
+			if err := s.restoreMissingParts(ctx, doc); err != nil {
+				return err
+			}
+		}
 		if err := s.hooks.RunBeforeCreate(ctx, doc); err != nil {
 			return err
 		}
@@ -522,6 +548,9 @@ func (s *BaseHeaderDocumentService[T]) UpdateAndRepost(ctx context.Context, doc 
 			doc.MarkUnposted()
 		}
 
+		if err := s.restoreMissingParts(ctx, doc); err != nil {
+			return err
+		}
 		if err := s.hooks.RunBeforeUpdate(ctx, doc); err != nil {
 			return err
 		}
@@ -554,7 +583,7 @@ func (s *BaseHeaderDocumentService[T]) UpdateAndRepost(ctx context.Context, doc 
 // List retrieves documents with cursor-based pagination.
 func (s *BaseHeaderDocumentService[T]) List(ctx context.Context, filter ListFilter) (CursorListResult[T], error) {
 	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter)); err != nil {
+		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter), s.partNames...); err != nil {
 			return CursorListResult[T]{}, err
 		}
 	}
@@ -578,7 +607,7 @@ func (s *BaseHeaderDocumentService[T]) List(ctx context.Context, filter ListFilt
 // ListIDs returns all document IDs matching the filter.
 func (s *BaseHeaderDocumentService[T]) ListIDs(ctx context.Context, filter ListFilter, maxIDs int) ([]id.ID, error) {
 	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter)); err != nil {
+		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter), s.partNames...); err != nil {
 			return nil, err
 		}
 	}

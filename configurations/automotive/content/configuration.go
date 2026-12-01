@@ -39,7 +39,7 @@ func (automotive) Name() string { return Name }
 
 // APIVersion: the add-on is built for the platform API 3.12 (extensions of
 // the base's catalogs, document headers and lines).
-func (automotive) APIVersion() string { return "3.12.0" }
+func (automotive) APIVersion() string { return "3.13.0" }
 
 func (automotive) Base() configuration.Configuration { return trade.Trade() }
 

@@ -58,7 +58,8 @@ type autoShape struct {
 
 // autoPart is the wire projection of one table part.
 type autoPart struct {
-	field        string       // model []Line field
+	field        string       // Go field of the wire collection (also the model field for base parts)
+	added        bool         // the lines live in an extension slot
 	elem         reflect.Type // model line type
 	create, read reflect.Type // request and response line types
 	contract     string       // PascalCase part name used in contract names
@@ -171,10 +172,9 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 		}
 		fields.names[part.Field] = p.field
 		shape.parts = append(shape.parts, p)
-		partRequest = append(partRequest, reflect.StructField{Name: p.field, Type: reflect.SliceOf(p.create),
-			Tag: reflect.StructTag(`json:"` + part.Field + `,omitempty" binding:"omitempty,dive"`)})
-		partResponse = append(partResponse, reflect.StructField{Name: p.field, Type: reflect.SliceOf(p.read),
-			Tag: reflect.StructTag(`json:"` + part.Field + `,omitzero"`)})
+		request, response := p.wireFields(part.Field)
+		partRequest = append(partRequest, request)
+		partResponse = append(partResponse, response)
 	}
 
 	create := append(append([]reflect.StructField(nil), writable...), partRequest...)
@@ -305,7 +305,11 @@ func deriveAutoPart(model reflect.Type, part entity.Part) (autoPart, error) {
 	if f.Type.Kind() != reflect.Slice || f.Type.Elem().Kind() != reflect.Struct || len(f.Index) != 1 {
 		return autoPart{}, fmt.Errorf("field %s must be a slice of a line struct declared on the model", f.Name)
 	}
-	p := autoPart{field: f.Name, elem: f.Type.Elem(), contract: strings.ToUpper(part.Field[:1]) + part.Field[1:]}
+	return deriveAutoLine(f.Name, part.Field, f.Type.Elem())
+}
+
+func deriveAutoLine(field, name string, elem reflect.Type) (autoPart, error) {
+	p := autoPart{field: field, elem: elem, contract: strings.ToUpper(name[:1]) + name[1:]}
 	for _, lf := range reflect.VisibleFields(p.elem) {
 		switch column, _, _ := strings.Cut(lf.Tag.Get("db"), ","); column {
 		case "line_id":
@@ -392,6 +396,20 @@ func newAutoModel[T any](request reflect.Value, kind entity.Kind) *T {
 	return model
 }
 
+func (p autoPart) lines(model any, create bool) reflect.Value {
+	if p.added {
+		return entity.AddedPartLines(model.(entity.Extensible), p.elem, create)
+	}
+	return reflect.ValueOf(model).Elem().FieldByName(p.field)
+}
+
+func (p autoPart) wireFields(name string) (request, response reflect.StructField) {
+	return reflect.StructField{Name: p.field, Type: reflect.SliceOf(p.create),
+			Tag: reflect.StructTag(`json:"` + name + `,omitempty" binding:"omitempty,dive"`)},
+		reflect.StructField{Name: p.field, Type: reflect.SliceOf(p.read),
+			Tag: reflect.StructTag(`json:"` + name + `,omitzero"`)}
+}
+
 // applyAutoRequest copies the writable fields of a decoded request onto the
 // model. An omitted attributes object or table part keeps the stored one.
 func (s *autoShape) applyAutoRequest(request reflect.Value, model any) {
@@ -404,7 +422,10 @@ func (s *autoShape) applyAutoRequest(request reflect.Value, model any) {
 		target.FieldByName(name).Set(value)
 	}
 	for _, part := range s.parts {
-		part.apply(request.FieldByName(part.field), target.FieldByName(part.field), model)
+		requested := request.FieldByName(part.field)
+		if stored := part.lines(model, !requested.IsNil()); stored.IsValid() {
+			part.apply(requested, stored, model)
+		}
 	}
 	s.applyExtensions(request, model)
 }
@@ -418,7 +439,10 @@ func (s *autoShape) computeAutoCalcs(model any) error {
 		if len(part.calcs) == 0 {
 			continue
 		}
-		lines := target.FieldByName(part.field)
+		lines := part.lines(model, false)
+		if !lines.IsValid() {
+			continue
+		}
 		for i := 0; i < lines.Len(); i++ {
 			if err := part.calcs.apply(lines.Index(i)); err != nil {
 				return err
@@ -488,8 +512,8 @@ func (s *autoShape) response(model any, tables map[string]string, refs postgres.
 	s.respondExtensions(model, out)
 	setRefDisplays(s.refs, model, source, out, tables, refs)
 	for _, part := range s.parts {
-		lines := source.FieldByName(part.field)
-		if lines.IsNil() {
+		lines := part.lines(model, false)
+		if !lines.IsValid() || (!part.added && lines.IsNil()) {
 			continue // not loaded, e.g. a list row
 		}
 		projected := reflect.MakeSlice(reflect.SliceOf(part.read), lines.Len(), lines.Len())
@@ -545,7 +569,10 @@ func (s *autoShape) collectRefs(resolver *postgres.ReferenceResolver, tables map
 	}
 	add(s.refs, source)
 	for _, part := range s.parts {
-		lines := source.FieldByName(part.field)
+		lines := part.lines(model, false)
+		if !lines.IsValid() {
+			continue
+		}
 		for i := 0; i < lines.Len(); i++ {
 			add(part.refs, lines.Index(i))
 		}

@@ -155,7 +155,6 @@ func registerDocumentMetadata(factory documentMetadataRegistration, reg *metadat
 	var def metadata.EntityDef
 	if insp, ok := factory.(platform.Inspectable); ok {
 		def = metadata.Inspect(insp.EntityStruct(), factory.EntityName(), metadata.TypeDocument)
-		appendExtensionMetadata(&def, factory)
 	} else {
 		def = metadata.EntityDef{Name: factory.EntityName(), Type: metadata.TypeDocument}
 	}
@@ -170,6 +169,7 @@ func registerDocumentMetadata(factory documentMetadataRegistration, reg *metadat
 	def.Actions = documentActions(factory)
 	def.TableName = identity.Table
 	metadata.MustBindParts(&def, identity)
+	appendExtensionMetadata(&def, factory)
 	def.RestoresSequence = identity.Sequence.Restores
 	if err := metadata.BindStatuses(&def, identity, func(action string) string { return domain.StatusPermission(identity, action) }); err != nil {
 		panic(err)

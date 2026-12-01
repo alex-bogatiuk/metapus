@@ -248,6 +248,11 @@ func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, Au
 					h.Error(c, err)
 					return
 				}
+				for _, part := range shape.parts {
+					if part.added {
+						part.lines(draft, true)
+					}
+				}
 				if err := shape.computeAutoCalcs(draft); err != nil {
 					h.Error(c, err)
 					return

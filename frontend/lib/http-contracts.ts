@@ -51,27 +51,40 @@ export function registerHTTPRoutes(table: readonly HTTPRouteContract[]): void {
 function extendContract(base: RegisteredRoute, extension: HTTPRouteContract): RegisteredRoute {
   const requestParts = { ...base.requestParts }
   const nullablePartFields = { ...base.nullablePartFields }
+  const declaredRequestFields = new Set(extension.requestFields ?? [])
+  const addedRequestParts = new Set<string>()
+  const addedResponseParts = new Set(extension.responseParts ?? [])
   for (const [part, fields] of Object.entries(extension.requestParts ?? {})) {
-    if (!base.request || !Object.hasOwn(requestParts, part)) missingPart(base, "request", part)
-    requestParts[part] = [...requestParts[part], ...fields]
-    nullablePartFields[part] = [...(nullablePartFields[part] ?? []), ...fields]
+    if (!base.request) missingPart(base, "request", part)
+    if (Object.hasOwn(requestParts, part)) {
+      requestParts[part] = [...requestParts[part], ...fields]
+      nullablePartFields[part] = [...(nullablePartFields[part] ?? []), ...fields]
+    } else {
+      if (!declaredRequestFields.has(part) || !extension.requestPartSchemas?.[part]) missingPart(base, "request", part)
+      addedRequestParts.add(part)
+      requestParts[part] = fields
+    }
   }
   for (const part of Object.keys(extension.requestPartSchemas ?? {})) {
-    if (!base.request || !Object.hasOwn(base.requestParts ?? {}, part)) missingPart(base, "request", part)
+    if (!base.request || !Object.hasOwn(requestParts, part)) missingPart(base, "request", part)
   }
   for (const part of Object.keys(extension.responsePartSchemas ?? {})) {
-    if (!base.response || !base.responseParts?.includes(part)) missingPart(base, "response", part)
+    if (!base.response || (!base.responseParts?.includes(part) && !addedResponseParts.has(part))) missingPart(base, "response", part)
   }
 
   let request = base.request
   let requestFields = base.requestFields
   if (base.request && (extension.request || extension.requestPartSchemas)) {
     const baseRequest = base.request
-    const own = new Set(extension.requestFields ?? [])
+    const own = declaredRequestFields
     request = jsonObjectSchema.superRefine((value, ctx) => {
       const baseBody = Object.fromEntries(Object.entries(value).filter(([name]) => !own.has(name)))
       for (const [part, schema] of Object.entries(extension.requestPartSchemas ?? {})) {
         const rows = value[part]
+        if (addedRequestParts.has(part)) {
+          if (rows !== undefined) checkSchema(z.array(schema), rows, ctx, [part])
+          continue
+        }
         if (!Array.isArray(rows)) continue
         const fields = new Set(extension.requestParts?.[part] ?? [])
         baseBody[part] = rows.map((row, index) => {
@@ -83,7 +96,7 @@ function extendContract(base: RegisteredRoute, extension: HTTPRouteContract): Re
       }
       checkSchema(baseRequest, baseBody, ctx)
       if (extension.request) {
-        checkSchema(extension.request, Object.fromEntries(Object.entries(value).filter(([name]) => own.has(name))), ctx)
+        checkSchema(extension.request, Object.fromEntries(Object.entries(value).filter(([name]) => own.has(name) && !addedRequestParts.has(name))), ctx)
       }
     })
     requestFields = [...(base.requestFields ?? []), ...(extension.requestFields ?? [])]
@@ -97,6 +110,11 @@ function extendContract(base: RegisteredRoute, extension: HTTPRouteContract): Re
       const baseBody = { ...value }
       for (const [part, schema] of Object.entries(extension.responsePartSchemas ?? {})) {
         const rows = value[part]
+        if (addedResponseParts.has(part)) {
+          if (rows !== undefined) checkSchema(z.array(schema), rows, ctx, [part])
+          delete baseBody[part]
+          continue
+        }
         if (!Array.isArray(rows)) continue
         baseBody[part] = rows.map((row, index) => {
           const own = checkSchema(schema, row, ctx, [part, index])
@@ -119,7 +137,8 @@ function extendContract(base: RegisteredRoute, extension: HTTPRouteContract): Re
       }
     })
   }
-  return { ...base, request, requestFields, requestParts, nullablePartFields, response }
+  const responseParts = [...(base.responseParts ?? []), ...addedResponseParts]
+  return { ...base, request, requestFields, requestParts, nullablePartFields, response, responseParts }
 }
 
 function missingPart(route: HTTPRouteContract, direction: "request" | "response", part: string): never {

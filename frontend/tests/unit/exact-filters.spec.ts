@@ -36,3 +36,10 @@ test("quantity filters preserve decimals and reject precision or range loss", ()
     }
     expect(exactFilterEntryError(money, { operator: "null" })).toBeUndefined()
 })
+
+test("a multiword table part and its reference column use snake case in filters", () => {
+    const field: FilterFieldMeta = { key: "visitReasons.itemId", label: "Номенклатура", fieldType: "reference" }
+    expect(buildFilterItems({ [field.key]: { operator: "eq", value: "item" } }, [field])).toEqual([
+        { field: "visit_reasons.item_id", fieldType: "reference", operator: "eq", value: "item" },
+    ])
+})

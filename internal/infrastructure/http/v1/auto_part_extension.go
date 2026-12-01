@@ -262,6 +262,9 @@ func (r *AutoDocument[T, PT]) installPartExtensions(service *domain.BaseHeaderDo
 	write := func(ctx context.Context, doc PT, existing bool) error {
 		model := reflect.ValueOf(doc).Elem()
 		for _, part := range shape.parts {
+			if part.added {
+				continue
+			}
 			lines := model.FieldByName(part.field)
 			for i := 0; i < lines.Len(); i++ {
 				lineID := lines.Index(i).FieldByName(part.lineID)

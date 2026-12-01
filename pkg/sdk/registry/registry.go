@@ -119,3 +119,12 @@ type PartExtension[T core.DefinitionProvider, L, E any, PT ExtensibleModel[T]] =
 func ExtendPart[T core.DefinitionProvider, L, E any, PT ExtensibleModel[T]](addOn, partKey string) *PartExtension[T, L, E, PT] {
 	return v1.ExtendPart[T, L, E, PT](addOn, partKey)
 }
+
+// AddedPart is an add-on's own table part with lines L on document T.
+type AddedPart[T core.DefinitionProvider, L any, PT ExtensibleModel[T]] = v1.AddedPart[T, L, PT]
+
+// AddPart declares a part stored in <document table>__<addOn>__<key>.
+// Add it with Registry.RegisterExtension.
+func AddPart[T core.DefinitionProvider, L any, PT ExtensibleModel[T]](addOn, key, label string) *AddedPart[T, L, PT] {
+	return v1.AddPart[T, L, PT](addOn, key, label)
+}

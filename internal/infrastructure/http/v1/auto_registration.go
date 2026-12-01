@@ -238,16 +238,27 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 	specs := r.extensionSpecs()
 	shape := extendAutoShape(autoShapeFor[T](), specs)
 	repo := document_repo.NewDocumentRepoForDefinition(def, postgres.ExtractDBColumns[T](), func() PT { return new(T) })
+	partNames := make([]string, 0, len(shape.parts))
+	for _, part := range def.Parts {
+		partNames = append(partNames, part.Field)
+	}
+	for _, s := range specs {
+		if s.added != nil {
+			partNames = append(partNames, s.added.Field)
+		}
+	}
 	service := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[PT]{
 		Definition: &def, Repo: repo, PostingEngine: deps.PostingEngine, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
 		EntityName: def.Key,
 		Parts:      autoDocumentParts(def, repo),
+		PartNames:  partNames,
 	})
 	for _, fn := range r.configure {
 		fn(service)
 	}
 	r.installExtensions(service)
 	r.installPartExtensions(service, shape)
+	r.installAddedParts(service, repo)
 	decorated := domain.WithEventLog[PT](def.Key, deps.EventWriter)(service)
 	tables := r.referenceTables(shape)
 	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables)

@@ -1,10 +1,12 @@
 package metadata
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 )
 
@@ -110,4 +112,16 @@ func TestToFilterMetaSkipsLineExtensionColumns(t *testing.T) {
 	fields := def.ToFilterMeta(nil)
 	require.Len(t, fields, 1)
 	require.Equal(t, "goods.quantity", fields[0].Key)
+}
+
+func TestToFilterMetaIncludesAddedPartReference(t *testing.T) {
+	type line struct {
+		LineID id.ID  `db:"line_id" json:"lineId"`
+		ItemID *id.ID `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item"`
+	}
+	part := InspectTablePart("visitReasons", "doc_orders__shop__visit_reasons", "Причины обращения", reflect.TypeFor[line]())
+	def := EntityDef{TableParts: []TablePartDef{part}}
+	require.Contains(t, def.ToFilterMeta(nil), FilterFieldMeta{
+		Key: "visitReasons.itemId", FieldType: "reference", Label: "Номенклатура", Group: "Причины обращения",
+	})
 }

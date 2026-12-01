@@ -126,6 +126,11 @@ func (d Definition) Validate() error {
 		}
 		fields[field] = true
 	}
+	if d.Kind == DocumentKind {
+		if err := d.validatePartFilterPrefixes(); err != nil {
+			return fmt.Errorf("entity %q: %w", d.Name, err)
+		}
+	}
 	if err := d.validateCode(); err != nil {
 		return err
 	}
@@ -147,4 +152,19 @@ func (d Definition) Validate() error {
 		}
 	}
 	return d.validateNumber()
+}
+
+func (d Definition) validatePartFilterPrefixes() error {
+	prefixes := make(TablePartFilterPrefixes, len(d.Parts)+len(d.DerivedParts))
+	for _, part := range d.Parts {
+		if err := prefixes.Register(part.Field); err != nil {
+			return err
+		}
+	}
+	for _, field := range d.DerivedParts {
+		if err := prefixes.Register(field); err != nil {
+			return err
+		}
+	}
+	return nil
 }

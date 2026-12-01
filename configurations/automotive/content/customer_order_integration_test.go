@@ -250,3 +250,93 @@ func serveCustomerOrders(t *testing.T, db *sdktest.Tenant) func(method, path, bo
 		return rec.Code, out
 	}
 }
+
+func TestCustomerOrderRecommendationsAutomotive(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := sdktest.NewTenant(t, content.Automotive())
+	ctx := db.AdminContext()
+	var indexes []string
+	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT array_agg(indexname ORDER BY indexname)
+  FROM pg_indexes WHERE schemaname='public' AND tablename='doc_customer_orders__automotive__recommendations'`).Scan(&indexes))
+	require.Contains(t, indexes, "idx_doc_customer_orders__automotive__recommendations_document")
+	require.Contains(t, indexes, "idx_doc_customer_orders__automotive__recommendations_item")
+	customer, currency, warehouse, item := seedCustomerOrderRefs(t, db)
+	call := serveCustomerOrders(t, db)
+	const path = "/document/customer-order"
+	order := func(number, recommendations string) string {
+		return fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"stateId":%q,"vin":"WVWZZZ1JZXW000001","goods":[{"itemId":%q,"quantity":1,"price":"1","amount":"1","requestedArticle":"oc-90","fitmentChecked":true}],"recommendations":%s}`,
+			number, customer, warehouse, currency, order_state.Working, item, recommendations)
+	}
+	status, with := call("POST", path, order("with recommendations", fmt.Sprintf(`[{"itemId":%q,"quantity":2},{"description":" Проверить ремень ","urgent":true},{"itemId":%q,"description":"Заменить диски","quantity":1}]`, item, item)))
+	require.Equal(t, 201, status, with)
+	withID := with["id"].(string)
+	status, read := call("GET", path+"/"+withID, "")
+	require.Equal(t, 200, status, read)
+	require.Equal(t, "WVWZZZ1JZXW000001", read["vin"])
+	goods := read["goods"].([]any)[0].(map[string]any)
+	require.Equal(t, "oc-90", goods["requestedArticle"])
+	require.Equal(t, "OC90", goods["requestedArticleNormalized"])
+	require.Equal(t, true, goods["fitmentChecked"])
+	require.Equal(t, with["recommendations"], read["recommendations"])
+	rows := read["recommendations"].([]any)
+	require.Len(t, rows, 3)
+	for i, tt := range []struct {
+		description string
+		item        bool
+		quantity    float64
+		urgent      bool
+	}{
+		{"", true, 2, false}, {"Проверить ремень", false, 0, true}, {"Заменить диски", true, 1, false},
+	} {
+		row := rows[i].(map[string]any)
+		require.False(t, id.IsNil(id.MustParse(row["lineId"].(string))))
+		require.EqualValues(t, i+1, row["lineNo"])
+		require.Equal(t, tt.description, row["description"])
+		require.Equal(t, tt.quantity, row["quantity"])
+		require.Equal(t, tt.urgent, row["urgent"])
+		if tt.item {
+			require.Equal(t, item.String(), row["itemId"])
+		} else {
+			require.NotContains(t, row, "itemId")
+		}
+	}
+	status, invalid := call("POST", path, order("invalid recommendations", `[{"description":" "}]`))
+	require.Equal(t, 400, status, invalid)
+	status, plain := call("POST", path, order("without recommendations", `[]`))
+	require.Equal(t, 201, status, plain)
+	plainID := plain["id"].(string)
+	for _, orderID := range []string{withID, plainID} {
+		status, posted := call("POST", path+"/"+orderID+"/post", "")
+		require.Equal(t, 200, status, posted)
+		require.Equal(t, true, posted["posted"])
+	}
+	withMovements, err := customer_orders.Register.Movements(ctx, id.MustParse(withID))
+	require.NoError(t, err)
+	plainMovements, err := customer_orders.Register.Movements(ctx, id.MustParse(plainID))
+	require.NoError(t, err)
+	require.Len(t, withMovements, 1)
+	require.Len(t, plainMovements, 1)
+	got, want := withMovements[0], plainMovements[0]
+	require.Equal(t, id.MustParse(withID), got.CustomerOrderID)
+	require.Equal(t, id.MustParse(plainID), want.CustomerOrderID)
+	require.Equal(t, want.ItemID, got.ItemID)
+	require.Equal(t, item, got.ItemID)
+	require.Equal(t, want.Quantity, got.Quantity)
+	require.Equal(t, want.RecordType, got.RecordType)
+	require.Equal(t, want.Period, got.Period)
+	for _, orderID := range []string{withID, plainID} {
+		moves, err := stock.Register.Movements(ctx, id.MustParse(orderID))
+		require.NoError(t, err)
+		require.Empty(t, moves)
+	}
+	artifacts, _, err := configuration.HTTPArtifacts(content.Automotive())
+	require.NoError(t, err)
+	for _, artifact := range artifacts {
+		if artifact.Path == "frontend/configuration/automotive/lib/generated/http-contract-routes.ts" {
+			require.Contains(t, string(artifact.Data), "CustomerOrderAutomotiveRecommendationsLineRequestSchema")
+			require.Contains(t, string(artifact.Data), "CustomerOrderAutomotiveRecommendationsLineResponseSchema")
+			return
+		}
+	}
+	t.Fatal("the automotive route contracts were not generated")
+}
