@@ -82,3 +82,9 @@ var numberUnmarshalers = jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, va
 func UnmarshalStrict(data []byte, v any) error {
 	return jsonv2.Unmarshal(data, v, jsonv2.JoinOptions(opts, jsonv2.RejectUnknownMembers(true)))
 }
+
+// MarshalNoHTMLEscape is Marshal without escaping <, > and &, matching
+// JSON.stringify. Maps are written with sorted keys.
+func MarshalNoHTMLEscape(v any) ([]byte, error) {
+	return jsonv2.Marshal(v, jsonv2.JoinOptions(opts, jsontext.EscapeForHTML(false), jsonv2.Deterministic(true)))
+}

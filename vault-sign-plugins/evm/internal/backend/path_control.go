@@ -303,12 +303,23 @@ func (b *evmBackend) commit(ctx context.Context, storage logical.Storage, call c
 	return nil
 }
 
+// digestParams hashes the canonical JSON of the parameters: objects with
+// sorted keys and no insignificant whitespace, the form the static control
+// page computes in the browser. Go field order therefore does not matter.
 func digestParams(params any) (string, error) {
 	payload, err := json.Marshal(params)
 	if err != nil {
 		return "", fmt.Errorf("encode control parameters: %w", err)
 	}
-	sum := sha256.Sum256(payload)
+	var generic any
+	if err := json.Unmarshal(payload, &generic); err != nil {
+		return "", fmt.Errorf("encode control parameters: %w", err)
+	}
+	canonical, err := json.MarshalNoHTMLEscape(generic)
+	if err != nil {
+		return "", fmt.Errorf("encode control parameters: %w", err)
+	}
+	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:]), nil
 }
 

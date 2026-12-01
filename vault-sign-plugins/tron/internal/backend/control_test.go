@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"encoding/hex"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -352,4 +353,20 @@ func copyStorage(t *testing.T, storage logical.Storage) logical.Storage {
 	}
 	walk("")
 	return copied
+}
+
+// The control page computes the same digest in the browser with sorted keys
+// and JSON.stringify; this vector is checked there too.
+func TestControlParamsDigestIsCanonicalJSON(t *testing.T) {
+	digest, err := digestParams(map[string]any{"b": 1, "a": "x<y&z", "n": map[string]any{"d": []any{2, 1}, "c": nil}})
+	require.NoError(t, err)
+	assert.Equal(t, "1545dbb89f5844f61135079b7e12a7a359161168118916551eb36fa816ed10c4", digest)
+}
+
+func TestControlChallengeVector(t *testing.T) {
+	digest, err := digestParams(map[string]string{})
+	require.NoError(t, err)
+	issued, expires := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 12, 10, 0, 0, time.UTC)
+	challenge := tron.ControlChallenge("tron", "00000000-0000-0000-0000-000000000001", 3, "00112233445566778899aabbccddeeff", tron.ControlActionUnpause, digest, issued, expires)
+	assert.Equal(t, "2522a042c279e3c53878411a12ccfa97af57b5b808610d8979ec525756fa2fb2", hex.EncodeToString(challenge), "deployments/d-owner/site/webauthn.test.mjs checks the same vector")
 }

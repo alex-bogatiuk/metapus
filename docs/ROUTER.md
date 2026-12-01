@@ -124,6 +124,7 @@
 | [operations/local-vault-recovery.md](operations/local-vault-recovery.md) | Восстановление существующего локального тестового стенда после выключения компьютера: unseal, новый wrapped SecretID, Proxy и проверка входа | vault, recovery, restart, sealed, approle, login, powershell |
 | [operations/rpc-ingestion.md](operations/rpc-ingestion.md) | RPC routing, bounded EVM prefetch, atomic checkpoint и read-only ingestion preflight | rpc, ingestion, sepolia, watcher, lag, circuit, preflight |
 | [operations/vault-evm-sepolia.md](operations/vault-evm-sepolia.md) | Отдельный EVM Vault mount, Sepolia custody, tenant seed, sweep allowlist, preflight и rollout | vault, evm, ethereum, sepolia, custody, pyusd, signing, preflight |
+| [operations/p001-owner-and-audit.md](operations/p001-owner-and-audit.md) | Домены D_owner и D_audit: страницы passkey, узкая роль управления, audit device, алертер | p001, passkey, webauthn, audit, alerter, worm, owner |
 
 ---
 

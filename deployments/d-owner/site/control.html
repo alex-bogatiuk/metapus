@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="metapus-rp-id" content="__RP_ID__">
+<title>Управление подписью</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Управление подписью</h1>
+  <p class="lead">Подтверждение управляющего вызова плагина Vault. Проверьте действие и параметры до того, как приложить палец.</p>
+  <label for="draft">Черновик вызова</label>
+  <textarea id="draft" spellcheck="false" placeholder='{"plugin":"tron","tenant_id":"…","epoch":0,"nonce":"…","action":"reconcile-and-unpause","params":{}}'></textarea>
+  <button id="review" type="button">Проверить</button>
+  <p id="error" class="error" role="alert"></p>
+  <div id="summary" hidden>
+    <div class="check">
+      <p><strong id="action"></strong> · плагин <span id="plugin"></span> · тенант <span id="tenant"></span></p>
+      <pre id="params"></pre>
+      <p>Действует до <span id="expires"></span>. Подписывается только вместе с epoch и nonce плагина: если они изменились, подпись не примут.</p>
+    </div>
+    <button id="sign" type="button">Подтвердить passkey</button>
+  </div>
+  <div id="result" hidden>
+    <p class="check">Черновик с вашей подписью. Передайте его следующему подписанту или оператору.</p>
+    <pre id="output"></pre>
+  </div>
+</main>
+<script type="module" src="control.js"></script>
+</body>
+</html>

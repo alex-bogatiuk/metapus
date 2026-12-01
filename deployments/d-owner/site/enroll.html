@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="metapus-rp-id" content="__RP_ID__">
+<title>Регистрация passkey</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Регистрация passkey</h1>
+  <p class="lead">Открывайте эту страницу только на выделенном телефоне. Ключ остаётся на телефоне; страница показывает только его публичную часть.</p>
+  <label for="approver">Идентификатор</label>
+  <input id="approver" autocomplete="off" placeholder="alice, bob или owner">
+  <label for="device">Устройство</label>
+  <input id="device" autocomplete="off" placeholder="основной телефон">
+  <button id="create" type="button">Создать passkey</button>
+  <p id="error" class="error" role="alert"></p>
+  <div id="result" hidden>
+    <p class="check">Передайте этот JSON владельцу бизнеса напрямую, не через Metapus и не через сервер политики. Он войдёт в бандл политики.</p>
+    <pre id="output"></pre>
+  </div>
+</main>
+<script type="module" src="enroll.js"></script>
+</body>
+</html>

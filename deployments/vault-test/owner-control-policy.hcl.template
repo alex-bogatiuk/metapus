@@ -1,0 +1,15 @@
+# Narrow plugin control role of D_owner (P001 S4, I6). Render TENANT_ID for
+# each tenant. No Transit, no tx/sign, no AppRole, no sys: every call is
+# still checked by the plugin against passkey assertions or, for a bundle,
+# the offline key signature.
+path "auth/token/renew-self" { capabilities = ["update"] }
+
+path "tron/tenants/TENANT_ID/config/readiness" { capabilities = ["read"] }
+path "tron/tenants/TENANT_ID/config/policy-bundle" { capabilities = ["read", "update"] }
+path "tron/tenants/TENANT_ID/control/*" { capabilities = ["update"] }
+path "tron/tenants/TENANT_ID/security/events" { capabilities = ["read"] }
+
+path "evm/tenants/TENANT_ID/config/readiness" { capabilities = ["read"] }
+path "evm/tenants/TENANT_ID/config/policy-bundle" { capabilities = ["read", "update"] }
+path "evm/tenants/TENANT_ID/control/*" { capabilities = ["update"] }
+path "evm/tenants/TENANT_ID/security/events" { capabilities = ["read"] }
