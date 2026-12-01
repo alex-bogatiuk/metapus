@@ -1,0 +1,10 @@
+{
+  "id": "P001-approval-signing-boundary",
+  "variant": "cyber-plan",
+  "architect": "neon",
+  "stage": "approved",
+  "design_round": 2,
+  "review_cycle": 4,
+  "status": "approved",
+  "note": "план v9 утверждён пользователем 2026-12-01; исполнение срезов — только по отдельному слову"
+}

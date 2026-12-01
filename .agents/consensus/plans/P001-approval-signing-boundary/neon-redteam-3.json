@@ -1,0 +1,214 @@
+{
+  "attack_paths": [
+    {
+      "adversary": "A1 (API), A2, A3, A4-app (также A10 при социальной инженерии) — переход этапа 2 и конечный вид",
+      "detection": "Владелец мерчанта не обнаруживает подмену до первого неполученного перевода (часы–дни); PS и D_audit считают адрес подтверждённым владельцем и зрелым.",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:52,254; EIP-1014 (CREATE2: keccak256(0xff||deployer||salt||init_code_hash)[12:]); разбор EVM address poisoning $68M (1155 WBTC, май 2024, SlowMist/CertiK) и бенчмарки create2crunch (~10-15 GH/s на RTX 4090)",
+      "exceeds_budget": true,
+      "id": "T26",
+      "path": "1. За 5–7 дней до переключения этапа 2 (plan.md:254) нарушитель в D_app читает реальный EVM-адрес мерчанта A_real из PostgreSQL reg_withdrawal_addresses (например, префикс 4 hex + хвост 8 hex). 2. С помощью EIP-1014 CREATE2 (минимальный контракт-форвардер, 1 Keccak-256 на кандидата; 8×RTX 4090 ~100 GH/s, аренда ~$4/ч) майнит подконтрольный EVM-адрес A_evil с идентичными 4 символами префикса и последними 8 hex-символами (16^12 = 2^48 ≈ 2.81e14 хэшей → ~47 мин, ~$4; даже 6+8 = 2^56 стоит ~$400–600; без префикса 8 hex = 2^32 → 0.3 с на 1 GPU). 3. Подменяет A_real на A_evil в reg_withdrawal_addresses до экспорта в PS (или в штатном режиме перехватывает добавление EVM-адреса в API и задерживает отправку в PS на ~1 ч). 4. При миграции этапа 2 PS шлёт легитимное письмо владельцу мерчанта, показывая только префикс и требуя ввести последние 8 символов (plan.md:52,254). Владелец сверяет префикс со своим кошельком, вводит последние 8 символов своего реального адреса — PS подтверждает A_evil! 5. Через 72 ч (ещё до переключения этапа 2, т.к. окно миграции 5–7 дней) A_evil становится «зрелым». 6. После переключения A1/A2 выводит EVM-средства мерчанта по уровню 1 (или перехватывает штатные выплаты).",
+      "residual_loss": "EVM-окна плагина: до 1 000 USDT/ч, 10 000 USDT/24 ч, за выходные (E=63 ч) до min(B_evm, 10 000·⌈63/24⌉) = 30 000 USDT, а со временем до 100% EVM-баланса целевых мерчантов (превышает бюджет L = 2 000–5 000 USDT и нарушает заявленное L = 0).",
+      "stopped_by": "Ничем в v6: владелец легитимно проходит проверку 8-символьного хвоста, адрес становится зрелым."
+    },
+    {
+      "adversary": "A1 (API), A2 — переход на этап 2",
+      "detection": "Наблюдатель PS обнаружит несанкционированный перевод в сети через ≤ 60 с (plan.md:139) и остановит тенант; D_audit зафиксирует tx/sign. К этому моменту первые 1–2 транзакции уже подписаны и отправлены.",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:252,255,256; vault-sign-plugins/tron/internal/tron/approval.go:250,272,295; vault-sign-plugins/evm/internal/evm/approval.go:250,272,295",
+      "exceeds_budget": true,
+      "id": "T27",
+      "path": "1. plan.md:252,255 требует атомарно отозвать права D_app на ключи согласований и не допускать одновременного доступа D_app и PS, но НЕ требует создавать новые Transit-ключи PS (никогда не доступные D_app) и менять их публичные ключи в бандле этапа 2. 2. При передаче ACL тех же Transit-ключей (metapus-approval-*) от D_app к PS нарушитель в D_app перед переключением читает дайджест ожидающего бандла этапа 2 из readiness (опубликован за 72 ч) и заранее подписывает через Transit пакеты уровня 1 (RiskAssessment, ApprovalPolicyDecision, RiskApproval) на свой адрес с будущими датами (ExpiresAt после переключения — плагин сегодня проверяет только !now.Before(ExpiresAt) в approval.go:250,272,295, без проверки issued_at <= now + skew и expires_at - issued_at <= max_ttl). 3. Сразу после переключения этапа 2 D_app отправляет заготовленные пакеты в tx/sign в обход PS.",
+      "residual_loss": "За 60 с до срабатывания наблюдателя PS — до 1 ч окна плагинов: 2 500 USDT (TRON) + 1 000 USDT (EVM) = 3 500 USDT (при задержке/недоступности наблюдателя PS — до 50 000 USDT/24 ч). Прямо нарушает инвариант I1 и L(A1/A2) = 0.",
+      "stopped_by": "Только 1-часовое окно плагина и наблюдатель PS через ≤ 60 с; граница I1 на переходе пробита."
+    },
+    {
+      "adversary": "A6 (D_app + D_ps) в рабочие часы; также A1/A2 (досрочные выплаты реальным мерчантам)",
+      "detection": "Алертер объёма D_audit (P2 при > 2 500 USDT/ч и > 15 000 USDT/24 ч) НЕ срабатывает ($0.00 в счётчике). Обнаружение откладывается до утренней сводки или жалобы мерчанта (D > 24 ч вместо ≤ 1 ч).",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:57,94,163,168,227; vault-sign-plugins/tron/internal/tron/approval.go:86-114; vault-sign-plugins/tron/internal/backend/path_sign.go:123-126; vault-sign-plugins/evm/internal/backend/path_sign.go:123-128",
+      "exceeds_budget": true,
+      "id": "T28",
+      "path": "1. Нарушитель A6 (или A1/A2 для досрочных выплат реальным мерчантам) формирует вывод в рабочем формате AML v2 (money_movement_intent.v2, approval.go:86-114) на 1 500 USDT из двух SourceLines (два кошелька мерчанта — merchant_pool и liquidity_hot): строка 1 — 1 минорная единица (0.000001 USDT, usd_cents = 0); строка 2 — 1 499 999 999 минорных единиц (1 499.999999 USDT). Обе строки имеют один intent_digest, но разные basis_id (LineID). 2. Worker подписывает строку 1 первой: tx/sign пишет в аудит Vault intent_digest = D1, usd_cents = 0, reused = false, generation = 1. Алертер D_audit (plan.md:57: «с дедупликацией по intent_digest») засчитывает 0 центов и помечает D1 как учтённый. 3. Worker подписывает строку 2: tx/sign пишет тот же intent_digest = D1, usd_cents = 149999. D_audit видит D1 в таблице дедупликации и отбрасывает событие! 4. Повторяя цикл со скоростью окна плагина (3 500 USDT/ч), A6 выводит максимум за рабочий день без единой тревоги P2 от D_audit (та же ошибка ломает учёт и на штатных многострочных AML v2 выводах).",
+      "residual_loss": "Для A6 в рабочие часы: 3 500 USDT/ч → 31 500 USDT за 9-часовой рабочий день и до 50 000 USDT за 24 ч при D > 24 ч (вместо заявленных в plan.md:168 3 500–7 000 USDT при быстром сливе и ~17 500–18 500 USDT при маскировке, D ≤ 1 ч). Нарушает инвариант I9. Для A1/A2 (досрочные выплаты): 31 500–50 000 USDT без P2 D_audit.",
+      "stopped_by": "Только жёсткие окна плагина (3 500/ч, 50 000/24 ч); алертер объёма D_audit полностью ослеплён."
+    },
+    {
+      "adversary": "D_ps (скомпрометированный Policy Server) — срыв аварийного восстановления и отзыва ключей",
+      "detection": "D_audit фиксирует частые вызовы control/pause и отказы control/*; нарушение доступности видно немедленно, но восстановление без root-токена Vault заблокировано.",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:50,76,78,129,133,136,197",
+      "exceeds_budget": true,
+      "id": "T29",
+      "path": "1. D_ps скомпрометирован; владелец и двое согласующих пытаются выполнить control/override (отзыв ключей PS) или control/switch-ps-standby через узкую роль D_owner без root-токена Vault (I6, plan.md:78,129,136). 2. Барьер 1: у узкой роли D_owner в plan.md:78 НЕТ права чтения readiness, поэтому D_owner не может получить control_epoch и control_nonce для формирования WebAuthn challenge без обращения к D_app или root-токену Vault. 3. Барьер 2: даже при наличии readiness у скомпрометированного D_ps остаётся право control/pause (plan.md:76). По I2 (plan.md:50) control_nonce перегенерируется «при каждом старте, остановке и успешном управляющем вызове». D_ps шлёт control/pause каждую секунду, сбрасывая control_nonce быстрее, чем двое согласующих успевают подписать challenge на control.<домен> (30–90 с), и срывает все попытки override и switch-ps-standby. 4. Барьер 3: даже после переключения switch-ps-standby старый токен vault-proxy-policy сохраняет control/pause (до отзыва токена/CIDR в Vault) и продолжает держать тенант на паузе; кроме того, восстановление резервного PS из WORM до RPO=0 (plan.md:133) переносит отравленные скомпрометированным PS «зрелые» адреса и контакты.",
+      "residual_loss": "Кража = 0 (L = 0), но нарушен инвариант I6 («перекрытие без root», «захват PS не оставляет без отзыва и восстановления»), сорван RTO ≤ 30 мин (plan.md:133,197) и возникает риск переноса отравленного состояния в резервный PS.",
+      "stopped_by": "Ничем в рамках I6; требуется ручное вмешательство оператора Vault (блокировка сети / отзыв AppRole) или break-glass Shamir root."
+    },
+    {
+      "adversary": "A9 (откат снимка Vault / сбой и восстановление Vault) + повтор worker или A1-worker",
+      "detection": "Наблюдатель PS и D_audit заметят дубль транзакции в сети только постфактум (через ≤ 60 с), уже после подписания и broadcast повторной транзакции.",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:56,69,70,172,197; vault-sign-plugins/tron/internal/backend/path_sign.go:120-126; vault-sign-plugins/evm/internal/backend/path_sign.go:122-128",
+      "exceeds_budget": true,
+      "id": "T30",
+      "path": "1. В t = 0 подписывается и отправляется в сеть вывод AML v2 (money_movement_intent.v2, CryptoAMLWithdrawalLine): либо пакет уровня 1 (TTL RiskApproval 15 мин, до 3 500 USDT), либо крупный вывод уровня 3 (TTL AdminApproval 30 мин, например 25 000–50 000 USDT). Плагин фиксирует исполнение НЕ по intent_digest, а по ключу строки approval-source-lines/<basis_id> (EVM path_sign.go:123-125) / businessBasisStorageKey(..., \"CryptoAMLWithdrawalLine\", auth.BasisID) (TRON path_sign.go:123-126). 2. В t = 5 мин происходит сбой/откат снимка Vault (A9 или авария узла); в t = 15 мин (в пределах RTO Vault +10 мин, plan.md:197, до истечения 30-минутного TTL AdminApproval) выполняется control/reconcile-and-unpause. 3. По I8 (plan.md:56) сверка загружает только «consumed intents за максимальный TTL» (по intent_digest), не восстанавливая consumed source lines (basis_id для CryptoAMLWithdrawalLine), authorization_id и EVM replacementIntentRecord. 4. В t = 16 мин штатный retry worker (или A1-worker) повторно отправляет ту же авторизацию строки AML v2 с ещё действующим AdminApproval/RiskApproval → плагин не находит запись в approval-source-lines/<basis_id> и подписывает выплату ВТОРОЙ РАЗ!",
+      "residual_loss": "Двойная выплата в пределах действующих TTL на момент restore: до 3 500 USDT для уровня 1 (TTL 15 мин) и без верхнего лимита (например, 25 000–50 000 USDT+) для вывода уровня 3 (TTL 30 мин). Прямо нарушает инвариант I8 («replay уже исполненного пакета после restore → отказ») и L(A9) = 0 (plan.md:172).",
+      "stopped_by": "Ничем в v6 для AML v2 (CryptoAMLWithdrawalLine); окна плагина не останавливают уровень 3 и не мешают повтору внутри свободного остатка окна уровня 1."
+    },
+    {
+      "adversary": "A1 (worker) — конечный вид и этап 1",
+      "detection": "Наблюдатель PS и D_audit ≤ 2 мин при исчерпании комиссий; БД отклоняет несанкционированные записи (default-deny).",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:49,55,75,79-82,110-121",
+      "exceeds_budget": false,
+      "id": "T31",
+      "path": "1. RCE в worker. 2. Ключей intent, согласований и wallets/derive нет (vault-proxy-worker); сеть worker→API закрыта; в PostgreSQL default-deny и колоночный UPDATE заявок (I1). 3. Единственный доступный вектор без сбоя/restore Vault — сжигание комиссий через sweep/native_funding/activation и iTRX.",
+      "residual_loss": "L = 0; L_fee ≤ 500 TRX + 0.15 ETH + iTRX (1 000 TRX) ≈ $825 (остановлено I7 и наблюдателем PS).",
+      "stopped_by": "I1 (разделение Proxy, default-deny PostgreSQL, сеть) и I7 (потолки и окна комиссий в плагине + абсолютный порог PS)."
+    },
+    {
+      "adversary": "A3' (один из двоих согласующих) и A5 (скомпрометированный телефон согласующего или синхронизация passkey)",
+      "detection": "Утренняя сводка и D_audit (аномальный объём одобрений уровня 2).",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:50,51,54,106,107,165,166",
+      "exceeds_budget": false,
+      "id": "T32",
+      "path": "1. Одиночный согласующий A3' (или вредонос A5 на его телефоне/синхронизированной станции) подписывает одобрения уровня 2 или вызывает control/override. 2. Уровень 2 разрешён только на зрелые адреса мерчантов (подтверждённые владельцем ≥ 72 ч) и ограничен 5 000 USDT/24 ч (TRON 3 500 + EVM 1 500). 3. Неподтверждённые адреса, возвраты, снятие заморозки и отзыв последнего ключа второго согласующего требуют двух разных approver_id или подписи владельца (I2, I6).",
+      "residual_loss": "Кража L = 0; максимум досрочные выплаты на зрелые адреса реальных мерчантов ≤ 5 000 USDT за 24 ч/нерабочий период.",
+      "stopped_by": "I2 (подсчёт разных approver_id), I3 (уровень 2 только на зрелые адреса), I6 (запрет отзыва последнего ключа второго согласующего и снижения лимитов в одиночку)."
+    },
+    {
+      "adversary": "A7a (внешний поставщик: RPC, KYT, iTRX, почтовый/SMS-шлюз)",
+      "detection": "Расхождение двух RPC / котировок > 2× или всплеск KYT high > 20%/ч → авто-hold и тревога ≤ 2 мин; подавление писем PS ведёт к fail-closed (адреса не подтверждаются).",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:52,53,87,120,121,169",
+      "exceeds_budget": false,
+      "id": "T33",
+      "path": "1. Подмена котировок газа/energy или KYT в D_app — отклоняется сравнением двух RPC (> 2×) и авто-hold при > 20% high/ч. 2. Захват почтового/SMS-шлюза PS в одиночку не даёт доступа к порталу мерчанта или D_app: нарушитель не может добавить адрес или инициировать вывод; сброс уведомлений не подтверждает адрес (fail-closed). 3. Захват iTRX ограничен предоплатой ≤ 1 000 TRX.",
+      "residual_loss": "L = 0; L_fee ≤ $250 (предоплата iTRX).",
+      "stopped_by": "Два независимых RPC (в PS и D_app), авто-hold KYT, I3 (fail-closed без подтверждения), предоплата iTRX ≤ 1 000 TRX."
+    },
+    {
+      "adversary": "A8b (оператор Vault без root) и A4-PS (компрометация сборки PS)",
+      "detection": "D_audit сторожевой таймер ≤ 3 мин; деплой PS по подписанному digest фиксируется в D_audit; любые изменения политики видны мгновенно.",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:42,54,57,78,128,167,170",
+      "exceeds_budget": false,
+      "id": "T34",
+      "path": "1. Оператор Vault A8b не имеет root (только кворум Shamir), не может писать ключи в config/authorization (заперто I6), не выпускает wrapped SecretID одновременно для D_app и D_ps (разделённые роли с CIDR, plan.md:78), не может сократить 72 ч переводом часов (монотонные часы работы плагина, I6). 2. Компрометация PS (A4-PS / D_ps) без D_app не даёт intent, авторизации и passkey (I1, I2), но имеет вектор DoS при восстановлении (см. T29).",
+      "residual_loss": "Кража L = 0; L_fee = 0 (для DoS-вектора D_ps см. T29).",
+      "stopped_by": "I1, I6 (запертые поля, офлайн-бандл, 72 ч монотонных часов, разделение SecretID по CIDR), I9 (D_audit, два audit device), C10."
+    },
+    {
+      "adversary": "D_owner (компрометация офлайн-ключа политики; сам владелец по plan.md:34 доверен)",
+      "detection": "Мгновенная тревога PS и D_audit при загрузке config/policy-bundle и публикация pending_policy в readiness; 72 ч монотонного аптайма на отмену.",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:34,50,54,171; NIST SP 800-57 Part 1 §5.2",
+      "exceeds_budget": false,
+      "id": "T35",
+      "path": "1. Кража офлайн-ключа политики (риск повышен тем, что v6 использует тот же ключ владельца для 5-минутных онлайн-вызовов control/reconcile-and-unpause и override — см. N27). 2. Загрузка ослабляющего бандла через config/policy-bundle → плагин ставит его в pending_policy минимум на 72 ч монотонного времени работы; согласующий отменяет его через control/cancel-pending-policy (принимает origin control.<домен> или approve.<домен>).",
+      "residual_loss": "L = 0, если замечено и отменено за 72 ч; при незамеченной активации — полный контроль политики (соответствует plan.md:171).",
+      "stopped_by": "I6 (72 ч монотонного времени работы плагина, тревоги PS и D_audit, отмена через control/cancel-pending-policy с origin approve.<домен> или control.<домен>)."
+    }
+  ],
+  "metrics_check": "Формулы скользящих окон L = min(B + I·E, V·⌈E/T⌉), L_fee ≤ $825, H = 6–11 действий/день, P и C в v6 в целом корректны (включая исправленные формулы досрочных выплат: рабочий день min(3 500·9, 50 000) = 31 500 USDT; выходные min(B, 3·Σ max(3 000, 1.2·p95), 150 000 USDT)).\n\nОднако четыре метрики из таблицы plan.md:160–174 и RTO (plan.md:197) опровергаются найденными в v6 путями:\n1. L(A1/A2/A3/A4-app) ≠ 0 (T26, T27):\n   - По T26 (CREATE2 vanity 4+8 hex = 2^48 за ~47 мин / ~$4 на миграции этапа 2 или в штатном I4) ущерб на EVM достигает L_evm = min(B_evm, 10 000·⌈E/24⌉) = 10 000 USDT/24 ч и до 30 000 USDT за выходные (вплоть до 100% EVM-баланса мерчанта), что превышает бюджет 2 000–5 000 USDT.\n   - По T27 (передача прежних Transit-ключей на этапе 2 без генерации новых) L ≤ 3 500 USDT (2 500 TRON + 1 000 EVM) за первые 60 с после переключения, нарушая I1 и L = 0.\n2. L(A6, рабочие часы) и D(A6) неверны (T28):\n   - Заявлено: быстрый слив 3 500–7 000 USDT (E ≤ 1.5 ч), маскировка ~17 500–18 500 USDT, D_audit P2 ≤ 1 ч (plan.md:168).\n   - Фактически при дедупликации D_audit по intent_digest на AML v2 (2 строки: 1 минорная единица + 1 499.999999 USDT) счётчик D_audit равен $0.00 → P2 не срабатывает, D > 24 ч, L(A6, рабочий день 9 ч) = min(3 500·9, 50 000) = 31 500 USDT и 50 000 USDT за 24 ч. Та же ошибка ослепляет P2 D_audit для досрочных выплат A1/A2 (plan.md:163, 227).\n3. L(A9, откат/сбой Vault) ≠ 0 (T30):\n   - Заявлено L = 0 (plan.md:172). Фактически без восстановления approval-source-lines/<basis_id> в reconcile-and-unpause сбой и 10-минутное восстановление внутри TTL RiskApproval (15 мин) / AdminApproval (30 мин) допускают повторное подписание AML v2: до 3 500 USDT (уровень 1) и без потолка (25 000–50 000+ USDT) для уровня 3.\n4. RTO при компрометации PS (≤ 30 мин, plan.md:133, 197) недостижим без root/вмешательства оператора Vault (T29): у D_owner нет readiness (plan.md:78), а спам control/pause со стороны D_ps вращает control_nonce и блокирует control/override и switch-ps-standby.\n\nПосле закрытия T26–T30 заявленные метрики L = 0 (одиночный домен), L_fee ≤ $825, D(A6) ≤ 1 ч, H = 6–11, RTO ≤ 30 мин будут точными и полными (при реализации N27 к C добавится 1–2 выделенных телефона владельца, ~$200–400 разово).",
+  "objections": [
+    {
+      "category": "signing_policy",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:52,254,261; EIP-1014 (CREATE2); SlowMist/CertiK post-mortem $68M WBTC EVM address poisoning (May 2024); create2crunch benchmarks (~10-15 GH/s Keccak-256 on RTX 4090)",
+      "id": "N22",
+      "objection": "Подтверждение адреса в I4 и при миграции этапа 2 вводом только последних 8 символов при видимом префиксе (plan.md:52, 254) пробивается для EVM дешёвым vanity-адресом CREATE2 (T26). 8 hex-символов = 2^32 (0.3 с на 1 GPU); 4 символа префикса + 8 хвоста = 2^48 ≈ 2.81e14 хэшей Keccak-256 (~47 мин на 8×RTX 4090, ~$4); даже 6+8 = 2^56 (~$400–600). За 5–7 дней миграции этапа 2 (plan.md:254) A1/A2 читает существующие EVM-адреса из reg_withdrawal_addresses, подменяет их на CREATE2-клоны с тем же префиксом и хвостом, владелец легитимно вводит 8 символов своего реального кошелька, и за 72 ч до переключения адрес атакующего становится «зрелым» без компрометации почты. Ущерб — 10 000 USDT/24 ч (30 000 USDT за выходные, до 100% EVM-баланса мерчанта), что превышает бюджет L и нарушает L(A1/A2) = 0.",
+      "proposal": "В I4 (plan.md:52), миграции этапа 2 (plan.md:254) и открытом вопросе 1 (plan.md:261) заменить ввод последних 8 символов на ввод/вставку ПОЛНОГО адреса из кошелька владельца на странице PS. В письме и на странице PS полный адрес не показывать (только имя мерчанта, сеть, время и явное предупреждение «скопируйте полный адрес из вашего кошелька, не из портала Metapus»). PS проверяет точное 160-битное совпадение (2^160 — vanity-коллизия невозможна). При несовпадении вставленного владельцем адреса с кандидатом из reg_withdrawal_addresses/D_app PS отказывает и поднимает тревогу P1 (мгновенное обнаружение подмены D_app). Влияние: L(A1/A2/A3/A10-portal) возвращается к 0, H и C = 0, UX даже проще (copy-paste вместо ручного переписывания 8 символов).",
+      "severity": "blocker",
+      "topic": "Ввод 8-символьного хвоста в I4 и миграции этапа 2 пробивается EVM CREATE2 vanity-коллизией (T26)"
+    },
+    {
+      "category": "key_management",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:69,70,252,255,256; vault-sign-plugins/tron/internal/tron/approval.go:250,272,295; vault-sign-plugins/evm/internal/evm/approval.go:250,272,295",
+      "id": "N23",
+      "objection": "На этапе 2 план запрещает одновременное владение ключами согласований у D_app и PS (plan.md:252, 255), но не требует генерировать для PS новые Transit-ключи, к которым D_app никогда не имел доступа, а плагины сегодня проверяют только !now.Before(ExpiresAt) без проверки issued_at <= now + skew и expires_at - issued_at <= max_ttl (approval.go:250,272,295). При переключении ACL тех же ключей с D_app на PS нарушитель A1-API/A2 до момента переключения заранее подписывает через Transit пакеты уровня 1 под дайджест ожидающего бандла этапа 2 с будущими сроками действия и после переключения выводит до 3 500 USDT за первые 60 с в обход PS (T27), нарушая I1.",
+      "proposal": "1. На этапе 2 (plan.md:249-256) явно зафиксировать: PS использует свежесозданные неэкспортируемые Transit-ключи (metapus-approval-*-ps-<tenant>), на которые D_app никогда не имел ACL; бандл этапа 2 атомарно заменяет публичные ключи D_app на новые публичные ключи PS, а старые ключи D_app удаляются/отключаются. 2. В обоих плагинах (I2/I6, approval.go:250,272,295) проверять для каждого артефакта: issued_at <= now + 30 с и expires_at <= issued_at + max_ttl (15 мин для RiskAssessment/PolicyDecision/RiskApproval, 30 мин для AdminApproval, 120 ч для Intent, 10 мин для SigningAuthorization). Влияние: полностью закрывает T27 и любые отложенные подписи, L = 0, H = 0, C = 0.",
+      "severity": "blocker",
+      "topic": "Передача тех же Transit-ключей на этапе 2 и отсутствие проверки max_ttl/issued_at в плагине (T27)"
+    },
+    {
+      "category": "detection_response",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:57,94,163,168,227; vault-sign-plugins/tron/internal/tron/approval.go:86-114; vault-sign-plugins/tron/internal/backend/path_sign.go:123-126; vault-sign-plugins/evm/internal/backend/path_sign.go:123-128",
+      "id": "N24",
+      "objection": "В I9 (plan.md:57) алертер потока подписей D_audit дедуплицирует события tx/sign «по intent_digest». В рабочем режиме AML v2 (money_movement_intent.v2, approval.go:86-114) один intent_digest разбивается до 1 000 отдельных вызовов tx/sign (по строке CryptoAMLWithdrawalLine с уникальным basis_id = LineID и построчной суммой amount_minor_units). В результате: а) штатные многострочные выводы AML v2 недоучитываются в D_audit; б) A6 в рабочие часы (и A1/A2 при досрочных выплатах) подаёт строку 1 на 1 минорную единицу (0 центов) и строку 2 на 1 499.999999 USDT — D_audit засчитывает $0.00 и отбрасывает строку 2 (T28). P2-тревоги 2 500 USDT/ч и 15 000 USDT/24 ч не срабатывают вообще; ущерб A6 в рабочие часы вырастает с 3 500–7 000 до 31 500–50 000 USDT при D > 24 ч, нарушая I9.",
+      "proposal": "В I9 (plan.md:57) добавить basis_type в несекретные поля ответа tx/sign (audit-non-hmac-response-keys) и изменить ключ дедупликации в алертере D_audit с intent_digest на пару (intent_digest, basis_id) (в точности как в самих плагинах: path_sign.go:123-128; для EVM generation > 1 и reused = true уже отфильтрованы). Влияние: возвращает D(A6) ≤ 1 ч и заявленные границы 3 500–7 000 / 17 500–18 500 USDT в рабочие часы; H = 0, C = 0.",
+      "severity": "blocker",
+      "topic": "Дедупликация D_audit по intent_digest ослепляется многострочным AML v2 (T28)"
+    },
+    {
+      "category": "recovery",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:56,69,70,172,197; vault-sign-plugins/tron/internal/backend/path_sign.go:120-126; vault-sign-plugins/evm/internal/backend/path_sign.go:122-128",
+      "id": "N25",
+      "objection": "В I8 (plan.md:56) control/reconcile-and-unpause восстанавливает после перезапуска/restore только «consumed intents за максимальный TTL». Однако для AML v2 (auth.BasisType == \"CryptoAMLWithdrawalLine\") оба плагина проверяют одноразовость НЕ по intent_digest, а по ключу строки approval-source-lines/<basis_id> (EVM path_sign.go:123-125) и businessBasisStorageKey(..., \"CryptoAMLWithdrawalLine\", auth.BasisID) (TRON path_sign.go:123-126). После сбоя/отката снимка Vault и 10-минутного восстановления в пределах TTL RiskApproval (15 мин) или AdminApproval (30 мин) повторный запрос worker или A1-worker проходит проверку и подписывает уже исполненную выплату AML v2 второй раз (T30): до 3 500 USDT (уровень 1) и неограниченно (например 25 000–50 000+ USDT) для уровня 3. Нарушает I8 и L(A9) = 0.",
+      "proposal": "В I8 (plan.md:56) явно потребовать загрузку в reconcile-and-unpause из WORM D_audit (где поля intent_digest, basis_id, basis_type и authorization_id уже есть по I9/N24): 1) consumed intents (intent_digest, v1); 2) consumed source lines (basis_type + basis_id для CryptoAMLWithdrawalLine и внутренних операций); 3) consumed authorization_id и EVM replacementIntentRecord (max_generation); 4) флаг срабатывания switch-ps-standby для текущей ревизии бандла. Добавить в приёмку (этап 4, plan.md:258) тест на повтор AML v2 после restore. Влияние: восстанавливает I8 и L(A9) = 0, H = 0, C = 0.",
+      "severity": "blocker",
+      "topic": "reconcile-and-unpause не восстанавливает consumed source lines (AML v2), допуская двойную выплату после restore (T30)"
+    },
+    {
+      "category": "policy_change",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:50,76,78,129,133,136,197",
+      "id": "N26",
+      "objection": "Три сцепленных дефекта в аварийном управлении при компрометации/отказе D_ps (T29): 1) узкая роль D_owner (plan.md:78) не имеет права чтения readiness, поэтому не может получить control_epoch и control_nonce для вызова control/* без D_app или root Vault; 2) I2 (plan.md:50) перегенерирует control_nonce при каждой остановке, а у скомпрометированного D_ps есть control/pause (plan.md:76) — спам control/pause каждую секунду вращает control_nonce и срывает 30–90-секундную церемонию control/override и switch-ps-standby; 3) после switch-ps-standby старый токен vault-proxy-policy сохраняет control/pause (постоянный DoS), а восстановление резервного PS из WORM до RPO=0 (plan.md:133) переносит отравленные скомпрометированным PS «зрелые» адреса и контакты. Нарушает I6 и RTO ≤ 30 мин.",
+      "proposal": "1. Добавить чтение readiness в ACL узкой роли D_owner (plan.md:78). 2. Сделать control/pause идемпотентным при уже активной паузе и НЕ перегенерировать control_nonce на control/pause (менять control_nonce только при старте/перезапуске/unseal плагина и при успешных вызовах control/*, проверяющих assertion — это полностью сохраняет защиту от replay после отката снимка). 3. В процедуре компрометации PS (plan.md:133, 136) зафиксировать: шаг 1 — отзыв lease/AppRole основного vault-proxy-policy или блокировка CIDR основного D_ps на стороне Vault; при компрометации (в отличие от аварии) БД резервного PS восстанавливается из последней чистой точки WORM до момента компрометации t_0 (либо с полным аудитом изменений адресов и контактов после t_0), а счётчики окон и consumed — из WORM Vault до t_1. Влияние: восстанавливает I6 и RTO ≤ 30 мин без root-токена, H = 0, C = 0.",
+      "severity": "blocker",
+      "topic": "У D_owner нет readiness, а спам control/pause от D_ps вращает control_nonce и срывает аварийное переключение (T29)"
+    },
+    {
+      "category": "key_management",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:43,54,56,134,239; NIST SP 800-57 Part 1 Rev. 5 §5.2 (Key Usage Separation)",
+      "id": "N27",
+      "objection": "В v6 единственный ключ владельца (офлайн-ключ политики, plan.md:43) используется одновременно для редкого подписания офлайн-бандлов политики (1–2 раза в месяц, без жёсткого дедлайна) и для оперативных онлайн-вызовов с жёстким 5-минутным окном над in-memory control_nonce (control/reconcile-and-unpause при перезапуске Vault или отпуске согласующего, plan.md:56,134; все control/* на этапе 1, plan.md:239; override и switch-ps-standby). Выполнить air-gapped подпись и скоординировать её с согласующим за 5 минут на практике тяжело, что прямо толкает владельца держать корневой policy_public_key на рабочем онлайн-устройстве — в нарушение NIST SP 800-57 §5.2.",
+      "proposal": "Разделить в бандле два ключа D_owner: 1) policy_public_key — строго холодный/air-gapped офлайн-ключ, используется только для config/policy-bundle (и ротации ключей D_owner, без 5-минутного окна); 2) owner_control_key — passkey владельца на выделенном телефоне (зарегистрирован через enroll.<домен>, принимается плагином только с origin control.<домен>, не может подписывать config/policy-bundle и не может одобрять выплаты на approve.<домен>), используется для reconcile-and-unpause (2-я подпись), override, switch-ps-standby и control/* этапа 1 (enroll.<домен> и control.<домен> оба статические и поднимаются на этапе 1). Влияние: policy_public_key остаётся строго холодным, 5-минутный reconcile-and-unpause надёжно выполняется за 10 с, C += 1–2 выделенных телефона владельца (~$200–400 разово), H без изменений.",
+      "severity": "major",
+      "topic": "Использование холодного policy_public_key для 5-минутных онлайн-вызовов control_nonce нарушает разделение ключей"
+    },
+    {
+      "category": "signing_policy",
+      "evidence": ".agents/consensus/plans/P001-approval-signing-boundary/plan.md:50,52,57,80,127; W3C WebAuthn Level 2 §7.1",
+      "id": "N28",
+      "objection": "Четыре точечных пробела в формулировках v6: 1) в I4 (plan.md:52) не уточнено, требуется ли второй независимый канал для мерчантов > 10 000 USDT именно для подтверждения адреса/смены контакта (2FA по обоим каналам) или только как уведомление — во втором случае A10 с почтой всё равно забирает 1 500–3 000 USDT до чтения Telegram/SMS; 2) в default-deny PostgreSQL (plan.md:80) указан запрет записи, но стоит явно исключить и SELECT для worker из auth_*, sys_merchant_users, cat_merchant_api_keys, merchant_api_key_index, sys_automation_accounts (чтобы исполнитель не выдал GRANT SELECT ON ALL TABLES); 3) для статических страниц control.<домен> и enroll.<домен> (plan.md:127) не заданы заголовки X-Frame-Options: DENY / CSP frame-ancestors 'none', а в I9 — обязательная тревога P1 в D_audit на каждый вызов control/* и config/policy-bundle по ≥ 2 независимым от почтового шлюза PS каналам; 4) в I4 счётчик «> 1 запроса смены контакта по тенанту за 24 ч → заморозка» может быть забит одним скомпрометированным мерчантом A10 (DoS смен другим мерчантам), если не требовать первичной проверки/лимита на мерчанта до инкремента тенантного счётчика.",
+      "proposal": "Уточнить в I4, I9 и разделах БД/D_owner: 1) второй канал для мерчантов > 10 000 USDT обязателен именно для подтверждения нового адреса и смены контакта (коды из обоих каналов); 2) default-deny для worker явно запрещает и SELECT на auth_*, sys_merchant_users, cat_merchant_api_keys, merchant_api_key_index, sys_automation_accounts; 3) добавить X-Frame-Options: DENY и CSP frame-ancestors 'none' на control.<домен> и enroll.<домен>, и P1-тревоги D_audit на все control/* и config/policy-bundle по ≥ 2 каналам вне почтового провайдера PS; 4) перед инкрементом тенантного счётчика заморозки смены контакта проверять принадлежность/лимит по мерчанту. Влияние: снижает риск A10+email для крупных мерчантов до 0, убирает неоднозначности реализации; H = 0, C = 0.",
+      "severity": "minor",
+      "topic": "Уточнения: 2-й канал на подтверждение (>10 000 USDT), запрет SELECT worker, заголовки control.<домен> и тревоги P1 D_audit"
+    }
+  ],
+  "responses_to_lead": [
+    {
+      "argument": "Закрыто целиком в v6 (I4, plan.md:52): завершение смены контакта по таймеру убрано; требуется либо подтверждение старым контактом + код на новый + 72 ч вето, либо уровень 3 после сверки вне Metapus + 72 ч уведомления на старый; > 1 запроса/24 ч даёт P1 и заморозку; 14 дней дубли на старый контакт. (Минорное уточнение по DoS-счётчику от одного A10 вынесено в N28.)",
+      "id": "T18",
+      "position": "accept"
+    },
+    {
+      "argument": "Закрыто целиком в v6 (I4, plan.md:52): сверка контакта владельца вне Metapus и регистрация напрямую в PS (не из БД приложения) теперь обязательны и при начальной загрузке, и для каждого нового мерчанта; до регистрации все новые адреса требуют уровня 3.",
+      "id": "T19",
+      "position": "accept"
+    },
+    {
+      "argument": "Базовые механизмы T20 закрыты в v6 (I2/I6/I8: статический control.<домен> в D_owner, plugin_id, control_epoch, 128-битный in-memory control_nonce, TTL ≤ 15 мин, signed_at ≤ 5 мин, 72 ч строго по монотонному времени работы плагина через перезапуски). Однако в новой реализации control_nonce и узкой роли D_owner найдены два новых дефекта (отсутствие readiness у D_owner и ротация control_nonce от control/pause скомпрометированного D_ps) — они вынесены отдельно в T29 / N26.",
+      "id": "T20",
+      "position": "accept"
+    },
+    {
+      "argument": "Закрыто только частично. Проблема HMAC-хеширования аудита Vault решена (audit-non-hmac-response-keys и несекретные поля ответа tx/sign в I9, plan.md:57), но добавленная дедупликация в D_audit «по intent_digest» сломана для многострочного AML v2 (CryptoAMLWithdrawalLine, approval.go:86-114, path_sign.go:123-128): A6 в рабочие часы и A1/A2 (досрочные выплаты) ослепляют D_audit строкой 1 на 1 минорную единицу ($0) и строкой 2 на 1 499.999999 USDT (T28 / N24). Требуется дедупликация по (intent_digest, basis_id).",
+      "id": "T21",
+      "position": "insist"
+    },
+    {
+      "argument": "Закрыто только частично. Тупик этапа 1 после перезапуска и слепой импорт старых адресов как «зрелых» устранены (plan.md:239, 254). Но на переходе этапа 2 остаются два блокера: 1) подтверждение мигрируемых адресов вводом 8-символьного хвоста пробивается EVM CREATE2 vanity-подменой за ~$4 в 5–7-дневное окно миграции (T26 / N22); 2) plan.md:252,255 не требует генерации новых Transit-ключей PS (никогда не доступных D_app) и проверки max_ttl/issued_at в плагине, что оставляет вектор заранее подписанных пакетов уровня 1 через границу этапа 2 (T27 / N23).",
+      "id": "T22",
+      "position": "insist"
+    },
+    {
+      "argument": "Закрыто целиком в v6 (plan.md:77, 79-82): модель default-deny в PostgreSQL с реальными именами таблиц, колоночный UPDATE заявок, автоматический тест прав, ограничение частоты wallets/derive в плагине. (В N28 добавлено лишь минорное уточнение явно исключить SELECT worker из auth_* и таблиц секретов.)",
+      "id": "T23",
+      "position": "accept"
+    },
+    {
+      "argument": "Закрыто целиком в v6 (I6, plan.md:54): четыре отдельных Transit-ключа metapus-approval-*-standby-<tenant>, запрещённых в ACL основного vault-proxy-policy, CIDR-привязка и bootstrap роли у владельца, одноразовое атомарное переключение с отзывом старых ключей PS, и ограничение одиночного override только отзывом ключа (кроме последнего ключа второго согласующего) и паузой.",
+      "id": "T24",
+      "position": "accept"
+    },
+    {
+      "argument": "Закрыто целиком в v6 (plan.md:18, 52, 163, 173, 226-227): созревание на 73-м часу и риск полного баланса мерчанта при захвате портала и почты честно отражены, добавлен второй канал для крупных мерчантов (> 10 000 USDT), формулы досрочных выплат (31 500 USDT в рабочий день и 3·Σ max(3 000, 1.2·p95) в выходные) исправлены. (Минорное уточнение про 2FA на подтверждение по второму каналу — в N28.)",
+      "id": "T25",
+      "position": "accept"
+    }
+  ],
+  "summary": "Версия v6 закрыла большую часть замечаний раунда 2 (T18–T20, T23–T25) и вышла на очень сильную архитектуру с хорошим балансом человеческого контроля (H = 6–11 действий/день). Однако аудит новых механизмов v5–v6 и кода плагинов выявил 5 конкретных блокеров: (1) ввод 8-символьного хвоста адреса в I4 и при 5–7-дневной миграции этапа 2 пробивается на EVM за ~$4 через CREATE2 vanity-адрес (T26 → до 10 000 USDT/24 ч и 30 000 USDT за выходные для A1/A2 без захвата почты); (2) переход этапа 2 не требует новых Transit-ключей PS и проверки max_ttl/issued_at в плагине (T27 → заранее подписанные пакеты на 3 500 USDT в обход PS); (3) дедупликация D_audit по intent_digest ослепляется многострочным AML v2 (T28 → A6 в рабочие часы выносит 31 500–50 000 USDT с $0 в счётчике D_audit); (4) reconcile-and-unpause не восстанавливает approval-source-lines/<basis_id> для AML v2, допуская двойную выплату после restore (T30); (5) у D_owner нет readiness, а спам control/pause со стороны D_ps вращает control_nonce и блокирует override/switch-ps-standby без root (T29). Все 5 блокеров правятся локально без роста H и стоимости; после их закрытия план готов к согласованию.",
+  "verdict": "disagree"
+}
