@@ -207,7 +207,15 @@ func requiredTenantID(ctx context.Context) (string, error) {
 	return tenantID, nil
 }
 
+// MoneyMovementIntentMatches reports whether the frozen intent still
+// describes the current document: the same money, destination and source,
+// and for money_movement_intent.v2 the same risk class, explicit risk
+// acceptance and exact source lines.
 func MoneyMovementIntentMatches(frozen, current crypto.MoneyMovementIntent) bool {
+	if frozen.SchemaVersion != current.SchemaVersion || frozen.RiskClass != current.RiskClass ||
+		frozen.RiskAccepted != current.RiskAccepted || !slices.EqualFunc(frozen.SourceLines, current.SourceLines, sameSourceLine) {
+		return false
+	}
 	if frozen.TenantID != current.TenantID || frozen.Purpose != current.Purpose ||
 		frozen.BasisType != current.BasisType || frozen.BasisID != current.BasisID ||
 		frozen.NetworkCode != current.NetworkCode || frozen.TokenID != current.TokenID ||
@@ -221,6 +229,12 @@ func MoneyMovementIntentMatches(frozen, current crypto.MoneyMovementIntent) bool
 		return frozen.MerchantID == nil && current.MerchantID == nil
 	}
 	return *frozen.MerchantID == *current.MerchantID
+}
+
+func sameSourceLine(a, b crypto.MoneyMovementSourceLine) bool {
+	return a.LineID == b.LineID && a.WalletID == b.WalletID && a.SourceAddress == b.SourceAddress &&
+		a.SourceVaultKeyID == b.SourceVaultKeyID && a.AmountMinorUnits.Equal(b.AmountMinorUnits) &&
+		a.RiskRevision == b.RiskRevision && a.ScopeVersion == b.ScopeVersion && a.EvidenceHash == b.EvidenceHash
 }
 
 func MoneyMovementApprovalActionCode(intentDigest string) string {

@@ -379,9 +379,46 @@ POST /v1/tron/tenants/<tenant-id>/config/policy-bundle   {"bundle_jws": "<JWS>"}
 обязателен, в `merchant_custody_required_networks`, и worker не стартует, пока
 custody там не включён. Mainnet для TRON — `tron_mainnet`.
 
+## Роли процессов
+
+С P001 S5 у каждой роли свой процесс, свой Vault Proxy и своя AppRole. Ни один
+процесс не держит одновременно ключи согласований и путь подписи транзакций.
+
+| Процесс | `CRYPTO_WORKER_ROLE` | Proxy и политика | Что может |
+|---|---|---|---|
+| API (`metapus-app`) | — | `proxy-api.hcl`, `api-policy.hcl.template` | ключи согласований (на этапе 2 — только intent), запись секретов вебхуков |
+| подписант согласований (`metapus-approval-signer`) | `approval-signer` | тот же Proxy API | подписывает intent и артефакты согласования; без `tx/sign` |
+| worker (`metapus-worker`) | `processing` (по умолчанию) | `proxy-test.hcl`, `worker-policy.hcl.template` | ключ авторизации, `tx/sign`, readiness, чтение секретов вебхуков; без ключей согласований и `wallets/derive` |
+| пул кошельков (`metapus-wallet-pool`) | `wallet-pool` | `proxy-aml-control.hcl`, `aml-control-policy.hcl.template` | `wallets/derive` и custody; без Transit и `tx/sign` |
+
+`deployments/vault-test/verify-role-acl.sh` проверяет каждую роль: на чужих
+путях Vault отвечает 403. В compose
+(`single-tenant-deployment/docker-compose.yml`) Proxy API подключается
+переменной `VAULT_API_ADDR`, Proxy aml-control — `VAULT_AML_ADDR`. Worker не
+делит сеть с API: Postgres доступен ему через отдельную сеть `worker-net`.
+Тестовый стенд использует один Proxy для всех ролей.
+
+**PostgreSQL.** Worker подключается собственной ролью `metapus_worker`.
+После каждой миграции владелец таблиц применяет
+`deployments/postgres/worker-role-tenant.sql` в каждой базе тенанта и
+`worker-role-meta.sql` в мета-базе. Роль:
+- не читает `auth_*`, пользователей и API-ключи мерчантов, учётные данные
+  автоматизации;
+- только читает адреса вывода и возврата, токены, сети, мерчантов,
+  RPC-эндпоинты и задания подписи;
+- в заявках на вывод и выводах казначейства меняет только статус и
+  settlement-колонки;
+- в мета-базе не видит `merchant_api_key_index`.
+
+`TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch` проверяет каждый
+запрет. Перед включением роли в production прогоните сценарии worker под ней:
+части worker, которые читают пользователей (например, уведомления автоматизации),
+потребуют переноса в API.
+
 ## Worker policy и AppRole
 
-Отрендерите `deployments/vault-test/worker-policy.hcl.template` отдельно для
+Отрендерите `deployments/vault-test/worker-policy.hcl.template` (и так же
+`api-policy.hcl.template`, `aml-control-policy.hcl.template`) отдельно для
 каждого явно включённого tenant, затем объедините точные пути в одну policy.
 Wildcard вместо tenant UUID запрещён.
 

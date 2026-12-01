@@ -55,6 +55,13 @@ func TestMoneyMovementIntentMatchesEveryEconomicField(t *testing.T) {
 		"address id": func(v *crypto.MoneyMovementIntent) { v.AddressID = id.New() },
 		"source":     func(v *crypto.MoneyMovementIntent) { v.SourceAddress = "0x6666666666666666666666666666666666666666" },
 		"vault key":  func(v *crypto.MoneyMovementIntent) { v.SourceVaultKeyID = "vault-key-b" },
+		// money_movement_intent.v2: the AML risk contract is economic too.
+		"schema":        func(v *crypto.MoneyMovementIntent) { v.SchemaVersion = crypto.MoneyMovementIntentV2 },
+		"risk class":    func(v *crypto.MoneyMovementIntent) { v.RiskClass = "high" },
+		"risk accepted": func(v *crypto.MoneyMovementIntent) { v.RiskAccepted = true },
+		"source lines": func(v *crypto.MoneyMovementIntent) {
+			v.SourceLines = []crypto.MoneyMovementSourceLine{{LineID: id.New(), AmountMinorUnits: types.NewRawAmountFromInt64(1)}}
+		},
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {

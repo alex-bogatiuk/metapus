@@ -89,6 +89,7 @@ services:
       - pgdata:/var/lib/postgresql/data
     networks:
       - metapus-net
+      - worker-net
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U metapus -d tenants"]
       interval: 5s
@@ -136,6 +137,7 @@ services:
       vault-control:
         ipv4_address: ${VAULT_PROXY_CONTROL_IP:-172.30.251.10}
       vault-worker:
+      vault-api:
 
   # --- One-time init (tenant CLI with shell) ---
   # Usage: docker compose --profile init run --rm init init-meta
@@ -199,7 +201,9 @@ services:
       TENANT_DB_HOST: postgres
       AUTOMATION_ENCRYPTION_KEY: ${AUTOMATION_ENCRYPTION_KEY:-}
       CRYPTO_RPC_DNS_TLS_SERVER: ${CRYPTO_RPC_DNS_TLS_SERVER:-}
-      VAULT_ADDR: ${VAULT_ADDR:-http://vault-proxy:8100}
+      # P001 S5: the API has its own Vault Proxy and AppRole (approval keys,
+      # webhook secrets). With the built-in test Vault all roles share one proxy.
+      VAULT_ADDR: ${VAULT_API_ADDR:-http://vault-proxy:8100}
       CRYPTO_TRANSIT_MOUNT: ${CRYPTO_TRANSIT_MOUNT:-transit}
       CRYPTO_APPROVAL_POLICY_PUBLIC_KEY: ${CRYPTO_APPROVAL_POLICY_PUBLIC_KEY:-}
       CRYPTO_APPROVAL_POLICY_BUNDLE_JWS: ${CRYPTO_APPROVAL_POLICY_BUNDLE_JWS:-}
@@ -210,7 +214,7 @@ services:
       metapus-net:
         aliases:
           - metapus-app
-      vault-worker:
+      vault-api:
     healthcheck:
       test: ["CMD", "./healthcheck", "http://localhost:8080/health/live"]
       interval: 10s
@@ -251,8 +255,34 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - ${CRYPTO_CHAIN_CONFIG_FILE_HOST:-../deployments/crypto/chains.example.json}:/run/metapus/crypto/chains.json:ro
+    # The processing worker shares no network with the API (P001 I1).
     networks:
+      - worker-net
+      - vault-worker
+
+  # --- Approval signer: signs intents and approval artifacts with the API's
+  # Vault Proxy; the processing worker holds no approval keys (P001 S5). ---
+  metapus-approval-signer:
+    extends:
+      service: metapus-worker
+    environment:
+      CRYPTO_WORKER_ROLE: approval-signer
+      VAULT_ADDR: ${VAULT_API_ADDR:-http://vault-proxy:8100}
+      CRYPTO_APPROVAL_POLICY_BUNDLE_JWS: ${CRYPTO_APPROVAL_POLICY_BUNDLE_JWS:-}
+    networks: !override
       - metapus-net
+      - vault-api
+
+  # --- Wallet pool: derives pool wallets through the aml-control Vault Proxy,
+  # which has wallets/derive but no signing (P001 S5). ---
+  metapus-wallet-pool:
+    extends:
+      service: metapus-worker
+    environment:
+      CRYPTO_WORKER_ROLE: wallet-pool
+      VAULT_ADDR: ${VAULT_AML_ADDR:-http://vault-proxy:8100}
+    networks: !override
+      - worker-net
       - vault-worker
 
   # --- Frontend (Next.js) ---
@@ -288,6 +318,11 @@ networks:
   vault-worker:
     driver: bridge
     internal: true
+  vault-api:
+    driver: bridge
+    internal: true
+  worker-net:
+    driver: bridge
 
 volumes:
   ingestion-monitor-data:

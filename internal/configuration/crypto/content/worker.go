@@ -98,6 +98,10 @@ func validateProductionVaultEnvironment(getenv func(string) string) error {
 type workerSettings struct {
 	resources  resourceSettings
 	processing bool
+	// role is CRYPTO_WORKER_ROLE (P001 S5): processing (default),
+	// approval-signer or wallet-pool. Each role is its own process with its
+	// own Vault Proxy.
+	role string
 }
 
 // setting reads key, or the file key_FILE names, with a fallback.
@@ -122,6 +126,7 @@ func loadWorkerSettings(getenv func(string) string) (workerSettings, error) {
 		"CRYPTO_INTENT_SIGNING_PUBLIC_KEY", "CRYPTO_RISK_ASSESSMENT_SIGNING_PUBLIC_KEY", "CRYPTO_POLICY_DECISION_SIGNING_PUBLIC_KEY",
 		"CRYPTO_ADMIN_APPROVAL_SIGNING_PUBLIC_KEY", "CRYPTO_RISK_APPROVAL_SIGNING_PUBLIC_KEY",
 		"CRYPTO_APPROVAL_POLICY_BUNDLE_JWS", "CRYPTO_APPROVAL_POLICY_BUNDLES_JWS", "WEBHOOK_SECRET_KV_MOUNT", "CRYPTO_PROCESSING_ENABLED",
+		"CRYPTO_WORKER_ROLE",
 	} {
 		if _, err := secretfile.Get(key, ""); err != nil {
 			return workerSettings{}, fmt.Errorf("invalid configuration for %s: %w", key, err)
@@ -130,6 +135,12 @@ func loadWorkerSettings(getenv func(string) string) (workerSettings, error) {
 	settings.processing, err = strconv.ParseBool(settings.setting("CRYPTO_PROCESSING_ENABLED", "false"))
 	if err != nil {
 		return workerSettings{}, fmt.Errorf("invalid CRYPTO_PROCESSING_ENABLED: %w", err)
+	}
+	settings.role = strings.TrimSpace(settings.setting("CRYPTO_WORKER_ROLE", crypto_worker.RoleProcessing))
+	switch settings.role {
+	case crypto_worker.RoleProcessing, crypto_worker.RoleApprovalSigner, crypto_worker.RoleWalletPool:
+	default:
+		return workerSettings{}, fmt.Errorf("invalid CRYPTO_WORKER_ROLE %q: use processing, approval-signer or wallet-pool", settings.role)
 	}
 	return settings, nil
 }
@@ -160,6 +171,16 @@ func (cryptoConfiguration) Worker(_ context.Context, env configuration.WorkerEnv
 	log := env.Logger
 
 	return configuration.Worker{Tenant: func(_ context.Context, tenantEnv configuration.TenantEnv) (configuration.TenantWorker, error) {
+		if settings.role != crypto_worker.RoleProcessing {
+			// The approval signer and the wallet pool run nothing else: no
+			// outbox, no webhooks, only their one component.
+			return configuration.TenantWorker{CheckSchema: checkWorkerSchema, Components: []configuration.Component{{
+				Name: "crypto_" + settings.role, Supervised: true,
+				Run: func(ctx context.Context, ready func(bool)) error {
+					return settings.processor(tenantEnv, ready, log).Start(ctx)
+				},
+			}}}, nil
+		}
 		merchantWebhookRepo := crypto_repo.NewMerchantWebhookRepo()
 		merchantWebhooks := crypto_worker.NewMerchantWebhookHandler(
 			webhook.NewDispatcher(), crypto_repo.NewWebhookDeliveryRepo(), merchantWebhookRepo, webhookSecrets,
@@ -219,6 +240,7 @@ func (p *cryptoProcessor) Start(ctx context.Context) error {
 		return err
 	}
 	return crypto_worker.NewCryptoProcessor(crypto_worker.CryptoProcessorConfig{
+		Role:                           s.role,
 		Ready:                          p.ready,
 		AppEnv:                         appEnv,
 		DriverRegistryBuilder:          driverBuilder,

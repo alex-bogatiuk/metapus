@@ -63,7 +63,26 @@ const (
 )
 
 // CryptoProcessorConfig holds configuration for the crypto processor.
+// Worker roles (P001 S5). Each role runs in its own process with its own
+// Vault Proxy and AppRole, so no process holds both the approval keys and
+// the transaction signing path, and the processing worker cannot derive
+// wallets.
+const (
+	// RoleProcessing watches chains, builds and signs authorizations and
+	// transactions. It holds no approval keys and no wallets/derive.
+	RoleProcessing = "processing"
+	// RoleApprovalSigner signs money movement intents and approval artifacts
+	// with the API's Vault Proxy. It never touches tx/sign.
+	RoleApprovalSigner = "approval-signer"
+	// RoleWalletPool derives pool wallets through the aml-control Proxy. It
+	// never signs.
+	RoleWalletPool = "wallet-pool"
+)
+
 type CryptoProcessorConfig struct {
+	// Role selects what this process runs; empty means RoleProcessing.
+	Role string
+
 	// Ready reports successful initialization and subsequent shutdown.
 	Ready func(bool)
 
@@ -376,6 +395,13 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 		p.cfg.Ready(false)
 		defer p.cfg.Ready(false)
 	}
+	if p.cfg.Role == RoleApprovalSigner {
+		if p.cfg.Ready != nil {
+			p.cfg.Ready(true)
+		}
+		p.runApprovalSigningLoop(ctx)
+		return parentCtx.Err()
+	}
 	// Only watched networks are read. Starting or stopping watching restarts
 	// the attempt instead of waiting for a worker restart.
 	initialNetworkSet, _ := p.loadNetworkSetSignature(ctx)
@@ -408,10 +434,18 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 		}
 		p.log.Info("no active blockchain networks found, crypto processing idle")
 		var maintenance sync.WaitGroup
-		maintenance.Go(func() { p.runApprovalSigningLoop(ctx) })
 		maintenance.Go(func() { p.runInvoiceReconciliationLoop(ctx) })
 		p.runExpirationLoop(ctx)
 		maintenance.Wait()
+		return attemptResult(parentCtx.Err())
+	}
+	if p.cfg.Role == RoleWalletPool {
+		// Derivation only: this process talks to the aml-control Proxy, which
+		// has wallets/derive and custody but no Transit and no tx/sign.
+		if p.cfg.Ready != nil {
+			p.cfg.Ready(true)
+		}
+		NewWalletPoolController(p.walletPoolRepo, p.drivers, p.RunWalletBalanceReconciliation, p.workerID, p.recorder, p.log).runLoop(ctx)
 		return attemptResult(parentCtx.Err())
 	}
 	var watcherWg sync.WaitGroup
@@ -499,9 +533,6 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 		p.runChainObservationLoop(ctx)
 	})
 	consumerWg.Go(func() {
-		p.runApprovalSigningLoop(ctx)
-	})
-	consumerWg.Go(func() {
 		p.runInvoiceReconciliationLoop(ctx)
 	})
 
@@ -547,17 +578,6 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 	// Outbound execution is fail-safe: disabled unless Vault signing is configured.
 	if p.drivers != nil && p.familySigners != nil && p.familySigners.Len() > 0 && p.authorizations != nil && p.cfg.TenantID != "" {
 		p.mustValidateOutboundDependencies()
-		walletPoolController := NewWalletPoolController(
-			p.walletPoolRepo,
-			p.drivers,
-			p.RunWalletBalanceReconciliation,
-			p.workerID,
-			p.recorder,
-			p.log,
-		)
-		consumerWg.Go(func() {
-			walletPoolController.runLoop(ctx)
-		})
 
 		accountActivationExecutor := NewAccountActivationExecutor(
 			p.drivers,

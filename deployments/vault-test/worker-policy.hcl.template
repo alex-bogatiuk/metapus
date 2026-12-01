@@ -1,5 +1,7 @@
-# Отрендерите TENANT_ID отдельно для каждого явно включённого tenant.
-# Wildcard в production запрещён.
+# Processing worker (P001 S5). Render TENANT_ID separately for each enabled
+# tenant; a wildcard is forbidden in production.
+# No approval keys, no wallets/derive: approval artifacts come from the API
+# role (api-policy.hcl.template), wallets from aml-control.
 path "auth/token/renew-self" {
   capabilities = ["update"]
 }
@@ -12,19 +14,10 @@ path "transit/sign/metapus-signing-auth-TENANT_ID" {
   capabilities = ["update"]
 }
 
-path "transit/keys/metapus-approval-intent-TENANT_ID" { capabilities = ["read"] }
-path "transit/sign/metapus-approval-intent-TENANT_ID" { capabilities = ["update"] }
-path "transit/keys/metapus-approval-risk-assessment-TENANT_ID" { capabilities = ["read"] }
-path "transit/sign/metapus-approval-risk-assessment-TENANT_ID" { capabilities = ["update"] }
-path "transit/keys/metapus-approval-policy-decision-TENANT_ID" { capabilities = ["read"] }
-path "transit/sign/metapus-approval-policy-decision-TENANT_ID" { capabilities = ["update"] }
-path "transit/keys/metapus-approval-admin-approval-TENANT_ID" { capabilities = ["read"] }
-path "transit/sign/metapus-approval-admin-approval-TENANT_ID" { capabilities = ["update"] }
-path "transit/keys/metapus-approval-risk-approval-TENANT_ID" { capabilities = ["read"] }
-path "transit/sign/metapus-approval-risk-approval-TENANT_ID" { capabilities = ["update"] }
-
+# Webhook secrets: the API writes them, the worker reads them to sign
+# deliveries and removes retired ones.
 path "secret/data/merchant-webhooks/*" {
-  capabilities = ["create", "read", "update"]
+  capabilities = ["read"]
 }
 
 path "secret/metadata/merchant-webhooks/*" {
@@ -35,20 +28,12 @@ path "tron/tenants/TENANT_ID/config/readiness" {
   capabilities = ["read"]
 }
 
-path "tron/tenants/TENANT_ID/wallets/derive" {
-  capabilities = ["update"]
-}
-
 path "tron/tenants/TENANT_ID/tx/sign" {
   capabilities = ["update"]
 }
 
 path "evm/tenants/TENANT_ID/config/readiness" {
   capabilities = ["read"]
-}
-
-path "evm/tenants/TENANT_ID/wallets/derive" {
-  capabilities = ["update"]
 }
 
 path "evm/tenants/TENANT_ID/tx/sign" {

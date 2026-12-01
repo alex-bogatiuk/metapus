@@ -1,0 +1,11 @@
+# aml-control (P001 S5): wallet derivation and custody binding for the
+# wallet pool and the AML pool controller. Render TENANT_ID for each tenant.
+# No Transit, no tx/sign. The plugins rate-limit wallets/derive.
+path "auth/token/renew-self" { capabilities = ["update"] }
+
+path "tron/tenants/TENANT_ID/config/readiness" { capabilities = ["read"] }
+path "tron/tenants/TENANT_ID/wallets/derive" { capabilities = ["update"] }
+path "tron/tenants/TENANT_ID/wallets/custody" { capabilities = ["update", "read"] }
+path "evm/tenants/TENANT_ID/config/readiness" { capabilities = ["read"] }
+path "evm/tenants/TENANT_ID/wallets/derive" { capabilities = ["update"] }
+path "evm/tenants/TENANT_ID/wallets/custody" { capabilities = ["update", "read"] }

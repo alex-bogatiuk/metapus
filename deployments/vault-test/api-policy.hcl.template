@@ -1,0 +1,20 @@
+# API and approval signer (P001 S5): the API's own Vault Proxy and AppRole.
+# Render TENANT_ID for each tenant. Stage 1 keeps every approval key here;
+# stage 2 moves the four policy-server keys to vault-proxy-policy and leaves
+# only the intent key. No authorization key, no tx/sign, no wallets/derive.
+path "auth/token/renew-self" { capabilities = ["update"] }
+
+path "transit/keys/metapus-approval-intent-TENANT_ID" { capabilities = ["read"] }
+path "transit/sign/metapus-approval-intent-TENANT_ID" { capabilities = ["update"] }
+path "transit/keys/metapus-approval-risk-assessment-TENANT_ID" { capabilities = ["read"] }
+path "transit/sign/metapus-approval-risk-assessment-TENANT_ID" { capabilities = ["update"] }
+path "transit/keys/metapus-approval-policy-decision-TENANT_ID" { capabilities = ["read"] }
+path "transit/sign/metapus-approval-policy-decision-TENANT_ID" { capabilities = ["update"] }
+path "transit/keys/metapus-approval-admin-approval-TENANT_ID" { capabilities = ["read"] }
+path "transit/sign/metapus-approval-admin-approval-TENANT_ID" { capabilities = ["update"] }
+path "transit/keys/metapus-approval-risk-approval-TENANT_ID" { capabilities = ["read"] }
+path "transit/sign/metapus-approval-risk-approval-TENANT_ID" { capabilities = ["update"] }
+
+path "secret/data/merchant-webhooks/*" { capabilities = ["create", "read", "update"] }
+# The API removes a secret it has just written when saving the endpoint fails.
+path "secret/metadata/merchant-webhooks/*" { capabilities = ["delete"] }
