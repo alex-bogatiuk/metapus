@@ -28,16 +28,16 @@ func TestTenantWalletDeriveIsHDAndIdempotent(t *testing.T) {
 	keys, seed := configureTenant(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001")
 	require.NotEmpty(t, keys.authPub)
 
-	first := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/0")
-	second := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/0")
-	otherIndex := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/1")
+	first := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/0")
+	second := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/0")
+	otherIndex := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/1")
 
 	expected, err := tron.DeriveWalletFromSeed(seed, "m/44'/195'/0'/0/0")
 	require.NoError(t, err)
 	assert.Equal(t, expected.Address, first["address"])
 	assert.Equal(t, first, second)
 	assert.NotEqual(t, first["address"], otherIndex["address"])
-	assert.Equal(t, "00000000-0000-0000-0000-000000000001/tron_mainnet/m/44'/195'/0'/0/0", first["vault_key_id"])
+	assert.Equal(t, "00000000-0000-0000-0000-000000000001/tron_nile/m/44'/195'/0'/0/0", first["vault_key_id"])
 }
 
 func TestConfigRejectsLegacySinglePublicKey(t *testing.T) {
@@ -115,7 +115,7 @@ func TestSignRejectsTenantPathMismatch(t *testing.T) {
 
 	source := mustGenerateWallet(t)
 	destination := mustGenerateWallet(t)
-	auth := testAuthorization("auth-tenant-mismatch", "00000000-0000-0000-0000-000000000001", source.Address, destination.Address, "00000000-0000-0000-0000-000000000001/tron_mainnet/m/44'/195'/0'/0/0", 1_000_000, time.Now().UTC().Add(10*time.Minute))
+	auth := testAuthorization("auth-tenant-mismatch", "00000000-0000-0000-0000-000000000001", source.Address, destination.Address, "00000000-0000-0000-0000-000000000001/tron_nile/m/44'/195'/0'/0/0", 1_000_000, time.Now().UTC().Add(10*time.Minute))
 	unsigned := makeNativeUnsignedTx(t, source.Address, destination.Address, auth.AmountMinorUnits, time.Now().UTC().Add(5*time.Minute))
 	bindBackendFingerprint(t, &auth, unsigned)
 
@@ -138,7 +138,7 @@ func TestSignIdempotencyRejectsDifferentTxID(t *testing.T) {
 	b, storage := testBackend(t, ctx)
 	keys, _ := configureTenant(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001")
 
-	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/7")
+	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/7")
 	destination := mustGenerateWallet(t)
 	now := time.Now().UTC()
 	amount := int64(1_000_000)
@@ -163,7 +163,7 @@ func TestSignConcurrentDifferentTxIDOnlyOneWins(t *testing.T) {
 	b, storage := testBackend(t, ctx)
 	keys, _ := configureTenant(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001")
 
-	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/8")
+	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/8")
 	destination := mustGenerateWallet(t)
 	now := time.Now().UTC()
 	amount := int64(1_000_000)
@@ -206,7 +206,7 @@ func TestSignExactRetryReturnsStoredTransaction(t *testing.T) {
 	ctx := context.Background()
 	b, storage := testBackend(t, ctx)
 	keys, _ := configureTenant(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001")
-	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/12")
+	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/12")
 	destination := mustGenerateWallet(t)
 	now := time.Now().UTC()
 	auth := testAuthorization("auth-exact-retry", "00000000-0000-0000-0000-000000000001", source["address"], destination.Address, source["vault_key_id"], 1_000_000, now.Add(10*time.Minute))
@@ -236,7 +236,7 @@ func TestApprovalIntentCannotBeReusedWithNewAuthorization(t *testing.T) {
 	ctx := context.Background()
 	b, storage := testBackend(t, ctx)
 	keys, _ := configureTenant(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001")
-	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/13")
+	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/13")
 	destination := mustGenerateWallet(t)
 	now := time.Now().UTC()
 	auth := testAuthorization("auth-original", "00000000-0000-0000-0000-000000000001", source["address"], destination.Address, source["vault_key_id"], 1_000_000, now.Add(10*time.Minute))
@@ -256,7 +256,7 @@ func TestSignRejectsAuthorizationKIDOutsideKeyring(t *testing.T) {
 	ctx := context.Background()
 	b, storage := testBackend(t, ctx)
 	keys, _ := configureTenant(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001")
-	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/14")
+	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/14")
 	destination := mustGenerateWallet(t)
 	now := time.Now().UTC()
 	auth := testAuthorization("auth-unknown-kid", "00000000-0000-0000-0000-000000000001", source["address"], destination.Address, source["vault_key_id"], 1_000_000, now.Add(10*time.Minute))
@@ -272,9 +272,9 @@ func TestSweepRequiresAllowlistedDerivedTenantDestination(t *testing.T) {
 	ctx := context.Background()
 	b, storage := testBackend(t, ctx)
 	keys, _ := configureTenant(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001")
-	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/15")
-	destination := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/16")
-	configureSweepDestinations(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", []string{destination["address"]})
+	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/15")
+	destination := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/16")
+	configureSweepDestinations(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", []string{destination["address"]})
 	now := time.Now().UTC()
 	auth := testAuthorization("auth-sweep", "00000000-0000-0000-0000-000000000001", source["address"], destination["address"], source["vault_key_id"], 1_000_000, now.Add(10*time.Minute))
 	auth.Purpose = "sweep"
@@ -285,8 +285,8 @@ func TestSweepRequiresAllowlistedDerivedTenantDestination(t *testing.T) {
 	bindBackendFingerprint(t, &auth, unsigned)
 	allowed := signTx(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", signAuthorization(t, auth, keys.authPriv), tron.ApprovalBundle{}, unsigned)
 	require.False(t, allowed.IsError(), allowed.Error())
-	replacement := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/18")
-	configureSweepDestinations(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", []string{replacement["address"]})
+	replacement := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/18")
+	configureSweepDestinations(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", []string{replacement["address"]})
 	revokedRetry := signTx(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", signAuthorization(t, auth, keys.authPriv), tron.ApprovalBundle{}, unsigned)
 	require.True(t, revokedRetry.IsError())
 	assert.Contains(t, revokedRetry.Error().Error(), "sweep policy denied")
@@ -302,9 +302,9 @@ func TestSweepRequiresAllowlistedDerivedTenantDestination(t *testing.T) {
 	assert.Contains(t, denied.Error().Error(), "sweep policy denied")
 
 	configureTenant(t, ctx, b, storage, "00000000-0000-0000-0000-000000000002")
-	otherTenant := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000002", "tron_mainnet", "m/44'/195'/0'/0/17")
+	otherTenant := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000002", "tron_nile", "m/44'/195'/0'/0/17")
 	resp, err := b.HandleRequest(ctx, &logical.Request{Operation: logical.UpdateOperation, Path: "tenants/00000000-0000-0000-0000-000000000001/config/sweep-destinations", Storage: storage, Data: map[string]any{
-		"schema_version": sweepDestinationsSchemaV1, "version": "v2", "destinations": map[string]any{"tron_mainnet": []string{otherTenant["address"]}},
+		"schema_version": sweepDestinationsSchemaV1, "version": "v2", "destinations": map[string]any{"tron_nile": []string{otherTenant["address"]}},
 	}})
 	require.NoError(t, err)
 	require.True(t, resp.IsError())
@@ -316,9 +316,9 @@ func TestNativeFundingRequiresManagedDestinationInSameTenantAndNetwork(t *testin
 	b, storage := testBackend(t, ctx)
 	keys, _ := configureTenant(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001")
 	configureTenant(t, ctx, b, storage, "00000000-0000-0000-0000-000000000002")
-	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/21")
-	managed := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/22")
-	foreign := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000002", "tron_mainnet", "m/44'/195'/0'/0/23")
+	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/21")
+	managed := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/22")
+	foreign := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000002", "tron_nile", "m/44'/195'/0'/0/23")
 	external := mustGenerateWallet(t)
 	now := time.Now().UTC()
 
@@ -504,7 +504,7 @@ func TestSignRejectsIncompleteUnsignedEnvelope(t *testing.T) {
 	b, storage := testBackend(t, ctx)
 	keys, _ := configureTenant(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001")
 
-	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_mainnet", "m/44'/195'/0'/0/9")
+	source := deriveWallet(t, ctx, b, storage, "00000000-0000-0000-0000-000000000001", "tron_nile", "m/44'/195'/0'/0/9")
 	destination := mustGenerateWallet(t)
 	now := time.Now().UTC()
 	auth := testAuthorization("auth-incomplete-envelope", "00000000-0000-0000-0000-000000000001", source["address"], destination.Address, source["vault_key_id"], 1_000_000, now.Add(10*time.Minute))
@@ -544,9 +544,9 @@ func testAuthorization(authID, tenantID, source, destination, vaultKeyID string,
 		MerchantID:         &merchantID,
 		Purpose:            "withdrawal",
 		NetworkID:          "00000000-0000-0000-0000-000000000010",
-		NetworkCode:        "TRON-MAINNET",
+		NetworkCode:        "TRON-NILE",
 		ChainFamily:        "tron",
-		NetworkIdentifier:  "mainnet",
+		NetworkIdentifier:  "nile",
 		SourceAddress:      source,
 		FeePayerAddress:    source,
 		VaultKeyID:         vaultKeyID,
@@ -558,6 +558,7 @@ func testAuthorization(authID, tenantID, source, destination, vaultKeyID string,
 		BasisID:            authID + "-basis",
 		Attempt:            1,
 		Generation:         1,
+		IssuedAt:           expiresAt.Add(-tron.MaxAuthorizationTTL),
 		ExpiresAt:          expiresAt,
 		PolicyVersion:      tron.SigningAuthorizationPolicyVersion,
 	}
@@ -630,15 +631,26 @@ func approvalBundleRequestData(t *testing.T, bundle tron.ApprovalBundle) map[str
 
 func attachBackendApprovalBundle(t *testing.T, auth *tron.SigningAuthorization, keys backendSigningKeys, now time.Time) tron.ApprovalBundle {
 	t.Helper()
-	policy := tron.ApprovalPolicyBundle{
+	return attachBackendApprovalBundleWithPolicy(t, auth, keys, now, testApprovalPolicyJWS(t, auth.TenantID, keys.policyPriv, now))
+}
+
+func testApprovalPolicyJWS(t *testing.T, tenantID string, policyPriv ed25519.PrivateKey, now time.Time) string {
+	t.Helper()
+	return signBackendPayload(t, tron.ApprovalPolicyBundle{
 		SchemaVersion:             "approval_policy.v1",
 		PolicyVersion:             "money-movement-v1.0",
-		TenantID:                  auth.TenantID,
+		TenantID:                  tenantID,
 		DefaultRequiredPrincipals: []tron.ApprovalPrincipal{tron.ApprovalPrincipalRisk},
 		EffectiveFrom:             now.Add(-time.Hour),
 		ExpiresAt:                 now.Add(time.Hour),
-	}
-	policyJWS := signBackendPayload(t, policy, keys.policyPriv)
+	}, policyPriv)
+}
+
+// attachBackendApprovalBundleWithPolicy builds the approval chain around a
+// given approval policy JWS, so it can match the one in a policy bundle.
+func attachBackendApprovalBundleWithPolicy(t *testing.T, auth *tron.SigningAuthorization, keys backendSigningKeys, now time.Time, policyJWS string) tron.ApprovalBundle {
+	t.Helper()
+	policy := tron.ApprovalPolicyBundle{PolicyVersion: "money-movement-v1.0"}
 	policyDigest := backendJWSPayloadDigest(t, policyJWS)
 	intent := tron.MoneyMovementIntent{
 		SchemaVersion:      "money_movement_intent.v1",
@@ -657,6 +669,7 @@ func attachBackendApprovalBundle(t *testing.T, auth *tron.SigningAuthorization, 
 		AddressID:          "address-1",
 		PolicyVersion:      policy.PolicyVersion,
 		PolicyDigest:       policyDigest,
+		IssuedAt:           now,
 		ExpiresAt:          auth.ExpiresAt,
 	}
 	intentJWS := signBackendPayload(t, intent, keys.intentPriv)
@@ -669,7 +682,7 @@ func attachBackendApprovalBundle(t *testing.T, auth *tron.SigningAuthorization, 
 		RiskScore:     1,
 		Signals:       []string{"test"},
 		AssessedAt:    now,
-		ExpiresAt:     now.Add(time.Hour),
+		ExpiresAt:     now.Add(15 * time.Minute),
 	}
 	riskJWS := signBackendPayload(t, risk, keys.riskPriv)
 	riskDigest := backendJWSPayloadDigest(t, riskJWS)
@@ -681,7 +694,7 @@ func attachBackendApprovalBundle(t *testing.T, auth *tron.SigningAuthorization, 
 		PolicyDigest:       policyDigest,
 		RequiredPrincipals: []tron.ApprovalPrincipal{tron.ApprovalPrincipalRisk},
 		DecidedAt:          now,
-		ExpiresAt:          now.Add(time.Hour),
+		ExpiresAt:          now.Add(15 * time.Minute),
 	}
 	decisionJWS := signBackendPayload(t, decision, keys.decisionPriv)
 	decisionDigest := backendJWSPayloadDigest(t, decisionJWS)
@@ -696,7 +709,7 @@ func attachBackendApprovalBundle(t *testing.T, auth *tron.SigningAuthorization, 
 		PolicyDecisionDigest: decisionDigest,
 		RiskAssessmentDigest: riskDigest,
 		ApprovedAt:           now,
-		ExpiresAt:            now.Add(time.Hour),
+		ExpiresAt:            now.Add(15 * time.Minute),
 	}
 	bundle := tron.ApprovalBundle{
 		PolicyBundleJWS:   policyJWS,

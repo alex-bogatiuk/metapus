@@ -239,6 +239,10 @@ func (b *tronBackend) validateMerchantCustody(ctx context.Context, storage logic
 		return err
 	}
 	enforced := slices.Contains(cfg.EnforcedNetworks, network)
+	// P001 I10: on mainnet every signature needs the trusted custody registry.
+	if network == "tron_mainnet" && !enforced {
+		return fmt.Errorf("merchant custody is mandatory on tron_mainnet")
+	}
 	from, err := b.getWalletCustody(ctx, storage, tenantID, network, source)
 	if err != nil {
 		return err

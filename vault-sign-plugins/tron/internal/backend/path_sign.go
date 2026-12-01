@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"time"
+	"slices"
 	"vault-plugin-secrets-tron/internal/json"
 	"vault-plugin-secrets-tron/internal/tron"
 
@@ -47,13 +47,11 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 		return logical.ErrorResponse("invalid approval_bundle: %v", err), nil
 	}
 
-	cfg, err := b.getAuthorizationConfig(ctx, req.Storage, tenantID)
+	effective, err := b.effectivePolicy(ctx, req.Storage, tenantID)
 	if err != nil {
-		return logical.ErrorResponse("internal error"), nil
+		return logical.ErrorResponse("signing policy unavailable: %v", err), nil
 	}
-	if cfg.SchemaVersion != tenantSigningConfigSchemaV3 {
-		return logical.ErrorResponse("authorization config is not set"), nil
-	}
+	cfg := effective.cfg
 	kid, err := tron.AuthorizationJWSKeyID(authorizationJWS)
 	if err != nil {
 		return logical.ErrorResponse("invalid authorization: %v", err), nil
@@ -117,6 +115,19 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 		if err != nil {
 			return logical.ErrorResponse("invalid approval bundle: %v", err), nil
 		}
+		// With an active bundle only its own approval policy is accepted; an
+		// older or laxer policy signed by the same offline key is not.
+		if required, err := effective.approvalPolicyDigest(); err != nil {
+			return logical.ErrorResponse("policy bundle approval policy is invalid"), nil
+		} else if required != "" {
+			if presented, err := tron.IntentJWSPayloadDigest(approvalBundle.PolicyBundleJWS); err != nil || presented != required {
+				return logical.ErrorResponse("approval policy is not the one in the active policy bundle"), nil
+			}
+		}
+	}
+	if auth.Purpose == "treasury_withdrawal" && effective.bundle != nil &&
+		!slices.Contains(effective.bundle.TreasuryDestinations[tron.PluginNetwork(auth)], auth.DestinationAddress) {
+		return logical.ErrorResponse("treasury destination is not in the policy bundle"), nil
 	}
 
 	b.signMu.Lock()
@@ -191,14 +202,7 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 	if walletData["private_key"] == "" || walletData["vault_key_id"] == "" {
 		return logical.ErrorResponse("wallet corrupted"), nil
 	}
-	policy, err := b.getTransactionPolicy(ctx, req.Storage, tenantID)
-	if err != nil {
-		return logical.ErrorResponse("transaction policy unavailable"), nil
-	}
-	if policy.SchemaVersion != transactionPolicySchemaV1 {
-		return logical.ErrorResponse("transaction policy is not configured"), nil
-	}
-	now := time.Now().UTC()
+	now := b.clock.Now()
 	signedTx, verifiedAuth, err := tron.SignAuthorizedTransaction(
 		walletData["private_key"], publicKey, authorizationJWS, approvalBundle, approvalKeys,
 		unsignedTx, now, walletData["vault_key_id"], tenantID,
@@ -206,11 +210,20 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 	if err != nil {
 		return logical.ErrorResponse("failed to sign transaction: %v", err), nil
 	}
-	cost, err := tron.EstimateCost(unsignedTx, verifiedAuth, policy.TransactionPolicy)
+	cost, err := tron.EstimateCost(unsignedTx, verifiedAuth, effective.transactionPolicy)
 	if err != nil {
 		return logical.ErrorResponse("transaction policy denied transaction: %v", err), nil
 	}
-	if err := reserveFee(ctx, req.Storage, tenantID, policy.TransactionPolicy, cost, now); err != nil {
+	if effective.bundle != nil && (verifiedAuth.Purpose == "withdrawal" || verifiedAuth.Purpose == "treasury_withdrawal") {
+		token, ok := effective.bundle.WithdrawalWindows.Window(tron.PluginNetwork(verifiedAuth), verifiedAuth.AssetStandard, verifiedAuth.ContractAddress)
+		if !ok {
+			return logical.ErrorResponse("token has no withdrawal window in the policy bundle"), nil
+		}
+		if err := reserveWithdrawal(ctx, req.Storage, tenantID, effective.bundle.WithdrawalWindows, token, verifiedAuth.AmountMinorUnits, now); err != nil {
+			return logical.ErrorResponse("withdrawal policy denied transaction: %v", err), nil
+		}
+	}
+	if err := reserveFee(ctx, req.Storage, tenantID, effective.transactionPolicy, cost, now); err != nil {
 		return logical.ErrorResponse("fee policy denied transaction: %v", err), nil
 	}
 

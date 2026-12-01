@@ -184,6 +184,9 @@ func validateAuthorization(auth SigningAuthorization, envelope UnsignedEnvelope,
 	if !auth.AmountMinorUnits.IsPositive() || !auth.MaxNetworkFeeMinor.IsPositive() || auth.UnsignedFingerprint == "" || !auth.ExpiresAt.After(now) {
 		return fmt.Errorf("invalid amount, fee cap, fingerprint, or expiry")
 	}
+	if err := checkLifetime("authorization", auth.IssuedAt, auth.ExpiresAt, now, MaxAuthorizationTTL); err != nil {
+		return err
+	}
 	if auth.Purpose == "native_funding" && auth.AssetStandard != AssetStandardNative {
 		return fmt.Errorf("native funding requires native asset")
 	}

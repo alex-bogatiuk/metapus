@@ -46,7 +46,7 @@ func TestSignAuthorizedNativeEIP1559Transaction(t *testing.T) {
 		SourceAddress: wallet.Address, FeePayerAddress: wallet.Address, VaultKeyID: "vault-key", DestinationAddress: destinationWallet.Address,
 		AssetStandard: AssetStandardNative, AmountMinorUnits: RawAmount("1000000000000000"), MaxNetworkFeeMinor: RawAmount("63000000000000"),
 		UnsignedFingerprint: fingerprint, BasisType: "CryptoSweepAttempt", BasisID: "00000000-0000-0000-0000-000000000002", Attempt: 1, Generation: 1,
-		NetworkSequence: "7", ExpiresAt: time.Now().UTC().Add(time.Minute), PolicyVersion: SigningAuthorizationPolicyVersion}
+		NetworkSequence: "7", IssuedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Minute), PolicyVersion: SigningAuthorizationPolicyVersion}
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	jws := signTestJWS(t, auth, privateKey)
@@ -58,6 +58,19 @@ func TestSignAuthorizedNativeEIP1559Transaction(t *testing.T) {
 	require.Equal(t, fingerprint, signed.UnsignedFingerprint)
 	require.Equal(t, "7", signed.NetworkSequence)
 	require.NotEmpty(t, signed.TxHash)
+
+	// Attack: a pre-signed authorization, issued in the future or living
+	// longer than ten minutes.
+	for _, times := range [][2]time.Time{
+		{time.Now().UTC().Add(time.Minute), time.Now().UTC().Add(2 * time.Minute)},
+		{time.Now().UTC().Add(-time.Minute), time.Now().UTC().Add(10 * time.Minute)},
+	} {
+		changed := auth
+		changed.IssuedAt, changed.ExpiresAt = times[0], times[1]
+		_, _, err := SignAuthorizedTransaction(wallet.PrivateKey, publicKey, signTestJWS(t, changed, privateKey), ApprovalBundle{}, ApprovalPublicKeys{}, envelope,
+			time.Now().UTC(), "vault-key", auth.TenantID, map[string]bool{testChainID: true})
+		require.ErrorContains(t, err, "authorization")
+	}
 
 	encodedRaw := signed.Payload.RawTransaction[2:]
 	raw, err := hex.DecodeString(encodedRaw)

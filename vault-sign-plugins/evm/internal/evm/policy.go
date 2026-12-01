@@ -25,6 +25,9 @@ const (
 type ChainPolicy struct {
 	NetworkCode    string   `json:"network_code"`
 	ERC20Contracts []string `json:"erc20_contracts"`
+	// Testnet exempts the chain from mandatory merchant custody (P001 I10).
+	// Every other chain is treated as mainnet.
+	Testnet bool `json:"testnet,omitempty"`
 }
 
 // TransactionPolicy is the per-tenant chain, token and fee policy. Until the

@@ -285,6 +285,9 @@ func (r *OutboundRepo) scanSigningAttempt(row pgx.Row, hot *HotWallet, record *S
 
 	auth.MerchantID = merchantID
 	auth.Purpose = crypto.SigningPurpose(purpose)
+	// Every authorization, including SQL-created sweep attempts, lives exactly
+	// one TTL, so its issue time follows from the stored deadline.
+	auth.IssuedAt = auth.ExpiresAt.Add(-_signingAuthorizationTTL)
 	auth.ChainFamily = crypto.ChainFamily(family)
 	record.Authorization = auth
 	record.SourceWallet = *hot

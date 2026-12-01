@@ -71,7 +71,7 @@ func (s evmSigner) sign(t *testing.T, r evmSignRequest) *logical.Response {
 		SourceAddress: source, FeePayerAddress: source, VaultKeyID: testTenantID + "/" + testChainID + fmt.Sprintf("/m/44'/60'/0'/0/%d", r.sourceIndex), DestinationAddress: r.destination,
 		AssetStandard: evm.AssetStandardNative, AmountMinorUnits: evm.RawAmount("1000000000000000"), MaxNetworkFeeMinor: evm.RawAmount("10000000000000000"),
 		UnsignedFingerprint: fingerprint, BasisType: "CryptoNativeFunding", BasisID: r.basisID, Attempt: 1, Generation: r.generation, NetworkSequence: r.nonce,
-		ExpiresAt: time.Now().UTC().Add(5 * time.Minute), PolicyVersion: evm.SigningAuthorizationPolicyVersion}
+		IssuedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(5 * time.Minute), PolicyVersion: evm.SigningAuthorizationPolicyVersion}
 	if r.merchantID != "" {
 		auth.MerchantID = &r.merchantID
 	}

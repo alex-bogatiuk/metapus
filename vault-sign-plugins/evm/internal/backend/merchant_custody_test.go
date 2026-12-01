@@ -146,7 +146,7 @@ func TestMerchantCustodyBlocksPreviouslyCachedForeignSignature(t *testing.T) {
 		Purpose: "native_funding", NetworkID: "11155111-0000-4000-8000-000000000001", NetworkCode: "ETHEREUM-SEPOLIA", ChainFamily: "evm", NetworkIdentifier: testChainID,
 		SourceAddress: source, FeePayerAddress: source, VaultKeyID: custodyTenant + "/" + testChainID + "/m/44'/60'/0'/0/70", DestinationAddress: destination,
 		AssetStandard: evm.AssetStandardNative, AmountMinorUnits: evm.RawAmount("1000000000000000"), MaxNetworkFeeMinor: evm.RawAmount("63000000000000"),
-		UnsignedFingerprint: fingerprint, BasisType: "CryptoNativeFunding", BasisID: "00000000-0000-0000-0000-000000000002", Attempt: 1, Generation: 1, NetworkSequence: "7", ExpiresAt: time.Now().UTC().Add(time.Minute), PolicyVersion: evm.SigningAuthorizationPolicyVersion}
+		UnsignedFingerprint: fingerprint, BasisType: "CryptoNativeFunding", BasisID: "00000000-0000-0000-0000-000000000002", Attempt: 1, Generation: 1, NetworkSequence: "7", IssuedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Minute), PolicyVersion: evm.SigningAuthorizationPolicyVersion}
 	header, err := json.Marshal(map[string]string{"alg": "EdDSA", "typ": "JWT", "kid": kid})
 	require.NoError(t, err)
 	payload, err := json.Marshal(auth)

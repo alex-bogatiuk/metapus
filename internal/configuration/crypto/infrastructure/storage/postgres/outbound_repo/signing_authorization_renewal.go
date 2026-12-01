@@ -24,6 +24,8 @@ func (r *OutboundRepo) applyExactAuthorizationRenewal(ctx context.Context, recor
 		return record, err
 	}
 	record.RenewalID = &renewal
+	// A renewal is a new authorization lifetime of one TTL.
+	record.Authorization.IssuedAt = record.Authorization.ExpiresAt.Add(-_signingAuthorizationTTL)
 	return record, nil
 }
 

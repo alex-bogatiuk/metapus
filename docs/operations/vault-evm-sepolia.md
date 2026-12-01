@@ -138,6 +138,65 @@ curl --fail --silent --show-error \
 `/v1/evm/tenants/<tenant-id>/config/sweep-destinations`. Readiness публикует
 только наличие chain policy, а не seed или private key.
 
+## Бандл политики
+
+Бандл политики (`policy_bundle.v1`, P001 S2) — единственный источник настроек
+безопасности тенанта после загрузки первого бандла. Он подписан офлайн-ключом
+политики и содержит:
+- публичные ключи: следующий офлайн-ключ, ключи согласований и keyring
+  авторизации;
+- политику согласований `approval_policy.v1` — ту самую JWS, что приложение
+  берёт из `CRYPTO_APPROVAL_POLICY_BUNDLE_JWS`; другую плагин не примет;
+- политику транзакций в формате `config/transaction-policy`;
+- адреса казначейства `treasury_destinations` — `treasury_withdrawal`
+  разрешён только на них;
+- окна выводов `withdrawal_windows`: по каждому токену в его единицах за час
+  и за сутки и общее окно тенанта в центах по консервативной цене токена.
+  Вывод токена без окна в бандле плагин отклоняет.
+
+Правила:
+- бандл подписан тем офлайн-ключом, которому плагин доверяет сейчас: до
+  первого бандла — `policy_public_key` из `config/authorization`, дальше —
+  ключом из активного бандла;
+- ревизия строго растёт; повтор или откат ревизии отклоняется;
+- бандл вступает в силу не раньше `effective_from` и только после 72 часов
+  работы плагина с этим бандлом в `pending_policy`. Время считается по
+  монотонным часам процесса и накапливается между перезапусками; простой и
+  перевод системных часов его не сокращают;
+- после загрузки первого бандла запись в `config/authorization` и
+  `config/transaction-policy` запрещена;
+- readiness публикует `policy_bundle_revision`, `pending_policy` (ревизия,
+  `effective_from`, оставшееся время работы) и `policy_bundle_locked`.
+
+Подпись на офлайн-машине:
+
+```sh
+go run ./cmd/crypto-policy-bundle sign -payload bundle.json -key /secure/offline/policy.key > bundle.jws
+go run ./cmd/crypto-policy-bundle verify -jws bundle.jws -public-key <текущий policy_public_key>
+```
+
+Утилита печатает ревизию и SHA-256 полезной нагрузки для протокола церемонии.
+Загрузка — узкой ролью управления плагином:
+
+```text
+POST /v1/evm/tenants/<tenant-id>/config/policy-bundle   {"bundle_jws": "<JWS>"}
+```
+
+## Сроки жизни артефактов
+
+Плагин отклоняет артефакт, выпущенный позже чем через 30 с от его часов или
+живущий дольше предела: авторизация — 10 мин, intent — 120 ч,
+`RiskAssessment`, `PolicyDecision` и `AdminApproval` — 30 мин, `RiskApproval`
+— 15 мин. Поле `issued_at` обязательно в авторизации и intent; приложение
+ставит его само, поэтому обновлять приложение нужно раньше плагина.
+
+## Custody на mainnet
+
+На mainnet-сети плагин подписывает только при включённом
+`merchant_custody.v1` для этой сети. Readiness публикует сети, где он
+обязателен, в `merchant_custody_required_networks`, и worker не стартует, пока
+custody там не включён. Mainnet для EVM — любая сеть политики транзакций без `"testnet": true`.
+
 ## Worker policy и preflight
 
 Отрендерите `deployments/vault-test/worker-policy.hcl.template` с точным tenant

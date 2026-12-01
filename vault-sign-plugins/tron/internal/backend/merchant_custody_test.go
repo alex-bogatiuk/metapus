@@ -14,7 +14,7 @@ import (
 const custodyTenant = "00000000-0000-0000-0000-000000000001"
 const custodyMerchantA = "00000000-0000-0000-0000-000000000002"
 const custodyMerchantB = "00000000-0000-0000-0000-000000000003"
-const custodyNetwork = "tron_mainnet"
+const custodyNetwork = "tron_nile"
 
 func custodyRequest(t *testing.T, b logical.Backend, storage logical.Storage, path string, data map[string]any) *logical.Response {
 	t.Helper()

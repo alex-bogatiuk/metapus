@@ -113,6 +113,8 @@ func (s *VaultSigner) checkTRONSignerReady(ctx context.Context, networkIdentifie
 			HDSeedConfigured             bool     `json:"hd_seed_configured"`
 			SweepPolicyNetworks          []string `json:"sweep_policy_networks"`
 			TransactionPolicyConfigured  bool     `json:"transaction_policy_configured"`
+			CustodyRequiredNetworks      []string `json:"merchant_custody_required_networks"`
+			CustodyNetworks              []string `json:"merchant_custody_networks"`
 		} `json:"data"`
 	}
 	if err := s.client.DoJSON(ctx, http.MethodGet, s.endpoint("config/readiness"), nil, &response); err != nil {
@@ -136,6 +138,11 @@ func (s *VaultSigner) checkTRONSignerReady(ctx context.Context, networkIdentifie
 	}
 	if !slices.Contains(response.Data.SweepPolicyNetworks, pluginNetwork) {
 		return fmt.Errorf("vault signer readiness: sweep policy is not configured for network")
+	}
+	// P001 I10: the plugin refuses to sign on a mainnet network without the
+	// custody registry, so readiness fails before any signing starts.
+	if slices.Contains(response.Data.CustodyRequiredNetworks, pluginNetwork) && !slices.Contains(response.Data.CustodyNetworks, pluginNetwork) {
+		return fmt.Errorf("vault signer readiness: merchant custody is mandatory on this network but not enforced")
 	}
 	return nil
 }

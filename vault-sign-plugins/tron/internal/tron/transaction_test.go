@@ -322,6 +322,7 @@ func makeTestAuthorization(source, destination string, amount int64, expiresAt t
 		BasisID:            "request-1",
 		Attempt:            1,
 		Generation:         1,
+		IssuedAt:           expiresAt.Add(-MaxAuthorizationTTL),
 		ExpiresAt:          expiresAt,
 		PolicyVersion:      SigningAuthorizationPolicyVersion,
 	}
@@ -439,7 +440,13 @@ func (k testSigningKeys) approvalPublicKeys() ApprovalPublicKeys {
 	}
 }
 
-func attachTestApprovalBundle(t *testing.T, auth *SigningAuthorization, keys testSigningKeys, now time.Time) ApprovalBundle {
+// artifactTimes lets a test move issue and expiry times of the approval
+// chain before it is signed.
+type artifactTimes struct {
+	Intent, Risk, Decision, Approval *[2]time.Time
+}
+
+func attachTestApprovalBundle(t *testing.T, auth *SigningAuthorization, keys testSigningKeys, now time.Time, mutate ...func(*artifactTimes)) ApprovalBundle {
 	t.Helper()
 	policy := ApprovalPolicyBundle{
 		SchemaVersion:             "approval_policy.v1",
@@ -471,12 +478,18 @@ func attachTestApprovalBundle(t *testing.T, auth *SigningAuthorization, keys tes
 		SourceVaultKeyID:   auth.VaultKeyID,
 		PolicyVersion:      policy.PolicyVersion,
 		PolicyDigest:       policyDigest,
+		IssuedAt:           now,
 		ExpiresAt:          auth.ExpiresAt,
 	}
 	if auth.Purpose == "withdrawal" {
 		intent.SourceAddress = ""
 		intent.SourceVaultKeyID = ""
 	}
+	times := map[string]*[2]time.Time{"intent": {now, auth.ExpiresAt}, "risk": {now, now.Add(15 * time.Minute)}, "decision": {now, now.Add(15 * time.Minute)}, "approval": {now, now.Add(15 * time.Minute)}}
+	for _, m := range mutate {
+		m(&artifactTimes{Intent: times["intent"], Risk: times["risk"], Decision: times["decision"], Approval: times["approval"]})
+	}
+	intent.IssuedAt, intent.ExpiresAt = times["intent"][0], times["intent"][1]
 	intentJWS := signTestPayload(t, intent, keys.intentPriv)
 	intentDigest := testJWSPayloadDigest(t, intentJWS)
 
@@ -487,8 +500,8 @@ func attachTestApprovalBundle(t *testing.T, auth *SigningAuthorization, keys tes
 		RiskLevel:     "low",
 		RiskScore:     1,
 		Signals:       []string{"test"},
-		AssessedAt:    now,
-		ExpiresAt:     now.Add(time.Hour),
+		AssessedAt:    times["risk"][0],
+		ExpiresAt:     times["risk"][1],
 	}
 	riskJWS := signTestPayload(t, risk, keys.riskPriv)
 	riskDigest := testJWSPayloadDigest(t, riskJWS)
@@ -500,8 +513,8 @@ func attachTestApprovalBundle(t *testing.T, auth *SigningAuthorization, keys tes
 		PolicyVersion:      policy.PolicyVersion,
 		PolicyDigest:       policyDigest,
 		RequiredPrincipals: []ApprovalPrincipal{ApprovalPrincipalRisk},
-		DecidedAt:          now,
-		ExpiresAt:          now.Add(time.Hour),
+		DecidedAt:          times["decision"][0],
+		ExpiresAt:          times["decision"][1],
 	}
 	decisionJWS := signTestPayload(t, decision, keys.decisionPriv)
 	decisionDigest := testJWSPayloadDigest(t, decisionJWS)
@@ -516,8 +529,8 @@ func attachTestApprovalBundle(t *testing.T, auth *SigningAuthorization, keys tes
 		PolicyVersion:        policy.PolicyVersion,
 		PolicyDecisionDigest: decisionDigest,
 		RiskAssessmentDigest: riskDigest,
-		ApprovedAt:           now,
-		ExpiresAt:            now.Add(time.Hour),
+		ApprovedAt:           times["approval"][0],
+		ExpiresAt:            times["approval"][1],
 	}
 	approvalJWS := signTestPayload(t, approval, keys.riskApprovalPriv)
 

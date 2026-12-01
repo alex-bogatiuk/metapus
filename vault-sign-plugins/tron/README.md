@@ -12,6 +12,7 @@ Plugin является policy-aware границей подписи, а не у
 | `GET` | `tenants/{tenant}/config/authorization` | Только оператор: публичный статус конфигурации без HD seed |
 | `POST` | `tenants/{tenant}/config/sweep-destinations` | Только оператор: allowlist выведенных consolidation addresses |
 | `GET` | `tenants/{tenant}/config/sweep-destinations` | Только оператор: чтение allowlist |
+| `POST`/`GET` | `tenants/{tenant}/config/policy-bundle` | Узкая роль управления: офлайн-подписанный бандл политики; действует через 72 ч работы плагина и после этого запирает config |
 | `POST`/`GET` | `tenants/{tenant}/config/transaction-policy` | Только оператор: белый список TRC-20 и лимиты комиссий; без неё подпись запрещена |
 | `GET` | `tenants/{tenant}/config/readiness` | Несекретный readiness-статус для worker |
 | `POST` | `tenants/{tenant}/wallets/derive` | Вывод wallet для operator/address-service |

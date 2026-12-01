@@ -65,6 +65,7 @@ type MoneyMovementIntent struct {
 	SourceLines        []MoneyMovementSourceLine `json:"source_lines,omitempty"`
 	PolicyVersion      string                    `json:"policy_version"`
 	PolicyDigest       string                    `json:"policy_digest"`
+	IssuedAt           time.Time                 `json:"issued_at"`
 	ExpiresAt          time.Time                 `json:"expires_at"`
 }
 
@@ -226,6 +227,9 @@ func ValidateApprovalBundle(bundle ApprovalBundle, keys ApprovalPublicKeys, auth
 	if policy.ExpiresAt.IsZero() || !now.Before(policy.ExpiresAt) {
 		return fmt.Errorf("approval policy expired")
 	}
+	if policy.EffectiveFrom.IsZero() || now.Before(policy.EffectiveFrom) {
+		return fmt.Errorf("approval policy is not yet effective")
+	}
 
 	var intent MoneyMovementIntent
 	intentPayload, err := verifyEdDSAJWS(bundle.IntentJWS, keys.IntentPublicKey, &intent)
@@ -250,6 +254,9 @@ func ValidateApprovalBundle(bundle ApprovalBundle, keys ApprovalPublicKeys, auth
 	if risk.TenantID != auth.TenantID || risk.IntentDigest != intentDigest || risk.ExpiresAt.IsZero() || !now.Before(risk.ExpiresAt) {
 		return fmt.Errorf("risk assessment does not match intent")
 	}
+	if err := checkLifetime("risk assessment", risk.AssessedAt, risk.ExpiresAt, now, MaxRiskAssessmentTTL); err != nil {
+		return err
+	}
 
 	var decision ApprovalPolicyDecision
 	decisionPayload, err := verifyEdDSAJWS(bundle.PolicyDecisionJWS, keys.DecisionPublicKey, &decision)
@@ -273,6 +280,9 @@ func ValidateApprovalBundle(bundle ApprovalBundle, keys ApprovalPublicKeys, auth
 		!slices.Equal(required, decisionRequired) || !slices.Equal(matched, decision.MatchedRuleIDs) {
 		return fmt.Errorf("policy decision does not match approval policy")
 	}
+	if err := checkLifetime("policy decision", decision.DecidedAt, decision.ExpiresAt, now, MaxPolicyDecisionTTL); err != nil {
+		return err
+	}
 
 	seen := make(map[ApprovalPrincipal]bool, len(bundle.Approvals))
 	for _, item := range bundle.Approvals {
@@ -294,6 +304,13 @@ func ValidateApprovalBundle(bundle ApprovalBundle, keys ApprovalPublicKeys, auth
 			approval.PolicyVersion != policy.PolicyVersion || approval.PolicyDecisionDigest != decisionDigest ||
 			approval.ExpiresAt.IsZero() || !now.Before(approval.ExpiresAt) {
 			return fmt.Errorf("%s approval does not match policy decision", item.PrincipalType)
+		}
+		maxTTL := MaxRiskApprovalTTL
+		if approval.PrincipalType == ApprovalPrincipalAdmin {
+			maxTTL = MaxAdminApprovalTTL
+		}
+		if err := checkLifetime(string(item.PrincipalType)+" approval", approval.ApprovedAt, approval.ExpiresAt, now, maxTTL); err != nil {
+			return err
 		}
 		if approval.PrincipalType == ApprovalPrincipalAdmin && approval.StepUpProofDigest == "" {
 			return fmt.Errorf("admin approval missing step_up_proof_digest")
@@ -369,7 +386,7 @@ func validateIntentAgainstAuthorization(intent MoneyMovementIntent, auth Signing
 	if intent.ExpiresAt.IsZero() || !now.Before(intent.ExpiresAt) {
 		return fmt.Errorf("money movement intent expired")
 	}
-	return nil
+	return checkLifetime("money movement intent", intent.IssuedAt, intent.ExpiresAt, now, MaxIntentTTL)
 }
 
 func requiredPrincipals(policy ApprovalPolicyBundle, intent MoneyMovementIntent, risk RiskAssessment) ([]ApprovalPrincipal, []string, error) {

@@ -193,6 +193,9 @@ func (s *MoneyMovementApprovalSigner) BuildArtifacts(ctx context.Context, intent
 	} else if intent.PolicyDigest != policyDigest {
 		return out, fmt.Errorf("intent policy_digest does not match active policy")
 	}
+	if intent.IssuedAt.IsZero() {
+		intent.IssuedAt = now
+	}
 	if intent.ExpiresAt.IsZero() {
 		intent.ExpiresAt = now.Add(DefaultApprovalTTL)
 	}

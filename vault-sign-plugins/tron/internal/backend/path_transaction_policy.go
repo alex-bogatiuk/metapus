@@ -84,6 +84,11 @@ func (b *tronBackend) pathTransactionPolicyWrite(ctx context.Context, req *logic
 	}
 	b.signMu.Lock()
 	defer b.signMu.Unlock()
+	if state, err := b.getPolicyBundleState(ctx, req.Storage, tenantID); err != nil {
+		return logical.ErrorResponse("policy bundle state unavailable"), nil
+	} else if state.locked() {
+		return logical.ErrorResponse("transaction policy is managed by the policy bundle and cannot be written"), nil
+	}
 	old, err := b.getTransactionPolicy(ctx, req.Storage, tenantID)
 	if err != nil {
 		return logical.ErrorResponse("transaction policy unavailable"), nil

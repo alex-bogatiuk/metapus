@@ -75,3 +75,10 @@ var numberUnmarshalers = jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, va
 	*val = n
 	return nil
 })
+
+// UnmarshalStrict is Unmarshal that rejects members the target type does not
+// declare. Signed policy documents use it, so a field the plugin would ignore
+// cannot be smuggled into a signed payload.
+func UnmarshalStrict(data []byte, v any) error {
+	return jsonv2.Unmarshal(data, v, jsonv2.JoinOptions(opts, jsonv2.RejectUnknownMembers(true)))
+}

@@ -34,7 +34,7 @@ func TestTransactionPolicyWriteRequiresNextRevisionAndCeilings(t *testing.T) {
 	require.True(t, resp.IsError())
 	assert.Contains(t, resp.Error().Error(), "max_fee_limit_sun")
 
-	resp = configureTransactionPolicy(t, ctx, b, storage, policyTenant, 2, map[string]any{"tron_mainnet": []any{"bogus"}}, nil)
+	resp = configureTransactionPolicy(t, ctx, b, storage, policyTenant, 2, map[string]any{"tron_nile": []any{"bogus"}}, nil)
 	require.True(t, resp.IsError())
 
 	resp = configureTransactionPolicy(t, ctx, b, storage, policyTenant, 2, map[string]any{}, map[string]any{"fee_window_hour_sun": int64(5_000_000)})
@@ -98,8 +98,8 @@ func TestActivationOnlyToDerivedTenantWallet(t *testing.T) {
 	ctx := context.Background()
 	b, storage := testBackend(t, ctx)
 	keys, _ := configureTenant(t, ctx, b, storage, policyTenant)
-	source := deriveWallet(t, ctx, b, storage, policyTenant, "tron_mainnet", "m/44'/195'/0'/0/40")
-	derived := deriveWallet(t, ctx, b, storage, policyTenant, "tron_mainnet", "m/44'/195'/0'/0/41")
+	source := deriveWallet(t, ctx, b, storage, policyTenant, "tron_nile", "m/44'/195'/0'/0/40")
+	derived := deriveWallet(t, ctx, b, storage, policyTenant, "tron_nile", "m/44'/195'/0'/0/41")
 	external := mustGenerateWallet(t)
 	now := time.Now().UTC()
 
@@ -131,8 +131,8 @@ func TestTreasuryWithdrawalOnlyToExternalAddress(t *testing.T) {
 	ctx := context.Background()
 	b, storage := testBackend(t, ctx)
 	keys, _ := configureTenant(t, ctx, b, storage, policyTenant)
-	source := deriveWallet(t, ctx, b, storage, policyTenant, "tron_mainnet", "m/44'/195'/0'/0/50")
-	managed := deriveWallet(t, ctx, b, storage, policyTenant, "tron_mainnet", "m/44'/195'/0'/0/51")
+	source := deriveWallet(t, ctx, b, storage, policyTenant, "tron_nile", "m/44'/195'/0'/0/50")
+	managed := deriveWallet(t, ctx, b, storage, policyTenant, "tron_nile", "m/44'/195'/0'/0/51")
 	now := time.Now().UTC()
 
 	auth := testAuthorization("auth-treasury-managed", policyTenant, source["address"], managed["address"], source["vault_key_id"], 1_000_000, now.Add(10*time.Minute))
@@ -147,8 +147,8 @@ func TestTreasuryWithdrawalOnlyToExternalAddress(t *testing.T) {
 
 func signNativeFunding(t *testing.T, ctx context.Context, b logical.Backend, storage logical.Storage, keys backendSigningKeys, name string, index int, amount int64) *logical.Response {
 	t.Helper()
-	source := deriveWallet(t, ctx, b, storage, policyTenant, "tron_mainnet", "m/44'/195'/0'/0/60")
-	destination := deriveWallet(t, ctx, b, storage, policyTenant, "tron_mainnet", fmt.Sprintf("m/44'/195'/0'/0/%d", 60+index))
+	source := deriveWallet(t, ctx, b, storage, policyTenant, "tron_nile", "m/44'/195'/0'/0/60")
+	destination := deriveWallet(t, ctx, b, storage, policyTenant, "tron_nile", fmt.Sprintf("m/44'/195'/0'/0/%d", 60+index))
 	expires := time.Now().UTC().Truncate(time.Minute).Add(10 * time.Minute)
 	auth := testAuthorization(fmt.Sprintf("auth-%s-%d", name, index), policyTenant, source["address"], destination["address"], source["vault_key_id"], amount, expires)
 	auth.Purpose, auth.MerchantID, auth.BasisType = "native_funding", nil, "CryptoNativeFunding"

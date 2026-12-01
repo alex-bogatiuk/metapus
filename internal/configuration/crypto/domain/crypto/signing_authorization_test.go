@@ -28,6 +28,12 @@ func TestSigningAuthorizationValidate(t *testing.T) {
 	auth := validSigningAuthorization(now)
 	require.NoError(t, auth.Validate(now))
 
+	t.Run("issued_at after expiry", func(t *testing.T) {
+		invalid := auth
+		invalid.IssuedAt = invalid.ExpiresAt
+		require.ErrorContains(t, invalid.Validate(now), "issued_at")
+	})
+
 	t.Run("schema mismatch", func(t *testing.T) {
 		invalid := auth
 		invalid.SchemaVersion = 99
@@ -91,6 +97,7 @@ func validSigningAuthorization(now time.Time) SigningAuthorization {
 		BasisID:             id.MustParse("00000000-0000-0000-0000-000000000002"),
 		Attempt:             1,
 		Generation:          1,
+		IssuedAt:            now,
 		ExpiresAt:           now.Add(time.Minute),
 		NetworkID:           id.MustParse("00000000-0000-0000-0000-000000000003"),
 		NetworkCode:         "TRON-NILE",

@@ -108,6 +108,7 @@ func (s *SigningAuthorizationService) create(ctx context.Context, input SigningA
 		Attempt:              input.Intent.Attempt,
 		Generation:           input.Unsigned.Generation,
 		NetworkSequence:      input.Unsigned.NetworkSequence,
+		IssuedAt:             s.now().UTC(),
 		ExpiresAt:            s.now().UTC().Add(SigningAuthorizationTTL),
 		NetworkID:            input.Intent.Network.ID,
 		NetworkCode:          input.Intent.Network.Code,
@@ -189,6 +190,11 @@ func (s *SigningAuthorizationService) ensureControlAuthorizationSignature(ctx co
 		return s.custody.BeginDispatch(ctx, record.Authorization.AuthorizationID, "authorize")
 	}); err != nil {
 		return SigningAuthorizationRecord{}, HoldExecution(err)
+	}
+	// The plugin bounds the authorization lifetime by issued_at (P001 I2).
+	// It is not stored: every authorization lives exactly one TTL.
+	if record.Authorization.IssuedAt.IsZero() {
+		record.Authorization.IssuedAt = record.Authorization.ExpiresAt.Add(-SigningAuthorizationTTL)
 	}
 	jws, err := s.signer.SignAuthorization(ctx, s.tenantID, record.Authorization)
 	if err != nil {
@@ -347,6 +353,7 @@ func matchExistingSigningAttempt(existing SigningAuthorizationRecord, input Sign
 	saved := existing.Authorization
 	saved.AuthorizationID, expected.AuthorizationID = "", ""
 	saved.ExpiresAt, expected.ExpiresAt = time.Time{}, time.Time{}
+	saved.IssuedAt, expected.IssuedAt = time.Time{}, time.Time{}
 	savedJSON, err := json.MarshalDeterministic(saved)
 	if err != nil {
 		return SigningAuthorizationRecord{}, fmt.Errorf("encode saved authorization identity: %w", err)

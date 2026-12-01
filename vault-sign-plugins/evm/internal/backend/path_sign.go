@@ -5,9 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"vault-plugin-secrets-evm/internal/evm"
 	"vault-plugin-secrets-evm/internal/json"
 
@@ -45,10 +45,11 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	if err != nil {
 		return logical.ErrorResponse("invalid approval_bundle: %v", err), nil
 	}
-	cfg, err := b.getAuthorizationConfig(ctx, req.Storage, tenantID)
-	if err != nil || cfg.SchemaVersion != tenantSigningConfigSchemaV1 {
-		return logical.ErrorResponse("tenant signing configuration is unavailable"), nil
+	effective, err := b.effectivePolicy(ctx, req.Storage, tenantID)
+	if err != nil {
+		return logical.ErrorResponse("signing policy unavailable: %v", err), nil
 	}
+	cfg := effective.cfg
 	kid, err := evm.AuthorizationJWSKeyID(authorizationJWS)
 	if err != nil {
 		return logical.ErrorResponse("invalid authorization: %v", err), nil
@@ -83,6 +84,9 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 		} else if managed != nil {
 			return logical.ErrorResponse("treasury withdrawal destination must be external to managed custody"), nil
 		}
+		if effective.bundle != nil && !slices.Contains(effective.bundle.TreasuryDestinations[auth.NetworkIdentifier], auth.DestinationAddress) {
+			return logical.ErrorResponse("treasury destination is not in the policy bundle"), nil
+		}
 	}
 	approvalKeys, err := cfg.approvalPublicKeys()
 	if err != nil {
@@ -90,14 +94,33 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	}
 	intentDigest := ""
 	if auth.Purpose == "withdrawal" || auth.Purpose == "treasury_withdrawal" {
-		intentDigest, err = evm.ValidateApprovalBundleAndGetIntentDigest(approval, approvalKeys, auth, time.Now().UTC())
+		intentDigest, err = evm.ValidateApprovalBundleAndGetIntentDigest(approval, approvalKeys, auth, b.clock.Now())
 		if err != nil {
 			return logical.ErrorResponse("approval bundle denied transaction: %v", err), nil
+		}
+		// With an active bundle only its own approval policy is accepted; an
+		// older or laxer policy signed by the same offline key is not.
+		if required, err := effective.approvalPolicyDigest(); err != nil {
+			return logical.ErrorResponse("policy bundle approval policy is invalid"), nil
+		} else if required != "" {
+			if presented, err := evm.IntentJWSPayloadDigest(approval.PolicyBundleJWS); err != nil || presented != required {
+				return logical.ErrorResponse("approval policy is not the one in the active policy bundle"), nil
+			}
 		}
 	}
 
 	b.signMu.Lock()
 	defer b.signMu.Unlock()
+	if chain, ok := effective.transactionPolicy.Chains[auth.NetworkIdentifier]; !ok {
+		return logical.ErrorResponse("chain ID is not allowlisted"), nil
+	} else if !chain.Testnet {
+		// P001 I10: on a mainnet chain every signature needs the trusted
+		// custody registry.
+		custody, err := b.getMerchantCustodyConfig(ctx, req.Storage, tenantID)
+		if err != nil || !slices.Contains(custody.EnforcedNetworks, auth.NetworkIdentifier) {
+			return logical.ErrorResponse("merchant custody is mandatory on mainnet chain %s", auth.NetworkIdentifier), nil
+		}
+	}
 	if err := b.validateMerchantCustody(ctx, req.Storage, tenantID, auth.NetworkIdentifier, auth.Purpose, auth.SourceAddress, auth.DestinationAddress, auth.MerchantID); err != nil {
 		return logical.ErrorResponse("merchant custody denied transaction: %v", err), nil
 	}
@@ -139,30 +162,34 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	for _, chainID := range cfg.AllowedChainIDs {
 		allowed[chainID] = true
 	}
-	policy, err := b.getTransactionPolicy(ctx, req.Storage, tenantID)
-	if err != nil {
-		return logical.ErrorResponse("transaction policy unavailable"), nil
-	}
-	if policy.SchemaVersion != transactionPolicySchemaV1 {
-		return logical.ErrorResponse("transaction policy is not configured"), nil
-	}
-	now := time.Now().UTC()
+	now := b.clock.Now()
 	signed, verified, err := evm.SignAuthorizedTransaction(wallet["private_key"], authorizationKey, authorizationJWS, approval, approvalKeys,
 		envelope, now, wallet["vault_key_id"], tenantID, allowed)
 	if err != nil {
 		return logical.ErrorResponse("failed to sign transaction: %v", err), nil
 	}
-	maxFee, err := evm.CheckTransaction(envelope.Payload, verified, policy.TransactionPolicy)
+	maxFee, err := evm.CheckTransaction(envelope.Payload, verified, effective.transactionPolicy)
 	if err != nil {
 		return logical.ErrorResponse("transaction policy denied transaction: %v", err), nil
 	}
 	// A replacement generation re-uses the nonce, so only one generation can
 	// land: the window takes the increase over the fee already counted.
-	counted, err := countedReplacementFee(ctx, req.Storage, intentKey)
+	counted, replacing, err := countedReplacementFee(ctx, req.Storage, intentKey)
 	if err != nil {
 		return logical.ErrorResponse("internal error"), nil
 	}
-	if err := reserveFee(ctx, req.Storage, tenantID, policy.TransactionPolicy, max(0, maxFee-counted), now); err != nil {
+	// The amount leaves once whatever the generation: only the first
+	// signature of a business intent goes into the withdrawal windows.
+	if !replacing && effective.bundle != nil && (verified.Purpose == "withdrawal" || verified.Purpose == "treasury_withdrawal") {
+		token, ok := effective.bundle.WithdrawalWindows.Window(verified.NetworkIdentifier, verified.AssetStandard, verified.ContractAddress)
+		if !ok {
+			return logical.ErrorResponse("token has no withdrawal window in the policy bundle"), nil
+		}
+		if err := reserveWithdrawal(ctx, req.Storage, tenantID, effective.bundle.WithdrawalWindows, token, verified.AmountMinorUnits, now); err != nil {
+			return logical.ErrorResponse("withdrawal policy denied transaction: %v", err), nil
+		}
+	}
+	if err := reserveFee(ctx, req.Storage, tenantID, effective.transactionPolicy, max(0, maxFee-counted), now); err != nil {
 		return logical.ErrorResponse("fee policy denied transaction: %v", err), nil
 	}
 	if err := commitReplacementIntent(ctx, req.Storage, intentKey, verified, semanticDigest, intentDigest, signed, max(counted, maxFee)); err != nil {
@@ -194,16 +221,18 @@ type replacementIntentRecord struct {
 	CountedFeeWei int64 `json:"counted_fee_wei,omitempty"`
 }
 
-func countedReplacementFee(ctx context.Context, storage logical.Storage, key string) (int64, error) {
+// countedReplacementFee returns the fee already charged for this business
+// intent and whether an earlier generation was signed.
+func countedReplacementFee(ctx context.Context, storage logical.Storage, key string) (int64, bool, error) {
 	entry, err := storage.Get(ctx, key)
 	if err != nil || entry == nil {
-		return 0, err
+		return 0, false, err
 	}
 	var record replacementIntentRecord
 	if err := json.Unmarshal(entry.Value, &record); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return record.CountedFeeWei, nil
+	return record.CountedFeeWei, true, nil
 }
 
 func checkReplacementIntent(ctx context.Context, storage logical.Storage, key string, auth evm.SigningAuthorization, semanticDigest, intentDigest string) (*evm.SignedEnvelope, error) {

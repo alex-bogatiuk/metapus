@@ -27,6 +27,9 @@ All paths are mounted below `evm/tenants/<tenant-id>/`:
 
 - `config/authorization` — operator-only signing keys, independent 64-byte EVM
   seed and the chain ID allowlist;
+- `config/policy-bundle` — the offline-signed policy bundle (keys, approval
+  policy, transaction policy, treasury destinations, withdrawal windows); it
+  takes effect after 72 hours of plugin uptime and then locks the config paths;
 - `config/transaction-policy` — operator-only network codes, ERC-20 allowlist
   and fee limits (below the P001 ceilings); signing fails closed without it;
 - `config/sweep-destinations` — operator-only derived consolidation wallets;

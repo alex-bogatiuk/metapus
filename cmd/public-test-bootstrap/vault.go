@@ -933,7 +933,7 @@ func ensureTransactionPolicy(ctx context.Context, client *vaultClient, rootToken
 		"trc20_contracts": map[string][]string{network: {nileUSDTContract}}}
 	if family == "evm" {
 		policy = map[string]any{"schema_version": "evm_transaction_policy.v1",
-			"chains": map[string]any{chainID: map[string]any{"network_code": "ETHEREUM-SEPOLIA", "erc20_contracts": []string{sepoliaPYUSDContract}}}}
+			"chains": map[string]any{chainID: map[string]any{"network_code": "ETHEREUM-SEPOLIA", "erc20_contracts": []string{sepoliaPYUSDContract}, "testnet": true}}}
 	}
 	var current struct {
 		Data map[string]any `json:"data"`

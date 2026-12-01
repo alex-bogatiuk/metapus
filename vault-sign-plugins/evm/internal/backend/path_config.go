@@ -81,6 +81,13 @@ func (b *evmBackend) pathConfigAuthorizationWrite(ctx context.Context, req *logi
 	if data.Get("schema_version").(string) != tenantSigningConfigSchemaV1 {
 		return logical.ErrorResponse("schema_version must be %s", tenantSigningConfigSchemaV1), nil
 	}
+	b.signMu.Lock()
+	defer b.signMu.Unlock()
+	if state, err := b.getPolicyBundleState(ctx, req.Storage, tenantID); err != nil {
+		return logical.ErrorResponse("policy bundle state unavailable"), nil
+	} else if state.locked() {
+		return logical.ErrorResponse("authorization config is managed by the policy bundle and cannot be written"), nil
+	}
 	keyring, err := decodeStringMap(data.Get("authorization_keyring"))
 	if err != nil || len(keyring) == 0 {
 		return logical.ErrorResponse("invalid authorization_keyring: a non-empty string map is required"), nil
@@ -173,27 +180,50 @@ func (b *evmBackend) pathConfigReadiness(ctx context.Context, req *logical.Reque
 		return logical.ErrorResponse("custody registry unavailable"), nil
 	}
 	policy, policyErr := b.getTransactionPolicy(ctx, req.Storage, tenantID)
+	bundleState, err := b.getPolicyBundleState(ctx, req.Storage, tenantID)
+	if err != nil {
+		return logical.ErrorResponse("policy bundle state unavailable"), nil
+	}
+	if bundleState.Active != nil {
+		// The active bundle replaces the keys and transaction policy that
+		// readiness reports.
+		cfg = bundleConfig(cfg, bundleState.Active.Bundle)
+		policy = transactionPolicyConfig{SchemaVersion: transactionPolicySchemaV1, TransactionPolicy: bundleState.Active.Bundle.TransactionPolicy}
+		policyErr = nil
+	}
+	required := []string{}
+	for chainID, chain := range policy.Chains {
+		if !chain.Testnet {
+			required = append(required, chainID)
+		}
+	}
+	slices.Sort(required)
 	_, authorizationErr := cfg.authorizationPublicKeys(tenantID)
 	_, approvalErr := cfg.approvalPublicKeys()
-	return &logical.Response{Data: map[string]any{
-		"schema_version":                   tenantSigningConfigSchemaV1,
-		"authorization_keyring_configured": len(keyIDs) > 0 && authorizationErr == nil,
-		"authorization_key_ids":            keyIDs,
-		"approval_public_keys_configured":  approvalErr == nil,
-		"hd_seed_configured":               cfg.HDSeed != "",
-		"merchant_custody_supported":       true,
-		"aml_signing_schema":               "aml_signing.v1",
-		"aml_intent_schema":                "money_movement_intent.v2",
-		"aml_source_line_basis":            "CryptoAMLWithdrawalLine",
-		"merchant_custody_schema":          merchantCustodySchemaV1,
-		"merchant_custody_revision":        custody.Revision,
-		"merchant_custody_networks":        custody.EnforcedNetworks,
-		"allowed_chain_ids":                cfg.AllowedChainIDs,
-		"sweep_policy_chain_ids":           sweepChainIDs,
-		"transaction_policy_schema":        transactionPolicySchemaV1,
-		"transaction_policy_configured":    policyErr == nil && policy.SchemaVersion == transactionPolicySchemaV1,
-		"transaction_policy_revision":      policy.Revision,
-	}}, nil
+	readiness := map[string]any{
+		"schema_version":                     tenantSigningConfigSchemaV1,
+		"authorization_keyring_configured":   len(keyIDs) > 0 && authorizationErr == nil,
+		"authorization_key_ids":              keyIDs,
+		"approval_public_keys_configured":    approvalErr == nil,
+		"hd_seed_configured":                 cfg.HDSeed != "",
+		"merchant_custody_supported":         true,
+		"aml_signing_schema":                 "aml_signing.v1",
+		"aml_intent_schema":                  "money_movement_intent.v2",
+		"aml_source_line_basis":              "CryptoAMLWithdrawalLine",
+		"merchant_custody_schema":            merchantCustodySchemaV1,
+		"merchant_custody_revision":          custody.Revision,
+		"merchant_custody_networks":          custody.EnforcedNetworks,
+		"allowed_chain_ids":                  cfg.AllowedChainIDs,
+		"sweep_policy_chain_ids":             sweepChainIDs,
+		"transaction_policy_schema":          transactionPolicySchemaV1,
+		"transaction_policy_configured":      policyErr == nil && policy.SchemaVersion == transactionPolicySchemaV1,
+		"transaction_policy_revision":        policy.Revision,
+		"merchant_custody_required_networks": required,
+	}
+	for key, value := range policyBundleStatus(bundleState) {
+		readiness[key] = value
+	}
+	return &logical.Response{Data: readiness}, nil
 }
 
 func (b *evmBackend) getAuthorizationConfig(ctx context.Context, storage logical.Storage, tenantID string) (authorizationConfig, error) {

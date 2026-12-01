@@ -181,6 +181,9 @@ func validateAuthorization(auth SigningAuthorization, now time.Time, walletVault
 	if !auth.ExpiresAt.After(now) {
 		return fmt.Errorf("authorization expired")
 	}
+	if err := checkLifetime("authorization", auth.IssuedAt, auth.ExpiresAt, now, MaxAuthorizationTTL); err != nil {
+		return err
+	}
 	if auth.Attempt <= 0 {
 		return fmt.Errorf("attempt must be positive")
 	}

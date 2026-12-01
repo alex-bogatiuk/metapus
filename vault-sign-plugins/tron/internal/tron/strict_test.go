@@ -77,7 +77,9 @@ func TestStrictRawRejectsMemoScriptsAndUnknownFields(t *testing.T) {
 		{"permission id", func() []byte { r := base(); r.Contract[0].PermissionId = 2; return marshal(t, r) }, "permission"},
 		{"provider", func() []byte { r := base(); r.Contract[0].Provider = []byte{1}; return marshal(t, r) }, "provider"},
 		{"two contracts", func() []byte { r := base(); r.Contract = append(r.Contract, r.Contract[0]); return marshal(t, r) }, "exactly one contract"},
-		{"unknown raw field", func() []byte { return protowire.AppendBytes(protowire.AppendTag(marshal(t, base()), 99, protowire.BytesType), []byte("x")) }, "unknown fields"},
+		{"unknown raw field", func() []byte {
+			return protowire.AppendBytes(protowire.AppendTag(marshal(t, base()), 99, protowire.BytesType), []byte("x"))
+		}, "unknown fields"},
 		{"unknown nested field", func() []byte {
 			r := base()
 			value := r.Contract[0].Parameter.Value

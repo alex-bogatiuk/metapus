@@ -69,6 +69,8 @@ func (s *VaultSigner) CheckReady(ctx context.Context, network crypto.NetworkRef,
 			AllowedChainIDs           []string `json:"allowed_chain_ids"`
 			SweepPolicyChainIDs       []string `json:"sweep_policy_chain_ids"`
 			TransactionPolicyReady    bool     `json:"transaction_policy_configured"`
+			CustodyRequiredChainIDs   []string `json:"merchant_custody_required_networks"`
+			CustodyChainIDs           []string `json:"merchant_custody_networks"`
 		} `json:"data"`
 	}
 	if err := s.client.DoJSON(ctx, http.MethodGet, s.endpoint("config/readiness"), nil, &response); err != nil {
@@ -81,6 +83,11 @@ func (s *VaultSigner) CheckReady(ctx context.Context, network crypto.NetworkRef,
 		!slices.Contains(response.Data.SweepPolicyChainIDs, network.NetworkIdentifier) ||
 		!response.Data.TransactionPolicyReady {
 		return fmt.Errorf("vault EVM signer readiness configuration is incomplete")
+	}
+	// P001 I10: the plugin refuses to sign on a mainnet chain without the
+	// custody registry, so readiness fails before any signing starts.
+	if slices.Contains(response.Data.CustodyRequiredChainIDs, network.NetworkIdentifier) && !slices.Contains(response.Data.CustodyChainIDs, network.NetworkIdentifier) {
+		return fmt.Errorf("vault EVM signer readiness: merchant custody is mandatory on this chain but not enforced")
 	}
 	return nil
 }

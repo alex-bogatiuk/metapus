@@ -29,6 +29,7 @@ var configurationCommands = []string{
 	"aml-testnet-config",
 	"aml-wallet-provision",
 	"crypto-ingestion-monitor",
+	"crypto-policy-bundle",
 	"crypto-preflight",
 	"crypto-record-wallet-funding",
 	"crypto-seed",

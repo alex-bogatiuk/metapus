@@ -110,7 +110,7 @@ func configureEVMTenant(t *testing.T, ctx context.Context, b logical.Backend, st
 func configureEVMTransactionPolicy(t *testing.T, ctx context.Context, b logical.Backend, storage logical.Storage, revision int, limits map[string]any) *logical.Response {
 	t.Helper()
 	data := map[string]any{"schema_version": transactionPolicySchemaV1, "revision": revision,
-		"chains": map[string]any{testChainID: map[string]any{"network_code": testNetworkCode, "erc20_contracts": []any{testERC20Contract}}}}
+		"chains": map[string]any{testChainID: map[string]any{"network_code": testNetworkCode, "erc20_contracts": []any{testERC20Contract}, "testnet": true}}}
 	for key, value := range limits {
 		data[key] = value
 	}

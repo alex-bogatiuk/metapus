@@ -95,7 +95,9 @@ type MoneyMovementIntent struct {
 	SourceLines        []MoneyMovementSourceLine `json:"source_lines,omitempty"`
 	PolicyVersion      string                    `json:"policy_version"`
 	PolicyDigest       string                    `json:"policy_digest"`
-	ExpiresAt          time.Time                 `json:"expires_at"`
+	// IssuedAt bounds the intent lifetime in the signing plugin (P001 I2).
+	IssuedAt  time.Time `json:"issued_at"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // MoneyMovementSourceLine is part of the merchant-approved intent. Each line
