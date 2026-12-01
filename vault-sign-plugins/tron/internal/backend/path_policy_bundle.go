@@ -237,6 +237,7 @@ type effectivePolicy struct {
 	transactionPolicy tron.TransactionPolicy
 	bundle            *tron.PolicyBundle
 	bundleJWS         string
+	revoked           []string
 }
 
 func (b *tronBackend) effectivePolicy(ctx context.Context, storage logical.Storage, tenantID string) (effectivePolicy, error) {
@@ -258,6 +259,7 @@ func (b *tronBackend) effectivePolicy(ctx context.Context, storage logical.Stora
 		if err != nil {
 			return effectivePolicy{}, err
 		}
+		policy.revoked = control.RevokedCredentials
 		return policy, applyControl(&policy, control)
 	}
 	policy, err := b.getTransactionPolicy(ctx, storage, tenantID)

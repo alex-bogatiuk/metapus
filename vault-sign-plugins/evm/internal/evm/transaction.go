@@ -157,11 +157,14 @@ func validateAuthorization(auth SigningAuthorization, envelope UnsignedEnvelope,
 	if auth.AuthorizationID == "" || auth.TenantID != expectedTenantID || auth.NetworkID == "" || auth.ChainFamily != "evm" || auth.NetworkCode == "" || !CanonicalChainID(auth.NetworkIdentifier) || !allowedChainIDs[auth.NetworkIdentifier] {
 		return fmt.Errorf("invalid EVM authorization scope")
 	}
-	if auth.Purpose != "withdrawal" && auth.Purpose != "sweep" && auth.Purpose != "treasury_withdrawal" && auth.Purpose != "native_funding" {
+	if auth.Purpose != "withdrawal" && auth.Purpose != "sweep" && auth.Purpose != "treasury_withdrawal" && auth.Purpose != PurposeRefund && auth.Purpose != "native_funding" {
 		return fmt.Errorf("unsupported purpose: %s", auth.Purpose)
 	}
 	if auth.Purpose == "withdrawal" && auth.MerchantID == nil {
 		return fmt.Errorf("withdrawal authorization requires merchant_id")
+	}
+	if auth.Purpose == PurposeRefund && auth.MerchantID != nil {
+		return fmt.Errorf("a refund is paid from a platform wallet, without merchant_id")
 	}
 	if auth.Generation <= 0 || auth.Generation > 3 || auth.Generation != envelope.Generation || auth.NetworkSequence != envelope.NetworkSequence {
 		return fmt.Errorf("authorization generation or network sequence mismatch")

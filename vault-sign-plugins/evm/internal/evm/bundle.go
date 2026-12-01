@@ -54,6 +54,9 @@ type WithdrawalWindows struct {
 	Tokens             []TokenWindow `json:"tokens"`
 	TenantHourUSDCents int64         `json:"tenant_hour_usd_cents"`
 	TenantDayUSDCents  int64         `json:"tenant_day_usd_cents"`
+	// RefundDayUSDCents caps refunds per 24 hours (5 000 USDT in the plan);
+	// zero disables refunds.
+	RefundDayUSDCents int64 `json:"refund_day_usd_cents,omitempty"`
 }
 
 // TokenWindow limits one token. USDCentsPerToken is a conservative (high)

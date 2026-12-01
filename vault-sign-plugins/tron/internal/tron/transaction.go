@@ -151,11 +151,14 @@ func validateAuthorization(auth SigningAuthorization, now time.Time, walletVault
 	if PluginNetwork(auth) == "" {
 		return fmt.Errorf("unsupported network identity: %s/%s", auth.NetworkCode, auth.NetworkIdentifier)
 	}
-	if auth.Purpose != "withdrawal" && auth.Purpose != "sweep" && auth.Purpose != "treasury_withdrawal" && auth.Purpose != "activation" && auth.Purpose != "native_funding" {
+	if auth.Purpose != "withdrawal" && auth.Purpose != "sweep" && auth.Purpose != "treasury_withdrawal" && auth.Purpose != PurposeRefund && auth.Purpose != "activation" && auth.Purpose != "native_funding" {
 		return fmt.Errorf("unsupported purpose: %s", auth.Purpose)
 	}
 	if auth.Purpose == "withdrawal" && auth.MerchantID == nil {
 		return fmt.Errorf("withdrawal authorization requires merchant_id")
+	}
+	if auth.Purpose == PurposeRefund && auth.MerchantID != nil {
+		return fmt.Errorf("a refund is paid from a platform wallet, without merchant_id")
 	}
 	if auth.SourceAddress == "" || !ValidateAddress(auth.SourceAddress) {
 		return fmt.Errorf("invalid source_address")

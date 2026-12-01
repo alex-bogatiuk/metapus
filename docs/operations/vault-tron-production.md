@@ -364,6 +364,30 @@ POST /v1/tron/tenants/<tenant-id>/config/policy-bundle   {"bundle_jws": "<JWS>"}
 `basis_id`, `purpose`, `amount_minor_units`, `usd_cents` (округление вверх),
 `network`, `contract_address`, `destination_address`, `reused`, `generation`.
 
+## Passkey согласующих и возвраты
+
+**Этап 2 (P001 S7).** Флаг `control.require_approver_assertion` в бандле
+включает проверку одобрений самим плагином:
+- каждое admin-одобрение несёт `approver_id` и assertion WebAuthn с
+  `approve.<домен>` над challenge = SHA-256(`metapus-approve-v1|tenant|intent_digest|policy_decision_digest|approved_at|expires_at`);
+- ключ должен принадлежать этому согласующему по бандлу и не быть отозван;
+- плагин считает разных людей. Правило политики
+  `min_admin_approvers: 2` — уровень 3;
+- ключ владельца принимается только второй подписью уровня 3 и только пока
+  активные ключи есть меньше чем у двух согласующих.
+
+Бандл этапа 2 заменяет ключи согласований приложения ключами PS и выключает
+`owner_may_unpause_alone`.
+
+**Возвраты (S8).** Назначение `treasury_receipt_refund`:
+- источник — платформенный кошелёк без `merchant_id`, адрес — внешний;
+- только при включённой проверке passkey, всегда два разных согласующих;
+- отдельное суточное окно `withdrawal_windows.refund_day_usd_cents`; ноль
+  выключает возвраты.
+
+Финальность исходного перевода, токен, сумму и адрес отправителя проверяет
+сервер политики.
+
 ## Сроки жизни артефактов
 
 Плагин отклоняет артефакт, выпущенный позже чем через 30 с от его часов или

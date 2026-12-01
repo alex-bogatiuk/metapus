@@ -66,7 +66,7 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	if auth.AssetStandard == evm.AssetStandardNative && auth.ContractAddress != "" {
 		return logical.ErrorResponse("native authorization must not specify a contract"), nil
 	}
-	if auth.Purpose != "withdrawal" && auth.Purpose != "treasury_withdrawal" && !approvalBundleEmpty(approval) {
+	if !evm.IsOutflow(auth.Purpose) && !approvalBundleEmpty(approval) {
 		return logical.ErrorResponse("approval bundle is not allowed for %s", auth.Purpose), nil
 	}
 	if auth.Purpose == "sweep" {
@@ -79,13 +79,13 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 			return logical.ErrorResponse("native funding destination is not a managed tenant wallet"), nil
 		}
 	}
-	if auth.Purpose == "treasury_withdrawal" {
+	if auth.Purpose == "treasury_withdrawal" || auth.Purpose == evm.PurposeRefund {
 		if managed, err := req.Storage.Get(ctx, walletStorageKey(tenantID, auth.DestinationAddress)); err != nil {
 			return logical.ErrorResponse("internal error"), nil
 		} else if managed != nil {
 			return logical.ErrorResponse("treasury withdrawal destination must be external to managed custody"), nil
 		}
-		if effective.bundle != nil && !slices.Contains(effective.bundle.TreasuryDestinations[auth.NetworkIdentifier], auth.DestinationAddress) {
+		if auth.Purpose == "treasury_withdrawal" && effective.bundle != nil && !slices.Contains(effective.bundle.TreasuryDestinations[auth.NetworkIdentifier], auth.DestinationAddress) {
 			return logical.ErrorResponse("treasury destination is not in the policy bundle"), nil
 		}
 	}
@@ -93,8 +93,11 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	if err != nil {
 		return logical.ErrorResponse("approval verification keys are unavailable"), nil
 	}
+	if effective.bundle != nil && effective.bundle.Control.RequireApproverAssertion {
+		approvalKeys.Approvers = &evm.ApproverTrust{Control: effective.bundle.Control, Revoked: effective.revoked}
+	}
 	intentDigest := ""
-	if auth.Purpose == "withdrawal" || auth.Purpose == "treasury_withdrawal" {
+	if evm.IsOutflow(auth.Purpose) {
 		intentDigest, err = evm.ValidateApprovalBundleAndGetIntentDigest(approval, approvalKeys, auth, b.clock.Now())
 		if err != nil {
 			b.recordSecurityEvent(ctx, req.Storage, tenantID, "approval_rejected", err.Error())
@@ -193,12 +196,12 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	}
 	// The amount leaves once whatever the generation: only the first
 	// signature of a business intent goes into the withdrawal windows.
-	if !replacing && effective.bundle != nil && (verified.Purpose == "withdrawal" || verified.Purpose == "treasury_withdrawal") {
+	if !replacing && effective.bundle != nil && evm.IsOutflow(verified.Purpose) {
 		token, ok := effective.bundle.WithdrawalWindows.Window(verified.NetworkIdentifier, verified.AssetStandard, verified.ContractAddress)
 		if !ok {
 			return logical.ErrorResponse("token has no withdrawal window in the policy bundle"), nil
 		}
-		if err := reserveWithdrawal(ctx, req.Storage, tenantID, effective.bundle.WithdrawalWindows, token, verified.AmountMinorUnits, now); err != nil {
+		if err := reserveWithdrawal(ctx, req.Storage, tenantID, effective.bundle.WithdrawalWindows, token, verified.AmountMinorUnits, verified.Purpose == evm.PurposeRefund, now); err != nil {
 			return logical.ErrorResponse("withdrawal policy denied transaction: %v", err), nil
 		}
 	}

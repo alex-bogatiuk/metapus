@@ -64,6 +64,9 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 	if err != nil {
 		return logical.ErrorResponse("invalid configured approval public keys: %v", err), nil
 	}
+	if effective.bundle != nil && effective.bundle.Control.RequireApproverAssertion {
+		approvalKeys.Approvers = &tron.ApproverTrust{Control: effective.bundle.Control, Revoked: effective.revoked}
+	}
 	auth, err := tron.VerifyAuthorizationJWS(authorizationJWS, publicKey)
 	if err != nil {
 		b.recordSecurityEvent(ctx, req.Storage, tenantID, "authorization_rejected", err.Error())
@@ -82,7 +85,7 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 	if !tron.ValidateAddress(auth.SourceAddress) {
 		return logical.ErrorResponse("invalid source_address format"), nil
 	}
-	if auth.Purpose != "withdrawal" && auth.Purpose != "treasury_withdrawal" && !approvalBundleEmpty(approvalBundle) {
+	if !tron.IsOutflow(auth.Purpose) && !approvalBundleEmpty(approvalBundle) {
 		return logical.ErrorResponse("approval bundle is not allowed for %s", auth.Purpose), nil
 	}
 	if auth.Purpose == "sweep" {
@@ -100,7 +103,7 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 			return logical.ErrorResponse("activation policy denied transaction: %v", err), nil
 		}
 	}
-	if auth.Purpose == "treasury_withdrawal" {
+	if auth.Purpose == "treasury_withdrawal" || auth.Purpose == tron.PurposeRefund {
 		if managed, err := req.Storage.Get(ctx, walletStorageKey(tenantID, auth.DestinationAddress)); err != nil {
 			return logical.ErrorResponse("internal error"), nil
 		} else if managed != nil {
@@ -108,7 +111,7 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 		}
 	}
 	intentDigest := ""
-	if auth.Purpose == "withdrawal" || auth.Purpose == "treasury_withdrawal" {
+	if tron.IsOutflow(auth.Purpose) {
 		bundleDigest, err := tron.ApprovalBundleDigest(approvalBundle)
 		if err != nil || bundleDigest != auth.ApprovalBundleDigest {
 			return logical.ErrorResponse("approval bundle digest does not match authorization"), nil
@@ -151,7 +154,7 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 	consumptionKey := ""
 	consumptionKind := ""
 	switch auth.Purpose {
-	case "withdrawal", "treasury_withdrawal":
+	case "withdrawal", "treasury_withdrawal", tron.PurposeRefund:
 		consumptionKey = intentConsumptionStorageKey(tenantID, intentDigest)
 		consumptionKind = "approval intent"
 		if auth.BasisType == "CryptoAMLWithdrawalLine" {
@@ -226,12 +229,12 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 	if err != nil {
 		return logical.ErrorResponse("transaction policy denied transaction: %v", err), nil
 	}
-	if effective.bundle != nil && (verifiedAuth.Purpose == "withdrawal" || verifiedAuth.Purpose == "treasury_withdrawal") {
+	if effective.bundle != nil && tron.IsOutflow(verifiedAuth.Purpose) {
 		token, ok := effective.bundle.WithdrawalWindows.Window(tron.PluginNetwork(verifiedAuth), verifiedAuth.AssetStandard, verifiedAuth.ContractAddress)
 		if !ok {
 			return logical.ErrorResponse("token has no withdrawal window in the policy bundle"), nil
 		}
-		if err := reserveWithdrawal(ctx, req.Storage, tenantID, effective.bundle.WithdrawalWindows, token, verifiedAuth.AmountMinorUnits, now); err != nil {
+		if err := reserveWithdrawal(ctx, req.Storage, tenantID, effective.bundle.WithdrawalWindows, token, verifiedAuth.AmountMinorUnits, verifiedAuth.Purpose == tron.PurposeRefund, now); err != nil {
 			return logical.ErrorResponse("withdrawal policy denied transaction: %v", err), nil
 		}
 	}

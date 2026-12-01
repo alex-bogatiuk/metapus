@@ -345,3 +345,17 @@ func (f *bundleFixture) readiness(t *testing.T) map[string]any {
 	require.False(t, resp.IsError(), resp.Error())
 	return resp.Data
 }
+
+func TestRefundWindowAndDisabledRefunds(t *testing.T) {
+	ctx := context.Background()
+	storage := &logical.InmemStorage{}
+	token := tron.TokenWindow{Network: "tron_nile", Standard: tron.AssetStandardNative, Decimals: 6,
+		HourMinor: tron.NewRawAmountFromInt64(100_000_000), DayMinor: tron.NewRawAmountFromInt64(100_000_000), USDCentsPerToken: 100}
+	windows := tron.WithdrawalWindows{Tokens: []tron.TokenWindow{token}, TenantHourUSDCents: 1_000_000, TenantDayUSDCents: 1_000_000, RefundDayUSDCents: 300}
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, reserveWithdrawal(ctx, storage, bundleTenant, windows, token, tron.NewRawAmountFromInt64(2_000_000), true, now))
+	require.ErrorContains(t, reserveWithdrawal(ctx, storage, bundleTenant, windows, token, tron.NewRawAmountFromInt64(2_000_000), true, now), "refund window")
+	require.NoError(t, reserveWithdrawal(ctx, storage, bundleTenant, windows, token, tron.NewRawAmountFromInt64(2_000_000), false, now), "withdrawals have their own windows")
+	windows.RefundDayUSDCents = 0
+	require.ErrorContains(t, reserveWithdrawal(ctx, &logical.InmemStorage{}, bundleTenant, windows, token, tron.NewRawAmountFromInt64(1), true, now), "refund window")
+}

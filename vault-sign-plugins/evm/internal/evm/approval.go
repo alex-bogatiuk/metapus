@@ -41,6 +41,9 @@ type ApprovalPolicyRule struct {
 	TokenID            string              `json:"token_id,omitempty"`
 	RiskLevelIn        []RiskLevel         `json:"risk_level_in,omitempty"`
 	RequiredPrincipals []ApprovalPrincipal `json:"required_principals"`
+	// MinAdminApprovers is how many different people must approve (level 3
+	// = 2). The maximum over matched rules applies.
+	MinAdminApprovers int `json:"min_admin_approvers,omitempty"`
 }
 
 type MoneyMovementIntent struct {
@@ -149,8 +152,12 @@ type MoneyMovementApproval struct {
 	PolicyDecisionDigest string            `json:"policy_decision_digest"`
 	RiskAssessmentDigest string            `json:"risk_assessment_digest,omitempty"`
 	StepUpProofDigest    string            `json:"step_up_proof_digest,omitempty"`
-	ApprovedAt           time.Time         `json:"approved_at"`
-	ExpiresAt            time.Time         `json:"expires_at"`
+	// ApproverID and Assertion carry the approver's passkey signature over
+	// the approval (P001 I2, stage 2).
+	ApproverID string             `json:"approver_id,omitempty"`
+	Assertion  *WebAuthnAssertion `json:"assertion,omitempty"`
+	ApprovedAt time.Time          `json:"approved_at"`
+	ExpiresAt  time.Time          `json:"expires_at"`
 }
 
 type ApprovalBundleApproval struct {
@@ -166,7 +173,16 @@ type ApprovalBundle struct {
 	Approvals         []ApprovalBundleApproval `json:"approvals"`
 }
 
+// ApproverTrust makes the plugin check approvers' passkeys itself: every
+// admin approval must carry an assertion of a registered, unrevoked
+// approver, and level 3 needs different people (P001 I2, stage 2).
+type ApproverTrust struct {
+	Control ControlPolicy
+	Revoked []string
+}
+
 type ApprovalPublicKeys struct {
+	Approvers              *ApproverTrust
 	PolicyPublicKey        ed25519.PublicKey
 	IntentPublicKey        ed25519.PublicKey
 	RiskPublicKey          ed25519.PublicKey
@@ -201,9 +217,22 @@ func ValidateApprovalPublicKeys(keys ApprovalPublicKeys) error {
 	return nil
 }
 
+// PurposeRefund returns money received by the company to its sender (P001
+// I5). It needs two approvers' passkeys and a platform source wallet.
+const PurposeRefund = "treasury_receipt_refund"
+
+// IsOutflow reports purposes that send money out of the company and need a
+// full approval bundle.
+func IsOutflow(purpose string) bool {
+	return purpose == "withdrawal" || purpose == "treasury_withdrawal" || purpose == PurposeRefund
+}
+
 func ValidateApprovalBundle(bundle ApprovalBundle, keys ApprovalPublicKeys, auth SigningAuthorization, now time.Time) error {
-	if auth.Purpose != "withdrawal" && auth.Purpose != "treasury_withdrawal" {
+	if !IsOutflow(auth.Purpose) {
 		return nil
+	}
+	if auth.Purpose == PurposeRefund && keys.Approvers == nil {
+		return fmt.Errorf("refunds need the approvers' passkeys verified by the plugin (stage 2)")
 	}
 	if auth.ApprovalBundleDigest == "" {
 		return fmt.Errorf("authorization missing approval_bundle_digest")
@@ -264,7 +293,7 @@ func ValidateApprovalBundle(bundle ApprovalBundle, keys ApprovalPublicKeys, auth
 		return fmt.Errorf("verify approval policy decision: %w", err)
 	}
 	decisionDigest := digestBytes(decisionPayload)
-	required, matched, err := requiredPrincipals(policy, intent, risk)
+	required, matched, minAdmins, err := requiredPrincipals(policy, intent, risk)
 	if err != nil {
 		return err
 	}
@@ -285,6 +314,7 @@ func ValidateApprovalBundle(bundle ApprovalBundle, keys ApprovalPublicKeys, auth
 	}
 
 	seen := make(map[ApprovalPrincipal]bool, len(bundle.Approvals))
+	var people []string // distinct admin approvers; "owner" for the owner's control key
 	for _, item := range bundle.Approvals {
 		var key ed25519.PublicKey
 		switch item.PrincipalType {
@@ -312,8 +342,15 @@ func ValidateApprovalBundle(bundle ApprovalBundle, keys ApprovalPublicKeys, auth
 		if err := checkLifetime(string(item.PrincipalType)+" approval", approval.ApprovedAt, approval.ExpiresAt, now, maxTTL); err != nil {
 			return err
 		}
-		if approval.PrincipalType == ApprovalPrincipalAdmin && approval.StepUpProofDigest == "" {
-			return fmt.Errorf("admin approval missing step_up_proof_digest")
+		if approval.PrincipalType == ApprovalPrincipalAdmin {
+			person, err := verifyApprover(keys.Approvers, approval)
+			if err != nil {
+				return err
+			}
+			if slices.Contains(people, person) {
+				return fmt.Errorf("two admin approvals from one person count once; a second person is required")
+			}
+			people = append(people, person)
 		}
 		if approval.PrincipalType == ApprovalPrincipalRisk && approval.RiskAssessmentDigest != riskDigest {
 			return fmt.Errorf("risk approval risk_assessment_digest does not match risk assessment")
@@ -325,6 +362,73 @@ func ValidateApprovalBundle(bundle ApprovalBundle, keys ApprovalPublicKeys, auth
 			return fmt.Errorf("missing required %s approval", principal)
 		}
 	}
+	if auth.Purpose == PurposeRefund {
+		minAdmins = max(minAdmins, 2)
+	}
+	return checkApprovers(keys.Approvers, people, required, minAdmins)
+}
+
+// ApprovalChallenge is what an approver's passkey signs for a withdrawal.
+func ApprovalChallenge(tenantID, intentDigest, decisionDigest string, approvedAt, expiresAt time.Time) []byte {
+	sum := sha256.Sum256([]byte(strings.Join([]string{"metapus-approve-v1", tenantID, intentDigest, decisionDigest,
+		approvedAt.UTC().Format(time.RFC3339), expiresAt.UTC().Format(time.RFC3339)}, "|")))
+	return sum[:]
+}
+
+// verifyApprover returns the person behind an admin approval. Without
+// approver trust (stage 1) that is the step-up principal; with it, the
+// approval must carry a passkey assertion from the approve origin.
+func verifyApprover(trust *ApproverTrust, approval MoneyMovementApproval) (string, error) {
+	if trust == nil {
+		if approval.StepUpProofDigest == "" {
+			return "", fmt.Errorf("admin approval missing step_up_proof_digest")
+		}
+		return approval.PrincipalID, nil
+	}
+	if approval.Assertion == nil {
+		return "", fmt.Errorf("admin approval needs the approver's passkey assertion")
+	}
+	if slices.Contains(trust.Revoked, approval.Assertion.CredentialID) {
+		return "", fmt.Errorf("approver credential is revoked")
+	}
+	person, ok := trust.Control.OwnerOf(approval.Assertion.CredentialID)
+	if !ok || person != approval.ApproverID {
+		return "", fmt.Errorf("assertion credential does not belong to approver %q", approval.ApproverID)
+	}
+	credentials := trust.Control.ApproverCredentials(person)
+	index := slices.IndexFunc(credentials, func(c PasskeyCredential) bool { return c.CredentialID == approval.Assertion.CredentialID })
+	challenge := ApprovalChallenge(approval.TenantID, approval.IntentDigest, approval.PolicyDecisionDigest, approval.ApprovedAt, approval.ExpiresAt)
+	if err := VerifyAssertion(*approval.Assertion, credentials[index], trust.Control.RPID, trust.Control.ApproveOrigin, challenge); err != nil {
+		return "", fmt.Errorf("approver assertion: %w", err)
+	}
+	return person, nil
+}
+
+// checkApprovers enforces the number of different people. The owner's
+// control key counts only as the second signature of level 3, and only
+// while fewer than two approvers have an active passkey.
+func checkApprovers(trust *ApproverTrust, people []string, required []ApprovalPrincipal, minAdmins int) error {
+	need := minAdmins
+	if need == 0 && slices.Contains(required, ApprovalPrincipalAdmin) {
+		need = 1
+	}
+	if slices.Contains(people, OwnerApproverID) {
+		if trust == nil || need < 2 {
+			return fmt.Errorf("the owner's control key cannot approve below level 3")
+		}
+		active := 0
+		for _, approver := range trust.Control.Approvers {
+			if slices.ContainsFunc(approver.Credentials, func(c PasskeyCredential) bool { return !slices.Contains(trust.Revoked, c.CredentialID) }) {
+				active++
+			}
+		}
+		if active >= 2 {
+			return fmt.Errorf("the owner's control key approves only while fewer than two approvers are active")
+		}
+	}
+	if len(people) < need {
+		return fmt.Errorf("needs %d different approvers, got %d", need, len(people))
+	}
 	return nil
 }
 
@@ -334,7 +438,7 @@ func ValidateApprovalBundleAndGetIntentDigest(bundle ApprovalBundle, keys Approv
 	if err := ValidateApprovalBundle(bundle, keys, auth, now); err != nil {
 		return "", err
 	}
-	if auth.Purpose != "withdrawal" && auth.Purpose != "treasury_withdrawal" {
+	if !IsOutflow(auth.Purpose) {
 		return "", nil
 	}
 	return IntentJWSPayloadDigest(bundle.IntentJWS)
@@ -378,7 +482,7 @@ func validateIntentAgainstAuthorization(intent MoneyMovementIntent, auth Signing
 			return fmt.Errorf("withdrawal intent merchant_id does not match authorization")
 		}
 	}
-	if auth.Purpose == "treasury_withdrawal" {
+	if auth.Purpose == "treasury_withdrawal" || auth.Purpose == PurposeRefund {
 		if intent.SourceAddress != auth.SourceAddress || intent.SourceVaultKeyID != auth.VaultKeyID {
 			return fmt.Errorf("treasury intent source wallet does not match authorization")
 		}
@@ -389,8 +493,9 @@ func validateIntentAgainstAuthorization(intent MoneyMovementIntent, auth Signing
 	return checkLifetime("money movement intent", intent.IssuedAt, intent.ExpiresAt, now, MaxIntentTTL)
 }
 
-func requiredPrincipals(policy ApprovalPolicyBundle, intent MoneyMovementIntent, risk RiskAssessment) ([]ApprovalPrincipal, []string, error) {
+func requiredPrincipals(policy ApprovalPolicyBundle, intent MoneyMovementIntent, risk RiskAssessment) ([]ApprovalPrincipal, []string, int, error) {
 	var required []ApprovalPrincipal
+	minAdmins := 0
 	matched := make([]string, 0, len(policy.Rules))
 	for _, rule := range policy.Rules {
 		if !ruleMatches(rule, intent, risk) {
@@ -398,19 +503,20 @@ func requiredPrincipals(policy ApprovalPolicyBundle, intent MoneyMovementIntent,
 		}
 		ruleRequired, err := normalizePrincipals(rule.RequiredPrincipals)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		required = unionPrincipals(required, ruleRequired)
+		minAdmins = max(minAdmins, rule.MinAdminApprovers)
 		matched = append(matched, rule.ID)
 	}
 	if len(matched) == 0 {
 		var err error
 		required, err = normalizePrincipals(policy.DefaultRequiredPrincipals)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 	}
-	return required, matched, nil
+	return required, matched, minAdmins, nil
 }
 
 func ruleMatches(rule ApprovalPolicyRule, intent MoneyMovementIntent, risk RiskAssessment) bool {

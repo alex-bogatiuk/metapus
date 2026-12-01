@@ -17,6 +17,7 @@ import (
 type withdrawalWindow struct {
 	Tokens map[string][]tokenBucket `json:"tokens"`
 	Tenant []centsBucket            `json:"tenant"`
+	Refund []centsBucket            `json:"refund,omitempty"`
 }
 
 type tokenBucket struct {
@@ -36,7 +37,7 @@ func withdrawalWindowKey(tenantID string) string {
 // reserveWithdrawal checks the token and tenant windows of the active bundle
 // and records the amount. It runs under signMu once per newly signed
 // transaction, so an exact retry or a consumed intent is never counted twice.
-func reserveWithdrawal(ctx context.Context, storage logical.Storage, tenantID string, windows evm.WithdrawalWindows, token evm.TokenWindow, amount evm.RawAmount, now time.Time) error {
+func reserveWithdrawal(ctx context.Context, storage logical.Storage, tenantID string, windows evm.WithdrawalWindows, token evm.TokenWindow, amount evm.RawAmount, refund bool, now time.Time) error {
 	value, err := amount.BigInt()
 	if err != nil {
 		return fmt.Errorf("invalid amount")
@@ -116,6 +117,20 @@ func reserveWithdrawal(ctx context.Context, storage logical.Storage, tenantID st
 		keptTenant[n-1].Cents += cents
 	} else {
 		keptTenant = append(keptTenant, centsBucket{At: minute, Cents: cents})
+	}
+	if refund {
+		var keptRefund []centsBucket
+		var refundDay int64
+		for _, bucket := range window.Refund {
+			if bucket.At > dayStart {
+				keptRefund = append(keptRefund, bucket)
+				refundDay += bucket.Cents
+			}
+		}
+		if refundDay+cents > windows.RefundDayUSDCents {
+			return fmt.Errorf("tenant daily refund window exhausted")
+		}
+		window.Refund = append(keptRefund, centsBucket{At: minute, Cents: cents})
 	}
 	window.Tokens[key] = keptTokens
 	window.Tenant = keptTenant

@@ -43,6 +43,9 @@ type ControlPolicy struct {
 	// owner's passkey alone reconciles and unpauses. The stage-2 bundle
 	// turns it off.
 	OwnerMayUnpauseAlone bool `json:"owner_may_unpause_alone"`
+	// RequireApproverAssertion is the stage-2 switch: every admin approval
+	// must carry an approver's passkey assertion the plugin verifies.
+	RequireApproverAssertion bool `json:"require_approver_assertion"`
 	// StandbyKeys are the emergency policy-server keys. Switching to them is
 	// irreversible and allowed once per bundle revision.
 	StandbyKeys *StandbyKeys `json:"standby_keys,omitempty"`
@@ -89,6 +92,9 @@ func (c ControlPolicy) validate() error {
 			return fmt.Errorf("invalid or duplicate owner control key")
 		}
 		seen[credential.CredentialID] = true
+	}
+	if c.RequireApproverAssertion && len(c.Approvers) == 0 {
+		return fmt.Errorf("approver assertions need registered approvers")
 	}
 	if c.StandbyKeys != nil {
 		keys := []string{c.StandbyKeys.RiskAssessmentPublicKey, c.StandbyKeys.PolicyDecisionPublicKey, c.StandbyKeys.AdminApprovalPublicKey, c.StandbyKeys.RiskApprovalPublicKey}

@@ -278,7 +278,7 @@ func (b *evmBackend) validateMerchantCustody(ctx context.Context, storage logica
 		if entry != nil {
 			return fmt.Errorf("withdrawal destination must be external to managed custody")
 		}
-	case "treasury_withdrawal":
+	case "treasury_withdrawal", evm.PurposeRefund:
 		if from.MerchantID != "" || (from.Role != "treasury" && (enforced || from.Role != "liquidity_hot")) {
 			return fmt.Errorf("treasury cannot spend merchant principal")
 		}
