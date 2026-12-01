@@ -123,3 +123,6 @@ db/backup/*.tar
 
 # Built binaries of go build ./cmd/<name> run from the repository root
 /integration-test
+
+# Local Claude Code dev-server launch settings (session paths, dev tenant)
+/.claude/launch.json
