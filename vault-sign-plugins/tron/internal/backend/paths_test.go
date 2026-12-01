@@ -398,7 +398,23 @@ func configureTenant(t *testing.T, ctx context.Context, b logical.Backend, stora
 	})
 	require.NoError(t, err)
 	require.False(t, resp.IsError(), resp.Error())
+	configureTransactionPolicy(t, ctx, b, storage, tenantID, 1, map[string]any{"tron_mainnet": []any{testTRC20Contract}, "tron_nile": []any{testTRC20Contract}}, nil)
 	return keys, seed
+}
+
+// testTRC20Contract is USDT on TRON mainnet; tests only need a valid address.
+const testTRC20Contract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+
+func configureTransactionPolicy(t *testing.T, ctx context.Context, b logical.Backend, storage logical.Storage, tenantID string, revision int, contracts map[string]any, limits map[string]any) *logical.Response {
+	t.Helper()
+	data := map[string]any{"schema_version": transactionPolicySchemaV1, "revision": revision, "trc20_contracts": contracts}
+	for key, value := range limits {
+		data[key] = value
+	}
+	resp, err := b.HandleRequest(ctx, &logical.Request{Operation: logical.UpdateOperation, Path: "tenants/" + tenantID + "/config/transaction-policy", Storage: storage, Data: data})
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	return resp
 }
 
 func newBackendSigningKeys(t *testing.T) backendSigningKeys {

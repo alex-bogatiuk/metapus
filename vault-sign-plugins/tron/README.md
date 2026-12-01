@@ -12,6 +12,7 @@ Plugin является policy-aware границей подписи, а не у
 | `GET` | `tenants/{tenant}/config/authorization` | Только оператор: публичный статус конфигурации без HD seed |
 | `POST` | `tenants/{tenant}/config/sweep-destinations` | Только оператор: allowlist выведенных consolidation addresses |
 | `GET` | `tenants/{tenant}/config/sweep-destinations` | Только оператор: чтение allowlist |
+| `POST`/`GET` | `tenants/{tenant}/config/transaction-policy` | Только оператор: белый список TRC-20 и лимиты комиссий; без неё подпись запрещена |
 | `GET` | `tenants/{tenant}/config/readiness` | Несекретный readiness-статус для worker |
 | `POST` | `tenants/{tenant}/wallets/derive` | Вывод wallet для operator/address-service |
 | `POST` | `tenants/{tenant}/tx/sign` | Подпись транзакции для worker |
@@ -53,6 +54,11 @@ Authorization key и все approval-role keys должны различатьс
 - sweep не содержит approval bundle и может идти только на адрес из allowlist,
   ранее выведенный для того же tenant и network;
 - sweep и activation идемпотентны по business basis.
+- `raw_data` разбирается строго: каноническое кодирование без неизвестных
+  полей, пустые memo и `scripts`, не больше 512 байт; токен — из белого
+  списка; комиссия — в пределах лимитов и окон тенанта;
+- `activation` — только на выведенный кошелёк тенанта, `treasury_withdrawal` —
+  только на внешний адрес.
 
 Приватные wallet keys, HD seed, записи об употреблении intent и подписанные
 транзакции остаются seal-wrapped в storage plugin.

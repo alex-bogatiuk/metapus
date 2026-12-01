@@ -57,7 +57,7 @@ func (b *evmBackend) pathSweepDestinationsWrite(ctx context.Context, req *logica
 		return logical.ErrorResponse("destinations must be a non-empty network address map"), nil
 	}
 	for network, addresses := range destinations {
-		if network != evm.SepoliaChainID {
+		if !evm.CanonicalChainID(network) {
 			return logical.ErrorResponse("unsupported sweep destination network: %s", network), nil
 		}
 		if len(addresses) == 0 {

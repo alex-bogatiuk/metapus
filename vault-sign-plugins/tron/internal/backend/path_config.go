@@ -166,6 +166,7 @@ func (b *tronBackend) pathConfigReadiness(ctx context.Context, req *logical.Requ
 	if err != nil {
 		return logical.ErrorResponse("custody registry unavailable"), nil
 	}
+	policy, policyErr := b.getTransactionPolicy(ctx, req.Storage, tenantID)
 	_, authorizationErr := cfg.authorizationPublicKeys(tenantID)
 	_, approvalErr := cfg.approvalPublicKeys()
 	return &logical.Response{Data: map[string]any{
@@ -182,6 +183,9 @@ func (b *tronBackend) pathConfigReadiness(ctx context.Context, req *logical.Requ
 		"merchant_custody_revision":        custody.Revision,
 		"merchant_custody_networks":        custody.EnforcedNetworks,
 		"sweep_policy_networks":            networks,
+		"transaction_policy_schema":        transactionPolicySchemaV1,
+		"transaction_policy_configured":    policyErr == nil && policy.SchemaVersion == transactionPolicySchemaV1,
+		"transaction_policy_revision":      policy.Revision,
 	}}, nil
 }
 

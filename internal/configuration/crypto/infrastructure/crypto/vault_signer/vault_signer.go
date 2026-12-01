@@ -112,6 +112,7 @@ func (s *VaultSigner) checkTRONSignerReady(ctx context.Context, networkIdentifie
 			ApprovalPublicKeysConfigured bool     `json:"approval_public_keys_configured"`
 			HDSeedConfigured             bool     `json:"hd_seed_configured"`
 			SweepPolicyNetworks          []string `json:"sweep_policy_networks"`
+			TransactionPolicyConfigured  bool     `json:"transaction_policy_configured"`
 		} `json:"data"`
 	}
 	if err := s.client.DoJSON(ctx, http.MethodGet, s.endpoint("config/readiness"), nil, &response); err != nil {
@@ -122,6 +123,9 @@ func (s *VaultSigner) checkTRONSignerReady(ctx context.Context, networkIdentifie
 		!response.Data.ApprovalPublicKeysConfigured ||
 		!response.Data.HDSeedConfigured {
 		return fmt.Errorf("vault signer readiness: tenant signing configuration is incomplete")
+	}
+	if !response.Data.TransactionPolicyConfigured {
+		return fmt.Errorf("vault signer readiness: transaction policy is not configured")
 	}
 	if !slices.Contains(response.Data.AuthorizationKeyIDs, authorizationKID) {
 		return fmt.Errorf("vault signer readiness: authorization kid is not in tenant keyring")

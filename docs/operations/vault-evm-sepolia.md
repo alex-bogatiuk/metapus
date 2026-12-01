@@ -19,7 +19,8 @@
 - mount называется `evm` и не переиспользует TRON storage;
 - `hd_seed` — отдельный 64-byte seed, созданный и переданный вне репозитория,
   shell history, CI output и application environment;
-- v1 разрешает только chain ID `11155111`;
+- chain ID задаёт `allowed_chain_ids`, сети, ERC-20 и лимиты комиссий —
+  политика транзакций тенанта; своих сетей и токенов в plugin нет;
 - worker не получает право читать config/seed или изменять allowlist;
 - seed, private keys, Vault token и authorization credentials не сохраняются в
   PostgreSQL и не выводятся в логи;
@@ -72,7 +73,42 @@ curl --fail --silent --show-error \
 ```
 
 Все семь публичных ключей должны принадлежать разным ключам. Plugin отклоняет
-дубликаты и другой chain ID.
+дубликаты и неканонические chain ID.
+
+## Политика транзакций
+
+Без неё plugin ничего не подписывает (P001, S1). Сеть должна быть в
+`allowed_chain_ids`; `network_code` — код сети Metapus, который несёт
+авторизация. Лимиты можно только снизить: потолки зашиты в plugin.
+
+| Поле | Потолок и значение по умолчанию |
+|---|---|
+| `max_priority_fee_wei` | 20 gwei |
+| `max_fee_per_gas_wei` | 200 gwei |
+| `max_gas_limit_erc20` | 100 000 |
+| `max_gas_limit_native` | 21 000 |
+| `max_tx_fee_wei` | 0,02 ETH на транзакцию |
+| `fee_window_hour_wei` | 0,15 ETH за час, все сети вместе |
+| `fee_window_day_wei` | 1 ETH за 24 ч, все сети вместе |
+
+```json
+{
+  "schema_version": "evm_transaction_policy.v1",
+  "revision": 1,
+  "chains": {
+    "11155111": {
+      "network_code": "ETHEREUM-SEPOLIA",
+      "erc20_contracts": ["0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9"]
+    }
+  }
+}
+```
+
+Запись — в `/v1/evm/tenants/<tenant-id>/config/transaction-policy`, каждая
+увеличивает `revision` ровно на один. Окно комиссий — максимум комиссии
+(`gasLimit × maxFeePerGas`) по всем сетям в wei их нативной монеты. Замена
+транзакции (поколения 2–3) добавляет в окно только прирост к уже учтённому.
+`treasury_withdrawal` plugin подписывает только на внешний адрес.
 
 ## Derivation и sweep allowlist
 

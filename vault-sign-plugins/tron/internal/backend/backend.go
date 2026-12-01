@@ -32,7 +32,7 @@ func backend() *tronBackend {
 			},
 		},
 		Paths: framework.PathAppend(
-			pathConfig(&b),
+			pathConfig(&b), pathTransactionPolicy(&b),
 			pathSweepDestinations(&b), pathMerchantCustody(&b),
 			pathWallets(&b),
 			pathSign(&b),

@@ -1,19 +1,21 @@
 # Metapus EVM Vault secrets plugin
 
-Dedicated Sepolia custody mount for Metapus. It stores a tenant-scoped EVM HD
-seed under seal wrap, derives only `m/44'/60'/{account}'/0/{index}` keys, and
-signs only policy-authorized EIP-1559 ETH or allowlisted PYUSD transfers.
+EVM custody mount for Metapus. It stores a tenant-scoped EVM HD seed under
+seal wrap, derives only `m/44'/60'/{account}'/0/{index}` keys, and signs only
+policy-authorized EIP-1559 native or allowlisted ERC-20 transfers.
 
-The v1 chain allowlist contains only Sepolia (`11155111`). This mount must use
-an EVM seed that is independent from the TRON plugin seed.
+The plugin knows no chain or token of its own: chain IDs come from
+`allowed_chain_ids`, network codes, ERC-20 contracts and fee limits from the
+tenant transaction policy. This mount must use an EVM seed that is independent
+from the TRON plugin seed.
 
 ## Security boundary
 
 The plugin does not expose a generic hash-signing endpoint. `tx/sign`
 reconstructs a type-2 transaction and checks the authorization JWS, tenant,
-chain ID, source/key ownership, nonce, gas and fee cap. Native transfers must
-match destination and value exactly. ERC-20 transfers are restricted to the
-Sepolia PYUSD contract and exact `transfer(address,uint256)` calldata.
+chain ID, source/key ownership, nonce, gas and fee caps. Native transfers must
+match destination and value exactly. ERC-20 transfers are restricted to
+allowlisted contracts and exact `transfer(address,uint256)` calldata.
 
 Replacement generations are consecutive and retain one persisted business
 intent and nonce. Only fee fields may change. A tenant sweep destination must
@@ -24,7 +26,9 @@ first be derived by this mount and then be present in the tenant allowlist.
 All paths are mounted below `evm/tenants/<tenant-id>/`:
 
 - `config/authorization` — operator-only signing keys, independent 64-byte EVM
-  seed and the Sepolia chain allowlist;
+  seed and the chain ID allowlist;
+- `config/transaction-policy` — operator-only network codes, ERC-20 allowlist
+  and fee limits (below the P001 ceilings); signing fails closed without it;
 - `config/sweep-destinations` — operator-only derived consolidation wallets;
 - `config/readiness` — non-secret readiness used by preflight and worker;
 - `wallets/derive` — idempotent EVM HD derivation;
@@ -41,7 +45,7 @@ go test ./...
 CGO_ENABLED=0 go build -trimpath -o vault-plugin-secrets-evm ./cmd/vault-plugin-secrets-evm
 ```
 
-Registration and tenant bootstrap are documented in
+Registration, tenant bootstrap and the transaction policy are documented in
 `docs/operations/vault-evm-sepolia.md`.
 
 

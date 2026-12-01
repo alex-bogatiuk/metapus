@@ -226,6 +226,53 @@ POST /v1/tron/tenants/<tenant-id>/config/sweep-destinations
 Plugin отклоняет внешний адрес, адрес другого tenant и адрес другой сети.
 Worker policy не позволяет читать или изменять allowlist.
 
+## Политика транзакций
+
+Без политики транзакций plugin ничего не подписывает (P001, S1). Она задаёт
+белый список TRC-20 и лимиты комиссий тенанта. Лимиты можно только снизить:
+потолки зашиты в plugin.
+
+| Поле | Потолок и значение по умолчанию |
+|---|---|
+| `max_fee_limit_sun` | 50 TRX на транзакцию TRC-20 |
+| `max_activation_cost_sun` | 2 TRX на активацию |
+| `max_native_funding_sun` | 100 TRX на `native_funding` |
+| `fee_window_hour_sun` | 500 TRX за час на тенант |
+| `fee_window_day_sun` | 3 000 TRX за 24 ч на тенант |
+
+```json
+{
+  "schema_version": "tron_transaction_policy.v1",
+  "revision": 1,
+  "trc20_contracts": {
+    "tron_mainnet": ["TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"]
+  }
+}
+```
+
+```text
+POST /v1/tron/tenants/<tenant-id>/config/transaction-policy
+```
+
+Каждая запись увеличивает `revision` ровно на один. Readiness публикует
+`transaction_policy_configured` и `transaction_policy_revision`.
+
+Что plugin проверяет при подписи:
+- `raw_data` не больше 512 байт и закодирован канонически: без неизвестных и
+  повторяющихся полей, `txID` — SHA-256 полученных байтов;
+- пустые memo (`data`), `scripts` и `auths`; у контракта нет `provider`,
+  имени и `Permission_id`, `type_url` совпадает с типом;
+- старшие 12 байт адреса в данных TRC-20 нулевые;
+- TRC-20 — только из белого списка, `fee_limit` не выше лимита; у TRX-перевода
+  и активации `fee_limit` пустой;
+- верхняя оценка стоимости (fee_limit, bandwidth по 1 000 sun за байт,
+  создание аккаунта 1,1 TRX) идёт в часовое и суточное окна тенанта;
+- `activation` — только на выведенный этим mount кошелёк тенанта,
+  `treasury_withdrawal` — только на внешний адрес.
+
+Лимит комиссии сети в Metapus (`perTransactionMaxFeeMinor`) держите не выше
+`max_fee_limit_sun`, иначе plugin откажет в подписи TRC-20.
+
 ## Worker policy и AppRole
 
 Отрендерите `deployments/vault-test/worker-policy.hcl.template` отдельно для

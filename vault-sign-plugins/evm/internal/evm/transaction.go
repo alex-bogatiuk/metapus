@@ -22,8 +22,6 @@ const (
 	EnvelopeSchemaVersion = 1
 	AssetStandardNative   = "native"
 	AssetStandardERC20    = "ERC-20"
-	SepoliaChainID        = "11155111"
-	SepoliaPYUSDContract  = "0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9"
 )
 
 var transferABI = mustABI(`[{"type":"function","name":"transfer","stateMutability":"nonpayable","inputs":[{"name":"to","type":"address"},{"name":"value","type":"uint256"}],"outputs":[{"name":"","type":"bool"}]}]`)
@@ -156,7 +154,7 @@ func validateAuthorization(auth SigningAuthorization, envelope UnsignedEnvelope,
 	if auth.SchemaVersion != SigningAuthorizationSchemaVersion || auth.PolicyVersion != SigningAuthorizationPolicyVersion {
 		return fmt.Errorf("unsupported signing authorization schema or policy")
 	}
-	if auth.AuthorizationID == "" || auth.TenantID != expectedTenantID || auth.NetworkID == "" || auth.ChainFamily != "evm" || auth.NetworkCode != "ETHEREUM-SEPOLIA" || auth.NetworkIdentifier != SepoliaChainID || !allowedChainIDs[auth.NetworkIdentifier] {
+	if auth.AuthorizationID == "" || auth.TenantID != expectedTenantID || auth.NetworkID == "" || auth.ChainFamily != "evm" || auth.NetworkCode == "" || !CanonicalChainID(auth.NetworkIdentifier) || !allowedChainIDs[auth.NetworkIdentifier] {
 		return fmt.Errorf("invalid EVM authorization scope")
 	}
 	if auth.Purpose != "withdrawal" && auth.Purpose != "sweep" && auth.Purpose != "treasury_withdrawal" && auth.Purpose != "native_funding" {

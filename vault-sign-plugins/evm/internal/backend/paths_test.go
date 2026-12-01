@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"testing"
-	"vault-plugin-secrets-evm/internal/evm"
 
 	"github.com/hashicorp/vault/sdk/logical"
 	"github.com/stretchr/testify/require"
@@ -13,16 +12,25 @@ import (
 
 const testTenantID = "00000000-0000-0000-0000-000000000001"
 
-func TestConfigRejectsAnyChainExceptSepolia(t *testing.T) {
+// Sepolia and its PYUSD contract, the chain of the public test stand.
+const (
+	testChainID       = "11155111"
+	testNetworkCode   = "ETHEREUM-SEPOLIA"
+	testERC20Contract = "0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9"
+)
+
+func TestConfigRejectsNonCanonicalChainIDs(t *testing.T) {
 	ctx := context.Background()
-	b, storage := testEVMBackend(t, ctx)
-	data := validEVMConfig(t)
-	data["allowed_chain_ids"] = []string{"1"}
-	resp, err := b.HandleRequest(ctx, &logical.Request{Operation: logical.UpdateOperation,
-		Path: "tenants/" + testTenantID + "/config/authorization", Storage: storage, Data: data})
-	require.NoError(t, err)
-	require.True(t, resp.IsError())
-	require.Contains(t, resp.Error().Error(), "only Sepolia")
+	for _, chainIDs := range [][]string{{}, {"0"}, {"01"}, {"-1"}, {"mainnet"}, {"1", "1"}} {
+		b, storage := testEVMBackend(t, ctx)
+		data := validEVMConfig(t)
+		data["allowed_chain_ids"] = chainIDs
+		resp, err := b.HandleRequest(ctx, &logical.Request{Operation: logical.UpdateOperation,
+			Path: "tenants/" + testTenantID + "/config/authorization", Storage: storage, Data: data})
+		require.NoError(t, err)
+		require.True(t, resp.IsError(), chainIDs)
+		require.Contains(t, resp.Error().Error(), "allowed_chain_ids")
+	}
 }
 
 func TestWalletDerivationIsTenantScopedAndIdempotent(t *testing.T) {
@@ -32,7 +40,7 @@ func TestWalletDerivationIsTenantScopedAndIdempotent(t *testing.T) {
 	request := func(path string) *logical.Response {
 		resp, err := b.HandleRequest(ctx, &logical.Request{Operation: logical.UpdateOperation,
 			Path: "tenants/" + testTenantID + "/wallets/derive", Storage: storage,
-			Data: map[string]any{"chain_id": evm.SepoliaChainID, "derivation_path": path}})
+			Data: map[string]any{"chain_id": testChainID, "derivation_path": path}})
 		require.NoError(t, err)
 		return resp
 	}
@@ -40,7 +48,7 @@ func TestWalletDerivationIsTenantScopedAndIdempotent(t *testing.T) {
 	require.False(t, first.IsError(), first.Error())
 	require.False(t, second.IsError(), second.Error())
 	require.Equal(t, first.Data["address"], second.Data["address"])
-	require.Equal(t, testTenantID+"/"+evm.SepoliaChainID+"/m/44'/60'/0'/0/7", first.Data["vault_key_id"])
+	require.Equal(t, testTenantID+"/"+testChainID+"/m/44'/60'/0'/0/7", first.Data["vault_key_id"])
 
 	invalid := request("m/44'/195'/0'/0/7")
 	require.True(t, invalid.IsError())
@@ -66,19 +74,19 @@ func TestReadinessPublishesOnlyConfiguredSweepPolicyChainIDs(t *testing.T) {
 	configureEVMTenant(t, ctx, b, storage)
 	derive, err := b.HandleRequest(ctx, &logical.Request{Operation: logical.UpdateOperation,
 		Path: "tenants/" + testTenantID + "/wallets/derive", Storage: storage,
-		Data: map[string]any{"chain_id": evm.SepoliaChainID, "derivation_path": "m/44'/60'/0'/0/9"}})
+		Data: map[string]any{"chain_id": testChainID, "derivation_path": "m/44'/60'/0'/0/9"}})
 	require.NoError(t, err)
 	require.False(t, derive.IsError(), derive.Error())
 	configured, err := b.HandleRequest(ctx, &logical.Request{Operation: logical.UpdateOperation,
 		Path: "tenants/" + testTenantID + "/config/sweep-destinations", Storage: storage,
 		Data: map[string]any{"schema_version": sweepDestinationsSchemaV1, "version": "test-1",
-			"destinations": map[string]any{evm.SepoliaChainID: []string{derive.Data["address"].(string)}}}})
+			"destinations": map[string]any{testChainID: []string{derive.Data["address"].(string)}}}})
 	require.NoError(t, err)
 	require.False(t, configured.IsError(), configured.Error())
 	ready, err := b.HandleRequest(ctx, &logical.Request{Operation: logical.ReadOperation,
 		Path: "tenants/" + testTenantID + "/config/readiness", Storage: storage})
 	require.NoError(t, err)
-	require.Equal(t, []string{evm.SepoliaChainID}, ready.Data["sweep_policy_chain_ids"])
+	require.Equal(t, []string{testChainID}, ready.Data["sweep_policy_chain_ids"])
 }
 
 func testEVMBackend(t *testing.T, ctx context.Context) (logical.Backend, logical.Storage) {
@@ -95,6 +103,22 @@ func configureEVMTenant(t *testing.T, ctx context.Context, b logical.Backend, st
 		Path: "tenants/" + testTenantID + "/config/authorization", Storage: storage, Data: validEVMConfig(t)})
 	require.NoError(t, err)
 	require.False(t, resp.IsError(), resp.Error())
+	resp = configureEVMTransactionPolicy(t, ctx, b, storage, 1, nil)
+	require.False(t, resp.IsError(), resp.Error())
+}
+
+func configureEVMTransactionPolicy(t *testing.T, ctx context.Context, b logical.Backend, storage logical.Storage, revision int, limits map[string]any) *logical.Response {
+	t.Helper()
+	data := map[string]any{"schema_version": transactionPolicySchemaV1, "revision": revision,
+		"chains": map[string]any{testChainID: map[string]any{"network_code": testNetworkCode, "erc20_contracts": []any{testERC20Contract}}}}
+	for key, value := range limits {
+		data[key] = value
+	}
+	resp, err := b.HandleRequest(ctx, &logical.Request{Operation: logical.UpdateOperation,
+		Path: "tenants/" + testTenantID + "/config/transaction-policy", Storage: storage, Data: data})
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	return resp
 }
 
 func validEVMConfig(t *testing.T) map[string]any {
@@ -118,6 +142,6 @@ func validEVMConfig(t *testing.T) map[string]any {
 		"policy_public_key": encode(keys[1]), "intent_public_key": encode(keys[2]),
 		"risk_assessment_public_key": encode(keys[3]), "policy_decision_public_key": encode(keys[4]),
 		"admin_approval_public_key": encode(keys[5]), "risk_approval_public_key": encode(keys[6]),
-		"hd_seed": base64.RawURLEncoding.EncodeToString(seed), "allowed_chain_ids": []string{evm.SepoliaChainID},
+		"hd_seed": base64.RawURLEncoding.EncodeToString(seed), "allowed_chain_ids": []string{testChainID},
 	}
 }

@@ -33,14 +33,14 @@ func (b *evmBackend) pathWalletsDerive(ctx context.Context, req *logical.Request
 	tenantID := strings.TrimSpace(data.Get("tenant_id").(string))
 	chainID := strings.TrimSpace(data.Get("chain_id").(string))
 	derivationPath := data.Get("derivation_path").(string)
-	if !tenantIDPattern.MatchString(tenantID) || chainID != evm.SepoliaChainID {
+	if !tenantIDPattern.MatchString(tenantID) || !evm.CanonicalChainID(chainID) {
 		return logical.ErrorResponse("unsupported tenant or chain_id"), nil
 	}
 	if err := evm.ValidateHDPath(derivationPath); err != nil {
 		return logical.ErrorResponse("invalid derivation_path: %v", err), nil
 	}
 	cfg, err := b.getAuthorizationConfig(ctx, req.Storage, tenantID)
-	if err != nil || cfg.SchemaVersion != tenantSigningConfigSchemaV1 || len(cfg.AllowedChainIDs) != 1 || cfg.AllowedChainIDs[0] != chainID {
+	if err != nil || cfg.SchemaVersion != tenantSigningConfigSchemaV1 || !cfg.allowsChain(chainID) {
 		return logical.ErrorResponse("tenant signing configuration is unavailable for chain_id"), nil
 	}
 	seed, err := cfg.seedBytes()

@@ -95,6 +95,18 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 			return logical.ErrorResponse("native funding policy denied transaction: %v", err), nil
 		}
 	}
+	if auth.Purpose == "activation" {
+		if err := requireDerivedTenantWallet(ctx, req.Storage, tenantID, tron.PluginNetwork(auth), auth.DestinationAddress); err != nil {
+			return logical.ErrorResponse("activation policy denied transaction: %v", err), nil
+		}
+	}
+	if auth.Purpose == "treasury_withdrawal" {
+		if managed, err := req.Storage.Get(ctx, walletStorageKey(tenantID, auth.DestinationAddress)); err != nil {
+			return logical.ErrorResponse("internal error"), nil
+		} else if managed != nil {
+			return logical.ErrorResponse("treasury withdrawal destination must be external to managed custody"), nil
+		}
+	}
 	intentDigest := ""
 	if auth.Purpose == "withdrawal" || auth.Purpose == "treasury_withdrawal" {
 		bundleDigest, err := tron.ApprovalBundleDigest(approvalBundle)
@@ -179,12 +191,27 @@ func (b *tronBackend) pathSignTRONTransaction(ctx context.Context, req *logical.
 	if walletData["private_key"] == "" || walletData["vault_key_id"] == "" {
 		return logical.ErrorResponse("wallet corrupted"), nil
 	}
+	policy, err := b.getTransactionPolicy(ctx, req.Storage, tenantID)
+	if err != nil {
+		return logical.ErrorResponse("transaction policy unavailable"), nil
+	}
+	if policy.SchemaVersion != transactionPolicySchemaV1 {
+		return logical.ErrorResponse("transaction policy is not configured"), nil
+	}
+	now := time.Now().UTC()
 	signedTx, verifiedAuth, err := tron.SignAuthorizedTransaction(
 		walletData["private_key"], publicKey, authorizationJWS, approvalBundle, approvalKeys,
-		unsignedTx, time.Now().UTC(), walletData["vault_key_id"], tenantID,
+		unsignedTx, now, walletData["vault_key_id"], tenantID,
 	)
 	if err != nil {
 		return logical.ErrorResponse("failed to sign transaction: %v", err), nil
+	}
+	cost, err := tron.EstimateCost(unsignedTx, verifiedAuth, policy.TransactionPolicy)
+	if err != nil {
+		return logical.ErrorResponse("transaction policy denied transaction: %v", err), nil
+	}
+	if err := reserveFee(ctx, req.Storage, tenantID, policy.TransactionPolicy, cost, now); err != nil {
+		return logical.ErrorResponse("fee policy denied transaction: %v", err), nil
 	}
 
 	if consumptionKey != "" {

@@ -595,6 +595,27 @@ if ($usdtNetworkCode -ne "TRON-NILE") {
     throw "USDT-TRC20 is linked to '$usdtNetworkCode', expected TRON-NILE."
 }
 
+# The plugin signs nothing without a transaction policy (P001 S1): the TRC-20
+# allowlist and fee limits, left at the plugin ceilings here. Every write must
+# bump the revision, so read the current one first.
+$usdtContract = Invoke-CryptoPsql -Database $tenantDb -Sql "SELECT t.contract_address FROM cat_tokens t WHERE t.code='USDT-TRC20' AND t.deletion_mark=FALSE LIMIT 1;"
+$policyRevision = 0
+try {
+    $currentPolicy = Invoke-RestMethod -Method Get `
+        -Uri "$VaultAddr/v1/tron/tenants/$($tenant.ID)/config/transaction-policy" -Headers $vaultHeaders
+    $policyRevision = [int]$currentPolicy.data.revision
+} catch {
+    $policyRevision = 0
+}
+$transactionPolicyBody = @{
+    schema_version = "tron_transaction_policy.v1"
+    revision = $policyRevision + 1
+    trc20_contracts = @{ tron_nile = @($usdtContract) }
+} | ConvertTo-Json -Depth 5 -Compress
+Invoke-RestMethod -Method Post `
+    -Uri "$VaultAddr/v1/tron/tenants/$($tenant.ID)/config/transaction-policy" `
+    -Headers $vaultHeaders -ContentType "application/json" -Body $transactionPolicyBody | Out-Null
+
 $nativeTokenCount = Invoke-CryptoPsql -Database $tenantDb -Sql "SELECT COUNT(*) FROM cat_tokens WHERE network_id='$networkIDSql' AND token_standard='native' AND is_active=TRUE AND deletion_mark=FALSE;"
 if ([int]$nativeTokenCount -lt 1) {
     throw "TRON-NILE active native token was not seeded."

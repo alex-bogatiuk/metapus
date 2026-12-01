@@ -398,6 +398,9 @@ func bootstrapVaultTenant(ctx context.Context, client *vaultClient, stateDir, ro
 	if err := client.request(ctx, http.MethodPost, mount+"/tenants/"+tenantID+"/config/sweep-destinations", rootToken, nil, sweepPolicy, nil); err != nil {
 		return derivedWalletSet{}, fmt.Errorf("write sweep destination policy: %w", err)
 	}
+	if err := ensureTransactionPolicy(ctx, client, rootToken, mount, tenantID, family, network, chainID); err != nil {
+		return derivedWalletSet{}, err
+	}
 
 	walletSet := derivedWalletSet{
 		TenantID:         tenantID,
@@ -916,6 +919,45 @@ func unsealVault(client *vaultClient, unsealKey string) error {
 	}
 	if response.Sealed {
 		return errors.New("vault remains sealed after manual unseal")
+	}
+	return nil
+}
+
+// ensureTransactionPolicy writes the plugin's token allowlist and fee policy
+// (P001 S1) for the stand's single test token. The plugin refuses to sign
+// without it. Limits are left at the plugin ceilings; re-runs leave an
+// identical policy untouched because each write must bump the revision.
+func ensureTransactionPolicy(ctx context.Context, client *vaultClient, rootToken, mount, tenantID, family, network, chainID string) error {
+	path := mount + "/tenants/" + tenantID + "/config/transaction-policy"
+	policy := map[string]any{"schema_version": "tron_transaction_policy.v1",
+		"trc20_contracts": map[string][]string{network: {nileUSDTContract}}}
+	if family == "evm" {
+		policy = map[string]any{"schema_version": "evm_transaction_policy.v1",
+			"chains": map[string]any{chainID: map[string]any{"network_code": "ETHEREUM-SEPOLIA", "erc20_contracts": []string{sepoliaPYUSDContract}}}}
+	}
+	var current struct {
+		Data map[string]any `json:"data"`
+	}
+	revision := 0
+	// An unconfigured policy is an error response; the write below then
+	// starts at revision 1.
+	if err := client.request(ctx, http.MethodGet, path, rootToken, nil, nil, &current); err == nil {
+		if value, ok := current.Data["revision"].(float64); ok {
+			revision = int(value)
+		}
+		key := "trc20_contracts"
+		if family == "evm" {
+			key = "chains"
+		}
+		wanted, _ := json.Marshal(policy[key])
+		stored, _ := json.Marshal(current.Data[key])
+		if revision > 0 && string(wanted) == string(stored) {
+			return nil
+		}
+	}
+	policy["revision"] = revision + 1
+	if err := client.request(ctx, http.MethodPost, path, rootToken, nil, policy, nil); err != nil {
+		return fmt.Errorf("write transaction policy: %w", err)
 	}
 	return nil
 }

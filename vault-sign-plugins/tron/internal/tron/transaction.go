@@ -12,7 +12,6 @@ import (
 	"vault-plugin-secrets-tron/internal/json"
 
 	"github.com/fbsobreira/gotron-sdk/pkg/address"
-	trx "github.com/fbsobreira/gotron-sdk/pkg/client/transaction"
 	"github.com/fbsobreira/gotron-sdk/pkg/proto/core"
 	"google.golang.org/protobuf/proto"
 )
@@ -248,19 +247,14 @@ func parseAndValidateTxID(unsigned UnsignedTransaction) (*core.Transaction, stri
 		return nil, "", fmt.Errorf("raw_data must be a JSON object")
 	}
 
-	tx, err := trx.FromRawDataHex(unsigned.RawDataHex)
+	raw, txID, _, err := parseStrictRaw(unsigned.RawDataHex)
 	if err != nil {
 		return nil, "", err
 	}
-	rawBytes, err := proto.Marshal(tx.GetRawData())
-	if err != nil {
-		return nil, "", fmt.Errorf("marshal raw_data: %w", err)
-	}
-	hash := sha256.Sum256(rawBytes)
-	txID := hex.EncodeToString(hash[:])
 	if !strings.EqualFold(txID, unsigned.TxID) {
 		return nil, "", fmt.Errorf("txID does not match raw_data_hex")
 	}
+	tx := &core.Transaction{RawData: raw}
 	return tx, txID, nil
 }
 
@@ -376,7 +370,7 @@ func validateTRC20Transfer(contract *core.Transaction_Contract, auth SigningAuth
 		return fmt.Errorf("decode destination_address: %w", err)
 	}
 	addressWord := data[4:36]
-	if !bytes.Equal(addressWord[12:], toAddr.Bytes()[1:]) && !bytes.Equal(addressWord[11:], toAddr.Bytes()) {
+	if !bytes.Equal(addressWord[:12], make([]byte, 12)) || !bytes.Equal(addressWord[12:], toAddr.Bytes()[1:]) {
 		return fmt.Errorf("TRC-20 destination does not match authorization")
 	}
 

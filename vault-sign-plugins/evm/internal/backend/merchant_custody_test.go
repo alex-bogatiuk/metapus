@@ -134,16 +134,17 @@ func TestMerchantCustodyBlocksPreviouslyCachedForeignSignature(t *testing.T) {
 	config["authorization_keyring"] = map[string]any{kid: base64.RawURLEncoding.EncodeToString(public)}
 	resp := custodyRequest(t, b, storage, "config/authorization", config)
 	require.False(t, resp.IsError(), resp.Error())
+	require.False(t, configureEVMTransactionPolicy(t, ctx, b, storage, 1, nil).IsError())
 	source := deriveCustodyWallet(t, b, storage, 70)
 	destination := deriveCustodyWallet(t, b, storage, 71)
-	unsigned := evm.UnsignedTransaction{ChainID: evm.SepoliaChainID, Nonce: "7", MaxPriorityFeePerGasWei: "1000000000", MaxFeePerGasWei: "3000000000", GasLimit: 21000, To: destination, ValueWei: "1000000000000000", Data: "0x", AccessList: gethtypes.AccessList{}}
+	unsigned := evm.UnsignedTransaction{ChainID: testChainID, Nonce: "7", MaxPriorityFeePerGasWei: "1000000000", MaxFeePerGasWei: "3000000000", GasLimit: 21000, To: destination, ValueWei: "1000000000000000", Data: "0x", AccessList: gethtypes.AccessList{}}
 	fingerprint, err := evm.UnsignedFingerprint(unsigned)
 	require.NoError(t, err)
 	envelope := evm.UnsignedEnvelope{Family: "evm", SchemaVersion: 1, UnsignedFingerprint: fingerprint, Generation: 1, NetworkSequence: "7", Payload: unsigned}
 	merchant := custodyMerchantA
 	auth := evm.SigningAuthorization{SchemaVersion: 2, AuthorizationID: "custody-cache-guard", TenantID: custodyTenant, MerchantID: &merchant,
-		Purpose: "native_funding", NetworkID: "11155111-0000-4000-8000-000000000001", NetworkCode: "ETHEREUM-SEPOLIA", ChainFamily: "evm", NetworkIdentifier: evm.SepoliaChainID,
-		SourceAddress: source, FeePayerAddress: source, VaultKeyID: custodyTenant + "/" + evm.SepoliaChainID + "/m/44'/60'/0'/0/70", DestinationAddress: destination,
+		Purpose: "native_funding", NetworkID: "11155111-0000-4000-8000-000000000001", NetworkCode: "ETHEREUM-SEPOLIA", ChainFamily: "evm", NetworkIdentifier: testChainID,
+		SourceAddress: source, FeePayerAddress: source, VaultKeyID: custodyTenant + "/" + testChainID + "/m/44'/60'/0'/0/70", DestinationAddress: destination,
 		AssetStandard: evm.AssetStandardNative, AmountMinorUnits: evm.RawAmount("1000000000000000"), MaxNetworkFeeMinor: evm.RawAmount("63000000000000"),
 		UnsignedFingerprint: fingerprint, BasisType: "CryptoNativeFunding", BasisID: "00000000-0000-0000-0000-000000000002", Attempt: 1, Generation: 1, NetworkSequence: "7", ExpiresAt: time.Now().UTC().Add(time.Minute), PolicyVersion: evm.SigningAuthorizationPolicyVersion}
 	header, err := json.Marshal(map[string]string{"alg": "EdDSA", "typ": "JWT", "kid": kid})

@@ -54,7 +54,7 @@ func pathConfig(b *evmBackend) []*framework.Path {
 				"admin_approval_public_key":  {Type: framework.TypeString, Required: true},
 				"risk_approval_public_key":   {Type: framework.TypeString, Required: true},
 				"hd_seed":                    {Type: framework.TypeString, Required: true, Description: "Encoded 64-byte BIP-39 seed; stored seal-wrapped"},
-				"allowed_chain_ids":          {Type: framework.TypeStringSlice, Required: true, Description: "EVM chain ID allowlist; v1 accepts only Sepolia 11155111"},
+				"allowed_chain_ids":          {Type: framework.TypeStringSlice, Required: true, Description: "EVM chain ID allowlist; canonical decimal chain IDs"},
 			},
 			Operations: map[logical.Operation]framework.OperationHandler{
 				logical.UpdateOperation: &framework.PathOperation{Callback: b.pathConfigAuthorizationWrite},
@@ -94,9 +94,10 @@ func (b *evmBackend) pathConfigAuthorizationWrite(ctx context.Context, req *logi
 		RiskApprovalPublicKey:   data.Get("risk_approval_public_key").(string), HDSeed: data.Get("hd_seed").(string),
 		AllowedChainIDs: data.Get("allowed_chain_ids").([]string),
 	}
-	if len(cfg.AllowedChainIDs) != 1 || cfg.AllowedChainIDs[0] != evm.SepoliaChainID {
-		return logical.ErrorResponse("allowed_chain_ids must contain only Sepolia chain ID %s", evm.SepoliaChainID), nil
+	if err := validateAllowedChainIDs(cfg.AllowedChainIDs); err != nil {
+		return logical.ErrorResponse("invalid allowed_chain_ids: %v", err), nil
 	}
+	slices.Sort(cfg.AllowedChainIDs)
 	authKeys, err := cfg.authorizationPublicKeys(tenantID)
 	if err != nil {
 		return logical.ErrorResponse("invalid authorization_keyring: %v", err), nil
@@ -171,6 +172,7 @@ func (b *evmBackend) pathConfigReadiness(ctx context.Context, req *logical.Reque
 	if err != nil {
 		return logical.ErrorResponse("custody registry unavailable"), nil
 	}
+	policy, policyErr := b.getTransactionPolicy(ctx, req.Storage, tenantID)
 	_, authorizationErr := cfg.authorizationPublicKeys(tenantID)
 	_, approvalErr := cfg.approvalPublicKeys()
 	return &logical.Response{Data: map[string]any{
@@ -188,6 +190,9 @@ func (b *evmBackend) pathConfigReadiness(ctx context.Context, req *logical.Reque
 		"merchant_custody_networks":        custody.EnforcedNetworks,
 		"allowed_chain_ids":                cfg.AllowedChainIDs,
 		"sweep_policy_chain_ids":           sweepChainIDs,
+		"transaction_policy_schema":        transactionPolicySchemaV1,
+		"transaction_policy_configured":    policyErr == nil && policy.SchemaVersion == transactionPolicySchemaV1,
+		"transaction_policy_revision":      policy.Revision,
 	}}, nil
 }
 
@@ -311,4 +316,22 @@ func parseEncodedSeed(encoded string) ([]byte, error) {
 func decodeHexString(s string) ([]byte, error) {
 	s = strings.TrimPrefix(strings.TrimPrefix(s, "0x"), "0X")
 	return hex.DecodeString(s)
+}
+
+func validateAllowedChainIDs(chainIDs []string) error {
+	if len(chainIDs) == 0 {
+		return fmt.Errorf("at least one chain ID is required")
+	}
+	seen := map[string]bool{}
+	for _, chainID := range chainIDs {
+		if !evm.CanonicalChainID(chainID) || seen[chainID] {
+			return fmt.Errorf("chain ID %q is not canonical or is duplicated", chainID)
+		}
+		seen[chainID] = true
+	}
+	return nil
+}
+
+func (cfg authorizationConfig) allowsChain(chainID string) bool {
+	return slices.Contains(cfg.AllowedChainIDs, chainID)
 }

@@ -26,7 +26,7 @@ func backend() *evmBackend {
 	b.Backend = &framework.Backend{
 		BackendType:  logical.TypeLogical,
 		PathsSpecial: &logical.Paths{SealWrapStorage: []string{"tenants/"}},
-		Paths:        framework.PathAppend(pathConfig(&b), pathSweepDestinations(&b), pathMerchantCustody(&b), pathWallets(&b), pathSign(&b)),
+		Paths:        framework.PathAppend(pathConfig(&b), pathTransactionPolicy(&b), pathSweepDestinations(&b), pathMerchantCustody(&b), pathWallets(&b), pathSign(&b)),
 	}
 	return &b
 }

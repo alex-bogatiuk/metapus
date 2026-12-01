@@ -311,4 +311,6 @@ func (b *evmBackend) validateMerchantCustody(ctx context.Context, storage logica
 	return nil
 }
 
-func validCustodyNetwork(network string) bool { return network == evm.SepoliaChainID }
+// Custody bindings are only possible for wallets derived on an allowlisted
+// chain, so a canonical chain ID is enough here.
+func validCustodyNetwork(network string) bool { return evm.CanonicalChainID(network) }

@@ -68,6 +68,7 @@ func (s *VaultSigner) CheckReady(ctx context.Context, network crypto.NetworkRef,
 			HDSeedReady               bool     `json:"hd_seed_configured"`
 			AllowedChainIDs           []string `json:"allowed_chain_ids"`
 			SweepPolicyChainIDs       []string `json:"sweep_policy_chain_ids"`
+			TransactionPolicyReady    bool     `json:"transaction_policy_configured"`
 		} `json:"data"`
 	}
 	if err := s.client.DoJSON(ctx, http.MethodGet, s.endpoint("config/readiness"), nil, &response); err != nil {
@@ -77,7 +78,8 @@ func (s *VaultSigner) CheckReady(ctx context.Context, network crypto.NetworkRef,
 		!response.Data.ApprovalKeysReady || !response.Data.HDSeedReady ||
 		!slices.Contains(response.Data.AuthorizationKeyIDs, authorizationKID) ||
 		!slices.Contains(response.Data.AllowedChainIDs, network.NetworkIdentifier) ||
-		!slices.Contains(response.Data.SweepPolicyChainIDs, network.NetworkIdentifier) {
+		!slices.Contains(response.Data.SweepPolicyChainIDs, network.NetworkIdentifier) ||
+		!response.Data.TransactionPolicyReady {
 		return fmt.Errorf("vault EVM signer readiness configuration is incomplete")
 	}
 	return nil

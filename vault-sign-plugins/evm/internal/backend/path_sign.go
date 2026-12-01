@@ -61,9 +61,6 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	if err != nil || auth.TenantID != tenantID || auth.UnsignedFingerprint != envelope.UnsignedFingerprint {
 		return logical.ErrorResponse("authorization does not match tenant or envelope"), nil
 	}
-	if auth.AssetStandard == evm.AssetStandardERC20 && auth.ContractAddress != evm.SepoliaPYUSDContract {
-		return logical.ErrorResponse("ERC-20 contract is not allowlisted"), nil
-	}
 	if auth.AssetStandard == evm.AssetStandardNative && auth.ContractAddress != "" {
 		return logical.ErrorResponse("native authorization must not specify a contract"), nil
 	}
@@ -78,6 +75,13 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	if auth.Purpose == "native_funding" {
 		if err := requireDerivedTenantWallet(ctx, req.Storage, tenantID, auth.NetworkIdentifier, auth.DestinationAddress); err != nil {
 			return logical.ErrorResponse("native funding destination is not a managed tenant wallet"), nil
+		}
+	}
+	if auth.Purpose == "treasury_withdrawal" {
+		if managed, err := req.Storage.Get(ctx, walletStorageKey(tenantID, auth.DestinationAddress)); err != nil {
+			return logical.ErrorResponse("internal error"), nil
+		} else if managed != nil {
+			return logical.ErrorResponse("treasury withdrawal destination must be external to managed custody"), nil
 		}
 	}
 	approvalKeys, err := cfg.approvalPublicKeys()
@@ -135,12 +139,33 @@ func (b *evmBackend) pathSignEVMTransaction(ctx context.Context, req *logical.Re
 	for _, chainID := range cfg.AllowedChainIDs {
 		allowed[chainID] = true
 	}
+	policy, err := b.getTransactionPolicy(ctx, req.Storage, tenantID)
+	if err != nil {
+		return logical.ErrorResponse("transaction policy unavailable"), nil
+	}
+	if policy.SchemaVersion != transactionPolicySchemaV1 {
+		return logical.ErrorResponse("transaction policy is not configured"), nil
+	}
+	now := time.Now().UTC()
 	signed, verified, err := evm.SignAuthorizedTransaction(wallet["private_key"], authorizationKey, authorizationJWS, approval, approvalKeys,
-		envelope, time.Now().UTC(), wallet["vault_key_id"], tenantID, allowed)
+		envelope, now, wallet["vault_key_id"], tenantID, allowed)
 	if err != nil {
 		return logical.ErrorResponse("failed to sign transaction: %v", err), nil
 	}
-	if err := commitReplacementIntent(ctx, req.Storage, intentKey, verified, semanticDigest, intentDigest, signed); err != nil {
+	maxFee, err := evm.CheckTransaction(envelope.Payload, verified, policy.TransactionPolicy)
+	if err != nil {
+		return logical.ErrorResponse("transaction policy denied transaction: %v", err), nil
+	}
+	// A replacement generation re-uses the nonce, so only one generation can
+	// land: the window takes the increase over the fee already counted.
+	counted, err := countedReplacementFee(ctx, req.Storage, intentKey)
+	if err != nil {
+		return logical.ErrorResponse("internal error"), nil
+	}
+	if err := reserveFee(ctx, req.Storage, tenantID, policy.TransactionPolicy, max(0, maxFee-counted), now); err != nil {
+		return logical.ErrorResponse("fee policy denied transaction: %v", err), nil
+	}
+	if err := commitReplacementIntent(ctx, req.Storage, intentKey, verified, semanticDigest, intentDigest, signed, max(counted, maxFee)); err != nil {
 		return logical.ErrorResponse("failed to persist replacement intent record"), nil
 	}
 	record := signatureRecord{UnsignedFingerprint: verified.UnsignedFingerprint, Signed: signed}
@@ -164,6 +189,21 @@ type replacementIntentRecord struct {
 	AuthorizationID     string             `json:"authorization_id"`
 	UnsignedFingerprint string             `json:"unsigned_fingerprint"`
 	Signed              evm.SignedEnvelope `json:"signed"`
+	// CountedFeeWei is the largest maximum fee of any signed generation, the
+	// amount already charged to the tenant fee window for this nonce.
+	CountedFeeWei int64 `json:"counted_fee_wei,omitempty"`
+}
+
+func countedReplacementFee(ctx context.Context, storage logical.Storage, key string) (int64, error) {
+	entry, err := storage.Get(ctx, key)
+	if err != nil || entry == nil {
+		return 0, err
+	}
+	var record replacementIntentRecord
+	if err := json.Unmarshal(entry.Value, &record); err != nil {
+		return 0, err
+	}
+	return record.CountedFeeWei, nil
 }
 
 func checkReplacementIntent(ctx context.Context, storage logical.Storage, key string, auth evm.SigningAuthorization, semanticDigest, intentDigest string) (*evm.SignedEnvelope, error) {
@@ -190,14 +230,15 @@ func checkReplacementIntent(ctx context.Context, storage logical.Storage, key st
 	return nil, nil
 }
 
-func commitReplacementIntent(ctx context.Context, storage logical.Storage, key string, auth evm.SigningAuthorization, semanticDigest, intentDigest string, signed evm.SignedEnvelope) error {
+func commitReplacementIntent(ctx context.Context, storage logical.Storage, key string, auth evm.SigningAuthorization, semanticDigest, intentDigest string, signed evm.SignedEnvelope, countedFeeWei int64) error {
 	if reused, err := checkReplacementIntent(ctx, storage, key, auth, semanticDigest, intentDigest); err != nil {
 		return err
 	} else if reused != nil {
 		return nil
 	}
 	record := replacementIntentRecord{SemanticDigest: semanticDigest, IntentDigest: intentDigest, Nonce: auth.NetworkSequence,
-		MaxGeneration: auth.Generation, AuthorizationID: auth.AuthorizationID, UnsignedFingerprint: auth.UnsignedFingerprint, Signed: signed}
+		MaxGeneration: auth.Generation, AuthorizationID: auth.AuthorizationID, UnsignedFingerprint: auth.UnsignedFingerprint, Signed: signed,
+		CountedFeeWei: countedFeeWei}
 	payload, _ := json.Marshal(record)
 	return storage.Put(ctx, &logical.StorageEntry{Key: key, Value: payload, SealWrap: true})
 }
