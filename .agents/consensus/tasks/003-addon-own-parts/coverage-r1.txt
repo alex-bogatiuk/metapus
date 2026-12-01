@@ -1,0 +1,21 @@
+Изменённых строк с операторами: 524, без покрытия: 54
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+internal/infrastructure/http/v1/auto_added_part.go  AddedPart.HTTPContracts  не покрыто 2 из 2 изменённых строк: 141-142
+internal/infrastructure/http/v1/auto_added_part.go  AddedPart.writePart  не покрыто 2 из 46 изменённых строк: 251-252
+internal/infrastructure/http/v1/auto_added_part.go  AutoDocument.installAddedParts  не покрыто 2 из 19 изменённых строк: 338-339
+internal/infrastructure/http/v1/auto_added_part.go  checkAddedLine  не покрыто 11 из 39 изменённых строк: 77-78,88-91,94,107-108,111-112
+internal/infrastructure/http/v1/auto_added_part.go  checkAddedLineWrite  не покрыто 2 из 15 изменённых строк: 307,310
+internal/infrastructure/http/v1/auto_added_part.go  extensionSpec.checkAddedOverlap  не покрыто 1 из 10 изменённых строк: 155
+internal/infrastructure/http/v1/auto_added_part.go  extensionSpec.checkAddedTarget  не покрыто 7 из 38 изменённых строк: 193-197,208-209
+internal/infrastructure/http/v1/auto_added_part.go  extensionSpec.maskAddedLines  не покрыто 2 из 13 изменённых строк: 216-217
+internal/infrastructure/http/v1/auto_added_part.go  extensionSpec.restrictedLineColumns  не покрыто 2 из 14 изменённых строк: 323-324
+internal/infrastructure/http/v1/auto_dto.go  autoShape.computeAutoCalcs  не покрыто 1 из 3 изменённых строк: 444
+internal/infrastructure/http/v1/auto_extension.go  autoRegistry.extensionSpecsOf  не покрыто 2 из 9 изменённых строк: 697-698
+internal/infrastructure/storage/postgres/document_repo/parts.go  AddedPartStore.LoadParts  не покрыто 4 из 10 изменённых строк: 181-182,186-187
+internal/infrastructure/storage/postgres/document_repo/parts.go  AddedPartStore.SaveParts  не покрыто 1 из 8 изменённых строк: 201
+internal/infrastructure/storage/postgres/document_repo/parts.go  NewAddedPartStore  не покрыто 1 из 5 изменённых строк: 168
+internal/infrastructure/storage/postgres/document_repo/parts.go  PartStore.LoadParts  не покрыто 1 из 2 изменённых строк: 141
+internal/infrastructure/storage/postgres/document_repo/parts.go  storedPart.load  не покрыто 4 из 13 изменённых строк: 213-214,219-220
+internal/infrastructure/storage/postgres/document_repo/parts.go  storedPart.save  не покрыто 5 из 27 изменённых строк: 227-228,236,249-250
+internal/infrastructure/storage/postgres/document_repo/parts.go  storedPart.writeError  не покрыто 4 из 20 изменённых строк: 277-278,281,283

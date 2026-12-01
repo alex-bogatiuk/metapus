@@ -1,0 +1,903 @@
+diff --git a/cmd/scaffold/added_part_integration_test.go b/cmd/scaffold/added_part_integration_test.go
+index 7335a273..0a9aa2c5 100644
+--- a/cmd/scaffold/added_part_integration_test.go
++++ b/cmd/scaffold/added_part_integration_test.go
+@@ -57,6 +57,10 @@ type visitGoods struct {
+ 	Qty    int    `db:"qty" json:"qty" binding:"min=1"`
+ }
+ 
++type visitOrderShopHeader struct {
++	Memo string `db:"memo" json:"memo"`
++}
++
+ type visitReason struct {
+ 	LineID          id.ID  `db:"line_id" json:"lineId"`
+ 	LineNo          int    `db:"line_no" json:"lineNo"`
+@@ -138,6 +142,10 @@ func TestAddOnPartExtension(t *testing.T) {
+ 	scaffoldEntity(t, tenant, "visit_order", "document", "--migration-version=10002")
+ 	scaffoldEntity(t, tenant, "visit_note", "document", "--migration-version=10003")
+ 	_, err := tenant.Pool.Exec(ctx, `
++  CREATE TABLE doc_visit_orders__shop (
++   id UUID PRIMARY KEY REFERENCES doc_visit_orders(id) ON DELETE CASCADE,
++   memo TEXT NOT NULL
++  );
+   CREATE TABLE doc_visit_orders__stock (
+    line_id UUID PRIMARY KEY,
+    line_no INT NOT NULL,
+@@ -207,6 +215,7 @@ func TestAddOnPartExtension(t *testing.T) {
+ 	}
+ 
+ 	var service *domain.BaseHeaderDocumentService[*visitOrder]
++	var readPartInBaseHook func(*visitOrder)
+ 	reg := v1.NewFactoryRegistry()
+ 	reg.RegisterCatalog(v1.Catalog[extBrand](metadata.Presentation{}))
+ 	engine := posting.NewEngine(nil, visitMovements{})
+@@ -214,6 +223,14 @@ func TestAddOnPartExtension(t *testing.T) {
+ 	reg.RegisterDocument(v1.Document[visitOrder](metadata.Presentation{}).Configure(func(s *domain.BaseHeaderDocumentService[*visitOrder]) {
+ 		service = s
+ 		s.PostingEngine = engine
++		readPart := func(_ context.Context, doc *visitOrder) error {
++			if readPartInBaseHook != nil {
++				readPartInBaseHook(doc)
++			}
++			return nil
++		}
++		s.GetHooks().OnBeforeCreate(readPart)
++		s.GetHooks().OnBeforeUpdate(readPart)
+ 	}))
+ 	before := serveExtended(t, tenant, reg, []declaredModel{{visitOrder{}, (visitOrder{}).EntityDefinition()}}, admin(), nil)
+ 	legacy := write(t, before, "POST", _visitPath, 201, body{"number": "legacy"})
+@@ -238,6 +255,12 @@ func TestAddOnPartExtension(t *testing.T) {
+ 			}
+ 			return nil
+ 		})
++	var headerPartCount int
++	reg.RegisterExtension(v1.Extend[visitOrder, visitOrderShopHeader]("shop", "Shop").
++		OnWrite(func(_ context.Context, order *visitOrder, _ *visitOrderShopHeader) error {
++			headerPartCount = len(*addon.Of(order))
++			return nil
++		}))
+ 	reg.RegisterExtension(v1.ExtendPart[visitOrder, visitGoods, lineOrderShop]("shop", "stock").
+ 		OnWriteLine(func(_ context.Context, _ *visitOrder, _ *visitGoods, ext *lineOrderShop) error {
+ 			ext.Normalized = normalizeProbe(ext.RequestedArticle)
+@@ -339,17 +362,51 @@ func TestAddOnPartExtension(t *testing.T) {
+ 		require.Empty(t, reasons(doc))
+ 		require.Empty(t, stored(t, doc))
+ 
+-		existing := create(t, "go-update", body{"visitNote": "keep from go", "qty": 5})
+-		dbDoc, err := service.GetByID(docContext, id.MustParse(existing["id"].(string)))
+-		require.NoError(t, err)
+-		old := stored(t, existing)
+-		reconstructed := &visitOrder{Document: dbDoc.Document, Goods: dbDoc.Goods}
+-		reconstructed.Extensions = nil
+-		require.NoError(t, service.Update(docContext, reconstructed))
+-		require.Equal(t, old, stored(t, existing))
+-		*addon.Of(reconstructed) = []visitReason{}
+-		require.NoError(t, service.Update(docContext, reconstructed))
+-		require.Empty(t, stored(t, existing))
++		for _, tt := range []struct {
++			name    string
++			prepare func(id.ID, *visitOrder) error
++			save    func(context.Context, *visitOrder) error
++		}{
++			{"Update", nil, service.Update},
++			{"PostAndSave", func(_ id.ID, draft *visitOrder) error { return service.Update(docContext, draft) }, service.PostAndSave},
++			{"UpdateAndRepost", func(docID id.ID, _ *visitOrder) error { return service.Post(docContext, docID) }, service.UpdateAndRepost},
++		} {
++			t.Run(tt.name, func(t *testing.T) {
++				existing := create(t, "go-"+tt.name, body{"visitNote": "keep one", "qty": 5}, body{"visitNote": "keep two"})
++				docID := id.MustParse(existing["id"].(string))
++				dbDoc, err := service.GetByID(docContext, docID)
++				require.NoError(t, err)
++				if tt.prepare != nil {
++					require.NoError(t, tt.prepare(docID, dbDoc))
++					dbDoc, err = service.GetByID(docContext, docID)
++					require.NoError(t, err)
++				}
++				old := stored(t, existing)
++				require.Len(t, old, 2)
++				reconstructed := &visitOrder{Document: dbDoc.Document, Goods: dbDoc.Goods}
++				reconstructed.Extensions = nil
++
++				basePartCount := -1
++				headerPartCount = -1
++				readPartInBaseHook = func(doc *visitOrder) { basePartCount = len(*addon.Of(doc)) }
++				t.Cleanup(func() { readPartInBaseHook = nil })
++				require.NoError(t, tt.save(docContext, reconstructed))
++				require.Equal(t, len(old), basePartCount, "base hook sees restored rows")
++				require.Equal(t, len(old), headerPartCount, "header hook sees restored rows")
++				require.Equal(t, old, stored(t, existing))
++
++				if reconstructed.IsPosted() {
++					require.NoError(t, service.Unpost(docContext, docID))
++					reconstructed, err = service.GetByID(docContext, docID)
++					require.NoError(t, err)
++				}
++				*addon.Of(reconstructed) = []visitReason{}
++				require.NoError(t, service.Update(docContext, reconstructed))
++				require.Zero(t, basePartCount)
++				require.Zero(t, headerPartCount)
++				require.Empty(t, stored(t, existing))
++			})
++		}
+ 	})
+ 
+ 	t.Run("posting", func(t *testing.T) {
+@@ -452,6 +509,60 @@ func TestAddOnPartExtension(t *testing.T) {
+ 		got, err := service.ListIDs(hiddenCtx, domain.ListFilter{AdvancedFilters: []filter.Item{item}}, 100)
+ 		require.NoError(t, err)
+ 		require.Equal(t, []id.ID{id.MustParse(doc["id"].(string))}, got)
++
++		t.Run("stored line numbers and readable write-protected values", func(t *testing.T) {
++			restricted := extendedJSON(t, extendedRouter(t, tenant, reg, capture.registry, nil, admin(), map[string]*security.FieldPolicy{
++				"visit_order:read": {AllowedFields: []string{"*"}},
++				"visit_order:write": {AllowedFields: []string{"*"}, TableParts: map[string][]string{
++					"goods": {"*", "-line_no"}, "visitReasons": {"*", "-line_no", "-visit_note"},
++				}},
++			}))
++			order := write(t, call, "POST", _visitPath, 201, body{"number": "line-policy",
++				"goods":        []body{{"qty": 1}, {"qty": 2}},
++				"visitReasons": []body{{"visitNote": "readable", "qty": 1}, {"qty": 2}},
++			})
++			read := request(t, restricted, "GET", path(order), 200, nil)
++			require.Equal(t, "readable", reason(read, 0)["visitNote"])
++			first, second := reason(read, 0)["lineId"], reason(read, 1)["lineId"]
++			saved := write(t, restricted, "PUT", path(order), 200, body{"number": "line-policy", "version": order["version"],
++				"visitReasons": []body{{"lineId": first, "visitNote": "readable", "qty": 3}, {"lineId": second, "qty": 2}},
++			})
++			require.Equal(t, "readable", reason(saved, 0)["visitNote"])
++			require.EqualValues(t, 3, reason(saved, 0)["qty"])
++			originalRows := stored(t, order)
++			goods := saved["goods"].([]any)
++			for _, tt := range []struct {
++				name string
++				give body
++				want string
++			}{
++				{"reorder base", body{"goods": []body{
++					{"lineId": goods[1].(body)["lineId"], "qty": 2}, {"lineId": goods[0].(body)["lineId"], "qty": 1},
++				}}, "goods.line_no"},
++				{"change readable", body{"visitReasons": []body{
++					{"lineId": first, "visitNote": "changed", "qty": 3}, {"lineId": second, "qty": 2},
++				}}, "visitReasons.visit_note"},
++				{"clear readable", body{"visitReasons": []body{
++					{"lineId": first, "visitNote": "", "qty": 3}, {"lineId": second, "qty": 2},
++				}}, "visitReasons.visit_note"},
++				{"reorder add-on", body{"visitReasons": []body{
++					{"lineId": second, "qty": 2}, {"lineId": first, "visitNote": "readable", "qty": 3},
++				}}, "visitReasons.line_no"},
++			} {
++				t.Run(tt.name, func(t *testing.T) {
++					tt.give["number"], tt.give["version"] = "line-policy", saved["version"]
++					refused := write(t, restricted, "PUT", path(order), 403, tt.give)
++					require.Equal(t, tt.want, refused["details"].(body)["field"])
++					require.Equal(t, goods, request(t, call, "GET", path(order), 200, nil)["goods"])
++					require.Equal(t, originalRows, stored(t, order))
++				})
++			}
++			fresh := write(t, restricted, "POST", _visitPath, 201, body{"number": "new-line-policy",
++				"goods": []body{{"qty": 1}, {"qty": 2}}, "visitReasons": []body{{"qty": 1}, {"qty": 2}},
++			})
++			require.EqualValues(t, 2, fresh["goods"].([]any)[1].(body)["lineNo"])
++			require.EqualValues(t, 2, reason(fresh, 1)["lineNo"])
++		})
+ 	})
+ 
+ 	t.Run("rollback", func(t *testing.T) {
+diff --git a/configurations/automotive/content/configuration_test.go b/configurations/automotive/content/configuration_test.go
+index 05ab9903..e0e0c03a 100644
+--- a/configurations/automotive/content/configuration_test.go
++++ b/configurations/automotive/content/configuration_test.go
+@@ -1,8 +1,12 @@
+ package content_test
+ 
+ import (
++	"io/fs"
++	"strings"
+ 	"testing"
+ 
++	"github.com/stretchr/testify/require"
++
+ 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+ )
+@@ -11,3 +15,11 @@ func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	sdktest.Check(t, content.Automotive())
+ }
++
++func TestCustomerOrderRecommendationMigrationHeaderAutomotive(t *testing.T) {
++	sql, err := fs.ReadFile(content.Automotive().Migrations(), "00004_automotive_customer_order_recommendations.sql")
++	require.NoError(t, err)
++	header, _, found := strings.Cut(string(sql), "-- +goose Up")
++	require.True(t, found)
++	require.Contains(t, header, "-- «Автобизнес» recommendations for the base's customer orders")
++}
+diff --git a/configurations/automotive/content/customer_order_integration_test.go b/configurations/automotive/content/customer_order_integration_test.go
+index eb8a75e1..913ddf72 100644
+--- a/configurations/automotive/content/customer_order_integration_test.go
++++ b/configurations/automotive/content/customer_order_integration_test.go
+@@ -255,6 +255,11 @@ func TestCustomerOrderRecommendationsAutomotive(t *testing.T) {
+ 	gin.SetMode(gin.TestMode)
+ 	db := sdktest.NewTenant(t, content.Automotive())
+ 	ctx := db.AdminContext()
++	var indexes []string
++	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT array_agg(indexname ORDER BY indexname)
++  FROM pg_indexes WHERE schemaname='public' AND tablename='doc_customer_orders__automotive__recommendations'`).Scan(&indexes))
++	require.Contains(t, indexes, "idx_doc_customer_orders__automotive__recommendations_document")
++	require.Contains(t, indexes, "idx_doc_customer_orders__automotive__recommendations_item")
+ 	customer, currency, warehouse, item := seedCustomerOrderRefs(t, db)
+ 	call := serveCustomerOrders(t, db)
+ 	const path = "/document/customer-order"
+diff --git a/db/configuration/automotive/00004_automotive_customer_order_recommendations.sql b/db/configuration/automotive/00004_automotive_customer_order_recommendations.sql
+index 0d919221..18c07047 100644
+--- a/db/configuration/automotive/00004_automotive_customer_order_recommendations.sql
++++ b/db/configuration/automotive/00004_automotive_customer_order_recommendations.sql
+@@ -1,3 +1,8 @@
++-- «Автобизнес» recommendations for the base's customer orders
++-- (Заказ покупателя, рекомендации): a suggested item, a note or both,
++-- with quantity and urgency. The add-on owns these rows (registry.AddPart).
++-- They are removed when their order is deleted (ON DELETE CASCADE).
++
+ -- +goose Up
+ -- +goose StatementBegin
+ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+@@ -11,9 +16,9 @@ CREATE TABLE doc_customer_orders__automotive__recommendations (
+  urgent BOOLEAN NOT NULL DEFAULT FALSE,
+  CHECK (item_id IS NOT NULL OR description <> '')
+ );
+-CREATE INDEX idx_customer_order_recommendations_document
++CREATE INDEX idx_doc_customer_orders__automotive__recommendations_document
+  ON doc_customer_orders__automotive__recommendations (document_id, line_no);
+-CREATE INDEX idx_customer_order_recommendations_item
++CREATE INDEX idx_doc_customer_orders__automotive__recommendations_item
+  ON doc_customer_orders__automotive__recommendations (item_id) WHERE item_id IS NOT NULL;
+ COMMENT ON TABLE doc_customer_orders__automotive__recommendations IS 'Рекомендации покупателю в заказе';
+ COMMENT ON COLUMN doc_customer_orders__automotive__recommendations.line_id IS 'Идентификатор строки рекомендации';
+diff --git a/internal/core/entity/definition.go b/internal/core/entity/definition.go
+index ecd2f763..623c77ac 100644
+--- a/internal/core/entity/definition.go
++++ b/internal/core/entity/definition.go
+@@ -126,6 +126,11 @@ func (d Definition) Validate() error {
+ 		}
+ 		fields[field] = true
+ 	}
++	if d.Kind == DocumentKind {
++		if err := d.validatePartFilterPrefixes(); err != nil {
++			return fmt.Errorf("entity %q: %w", d.Name, err)
++		}
++	}
+ 	if err := d.validateCode(); err != nil {
+ 		return err
+ 	}
+@@ -148,3 +153,18 @@ func (d Definition) Validate() error {
+ 	}
+ 	return d.validateNumber()
+ }
++
++func (d Definition) validatePartFilterPrefixes() error {
++	prefixes := make(TablePartFilterPrefixes, len(d.Parts)+len(d.DerivedParts))
++	for _, part := range d.Parts {
++		if err := prefixes.Register(part.Field); err != nil {
++			return err
++		}
++	}
++	for _, field := range d.DerivedParts {
++		if err := prefixes.Register(field); err != nil {
++			return err
++		}
++	}
++	return nil
++}
+diff --git a/internal/core/entity/names.go b/internal/core/entity/names.go
+index 448401d2..455111b8 100644
+--- a/internal/core/entity/names.go
++++ b/internal/core/entity/names.go
+@@ -1,6 +1,7 @@
+ package entity
+ 
+ import (
++	"fmt"
+ 	"strings"
+ 	"unicode"
+ )
+@@ -20,3 +21,18 @@ func SnakeCase(name string) string {
+ 	}
+ 	return b.String()
+ }
++
++// TablePartFilterPrefixes maps each accepted filter prefix to the part's
++// JSON name. SQL filters and field policies use the same registration rules.
++type TablePartFilterPrefixes map[string]string
++
++func (p TablePartFilterPrefixes) Register(name string) error {
++	alias := SnakeCase(name)
++	for _, prefix := range [2]string{name, alias} {
++		if existing, ok := p[prefix]; ok {
++			return fmt.Errorf("part filter prefix %q conflicts between parts %q and %q", prefix, existing, name)
++		}
++	}
++	p[name], p[alias] = name, name
++	return nil
++}
+diff --git a/internal/core/security/field_masker.go b/internal/core/security/field_masker.go
+index 2bd37881..f5e67f8b 100644
+--- a/internal/core/security/field_masker.go
++++ b/internal/core/security/field_masker.go
+@@ -222,11 +222,15 @@ var _createEnvelopeFields = map[string]struct{}{
+ 	"updated_by":    {},
+ }
+ 
+-var _tablePartEnvelopeFields = map[string]struct{}{
+-	"line_id":     {},
+-	"id":          {},
+-	"line_no":     {},
+-	"document_id": {},
++// IsTablePartEnvelopeField identifies the system-managed columns exempt from
++// the write policy for a new line.
++func IsTablePartEnvelopeField(column string) bool {
++	switch column {
++	case "line_id", "id", "line_no", "document_id":
++		return true
++	default:
++		return false
++	}
+ }
+ 
+ // ValidateCreate checks that a newly constructed entity does not populate any
+@@ -353,7 +357,7 @@ func validateTablePartsWrite(oldEntity, newEntity any, policy *FieldPolicy) erro
+ 						continue
+ 					}
+ 				} else {
+-					if _, isEnv := _tablePartEnvelopeFields[colName]; isEnv || newField.IsZero() {
++					if IsTablePartEnvelopeField(colName) || newField.IsZero() {
+ 						continue
+ 					}
+ 				}
+@@ -516,13 +520,11 @@ func ValidateListQueryReadPolicy[T any](policy *FieldPolicy, orderBy, defaultOrd
+ 			}
+ 		}
+ 	}
+-	tableParts := make(map[string]string, len(partNames))
++	tableParts := make(entity.TablePartFilterPrefixes, len(partNames))
+ 	for _, name := range partNames {
+-		alias := entity.SnakeCase(name)
+-		if _, exists := tableParts[alias]; !exists {
+-			tableParts[alias] = name
++		if err := tableParts.Register(name); err != nil {
++			return apperror.NewInternal(err)
+ 		}
+-		tableParts[name] = name
+ 	}
+ 
+ 	checkSearch := func() error {
+diff --git a/internal/domain/header_document_service.go b/internal/domain/header_document_service.go
+index b92838ee..6c4a7053 100644
+--- a/internal/domain/header_document_service.go
++++ b/internal/domain/header_document_service.go
+@@ -39,6 +39,12 @@ type DocumentParts[T any] interface {
+ 	SaveParts(ctx context.Context, doc T) error
+ }
+ 
++// DocumentPartsRestorer fills absent parts of a stored document before any
++// write hooks run. A part already present on the document is left as supplied.
++type DocumentPartsRestorer[T any] interface {
++	RestoreMissingParts(ctx context.Context, doc T) error
++}
++
+ // BaseHeaderDocumentService provides generic business logic for documents
+ // whose header is one row (e.g., CryptoInvoice, CryptoPayment). Unlike
+ // BaseDocumentService it is not generic over one line type: table parts, any
+@@ -100,6 +106,13 @@ func (s *BaseHeaderDocumentService[T]) loadParts(ctx context.Context, doc T) err
+ 	return s.parts.LoadParts(ctx, doc)
+ }
+ 
++func (s *BaseHeaderDocumentService[T]) restoreMissingParts(ctx context.Context, doc T) error {
++	if restorer, ok := s.parts.(DocumentPartsRestorer[T]); ok {
++		return restorer.RestoreMissingParts(ctx, doc)
++	}
++	return nil
++}
++
+ // saveParts stores the table parts of a document whose header was written.
+ func (s *BaseHeaderDocumentService[T]) saveParts(ctx context.Context, doc T) error {
+ 	if s.parts == nil {
+@@ -285,6 +298,9 @@ func (s *BaseHeaderDocumentService[T]) Update(ctx context.Context, doc T) error
+ 			doc.MarkUnposted()
+ 		}
+ 
++		if err := s.restoreMissingParts(ctx, doc); err != nil {
++			return err
++		}
+ 		if err := s.hooks.RunBeforeUpdate(ctx, doc); err != nil {
+ 			return err
+ 		}
+@@ -447,6 +463,11 @@ func (s *BaseHeaderDocumentService[T]) PostAndSave(ctx context.Context, doc T) e
+ 				}
+ 			}
+ 		}
++		if doc.GetVersion() > 1 {
++			if err := s.restoreMissingParts(ctx, doc); err != nil {
++				return err
++			}
++		}
+ 		if err := s.hooks.RunBeforeCreate(ctx, doc); err != nil {
+ 			return err
+ 		}
+@@ -527,6 +548,9 @@ func (s *BaseHeaderDocumentService[T]) UpdateAndRepost(ctx context.Context, doc
+ 			doc.MarkUnposted()
+ 		}
+ 
++		if err := s.restoreMissingParts(ctx, doc); err != nil {
++			return err
++		}
+ 		if err := s.hooks.RunBeforeUpdate(ctx, doc); err != nil {
+ 			return err
+ 		}
+diff --git a/internal/infrastructure/http/v1/auto_added_part.go b/internal/infrastructure/http/v1/auto_added_part.go
+index c74dd07d..53790894 100644
+--- a/internal/infrastructure/http/v1/auto_added_part.go
++++ b/internal/infrastructure/http/v1/auto_added_part.go
+@@ -76,12 +76,10 @@ func checkAddedLine(line reflect.Type) error {
+ 	if line.Kind() != reflect.Struct {
+ 		return fmt.Errorf("line %v must be a struct", line)
+ 	}
++	columns := make(map[string]bool, line.NumField())
++	seenTypes := make(map[reflect.Type]bool)
+ 	for _, field := range reflect.VisibleFields(line) {
+-		fieldType := field.Type
+-		for fieldType.Kind() == reflect.Pointer {
+-			fieldType = fieldType.Elem()
+-		}
+-		if fieldType == reflect.TypeFor[entity.TypedRef]() {
++		if containsCompoundReference(field.Type, seenTypes) {
+ 			return fmt.Errorf("line field %s: compound references are not allowed", field.Name)
+ 		}
+ 		if field.Anonymous {
+@@ -120,10 +118,40 @@ func checkAddedLine(line reflect.Type) error {
+ 				return fmt.Errorf("line field %s: a reference json name must end in Id and have a prefix", field.Name)
+ 			}
+ 		}
++		if columns[column] {
++			return fmt.Errorf("line %v: duplicate column %q", line, column)
++		}
++		columns[column] = true
+ 	}
+ 	return nil
+ }
+ 
++// containsCompoundReference walks the declared types, including recursive
++// structs. The same type only needs to be inspected once per line model.
++func containsCompoundReference(t reflect.Type, seen map[reflect.Type]bool) bool {
++	if t == reflect.TypeFor[entity.TypedRef]() {
++		return true
++	}
++	if seen[t] {
++		return false
++	}
++	seen[t] = true
++
++	switch t.Kind() {
++	case reflect.Pointer, reflect.Slice, reflect.Array:
++		return containsCompoundReference(t.Elem(), seen)
++	case reflect.Map:
++		return containsCompoundReference(t.Key(), seen) || containsCompoundReference(t.Elem(), seen)
++	case reflect.Struct:
++		for field := range t.Fields() {
++			if containsCompoundReference(field.Type, seen) {
++				return true
++			}
++		}
++	}
++	return false
++}
++
+ // Of returns the document's lines, attaching an empty slice on first access.
+ func (x *AddedPart[T, L, PT]) Of(doc PT) *[]L {
+ 	return entity.AddedPartLines(doc, x.spec.model, true).Addr().Interface().(*[]L)
+@@ -151,8 +179,10 @@ func (s *extensionSpec) checkAddedOverlap(other *extensionSpec) {
+ 		if name == other.added.Field {
+ 			panic(fmt.Sprintf("document %s: json name %q is already an add-on part", s.target.Key, name))
+ 		}
+-		if entity.SnakeCase(name) == entity.SnakeCase(other.added.Field) {
+-			panic(fmt.Sprintf("document %s: part filter prefix %q is already used", s.target.Key, entity.SnakeCase(name)))
++		prefixes := make(entity.TablePartFilterPrefixes, 2)
++		_ = prefixes.Register(other.added.Field)
++		if err := prefixes.Register(name); err != nil {
++			panic(fmt.Sprintf("document %s: %v", s.target.Key, err))
+ 		}
+ 	} else if other.part == nil {
+ 		for _, f := range other.fields {
+@@ -177,14 +207,18 @@ func (s *extensionSpec) checkAddedTarget(a *autoRegistry, base *autoShape) error
+ 	for _, part := range s.target.Parts {
+ 		collections = append(collections, part.Field)
+ 	}
++	prefixes := make(entity.TablePartFilterPrefixes, len(collections)+1)
+ 	for _, collection := range collections {
+ 		if collection == name {
+ 			return fmt.Errorf("json name %q is already a document collection", name)
+ 		}
+-		if entity.SnakeCase(collection) == entity.SnakeCase(name) {
+-			return fmt.Errorf("part filter prefix %q is already used by %q", entity.SnakeCase(name), collection)
++		if err := prefixes.Register(collection); err != nil {
++			return err
+ 		}
+ 	}
++	if err := prefixes.Register(name); err != nil {
++		return err
++	}
+ 	known := a.knownReferences()
+ 	for _, ref := range s.line.refs {
+ 		target, exists := known[ref.key]
+@@ -242,23 +276,15 @@ func (x *AddedPart[T, L, PT]) writePart(ctx context.Context, doc PT, store added
+ 	name := s.added.Field
+ 	read := security.GetFieldPolicy(ctx, s.target.Key, "read")
+ 	write := security.GetFieldPolicy(ctx, s.target.Key, "write")
+-	var stored reflect.Value
+-	lines := s.line.lines(doc, !existing)
++	lines := s.line.lines(doc, true)
+ 	columns := s.restrictedLineColumns(write)
+-	if existing && (!lines.IsValid() || lines.Len() != 0 && len(columns) != 0) {
++	var previous map[id.ID]reflect.Value
++	if existing && lines.Len() != 0 && len(columns) != 0 {
+ 		rows, err := store.ReadLines(ctx, doc.GetID())
+ 		if err != nil {
+ 			return err
+ 		}
+-		stored = rows.Elem()
+-		if !lines.IsValid() {
+-			doc.ExtensionValues().Put(rows.Interface())
+-			lines = stored
+-			columns = nil // all rows came from storage
+-		}
+-	}
+-	var previous map[id.ID]reflect.Value
+-	if stored.IsValid() && len(columns) != 0 {
++		stored := rows.Elem()
+ 		previous = make(map[id.ID]reflect.Value, stored.Len())
+ 		for i := 0; i < stored.Len(); i++ {
+ 			row := stored.Index(i)
+@@ -306,7 +332,7 @@ func checkAddedLineWrite(name string, columns []reflect.StructField, read *secur
+ 			if reflect.DeepEqual(current.Interface(), before.Interface()) {
+ 				continue
+ 			}
+-		} else if current.IsZero() {
++		} else if security.IsTablePartEnvelopeField(column) || current.IsZero() {
+ 			continue
+ 		}
+ 		path := name + "." + column
+@@ -325,7 +351,7 @@ func (s *extensionSpec) restrictedLineColumns(policy *security.FieldPolicy) []re
+ 	var fields []reflect.StructField
+ 	for _, f := range reflect.VisibleFields(s.model) {
+ 		column, _, _ := strings.Cut(f.Tag.Get("db"), ",")
+-		if !f.Anonymous && f.IsExported() && column != "line_id" && column != "line_no" &&
++		if !f.Anonymous && f.IsExported() &&
+ 			!policy.IsTablePartFieldAllowed(s.added.Field, column) {
+ 			fields = append(fields, f)
+ 		}
+diff --git a/internal/infrastructure/http/v1/auto_added_part_test.go b/internal/infrastructure/http/v1/auto_added_part_test.go
+index 04c58c36..ba34493a 100644
+--- a/internal/infrastructure/http/v1/auto_added_part_test.go
++++ b/internal/infrastructure/http/v1/auto_added_part_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"fmt"
+ 	"testing"
+ 
++	"github.com/gin-gonic/gin"
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+@@ -37,6 +38,11 @@ type aliasPartDocument struct {
+ 
+ func (aliasPartDocument) ReferenceTypes() []string { return []string{"trip"} }
+ 
++type customPartDocument struct{ explicitReceipt }
++
++func (customPartDocument) RegisterRoutes(*gin.RouterGroup, DocumentDeps) {}
++func (customPartDocument) ReferenceTypes() []string                      { return []string{"custom_receipt"} }
++
+ func TestAddPartRejects(t *testing.T) {
+ 	newRegistry := func() *FactoryRegistry {
+ 		reg := NewFactoryRegistry()
+@@ -75,6 +81,7 @@ func TestAddPartRejects(t *testing.T) {
+ 		{"catalog", func() { AddPart[extPart, plainPartLine]("shop", "notes", "") }, "target must be a document"},
+ 		{"wrong ref type", rejectAddedLine[badAddedRefType], "a reference must use id.ID or *id.ID"},
+ 		{"wrong column", rejectAddedLine[badAddedColumn], "in snake case"},
++		{"duplicate column", rejectAddedLine[badAddedDuplicateColumn], `duplicate column "sku_code"`},
+ 		{"derived collection", registerKey("costs"), `"costs" is already a document collection`},
+ 		{"filter alias", registerKey("visit_reasons"), `part filter prefix "visit_reasons"`},
+ 		{"explicit document", func() {
+@@ -103,9 +110,21 @@ func TestAddPartRejects(t *testing.T) {
+ 		{"unknown target", func() { checkRegistry(AddPart[partOrder, badAddedUnknown]("shop", "notes", "")) }, "no registered entity"},
+ 		{"document ref", func() { checkRegistry(AddPart[partOrder, badAddedDoc]("shop", "notes", "")) }, "add-on references to documents are not supported yet"},
+ 		{"document alias", func() { checkRegistry(AddPart[partOrder, badAddedDocAlias]("shop", "notes", "")) }, "add-on references to documents are not supported yet"},
++		{"custom document ref", func() {
++			reg := newRegistry()
++			reg.RegisterCustomDocument(customPartDocument{})
++			reg.RegisterExtension(AddPart[partOrder, struct {
++				plainPartLine
++				ReceiptID *id.ID `db:"receipt_id" json:"receiptId" meta:"ref:custom_receipt"`
++			}]("shop", "notes", ""))
++			reg.checkExtensionTargets()
++		}, "add-on references to documents are not supported yet"},
+ 		{"bare ID", rejectAddedLine[badAddedBareID], "an ID field must declare"},
+ 		{"reference JSON name", rejectAddedLine[badAddedRefName], "must end in Id"},
+ 		{"compound reference", rejectAddedLine[badAddedCompound], "compound references are not allowed"},
++		{"nested compound reference", rejectAddedLine[badAddedNestedCompound], "compound references are not allowed"},
++		{"slice of compound references", rejectAddedLine[badAddedCompoundSlice], "compound references are not allowed"},
++		{"compound reference through map array and pointer", rejectAddedLine[badAddedCompoundMap], "compound references are not allowed"},
+ 		{"repeated line type", func() {
+ 			checkRegistry(AddPart[partOrder, plainPartLine]("shop", "notes", ""), AddPart[partOrder, plainPartLine]("shop", "remarks", ""))
+ 		}, "already used for part_order.notes"},
+@@ -199,3 +218,28 @@ type aliasAddedLine struct {
+ 	LineNo int    `db:"line_no" json:"lineNo"`
+ 	ItemID *id.ID `db:"item_id" json:"itemId" meta:"ref:vehicle"`
+ }
++
++type badAddedDuplicateColumn struct {
++	plainPartLine
++	SKUCode       string `db:"sku_code" json:"skuCode"`
++	SKUCodeLegacy string `db:"sku_code" json:"sku_code"`
++}
++
++type compoundWrapper struct {
++	Ref entity.TypedRef `json:"ref"`
++}
++
++type badAddedNestedCompound struct {
++	plainPartLine
++	Resource compoundWrapper `db:"resource" json:"resource"`
++}
++
++type badAddedCompoundSlice struct {
++	plainPartLine
++	Resources []entity.TypedRef `db:"resources" json:"resources"`
++}
++
++type badAddedCompoundMap struct {
++	plainPartLine
++	Resources map[string][1]*compoundWrapper `db:"resources" json:"resources"`
++}
+diff --git a/internal/infrastructure/storage/postgres/document_repo/base.go b/internal/infrastructure/storage/postgres/document_repo/base.go
+index f198b789..22120da9 100644
+--- a/internal/infrastructure/storage/postgres/document_repo/base.go
++++ b/internal/infrastructure/storage/postgres/document_repo/base.go
+@@ -55,14 +55,15 @@ func NewDocumentRepoForDefinition[T any](def entity.Definition, selectCols []str
+ // - TxManager is obtained from context per-request
+ // - No tenant filtering in queries (isolation is physical)
+ type BaseDocumentRepo[T any] struct {
+-	filterFields    map[string]filter.FieldSpec
+-	tableName       string
+-	selectCols      []string
+-	newFn           func() T
+-	validCols       map[string]struct{}                  // whitelist for advanced filter columns
+-	orderCols       map[string]struct{}                  // whitelist for ORDER BY columns
+-	tableParts      map[string]filter.TablePartInfo      // table part name → child table info (for EXISTS subqueries)
+-	referenceFields map[string]filter.ReferenceFieldInfo // field name → reference catalog info (for deep filtering)
++	filterFields      map[string]filter.FieldSpec
++	tableName         string
++	selectCols        []string
++	newFn             func() T
++	validCols         map[string]struct{}             // whitelist for advanced filter columns
++	orderCols         map[string]struct{}             // whitelist for ORDER BY columns
++	tableParts        map[string]filter.TablePartInfo // JSON name → child table info (for EXISTS subqueries)
++	tablePartPrefixes entity.TablePartFilterPrefixes
++	referenceFields   map[string]filter.ReferenceFieldInfo // field name → reference catalog info (for deep filtering)
+ 
+ 	// entityName is the logical entity name (e.g. "crypto_invoice") used for per-entity RLS.
+ 	entityName string
+@@ -138,17 +139,16 @@ func (r *BaseDocumentRepo[T]) RegisterRLSDimension(dimensionName, dbColumn strin
+ func (r *BaseDocumentRepo[T]) RegisterTablePart(partName, childTable, foreignKey string, fields map[string]filter.FieldSpec) {
+ 	if r.tableParts == nil {
+ 		r.tableParts = make(map[string]filter.TablePartInfo)
++		r.tablePartPrefixes = make(entity.TablePartFilterPrefixes)
+ 	}
+-	info := filter.TablePartInfo{
++	if err := r.tablePartPrefixes.Register(partName); err != nil {
++		panic(fmt.Sprintf("document %q: %v", r.tableName, err))
++	}
++	r.tableParts[partName] = filter.TablePartInfo{
+ 		TableName:  childTable,
+ 		ForeignKey: foreignKey,
+ 		Fields:     fields,
+ 	}
+-	alias := entity.SnakeCase(partName)
+-	if _, exists := r.tableParts[alias]; !exists {
+-		r.tableParts[alias] = info
+-	}
+-	r.tableParts[partName] = info
+ }
+ 
+ // RegisterReferenceField registers a reference field (e.g., counterparty_id)
+@@ -584,7 +584,8 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
+ 				prefix, subfield := parts[0], parts[1]
+ 
+ 				// 1. Check if prefix is a table part
+-				if tp, ok := r.tableParts[prefix]; ok {
++				if name, ok := r.tablePartPrefixes[prefix]; ok {
++					tp := r.tableParts[name]
+ 					if _, allowed := tp.Fields[subfield]; !allowed {
+ 						return nil, apperror.NewValidation("invalid table part filter field").WithDetail("field", item.Field)
+ 					}
+diff --git a/internal/infrastructure/storage/postgres/document_repo/parts.go b/internal/infrastructure/storage/postgres/document_repo/parts.go
+index 25ffba57..f3e3b40b 100644
+--- a/internal/infrastructure/storage/postgres/document_repo/parts.go
++++ b/internal/infrastructure/storage/postgres/document_repo/parts.go
+@@ -5,6 +5,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"reflect"
++	"slices"
+ 	"strings"
+ 
+ 	"github.com/Masterminds/squirrel"
+@@ -181,6 +182,22 @@ func (s *AddedPartStore[T]) LoadParts(ctx context.Context, doc T) error {
+ 			return err
+ 		}
+ 	}
++	return s.loadPart(ctx, doc)
++}
++
++func (s *AddedPartStore[T]) RestoreMissingParts(ctx context.Context, doc T) error {
++	if restorer, ok := s.inner.(domain.DocumentPartsRestorer[T]); ok {
++		if err := restorer.RestoreMissingParts(ctx, doc); err != nil {
++			return err
++		}
++	}
++	if entity.AddedPartLines(any(doc).(entity.Extensible), s.rows.elem, false).IsValid() {
++		return nil
++	}
++	return s.loadPart(ctx, doc)
++}
++
++func (s *AddedPartStore[T]) loadPart(ctx context.Context, doc T) error {
+ 	lines, err := s.ReadLines(ctx, doc.GetID())
+ 	if err != nil {
+ 		return err
+@@ -263,22 +280,45 @@ func (p storedPart) writeError(err error) error {
+ 	if postgres.IsForeignKeyViolation(err) {
+ 		invalid := apperror.NewBusinessRule("INVALID_REFERENCE", "Связанный элемент удален. Выберите другой.").WithCause(err)
+ 		if pgErr != nil {
+-			_, detail, _ := strings.Cut(pgErr.Detail, "(")
+-			column, _, found := strings.Cut(detail, ")=")
+-			if found {
+-				for _, field := range reflect.VisibleFields(p.elem) {
+-					dbName, _, _ := strings.Cut(field.Tag.Get("db"), ",")
+-					if dbName == column {
+-						name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+-						return invalid.WithDetail("field", p.json+"."+name)
+-					}
+-				}
+-			}
+-			if field := postgres.ExtractForeignKeyField(err, p.table); field != "" {
+-				return invalid.WithDetail("field", p.json+"."+field)
++			if name := p.foreignKeyJSONField(pgErr); name != "" {
++				return invalid.WithDetail("field", p.json+"."+name)
+ 			}
+ 		}
+ 		return invalid
+ 	}
+ 	return fmt.Errorf("store %s: %w", p.table, err)
+ }
++
++func (p storedPart) foreignKeyJSONField(err *pgconn.PgError) string {
++	_, detail, _ := strings.Cut(err.Detail, "(")
++	if column, _, ok := strings.Cut(detail, ")="); ok && column != "" {
++		return p.jsonFieldForColumn(column)
++	}
++	if name := p.jsonFieldForColumn(err.ConstraintName); name != "" {
++		return name
++	}
++	// PostgreSQL's standard constraint name contains the column between the
++	// table name and the _fkey suffix. Confirm it against this part's model.
++	if suffix, ok := strings.CutPrefix(err.ConstraintName, p.table+"_"); ok {
++		if column, ok := strings.CutSuffix(suffix, "_fkey"); ok {
++			return p.jsonFieldForColumn(column)
++		}
++	}
++	return ""
++}
++
++func (p storedPart) jsonFieldForColumn(column string) string {
++	if !slices.Contains(p.columns, column) {
++		return ""
++	}
++	for _, field := range reflect.VisibleFields(p.elem) {
++		dbName, _, _ := strings.Cut(field.Tag.Get("db"), ",")
++		if field.IsExported() && !field.Anonymous && dbName == column {
++			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
++			if name != "-" {
++				return name
++			}
++		}
++	}
++	return ""
++}
+diff --git a/internal/infrastructure/storage/postgres/document_repo/parts_test.go b/internal/infrastructure/storage/postgres/document_repo/parts_test.go
+new file mode 100644
+index 00000000..2294d931
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/document_repo/parts_test.go
+@@ -0,0 +1,82 @@
++package document_repo
++
++import (
++	"reflect"
++	"testing"
++
++	"github.com/jackc/pgx/v5/pgconn"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++)
++
++func TestRegisterTablePartRejectsConflictingPrefixes(t *testing.T) {
++	type line struct {
++		LineID id.ID `db:"line_id" json:"lineId"`
++		LineNo int   `db:"line_no" json:"lineNo"`
++	}
++	type document struct {
++		entity.Document
++		Camel []line `db:"-" json:"visitReasons"`
++		Snake []line `db:"-" json:"visit_reasons"`
++		Goods []line `db:"-" json:"goods"`
++	}
++	for _, tt := range []struct {
++		name string
++		give []entity.Part
++		want string
++	}{
++		{"camel then snake", []entity.Part{{Key: "camel", Field: "visitReasons"}, {Key: "snake", Field: "visit_reasons"}}, `part filter prefix "visit_reasons" conflicts between parts "visitReasons" and "visit_reasons"`},
++		{"snake then camel", []entity.Part{{Key: "snake", Field: "visit_reasons"}, {Key: "camel", Field: "visitReasons"}}, `part filter prefix "visit_reasons" conflicts between parts "visit_reasons" and "visitReasons"`},
++		{"own alias", []entity.Part{{Key: "goods", Field: "goods"}}, ""},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			def := entity.Definition{Kind: entity.DocumentKind, Key: "visit", Name: "Visit", Route: "visits", Table: "doc_visits", Parts: tt.give}
++			store := NewPartStore[*document](def)
++			repo := &BaseDocumentRepo[*document]{tableName: def.Table}
++			if tt.want == "" {
++				require.NoError(t, def.Validate())
++				require.NotPanics(t, func() { store.RegisterFilters(repo) })
++				return
++			}
++			require.PanicsWithValue(t, `document "doc_visits": `+tt.want, func() { store.RegisterFilters(repo) })
++			require.ErrorContains(t, def.Validate(), tt.want)
++		})
++	}
++}
++
++func TestStoredPartWriteErrorConfirmsForeignKeyColumn(t *testing.T) {
++	type line struct {
++		LineID id.ID `db:"line_id" json:"lineId"`
++		LineNo int   `db:"line_no" json:"lineNo"`
++		ItemID id.ID `db:"sku_code" json:"supplierSkuId"`
++	}
++	part, err := deriveStoredPart("visitReasons", "doc_visits__reasons", reflect.TypeFor[line]())
++	require.NoError(t, err)
++	for _, tt := range []struct {
++		name string
++		give pgconn.PgError
++		want string
++	}{
++		{"unknown constraint", pgconn.PgError{ConstraintName: "arbitrary_fk"}, ""},
++		{"unparseable detail", pgconn.PgError{ConstraintName: "arbitrary_fk", Detail: "unavailable"}, ""},
++		{"not a row column", pgconn.PgError{ConstraintName: "sku_code", Detail: "Key (document_id)=(x) is not present"}, ""},
++		{"constraint names a column", pgconn.PgError{ConstraintName: "sku_code"}, "visitReasons.supplierSkuId"},
++		{"conventional constraint", pgconn.PgError{ConstraintName: "doc_visits__reasons_sku_code_fkey"}, "visitReasons.supplierSkuId"},
++		{"detail confirms column", pgconn.PgError{ConstraintName: "arbitrary_fk", Detail: "Key (sku_code)=(x) is not present"}, "visitReasons.supplierSkuId"},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			tt.give.Code = "23503"
++			var got *apperror.AppError
++			require.ErrorAs(t, part.writeError(&tt.give), &got)
++			require.Equal(t, "INVALID_REFERENCE", got.Code)
++			if tt.want == "" {
++				require.NotContains(t, got.Details, "field")
++			} else {
++				require.Equal(t, tt.want, got.Details["field"])
++			}
++		})
++	}
++}

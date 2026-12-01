@@ -1,0 +1,512 @@
+diff --git a/cmd/scaffold/added_part_integration_test.go b/cmd/scaffold/added_part_integration_test.go
+index 0a9aa2c5..1a7c1de5 100644
+--- a/cmd/scaffold/added_part_integration_test.go
++++ b/cmd/scaffold/added_part_integration_test.go
+@@ -11,6 +11,8 @@ import (
+ 	"time"
+ 
+ 	"github.com/gin-gonic/gin"
++	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/pgxpool"
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
+@@ -21,6 +23,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	coretenant "github.com/alex-bogatiuk/metapus/internal/core/tenant"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+@@ -79,6 +82,25 @@ func (r *visitReason) Validate(context.Context) error {
+ 	return nil
+ }
+ 
++type visitAdvice struct {
++	LineID id.ID  `db:"line_id" json:"lineId"`
++	LineNo int    `db:"line_no" json:"lineNo"`
++	ID     string `db:"id" json:"id"`
++}
++
++type visitPartReads struct{ count int }
++
++func (c *visitPartReads) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
++	if strings.HasPrefix(query.SQL, "SELECT ") &&
++		(strings.Contains(query.SQL, "FROM doc_visit_orders__shop__visit_reasons ") ||
++			strings.Contains(query.SQL, "FROM doc_visit_orders__shop__visit_advice ")) {
++		c.count++
++	}
++	return ctx
++}
++
++func (*visitPartReads) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
++
+ type visitNote struct{ entity.Document }
+ 
+ func (visitNote) EntityDefinition() entity.Definition {
+@@ -170,6 +192,12 @@ func TestAddOnPartExtension(t *testing.T) {
+    total INT NOT NULL,
+    computed TEXT NOT NULL
+   );
++  CREATE TABLE doc_visit_orders__shop__visit_advice (
++   line_id UUID PRIMARY KEY,
++   line_no INT NOT NULL,
++   document_id UUID NOT NULL REFERENCES doc_visit_orders(id) ON DELETE CASCADE,
++   id TEXT NOT NULL
++  );
+   CREATE TABLE doc_visit_notes__shop__visit_reasons (LIKE doc_visit_orders__shop__visit_reasons INCLUDING ALL);
+   ALTER TABLE doc_visit_notes__shop__visit_reasons ADD FOREIGN KEY (document_id) REFERENCES doc_visit_notes(id) ON DELETE CASCADE;
+   CREATE TABLE reg_visit_goods (document_id UUID NOT NULL, qty INT NOT NULL);
+@@ -266,6 +294,10 @@ func TestAddOnPartExtension(t *testing.T) {
+ 			ext.Normalized = normalizeProbe(ext.RequestedArticle)
+ 			return nil
+ 		}))
++	// The absent part is registered first to exercise the inner restorer
++	// even when the outer part already has an explicit value.
++	advice := v1.AddPart[visitOrder, visitAdvice]("shop", "visit_advice", "Советы")
++	reg.RegisterExtension(advice)
+ 	reg.RegisterExtension(addon)
+ 	reg.RegisterDocument(v1.Document[visitNote](metadata.Presentation{}))
+ 	reg.RegisterExtension(v1.AddPart[visitNote, visitNoteLine]("shop", "visit_reasons", "Причины обращения"))
+@@ -407,6 +439,37 @@ func TestAddOnPartExtension(t *testing.T) {
+ 				require.Empty(t, stored(t, existing))
+ 			})
+ 		}
++
++		t.Run("restore inner part alongside explicit clear", func(t *testing.T) {
++			existing := write(t, call, "POST", _visitPath, 201, body{
++				"number":       "mixed-part-update",
++				"visitReasons": []body{{"visitNote": "clear this"}},
++				"visitAdvice":  []body{{"id": "A-1"}, {"id": "A-2"}},
++			})
++			docID := id.MustParse(existing["id"].(string))
++			dbDoc, err := service.GetByID(docContext, docID)
++			require.NoError(t, err)
++			original := append([]visitAdvice(nil), (*advice.Of(dbDoc))...)
++			require.Len(t, original, 2)
++			reconstructed := &visitOrder{Document: dbDoc.Document, Goods: dbDoc.Goods}
++			reconstructed.Extensions = nil
++			*addon.Of(reconstructed) = []visitReason{}
++
++			var adviceAtFirstHook []visitAdvice
++			reasonsAtFirstHook := -1
++			readPartInBaseHook = func(doc *visitOrder) {
++				reasonsAtFirstHook = len(*addon.Of(doc))
++				adviceAtFirstHook = append([]visitAdvice(nil), (*advice.Of(doc))...)
++			}
++			t.Cleanup(func() { readPartInBaseHook = nil })
++			require.NoError(t, service.Update(docContext, reconstructed))
++			require.Zero(t, reasonsAtFirstHook)
++			require.Equal(t, original, adviceAtFirstHook)
++			reloaded, err := service.GetByID(docContext, docID)
++			require.NoError(t, err)
++			require.Empty(t, *addon.Of(reloaded))
++			require.Equal(t, original, *advice.Of(reloaded))
++		})
+ 	})
+ 
+ 	t.Run("posting", func(t *testing.T) {
+@@ -442,6 +505,37 @@ func TestAddOnPartExtension(t *testing.T) {
+ 		require.True(t, draft.IsPosted())
+ 		require.Equal(t, "SAVED", stored(t, doc)[0].Computed)
+ 		require.Equal(t, before+3, writes)
++
++		t.Run("new documents do not restore parts", func(t *testing.T) {
++			reads := &visitPartReads{}
++			cfg := tenant.Pool.Config()
++			cfg.ConnConfig.Tracer = reads
++			tracedPool, err := pgxpool.NewWithConfig(t.Context(), cfg)
++			require.NoError(t, err)
++			t.Cleanup(tracedPool.Close)
++			tracedCtx := coretenant.WithTxManager(docContext, postgres.NewTxManagerFromRawPool(tracedPool))
++
++			for _, tt := range []struct {
++				name   string
++				save   func(context.Context, *visitOrder) error
++				posted bool
++			}{
++				{"Create", service.Create, false},
++				{"PostAndSave", service.PostAndSave, true},
++			} {
++				t.Run(tt.name, func(t *testing.T) {
++					fresh := &visitOrder{Document: entity.NewDocument()}
++					fresh.Number = "new-no-restore-" + tt.name
++					reads.count = 0
++					require.NoError(t, tt.save(tracedCtx, fresh))
++					require.Equal(t, tt.posted, fresh.IsPosted())
++					require.Zero(t, reads.count, "new documents must not read stored parts")
++					_, err := service.GetByID(tracedCtx, fresh.ID)
++					require.NoError(t, err)
++					require.Equal(t, 2, reads.count, "the tracer counts each registered own-part SELECT")
++				})
++			}
++		})
+ 	})
+ 
+ 	t.Run("noBaseParts", func(t *testing.T) {
+@@ -563,6 +657,30 @@ func TestAddOnPartExtension(t *testing.T) {
+ 			require.EqualValues(t, 2, fresh["goods"].([]any)[1].(body)["lineNo"])
+ 			require.EqualValues(t, 2, reason(fresh, 1)["lineNo"])
+ 		})
++
++		t.Run("application id on new rows", func(t *testing.T) {
++			restricted := extendedJSON(t, extendedRouter(t, tenant, reg, capture.registry, nil, admin(), map[string]*security.FieldPolicy{
++				"visit_order:write": {AllowedFields: []string{"*"}, TableParts: map[string][]string{"visitAdvice": {"*", "-id"}}},
++			}))
++			existing := write(t, call, "POST", _visitPath, 201, body{
++				"number": "advice-id-control", "visitAdvice": []body{{"id": "client-code"}},
++			})
++			require.Equal(t, "client-code", existing["visitAdvice"].([]any)[0].(body)["id"])
++			for _, tt := range []struct {
++				method string
++				path   string
++				give   body
++			}{
++				{"POST", _visitPath, body{"number": "advice-id-create"}},
++				{"PUT", path(existing), body{"number": "advice-id-update", "version": existing["version"]}},
++			} {
++				t.Run(tt.method, func(t *testing.T) {
++					tt.give["visitAdvice"] = []body{{"id": "forbidden-code"}}
++					result := write(t, restricted, tt.method, tt.path, 403, tt.give)
++					require.Equal(t, "visitAdvice.id", result["details"].(body)["field"])
++				})
++			}
++		})
+ 	})
+ 
+ 	t.Run("rollback", func(t *testing.T) {
+@@ -735,9 +853,10 @@ func TestAddOnPartExtension(t *testing.T) {
+ 	t.Run("metadata", func(t *testing.T) {
+ 		got := request(t, call, "GET", _visitMeta, 200, nil)
+ 		parts := got["tableParts"].([]any)
+-		require.Len(t, parts, 2)
++		require.Len(t, parts, 3)
+ 		require.Equal(t, "goods", parts[0].(body)["name"])
+-		addon := parts[1].(body)
++		require.Equal(t, "visitAdvice", parts[1].(body)["name"])
++		addon := parts[2].(body)
+ 		require.Equal(t, "visitReasons", addon["name"])
+ 		require.Equal(t, "Причины обращения", addon["label"])
+ 		require.NotContains(t, addon, "sqlTable")
+@@ -751,7 +870,8 @@ func TestAddOnPartExtension(t *testing.T) {
+ 		require.Equal(t, true, fields["computed"]["readOnly"])
+ 		def, ok := capture.registry.Get("VisitOrder")
+ 		require.True(t, ok)
+-		require.Equal(t, "doc_visit_orders__shop__visit_reasons", def.TableParts[1].SQLTable)
++		require.Equal(t, "doc_visit_orders__shop__visit_advice", def.TableParts[1].SQLTable)
++		require.Equal(t, "doc_visit_orders__shop__visit_reasons", def.TableParts[2].SQLTable)
+ 
+ 		invalid := v1.NewFactoryRegistry()
+ 		invalid.RegisterDocument(v1.Document[undeclaredVisit](metadata.Presentation{}))
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 4a455883..7b10af17 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -6,6 +6,7 @@
+ 
+ - `registry.AddPart[T, L](addOn, key, label)` объявляет собственную табличную часть надстройки у документа `registry.Document`. `AddedPart.Of` даёт доступ к строкам, `AddedPart.OnWrite` вызывается после их проверки в транзакции записи.
+ - Платформа добавляет часть в HTTP-контракты и метаданные документа, хранит её строки в таблице надстройки и применяет к ним политики полей, фильтры, поиск ссылок и удаление помеченных.
++- `entity.Definition.Validate` отвергает документ, у которого две части (`Parts` и `DerivedParts`) дают один префикс фильтра: имя части и её snake_case-форму, например `visitReasons` и `visit_reasons`. Фильтры списка принимают префикс части в обоих видах.
+ 
+ ## 3.12.0 — 2026-11-30
+ 
+diff --git a/internal/core/entity/definition_test.go b/internal/core/entity/definition_test.go
+index 8d10957c..b3a7cd1d 100644
+--- a/internal/core/entity/definition_test.go
++++ b/internal/core/entity/definition_test.go
+@@ -1,6 +1,7 @@
+ package entity
+ 
+ import (
++	"fmt"
+ 	"strings"
+ 	"testing"
+ )
+@@ -50,6 +51,31 @@ func TestDefinitionTablePartNamesAreReservedAndExplicit(t *testing.T) {
+ 	}
+ }
+ 
++func TestDefinitionRejectsPartAndDerivedPartFilterPrefixCollisions(t *testing.T) {
++	tests := []struct {
++		name        string
++		givePart    string
++		giveDerived string
++	}{
++		{"camel stored", "visitReasons", "visit_reasons"},
++		{"snake stored", "visit_reasons", "visitReasons"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			d := Definition{
++				Kind: DocumentKind, Key: "visit", Name: "Visit", Route: "visits", Table: "doc_visits",
++				Parts:        []Part{{Key: "reasons", Field: tt.givePart}},
++				DerivedParts: []string{tt.giveDerived},
++			}
++			err := d.Validate()
++			want := fmt.Sprintf(`part filter prefix "visit_reasons" conflicts between parts %q and %q`, tt.givePart, tt.giveDerived)
++			if err == nil || !strings.Contains(err.Error(), want) {
++				t.Fatalf("Validate: got %v, want %q", err, want)
++			}
++		})
++	}
++}
++
+ func TestDefinitionCodeRuleDefaultsToASeriesOfTheCatalog(t *testing.T) {
+ 	catalog := Definition{Key: "fuel_card", Name: "FuelCard", Route: "fuel-cards", Table: "cat_fuel_cards", Kind: CatalogKind}
+ 	if err := catalog.Validate(); err != nil {
+diff --git a/internal/infrastructure/http/v1/auto_added_part.go b/internal/infrastructure/http/v1/auto_added_part.go
+index 53790894..cedec489 100644
+--- a/internal/infrastructure/http/v1/auto_added_part.go
++++ b/internal/infrastructure/http/v1/auto_added_part.go
+@@ -14,6 +14,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/document_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ 	"github.com/alex-bogatiuk/metapus/internal/platform"
+@@ -78,7 +79,7 @@ func checkAddedLine(line reflect.Type) error {
+ 	}
+ 	columns := make(map[string]bool, line.NumField())
+ 	seenTypes := make(map[reflect.Type]bool)
+-	for _, field := range reflect.VisibleFields(line) {
++	for field := range postgres.StructFieldsWithEmbedded(line) {
+ 		if containsCompoundReference(field.Type, seenTypes) {
+ 			return fmt.Errorf("line field %s: compound references are not allowed", field.Name)
+ 		}
+@@ -88,10 +89,14 @@ func checkAddedLine(line reflect.Type) error {
+ 			}
+ 			continue
+ 		}
++		dbTag := field.Tag.Get("db")
+ 		if !field.IsExported() {
++			if dbTag != "" && dbTag != "-" {
++				return fmt.Errorf("line field %s: column %q must be on an exported field", field.Name, dbTag)
++			}
+ 			continue
+ 		}
+-		column, _, _ := strings.Cut(field.Tag.Get("db"), ",")
++		column, _, _ := strings.Cut(dbTag, ",")
+ 		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+ 		ref := autoRefKey(field)
+ 		isID := field.Type == reflect.TypeFor[id.ID]() || field.Type == reflect.TypeFor[*id.ID]()
+@@ -129,7 +134,7 @@ func checkAddedLine(line reflect.Type) error {
+ // containsCompoundReference walks the declared types, including recursive
+ // structs. The same type only needs to be inspected once per line model.
+ func containsCompoundReference(t reflect.Type, seen map[reflect.Type]bool) bool {
+-	if t == reflect.TypeFor[entity.TypedRef]() {
++	if t.Kind() == reflect.Struct && reflect.TypeFor[entity.TypedRef]().ConvertibleTo(t) {
+ 		return true
+ 	}
+ 	if seen[t] {
+@@ -332,7 +337,7 @@ func checkAddedLineWrite(name string, columns []reflect.StructField, read *secur
+ 			if reflect.DeepEqual(current.Interface(), before.Interface()) {
+ 				continue
+ 			}
+-		} else if security.IsTablePartEnvelopeField(column) || current.IsZero() {
++		} else if column == "line_id" || column == "line_no" || current.IsZero() {
+ 			continue
+ 		}
+ 		path := name + "." + column
+diff --git a/internal/infrastructure/http/v1/auto_added_part_test.go b/internal/infrastructure/http/v1/auto_added_part_test.go
+index ba34493a..cad85def 100644
+--- a/internal/infrastructure/http/v1/auto_added_part_test.go
++++ b/internal/infrastructure/http/v1/auto_added_part_test.go
+@@ -82,6 +82,9 @@ func TestAddPartRejects(t *testing.T) {
+ 		{"wrong ref type", rejectAddedLine[badAddedRefType], "a reference must use id.ID or *id.ID"},
+ 		{"wrong column", rejectAddedLine[badAddedColumn], "in snake case"},
+ 		{"duplicate column", rejectAddedLine[badAddedDuplicateColumn], `duplicate column "sku_code"`},
++		{"shadowed duplicate column", rejectAddedLine[badAddedShadowedColumn], `duplicate column "sku"`},
++		{"shadowed invalid column", rejectAddedLine[badAddedShadowedColumnName], `column "legacy_sku" must be the json name "sku" in snake case`},
++		{"unexported column", rejectAddedLine[badAddedUnexportedColumn], `column "sku" must be on an exported field`},
+ 		{"derived collection", registerKey("costs"), `"costs" is already a document collection`},
+ 		{"filter alias", registerKey("visit_reasons"), `part filter prefix "visit_reasons"`},
+ 		{"explicit document", func() {
+@@ -124,6 +127,8 @@ func TestAddPartRejects(t *testing.T) {
+ 		{"compound reference", rejectAddedLine[badAddedCompound], "compound references are not allowed"},
+ 		{"nested compound reference", rejectAddedLine[badAddedNestedCompound], "compound references are not allowed"},
+ 		{"slice of compound references", rejectAddedLine[badAddedCompoundSlice], "compound references are not allowed"},
++		{"defined compound reference", rejectAddedLine[badAddedDefinedLink], "compound references are not allowed"},
++		{"slice of defined compound references", rejectAddedLine[badAddedDefinedLinkSlice], "compound references are not allowed"},
+ 		{"compound reference through map array and pointer", rejectAddedLine[badAddedCompoundMap], "compound references are not allowed"},
+ 		{"repeated line type", func() {
+ 			checkRegistry(AddPart[partOrder, plainPartLine]("shop", "notes", ""), AddPart[partOrder, plainPartLine]("shop", "remarks", ""))
+@@ -243,3 +248,43 @@ type badAddedCompoundMap struct {
+ 	plainPartLine
+ 	Resources map[string][1]*compoundWrapper `db:"resources" json:"resources"`
+ }
++
++type embeddedAddedSKU struct {
++	SKU string `db:"sku" json:"sku"`
++}
++
++type badAddedShadowedColumn struct {
++	plainPartLine
++	SKU string `db:"sku" json:"sku"`
++	embeddedAddedSKU
++}
++
++type embeddedLegacyAddedSKU struct {
++	SKU string `db:"legacy_sku" json:"sku"`
++}
++
++type badAddedShadowedColumnName struct {
++	plainPartLine
++	SKU string `db:"sku" json:"sku"`
++	embeddedLegacyAddedSKU
++}
++
++type addedLink entity.TypedRef
++
++type badAddedDefinedLink struct {
++	plainPartLine
++	Link addedLink `db:"link" json:"link"`
++}
++
++type badAddedDefinedLinkSlice struct {
++	plainPartLine
++	Links []addedLink `db:"links" json:"links"`
++}
++
++type badAddedUnexportedColumn struct {
++	plainPartLine
++	sku string `db:"sku"`
++}
++
++// The unexported column exists only to be rejected by the declaration check.
++var _ = badAddedUnexportedColumn{sku: "unused"}
+diff --git a/internal/infrastructure/storage/postgres/struct_utils.go b/internal/infrastructure/storage/postgres/struct_utils.go
+index f14f988f..db6e8488 100644
+--- a/internal/infrastructure/storage/postgres/struct_utils.go
++++ b/internal/infrastructure/storage/postgres/struct_utils.go
+@@ -1,6 +1,7 @@
+ package postgres
+ 
+ import (
++	"iter"
+ 	"reflect"
+ 	"sync"
+ )
+@@ -85,44 +86,51 @@ func getOrCreateFlatMetadata(t reflect.Type) *flatTypeMetadata {
+ 
+ 	meta := &flatTypeMetadata{}
+ 	if t.Kind() == reflect.Struct {
+-		meta.fields = flattenFields(t, nil)
++		meta.fields = flattenFields(t)
+ 	}
+ 
+ 	flatTypeCache.Store(t, meta)
+ 	return meta
+ }
+ 
+-// flattenFields recursively builds a flat list of (indexPath, dbTag) for all
+-// "db"-tagged fields, resolving embedded structs at build time.
+-func flattenFields(t reflect.Type, parentPath []int) []flatFieldInfo {
+-	var result []flatFieldInfo
++// StructFieldsWithEmbedded walks a struct's declared fields in storage order,
++// descending into embedded structs without dropping shadowed fields. Every
++// field carries its full index path from the root struct.
++func StructFieldsWithEmbedded(t reflect.Type) iter.Seq[reflect.StructField] {
++	return func(yield func(reflect.StructField) bool) {
++		walkStructFieldsWithEmbedded(t, nil, yield)
++	}
++}
+ 
++func walkStructFieldsWithEmbedded(t reflect.Type, parentPath []int, yield func(reflect.StructField) bool) bool {
+ 	for i := 0; i < t.NumField(); i++ {
+ 		field := t.Field(i)
+-		currentPath := append(append([]int(nil), parentPath...), i)
+-
++		field.Index = append(append([]int(nil), parentPath...), i)
++		if !yield(field) {
++			return false
++		}
+ 		if field.Anonymous {
+-			ft := field.Type
+-			if ft.Kind() == reflect.Pointer {
+-				ft = ft.Elem()
++			embedded := field.Type
++			if embedded.Kind() == reflect.Pointer {
++				embedded = embedded.Elem()
+ 			}
+-			if ft.Kind() == reflect.Struct {
+-				result = append(result, flattenFields(ft, currentPath)...)
++			if embedded.Kind() == reflect.Struct && !walkStructFieldsWithEmbedded(embedded, field.Index, yield) {
++				return false
+ 			}
+-			continue
+ 		}
++	}
++	return true
++}
+ 
++func flattenFields(t reflect.Type) []flatFieldInfo {
++	var result []flatFieldInfo
++	for field := range StructFieldsWithEmbedded(t) {
+ 		tag := field.Tag.Get("db")
+-		if tag == "" || tag == "-" {
++		if field.Anonymous || tag == "" || tag == "-" {
+ 			continue
+ 		}
+-
+-		result = append(result, flatFieldInfo{
+-			indexPath: currentPath,
+-			dbTag:     tag,
+-		})
++		result = append(result, flatFieldInfo{indexPath: field.Index, dbTag: tag})
+ 	}
+-
+ 	return result
+ }
+ 
+diff --git a/internal/infrastructure/storage/postgres/struct_utils_test.go b/internal/infrastructure/storage/postgres/struct_utils_test.go
+index 12ddcef5..913e6c34 100644
+--- a/internal/infrastructure/storage/postgres/struct_utils_test.go
++++ b/internal/infrastructure/storage/postgres/struct_utils_test.go
+@@ -1,6 +1,9 @@
+ package postgres
+ 
+ import (
++	"fmt"
++	"reflect"
++
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"testing"
+@@ -49,3 +52,34 @@ func TestStructToMap_CDCFields(t *testing.T) {
+ 	assert.Equal(t, "TEST", m["code"])
+ 	assert.Equal(t, "Test Name", m["name"])
+ }
++
++type flatInner struct {
++	Code string `db:"code"`
++}
++
++type flatPointed struct {
++	Note string `db:"note"`
++}
++
++type flatOuter struct {
++	Code string `db:"code"`
++	flatInner
++	*flatPointed
++	Skip string `db:"-"`
++}
++
++// Writes and add-on line checks walk the same fields: a shadowed embedded
++// field is still visited, and embedded pointers are descended into.
++func TestStructFieldsWithEmbeddedKeepsShadowedAndPointerFields(t *testing.T) {
++	var got []string
++	for field := range StructFieldsWithEmbedded(reflect.TypeFor[flatOuter]()) {
++		got = append(got, fmt.Sprintf("%s%v", field.Name, field.Index))
++	}
++	assert.Equal(t, []string{"Code[0]", "flatInner[1]", "Code[1 0]", "flatPointed[2]", "Note[2 0]", "Skip[3]"}, got)
++
++	var columns []string
++	for _, field := range getOrCreateFlatMetadata(reflect.TypeFor[flatOuter]()).fields {
++		columns = append(columns, fmt.Sprintf("%s%v", field.dbTag, field.indexPath))
++	}
++	assert.Equal(t, []string{"code[0]", "code[1 0]", "note[2 0]"}, columns)
++}

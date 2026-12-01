@@ -1,0 +1,104 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "Перенос общего исправления N3 и части N4 за границу среза обоснован. До реализации стоит определить поведение Go-сервиса при отсутствии слота надстройки и устранить неоднозначность имён фильтров. В матрице остались две неточности прежнего раунда: критерий 1 пропускает неверный тип поля с `ref:`, а критерий 12a воспроизводит другое тело запроса, чем фактический `copyFrom`.",
+  "objections": [
+    {
+      "id": "N13",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Сохранение существующего документа Go-сервисом без слота надстройки",
+      "objection": "Go-клиент базы может передать в `Update` документ с актуальной версией и всеми частями базы, но без `Extensions`. Такое состояние возникает, например, после сериализации модели по JSON. По описанному пути `Of` создаст пустой срез, а `SaveParts` удалит сохранённые рекомендации. HTTP-тест на пропуск части этого случая не достигает.",
+      "proposal": "Для существующего документа различать отсутствующий слот и явно заданную пустую часть. При отсутствии слота сохранить текущие строки, при необходимости загрузив их до `OnWrite`. В критерии 3 проверить через Go-сервис обе записи подряд: изменение шапки без слота сохраняет прежние `line_id`, явный пустой срез очищает часть.",
+      "evidence": "internal/core/entity/base.go:43, internal/core/entity/extension.go:51, internal/domain/header_document_service.go:261, internal/domain/header_document_service.go:302, internal/infrastructure/storage/postgres/document_repo/parts.go:157"
+    },
+    {
+      "id": "N14",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Однозначность полного пути фильтра",
+      "objection": "Новая поддержка двух префиксов делает допустимые сегодня объявления неоднозначными. У части базы может быть `Field=\"visit_reasons\"`, а у собственной части — JSON-имя `visitReasons`. Имена и таблицы различны, но форма отправит для обеих `visit_reasons`. Есть и независимое расхождение у колонки: для `json:\"suggestedItemId\" db:\"item_id\"` форма отправит `suggested_item_id`, которого нет в SQL-регистрации.",
+      "proposal": "При регистрации проверять уникальность принимаемых префиксов всего документа. Для колонок `AddPart` либо проверять `snakeCase(jsonName) == dbName`, как у `Extend`, либо явно сопоставлять имена до FLS и SQL. Добавить в критерии 1 и 9 пример конфликтующих префиксов и поле с различающимися именами.",
+      "evidence": "internal/core/entity/definition.go:118, frontend/lib/filter-utils.ts:218, internal/infrastructure/storage/postgres/document_repo/base.go:142, internal/infrastructure/storage/postgres/document_repo/base.go:582, internal/infrastructure/http/v1/auto_extension.go:150"
+    },
+    {
+      "id": "N15",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Коллизия собственной части с DerivedParts базы",
+      "objection": "Проверка имён по DTO пропускает производную коллекцию базы с `db:\"-\"`. `MustBindParts` успешно связывает её до добавления надстройки. При совпадении имени форма в итоге получает два `TablePartDef` с одним ключом.",
+      "proposal": "Перед добавлением части сверять имя со всеми коллекциями уже связанных метаданных, включая `Definition.DerivedParts`. В критерии 1 добавить документ с производной коллекцией `costs` и проверить отказ для `AddPart(..., \"costs\", ...)`.",
+      "evidence": "internal/infrastructure/http/v1/auto_dto.go:164, internal/infrastructure/http/v1/auto_dto.go:262, internal/metadata/parts.go:26, internal/metadata/parts_test.go:21"
+    },
+    {
+      "id": "N16",
+      "severity": "minor",
+      "category": "tests",
+      "topic": "Вычисление формулы в строке надстройки",
+      "objection": "Критерий 2 проверяет колонку, заполненную `OnWrite`. Он пройдёт и при пропуске `meta:\"calc:…\"` для собственного слота. Это разные пути: действующий `computeAutoCalcs` получает строки через поле Go-модели.",
+      "proposal": "В критериях 2–3 добавить формулу с доступными операндами, которой хук не присваивает значение. Проверить результат после создания и после изменения операнда с тем же `lineId`, включая повторный GET.",
+      "evidence": "internal/infrastructure/http/v1/auto_dto.go:415, internal/infrastructure/http/v1/auto_registration.go:272, .agents/consensus/tasks/003-addon-own-parts/spec.md:144"
+    }
+  ],
+  "responses_to_lead": [
+    {
+      "id": "N1",
+      "position": "accept",
+      "argument": "Порядок регистрации исправлен. В критерии 11 имя `SQLTable` следует сверять в собранном реестре: HTTP скрывает его тегом `json:\"-\"` в internal/metadata/registry.go:212."
+    },
+    {
+      "id": "N2",
+      "position": "accept",
+      "argument": "Критерий 6 проверяет закрытую и разрешённую колонки при одном профиле через `List` и `ListIDs`."
+    },
+    {
+      "id": "N3",
+      "position": "accept",
+      "argument": "Обе проблемы воспроизводятся на частях базы. Совместимость сохранённых профилей требует общего решения, а ограничение для пользователя надстройки теперь зафиксировано явно."
+    },
+    {
+      "id": "N4",
+      "position": "accept",
+      "argument": "У `Recommendation` нет обязательного поля на этапе декодирования и нет формулы. Проверка «номенклатура или текст» выполняется в `Validate` после восстановления скрытого значения."
+    },
+    {
+      "id": "N5",
+      "position": "accept",
+      "argument": "Границу по вложенным полям ссылки принимаю. Критерий 9 теперь проверяет путь от `buildFilterItems` до выборки документов. Коллизия новых псевдонимов разобрана в N14."
+    },
+    {
+      "id": "N6",
+      "position": "accept",
+      "argument": "Проверка итоговых имён в обоих порядках закрывает коллизию таблиц. В строке 32 спецификации остался старый regex ключа, его следует привести к правилу из строки 35."
+    },
+    {
+      "id": "N7",
+      "position": "insist",
+      "argument": "Осталось обратное условие. Строка 37 требует `ref:` для каждого UUID, но допускает по формулировке `ItemID string` с `meta:\"ref:item\"` и `json:\"itemId\"`. `refDisplays` молча пропускает такое поле в internal/infrastructure/http/v1/auto_dto.go:285. Добавить правило «каждый `ref:` требует `id.ID` или `*id.ID`» и соответствующую панику в критерий 1."
+    },
+    {
+      "id": "N8",
+      "position": "accept",
+      "argument": "Граница `version > 1` явно указана и в решении, и в критерии 4."
+    },
+    {
+      "id": "N9",
+      "position": "accept",
+      "argument": "Критерий 7 теперь различает `CHECK` и именованный FK, а при неудачном перепроведении сверяет также версию, реквизиты среза 4 и движения."
+    },
+    {
+      "id": "N10",
+      "position": "insist",
+      "argument": "Семантику `null` и проверки ответов принимаю. В критерии 12a неверна оговорка «строки без lineId». `copyFrom` удаляет идентификатор шапки, а `projectRows` сохраняет `lineId`, разрешённый POST-контрактом. Тест должен передать ID строк источника и проверить, что сервер выдал копии новые ID и сохранил исходные строки. frontend/components/shared/auto-form.tsx:450, frontend/lib/http-contracts.ts:182, frontend/configuration/trade/lib/generated/http-contract-routes.ts:39."
+    },
+    {
+      "id": "N11",
+      "position": "accept",
+      "argument": "Критерий 8 устанавливает владельца и причину блокировки. Утверждение «элемент не удалён» следует делать после вызова `DeleteMarked` при ещё непомеченном заказе: сам `PlanDeletion` выполняет чтение."
+    },
+    {
+      "id": "N12",
+      "position": "accept",
+      "argument": "Критерий 13 отдельно проверяет номенклатуру, текст, оба значения и отказ для пустой рекомендации."
+    }
+  ]
+}

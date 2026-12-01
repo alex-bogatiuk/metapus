@@ -1,0 +1,114 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "В матрице приёмки главные пробелы у критериев 6, 9 и 11: тесты могут пройти при неверно настроенных правах, неработающем фильтре формы или без запуска штатной регистрации метаданных. По коду `SQLTable` действительно используется поиском ссылок и удалением помеченных, а `Post`, `Unpost` и `SetDeletionMark` сохраняют шапку без `SaveParts`. Отдельная таблица с владельцем-документом подходит для среза: близкие механизмы — собственная табличная часть заимствованного документа в 1С, поле `Table` с Child DocType в ERPNext и дополнительный узел расширяемого RAP BO в SAP. [1С](https://wonderland.v8.1c.ru/blog/rasshirenie-dannykh/) · [Frappe](https://docs.frappe.io/framework/user/en/basics/doctypes/child-doctype) · [SAP RAP](https://help.sap.com/docs/ABAP_PLATFORM_NEW/fc4c71aa50014fd1b43721701471913d/86305f7572b44c3fb7f0f88d07051e5e.html?locale=en-US&q=association)",
+  "objections": [
+    {
+      "id": "N1",
+      "severity": "blocker",
+      "category": "architecture",
+      "topic": "Критерий 11 — регистрация метаданных при запуске сервера",
+      "objection": "`registerDocumentMetadata` добавляет метаданные расширений до `MustBindParts`. Последний отклоняет каждую коллекцию, отсутствующую в `Definition.Parts` и `DerivedParts`, даже если у неё уже заполнен `SQLTable`. Если добавить вкладку в существующей точке, сервер упадёт при запуске.",
+      "proposal": "Сначала проверить и связать части базы, затем добавить проверенные части надстройки. Сохранить ошибку для необъявленной коллекции базы. Критерий 11 проверять через штатную регистрацию маршрутов и `GET /meta/:name`, включая документ без частей базы.",
+      "evidence": "internal/infrastructure/http/v1/routes_documents.go:158, internal/infrastructure/http/v1/routes_documents.go:172, internal/metadata/parts.go:33"
+    },
+    {
+      "id": "N2",
+      "severity": "blocker",
+      "category": "security",
+      "topic": "Критерии 6 и 9 — FLS фильтра списка и массового выбора",
+      "objection": "`ValidateListQueryReadPolicy` распознаёт части по полям Go-модели. Для новой части проверяется только разрешение на префикс. При `AllowedFields=[\"*\"]` запрет отдельной колонки в `TableParts` пропускается. Эта проверка общая для списка и `ListIDs`.",
+      "proposal": "Передавать проверке зарегистрированные части данного сервиса и сопоставлять фильтр с политикой колонки до SQL. Дополнить критерий парой проверок для `List` и `ListIDs`: закрытая колонка даёт 403, соседняя разрешённая работает при том же профиле.",
+      "evidence": "internal/core/security/field_masker.go:513, internal/core/security/field_masker.go:552, internal/domain/header_document_service.go:557, internal/domain/header_document_service.go:581"
+    },
+    {
+      "id": "N3",
+      "severity": "major",
+      "category": "security",
+      "topic": "Критерий 6 — профиль, созданный через интерфейс",
+      "objection": "Редактор профиля сохраняет имя колонки из JSON (`itemId`), а FLS сравнивает его с `item_id`. Поэтому снятая галочка «Номенклатура» при политике исключений может оставить ссылку видимой. Кроме того, маскирование `line_id` при политике с явным списком колонок лишает форму ключа, по которому она сохраняет строку.",
+      "proposal": "Задать каноническое имя колонки политики, сохранить совместимость с записанными профилями и закрепить `lineId` как служебный идентификатор редактируемой строки. В критерии 6 сохранить профиль через редактор, проверить скрытие ID и представления ссылки, затем изменить разрешённую ячейку и сверить в БД прежний `line_id`.",
+      "evidence": "frontend/components/settings/fls-field-picker.tsx:157, frontend/components/settings/fls-field-picker.tsx:270, frontend/hooks/useSecurityProfile.ts:96, internal/core/security/field_masker.go:642, internal/infrastructure/http/v1/auto_dto.go:452"
+    },
+    {
+      "id": "N4",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерии 3 и 6 — обязательная скрытая колонка и порядок вычислений",
+      "objection": "Скрытый `description` возвращается пустым. Его отклоняют `checkRequiredCells` в форме и `binding:\"required\"` при декодировании, до восстановления сохранённой строки. Для `calc` возникает сходная ошибка: HTTP вычисляет формулу до восстановления скрытого операнда, поэтому результат может попасть в БД рассчитанным от нуля.",
+      "proposal": "Для сохранённой строки восстановить закрытые значения по `lineId` до проверки обязательности и окончательного расчёта формул. Согласовать с этим проверку формы. В матрице проверить редактирование другой ячейки при скрытом обязательном поле, отказ для действительно неполной новой строки и результат `calc` со скрытым операндом после повторного GET.",
+      "evidence": "frontend/lib/table-part-rows.ts:175, internal/infrastructure/http/v1/auto_dto.go:609, internal/infrastructure/http/v1/handlers/document.go:359, internal/infrastructure/http/v1/auto_registration.go:272"
+    },
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерий 9 — фильтр, который действительно отправляет форма",
+      "objection": "`SQLTable` сам по себе не регистрирует SQL-фильтр. Кроме того, для `visitReasons.itemId` форма отправляет `visit_reasons.item_id`, а `PartStore.RegisterFilters` регистрирует префикс `p.json`. Однословное `recommendations` скрывает расхождение. `ToFilterMeta` также предлагает вложенные поля ссылки, хотя репозиторий принимает после первой точки только колонку строки.",
+      "proposal": "Связать имя части в JSON, префикс SQL-фильтра и ключ FLS при регистрации. Для ссылки публиковать только поддерживаемые пути. В критерии 9 взять `visit_reasons`, построить фильтр штатным `buildFilterItems` и проверить точные наборы документов для `eq`, `neq`, `null`, `not_null` на пустой части и на части со смешанными строками.",
+      "evidence": "frontend/lib/filter-utils.ts:218, internal/infrastructure/storage/postgres/document_repo/parts.go:123, internal/infrastructure/storage/postgres/document_repo/base.go:578, internal/metadata/registry.go:369, frontend/components/shared/filter-config-dialog.tsx:203, internal/infrastructure/storage/postgres/filter/builder.go:200"
+    },
+    {
+      "id": "N6",
+      "severity": "major",
+      "category": "architecture",
+      "topic": "Критерий 1 — коллизии физических имён",
+      "objection": "Утверждение «пересечения имён исключены» неверно. Запрет `owner == part.Key` сейчас действует только для расширения шапки. Например, при части базы `Key=goods, Field=items` надстройка `goods` может расширить её строки и объявить собственную часть `goods`. Обеим потребуется `<док>__goods__goods`, хотя JSON-имена различны. Предложенный шаблон также допускает разделитель `__` внутри ключа.",
+      "proposal": "Проверять уникальность итоговых SQL-имён всех хранилищ документа независимо от порядка регистрации. Для новых компонентов имени применять правило слов с одиночным подчёркиванием. В критерий 1 включить приведённую коллизию без расширения шапки и успешную регистрацию двух разных собственных частей.",
+      "evidence": "internal/infrastructure/http/v1/auto_extension.go:84, internal/infrastructure/http/v1/auto_extension.go:125, internal/core/entity/definition.go:96. Практический пример проверки совпадений имён при обновлении базы — [переход на 1С:ERP 2.6](https://infostart.ru/1c/tools/2814635/)."
+    },
+    {
+      "id": "N7",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерий 1 — проверка ссылок только на справочники",
+      "objection": "Правила строки базы шире заявленного ограничения. `deriveAutoPart` пропускает ссылку неподходящего типа или с именем без `Id`, инспектор выводит тип ссылки даже для UUID без `ref:` и распознаёт встроенный `entity.TypedRef`. Проверка только обнаруженных HTTP-ссылок оставит объявления, которые метаданные и DTO понимают по-разному.",
+      "proposal": "Проверять модель строки до генерации DTO. Исключить служебный `line_id`, для остальных ссылок сверять тип, JSON-имя и зарегистрированную цель. В критерий 1 включить неизвестную цель, ссылку на документ через псевдоним, UUID без `ref:`, неверный тип и `TypedRef`. Положительный случай — ссылка на справочник по `ReferenceTypes()`.",
+      "evidence": "internal/infrastructure/http/v1/auto_dto.go:285, internal/infrastructure/http/v1/auto_registration.go:338, internal/metadata/inspector.go:163, internal/metadata/inspector.go:259"
+    },
+    {
+      "id": "N8",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерий 4 — PostAndSave сразу после создания черновика",
+      "objection": "В спецификации обещана запись любого сохранённого документа. У только что сохранённого черновика версия 1, а `PostAndSave` при версии 1 вызывает `Repo.Create`. Тест среза 4 специально берёт документ версии больше 1 и эту ветку не проверяет.",
+      "proposal": "Добавить опыт `Create → GetByID → PostAndSave` без промежуточного изменения. Если обещание для версии 1 сохраняется, различать новый и сохранённый документ и при записи, и при выборе эталона FLS. Если граница среза остаётся прежней, явно указать поддерживаемую ветку `version > 1`.",
+      "evidence": "internal/core/entity/base.go:50, db/configuration/trade/00002_trade_stock.sql:30, internal/domain/header_document_service.go:431, internal/domain/header_document_service.go:472, cmd/scaffold/line_extension_integration_test.go:293"
+    },
+    {
+      "id": "N9",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерий 7 — ошибки PostgreSQL и откат перепроведения",
+      "objection": "`PartStore` оборачивает нарушение `CHECK` обычным `fmt.Errorf`, поэтому повторное использование этого пути не обеспечивает обещанный 400. Поле ошибки FK извлекается из имени ограничения, что даёт неверный `details.field` для явно названного или усечённого FK. Тест отката на обычном изменении также не доказывает сохранность прежних движений при ошибке записи перепроведённого документа.",
+      "proposal": "Использовать обработку SQLSTATE 23514 и сопоставление колонки FK с JSON-полем по образцу `extension_repo`. Проверить именованный FK и ошибку именно на вставке строки при `repost`. После отказа сверить версию, шапку, обе части, реквизиты среза 4 и движения с состоянием до запроса.",
+      "evidence": "internal/infrastructure/storage/postgres/document_repo/parts.go:183, internal/infrastructure/storage/postgres/pg_helpers.go:51, internal/infrastructure/storage/postgres/extension_repo/table.go:139, internal/domain/posting/engine.go:309, internal/domain/header_document_service.go:545"
+    },
+    {
+      "id": "N10",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерии 3, 10 и 12 — контракт коллекции и ответа",
+      "objection": "Строка шаблона про `null` заполнена только для пропуска и `[]`. Базовый Go-путь сохраняет строки при nil-срезе, а сгенерированная схема фронта принимает optional-массив без `null`. Критерий 12 проверяет тело запроса, хотя слияние ответа выполняется отдельным кодом. `copyRows` проверяет F9, а копирование документа использует другой путь.",
+      "proposal": "Зафиксировать одно внешнее поведение для явного `null` и проверить его в HTTP и Zod. Проверить реальные ответы detail, списка и маршрута проведения через объединённый контракт: `[]` у старого документа, отсутствие коллекции в строке списка, отказ для некорректной строки ответа. Для `copyFrom` сохранить копию и сверить новые ID строк и исходный документ.",
+      "evidence": "internal/infrastructure/http/v1/auto_dto.go:437, internal/infrastructure/http/v1/auto_dto.go:492, frontend/configuration/trade/lib/generated/http-contract-schemas.ts:21, frontend/lib/http-contracts.ts:94, frontend/components/shared/auto-form.tsx:442"
+    },
+    {
+      "id": "N11",
+      "severity": "minor",
+      "category": "tests",
+      "topic": "Критерий 8 — причина блокировки удаления",
+      "objection": "Проверка «элемент остался в БД» проходит и при позднем отказе FK. Она не доказывает обещанного результата для оператора — какой документ и какое поле блокируют удаление. Удаление строк вместе с шапкой также может пройти только за счёт каскада.",
+      "proposal": "Проверить `PlanDeletion`: причина `live_reference`, ID заказа и путь `recommendations.itemId`. Для двух рекомендаций одного заказа ожидать одного владельца. После пометки обоих объектов проверить совместное удаление одной выбранной группы. Для поиска ссылок отдельно проверить профиль без права видеть колонку.",
+      "evidence": "internal/infrastructure/storage/postgres/ref_finder_repo.go:67, internal/infrastructure/storage/postgres/ref_finder_repo.go:374, internal/infrastructure/storage/postgres/ref_deleter_repo.go:298, internal/infrastructure/storage/postgres/ref_deleter_repo.go:406, internal/infrastructure/storage/postgres/ref_deleter_repo.go:699"
+    },
+    {
+      "id": "N12",
+      "severity": "minor",
+      "category": "domain",
+      "topic": "Критерий 13 — рекомендация только по номенклатуре",
+      "objection": "Сценарий продавца допускает рекомендацию «позицией номенклатуры или текстом», но `binding:\"required\"`, `Validate` и предложенный `CHECK` требуют описания даже после выбора товара. Две тестовые строки могут скрыть противоречие, если обе снабдить текстом.",
+      "proposal": "Принять строку с выбранной номенклатурой либо непустым описанием после `TrimSpace`. Зафиксировать это в модели и миграции. Критерий 13 должен отдельно принять строку только с товаром и строку только с текстом, а также отклонить строку без обоих значений.",
+      "evidence": ".agents/consensus/tasks/003-addon-own-parts/spec.md:6, .agents/consensus/tasks/003-addon-own-parts/spec.md:78, .agents/consensus/tasks/003-addon-own-parts/spec.md:83"
+    }
+  ]
+}

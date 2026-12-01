@@ -1,0 +1,10 @@
+{"ts": "2026-11-30T19:40:35+00:00", "agent": "astra", "call": "astra-design-1", "status": "ok", "seconds": 383, "input_tokens": 3226971, "cached_input_tokens": 3052544, "cache_write_input_tokens": 0, "output_tokens": 13469, "reasoning_output_tokens": 2322}
+{"ts": "2026-11-30T19:47:13+00:00", "agent": "astra", "call": "astra-design-2", "status": "ok", "seconds": 193, "input_tokens": 4681435, "cached_input_tokens": 4460928, "cache_write_input_tokens": 0, "output_tokens": 20261, "reasoning_output_tokens": 5309}
+{"ts": "2026-11-30T20:08:11+00:00", "agent": "sol", "call": "r1", "status": "ok", "seconds": 1190, "input_tokens": 10489230, "cached_input_tokens": 10267136, "cache_write_input_tokens": 0, "output_tokens": 51395, "reasoning_output_tokens": 11073}
+{"ts": "2026-11-30T20:10:31+00:00", "agent": "astra", "call": "astra-review-1", "status": "limit", "seconds": 14}
+{"ts": "2026-12-01T00:31:41+00:00", "agent": "astra", "call": "astra-review-1", "status": "ok", "seconds": 342, "input_tokens": 3451010, "cached_input_tokens": 3249536, "cache_write_input_tokens": 0, "output_tokens": 12551, "reasoning_output_tokens": 5401}
+{"ts": "2026-12-01T00:33:30+00:00", "agent": "astra", "call": "astra-review-1-response", "status": "ok", "seconds": 20, "input_tokens": 3826825, "cached_input_tokens": 3618304, "cache_write_input_tokens": 0, "output_tokens": 13022, "reasoning_output_tokens": 5449}
+{"ts": "2026-12-01T00:45:03+00:00", "agent": "sol", "call": "r2", "status": "ok", "seconds": 636, "input_tokens": 18594147, "cached_input_tokens": 18084736, "cache_write_input_tokens": 0, "output_tokens": 75714, "reasoning_output_tokens": 21694}
+{"ts": "2026-12-01T00:49:08+00:00", "agent": "astra", "call": "astra-review-2", "status": "limit", "seconds": 124}
+{"ts": "2026-12-01T05:29:52+00:00", "agent": "astra", "call": "astra-review-2", "status": "ok", "seconds": 113, "input_tokens": 1471512, "cached_input_tokens": 1211520, "cache_write_input_tokens": 0, "output_tokens": 8589, "reasoning_output_tokens": 2555}
+{"ts": "2026-12-01T05:36:43+00:00", "agent": "sol", "call": "r3", "status": "limit", "seconds": 350}
