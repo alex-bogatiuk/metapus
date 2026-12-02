@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"strconv"
 	"strings"
 	"time"
 	"vault-plugin-secrets-evm/internal/evm"
@@ -90,9 +89,6 @@ func walletStorageKey(tenantID, address string) string {
 }
 func signatureStorageKey(tenantID, authorizationID string) string {
 	return tenantStorageKey(tenantID, "signatures", safeStoragePart(authorizationID))
-}
-func businessGenerationStorageKey(tenantID, purpose, basisType, basisID string, attempt, generation int) string {
-	return tenantStorageKey(tenantID, "business-generations", safeStoragePart(purpose), safeStoragePart(basisType), safeStoragePart(basisID), safeStoragePart(strconv.Itoa(attempt)), safeStoragePart(strconv.Itoa(generation)))
 }
 func tenantVaultKeyID(tenantID, chainID, derivationPath string) string {
 	return tenantID + "/" + chainID + "/" + derivationPath
