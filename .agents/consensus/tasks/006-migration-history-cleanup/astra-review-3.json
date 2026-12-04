@@ -1,0 +1,17 @@
+{
+  "verdict": "approve",
+  "summary": "| Критерий и замечание | Проверка | Что доказано |\n|---|---|---|\n| №5 · A2-N1 | `TestRunAllProvidersUseOnlyTheirSQLSources` | В дочернем процессе штатный провайдер goose видит постороннюю NoTx-миграцию, а провайдер слоя возвращает ровно два заданных SQL-файла. Для `RunMeta` исправление подтверждено чтением кода. |\n| №5 · A2-N2 | `TestRunRefusesToContinueAfterLosingItsSession` | После завершения backend, державшего блокировку, старый пул дважды возвращает ошибку потери сессии. Новый `Run` завершается и оставляет историю `[0]`. |\n| №10 · A2-N3 | `TestTransitionalDDLChecksAlterTableAcrossHistories` | Тест отвергает второе действие `ADD COLUMN` после `CHECK` и оператор без завершающей точки с запятой. Составной внешний ключ проходит. Проверка действующих миграций также прошла. |\n| A2-N4 | `db/migrations/README.md` и комментарий `openTenantDB` | Оба места указывают условие сохранения одного backend на весь `Run` и допустимые подключения — прямое либо PgBouncer в режиме session pooling. |\n\nВсе четыре замечания цикла 2 закрыты. Регрессий по дельте не выявлено. По журналам Lead обязательные проверки прошли, в десяти интеграционных запусках зафиксировано 237 PASS без FAIL и SKIP. Тесты повторно не запускал.",
+  "remarks": [
+    {
+      "id": "N1",
+      "severity": "minor",
+      "category": "tests",
+      "cause": "tooling_gap",
+      "file": "internal/infrastructure/storage/postgres/migration/runner_test.go:48",
+      "remark": "`RunMeta` создаёт провайдер отдельно. Если удалить `WithDisableGlobalRegistry(true)` только из `RunMeta`, тест `TestRunAllProvidersUseOnlyTheirSQLSources` останется зелёным. В текущей реализации опция установлена.",
+      "fix": "В интеграционном тесте с изолированной регистрацией посторонней Go-миграции вызвать `RunMeta` на свежей метабазе и проверить, что в `goose_db_version` записаны ровно `[0, 1]`.",
+      "acceptance_criterion": "A2-N1. Изоляция провайдера метабазы от глобального реестра подтверждена кодом, отдельной регрессионной проверки нет."
+    }
+  ],
+  "responses_to_lead": []
+}

@@ -1,0 +1,588 @@
+diff --git a/db/configuration/crypto/00001_crypto_core.sql b/db/configuration/crypto/00001_crypto_core.sql
+index 8bce2db4..ae074a40 100644
+--- a/db/configuration/crypto/00001_crypto_core.sql
++++ b/db/configuration/crypto/00001_crypto_core.sql
+@@ -2659,20 +2659,6 @@ CREATE TRIGGER trg_crypto_wallet_variance_immutable
+     FOR EACH ROW EXECUTE FUNCTION fn_crypto_financial_movement_immutable();
+ 
+ 
+--- Every policy starts fail-closed. A deployment bootstrap or an MFA-protected
+--- policy update explicitly enables the intended network.
+-INSERT INTO sys_crypto_wallet_pool_policies (
+-    network_id, enabled, low_watermark, target_ready, max_total_wallets,
+-    max_provision_batch, retry_after_seconds
+-)
+-SELECT id, FALSE, 0, 1, 1, 1, 30
+-FROM cat_blockchain_networks
+-ON CONFLICT (network_id) DO NOTHING;
+-
+-INSERT INTO sys_crypto_network_policies (network_id)
+-SELECT id FROM cat_blockchain_networks
+-ON CONFLICT (network_id) DO NOTHING;
+-
+ INSERT INTO cat_blockchain_networks (
+     id,code,name,chain_family,network_identifier,native_token_symbol,native_decimals,
+     confirmations_needed,block_time_seconds,explorer_url,finality_mode,color,is_active
+diff --git a/db/configuration/crypto/00002_crypto_outbound.sql b/db/configuration/crypto/00002_crypto_outbound.sql
+index bc66e12a..7744795a 100644
+--- a/db/configuration/crypto/00002_crypto_outbound.sql
++++ b/db/configuration/crypto/00002_crypto_outbound.sql
+@@ -2275,23 +2275,6 @@ CREATE TRIGGER trg_money_movement_signing_job_replays_immutable
+     FOR EACH ROW EXECUTE FUNCTION fn_crypto_financial_movement_immutable();
+ 
+ 
+--- ---- Seed data ----
+-INSERT INTO cat_crypto_provider_accounts (
+-    id, code, name, provider, network_id, balance_token_id, external_account_ref
+-)
+-SELECT gen_random_uuid_v7(),
+-       'ITRX-' || UPPER(SUBSTRING(REPLACE(n.code, '-', '') FROM 1 FOR 24)),
+-       'iTRX ' || n.name,
+-       'itrx', n.id, t.id, ''
+-FROM cat_blockchain_networks n
+-JOIN LATERAL (
+-    SELECT id FROM cat_tokens
+-    WHERE network_id = n.id AND token_standard = 'native'
+-      AND is_active = TRUE AND deletion_mark = FALSE
+-    ORDER BY id LIMIT 1
+-) t ON TRUE
+-ON CONFLICT DO NOTHING;
+-
+ -- An unwatched network has no reader. Watching stops only when nothing still
+ -- needs the chain: processing is off, every outbound transaction has a final
+ -- chain settlement or failed, and no invoice awaits its payment or finality.
+diff --git a/db/meta/00001_tenants.sql b/db/meta/00001_tenants.sql
+index 505717f4..ebf5dde9 100644
+--- a/db/meta/00001_tenants.sql
++++ b/db/meta/00001_tenants.sql
+@@ -49,6 +49,9 @@ CREATE TABLE tenants (
+     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     settings        JSONB NOT NULL DEFAULT '{}',      -- Additional tenant settings
++    CONSTRAINT chk_tenants_addon CHECK (
++        addon = '' OR (addon ~ '^[a-z][a-z0-9_]{0,39}$' AND addon <> configuration)
++    ),
+     CONSTRAINT chk_tenants_status CHECK (status IN (
+         'provisioning', 'provision_failed', 'active', 'suspended', 'deleted'
+     ))
+diff --git a/db/migrations/README.md b/db/migrations/README.md
+index 0abd7f94..9b30e123 100644
+--- a/db/migrations/README.md
++++ b/db/migrations/README.md
+@@ -80,8 +80,9 @@ DROP TABLE cat_new_entity;
+ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+ ```
+ 
+-Ручной `pg_advisory_unlock` не нужен: PostgreSQL освобождает lock при commit или
+-rollback, поэтому ошибка внутри migration не оставляет соединение заблокированным.
++PostgreSQL освобождает блокировку SQL-миграции при commit или rollback.
++`migration.Run` держит сессионную блокировку с тем же ключом от проверки историй до
++завершения всех шагов. Goose и остальные шаги используют это же соединение.
+ 
+ ### 2. CDC и тип таблицы
+ 
+diff --git a/docs/operations/crypto-aml-batches.md b/docs/operations/crypto-aml-batches.md
+index 48e7b4b1..42ae1a76 100644
+--- a/docs/operations/crypto-aml-batches.md
++++ b/docs/operations/crypto-aml-batches.md
+@@ -52,6 +52,6 @@ go run ./cmd/aml-wallet-provision \
+ 
+ ## Границы и проверки
+ 
+-Явный trusted request поддерживается наряду с [автоматическими merchant pool intents](crypto-aml-merchant-pools.md). Watermarks и ротация подготовленных batches подключены. [Автоматический baseline/activation, class-specific export и permits](crypto-aml-outbound.md) реализованы миграциями 00070–00073. Token sweep allocation проверяется перед authorize/sign/broadcast. Native principal consolidation, общий enrollment/rollout orchestration и административный UI остаются отдельными этапами.
++Явный trusted request поддерживается наряду с [автоматическими merchant pool intents](crypto-aml-merchant-pools.md). Watermarks и ротация подготовленных batches подключены. [Автоматический baseline/activation, class-specific export и permits](crypto-aml-outbound.md) описаны в [миграции AML](../../db/configuration/crypto/00003_crypto_aml.sql). Token sweep allocation проверяется перед authorize/sign/broadcast. Native principal consolidation, общий enrollment/rollout orchestration и административный UI остаются отдельными этапами.
+ 
+ SQL tests проверяют concurrent capacity разных origins, закрытие при неизвестном результате, исполнение ранее зарезервированного свипа после закрытия intake, lifetime committed, безопасную отмену и выбор следующей партии, unsolicited excess, expiry и policy change. Provisioning tests проверяют публикацию после enrollment, отсутствие SQL transaction во время внешнего вызова, replay, потерю ACK, тот же HD path, foreign binding и lease fencing. HTTP tests обоих Vault adapters используют synthetic responses. Рабочие БД и Vault не менялись, настоящих подписей, broadcast и платных AML-запросов нет. Откат с batch/provisioning evidence запрещён.
+diff --git a/docs/operations/crypto-aml-inventory-allocations.md b/docs/operations/crypto-aml-inventory-allocations.md
+index 8732d7e6..55e713bb 100644
+--- a/docs/operations/crypto-aml-inventory-allocations.md
++++ b/docs/operations/crypto-aml-inventory-allocations.md
+@@ -43,7 +43,7 @@ Go использует `big.Int`, PostgreSQL — точный целочисл
+ 
+ Одного tx hash или низкого score недостаточно. Chain proof без physical posting, posting без proof и неподходящий financial basis не двигают component projection. Все component updates и applied status выполняются в одной SQL-транзакции. Повтор job/proof не переносит доли второй раз. После реально состоявшегося перевода сохраняется исходный split, даже если риск уже повысился; оставшийся principal получает актуальный консервативный класс.
+ 
+-`reg_crypto_aml_inventory_queue` заполняется при изменении payment/sweep, financial movements, chain state и routing scope. Миграция ставит подходящий существующий intake в backlog. CryptoProcessor обрабатывает ограниченную порцию этой очереди до платных HTTP jobs. Неполная evidence не угадывается: следующий basis/proof update ставит запись в очередь снова.
++`reg_crypto_aml_inventory_queue` заполняется при изменении payment/sweep, financial movements, chain state и routing scope. CryptoProcessor обрабатывает ограниченную порцию этой очереди до платных HTTP jobs. Неполная evidence не угадывается: следующий basis/proof update ставит запись в очередь снова.
+ 
+ Producer очереди и worker используют одну scope lock. Последний fee/net update не может потеряться из-за одновременного acknowledgement старой неполной записи. Привязка journal fact к incoming effect уникальна; один chain effect не покрывает несколько независимых receipt allocations.
+ 
+diff --git a/docs/operations/crypto-aml-resources.md b/docs/operations/crypto-aml-resources.md
+index 53edf1cf..2f569915 100644
+--- a/docs/operations/crypto-aml-resources.md
++++ b/docs/operations/crypto-aml-resources.md
+@@ -40,7 +40,7 @@ Cost fact связан с exact fee reservation, immutable normalized final rece
+ 
+ ## Границы
+ 
+-Legacy outbound gate включённых AML scopes остаётся закрыт; точные зарегистрированные планы используют [dispatch permits и новый withdrawal contract](crypto-aml-outbound.md). Activation budgets и final cost подключены миграцией 00071. High/unknown operating gas разрешён только для явно принятого вывода того же класса; другие автоматические операции требуют low/medium. Production rollout, public operating-funding API, перенос processing fee income в operating capital, resource-aware replacements и reorg corrections остаются отдельными этапами. [Batch planning/capacity и trusted provisioning](crypto-aml-batches.md) подключены. Миграция не применялась к рабочим БД; проверки используют изолированную PostgreSQL и synthetic evidence без платных AML-запросов и реального chain signing/broadcast. Откат при сохранённых resource evidence запрещён, нужен forward migration.
++Legacy outbound gate включённых AML scopes остаётся закрыт; точные зарегистрированные планы используют [dispatch permits и новый withdrawal contract](crypto-aml-outbound.md). Activation budgets и final cost подключены [миграцией AML](../../db/configuration/crypto/00003_crypto_aml.sql). High/unknown operating gas разрешён только для явно принятого вывода того же класса; другие автоматические операции требуют low/medium. Production rollout, public operating-funding API, перенос processing fee income в operating capital, resource-aware replacements и reorg corrections остаются отдельными этапами. [Batch planning/capacity и trusted provisioning](crypto-aml-batches.md) подключены. Миграция не применялась к рабочим БД; проверки используют изолированную PostgreSQL и synthetic evidence без платных AML-запросов и реального chain signing/broadcast. Откат при сохранённых resource evidence запрещён, нужен forward migration.
+ 
+ Изолированные SQL tests проверяют success/revert, неизвестный исход, late high до и после подписи, недостаток operating capital при наличии merchant principal/fee income, replay, concurrent reserve, unposted destination, повреждение projection/backoff, несовпадение финального блока, противоречащие final evidence и запрет отката evidence. Regression fee manager/native funding recovery и общий Go suite с race detector проверяют совместимость старого выключенного AML режима.
+ 
+diff --git a/docs/operations/crypto-aml-runtime.md b/docs/operations/crypto-aml-runtime.md
+index 0674f32d..93e234ea 100644
+--- a/docs/operations/crypto-aml-runtime.md
++++ b/docs/operations/crypto-aml-runtime.md
+@@ -32,7 +32,7 @@ Runtime использует отдельный **локальный лимит
+ 
+ ## Включение
+ 
+-Миграции 00063–00064 не создают принятых mappings, grants, включённых аккаунтов или routing scopes. Рабочие базы в рамках разработки не обновляются.
++[Миграция AML](../../db/configuration/crypto/00003_crypto_aml.sql) не создаёт принятых mappings, grants, включённых аккаунтов или routing scopes. Рабочие базы в рамках разработки не обновляются.
+ 
+ Для использования нужны все условия:
+ 
+diff --git a/docs/operations/crypto-aml-testnet-emulator.md b/docs/operations/crypto-aml-testnet-emulator.md
+index de355fe2..c8a367e6 100644
+--- a/docs/operations/crypto-aml-testnet-emulator.md
++++ b/docs/operations/crypto-aml-testnet-emulator.md
+@@ -19,7 +19,7 @@
+ 
+ ## Настройка
+ 
+-Сначала применить миграции до 75. Нужны активные catalog networks с точными identity `tron/nile` и `evm/11155111`, native tokens, подготовленный merchant custody и immutable enrollment базы в Vault namespace. Network policy на время настройки должна быть выключена. Source wallets и собственный operating gas подготавливаются обычным способом.
++Сначала примените миграции тенанта текущим бинарником. Нужны активные catalog networks с точными identity `tron/nile` и `evm/11155111`, native tokens, подготовленный merchant custody и immutable enrollment базы в Vault namespace. Network policy на время настройки должна быть выключена. Source wallets и собственный operating gas подготавливаются обычным способом.
+ 
+ Для каждого мерчанта и сети выполнить control-plane команду, используя постоянный account UUID:
+ 
+diff --git a/docs/operations/crypto-merchant-custody.md b/docs/operations/crypto-merchant-custody.md
+index d3e8880e..6bada347 100644
+--- a/docs/operations/crypto-merchant-custody.md
++++ b/docs/operations/crypto-merchant-custody.md
+@@ -44,7 +44,7 @@ role: merchant_pool | liquidity_hot | network_fee | treasury
+ 
+ ## Переключение существующей сети
+ 
+-Доступен отдельный [trusted provisioning request](crypto-aml-batches.md) с Vault binding до SQL publication. Автоматические merchant watermarks подключены через [отдельные политики и control-plane queue](crypto-aml-merchant-pools.md); общий переключатель ещё не реализован. Миграции 00061–00062 сами не включают изоляцию и не назначают legacy owners.
++Доступен отдельный [trusted provisioning request](crypto-aml-batches.md) с Vault binding до SQL publication. Автоматические merchant watermarks подключены через [отдельные политики и control-plane queue](crypto-aml-merchant-pools.md); общий переключатель ещё не реализован. [Миграция AML](../../db/configuration/crypto/00003_crypto_aml.sql) создаёт схему. Оператор отдельно включает изоляцию и привязывает адреса с подтверждённым владельцем.
+ 
+ Порядок подготовки согласованного rollout:
+ 
+diff --git a/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go b/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go
+index 5d638dec..fc181242 100644
+--- a/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go
++++ b/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go
+@@ -151,7 +151,6 @@ func TestWalletPoolMigrationUsesDurableCursorAndBudgetGate(t *testing.T) {
+ 	require.Contains(t, sql, "max_concurrent_activations IS NULL")
+ 	require.Contains(t, sql, "daily_activation_budget_minor IS NOT NULL")
+ 	require.Contains(t, sql, "enabled, low_watermark, target_ready")
+-	require.Contains(t, sql, "SELECT id, FALSE")
+ }
+ 
+ func TestTRC20ReusableSweepReserveIsDefinedBySeed(t *testing.T) {
+@@ -199,9 +198,6 @@ func TestFinalCryptoSchemaLivesInOwningMigrations(t *testing.T) {
+ }
+ 
+ func TestMigrationsDeclareFinalSchemaWithoutTransitionalDDL(t *testing.T) {
+-	// A later domain may only add constraints to an earlier domain's table:
+-	// foreign keys to its own tables and checks of its own rules.
+-	crossModuleFK := regexp.MustCompile(`^ALTER TABLE \w+ ADD CONSTRAINT \w+ (FOREIGN KEY|CHECK) `)
+ 	for _, pattern := range []string{"migrations/*.sql", "configuration/*/*.sql", "extensions/*/*.sql", "meta/*.sql"} {
+ 		files, err := fs.Glob(dbassets.Files, pattern)
+ 		require.NoError(t, err)
+@@ -214,18 +210,49 @@ func TestMigrationsDeclareFinalSchemaWithoutTransitionalDDL(t *testing.T) {
+ 				require.NoError(t, err)
+ 				up, _, ok := strings.Cut(string(raw), "-- +goose Down")
+ 				require.True(t, ok)
+-				for _, line := range strings.Split(up, "\n") {
+-					if strings.HasPrefix(line, "ALTER TABLE ") {
+-						require.Regexp(t, crossModuleFK, line)
+-					}
+-					require.False(t, strings.HasPrefix(line, "DROP "), "%s", line)
+-					require.False(t, strings.HasPrefix(line, "UPDATE "), "%s", line)
++				for line := range strings.Lines(up) {
++					require.False(t, isTransitionalDDL(line, pattern == "meta/*.sql"), "%s", line)
+ 				}
+ 			})
+ 		}
+ 	}
+ }
+ 
++var _crossModuleConstraint = regexp.MustCompile(`^ALTER TABLE \w+ ADD CONSTRAINT \w+ (FOREIGN KEY|CHECK) `)
++
++func isTransitionalDDL(line string, meta bool) bool {
++	statement := strings.ToUpper(strings.Join(strings.Fields(line), " "))
++	if statement == "ALTER TABLE" || strings.HasPrefix(statement, "ALTER TABLE ") {
++		// Tenant migrations may add a foreign key or check from a later domain.
++		// The metadatabase defines all its constraints in one migration.
++		return meta || !_crossModuleConstraint.MatchString(statement)
++	}
++	// Indented UPDATE and DROP can belong to the body of a PL/pgSQL routine.
++	return strings.HasPrefix(line, "DROP ") || strings.HasPrefix(line, "UPDATE ")
++}
++
++func TestTransitionalDDLChecksAlterTableAcrossHistories(t *testing.T) {
++	tests := []struct {
++		name string
++		give string
++		meta bool
++		want bool
++	}{
++		{name: "meta constraint", give: "ALTER TABLE tenants ADD CONSTRAINT chk_tenants_status CHECK (status <> '')", meta: true, want: true},
++		{name: "tenant column with indentation", give: "    alter table x add column y int", want: true},
++		{name: "meta column with indentation", give: "    alter table x add column y int", meta: true, want: true},
++		{name: "tenant cross-domain check", give: "    alter table x add constraint chk_x check (y > 0)"},
++		{name: "tenant cross-domain foreign key", give: "ALTER TABLE x ADD CONSTRAINT fk_x FOREIGN KEY (y) REFERENCES z(id)"},
++		{name: "indented update", give: "    UPDATE x SET y = 1", meta: true},
++		{name: "indented drop", give: "    DROP TABLE x", meta: true},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			require.Equal(t, tt.want, isTransitionalDDL(tt.give, tt.meta))
++		})
++	}
++}
++
+ func TestAddressReuseCooldownMigrationDefinesHistoryAndInbox(t *testing.T) {
+ 	sql := readMigrationSQL(t, "00001_crypto_core.sql")
+ 	wallets := readMigrationSQL(t, "00001_crypto_core.sql")
+diff --git a/internal/infrastructure/storage/postgres/migration/history_integration_test.go b/internal/infrastructure/storage/postgres/migration/history_integration_test.go
+index 7563e9a1..ce6f46b7 100644
+--- a/internal/infrastructure/storage/postgres/migration/history_integration_test.go
++++ b/internal/infrastructure/storage/postgres/migration/history_integration_test.go
+@@ -106,6 +106,50 @@ func TestFreshSchemaHasNoLegacySettlementRegister(t *testing.T) {
+ 	require.Equal(t, []int64{0, 1, 2, 3, 4}, appliedVersions(t, db, ConfigurationVersionTable("crypto")))
+ }
+ 
++func TestFreshSchemaCreatesDisabledPoliciesForEveryNetwork(t *testing.T) {
++	dsn := scratchDatabase(t)
++	result, err := Run(dsn, withCrypto(t))
++	require.NoError(t, err, result.Output)
++	db, err := openDB(dsn)
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = db.Close() })
++
++	checkPolicies := func(t *testing.T, networkID id.ID) {
++		t.Helper()
++		var poolCount, networkCount int
++		var poolEnabled, networkEnabled bool
++		require.NoError(t, db.QueryRowContext(t.Context(), `
++			SELECT
++				(SELECT count(*) FROM sys_crypto_wallet_pool_policies WHERE network_id = $1),
++				(SELECT count(*) FROM sys_crypto_network_policies WHERE network_id = $1),
++				(SELECT enabled FROM sys_crypto_wallet_pool_policies WHERE network_id = $1),
++				(SELECT enabled FROM sys_crypto_network_policies WHERE network_id = $1)
++		`, networkID).Scan(&poolCount, &networkCount, &poolEnabled, &networkEnabled))
++		require.Equal(t, 1, poolCount)
++		require.Equal(t, 1, networkCount)
++		require.False(t, poolEnabled)
++		require.False(t, networkEnabled)
++	}
++
++	t.Run("Sepolia", func(t *testing.T) {
++		var networkID id.ID
++		require.NoError(t, db.QueryRowContext(t.Context(), `
++			SELECT id FROM cat_blockchain_networks WHERE code = 'ETHEREUM-SEPOLIA'
++		`).Scan(&networkID))
++		checkPolicies(t, networkID)
++	})
++	t.Run("network inserted after migration", func(t *testing.T) {
++		networkID := id.New()
++		_, err := db.ExecContext(t.Context(), `
++			INSERT INTO cat_blockchain_networks
++				(id, code, name, chain_family, network_identifier, native_token_symbol, native_decimals)
++			VALUES ($1, 'TEST-NILE', 'Test Nile', 'tron', 'nile', 'TRX', 6)
++		`, networkID)
++		require.NoError(t, err)
++		checkPolicies(t, networkID)
++	})
++}
++
+ // A tenant database holds one configuration's migrations for life.
+ func TestRunRefusesADatabaseOfAnotherConfiguration(t *testing.T) {
+ 	dsn := scratchDatabase(t)
+@@ -121,7 +165,54 @@ func TestRunRefusesADatabaseOfAnotherConfiguration(t *testing.T) {
+ 	result, err = Run(dsn)
+ 	require.NoError(t, err, result.Output)
+ 	require.Equal(t, tenant.Schema{Version: version.ExpectedSchemaVersion}, result.Schema)
++}
+ 
++func TestRunRefusesASecondAddOnInstalledConcurrently(t *testing.T) {
++	dsn := scratchDatabase(t)
++	crypto := withCrypto(t)
++	result, err := Run(dsn, crypto)
++	require.NoError(t, err, result.Output)
++	db, err := openDB(dsn)
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = db.Close() })
++
++	// Queue both runs before either can write its history. If the history
++	// check runs outside the lock, both see a database with no add-on.
++	lock := holdMigrationLock(t, db)
++	type outcome struct {
++		addOn string
++		err   error
++	}
++	done := make(chan outcome, 2)
++	for _, addOn := range []string{"first", "second"} {
++		go func() {
++			_, err := Run(dsn, crypto, WithAddOn(addOn, nil))
++			done <- outcome{addOn, err}
++		}()
++	}
++	waitForMigrationLockWaiters(t, lock, 2)
++	require.NoError(t, lock.Commit())
++
++	outcomes := make([]outcome, 0, cap(done))
++	timeout := time.After(5 * time.Second)
++	for range cap(done) {
++		select {
++		case result := <-done:
++			outcomes = append(outcomes, result)
++		case <-timeout:
++			t.Fatal("concurrent migrations did not finish after releasing the lock")
++		}
++	}
++	winner, loser := outcomes[0], outcomes[1]
++	if winner.err != nil {
++		winner, loser = loser, winner
++	}
++	require.NoError(t, winner.err)
++	require.ErrorIs(t, loser.err, tenant.ErrConfigurationMismatch)
++	require.Equal(t, []int64{0}, appliedVersions(t, db, ConfigurationVersionTable(winner.addOn)))
++	var exists bool
++	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT to_regclass($1) IS NOT NULL`, ConfigurationVersionTable(loser.addOn)).Scan(&exists))
++	require.False(t, exists, "the losing add-on must not leave a history")
+ }
+ 
+ func TestRunMarksAConfigurationWithoutMigrations(t *testing.T) {
+@@ -149,8 +240,7 @@ func TestRunMarksAConfigurationWithoutMigrations(t *testing.T) {
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+ 			dsn := scratchDatabase(t)
+-			// Preapply the SQL migrations so only the empty history requires
+-			// the advisory lock during this run.
++			// Preapply the SQL migrations to isolate marking the empty history.
+ 			result, err := Run(dsn, tt.base...)
+ 			require.NoError(t, err, result.Output)
+ 			db, err := openDB(dsn)
+@@ -158,29 +248,14 @@ func TestRunMarksAConfigurationWithoutMigrations(t *testing.T) {
+ 			t.Cleanup(func() { _ = db.Close() })
+ 
+ 			ctx := t.Context()
+-			lock, err := db.BeginTx(ctx, nil)
+-			require.NoError(t, err)
+-			defer func() { _ = lock.Rollback() }()
+-			_, err = lock.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'))`)
+-			require.NoError(t, err)
++			lock := holdMigrationLock(t, db)
+ 
+ 			done := make(chan error, 1)
+ 			go func() {
+ 				_, err := Run(dsn, tt.give...)
+ 				done <- err
+ 			}()
+-			require.EventuallyWithT(t, func(c *assert.CollectT) {
+-				var waiting bool
+-				err := lock.QueryRowContext(ctx, `
+-					SELECT EXISTS (
+-						SELECT 1 FROM pg_locks
+-						WHERE locktype = 'advisory' AND NOT granted
+-						  AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+-					)
+-				`).Scan(&waiting)
+-				require.NoError(c, err)
+-				require.True(c, waiting)
+-			}, 5*time.Second, 20*time.Millisecond)
++			waitForMigrationLockWaiters(t, lock, 1)
+ 			var exists bool
+ 			require.NoError(t, lock.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, tt.wantTable).Scan(&exists))
+ 			require.False(t, exists, "the history must only be created under the lock")
+@@ -203,3 +278,29 @@ func TestRunMarksAConfigurationWithoutMigrations(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// Hold the same key that standalone migration SQL uses. Run must wait for
++// this transaction before it can take its session lock.
++func holdMigrationLock(t *testing.T, db *sql.DB) *sql.Tx {
++	t.Helper()
++	lock, err := db.BeginTx(t.Context(), nil)
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = lock.Rollback() })
++	_, err = lock.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'))`)
++	require.NoError(t, err)
++	return lock
++}
++
++func waitForMigrationLockWaiters(t *testing.T, lock *sql.Tx, want int) {
++	t.Helper()
++	require.EventuallyWithT(t, func(c *assert.CollectT) {
++		var waiting int
++		err := lock.QueryRowContext(t.Context(), `
++			SELECT count(*) FROM pg_locks
++			WHERE locktype = 'advisory' AND NOT granted
++			  AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
++		`).Scan(&waiting)
++		require.NoError(c, err)
++		require.Equal(c, want, waiting)
++	}, 5*time.Second, 20*time.Millisecond)
++}
+diff --git a/internal/infrastructure/storage/postgres/migration/runner.go b/internal/infrastructure/storage/postgres/migration/runner.go
+index 8f142155..597b8e19 100644
+--- a/internal/infrastructure/storage/postgres/migration/runner.go
++++ b/internal/infrastructure/storage/postgres/migration/runner.go
+@@ -15,17 +15,18 @@ package migration
+ import (
+ 	"context"
+ 	"database/sql"
++	"errors"
+ 	"fmt"
+ 	"io/fs"
+ 	"regexp"
+ 	"strings"
++	"sync/atomic"
+ 
++	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/stdlib"
+ 	"github.com/pressly/goose/v3"
+ 	"github.com/pressly/goose/v3/database"
+ 
+-	// pgx stdlib adapter for database/sql — required by goose.
+-	_ "github.com/jackc/pgx/v5/stdlib"
+-
+ 	dbassets "github.com/alex-bogatiuk/metapus/db"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+ )
+@@ -84,7 +85,8 @@ func RunAll(dsn string, opts ...Option) (output string, err error) {
+ 
+ // Run migrates a tenant database in order: platform, base configuration,
+ // add-on and extension modules. It then syncs permissions and checks the
+-// declarative accumulation and information registers supplied as options.
++// declarative accumulation and information registers supplied as options. A
++// session lock serializes the whole run, starting before the history check.
+ func Run(dsn string, opts ...Option) (result Result, err error) {
+ 	var o options
+ 	for _, opt := range opts {
+@@ -98,7 +100,7 @@ func Run(dsn string, opts ...Option) (result Result, err error) {
+ 	if o.addOn != "" && (o.configuration == "" || !configurationName.MatchString(o.addOn) || o.addOn == "platform" || o.addOn == "extensions" || o.addOn == o.configuration) {
+ 		return result, fmt.Errorf("invalid add-on %q of configuration %q", o.addOn, o.configuration)
+ 	}
+-	db, err := openDB(dsn)
++	db, err := openTenantDB(dsn)
+ 	if err != nil {
+ 		return result, err
+ 	}
+@@ -108,6 +110,15 @@ func Run(dsn string, opts ...Option) (result Result, err error) {
+ 	defer func() { result.Output = out.String() }()
+ 	ctx := context.Background()
+ 
++	if err := lockTenantMigrations(ctx, db); err != nil {
++		return result, err
++	}
++	defer func() {
++		if _, unlockErr := db.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtext('metapus_migrations'))`); unlockErr != nil {
++			err = errors.Join(err, fmt.Errorf("unlock tenant migrations: %w", unlockErr))
++		}
++	}()
++
+ 	if o.configuration != "" {
+ 		if err := refuseOtherConfigurations(ctx, db, o.configuration, o.addOn); err != nil {
+ 			return result, err
+@@ -278,17 +289,14 @@ func refuseOtherConfigurations(ctx context.Context, db *sql.DB, configuration, a
+ 	return rows.Err()
+ }
+ 
+-// ensureHistory creates goose history table, holding only version 0, unless
+-// it exists.
++// ensureHistory creates a missing goose history with version 0. The caller
++// holds the session lock, and the transaction commits the table and row together.
+ func ensureHistory(ctx context.Context, db *sql.DB, table string) error {
+ 	tx, err := db.BeginTx(ctx, nil)
+ 	if err != nil {
+ 		return err
+ 	}
+ 	defer func() { _ = tx.Rollback() }()
+-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'))`); err != nil {
+-		return err
+-	}
+ 	var exists bool
+ 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
+ 		return err
+@@ -309,6 +317,38 @@ func ensureHistory(ctx context.Context, db *sql.DB, table string) error {
+ 	return tx.Commit()
+ }
+ 
++// openTenantDB gives goose and the other migration steps one private session.
++// A replacement connection would lose the lock and invalidate the history check.
++func openTenantDB(dsn string) (*sql.DB, error) {
++	cfg, err := pgx.ParseConfig(dsn)
++	if err != nil {
++		return nil, fmt.Errorf("open tenant migration database: %w", err)
++	}
++	var connected atomic.Bool
++	db := stdlib.OpenDB(*cfg, stdlib.OptionBeforeConnect(func(context.Context, *pgx.ConnConfig) error {
++		if connected.Swap(true) {
++			return errors.New("tenant migration session was lost")
++		}
++		return nil
++	}))
++	db.SetMaxOpenConns(1)
++	return db, nil
++}
++
++func lockTenantMigrations(ctx context.Context, db *sql.DB) error {
++	conn, err := db.Conn(ctx)
++	if err != nil {
++		return fmt.Errorf("connect for tenant migrations: %w", err)
++	}
++	_, lockErr := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext('metapus_migrations'))`)
++	// Return the session to the private pool so goose can use the same
++	// connection and acquire its transaction-level SQL locks on it.
++	if err := errors.Join(lockErr, conn.Close()); err != nil {
++		return fmt.Errorf("lock tenant migrations: %w", err)
++	}
++	return nil
++}
++
+ // openDB creates a database/sql connection for goose.
+ // Uses pgx stdlib adapter under the hood.
+ func openDB(dsn string) (*sql.DB, error) {
+diff --git a/internal/infrastructure/storage/postgres/migration/runner_integration_test.go b/internal/infrastructure/storage/postgres/migration/runner_integration_test.go
+index c7d1544b..5eeb0b9f 100644
+--- a/internal/infrastructure/storage/postgres/migration/runner_integration_test.go
++++ b/internal/infrastructure/storage/postgres/migration/runner_integration_test.go
+@@ -194,6 +194,12 @@ func TestRunAllFreshCryptoLifecycleSchema(t *testing.T) {
+ 	require.True(t, externalOutflowObservationIdentity)
+ 	require.True(t, externalOutflowTerminalGuards)
+ 
++	var itrXAccounts int
++	require.NoError(t, db.QueryRowContext(t.Context(), `
++		SELECT count(*) FROM cat_crypto_provider_accounts WHERE provider = 'itrx'
++	`).Scan(&itrXAccounts))
++	require.Zero(t, itrXAccounts, "iTRX accounts are created by the operator")
++
+ 	sources, err := tenantSources(options{configuration: "crypto", configurationSource: cryptoSource})
+ 	require.NoError(t, err)
+ 	// Without recorded evidence every module rolls back completely, the
+diff --git a/internal/infrastructure/storage/postgres/tenant_provisioning_integration_test.go b/internal/infrastructure/storage/postgres/tenant_provisioning_integration_test.go
+index 010f5558..e9dc0e4c 100644
+--- a/internal/infrastructure/storage/postgres/tenant_provisioning_integration_test.go
++++ b/internal/infrastructure/storage/postgres/tenant_provisioning_integration_test.go
+@@ -151,10 +151,13 @@ func TestTenantProvisioningPostgres(t *testing.T) {
+ 	require.NoError(t, tenantPool.Ping(ctx))
+ 	tenantPool.Close()
+ 
+-	t.Run("configuration is required by the metadatabase", func(t *testing.T) {
+-		tests := []struct{ name, give string }{
+-			{name: "insert", give: `INSERT INTO tenants (slug, display_name, db_name, configuration) VALUES ('missing-config', 'Missing configuration', 'mt_missing_config', '')`},
+-			{name: "update", give: `UPDATE tenants SET configuration = '' WHERE slug = 'tenant-cli-e2e'`},
++	t.Run("metadatabase validates configuration and add-on", func(t *testing.T) {
++		tests := []struct{ name, give, want string }{
++			{name: "insert empty configuration", give: `INSERT INTO tenants (slug, display_name, db_name, configuration) VALUES ('missing-config', 'Missing configuration', 'mt_missing_config', '')`, want: "chk_tenants_configuration"},
++			{name: "update empty configuration", give: `UPDATE tenants SET configuration = '' WHERE slug = 'tenant-cli-e2e'`, want: "chk_tenants_configuration"},
++			{name: "insert malformed add-on", give: `INSERT INTO tenants (slug, display_name, db_name, configuration, addon) VALUES ('bad-addon', 'Invalid add-on', 'mt_bad_addon', 'none', 'Invalid-addon')`, want: "chk_tenants_addon"},
++			{name: "update add-on to base configuration", give: `UPDATE tenants SET addon = configuration WHERE slug = 'tenant-cli-e2e'`, want: "chk_tenants_addon"},
++			{name: "update add-on beyond name limit", give: `UPDATE tenants SET addon = repeat('a', 41) WHERE slug = 'tenant-cli-e2e'`, want: "chk_tenants_addon"},
+ 		}
+ 		for _, tt := range tests {
+ 			t.Run(tt.name, func(t *testing.T) {
+@@ -162,7 +165,7 @@ func TestTenantProvisioningPostgres(t *testing.T) {
+ 				var pgErr *pgconn.PgError
+ 				require.ErrorAs(t, err, &pgErr)
+ 				require.Equal(t, "23514", pgErr.Code)
+-				require.Equal(t, "chk_tenants_configuration", pgErr.ConstraintName)
++				require.Equal(t, tt.want, pgErr.ConstraintName)
+ 			})
+ 		}
+ 	})

@@ -8,7 +8,7 @@
 |---|---|---|---|
 | **Главный архитектор (Lead)** | Claude Opus 5.5, high | сессия Claude Code | пишет спецификацию, ведёт цикл, последнее слово |
 | **Архитектор ERP-систем (Neon)** — вариант `consensus` | `gemini-4-neon-xhigh` | `bin/neon` (`agy`, режим `plan`) | только чтение кода и веба, правок не делает |
-| **Архитектор ERP-систем (Astra)** — вариант `consensus-gpt` | `gpt-6.2-astra`, xhigh | `bin/astra` (`codex exec`, `read-only`) | только чтение кода и веба, правок не делает |
+| **Архитектор ERP-систем (Astra)** — вариант `consensus-gpt` | `gpt-6.2-astra`, high | `bin/astra` (`codex exec`, `read-only`) | только чтение кода и веба, правок не делает |
 | **Исполнитель (Sol)** | `gpt-6.2-sol`, xhigh | `bin/sol` (`codex exec`, `workspace-write`) | правит рабочее дерево, не коммитит |
 
 Описание характера и обязанностей каждой роли — в `roles/`; у Neon и Astra одна роль, `roles/architect.md`.

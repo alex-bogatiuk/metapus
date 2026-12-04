@@ -1,0 +1,11 @@
+Изменённых строк с операторами: 62, без покрытия: 11
+Профили: cover-unit-r3.out, cover-int-r3.out
+
+db/assets.go  CheckContiguousVersions  не покрыто 4 из 13 изменённых строк: 119-120,123-124
+internal/infrastructure/storage/postgres/migration/runner.go  Run  не покрыто 2 из 6 изменённых строк: 118-119
+internal/infrastructure/storage/postgres/migration/runner.go  ensureHistory  не покрыто 2 из 10 изменённых строк: 312,315
+internal/infrastructure/storage/postgres/migration/runner.go  lockTenantMigrations  не покрыто 2 из 6 изменённых строк: 343,349
+internal/infrastructure/storage/postgres/migration/runner.go  openTenantDB  не покрыто 1 из 9 изменённых строк: 327
+
+Нет в профилях покрытия (пакет не тестировался):
+  internal/core/tenant/registry.go

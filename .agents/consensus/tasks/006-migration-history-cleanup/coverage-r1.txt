@@ -1,0 +1,9 @@
+Изменённых строк с операторами: 36, без покрытия: 7
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+db/assets.go  CheckContiguousVersions  не покрыто 4 из 13 изменённых строк: 119-120,123-124
+internal/infrastructure/storage/postgres/migration/runner.go  ensureHistory  не покрыто 1 из 7 изменённых строк: 307
+internal/infrastructure/storage/postgres/testsupport/exchange_rates.go  ExchangeRateDSN  не покрыто 2 из 2 изменённых строк: 21-22
+
+Нет в профилях покрытия (пакет не тестировался):
+  internal/core/tenant/registry.go

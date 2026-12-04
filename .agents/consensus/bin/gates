@@ -54,10 +54,12 @@ integration() {
     -f '{{if or .GoFiles .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' $go_pkgs 2>/dev/null |
     sed "s|^$root/|./|" | paste -sd, - )
   # Тесты миграций платформы (storage/postgres/migration) откатывают и
-  # применяют всю схему: им нужна своя пустая база (METAPUS_TEST_MIGRATION_DSN)
-  # и адрес кластера для собственных баз (TENANT_POSTGRES_TEST_URL), как в
-  # cmd/integration-test. База создаётся одна на прогон и удаляется после.
-  local admin=${METAPUS_TEST_ADMIN_DSN:-$consensus_pg_dsn}
+  # применяют всю схему: им нужна своя пустая база (METAPUS_TEST_MIGRATION_DSN),
+  # а свои базы тесты создают через адрес кластера (METAPUS_TEST_ADMIN_DSN),
+  # как в cmd/integration-test. База создаётся одна на прогон и удаляется после.
+  # Кластер — всегда одноразовый metapus-it-pg: базу gates создают в нём через
+  # docker exec, и внешний METAPUS_TEST_ADMIN_DSN указал бы тестам другой сервер.
+  local admin=$consensus_pg_dsn
   local migdb="consensus_migrations_${round}_$$_$RANDOM"
   local migdsn=${admin/\/postgres\?//$migdb?}
   # Тесты миграций откатывают всю схему: подстановка обязана дать другую базу.
@@ -75,7 +77,6 @@ integration() {
     n=$((n + 1)); prof="$cov_int.$n"; part="$out.$n"; rm -f "$prof"
     # shellcheck disable=SC2086
     METAPUS_TEST_ADMIN_DSN=$admin \
-    TENANT_POSTGRES_TEST_URL=$admin \
     METAPUS_TEST_MIGRATION_DSN=$migdsn \
       go test -tags integration -p=1 -count=1 -v ${coverpkg:+-coverpkg="$coverpkg" -coverprofile="$prof"} \
       $args >"$part" 2>&1 || code=1

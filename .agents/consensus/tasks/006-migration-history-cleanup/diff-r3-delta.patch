@@ -1,0 +1,257 @@
+diff --git a/.claude/skills/consensus-gpt/SKILL.md b/.claude/skills/consensus-gpt/SKILL.md
+index b445c6e2..d636cc55 100644
+--- a/.claude/skills/consensus-gpt/SKILL.md
++++ b/.claude/skills/consensus-gpt/SKILL.md
+@@ -3,7 +3,7 @@ name: consensus-gpt
+ description: >
+   Ведёт задачу из плана Metapus по регламенту «Консенсус двух архитекторов»
+   в варианте двух вендоров: Claude (главный архитектор) пишет спецификацию и
+-  согласует её с Astra (gpt-6.2-astra xhigh через Codex CLI, только чтение,
++  согласует её с Astra (gpt-6.2-astra high через Codex CLI, только чтение,
+   без субагентов), Sol (gpt-6.2-sol через Codex CLI) реализует, оба
+   архитектора ревьюят, замечания пишутся в .agents/consensus/. Используй,
+   когда пользователь вызывает /consensus-gpt, просит взять задачу плана с
+@@ -12,7 +12,7 @@ description: >
+ 
+ # Консенсус двух архитекторов, вариант GPT — оркестратор
+ 
+-Это тот же регламент и те же шаги, что у скилла `consensus`, с одним отличием: **архитектор ERP — Astra** (`gpt-6.2-astra`, xhigh, `bin/astra`), а не Neon. Вендоров два: Anthropic (Lead) и OpenAI (Astra и Sol).
++Это тот же регламент и те же шаги, что у скилла `consensus`, с одним отличием: **архитектор ERP — Astra** (`gpt-6.2-astra`, high, `bin/astra`), а не Neon. Вендоров два: Anthropic (Lead) и OpenAI (Astra и Sol).
+ 
+ 1. Прочитай `.claude/skills/consensus/SKILL.md` и выполняй его шаги.
+ 2. Новую задачу создавай с `"architect":"astra"` в `state.json`. Архитектора всегда вызывай через `$C/bin/architect`: он читает это поле и запускает `bin/astra`; ответы — `$T/astra-design-N.json`, `$T/astra-review-N.json`.
+diff --git a/.claude/skills/consensus/SKILL.md b/.claude/skills/consensus/SKILL.md
+index bcccc050..68886751 100644
+--- a/.claude/skills/consensus/SKILL.md
++++ b/.claude/skills/consensus/SKILL.md
+@@ -43,7 +43,7 @@ description: >
+    ```bash
+    $C/bin/architect $T design design-1 $T/prompts/design-1.md $C/schemas/design-verdict.json
+    ```
+-   Ответ — `$T/<A>-design-1.json`. Это долго (xhigh) — запускай в фоне (`run_in_background`) и жди уведомления.
++   Ответ — `$T/<A>-design-1.json`. Это долго — запускай в фоне (`run_in_background`) и жди уведомления.
+    **Код выхода 75 у Astra — лимит подписки Codex** (общий с Sol): время сброса — в `$T/astra.retry-at`, повтор тем же вызовом после `$C/bin/wait-until "$(cat $T/astra.retry-at)"`.
+ 3. **Ответ Lead.** В `design-discussion.md` — по каждому возражению: принято (что изменено в spec) / отклонено (почему). Отклоняешь `blocker`/`major` из-за факта (PostgreSQL, Go, платформа) — сначала проверь его опытом и приложи команду и вывод. Если остались несогласованные `blocker`/`major` — следующий раунд (`design-N.md` с твоими ответами, тот же thread `design`, поле `responses_to_lead`). Раунд 3 — только при несогласованном `blocker`/`major` после раунда 2; после последнего решаешь ты. Запиши все возражения в `$C/remarks.jsonl` (`stage: design`). Статус spec → `agreed`.
+ 4. **Sol.** Промпт `prompts/impl-1.md`: «Реализуй `<путь к spec.md>`», плюс ничего лишнего. Запусти в фоне:
+diff --git a/db/migrations/README.md b/db/migrations/README.md
+index 9b30e123..d1fac922 100644
+--- a/db/migrations/README.md
++++ b/db/migrations/README.md
+@@ -83,6 +83,9 @@ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+ PostgreSQL освобождает блокировку SQL-миграции при commit или rollback.
+ `migration.Run` держит сессионную блокировку с тем же ключом от проверки историй до
+ завершения всех шагов. Goose и остальные шаги используют это же соединение.
++DSN мигратора должен сохранять один серверный процесс PostgreSQL на весь
++`migration.Run`. Используйте прямое подключение или PgBouncer в режиме
++session pooling. Режим transaction pooling для мигратора не подходит.
+ 
+ ### 2. CDC и тип таблицы
+ 
+diff --git a/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go b/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go
+index fc181242..a9f652b3 100644
+--- a/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go
++++ b/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go
+@@ -218,19 +218,52 @@ func TestMigrationsDeclareFinalSchemaWithoutTransitionalDDL(t *testing.T) {
+ 	}
+ }
+ 
+-var _crossModuleConstraint = regexp.MustCompile(`^ALTER TABLE \w+ ADD CONSTRAINT \w+ (FOREIGN KEY|CHECK) `)
++var (
++	_crossModuleConstraint = regexp.MustCompile(`^ALTER TABLE \w+ ADD CONSTRAINT \w+ (FOREIGN KEY|CHECK)\s*\(`)
++	_alterTableTokens      = regexp.MustCompile(`(?i:\bE)'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|--.*|/\*|[()$',;"]`)
++)
+ 
+ func isTransitionalDDL(line string, meta bool) bool {
+ 	statement := strings.ToUpper(strings.Join(strings.Fields(line), " "))
+ 	if statement == "ALTER TABLE" || strings.HasPrefix(statement, "ALTER TABLE ") {
+ 		// Tenant migrations may add a foreign key or check from a later domain.
+ 		// The metadatabase defines all its constraints in one migration.
+-		return meta || !_crossModuleConstraint.MatchString(statement)
++		return meta || !_crossModuleConstraint.MatchString(statement) || !isSingleAlterTableAction(line)
+ 	}
+ 	// Indented UPDATE and DROP can belong to the body of a PL/pgSQL routine.
+ 	return strings.HasPrefix(line, "DROP ") || strings.HasPrefix(line, "UPDATE ")
+ }
+ 
++// isSingleAlterTableAction checks the one-line exception for cross-module
++// constraints. Commas in expressions, column lists and quoted values are
++// allowed. The statement must end on this line so another action cannot
++// follow on the next one.
++func isSingleAlterTableAction(line string) bool {
++	depth := 0
++	for _, span := range _alterTableTokens.FindAllStringIndex(line, -1) {
++		switch line[span[0]:span[1]] {
++		case "(":
++			depth++
++		case ")":
++			depth--
++			if depth < 0 {
++				return false
++			}
++		case ",":
++			if depth == 0 {
++				return false
++			}
++		case ";":
++			rest := strings.TrimSpace(line[span[1]:])
++			return depth == 0 && (rest == "" || strings.HasPrefix(rest, "--"))
++		case "/*", "$", "'", `"`:
++			// The one-line exception requires unambiguous tokens.
++			return false
++		}
++	}
++	return false
++}
++
+ func TestTransitionalDDLChecksAlterTableAcrossHistories(t *testing.T) {
+ 	tests := []struct {
+ 		name string
+@@ -241,8 +274,11 @@ func TestTransitionalDDLChecksAlterTableAcrossHistories(t *testing.T) {
+ 		{name: "meta constraint", give: "ALTER TABLE tenants ADD CONSTRAINT chk_tenants_status CHECK (status <> '')", meta: true, want: true},
+ 		{name: "tenant column with indentation", give: "    alter table x add column y int", want: true},
+ 		{name: "meta column with indentation", give: "    alter table x add column y int", meta: true, want: true},
+-		{name: "tenant cross-domain check", give: "    alter table x add constraint chk_x check (y > 0)"},
+-		{name: "tenant cross-domain foreign key", give: "ALTER TABLE x ADD CONSTRAINT fk_x FOREIGN KEY (y) REFERENCES z(id)"},
++		{name: "tenant cross-domain check", give: "    alter table x add constraint chk_x check (y > 0);"},
++		{name: "tenant composite foreign key", give: "ALTER TABLE x ADD CONSTRAINT fk_x FOREIGN KEY (a, b) REFERENCES z(a, b);"},
++		{name: "tenant check with quoted punctuation", give: "ALTER TABLE x ADD CONSTRAINT chk_x CHECK (y <> '),;');"},
++		{name: "tenant extra action after check", give: "ALTER TABLE x ADD CONSTRAINT chk_x CHECK (y > 0), ADD COLUMN z int;", want: true},
++		{name: "tenant unfinished alter", give: "ALTER TABLE x ADD CONSTRAINT chk_x CHECK (y > 0)", want: true},
+ 		{name: "indented update", give: "    UPDATE x SET y = 1", meta: true},
+ 		{name: "indented drop", give: "    DROP TABLE x", meta: true},
+ 	}
+diff --git a/internal/infrastructure/storage/postgres/migration/history_integration_test.go b/internal/infrastructure/storage/postgres/migration/history_integration_test.go
+index ce6f46b7..ebcf9587 100644
+--- a/internal/infrastructure/storage/postgres/migration/history_integration_test.go
++++ b/internal/infrastructure/storage/postgres/migration/history_integration_test.go
+@@ -167,6 +167,39 @@ func TestRunRefusesADatabaseOfAnotherConfiguration(t *testing.T) {
+ 	require.Equal(t, tenant.Schema{Version: version.ExpectedSchemaVersion}, result.Schema)
+ }
+ 
++func TestRunRefusesToContinueAfterLosingItsSession(t *testing.T) {
++	dsn := scratchDatabase(t)
++	migrator, err := openTenantDB(dsn)
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = migrator.Close() })
++	control, err := openDB(dsn)
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = control.Close() })
++
++	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
++	defer cancel()
++	require.NoError(t, lockTenantMigrations(ctx, migrator))
++	var pid int
++	require.NoError(t, migrator.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
++	var terminated bool
++	require.NoError(t, control.QueryRowContext(ctx, `SELECT pg_terminate_backend($1, 5000)`, pid).Scan(&terminated))
++	require.True(t, terminated)
++
++	// The first query detects the dead backend. Subsequent queries must
++	// still fail even though the pool would normally open a replacement.
++	_, err = migrator.ExecContext(ctx, `SELECT 1`)
++	require.Error(t, err)
++	for range 2 {
++		_, err = migrator.ExecContext(ctx, `SELECT 1`)
++		require.ErrorContains(t, err, "tenant migration session was lost")
++	}
++
++	result, err := Run(dsn, WithConfiguration("none", nil))
++	require.NoError(t, err, result.Output)
++	require.Equal(t, tenant.Schema{Configuration: "none", Version: version.ExpectedSchemaVersion}, result.Schema)
++	require.Equal(t, []int64{0}, appliedVersions(t, control, ConfigurationVersionTable("none")))
++}
++
+ func TestRunRefusesASecondAddOnInstalledConcurrently(t *testing.T) {
+ 	dsn := scratchDatabase(t)
+ 	crypto := withCrypto(t)
+diff --git a/internal/infrastructure/storage/postgres/migration/runner.go b/internal/infrastructure/storage/postgres/migration/runner.go
+index 597b8e19..64e2dd7c 100644
+--- a/internal/infrastructure/storage/postgres/migration/runner.go
++++ b/internal/infrastructure/storage/postgres/migration/runner.go
+@@ -203,7 +203,7 @@ func RunMeta(dsn string) (output string, err error) {
+ 	if err != nil {
+ 		return "", err
+ 	}
+-	provider, err := goose.NewProvider(goose.DialectPostgres, db, source)
++	provider, err := goose.NewProvider(goose.DialectPostgres, db, source, goose.WithDisableGlobalRegistry(true))
+ 	if err != nil {
+ 		return "", fmt.Errorf("create goose provider for meta: %w", err)
+ 	}
+@@ -231,7 +231,7 @@ type tenantSource struct {
+ 
+ func (s tenantSource) provider(db *sql.DB) (*goose.Provider, error) {
+ 	provider, err := goose.NewProvider(goose.DialectPostgres, db, s.files,
+-		goose.WithTableName(s.table), goose.WithAllowOutofOrder(s.outOfOrder))
++		goose.WithTableName(s.table), goose.WithAllowOutofOrder(s.outOfOrder), goose.WithDisableGlobalRegistry(true))
+ 	if err != nil {
+ 		return nil, fmt.Errorf("create goose provider for %s: %w", s.name, err)
+ 	}
+@@ -318,6 +318,8 @@ func ensureHistory(ctx context.Context, db *sql.DB, table string) error {
+ }
+ 
+ // openTenantDB gives goose and the other migration steps one private session.
++// The DSN must pin a PostgreSQL backend for the whole run: connect directly
++// or use PgBouncer in session pooling mode.
+ // A replacement connection would lose the lock and invalidate the history check.
+ func openTenantDB(dsn string) (*sql.DB, error) {
+ 	cfg, err := pgx.ParseConfig(dsn)
+diff --git a/internal/infrastructure/storage/postgres/migration/runner_test.go b/internal/infrastructure/storage/postgres/migration/runner_test.go
+new file mode 100644
+index 00000000..05ed39fa
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/migration/runner_test.go
+@@ -0,0 +1,54 @@
++package migration
++
++import (
++	"context"
++	"database/sql"
++	"os"
++	"os/exec"
++	"testing"
++	"testing/fstest"
++
++	"github.com/pressly/goose/v3"
++	"github.com/stretchr/testify/require"
++)
++
++func TestRunAllProvidersUseOnlyTheirSQLSources(t *testing.T) {
++	const child = "METAPUS_TEST_GLOBAL_GOOSE_REGISTRY"
++	if os.Getenv(child) != "1" {
++		// Goose's registration is process-wide. The parent keeps its registry clean.
++		binary, err := os.Executable()
++		require.NoError(t, err)
++		cmd := exec.CommandContext(t.Context(), binary, "-test.run=^TestRunAllProvidersUseOnlyTheirSQLSources$")
++		cmd.Env = append(os.Environ(), child+"=1")
++		output, err := cmd.CombinedOutput()
++		require.NoError(t, err, "%s", output)
++		return
++	}
++
++	const unrelated = "00003_unrelated.go"
++	goose.AddNamedMigrationNoTxContext(unrelated, func(context.Context, *sql.DB) error {
++		return nil
++	}, nil)
++	const sql = "-- +goose Up\nSELECT 1;\n-- +goose Down\nSELECT 1;\n"
++	source := tenantSource{
++		name: "probe", table: ConfigurationVersionTable("probe"),
++		files: fstest.MapFS{
++			"00001_first.sql":  {Data: []byte(sql)},
++			"00002_second.sql": {Data: []byte(sql)},
++		},
++	}
++	db, err := openDB("postgres:///unused")
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = db.Close() })
++
++	defaultProvider, err := goose.NewProvider(goose.DialectPostgres, db, source.files)
++	require.NoError(t, err)
++	require.Contains(t, defaultProvider.ListSources(), &goose.Source{Type: goose.TypeGo, Path: unrelated, Version: 3})
++
++	provider, err := source.provider(db)
++	require.NoError(t, err)
++	require.Equal(t, []*goose.Source{
++		{Type: goose.TypeSQL, Path: "00001_first.sql", Version: 1},
++		{Type: goose.TypeSQL, Path: "00002_second.sql", Version: 2},
++	}, provider.ListSources())
++}

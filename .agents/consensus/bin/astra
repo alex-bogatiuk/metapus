@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Astra — архитектор ERP-систем в варианте consensus-gpt (Codex CLI, gpt-6.2-astra xhigh).
+# Astra — архитектор ERP-систем в варианте consensus-gpt (Codex CLI, gpt-6.2-astra high).
 #
 #   astra <task-dir> <thread> <out-name> <prompt-file> <schema-file>
 #
@@ -38,7 +38,7 @@ python3 "$here/strict_schema.py" "$schema" >"$strict"
 common=(
   --ignore-user-config
   -m "${ASTRA_MODEL:-gpt-6.2-astra}"
-  -c "model_reasoning_effort=\"${ASTRA_EFFORT:-xhigh}\""
+  -c "model_reasoning_effort=\"${ASTRA_EFFORT:-high}\""
   -c 'sandbox_mode="read-only"'
   -c 'web_search="live"'
   -c 'agents.enabled=false'

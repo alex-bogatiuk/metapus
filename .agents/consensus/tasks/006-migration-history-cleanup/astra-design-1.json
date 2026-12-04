@@ -1,0 +1,105 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "Переименование файлов с сохранением порядка — подходящее решение до первого релиза. В матрице приёмки есть блокер: при указанном окружении gates критерий 7 упадёт. Кроме того, нашёл публичный путь записи пустого кода, третье имя DSN тестового кластера и действующую ветку принятия тенанта из старой метабазы. Выводы основаны на чтении репозитория и исходников goose v3.27.0.",
+  "objections": [
+    {
+      "id": "N1",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерий 5 — запись пустого кода через SDK",
+      "objection": "CreateKeylessAccount доступен через SDK и напрямую вставляет переданный code. У integration_account по умолчанию серия, а VARCHAR NOT NULL допускает ''. На свежей базе такой вызов создаст активную строку, которую следующий BackfillCatalogCodes пронумерует. Штатный AML-вызов передаёт непустой код. Импорт XLSX вызывает сервис, массовый сид контрагентов формирует CP-GEN-…, demoseed валют передаёт ISO-код.",
+      "proposal": "Удалить backfill и закрыть обход в платформенной реализации CreateKeylessAccount. Эта операция принимает явный код, поэтому достаточно отклонять пустую и пробельную строку до INSERT. Расширить интеграционный тест SDK-пути: ошибка, строки с переданным ID нет, явно заданный код сохраняется.",
+      "evidence": "pkg/sdk/postgres/catalog_repo/catalog_repo.go:126, internal/infrastructure/storage/postgres/catalog_repo/integration_lookup.go:100, internal/domain/integrations/definitions.go:5, db/migrations/00005_platform.sql:90, internal/infrastructure/storage/postgres/migration/catalog_codes.go:74, internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_testnet.go:59, internal/infrastructure/http/v1/auto_import.go:327, internal/bootstrap/seed/seed.go:351, internal/infrastructure/demoseed/demoseed.go:46. Аналоги присвоения кода при создании — [автонумерация справочника 1С](https://v8.1c.ru/platforma/spravochniki/) и [Naming Series в ERPNext](https://docs.frappe.io/erpnext/naming-series)."
+    },
+    {
+      "id": "N2",
+      "severity": "blocker",
+      "category": "tests",
+      "topic": "Критерий 7 — окружение gates (tooling_gap)",
+      "objection": "Строка 4 файла integration запускает целиком crypto_worker и crypto_catalog_repo. В обоих пакетах есть тесты, которые завершаются ошибкой без METAPUS_TEST_DATABASE_DSN. Gates передаёт административный DSN и DSN базы для отката миграций. Подготовленную рабочую криптобазу для этих тестов создаёт другой раннер.",
+      "proposal": "Для проверки этого среза выделить в integration отдельные строки с точными именами TestCustodyWithdrawalNeverBorrowsAndKeepsForeignReservation и TestDepositRotationAtomicReplayAndPermanentAttribution. Оба теста сами поднимают криптобазу через ADMIN_DSN. Если критерием остаётся полный прогон двух пакетов, gates должен создать и мигрировать отдельную рабочую БД по образцу cmd/integration-test. В отчёте потребовать PASS каждого выбранного сценария.",
+      "evidence": ".agents/consensus/tasks/006-migration-history-cleanup/integration:4, .agents/consensus/bin/gates:77, .agents/consensus/bin/gates:85, internal/configuration/crypto/infrastructure/crypto_worker/sweep_reserve_integration_test.go:25, internal/configuration/crypto/infrastructure/storage/postgres/crypto_catalog_repo/merchant_user_integration_test.go:24, cmd/integration-test/main.go:125."
+    },
+    {
+      "id": "N3",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерий 6 — у административного DSN три имени",
+      "objection": "integrationEnv передаёт тот же adminDSN ещё и под именем METAPUS_TEST_INTEGRATIONS_DSN. Две фикстуры используют его для CREATE DATABASE и пропускают тесты, если задан только METAPUS_TEST_ADMIN_DSN. Кроме того, NewSecurityTenants для CREATE DATABASE предпочитает DSN рабочей базы административному.",
+      "proposal": "Перевести создателей тестовых баз на METAPUS_TEST_ADMIN_DSN, обновить обе инструкции запуска и ожидания TestIntegrationEnvironmentCannotReuseInputDatabase. Сохранить отдельные DSN самих рабочих баз. В gates добавить по одному именованному тесту из integration_repo и crypto_integration_repo, чтобы пропуск был виден.",
+      "evidence": "cmd/integration-test/main.go:169, cmd/integration-test/main_test.go:18, internal/infrastructure/storage/postgres/integration_repo/runtime_integration_test.go:27, internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/fixture_integration_test.go:27, internal/infrastructure/storage/postgres/testsupport/security.go:33, docs/operations/integration-accounts.md:239, docs/howto/add-rpc-provider.md:92."
+    },
+    {
+      "id": "N4",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Принадлежность тенанта и принятие старой конфигурации",
+      "objection": "В TestTenantProvisioningPostgres после проверки несовпадения конфигураций тест вручную очищает tenants.configuration и проверяет, что следующий бинарник присвоит своё имя. Эту совместимость реализуют belongsTo, Provisioner, MarkProvisioned и UpdateSchema. При обычном создании Validate уже требует имя, и резервирование сразу его записывает.",
+      "proposal": "Убрать принятие пустого имени базы из CLI, провижининга, SQL реестра и контракта Registry. Зафиксировать обязательное имя в исходном DDL tenants. Проверять отказ при смене базы и разрешённое подключение первой надстройки. Пустое имя надстройки и именованная конфигурация none остаются штатными состояниями.",
+      "evidence": "internal/infrastructure/storage/postgres/tenant_provisioning_integration_test.go:145, internal/bootstrap/tenant/tenant.go:437, internal/bootstrap/tenant/tenant_test.go:65, internal/core/tenant/types.go:137, internal/core/tenant/provisioning.go:56, internal/core/tenant/provisioning.go:89, internal/infrastructure/tenantdb/registry.go:274, internal/infrastructure/tenantdb/registry.go:326, db/meta/00002_tenant_configuration.sql:6."
+    },
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "scope",
+      "topic": "Исторические преобразования внутри SQL",
+      "objection": "В первой миграции метабазы сохранился явно обозначенный ремонт установок до goose: повторное добавление уже объявленных колонок и заполнение provisioned_at. Крипто-core переносит старые reorg-инциденты в компенсации, хотя обе таблицы создаются в этом же файле. AML аналогично заполняет позиции и очередь из только что созданных baselines и routing scopes.",
+      "proposal": "Удалить доказанно пустые переносы из исходных миграций. Для метабазы собрать итоговое объявление tenants в файле-владельце и проверить свежий RunMeta, повторный RunMeta и провижининг. Стандартная таблица goose метабазы корректна. Если очистку её DDL выделят отдельно, явно записать этот остаток в границах среза. Заполнение таблиц надстройки при установке на действующую базу имеет штатного потребителя.",
+      "evidence": "db/meta/00001_tenants.sql:40, db/meta/00001_tenants.sql:48, db/configuration/crypto/00006_crypto_core.sql:2193, db/configuration/crypto/00006_crypto_core.sql:2693, db/configuration/crypto/00008_crypto_aml.sql:2054, db/configuration/crypto/00008_crypto_aml.sql:3095, db/configuration/automotive/00001_automotive_items.sql:20. При ужесточении DDL метабазы учесть текстовую проверку internal/infrastructure/storage/postgres/migration/crypto_contract_test.go:54."
+    },
+    {
+      "id": "N6",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерии 1 и 3 — история крипто и равенство схем",
+      "objection": "Lifecycle-тест сравнивает ConfigurationVersion с HighestVersion тех же файлов. Удаление последней криптомиграции уменьшит обе величины. Полный список применённых строк крипто сейчас читает удаляемый тест переноса. Цикл Up → Down → Up и проверки отдельных объектов также не доказывают заявленного побайтного равенства всей схемы.",
+      "proposal": "В тесте на scratchDatabase после Run сравнить обе истории с [0,…,9] и [0,…,4], а поля результата с 9 и 4. Для критерия 3 сохранить динамическое равенство ExpectedSchemaVersion и HighestVersion. Для неизменности прикладного DDL достаточно разовой сверки старых и новых файлов по парам с перечислением разрешённых различий. Lifecycle-тест отдельно доказывает откат и повторное применение.",
+      "evidence": "internal/infrastructure/storage/postgres/migration/history_integration_test.go:103, internal/infrastructure/storage/postgres/migration/history_integration_test.go:128, internal/infrastructure/storage/postgres/migration/runner_integration_test.go:28, internal/infrastructure/storage/postgres/migration/runner_integration_test.go:205, internal/core/version/version_test.go:14."
+    },
+    {
+      "id": "N7",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерий 5 — единственный вызов и неполное удаление",
+      "objection": "Единственный Go-вызов configuration.CatalogDefinitions действительно находится в MigrationOptions. В списке файлов пропущены options.catalogs и импорт entity в permissions.go. Предложенный grep их не обнаружит. Существующий тест MigrationOptions сравнивает только разницу длин списков опций и останется зелёным при потере общей опции прав или регистров.",
+      "proposal": "Добавить permissions.go в срез. Удаление механизма подтвердить просмотром Run и состава options. Для обещания о сохранённых опциях выполнить Run с настоящими configuration.MigrationOptions и проверить наблюдаемый эффект синхронизации прав и проверки объявленных регистров. Поиск удалённых символов ограничить действующим кодом и документацией с учётом архивов консенсуса и CHANGELOG.",
+      "evidence": "internal/configuration/configuration.go:135, internal/configuration/migrations.go:29, internal/infrastructure/storage/postgres/migration/permissions.go:27, internal/configuration/stack_test.go:176, docs/systems/extension-api.md:164, .agents/skills/metapus-architecture/references/patterns.md:256."
+    },
+    {
+      "id": "N8",
+      "severity": "minor",
+      "category": "correctness",
+      "topic": "Поведение goose v3.27.0 при смене номеров",
+      "objection": "Для платформенной истории после 005 применены 1,2,3,5,…,10. Среди новых файлов отсутствует в БД только 4. Для крипто отсутствуют все 1…4. Записанная версия без файла сама по себе не мешает Up. Если у старой платформенной базы записана также 4, Up может вернуть успех без применения файлов, а GetDBVersion вернёт 10. Для отката через версию без файла DownTo потребует её исходник.",
+      "proposal": "Исправить пример в «Решениях» и указать пересоздание как обязательный шаг независимо от результата Up. В инструкции Nile сверять обе именованные истории с версиями бинарника.",
+      "evidence": "internal/infrastructure/storage/postgres/migration/history_integration_test.go:103, internal/infrastructure/storage/postgres/migration/runner.go:154, internal/configuration/crypto/infrastructure/storage/postgres/cryptoschema/cryptoschema.go:39. [Алгоритм UpVersions, goose v3.27.0](https://github.com/pressly/goose/blob/v3.27.0/internal/gooseutil/resolve.go), [Provider.Up, DownTo и GetDBVersion](https://github.com/pressly/goose/blob/v3.27.0/provider.go)."
+    },
+    {
+      "id": "N9",
+      "severity": "minor",
+      "category": "tests",
+      "topic": "Критерий 4 — проверять пустую именованную историю",
+      "objection": "Тест с вручную созданной goose_db_version закрепит поведение на смешанной базе, которую проект не поддерживает. При этом изменяемая ветка ensureHistory нужна штатно для базы или надстройки с nil-источником. Имеющаяся проверка чужой конфигурации подтверждает наличие маркера, но не его содержимое и повторяемость.",
+      "proposal": "Заменить критерий 4: дважды вызвать Run с именованной конфигурацией без файлов и проверить, что её история содержит ровно [0], а смена конфигурации даёт ErrConfigurationMismatch. Аналогично проверить именованную надстройку без файлов. Создание таблицы и запись нуля через goose Store поместить в существующую транзакцию ensureHistory под advisory lock. Отдельная функция copyHistory теряет назначение.",
+      "evidence": "internal/infrastructure/storage/postgres/migration/runner.go:132, internal/infrastructure/storage/postgres/migration/runner.go:445, internal/infrastructure/storage/postgres/migration/history_integration_test.go:183."
+    },
+    {
+      "id": "N10",
+      "severity": "minor",
+      "category": "tests",
+      "topic": "Критерий 2 — отрицательные примеры для непрерывности",
+      "objection": "HighestVersion проверяет максимум. Даже сравнение максимума с количеством файлов пропустит набор 1,3,3. configurationtest.Check сегодня проверяет имя, формат и верхнюю границу номера. Тест в db охватит встроенные конфигурации, а внешняя конфигурация со своим fs.FS проходит через sdktest.Check.",
+      "proposal": "Сравнивать каждый отсортированный пятизначный префикс с его позицией, начиная с 1. Одну и ту же проверку вызвать для встроенных историй и для fstest.MapFS с наборами 1,2,3, затем 1,3, затем двумя разными файлами версии 3 при пропуске 2, затем со стартом с 2. Требовать ошибку с именем истории и ожидаемым номером. Если правило заявлено для внешних конфигураций, подключить эту проверку в configurationtest.Check.",
+      "evidence": "db/assets.go:98, db/assets.go:118, db/assets_test.go:79, internal/configuration/configurationtest/check.go:96, internal/configuration/configurationtest/check.go:107."
+    },
+    {
+      "id": "N11",
+      "severity": "minor",
+      "category": "docs",
+      "topic": "Сквозные механизмы и ссылки без имени файла",
+      "objection": "Значение expectedSchemaVersion меняется в публичном GET /api/v1/system/version и в разделе системной информации. README миграций также пропускает отдельную историю надстройки и addon_schema_version. Предложенный поиск по номеру с подчёркиванием пропускает ссылки на голый номер в документации, Go и SQL.",
+      "proposal": "Указать наблюдаемые значения API и UI при прежней форме DTO. Описать порядок «платформа → база → надстройка → расширения». Исправить упоминания 00006 в posting-engine и документации торговли, 00007 в комментарии Go и обе ссылки на 00009 внутри outbound SQL. В METADATA ссылку регистра курсов направить на платформенную миграцию, которая создаёт таблицу.",
+      "evidence": "internal/infrastructure/http/v1/handlers/system_version.go:31, frontend/components/settings/system-info-section.tsx:241, db/migrations/README.md:17, internal/infrastructure/storage/postgres/migration/runner.go:259, docs/systems/posting-engine.md:19, docs/trade/README.md:119, internal/configuration/crypto/application/cryptoapp/provider_balance_workflow_service.go:23, db/configuration/crypto/00007_crypto_outbound.sql:1105 и :1136, docs/METADATA.md:972, db/migrations/00005_platform.sql:567."
+    }
+  ]
+}

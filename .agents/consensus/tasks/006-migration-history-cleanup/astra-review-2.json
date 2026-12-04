@@ -1,0 +1,47 @@
+{
+  "verdict": "rework",
+  "summary": "Матрица Sol подтверждает критерии №1–9 и №11–13 для поставляемых конфигураций. По №10 исправлены оба примера A-N5, но проверка ещё пропускает составной ALTER TABLE. По №13 сверены все десять пар с HEAD 6fdaff16. Семь совпадают побайтно, остальные различия перечислены верно. По журналу прошли все 10 строк integration, включая тест курсов. Тесты повторно не запускал.\n\nA-N1, A-N3, A-N4, A-N6, L1 и L2 закрыты. Тест A-N2 доказывает, что из двух первых надстроек историю оставляет только победитель. При прямом подключении к PostgreSQL сессионная блокировка охватывает проверку историй, goose, синхронизацию прав и последнюю сверку регистров. При ошибке выполняется defer, при обрыве сессии ключ освобождает сервер. Транзакционная блокировка того же ключа на этой сессии совместима с уже взятой сессионной. Причина доработки — отдельная ветка goose, в которой он может навсегда ждать второе соединение. [PostgreSQL 17, Advisory Locks](https://www.postgresql.org/docs/17/explicit-locking.html#ADVISORY-LOCKS)",
+  "remarks": [
+    {
+      "id": "N1",
+      "severity": "major",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/storage/postgres/migration/runner.go:233",
+      "remark": "NewProvider по умолчанию добавляет Go-миграции из глобального реестра процесса, даже если источник содержит только SQL. Если зависимость бинарника зарегистрировала нетранзакционную Go-миграцию со свободным номером, goose удерживает единственный sql.Conn и для её выполнения и записи версии обращается к sql.DB. При MaxOpenConns(1) запрос ждёт бесконечно, удерживая блокировку тенанта. BeforeConnect здесь не вызывается. В поставляемых конфигурациях таких регистраций нет. [goose v3.27.0, runIndividually](https://github.com/pressly/goose/blob/v3.27.0/provider_run.go#L203-L240)",
+      "fix": "Передать goose.WithDisableGlobalRegistry(true) в tenantSource.provider. Для проверки в отдельном тестовом процессе зарегистрировать постороннюю NoTx-миграцию и убедиться через ListSources, что провайдер видит только миграции переданного слоя.",
+      "acceptance_criterion": "№5 и A-N2. Запуск под одной блокировкой должен завершаться для SQL-источника независимо от глобальных регистраций в бинарнике."
+    },
+    {
+      "id": "N2",
+      "severity": "minor",
+      "category": "tests",
+      "cause": "tooling_gap",
+      "file": "internal/infrastructure/storage/postgres/migration/runner.go:329",
+      "remark": "Тест гонки остаётся зелёным при удалении запрета повторного подключения. Оба участника используют исправные сессии. В coverage-r2.txt ветка «tenant migration session was lost» не покрыта.",
+      "fix": "На одноразовой базе взять ключ через openTenantDB и lockTenantMigrations, завершить этот backend из контрольного соединения между запросами и проверить два результата. Старый пул должен отвергать и последующие запросы, а новый Run должен получить ключ и завершиться.",
+      "acceptance_criterion": "A-N2. Остановка после потери сессии подтверждена чтением кода. Тест критерия №5 доказывает конкурентный отказ другой надстройке."
+    },
+    {
+      "id": "N3",
+      "severity": "minor",
+      "category": "tests",
+      "cause": "tooling_gap",
+      "file": "internal/infrastructure/storage/postgres/migration/crypto_contract_test.go:221",
+      "remark": "Исключение для межмодульного ограничения проверяет только начало строки. Поэтому допустимый SQL `ALTER TABLE x ADD CONSTRAINT chk_x CHECK (y > 0), ADD COLUMN z int;` проходит проверку вместе с запрещённым добавлением колонки. В текущих миграциях такого оператора не обнаружено.",
+      "fix": "Разрешать в исключении одно действие ADD CONSTRAINT. Добавить отрицательный пример с ADD COLUMN после CHECK и положительный пример с запятой внутри составного FOREIGN KEY.",
+      "acceptance_criterion": "№10. Оба случая A-N5 покрыты, полный запрет переходного DDL доказан частично."
+    },
+    {
+      "id": "N4",
+      "severity": "minor",
+      "category": "docs",
+      "cause": "spec_gap",
+      "file": "db/migrations/README.md:84",
+      "remark": "Гарантия одной сессии требует, чтобы DSN мигратора сохранял один PostgreSQL backend на весь Run. PgBouncer в режиме transaction pooling может сменить backend между проверкой историй и следующим шагом при том же клиентском соединении pgx. BeforeConnect такой переход не обнаруживает. [PgBouncer, совместимость режимов пула](https://www.pgbouncer.org/features.html#sql-feature-map-for-pooling-modes)",
+      "fix": "В инструкции запуска указать прямое подключение к PostgreSQL либо PgBouncer в режиме session pooling для DSN мигратора.",
+      "acceptance_criterion": "A-N2. Эксплуатационное условие для сессионной блокировки на весь Run."
+    }
+  ],
+  "responses_to_lead": []
+}

@@ -1,0 +1,10 @@
+-run ^Test(RunAll|FreshSchema|RunRefuses|RunMarks|PlatformPermission) ./internal/infrastructure/storage/postgres/migration/...
+-run ^TestTenantProvisioningPostgres$ ./internal/infrastructure/storage/postgres/
+-run ^TestCreateKeyless ./internal/infrastructure/storage/postgres/catalog_repo/
+-run ^TestIntegrationAccountsPersistQuotaAndConcurrentSelection$ ./internal/infrastructure/storage/postgres/integration_repo/
+-run ^TestDRPCImportRequiresExpiryAndCannotRenewExistingPeriod$ ./internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/
+-run ^TestCustodyWithdrawalNeverBorrowsAndKeepsForeignReservation$ ./internal/configuration/crypto/infrastructure/crypto_worker/
+-run ^TestDepositRotationAtomicReplayAndPermanentAttribution$ ./internal/configuration/crypto/infrastructure/storage/postgres/crypto_catalog_repo/
+./configurations/trade/... ./configurations/automotive/...
+-run ^TestMigrationOptionsSyncPermissionsAndCheckRegisters$ ./internal/configuration
+-run ^TestExchangeRateHistoryVersionsAndFencing$ ./internal/infrastructure/storage/postgres/register_repo/

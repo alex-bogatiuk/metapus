@@ -3,7 +3,7 @@ name: consensus-gpt
 description: >
   Ведёт задачу из плана Metapus по регламенту «Консенсус двух архитекторов»
   в варианте двух вендоров: Claude (главный архитектор) пишет спецификацию и
-  согласует её с Astra (gpt-6.2-astra xhigh через Codex CLI, только чтение,
+  согласует её с Astra (gpt-6.2-astra high через Codex CLI, только чтение,
   без субагентов), Sol (gpt-6.2-sol через Codex CLI) реализует, оба
   архитектора ревьюят, замечания пишутся в .agents/consensus/. Используй,
   когда пользователь вызывает /consensus-gpt, просит взять задачу плана с
@@ -12,7 +12,7 @@ description: >
 
 # Консенсус двух архитекторов, вариант GPT — оркестратор
 
-Это тот же регламент и те же шаги, что у скилла `consensus`, с одним отличием: **архитектор ERP — Astra** (`gpt-6.2-astra`, xhigh, `bin/astra`), а не Neon. Вендоров два: Anthropic (Lead) и OpenAI (Astra и Sol).
+Это тот же регламент и те же шаги, что у скилла `consensus`, с одним отличием: **архитектор ERP — Astra** (`gpt-6.2-astra`, high, `bin/astra`), а не Neon. Вендоров два: Anthropic (Lead) и OpenAI (Astra и Sol).
 
 1. Прочитай `.claude/skills/consensus/SKILL.md` и выполняй его шаги.
 2. Новую задачу создавай с `"architect":"astra"` в `state.json`. Архитектора всегда вызывай через `$C/bin/architect`: он читает это поле и запускает `bin/astra`; ответы — `$T/astra-design-N.json`, `$T/astra-review-N.json`.

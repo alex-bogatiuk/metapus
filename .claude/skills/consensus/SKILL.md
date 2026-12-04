@@ -43,7 +43,7 @@ description: >
    ```bash
    $C/bin/architect $T design design-1 $T/prompts/design-1.md $C/schemas/design-verdict.json
    ```
-   Ответ — `$T/<A>-design-1.json`. Это долго (xhigh) — запускай в фоне (`run_in_background`) и жди уведомления.
+   Ответ — `$T/<A>-design-1.json`. Это долго — запускай в фоне (`run_in_background`) и жди уведомления.
    **Код выхода 75 у Astra — лимит подписки Codex** (общий с Sol): время сброса — в `$T/astra.retry-at`, повтор тем же вызовом после `$C/bin/wait-until "$(cat $T/astra.retry-at)"`.
 3. **Ответ Lead.** В `design-discussion.md` — по каждому возражению: принято (что изменено в spec) / отклонено (почему). Отклоняешь `blocker`/`major` из-за факта (PostgreSQL, Go, платформа) — сначала проверь его опытом и приложи команду и вывод. Если остались несогласованные `blocker`/`major` — следующий раунд (`design-N.md` с твоими ответами, тот же thread `design`, поле `responses_to_lead`). Раунд 3 — только при несогласованном `blocker`/`major` после раунда 2; после последнего решаешь ты. Запиши все возражения в `$C/remarks.jsonl` (`stage: design`). Статус spec → `agreed`.
 4. **Sol.** Промпт `prompts/impl-1.md`: «Реализуй `<путь к spec.md>`», плюс ничего лишнего. Запусти в фоне:

@@ -1,0 +1,11 @@
+{
+ "id": "006-migration-history-cleanup",
+ "plan_ref": "анализ устаревшего кода перед первым production-релизом, группа 1 (история миграций)",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 3,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Number migration histories without gaps and drop their legacy paths",
+ "architect": "astra"
+}
