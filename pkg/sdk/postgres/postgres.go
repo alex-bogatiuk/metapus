@@ -137,6 +137,11 @@ func NewRefFinderRepo(registry *metadata.Registry) *core.RefFinderRepo {
 	return core.NewRefFinderRepo(registry)
 }
 
+// NewRefResolverRepo creates the authorized resolver for document references.
+func NewRefResolverRepo(registry *metadata.Registry) *core.RefResolverRepo {
+	return core.NewRefResolverRepo(registry)
+}
+
 // NewReferenceResolver creates a new resolver.
 func NewReferenceResolver() *core.ReferenceResolver { return core.NewReferenceResolver() }
 

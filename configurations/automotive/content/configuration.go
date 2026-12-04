@@ -37,9 +37,8 @@ type automotive struct{}
 
 func (automotive) Name() string { return Name }
 
-// APIVersion: the add-on is built for the platform API 3.12 (extensions of
-// the base's catalogs, document headers and lines).
-func (automotive) APIVersion() string { return "3.13.0" }
+// APIVersion requires SDK 3.14 for tests of the assembled add-on stack.
+func (automotive) APIVersion() string { return "3.14.0" }
 
 func (automotive) Base() configuration.Configuration { return trade.Trade() }
 

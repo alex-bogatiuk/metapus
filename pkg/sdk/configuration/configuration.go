@@ -40,6 +40,9 @@ type (
 // the platform's repository. One kept in its own repository embeds its own.
 func EmbeddedMigrations(name string) (fs.FS, error) { return dbassets.ConfigurationMigrations(name) }
 
+// Assemble checks and assembles the base and optional add-on as one configuration.
+func Assemble(cfg Configuration) (Configuration, error) { return core.Assemble(cfg) }
+
 // Compose assembles the application's factory registry: the platform's
 // shared entities (platformcontent), the configuration's, then each client
 // extension (extensions.Register). The server and the worker both start from

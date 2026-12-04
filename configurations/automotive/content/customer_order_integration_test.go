@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
@@ -54,7 +55,7 @@ func TestAnAutomotiveCustomerOrderCarriesTheCar(t *testing.T) {
 			number, customer, warehouse, currency, oil, car)
 	}
 
-	call := serveCustomerOrders(t, db)
+	call := serveTradeDocuments(t, db)
 	status, created := call("POST", "/document/customer-order", order("ЗП-1", `,"vin":"wvw zzz 1jz-xw000001","mileage":120500`))
 	require.Equal(t, 201, status, created)
 	require.Equal(t, "WVWZZZ1JZXW000001", created["vin"], "the extension stores the VIN normalized")
@@ -71,7 +72,7 @@ func TestAnAutomotiveCustomerOrderCarriesTheCar(t *testing.T) {
 	require.Equal(t, 200, status, posted)
 	require.Equal(t, true, posted["posted"])
 	status, reposted := call("PUT", "/document/customer-order/"+orderID+"/repost",
-		order("ЗП-1", `,"vin":"XTA21074 0Y1234567","version":`+fmt.Sprint(posted["version"])))
+		order("ЗП-1", fmt.Sprintf(`,"vin":"XTA21074 0Y1234567","version":%v,"organizationId":%q`, posted["version"], created["organizationId"])))
 	require.Equal(t, 200, status, reposted)
 	require.Equal(t, "XTA210740Y1234567", reposted["vin"])
 	require.Equal(t, float64(120500), reposted["mileage"], "an omitted extension field keeps its value")
@@ -114,6 +115,7 @@ func seedCustomerOrderRefs(t *testing.T, db *sdktest.Tenant) (id.ID, id.ID, id.I
 		sql  string
 		args []any
 	}{
+		{`INSERT INTO cat_organizations (id, code, name, is_default) VALUES ($1, 'ORG-1', 'Организация', TRUE)`, []any{id.New()}},
 		{`INSERT INTO cat_counterparties (id, code, name) VALUES ($1, 'CU-1', 'Иванов')`, []any{customer}},
 		{`INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier) VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2, 100)`, []any{currency}},
 		{`INSERT INTO cat_warehouses (id, code, name) VALUES ($1, 'WH-1', 'Основной склад')`, []any{warehouse}},
@@ -134,7 +136,7 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
 		return fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"stateId":%q,"goods":[{"itemId":%q,"quantity":1,"price":"1","amount":"1"%s}]%s}`,
 			number, customer, warehouse, currency, order_state.Working, item, lineExtra, headerExtra)
 	}
-	call := serveCustomerOrders(t, db)
+	call := serveTradeDocuments(t, db)
 	const path = "/document/customer-order"
 	status, withFields := call("POST", path, order("with fields", `,"vin":"WVWZZZ1JZXW000001"`, `,"requestedArticle":"oc-90","fitmentChecked":true`))
 	require.Equal(t, 201, status, withFields)
@@ -189,13 +191,16 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
 	t.Fatal("the automotive route contracts were not generated")
 }
 
-// serveCustomerOrders mounts the customer orders of the assembled
+// serveTradeDocuments mounts the customer orders of the assembled
 // application (platform, base and add-on) on a router that reads as an
 // administrator of db; the engine posts the base's registers as the server
 // does.
-func serveCustomerOrders(t *testing.T, db *sdktest.Tenant) func(method, path, body string) (int, map[string]any) {
+func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, body string) (int, map[string]any) {
 	t.Helper()
-	reg := configuration.Compose(content.Automotive())
+	gin.SetMode(gin.TestMode)
+	stack, err := configuration.Assemble(content.Automotive())
+	require.NoError(t, err)
+	reg := configuration.Compose(stack)
 	engine := posting.NewEngine()
 	for _, register := range reg.AccumulationRegisters() {
 		register.Bind(registers.NewAccumulationStore())
@@ -205,6 +210,12 @@ func serveCustomerOrders(t *testing.T, db *sdktest.Tenant) func(method, path, bo
 		register.Bind(registers.NewInformationStore())
 	}
 	information.Install(engine, reg.InformationRegisters()...)
+	server, err := stack.Server(db.AdminContext(), configuration.ServerEnv{})
+	require.NoError(t, err)
+	require.NotEmpty(t, server.PostingModules, "the stack includes the base posting checks")
+	for _, module := range server.PostingModules {
+		module.InstallPosting(engine)
+	}
 	metaReg := metadata.NewRegistry()
 	for _, catalog := range reg.Catalogs() {
 		model, ok := catalog.(interface{ EntityStruct() any })
@@ -231,7 +242,7 @@ func serveCustomerOrders(t *testing.T, db *sdktest.Tenant) func(method, path, bo
 	})
 	router.Use(middleware.ErrorHandler())
 	for _, document := range reg.Documents() {
-		if document.EntityDefinition().Key == customer_order.Definition.Key {
+		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key {
 			v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
 				document.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: engine}),
 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
@@ -261,7 +272,7 @@ func TestCustomerOrderRecommendationsAutomotive(t *testing.T) {
 	require.Contains(t, indexes, "idx_doc_customer_orders__automotive__recommendations_document")
 	require.Contains(t, indexes, "idx_doc_customer_orders__automotive__recommendations_item")
 	customer, currency, warehouse, item := seedCustomerOrderRefs(t, db)
-	call := serveCustomerOrders(t, db)
+	call := serveTradeDocuments(t, db)
 	const path = "/document/customer-order"
 	order := func(number, recommendations string) string {
 		return fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"stateId":%q,"vin":"WVWZZZ1JZXW000001","goods":[{"itemId":%q,"quantity":1,"price":"1","amount":"1","requestedArticle":"oc-90","fitmentChecked":true}],"recommendations":%s}`,

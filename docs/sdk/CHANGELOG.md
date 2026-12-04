@@ -2,6 +2,15 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 3.14.0 — 2026-12-04
+
+Только добавления. Конфигурации для SDK 3.0.0–3.13.0 совместимы.
+
+- `configuration.Assemble` проверяет совместимость и собирает базу с надстройкой.
+- `registers/accumulation.Visitor` собирает движения документа в набор проведения. Его можно вызвать в доменном тесте без БД.
+- `postgres.NewRefResolverRepo` создаёт резолвер ссылок с проверкой прав чтения.
+- `security_profile.SecurityProfile`, `security_profile.BuildSecurityContext` и `security.WithDataScope` позволяют собрать контекст тестового профиля с RLS и FLS через публичный API.
+
 ## 3.13.0 — 2026-11-30
 
 - `registry.AddPart[T, L](addOn, key, label)` объявляет собственную табличную часть надстройки у документа `registry.Document`. `AddedPart.Of` даёт доступ к строкам, `AddedPart.OnWrite` вызывается после их проверки в транзакции записи.

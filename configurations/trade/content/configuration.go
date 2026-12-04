@@ -20,6 +20,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/contracts"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
@@ -27,7 +28,7 @@ import (
 const Name = "trade"
 
 // Version is the version of the configuration add-ons are built for.
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // Trade returns the base configuration «Торговля и сервис».
 func Trade() configuration.Configuration { return trade{} }
@@ -39,8 +40,8 @@ func (trade) Name() string { return Name }
 // Version: see the package documentation.
 func (trade) Version() string { return Version }
 
-// APIVersion: the configuration is built for the platform API 3.4.
-func (trade) APIVersion() string { return "3.4.0" }
+// APIVersion requires SDK 3.14 for the movement visitor and security profile tests.
+func (trade) APIVersion() string { return "3.14.0" }
 
 func (trade) Register(reg *registry.Registry) { register(reg) }
 
@@ -58,10 +59,9 @@ func (trade) IntegrationCatalog() *integrations.Catalog { return nil }
 
 func (trade) PoolConsumers() []integrations.PoolConsumer { return nil }
 
-// Server adds nothing: the configuration's registers are declared
-// (RegisterAccumulation, RegisterInformation) and the platform posts them.
+// Server installs the settlement checks used when a stored document is posted.
 func (trade) Server(context.Context, configuration.ServerEnv) (configuration.Server, error) {
-	return configuration.Server{}, nil
+	return configuration.Server{PostingModules: []posting.Module{settlementPosting{}}}, nil
 }
 
 func (trade) Worker(context.Context, configuration.WorkerEnv) (configuration.Worker, error) {

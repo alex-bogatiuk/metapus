@@ -16,16 +16,16 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/order_state_history"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
@@ -34,6 +34,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/information"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
@@ -42,7 +43,10 @@ type stockFixture struct {
 	ctx                  context.Context
 	db                   *sdktest.Tenant
 	engine               *posting.Engine
+	reg                  *registry.Registry
+	movements            []entity.MovementProvider
 	supplier, currency   id.ID
+	organization         id.ID
 	warehouse, oil, pads id.ID
 }
 
@@ -55,22 +59,15 @@ func newStockFixture(t *testing.T) *stockFixture {
 	db := sdktest.NewTenant(t, content.Trade())
 	f := &stockFixture{
 		ctx: db.AdminContext(), db: db,
-		engine:   posting.NewEngine(),
-		supplier: id.New(), currency: id.New(), warehouse: id.New(), oil: id.New(), pads: id.New(),
+		engine: posting.NewEngine(), reg: configuration.Compose(content.Trade()),
+		supplier: id.New(), currency: id.New(), warehouse: id.New(), oil: id.New(), pads: id.New(), organization: id.New(),
 	}
-	declared := []accumulation.Declared{warehouse_stock.Register, stock.Register, customer_orders.Register, purchases.Register, sales.Register, inventory_cost.Register}
-	for _, r := range declared {
-		r.Bind(registers.NewAccumulationStore())
-	}
-	accumulation.Install(f.engine, declared...)
-	for _, r := range []information.Declared{order_state_history.Register, item_prices.Register} {
-		r.Bind(registers.NewInformationStore())
-	}
-	information.Install(f.engine, item_prices.Register)
+	f.movements = installTradePosting(t, f.ctx, f.reg, f.engine)
 	for _, statement := range []struct {
 		sql  string
 		args []any
 	}{
+		{`INSERT INTO cat_organizations (id, code, name, is_default) VALUES ($1, 'ORG-A', 'Организация А', TRUE)`, []any{f.organization}},
 		{`INSERT INTO cat_counterparties (id, code, name) VALUES ($1, 'SUP-1', 'Дистрибьютор')`, []any{f.supplier}},
 		{`INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier) VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2, 100)`, []any{f.currency}},
 		{`INSERT INTO cat_warehouses (id, code, name) VALUES ($1, 'WH-1', 'Основной склад')`, []any{f.warehouse}},
@@ -82,8 +79,26 @@ func newStockFixture(t *testing.T) *stockFixture {
 	return f
 }
 
+func installTradePosting(t *testing.T, ctx context.Context, reg *registry.Registry, engine *posting.Engine) []entity.MovementProvider {
+	t.Helper()
+	for _, r := range reg.AccumulationRegisters() {
+		r.Bind(registers.NewAccumulationStore())
+	}
+	for _, r := range reg.InformationRegisters() {
+		r.Bind(registers.NewInformationStore())
+	}
+	providers := accumulation.Install(engine, reg.AccumulationRegisters()...)
+	providers = append(providers, information.Install(engine, reg.InformationRegisters()...)...)
+	server, err := content.Trade().Server(ctx, configuration.ServerEnv{})
+	require.NoError(t, err)
+	for _, module := range server.PostingModules {
+		providers = append(providers, module.InstallPosting(engine)...)
+	}
+	return providers
+}
+
 func (f *stockFixture) receipt(lines ...goods_receipt.GoodsLine) *goods_receipt.GoodsReceipt {
-	doc := &goods_receipt.GoodsReceipt{Document: entity.NewDocument(), SupplierID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency}
+	doc := &goods_receipt.GoodsReceipt{Document: entity.NewDocument(), OrganizationID: new(f.organization), SupplierID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency}
 	doc.Date = time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
 	for i, line := range lines {
 		line.LineID, line.LineNo = id.New(), i+1
@@ -93,7 +108,7 @@ func (f *stockFixture) receipt(lines ...goods_receipt.GoodsLine) *goods_receipt.
 }
 
 func (f *stockFixture) issue(lines ...goods_issue.GoodsLine) *goods_issue.GoodsIssue {
-	doc := &goods_issue.GoodsIssue{Document: entity.NewDocument(), CustomerID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency}
+	doc := &goods_issue.GoodsIssue{Document: entity.NewDocument(), OrganizationID: new(f.organization), CustomerID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency}
 	doc.Date = time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 	for i, line := range lines {
 		line.LineID, line.LineNo = id.New(), i+1
@@ -106,7 +121,7 @@ func (f *stockFixture) issue(lines ...goods_issue.GoodsLine) *goods_issue.GoodsI
 // hook, so the status is set as ApplyState would set it for «В работе».
 func (f *stockFixture) order(lines ...customer_order.GoodsLine) *customer_order.CustomerOrder {
 	working := order_state.Working
-	doc := &customer_order.CustomerOrder{Document: entity.NewDocument(), CustomerID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency,
+	doc := &customer_order.CustomerOrder{Document: entity.NewDocument(), OrganizationID: new(f.organization), CustomerID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency,
 		StateID: &working, Status: order_state.InProgress}
 	doc.Date = time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	for i, line := range lines {
@@ -324,13 +339,25 @@ func TestDocumentsFilledFromACustomerOrder(t *testing.T) {
 	require.NoError(t, f.post(f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(10)})))
 	order := f.order(customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(6), Reserve: pieces(4), Price: 120000, Amount: 720000})
 
+	payer := f.addCounterparty(t, "ORDER-PAYER")
+	contract := f.addContract(t, payer, settlement_parties.Sale, &f.currency)
+	order.PayerID, order.ContractID = &payer, &contract
+
 	// An unposted order awaits nothing.
 	require.ErrorContains(t, goods_issue.FromCustomerOrder(f.ctx, order, &goods_issue.GoodsIssue{}), "nothing left to ship")
 	require.NoError(t, f.post(order))
+	buyerMovements, err := customer_settlements.Register.Movements(f.ctx, order.ID)
+	require.NoError(t, err)
+	require.Empty(t, buyerMovements)
+	supplierMovements, err := supplier_settlements.Register.Movements(f.ctx, order.ID)
+	require.NoError(t, err)
+	require.Empty(t, supplierMovements)
 
 	purchase := &goods_receipt.GoodsReceipt{}
 	require.NoError(t, goods_receipt.ForCustomerOrder(f.ctx, order, purchase))
 	require.Equal(t, f.warehouse, purchase.WarehouseID)
+	require.Equal(t, order.OrganizationID, purchase.OrganizationID)
+	require.Nil(t, purchase.ContractID)
 	require.Len(t, purchase.Goods, 1)
 	require.Equal(t, pieces(2), purchase.Goods[0].Quantity, "6 ordered, 4 reserved: 2 to buy")
 	require.Equal(t, order.ID, *purchase.Goods[0].CustomerOrderID)
@@ -339,6 +366,13 @@ func TestDocumentsFilledFromACustomerOrder(t *testing.T) {
 	require.NoError(t, goods_issue.FromCustomerOrder(f.ctx, order, issue))
 	require.Equal(t, order.ID, *issue.CustomerOrderID)
 	require.Equal(t, f.supplier, issue.CustomerID)
+	require.Equal(t, order.OrganizationID, issue.OrganizationID)
+	require.Equal(t, order.PayerID, issue.PayerID)
+	require.Equal(t, order.ContractID, issue.ContractID)
+	*issue.OrganizationID, *issue.PayerID, *issue.ContractID = id.New(), id.New(), id.New()
+	require.Equal(t, f.organization, *order.OrganizationID)
+	require.Equal(t, payer, *order.PayerID)
+	require.Equal(t, contract, *order.ContractID)
 	require.Len(t, issue.Goods, 1)
 	require.Equal(t, pieces(6), issue.Goods[0].Quantity)
 	require.Equal(t, pieces(4), issue.Goods[0].Reserve)

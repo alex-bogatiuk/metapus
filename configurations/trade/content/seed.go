@@ -8,11 +8,28 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 )
 
-// Seed adds the demo warehouses and a few parts with env.Demo; without it
-// the configuration seeds nothing.
+// Seed sets a default organization and adds demo warehouses and items in demo mode.
 func (trade) Seed(ctx context.Context, env configuration.SeedEnv) error {
 	if !env.Demo {
 		return nil
+	}
+	if _, err := env.Pool.Exec(ctx, `
+		WITH active AS (
+			SELECT id, code, is_default FROM cat_organizations
+			WHERE NOT deletion_mark AND _deleted_at IS NULL
+		), promoted AS (
+			UPDATE cat_organizations
+			SET is_default = TRUE, version = version + 1
+			WHERE id = (SELECT id FROM active ORDER BY code, id LIMIT 1)
+			  AND NOT is_default AND NOT deletion_mark AND _deleted_at IS NULL
+			  AND NOT EXISTS (SELECT 1 FROM active WHERE is_default)
+		)
+		INSERT INTO cat_organizations (id, code, name, is_default)
+		SELECT $1, 'ORG-001', 'ООО Ромашка', TRUE
+		WHERE NOT EXISTS (SELECT 1 FROM active)
+		ON CONFLICT (code) WHERE deletion_mark = FALSE DO NOTHING
+	`, id.New()); err != nil {
+		return fmt.Errorf("seed default organization: %w", err)
 	}
 	for _, w := range []struct{ code, name, address string }{
 		{"WH-000001", "Торговый зал", "г. Москва, ул. Ленина, 1"},

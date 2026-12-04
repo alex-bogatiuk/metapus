@@ -10,14 +10,17 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/month_closing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/order_state_history"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
@@ -40,7 +43,9 @@ func register(reg *registry.Registry) {
 	}))
 	reg.RegisterAccumulation(warehouse_stock.Register)
 	reg.RegisterAccumulation(stock.Register)
+	reg.RegisterAccumulation(supplier_settlements.Register)
 	reg.RegisterAccumulation(customer_orders.Register)
+	reg.RegisterAccumulation(customer_settlements.Register)
 	reg.RegisterAccumulation(purchases.Register)
 	reg.RegisterAccumulation(sales.Register)
 	reg.RegisterAccumulation(inventory_cost.Register)
@@ -49,6 +54,7 @@ func register(reg *registry.Registry) {
 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
 	}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
+		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		// The state decides the order's movements: its status, and what a
 		// closed order cancels and releases, are set before every save.
 		hook := customer_order.BeforeSave(order_state_repo.New())
@@ -57,9 +63,13 @@ func register(reg *registry.Registry) {
 	})})
 	reg.RegisterDocument(goodsReceiptRegistration{registry.Document[goods_receipt.GoodsReceipt](registry.Presentation{
 		Singular: "Приходная накладная", Plural: "Приходные накладные", NewLabel: "Новая приходная накладная", Genitive: "приходную накладную",
+	}).Configure(func(s *domain.BaseHeaderDocumentService[*goods_receipt.GoodsReceipt]) {
+		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 	})})
 	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
+	}).Configure(func(s *domain.BaseHeaderDocumentService[*goods_issue.GoodsIssue]) {
+		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 	})})
 	reg.RegisterDocument(registry.Document[price_setting.PriceSetting](registry.Presentation{
 		Singular: "Установка цен", Plural: "Установки цен номенклатуры", NewLabel: "Новая установка цен", Genitive: "установку цен",
@@ -81,6 +91,8 @@ func (goodsReceiptRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity"},
 		"customer_order_id": {"goods.customer_order_id"},
+		"organization_id":   {"organization_id"}, "counterparty_id": {"supplier_id"},
+		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount"},
 	}
 }
 
@@ -96,6 +108,8 @@ func (goodsIssueRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity", "goods.reserve"},
 		"customer_order_id": {"customer_order_id"},
+		"organization_id":   {"organization_id"}, "counterparty_id": {"payer_id", "customer_id"},
+		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount"},
 	}
 }
 

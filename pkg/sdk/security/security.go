@@ -84,6 +84,11 @@ func WithFieldPolicies(ctx context.Context, policies map[string]*core.FieldPolic
 	return core.WithFieldPolicies(ctx, policies)
 }
 
+// WithDataScope adds the profile's row-level restrictions to the context.
+func WithDataScope(ctx context.Context, scope *core.DataScope) context.Context {
+	return core.WithDataScope(ctx, scope)
+}
+
 // WithPolicyRules adds policy rules to the request context.
 func WithPolicyRules(ctx context.Context, rules []core.PolicyRule) context.Context {
 	return core.WithPolicyRules(ctx, rules)

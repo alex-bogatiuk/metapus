@@ -6,6 +6,8 @@ import (
 )
 
 type (
+	// SecurityProfile holds row and field policies and CEL rules for a user.
+	SecurityProfile = core.SecurityProfile
 	// PolicyRule is a CEL-based authorization rule attached to a SecurityProfile.
 	// When evaluated, the CEL expression receives document/entity data, user context,
 	// action name, and current timestamp. The expression must return a bool.
@@ -18,3 +20,8 @@ type (
 	// If no rule matches → operation is allowed (RLS/FLS already filtered).
 	PolicyRule = core.PolicyRule
 )
+
+// BuildSecurityContext resolves the RLS, FLS and CEL policies of a profile.
+func BuildSecurityContext(profile *SecurityProfile, isAdmin bool) *core.SecurityContext {
+	return core.BuildSecurityContext(profile, isAdmin)
+}

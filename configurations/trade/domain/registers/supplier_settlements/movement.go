@@ -1,0 +1,26 @@
+// Package supplier_settlements keeps balances by organization, counterparty,
+// contract and document currency. The goods receipt records the debt to the supplier.
+package supplier_settlements
+
+import (
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+)
+
+// Movement is one change in the balance of a settlement.
+type Movement struct {
+	entity.MovementBase
+
+	OrganizationID id.ID            `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
+	CounterpartyID id.ID            `db:"counterparty_id" json:"counterpartyId" meta:"label:Поставщик,ref:counterparty" register:"dimension"`
+	ContractID     id.ID            `db:"contract_id" json:"contractId" meta:"label:Договор,ref:contract" register:"dimension"`
+	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
+	Amount         types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
+}
+
+// Register holds debts as positive balances and advances as negative balances.
+var Register = accumulation.New[Movement](accumulation.Definition{
+	Key: "supplier_settlements", Label: "Расчёты с поставщиками", Table: "reg_supplier_settlements", Kind: accumulation.Balances,
+})

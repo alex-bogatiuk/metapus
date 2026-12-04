@@ -120,11 +120,12 @@ func declaredTypes(decl ast.Decl) []declaredType {
 }
 
 // TestSDKTestStaysInTests keeps pkg/sdk/sdktest out of a configuration's run
-// time: its fixtures build transaction managers over raw pools and bind
+// time, including its subpackages: its fixtures build transaction managers over raw pools and bind
 // tenants by hand, which the platform does for configuration code. Tests and
 // test-support packages (named *test) may use it.
 func TestSDKTestStaysInTests(t *testing.T) {
 	t.Parallel()
+	const sdkTestPkg = "github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	repoRoot := repositoryRoot(t)
 	for _, name := range sdkConfigurations {
 		err := filepath.WalkDir(configurationDir(repoRoot, name), func(path string, entry fs.DirEntry, walkErr error) error {
@@ -139,7 +140,7 @@ func TestSDKTestStaysInTests(t *testing.T) {
 				return nil
 			}
 			for _, imported := range file.Imports {
-				if value, _ := strconv.Unquote(imported.Path.Value); value == "github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest" {
+				if value, _ := strconv.Unquote(imported.Path.Value); value == sdkTestPkg || strings.HasPrefix(value, sdkTestPkg+"/") {
 					rel, _ := filepath.Rel(repoRoot, path)
 					t.Errorf("%s imports %s outside tests", filepath.ToSlash(rel), value)
 				}

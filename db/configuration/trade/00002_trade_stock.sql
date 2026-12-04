@@ -20,6 +20,9 @@ CREATE TABLE doc_customer_orders (
  basis_id UUID,
  description TEXT NOT NULL DEFAULT '',
  customer_id UUID NOT NULL REFERENCES cat_counterparties(id),
+ organization_id UUID NOT NULL REFERENCES cat_organizations(id),
+ payer_id      UUID REFERENCES cat_counterparties(id),
+ contract_id   UUID REFERENCES cat_contracts(id),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  state_id UUID REFERENCES cat_customer_order_states(id),
@@ -39,6 +42,9 @@ CREATE UNIQUE INDEX idx_doc_customer_orders_number ON doc_customer_orders (numbe
  WHERE _deleted_at IS NULL AND number != '';
 CREATE INDEX idx_doc_customer_orders_keyset ON doc_customer_orders (date,id) WHERE _deleted_at IS NULL;
 CREATE INDEX idx_doc_customer_orders_txid ON doc_customer_orders (_txid) WHERE _deleted_at IS NULL;
+CREATE INDEX idx_doc_customer_orders_organization ON doc_customer_orders (organization_id);
+CREATE INDEX idx_doc_customer_orders_payer ON doc_customer_orders (payer_id) WHERE payer_id IS NOT NULL;
+CREATE INDEX idx_doc_customer_orders_contract ON doc_customer_orders (contract_id) WHERE contract_id IS NOT NULL;
 CREATE TRIGGER trg_doc_customer_orders_txid BEFORE UPDATE ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_doc_customer_orders_soft_delete BEFORE UPDATE OF deletion_mark ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_customer_orders_updated_at BEFORE UPDATE ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -84,6 +90,8 @@ CREATE TABLE doc_goods_receipts (
  basis_id UUID,
  description TEXT NOT NULL DEFAULT '',
  supplier_id UUID NOT NULL REFERENCES cat_counterparties(id),
+ organization_id UUID NOT NULL REFERENCES cat_organizations(id),
+ contract_id   UUID REFERENCES cat_contracts(id),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  created_by UUID,
@@ -101,6 +109,8 @@ CREATE UNIQUE INDEX idx_doc_goods_receipts_number ON doc_goods_receipts (number)
  WHERE _deleted_at IS NULL AND number != '';
 CREATE INDEX idx_doc_goods_receipts_keyset ON doc_goods_receipts (date,id) WHERE _deleted_at IS NULL;
 CREATE INDEX idx_doc_goods_receipts_txid ON doc_goods_receipts (_txid) WHERE _deleted_at IS NULL;
+CREATE INDEX idx_doc_goods_receipts_organization ON doc_goods_receipts (organization_id);
+CREATE INDEX idx_doc_goods_receipts_contract ON doc_goods_receipts (contract_id) WHERE contract_id IS NOT NULL;
 CREATE TRIGGER trg_doc_goods_receipts_txid BEFORE UPDATE ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_doc_goods_receipts_soft_delete BEFORE UPDATE OF deletion_mark ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_goods_receipts_updated_at BEFORE UPDATE ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -230,11 +240,53 @@ CREATE TRIGGER trg_reg_customer_orders_balances_delete
     AFTER DELETE ON reg_customer_orders_movements
     REFERENCING OLD TABLE AS old_rows
     FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_orders_balances', 'customer_order_id,item_id', 'quantity');
+
+CREATE TABLE reg_supplier_settlements_movements (
+ line_id           UUID        PRIMARY KEY,
+ recorder_id       UUID        NOT NULL,
+ recorder_type     TEXT        NOT NULL,
+ recorder_version  INT         NOT NULL,
+ period            TIMESTAMPTZ NOT NULL,
+ record_type       TEXT        NOT NULL CHECK (record_type IN ('receipt', 'expense')),
+ created_at        TIMESTAMPTZ NOT NULL,
+ organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
+ counterparty_id   UUID        NOT NULL REFERENCES cat_counterparties(id),
+ contract_id       UUID        NOT NULL,
+ currency_id       UUID        NOT NULL REFERENCES cat_currencies(id),
+ amount            BIGINT      NOT NULL CHECK (amount > 0)
+);
+COMMENT ON TABLE reg_supplier_settlements_movements IS 'Расчёты с поставщиками — движения по договорам, нулевой договор означает расчёты без договора';
+CREATE INDEX idx_reg_supplier_settlements_movements_recorder ON reg_supplier_settlements_movements (recorder_id, recorder_version);
+CREATE INDEX idx_reg_supplier_settlements_movements_dimensions ON reg_supplier_settlements_movements (organization_id, counterparty_id, contract_id, currency_id, period);
+CREATE TRIGGER trg_reg_supplier_settlements_immutable BEFORE UPDATE ON reg_supplier_settlements_movements
+    FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
+
+CREATE TABLE reg_supplier_settlements_balances (
+ organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
+ counterparty_id   UUID        NOT NULL REFERENCES cat_counterparties(id),
+ contract_id       UUID        NOT NULL,
+ currency_id       UUID        NOT NULL REFERENCES cat_currencies(id),
+ amount            BIGINT      NOT NULL DEFAULT 0,
+ updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ PRIMARY KEY (organization_id, counterparty_id, contract_id, currency_id)
+);
+COMMENT ON TABLE reg_supplier_settlements_balances IS 'Расчёты с поставщиками — остатки в валюте документа, ведутся триггерами движений';
+CREATE TRIGGER trg_reg_supplier_settlements_balances_insert
+    AFTER INSERT ON reg_supplier_settlements_movements
+    REFERENCING NEW TABLE AS new_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id', 'amount');
+CREATE TRIGGER trg_reg_supplier_settlements_balances_delete
+    AFTER DELETE ON reg_supplier_settlements_movements
+    REFERENCING OLD TABLE AS old_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id', 'amount');
+
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+DROP TABLE reg_supplier_settlements_balances;
+DROP TABLE reg_supplier_settlements_movements;
 DROP TABLE reg_customer_orders_balances;
 DROP TABLE reg_customer_orders_movements;
 DROP TABLE reg_stock_balances;

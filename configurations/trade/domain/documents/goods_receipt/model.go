@@ -8,10 +8,13 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -22,7 +25,7 @@ import (
 // Definition is shared by persistence, service, registration and wire contracts.
 var Definition = entity.Definition{
 	Key: "goods_receipt", Name: "GoodsReceipt", Route: "goods-receipt", Table: "doc_goods_receipts",
-	Kind: entity.DocumentKind,
+	Kind: entity.DocumentKind, RLSDimensions: map[string]string{"organization": "organization_id"},
 	// A document without a number gets the next one of its yearly series (ПН-2026-00001).
 	Number: entity.NumberRule{Prefix: "ПН"},
 	Parts:  []entity.Part{{Key: "goods", Field: "goods"}},
@@ -33,10 +36,12 @@ var Definition = entity.Definition{
 // GoodsReceipt is one delivery from a supplier.
 type GoodsReceipt struct {
 	entity.Document
-	SupplierID  id.ID       `db:"supplier_id" json:"supplierId" meta:"label:Поставщик,ref:counterparty" binding:"required"`
-	WarehouseID id.ID       `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
-	CurrencyID  id.ID       `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
-	Goods       []GoodsLine `db:"-" json:"goods" meta:"label:Товары"`
+	OrganizationID *id.ID      `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
+	ContractID     *id.ID      `db:"contract_id" json:"contractId,omitempty" meta:"label:Договор,ref:contract"`
+	SupplierID     id.ID       `db:"supplier_id" json:"supplierId" meta:"label:Поставщик,ref:counterparty" binding:"required"`
+	WarehouseID    id.ID       `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
+	CurrencyID     id.ID       `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
+	Goods          []GoodsLine `db:"-" json:"goods" meta:"label:Товары"`
 }
 
 // GoodsLine is a row of the goods table part (doc_goods_receipts__goods).
@@ -56,8 +61,28 @@ func (GoodsReceipt) EntityDefinition() entity.Definition { return Definition }
 
 func (e *GoodsReceipt) GetDocumentType() string { return Definition.Name }
 
+func (e *GoodsReceipt) GetRLSDimensions() map[string]string {
+	return settlement_parties.OrganizationDimensions(e.OrganizationID)
+}
+
+// SettlementParties returns the references used to validate settlements.
+func (e *GoodsReceipt) SettlementParties() settlement_parties.Parties {
+	return settlement_parties.Parties{
+		OrganizationID: e.OrganizationID, ContractID: e.ContractID,
+		CounterpartyID: e.SupplierID, CurrencyID: e.CurrencyID, ContractKind: settlement_parties.Supply,
+	}
+}
+
+// SetOrganizationID assigns the default organization by value.
+func (e *GoodsReceipt) SetOrganizationID(organization id.ID) {
+	e.OrganizationID = &organization
+}
+
 func (e *GoodsReceipt) Validate(ctx context.Context) error {
 	if err := e.Document.Validate(ctx); err != nil {
+		return err
+	}
+	if err := settlement_parties.ValidateReferences(e.OrganizationID, nil, e.ContractID); err != nil {
 		return err
 	}
 	for _, line := range e.Goods {
@@ -89,7 +114,15 @@ func (e *GoodsReceipt) CanPost(ctx context.Context) error {
 // free or reserved for the line's customer order, and records the line as
 // a purchase, which the month closing takes into the stock's cost.
 func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
+	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
+		return err
+	}
+	var amount types.MinorUnits
 	for _, line := range e.Goods {
+		amount += line.Amount
+		if amount.IsNegative() {
+			return apperror.NewValidation("Сумма накладной превышает допустимое значение")
+		}
 		warehouse_stock.Register.Receipt(out, warehouse_stock.Movement{
 			WarehouseID: e.WarehouseID, ItemID: line.ItemID, Quantity: line.Quantity,
 		})
@@ -101,10 +134,19 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 			Quantity: line.Quantity, Amount: line.Amount,
 		})
 	}
+	if !amount.IsZero() {
+		supplier_settlements.Register.Receipt(out, supplier_settlements.Movement{
+			OrganizationID: *e.OrganizationID, CounterpartyID: e.SupplierID,
+			ContractID: customer_settlements.ContractOf(e.ContractID), CurrencyID: e.CurrencyID, Amount: amount,
+		})
+	}
 	return nil
 }
 
 // GetLineCount sizes the movement set.
 func (e *GoodsReceipt) GetLineCount() int { return len(e.Goods) }
 
-var _ accumulation.Source = (*GoodsReceipt)(nil)
+var (
+	_ accumulation.Source         = (*GoodsReceipt)(nil)
+	_ settlement_parties.Document = (*GoodsReceipt)(nil)
+)

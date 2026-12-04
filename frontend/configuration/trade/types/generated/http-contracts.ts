@@ -11,6 +11,9 @@ export type CreateCustomerOrderRequest = {
   "basisType"?: string
   "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "payerId"?: string | null
+  "contractId"?: string | null
   "customerId": string
   "warehouseId": string
   "currencyId": string
@@ -33,6 +36,9 @@ export type CreateGoodsIssueRequest = {
   "basisType"?: string
   "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "payerId"?: string | null
+  "contractId"?: string | null
   "customerId": string
   "warehouseId": string
   "currencyId": string
@@ -48,6 +54,8 @@ export type CreateGoodsReceiptRequest = {
   "basisType"?: string
   "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "contractId"?: string | null
   "supplierId": string
   "warehouseId": string
   "currencyId": string
@@ -140,11 +148,17 @@ export type CustomerOrderResponse = {
   "basisType"?: string
   "basisId"?: string
   "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "payerId"?: string
+  "contractId"?: string
   "customerId": string
   "warehouseId": string
   "currencyId": string
   "stateId"?: string
   "status": string
+  "organization"?: Platform.PostgresRefDisplay
+  "payer"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
   "customer"?: Platform.PostgresRefDisplay
   "warehouse"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
@@ -216,10 +230,16 @@ export type GoodsIssueResponse = {
   "basisType"?: string
   "basisId"?: string
   "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "payerId"?: string
+  "contractId"?: string
   "customerId": string
   "warehouseId": string
   "currencyId": string
   "customerOrderId"?: string
+  "organization"?: Platform.PostgresRefDisplay
+  "payer"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
   "customer"?: Platform.PostgresRefDisplay
   "warehouse"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
@@ -270,9 +290,13 @@ export type GoodsReceiptResponse = {
   "basisType"?: string
   "basisId"?: string
   "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "contractId"?: string
   "supplierId": string
   "warehouseId": string
   "currencyId": string
+  "organization"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
   "supplier"?: Platform.PostgresRefDisplay
   "warehouse"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
@@ -379,6 +403,9 @@ export type UpdateCustomerOrderRequest = {
   "basisType"?: string
   "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "payerId"?: string | null
+  "contractId"?: string | null
   "customerId": string
   "warehouseId": string
   "currencyId": string
@@ -402,6 +429,9 @@ export type UpdateGoodsIssueRequest = {
   "basisType"?: string
   "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "payerId"?: string | null
+  "contractId"?: string | null
   "customerId": string
   "warehouseId": string
   "currencyId": string
@@ -417,6 +447,8 @@ export type UpdateGoodsReceiptRequest = {
   "basisType"?: string
   "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "contractId"?: string | null
   "supplierId": string
   "warehouseId": string
   "currencyId": string

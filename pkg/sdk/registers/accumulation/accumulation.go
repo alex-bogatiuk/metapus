@@ -47,6 +47,8 @@ type (
 	Source = core.Source
 	// Movements collects a document's movements in its registers.
 	Movements = core.Movements
+	// Visitor collects declarative movements from a document into a posting set.
+	Visitor = core.Visitor
 	// Declared is a register whatever its movement type.
 	Declared = core.Declared
 	// Shortage is one resource a posting would take below zero in a

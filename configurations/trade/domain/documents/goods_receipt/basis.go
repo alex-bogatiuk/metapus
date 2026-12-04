@@ -18,6 +18,9 @@ import (
 // purchase prices are the user's to fill.
 func ForCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder, receipt *GoodsReceipt) error {
 	receipt.WarehouseID, receipt.CurrencyID = order.WarehouseID, order.CurrencyID
+	if order.OrganizationID != nil {
+		receipt.OrganizationID = new(*order.OrganizationID)
+	}
 
 	awaited, err := customer_orders.Register.Balances(ctx, accumulation.Filter{"customer_order_id": order.ID})
 	if err != nil {

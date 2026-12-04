@@ -17,6 +17,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -27,7 +28,7 @@ import (
 // Definition is shared by persistence, service, registration and wire contracts.
 var Definition = entity.Definition{
 	Key: "customer_order", Name: "CustomerOrder", Route: "customer-order", Table: "doc_customer_orders",
-	Kind: entity.DocumentKind,
+	Kind: entity.DocumentKind, RLSDimensions: map[string]string{"organization": "organization_id"},
 	// A document without a number gets the next one of its yearly series (ЗП-2026-00001).
 	Number: entity.NumberRule{Prefix: "ЗП"},
 	Parts:  []entity.Part{{Key: "goods", Field: "goods"}},
@@ -53,9 +54,12 @@ var closed = []string{string(order_state.Completed), string(order_state.Cancelle
 // CustomerOrder is one order of a customer.
 type CustomerOrder struct {
 	entity.Document
-	CustomerID  id.ID `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" binding:"required"`
-	WarehouseID id.ID `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
-	CurrencyID  id.ID `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
+	OrganizationID *id.ID `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
+	PayerID        *id.ID `db:"payer_id" json:"payerId,omitempty" meta:"label:Плательщик,ref:counterparty"`
+	ContractID     *id.ID `db:"contract_id" json:"contractId,omitempty" meta:"label:Договор,ref:contract"`
+	CustomerID     id.ID  `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" binding:"required"`
+	WarehouseID    id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
+	CurrencyID     id.ID  `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
 	// StateID is the order's state; an order without one is new.
 	StateID *id.ID `db:"state_id" json:"stateId,omitempty" meta:"label:Состояние,ref:customer_order_state"`
 	// Status is the status of the state when the order was last saved.
@@ -84,8 +88,36 @@ func (CustomerOrder) EntityDefinition() entity.Definition { return Definition }
 
 func (e *CustomerOrder) GetDocumentType() string { return Definition.Name }
 
+func (e *CustomerOrder) GetRLSDimensions() map[string]string {
+	return settlement_parties.OrganizationDimensions(e.OrganizationID)
+}
+
+// EffectivePayerID returns the customer when a separate payer is absent.
+func (e *CustomerOrder) EffectivePayerID() id.ID {
+	if e.PayerID == nil || id.IsNil(*e.PayerID) {
+		return e.CustomerID
+	}
+	return *e.PayerID
+}
+
+// SettlementParties returns the references used to validate settlements.
+func (e *CustomerOrder) SettlementParties() settlement_parties.Parties {
+	return settlement_parties.Parties{
+		OrganizationID: e.OrganizationID, PayerID: e.PayerID, ContractID: e.ContractID,
+		CounterpartyID: e.EffectivePayerID(), CurrencyID: e.CurrencyID, ContractKind: settlement_parties.Sale,
+	}
+}
+
+// SetOrganizationID assigns the default organization by value.
+func (e *CustomerOrder) SetOrganizationID(organization id.ID) {
+	e.OrganizationID = &organization
+}
+
 func (e *CustomerOrder) Validate(ctx context.Context) error {
 	if err := e.Document.Validate(ctx); err != nil {
+		return err
+	}
+	if err := settlement_parties.ValidateReferences(e.OrganizationID, e.PayerID, e.ContractID); err != nil {
 		return err
 	}
 	for _, line := range e.Goods {
@@ -149,4 +181,7 @@ func (e *CustomerOrder) moveStock(out *accumulation.Movements, item, from, to id
 // GetLineCount sizes the movement set.
 func (e *CustomerOrder) GetLineCount() int { return len(e.Goods) }
 
-var _ accumulation.Source = (*CustomerOrder)(nil)
+var (
+	_ accumulation.Source         = (*CustomerOrder)(nil)
+	_ settlement_parties.Document = (*CustomerOrder)(nil)
+)

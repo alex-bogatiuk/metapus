@@ -13,12 +13,15 @@ import (
 )
 
 // FromCustomerOrder fills a goods issue that ships the customer order: the
-// order's customer, warehouse and currency, and for each item what the
-// order still awaits, from its reserve first. An order with nothing left to
+// order's customer, settlement references, warehouse and currency. It takes
+// what the order still awaits for each item, from its reserve first. An order with nothing left to
 // ship (or not posted) gives no issue.
 func FromCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder, issue *GoodsIssue) error {
 	issue.CustomerID, issue.WarehouseID, issue.CurrencyID = order.CustomerID, order.WarehouseID, order.CurrencyID
 	issue.CustomerOrderID = &order.ID
+	issue.OrganizationID = copyReference(order.OrganizationID)
+	issue.PayerID = copyReference(order.PayerID)
+	issue.ContractID = copyReference(order.ContractID)
 
 	awaited, err := customer_orders.Register.Balances(ctx, accumulation.Filter{"customer_order_id": order.ID})
 	if err != nil {
@@ -54,6 +57,13 @@ func FromCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder,
 		return apperror.NewValidation("the customer order has nothing left to ship")
 	}
 	return nil
+}
+
+func copyReference(reference *id.ID) *id.ID {
+	if reference == nil {
+		return nil
+	}
+	return new(*reference)
 }
 
 // share is the part of a line's amount for part of its quantity.
