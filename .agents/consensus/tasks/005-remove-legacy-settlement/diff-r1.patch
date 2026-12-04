@@ -1,0 +1,2071 @@
+diff --git a/.agents/skills/metapus-architecture/SKILL.md b/.agents/skills/metapus-architecture/SKILL.md
+index b3d2a35e..9169e072 100644
+--- a/.agents/skills/metapus-architecture/SKILL.md
++++ b/.agents/skills/metapus-architecture/SKILL.md
+@@ -115,7 +115,7 @@ frontend/{components,lib,hooks,stores,types}   платформа; frontend/conf
+ - **Деньги.** `types.MinorUnits` и масштаб из метаданных валюты; никаких захардкоженных 100/1000. Количество — `types.Quantity`.
+ - **ID.** UUIDv7 из `id.New()` на стороне Go; ID документа, участвующего в проведении, не генерируется в БД.
+ - **Горутины.** У каждой есть владелец, `ctx.Done()` и остановка, у тикера — `defer ticker.Stop()`; долгоживущее в воркере — компонент под супервизором (`configuration.Worker`).
+-- **Миграции.** Своя история у каждого слоя: платформа (`db/migrations`), база (`db/configuration/<база>`, версии ниже 10000), надстройка (`db/configuration/<надстройка>`, своя история `goose_db_version_<надстройка>`, версии ниже 10000), расширения (`db/extensions`, 10000+). Надстройка не меняет таблицы базы (`ALTER` чужой таблицы — нет): её данные — в её собственных таблицах. Миграции платформы не знают таблиц конфигураций; конфигурация может ссылаться на таблицы платформы. Платформенная миграция не правится никогда — изменение платформенной схемы это новая миграция. Миграции конфигурации и расширений до первого production-релиза правятся в той, что владеет таблицей (без переходных ALTER), и проверяются на свежей базе; после релиза — только новые forward-only в любой истории. Строгий DDL без `IF NOT EXISTS`, префиксы `cat_`/`doc_`/`reg_`/`sys_`/`auth_`, табличная часть `<шапка>__<ключ>`.
++- **Миграции.** Своя история у каждого слоя: платформа (`db/migrations`), база (`db/configuration/<база>`, версии ниже 10000), надстройка (`db/configuration/<надстройка>`, своя история `goose_db_version_<надстройка>`, версии ниже 10000), расширения (`db/extensions`, 10000+). Надстройка не меняет таблицы базы (`ALTER` чужой таблицы — нет): её данные — в её собственных таблицах. Миграции платформы не знают таблиц конфигураций; конфигурация может ссылаться на таблицы платформы. До первого production-релиза (клиентов и стенда, который надо сохранить, нет) миграции любой истории, платформенной тоже, правятся в той, что владеет таблицей (без переходных ALTER), а ненужная удаляется; проверка на свежей базе, базы разработчиков пересоздаются. После релиза — только новые forward-only в любой истории (порядок перехода — `db/migrations/README.md` §5). Строгий DDL без `IF NOT EXISTS`, префиксы `cat_`/`doc_`/`reg_`/`sys_`/`auth_`, табличная часть `<шапка>__<ключ>`.
+ - **Без ORM и без `any`.** Сырой SQL через pgx и squirrel; обобщение — дженериками.
+ 
+ ## 5. Рекомендуемые паттерны
+diff --git a/.agents/skills/metapus-architecture/references/boundaries.md b/.agents/skills/metapus-architecture/references/boundaries.md
+index 4f6292dc..577e0ce7 100644
+--- a/.agents/skills/metapus-architecture/references/boundaries.md
++++ b/.agents/skills/metapus-architecture/references/boundaries.md
+@@ -76,7 +76,7 @@
+ 1. Подумай, не собирает ли конфигурация механизм из деталей. Если да — сделай в платформе одну функцию (как `middleware.BindTenant`, `RouteContext.ProtectedGroup`) и выставь её, а детали не выставляй. Это сужает фасад и делает конфигурацию проще.
+ 2. Иначе — алиас типа или тонкая обёртка функции в пакете фасада с тем же именем, что внутренний. Комментарий — что это и когда этим пользоваться.
+ 3. Запись в `docs/sdk/CHANGELOG.md`.
+-4. Версия `sdk.APIVersion` по semver: добавление — минорная, удаление или несовместимое изменение — мажорная (сначала `// Deprecated:` на минорную версию). Конфигурация, которой нужно новое, поднимает свой `APIVersion()`. Пока версия не выпущена тегом `sdk/vX.Y.Z`, изменения складываются в неё же.
++4. Версия `sdk.APIVersion` по semver: добавление — минорная, удаление или несовместимое изменение — мажорная. До первого production-релиза удаление идёт сразу в мажорную версию вместе с обновлением `APIVersion()` всех конфигураций репозитория; после релиза — сначала `// Deprecated:` на минорную версию. Конфигурация, которой нужно новое, поднимает свой `APIVersion()`. Пока версия не выпущена тегом `sdk/vX.Y.Z`, изменения складываются в неё же.
+ 
+ **Чего не делать.** Импортировать `internal/` «пока не добавлю в SDK». Объявлять в фасаде свой тип-обёртку со своим поведением. Выставлять сырой пул, `ManagedPool`, конструктор `TxManager` в рабочих пакетах фасада.
+ 
+@@ -109,8 +109,7 @@
+ - Надстройка может ссылаться на таблицы базы (FK) и платформы, но не меняет их: её данные — в её таблицах.
+ - Конфигурация может ссылаться на таблицы платформы (FK, CHECK своих правил); платформа на таблицы конфигурации — никогда.
+ - Конфигурация отдаёт миграции через `Migrations()` (`configuration.EmbeddedMigrations(Name)`), формат и версии проверяет `sdktest.Check`.
+-- Платформенные миграции не правятся: их уже получили тенанты всех конфигураций. Изменение платформенной схемы — новая миграция в `db/migrations/`.
+-- Миграции конфигурации и расширений до первого production-релиза: итоговая схема — в миграции, владеющей таблицей, без переходных ALTER/backfill; проверка на свежей базе (`Up → Down → Up`). После релиза — только новые forward-only миграции в любой истории.
++- До первого production-релиза миграции любой истории, платформенной тоже: итоговая схема — в миграции, владеющей таблицей, без переходных ALTER/backfill; ненужная миграция удаляется; проверка на свежей базе (`Up → Down → Up`), базы разработчиков пересоздаются. После релиза — только новые forward-only миграции в любой истории; порядок перехода — `db/migrations/README.md` §5.
+ - Строгий DDL (`IF NOT EXISTS` только для PostgreSQL extensions), `TIMESTAMPTZ`, у изменяемых таблиц `version`, `_txid`, `_deleted_at` и CDC-триггеры; UUID по умолчанию — `gen_random_uuid_v7()`.
+ 
+ Полные правила — `db/migrations/README.md`.
+diff --git a/configurations/automotive/content/configuration.go b/configurations/automotive/content/configuration.go
+index c6afaf93..b81b2348 100644
+--- a/configurations/automotive/content/configuration.go
++++ b/configurations/automotive/content/configuration.go
+@@ -37,13 +37,13 @@ type automotive struct{}
+ 
+ func (automotive) Name() string { return Name }
+ 
+-// APIVersion requires SDK 3.14 for tests of the assembled add-on stack.
+-func (automotive) APIVersion() string { return "3.14.0" }
++// APIVersion declares the platform SDK version used by Automotive.
++func (automotive) APIVersion() string { return "4.0.0" }
+ 
+ func (automotive) Base() configuration.Configuration { return trade.Trade() }
+ 
+-// BaseVersion: the add-on is built for «Торговля и сервис» 1.0.
+-func (automotive) BaseVersion() string { return "1.0.0" }
++// BaseVersion: the add-on is built for «Торговля и сервис» 2.0.
++func (automotive) BaseVersion() string { return "2.0.0" }
+ 
+ func (automotive) Register(reg *registry.Registry) { register(reg) }
+ 
+diff --git a/configurations/automotive/content/configuration_test.go b/configurations/automotive/content/configuration_test.go
+index e0e0c03a..9b10d0fc 100644
+--- a/configurations/automotive/content/configuration_test.go
++++ b/configurations/automotive/content/configuration_test.go
+@@ -8,12 +8,19 @@ import (
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+ )
+ 
+ func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+-	sdktest.Check(t, content.Automotive())
++	cfg := content.Automotive()
++	require.Equal(t, "4.0.0", cfg.APIVersion())
++	require.Equal(t, "2.0.0", cfg.BaseVersion())
++	base, ok := cfg.Base().(configuration.Versioned)
++	require.True(t, ok)
++	require.Equal(t, "2.0.0", base.Version())
++	sdktest.Check(t, cfg)
+ }
+ 
+ func TestCustomerOrderRecommendationMigrationHeaderAutomotive(t *testing.T) {
+diff --git a/configurations/automotive/content/customer_order_integration_test.go b/configurations/automotive/content/customer_order_integration_test.go
+index 75c0a6a1..f88e5d98 100644
+--- a/configurations/automotive/content/customer_order_integration_test.go
++++ b/configurations/automotive/content/customer_order_integration_test.go
+@@ -132,15 +132,15 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
+ 	db := sdktest.NewTenant(t, content.Automotive())
+ 	ctx := db.AdminContext()
+ 	customer, currency, warehouse, item := seedCustomerOrderRefs(t, db)
+-	order := func(number, headerExtra, lineExtra string) string {
+-		return fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"stateId":%q,"goods":[{"itemId":%q,"quantity":1,"price":"1","amount":"1"%s}]%s}`,
+-			number, customer, warehouse, currency, order_state.Working, item, lineExtra, headerExtra)
++	order := func(number string, quantity int, headerExtra, lineExtra string) string {
++		return fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"stateId":%q,"goods":[{"itemId":%q,"quantity":%d,"price":"1","amount":"%d"%s}]%s}`,
++			number, customer, warehouse, currency, order_state.Working, item, quantity, quantity, lineExtra, headerExtra)
+ 	}
+ 	call := serveTradeDocuments(t, db)
+ 	const path = "/document/customer-order"
+-	status, withFields := call("POST", path, order("with fields", `,"vin":"WVWZZZ1JZXW000001"`, `,"requestedArticle":"oc-90","fitmentChecked":true`))
++	status, withFields := call("POST", path, order("with fields", 1, `,"vin":"WVWZZZ1JZXW000001"`, `,"requestedArticle":"oc-90","fitmentChecked":true`))
+ 	require.Equal(t, 201, status, withFields)
+-	status, plain := call("POST", path, order("without fields", "", ""))
++	status, plain := call("POST", path, order("without fields", 1, "", ""))
+ 	require.Equal(t, 201, status, plain)
+ 
+ 	withID, plainID := withFields["id"].(string), plain["id"].(string)
+@@ -178,6 +178,38 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
+ 		require.NoError(t, err)
+ 		require.Empty(t, movements, "the same order with no reserve does not move stock")
+ 	}
++	for _, tt := range []struct {
++		name string
++		id   string
++	}{
++		{name: "with fields", id: withID},
++		{name: "without fields", id: plainID},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			docPath := path + "/" + tt.id
++			status, posted := call("GET", docPath, "")
++			require.Equal(t, 200, status, posted)
++			status, reposted := call("PUT", docPath+"/repost", order(tt.name, 2,
++				fmt.Sprintf(`,"version":%v,"organizationId":%q`, posted["version"], posted["organizationId"]), ""))
++			require.Equal(t, 200, status, reposted)
++			require.Equal(t, true, reposted["posted"])
++			require.Equal(t, posted["vin"], reposted["vin"])
++			movements, err := customer_orders.Register.Movements(ctx, id.MustParse(tt.id))
++			require.NoError(t, err)
++			require.Len(t, movements, 1)
++			require.Equal(t, 2*got.Quantity, movements[0].Quantity)
++			require.Greater(t, movements[0].RecorderVersion, got.RecorderVersion)
++			require.EqualValues(t, reposted["postedVersion"], movements[0].RecorderVersion)
++
++			status, unposted := call("POST", docPath+"/unpost", "")
++			require.Equal(t, 200, status, unposted)
++			require.Equal(t, false, unposted["posted"])
++			require.Equal(t, posted["vin"], unposted["vin"])
++			movements, err = customer_orders.Register.Movements(ctx, id.MustParse(tt.id))
++			require.NoError(t, err)
++			require.Empty(t, movements)
++		})
++	}
+ 
+ 	artifacts, _, err := configuration.HTTPArtifacts(content.Automotive())
+ 	require.NoError(t, err)
+diff --git a/configurations/trade/content/configuration.go b/configurations/trade/content/configuration.go
+index 2d0ae18c..0a8e4d41 100644
+--- a/configurations/trade/content/configuration.go
++++ b/configurations/trade/content/configuration.go
+@@ -28,7 +28,7 @@ import (
+ const Name = "trade"
+ 
+ // Version is the version of the configuration add-ons are built for.
+-const Version = "1.1.0"
++const Version = "2.0.0"
+ 
+ // Trade returns the base configuration «Торговля и сервис».
+ func Trade() configuration.Configuration { return trade{} }
+@@ -40,8 +40,8 @@ func (trade) Name() string { return Name }
+ // Version: see the package documentation.
+ func (trade) Version() string { return Version }
+ 
+-// APIVersion requires SDK 3.14 for the movement visitor and security profile tests.
+-func (trade) APIVersion() string { return "3.14.0" }
++// APIVersion declares the platform SDK version used by Trade.
++func (trade) APIVersion() string { return "4.0.0" }
+ 
+ func (trade) Register(reg *registry.Registry) { register(reg) }
+ 
+diff --git a/configurations/trade/content/configuration_test.go b/configurations/trade/content/configuration_test.go
+index 91b82b64..d0464187 100644
+--- a/configurations/trade/content/configuration_test.go
++++ b/configurations/trade/content/configuration_test.go
+@@ -3,11 +3,15 @@ package content_test
+ import (
+ 	"testing"
+ 
++	"github.com/stretchr/testify/require"
++
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/content"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+ )
+ 
+ func TestTradeKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+-	sdktest.Check(t, content.Trade())
++	cfg := content.Trade()
++	require.Equal(t, "4.0.0", cfg.APIVersion())
++	sdktest.Check(t, cfg)
+ }
+diff --git a/configurations/trade/domain/documents/customer_order/model.go b/configurations/trade/domain/documents/customer_order/model.go
+index 8e53552e..a2199962 100644
+--- a/configurations/trade/domain/documents/customer_order/model.go
++++ b/configurations/trade/domain/documents/customer_order/model.go
+@@ -178,9 +178,6 @@ func (e *CustomerOrder) moveStock(out *accumulation.Movements, item, from, to id
+ 	stock.Register.Receipt(out, stock.Movement{WarehouseID: e.WarehouseID, ItemID: item, CustomerOrderID: to, Quantity: quantity})
+ }
+ 
+-// GetLineCount sizes the movement set.
+-func (e *CustomerOrder) GetLineCount() int { return len(e.Goods) }
+-
+ var (
+ 	_ accumulation.Source         = (*CustomerOrder)(nil)
+ 	_ settlement_parties.Document = (*CustomerOrder)(nil)
+diff --git a/configurations/trade/domain/documents/goods_issue/model.go b/configurations/trade/domain/documents/goods_issue/model.go
+index 50b106b3..530922dd 100644
+--- a/configurations/trade/domain/documents/goods_issue/model.go
++++ b/configurations/trade/domain/documents/goods_issue/model.go
+@@ -181,9 +181,6 @@ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Move
+ 	return nil
+ }
+ 
+-// GetLineCount sizes the movement set.
+-func (e *GoodsIssue) GetLineCount() int { return len(e.Goods) }
+-
+ var (
+ 	_ accumulation.Source         = (*GoodsIssue)(nil)
+ 	_ settlement_parties.Document = (*GoodsIssue)(nil)
+diff --git a/configurations/trade/domain/documents/goods_receipt/model.go b/configurations/trade/domain/documents/goods_receipt/model.go
+index 45e62faf..ad2d6aad 100644
+--- a/configurations/trade/domain/documents/goods_receipt/model.go
++++ b/configurations/trade/domain/documents/goods_receipt/model.go
+@@ -143,9 +143,6 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
+ 	return nil
+ }
+ 
+-// GetLineCount sizes the movement set.
+-func (e *GoodsReceipt) GetLineCount() int { return len(e.Goods) }
+-
+ var (
+ 	_ accumulation.Source         = (*GoodsReceipt)(nil)
+ 	_ settlement_parties.Document = (*GoodsReceipt)(nil)
+diff --git a/configurations/trade/domain/documents/month_closing/model.go b/configurations/trade/domain/documents/month_closing/model.go
+index eb7c7f2b..f526bdc4 100644
+--- a/configurations/trade/domain/documents/month_closing/model.go
++++ b/configurations/trade/domain/documents/month_closing/model.go
+@@ -273,9 +273,6 @@ func share(amount types.MinorUnits, part, whole types.Quantity) types.MinorUnits
+ 	return types.MinorUnits(quotient.Int64())
+ }
+ 
+-// GetLineCount sizes the movement set.
+-func (e *MonthClosing) GetLineCount() int { return 0 }
+-
+ var (
+ 	_ accumulation.Source   = (*MonthClosing)(nil)
+ 	_ entity.SequencePeriod = (*MonthClosing)(nil)
+diff --git a/configurations/trade/domain/documents/price_setting/model.go b/configurations/trade/domain/documents/price_setting/model.go
+index 148478d4..40b7fa21 100644
+--- a/configurations/trade/domain/documents/price_setting/model.go
++++ b/configurations/trade/domain/documents/price_setting/model.go
+@@ -80,7 +80,4 @@ func (e *PriceSetting) RegisterMovements(_ context.Context, out *accumulation.Mo
+ 	return nil
+ }
+ 
+-// GetLineCount sizes the movement set.
+-func (e *PriceSetting) GetLineCount() int { return len(e.Prices) }
+-
+ var _ accumulation.Source = (*PriceSetting)(nil)
+diff --git a/db/configuration/crypto/00006_crypto_core.sql b/db/configuration/crypto/00006_crypto_core.sql
+index 83299371..dca6d0ed 100644
+--- a/db/configuration/crypto/00006_crypto_core.sql
++++ b/db/configuration/crypto/00006_crypto_core.sql
+@@ -898,7 +898,7 @@ CREATE INDEX idx_reg_crypto_balance_balances_wallet
+ 
+ -- Crypto Merchant Balance accumulation register
+ -- (Регистр накопления «Крипто-расчёты с мерчантами»)
+--- Аналог reg_settlement, но для крипто: отслеживает долг платформы перед мерчантом
++-- Отслеживает долг платформы перед мерчантом
+ CREATE TABLE reg_crypto_merchant_balance_movements (
+     line_id          UUID         PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+     recorder_id      UUID         NOT NULL,
+@@ -916,7 +916,7 @@ CREATE TABLE reg_crypto_merchant_balance_movements (
+     CONSTRAINT chk_merchant_bal_amount_positive CHECK (amount > 0),
+     CONSTRAINT chk_provider_opening_no_merchant_effect CHECK (recorder_type<>'CryptoProviderBalanceOperation')
+ );
+-COMMENT ON TABLE reg_crypto_merchant_balance_movements IS 'Регистр крипто-расчётов с мерчантами — движения (аналог reg_settlement для крипто)';
++COMMENT ON TABLE reg_crypto_merchant_balance_movements IS 'Регистр крипто-расчётов с мерчантами — движения';
+ CREATE INDEX idx_reg_crypto_merch_bal_movements_recorder
+     ON reg_crypto_merchant_balance_movements (recorder_id, recorder_version);
+ CREATE INDEX idx_reg_crypto_merch_bal_movements_balance
+diff --git a/db/migrations/00004_settlement.sql b/db/migrations/00004_settlement.sql
+deleted file mode 100644
+index 940a7c54..00000000
+--- a/db/migrations/00004_settlement.sql
++++ /dev/null
+@@ -1,188 +0,0 @@
+--- Settlement register with its movements and balances.
+--- Consolidated schema: each object is declared once in its final form.
+-
+--- +goose Up
+--- +goose StatementBegin
+-SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+-
+--- Function bodies are validated when first executed; definitions precede the tables they use.
+-SET LOCAL check_function_bodies = off;
+-
+-
+--- ---- Functions ----
+-CREATE OR REPLACE FUNCTION update_settlement_balance_on_insert()
+-RETURNS TRIGGER AS $func$
+-BEGIN
+-    INSERT INTO reg_settlement_balances (counterparty_id, contract_id, currency_id, amount, last_movement_at, updated_at)
+-    SELECT counterparty_id,
+-           contract_id,
+-           currency_id,
+-           SUM(CASE WHEN record_type = 'receipt' THEN amount ELSE -amount END),
+-           MAX(period),
+-           NOW()
+-    FROM new_rows
+-    WHERE contract_id IS NOT NULL
+-    GROUP BY counterparty_id, contract_id, currency_id
+-    ON CONFLICT (counterparty_id, contract_id, currency_id) WHERE contract_id IS NOT NULL
+-    DO UPDATE SET
+-        amount = reg_settlement_balances.amount + EXCLUDED.amount,
+-        last_movement_at = GREATEST(reg_settlement_balances.last_movement_at, EXCLUDED.last_movement_at),
+-        updated_at = NOW();
+-
+-    INSERT INTO reg_settlement_balances (counterparty_id, contract_id, currency_id, amount, last_movement_at, updated_at)
+-    SELECT counterparty_id,
+-           NULL,
+-           currency_id,
+-           SUM(CASE WHEN record_type = 'receipt' THEN amount ELSE -amount END),
+-           MAX(period),
+-           NOW()
+-    FROM new_rows
+-    WHERE contract_id IS NULL
+-    GROUP BY counterparty_id, currency_id
+-    ON CONFLICT (counterparty_id, currency_id) WHERE contract_id IS NULL
+-    DO UPDATE SET
+-        amount = reg_settlement_balances.amount + EXCLUDED.amount,
+-        last_movement_at = GREATEST(reg_settlement_balances.last_movement_at, EXCLUDED.last_movement_at),
+-        updated_at = NOW();
+-    RETURN NULL;
+-END;
+-$func$ LANGUAGE plpgsql;
+-
+-CREATE OR REPLACE FUNCTION update_settlement_balance_on_delete()
+-RETURNS TRIGGER AS $func$
+-BEGIN
+-    INSERT INTO reg_settlement_balances (counterparty_id, contract_id, currency_id, amount, last_movement_at, updated_at)
+-    SELECT counterparty_id,
+-           contract_id,
+-           currency_id,
+-           SUM(CASE WHEN record_type = 'receipt' THEN -amount ELSE amount END),
+-           NOW(),
+-           NOW()
+-    FROM old_rows
+-    WHERE contract_id IS NOT NULL
+-    GROUP BY counterparty_id, contract_id, currency_id
+-    ON CONFLICT (counterparty_id, contract_id, currency_id) WHERE contract_id IS NOT NULL
+-    DO UPDATE SET amount = reg_settlement_balances.amount + EXCLUDED.amount,
+-                  updated_at = NOW();
+-
+-    INSERT INTO reg_settlement_balances (counterparty_id, contract_id, currency_id, amount, last_movement_at, updated_at)
+-    SELECT counterparty_id,
+-           NULL,
+-           currency_id,
+-           SUM(CASE WHEN record_type = 'receipt' THEN -amount ELSE amount END),
+-           NOW(),
+-           NOW()
+-    FROM old_rows
+-    WHERE contract_id IS NULL
+-    GROUP BY counterparty_id, currency_id
+-    ON CONFLICT (counterparty_id, currency_id) WHERE contract_id IS NULL
+-    DO UPDATE SET amount = reg_settlement_balances.amount + EXCLUDED.amount,
+-                  updated_at = NOW();
+-    RETURN NULL;
+-END;
+-$func$ LANGUAGE plpgsql;
+-
+-CREATE OR REPLACE FUNCTION recalculate_settlement_balance()
+-RETURNS void AS $func$
+-BEGIN
+-    TRUNCATE reg_settlement_balances;
+-
+-    -- With contract
+-    INSERT INTO reg_settlement_balances (counterparty_id, contract_id, currency_id, amount, last_movement_at, updated_at)
+-    SELECT
+-        counterparty_id,
+-        contract_id,
+-        currency_id,
+-        SUM(CASE WHEN record_type = 'receipt' THEN amount ELSE -amount END),
+-        MAX(period),
+-        NOW()
+-    FROM reg_settlement_movements
+-    WHERE contract_id IS NOT NULL
+-    GROUP BY counterparty_id, contract_id, currency_id;
+-
+-    -- Without contract
+-    INSERT INTO reg_settlement_balances (counterparty_id, contract_id, currency_id, amount, last_movement_at, updated_at)
+-    SELECT
+-        counterparty_id,
+-        NULL,
+-        currency_id,
+-        SUM(CASE WHEN record_type = 'receipt' THEN amount ELSE -amount END),
+-        MAX(period),
+-        NOW()
+-    FROM reg_settlement_movements
+-    WHERE contract_id IS NULL
+-    GROUP BY counterparty_id, currency_id;
+-END;
+-$func$ LANGUAGE plpgsql;
+-
+-
+--- ---- Tables ----
+-CREATE TABLE reg_settlement_movements (
+-    line_id          UUID        PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+-    recorder_id      UUID        NOT NULL,
+-    recorder_type    VARCHAR(50) NOT NULL,
+-    recorder_version INT         NOT NULL DEFAULT 1,
+-    period           TIMESTAMPTZ NOT NULL,
+-    record_type      VARCHAR(10) NOT NULL,
+-    counterparty_id  UUID        NOT NULL,
+-    contract_id      UUID,
+-    currency_id      UUID        NOT NULL,
+-    amount           BIGINT      NOT NULL,
+-    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+-    CONSTRAINT chk_settlement_record_type CHECK (record_type IN ('receipt', 'expense')),
+-    CONSTRAINT chk_settlement_amount_positive CHECK (amount > 0)
+-);
+-COMMENT ON TABLE reg_settlement_movements IS 'Регистр взаиморасчётов — движения';
+-CREATE INDEX idx_reg_settlement_movements_recorder
+-    ON reg_settlement_movements (recorder_id, recorder_version);
+-CREATE INDEX idx_reg_settlement_movements_balance
+-    ON reg_settlement_movements (counterparty_id, contract_id, currency_id, record_type);
+-CREATE INDEX idx_reg_settlement_movements_period
+-    ON reg_settlement_movements (period);
+-CREATE INDEX idx_reg_settlement_movements_counterparty
+-    ON reg_settlement_movements (counterparty_id, period DESC);
+-
+--- Uses partial unique indexes to handle nullable contract_id
+-CREATE TABLE reg_settlement_balances (
+-    counterparty_id  UUID        NOT NULL,
+-    contract_id      UUID,
+-    currency_id      UUID        NOT NULL,
+-    amount           BIGINT      NOT NULL DEFAULT 0,
+-    last_movement_at TIMESTAMPTZ,
+-    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+-);
+-COMMENT ON TABLE reg_settlement_balances IS 'Регистр взаиморасчётов — текущие остатки';
+-CREATE UNIQUE INDEX idx_reg_settlement_balances_pk_with_contract
+-    ON reg_settlement_balances (counterparty_id, contract_id, currency_id)
+-    WHERE contract_id IS NOT NULL;
+-CREATE UNIQUE INDEX idx_reg_settlement_balances_pk_without_contract
+-    ON reg_settlement_balances (counterparty_id, currency_id)
+-    WHERE contract_id IS NULL;
+-CREATE INDEX idx_reg_settlement_balances_counterparty
+-    ON reg_settlement_balances (counterparty_id)
+-    WHERE amount != 0;
+-
+-
+--- ---- Triggers ----
+-CREATE TRIGGER trg_settlement_movements_balance_insert
+-    AFTER INSERT ON reg_settlement_movements
+-    REFERENCING NEW TABLE AS new_rows
+-    FOR EACH STATEMENT
+-    EXECUTE FUNCTION update_settlement_balance_on_insert();
+-
+-CREATE TRIGGER trg_settlement_movements_balance_delete
+-    AFTER DELETE ON reg_settlement_movements
+-    REFERENCING OLD TABLE AS old_rows
+-    FOR EACH STATEMENT
+-    EXECUTE FUNCTION update_settlement_balance_on_delete();
+--- +goose StatementEnd
+-
+--- +goose Down
+--- +goose StatementBegin
+-SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+-DROP TABLE reg_settlement_balances;
+-DROP TABLE reg_settlement_movements;
+-DROP FUNCTION recalculate_settlement_balance();
+-DROP FUNCTION update_settlement_balance_on_delete();
+-DROP FUNCTION update_settlement_balance_on_insert();
+--- +goose StatementEnd
+diff --git a/db/migrations/README.md b/db/migrations/README.md
+index eacfde56..e4666819 100644
+--- a/db/migrations/README.md
++++ b/db/migrations/README.md
+@@ -22,7 +22,8 @@ Tenant-база получает миграции из трёх источник
+ 
+ ### Правила
+ 
+-- **Платформенные миграции заморожены для конфигураций.** Платформа не знает о конфигурациях: её миграции не называют таблиц конфигураций (проверяет `internal/architecture`). Изменение платформенной схемы — это новая миграция в последовательности платформы. Применённую миграцию никто не правит: goose не перезапускает её на существующих тенантах, а эти тенанты принадлежат любым конфигурациям.
++- **Платформенные миграции описывают общую схему.** Они не называют таблицы конфигураций и не создают таблицы регистров накопления. Оба правила проверяет `internal/architecture`.
++- **До первого production-релиза** итоговая схема каждого слоя описывается в исходных миграциях этого слоя. Правьте миграцию, которая владеет таблицей, или удаляйте файл, если все его объекты больше не нужны. Проверяйте миграции на новой БД и пересоздавайте базы разработчиков после изменения уже применённых файлов.
+ - **Конфигурация строится поверх платформы.** Её миграции могут ссылаться на таблицы платформы и добавлять к ним внешние ключи и `CHECK`-ограничения своих правил (например, список провайдеров интеграций в `00006`). Её версии идут от `00001` (у крипто — с `00006`, это наследие общей истории) и не доходят до `10000`. Проверяет `configurationtest.Check`.
+ - **Ссылочный реквизит надстройки.** В таблице надстройки объявляйте nullable-колонку с `REFERENCES <таблица цели>(id)` и действием по умолчанию `NO ACTION`. Добавляйте частичный индекс на эту колонку с условием `WHERE <колонка> IS NOT NULL`.
+ - **Модули расширений применяются к тенанту любой конфигурации.** `cmd/scaffold` выбирает следующую свободную версию `10000+` по всем модулям. Модули добавляются в любом порядке, поэтому их история допускает версии не по порядку.
+@@ -36,12 +37,12 @@ Tenant-база получает миграции из трёх источник
+ | `00001_core.sql` | Расширения, общие функции, outbox, idempotency, audit, sequences, event log |
+ | `00002_auth.sql` | Пользователи, роли, права платформы и их seed, сессии, MFA, RLS/FLS/CEL. Права зарегистрированных сущностей создаёт `migration.SyncPermissions` после миграций |
+ | `00003_catalogs.sql` | Валюты, организации, контрагенты, договоры |
+-| `00004_settlement.sql` | Регистр взаиморасчётов |
+ | `00005_platform.sql` | Настройки, сервисные и интеграционные аккаунты (провайдер — идентификатор каталога, список задаёт конфигурация), курсы валют (источники, соответствия, котировки, состояние загрузки), автоматизация, уведомления, варианты отчётов, list views, worker jobs |
+ | `00006_accumulation_registers.sql` | Общие функции триггеров декларативных регистров накопления: `sys_accumulation_balances` ведёт остатки, `sys_accumulation_movements_immutable` запрещает UPDATE движений |
+ | `00007_period_lock.sql` | `sys_period_locks`: даты запрета изменения документов (общая и по организациям) |
+ | `00008_document_status_history.sql` | `sys_document_status_history`: история статусов документов со статусной моделью |
+ | `00009_sequence_boundaries.sql` | `sys_sequence_boundaries`: границы последовательностей документов (перепроведение закрытий периода) |
++| `00010_idempotency_archive_index.sql` | Частичный индекс для архивации завершённых команд в `sys_idempotency` |
+ | `configuration/crypto/00006_crypto_core.sql` | Сети, токены, кошельки, инвойсы, платежи, payment links, watcher, наблюдения, funding, wallet pool, вебхуки мерчантов, финансовые регистры; права и FLS криптосущностей; провайдеры интеграций конфигурации |
+ | `configuration/crypto/00007_crypto_outbound.sql` | Выводы, sweep, treasury, signing, approvals и signing jobs, native funding, аренда ресурсов, сверка и инциденты |
+ | `configuration/crypto/00008_crypto_aml.sql` | AML |
+@@ -52,6 +53,8 @@ Tenant-база получает миграции из трёх источник
+ | `configuration/trade/00004_trade_prices.sql` | «Торговля и сервис»: установка цен и регистр сведений «Цены номенклатуры» |
+ | `configuration/trade/00005_trade_cost.sql` | «Торговля и сервис»: регистры «Закупки», «Продажи», «Себестоимость запасов» и документ «Закрытие месяца» |
+ 
++Платформенная версия 4 пропущена после удаления устаревшего регистра взаиморасчётов. Остальные миграции сохранили свои номера, старшая версия платформы — 10. Базы разработчиков, в которых версия 4 уже применена, нужно пересоздать. В них остаются объекты удалённого регистра, а goose не может выполнить `DownTo` ниже версии 4 без её файла.
++
+ Таблица целиком, с колонками, ограничениями, индексами и комментариями, объявлена в миграции своего домена. Функция и триггер, связывающие таблицу с более поздним доменом, объявлены в этом более позднем домене; там же внешний ключ на его таблицу и проверка его правил (например, список провайдеров интеграций конфигурации в `00006`) добавляются однострочным `ALTER TABLE ... ADD CONSTRAINT ... FOREIGN KEY|CHECK`. В каждом файле Up и Down выполняются одним goose statement: функции, затем таблицы, внешние ключи между доменами, представления, триггеры и seed. Down откатывает только свой домен и отказывает, если в нём есть записанные финансовые или AML-доказательства.
+ 
+ ## Правила написания миграций
+@@ -148,14 +151,17 @@ DROP INDEX CONCURRENTLY idx_cat_items_code;
+ 
+ ### 5. Baseline до и после production
+ 
+-- Пока production-инсталляций нет, финальная схема миграций конфигурации и
+-  модулей расширений переносится в migration, владеющую таблицей; переходные
+-  `ALTER/UPDATE/backfill` удаляются. Платформенные миграции не правятся и
+-  до production: изменение платформенной схемы — новая миграция
+-  ([правила трёх историй](#правила)).
+-- После первого production release checksums опубликованных migrations
+-  неизменяемы; любые изменения выполняются новой forward-only migration.
+-- Тестовый стенд всегда создаётся с нуля и обязан пройти полный `Up → Down → Up`.
++До первого production-релиза итоговая схема платформы, конфигураций, надстроек и расширений описывается в миграциях, которые владеют таблицами. Переходные `ALTER`, `UPDATE` и backfill исключаются. Миграции проходят цикл `Up → Down → Up` на свежей базе. Базы разработчиков пересоздаются.
++
++При первом production-релизе выполните следующие шаги.
++
++1. Поставьте релизный тег платформы и тег `sdk/vX.Y.Z`.
++2. Зафиксируйте baseline, максимальную опубликованную версию каждой истории миграций.
++3. Добавьте тест, который сверяет SHA-256 опубликованных файлов. Goose не проверяет контрольные суммы.
++4. Ограничьте запрет переходного DDL в `TestMigrationsDeclareFinalSchemaWithoutTransitionalDDL` файлами с версией не выше baseline соответствующей истории. Разрешите forward-only `ALTER` и `DROP` в новых миграциях выше baseline.
++5. Перейдите к обязательной пометке `// Deprecated:` как минимум на одну минорную версию SDK перед удалением API. [Правила SDK](../../docs/sdk/README.md#версионирование)
++
++После первого production-релиза опубликованные файлы каждой истории неизменяемы. Изменения схемы вносятся новыми forward-only миграциями.
+ 
+ ### 6. Строгий DDL
+ 
+diff --git a/docs/METADATA.md b/docs/METADATA.md
+index 54b945b7..00e84a13 100644
+--- a/docs/METADATA.md
++++ b/docs/METADATA.md
+@@ -68,7 +68,6 @@ Metapus
+ │   ├── Пополнение сетевой комиссии
+ │   └── Платёжная ссылка
+ ├── Регистры накопления
+-│   ├── Взаиморасчёты с контрагентами
+ │   ├── Криптоостатки кошельков
+ │   ├── Крипторасчёты с мерчантами
+ │   ├── Криптокомиссии
+@@ -871,11 +870,10 @@ Broadcast не создаёт physical principal или expense platform revenue
+ 
+ ## Регистры накопления
+ 
+-Измерения задают разрез учёта, ресурс хранит сумму, реквизиты дополняют движение. Общая основа движений (`MovementBase`, `RecordType`) находится в [register.go](../internal/core/entity/register.go). Типы движений криптовых регистров лежат рядом с регистрами конфигурации, в `movement.go` каждого пакета [internal/domain/registers/crypto_*](../internal/domain/registers/).
++Измерения задают разрез учёта, ресурс хранит сумму, реквизиты дополняют движение. Платформа предоставляет общие типы `MovementBase` и `RecordType` в [register.go](../internal/core/entity/register.go). Прикладные регистры принадлежат конфигурациям. Типы движений криптовых регистров лежат рядом с регистрами в файлах `movement.go`. [Пакеты регистров крипто](../internal/configuration/crypto/domain/registers/)
+ 
+ | Регистр | Измерения | Ресурс | Дополнительные реквизиты | Таблицы |
+ |---|---|---|---|---|
+-| Взаиморасчёты с контрагентами | Контрагент, договор, валюта | Сумма (`MinorUnits`) | Общие реквизиты движения | `reg_settlement_movements`, `reg_settlement_balances` |
+ | Криптоостатки кошельков | Кошелёк, токен | Сумма (`RawAmount`) | Общие реквизиты движения | `reg_crypto_balance_movements`, `reg_crypto_balance_balances` |
+ | Крипторасчёты с мерчантами | Мерчант, токен | Сумма (`RawAmount`) | Общие реквизиты движения | `reg_crypto_merchant_balance_movements`, `reg_crypto_merchant_balance_balances` |
+ | Криптокомиссии | Мерчант, токен, вид комиссии | Сумма (`RawAmount`) | Общие реквизиты движения | `reg_crypto_fee_movements`, `reg_crypto_fee_balances` |
+@@ -883,7 +881,7 @@ Broadcast не создаёт physical principal или expense platform revenue
+ | Балансы провайдеров | Аккаунт провайдера, токен | Сумма (`RawAmount`) | Операция, внешнее основание | `reg_crypto_provider_balance_movements` |
+ | Излишки и недостачи кошельков | Кошелёк, токен, вид расхождения (`surplus` / `shortage`) | Сумма `NUMERIC(78,0)` | Корректировка, период, идентификатор строки | `reg_crypto_wallet_variance_movements` |
+ 
+-Последний регистр имеет собственную SQL-структуру из [миграции 00006](../db/configuration/crypto/00006_crypto_core.sql), без встраивания `MovementBase`. Регистр взаиморасчётов реализован на уровне модели и сервиса; стандартных документов-регистраторов для него в текущей конфигурации нет.
++Регистр излишков и недостач кошельков имеет собственную SQL-структуру без встраивания `MovementBase`. [Миграция 00006](../db/configuration/crypto/00006_crypto_core.sql)
+ 
+ ### Общие реквизиты движения — `MovementBase`
+ 
+@@ -901,15 +899,6 @@ Broadcast не создаёт physical principal или expense platform revenue
+ 
+ ### Реквизиты конкретных движений
+ 
+-#### `SettlementMovement`
+-
+-| Реквизит | Поле модели / JSON | Тип | Особенности |
+-|---|---|---|---|
+-| Контрагент | `CounterpartyID` / `counterpartyId` | Ссылка → Контрагенты | — |
+-| Договор | `ContractID` / `contractId` | Ссылка → Договоры; допускает null в модели | — |
+-| Валюта | `CurrencyID` / `currencyId` | Ссылка → Валюты | — |
+-| Сумма | `Amount` / `amount` | Денежная сумма | — |
+-
+ #### `CryptoBalanceMovement`
+ 
+ | Реквизит | Поле модели / JSON | Тип | Особенности |
+diff --git a/docs/howto/new-document.md b/docs/howto/new-document.md
+index d35f3907..d061c8f0 100644
+--- a/docs/howto/new-document.md
++++ b/docs/howto/new-document.md
+@@ -41,9 +41,9 @@ ID выделяется в Go до INSERT и проведения. `Validate(ctx
+ 
+ ## 3. Движения и проведение
+ 
+-Реализуйте `posting.Postable` и source-интерфейсы нужных регистров. Смотрите `SettlementMovementSource` в `internal/domain/posting/visitor.go` и криптовые интерфейсы вроде `CryptoBalanceMovementSource` в `internal/configuration/crypto/domain/registers/cryptoposting/`. Они задают точные имена методов и типы срезов; общего обязательного метода `GenerateMovements()` нет.
++Для декларативного регистра реализуйте `posting.Postable` и `accumulation.Source`. В методе `RegisterMovements(ctx, out)` добавляйте движения в `out` через методы регистра, например `Receipt` и `Expense`. В регистрации конфигурации передайте регистр в `reg.RegisterAccumulation`. [Приходная накладная trade](../../configurations/trade/domain/documents/goods_receipt/model.go)
+ 
+-Генерация движений детерминирована и не вызывает внешние сервисы. Visitor собирает движения, recorder проверяет остатки и записывает их в общей транзакции. Для нового регистра подключите visitor и recorder в composition root; существующий engine расширяется через `AddVisitor`/`AddRecorder`.
++Генерация движений детерминирована и не вызывает внешние сервисы. Движок собирает движения, проверяет остатки и записывает их в общей транзакции. Для ручного регистра со своим форматом движений подключите его visitor и recorder через `posting.Module`. [Движок проведения](../systems/posting-engine.md)
+ 
+ Проверьте `CanPost` и, если факт нельзя отменять, `CanUnpost`. Финансовая корректировка settled-факта может требовать нового компенсирующего документа; generic Unpost не является универсальным механизмом бизнес-отмены.
+ 
+diff --git a/docs/reference/development-rules.md b/docs/reference/development-rules.md
+index 567a59cb..32632053 100644
+--- a/docs/reference/development-rules.md
++++ b/docs/reference/development-rules.md
+@@ -21,7 +21,7 @@
+ > База данных является единой точкой синхронизации.
+ 
+ - **Database-per-Tenant**. Запрещено добавлять `tenant_id` в бизнес-таблицы (документы, справочники).
+-- **Финансовые crypto movements — append-only**: UPDATE/DELETE запрещены, отмена добавляет противоположные движения через `AppendReversalsByRecorder`. Legacy settlement register имеет отдельную реализацию reversal; не переносите его DELETE-контракт на crypto ledger.
++- **Финансовые crypto movements — append-only.** UPDATE и DELETE запрещены. Отмена добавляет противоположные движения через `AppendReversalsByRecorder`.
+ - **Никаких ORM**. Только сырой SQL (`pgx`) и query builder (`squirrel`).
+ - **Сортировка ресурсов (Resource Ordering)**. При использовании `SELECT FOR UPDATE` для массовых обновлений (например, списании остатков) ресурсы **обязаны** быть предварительно отсортированы по ID для предотвращения deadlock-ов (AB-BA).
+ 
+@@ -46,12 +46,11 @@
+ ## 6. Миграции
+ 
+ > [!WARNING]
+-> У tenant-базы три истории миграций: платформа (`db/migrations/`), конфигурация (`db/configuration/<имя>/`, версии ниже `10000`) и модули расширений (`db/extensions/<модуль>/`, `10000+`). Правило правки зависит от истории. Полные правила — [README миграций](../../db/migrations/README.md#три-истории-версий).
++> Платформа (`db/migrations/`), база и надстройка (каждая в своём каталоге `db/configuration/<имя>/`, версии ниже `10000`) имеют отдельные истории. Модули расширений (`db/extensions/<модуль>/`, `10000+`) делят одну историю. [README миграций](../../db/migrations/README.md#три-истории-версий)
+ 
+-- **Платформенные миграции не правятся.** Их уже получили тенанты всех конфигураций, а goose не перезапускает применённую миграцию. Изменение платформенной схемы — новая миграция в последовательности платформы. Например, новое поле в `cat_counterparties` — новый файл в `db/migrations/`, а не правка `00003_catalogs.sql`.
+ - **Платформенные миграции не знают о конфигурациях.** Они не называют таблиц конфигураций (проверяет `internal/architecture`). Миграции конфигурации могут ссылаться на таблицы платформы и добавлять к ним внешние ключи и `CHECK`-ограничения своих правил.
+-- **Миграции конфигурации и расширений до первого production-релиза.** Итоговая схема переносится в миграцию, владеющую таблицей, а переходные `ALTER`, `UPDATE` и backfill удаляются. Например, новое поле в `cat_warehouses` — правка `db/configuration/trade/00001_trade_catalogs.sql`.
+-- **После первого production-релиза** опубликованные миграции неизменяемы в любой истории: изменения вносятся только новыми forward-only миграциями.
++- **До первого production-релиза** итоговую схему каждого слоя правьте в миграции, которая владеет таблицей. Удаляйте файл, если все его объекты больше не нужны. Проверяйте миграции на свежей базе и пересоздавайте базы разработчиков. Удаление из `pkg/sdk` сразу поднимает мажорную версию и обновляет все конфигурации репозитория, без периода `Deprecated`.
++- **После первого production-релиза** опубликованные миграции неизменяемы в любой истории. Изменения вносятся новыми forward-only миграциями. SDK вводит период `Deprecated` на минорную версию перед удалением API. [Порядок перехода](../../db/migrations/README.md#5-baseline-до-и-после-production)
+ - `make reset-db` отсутствует. Проверяйте миграции на отдельной новой тестовой БД (`Up → Down → Up`); пользовательские tenant-БД автоматически не пересоздаются. Перенос заполненного окружения выполняется явным операторским upgrade.
+ - `Up` использует строгий DDL без `IF NOT EXISTS`. Таблицы называются с префиксами `cat_`/`doc_`/`reg_`/`sys_`/`auth_`, табличная часть — `<шапка>__<ключ>`.
+ - Для mutable business/configuration tables применяются `version`, `_txid`, `_deleted_at` и предусмотренные моделью audit/CDC triggers. Append-only регистры, projections, leases и auth-state имеют отдельный контракт. Время хранится как `TIMESTAMPTZ`.
+diff --git a/docs/reference/document-register-matrix.md b/docs/reference/document-register-matrix.md
+index 84822172..20c18385 100644
+--- a/docs/reference/document-register-matrix.md
++++ b/docs/reference/document-register-matrix.md
+@@ -150,7 +150,6 @@
+ | AML inventory, allocations, resource facts, withdrawal lines | Источники, владельцы, риск и служебные ресурсы; не дополнительное зачисление обычного баланса мерчанта |
+ | Входящие события, сверка, аудит, outbox | Наблюдение, обработка, расследование и доставка. Строка сама по себе не означает проведённый документ |
+ | Курсы валют `exchange_rate` | Котировки для оценки/отображения. Перечисленные документы не формируют движений курсов |
+-| Взаиморасчёты `reg_settlement_movements` | Общий регистр платформы. В текущем наборе документов нет реализации `GenerateSettlementMovements`; перечисленные документы движений сюда не делают |
+ 
+ Таблицы итогов и проекции остатков не являются отдельным вторым движением документа. Резервы, ограничения AML и состояние доказательства могут делать учтённый остаток недоступным для расходования.
+ 
+@@ -179,6 +178,6 @@
+ | Внутреннее пополнение для газа | [Исполнение](../../internal/configuration/crypto/application/cryptoapp/native_funding_settlement_service.go), [движения](../../internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/native_funding_settlement.go) |
+ | Служебный капитал мерчанта | [AMLOperatingReceipt](../../internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_resources.go) |
+ | Компенсации reorg/orphan | [CryptoPaymentReorg](../../internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/financial_reorg.go), [компенсации ручных решений](../../internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/receipt_audit.go) |
+-| Общие взаиморасчёты и подключение регистров | [Source-интерфейс](../../internal/domain/posting/visitor.go), [подключение](../../internal/infrastructure/http/v1/routes_documents.go) |
++| Подключение регистров к движку | [Модуль крипторегистров](../../internal/configuration/crypto/infrastructure/crypto/cryptoregisters/module.go), [сборка маршрутов документов](../../internal/infrastructure/http/v1/routes_documents.go) |
+ 
+ Справочник составлен по исходникам. Документы, настройки и остатки конкретного tenant в БД не проверялись.
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 4195023e..43d9ffc6 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,6 +2,16 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
++## 4.0.0 — 2026-12-04
++
++### Удалено
++
++- `posting.LineCounter`.
++- Поле `SettlementMovements` и методы `AddSettlement` и `TotalCount` у `posting.MovementSet`. Движения всех регистров хранятся в `Extensions`.
++- Метод `DeleteMovementsByRecorder` у `registers.BaseAccumulationRepo`.
++
++Все конфигурации репозитория объявляют SDK 4.0.0. Удаления вошли сразу в мажорную версию по дорелизному правилу, без периода `Deprecated`. [Версионирование SDK](README.md#версионирование)
++
+ ## 3.14.0 — 2026-12-04
+ 
+ Только добавления. Конфигурации для SDK 3.0.0–3.13.0 совместимы.
+diff --git a/docs/sdk/README.md b/docs/sdk/README.md
+index aef3b144..ba9b8506 100644
+--- a/docs/sdk/README.md
++++ b/docs/sdk/README.md
+@@ -72,9 +72,12 @@
+   - **патч** — когда исправлено без изменения API.
+ - Конфигурация объявляет, для какой версии собрана: `Configuration.APIVersion()`. Платформа принимает её, если совпадает мажорная версия, а минорная не новее платформенной (`sdk.Compatible`).
+ - Проверку `configuration.CheckAPIVersion` вызывают все платформенные команды при старте (`server`, `worker`, `tenant`, `seed`) и `sdktest.Check`. Несовместимая конфигурация не запустится.
+-- **Устаревание.** Удаляемое сначала помечается `// Deprecated:` хотя бы на одну минорную версию и записывается в CHANGELOG. Удаляется только в следующей мажорной.
++- **До первого production-релиза** удаление API входит сразу в мажорную версию с записью в CHANGELOG и обновлением всех конфигураций репозитория. Периода `Deprecated` нет. Схема каждого слоя описывается в миграции, владеющей таблицей. Изменения проверяются на свежей базе, базы разработчиков пересоздаются.
++- **Устаревание после первого production-релиза.** Удаляемое API сначала помечается `// Deprecated:` хотя бы на одну минорную версию и записывается в CHANGELOG. Удаление входит в следующую мажорную версию.
+ - **Релиз.** Тег `sdk/vMAJOR.MINOR.PATCH` на коммите с изменённым `APIVersion` и записью в CHANGELOG. `make changelog` показывает изменения `pkg/sdk` с прошлого коммита.
+ 
++При первом production-релизе поставьте релизный тег платформы и тег `sdk/vX.Y.Z`. Зафиксируйте baseline по максимальной опубликованной версии каждой истории миграций и добавьте тест SHA-256 опубликованных файлов. Ограничьте запрет переходного DDL в `TestMigrationsDeclareFinalSchemaWithoutTransitionalDDL` файлами не выше baseline соответствующей истории. Для новых forward-only миграций выше baseline разрешите `ALTER` и `DROP`. С этого релиза для SDK действует правило устаревания с пометкой `// Deprecated:` на минорную версию. [Порядок заморозки миграций](../../db/migrations/README.md#5-baseline-до-и-после-production)
++
+ ## Конфигурация в отдельном репозитории
+ 
+ Код к этому готов, но сам перенос ещё не сделан. Порядок такой:
+diff --git a/docs/systems/posting-engine.md b/docs/systems/posting-engine.md
+index 01f373f8..fe34b152 100644
+--- a/docs/systems/posting-engine.md
++++ b/docs/systems/posting-engine.md
+@@ -7,7 +7,7 @@
+ 
+ ## 1. Visitor и recorder
+ 
+-`posting.Postable` определяет ID, тип, posted version, проверки и переходы состояния. `RegisterVisitor.CollectMovements` извлекает движения только у поддерживаемого source-интерфейса. Базовый `MovementSet` содержит settlement slice и `Extensions`; crypto visitors хранят в Extensions типизированные slices.
++`posting.Postable` определяет ID, тип, версию проведения, проверки и переходы состояния. `RegisterVisitor.CollectMovements` извлекает движения у документов с поддерживаемым интерфейсом источника. Все регистры хранят собранные движения в `MovementSet.Extensions` под своими ключами.
+ 
+ Действующие crypto sources: CryptoBalance, CryptoMerchantBalance, CryptoFee, CryptoPlatformCost, CryptoProviderBalance, CryptoReceiptSuspense. Новый регистр подключается через `AddVisitor` и `AddRecorder`. Регистры конфигурации собираются модулем `posting.Module` (криптоконфигурация: [`cryptoregisters`](../../internal/configuration/crypto/infrastructure/crypto/cryptoregisters/module.go)), который HTTP-сервер получает через `RouterConfig.PostingModules`, а воркер вызывает напрямую. PostgreSQL-репозитории криптовых регистров находятся в `storage/postgres/crypto_register_repo`.
+ 
+@@ -68,7 +68,7 @@ Default PostgreSQL TxManager использует **read committed**; repeatable
+ 
+ Финансовые crypto movements запрещают **UPDATE и DELETE**. Register service reversal вызывает `AppendReversalsByRecorder`: добавляет противоположные движения, сохраняя исходную историю. Repost затем добавляет новое поколение. SQL guards и triggers поддерживают этот контракт и агрегированные balances.
+ 
+-Legacy settlement register имеет отдельный `ReverseMovements` с удалением строк; его поведение не описывает crypto ledger. `UnpostGuard.CanUnpost` может вообще запретить reversal конкретного settled-документа. Коррекция внешнего факта тогда выполняется новым документом; blockchain не откатывается.
++`UnpostGuard.CanUnpost` может запретить отмену проведения конкретного документа с подтверждённым сетевым расчётом. Коррекция внешнего факта тогда выполняется новым компенсирующим документом.
+ 
+ `CryptoCustodyReceipt` — системный неизменяемый документ. Intake создаёт physical receipt и suspense receipt со стабильными line IDs. Application service коммитит recognition, audit и posted outbox в той же транзакции. Deferred SQL constraints отклоняют неполный набор. Распределение и компенсации идут через отдельные финансовые документы. См. [контракт входящего учёта](../crypto/crypto-inbound-provider-accounting-design.md).
+ 
+diff --git a/docs/trade/README.md b/docs/trade/README.md
+index 4deb69f7..a5aea1e6 100644
+--- a/docs/trade/README.md
++++ b/docs/trade/README.md
+@@ -87,7 +87,7 @@
+ 
+ Миграции лежат в [`db/configuration/trade/`](../../db/configuration/trade), их история — `goose_db_version_trade`. Свои страницы фронтенду не нужны: справочники и документы показываются универсальными списками и формами платформы. `frontend/configuration/trade` регистрирует только контракты и навигацию.
+ 
+-Версия конфигурации для надстроек — `content.Version` (сейчас 1.1.0). Пакеты `configurations/trade/domain` — её публичный API для надстроек: добавления в них поднимают минорную версию, несовместимые изменения — мажорную.
++Версия конфигурации для надстроек — `content.Version` (сейчас 2.0.0). Пакеты `configurations/trade/domain` — её публичный API для надстроек. Добавления поднимают минорную версию, несовместимые изменения — мажорную.
+ 
+ Интеграционные тесты [`stock_integration_test.go`](../../configurations/trade/content/stock_integration_test.go) создают тенанта с миграциями конфигурации и проверяют проведение, перепроведение и отмену, контроль остатков при продаже, сценарий заказа с резервом и приходом под заказ, заполнение документов на основании заказа, а также что в базе нет крипто-таблиц.
+ 
+diff --git a/internal/architecture/configuration_storage_test.go b/internal/architecture/configuration_storage_test.go
+index fc267b60..f2d7aec6 100644
+--- a/internal/architecture/configuration_storage_test.go
++++ b/internal/architecture/configuration_storage_test.go
+@@ -31,6 +31,23 @@ var knownConfigurationTestLeaks = map[string][]string{}
+ 
+ var createRelationPattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:UNLOGGED\s+)?(?:TABLE|(?:MATERIALIZED\s+)?VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)`)
+ 
++var _createAccumulationTablePattern = regexp.MustCompile(`(?im)^\s*CREATE\s+(?:(?:UNLOGGED|TEMP(?:ORARY)?)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"[^"]+"|\w+)\s*\.\s*)?(reg_\w+_(?:movements|balances)\b|"reg_\w+_(?:movements|balances)")`)
++
++func TestPlatformMigrationsHaveNoAccumulationRegisters(t *testing.T) {
++	t.Parallel()
++	migrations, err := filepath.Glob(filepath.Join(repositoryRoot(t), "db", "migrations", "*.sql"))
++	require.NoError(t, err)
++	require.NotEmpty(t, migrations)
++	for _, path := range migrations {
++		raw, err := os.ReadFile(path)
++		require.NoError(t, err)
++		for _, match := range _createAccumulationTablePattern.FindAllStringSubmatch(string(raw), -1) {
++			t.Errorf("%s creates accumulation register table %s; declare accumulation registers in configuration migrations",
++				filepath.Base(path), match[1])
++		}
++	}
++}
++
+ func TestPlatformCodeDoesNotQueryConfigurationTables(t *testing.T) {
+ 	t.Parallel()
+ 	repoRoot := repositoryRoot(t)
+diff --git a/internal/configuration/crypto/content/configuration.go b/internal/configuration/crypto/content/configuration.go
+index 9cf56065..6ceee4e2 100644
+--- a/internal/configuration/crypto/content/configuration.go
++++ b/internal/configuration/crypto/content/configuration.go
+@@ -25,8 +25,8 @@ type cryptoConfiguration struct{ services Services }
+ 
+ func (cryptoConfiguration) Name() string { return CryptoName }
+ 
+-// APIVersion: the crypto configuration is built for the platform API 3.1.
+-func (cryptoConfiguration) APIVersion() string { return "3.1.0" }
++// APIVersion declares the platform SDK version used by the crypto configuration.
++func (cryptoConfiguration) APIVersion() string { return "4.0.0" }
+ 
+ func (c cryptoConfiguration) Register(reg *v1.FactoryRegistry) { register(reg, c.services) }
+ 
+diff --git a/internal/configuration/crypto/content/configuration_test.go b/internal/configuration/crypto/content/configuration_test.go
+index c03a1236..327aca6d 100644
+--- a/internal/configuration/crypto/content/configuration_test.go
++++ b/internal/configuration/crypto/content/configuration_test.go
+@@ -3,11 +3,15 @@ package content_test
+ import (
+ 	"testing"
+ 
++	"github.com/stretchr/testify/require"
++
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+ )
+ 
+ func TestCryptoKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+-	sdktest.Check(t, content.Crypto(content.Services{}))
++	cfg := content.Crypto(content.Services{})
++	require.Equal(t, "4.0.0", cfg.APIVersion())
++	sdktest.Check(t, cfg)
+ }
+diff --git a/internal/configuration/crypto/domain/documents/crypto_sweep/model.go b/internal/configuration/crypto/domain/documents/crypto_sweep/model.go
+index fb6d4063..58f575f4 100644
+--- a/internal/configuration/crypto/domain/documents/crypto_sweep/model.go
++++ b/internal/configuration/crypto/domain/documents/crypto_sweep/model.go
+@@ -172,8 +172,6 @@ func (s *CryptoSweep) GenerateCryptoPlatformCostMovements(ctx context.Context) (
+ 	return movements, nil
+ }
+ 
+-func (s *CryptoSweep) GetLineCount() int { return len(s.Lines) }
+-
+ // Chain-owned financial effects may only be reversed by a compensating event.
+ func (s *CryptoSweep) CanUnpost(context.Context) error {
+ 	return apperror.NewConflict("crypto sweep cannot be unposted; create a compensating adjustment")
+@@ -183,4 +181,3 @@ func (s *CryptoSweep) CanUnpost(context.Context) error {
+ var _ posting.Postable = (*CryptoSweep)(nil)
+ var _ posting.UnpostGuard = (*CryptoSweep)(nil)
+ var _ cryptoposting.CryptoPlatformCostMovementSource = (*CryptoSweep)(nil)
+-var _ posting.LineCounter = (*CryptoSweep)(nil)
+diff --git a/internal/configuration/crypto/domain/registers/crypto_merchant_balance/service.go b/internal/configuration/crypto/domain/registers/crypto_merchant_balance/service.go
+index 95c2273f..d2274bff 100644
+--- a/internal/configuration/crypto/domain/registers/crypto_merchant_balance/service.go
++++ b/internal/configuration/crypto/domain/registers/crypto_merchant_balance/service.go
+@@ -1,5 +1,5 @@
+ // Package crypto_merchant_balance provides the crypto merchant balance accumulation register.
+-// Tracks platform debt to merchants per token (analogue of reg_settlement for crypto).
++// Tracks platform debt to merchants per token.
+ // Receipt = platform owes more to merchant (payment received).
+ // Expense = platform paid merchant (withdrawal processed).
+ package crypto_merchant_balance
+diff --git a/internal/configuration/none/none_test.go b/internal/configuration/none/none_test.go
+index 707f73c2..826eeece 100644
+--- a/internal/configuration/none/none_test.go
++++ b/internal/configuration/none/none_test.go
+@@ -16,7 +16,9 @@ import (
+ 
+ func TestKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+-	configurationtest.Check(t, none.New())
++	cfg := none.New()
++	require.Equal(t, "4.0.0", cfg.APIVersion())
++	configurationtest.Check(t, cfg)
+ }
+ 
+ // The empty configuration adds nothing: the assembled application has the
+diff --git a/internal/configuration/stack_test.go b/internal/configuration/stack_test.go
+index 569c0a13..5fb32b16 100644
+--- a/internal/configuration/stack_test.go
++++ b/internal/configuration/stack_test.go
+@@ -12,6 +12,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+ 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk"
+ )
+ 
+ // layer is a configuration of a stack under test: none's behaviour with its
+@@ -20,14 +21,16 @@ type layer struct {
+ 	configuration.Configuration
+ 	name       string
+ 	version    string
++	apiVersion string
+ 	migrations fs.FS
+ 	log        *[]string
+ 	modules    []posting.Module
+ }
+ 
+-func (l layer) Name() string      { return l.name }
+-func (l layer) Version() string   { return l.version }
+-func (l layer) Migrations() fs.FS { return l.migrations }
++func (l layer) Name() string       { return l.name }
++func (l layer) Version() string    { return l.version }
++func (l layer) APIVersion() string { return l.apiVersion }
++func (l layer) Migrations() fs.FS  { return l.migrations }
+ func (l layer) Register(*v1.FactoryRegistry) {
+ 	*l.log = append(*l.log, l.name)
+ }
+@@ -53,8 +56,8 @@ func migrations(highest string) fs.FS {
+ }
+ 
+ func stack(log *[]string) (layer, addOn) {
+-	base := layer{Configuration: none.New(), name: "store", version: "1.4.0", migrations: migrations("00003"), log: log}
+-	shop := addOn{layer: layer{Configuration: none.New(), name: "shop", log: log}, base: base, baseVersion: "1.2.0"}
++	base := layer{Configuration: none.New(), name: "store", version: "1.4.0", apiVersion: sdk.APIVersion, migrations: migrations("00003"), log: log}
++	shop := addOn{layer: layer{Configuration: none.New(), name: "shop", apiVersion: sdk.APIVersion, log: log}, base: base, baseVersion: "1.2.0"}
+ 	return base, shop
+ }
+ 
+@@ -86,7 +89,7 @@ func TestAnAddOnIsAssembledOnItsBase(t *testing.T) {
+ func TestAnAddOnRunsOnlyOnACompatibleBase(t *testing.T) {
+ 	t.Parallel()
+ 	var log []string
+-	_, shop := stack(&log)
++	base, shop := stack(&log)
+ 	require.NoError(t, configuration.CheckStack(shop))
+ 
+ 	for name, broken := range map[string]func(*addOn){
+@@ -103,6 +106,38 @@ func TestAnAddOnRunsOnlyOnACompatibleBase(t *testing.T) {
+ 		_, err := configuration.Assemble(addOn)
+ 		require.Error(t, err, name)
+ 	}
++
++	tests := []struct {
++		name        string
++		baseVersion string
++		baseAPI     string
++		addOnAPI    string
++		wantError   string
++	}{
++		{name: "both layers are compatible", baseVersion: "2.0.0", baseAPI: "4.0.0", addOnAPI: "4.0.0"},
++		{name: "base on SDK 3", baseVersion: "2.0.0", baseAPI: "3.14.0", addOnAPI: "4.0.0",
++			wantError: "configuration store: the platform serves API 4.0.0, the configuration needs 3.14.0"},
++		{name: "add-on on SDK 3", baseVersion: "2.0.0", baseAPI: "4.0.0", addOnAPI: "3.14.0",
++			wantError: "configuration shop: the platform serves API 4.0.0, the configuration needs 3.14.0"},
++		{name: "add-on for base 2 on base 1", baseVersion: "1.4.0", baseAPI: "4.0.0", addOnAPI: "4.0.0",
++			wantError: "version 1.4.0 cannot run what was built for 2.0.0"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			base, shop := base, shop
++			base.version = tt.baseVersion
++			base.apiVersion = tt.baseAPI
++			shop.base = base
++			shop.baseVersion = "2.0.0"
++			shop.apiVersion = tt.addOnAPI
++			err := configuration.CheckStack(shop)
++			if tt.wantError == "" {
++				require.NoError(t, err)
++			} else {
++				require.ErrorContains(t, err, tt.wantError)
++			}
++		})
++	}
+ }
+ 
+ func TestTheServerPartsOfTheLayersAreMerged(t *testing.T) {
+diff --git a/internal/core/entity/register.go b/internal/core/entity/register.go
+index 1e994601..54c50581 100644
+--- a/internal/core/entity/register.go
++++ b/internal/core/entity/register.go
+@@ -6,7 +6,6 @@ import (
+ 	"time"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/core/types"
+ )
+ 
+ // RecordType defines movement direction for accumulation registers.
+@@ -84,68 +83,6 @@ func (m *MovementBase) SetRecordingMetadata(lineID id.ID, at time.Time) {
+ 	}
+ }
+ 
+-// ---------------------------------------------------------------------------
+-// Settlement accumulation register (Settlements Register)
+-// ---------------------------------------------------------------------------
+-
+-// SettlementMovement represents a movement in the settlement accumulation register.
+-// Tracks monetary amounts for counterparty settlements (receivables/payables).
+-type SettlementMovement struct {
+-	MovementBase
+-
+-	// Dimensions
+-	CounterpartyID id.ID  `db:"counterparty_id" json:"counterpartyId"`
+-	ContractID     *id.ID `db:"contract_id" json:"contractId"`
+-	CurrencyID     id.ID  `db:"currency_id" json:"currencyId"`
+-
+-	// Resources
+-	Amount types.MinorUnits `db:"amount" json:"amount"`
+-}
+-
+-// NewSettlementMovement creates a new settlement movement.
+-func NewSettlementMovement(
+-	recorderID id.ID,
+-	recorderType string,
+-	recorderVersion int,
+-	period time.Time,
+-	recordType RecordType,
+-	counterpartyID id.ID,
+-	contractID *id.ID,
+-	currencyID id.ID,
+-	amount types.MinorUnits,
+-) SettlementMovement {
+-	return SettlementMovement{
+-		MovementBase:   NewMovementBase(recorderID, recorderType, recorderVersion, period, recordType),
+-		CounterpartyID: counterpartyID,
+-		ContractID:     contractID,
+-		CurrencyID:     currencyID,
+-		Amount:         amount,
+-	}
+-}
+-
+-// SignedAmount returns amount with sign based on record type.
+-func (m *SettlementMovement) SignedAmount() types.MinorUnits {
+-	if m.RecordType == RecordTypeExpense {
+-		return m.Amount.Neg()
+-	}
+-	return m.Amount
+-}
+-
+-// SettlementBalance represents current balance in the settlement register.
+-type SettlementBalance struct {
+-	// Dimensions
+-	CounterpartyID id.ID  `db:"counterparty_id" json:"counterpartyId"`
+-	ContractID     *id.ID `db:"contract_id" json:"contractId"`
+-	CurrencyID     id.ID  `db:"currency_id" json:"currencyId"`
+-
+-	// Balances
+-	Amount types.MinorUnits `db:"amount" json:"amount"`
+-
+-	// Metadata
+-	LastMovementAt time.Time `db:"last_movement_at" json:"lastMovementAt"`
+-	UpdatedAt      time.Time `db:"updated_at" json:"updatedAt"`
+-}
+-
+ // ---------------------------------------------------------------------------
+ // Generic Document Movements (Cross-Register Abstraction)
+ // ---------------------------------------------------------------------------
+diff --git a/internal/domain/posting/engine.go b/internal/domain/posting/engine.go
+index 7ec9e987..bb8dc61a 100644
+--- a/internal/domain/posting/engine.go
++++ b/internal/domain/posting/engine.go
+@@ -7,7 +7,6 @@ import (
+ 	"fmt"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+-	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+@@ -55,42 +54,17 @@ type UnpostGuard interface {
+ 
+ // MovementSet contains all register movements generated by a document.
+ type MovementSet struct {
+-	SettlementMovements []entity.SettlementMovement
+-
+-	// Extensions holds movements for custom register types added by client extensions.
+-	// Key: register name (e.g., "production"), Value: typed movement slice.
+-	// Custom RegisterVisitor implementations write here; custom RegisterRecorder reads.
++	// Extensions holds movements for every register, keyed by register name.
++	// RegisterVisitor implementations write here and RegisterRecorder implementations read.
+ 	Extensions map[string]any
+ }
+ 
+-// LineCounter is an optional interface for Postable documents
+-// that can report their line count for pre-allocation hints.
+-type LineCounter interface {
+-	GetLineCount() int
+-}
+-
+ // NewMovementSet creates an empty movement set.
+ func NewMovementSet() *MovementSet {
+ 	return &MovementSet{}
+ }
+ 
+-// NewMovementSetWithCapacity creates a movement set with pre-allocated slices.
+-// Reduces allocations for documents with many lines (avoids repeated growslice).
+-func NewMovementSetWithCapacity(lineCount int) *MovementSet {
+-	if lineCount <= 0 {
+-		return &MovementSet{}
+-	}
+-	return &MovementSet{
+-		SettlementMovements: make([]entity.SettlementMovement, 0, lineCount),
+-	}
+-}
+-
+-// AddSettlement adds a settlement movement.
+-func (m *MovementSet) AddSettlement(movement entity.SettlementMovement) {
+-	m.SettlementMovements = append(m.SettlementMovements, movement)
+-}
+-
+-// SetExtension stores custom register movements in the extension map.
++// SetExtension stores a register's movements in the extension map.
+ func (m *MovementSet) SetExtension(name string, data any) {
+ 	if m.Extensions == nil {
+ 		m.Extensions = make(map[string]any)
+@@ -98,7 +72,7 @@ func (m *MovementSet) SetExtension(name string, data any) {
+ 	m.Extensions[name] = data
+ }
+ 
+-// GetExtension retrieves custom register movements by name.
++// GetExtension retrieves a register's movements by name.
+ func (m *MovementSet) GetExtension(name string) (any, bool) {
+ 	if m.Extensions == nil {
+ 		return nil, false
+@@ -109,13 +83,7 @@ func (m *MovementSet) GetExtension(name string) (any, bool) {
+ 
+ // IsEmpty returns true if no movements were generated.
+ func (m *MovementSet) IsEmpty() bool {
+-	return len(m.SettlementMovements) == 0 &&
+-		len(m.Extensions) == 0
+-}
+-
+-// TotalCount returns total number of movements.
+-func (m *MovementSet) TotalCount() int {
+-	return len(m.SettlementMovements)
++	return len(m.Extensions) == 0
+ }
+ 
+ // Engine orchestrates document posting operations.
+@@ -155,20 +123,12 @@ type MovementPreparationHook func(context.Context, Postable, *MovementSet) error
+ // NewEngine creates a new posting engine.
+ // In Database-per-Tenant, TxManager is obtained from context.
+ // docLocker is optional — pass nil to skip advisory locking (e.g. in tests).
+-// recorders define which registers the engine writes to (use DefaultRecorders for built-in).
+-//
+-// Example:
+-//
+-//	recorders := posting.DefaultRecorders(settlementSvc)
+-//	engine := posting.NewEngine(docLocker, recorders...)
++// Optional recorders can be supplied here or installed with their visitors later.
+ func NewEngine(docLocker DocumentLocker, recorders ...RegisterRecorder) *Engine {
+-	e := &Engine{
++	return &Engine{
+ 		recorders: recorders,
+ 		docLocker: docLocker,
+ 	}
+-	// Register built-in visitors
+-	e.visitors = append(e.visitors, &SettlementVisitor{})
+-	return e
+ }
+ 
+ // AddVisitor registers an additional register visitor.
+@@ -415,14 +375,8 @@ func (e *Engine) Unpost(ctx context.Context, doc Postable, updateDoc func(contex
+ }
+ 
+ // collectMovements iterates all registered visitors to collect register movements.
+-// Uses LineCounter interface for pre-allocation when available.
+ func (e *Engine) collectMovements(ctx context.Context, doc Postable) (*MovementSet, error) {
+-	var set *MovementSet
+-	if lc, ok := doc.(LineCounter); ok {
+-		set = NewMovementSetWithCapacity(lc.GetLineCount())
+-	} else {
+-		set = NewMovementSet()
+-	}
++	set := NewMovementSet()
+ 	for _, v := range e.visitors {
+ 		if err := v.CollectMovements(ctx, doc, set); err != nil {
+ 			return nil, fmt.Errorf("visitor %s: %w", v.Name(), err)
+diff --git a/internal/domain/posting/engine_test.go b/internal/domain/posting/engine_test.go
+new file mode 100644
+index 00000000..2d4a1f35
+--- /dev/null
++++ b/internal/domain/posting/engine_test.go
+@@ -0,0 +1,111 @@
++package posting
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++)
++
++func TestNewEngineHasNoBuiltInRegisters(t *testing.T) {
++	tests := []struct {
++		name         string
++		giveRegister bool
++	}{
++		{name: "without registers"},
++		{name: "with an installed register", giveRegister: true},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			ctx := tenant.WithTxManager(t.Context(), postingTestTxManager{})
++			doc := &postingTestDocument{entity.NewDocument()}
++			engine := NewEngine(nil)
++			require.Empty(t, engine.visitors)
++			require.Empty(t, engine.recorders)
++
++			register := &postingTestRegister{}
++			if tt.giveRegister {
++				engine.AddVisitor(register)
++				engine.AddRecorder(register)
++			}
++			var collectedVersions []int
++			engine.PrepareMovementsInTransaction(func(_ context.Context, doc Postable, set *MovementSet) error {
++				nextVersion := doc.GetPostedVersion() + 1
++				if tt.giveRegister {
++					require.False(t, set.IsEmpty())
++					require.Equal(t, map[string]any{register.Name(): []int{nextVersion}}, set.Extensions)
++				} else {
++					require.True(t, set.IsEmpty())
++				}
++				collectedVersions = append(collectedVersions, nextVersion)
++				return nil
++			})
++
++			persist := func(context.Context) error { return nil }
++			require.NoError(t, engine.Post(ctx, doc, persist))
++			require.True(t, doc.IsPosted())
++			require.Equal(t, 1, doc.GetPostedVersion())
++			require.NoError(t, engine.Post(ctx, doc, persist))
++			require.True(t, doc.IsPosted())
++			require.Equal(t, 2, doc.GetPostedVersion())
++			require.NoError(t, engine.Unpost(ctx, doc, persist))
++			require.False(t, doc.IsPosted())
++			require.Equal(t, 2, doc.GetPostedVersion())
++			require.Equal(t, []int{1, 2}, collectedVersions)
++
++			if tt.giveRegister {
++				require.Equal(t, []registerCall{
++					{operation: "record", movements: []int{1}},
++					{operation: "reverse", documentID: doc.GetID(), version: 2},
++					{operation: "record", movements: []int{2}},
++					{operation: "reverse", documentID: doc.GetID(), version: 3},
++				}, register.calls)
++			} else {
++				require.Empty(t, register.calls)
++			}
++		})
++	}
++}
++
++type postingTestTxManager struct{}
++
++func (postingTestTxManager) RunInTransaction(ctx context.Context, fn func(context.Context) error) error {
++	return fn(ctx)
++}
++
++type postingTestDocument struct{ entity.Document }
++
++func (*postingTestDocument) GetDocumentType() string { return "PostingTestDocument" }
++
++type registerCall struct {
++	operation  string
++	movements  any
++	documentID id.ID
++	version    int
++}
++
++type postingTestRegister struct {
++	calls []registerCall
++}
++
++func (*postingTestRegister) Name() string { return "test_register" }
++
++func (r *postingTestRegister) CollectMovements(_ context.Context, doc Postable, set *MovementSet) error {
++	set.SetExtension(r.Name(), []int{doc.GetPostedVersion() + 1})
++	return nil
++}
++
++func (r *postingTestRegister) RecordFromSet(_ context.Context, set *MovementSet) error {
++	movements, _ := set.GetExtension(r.Name())
++	r.calls = append(r.calls, registerCall{operation: "record", movements: movements})
++	return nil
++}
++
++func (r *postingTestRegister) ReverseMovements(_ context.Context, recorderID id.ID, beforeVersion int) error {
++	r.calls = append(r.calls, registerCall{operation: "reverse", documentID: recorderID, version: beforeVersion})
++	return nil
++}
+diff --git a/internal/domain/posting/recorder.go b/internal/domain/posting/recorder.go
+index 69a4da3b..a3b131c3 100644
+--- a/internal/domain/posting/recorder.go
++++ b/internal/domain/posting/recorder.go
+@@ -7,17 +7,12 @@ import (
+ 	"context"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/domain/registers/settlement"
+ )
+ 
+ // RegisterRecorder handles recording and reversal of movements for one register type.
+-// Each register (settlement, custom) implements this interface.
+-//
+-// Adding a new register:
+-//  1. Create movement entity, repo, service in internal/domain/registers/<name>/
+-//  2. Create a Visitor that collects movements into MovementSet.Extensions["<name>"]
+-//  3. Implement RegisterRecorder that reads from Extensions and delegates to service.
+-//  4. Pass to Engine via NewEngine(docLocker, recorders...) or Engine.AddRecorder().
++// Declarative registers supply their recorders when installed. For a custom
++// register, a Module installs a visitor that writes to MovementSet.Extensions
++// and a recorder that reads those movements and writes them to the register.
+ type RegisterRecorder interface {
+ 	// Name returns the register name for logging/debugging.
+ 	Name() string
+@@ -60,43 +55,3 @@ type PostingController interface {
+ 
+ // PostingCheck checks the outcome of a posting; a nil check checks nothing.
+ type PostingCheck func(ctx context.Context) error
+-
+-// ---------------------------------------------------------------------------
+-// Built-in recorders (adapters over existing register services)
+-// ---------------------------------------------------------------------------
+-
+-// SettlementRecorder adapts settlement.Service into a RegisterRecorder.
+-type SettlementRecorder struct {
+-	service *settlement.Service
+-}
+-
+-// NewSettlementRecorder creates a new SettlementRecorder.
+-func NewSettlementRecorder(s *settlement.Service) *SettlementRecorder {
+-	return &SettlementRecorder{service: s}
+-}
+-
+-func (r *SettlementRecorder) Name() string { return "settlement" }
+-
+-func (r *SettlementRecorder) RecordFromSet(ctx context.Context, set *MovementSet) error {
+-	if len(set.SettlementMovements) == 0 {
+-		return nil
+-	}
+-	return r.service.RecordMovements(ctx, set.SettlementMovements)
+-}
+-
+-func (r *SettlementRecorder) ReverseMovements(ctx context.Context, recorderID id.ID, beforeVersion int) error {
+-	return r.service.ReverseMovements(ctx, recorderID, beforeVersion)
+-}
+-
+-// DefaultRecorders returns the built-in register recorders for settlement.
+-// Use this when constructing the default Engine:
+-//
+-//	recorders := posting.DefaultRecorders(settlementService)
+-//	engine := posting.NewEngine(docLocker, recorders...)
+-func DefaultRecorders(
+-	settlementService *settlement.Service,
+-) []RegisterRecorder {
+-	return []RegisterRecorder{
+-		NewSettlementRecorder(settlementService),
+-	}
+-}
+diff --git a/internal/domain/posting/visitor.go b/internal/domain/posting/visitor.go
+index 8388f823..a4402133 100644
+--- a/internal/domain/posting/visitor.go
++++ b/internal/domain/posting/visitor.go
+@@ -1,19 +1,14 @@
+ package posting
+ 
+-import (
+-	"context"
+-	"fmt"
+-
+-	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+-)
++import "context"
+ 
+ // RegisterVisitor examines a Postable document and collects register-specific movements.
+ // Each register type provides its own visitor; configuration-specific
+ // registers keep their visitors next to the register, outside this package.
+ //
+ // The Engine iterates all registered visitors during posting.
+-// Adding a new register = create a new source interface + visitor implementation,
+-// then register it via Engine.AddVisitor(). No existing document changes needed.
++// Declarative registers supply their own visitors. A Module can install a
++// custom visitor with Engine.AddVisitor.
+ type RegisterVisitor interface {
+ 	// Name returns the register name for logging/debugging.
+ 	Name() string
+@@ -23,36 +18,3 @@ type RegisterVisitor interface {
+ 	// the visitor must return nil (skip silently).
+ 	CollectMovements(ctx context.Context, doc Postable, set *MovementSet) error
+ }
+-
+-// ---------------------------------------------------------------------------
+-// Settlement register visitor
+-// ---------------------------------------------------------------------------
+-
+-// SettlementMovementSource is implemented by documents that generate settlement movements.
+-// Documents opt-in to the settlement register by implementing this interface.
+-type SettlementMovementSource interface {
+-	GenerateSettlementMovements(ctx context.Context) ([]entity.SettlementMovement, error)
+-}
+-
+-// SettlementVisitor collects settlement register movements from documents
+-// that implement SettlementMovementSource.
+-type SettlementVisitor struct{}
+-
+-// Name implements RegisterVisitor.
+-func (v *SettlementVisitor) Name() string { return "settlement" }
+-
+-// CollectMovements implements RegisterVisitor.
+-func (v *SettlementVisitor) CollectMovements(ctx context.Context, doc Postable, set *MovementSet) error {
+-	src, ok := doc.(SettlementMovementSource)
+-	if !ok {
+-		return nil
+-	}
+-
+-	movements, err := src.GenerateSettlementMovements(ctx)
+-	if err != nil {
+-		return fmt.Errorf("generate settlement movements: %w", err)
+-	}
+-
+-	set.SettlementMovements = append(set.SettlementMovements, movements...)
+-	return nil
+-}
+diff --git a/internal/domain/registers/settlement/repository.go b/internal/domain/registers/settlement/repository.go
+deleted file mode 100644
+index 71b79bf2..00000000
+--- a/internal/domain/registers/settlement/repository.go
++++ /dev/null
+@@ -1,31 +0,0 @@
+-// Package settlement provides the settlement accumulation register.
+-package settlement
+-
+-import (
+-	"context"
+-
+-	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-)
+-
+-// Repository defines operations for the settlement register.
+-type Repository interface {
+-	// Movement operations
+-
+-	// CreateMovements batch inserts movements (used during posting)
+-	CreateMovements(ctx context.Context, movements []entity.SettlementMovement) error
+-
+-	// DeleteMovementsByRecorder removes all movements for a document version
+-	DeleteMovementsByRecorder(ctx context.Context, recorderID id.ID, beforeVersion int) error
+-
+-	// GetMovementsByRecorder retrieves all movements for a document
+-	GetMovementsByRecorder(ctx context.Context, recorderID id.ID) ([]entity.SettlementMovement, error)
+-
+-	// Balance operations
+-
+-	// GetBalance returns current balance for counterparty+contract+currency
+-	GetBalance(ctx context.Context, counterpartyID id.ID, contractID *id.ID, currencyID id.ID) (entity.SettlementBalance, error)
+-
+-	// GetBalancesByCounterparty returns all non-zero balances for a counterparty
+-	GetBalancesByCounterparty(ctx context.Context, counterpartyID id.ID) ([]entity.SettlementBalance, error)
+-}
+diff --git a/internal/domain/registers/settlement/service.go b/internal/domain/registers/settlement/service.go
+deleted file mode 100644
+index 3eeb6bad..00000000
+--- a/internal/domain/registers/settlement/service.go
++++ /dev/null
+@@ -1,117 +0,0 @@
+-// Package settlement provides the settlement accumulation register service.
+-package settlement
+-
+-import (
+-	"context"
+-	"fmt"
+-
+-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+-	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/pkg/logger"
+-)
+-
+-// Service provides business operations for the settlement register.
+-type Service struct {
+-	repo Repository
+-}
+-
+-// NewService creates a new settlement register service.
+-func NewService(repo Repository) *Service {
+-	return &Service{repo: repo}
+-}
+-
+-// RecordMovements records settlement movements from a document posting.
+-func (s *Service) RecordMovements(ctx context.Context, movements []entity.SettlementMovement) error {
+-	if len(movements) == 0 {
+-		return nil
+-	}
+-
+-	for i, m := range movements {
+-		if !m.Amount.IsPositive() {
+-			return apperror.NewValidation(fmt.Sprintf("settlement movement %d: amount must be positive", i))
+-		}
+-		if id.IsNil(m.RecorderID) {
+-			return apperror.NewValidation(fmt.Sprintf("settlement movement %d: recorder_id is required", i))
+-		}
+-	}
+-
+-	if err := s.repo.CreateMovements(ctx, movements); err != nil {
+-		return fmt.Errorf("create settlement movements: %w", err)
+-	}
+-
+-	logger.Info(ctx, "recorded settlement movements",
+-		"count", len(movements),
+-		"recorder_id", movements[0].RecorderID,
+-	)
+-
+-	return nil
+-}
+-
+-// ReverseMovements removes movements for a document (used during unposting).
+-func (s *Service) ReverseMovements(ctx context.Context, recorderID id.ID, beforeVersion int) error {
+-	if err := s.repo.DeleteMovementsByRecorder(ctx, recorderID, beforeVersion); err != nil {
+-		return fmt.Errorf("delete settlement movements: %w", err)
+-	}
+-
+-	logger.Info(ctx, "reversed settlement movements",
+-		"recorder_id", recorderID,
+-		"before_version", beforeVersion,
+-	)
+-
+-	return nil
+-}
+-
+-// ---------------------------------------------------------------------------
+-// Implementation of entity.MovementProvider
+-// ---------------------------------------------------------------------------
+-
+-func (s *Service) RegisterName() string {
+-	return "Взаиморасчеты с контрагентами"
+-}
+-
+-func (s *Service) GetDocumentMovements(ctx context.Context, recorderID id.ID) ([]entity.DocumentMovement, error) {
+-	movements, err := s.repo.GetMovementsByRecorder(ctx, recorderID)
+-	if err != nil {
+-		return nil, fmt.Errorf("get settlement movements: %w", err)
+-	}
+-
+-	columns := []entity.MovementColumnDef{
+-		{Key: "counterparty", PolicyField: "counterparty_id", Label: "Контрагент", Type: "ref", RefEntity: "Counterparty"},
+-		{Key: "currency", PolicyField: "currency_id", Label: "Валюта", Type: "ref", RefEntity: "Currency"},
+-		{Key: "amount", PolicyField: "amount", Label: "Сумма", Type: "amount", CurrencyRef: "currency"},
+-	}
+-	// Add contract column only if any movement has a contract
+-	hasContract := false
+-	for _, m := range movements {
+-		if m.ContractID != nil {
+-			hasContract = true
+-			break
+-		}
+-	}
+-	if hasContract {
+-		columns = append(columns, entity.MovementColumnDef{Key: "contract", PolicyField: "contract_id", Label: "Договор", Type: "ref", RefEntity: "Contract"})
+-	}
+-
+-	result := make([]entity.DocumentMovement, 0, len(movements))
+-	for _, m := range movements {
+-		data := map[string]any{
+-			"counterparty": entity.MovementRefValue{ID: m.CounterpartyID.String(), Name: m.CounterpartyID.String()},
+-			"currency":     entity.MovementRefValue{ID: m.CurrencyID.String(), Name: m.CurrencyID.String()},
+-			"amount":       m.Amount, // Preserve the monetary type for the HTTP codec.
+-		}
+-		if m.ContractID != nil {
+-			data["contract"] = entity.MovementRefValue{ID: m.ContractID.String(), Name: m.ContractID.String()}
+-		}
+-
+-		result = append(result, entity.DocumentMovement{PolicyEntity: "settlement",
+-			RegisterName: s.RegisterName(),
+-			RecordType:   string(m.RecordType),
+-			Period:       m.Period,
+-			Columns:      columns,
+-			Data:         data,
+-		})
+-	}
+-
+-	return result, nil
+-}
+diff --git a/internal/infrastructure/http/extension/route_contract.go b/internal/infrastructure/http/extension/route_contract.go
+index ce1c79ac..73ca711b 100644
+--- a/internal/infrastructure/http/extension/route_contract.go
++++ b/internal/infrastructure/http/extension/route_contract.go
+@@ -6,7 +6,7 @@ import "github.com/gin-gonic/gin"
+ // the standard CRUD pattern (registers, reports). Each registration builds its
+ // handler and registers its own routes on the provided gin.RouterGroup.
+ type RouteRegistration interface {
+-	// RoutePrefix returns the URL path segment, e.g. "settlement".
++	// RoutePrefix returns the register's URL path segment.
+ 	RoutePrefix() string
+ 	// RegisterRoutes builds the handler and mounts routes on the group.
+ 	// The cfg parameter provides access to shared services (tenant manager, etc.).
+diff --git a/internal/infrastructure/http/v1/factory_registry.go b/internal/infrastructure/http/v1/factory_registry.go
+index bfadd5e6..22b5ad5d 100644
+--- a/internal/infrastructure/http/v1/factory_registry.go
++++ b/internal/infrastructure/http/v1/factory_registry.go
+@@ -23,7 +23,7 @@ import (
+ // the standard CRUD pattern (registers, reports). Each registration builds its
+ // handler and registers its own routes on the provided gin.RouterGroup.
+ type RouteRegistration interface {
+-	// RoutePrefix returns the URL path segment, e.g. "settlement".
++	// RoutePrefix returns the register's URL path segment.
+ 	RoutePrefix() string
+ 	// RegisterRoutes builds the handler and mounts routes on the group.
+ 	RegisterRoutes(group *gin.RouterGroup, cfg RouterConfig)
+diff --git a/internal/infrastructure/http/v1/router.go b/internal/infrastructure/http/v1/router.go
+index 63cb622d..fa0f6c0e 100644
+--- a/internal/infrastructure/http/v1/router.go
++++ b/internal/infrastructure/http/v1/router.go
+@@ -79,7 +79,7 @@ type RouterConfig struct {
+ 	Registry *FactoryRegistry
+ 
+ 	// PostingEngine is the document posting engine (optional).
+-	// If nil, a default engine with built-in recorders (settlement) is created.
++	// If nil, the router creates an engine with document locking.
+ 	// Inject a custom engine to add new register types or wrap with logging/metrics.
+ 	PostingEngine *posting.Engine
+ 
+diff --git a/internal/infrastructure/http/v1/routes_documents.go b/internal/infrastructure/http/v1/routes_documents.go
+index 67d21ffa..d822d759 100644
+--- a/internal/infrastructure/http/v1/routes_documents.go
++++ b/internal/infrastructure/http/v1/routes_documents.go
+@@ -1,7 +1,6 @@
+ package v1
+ 
+ import (
+-	printadapter "github.com/alex-bogatiuk/metapus/internal/infrastructure/printing"
+ 	"github.com/gin-gonic/gin"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+@@ -11,13 +10,12 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
+-	"github.com/alex-bogatiuk/metapus/internal/domain/registers/settlement"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/variants"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	printadapter "github.com/alex-bogatiuk/metapus/internal/infrastructure/printing"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ 	"github.com/alex-bogatiuk/metapus/internal/platform"
+ )
+@@ -28,22 +26,18 @@ import (
+ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry, reg *metadata.Registry, eventWriter eventlog.Writer) {
+ 	docsGroup := rg.Group("/document")
+ 
+-	settlementRepo := register_repo.NewSettlementRepo()
+-	settlementSvc := settlement.NewService(settlementRepo)
+-
+ 	// Use injected PostingEngine or create default
+ 	postingEngine := cfg.PostingEngine
+ 	if postingEngine == nil {
+ 		docLocker := postgres.NewDocLocker()
+-		recorders := posting.DefaultRecorders(settlementSvc)
+-		postingEngine = posting.NewEngine(docLocker, recorders...)
++		postingEngine = posting.NewEngine(docLocker)
+ 	}
+ 	// Sequences of documents (entity.SequenceRule) lock before a posting
+ 	// reads anything.
+ 	postingEngine.AddRecorder(postgres.NewSequenceLocker())
+ 
+ 	// Configuration registers extend the engine and expose their movements.
+-	movementProviders := []entity.MovementProvider{settlementSvc}
++	var movementProviders []entity.MovementProvider
+ 	for _, module := range cfg.PostingModules {
+ 		movementProviders = append(movementProviders, module.InstallPosting(postingEngine)...)
+ 	}
+diff --git a/internal/infrastructure/http/v1/routes_documents_test.go b/internal/infrastructure/http/v1/routes_documents_test.go
+new file mode 100644
+index 00000000..1d9d1c37
+--- /dev/null
++++ b/internal/infrastructure/http/v1/routes_documents_test.go
+@@ -0,0 +1,81 @@
++package v1
++
++import (
++	"context"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++func TestDocumentRoutesBuildTheDefaultEngine(t *testing.T) {
++	first := &movementProviderProbe{name: "first"}
++	second := &movementProviderProbe{name: "second"}
++	tests := []struct {
++		name string
++		give []entity.MovementProvider
++	}{
++		{name: "without posting modules"},
++		{name: "with posting modules", give: []entity.MovementProvider{first, second}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			cfg := RouterConfig{}
++			var moduleEngines []*posting.Engine
++			for _, provider := range tt.give {
++				cfg.PostingModules = append(cfg.PostingModules, documentPostingModule(func(engine *posting.Engine) []entity.MovementProvider {
++					moduleEngines = append(moduleEngines, engine)
++					return []entity.MovementProvider{provider}
++				}))
++			}
++
++			registration := &documentDepsProbe{definitionDocument: definitionDocument{entity.Definition{
++				Kind: entity.DocumentKind, Key: "posting_probe", Name: "PostingProbe", Route: "posting-probes", Table: "doc_posting_probes",
++			}}}
++			registry := NewFactoryRegistry()
++			registry.RegisterDocument(registration)
++			registerDocumentRoutes(gin.New().Group("/"), cfg, registry, metadata.NewRegistry(), nil)
++
++			require.NotNil(t, registration.deps.PostingEngine)
++			require.Len(t, registration.deps.MovementProviders, len(tt.give))
++			require.Len(t, moduleEngines, len(tt.give))
++			for i, provider := range tt.give {
++				require.Same(t, provider, registration.deps.MovementProviders[i])
++				require.Same(t, registration.deps.PostingEngine, moduleEngines[i])
++			}
++		})
++	}
++}
++
++type documentDepsProbe struct {
++	definitionDocument
++	deps DocumentDeps
++}
++
++func (p *documentDepsProbe) Build(deps DocumentDeps) DocumentRouteHandler {
++	p.deps = deps
++	return nil
++}
++
++func (*documentDepsProbe) DocumentCapabilities() metadata.DocumentCapabilities {
++	return metadata.DocumentCapabilities{}
++}
++
++type documentPostingModule func(*posting.Engine) []entity.MovementProvider
++
++func (m documentPostingModule) InstallPosting(engine *posting.Engine) []entity.MovementProvider {
++	return m(engine)
++}
++
++type movementProviderProbe struct{ name string }
++
++func (p *movementProviderProbe) RegisterName() string { return p.name }
++
++func (*movementProviderProbe) GetDocumentMovements(context.Context, id.ID) ([]entity.DocumentMovement, error) {
++	return nil, nil
++}
+diff --git a/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go b/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go
+index a3c0d123..de02ef43 100644
+--- a/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go
++++ b/internal/infrastructure/storage/postgres/migration/crypto_contract_test.go
+@@ -213,8 +213,6 @@ func TestMigrationsDeclareFinalSchemaWithoutTransitionalDDL(t *testing.T) {
+ 			require.False(t, strings.HasPrefix(line, "UPDATE "), "%s: %s", file, line)
+ 		}
+ 	}
+-
+-	require.Contains(t, readMigrationSQL(t, "00004_settlement.sql"), "update_settlement_balance_on_insert")
+ }
+ 
+ func TestAddressReuseCooldownMigrationDefinesHistoryAndInbox(t *testing.T) {
+diff --git a/internal/infrastructure/storage/postgres/migration/history_integration_test.go b/internal/infrastructure/storage/postgres/migration/history_integration_test.go
+index fc741cbe..11922efd 100644
+--- a/internal/infrastructure/storage/postgres/migration/history_integration_test.go
++++ b/internal/infrastructure/storage/postgres/migration/history_integration_test.go
+@@ -67,6 +67,42 @@ func appliedVersions(t *testing.T, db *sql.DB, table string) []int64 {
+ 	return versions
+ }
+ 
++func TestFreshSchemaHasNoLegacySettlementRegister(t *testing.T) {
++	dsn := scratchDatabase(t)
++	result, err := Run(dsn, withCrypto(t))
++	require.NoError(t, err, result.Output)
++	require.Equal(t, version.ExpectedSchemaVersion, result.Schema.Version)
++	require.Equal(t, 10, result.Schema.Version)
++
++	db, err := sql.Open("pgx", dsn)
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = db.Close() })
++
++	var tables, functions, triggers bool
++	require.NoError(t, db.QueryRowContext(t.Context(), `
++		SELECT EXISTS (
++			SELECT 1 FROM pg_class
++			WHERE relnamespace = current_schema()::regnamespace
++			  AND relkind IN ('r', 'p')
++			  AND relname LIKE 'reg\_settlement\_%'
++		), EXISTS (
++			SELECT 1 FROM pg_proc
++			WHERE pronamespace = current_schema()::regnamespace
++			  AND proname IN ('update_settlement_balance_on_insert', 'update_settlement_balance_on_delete',
++			                  'recalculate_settlement_balance')
++		), EXISTS (
++			SELECT 1 FROM pg_trigger JOIN pg_class ON pg_class.oid = pg_trigger.tgrelid
++			WHERE relnamespace = current_schema()::regnamespace
++			  AND NOT tgisinternal
++			  AND tgname LIKE 'trg\_settlement\_%'
++		)
++	`).Scan(&tables, &functions, &triggers))
++	require.False(t, tables, "legacy settlement tables")
++	require.False(t, functions, "legacy settlement functions")
++	require.False(t, triggers, "legacy settlement triggers")
++	require.Equal(t, []int64{0, 1, 2, 3, 5, 6, 7, 8, 9, 10}, appliedVersions(t, db, PlatformVersionTable))
++}
++
+ // A database migrated while every tenant migration shared goose_db_version
+ // gets its history split once: the platform's, the configuration's and the
+ // extensions' versions move to their tables and nothing is applied twice.
+diff --git a/internal/infrastructure/storage/postgres/register_repo/base.go b/internal/infrastructure/storage/postgres/register_repo/base.go
+index 5cc063df..bd127932 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/base.go
++++ b/internal/infrastructure/storage/postgres/register_repo/base.go
+@@ -1,5 +1,5 @@
+ // Package register_repo provides PostgreSQL implementations for register repositories.
+-// BaseAccumulationRepo[T] provides generic CRUD operations shared across all accumulation registers.
++// BaseAccumulationRepo[T] provides shared movement insertion.
+ package register_repo
+ 
+ import (
+@@ -16,11 +16,7 @@ import (
+ // MovementRowMapper converts a typed movement into a flat row of values for COPY/INSERT.
+ type MovementRowMapper[T any] func(m T) []any
+ 
+-// BaseAccumulationRepo provides generic operations shared by all accumulation register repos:
+-// - CreateMovements (batch COPY)
+-// - DeleteMovementsByRecorder
+-// - GetMovementsByRecorder
+-//
++// BaseAccumulationRepo writes movements using batch COPY inside a transaction.
+ // Register-specific queries (balances, turnovers) remain in concrete repos.
+ type BaseAccumulationRepo[T any] struct {
+ 	movementsTable string
+@@ -84,25 +80,6 @@ func (r *BaseAccumulationRepo[T]) CreateMovements(ctx context.Context, movements
+ 	return nil
+ }
+ 
+-// DeleteMovementsByRecorder removes movements for a document version.
+-func (r *BaseAccumulationRepo[T]) DeleteMovementsByRecorder(ctx context.Context, recorderID id.ID, beforeVersion int) error {
+-	q := r.builder.Delete(r.movementsTable).
+-		Where(squirrel.Eq{"recorder_id": recorderID}).
+-		Where(squirrel.Lt{"recorder_version": beforeVersion})
+-
+-	sql, args, err := q.ToSql()
+-	if err != nil {
+-		return fmt.Errorf("build delete: %w", err)
+-	}
+-
+-	querier := r.getTxManager(ctx).GetQuerier(ctx)
+-	if _, err = querier.Exec(ctx, sql, args...); err != nil {
+-		return fmt.Errorf("delete movements: %w", err)
+-	}
+-
+-	return nil
+-}
+-
+ // getTxManager retrieves TxManager from context.
+ func (r *BaseAccumulationRepo[T]) getTxManager(ctx context.Context) *postgres.TxManager {
+ 	return postgres.MustGetTxManager(ctx)
+diff --git a/internal/infrastructure/storage/postgres/register_repo/settlement.go b/internal/infrastructure/storage/postgres/register_repo/settlement.go
+deleted file mode 100644
+index 26ac9a40..00000000
+--- a/internal/infrastructure/storage/postgres/register_repo/settlement.go
++++ /dev/null
+@@ -1,141 +0,0 @@
+-package register_repo
+-
+-import (
+-	"context"
+-	"fmt"
+-
+-	"github.com/Masterminds/squirrel"
+-	"github.com/georgysavva/scany/v2/pgxscan"
+-
+-	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/domain/registers/settlement"
+-)
+-
+-const (
+-	settlementMovementsTable = "reg_settlement_movements"
+-	settlementBalancesTable  = "reg_settlement_balances"
+-)
+-
+-// settlementMovementColumns defines column order for settlement movements.
+-var settlementMovementColumns = []string{
+-	"line_id", "recorder_id", "recorder_type", "recorder_version",
+-	"period", "record_type",
+-	"counterparty_id", "contract_id", "currency_id", "amount", "created_at",
+-}
+-
+-// settlementMovementRowMapper converts a SettlementMovement to a flat row.
+-func settlementMovementRowMapper(m entity.SettlementMovement) []any {
+-	return []any{
+-		m.LineID, m.RecorderID, m.RecorderType, m.RecorderVersion,
+-		m.Period, m.RecordType,
+-		m.CounterpartyID, m.ContractID, m.CurrencyID, m.Amount, m.CreatedAt,
+-	}
+-}
+-
+-// SettlementRepo implements settlement.Repository.
+-// Embeds BaseAccumulationRepo for generic CreateMovements/DeleteMovementsByRecorder.
+-type SettlementRepo struct {
+-	BaseAccumulationRepo[entity.SettlementMovement]
+-}
+-
+-// NewSettlementRepo creates a new settlement register repository.
+-func NewSettlementRepo() *SettlementRepo {
+-	return &SettlementRepo{
+-		BaseAccumulationRepo: NewBaseAccumulationRepo[entity.SettlementMovement](
+-			settlementMovementsTable,
+-			settlementMovementColumns,
+-			settlementMovementRowMapper,
+-		),
+-	}
+-}
+-
+-// GetMovementsByRecorder retrieves movements for a document.
+-func (r *SettlementRepo) GetMovementsByRecorder(ctx context.Context, recorderID id.ID) ([]entity.SettlementMovement, error) {
+-	q := r.Builder().Select(settlementMovementColumns...).
+-		From(settlementMovementsTable).
+-		Where(squirrel.Eq{"recorder_id": recorderID}).
+-		OrderBy("created_at")
+-
+-	sql, args, err := q.ToSql()
+-	if err != nil {
+-		return nil, fmt.Errorf("build query: %w", err)
+-	}
+-
+-	var movements []entity.SettlementMovement
+-	querier := r.GetTxManager(ctx).GetQuerier(ctx)
+-	if err := pgxscan.Select(ctx, querier, &movements, sql, args...); err != nil {
+-		return nil, fmt.Errorf("select settlement movements: %w", err)
+-	}
+-
+-	return movements, nil
+-}
+-
+-// GetBalance returns current balance for counterparty+contract+currency.
+-func (r *SettlementRepo) GetBalance(ctx context.Context, counterpartyID id.ID, contractID *id.ID, currencyID id.ID) (entity.SettlementBalance, error) {
+-	var balance entity.SettlementBalance
+-
+-	q := r.Builder().Select(
+-		"counterparty_id", "contract_id", "currency_id",
+-		"amount", "last_movement_at", "updated_at",
+-	).From(settlementBalancesTable).
+-		Where(squirrel.Eq{
+-			"counterparty_id": counterpartyID,
+-			"currency_id":     currencyID,
+-		})
+-
+-	if contractID != nil {
+-		q = q.Where(squirrel.Eq{"contract_id": *contractID})
+-	} else {
+-		q = q.Where("contract_id IS NULL")
+-	}
+-
+-	q = q.Limit(1)
+-
+-	sql, args, err := q.ToSql()
+-	if err != nil {
+-		return balance, fmt.Errorf("build query: %w", err)
+-	}
+-
+-	querier := r.GetTxManager(ctx).GetQuerier(ctx)
+-	if err := pgxscan.Get(ctx, querier, &balance, sql, args...); err != nil {
+-		if pgxscan.NotFound(err) {
+-			return entity.SettlementBalance{
+-				CounterpartyID: counterpartyID,
+-				ContractID:     contractID,
+-				CurrencyID:     currencyID,
+-				Amount:         0,
+-			}, nil
+-		}
+-		return balance, fmt.Errorf("get settlement balance: %w", err)
+-	}
+-
+-	return balance, nil
+-}
+-
+-// GetBalancesByCounterparty returns all non-zero balances for a counterparty.
+-func (r *SettlementRepo) GetBalancesByCounterparty(ctx context.Context, counterpartyID id.ID) ([]entity.SettlementBalance, error) {
+-	q := r.Builder().Select(
+-		"counterparty_id", "contract_id", "currency_id",
+-		"amount", "last_movement_at", "updated_at",
+-	).From(settlementBalancesTable).
+-		Where(squirrel.Eq{"counterparty_id": counterpartyID}).
+-		Where(squirrel.NotEq{"amount": int64(0)}).
+-		OrderBy("currency_id", "contract_id")
+-
+-	sql, args, err := q.ToSql()
+-	if err != nil {
+-		return nil, fmt.Errorf("build query: %w", err)
+-	}
+-
+-	var balances []entity.SettlementBalance
+-	querier := r.GetTxManager(ctx).GetQuerier(ctx)
+-	if err := pgxscan.Select(ctx, querier, &balances, sql, args...); err != nil {
+-		return nil, fmt.Errorf("select settlement balances: %w", err)
+-	}
+-
+-	return balances, nil
+-}
+-
+-// Ensure interface compliance.
+-var _ settlement.Repository = (*SettlementRepo)(nil)
+diff --git a/pkg/sdk/posting/posting.go b/pkg/sdk/posting/posting.go
+index 4de6a214..f31c3ec9 100644
+--- a/pkg/sdk/posting/posting.go
++++ b/pkg/sdk/posting/posting.go
+@@ -40,9 +40,6 @@ func NewLockingEngine(docLocker DocumentLocker, recorders ...RegisterRecorder) *
+ }
+ 
+ type (
+-	// LineCounter is an optional interface for Postable documents
+-	// that can report their line count for pre-allocation hints.
+-	LineCounter = core.LineCounter
+ 	// PostingResourceLocker runs before evidence validators, balances and old
+ 	// movement reversals. It locks a complete resource set, without writing money.
+ 	PostingResourceLocker = core.PostingResourceLocker
+diff --git a/pkg/sdk/registers/registers.go b/pkg/sdk/registers/registers.go
+index 8eff4757..79511d42 100644
+--- a/pkg/sdk/registers/registers.go
++++ b/pkg/sdk/registers/registers.go
+@@ -24,8 +24,7 @@ func NewInformationStore() *InformationStore { return core.NewInformationStore()
+ 
+ type (
+ 	// BaseAccumulationRepo writes a register's movements (COPY inside the
+-	// posting transaction) and deletes a document's earlier versions. Embed
+-	// it in the register's repository and add its own queries.
++	// posting transaction). Embed it in the register's repository and add its own queries.
+ 	BaseAccumulationRepo[T any] = core.BaseAccumulationRepo[T]
+ 	// MovementRowMapper flattens a movement into its columns' values.
+ 	MovementRowMapper[T any] = core.MovementRowMapper[T]
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index 7c769fbe..bf3719fd 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "3.14.0"
++const APIVersion = "4.0.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index f67aa18c..dc5cdea0 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -4,35 +4,24 @@ import "testing"
+ 
+ func TestCompatible(t *testing.T) {
+ 	t.Parallel()
+-	for _, tc := range []struct {
+-		required string
+-		ok       bool
++	if APIVersion != "4.0.0" {
++		t.Fatalf("APIVersion = %q, want 4.0.0", APIVersion)
++	}
++	tests := []struct {
++		give string
++		want bool
+ 	}{
+-		{APIVersion, true},
+-		{"3.0.0", true},
+-		{"v3.0.7", true},
+-		{"3.1.0", true},
+-		{"3.2.0", true},
+-		{"3.3.0", true},
+-		{"3.4.0", true},
+-		{"3.5.0", true},
+-		{"3.6.0", true},
+-		{"3.7.0", true},
+-		{"3.8.0", true},
+-		{"3.9.0", true},
+-		{"3.10.0", true},
+-		{"3.11.0", true},
+-		{"3.12.0", true},
+-		{"3.13.0", true},
+-		{"3.14.0", true},
+-		{"3.15.0", false},
+-		{"2.9.0", false},
+-		{"4.0.0", false},
+-		{"3.0", false},
++		{"4.0.0", true},
++		{"v4.0.7", true},
++		{"3.14.0", false},
++		{"4.1.0", false},
++		{"5.0.0", false},
++		{"4.0", false},
+ 		{"three", false},
+-	} {
+-		if err := Compatible(tc.required); (err == nil) != tc.ok {
+-			t.Errorf("Compatible(%q) = %v, want ok=%v", tc.required, err, tc.ok)
++	}
++	for _, tt := range tests {
++		if err := Compatible(tt.give); (err == nil) != tt.want {
++			t.Errorf("Compatible(%q) = %v, want ok=%v", tt.give, err, tt.want)
+ 		}
+ 	}
+ }

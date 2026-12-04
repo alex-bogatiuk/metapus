@@ -1,0 +1,33 @@
+{
+  "remarks": [
+    {
+      "category": "docs",
+      "cause": "spec_gap",
+      "file": "docs/automotive/README.md:19",
+      "fix": "Обновить версию базы в docs/automotive/README.md:19 на 2.0 и в примере кода docs/systems/configuration-layers.md:29 на \"2.0.0\".",
+      "id": "N1",
+      "remark": "В docs/automotive/README.md:19 осталось «База — trade версии 1.0 (BaseVersion)», а в примере в docs/systems/configuration-layers.md:29 — `BaseVersion() string { return \"1.0.0\" }`, тогда как срез поднял trade content.Version и automotive.BaseVersion() до 2.0.0 и обновил docs/trade/README.md:90. В спецификации эти два файла не были указаны.",
+      "severity": "minor"
+    },
+    {
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/architecture/configuration_storage_test.go:34-49",
+      "fix": "Снимать SQL-комментарии (по аналогии с TestPlatformMigrationsDoNotNameConfigurationTables: построчно отрезать `--` и при необходимости `/* ... */`) и проверять CREATE TABLE с `\\bCREATE\\s+...` без якоря начала строки `^`.",
+      "id": "N2",
+      "remark": "В TestPlatformMigrationsHaveNoAccumulationRegisters шаблон `_createAccumulationTablePattern` привязан к началу строки (`(?im)^\\s*CREATE...`) и применяется к сырому тексту SQL: `CREATE TABLE reg_*_movements|balances`, идущий после `;` на той же строке (как в компактных миграциях репозитория), пройдёт мимо проверки, а строка с `CREATE TABLE` внутри многострочного `/* ... */` комментария даст ложное срабатывание. Соседний тест в этом же файле (строки 79–84) предварительно отрезает `--`-комментарии.",
+      "severity": "minor"
+    },
+    {
+      "category": "tests",
+      "cause": "tooling_gap",
+      "file": ".agents/consensus/bin/gates:25,50",
+      "fix": "Собирать coverpkg из пакетов, реально содержащих `.go`-файлы (например, через `go list -e -tags integration -f '{{if or .GoFiles .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' $go_pkgs`, по аналогии с unit_pkgs на строке 30), и удалить пустой каталог internal/domain/registers/settlement/ в рабочем дереве.",
+      "id": "N3",
+      "remark": "После удаления всех `.go`-файлов из internal/domain/registers/settlement/ пустой каталог остался на диске и прошёл проверку `[[ -d $d ]]` в bin/gates:25, из-за чего удалённый пакет попал в `coverpkg` интеграционных тестов (`warning: no packages being tested depend on matches for pattern ./internal/domain/registers/settlement` в integration-r1.log:16).",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Все 7 критериев приёмки из spec.md доказаны прочитанными тестами и логами gates-r1.log / integration-r1.log: свежая схема имеет версию 10 без версии 4 и объектов reg_settlement_*, полный цикл DownTo(0) → Up проходит, движок проведения и registerDocumentRoutes собираются без встроенного регистра, проведение/перепроведение/отмена в trade и automotive зелёные, pkg/sdk 4.0.0 и все конфигурации на 4.0.0 (trade 2.0.0, automotive.BaseVersion 2.0.0), архитектурный тест запрещает таблицы регистров накопления в db/migrations/. В коде, тестах, комментариях и документах ссылок на удалённые символы не осталось; правило «до первого production-релиза» и порядок перехода согласованы между db/migrations/README.md, docs/sdk/README.md, docs/reference/development-rules.md и скиллом metapus-architecture без противоречий. Блокеров и major-замечаний нет; отмечены два minor (устаревшая версия trade 1.0 в docs/automotive/README.md и docs/systems/configuration-layers.md; якорь начала строки в regex архитектурного теста) и один nit в bin/gates.",
+  "verdict": "approve"
+}

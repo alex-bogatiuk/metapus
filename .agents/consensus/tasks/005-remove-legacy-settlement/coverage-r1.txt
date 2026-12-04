@@ -1,0 +1,9 @@
+Изменённых строк с операторами: 9, без покрытия: 0
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+Все изменённые строки с операторами покрыты.
+
+Нет в профилях покрытия (пакет не тестировался):
+  internal/domain/posting/recorder.go
+  internal/domain/posting/visitor.go
+  internal/infrastructure/http/extension/route_contract.go

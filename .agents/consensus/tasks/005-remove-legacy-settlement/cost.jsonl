@@ -1,0 +1,4 @@
+{"ts": "2026-12-04T09:33:31+00:00", "agent": "neon", "call": "neon-design-1", "status": "error", "seconds": 0, "turns": 1, "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0}
+{"ts": "2026-12-04T09:49:22+00:00", "agent": "neon", "call": "neon-design-1", "status": "ok", "seconds": 888, "turns": 1, "input_tokens": 569212, "output_tokens": 61706, "thinking_tokens": 46481, "cache_read_tokens": 10066438, "total_tokens": 630918}
+{"ts": "2026-12-04T10:07:48+00:00", "agent": "sol", "call": "r1", "status": "ok", "seconds": 971, "input_tokens": 10393625, "cached_input_tokens": 10227328, "cache_write_input_tokens": 0, "output_tokens": 36021, "reasoning_output_tokens": 10528}
+{"ts": "2026-12-04T10:18:57+00:00", "agent": "neon", "call": "neon-review-1", "status": "ok", "seconds": 529, "turns": 1, "input_tokens": 467265, "output_tokens": 42570, "thinking_tokens": 32793, "cache_read_tokens": 8543943, "total_tokens": 509835}

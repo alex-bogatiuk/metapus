@@ -1,0 +1,11 @@
+{
+ "id": "005-remove-legacy-settlement",
+ "plan_ref": "docs/automotive/architecture.md#7-этапы",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 1,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Remove the platform's legacy settlement register",
+ "architect": "neon"
+}

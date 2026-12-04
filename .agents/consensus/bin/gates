@@ -41,22 +41,61 @@ step() {
   fi
 }
 
-# Интеграционные тесты: аргументы go test из <task-dir>/integration. Зелёные,
-# только если хоть один тест действительно прошёл: -run, не совпавший ни с
-# одним тестом, тоже даёт «ok».
+# Интеграционные тесты: аргументы go test из <task-dir>/integration, по одному
+# вызову go test на строку (пустые строки и строки с # пропускаются). Каждая
+# строка зелёная, только если хоть один её тест действительно прошёл: -run, не
+# совпавший ни с одним тестом, тоже даёт «ok».
 integration() {
   local out="$task_dir/integration-r$round.log" coverpkg
-  coverpkg=$(printf '%s\n' "$go_pkgs" | grep -v '^$' | paste -sd, -)
-  # shellcheck disable=SC2046
-  METAPUS_TEST_ADMIN_DSN=${METAPUS_TEST_ADMIN_DSN:-$consensus_pg_dsn} \
-    go test -tags integration -p=1 -count=1 -v ${coverpkg:+-coverpkg="$coverpkg" -coverprofile="$cov_int"} \
-    $(cat "$task_dir/integration") >"$out" 2>&1
-  local code=$?
-  grep -E '^\s*--- (PASS|FAIL|SKIP)' "$out"
-  if (( code == 0 )) && ! grep -qE '^\s*--- PASS' "$out"; then
-    echo "ни один интеграционный тест не прошёл: проверьте -run в $task_dir/integration"
+  # Только пакеты, где есть Go-файлы (с тегом integration): каталог, из
+  # которого срез удалил все файлы, остаётся на диске и не пакет.
+  # shellcheck disable=SC2086
+  coverpkg=$( [[ -n $go_pkgs ]] && go list -e -tags integration \
+    -f '{{if or .GoFiles .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' $go_pkgs 2>/dev/null |
+    sed "s|^$root/|./|" | paste -sd, - )
+  # Тесты миграций платформы (storage/postgres/migration) откатывают и
+  # применяют всю схему: им нужна своя пустая база (METAPUS_TEST_MIGRATION_DSN)
+  # и адрес кластера для собственных баз (TENANT_POSTGRES_TEST_URL), как в
+  # cmd/integration-test. База создаётся одна на прогон и удаляется после.
+  local admin=${METAPUS_TEST_ADMIN_DSN:-$consensus_pg_dsn}
+  local migdb="consensus_migrations_${round}_$$_$RANDOM"
+  local migdsn=${admin/\/postgres\?//$migdb?}
+  # Тесты миграций откатывают всю схему: подстановка обязана дать другую базу.
+  if [[ $migdsn == "$admin" ]]; then
+    echo "METAPUS_TEST_ADMIN_DSN должен указывать на базу postgres с параметрами (…/postgres?…)"
     return 1
   fi
+  if ! docker exec metapus-it-pg psql -U postgres -qc "CREATE DATABASE $migdb" >"$out" 2>&1; then
+    echo "не удалось создать базу $migdb для тестов миграций"
+    return 1
+  fi
+  local code=0 n=0 args prof part profiles=()
+  while IFS= read -r args || [[ -n $args ]]; do
+    [[ -z ${args//[[:space:]]/} || $args == \#* ]] && continue
+    n=$((n + 1)); prof="$cov_int.$n"; part="$out.$n"; rm -f "$prof"
+    # shellcheck disable=SC2086
+    METAPUS_TEST_ADMIN_DSN=$admin \
+    TENANT_POSTGRES_TEST_URL=$admin \
+    METAPUS_TEST_MIGRATION_DSN=$migdsn \
+      go test -tags integration -p=1 -count=1 -v ${coverpkg:+-coverpkg="$coverpkg" -coverprofile="$prof"} \
+      $args >"$part" 2>&1 || code=1
+    printf '\n== go test %s\n' "$args" >>"$out"; cat "$part" >>"$out"
+    # Каждая строка должна пройти хотя бы один тест: -run без совпадений
+    # даёт «ok», и PASS соседней строки его бы скрыл.
+    if ! grep -qE '^\s*--- PASS' "$part"; then
+      echo "строка $n файла integration не прошла ни одного теста: $args"
+      code=1
+    fi
+    rm -f "$part"
+    [[ -s $prof ]] && profiles+=("$prof")
+  done <"$task_dir/integration"
+  docker exec metapus-it-pg psql -U postgres -qc "DROP DATABASE $migdb WITH (FORCE)" >/dev/null 2>&1
+  # Профили покрытия строк складываются в один (заголовок mode — один раз).
+  if (( ${#profiles[@]} )); then
+    { head -1 "${profiles[0]}"; for prof in "${profiles[@]}"; do tail -n +2 "$prof"; done; } >"$cov_int"
+    rm -f "${profiles[@]}"
+  fi
+  grep -E '^\s*--- (PASS|FAIL|SKIP)' "$out"
   return $code
 }
 
@@ -71,6 +110,12 @@ if [[ -n $go_pkgs ]]; then
   # shellcheck disable=SC2086
   step tests    go test -short -coverprofile="$cov_unit" $unit_pkgs
   step lint     golangci-lint run --new-from-rev=HEAD ./...
+fi
+# Пакеты из <task-dir>/unit: тесты критериев в пакетах, которые срез не меняет
+# (например, сверка версии схемы), — их не найдёт поиск изменённых пакетов.
+if [[ -s $task_dir/unit ]]; then
+  # shellcheck disable=SC2046
+  step unit-extra go test -short $(grep -v '^#' "$task_dir/unit")
 fi
 step contracts  go run ./cmd/http-contracts -check
 if [[ -s $task_dir/integration ]]; then
