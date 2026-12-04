@@ -2,14 +2,14 @@ package main
 
 import (
 	"context"
-	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestIntegrationRunnerRequiresExplicitCluster(t *testing.T) {
 	t.Setenv("METAPUS_TEST_ADMIN_DSN", "")
-	t.Setenv("TENANT_POSTGRES_TEST_URL", "")
 	require.ErrorContains(t, run(context.Background()), "must identify")
 	t.Setenv("METAPUS_TEST_ADMIN_DSN", "not a PostgreSQL URL")
 	require.ErrorContains(t, run(context.Background()), "must be a postgres")
@@ -17,14 +17,11 @@ func TestIntegrationRunnerRequiresExplicitCluster(t *testing.T) {
 
 func TestIntegrationEnvironmentCannotReuseInputDatabase(t *testing.T) {
 	want := map[string]string{
-		"DATABASE_URL":                    "postgres://admin/generated_database",
-		"METAPUS_TEST_DATABASE_DSN":       "postgres://admin/generated_database",
-		"METAPUS_TEST_MIGRATION_DSN":      "postgres://admin/generated_database",
-		"METAPUS_TEST_MARKERS_DSN":        "postgres://admin/generated_database",
-		"METAPUS_TEST_EXCHANGE_RATES_DSN": "postgres://admin/generated_database",
-		"TENANT_POSTGRES_TEST_URL":        "postgres://admin/test_cluster",
-		"METAPUS_TEST_INTEGRATIONS_DSN":   "postgres://admin/test_cluster",
-		"PATH":                            "tools",
+		"DATABASE_URL":               "postgres://admin/generated_database",
+		"METAPUS_TEST_DATABASE_DSN":  "postgres://admin/generated_database",
+		"METAPUS_TEST_MIGRATION_DSN": "postgres://admin/generated_database",
+		"METAPUS_TEST_ADMIN_DSN":     "postgres://admin/test_cluster",
+		"PATH":                       "tools",
 	}
 	original := []string{"PATH=tools"}
 	for key := range want {

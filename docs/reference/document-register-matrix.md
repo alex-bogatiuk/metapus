@@ -159,7 +159,7 @@
 |---|---|
 | Регистрация 12 типов и расширения | [Контент](../../internal/configuration/crypto/content/register.go), [расширения](../../extensions/register.go) |
 | Названия и доступность операций | [Регистрации](../../internal/configuration/crypto/content/document_registrations.go), [документы поступлений](../../internal/configuration/crypto/content/crypto_receipt_documents.go), [меню](../../frontend/configuration/crypto/lib/navigation.ts) |
-| Все `doc_*`, включая специальные типы | [Crypto core](../../db/configuration/crypto/00006_crypto_core.sql), [outbound](../../db/configuration/crypto/00007_crypto_outbound.sql), [custody](../../db/configuration/crypto/00009_crypto_custody.sql) |
+| Все `doc_*`, включая специальные типы | [Crypto core](../../db/configuration/crypto/00001_crypto_core.sql), [outbound](../../db/configuration/crypto/00002_crypto_outbound.sql), [custody](../../db/configuration/crypto/00004_crypto_custody.sql) |
 | Инвойс и платёжная ссылка | [Инвойс](../../internal/configuration/crypto/domain/documents/crypto_invoice/model.go), [использование ссылки](../../internal/configuration/crypto/application/cryptoapp/checkout_page_service.go) |
 | Физическое поступление и журналы | [Модель](../../internal/configuration/crypto/domain/documents/crypto_custody_receipt/model.go), [журналы](../../internal/configuration/crypto/application/cryptoapp/receipt_journal.go) |
 | Автоматическое распределение | [CryptoPayment](../../internal/configuration/crypto/domain/documents/crypto_payment/model.go) |

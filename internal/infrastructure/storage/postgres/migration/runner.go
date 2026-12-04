@@ -1,33 +1,31 @@
 // Package migration provides reusable goose migration execution using the Go library API.
 // Works in distroless containers (no goose CLI needed).
 //
-// A tenant database gets three migration sources, all embedded in the binary
+// A tenant database gets migrations from sources embedded in the binary
 // (see dbassets), each with a goose history of its own:
 //   - the platform's (db/migrations), in goose_db_version_platform;
 //   - its configuration's (db/configuration/<name>), in
 //     goose_db_version_<name>; a tenant database holds one configuration's
 //     migrations for life;
+//   - its optional add-on's, in a separate goose_db_version_<name>;
 //   - the client extension modules' (db/extensions/<module>), versions
 //     10000+, in goose_db_version_extensions.
-//
-// A database migrated before the histories were split keeps them all in
-// goose_db_version; Run moves them to their tables once (adoptSharedHistory).
 package migration
 
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"regexp"
-	"slices"
 	"strings"
+	"sync/atomic"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/database"
-
-	// pgx stdlib adapter for database/sql — required by goose.
-	_ "github.com/jackc/pgx/v5/stdlib"
 
 	dbassets "github.com/alex-bogatiuk/metapus/db"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
@@ -39,14 +37,6 @@ const (
 	// ExtensionsVersionTable is the goose history of the extension modules'
 	// migrations.
 	ExtensionsVersionTable = "goose_db_version_extensions"
-
-	// sharedVersionTable is the one goose history every tenant migration
-	// shared before the split; meta databases still use it.
-	sharedVersionTable = "goose_db_version"
-	// sharedPlatformVersion is the platform's last migration while the
-	// history was shared: every version above it there is a configuration's
-	// or, from dbassets.FirstExtensionMigration, an extension module's.
-	sharedPlatformVersion = 5
 )
 
 // configurationName matches configuration.ValidName.
@@ -93,12 +83,10 @@ func RunAll(dsn string, opts ...Option) (output string, err error) {
 	return result.Output, err
 }
 
-// Run migrates a tenant database: the platform's migrations, the
-// configuration's (WithConfiguration), then the extension modules'. With
-// WithPermissions it then syncs the registry's permissions
-// (SyncPermissions), with WithAccumulationRegisters it checks the declarative
-// registers' tables (CheckAccumulationRegisters), and with WithCatalogCodes
-// it numbers catalog items stored without a code (BackfillCatalogCodes).
+// Run migrates a tenant database in order: platform, base configuration,
+// add-on and extension modules. It then syncs permissions and checks the
+// declarative accumulation and information registers supplied as options. A
+// session lock serializes the whole run, starting before the history check.
 func Run(dsn string, opts ...Option) (result Result, err error) {
 	var o options
 	for _, opt := range opts {
@@ -112,7 +100,7 @@ func Run(dsn string, opts ...Option) (result Result, err error) {
 	if o.addOn != "" && (o.configuration == "" || !configurationName.MatchString(o.addOn) || o.addOn == "platform" || o.addOn == "extensions" || o.addOn == o.configuration) {
 		return result, fmt.Errorf("invalid add-on %q of configuration %q", o.addOn, o.configuration)
 	}
-	db, err := openDB(dsn)
+	db, err := openTenantDB(dsn)
 	if err != nil {
 		return result, err
 	}
@@ -122,9 +110,15 @@ func Run(dsn string, opts ...Option) (result Result, err error) {
 	defer func() { result.Output = out.String() }()
 	ctx := context.Background()
 
-	if err := adoptSharedHistory(ctx, db, o, &out); err != nil {
+	if err := lockTenantMigrations(ctx, db); err != nil {
 		return result, err
 	}
+	defer func() {
+		if _, unlockErr := db.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtext('metapus_migrations'))`); unlockErr != nil {
+			err = errors.Join(err, fmt.Errorf("unlock tenant migrations: %w", unlockErr))
+		}
+	}()
+
 	if o.configuration != "" {
 		if err := refuseOtherConfigurations(ctx, db, o.configuration, o.addOn); err != nil {
 			return result, err
@@ -195,18 +189,6 @@ func Run(dsn string, opts ...Option) (result Result, err error) {
 		}
 		fmt.Fprintf(&out, "[registers] %d information registers match their tables\n", len(o.information))
 	}
-	if len(o.catalogs) > 0 {
-		assigned, berr := BackfillCatalogCodes(ctx, db, o.catalogs)
-		if berr != nil {
-			return result, berr
-		}
-		for _, def := range o.catalogs {
-			if n := assigned[def.Key]; n > 0 {
-				fmt.Fprintf(&out, "[catalog codes] %s: %d assigned\n", def.Key, n)
-				delete(assigned, def.Key)
-			}
-		}
-	}
 	return result, nil
 }
 
@@ -217,13 +199,9 @@ func RunMeta(dsn string) (output string, err error) {
 		return "", err
 	}
 	defer func() { _ = db.Close() }()
-	source, err := fs.Sub(dbassets.Files, "meta")
+	provider, err := metaProvider(db)
 	if err != nil {
 		return "", err
-	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, source)
-	if err != nil {
-		return "", fmt.Errorf("create goose provider for meta: %w", err)
 	}
 	var out strings.Builder
 	results, err := provider.Up(context.Background())
@@ -234,6 +212,20 @@ func RunMeta(dsn string) (output string, err error) {
 		return out.String(), fmt.Errorf("meta migrations: %w", err)
 	}
 	return out.String(), nil
+}
+
+// metaProvider runs the metadata database's SQL migrations and nothing a
+// binary registered with goose globally.
+func metaProvider(db *sql.DB) (*goose.Provider, error) {
+	source, err := fs.Sub(dbassets.Files, "meta")
+	if err != nil {
+		return nil, err
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, source, goose.WithDisableGlobalRegistry(true))
+	if err != nil {
+		return nil, fmt.Errorf("create goose provider for meta: %w", err)
+	}
+	return provider, nil
 }
 
 // tenantSource is one migration source of a tenant database with its goose
@@ -249,7 +241,7 @@ type tenantSource struct {
 
 func (s tenantSource) provider(db *sql.DB) (*goose.Provider, error) {
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, s.files,
-		goose.WithTableName(s.table), goose.WithAllowOutofOrder(s.outOfOrder))
+		goose.WithTableName(s.table), goose.WithAllowOutofOrder(s.outOfOrder), goose.WithDisableGlobalRegistry(true))
 	if err != nil {
 		return nil, fmt.Errorf("create goose provider for %s: %w", s.name, err)
 	}
@@ -307,122 +299,21 @@ func refuseOtherConfigurations(ctx context.Context, db *sql.DB, configuration, a
 	return rows.Err()
 }
 
-// sharedRow is one row of the shared goose history.
-type sharedRow struct {
-	version int64
-	applied bool
-	tstamp  sql.NullTime
-}
-
-// adoptSharedHistory moves the shared goose history of a database migrated
-// before the split to the platform's, the configuration's and the
-// extensions' tables, then drops it. Versions up to sharedPlatformVersion
-// are the platform's, versions from dbassets.FirstExtensionMigration the
-// extensions', the rest the configuration's: each must be a migration of the
-// configuration being applied.
-func adoptSharedHistory(ctx context.Context, db *sql.DB, o options, out *strings.Builder) (err error) {
+// ensureHistory creates a missing goose history with version 0. The caller
+// holds the session lock, and the transaction commits the table and row together.
+func ensureHistory(ctx context.Context, db *sql.DB, table string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'))`); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
 		return err
 	}
-	var shared bool
-	if err = tx.QueryRowContext(ctx, `SELECT to_regclass('`+sharedVersionTable+`') IS NOT NULL`).Scan(&shared); err != nil {
-		return err
-	}
-	if !shared {
+	if exists {
 		return tx.Rollback()
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT version_id, is_applied, tstamp FROM `+sharedVersionTable+` ORDER BY id`)
-	if err != nil {
-		return fmt.Errorf("read the shared goose history: %w", err)
-	}
-	var platform, configuration, extensions []sharedRow
-	for rows.Next() {
-		var row sharedRow
-		if err = rows.Scan(&row.version, &row.applied, &row.tstamp); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		switch {
-		case row.version <= sharedPlatformVersion:
-			platform = append(platform, row)
-		case row.version >= dbassets.FirstExtensionMigration:
-			extensions = append(extensions, row)
-		default:
-			configuration = append(configuration, row)
-		}
-	}
-	if err = rows.Close(); err != nil {
-		return err
-	}
-	if len(configuration) > 0 {
-		if err = checkConfigurationHistory(configuration, o); err != nil {
-			return err
-		}
-	}
-	for _, history := range []struct {
-		table string
-		rows  []sharedRow
-	}{
-		{PlatformVersionTable, platform},
-		{ConfigurationVersionTable(o.configuration), configuration},
-		{ExtensionsVersionTable, extensions},
-	} {
-		if len(history.rows) == 0 {
-			continue
-		}
-		if err = copyHistory(ctx, tx, history.table, history.rows); err != nil {
-			return err
-		}
-	}
-	if _, err = tx.ExecContext(ctx, `DROP TABLE `+sharedVersionTable); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "[history] moved the shared goose history: %d platform, %d %s, %d extension versions\n",
-		len(platform), len(configuration), o.configuration, len(extensions))
-	return nil
-}
-
-// checkConfigurationHistory fails unless every configuration version of the
-// shared history is a migration of the configuration being applied.
-func checkConfigurationHistory(rows []sharedRow, o options) error {
-	var versions []int64
-	for _, row := range rows {
-		versions = append(versions, row.version)
-	}
-	if o.configurationSource == nil {
-		return fmt.Errorf("%w: the database holds configuration migrations %v; migrate it with its configuration", tenant.ErrConfigurationMismatch, versions)
-	}
-	names, err := fs.Glob(o.configurationSource, "*.sql")
-	if err != nil {
-		return err
-	}
-	known := map[int64]bool{}
-	for _, name := range names {
-		var version int64
-		if _, err := fmt.Sscanf(name, "%05d_", &version); err == nil {
-			known[version] = true
-		}
-	}
-	if slices.ContainsFunc(versions, func(v int64) bool { return !known[v] }) {
-		return fmt.Errorf("%w: the database holds configuration migrations %v that are not all %q's", tenant.ErrConfigurationMismatch, versions, o.configuration)
-	}
-	return nil
-}
-
-// copyHistory creates goose history table with rows; it must not exist yet.
-func copyHistory(ctx context.Context, tx *sql.Tx, table string, rows []sharedRow) error {
 	store, err := database.NewStore(database.DialectPostgres, table)
 	if err != nil {
 		return err
@@ -430,44 +321,44 @@ func copyHistory(ctx context.Context, tx *sql.Tx, table string, rows []sharedRow
 	if err := store.CreateVersionTable(ctx, tx); err != nil {
 		return fmt.Errorf("create %s: %w", table, err)
 	}
-	if rows[0].version != 0 {
-		rows = append([]sharedRow{{version: 0, applied: true}}, rows...)
-	}
-	for _, row := range rows {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO `+table+` (version_id, is_applied, tstamp) VALUES ($1, $2, COALESCE($3, now()))`,
-			row.version, row.applied, row.tstamp); err != nil {
-			return fmt.Errorf("copy history to %s: %w", table, err)
-		}
-	}
-	return nil
-}
-
-// ensureHistory creates goose history table, holding only version 0, unless
-// it exists.
-func ensureHistory(ctx context.Context, db *sql.DB, table string) (err error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'))`); err != nil {
-		return err
-	}
-	var exists bool
-	if err = tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		return tx.Rollback()
-	}
-	if err = copyHistory(ctx, tx, table, []sharedRow{{version: 0, applied: true}}); err != nil {
-		return err
+	if err := store.Insert(ctx, tx, database.InsertRequest{Version: 0}); err != nil {
+		return fmt.Errorf("initialize %s: %w", table, err)
 	}
 	return tx.Commit()
+}
+
+// openTenantDB gives goose and the other migration steps one private session.
+// The DSN must pin a PostgreSQL backend for the whole run: connect directly
+// or use PgBouncer in session pooling mode.
+// A replacement connection would lose the lock and invalidate the history check.
+func openTenantDB(dsn string) (*sql.DB, error) {
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open tenant migration database: %w", err)
+	}
+	var connected atomic.Bool
+	db := stdlib.OpenDB(*cfg, stdlib.OptionBeforeConnect(func(context.Context, *pgx.ConnConfig) error {
+		if connected.Swap(true) {
+			return errors.New("tenant migration session was lost")
+		}
+		return nil
+	}))
+	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+func lockTenantMigrations(ctx context.Context, db *sql.DB) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("connect for tenant migrations: %w", err)
+	}
+	_, lockErr := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext('metapus_migrations'))`)
+	// Return the session to the private pool so goose can use the same
+	// connection and acquire its transaction-level SQL locks on it.
+	if err := errors.Join(lockErr, conn.Close()); err != nil {
+		return fmt.Errorf("lock tenant migrations: %w", err)
+	}
+	return nil
 }
 
 // openDB creates a database/sql connection for goose.

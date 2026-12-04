@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"regexp"
 
-	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
@@ -127,18 +126,6 @@ func Compose(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) *v1.Fac
 // Migration runs sync them into each tenant.
 func Permissions(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) []auth.Permission {
 	return append(Compose(cfg, extensions...).Permissions(), auth.SystemPermissions()...)
-}
-
-// CatalogDefinitions returns the Definitions of every catalog of the
-// assembled application; tenant migrations number their items stored without
-// a code (migration.WithCatalogCodes).
-func CatalogDefinitions(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) []entity.Definition {
-	reg := Compose(cfg, extensions...)
-	definitions := make([]entity.Definition, 0, len(reg.Catalogs()))
-	for _, catalog := range reg.Catalogs() {
-		definitions = append(definitions, catalog.EntityDefinition())
-	}
-	return definitions
 }
 
 // WithRegister is cfg registering its entities with register instead of its

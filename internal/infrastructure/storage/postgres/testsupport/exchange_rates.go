@@ -18,8 +18,8 @@ import (
 // Databases remain available for inspecting failed tests until the test container is removed.
 func ExchangeRateDSN(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("METAPUS_TEST_EXCHANGE_RATES_DSN")
-	require.NotEmpty(t, dsn, "an isolated PostgreSQL test cluster is required")
+	dsn := os.Getenv("METAPUS_TEST_ADMIN_DSN")
+	require.NotEmpty(t, dsn, "METAPUS_TEST_ADMIN_DSN must identify the disposable test cluster")
 	target, err := url.Parse(dsn)
 	require.NoError(t, err)
 	require.Contains(t, []string{"postgres", "postgresql"}, target.Scheme)

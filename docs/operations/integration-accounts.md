@@ -67,7 +67,7 @@ API: `GET` и `PATCH /api/v1/admin/crypto/networks/:networkId/rpc-configuration`
 
 ### Ankr Freemium для Ethereum Sepolia
 
-Для создания аккаунта и пула значение `ankr` должно входить в ограничения `ck_integration_accounts_provider` и `ck_integration_pools_provider`. Для новой tenant-БД достаточно штатной миграции. При обновлении существующей БД с уже применённой `00006` замените оба ограничения в одной транзакции, используя два определения `ADD CONSTRAINT` из [crypto_core](../../db/configuration/crypto/00006_crypto_core.sql).
+Для создания аккаунта и пула значение `ankr` должно входить в ограничения `ck_integration_accounts_provider` и `ck_integration_pools_provider`. Оба ограничения объявлены в [миграции crypto core](../../db/configuration/crypto/00001_crypto_core.sql).
 
 1. В «Справочники → Интеграции» создайте аккаунт с назначением «Доступ к блокчейну — RPC» и провайдером **Ankr**. В поле «Ключ Ankr» вставьте ключ проекта или полную HTTPS-ссылку Sepolia из кабинета Ankr. Форма извлечёт ключ в слот `sepolia`. Укажите день и часовой пояс обновления месячной квоты по вашему аккаунту.
 2. Добавьте аккаунт в пул Ankr. В справочнике «Подключения RPC» создайте активное подключение сети Ethereum Sepolia с ролью `rpc`, базовым адресом `https://rpc.ankr.com/eth_sepolia`, группой доверия `ankr` и этим пулом. Все подключения Ankr дают один голос при проверке блока.
@@ -236,7 +236,7 @@ go run ./cmd/integration-config --chains /secure/chains.json --mapping /secure/i
 
 ## Проверки реализации
 
-Целевые Go race-тесты используют локальные HTTP/RPC mocks. Полный `go run ./cmd/integration-test` запускает их сам: он передаёт административный DSN тестового кластера в `METAPUS_TEST_INTEGRATIONS_DSN`. Для отдельного запуска задайте `METAPUS_TEST_INTEGRATIONS_DSN` временного PostgreSQL с правом CREATE DATABASE и выполните:
+Целевые Go race-тесты используют локальные HTTP/RPC mocks. Полный `go run ./cmd/integration-test` запускает их сам: он передаёт административный DSN тестового кластера в `METAPUS_TEST_ADMIN_DSN`. Для отдельного запуска задайте `METAPUS_TEST_ADMIN_DSN` временного PostgreSQL с правом CREATE DATABASE и выполните:
 
 ```sh
 go test -tags integration -race ./internal/infrastructure/storage/postgres/integration_repo ./internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo

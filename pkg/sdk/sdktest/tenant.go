@@ -23,7 +23,7 @@ type Tenant struct {
 }
 
 // NewTenant creates a fresh tenant database in the integration test cluster
-// (METAPUS_TEST_DATABASE_DSN, or METAPUS_TEST_ADMIN_DSN for a direct run)
+// (METAPUS_TEST_ADMIN_DSN)
 // and migrates it as the tenant command migrates
 // a tenant of cfg: the platform's, cfg's and the extensions' migrations,
 // then cfg's permissions.
@@ -60,8 +60,8 @@ func (t *Tenant) Context(user appctx.UserContext) context.Context {
 	return t.tenant.Context(user)
 }
 
-// NewExchangeRateDatabase creates a fresh empty database in the exchange
-// rate test cluster (METAPUS_TEST_EXCHANGE_RATES_DSN) and returns its DSN;
+// NewExchangeRateDatabase creates a fresh empty database in the test
+// cluster (METAPUS_TEST_ADMIN_DSN) and returns its DSN;
 // the test migrates it itself (migration.RunAll).
 func NewExchangeRateDatabase(t *testing.T) string {
 	t.Helper()

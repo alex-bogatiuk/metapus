@@ -30,11 +30,8 @@ type SecurityTenant struct {
 // migrations and those opts add (a configuration's, migration.WithConfiguration).
 func NewSecurityTenants(t *testing.T, opts ...migration.Option) [2]*SecurityTenant {
 	t.Helper()
-	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
-	if dsn == "" {
-		dsn = os.Getenv("METAPUS_TEST_ADMIN_DSN")
-	}
-	require.NotEmpty(t, dsn, "explicit isolated PostgreSQL DSN is required")
+	dsn := os.Getenv("METAPUS_TEST_ADMIN_DSN")
+	require.NotEmpty(t, dsn, "METAPUS_TEST_ADMIN_DSN must identify the disposable test cluster")
 	target, err := url.Parse(dsn)
 	require.NoError(t, err)
 	require.Contains(t, []string{"postgres", "postgresql"}, target.Scheme)

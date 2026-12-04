@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 
-	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
@@ -24,7 +23,6 @@ type options struct {
 	addOn               string
 	addOnSource         fs.FS
 	permissions         []auth.Permission
-	catalogs            []entity.Definition
 	registers           []*accumulation.Schema
 	information         []*information.Schema
 }

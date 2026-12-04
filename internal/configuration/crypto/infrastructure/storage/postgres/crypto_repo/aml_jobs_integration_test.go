@@ -210,8 +210,8 @@ func TestAMLCustodyOwnerCannotChangeOrCrossMerchant(t *testing.T) {
 }
 
 // migrationsBeforeAML is the last module kept when the crypto_aml module
-// (00008) and everything after it are rolled back.
-const migrationsBeforeAML = 7
+// (00003) and everything after it are rolled back.
+const migrationsBeforeAML = 2
 
 func TestAMLFoundationRollbackRefusesCustodyEvidence(t *testing.T) {
 	ctx, pool := amlTestDatabase(t)

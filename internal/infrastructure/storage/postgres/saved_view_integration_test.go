@@ -26,8 +26,8 @@ import (
 
 func markerTestDB(t *testing.T) (*pgxpool.Pool, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("METAPUS_TEST_MARKERS_DSN")
-	require.NotEmpty(t, dsn, "use an isolated disposable database")
+	dsn := os.Getenv("METAPUS_TEST_ADMIN_DSN")
+	require.NotEmpty(t, dsn, "METAPUS_TEST_ADMIN_DSN must identify the disposable test cluster")
 	adminPool, err := pgxpool.New(t.Context(), dsn)
 	require.NoError(t, err)
 	t.Cleanup(adminPool.Close)

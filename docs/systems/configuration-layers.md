@@ -48,7 +48,7 @@ func (automotive) BaseVersion() string               { return "2.0.0" }
 
 ## Тенант и миграции
 
-У каждого слоя своя история миграций: `goose_db_version` платформы, `goose_db_version_<база>`, `goose_db_version_<надстройка>`. В метабазе у тенанта записаны база (`configuration`) и надстройка (`addon`) с версиями схемы каждой ([`db/meta/00003_tenant_addon.sql`](../../db/meta/00003_tenant_addon.sql)). Сервер сверяет со своими ожиданиями все три версии.
+У каждого слоя своя история миграций: `goose_db_version_platform` платформы, `goose_db_version_<база>`, `goose_db_version_<надстройка>`. Метабазу создаёт одна миграция [`db/meta/00001_tenants.sql`](../../db/meta/00001_tenants.sql). В ней у тенанта записаны база (`configuration`) и надстройка (`addon`) с версиями схемы каждой. Сервер сверяет со своими ожиданиями все три версии.
 
 Тенанта базы можно перевести на надстройку: `<надстройка>-tenant migrate` применит её миграции и запишет её. Снять надстройку или заменить её на другую нельзя.
 
@@ -145,7 +145,7 @@ var CustomerOrderExtension = registry.Extend[customer_order.CustomerOrder, custo
 internal/configuration/stack.go
 internal/configuration/migrations.go
 internal/infrastructure/storage/postgres/migration/runner.go
-db/meta/00003_tenant_addon.sql
+db/meta/00001_tenants.sql
 configurations/trade/content/configuration.go
 configurations/automotive/content/configuration.go
 configurations/automotive/content/register.go

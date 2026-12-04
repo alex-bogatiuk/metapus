@@ -503,7 +503,7 @@ internal/configuration/crypto/infrastructure/crypto/evm_vault_signer           �
 internal/configuration/crypto/infrastructure/crypto/vault_signer              — текущая TRON custody implementation
 vault-sign-plugins/evm                                   — отдельный EVM policy-aware plugin
 vault-sign-plugins/tron                                  — reference policy-aware Vault plugin
-db/configuration/crypto/00006_crypto_core.sql            — Sepolia catalog, nonce, finality и policy schema
+db/configuration/crypto/00001_crypto_core.sql            — Sepolia catalog, nonce, finality и policy schema
 ```
 
 ## 9. Чеклист

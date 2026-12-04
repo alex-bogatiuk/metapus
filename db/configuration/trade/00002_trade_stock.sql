@@ -133,7 +133,7 @@ CREATE INDEX idx_doc_goods_receipts__goods_document ON doc_goods_receipts__goods
 -- dimension has no foreign key: the free stock has the zero order, and an
 -- order's movements must not depend on when its own row is written, and the tenant
 -- migration checks them against it. The platform's shared triggers keep the
--- balances (db/migrations/00006_accumulation_registers.sql).
+-- balances (db/migrations/00005_accumulation_registers.sql).
 CREATE TABLE reg_warehouse_stock_movements (
  line_id          UUID        PRIMARY KEY,
  recorder_id      UUID        NOT NULL,

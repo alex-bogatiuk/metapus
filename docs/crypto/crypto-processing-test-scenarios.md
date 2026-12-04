@@ -701,13 +701,13 @@ internal/configuration/crypto/infrastructure/storage/postgres/portal_repo/      
 internal/configuration/crypto/infrastructure/blockchain/tron/                        — TRON watcher/driver/funding
 internal/configuration/crypto/infrastructure/blockchain/evm/                         — EVM watcher/finality/nonce
 internal/infrastructure/storage/postgres/migration/             — schema contract и fresh/down/up
-db/configuration/crypto/00006_crypto_core.sql                         — network/token baseline
-db/configuration/crypto/00006_crypto_core.sql                         — merchant/wallet/API key baseline
-db/configuration/crypto/00007_crypto_outbound.sql                        — sweep и merchant withdrawal baseline
-db/configuration/crypto/00007_crypto_outbound.sql     — treasury/outflow/reconciliation baseline
-db/configuration/crypto/00006_crypto_core.sql                   — EVM nonce, network holds, Sepolia
-db/configuration/crypto/00006_crypto_core.sql           — allocation history и inbound inbox
-db/configuration/crypto/00006_crypto_core.sql            — merchant events, jobs, deliveries и endpoint registry
+db/configuration/crypto/00001_crypto_core.sql                         — network/token baseline
+db/configuration/crypto/00001_crypto_core.sql                         — merchant/wallet/API key baseline
+db/configuration/crypto/00002_crypto_outbound.sql                        — sweep и merchant withdrawal baseline
+db/configuration/crypto/00002_crypto_outbound.sql     — treasury/outflow/reconciliation baseline
+db/configuration/crypto/00001_crypto_core.sql                   — EVM nonce, network holds, Sepolia
+db/configuration/crypto/00001_crypto_core.sql           — allocation history и inbound inbox
+db/configuration/crypto/00001_crypto_core.sql            — merchant events, jobs, deliveries и endpoint registry
 scripts/dev/crypto-create-invoice.ps1                           — canonical invoice smoke request
 frontend/tests/treasury-outflow.spec.ts                         — outflow UI-contract и idempotent mutation
 frontend/tests/merchant-network-policy.spec.ts                  — staged CIDR UI-contract

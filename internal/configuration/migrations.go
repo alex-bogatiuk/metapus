@@ -15,8 +15,7 @@ import (
 // MigrationOptions migrate a tenant database of the assembled application:
 // the platform's migrations, the base configuration's and the add-on's, each
 // in a goose history of their own (migration.WithConfiguration,
-// WithAddOn), the extensions', then the permissions
-// and catalog codes of the assembled entities and the check of their
+// WithAddOn), then the extensions', followed by permission sync and checks of
 // declarative registers' tables.
 func MigrationOptions(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) []migration.Option {
 	stack := Stack(cfg)
@@ -26,7 +25,6 @@ func MigrationOptions(cfg Configuration, extensions ...func(*v1.FactoryRegistry)
 	}
 	return append(options,
 		migration.WithPermissions(Permissions(cfg, extensions...)),
-		migration.WithCatalogCodes(CatalogDefinitions(cfg, extensions...)),
 		migration.WithAccumulationRegisters(AccumulationSchemas(cfg, extensions...)),
 		migration.WithInformationRegisters(InformationSchemas(cfg, extensions...)),
 	)

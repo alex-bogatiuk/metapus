@@ -35,10 +35,7 @@ func main() {
 func run(ctx context.Context) error {
 	adminDSN := os.Getenv("METAPUS_TEST_ADMIN_DSN")
 	if adminDSN == "" {
-		adminDSN = os.Getenv("TENANT_POSTGRES_TEST_URL")
-	}
-	if adminDSN == "" {
-		return errors.New("METAPUS_TEST_ADMIN_DSN (or TENANT_POSTGRES_TEST_URL) must identify a disposable PostgreSQL test cluster")
+		return errors.New("METAPUS_TEST_ADMIN_DSN must identify a disposable PostgreSQL test cluster")
 	}
 	target, err := url.Parse(adminDSN)
 	if err != nil || (target.Scheme != "postgres" && target.Scheme != "postgresql") {
@@ -161,14 +158,10 @@ func financialSnapshot(ctx context.Context, env []string, directory, phase strin
 
 func integrationEnv(original []string, adminDSN, dsn string) []string {
 	values := map[string]string{
-		"DATABASE_URL":                    dsn,
-		"METAPUS_TEST_DATABASE_DSN":       dsn,
-		"METAPUS_TEST_MIGRATION_DSN":      dsn,
-		"METAPUS_TEST_MARKERS_DSN":        dsn,
-		"METAPUS_TEST_EXCHANGE_RATES_DSN": dsn,
-		"TENANT_POSTGRES_TEST_URL":        adminDSN,
-		// Integration repository fixtures create and drop their own databases.
-		"METAPUS_TEST_INTEGRATIONS_DSN": adminDSN,
+		"DATABASE_URL":               dsn,
+		"METAPUS_TEST_DATABASE_DSN":  dsn,
+		"METAPUS_TEST_MIGRATION_DSN": dsn,
+		"METAPUS_TEST_ADMIN_DSN":     adminDSN,
 	}
 	env := make([]string, 0, len(original)+len(values))
 	for _, value := range original {

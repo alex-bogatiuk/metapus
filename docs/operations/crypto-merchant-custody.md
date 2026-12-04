@@ -44,7 +44,7 @@ role: merchant_pool | liquidity_hot | network_fee | treasury
 
 ## Переключение существующей сети
 
-Доступен отдельный [trusted provisioning request](crypto-aml-batches.md) с Vault binding до SQL publication. Автоматические merchant watermarks подключены через [отдельные политики и control-plane queue](crypto-aml-merchant-pools.md); общий переключатель ещё не реализован. Миграции 00061–00062 сами не включают изоляцию и не назначают legacy owners.
+Доступен отдельный [trusted provisioning request](crypto-aml-batches.md) с Vault binding до SQL publication. Автоматические merchant watermarks подключены через [отдельные политики и control-plane queue](crypto-aml-merchant-pools.md); общий переключатель ещё не реализован. [Миграция AML](../../db/configuration/crypto/00003_crypto_aml.sql) создаёт схему. Оператор отдельно включает изоляцию и привязывает адреса с подтверждённым владельцем.
 
 Порядок подготовки согласованного rollout:
 

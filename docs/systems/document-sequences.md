@@ -20,7 +20,7 @@ func (e *MonthClosing) SequencePeriod() (from, to time.Time) { /* календа
 
 ## Что делает платформа
 
-Граница хранится в `sys_sequence_boundaries` ([миграция 00009](../../db/migrations/00009_sequence_boundaries.sql)). Последовательность без строки ещё не закрывалась. Поддерживает границу репозиторий документа ([`document_repo/base.go`](../../internal/infrastructure/storage/postgres/document_repo/base.go), [`postgres.KeepSequences`](../../internal/infrastructure/storage/postgres/sequence_boundaries.go)) при каждой записи документа с `Definition`: из формы, при проведении, перепроведении, отмене проведения.
+Граница хранится в `sys_sequence_boundaries` ([миграция 00008](../../db/migrations/00008_sequence_boundaries.sql)). Последовательность без строки ещё не закрывалась. Поддерживает границу репозиторий документа ([`document_repo/base.go`](../../internal/infrastructure/storage/postgres/document_repo/base.go), [`postgres.KeepSequences`](../../internal/infrastructure/storage/postgres/sequence_boundaries.go)) при каждой записи документа с `Definition`: из формы, при проведении, перепроведении, отмене проведения.
 
 | Запись | Граница |
 |---|---|
@@ -74,7 +74,7 @@ internal/domain/posting/sequence.go
 internal/infrastructure/storage/postgres/sequence_boundaries.go
 internal/infrastructure/storage/postgres/document_repo/base.go
 internal/infrastructure/http/v1/document_status.go
-db/migrations/00009_sequence_boundaries.sql
+db/migrations/00008_sequence_boundaries.sql
 configurations/trade/domain/documents/month_closing/model.go
 configurations/trade/domain/registers/purchases/movement.go
 configurations/trade/domain/registers/sales/movement.go

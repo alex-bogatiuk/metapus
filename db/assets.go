@@ -112,6 +112,25 @@ func migrationFiles(source fs.FS, dir string) ([]string, error) {
 	return names, nil
 }
 
+// CheckContiguousVersions verifies that a migration history starts at 00001
+// and has neither gaps nor duplicate versions. A nil source has no migrations.
+func CheckContiguousVersions(name string, source fs.FS) error {
+	if source == nil {
+		return nil
+	}
+	names, err := migrationFiles(source, ".")
+	if err != nil {
+		return fmt.Errorf("migration history %s: %w", name, err)
+	}
+	for i, file := range names {
+		expected := fmt.Sprintf("%05d", i+1)
+		if file[:5] != expected {
+			return fmt.Errorf("migration history %s: expected version %s, found %s", name, expected, file)
+		}
+	}
+	return nil
+}
+
 // HighestVersion returns the highest version of source's migrations below
 // FirstExtensionMigration: the schema version a database has once they are
 // all applied. A nil source has version 0.

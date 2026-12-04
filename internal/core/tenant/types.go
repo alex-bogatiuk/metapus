@@ -63,8 +63,7 @@ type Tenant struct {
 	Plan          Plan   `db:"plan"`
 	SchemaVersion int    `db:"schema_version"` // Highest applied platform migration
 	// Configuration names the configuration whose migrations the tenant
-	// database holds; empty until a binary that records it migrates the
-	// tenant.
+	// database holds for its lifetime.
 	Configuration              string `db:"configuration"`
 	ConfigurationSchemaVersion int    `db:"configuration_schema_version"` // Highest applied configuration migration
 	// AddOn names the add-on built on Configuration (надстройка) whose

@@ -2659,20 +2659,6 @@ CREATE TRIGGER trg_crypto_wallet_variance_immutable
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_financial_movement_immutable();
 
 
--- Every policy starts fail-closed. A deployment bootstrap or an MFA-protected
--- policy update explicitly enables the intended network.
-INSERT INTO sys_crypto_wallet_pool_policies (
-    network_id, enabled, low_watermark, target_ready, max_total_wallets,
-    max_provision_batch, retry_after_seconds
-)
-SELECT id, FALSE, 0, 1, 1, 1, 30
-FROM cat_blockchain_networks
-ON CONFLICT (network_id) DO NOTHING;
-
-INSERT INTO sys_crypto_network_policies (network_id)
-SELECT id FROM cat_blockchain_networks
-ON CONFLICT (network_id) DO NOTHING;
-
 INSERT INTO cat_blockchain_networks (
     id,code,name,chain_family,network_identifier,native_token_symbol,native_decimals,
     confirmations_needed,block_time_seconds,explorer_url,finality_mode,color,is_active
@@ -2689,18 +2675,6 @@ INSERT INTO cat_tokens (
     ('11155111-0000-4000-8000-000000000003','PYUSD-SEPOLIA','PayPal USD',
      '11155111-0000-4000-8000-000000000001','0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9','PYUSD',6,'ERC-20',TRUE)
 ON CONFLICT (code) WHERE deletion_mark=FALSE DO NOTHING;
-
--- Old reorg movements used the incident ID as recorder ID. Preserve that identity
--- so a retry after rollout cannot compensate the same posting twice.
-INSERT INTO reg_crypto_reorg_compensations
-    (id, incident_id, payment_id, posted_version, observed_block_number, observed_block_hash)
-SELECT id, id, payment_id, (details->>'postedVersion')::INT,
-       COALESCE((details->>'blockNumber')::BIGINT, 0),
-       COALESCE(details->>'observedBlockHash', '')
-FROM reg_crypto_security_incidents
-WHERE incident_kind = 'posted_payment_reorg'
-  AND payment_id IS NOT NULL
-  AND details->>'postedVersion' ~ '^[1-9][0-9]*$';
 
 -- Permissions and field policies of this configuration's entities, granted to
 -- the platform roles. The platform seed (00002) holds only platform permissions.

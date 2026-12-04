@@ -35,8 +35,7 @@ type Registry interface {
 	UpdateStatusByID(ctx context.Context, tenantID string, status Status) error
 
 	// UpdateSchema records the tenant database's schema after a successful
-	// migration. A tenant that has no configuration recorded yet takes
-	// schema's; one of another configuration fails with
-	// ErrConfigurationMismatch.
+	// migration. It rejects a different configuration with ErrConfigurationMismatch
+	// and allows attaching the first add-on of the tenant's configuration.
 	UpdateSchema(ctx context.Context, tenantID string, schema Schema) error
 }

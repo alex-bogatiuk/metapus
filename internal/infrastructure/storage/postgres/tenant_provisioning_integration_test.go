@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
@@ -27,9 +28,9 @@ import (
 )
 
 func TestTenantProvisioningPostgres(t *testing.T) {
-	adminDSN := os.Getenv("TENANT_POSTGRES_TEST_URL")
+	adminDSN := os.Getenv("METAPUS_TEST_ADMIN_DSN")
 	if adminDSN == "" {
-		t.Fatal("TENANT_POSTGRES_TEST_URL is required for integration tests")
+		t.Fatal("METAPUS_TEST_ADMIN_DSN is required for integration tests")
 	}
 
 	repoRoot := integrationRepoRoot(t)
@@ -70,12 +71,28 @@ func TestTenantProvisioningPostgres(t *testing.T) {
 	})
 
 	metaDSN := replaceDatabaseInDSN(t, adminDSN, metaName)
-	_, err = migration.RunMeta(metaDSN)
+	output, err := migration.RunMeta(metaDSN)
 	require.NoError(t, err)
+	require.Contains(t, output, "[meta] migration 1 applied")
 
 	metaPool, err = pgxpool.New(ctx, metaDSN)
 	require.NoError(t, err)
 	require.NoError(t, metaPool.Ping(ctx))
+
+	output, err = migration.RunMeta(metaDSN)
+	require.NoError(t, err)
+	require.Empty(t, output)
+	rows, err := metaPool.Query(ctx, `SELECT version_id, is_applied FROM goose_db_version ORDER BY id`)
+	require.NoError(t, err)
+	history, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (int64, error) {
+		var version int64
+		var applied bool
+		err := row.Scan(&version, &applied)
+		require.True(t, applied)
+		return version, err
+	})
+	require.NoError(t, err)
+	require.Equal(t, []int64{0, 1}, history)
 
 	parsed, err := url.Parse(adminDSN)
 	require.NoError(t, err)
@@ -134,22 +151,50 @@ func TestTenantProvisioningPostgres(t *testing.T) {
 	require.NoError(t, tenantPool.Ping(ctx))
 	tenantPool.Close()
 
-	// The tenant keeps its configuration for life.
-	err = repo.UpdateSchema(ctx, stored.ID, tenant.Schema{Configuration: "crypto", Version: version.ExpectedSchemaVersion, ConfigurationVersion: 9})
-	require.ErrorIs(t, err, tenant.ErrConfigurationMismatch)
-	input.Configuration = "crypto"
-	_, err = svc.Provision(ctx, input)
-	require.ErrorIs(t, err, tenant.ErrConfigurationMismatch)
-	require.Equal(t, int32(1), migrator.calls.Load())
+	t.Run("metadatabase validates configuration and add-on", func(t *testing.T) {
+		tests := []struct{ name, give, want string }{
+			{name: "insert empty configuration", give: `INSERT INTO tenants (slug, display_name, db_name, configuration) VALUES ('missing-config', 'Missing configuration', 'mt_missing_config', '')`, want: "chk_tenants_configuration"},
+			{name: "update empty configuration", give: `UPDATE tenants SET configuration = '' WHERE slug = 'tenant-cli-e2e'`, want: "chk_tenants_configuration"},
+			{name: "insert malformed add-on", give: `INSERT INTO tenants (slug, display_name, db_name, configuration, addon) VALUES ('bad-addon', 'Invalid add-on', 'mt_bad_addon', 'none', 'Invalid-addon')`, want: "chk_tenants_addon"},
+			{name: "update add-on to base configuration", give: `UPDATE tenants SET addon = configuration WHERE slug = 'tenant-cli-e2e'`, want: "chk_tenants_addon"},
+			{name: "update add-on beyond name limit", give: `UPDATE tenants SET addon = repeat('a', 41) WHERE slug = 'tenant-cli-e2e'`, want: "chk_tenants_addon"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				_, err := metaPool.Exec(ctx, tt.give)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				require.Equal(t, "23514", pgErr.Code)
+				require.Equal(t, tt.want, pgErr.ConstraintName)
+			})
+		}
+	})
 
-	// A tenant registered before configurations were recorded takes the
-	// configuration of the binary that migrates it first.
-	_, err = metaPool.Exec(ctx, `UPDATE tenants SET configuration = '' WHERE id = $1`, stored.ID)
-	require.NoError(t, err)
-	require.NoError(t, repo.UpdateSchema(ctx, stored.ID, tenant.Schema{Configuration: "none", Version: version.ExpectedSchemaVersion}))
-	adopted, err := repo.GetByID(ctx, stored.ID)
-	require.NoError(t, err)
-	require.Equal(t, "none", adopted.Configuration)
+	t.Run("configuration cannot change", func(t *testing.T) {
+		err := repo.UpdateSchema(ctx, stored.ID, tenant.Schema{Configuration: "crypto", Version: version.ExpectedSchemaVersion, ConfigurationVersion: 4})
+		require.ErrorIs(t, err, tenant.ErrConfigurationMismatch)
+		after, err := repo.GetByID(ctx, stored.ID)
+		require.NoError(t, err)
+		require.Equal(t, stored, after)
+		other := input
+		other.Configuration = "crypto"
+		_, err = svc.Provision(ctx, other)
+		require.ErrorIs(t, err, tenant.ErrConfigurationMismatch)
+		require.Equal(t, int32(1), migrator.calls.Load())
+	})
+
+	t.Run("first add-on for the same configuration", func(t *testing.T) {
+		schema := stored.Schema()
+		schema.AddOn = "test_addon"
+		dsn := tenantdb.DSN(stored, parsed.User.Username(), password)
+		result, err := migration.Run(dsn, migration.WithConfiguration(schema.Configuration, nil), migration.WithAddOn(schema.AddOn, nil))
+		require.NoError(t, err, result.Output)
+		require.Equal(t, schema, result.Schema)
+		require.NoError(t, repo.UpdateSchema(ctx, stored.ID, result.Schema))
+		after, err := repo.GetByID(ctx, stored.ID)
+		require.NoError(t, err)
+		require.Equal(t, schema, after.Schema())
+	})
 }
 
 type integrationMigrator struct {

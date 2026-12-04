@@ -1,6 +1,7 @@
 package migration
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,7 +15,7 @@ import (
 )
 
 func TestCryptoInvoiceIdempotencyIndexesAreInBaseMigration(t *testing.T) {
-	sql := readMigrationSQL(t, "00006_crypto_core.sql")
+	sql := readMigrationSQL(t, "00001_crypto_core.sql")
 
 	require.Contains(t, sql, "public_ref    TEXT        NOT NULL")
 	require.Contains(t, sql, "CONSTRAINT uq_crypto_invoice_public_ref UNIQUE (public_ref)")
@@ -39,7 +40,7 @@ func TestEachMigrationDirectionIsOneGooseStatement(t *testing.T) {
 }
 
 func TestBlockchainExplorerTemplateContractIsInBaseMigrationAndSeed(t *testing.T) {
-	migrationSQL := readMigrationSQL(t, "00006_crypto_core.sql")
+	migrationSQL := readMigrationSQL(t, "00001_crypto_core.sql")
 	seed := readSQL(t, "internal", "configuration", "crypto", "content", "seed.go")
 
 	require.Contains(t, migrationSQL, "chk_blockchain_network_explorer_url")
@@ -51,16 +52,16 @@ func TestBlockchainExplorerTemplateContractIsInBaseMigrationAndSeed(t *testing.T
 func TestPublicCheckoutMetaSchemaExists(t *testing.T) {
 	sql := readSQL(t, "db", "meta", "00001_tenants.sql")
 
-	require.Contains(t, sql, "CREATE TABLE IF NOT EXISTS public_checkout_refs")
+	require.Contains(t, sql, "CREATE TABLE public_checkout_refs")
 	require.Regexp(t, `(?m)^\s*ref_hash\s+CHAR\(64\)\s+PRIMARY KEY`, sql)
 	require.Contains(t, sql, "CONSTRAINT uq_public_checkout_refs_resource UNIQUE (tenant_id, resource_type, resource_id)")
 	require.Contains(t, sql, "CHECK (status IN ('reserved', 'active', 'disabled'))")
-	require.Contains(t, sql, "CREATE TABLE IF NOT EXISTS checkout_domains")
+	require.Contains(t, sql, "CREATE TABLE checkout_domains")
 	require.Regexp(t, `(?m)^\s*host\s+VARCHAR\(255\)\s+PRIMARY KEY`, sql)
 }
 
 func TestPaymentLinksUsePublicRefInsteadOfShortCode(t *testing.T) {
-	sql := readMigrationSQL(t, "00006_crypto_core.sql")
+	sql := readMigrationSQL(t, "00001_crypto_core.sql")
 
 	require.Regexp(t, `(?m)^\s*public_ref\s+TEXT\s+NOT NULL`, sql)
 	require.Contains(t, sql, "CONSTRAINT uq_payment_link_public_ref UNIQUE (public_ref)")
@@ -70,7 +71,7 @@ func TestPaymentLinksUsePublicRefInsteadOfShortCode(t *testing.T) {
 }
 
 func TestWithdrawalRequestMigrationUsesGoGeneratedDocumentID(t *testing.T) {
-	sql := readMigrationSQL(t, "00007_crypto_outbound.sql")
+	sql := readMigrationSQL(t, "00002_crypto_outbound.sql")
 	table := tableSQL(t, sql, "doc_withdrawal_requests")
 
 	require.Regexp(t, `(?m)^\s*id\s+UUID\s+PRIMARY KEY,`, table)
@@ -83,7 +84,7 @@ func TestWithdrawalRequestMigrationUsesGoGeneratedDocumentID(t *testing.T) {
 }
 
 func TestLegacyTRONResourceOrderSchemaIsAbsent(t *testing.T) {
-	migrationFiles := []string{"00007_crypto_outbound.sql"}
+	migrationFiles := []string{"00002_crypto_outbound.sql"}
 	for _, file := range migrationFiles {
 		sql := strings.ToLower(readMigrationSQL(t, file))
 		require.NotContains(t, sql, "reg_tron_resource_orders", file)
@@ -93,18 +94,18 @@ func TestLegacyTRONResourceOrderSchemaIsAbsent(t *testing.T) {
 }
 
 func TestNativeWalletFundingMigrationIsAuditedAndIdempotent(t *testing.T) {
-	sql := readMigrationSQL(t, "00006_crypto_core.sql")
+	sql := readMigrationSQL(t, "00001_crypto_core.sql")
 
 	require.Contains(t, sql, "CREATE TABLE reg_crypto_wallet_fundings")
 	require.Contains(t, sql, "crypto wallet funding receipts are immutable")
-	require.Contains(t, readMigrationSQL(t, "00009_crypto_custody.sql"), "'CryptoWalletFunding'")
+	require.Contains(t, readMigrationSQL(t, "00004_crypto_custody.sql"), "'CryptoWalletFunding'")
 	require.NotContains(t, sql, "'TRONAccountActivation'")
 	require.NotContains(t, sql, "reg_tron_account_activations")
 }
 
 func TestCryptoNetworkOperationOwnsActivationAccountingFacts(t *testing.T) {
-	sql := readMigrationSQL(t, "00007_crypto_outbound.sql")
-	platformCostSQL := readMigrationSQL(t, "00007_crypto_outbound.sql")
+	sql := readMigrationSQL(t, "00002_crypto_outbound.sql")
+	platformCostSQL := readMigrationSQL(t, "00002_crypto_outbound.sql")
 
 	require.Contains(t, sql, "CREATE TABLE doc_crypto_network_operations")
 	require.Contains(t, sql, "operation_type IN ('wallet_activation')")
@@ -132,7 +133,7 @@ func TestCryptoNetworkOperationOwnsActivationAccountingFacts(t *testing.T) {
 }
 
 func TestWalletPoolMigrationUsesDurableCursorAndBudgetGate(t *testing.T) {
-	sql := readMigrationSQL(t, "00006_crypto_core.sql")
+	sql := readMigrationSQL(t, "00001_crypto_core.sql")
 
 	require.Contains(t, sql, "CREATE TABLE sys_crypto_wallet_pool_policies")
 	require.Contains(t, sql, "CREATE TABLE sys_crypto_wallet_derivations")
@@ -150,11 +151,10 @@ func TestWalletPoolMigrationUsesDurableCursorAndBudgetGate(t *testing.T) {
 	require.Contains(t, sql, "max_concurrent_activations IS NULL")
 	require.Contains(t, sql, "daily_activation_budget_minor IS NOT NULL")
 	require.Contains(t, sql, "enabled, low_watermark, target_ready")
-	require.Contains(t, sql, "SELECT id, FALSE")
 }
 
 func TestTRC20ReusableSweepReserveIsDefinedBySeed(t *testing.T) {
-	migrationSQL := readMigrationSQL(t, "00006_crypto_core.sql")
+	migrationSQL := readMigrationSQL(t, "00001_crypto_core.sql")
 	seed := readSQL(t, "internal", "configuration", "crypto", "content", "seed.go")
 
 	require.Contains(t, migrationSQL, "Token minor units retained on reusable deposit wallets")
@@ -163,12 +163,12 @@ func TestTRC20ReusableSweepReserveIsDefinedBySeed(t *testing.T) {
 }
 
 func TestFinalCryptoSchemaLivesInOwningMigrations(t *testing.T) {
-	networks := readMigrationSQL(t, "00006_crypto_core.sql")
-	wallets := readMigrationSQL(t, "00006_crypto_core.sql")
-	payments := readMigrationSQL(t, "00006_crypto_core.sql")
-	signing := readMigrationSQL(t, "00007_crypto_outbound.sql")
-	treasury := readMigrationSQL(t, "00007_crypto_outbound.sql")
-	multichain := readMigrationSQL(t, "00006_crypto_core.sql")
+	networks := readMigrationSQL(t, "00001_crypto_core.sql")
+	wallets := readMigrationSQL(t, "00001_crypto_core.sql")
+	payments := readMigrationSQL(t, "00001_crypto_core.sql")
+	signing := readMigrationSQL(t, "00002_crypto_outbound.sql")
+	treasury := readMigrationSQL(t, "00002_crypto_outbound.sql")
+	multichain := readMigrationSQL(t, "00001_crypto_core.sql")
 
 	require.Contains(t, networks, "chain_family")
 	require.Contains(t, networks, "network_identifier")
@@ -198,27 +198,101 @@ func TestFinalCryptoSchemaLivesInOwningMigrations(t *testing.T) {
 }
 
 func TestMigrationsDeclareFinalSchemaWithoutTransitionalDDL(t *testing.T) {
-	files := tenantMigrationFiles(t)
-	// A later domain may only add constraints to an earlier domain's table:
-	// foreign keys to its own tables and checks of its own rules.
-	crossModuleFK := regexp.MustCompile(`^ALTER TABLE \w+ ADD CONSTRAINT \w+ (FOREIGN KEY|CHECK) `)
-	for _, file := range files {
-		up, _, ok := strings.Cut(readMigrationSQL(t, filepath.Base(file)), "-- +goose Down\n")
-		require.True(t, ok, file)
-		for _, line := range strings.Split(up, "\n") {
-			if strings.HasPrefix(line, "ALTER TABLE ") {
-				require.Regexp(t, crossModuleFK, line, file)
-			}
-			require.False(t, strings.HasPrefix(line, "DROP "), "%s: %s", file, line)
-			require.False(t, strings.HasPrefix(line, "UPDATE "), "%s: %s", file, line)
+	for _, pattern := range []string{"migrations/*.sql", "configuration/*/*.sql", "extensions/*/*.sql", "meta/*.sql"} {
+		files, err := fs.Glob(dbassets.Files, pattern)
+		require.NoError(t, err)
+		if pattern != "extensions/*/*.sql" {
+			require.NotEmpty(t, files, pattern)
+		}
+		for _, file := range files {
+			t.Run(file, func(t *testing.T) {
+				raw, err := fs.ReadFile(dbassets.Files, file)
+				require.NoError(t, err)
+				up, _, ok := strings.Cut(string(raw), "-- +goose Down")
+				require.True(t, ok)
+				for line := range strings.Lines(up) {
+					require.False(t, isTransitionalDDL(line, pattern == "meta/*.sql"), "%s", line)
+				}
+			})
 		}
 	}
 }
 
+var (
+	_crossModuleConstraint = regexp.MustCompile(`^ALTER TABLE \w+ ADD CONSTRAINT \w+ (FOREIGN KEY|CHECK)\s*\(`)
+	_alterTableTokens      = regexp.MustCompile(`(?i:\bE)'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|--.*|/\*|[()$',;"]`)
+)
+
+func isTransitionalDDL(line string, meta bool) bool {
+	statement := strings.ToUpper(strings.Join(strings.Fields(line), " "))
+	if statement == "ALTER TABLE" || strings.HasPrefix(statement, "ALTER TABLE ") {
+		// Tenant migrations may add a foreign key or check from a later domain.
+		// The metadatabase defines all its constraints in one migration.
+		return meta || !_crossModuleConstraint.MatchString(statement) || !isSingleAlterTableAction(line)
+	}
+	// Indented UPDATE and DROP can belong to the body of a PL/pgSQL routine.
+	return strings.HasPrefix(line, "DROP ") || strings.HasPrefix(line, "UPDATE ")
+}
+
+// isSingleAlterTableAction checks the one-line exception for cross-module
+// constraints. Commas in expressions, column lists and quoted values are
+// allowed. The statement must end on this line so another action cannot
+// follow on the next one.
+func isSingleAlterTableAction(line string) bool {
+	depth := 0
+	for _, span := range _alterTableTokens.FindAllStringIndex(line, -1) {
+		switch line[span[0]:span[1]] {
+		case "(":
+			depth++
+		case ")":
+			depth--
+			if depth < 0 {
+				return false
+			}
+		case ",":
+			if depth == 0 {
+				return false
+			}
+		case ";":
+			rest := strings.TrimSpace(line[span[1]:])
+			return depth == 0 && (rest == "" || strings.HasPrefix(rest, "--"))
+		case "/*", "$", "'", `"`:
+			// The one-line exception requires unambiguous tokens.
+			return false
+		}
+	}
+	return false
+}
+
+func TestTransitionalDDLChecksAlterTableAcrossHistories(t *testing.T) {
+	tests := []struct {
+		name string
+		give string
+		meta bool
+		want bool
+	}{
+		{name: "meta constraint", give: "ALTER TABLE tenants ADD CONSTRAINT chk_tenants_status CHECK (status <> '')", meta: true, want: true},
+		{name: "tenant column with indentation", give: "    alter table x add column y int", want: true},
+		{name: "meta column with indentation", give: "    alter table x add column y int", meta: true, want: true},
+		{name: "tenant cross-domain check", give: "    alter table x add constraint chk_x check (y > 0);"},
+		{name: "tenant composite foreign key", give: "ALTER TABLE x ADD CONSTRAINT fk_x FOREIGN KEY (a, b) REFERENCES z(a, b);"},
+		{name: "tenant check with quoted punctuation", give: "ALTER TABLE x ADD CONSTRAINT chk_x CHECK (y <> '),;');"},
+		{name: "tenant extra action after check", give: "ALTER TABLE x ADD CONSTRAINT chk_x CHECK (y > 0), ADD COLUMN z int;", want: true},
+		{name: "tenant unfinished alter", give: "ALTER TABLE x ADD CONSTRAINT chk_x CHECK (y > 0)", want: true},
+		{name: "indented update", give: "    UPDATE x SET y = 1", meta: true},
+		{name: "indented drop", give: "    DROP TABLE x", meta: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, isTransitionalDDL(tt.give, tt.meta))
+		})
+	}
+}
+
 func TestAddressReuseCooldownMigrationDefinesHistoryAndInbox(t *testing.T) {
-	sql := readMigrationSQL(t, "00006_crypto_core.sql")
-	wallets := readMigrationSQL(t, "00006_crypto_core.sql")
-	poolPolicy := readMigrationSQL(t, "00006_crypto_core.sql")
+	sql := readMigrationSQL(t, "00001_crypto_core.sql")
+	wallets := readMigrationSQL(t, "00001_crypto_core.sql")
+	poolPolicy := readMigrationSQL(t, "00001_crypto_core.sql")
 
 	require.Contains(t, readMigrationSQL(t, "00001_core.sql"), "CREATE EXTENSION IF NOT EXISTS btree_gist")
 	require.Contains(t, wallets, "cooldown_until TIMESTAMPTZ")
@@ -239,11 +313,11 @@ func TestAddressReuseCooldownMigrationDefinesHistoryAndInbox(t *testing.T) {
 }
 
 func TestEthereumSepoliaMigrationKeepsMultichainSafetyContracts(t *testing.T) {
-	migrationSQL := readMigrationSQL(t, "00006_crypto_core.sql")
-	networks := readMigrationSQL(t, "00006_crypto_core.sql")
-	payments := readMigrationSQL(t, "00006_crypto_core.sql")
-	signing := readMigrationSQL(t, "00007_crypto_outbound.sql")
-	multichain := readMigrationSQL(t, "00006_crypto_core.sql")
+	migrationSQL := readMigrationSQL(t, "00001_crypto_core.sql")
+	networks := readMigrationSQL(t, "00001_crypto_core.sql")
+	payments := readMigrationSQL(t, "00001_crypto_core.sql")
+	signing := readMigrationSQL(t, "00002_crypto_outbound.sql")
+	multichain := readMigrationSQL(t, "00001_crypto_core.sql")
 	require.Contains(t, networks, "finality_mode")
 	require.Contains(t, payments, "(network_id, tx_hash, event_kind, event_index)")
 	require.Contains(t, migrationSQL, "reg_evm_nonce_cursors")
@@ -267,13 +341,13 @@ func TestEthereumSepoliaMigrationKeepsMultichainSafetyContracts(t *testing.T) {
 }
 
 func TestCryptoWithdrawalAndOutflowCustodyBoundariesAreInBaseline(t *testing.T) {
-	balanceSQL := readMigrationSQL(t, "00006_crypto_core.sql")
-	withdrawalSQL := readMigrationSQL(t, "00007_crypto_outbound.sql")
-	treasurySQL := readMigrationSQL(t, "00007_crypto_outbound.sql")
-	platformCostSQL := readMigrationSQL(t, "00007_crypto_outbound.sql")
-	reconciliationSQL := readMigrationSQL(t, "00007_crypto_outbound.sql")
-	networkSQL := readMigrationSQL(t, "00006_crypto_core.sql")
-	signingSQL := readMigrationSQL(t, "00007_crypto_outbound.sql")
+	balanceSQL := readMigrationSQL(t, "00001_crypto_core.sql")
+	withdrawalSQL := readMigrationSQL(t, "00002_crypto_outbound.sql")
+	treasurySQL := readMigrationSQL(t, "00002_crypto_outbound.sql")
+	platformCostSQL := readMigrationSQL(t, "00002_crypto_outbound.sql")
+	reconciliationSQL := readMigrationSQL(t, "00002_crypto_outbound.sql")
+	networkSQL := readMigrationSQL(t, "00001_crypto_core.sql")
+	signingSQL := readMigrationSQL(t, "00002_crypto_outbound.sql")
 
 	require.Contains(t, withdrawalSQL, "fn_reject_managed_withdrawal_destination")
 	require.Contains(t, withdrawalSQL, "chk_withdrawal_address_external_destination")
@@ -320,7 +394,7 @@ func TestCryptoWithdrawalAndOutflowCustodyBoundariesAreInBaseline(t *testing.T) 
 }
 
 func TestMerchantNetworkPolicyRecoveryAndEnforcementAreInBaseline(t *testing.T) {
-	merchantSQL := readMigrationSQL(t, "00006_crypto_core.sql")
+	merchantSQL := readMigrationSQL(t, "00001_crypto_core.sql")
 
 	require.Contains(t, merchantSQL, "surface='portal' AND api_key_id IS NULL")
 	require.Contains(t, merchantSQL, "REFERENCES cat_merchant_api_keys(id,merchant_id)")
@@ -385,7 +459,7 @@ func readSQL(t *testing.T, parts ...string) string {
 }
 
 func TestBlockchainNetworkColorsMatchThePalette(t *testing.T) {
-	sql := readMigrationSQL(t, "00006_crypto_core.sql")
+	sql := readMigrationSQL(t, "00001_crypto_core.sql")
 	allowed := []string{"''"}
 	for _, choice := range types.PaletteChoices {
 		allowed = append(allowed, "'"+string(choice.Color)+"'")

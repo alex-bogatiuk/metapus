@@ -807,10 +807,10 @@ internal/configuration/crypto/infrastructure/blockchain/tron/funding/record.go �
 internal/configuration/crypto/infrastructure/crypto_worker/wallet_pool_controller.go — warm-pool controller
 cmd/crypto-record-wallet-funding                     — операторская запись funding
 vault-sign-plugins/tron                                 — derivation и Vault-side signing policy
-db/configuration/crypto/00006_crypto_core.sql      — сети, токены, кошельки, инвойсы, платежи, watcher, allocation history и inbound inbox
-db/configuration/crypto/00007_crypto_outbound.sql  — выводы, sweep, treasury, approval policy, signing, CryptoNetworkOperation и activation state
-db/configuration/crypto/00008_crypto_aml.sql       — AML
-db/configuration/crypto/00009_crypto_custody.sql   — custody-учёт
+db/configuration/crypto/00001_crypto_core.sql      — сети, токены, кошельки, инвойсы, платежи, watcher, allocation history и inbound inbox
+db/configuration/crypto/00002_crypto_outbound.sql  — выводы, sweep, treasury, approval policy, signing, CryptoNetworkOperation и activation state
+db/configuration/crypto/00003_crypto_aml.sql       — AML
+db/configuration/crypto/00004_crypto_custody.sql   — custody-учёт
 ```
 
 ## Provider opening: авторство, approval и неизменяемый ledger
@@ -862,7 +862,7 @@ approve/reject действует в режиме `independent`. Системн�
 - Incident после approval остаётся открытым до новой успешной provider-сверки.
   Wallet, merchant, fee и platform-cost ledgers от opening не меняются.
 
-Схема собрана из девяти доменных миграций; текущий `ExpectedSchemaVersion` — 9. AML (`00008`) и custody (`00009`) входят в fresh schema. Старый тестовый
+Схема включает девять миграций платформы (`ExpectedSchemaVersion` — 9) и четыре миграции крипто (`cryptoschema.ExpectedVersion` — 4), включая AML (`00003`) и custody (`00004`). Старый тестовый
 opening с нулевым maker нельзя «починить» подменой исторического автора: evidence
 сохраняется, acceptance повторяется на чистой disposable БД для независимого
 оператора и административного исключения. Действующий стенд автоматически не

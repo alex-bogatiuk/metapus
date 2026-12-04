@@ -6,7 +6,6 @@ package configurationtest
 import (
 	"io/fs"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"testing"
@@ -19,14 +18,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
 )
 
-var migrationName = regexp.MustCompile(`^\d{5}_[a-z0-9_]+\.sql$`)
-
 // Check verifies cfg: its name, that it registers the same entities each
 // time, that the assembled application's permissions and routes are unique,
 // that its wire contracts and frontend files generate, that its integration
 // catalog keeps the platform's kinds and providers, and that its migrations
 // are the ones the repository holds for it, in the platform's format and
-// versions of their own.
+// a contiguous version sequence of their own.
 func Check(t *testing.T, cfg configuration.Configuration) {
 	t.Helper()
 	require.Truef(t, configuration.ValidName(cfg.Name()), "configuration name %q must be a lowercase directory name", cfg.Name())
@@ -100,12 +97,12 @@ func checkMigrations(t *testing.T, cfg configuration.Configuration) {
 		require.Equalf(t, shipped, own, "the configuration's migrations must be db/configuration/%s", cfg.Name())
 	}
 	require.NotEmptyf(t, own, "the configuration returns migrations without a NNNNN_name.sql file")
+	require.NoError(t, dbassets.CheckContiguousVersions(cfg.Name(), migrations))
 
 	// The configuration's migrations have a goose history of their own; the
 	// versions from dbassets.FirstExtensionMigration are the extension
 	// modules'.
 	for _, name := range own {
-		require.Truef(t, migrationName.MatchString(name), "%s: migration file name must be NNNNN_name.sql", name)
 		version, err := strconv.Atoi(name[:5])
 		require.NoError(t, err)
 		require.Lessf(t, version, dbassets.FirstExtensionMigration, "%s: a configuration's migration version is below %d", name, dbassets.FirstExtensionMigration)

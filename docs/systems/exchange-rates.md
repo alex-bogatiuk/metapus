@@ -43,7 +43,7 @@
 
 ## Проверка изолированного окружения
 
-Используйте отдельный PostgreSQL-контейнер/кластер с новой БД. Передайте его DSN через `METAPUS_TEST_MIGRATION_DSN` для теста исходных миграций и `METAPUS_TEST_EXCHANGE_RATES_DSN` для целевых тестов. Целевые тесты создают собственные новые БД в этом кластере (учётной записи нужно право CREATE DATABASE), поэтому пакеты можно запускать параллельно. Тестовые БД сохраняются для диагностики до удаления изолированного контейнера. Не используйте DSN заполненного tenant. HTTP-ответы CoinGecko в тестах возвращает локальный `httptest.Server`; реальный ключ не нужен.
+Используйте отдельный тестовый PostgreSQL. Для теста исходных миграций передайте DSN свежей БД через `METAPUS_TEST_MIGRATION_DSN`. Для целевых тестов передайте DSN кластера через `METAPUS_TEST_ADMIN_DSN`. Целевые тесты создают свои базы с помощью учётной записи с правом `CREATE DATABASE`, поэтому пакеты можно запускать параллельно. Тестовые базы сохраняются для диагностики до удаления контейнера. HTTP-ответы CoinGecko в тестах возвращает локальный `httptest.Server`.
 
 ```powershell
 go test -tags integration ./internal/infrastructure/storage/postgres/migration -run TestRunAllFreshCryptoLifecycleSchema -count=1

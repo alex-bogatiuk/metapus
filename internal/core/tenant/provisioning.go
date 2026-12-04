@@ -53,7 +53,7 @@ func (p *Provisioner) Provision(ctx context.Context, input CreateTenantInput) (*
 		switch {
 		case err == nil:
 			result.Tenant = t
-			if t.Configuration != "" && t.Configuration != input.Configuration || t.AddOn != "" && t.AddOn != input.AddOn {
+			if t.Configuration != input.Configuration || t.AddOn != "" && t.AddOn != input.AddOn {
 				return fmt.Errorf("%w: tenant %s is %q+%q, not %q+%q", ErrConfigurationMismatch, t.ID, t.Configuration, t.AddOn, input.Configuration, input.AddOn)
 			}
 			if t.Status == StatusActive {
@@ -69,7 +69,6 @@ func (p *Provisioner) Provision(ctx context.Context, input CreateTenantInput) (*
 			if t.Status != StatusProvisioning && t.Status != StatusProvisionFailed && t.Status != StatusActive {
 				return fmt.Errorf("%w: tenant %s has status %s", ErrTenantProvisioningState, t.ID, t.Status)
 			}
-			t.Configuration = input.Configuration
 			t.AddOn = input.AddOn
 		case errors.Is(err, ErrTenantNotFound):
 			tenantID := id.New().String()

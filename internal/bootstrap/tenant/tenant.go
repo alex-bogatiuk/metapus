@@ -428,15 +428,9 @@ func canMigrateTenant(t *tenant.Tenant) bool {
 	return t.Status == tenant.StatusActive || t.Status == tenant.StatusSuspended
 }
 
-// belongsTo reports whether this binary may migrate t: a tenant of cfg's
-// base configuration with cfg's add-on or none yet (an add-on can be added
-// to a tenant of its base, never removed), or one no binary that records
-// its configuration has migrated yet. The migration itself refuses a
-// database that holds another configuration's migrations.
+// belongsTo reports whether cfg can migrate the tenant, including adding its
+// first add-on.
 func belongsTo(t *tenant.Tenant, cfg configuration.Configuration) bool {
-	if t.Configuration == "" {
-		return true
-	}
 	return t.Configuration == configuration.BaseName(cfg) && (t.AddOn == "" || t.AddOn == configuration.AddOnName(cfg))
 }
 

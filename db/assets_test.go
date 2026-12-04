@@ -108,3 +108,37 @@ func TestEmbeddedMigrationsAreConsistent(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, missing)
 }
+
+func TestMigrationHistoriesAreNumberedWithoutGaps(t *testing.T) {
+	configurations, err := fs.Glob(Files, "configuration/*")
+	require.NoError(t, err)
+	for _, dir := range append([]string{"migrations", "meta"}, configurations...) {
+		t.Run(dir, func(t *testing.T) {
+			source, err := fs.Sub(Files, dir)
+			require.NoError(t, err)
+			require.NoError(t, CheckContiguousVersions(dir, source))
+		})
+	}
+
+	tests := []struct {
+		name string
+		give fstest.MapFS
+		want string
+	}{
+		{name: "consecutive", give: fstest.MapFS{"00003_c.sql": {}, "00001_a.sql": {}, "00002_b.sql": {}}},
+		{name: "gap", give: fstest.MapFS{"00001_a.sql": {}, "00003_c.sql": {}}, want: "expected version 00002"},
+		{name: "gap with duplicate", give: fstest.MapFS{"00001_a.sql": {}, "00003_b.sql": {}, "00003_c.sql": {}}, want: "expected version 00002"},
+		{name: "duplicate", give: fstest.MapFS{"00001_a.sql": {}, "00002_b.sql": {}, "00002_c.sql": {}}, want: "expected version 00003"},
+		{name: "missing first", give: fstest.MapFS{"00002_b.sql": {}, "00003_c.sql": {}}, want: "expected version 00001"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckContiguousVersions("external", tt.give)
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "migration history external: "+tt.want)
+		})
+	}
+}

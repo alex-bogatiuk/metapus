@@ -20,7 +20,7 @@ import (
 )
 
 // EventProviderOpeningDecision records a provider opening approval or
-// rejection. The 00007 migration protects these rows from edits and deletes.
+// rejection. The 00002 migration protects these rows from edits and deletes.
 const EventProviderOpeningDecision eventlog.EventType = "crypto.provider_opening.decision"
 
 type ProviderBalanceOpeningEvidence struct {

@@ -24,9 +24,9 @@ import (
 // fixtureDB creates an isolated, migrated tenant database for one test.
 func fixtureDB(t *testing.T) (context.Context, *pgxpool.Pool) {
 	t.Helper()
-	dsn := os.Getenv("METAPUS_TEST_INTEGRATIONS_DSN")
+	dsn := os.Getenv("METAPUS_TEST_ADMIN_DSN")
 	if dsn == "" {
-		t.Skip("METAPUS_TEST_INTEGRATIONS_DSN must identify an isolated test cluster")
+		t.Skip("METAPUS_TEST_ADMIN_DSN must identify an isolated test cluster")
 	}
 	root, err := pgxpool.New(context.Background(), dsn)
 	require.NoError(t, err)

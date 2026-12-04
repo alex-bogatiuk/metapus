@@ -271,7 +271,7 @@ func (r *PostgresRegistry) MarkProvisioned(ctx context.Context, tenantID string,
 		    configuration_schema_version = $7,
 		    addon = $8,
 		    addon_schema_version = $9
-		WHERE id = $1 AND status = $5 AND configuration IN ('', $6) AND addon IN ('', $8)
+		WHERE id = $1 AND status = $5 AND configuration = $6 AND addon IN ('', $8)
 	`, tenantID, tenantcore.StatusActive, schema.Version, tenantcore.ProvisioningStageComplete, tenantcore.StatusProvisioning,
 		schema.Configuration, schema.ConfigurationVersion, schema.AddOn, schema.AddOnVersion)
 	if err != nil {
@@ -323,7 +323,7 @@ func (r *PostgresRegistry) UpdateSchema(ctx context.Context, tenantID string, sc
 		    configuration_schema_version = $4,
 		    addon = $5,
 		    addon_schema_version = $6
-		WHERE id = $1 AND configuration IN ('', $3) AND addon IN ('', $5)
+		WHERE id = $1 AND configuration = $3 AND addon IN ('', $5)
 	`, tenantID, schema.Version, schema.Configuration, schema.ConfigurationVersion, schema.AddOn, schema.AddOnVersion)
 	if err != nil {
 		return fmt.Errorf("update schema version: %w", err)

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/configuration"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 )
@@ -62,7 +63,27 @@ func TestBelongsTo(t *testing.T) {
 	t.Parallel()
 
 	cfg := none.New()
-	require.True(t, belongsTo(&tenant.Tenant{Configuration: ""}, cfg), "a tenant no binary recorded the configuration of")
-	require.True(t, belongsTo(&tenant.Tenant{Configuration: cfg.Name()}, cfg))
-	require.False(t, belongsTo(&tenant.Tenant{Configuration: "crypto"}, cfg))
+	tests := []struct {
+		name string
+		cfg  configuration.Configuration
+		give tenant.Tenant
+		want bool
+	}{
+		{name: "missing configuration", cfg: cfg},
+		{name: "different configuration", cfg: cfg, give: tenant.Tenant{Configuration: "crypto"}},
+		{name: "same configuration", cfg: cfg, give: tenant.Tenant{Configuration: cfg.Name()}, want: true},
+		{name: "first add-on", cfg: testAddOn{Configuration: cfg}, give: tenant.Tenant{Configuration: cfg.Name()}, want: true},
+		{name: "different add-on", cfg: testAddOn{Configuration: cfg}, give: tenant.Tenant{Configuration: cfg.Name(), AddOn: "other"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, belongsTo(&tt.give, tt.cfg))
+		})
+	}
 }
+
+type testAddOn struct{ configuration.Configuration }
+
+func (testAddOn) Name() string                        { return "test_addon" }
+func (testAddOn) BaseVersion() string                 { return "1.0.0" }
+func (a testAddOn) Base() configuration.Configuration { return a.Configuration }

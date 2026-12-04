@@ -116,7 +116,7 @@ var Register = accumulation.New[Movement](accumulation.Definition{
 | Регистрация | `reg.RegisterAccumulation(warehouse_stock.Register)` в [`content/register.go`](../../configurations/trade/content/register.go) |
 | Движения документа | Метод `RegisterMovements` приходной накладной вызывает `warehouse_stock.Register.Receipt`; регистратор, версию и период платформа берёт из документа |
 | Запись, перепроведение, отмена проведения | Общий recorder и хранилище платформы |
-| Остатки | Общий триггер `sys_accumulation_balances` (платформенная миграция `00006`) с таблицами и колонками регистра в аргументах |
+| Остатки | Общий триггер `sys_accumulation_balances` (платформенная миграция `00005`) с таблицами и колонками регистра в аргументах |
 | Контроль остатков | `NonNegative: true`: блокировки затронутых комбинаций и отказ с `INSUFFICIENT_BALANCE`, если документ увёл остаток в минус ([описание](../systems/posting-engine.md#контроль-отрицательных-остатков-и-резервы)) |
 | Запросы | `Register.Balances`, `BalancesAt` (на момент), `Turnovers` (за период) с фильтром по измерениям |
 | «Движения документа» | Колонки и подписи из тегов `meta` |

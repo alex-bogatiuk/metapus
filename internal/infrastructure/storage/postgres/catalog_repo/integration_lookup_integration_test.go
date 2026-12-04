@@ -101,3 +101,31 @@ func TestIntegrationLookups(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, credentials.Keys)
 }
+
+func TestCreateKeylessAccountRequiresExplicitCode(t *testing.T) {
+	tenant := testsupport.NewSecurityTenants(t)[0]
+	ctx := tenant.Context(appctx.UserContext{})
+	for _, tt := range []struct{ name, give string }{
+		{name: "empty", give: ""},
+		{name: "blank", give: "  "},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			accountID := id.New()
+			err := catalog_repo.CreateKeylessAccount(ctx, accountID, tt.give, "Без ключа", "lookup_beta")
+			var validation *apperror.AppError
+			require.ErrorAs(t, err, &validation)
+			require.Equal(t, apperror.CodeValidation, validation.Code)
+			var exists bool
+			require.NoError(t, tenant.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cat_integration_accounts WHERE id = $1)`, accountID).Scan(&exists))
+			require.False(t, exists)
+		})
+	}
+	t.Run("explicit code", func(t *testing.T) {
+		accountID := id.New()
+		const code = " A-KEYLESS "
+		require.NoError(t, catalog_repo.CreateKeylessAccount(ctx, accountID, code, "Без ключа", "lookup_beta"))
+		var stored string
+		require.NoError(t, tenant.Pool.QueryRow(ctx, `SELECT code FROM cat_integration_accounts WHERE id = $1`, accountID).Scan(&stored))
+		require.Equal(t, code, stored)
+	})
+}

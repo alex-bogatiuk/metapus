@@ -3090,16 +3090,6 @@ CREATE TRIGGER trg_crypto_aml_authorization_renewal_guard BEFORE INSERT OR UPDAT
 
 CREATE TRIGGER trg_crypto_aml_preflight_attempt_immutable BEFORE UPDATE OR DELETE ON reg_crypto_aml_preflight_attempts FOR EACH ROW EXECUTE FUNCTION fn_crypto_aml_evidence_guard();
 
-
--- ---- Seed data ----
-INSERT INTO reg_crypto_aml_inventory_positions(wallet_id,token_id,merchant_id,network_id)
-    SELECT wallet_id,token_id,merchant_id,network_id FROM reg_crypto_aml_wallet_baselines;
-
-INSERT INTO reg_crypto_aml_inventory_queue(kind,basis_id,merchant_id,network_id,token_id)
- SELECT 'payment',p.id,p.merchant_id,p.network_id,p.token_id FROM doc_crypto_payments p JOIN sys_crypto_aml_routing_scopes s ON s.merchant_id=p.merchant_id AND s.network_id=p.network_id AND s.token_id=p.token_id AND s.enabled;
-
-INSERT INTO reg_crypto_aml_resource_positions(wallet_id,token_id,merchant_id,network_id)
- SELECT b.wallet_id,b.token_id,b.merchant_id,b.network_id FROM reg_crypto_aml_wallet_baselines b JOIN cat_tokens t ON t.id=b.token_id AND t.token_standard='native';
 -- +goose StatementEnd
 
 -- +goose Down

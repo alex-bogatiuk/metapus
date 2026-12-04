@@ -19,7 +19,7 @@
 
 ## Настройка
 
-Сначала применить миграции до 75. Нужны активные catalog networks с точными identity `tron/nile` и `evm/11155111`, native tokens, подготовленный merchant custody и immutable enrollment базы в Vault namespace. Network policy на время настройки должна быть выключена. Source wallets и собственный operating gas подготавливаются обычным способом.
+Сначала примените миграции тенанта текущим бинарником. Нужны активные catalog networks с точными identity `tron/nile` и `evm/11155111`, native tokens, подготовленный merchant custody и immutable enrollment базы в Vault namespace. Network policy на время настройки должна быть выключена. Source wallets и собственный operating gas подготавливаются обычным способом.
 
 Для каждого мерчанта и сети выполнить control-plane команду, используя постоянный account UUID:
 

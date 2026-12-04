@@ -46,6 +46,14 @@ func TestProvisionerRefusesATenantOfAnotherConfiguration(t *testing.T) {
 	input.Configuration = "other"
 	_, err = svc.Provision(context.Background(), input)
 	require.ErrorIs(t, err, ErrConfigurationMismatch)
+	require.Equal(t, 1, db.calls)
+
+	stored, err := repo.GetBySlug(context.Background(), input.Slug)
+	require.NoError(t, err)
+	repo.byID[stored.ID].Configuration = ""
+	_, err = svc.Provision(context.Background(), input)
+	require.ErrorIs(t, err, ErrConfigurationMismatch)
+	require.Equal(t, 1, db.calls)
 	require.Zero(t, migrator.calls)
 
 	_, err = svc.Provision(context.Background(), CreateTenantInput{Slug: "acme-us", DisplayName: "ACME US"})
@@ -132,17 +140,18 @@ func TestProvisionerSerializesConcurrentAttempts(t *testing.T) {
 	require.Equal(t, 1, migrator.calls)
 }
 
-func TestProvisionerRepairsLegacyActiveTenantWithoutDatabase(t *testing.T) {
+func TestProvisionerRepairsActiveTenantWithoutDatabase(t *testing.T) {
 	repo := newFakeProvisioningRegistry()
 	existing := &Tenant{
-		ID:          "0195d5a8-f32a-7bc8-a901-1234567890ab",
-		Slug:        "legacy-eu",
-		DisplayName: "Legacy EU",
-		DBName:      "mt_legacy-eu",
-		DBHost:      "localhost",
-		DBPort:      5432,
-		Status:      StatusActive,
-		Plan:        PlanStandard,
+		ID:            "0195d5a8-f32a-7bc8-a901-1234567890ab",
+		Slug:          "legacy-eu",
+		DisplayName:   "Legacy EU",
+		DBName:        "mt_legacy-eu",
+		DBHost:        "localhost",
+		DBPort:        5432,
+		Status:        StatusActive,
+		Plan:          PlanStandard,
+		Configuration: "probe",
 	}
 	require.NoError(t, repo.Create(context.Background(), existing))
 	db := &fakeDatabaseAdmin{created: true, exists: false}
@@ -269,7 +278,7 @@ func (r *fakeProvisioningRegistry) UpdateSchema(_ context.Context, tenantID stri
 	if !ok {
 		return ErrTenantNotFound
 	}
-	if t.Configuration != "" && t.Configuration != schema.Configuration {
+	if t.Configuration != schema.Configuration {
 		return ErrConfigurationMismatch
 	}
 	t.Configuration = schema.Configuration

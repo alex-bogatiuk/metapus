@@ -352,6 +352,9 @@ direct mode. Helper ports должны быть закрыты host firewall о�
 
 ## 8. PostgreSQL, tenant и seed
 
+При переходе на новую нумерацию миграций пересоздайте метабазу и tenant-базу
+стенда перед инициализацией.
+
 Соберите операторские images и запустите PostgreSQL:
 
 ```text
@@ -395,13 +398,14 @@ secrets: приложение и воркер не запускаются от `
 Seed выполняется с `SEED_CRYPTO_HISTORY=false`: synthetic
 финансовая история в доказательный E2E не попадает.
 
-Проверьте ожидаемую schema version:
+После инициализации проверьте обе истории в tenant-базе:
 
 ```text
-Invoke-PublicCompose exec -T postgres psql -U metapus -d <database> -c "SELECT max(version_id) FROM goose_db_version WHERE is_applied = TRUE"
+Invoke-PublicCompose exec -T postgres psql -U metapus -d <database> -c "SELECT (SELECT max(version_id) FROM goose_db_version_platform WHERE is_applied) AS platform, (SELECT max(version_id) FROM goose_db_version_crypto WHERE is_applied) AS crypto"
 ```
 
-Ожидаемая версия должна совпадать с `internal/core/version/version.go`: для текущего release — `76`.
+Сверьте результаты с `version.ExpectedSchemaVersion` и `cryptoschema.ExpectedVersion` того же бинарника.
+
 В `sys_crypto_external_resource_policies` после чистой миграции отсутствует
 столбец `providers`.
 

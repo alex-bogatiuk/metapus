@@ -1,6 +1,6 @@
 # Добавление RPC-провайдера
 
-> **TL;DR:** RPC-провайдер — часть конфигурации: описание в каталоге `cryptointegrations`, профиль привязок в `rpcconfig`, HTTP-профиль в `cryptoprofiles` и строка в списке провайдеров миграции `00006`. Выбор аккаунтов, квоты, retry, EVM/TRON pools, HTTP handlers и формы остаются общими.
+> **TL;DR:** RPC-провайдер — часть конфигурации: описание в каталоге `cryptointegrations`, профиль привязок в `rpcconfig`, HTTP-профиль в `cryptoprofiles` и строка в списке провайдеров миграции `00001`. Выбор аккаунтов, квоты, retry, EVM/TRON pools, HTTP handlers и формы остаются общими.
 > **Тип:** How-To
 > **Аудитория:** Developer, AI-Agent
 > **Связанные:** [Аккаунты интеграций](../operations/integration-accounts.md), [RPC ingestion](../operations/rpc-ingestion.md)
@@ -26,7 +26,7 @@
 
 ## 2. Объявить поддерживаемый контракт
 
-Добавить стабильный `Provider` и описание в `internal/configuration/crypto/domain/crypto/cryptointegrations/catalog.go` (`Providers()`, место в `providerOrder`) и тот же идентификатор в оба `ck_integration_*_provider` миграции `00006_crypto_core.sql`; тест каталога сверяет их. В описании:
+Добавить стабильный `Provider` и описание в `internal/configuration/crypto/domain/crypto/cryptointegrations/catalog.go` (`Providers()`, место в `providerOrder`) и тот же идентификатор в оба `ck_integration_*_provider` миграции `00001_crypto_core.sql`; тест каталога сверяет их. В описании:
 
 - `Kinds: []integrations.Kind{KindRPC}`, `CanCreate`, подписи и политику квоты;
 - `AccountMinRequestIntervalMS`, если все привязки аккаунта должны использовать общий pacer;
@@ -89,4 +89,4 @@ CLI import вызывает `cryptoprofiles.ImportRPC`; он определяе�
 - Frontend-тест добавляет описание вымышленного провайдера и проверяет работу существующей формы/нормализатора без новой ветки по имени.
 - PostgreSQL-тесты проверяют конкуренцию, атомарность, аудит и сохранение attributes на отдельном временном кластере.
 
-Запустить `go test -race` для изменённых пакетов, интеграционные тесты `integration_repo` и `crypto_integration_repo` (RPC-импорт и транспорт; полный `go run ./cmd/integration-test` включает их, отдельно — с `METAPUS_TEST_INTEGRATIONS_DSN`), `go run ./cmd/http-contracts -check`, frontend typecheck/lint и целевые браузерные сценарии. Общие repository checks выполняются перед завершением изменения.
+Запустить `go test -race` для изменённых пакетов, интеграционные тесты `integration_repo` и `crypto_integration_repo` (RPC-импорт и транспорт; полный `go run ./cmd/integration-test` включает их, отдельно — с `METAPUS_TEST_ADMIN_DSN`), `go run ./cmd/http-contracts -check`, frontend typecheck/lint и целевые браузерные сценарии. Общие repository checks выполняются перед завершением изменения.

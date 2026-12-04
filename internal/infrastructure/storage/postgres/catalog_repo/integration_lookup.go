@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -95,8 +96,12 @@ func usableAccount(ctx context.Context, accountID id.ID, provider integrations.P
 
 // CreateKeylessAccount stores an active account without credentials for a
 // provider the configuration serves itself, such as an emulator. Accounts
-// that hold keys go through IntegrationAccountRepo.
+// that hold keys go through IntegrationAccountRepo. The caller supplies a
+// nonblank code.
 func CreateKeylessAccount(ctx context.Context, accountID id.ID, code, name string, provider integrations.Provider) error {
+	if strings.TrimSpace(code) == "" {
+		return apperror.NewValidation("integration account code is required")
+	}
 	if _, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `INSERT INTO cat_integration_accounts(id,code,name,provider) VALUES($1,$2,$3,$4)`, accountID, code, name, string(provider)); err != nil {
 		return fmt.Errorf("create integration account: %w", err)
 	}

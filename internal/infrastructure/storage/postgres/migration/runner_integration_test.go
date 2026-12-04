@@ -194,6 +194,12 @@ func TestRunAllFreshCryptoLifecycleSchema(t *testing.T) {
 	require.True(t, externalOutflowObservationIdentity)
 	require.True(t, externalOutflowTerminalGuards)
 
+	var itrXAccounts int
+	require.NoError(t, db.QueryRowContext(t.Context(), `
+		SELECT count(*) FROM cat_crypto_provider_accounts WHERE provider = 'itrx'
+	`).Scan(&itrXAccounts))
+	require.Zero(t, itrXAccounts, "iTRX accounts are created by the operator")
+
 	sources, err := tenantSources(options{configuration: "crypto", configurationSource: cryptoSource})
 	require.NoError(t, err)
 	// Without recorded evidence every module rolls back completely, the

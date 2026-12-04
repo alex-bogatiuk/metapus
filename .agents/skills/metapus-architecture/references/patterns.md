@@ -139,7 +139,7 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 
 Всё вместе отдаётся `posting.Module`, который также возвращает `MovementProvider` для отчёта «Движения документа». Ресурсы, которые надо заблокировать до проверки остатков, — через `PostingResourceLocker` (ключи отсортированы). Проверка остатков — `PostingValidator.ValidateBeforePost` или `PostingController` (проверка после записи всех регистров).
 
-**Где.** Декларативный: `internal/domain/registers/accumulation`, `configurations/trade/domain/registers/warehouse_stock`, `db/migrations/00006_accumulation_registers.sql`. Ручной: `crypto/infrastructure/crypto/cryptoregisters`, `crypto/domain/registers/*`. Обзор — `docs/systems/posting-engine.md`.
+**Где.** Декларативный: `internal/domain/registers/accumulation`, `configurations/trade/domain/registers/warehouse_stock`, `db/migrations/00005_accumulation_registers.sql`. Ручной: `crypto/infrastructure/crypto/cryptoregisters`, `crypto/domain/registers/*`. Обзор — `docs/systems/posting-engine.md`.
 
 **Ловушка.** Генерировать движения с обращением к базе (курс, остаток) — тогда перепроведение даёт другой результат. Нужные данные загружаются в документ до проведения или проверяются валидатором; генератор остаётся чистым. Вторая ловушка — UPDATE/DELETE финансовых движений: финансовые регистры append-only, отмена — `AppendReversalsByRecorder`. Декларативный регистр при перепроведении удаляет движения прежних версий, поэтому для финансового учёта со сторно он не подходит. Третья — миграция регистра, разошедшаяся с объявлением: исправляй миграцию (до релиза) или объявление, а не проверку.
 
@@ -253,6 +253,6 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 
 **Как.** `func NewX(required A, opts ...Option) *X`, где `type Option func(*config)`; опции называются `WithY`. Обязательное — позиционными параметрами, не опциями.
 
-**Где.** `internal/infrastructure/storage/postgres/migration` (`WithConfiguration`, `WithPermissions`, `WithCatalogCodes`), `pkg/sdk/migration`.
+**Где.** `internal/infrastructure/storage/postgres/migration` (`WithConfiguration`, `WithAddOn`, `WithPermissions`, `WithAccumulationRegisters`), `pkg/sdk/migration`.
 
 **Ловушка.** Опция для обязательной зависимости — тогда забытая опция превращается в nil-панику во время работы, а не в ошибку компиляции.

@@ -43,7 +43,7 @@ Go использует `big.Int`, PostgreSQL — точный целочисл�
 
 Одного tx hash или низкого score недостаточно. Chain proof без physical posting, posting без proof и неподходящий financial basis не двигают component projection. Все component updates и applied status выполняются в одной SQL-транзакции. Повтор job/proof не переносит доли второй раз. После реально состоявшегося перевода сохраняется исходный split, даже если риск уже повысился; оставшийся principal получает актуальный консервативный класс.
 
-`reg_crypto_aml_inventory_queue` заполняется при изменении payment/sweep, financial movements, chain state и routing scope. Миграция ставит подходящий существующий intake в backlog. CryptoProcessor обрабатывает ограниченную порцию этой очереди до платных HTTP jobs. Неполная evidence не угадывается: следующий basis/proof update ставит запись в очередь снова.
+`reg_crypto_aml_inventory_queue` заполняется при изменении payment/sweep, financial movements, chain state и routing scope. CryptoProcessor обрабатывает ограниченную порцию этой очереди до платных HTTP jobs. Неполная evidence не угадывается: следующий basis/proof update ставит запись в очередь снова.
 
 Producer очереди и worker используют одну scope lock. Последний fee/net update не может потеряться из-за одновременного acknowledgement старой неполной записи. Привязка journal fact к incoming effect уникальна; один chain effect не покрывает несколько независимых receipt allocations.
 

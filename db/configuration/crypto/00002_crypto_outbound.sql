@@ -1102,7 +1102,7 @@ CREATE TABLE doc_treasury_withdrawals (
     dest_address      TEXT NOT NULL,
     -- A revenue withdrawal pays an allowlisted treasury address; a receipt
     -- refund pays the destination recorded for that refund. The destination
-    -- guard in 00009 checks the right table by purpose.
+    -- guard in 00004 checks the right table by purpose.
     address_id        UUID NOT NULL,
     amount            NUMERIC(78,0) NOT NULL CHECK (amount > 0),
     network_fee       NUMERIC(78,0) NOT NULL DEFAULT 0 CHECK (network_fee >= 0),
@@ -1133,7 +1133,7 @@ CREATE TABLE doc_treasury_withdrawals (
     -- Revenue, or the refund of an unidentified receipt to its sender: suspense
     -- gives up amount+withheld_amount on approval, the payer receives amount.
     -- Gas is the platform's cost, or the recipient bears it as a fixed amount
-    -- withheld in the refund token. receipt_id references 00009.
+    -- withheld in the refund token. receipt_id references 00004.
     purpose           TEXT NOT NULL DEFAULT 'revenue' CHECK (purpose IN ('revenue','receipt_refund')),
     receipt_id        UUID,
     gas_payer         TEXT NOT NULL DEFAULT 'platform' CHECK (gas_payer IN ('platform','recipient')),
@@ -2274,23 +2274,6 @@ CREATE TRIGGER trg_money_movement_signing_job_replays_immutable
     BEFORE UPDATE OR DELETE ON reg_money_movement_signing_job_replays
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_financial_movement_immutable();
 
-
--- ---- Seed data ----
-INSERT INTO cat_crypto_provider_accounts (
-    id, code, name, provider, network_id, balance_token_id, external_account_ref
-)
-SELECT gen_random_uuid_v7(),
-       'ITRX-' || UPPER(SUBSTRING(REPLACE(n.code, '-', '') FROM 1 FOR 24)),
-       'iTRX ' || n.name,
-       'itrx', n.id, t.id, ''
-FROM cat_blockchain_networks n
-JOIN LATERAL (
-    SELECT id FROM cat_tokens
-    WHERE network_id = n.id AND token_standard = 'native'
-      AND is_active = TRUE AND deletion_mark = FALSE
-    ORDER BY id LIMIT 1
-) t ON TRUE
-ON CONFLICT DO NOTHING;
 
 -- An unwatched network has no reader. Watching stops only when nothing still
 -- needs the chain: processing is off, every outbound transaction has a final

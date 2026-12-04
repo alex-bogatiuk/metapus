@@ -40,7 +40,7 @@ var Definition = entity.Definition{
 
 Проверка ([`domain.CheckStatusChange`](../../internal/domain/document_status.go)) сравнивает статус записи со статусом в базе. Конкурентную запись отсекает оптимистическая блокировка по `version`.
 
-**История.** Каждая запись документа в новом статусе, включая первую, добавляет строку в `sys_document_status_history` в той же транзакции: тип документа, его ID, статус, прежний статус, время, автор ([миграция 00008](../../db/migrations/00008_document_status_history.sql)). Отклонённая запись строки не оставляет. История удалённого документа сохраняется. `GET /document/<route>/:id/status-history` (право `:read`) сначала читает документ с политиками пользователя (RLS, CEL). Если политика полей скрывает колонку статуса, история приходит пустой.
+**История.** Каждая запись документа в новом статусе, включая первую, добавляет строку в `sys_document_status_history` в той же транзакции: тип документа, его ID, статус, прежний статус, время, автор ([миграция 00007](../../db/migrations/00007_document_status_history.sql)). Отклонённая запись строки не оставляет. История удалённого документа сохраняется. `GET /document/<route>/:id/status-history` (право `:read`) сначала читает документ с политиками пользователя (RLS, CEL). Если политика полей скрывает колонку статуса, история приходит пустой.
 
 **Метаданные.** `statuses` в метаданных документа ([`metadata/statuses.go`](../../internal/metadata/statuses.go)) — поле статуса, начальный статус, статусы и переходы с кодами прав. Варианты поля статуса берутся из модели, отдельный `RegisterEnum` не нужен.
 
@@ -66,7 +66,7 @@ internal/infrastructure/storage/postgres/document_repo/base.go
 internal/infrastructure/storage/postgres/document_status_history.go
 internal/infrastructure/http/v1/document_status.go
 internal/metadata/statuses.go
-db/migrations/00008_document_status_history.sql
+db/migrations/00007_document_status_history.sql
 frontend/lib/document-status.ts
 frontend/components/shared/document-status-history-dialog.tsx
 ```
