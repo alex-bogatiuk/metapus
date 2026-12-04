@@ -31,6 +31,39 @@ var knownConfigurationTestLeaks = map[string][]string{}
 
 var createRelationPattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:UNLOGGED\s+)?(?:TABLE|(?:MATERIALIZED\s+)?VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)`)
 
+var _createAccumulationTablePattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:(?:UNLOGGED|TEMP(?:ORARY)?)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"[^"]+"|\w+)\s*\.\s*)?(reg_\w+_(?:movements|balances)\b|"reg_\w+_(?:movements|balances)")`)
+
+func TestPlatformMigrationsHaveNoAccumulationRegisters(t *testing.T) {
+	t.Parallel()
+	migrations, err := filepath.Glob(filepath.Join(repositoryRoot(t), "db", "migrations", "*.sql"))
+	require.NoError(t, err)
+	require.NotEmpty(t, migrations)
+	for _, path := range migrations {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		for _, match := range _createAccumulationTablePattern.FindAllStringSubmatch(sqlWithoutComments(string(raw)), -1) {
+			t.Errorf("%s creates accumulation register table %s; declare accumulation registers in configuration migrations",
+				filepath.Base(path), match[1])
+		}
+	}
+}
+
+var _sqlBlockCommentPattern = regexp.MustCompile(`(?s)/\*.*?\*/`)
+
+// sqlWithoutComments drops block and line comments, so a statement quoted in a
+// comment is not taken for one the migration runs.
+func sqlWithoutComments(sql string) string {
+	var code strings.Builder
+	for line := range strings.Lines(_sqlBlockCommentPattern.ReplaceAllString(sql, " ")) {
+		before, _, cut := strings.Cut(line, "--")
+		code.WriteString(before)
+		if cut {
+			code.WriteByte('\n')
+		}
+	}
+	return code.String()
+}
+
 func TestPlatformCodeDoesNotQueryConfigurationTables(t *testing.T) {
 	t.Parallel()
 	repoRoot := repositoryRoot(t)

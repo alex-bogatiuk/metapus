@@ -1,7 +1,6 @@
 package v1
 
 import (
-	printadapter "github.com/alex-bogatiuk/metapus/internal/infrastructure/printing"
 	"github.com/gin-gonic/gin"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
@@ -11,13 +10,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
-	"github.com/alex-bogatiuk/metapus/internal/domain/registers/settlement"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/variants"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+	printadapter "github.com/alex-bogatiuk/metapus/internal/infrastructure/printing"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/internal/platform"
 )
@@ -28,22 +26,18 @@ import (
 func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry, reg *metadata.Registry, eventWriter eventlog.Writer) {
 	docsGroup := rg.Group("/document")
 
-	settlementRepo := register_repo.NewSettlementRepo()
-	settlementSvc := settlement.NewService(settlementRepo)
-
 	// Use injected PostingEngine or create default
 	postingEngine := cfg.PostingEngine
 	if postingEngine == nil {
 		docLocker := postgres.NewDocLocker()
-		recorders := posting.DefaultRecorders(settlementSvc)
-		postingEngine = posting.NewEngine(docLocker, recorders...)
+		postingEngine = posting.NewEngine(docLocker)
 	}
 	// Sequences of documents (entity.SequenceRule) lock before a posting
 	// reads anything.
 	postingEngine.AddRecorder(postgres.NewSequenceLocker())
 
 	// Configuration registers extend the engine and expose their movements.
-	movementProviders := []entity.MovementProvider{settlementSvc}
+	var movementProviders []entity.MovementProvider
 	for _, module := range cfg.PostingModules {
 		movementProviders = append(movementProviders, module.InstallPosting(postingEngine)...)
 	}

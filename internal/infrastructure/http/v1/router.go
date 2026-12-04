@@ -79,7 +79,7 @@ type RouterConfig struct {
 	Registry *FactoryRegistry
 
 	// PostingEngine is the document posting engine (optional).
-	// If nil, a default engine with built-in recorders (settlement) is created.
+	// If nil, the router creates an engine with document locking.
 	// Inject a custom engine to add new register types or wrap with logging/metrics.
 	PostingEngine *posting.Engine
 

@@ -213,8 +213,6 @@ func TestMigrationsDeclareFinalSchemaWithoutTransitionalDDL(t *testing.T) {
 			require.False(t, strings.HasPrefix(line, "UPDATE "), "%s: %s", file, line)
 		}
 	}
-
-	require.Contains(t, readMigrationSQL(t, "00004_settlement.sql"), "update_settlement_balance_on_insert")
 }
 
 func TestAddressReuseCooldownMigrationDefinesHistoryAndInbox(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk"
 )
 
 // layer is a configuration of a stack under test: none's behaviour with its
@@ -20,14 +21,16 @@ type layer struct {
 	configuration.Configuration
 	name       string
 	version    string
+	apiVersion string
 	migrations fs.FS
 	log        *[]string
 	modules    []posting.Module
 }
 
-func (l layer) Name() string      { return l.name }
-func (l layer) Version() string   { return l.version }
-func (l layer) Migrations() fs.FS { return l.migrations }
+func (l layer) Name() string       { return l.name }
+func (l layer) Version() string    { return l.version }
+func (l layer) APIVersion() string { return l.apiVersion }
+func (l layer) Migrations() fs.FS  { return l.migrations }
 func (l layer) Register(*v1.FactoryRegistry) {
 	*l.log = append(*l.log, l.name)
 }
@@ -53,8 +56,8 @@ func migrations(highest string) fs.FS {
 }
 
 func stack(log *[]string) (layer, addOn) {
-	base := layer{Configuration: none.New(), name: "store", version: "1.4.0", migrations: migrations("00003"), log: log}
-	shop := addOn{layer: layer{Configuration: none.New(), name: "shop", log: log}, base: base, baseVersion: "1.2.0"}
+	base := layer{Configuration: none.New(), name: "store", version: "1.4.0", apiVersion: sdk.APIVersion, migrations: migrations("00003"), log: log}
+	shop := addOn{layer: layer{Configuration: none.New(), name: "shop", apiVersion: sdk.APIVersion, log: log}, base: base, baseVersion: "1.2.0"}
 	return base, shop
 }
 
@@ -86,7 +89,7 @@ func TestAnAddOnIsAssembledOnItsBase(t *testing.T) {
 func TestAnAddOnRunsOnlyOnACompatibleBase(t *testing.T) {
 	t.Parallel()
 	var log []string
-	_, shop := stack(&log)
+	base, shop := stack(&log)
 	require.NoError(t, configuration.CheckStack(shop))
 
 	for name, broken := range map[string]func(*addOn){
@@ -102,6 +105,38 @@ func TestAnAddOnRunsOnlyOnACompatibleBase(t *testing.T) {
 		require.Error(t, configuration.CheckStack(addOn), name)
 		_, err := configuration.Assemble(addOn)
 		require.Error(t, err, name)
+	}
+
+	tests := []struct {
+		name        string
+		baseVersion string
+		baseAPI     string
+		addOnAPI    string
+		wantError   string
+	}{
+		{name: "both layers are compatible", baseVersion: "2.0.0", baseAPI: "4.0.0", addOnAPI: "4.0.0"},
+		{name: "base on SDK 3", baseVersion: "2.0.0", baseAPI: "3.14.0", addOnAPI: "4.0.0",
+			wantError: "configuration store: the platform serves API 4.0.0, the configuration needs 3.14.0"},
+		{name: "add-on on SDK 3", baseVersion: "2.0.0", baseAPI: "4.0.0", addOnAPI: "3.14.0",
+			wantError: "configuration shop: the platform serves API 4.0.0, the configuration needs 3.14.0"},
+		{name: "add-on for base 2 on base 1", baseVersion: "1.4.0", baseAPI: "4.0.0", addOnAPI: "4.0.0",
+			wantError: "version 1.4.0 cannot run what was built for 2.0.0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base, shop := base, shop
+			base.version = tt.baseVersion
+			base.apiVersion = tt.baseAPI
+			shop.base = base
+			shop.baseVersion = "2.0.0"
+			shop.apiVersion = tt.addOnAPI
+			err := configuration.CheckStack(shop)
+			if tt.wantError == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantError)
+			}
+		})
 	}
 }
 

@@ -67,6 +67,42 @@ func appliedVersions(t *testing.T, db *sql.DB, table string) []int64 {
 	return versions
 }
 
+func TestFreshSchemaHasNoLegacySettlementRegister(t *testing.T) {
+	dsn := scratchDatabase(t)
+	result, err := Run(dsn, withCrypto(t))
+	require.NoError(t, err, result.Output)
+	require.Equal(t, version.ExpectedSchemaVersion, result.Schema.Version)
+	require.Equal(t, 10, result.Schema.Version)
+
+	db, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	var tables, functions, triggers bool
+	require.NoError(t, db.QueryRowContext(t.Context(), `
+		SELECT EXISTS (
+			SELECT 1 FROM pg_class
+			WHERE relnamespace = current_schema()::regnamespace
+			  AND relkind IN ('r', 'p')
+			  AND relname LIKE 'reg\_settlement\_%'
+		), EXISTS (
+			SELECT 1 FROM pg_proc
+			WHERE pronamespace = current_schema()::regnamespace
+			  AND proname IN ('update_settlement_balance_on_insert', 'update_settlement_balance_on_delete',
+			                  'recalculate_settlement_balance')
+		), EXISTS (
+			SELECT 1 FROM pg_trigger JOIN pg_class ON pg_class.oid = pg_trigger.tgrelid
+			WHERE relnamespace = current_schema()::regnamespace
+			  AND NOT tgisinternal
+			  AND tgname LIKE 'trg\_settlement\_%'
+		)
+	`).Scan(&tables, &functions, &triggers))
+	require.False(t, tables, "legacy settlement tables")
+	require.False(t, functions, "legacy settlement functions")
+	require.False(t, triggers, "legacy settlement triggers")
+	require.Equal(t, []int64{0, 1, 2, 3, 5, 6, 7, 8, 9, 10}, appliedVersions(t, db, PlatformVersionTable))
+}
+
 // A database migrated while every tenant migration shared goose_db_version
 // gets its history split once: the platform's, the configuration's and the
 // extensions' versions move to their tables and nothing is applied twice.

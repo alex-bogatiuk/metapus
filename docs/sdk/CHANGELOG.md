@@ -2,6 +2,16 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 4.0.0 — 2026-12-04
+
+### Удалено
+
+- `posting.LineCounter`.
+- Поле `SettlementMovements` и методы `AddSettlement` и `TotalCount` у `posting.MovementSet`. Движения всех регистров хранятся в `Extensions`.
+- Метод `DeleteMovementsByRecorder` у `registers.BaseAccumulationRepo`.
+
+Все конфигурации репозитория объявляют SDK 4.0.0. Удаления вошли сразу в мажорную версию по дорелизному правилу, без периода `Deprecated`. [Версионирование SDK](README.md#версионирование)
+
 ## 3.14.0 — 2026-12-04
 
 Только добавления. Конфигурации для SDK 3.0.0–3.13.0 совместимы.

@@ -16,7 +16,9 @@ import (
 
 func TestKeepsTheConfigurationContract(t *testing.T) {
 	t.Parallel()
-	configurationtest.Check(t, none.New())
+	cfg := none.New()
+	require.Equal(t, "4.0.0", cfg.APIVersion())
+	configurationtest.Check(t, cfg)
 }
 
 // The empty configuration adds nothing: the assembled application has the

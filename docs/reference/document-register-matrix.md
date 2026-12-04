@@ -150,7 +150,6 @@
 | AML inventory, allocations, resource facts, withdrawal lines | Источники, владельцы, риск и служебные ресурсы; не дополнительное зачисление обычного баланса мерчанта |
 | Входящие события, сверка, аудит, outbox | Наблюдение, обработка, расследование и доставка. Строка сама по себе не означает проведённый документ |
 | Курсы валют `exchange_rate` | Котировки для оценки/отображения. Перечисленные документы не формируют движений курсов |
-| Взаиморасчёты `reg_settlement_movements` | Общий регистр платформы. В текущем наборе документов нет реализации `GenerateSettlementMovements`; перечисленные документы движений сюда не делают |
 
 Таблицы итогов и проекции остатков не являются отдельным вторым движением документа. Резервы, ограничения AML и состояние доказательства могут делать учтённый остаток недоступным для расходования.
 
@@ -179,6 +178,6 @@
 | Внутреннее пополнение для газа | [Исполнение](../../internal/configuration/crypto/application/cryptoapp/native_funding_settlement_service.go), [движения](../../internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/native_funding_settlement.go) |
 | Служебный капитал мерчанта | [AMLOperatingReceipt](../../internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_resources.go) |
 | Компенсации reorg/orphan | [CryptoPaymentReorg](../../internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/financial_reorg.go), [компенсации ручных решений](../../internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/receipt_audit.go) |
-| Общие взаиморасчёты и подключение регистров | [Source-интерфейс](../../internal/domain/posting/visitor.go), [подключение](../../internal/infrastructure/http/v1/routes_documents.go) |
+| Подключение регистров к движку | [Модуль крипторегистров](../../internal/configuration/crypto/infrastructure/crypto/cryptoregisters/module.go), [сборка маршрутов документов](../../internal/infrastructure/http/v1/routes_documents.go) |
 
 Справочник составлен по исходникам. Документы, настройки и остатки конкретного tenant в БД не проверялись.

@@ -1,5 +1,5 @@
 // Package crypto_merchant_balance provides the crypto merchant balance accumulation register.
-// Tracks platform debt to merchants per token (analogue of reg_settlement for crypto).
+// Tracks platform debt to merchants per token.
 // Receipt = platform owes more to merchant (payment received).
 // Expense = platform paid merchant (withdrawal processed).
 package crypto_merchant_balance

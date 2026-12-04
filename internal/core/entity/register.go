@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/core/types"
 )
 
 // RecordType defines movement direction for accumulation registers.
@@ -82,68 +81,6 @@ func (m *MovementBase) SetRecordingMetadata(lineID id.ID, at time.Time) {
 	if m.CreatedAt.IsZero() {
 		m.CreatedAt = at
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Settlement accumulation register (Settlements Register)
-// ---------------------------------------------------------------------------
-
-// SettlementMovement represents a movement in the settlement accumulation register.
-// Tracks monetary amounts for counterparty settlements (receivables/payables).
-type SettlementMovement struct {
-	MovementBase
-
-	// Dimensions
-	CounterpartyID id.ID  `db:"counterparty_id" json:"counterpartyId"`
-	ContractID     *id.ID `db:"contract_id" json:"contractId"`
-	CurrencyID     id.ID  `db:"currency_id" json:"currencyId"`
-
-	// Resources
-	Amount types.MinorUnits `db:"amount" json:"amount"`
-}
-
-// NewSettlementMovement creates a new settlement movement.
-func NewSettlementMovement(
-	recorderID id.ID,
-	recorderType string,
-	recorderVersion int,
-	period time.Time,
-	recordType RecordType,
-	counterpartyID id.ID,
-	contractID *id.ID,
-	currencyID id.ID,
-	amount types.MinorUnits,
-) SettlementMovement {
-	return SettlementMovement{
-		MovementBase:   NewMovementBase(recorderID, recorderType, recorderVersion, period, recordType),
-		CounterpartyID: counterpartyID,
-		ContractID:     contractID,
-		CurrencyID:     currencyID,
-		Amount:         amount,
-	}
-}
-
-// SignedAmount returns amount with sign based on record type.
-func (m *SettlementMovement) SignedAmount() types.MinorUnits {
-	if m.RecordType == RecordTypeExpense {
-		return m.Amount.Neg()
-	}
-	return m.Amount
-}
-
-// SettlementBalance represents current balance in the settlement register.
-type SettlementBalance struct {
-	// Dimensions
-	CounterpartyID id.ID  `db:"counterparty_id" json:"counterpartyId"`
-	ContractID     *id.ID `db:"contract_id" json:"contractId"`
-	CurrencyID     id.ID  `db:"currency_id" json:"currencyId"`
-
-	// Balances
-	Amount types.MinorUnits `db:"amount" json:"amount"`
-
-	// Metadata
-	LastMovementAt time.Time `db:"last_movement_at" json:"lastMovementAt"`
-	UpdatedAt      time.Time `db:"updated_at" json:"updatedAt"`
 }
 
 // ---------------------------------------------------------------------------

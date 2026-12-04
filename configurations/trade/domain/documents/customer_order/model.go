@@ -178,9 +178,6 @@ func (e *CustomerOrder) moveStock(out *accumulation.Movements, item, from, to id
 	stock.Register.Receipt(out, stock.Movement{WarehouseID: e.WarehouseID, ItemID: item, CustomerOrderID: to, Quantity: quantity})
 }
 
-// GetLineCount sizes the movement set.
-func (e *CustomerOrder) GetLineCount() int { return len(e.Goods) }
-
 var (
 	_ accumulation.Source         = (*CustomerOrder)(nil)
 	_ settlement_parties.Document = (*CustomerOrder)(nil)

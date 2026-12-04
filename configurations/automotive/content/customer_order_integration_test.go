@@ -132,15 +132,15 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
 	db := sdktest.NewTenant(t, content.Automotive())
 	ctx := db.AdminContext()
 	customer, currency, warehouse, item := seedCustomerOrderRefs(t, db)
-	order := func(number, headerExtra, lineExtra string) string {
-		return fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"stateId":%q,"goods":[{"itemId":%q,"quantity":1,"price":"1","amount":"1"%s}]%s}`,
-			number, customer, warehouse, currency, order_state.Working, item, lineExtra, headerExtra)
+	order := func(number string, quantity int, headerExtra, lineExtra string) string {
+		return fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"stateId":%q,"goods":[{"itemId":%q,"quantity":%d,"price":"1","amount":"%d"%s}]%s}`,
+			number, customer, warehouse, currency, order_state.Working, item, quantity, quantity, lineExtra, headerExtra)
 	}
 	call := serveTradeDocuments(t, db)
 	const path = "/document/customer-order"
-	status, withFields := call("POST", path, order("with fields", `,"vin":"WVWZZZ1JZXW000001"`, `,"requestedArticle":"oc-90","fitmentChecked":true`))
+	status, withFields := call("POST", path, order("with fields", 1, `,"vin":"WVWZZZ1JZXW000001"`, `,"requestedArticle":"oc-90","fitmentChecked":true`))
 	require.Equal(t, 201, status, withFields)
-	status, plain := call("POST", path, order("without fields", "", ""))
+	status, plain := call("POST", path, order("without fields", 1, "", ""))
 	require.Equal(t, 201, status, plain)
 
 	withID, plainID := withFields["id"].(string), plain["id"].(string)
@@ -177,6 +177,38 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
 		movements, err := stock.Register.Movements(ctx, id.MustParse(orderID))
 		require.NoError(t, err)
 		require.Empty(t, movements, "the same order with no reserve does not move stock")
+	}
+	for _, tt := range []struct {
+		name string
+		id   string
+	}{
+		{name: "with fields", id: withID},
+		{name: "without fields", id: plainID},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			docPath := path + "/" + tt.id
+			status, posted := call("GET", docPath, "")
+			require.Equal(t, 200, status, posted)
+			status, reposted := call("PUT", docPath+"/repost", order(tt.name, 2,
+				fmt.Sprintf(`,"version":%v,"organizationId":%q`, posted["version"], posted["organizationId"]), ""))
+			require.Equal(t, 200, status, reposted)
+			require.Equal(t, true, reposted["posted"])
+			require.Equal(t, posted["vin"], reposted["vin"])
+			movements, err := customer_orders.Register.Movements(ctx, id.MustParse(tt.id))
+			require.NoError(t, err)
+			require.Len(t, movements, 1)
+			require.Equal(t, 2*got.Quantity, movements[0].Quantity)
+			require.Greater(t, movements[0].RecorderVersion, got.RecorderVersion)
+			require.EqualValues(t, reposted["postedVersion"], movements[0].RecorderVersion)
+
+			status, unposted := call("POST", docPath+"/unpost", "")
+			require.Equal(t, 200, status, unposted)
+			require.Equal(t, false, unposted["posted"])
+			require.Equal(t, posted["vin"], unposted["vin"])
+			movements, err = customer_orders.Register.Movements(ctx, id.MustParse(tt.id))
+			require.NoError(t, err)
+			require.Empty(t, movements)
+		})
 	}
 
 	artifacts, _, err := configuration.HTTPArtifacts(content.Automotive())

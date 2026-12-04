@@ -143,9 +143,6 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 	return nil
 }
 
-// GetLineCount sizes the movement set.
-func (e *GoodsReceipt) GetLineCount() int { return len(e.Goods) }
-
 var (
 	_ accumulation.Source         = (*GoodsReceipt)(nil)
 	_ settlement_parties.Document = (*GoodsReceipt)(nil)

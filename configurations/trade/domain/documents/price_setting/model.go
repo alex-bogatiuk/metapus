@@ -80,7 +80,4 @@ func (e *PriceSetting) RegisterMovements(_ context.Context, out *accumulation.Mo
 	return nil
 }
 
-// GetLineCount sizes the movement set.
-func (e *PriceSetting) GetLineCount() int { return len(e.Prices) }
-
 var _ accumulation.Source = (*PriceSetting)(nil)

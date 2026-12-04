@@ -172,8 +172,6 @@ func (s *CryptoSweep) GenerateCryptoPlatformCostMovements(ctx context.Context) (
 	return movements, nil
 }
 
-func (s *CryptoSweep) GetLineCount() int { return len(s.Lines) }
-
 // Chain-owned financial effects may only be reversed by a compensating event.
 func (s *CryptoSweep) CanUnpost(context.Context) error {
 	return apperror.NewConflict("crypto sweep cannot be unposted; create a compensating adjustment")
@@ -183,4 +181,3 @@ func (s *CryptoSweep) CanUnpost(context.Context) error {
 var _ posting.Postable = (*CryptoSweep)(nil)
 var _ posting.UnpostGuard = (*CryptoSweep)(nil)
 var _ cryptoposting.CryptoPlatformCostMovementSource = (*CryptoSweep)(nil)
-var _ posting.LineCounter = (*CryptoSweep)(nil)

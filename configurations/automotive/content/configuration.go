@@ -37,13 +37,13 @@ type automotive struct{}
 
 func (automotive) Name() string { return Name }
 
-// APIVersion requires SDK 3.14 for tests of the assembled add-on stack.
-func (automotive) APIVersion() string { return "3.14.0" }
+// APIVersion declares the platform SDK version used by Automotive.
+func (automotive) APIVersion() string { return "4.0.0" }
 
 func (automotive) Base() configuration.Configuration { return trade.Trade() }
 
-// BaseVersion: the add-on is built for «Торговля и сервис» 1.0.
-func (automotive) BaseVersion() string { return "1.0.0" }
+// BaseVersion: the add-on is built for «Торговля и сервис» 2.0.
+func (automotive) BaseVersion() string { return "2.0.0" }
 
 func (automotive) Register(reg *registry.Registry) { register(reg) }
 

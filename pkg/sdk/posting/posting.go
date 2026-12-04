@@ -40,9 +40,6 @@ func NewLockingEngine(docLocker DocumentLocker, recorders ...RegisterRecorder) *
 }
 
 type (
-	// LineCounter is an optional interface for Postable documents
-	// that can report their line count for pre-allocation hints.
-	LineCounter = core.LineCounter
 	// PostingResourceLocker runs before evidence validators, balances and old
 	// movement reversals. It locks a complete resource set, without writing money.
 	PostingResourceLocker = core.PostingResourceLocker

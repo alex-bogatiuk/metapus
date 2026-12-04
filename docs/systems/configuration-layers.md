@@ -26,7 +26,7 @@
 
 ```go
 func (automotive) Base() configuration.Configuration { return trade.Trade() }
-func (automotive) BaseVersion() string               { return "1.0.0" }
+func (automotive) BaseVersion() string               { return "2.0.0" }
 ```
 
 Платформа ([`internal/configuration/stack.go`](../../internal/configuration/stack.go)) на старте каждого процесса собирает стек (`Assemble`) и проверяет его (`CheckStack`):

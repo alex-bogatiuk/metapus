@@ -898,7 +898,7 @@ CREATE INDEX idx_reg_crypto_balance_balances_wallet
 
 -- Crypto Merchant Balance accumulation register
 -- (Регистр накопления «Крипто-расчёты с мерчантами»)
--- Аналог reg_settlement, но для крипто: отслеживает долг платформы перед мерчантом
+-- Отслеживает долг платформы перед мерчантом
 CREATE TABLE reg_crypto_merchant_balance_movements (
     line_id          UUID         PRIMARY KEY DEFAULT gen_random_uuid_v7(),
     recorder_id      UUID         NOT NULL,
@@ -916,7 +916,7 @@ CREATE TABLE reg_crypto_merchant_balance_movements (
     CONSTRAINT chk_merchant_bal_amount_positive CHECK (amount > 0),
     CONSTRAINT chk_provider_opening_no_merchant_effect CHECK (recorder_type<>'CryptoProviderBalanceOperation')
 );
-COMMENT ON TABLE reg_crypto_merchant_balance_movements IS 'Регистр крипто-расчётов с мерчантами — движения (аналог reg_settlement для крипто)';
+COMMENT ON TABLE reg_crypto_merchant_balance_movements IS 'Регистр крипто-расчётов с мерчантами — движения';
 CREATE INDEX idx_reg_crypto_merch_bal_movements_recorder
     ON reg_crypto_merchant_balance_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_crypto_merch_bal_movements_balance

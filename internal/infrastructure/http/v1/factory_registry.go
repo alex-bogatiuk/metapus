@@ -23,7 +23,7 @@ import (
 // the standard CRUD pattern (registers, reports). Each registration builds its
 // handler and registers its own routes on the provided gin.RouterGroup.
 type RouteRegistration interface {
-	// RoutePrefix returns the URL path segment, e.g. "settlement".
+	// RoutePrefix returns the register's URL path segment.
 	RoutePrefix() string
 	// RegisterRoutes builds the handler and mounts routes on the group.
 	RegisterRoutes(group *gin.RouterGroup, cfg RouterConfig)

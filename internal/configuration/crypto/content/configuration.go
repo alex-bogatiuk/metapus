@@ -25,8 +25,8 @@ type cryptoConfiguration struct{ services Services }
 
 func (cryptoConfiguration) Name() string { return CryptoName }
 
-// APIVersion: the crypto configuration is built for the platform API 3.1.
-func (cryptoConfiguration) APIVersion() string { return "3.1.0" }
+// APIVersion declares the platform SDK version used by the crypto configuration.
+func (cryptoConfiguration) APIVersion() string { return "4.0.0" }
 
 func (c cryptoConfiguration) Register(reg *v1.FactoryRegistry) { register(reg, c.services) }
 

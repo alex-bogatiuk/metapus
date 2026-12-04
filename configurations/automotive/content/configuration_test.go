@@ -8,12 +8,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
 	t.Parallel()
-	sdktest.Check(t, content.Automotive())
+	cfg := content.Automotive()
+	require.Equal(t, "4.0.0", cfg.APIVersion())
+	require.Equal(t, "2.0.0", cfg.BaseVersion())
+	base, ok := cfg.Base().(configuration.Versioned)
+	require.True(t, ok)
+	require.Equal(t, "2.0.0", base.Version())
+	sdktest.Check(t, cfg)
 }
 
 func TestCustomerOrderRecommendationMigrationHeaderAutomotive(t *testing.T) {

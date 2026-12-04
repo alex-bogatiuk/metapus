@@ -68,7 +68,6 @@ Metapus
 │   ├── Пополнение сетевой комиссии
 │   └── Платёжная ссылка
 ├── Регистры накопления
-│   ├── Взаиморасчёты с контрагентами
 │   ├── Криптоостатки кошельков
 │   ├── Крипторасчёты с мерчантами
 │   ├── Криптокомиссии
@@ -871,11 +870,10 @@ Broadcast не создаёт physical principal или expense platform revenue
 
 ## Регистры накопления
 
-Измерения задают разрез учёта, ресурс хранит сумму, реквизиты дополняют движение. Общая основа движений (`MovementBase`, `RecordType`) находится в [register.go](../internal/core/entity/register.go). Типы движений криптовых регистров лежат рядом с регистрами конфигурации, в `movement.go` каждого пакета [internal/domain/registers/crypto_*](../internal/domain/registers/).
+Измерения задают разрез учёта, ресурс хранит сумму, реквизиты дополняют движение. Платформа предоставляет общие типы `MovementBase` и `RecordType` в [register.go](../internal/core/entity/register.go). Прикладные регистры принадлежат конфигурациям. Типы движений криптовых регистров лежат рядом с регистрами в файлах `movement.go`. [Пакеты регистров крипто](../internal/configuration/crypto/domain/registers/)
 
 | Регистр | Измерения | Ресурс | Дополнительные реквизиты | Таблицы |
 |---|---|---|---|---|
-| Взаиморасчёты с контрагентами | Контрагент, договор, валюта | Сумма (`MinorUnits`) | Общие реквизиты движения | `reg_settlement_movements`, `reg_settlement_balances` |
 | Криптоостатки кошельков | Кошелёк, токен | Сумма (`RawAmount`) | Общие реквизиты движения | `reg_crypto_balance_movements`, `reg_crypto_balance_balances` |
 | Крипторасчёты с мерчантами | Мерчант, токен | Сумма (`RawAmount`) | Общие реквизиты движения | `reg_crypto_merchant_balance_movements`, `reg_crypto_merchant_balance_balances` |
 | Криптокомиссии | Мерчант, токен, вид комиссии | Сумма (`RawAmount`) | Общие реквизиты движения | `reg_crypto_fee_movements`, `reg_crypto_fee_balances` |
@@ -883,7 +881,7 @@ Broadcast не создаёт physical principal или expense platform revenue
 | Балансы провайдеров | Аккаунт провайдера, токен | Сумма (`RawAmount`) | Операция, внешнее основание | `reg_crypto_provider_balance_movements` |
 | Излишки и недостачи кошельков | Кошелёк, токен, вид расхождения (`surplus` / `shortage`) | Сумма `NUMERIC(78,0)` | Корректировка, период, идентификатор строки | `reg_crypto_wallet_variance_movements` |
 
-Последний регистр имеет собственную SQL-структуру из [миграции 00006](../db/configuration/crypto/00006_crypto_core.sql), без встраивания `MovementBase`. Регистр взаиморасчётов реализован на уровне модели и сервиса; стандартных документов-регистраторов для него в текущей конфигурации нет.
+Регистр излишков и недостач кошельков имеет собственную SQL-структуру без встраивания `MovementBase`. [Миграция 00006](../db/configuration/crypto/00006_crypto_core.sql)
 
 ### Общие реквизиты движения — `MovementBase`
 
@@ -900,15 +898,6 @@ Broadcast не создаёт physical principal или expense platform revenue
 В финансовых SQL-регистрах есть дополнительные поля, отсутствующие в базовой Go-модели, в том числе `reversal_of_line_id` у криптоостатков, расчётов с мерчантами и комиссий. Изменение финансового результата выполняется новыми компенсирующими движениями; правила неизменности и частичного сторно заданы миграциями [00006](../db/configuration/crypto/00006_crypto_core.sql) и [00006](../db/configuration/crypto/00006_crypto_core.sql).
 
 ### Реквизиты конкретных движений
-
-#### `SettlementMovement`
-
-| Реквизит | Поле модели / JSON | Тип | Особенности |
-|---|---|---|---|
-| Контрагент | `CounterpartyID` / `counterpartyId` | Ссылка → Контрагенты | — |
-| Договор | `ContractID` / `contractId` | Ссылка → Договоры; допускает null в модели | — |
-| Валюта | `CurrencyID` / `currencyId` | Ссылка → Валюты | — |
-| Сумма | `Amount` / `amount` | Денежная сумма | — |
 
 #### `CryptoBalanceMovement`
 

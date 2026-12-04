@@ -273,9 +273,6 @@ func share(amount types.MinorUnits, part, whole types.Quantity) types.MinorUnits
 	return types.MinorUnits(quotient.Int64())
 }
 
-// GetLineCount sizes the movement set.
-func (e *MonthClosing) GetLineCount() int { return 0 }
-
 var (
 	_ accumulation.Source   = (*MonthClosing)(nil)
 	_ entity.SequencePeriod = (*MonthClosing)(nil)

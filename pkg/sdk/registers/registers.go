@@ -24,8 +24,7 @@ func NewInformationStore() *InformationStore { return core.NewInformationStore()
 
 type (
 	// BaseAccumulationRepo writes a register's movements (COPY inside the
-	// posting transaction) and deletes a document's earlier versions. Embed
-	// it in the register's repository and add its own queries.
+	// posting transaction). Embed it in the register's repository and add its own queries.
 	BaseAccumulationRepo[T any] = core.BaseAccumulationRepo[T]
 	// MovementRowMapper flattens a movement into its columns' values.
 	MovementRowMapper[T any] = core.MovementRowMapper[T]

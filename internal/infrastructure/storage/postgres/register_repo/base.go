@@ -1,5 +1,5 @@
 // Package register_repo provides PostgreSQL implementations for register repositories.
-// BaseAccumulationRepo[T] provides generic CRUD operations shared across all accumulation registers.
+// BaseAccumulationRepo[T] provides shared movement insertion.
 package register_repo
 
 import (
@@ -16,11 +16,7 @@ import (
 // MovementRowMapper converts a typed movement into a flat row of values for COPY/INSERT.
 type MovementRowMapper[T any] func(m T) []any
 
-// BaseAccumulationRepo provides generic operations shared by all accumulation register repos:
-// - CreateMovements (batch COPY)
-// - DeleteMovementsByRecorder
-// - GetMovementsByRecorder
-//
+// BaseAccumulationRepo writes movements using batch COPY inside a transaction.
 // Register-specific queries (balances, turnovers) remain in concrete repos.
 type BaseAccumulationRepo[T any] struct {
 	movementsTable string
@@ -79,25 +75,6 @@ func (r *BaseAccumulationRepo[T]) CreateMovements(ctx context.Context, movements
 	querier := txm.GetQuerier(ctx)
 	if _, err = querier.Exec(ctx, sql, args...); err != nil {
 		return fmt.Errorf("insert movements: %w", err)
-	}
-
-	return nil
-}
-
-// DeleteMovementsByRecorder removes movements for a document version.
-func (r *BaseAccumulationRepo[T]) DeleteMovementsByRecorder(ctx context.Context, recorderID id.ID, beforeVersion int) error {
-	q := r.builder.Delete(r.movementsTable).
-		Where(squirrel.Eq{"recorder_id": recorderID}).
-		Where(squirrel.Lt{"recorder_version": beforeVersion})
-
-	sql, args, err := q.ToSql()
-	if err != nil {
-		return fmt.Errorf("build delete: %w", err)
-	}
-
-	querier := r.getTxManager(ctx).GetQuerier(ctx)
-	if _, err = querier.Exec(ctx, sql, args...); err != nil {
-		return fmt.Errorf("delete movements: %w", err)
 	}
 
 	return nil

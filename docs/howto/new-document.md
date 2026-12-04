@@ -41,9 +41,9 @@ ID выделяется в Go до INSERT и проведения. `Validate(ctx
 
 ## 3. Движения и проведение
 
-Реализуйте `posting.Postable` и source-интерфейсы нужных регистров. Смотрите `SettlementMovementSource` в `internal/domain/posting/visitor.go` и криптовые интерфейсы вроде `CryptoBalanceMovementSource` в `internal/configuration/crypto/domain/registers/cryptoposting/`. Они задают точные имена методов и типы срезов; общего обязательного метода `GenerateMovements()` нет.
+Для декларативного регистра реализуйте `posting.Postable` и `accumulation.Source`. В методе `RegisterMovements(ctx, out)` добавляйте движения в `out` через методы регистра, например `Receipt` и `Expense`. В регистрации конфигурации передайте регистр в `reg.RegisterAccumulation`. [Приходная накладная trade](../../configurations/trade/domain/documents/goods_receipt/model.go)
 
-Генерация движений детерминирована и не вызывает внешние сервисы. Visitor собирает движения, recorder проверяет остатки и записывает их в общей транзакции. Для нового регистра подключите visitor и recorder в composition root; существующий engine расширяется через `AddVisitor`/`AddRecorder`.
+Генерация движений детерминирована и не вызывает внешние сервисы. Движок собирает движения, проверяет остатки и записывает их в общей транзакции. Для ручного регистра со своим форматом движений подключите его visitor и recorder через `posting.Module`. [Движок проведения](../systems/posting-engine.md)
 
 Проверьте `CanPost` и, если факт нельзя отменять, `CanUnpost`. Финансовая корректировка settled-факта может требовать нового компенсирующего документа; generic Unpost не является универсальным механизмом бизнес-отмены.
 

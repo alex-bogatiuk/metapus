@@ -7,7 +7,7 @@
 
 ## 1. Visitor и recorder
 
-`posting.Postable` определяет ID, тип, posted version, проверки и переходы состояния. `RegisterVisitor.CollectMovements` извлекает движения только у поддерживаемого source-интерфейса. Базовый `MovementSet` содержит settlement slice и `Extensions`; crypto visitors хранят в Extensions типизированные slices.
+`posting.Postable` определяет ID, тип, версию проведения, проверки и переходы состояния. `RegisterVisitor.CollectMovements` извлекает движения у документов с поддерживаемым интерфейсом источника. Все регистры хранят собранные движения в `MovementSet.Extensions` под своими ключами.
 
 Действующие crypto sources: CryptoBalance, CryptoMerchantBalance, CryptoFee, CryptoPlatformCost, CryptoProviderBalance, CryptoReceiptSuspense. Новый регистр подключается через `AddVisitor` и `AddRecorder`. Регистры конфигурации собираются модулем `posting.Module` (криптоконфигурация: [`cryptoregisters`](../../internal/configuration/crypto/infrastructure/crypto/cryptoregisters/module.go)), который HTTP-сервер получает через `RouterConfig.PostingModules`, а воркер вызывает напрямую. PostgreSQL-репозитории криптовых регистров находятся в `storage/postgres/crypto_register_repo`.
 
@@ -68,7 +68,7 @@ Default PostgreSQL TxManager использует **read committed**; repeatable
 
 Финансовые crypto movements запрещают **UPDATE и DELETE**. Register service reversal вызывает `AppendReversalsByRecorder`: добавляет противоположные движения, сохраняя исходную историю. Repost затем добавляет новое поколение. SQL guards и triggers поддерживают этот контракт и агрегированные balances.
 
-Legacy settlement register имеет отдельный `ReverseMovements` с удалением строк; его поведение не описывает crypto ledger. `UnpostGuard.CanUnpost` может вообще запретить reversal конкретного settled-документа. Коррекция внешнего факта тогда выполняется новым документом; blockchain не откатывается.
+`UnpostGuard.CanUnpost` может запретить отмену проведения конкретного документа с подтверждённым сетевым расчётом. Коррекция внешнего факта тогда выполняется новым компенсирующим документом.
 
 `CryptoCustodyReceipt` — системный неизменяемый документ. Intake создаёт physical receipt и suspense receipt со стабильными line IDs. Application service коммитит recognition, audit и posted outbox в той же транзакции. Deferred SQL constraints отклоняют неполный набор. Распределение и компенсации идут через отдельные финансовые документы. См. [контракт входящего учёта](../crypto/crypto-inbound-provider-accounting-design.md).
 
