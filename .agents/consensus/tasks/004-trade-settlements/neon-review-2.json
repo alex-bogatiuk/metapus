@@ -1,0 +1,33 @@
+{
+  "remarks": [
+    {
+      "category": "architecture",
+      "cause": "spec_gap",
+      "file": "configurations/trade/domain/settlement_parties/parties.go:50-53",
+      "fix": "Сузить `settlement_parties.Document` до read-only контракта `interface { SettlementParties() Parties }`, а `SetOrganizationID(id.ID)` вынести в отдельный интерфейс (например, `DefaultOrganizationDocument` или ограничение типа в хуке). Когда у надстройки появится первый свой расчётный документ, экспортировать из `configurations/trade/content` обёртку `ConfigureSettlementHooks` (с зашитым `settlement_parties_repo.Reader{}`), чтобы надстройка подключала хуки одной строкой без импорта `trade/infrastructure/`.",
+      "id": "N1",
+      "remark": "`settlement_parties.Document` смешивает чтение реквизитов для проверки (`SettlementParties() Parties`) с мутацией при создании (`SetOrganizationID(id.ID)`), тогда как `settlementPosting.InstallPosting` (`configurations/trade/content/settlement_parties.go:52`) вызывает только `SettlementParties()`, а `configureSettlementHooks` (`configurations/trade/content/settlement_parties.go:16`) не экспортирован. В результате: 1) любой документ надстройки или будущий документ базы с расчётами, у которого организация не подставляется из `is_default` (например, банковские/кассовые документы следующего среза — в 1С:УНФ `ПоступлениеНаСчет`/`РасходСоСчета` берут организацию из банковского счёта/кассы, в ERPNext `Payment Entry` компания задаётся явно), вынужден реализовывать мёртвый метод `SetOrganizationID` только ради проверки при проведении (это уже видно на `extensionSettlementDocument` в `settlement_contract_integration_test.go:129-131`); 2) надстройка, которой нужны и хуки `BeforeCreate`/`BeforeUpdate` (включая обход `PostAndSave` через `Repo.GetByID`), не имеет экспортированной точки подключения в `trade/content` и вынуждена дублировать хук с импортом `trade/infrastructure/storage/postgres/settlement_parties_repo`. Утечки внутренних указателей нет (`SetOrganizationID` принимает значение `id.ID`), но разделение интерфейсов сделает публичный контракт `trade` 1.1.0 чище до появления первых внешних потребителей.",
+      "severity": "minor"
+    },
+    {
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "configurations/trade/domain/settlement_parties/parties.go:130-135",
+      "fix": "В начале `CheckContract` проверить `if id.IsNil(*parties.ContractID)` (через `ValidateOptionalReferences(nil, parties.ContractID)`), а в `BeforeCreate` (`configurations/trade/content/settlement_parties.go:34-35`) после `doc.SetOrganizationID(*organization)` передавать в `CheckContract` актуальный `doc.SettlementParties()` (или обновить `parties.OrganizationID = organization`).",
+      "id": "N2",
+      "remark": "Две защитные шероховатости вокруг нового экспортируемого `CheckContract`: 1) функция публична в API базы `trade`, но проверяет только `parties.ContractID == nil`; прямой вызов с `ContractID = &id.Nil()` (без предварительного `ValidateOptionalReferences`) уйдёт в `ActiveContract(ctx, id.Nil())` и вернёт 422 `TRADE_INVALID_CONTRACT` вместо 400 валидации; 2) в `BeforeCreate` (`configurations/trade/content/settlement_parties.go:34-35`) в `CheckContract(ctx, reader, parties)` передаётся снимок `parties`, снятый до `doc.SetOrganizationID(*organization)`, то есть с `OrganizationID == nil`/zero. Сегодня это безобидно (в `cat_contracts` нет `organization_id`), но сработает миной, как только договоры получат привязку к организации (как `Справочник.ДоговорыКонтрагентов` в 1С:УНФ/УТ/ERP). Текущие вызывающие в `trade` валидируют ссылки заранее, поэтому в текущем коде бага нет.",
+      "severity": "minor"
+    },
+    {
+      "category": "docs",
+      "cause": "spec_gap",
+      "file": "configurations/automotive/content/configuration.go:46",
+      "fix": "Зафиксировать решение при вынесении `automotive` в отдельный репозиторий (либо поднять `BaseVersion()` до `1.1.0`, когда надстройка начнёт использовать `settlement_parties` в рабочем коде, либо не зависеть в тестах надстройки от пакетов `trade` новее заявленной `BaseVersion`).",
+      "id": "N3",
+      "remark": "Небольшая асимметрия версионирования: `automotive.APIVersion()` поднята до `3.14.0` ради тестов стека (`configuration.Assemble`), а `automotive.BaseVersion()` оставлена `1.0.0` (по пункту 11 spec), хотя `configurations/automotive/content/addon_integration_test.go:13,56` импортирует `configurations/trade/domain/settlement_parties` (`CodeInvalidContract` появился в `trade` `1.1.0`), а `customer_order_integration_test.go:215` требует `server.PostingModules` из `trade` `1.1.0`. В монорепозитории и для проверки обратной совместимости `CheckStack` это работает, но в отдельном репозитории тесты надстройки против `trade 1.0.0` не соберутся.",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Все замечания цикла 1 (N1–N6 и L2) закрыты целиком, а все 13 критериев приёмки спецификации доказаны тестами, которые действительно падают без соответствующих исправлений (gates-r2.log, integration-r2.log и coverage-r2.txt проверены; непокрытые 24 строки — только ветки ошибок БД, переполнения суммы и copyReference(nil)). Временные хелперы pkg/sdk/sdktest удалены, все 6 новых символов pkg/sdk (`configuration.Assemble`, `postgres.NewRefResolverRepo`, `registers/accumulation.Visitor`, `security.WithDataScope`, `security_profile.SecurityProfile`, `security_profile.BuildSecurityContext`) оформлены одноимёнными тонкими алиасами/обёртками с сохранением слоёв, CHANGELOG и README обновлены, версии согласованы (`sdk.APIVersion`, `trade.APIVersion()`, `automotive.APIVersion()` = `3.14.0`), а `TestSDKTestStaysInTests` теперь блокирует и подпакеты `sdktest/...`. Порядок проверок в `BeforeCreate`/`BeforeUpdate`/проведении (валидация нулевых ссылок до БД, однократное чтение основной организации с `FOR SHARE`, обход `PostAndSave`, `ValidateOrganizationReference` в `RegisterMovements`, не-nil пустая карта в `OrganizationDimensions`) корректен и не ломает RLS/FLS. Вердикт `approve`; записаны два `minor` и один `nit` на перспективу — разделение read-only `settlement_parties.Document` и `SetOrganizationID` (с возможным экспортом `ConfigureSettlementHooks` для документов надстройки), защитная проверка нулевого `ContractID` / актуального `parties` в `CheckContract`, и асимметрия `automotive.BaseVersion()` в тестах.",
+  "verdict": "approve"
+}

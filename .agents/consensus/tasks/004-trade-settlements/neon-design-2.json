@@ -1,0 +1,103 @@
+{
+  "objections": [
+    {
+      "category": "correctness",
+      "evidence": "https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS (Table 13.3); db/migrations/00003_catalogs.sql:60-106,172-207; .agents/consensus/tasks/004-trade-settlements/spec.md:19,74,84",
+      "id": "N11",
+      "objection": "В спецификации (строки 19, 74, 84) для защиты от параллельной правки или пометки удаления договора и организации указано чтение FOR KEY SHARE. В PostgreSQL (Table 13.3 «Conflicting Row-Level Locks») UPDATE неключевых колонок (deletion_mark, is_default, counterparty_id, type, currency_id — ни одна не входит в PK или нечастичный UNIQUE-индекс в 00003_catalogs.sql) берёт блокировку FOR NO KEY UPDATE, которая НЕ конфликтует с FOR KEY SHARE. Параллельная правка или пометка договора/организации проскочит и зафиксируется без ожидания. (В раунде 1 в N6 я сам ошибочно назвал FOR KEY SHARE — поправляю до реализации.)",
+      "proposal": "Заменить FOR KEY SHARE на FOR SHARE в settlement_parties_repo для чтения cat_organizations и cat_contracts. FOR SHARE конфликтует с FOR NO KEY UPDATE и FOR UPDATE, но совместима с другими FOR SHARE/FOR KEY SHARE (параллельные документы не блокируют друг друга). Фиксировать порядок блокировок: сначала cat_organizations (при поиске is_default = TRUE — с ORDER BY id), затем cat_contracts.",
+      "severity": "major",
+      "topic": "PostgreSQL FOR KEY SHARE не блокирует UPDATE договора и организации — нужен FOR SHARE"
+    },
+    {
+      "category": "security",
+      "evidence": "internal/domain/header_document_service.go:275-318,466-479,525-569; internal/core/security/data_scope.go:123-149; internal/core/security/field_masker.go:444-460; internal/infrastructure/http/v1/auto_dto.go:415-423; .agents/consensus/tasks/004-trade-settlements/spec.md:15-20,53",
+      "id": "N12",
+      "objection": "Спецификация проверила порядок хуков и RLS только в Create (строка 53, header_document_service.go:199-208), но не учла Update, UpdateAndRepost и PostAndSave для OrganizationID *id.ID: 1) В Update (:275) и UpdateAndRepost (:525) checkRLSAccess(ctx, doc) вызывается ПЕРВЫМ — до чтения oldDoc (:279, :529), до RestoreMaskedFields в validateFieldWrite (:287, :540), до RunBeforeUpdate (:304, :554) и до Validate (:316). При PUT с пропущенным/null organizationId applyAutoRequest обнуляет doc.OrganizationID = nil. Если GetRLSDimensions() вернёт {\"organization\": \"\"}, то под RLS: а) PUT без организации вернёт 403 вместо ошибки проверки (spec.md:63); б) при сочетании RLS + FLS, скрывающей organization_id, любой PUT упадёт с 403 ещё до того, как RestoreMaskedFields восстановит oldDoc.OrganizationID. 2) RunBeforeUpdate (:304, :554) выполняется ДО Validate (:316 / CanPost), поэтому settlement_parties.Check получит OrganizationID == nil (или id.Nil() в указателях), хотя spec.md:15 утверждает, что PUT без организации отклоняет Validate. 3) PostAndSave (:471) вызывает RunBeforeCreate даже при doc.GetVersion() > 1 (сохранённый документ), что без проверки версии позволит подставить основную организацию при сохранении существующего документа.",
+      "proposal": "Явно зафиксировать в spec.md три правила реализации в trade (без правки платформы): 1) GetRLSDimensions() возвращает пустую карту map[string]string{} при OrganizationID == nil || id.IsNil(*OrganizationID): благодаря циклу по recordDimensions в DataScope.CanAccessRecord (:130-148) проверка :275/:525 пропускает запрос до checkRLSAccess(oldDoc) на :283/:533 (из БД NOT NULL — чужая организация всё равно получает 403), затем RestoreMaskedFields (:287/:540) восстанавливает скрытое FLS поле, а повторный checkRLSAccess(doc) (:307/:560) и BeforeUpdate/Validate закрывают запись без разрешённой организации. 2) settlement_parties.Check в самом начале проверяет OrganizationID == nil || id.IsNil(*OrganizationID) (и id.Nil() у PayerID/ContractID) до SQL-запросов, не разыменовывая nil. 3) Подстановка основной организации в BeforeCreate выполняется только при doc.GetVersion() <= 1.",
+      "severity": "major",
+      "topic": "Контракт GetRLSDimensions() при nil и порядок проверок в Update / UpdateAndRepost / PostAndSave"
+    },
+    {
+      "category": "correctness",
+      "evidence": "internal/core/apperror/error.go:104-111,135-142; configurations/trade/domain/documents/goods_issue/model.go:64-98; internal/core/entity/document.go:50-57; .agents/consensus/tasks/004-trade-settlements/spec.md:15,19,63",
+      "id": "N13",
+      "objection": "В spec.md:63 обещано: «PUT: пропущен или null — 422 \"Укажите организацию\"», а в spec.md:15 сказано, что это отклоняет Validate («ошибка проверки»). В платформе apperror.NewValidation возвращает HTTP 400 (CodeValidation, error.go:104-111), и все существующие Validate() в trade и entity.Document используют именно NewValidation (400). Статус 422 возвращает только apperror.NewBusinessRule(code, msg) (error.go:135-142). Также не уточнено, какой статус и код возвращаются в BeforeCreate при 0 или >1 основных организациях.",
+      "proposal": "Устранить противоречие в spec.md:15,19,63. Рекомендуемый вариант в стиле платформы: Validate() и отсутствие организации (PUT без organizationId, POST без organizationId при 0 основных) возвращают apperror.NewValidation (HTTP 400) — исправить в spec.md:63 «422» на «400»; бизнес-нарушения с чтением БД (помеченная/несуществующая организация, >1 основных организаций, неверный/помеченный договор) возвращают apperror.NewBusinessRule (HTTP 422) с кодами домена trade. Либо, если нужен именно 422 на отсутствие организации, явно назначить ему доменный код и apperror.NewBusinessRule в Validate и Check.",
+      "severity": "major",
+      "topic": "Противоречие HTTP-статуса 422 и apperror.NewValidation (400) для отсутствующей организации"
+    },
+    {
+      "category": "tests",
+      "evidence": ".agents/consensus/tasks/004-trade-settlements/spec.md:97-111; configurations/trade/content/stock_integration_test.go:53-70; configurations/trade/content/stack_integration_test.go:17-24; configurations/automotive/content/addon_integration_test.go:17-28; configurations/automotive/content/customer_order_integration_test.go:196-207",
+      "id": "N14",
+      "objection": "Несколько новых механизмов раунда 2 не доказываются целиком текущими формулировками критериев 4, 5, 10, 11, 12, 13: 1) Существующие тесты trade и automotive собирают posting.NewEngine() вручную и не вызывают Server() (stock_integration_test.go:58-69, stack_integration_test.go, addon_integration_test.go, customer_order_integration_test.go:198-207) — критерии 5 и 13 не гарантируют проверку, что Trade().Server() возвращает PostingModules и что Automotive() в стеке их наследует. 2) Критерий 4 проверяет OrganizationID = nil в Go, но не HTTP-контракт из spec.md:63 (POST/PUT/PUT repost с пропуском, null, \"\" и postImmediately). 3) Критерий 10 не требует проверки List (SQL-фильтр Definition.RLSDimensions), всех трёх документов, Create без организации при основной A под профилем B (403) и Update документа B с organizationId: null / скрытым FLS полем (N12). 4) Критерий 11 не проверяет скрытие payer_id (скрывает counterparty_id в движениях расходной) и обе накладные (расходную и приходную). 5) Критерий 12 не проверяет ветку spec.md:29 «если организаций нет — создаёт одну» и no-op при env.Demo == false.",
+      "proposal": "Дополнить критерии в spec.md:97-111: (4) прогнать HTTP-вызовы POST (пропуск/null/postImmediately), PUT и PUT /repost (пропуск/null → согласованный статус из N13), \"\" → 400; (5) монтировать PostingModules через content.Trade().Server(...), включить customer_order и сценарий пометки организации между сохранением черновика и Post; (10) проверить все три документа, List (SQL RLS), Create без organizationId при основной A под профилем B (403) и Update документа B с null/FLS-скрытым organization_id; (11) проверить расходную (включая скрытие payer_id → скрыт counterparty_id) и приходную; (12) добавить подтест сида на пустой cat_organizations и при env.Demo == false; (13) проверить, что configuration.Assemble(content.Automotive()).Server(...) содержит PostingModules базы trade.",
+      "severity": "major",
+      "topic": "Пробелы в доказательности критериев 4, 5, 10, 11, 12, 13 для новых механизмов раунда 2"
+    },
+    {
+      "category": "architecture",
+      "evidence": "configurations/trade/content/configuration.go:42-43; docs/sdk/CHANGELOG.md:31-35; docs/sdk/README.md:73; .agents/consensus/tasks/004-trade-settlements/spec.md:76",
+      "id": "N15",
+      "objection": "Срез использует entity.Definition.RLSDimensions, появившийся в pkg/sdk 3.9.0 (docs/sdk/CHANGELOG.md:31-35), но configurations/trade/content/configuration.go:43 по-прежнему объявляет APIVersion() = \"3.4.0\". Формально это декларирует совместимость базы с платформой 3.4, где RLSDimensions отсутствует.",
+      "proposal": "Обновить trade.APIVersion() в configurations/trade/content/configuration.go:43 до \"3.9.0\" (и комментарий рядом) одновременно с поднятием Version до \"1.1.0\".",
+      "severity": "minor",
+      "topic": "Обновить trade.APIVersion() до 3.9.0 под используемый Definition.RLSDimensions"
+    }
+  ],
+  "responses_to_lead": [
+    {
+      "argument": "Принимаю решение с OrganizationID *id.ID, подстановкой основной организации только в BeforeCreate и снятием обещания про пустую строку: оно корректно стыкуется с auto_dto, генератором Zod (nullable().optional()) и формой, не блокируясь на платформенный механизм значений по умолчанию. Нерешённые детали новой редакции (статус 422 vs 400 и порядок Update/UpdateAndRepost/PostAndSave) вынесены отдельно в N12 и N13.",
+      "id": "N1",
+      "position": "accept"
+    },
+    {
+      "argument": "Перенос удаления старого регистра и миграции 00011 вместе с N2 в отдельный срез 005 полностью закрывает вопрос в рамках 004.",
+      "id": "N2",
+      "position": "accept"
+    },
+    {
+      "argument": "Перенос вопроса совместимости pkg/sdk/posting (MovementSet, LineCounter) в срез 005 вместе с удалением старого регистра корректен.",
+      "id": "N3",
+      "position": "accept"
+    },
+    {
+      "argument": "MovementSources дополнены currency_id и реквизитами расчётов (включая связку counterparty_id ← payer_id, customer_id), права регистров описаны верно, RLS по организации добавлен. Найденный дефект в порядке RLS при Update/UpdateAndRepost с nil OrganizationID оформлен отдельно как N12.",
+      "id": "N4",
+      "position": "accept"
+    },
+    {
+      "argument": "Все пять фактических неточностей исправлены; поведение сида и нулевых строк остатков описаны корректно. Архитектурные тесты (sdk_boundary_test.go:190-238) действительно не запрещают конфигурации читать и обновлять cat_organizations и cat_contracts.",
+      "id": "N5",
+      "position": "accept"
+    },
+    {
+      "argument": "Архитектурное решение — общий settlement_parties.Check в хуках и в Engine.ValidateInTransaction через configuration.Server.PostingModules — проверено по коду и верно: server.go:229 передаёт PostingModules в роутер, stack.go:233 склеивает их с надстройкой, routes_documents.go:47-49 устанавливает в движок, а apperror.AsAppError разворачивает %w из engine.go:270. Единственный фактический дефект — FOR KEY SHARE (который я сам предложил в раунде 1) не блокирует FOR NO KEY UPDATE в PostgreSQL; вынесен в N11.",
+      "id": "N6",
+      "position": "accept"
+    },
+    {
+      "argument": "Закрепление постоянной формы сводных регистров по договорам и вынос аналитики открытых позиций/заказов/сроков оплаты в отдельный регистр среза оплат полностью закрывает риск ломки PK и развёрнутого сальдо.",
+      "id": "N7",
+      "position": "accept"
+    },
+    {
+      "argument": "Разделение на срез 004 (только база trade) и срез 005 (удаление reg_settlement_* из платформы) делает срез чистым, тестируемым и независимо откатываемым.",
+      "id": "N8",
+      "position": "accept"
+    },
+    {
+      "argument": "Матрица критериев существенно расширена (13 пунктов) и покрывает базовые сценарии. Оставшиеся пробелы в доказательности именно новых механизмов раунда 2 (wiring Server().PostingModules, HTTP-проверки критерия 4, List/edge-cases в RLS, ветка пустой БД в сиде) собраны в N14.",
+      "id": "N9",
+      "position": "accept"
+    },
+    {
+      "argument": "Поднятие trade.Version до 1.1.0 (при совместимости automotive.BaseVersion 1.0.0), копирование указателей в basis и обновление документации trade закрывают замечание; документация платформы закономерно уходит в 005.",
+      "id": "N10",
+      "position": "accept"
+    }
+  ],
+  "summary": "Переработанная спецификация раунда 2 закрыла все 10 возражений раунда 1: сужение объёма до базы trade, выбор OrganizationID *id.ID с подстановкой только при создании, проверка проведения через configuration.Server.PostingModules и Engine.ValidateInTransaction (корректно склеивается в stack.go:233), постоянная форма сводных регистров и обновлённые FLS/RLS решения архитектурно верны. Однако в новых механизмах раунда 2 выявлены 4 существенных дефекта, которые нужно поправить до реализации: FOR KEY SHARE в PostgreSQL не блокирует UPDATE договора/организации (нужен FOR SHARE, N11); порядок checkRLSAccess и BeforeUpdate в Update/UpdateAndRepost/PostAndSave конфликтует с nil OrganizationID и FLS-восстановлением, если не оговорить контракт GetRLSDimensions() и гарды в Check/BeforeCreate (N12); spec.md:63 обещает HTTP 422, тогда как Validate возвращает apperror.NewValidation = 400 (N13); критерии 4, 5, 10–13 не доказывают сквозной wiring Server().PostingModules, HTTP-контракт, List-RLS и ветку пустой БД в сиде (N14). Плюс мелочь: поднять trade.APIVersion() до 3.9.0 под Definition.RLSDimensions (N15).",
+  "verdict": "agree_with_changes"
+}

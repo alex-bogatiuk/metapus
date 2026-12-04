@@ -1,0 +1,3274 @@
+diff --git a/configurations/automotive/content/addon_integration_test.go b/configurations/automotive/content/addon_integration_test.go
+index 7dc03b5f..057846e7 100644
+--- a/configurations/automotive/content/addon_integration_test.go
++++ b/configurations/automotive/content/addon_integration_test.go
+@@ -3,11 +3,15 @@
+ package content_test
+ 
+ import (
++	"fmt"
++	"net/http"
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/migration"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+ )
+@@ -25,4 +29,33 @@ func TestAnAutomotiveTenantHoldsItsBase(t *testing.T) {
+ 	var tables bool
+ 	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT to_regclass('cat_items') IS NOT NULL AND to_regclass('doc_month_closings') IS NOT NULL`).Scan(&tables))
+ 	require.True(t, tables, "the base's tables")
++
++	t.Run("base refuses a foreign contract at posting", func(t *testing.T) {
++		customer, currency, warehouse, item := seedCustomerOrderRefs(t, db)
++		foreign, contract := id.New(), id.New()
++		_, err := db.Pool.Exec(ctx, `INSERT INTO cat_counterparties (id, code, name) VALUES ($1, 'FOREIGN', 'Другой покупатель')`, foreign)
++		require.NoError(t, err)
++		_, err = db.Pool.Exec(ctx, `INSERT INTO cat_contracts (id, code, name, counterparty_id, type, currency_id)
++			VALUES ($1, 'SALE', 'Договор продажи', $2, 'sale', $3)`, contract, customer, currency)
++		require.NoError(t, err)
++
++		call := serveTradeDocuments(t, db)
++		const path = "/document/goods-issue"
++		status, draft := call(http.MethodPost, path, fmt.Sprintf(`{
++			"number":"РН-1","date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"contractId":%q,
++			"goods":[{"itemId":%q,"quantity":1,"amount":"120"}]
++		}`, customer, warehouse, currency, contract, item))
++		require.Equal(t, 201, status, draft)
++		require.Equal(t, false, draft["posted"])
++
++		_, err = db.Pool.Exec(ctx, `UPDATE cat_contracts SET counterparty_id = $1 WHERE id = $2`, foreign, contract)
++		require.NoError(t, err)
++		docPath := path + "/" + draft["id"].(string)
++		status, refused := call(http.MethodPost, docPath+"/post", "")
++		require.Equal(t, 422, status, refused)
++		require.Equal(t, settlement_parties.CodeInvalidContract, refused["code"])
++		status, after := call(http.MethodGet, docPath, "")
++		require.Equal(t, 200, status, after)
++		require.Equal(t, false, after["posted"])
++	})
+ }
+diff --git a/configurations/automotive/content/configuration.go b/configurations/automotive/content/configuration.go
+index 98c5f0ed..c6afaf93 100644
+--- a/configurations/automotive/content/configuration.go
++++ b/configurations/automotive/content/configuration.go
+@@ -37,9 +37,8 @@ type automotive struct{}
+ 
+ func (automotive) Name() string { return Name }
+ 
+-// APIVersion: the add-on is built for the platform API 3.12 (extensions of
+-// the base's catalogs, document headers and lines).
+-func (automotive) APIVersion() string { return "3.13.0" }
++// APIVersion requires SDK 3.14 for tests of the assembled add-on stack.
++func (automotive) APIVersion() string { return "3.14.0" }
+ 
+ func (automotive) Base() configuration.Configuration { return trade.Trade() }
+ 
+diff --git a/configurations/automotive/content/customer_order_integration_test.go b/configurations/automotive/content/customer_order_integration_test.go
+index 913ddf72..75c0a6a1 100644
+--- a/configurations/automotive/content/customer_order_integration_test.go
++++ b/configurations/automotive/content/customer_order_integration_test.go
+@@ -15,6 +15,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
+@@ -54,7 +55,7 @@ func TestAnAutomotiveCustomerOrderCarriesTheCar(t *testing.T) {
+ 			number, customer, warehouse, currency, oil, car)
+ 	}
+ 
+-	call := serveCustomerOrders(t, db)
++	call := serveTradeDocuments(t, db)
+ 	status, created := call("POST", "/document/customer-order", order("ЗП-1", `,"vin":"wvw zzz 1jz-xw000001","mileage":120500`))
+ 	require.Equal(t, 201, status, created)
+ 	require.Equal(t, "WVWZZZ1JZXW000001", created["vin"], "the extension stores the VIN normalized")
+@@ -71,7 +72,7 @@ func TestAnAutomotiveCustomerOrderCarriesTheCar(t *testing.T) {
+ 	require.Equal(t, 200, status, posted)
+ 	require.Equal(t, true, posted["posted"])
+ 	status, reposted := call("PUT", "/document/customer-order/"+orderID+"/repost",
+-		order("ЗП-1", `,"vin":"XTA21074 0Y1234567","version":`+fmt.Sprint(posted["version"])))
++		order("ЗП-1", fmt.Sprintf(`,"vin":"XTA21074 0Y1234567","version":%v,"organizationId":%q`, posted["version"], created["organizationId"])))
+ 	require.Equal(t, 200, status, reposted)
+ 	require.Equal(t, "XTA210740Y1234567", reposted["vin"])
+ 	require.Equal(t, float64(120500), reposted["mileage"], "an omitted extension field keeps its value")
+@@ -114,6 +115,7 @@ func seedCustomerOrderRefs(t *testing.T, db *sdktest.Tenant) (id.ID, id.ID, id.I
+ 		sql  string
+ 		args []any
+ 	}{
++		{`INSERT INTO cat_organizations (id, code, name, is_default) VALUES ($1, 'ORG-1', 'Организация', TRUE)`, []any{id.New()}},
+ 		{`INSERT INTO cat_counterparties (id, code, name) VALUES ($1, 'CU-1', 'Иванов')`, []any{customer}},
+ 		{`INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier) VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2, 100)`, []any{currency}},
+ 		{`INSERT INTO cat_warehouses (id, code, name) VALUES ($1, 'WH-1', 'Основной склад')`, []any{warehouse}},
+@@ -134,7 +136,7 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
+ 		return fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"stateId":%q,"goods":[{"itemId":%q,"quantity":1,"price":"1","amount":"1"%s}]%s}`,
+ 			number, customer, warehouse, currency, order_state.Working, item, lineExtra, headerExtra)
+ 	}
+-	call := serveCustomerOrders(t, db)
++	call := serveTradeDocuments(t, db)
+ 	const path = "/document/customer-order"
+ 	status, withFields := call("POST", path, order("with fields", `,"vin":"WVWZZZ1JZXW000001"`, `,"requestedArticle":"oc-90","fitmentChecked":true`))
+ 	require.Equal(t, 201, status, withFields)
+@@ -189,13 +191,16 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
+ 	t.Fatal("the automotive route contracts were not generated")
+ }
+ 
+-// serveCustomerOrders mounts the customer orders of the assembled
++// serveTradeDocuments mounts the customer orders of the assembled
+ // application (platform, base and add-on) on a router that reads as an
+ // administrator of db; the engine posts the base's registers as the server
+ // does.
+-func serveCustomerOrders(t *testing.T, db *sdktest.Tenant) func(method, path, body string) (int, map[string]any) {
++func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, body string) (int, map[string]any) {
+ 	t.Helper()
+-	reg := configuration.Compose(content.Automotive())
++	gin.SetMode(gin.TestMode)
++	stack, err := configuration.Assemble(content.Automotive())
++	require.NoError(t, err)
++	reg := configuration.Compose(stack)
+ 	engine := posting.NewEngine()
+ 	for _, register := range reg.AccumulationRegisters() {
+ 		register.Bind(registers.NewAccumulationStore())
+@@ -205,6 +210,12 @@ func serveCustomerOrders(t *testing.T, db *sdktest.Tenant) func(method, path, bo
+ 		register.Bind(registers.NewInformationStore())
+ 	}
+ 	information.Install(engine, reg.InformationRegisters()...)
++	server, err := stack.Server(db.AdminContext(), configuration.ServerEnv{})
++	require.NoError(t, err)
++	require.NotEmpty(t, server.PostingModules, "the stack includes the base posting checks")
++	for _, module := range server.PostingModules {
++		module.InstallPosting(engine)
++	}
+ 	metaReg := metadata.NewRegistry()
+ 	for _, catalog := range reg.Catalogs() {
+ 		model, ok := catalog.(interface{ EntityStruct() any })
+@@ -231,7 +242,7 @@ func serveCustomerOrders(t *testing.T, db *sdktest.Tenant) func(method, path, bo
+ 	})
+ 	router.Use(middleware.ErrorHandler())
+ 	for _, document := range reg.Documents() {
+-		if document.EntityDefinition().Key == customer_order.Definition.Key {
++		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key {
+ 			v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
+ 				document.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: engine}),
+ 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
+@@ -261,7 +272,7 @@ func TestCustomerOrderRecommendationsAutomotive(t *testing.T) {
+ 	require.Contains(t, indexes, "idx_doc_customer_orders__automotive__recommendations_document")
+ 	require.Contains(t, indexes, "idx_doc_customer_orders__automotive__recommendations_item")
+ 	customer, currency, warehouse, item := seedCustomerOrderRefs(t, db)
+-	call := serveCustomerOrders(t, db)
++	call := serveTradeDocuments(t, db)
+ 	const path = "/document/customer-order"
+ 	order := func(number, recommendations string) string {
+ 		return fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","customerId":%q,"warehouseId":%q,"currencyId":%q,"stateId":%q,"vin":"WVWZZZ1JZXW000001","goods":[{"itemId":%q,"quantity":1,"price":"1","amount":"1","requestedArticle":"oc-90","fitmentChecked":true}],"recommendations":%s}`,
+diff --git a/configurations/trade/content/configuration.go b/configurations/trade/content/configuration.go
+index 7e66359d..2d0ae18c 100644
+--- a/configurations/trade/content/configuration.go
++++ b/configurations/trade/content/configuration.go
+@@ -20,6 +20,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/contracts"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+ )
+ 
+@@ -27,7 +28,7 @@ import (
+ const Name = "trade"
+ 
+ // Version is the version of the configuration add-ons are built for.
+-const Version = "1.0.0"
++const Version = "1.1.0"
+ 
+ // Trade returns the base configuration «Торговля и сервис».
+ func Trade() configuration.Configuration { return trade{} }
+@@ -39,8 +40,8 @@ func (trade) Name() string { return Name }
+ // Version: see the package documentation.
+ func (trade) Version() string { return Version }
+ 
+-// APIVersion: the configuration is built for the platform API 3.4.
+-func (trade) APIVersion() string { return "3.4.0" }
++// APIVersion requires SDK 3.14 for the movement visitor and security profile tests.
++func (trade) APIVersion() string { return "3.14.0" }
+ 
+ func (trade) Register(reg *registry.Registry) { register(reg) }
+ 
+@@ -58,10 +59,9 @@ func (trade) IntegrationCatalog() *integrations.Catalog { return nil }
+ 
+ func (trade) PoolConsumers() []integrations.PoolConsumer { return nil }
+ 
+-// Server adds nothing: the configuration's registers are declared
+-// (RegisterAccumulation, RegisterInformation) and the platform posts them.
++// Server installs the settlement checks used when a stored document is posted.
+ func (trade) Server(context.Context, configuration.ServerEnv) (configuration.Server, error) {
+-	return configuration.Server{}, nil
++	return configuration.Server{PostingModules: []posting.Module{settlementPosting{}}}, nil
+ }
+ 
+ func (trade) Worker(context.Context, configuration.WorkerEnv) (configuration.Worker, error) {
+diff --git a/configurations/trade/content/register.go b/configurations/trade/content/register.go
+index 5fde4918..f60d9fad 100644
+--- a/configurations/trade/content/register.go
++++ b/configurations/trade/content/register.go
+@@ -10,14 +10,17 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/month_closing"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/order_state_history"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+@@ -40,7 +43,9 @@ func register(reg *registry.Registry) {
+ 	}))
+ 	reg.RegisterAccumulation(warehouse_stock.Register)
+ 	reg.RegisterAccumulation(stock.Register)
++	reg.RegisterAccumulation(supplier_settlements.Register)
+ 	reg.RegisterAccumulation(customer_orders.Register)
++	reg.RegisterAccumulation(customer_settlements.Register)
+ 	reg.RegisterAccumulation(purchases.Register)
+ 	reg.RegisterAccumulation(sales.Register)
+ 	reg.RegisterAccumulation(inventory_cost.Register)
+@@ -49,6 +54,7 @@ func register(reg *registry.Registry) {
+ 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
+ 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
+ 	}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
++		configureSettlementHooks(s, settlement_parties_repo.Reader{})
+ 		// The state decides the order's movements: its status, and what a
+ 		// closed order cancels and releases, are set before every save.
+ 		hook := customer_order.BeforeSave(order_state_repo.New())
+@@ -57,9 +63,13 @@ func register(reg *registry.Registry) {
+ 	})})
+ 	reg.RegisterDocument(goodsReceiptRegistration{registry.Document[goods_receipt.GoodsReceipt](registry.Presentation{
+ 		Singular: "Приходная накладная", Plural: "Приходные накладные", NewLabel: "Новая приходная накладная", Genitive: "приходную накладную",
++	}).Configure(func(s *domain.BaseHeaderDocumentService[*goods_receipt.GoodsReceipt]) {
++		configureSettlementHooks(s, settlement_parties_repo.Reader{})
+ 	})})
+ 	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
+ 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
++	}).Configure(func(s *domain.BaseHeaderDocumentService[*goods_issue.GoodsIssue]) {
++		configureSettlementHooks(s, settlement_parties_repo.Reader{})
+ 	})})
+ 	reg.RegisterDocument(registry.Document[price_setting.PriceSetting](registry.Presentation{
+ 		Singular: "Установка цен", Plural: "Установки цен номенклатуры", NewLabel: "Новая установка цен", Genitive: "установку цен",
+@@ -81,6 +91,8 @@ func (goodsReceiptRegistration) MovementSources() map[string][]string {
+ 	return map[string][]string{
+ 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity"},
+ 		"customer_order_id": {"goods.customer_order_id"},
++		"organization_id":   {"organization_id"}, "counterparty_id": {"supplier_id"},
++		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount"},
+ 	}
+ }
+ 
+@@ -96,6 +108,8 @@ func (goodsIssueRegistration) MovementSources() map[string][]string {
+ 	return map[string][]string{
+ 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity", "goods.reserve"},
+ 		"customer_order_id": {"customer_order_id"},
++		"organization_id":   {"organization_id"}, "counterparty_id": {"payer_id", "customer_id"},
++		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount"},
+ 	}
+ }
+ 
+diff --git a/configurations/trade/content/seed.go b/configurations/trade/content/seed.go
+index 418360bb..0a33ce71 100644
+--- a/configurations/trade/content/seed.go
++++ b/configurations/trade/content/seed.go
+@@ -8,12 +8,29 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ )
+ 
+-// Seed adds the demo warehouses and a few parts with env.Demo; without it
+-// the configuration seeds nothing.
++// Seed sets a default organization and adds demo warehouses and items in demo mode.
+ func (trade) Seed(ctx context.Context, env configuration.SeedEnv) error {
+ 	if !env.Demo {
+ 		return nil
+ 	}
++	if _, err := env.Pool.Exec(ctx, `
++		WITH active AS (
++			SELECT id, code, is_default FROM cat_organizations
++			WHERE NOT deletion_mark AND _deleted_at IS NULL
++		), promoted AS (
++			UPDATE cat_organizations
++			SET is_default = TRUE, version = version + 1
++			WHERE id = (SELECT id FROM active ORDER BY code, id LIMIT 1)
++			  AND NOT is_default AND NOT deletion_mark AND _deleted_at IS NULL
++			  AND NOT EXISTS (SELECT 1 FROM active WHERE is_default)
++		)
++		INSERT INTO cat_organizations (id, code, name, is_default)
++		SELECT $1, 'ORG-001', 'ООО Ромашка', TRUE
++		WHERE NOT EXISTS (SELECT 1 FROM active)
++		ON CONFLICT (code) WHERE deletion_mark = FALSE DO NOTHING
++	`, id.New()); err != nil {
++		return fmt.Errorf("seed default organization: %w", err)
++	}
+ 	for _, w := range []struct{ code, name, address string }{
+ 		{"WH-000001", "Торговый зал", "г. Москва, ул. Ленина, 1"},
+ 		{"WH-000002", "Основной склад", "г. Москва, ул. Складская, 5"},
+diff --git a/configurations/trade/content/seed_integration_test.go b/configurations/trade/content/seed_integration_test.go
+new file mode 100644
+index 00000000..8bb4bab4
+--- /dev/null
++++ b/configurations/trade/content/seed_integration_test.go
+@@ -0,0 +1,100 @@
++//go:build integration
++
++package content_test
++
++import (
++	"os/exec"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/content"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
++)
++
++func TestSeedMakesADefaultOrganization(t *testing.T) {
++	t.Run("platform and trade seed", func(t *testing.T) {
++		db := sdktest.NewTenant(t, content.Trade())
++		// The production command runs the platform demo seed before trade's.
++		cmd := exec.CommandContext(t.Context(), "go", "run", "./cmd/trade-seed")
++		cmd.Dir = "../../.."
++		cmd.Env = append(cmd.Environ(),
++			"DATABASE_URL="+db.Pool.Config().ConnString(), "DATABASE_URL_FILE=",
++			"META_DATABASE_URL=", "META_DATABASE_URL_FILE=",
++			"SEED_DEMO_DATA=true", "ADMIN_PASSWORD=disposable-test-password", "ADMIN_PASSWORD_FILE=", "ADMIN_EMAIL=seed-test@example.test",
++		)
++		output, err := cmd.CombinedOutput()
++		require.NoError(t, err, "%s", output)
++		requireDefaultOrganization(t, db, "ORG-001", 1)
++	})
++
++	t.Run("empty and repeated demo seed", func(t *testing.T) {
++		db := sdktest.NewTenant(t, content.Trade())
++		env := configuration.SeedEnv{Demo: true, Pool: &postgres.Pool{Pool: db.Pool}, Logger: logger.Default()}
++		require.NoError(t, content.Trade().Seed(t.Context(), env))
++		first := requireDefaultOrganization(t, db, "ORG-001", 1)
++		require.NoError(t, content.Trade().Seed(t.Context(), env))
++		require.Equal(t, first, requireDefaultOrganization(t, db, "ORG-001", 1))
++	})
++
++	t.Run("promotes first active organization only in demo mode", func(t *testing.T) {
++		db := sdktest.NewTenant(t, content.Trade())
++		env := configuration.SeedEnv{Pool: &postgres.Pool{Pool: db.Pool}, Logger: logger.Default()}
++		require.NoError(t, content.Trade().Seed(t.Context(), env))
++		var count int
++		require.NoError(t, db.Pool.QueryRow(t.Context(), `SELECT count(*) FROM cat_organizations`).Scan(&count))
++		require.Zero(t, count)
++
++		other, first, marked := id.New(), id.New(), id.New()
++		_, err := db.Pool.Exec(t.Context(), `INSERT INTO cat_organizations (id, code, name, is_default, deletion_mark)
++			VALUES ($1, 'Z', 'Другая', FALSE, FALSE), ($2, 'B', 'Первая активная', FALSE, FALSE), ($3, 'A', 'Помеченная', TRUE, TRUE)`, other, first, marked)
++		require.NoError(t, err)
++		require.NoError(t, content.Trade().Seed(t.Context(), env))
++		require.NoError(t, db.Pool.QueryRow(t.Context(), `SELECT count(*) FROM cat_organizations WHERE NOT deletion_mark AND is_default`).Scan(&count))
++		require.Zero(t, count)
++
++		env.Demo = true
++		require.NoError(t, content.Trade().Seed(t.Context(), env))
++		require.Equal(t, first, requireDefaultOrganization(t, db, "B", 2))
++		require.NoError(t, content.Trade().Seed(t.Context(), env))
++		require.Equal(t, first, requireDefaultOrganization(t, db, "B", 2))
++	})
++
++	t.Run("keeps the existing default with a higher code", func(t *testing.T) {
++		db := sdktest.NewTenant(t, content.Trade())
++		primary, first := id.New(), id.New()
++		_, err := db.Pool.Exec(t.Context(), `INSERT INTO cat_organizations (id, code, name, is_default)
++			VALUES ($1, 'Z', 'Основная', TRUE), ($2, 'B', 'Первая активная', FALSE)`, primary, first)
++		require.NoError(t, err)
++
++		env := configuration.SeedEnv{Demo: true, Pool: &postgres.Pool{Pool: db.Pool}, Logger: logger.Default()}
++		require.NoError(t, content.Trade().Seed(t.Context(), env))
++		require.Equal(t, primary, requireDefaultOrganization(t, db, "Z", 2))
++
++		var isDefault bool
++		var version int
++		err = db.Pool.QueryRow(t.Context(), `SELECT is_default, version FROM cat_organizations WHERE id = $1`, first).Scan(&isDefault, &version)
++		require.NoError(t, err)
++		require.False(t, isDefault)
++		require.Equal(t, 1, version)
++	})
++}
++
++func requireDefaultOrganization(t *testing.T, db *sdktest.Tenant, code string, active int) id.ID {
++	t.Helper()
++	var count, defaults int
++	require.NoError(t, db.Pool.QueryRow(t.Context(), `SELECT count(*), count(*) FILTER (WHERE is_default)
++		FROM cat_organizations WHERE NOT deletion_mark AND _deleted_at IS NULL`).Scan(&count, &defaults))
++	require.Equal(t, active, count)
++	require.Equal(t, 1, defaults)
++	var organization id.ID
++	var actual string
++	require.NoError(t, db.Pool.QueryRow(t.Context(), `SELECT id, code FROM cat_organizations
++		WHERE NOT deletion_mark AND _deleted_at IS NULL AND is_default`).Scan(&organization, &actual))
++	require.Equal(t, code, actual)
++	return organization
++}
+diff --git a/configurations/trade/content/settlement_balances_integration_test.go b/configurations/trade/content/settlement_balances_integration_test.go
+new file mode 100644
+index 00000000..4568497c
+--- /dev/null
++++ b/configurations/trade/content/settlement_balances_integration_test.go
+@@ -0,0 +1,194 @@
++//go:build integration
++
++package content_test
++
++import (
++	"fmt"
++	"net/http"
++	"strconv"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
++)
++
++func settlementKey(organization, counterparty, contract, currency id.ID) accumulation.Filter {
++	return accumulation.Filter{
++		"organization_id": organization, "counterparty_id": counterparty, "contract_id": contract, "currency_id": currency,
++	}
++}
++
++func (f *stockFixture) buyerDebt(t *testing.T, key accumulation.Filter) types.MinorUnits {
++	t.Helper()
++	rows, err := customer_settlements.Register.Balances(f.ctx, key)
++	require.NoError(t, err)
++	if len(rows) == 0 {
++		return 0
++	}
++	require.Len(t, rows, 1)
++	return rows[0].Amount
++}
++
++func (f *stockFixture) supplierDebt(t *testing.T, key accumulation.Filter) types.MinorUnits {
++	t.Helper()
++	rows, err := supplier_settlements.Register.Balances(f.ctx, key)
++	require.NoError(t, err)
++	if len(rows) == 0 {
++		return 0
++	}
++	require.Len(t, rows, 1)
++	return rows[0].Amount
++}
++
++func TestGoodsIssueOwesThePayer(t *testing.T) {
++	f := newStockFixture(t)
++	f.fundIssues(t)
++	payer := f.addCounterparty(t, "PAYER")
++	contract := f.addContract(t, payer, settlement_parties.Sale, nil)
++	otherOrganization := f.addOrganization(t, "ORG-B")
++	usd := f.addCurrency(t)
++	router := f.settlementRouter(t)
++	def := goods_issue.Definition
++	tests := []struct {
++		name            string
++		org, currency   id.ID
++		payer, contract *id.ID
++		wantParty       id.ID
++		want            types.MinorUnits
++	}{
++		{name: "customer without contract", org: f.organization, currency: f.currency, wantParty: f.supplier, want: 230},
++		{name: "separate payer with contract", org: f.organization, currency: f.currency, payer: &payer, contract: &contract, wantParty: payer, want: 570},
++		{name: "same payer and contract in another organization", org: otherOrganization, currency: f.currency, payer: &payer, contract: &contract, wantParty: payer, want: 660},
++		{name: "same payer and contract in another currency", org: f.organization, currency: usd, payer: &payer, contract: &contract, wantParty: payer, want: 900},
++	}
++	for i, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			body := f.documentBody(def, fmt.Sprintf("settlements-%d", i))
++			body["organizationId"], body["currencyId"], body["payerId"], body["contractId"] = tt.org, tt.currency, tt.payer, tt.contract
++			body["postImmediately"] = true
++			body["goods"] = []map[string]any{
++				{"itemId": f.oil, "quantity": 1, "amount": "110"},
++				{"itemId": f.pads, "quantity": 2, "amount": strconv.FormatInt(int64(tt.want-110), 10)},
++			}
++			out := callDocument(t, router, f.ctx, http.MethodPost, documentPath(def), body, 201)
++			require.Equal(t, true, out["posted"])
++			docID := id.MustParse(out["id"].(string))
++			records, err := sales.Register.Movements(f.ctx, docID)
++			require.NoError(t, err)
++			require.Len(t, records, 2)
++			for _, row := range records {
++				require.Equal(t, f.supplier, row.CustomerID)
++			}
++		})
++	}
++	rows, err := customer_settlements.Register.Balances(f.ctx, nil)
++	require.NoError(t, err)
++	require.Len(t, rows, len(tests))
++	for _, tt := range tests {
++		key := settlementKey(tt.org, tt.wantParty, customer_settlements.ContractOf(tt.contract), tt.currency)
++		require.Equal(t, tt.want, f.buyerDebt(t, key), tt.name)
++	}
++}
++
++func TestGoodsReceiptOwesTheSupplier(t *testing.T) {
++	f := newStockFixture(t)
++	contract := f.addContract(t, f.supplier, settlement_parties.Supply, &f.currency)
++	otherOrganization := f.addOrganization(t, "ORG-B")
++	router, def := f.settlementRouter(t), goods_receipt.Definition
++	tests := []struct {
++		name     string
++		org      id.ID
++		contract *id.ID
++		want     types.MinorUnits
++	}{
++		{name: "without contract", org: f.organization, want: 310},
++		{name: "with supply contract", org: f.organization, contract: &contract, want: 420},
++		{name: "same supplier and contract in another organization", org: otherOrganization, contract: &contract, want: 810},
++	}
++	for i, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			body := f.documentBody(def, fmt.Sprintf("settlements-%d", i))
++			body["organizationId"], body["contractId"], body["postImmediately"] = tt.org, tt.contract, true
++			body["goods"] = []map[string]any{
++				{"itemId": f.oil, "quantity": 2, "amount": "100"},
++				{"itemId": f.pads, "quantity": 1, "amount": strconv.FormatInt(int64(tt.want-100), 10)},
++			}
++			out := callDocument(t, router, f.ctx, http.MethodPost, documentPath(def), body, 201)
++			require.Equal(t, true, out["posted"])
++		})
++	}
++	rows, err := supplier_settlements.Register.Balances(f.ctx, nil)
++	require.NoError(t, err)
++	require.Len(t, rows, len(tests))
++	for _, tt := range tests {
++		key := settlementKey(tt.org, f.supplier, customer_settlements.ContractOf(tt.contract), f.currency)
++		require.Equal(t, tt.want, f.supplierDebt(t, key), tt.name)
++	}
++}
++
++func TestSettlementsFollowRepostAndUnpost(t *testing.T) {
++	f := newStockFixture(t)
++	f.fundIssues(t)
++	newPayer := f.addCounterparty(t, "PAYER")
++	newOrganization := f.addOrganization(t, "ORG-B")
++	router := f.settlementRouter(t)
++	tests := []struct {
++		def      entity.Definition
++		kind     string
++		newParty id.ID
++		debt     func(*testing.T, accumulation.Filter) types.MinorUnits
++	}{
++		{def: goods_issue.Definition, kind: settlement_parties.Sale, newParty: newPayer, debt: f.buyerDebt},
++		{def: goods_receipt.Definition, kind: settlement_parties.Supply, newParty: f.supplier, debt: f.supplierDebt},
++	}
++	for _, tt := range tests {
++		t.Run(tt.def.Key, func(t *testing.T) {
++			def := tt.def
++			oldContract := f.addContract(t, f.supplier, tt.kind, &f.currency)
++			newContract := f.addContract(t, tt.newParty, tt.kind, &f.currency)
++			oldKey := settlementKey(f.organization, f.supplier, oldContract, f.currency)
++			newKey := settlementKey(newOrganization, tt.newParty, newContract, f.currency)
++			path := documentPath(def)
++			firstBody := f.documentBody(def, "first")
++			firstBody["contractId"], firstBody["postImmediately"] = oldContract, true
++			first := callDocument(t, router, f.ctx, http.MethodPost, path, firstBody, 201)
++			secondBody := f.documentBody(def, "second")
++			secondBody["contractId"], secondBody["postImmediately"] = oldContract, true
++			second := callDocument(t, router, f.ctx, http.MethodPost, path, secondBody, 201)
++			require.Equal(t, types.MinorUnits(240), tt.debt(t, oldKey))
++
++			firstPath, secondPath := path+"/"+first["id"].(string), path+"/"+second["id"].(string)
++			delete(firstBody, "postImmediately")
++			firstBody["organizationId"], firstBody["version"] = f.organization, first["version"]
++			firstBody["goods"] = []map[string]any{{"itemId": f.oil, "quantity": 1, "amount": "260"}}
++			reposted := callDocument(t, router, f.ctx, http.MethodPut, firstPath+"/repost", firstBody, 200)
++			require.Equal(t, types.MinorUnits(380), tt.debt(t, oldKey))
++
++			// Remove the other document's contribution before replacing the
++			// first document's dimensions.
++			callDocument(t, router, f.ctx, http.MethodPost, secondPath+"/unpost", nil, 200)
++			require.Equal(t, types.MinorUnits(260), tt.debt(t, oldKey))
++			firstBody["organizationId"], firstBody["contractId"], firstBody["version"] = newOrganization, newContract, reposted["version"]
++			if def.Key == goods_issue.Definition.Key {
++				firstBody["payerId"] = newPayer
++			}
++			callDocument(t, router, f.ctx, http.MethodPut, firstPath+"/repost", firstBody, 200)
++			require.Zero(t, tt.debt(t, oldKey))
++			require.Equal(t, types.MinorUnits(260), tt.debt(t, newKey))
++
++			callDocument(t, router, f.ctx, http.MethodPost, firstPath+"/unpost", nil, 200)
++			require.Zero(t, tt.debt(t, newKey))
++			require.Zero(t, tt.debt(t, oldKey))
++		})
++	}
++}
+diff --git a/configurations/trade/content/settlement_contract_integration_test.go b/configurations/trade/content/settlement_contract_integration_test.go
+new file mode 100644
+index 00000000..f7c42e3a
+--- /dev/null
++++ b/configurations/trade/content/settlement_contract_integration_test.go
+@@ -0,0 +1,149 @@
++//go:build integration
++
++package content_test
++
++import (
++	"fmt"
++	"net/http"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++)
++
++func TestContractMustSuitTheDocument(t *testing.T) {
++	f := newStockFixture(t)
++	f.fundIssues(t)
++	payer := f.addCounterparty(t, "PAYER")
++	usd := f.addCurrency(t)
++	router := f.settlementRouter(t)
++
++	for _, def := range settlementDocumentDefinitions() {
++		t.Run(def.Key, func(t *testing.T) {
++			kind, opposite := settlement_parties.Sale, settlement_parties.Supply
++			if def.Key == goods_receipt.Definition.Key {
++				kind, opposite = opposite, kind
++			}
++			valid := f.addContract(t, f.supplier, kind, &f.currency)
++			marked := f.addContract(t, f.supplier, kind, &f.currency)
++			f.exec(t, `UPDATE cat_contracts SET deletion_mark = TRUE WHERE id = $1`, marked)
++			type contractCase struct {
++				name  string
++				give  id.ID
++				payer *id.ID
++				want  string
++			}
++			tests := []contractCase{
++				{name: "belongs to someone else", give: f.addContract(t, payer, kind, &f.currency), want: settlement_parties.CodeInvalidContract},
++				{name: "opposite kind", give: f.addContract(t, f.supplier, opposite, &f.currency), want: settlement_parties.CodeInvalidContract},
++				{name: "different currency", give: f.addContract(t, f.supplier, kind, &usd), want: settlement_parties.CodeInvalidContract},
++				{name: "marked for deletion", give: marked, want: settlement_parties.CodeInvalidContract},
++				{name: "unknown", give: id.New(), want: settlement_parties.CodeInvalidContract},
++				{name: "other kind", give: f.addContract(t, f.supplier, "other", &f.currency)},
++				{name: "no currency", give: f.addContract(t, f.supplier, kind, nil)},
++			}
++			if kind == settlement_parties.Sale {
++				tests = append(tests,
++					contractCase{name: "customer contract with separate payer", give: valid, payer: &payer, want: settlement_parties.CodeInvalidContract},
++					contractCase{name: "separate payer contract", give: f.addContract(t, payer, kind, &f.currency), payer: &payer},
++				)
++			}
++			path := documentPath(def)
++			for i, tt := range tests {
++				t.Run(tt.name, func(t *testing.T) {
++					body := f.documentBody(def, fmt.Sprintf("contract-%d", i))
++					body["organizationId"] = f.organization
++					if tt.want != "" {
++						// Save a valid draft first to exercise both write hooks.
++						body["contractId"] = valid
++						draft := callDocument(t, router, f.ctx, http.MethodPost, path, body, 201)
++						body["contractId"], body["version"] = tt.give, draft["version"]
++						if tt.payer != nil {
++							body["payerId"] = tt.payer
++						}
++						out := callDocument(t, router, f.ctx, http.MethodPut, path+"/"+draft["id"].(string), body, 422)
++						require.Equal(t, tt.want, out["code"])
++						delete(body, "version")
++						body["number"] = fmt.Sprintf("invalid-contract-%d", i)
++						out = callDocument(t, router, f.ctx, http.MethodPost, path, body, 422)
++						require.Equal(t, tt.want, out["code"])
++						return
++					}
++					body["contractId"], body["postImmediately"] = tt.give, true
++					if tt.payer != nil {
++						body["payerId"] = tt.payer
++					}
++					out := callDocument(t, router, f.ctx, http.MethodPost, path, body, 201)
++					require.Equal(t, true, out["posted"])
++				})
++			}
++
++			t.Run("Post rechecks the saved draft", func(t *testing.T) {
++				org := f.addOrganization(t, "POST-"+def.Key)
++				for _, change := range []string{"contract marked", "contract reassigned", "organization marked"} {
++					t.Run(change, func(t *testing.T) {
++						contract := f.addContract(t, f.supplier, kind, &f.currency)
++						body := f.documentBody(def, change)
++						body["contractId"], body["organizationId"] = contract, org
++						draft := callDocument(t, router, f.ctx, http.MethodPost, path, body, 201)
++						require.Equal(t, false, draft["posted"])
++						want := settlement_parties.CodeInvalidContract
++						switch change {
++						case "contract marked":
++							f.exec(t, `UPDATE cat_contracts SET deletion_mark = TRUE WHERE id = $1`, contract)
++						case "contract reassigned":
++							f.exec(t, `UPDATE cat_contracts SET counterparty_id = $1 WHERE id = $2`, payer, contract)
++						case "organization marked":
++							f.exec(t, `UPDATE cat_organizations SET deletion_mark = TRUE WHERE id = $1`, org)
++							want = settlement_parties.CodeInvalidOrganization
++						}
++						draftPath := path + "/" + draft["id"].(string)
++						refused := callDocument(t, router, f.ctx, http.MethodPost, draftPath+"/post", nil, 422)
++						require.Equal(t, want, refused["code"])
++						after := callDocument(t, router, f.ctx, http.MethodGet, draftPath, nil, 200)
++						require.Equal(t, false, after["posted"])
++						require.Equal(t, draft["version"], after["version"])
++					})
++				}
++			})
++		})
++	}
++}
++
++type extensionSettlementDocument struct {
++	entity.Document
++	parties settlement_parties.Parties
++}
++
++func (*extensionSettlementDocument) GetDocumentType() string { return "ExtensionSettlementDocument" }
++
++func (d *extensionSettlementDocument) SettlementParties() settlement_parties.Parties {
++	return d.parties
++}
++
++func (d *extensionSettlementDocument) SetOrganizationID(organization id.ID) {
++	d.parties.OrganizationID = &organization
++}
++
++func TestSettlementPostingChecksOtherDocumentTypes(t *testing.T) {
++	f := newStockFixture(t)
++	other := f.addCounterparty(t, "OTHER")
++	contract := f.addContract(t, other, settlement_parties.Sale, &f.currency)
++	doc := &extensionSettlementDocument{
++		Document: entity.NewDocument(),
++		parties: settlement_parties.Parties{
++			OrganizationID: &f.organization, ContractID: &contract, CounterpartyID: f.supplier,
++			CurrencyID: f.currency, ContractKind: settlement_parties.Sale,
++		},
++	}
++
++	err := f.post(doc)
++	require.Equal(t, 422, apperror.GetHTTPStatus(err))
++	require.Equal(t, settlement_parties.CodeInvalidContract, code(t, err))
++	require.False(t, doc.IsPosted())
++}
+diff --git a/configurations/trade/content/settlement_http_integration_test.go b/configurations/trade/content/settlement_http_integration_test.go
+new file mode 100644
+index 00000000..66480695
+--- /dev/null
++++ b/configurations/trade/content/settlement_http_integration_test.go
+@@ -0,0 +1,318 @@
++//go:build integration
++
++package content_test
++
++import (
++	"bytes"
++	"context"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
++)
++
++func settlementDocumentDefinitions() []entity.Definition {
++	return []entity.Definition{customer_order.Definition, goods_issue.Definition, goods_receipt.Definition}
++}
++
++func (f *stockFixture) exec(t *testing.T, sql string, args ...any) {
++	t.Helper()
++	_, err := f.db.Pool.Exec(f.ctx, sql, args...)
++	require.NoError(t, err)
++}
++
++func (f *stockFixture) addOrganization(t *testing.T, code string) id.ID {
++	t.Helper()
++	organization := id.New()
++	f.exec(t, `INSERT INTO cat_organizations (id, code, name) VALUES ($1, $2, $2)`, organization, code)
++	return organization
++}
++
++func (f *stockFixture) addCounterparty(t *testing.T, code string) id.ID {
++	t.Helper()
++	counterparty := id.New()
++	f.exec(t, `INSERT INTO cat_counterparties (id, code, name) VALUES ($1, $2, $2)`, counterparty, code)
++	return counterparty
++}
++
++func (f *stockFixture) addContract(t *testing.T, counterparty id.ID, kind string, currency *id.ID) id.ID {
++	t.Helper()
++	contract := id.New()
++	f.exec(t, `INSERT INTO cat_contracts (id, code, name, counterparty_id, type, currency_id)
++		VALUES ($1, $2, 'Договор', $3, $4, $5)`, contract, id.Compact(contract)[16:], counterparty, kind, currency)
++	return contract
++}
++
++func (f *stockFixture) addCurrency(t *testing.T) id.ID {
++	t.Helper()
++	currency := id.New()
++	f.exec(t, `INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier)
++		VALUES ($1, 'USD', 'Доллар', 'USD', '$', 2, 100)`, currency)
++	return currency
++}
++
++func (f *stockFixture) fundIssues(t *testing.T) {
++	t.Helper()
++	require.NoError(t, f.post(f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(50)},
++		goods_receipt.GoodsLine{ItemID: f.pads, Quantity: pieces(50)})))
++}
++
++func documentPath(def entity.Definition) string { return "/document/" + def.Route }
++
++func (f *stockFixture) documentBody(def entity.Definition, number string) map[string]any {
++	body := map[string]any{
++		"number": number, "date": "2026-11-25T10:00:00Z", "warehouseId": f.warehouse, "currencyId": f.currency,
++		"goods": []map[string]any{{"itemId": f.oil, "quantity": 1, "price": "120", "amount": "120"}},
++	}
++	if def.Key == goods_receipt.Definition.Key {
++		body["supplierId"] = f.supplier
++	} else {
++		body["customerId"] = f.supplier
++	}
++	return body
++}
++
++func (f *stockFixture) documentDeps(t *testing.T) (v1.DocumentDeps, *readaccess.Service) {
++	t.Helper()
++	meta := v1.BuildReadRegistry(f.reg)
++	policies, err := security.NewPolicyEngine()
++	require.NoError(t, err)
++	t.Cleanup(policies.Stop)
++	return v1.DocumentDeps{
++		BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: f.engine, PolicyEngine: policies,
++		MovementProviders: f.movements, MovementRefResolver: postgres.NewRefResolverRepo(meta),
++	}, postgres.NewAuthorizedReadService(meta, policies)
++}
++
++func (f *stockFixture) settlementRouter(t *testing.T) *gin.Engine {
++	t.Helper()
++	gin.SetMode(gin.TestMode)
++	deps, reads := f.documentDeps(t)
++	router := gin.New()
++	router.Use(func(c *gin.Context) {
++		ctx := c.Request.Context()
++		c.Request = c.Request.WithContext(readaccess.WithService(ctx, reads))
++		permissions := appctx.GetUser(ctx).Permissions
++		set := make(map[string]struct{}, len(permissions))
++		for _, permission := range permissions {
++			set[permission] = struct{}{}
++		}
++		c.Set("permissions_set", set)
++		c.Next()
++	}, middleware.ErrorHandler())
++	for _, document := range f.reg.Documents() {
++		v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(deps),
++			document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
++	}
++	return router
++}
++
++func callDocument(t *testing.T, router *gin.Engine, ctx context.Context, method, path string, body map[string]any, want int) map[string]any {
++	t.Helper()
++	var raw []byte
++	if body != nil {
++		var err error
++		raw, err = json.Marshal(body)
++		require.NoError(t, err)
++	}
++	req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
++	req.Header.Set("Content-Type", "application/json")
++	rec := httptest.NewRecorder()
++	router.ServeHTTP(rec, req)
++	require.Equal(t, want, rec.Code, rec.Body.String())
++	var response map[string]any
++	if rec.Body.Len() > 0 {
++		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
++	}
++	return response
++}
++
++func (f *stockFixture) storedOrganization(t *testing.T, def entity.Definition, documentID string) id.ID {
++	t.Helper()
++	var organization id.ID
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT organization_id FROM "+def.Table+" WHERE id = $1", documentID).Scan(&organization))
++	return organization
++}
++
++func expectOrganization(t *testing.T, out map[string]any, want id.ID) {
++	t.Helper()
++	require.Equal(t, want.String(), out["organizationId"])
++}
++
++func TestDocumentsTakeTheDefaultOrganization(t *testing.T) {
++	f := newStockFixture(t)
++	f.fundIssues(t)
++	other := f.addOrganization(t, "ORG-B")
++	marked := f.addOrganization(t, "ORG-M")
++	f.exec(t, `UPDATE cat_organizations SET is_default = TRUE, deletion_mark = TRUE WHERE id = $1`, marked)
++	router := f.settlementRouter(t)
++
++	for _, def := range settlementDocumentDefinitions() {
++		t.Run(def.Key, func(t *testing.T) {
++			path := documentPath(def)
++			tests := []struct {
++				name string
++				give map[string]any
++				want int
++				code string
++				org  id.ID
++			}{
++				{name: "omitted", want: 201, org: f.organization},
++				{name: "null", give: map[string]any{"organizationId": nil}, want: 201, org: f.organization},
++				{name: "explicit", give: map[string]any{"organizationId": other}, want: 201, org: other},
++				{name: "empty UUID string", give: map[string]any{"organizationId": ""}, want: 400},
++				{name: "deletion marked", give: map[string]any{"organizationId": marked}, want: 422, code: settlement_parties.CodeInvalidOrganization},
++				{name: "unknown", give: map[string]any{"organizationId": id.New()}, want: 422, code: settlement_parties.CodeInvalidOrganization},
++				{name: "zero contract", give: map[string]any{"contractId": id.Nil()}, want: 400, code: apperror.CodeValidation},
++			}
++			for _, post := range []bool{false, true} {
++				for _, tt := range tests {
++					t.Run(fmt.Sprintf("postImmediately=%t/%s", post, tt.name), func(t *testing.T) {
++						body := f.documentBody(def, fmt.Sprintf("C%t-%s", post, strings.ReplaceAll(tt.name, " ", "-")))
++						for key, value := range tt.give {
++							body[key] = value
++						}
++						body["postImmediately"] = post
++						out := callDocument(t, router, f.ctx, http.MethodPost, path, body, tt.want)
++						if tt.want == 201 {
++							expectOrganization(t, out, tt.org)
++							require.Equal(t, post, out["posted"])
++							require.Equal(t, tt.org, f.storedOrganization(t, def, out["id"].(string)))
++						}
++						if tt.code != "" {
++							require.Equal(t, tt.code, out["code"])
++						}
++						if tt.name == "zero contract" {
++							require.Equal(t, "contract_id", out["details"].(map[string]any)["field"])
++						}
++						if tt.name == "empty UUID string" {
++							require.NotContains(t, fmt.Sprint(out), "Укажите организацию")
++						}
++					})
++				}
++
++				f.exec(t, `UPDATE cat_organizations SET is_default = FALSE WHERE id = $1`, f.organization)
++				body := f.documentBody(def, "no-default")
++				body["postImmediately"] = post
++				out := callDocument(t, router, f.ctx, http.MethodPost, path, body, 400)
++				require.Contains(t, fmt.Sprint(out), "Укажите организацию")
++
++				f.exec(t, `UPDATE cat_organizations SET is_default = TRUE WHERE id IN ($1, $2)`, f.organization, other)
++				body["organizationId"] = nil
++				out = callDocument(t, router, f.ctx, http.MethodPost, path, body, 422)
++				require.Equal(t, settlement_parties.CodeMultipleDefaultOrganizations, out["code"])
++				body["organizationId"], body["number"] = other, fmt.Sprintf("explicit-%t", post)
++				out = callDocument(t, router, f.ctx, http.MethodPost, path, body, 201)
++				expectOrganization(t, out, other)
++				f.exec(t, `UPDATE cat_organizations SET is_default = FALSE WHERE id = $1`, other)
++
++				// PUT updates the draft, while /repost replaces the posted document.
++				documentID := out["id"].(string)
++				updatePath := path + "/" + documentID
++				if post {
++					updatePath += "/repost"
++				}
++				body["version"] = out["version"]
++				delete(body, "postImmediately")
++				for _, mode := range []string{"omitted", "null", "empty"} {
++					switch mode {
++					case "omitted":
++						delete(body, "organizationId")
++					case "null":
++						body["organizationId"] = nil
++					case "empty":
++						body["organizationId"] = ""
++					}
++					out = callDocument(t, router, f.ctx, http.MethodPut, updatePath, body, 400)
++					if mode != "empty" {
++						require.Contains(t, fmt.Sprint(out), "Укажите организацию")
++					}
++					require.Equal(t, other, f.storedOrganization(t, def, documentID))
++				}
++				body["organizationId"] = f.organization
++				out = callDocument(t, router, f.ctx, http.MethodPut, updatePath, body, 200)
++				expectOrganization(t, out, f.organization)
++			}
++		})
++	}
++
++	t.Run("service", func(t *testing.T) {
++		deps, _ := f.documentDeps(t)
++		order := f.order(customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(1)})
++		order.Number = "service-order"
++		checkOrganizationService(t, f, deps, customer_order.Definition, order, &order.OrganizationID, other)
++		issue := f.issue(goods_issue.GoodsLine{ItemID: f.oil, Quantity: pieces(1)})
++		issue.Number = "service-issue"
++		checkOrganizationService(t, f, deps, goods_issue.Definition, issue, &issue.OrganizationID, other)
++		receipt := f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(1)})
++		receipt.Number = "service-receipt"
++		checkOrganizationService(t, f, deps, goods_receipt.Definition, receipt, &receipt.OrganizationID, other)
++	})
++}
++
++func checkOrganizationService[T entity.DefinitionProvider, PT registry.DocumentModel[T]](t *testing.T, f *stockFixture,
++	deps v1.DocumentDeps, def entity.Definition, doc PT, organization **id.ID, other id.ID,
++) {
++	t.Helper()
++	var service *domain.BaseHeaderDocumentService[PT]
++	for _, registration := range f.reg.Documents() {
++		if registration.EntityDefinition().Key != def.Key {
++			continue
++		}
++		configurable := registration.(interface {
++			Configure(func(*domain.BaseHeaderDocumentService[PT])) *registry.AutoDocument[T, PT]
++		})
++		configurable.Configure(func(s *domain.BaseHeaderDocumentService[PT]) { service = s })
++		registration.Build(deps)
++		break
++	}
++	require.NotNil(t, service)
++
++	*organization = new(id.Nil())
++	require.NoError(t, service.Create(f.ctx, doc))
++	require.Equal(t, f.organization, **organization)
++
++	// Missing organizations are rejected on the first stored version as well
++	// as on later versions, even though PostAndSave calls BeforeCreate.
++	require.Equal(t, 1, doc.GetVersion())
++	*organization = nil
++	err := service.PostAndSave(f.ctx, doc)
++	require.Equal(t, 400, apperror.GetHTTPStatus(err))
++	require.ErrorContains(t, err, "Укажите организацию")
++	require.Nil(t, *organization)
++
++	*organization = &other
++	require.NoError(t, service.Update(f.ctx, doc))
++	require.Greater(t, doc.GetVersion(), 1)
++	for _, save := range []func(context.Context, PT) error{service.Update, service.UpdateAndRepost, service.PostAndSave} {
++		*organization = nil
++		err := save(f.ctx, doc)
++		require.Equal(t, 400, apperror.GetHTTPStatus(err))
++		require.ErrorContains(t, err, "Укажите организацию")
++		require.Nil(t, *organization)
++		require.Equal(t, other, f.storedOrganization(t, def, doc.GetID().String()))
++	}
++}
+diff --git a/configurations/trade/content/settlement_parties.go b/configurations/trade/content/settlement_parties.go
+new file mode 100644
+index 00000000..f44cd2cb
+--- /dev/null
++++ b/configurations/trade/content/settlement_parties.go
+@@ -0,0 +1,58 @@
++package content
++
++import (
++	"context"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
++)
++
++func configureSettlementHooks[T any, PT interface {
++	registry.DocumentModel[T]
++	settlement_parties.Document
++}](service *domain.BaseHeaderDocumentService[PT], reader settlement_parties.Reader) {
++	service.GetHooks().OnBeforeCreate(func(ctx context.Context, doc PT) error {
++		parties := doc.SettlementParties()
++		if err := settlement_parties.ValidateOptionalReferences(parties.PayerID, parties.ContractID); err != nil {
++			return err
++		}
++		if doc.GetVersion() <= 1 && (parties.OrganizationID == nil || id.IsNil(*parties.OrganizationID)) {
++			// PostAndSave also calls BeforeCreate for a stored document. A
++			// draft that has never been updated still has version 1.
++			_, err := service.Repo.GetByID(ctx, doc.GetID())
++			if apperror.IsNotFound(err) {
++				organization, err := settlement_parties.DefaultOrganization(ctx, reader)
++				if err != nil {
++					return err
++				}
++				doc.SetOrganizationID(*organization)
++				return settlement_parties.CheckContract(ctx, reader, parties)
++			}
++			if err != nil {
++				return err
++			}
++		}
++		return settlement_parties.Check(ctx, reader, parties)
++	})
++	service.GetHooks().OnBeforeUpdate(func(ctx context.Context, doc PT) error {
++		return settlement_parties.Check(ctx, reader, doc.SettlementParties())
++	})
++}
++
++type settlementPosting struct{}
++
++func (settlementPosting) InstallPosting(engine *posting.Engine) []entity.MovementProvider {
++	engine.ValidateInTransaction(func(ctx context.Context, doc posting.Postable) error {
++		if d, ok := doc.(settlement_parties.Document); ok {
++			return settlement_parties.Check(ctx, settlement_parties_repo.Reader{}, d.SettlementParties())
++		}
++		return nil
++	})
++	return nil
++}
+diff --git a/configurations/trade/content/settlement_parties_test.go b/configurations/trade/content/settlement_parties_test.go
+new file mode 100644
+index 00000000..f29ee803
+--- /dev/null
++++ b/configurations/trade/content/settlement_parties_test.go
+@@ -0,0 +1,89 @@
++package content
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/document_repo"
++)
++
++// Unwired reads are forbidden by these fixtures and fail on invocation.
++type settlementReaderStub struct {
++	settlement_parties.Reader
++	defaults func() []id.ID
++	contract func(id.ID) *settlement_parties.Contract
++}
++
++func (r settlementReaderStub) DefaultOrganizations(context.Context) ([]id.ID, error) {
++	return r.defaults(), nil
++}
++
++func (r settlementReaderStub) ActiveContract(_ context.Context, contract id.ID) (*settlement_parties.Contract, error) {
++	return r.contract(contract), nil
++}
++
++type missingGoodsIssueRepo struct {
++	*document_repo.BaseDocumentRepo[*goods_issue.GoodsIssue]
++}
++
++func (missingGoodsIssueRepo) GetByID(_ context.Context, document id.ID) (*goods_issue.GoodsIssue, error) {
++	return nil, apperror.NewNotFound(goods_issue.Definition.Key, document)
++}
++
++func TestSettlementBeforeCreateRejectsZeroReferencesBeforeReading(t *testing.T) {
++	tests := []struct {
++		name string
++		give goods_issue.GoodsIssue
++		want string
++	}{
++		{name: "zero contract without an organization", give: goods_issue.GoodsIssue{ContractID: new(id.Nil())}, want: "contract_id"},
++		{name: "zero payer without an organization", give: goods_issue.GoodsIssue{PayerID: new(id.Nil())}, want: "payer_id"},
++	}
++	svc := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*goods_issue.GoodsIssue]{})
++	configureSettlementHooks(svc, settlementReaderStub{})
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			doc := tt.give
++			doc.Document = entity.NewDocument()
++			err := svc.GetHooks().RunBeforeCreate(t.Context(), &doc)
++			require.Equal(t, 400, apperror.GetHTTPStatus(err))
++			appErr, ok := apperror.AsAppError(err)
++			require.True(t, ok)
++			require.Equal(t, tt.want, appErr.Details["field"])
++			require.Nil(t, doc.OrganizationID)
++		})
++	}
++}
++
++func TestSettlementBeforeCreateReadsTheDefaultOrganizationOnce(t *testing.T) {
++	organization, customer, contractID := id.New(), id.New(), id.New()
++	var reads []string
++	reader := settlementReaderStub{
++		defaults: func() []id.ID {
++			reads = append(reads, "default organization")
++			return []id.ID{organization}
++		},
++		contract: func(contract id.ID) *settlement_parties.Contract {
++			reads = append(reads, "contract")
++			require.Equal(t, contractID, contract)
++			return &settlement_parties.Contract{CounterpartyID: customer, Kind: settlement_parties.Sale}
++		},
++	}
++	svc := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*goods_issue.GoodsIssue]{
++		Repo: missingGoodsIssueRepo{},
++	})
++	configureSettlementHooks(svc, reader)
++	doc := &goods_issue.GoodsIssue{Document: entity.NewDocument(), CustomerID: customer, ContractID: &contractID}
++
++	require.NoError(t, svc.GetHooks().RunBeforeCreate(t.Context(), doc))
++	require.Equal(t, []string{"default organization", "contract"}, reads)
++	require.Equal(t, &organization, doc.OrganizationID)
++}
+diff --git a/configurations/trade/content/settlement_security_integration_test.go b/configurations/trade/content/settlement_security_integration_test.go
+new file mode 100644
+index 00000000..f689bae1
+--- /dev/null
++++ b/configurations/trade/content/settlement_security_integration_test.go
+@@ -0,0 +1,171 @@
++//go:build integration
++
++package content_test
++
++import (
++	"context"
++	"fmt"
++	"net/http"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/security_profile"
++)
++
++func (f *stockFixture) documentUser(def entity.Definition) context.Context {
++	permissions := []string{
++		"catalog:organization:read", "catalog:counterparty:read", "catalog:contract:read", "catalog:currency:read",
++		"catalog:item:read", "catalog:warehouse:read",
++		def.Permission() + ":read", def.Permission() + ":create", def.Permission() + ":update",
++	}
++	return f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: permissions})
++}
++
++func withSecurityProfile(ctx context.Context, dimensions map[string][]string, fields map[string]*security.FieldPolicy) context.Context {
++	profile := &security_profile.SecurityProfile{Dimensions: dimensions, FieldPolicies: fields}
++	user := appctx.GetUser(ctx)
++	policies := security_profile.BuildSecurityContext(profile, user != nil && user.IsAdmin)
++	ctx = security.WithDataScope(ctx, policies.DataScope)
++	return security.WithFieldPolicies(ctx, policies.FieldPolicies)
++}
++
++func TestWithSecurityProfileWithoutUser(t *testing.T) {
++	dimensions := map[string][]string{"organization": {id.New().String()}}
++	policy := &security.FieldPolicy{AllowedFields: []string{"*", "-organization_id"}}
++	ctx := withSecurityProfile(t.Context(), dimensions, map[string]*security.FieldPolicy{"goods_issue:read": policy})
++	scope := security.GetDataScope(ctx)
++	require.False(t, scope.IsAdmin)
++	require.Equal(t, dimensions, scope.Dimensions)
++	require.Equal(t, policy, security.GetFieldPolicy(ctx, "goods_issue", "read"))
++}
++
++func TestDocumentsAreScopedByOrganization(t *testing.T) {
++	f := newStockFixture(t)
++	orgB := f.addOrganization(t, "ORG-B")
++	router := f.settlementRouter(t)
++	for _, def := range settlementDocumentDefinitions() {
++		t.Run(def.Key, func(t *testing.T) {
++			user := f.documentUser(def)
++			dims := map[string][]string{"organization": {orgB.String()}}
++			scoped := withSecurityProfile(user, dims, nil)
++			path := documentPath(def)
++
++			bodyA := f.documentBody(def, "organization-A")
++			docA := callDocument(t, router, f.ctx, http.MethodPost, path, bodyA, 201)
++			expectOrganization(t, docA, f.organization)
++			pathA := path + "/" + docA["id"].(string)
++			callDocument(t, router, scoped, http.MethodGet, pathA, nil, 403)
++			bodyA["organizationId"], bodyA["version"] = orgB, docA["version"]
++			callDocument(t, router, scoped, http.MethodPut, pathA, bodyA, 403)
++			require.Equal(t, f.organization, f.storedOrganization(t, def, docA["id"].(string)))
++
++			bodyB := f.documentBody(def, "organization-B")
++			callDocument(t, router, scoped, http.MethodPost, path, bodyB, 403)
++			bodyB["organizationId"] = orgB
++			docB := callDocument(t, router, scoped, http.MethodPost, path, bodyB, 201)
++			expectOrganization(t, docB, orgB)
++			pathB := path + "/" + docB["id"].(string)
++
++			list := callDocument(t, router, scoped, http.MethodGet, path+"?limit=1", nil, 200)
++			items := list["items"].([]any)
++			require.Len(t, items, 1)
++			require.Equal(t, docB["id"], items[0].(map[string]any)["id"])
++			require.Equal(t, false, list["hasMore"], "organization A is excluded before SQL pagination")
++
++			bodyB["organizationId"], bodyB["version"] = nil, docB["version"]
++			out := callDocument(t, router, scoped, http.MethodPut, pathB, bodyB, 400)
++			require.Contains(t, fmt.Sprint(out), "Укажите организацию")
++			require.Equal(t, orgB, f.storedOrganization(t, def, docB["id"].(string)))
++
++			policy := &security.FieldPolicy{AllowedFields: []string{"*", "-organization_id"}}
++			restricted := withSecurityProfile(user, dims, map[string]*security.FieldPolicy{
++				def.Key + ":read": policy, def.Key + ":write": policy,
++			})
++			bodyB["description"] = "Изменение с политикой поля"
++			out = callDocument(t, router, restricted, http.MethodPut, pathB, bodyB, 200)
++			require.Equal(t, bodyB["description"], out["description"])
++			require.Equal(t, orgB, f.storedOrganization(t, def, docB["id"].(string)))
++		})
++	}
++}
++
++func TestSettlementMovementsFollowFieldPolicy(t *testing.T) {
++	f := newStockFixture(t)
++	f.fundIssues(t)
++	payer := f.addCounterparty(t, "PAYER")
++	router := f.settlementRouter(t)
++	tests := []struct {
++		def      entity.Definition
++		register string
++		party    id.ID
++		kind     string
++	}{
++		{def: goods_issue.Definition, register: "Расчёты с покупателями", party: payer, kind: settlement_parties.Sale},
++		{def: goods_receipt.Definition, register: "Расчёты с поставщиками", party: f.supplier, kind: settlement_parties.Supply},
++	}
++	for _, tt := range tests {
++		t.Run(tt.def.Key, func(t *testing.T) {
++			contract := f.addContract(t, tt.party, tt.kind, &f.currency)
++			body := f.documentBody(tt.def, "policy")
++			body["contractId"], body["postImmediately"] = contract, true
++			if tt.def.Key == goods_issue.Definition.Key {
++				body["payerId"] = payer
++			}
++			path := documentPath(tt.def)
++			posted := callDocument(t, router, f.ctx, http.MethodPost, path, body, 201)
++			path += "/" + posted["id"].(string) + "/movements"
++			user := f.documentUser(tt.def)
++
++			read := func(policy *security.FieldPolicy) (map[string]any, map[string]any) {
++				ctx := withSecurityProfile(user, nil, map[string]*security.FieldPolicy{tt.def.Key + ":read": policy})
++				response := callDocument(t, router, ctx, http.MethodGet, path, nil, 200)
++				for _, value := range response["movements"].([]any) {
++					movement := value.(map[string]any)
++					if movement["registerName"] == tt.register {
++						columns := map[string]any{}
++						for _, value := range movement["columns"].([]any) {
++							column := value.(map[string]any)
++							columns[column["key"].(string)] = column
++						}
++						return columns, movement["data"].(map[string]any)
++					}
++				}
++				t.Fatalf("no settlement movement in %v", response)
++				return nil, nil
++			}
++
++			columns, data := read(&security.FieldPolicy{AllowedFields: []string{"*", "-description"}})
++			for key, uid := range map[string]id.ID{
++				"currency_id": f.currency, "organization_id": f.organization, "counterparty_id": tt.party, "contract_id": contract,
++			} {
++				require.Contains(t, columns, key)
++				require.Contains(t, data, key)
++				require.Equal(t, uid.String(), data[key].(map[string]any)["id"])
++			}
++			require.Equal(t, "RUB", data["currency_id"].(map[string]any)["currencyCode"])
++			require.Equal(t, "currency_id", columns["amount"].(map[string]any)["currencyRef"])
++			require.Equal(t, "120", data["amount"])
++
++			columns, data = read(&security.FieldPolicy{
++				AllowedFields: []string{"*"}, TableParts: map[string][]string{"goods": {"*", "-amount"}},
++			})
++			require.NotContains(t, columns, "amount")
++			require.NotContains(t, data, "amount")
++			require.Contains(t, data, "currency_id")
++
++			if tt.def.Key == goods_issue.Definition.Key {
++				columns, data = read(&security.FieldPolicy{AllowedFields: []string{"*", "-payer_id"}})
++				require.NotContains(t, columns, "counterparty_id")
++				require.NotContains(t, data, "counterparty_id")
++			}
++		})
++	}
++}
+diff --git a/configurations/trade/content/stock_integration_test.go b/configurations/trade/content/stock_integration_test.go
+index 5a82e1fb..93b6cbda 100644
+--- a/configurations/trade/content/stock_integration_test.go
++++ b/configurations/trade/content/stock_integration_test.go
+@@ -16,16 +16,16 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
+-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
+-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/order_state_history"
+-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
+-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+@@ -34,6 +34,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/information"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+ )
+@@ -42,7 +43,10 @@ type stockFixture struct {
+ 	ctx                  context.Context
+ 	db                   *sdktest.Tenant
+ 	engine               *posting.Engine
++	reg                  *registry.Registry
++	movements            []entity.MovementProvider
+ 	supplier, currency   id.ID
++	organization         id.ID
+ 	warehouse, oil, pads id.ID
+ }
+ 
+@@ -55,22 +59,15 @@ func newStockFixture(t *testing.T) *stockFixture {
+ 	db := sdktest.NewTenant(t, content.Trade())
+ 	f := &stockFixture{
+ 		ctx: db.AdminContext(), db: db,
+-		engine:   posting.NewEngine(),
+-		supplier: id.New(), currency: id.New(), warehouse: id.New(), oil: id.New(), pads: id.New(),
++		engine: posting.NewEngine(), reg: configuration.Compose(content.Trade()),
++		supplier: id.New(), currency: id.New(), warehouse: id.New(), oil: id.New(), pads: id.New(), organization: id.New(),
+ 	}
+-	declared := []accumulation.Declared{warehouse_stock.Register, stock.Register, customer_orders.Register, purchases.Register, sales.Register, inventory_cost.Register}
+-	for _, r := range declared {
+-		r.Bind(registers.NewAccumulationStore())
+-	}
+-	accumulation.Install(f.engine, declared...)
+-	for _, r := range []information.Declared{order_state_history.Register, item_prices.Register} {
+-		r.Bind(registers.NewInformationStore())
+-	}
+-	information.Install(f.engine, item_prices.Register)
++	f.movements = installTradePosting(t, f.ctx, f.reg, f.engine)
+ 	for _, statement := range []struct {
+ 		sql  string
+ 		args []any
+ 	}{
++		{`INSERT INTO cat_organizations (id, code, name, is_default) VALUES ($1, 'ORG-A', 'Организация А', TRUE)`, []any{f.organization}},
+ 		{`INSERT INTO cat_counterparties (id, code, name) VALUES ($1, 'SUP-1', 'Дистрибьютор')`, []any{f.supplier}},
+ 		{`INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier) VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2, 100)`, []any{f.currency}},
+ 		{`INSERT INTO cat_warehouses (id, code, name) VALUES ($1, 'WH-1', 'Основной склад')`, []any{f.warehouse}},
+@@ -82,8 +79,26 @@ func newStockFixture(t *testing.T) *stockFixture {
+ 	return f
+ }
+ 
++func installTradePosting(t *testing.T, ctx context.Context, reg *registry.Registry, engine *posting.Engine) []entity.MovementProvider {
++	t.Helper()
++	for _, r := range reg.AccumulationRegisters() {
++		r.Bind(registers.NewAccumulationStore())
++	}
++	for _, r := range reg.InformationRegisters() {
++		r.Bind(registers.NewInformationStore())
++	}
++	providers := accumulation.Install(engine, reg.AccumulationRegisters()...)
++	providers = append(providers, information.Install(engine, reg.InformationRegisters()...)...)
++	server, err := content.Trade().Server(ctx, configuration.ServerEnv{})
++	require.NoError(t, err)
++	for _, module := range server.PostingModules {
++		providers = append(providers, module.InstallPosting(engine)...)
++	}
++	return providers
++}
++
+ func (f *stockFixture) receipt(lines ...goods_receipt.GoodsLine) *goods_receipt.GoodsReceipt {
+-	doc := &goods_receipt.GoodsReceipt{Document: entity.NewDocument(), SupplierID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency}
++	doc := &goods_receipt.GoodsReceipt{Document: entity.NewDocument(), OrganizationID: new(f.organization), SupplierID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency}
+ 	doc.Date = time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
+ 	for i, line := range lines {
+ 		line.LineID, line.LineNo = id.New(), i+1
+@@ -93,7 +108,7 @@ func (f *stockFixture) receipt(lines ...goods_receipt.GoodsLine) *goods_receipt.
+ }
+ 
+ func (f *stockFixture) issue(lines ...goods_issue.GoodsLine) *goods_issue.GoodsIssue {
+-	doc := &goods_issue.GoodsIssue{Document: entity.NewDocument(), CustomerID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency}
++	doc := &goods_issue.GoodsIssue{Document: entity.NewDocument(), OrganizationID: new(f.organization), CustomerID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency}
+ 	doc.Date = time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+ 	for i, line := range lines {
+ 		line.LineID, line.LineNo = id.New(), i+1
+@@ -106,7 +121,7 @@ func (f *stockFixture) issue(lines ...goods_issue.GoodsLine) *goods_issue.GoodsI
+ // hook, so the status is set as ApplyState would set it for «В работе».
+ func (f *stockFixture) order(lines ...customer_order.GoodsLine) *customer_order.CustomerOrder {
+ 	working := order_state.Working
+-	doc := &customer_order.CustomerOrder{Document: entity.NewDocument(), CustomerID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency,
++	doc := &customer_order.CustomerOrder{Document: entity.NewDocument(), OrganizationID: new(f.organization), CustomerID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency,
+ 		StateID: &working, Status: order_state.InProgress}
+ 	doc.Date = time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+ 	for i, line := range lines {
+@@ -324,13 +339,25 @@ func TestDocumentsFilledFromACustomerOrder(t *testing.T) {
+ 	require.NoError(t, f.post(f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(10)})))
+ 	order := f.order(customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(6), Reserve: pieces(4), Price: 120000, Amount: 720000})
+ 
++	payer := f.addCounterparty(t, "ORDER-PAYER")
++	contract := f.addContract(t, payer, settlement_parties.Sale, &f.currency)
++	order.PayerID, order.ContractID = &payer, &contract
++
+ 	// An unposted order awaits nothing.
+ 	require.ErrorContains(t, goods_issue.FromCustomerOrder(f.ctx, order, &goods_issue.GoodsIssue{}), "nothing left to ship")
+ 	require.NoError(t, f.post(order))
++	buyerMovements, err := customer_settlements.Register.Movements(f.ctx, order.ID)
++	require.NoError(t, err)
++	require.Empty(t, buyerMovements)
++	supplierMovements, err := supplier_settlements.Register.Movements(f.ctx, order.ID)
++	require.NoError(t, err)
++	require.Empty(t, supplierMovements)
+ 
+ 	purchase := &goods_receipt.GoodsReceipt{}
+ 	require.NoError(t, goods_receipt.ForCustomerOrder(f.ctx, order, purchase))
+ 	require.Equal(t, f.warehouse, purchase.WarehouseID)
++	require.Equal(t, order.OrganizationID, purchase.OrganizationID)
++	require.Nil(t, purchase.ContractID)
+ 	require.Len(t, purchase.Goods, 1)
+ 	require.Equal(t, pieces(2), purchase.Goods[0].Quantity, "6 ordered, 4 reserved: 2 to buy")
+ 	require.Equal(t, order.ID, *purchase.Goods[0].CustomerOrderID)
+@@ -339,6 +366,13 @@ func TestDocumentsFilledFromACustomerOrder(t *testing.T) {
+ 	require.NoError(t, goods_issue.FromCustomerOrder(f.ctx, order, issue))
+ 	require.Equal(t, order.ID, *issue.CustomerOrderID)
+ 	require.Equal(t, f.supplier, issue.CustomerID)
++	require.Equal(t, order.OrganizationID, issue.OrganizationID)
++	require.Equal(t, order.PayerID, issue.PayerID)
++	require.Equal(t, order.ContractID, issue.ContractID)
++	*issue.OrganizationID, *issue.PayerID, *issue.ContractID = id.New(), id.New(), id.New()
++	require.Equal(t, f.organization, *order.OrganizationID)
++	require.Equal(t, payer, *order.PayerID)
++	require.Equal(t, contract, *order.ContractID)
+ 	require.Len(t, issue.Goods, 1)
+ 	require.Equal(t, pieces(6), issue.Goods[0].Quantity)
+ 	require.Equal(t, pieces(4), issue.Goods[0].Reserve)
+diff --git a/configurations/trade/domain/documents/customer_order/model.go b/configurations/trade/domain/documents/customer_order/model.go
+index 7a83eb02..8e53552e 100644
+--- a/configurations/trade/domain/documents/customer_order/model.go
++++ b/configurations/trade/domain/documents/customer_order/model.go
+@@ -17,6 +17,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+@@ -27,7 +28,7 @@ import (
+ // Definition is shared by persistence, service, registration and wire contracts.
+ var Definition = entity.Definition{
+ 	Key: "customer_order", Name: "CustomerOrder", Route: "customer-order", Table: "doc_customer_orders",
+-	Kind: entity.DocumentKind,
++	Kind: entity.DocumentKind, RLSDimensions: map[string]string{"organization": "organization_id"},
+ 	// A document without a number gets the next one of its yearly series (ЗП-2026-00001).
+ 	Number: entity.NumberRule{Prefix: "ЗП"},
+ 	Parts:  []entity.Part{{Key: "goods", Field: "goods"}},
+@@ -53,9 +54,12 @@ var closed = []string{string(order_state.Completed), string(order_state.Cancelle
+ // CustomerOrder is one order of a customer.
+ type CustomerOrder struct {
+ 	entity.Document
+-	CustomerID  id.ID `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" binding:"required"`
+-	WarehouseID id.ID `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
+-	CurrencyID  id.ID `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
++	OrganizationID *id.ID `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
++	PayerID        *id.ID `db:"payer_id" json:"payerId,omitempty" meta:"label:Плательщик,ref:counterparty"`
++	ContractID     *id.ID `db:"contract_id" json:"contractId,omitempty" meta:"label:Договор,ref:contract"`
++	CustomerID     id.ID  `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" binding:"required"`
++	WarehouseID    id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
++	CurrencyID     id.ID  `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
+ 	// StateID is the order's state; an order without one is new.
+ 	StateID *id.ID `db:"state_id" json:"stateId,omitempty" meta:"label:Состояние,ref:customer_order_state"`
+ 	// Status is the status of the state when the order was last saved.
+@@ -84,10 +88,38 @@ func (CustomerOrder) EntityDefinition() entity.Definition { return Definition }
+ 
+ func (e *CustomerOrder) GetDocumentType() string { return Definition.Name }
+ 
++func (e *CustomerOrder) GetRLSDimensions() map[string]string {
++	return settlement_parties.OrganizationDimensions(e.OrganizationID)
++}
++
++// EffectivePayerID returns the customer when a separate payer is absent.
++func (e *CustomerOrder) EffectivePayerID() id.ID {
++	if e.PayerID == nil || id.IsNil(*e.PayerID) {
++		return e.CustomerID
++	}
++	return *e.PayerID
++}
++
++// SettlementParties returns the references used to validate settlements.
++func (e *CustomerOrder) SettlementParties() settlement_parties.Parties {
++	return settlement_parties.Parties{
++		OrganizationID: e.OrganizationID, PayerID: e.PayerID, ContractID: e.ContractID,
++		CounterpartyID: e.EffectivePayerID(), CurrencyID: e.CurrencyID, ContractKind: settlement_parties.Sale,
++	}
++}
++
++// SetOrganizationID assigns the default organization by value.
++func (e *CustomerOrder) SetOrganizationID(organization id.ID) {
++	e.OrganizationID = &organization
++}
++
+ func (e *CustomerOrder) Validate(ctx context.Context) error {
+ 	if err := e.Document.Validate(ctx); err != nil {
+ 		return err
+ 	}
++	if err := settlement_parties.ValidateReferences(e.OrganizationID, e.PayerID, e.ContractID); err != nil {
++		return err
++	}
+ 	for _, line := range e.Goods {
+ 		if !line.Quantity.IsPositive() {
+ 			return apperror.NewValidation(fmt.Sprintf("line %d: the quantity must be positive", line.LineNo))
+@@ -149,4 +181,7 @@ func (e *CustomerOrder) moveStock(out *accumulation.Movements, item, from, to id
+ // GetLineCount sizes the movement set.
+ func (e *CustomerOrder) GetLineCount() int { return len(e.Goods) }
+ 
+-var _ accumulation.Source = (*CustomerOrder)(nil)
++var (
++	_ accumulation.Source         = (*CustomerOrder)(nil)
++	_ settlement_parties.Document = (*CustomerOrder)(nil)
++)
+diff --git a/configurations/trade/domain/documents/customer_order/model_test.go b/configurations/trade/domain/documents/customer_order/model_test.go
+new file mode 100644
+index 00000000..02a6928f
+--- /dev/null
++++ b/configurations/trade/domain/documents/customer_order/model_test.go
+@@ -0,0 +1,52 @@
++package customer_order
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++)
++
++func TestValidateSettlementReferences(t *testing.T) {
++	tests := []struct {
++		name string
++		give CustomerOrder
++		want string
++	}{
++		{name: "missing organization", want: "Укажите организацию"},
++		{name: "zero organization", give: CustomerOrder{OrganizationID: new(id.Nil())}, want: "Укажите организацию"},
++		{name: "zero contract", give: CustomerOrder{OrganizationID: new(id.New()), ContractID: new(id.Nil())}, want: "Укажите договор"},
++		{name: "zero payer", give: CustomerOrder{OrganizationID: new(id.New()), PayerID: new(id.Nil())}, want: "Укажите плательщика"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			doc := tt.give
++			doc.Document = entity.NewDocument()
++			err := doc.Validate(t.Context())
++			require.ErrorContains(t, err, tt.want)
++			require.Equal(t, 400, apperror.GetHTTPStatus(err))
++		})
++	}
++}
++
++func TestEffectivePayerID(t *testing.T) {
++	customer, payer := id.New(), id.New()
++	tests := []struct {
++		name string
++		give *id.ID
++		want id.ID
++	}{
++		{name: "missing payer", want: customer},
++		{name: "zero payer", give: new(id.Nil()), want: customer},
++		{name: "separate payer", give: &payer, want: payer},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			doc := CustomerOrder{CustomerID: customer, PayerID: tt.give}
++			require.Equal(t, tt.want, doc.EffectivePayerID())
++		})
++	}
++}
+diff --git a/configurations/trade/domain/documents/goods_issue/basis.go b/configurations/trade/domain/documents/goods_issue/basis.go
+index 4a19dd7a..662f2339 100644
+--- a/configurations/trade/domain/documents/goods_issue/basis.go
++++ b/configurations/trade/domain/documents/goods_issue/basis.go
+@@ -13,12 +13,15 @@ import (
+ )
+ 
+ // FromCustomerOrder fills a goods issue that ships the customer order: the
+-// order's customer, warehouse and currency, and for each item what the
+-// order still awaits, from its reserve first. An order with nothing left to
++// order's customer, settlement references, warehouse and currency. It takes
++// what the order still awaits for each item, from its reserve first. An order with nothing left to
+ // ship (or not posted) gives no issue.
+ func FromCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder, issue *GoodsIssue) error {
+ 	issue.CustomerID, issue.WarehouseID, issue.CurrencyID = order.CustomerID, order.WarehouseID, order.CurrencyID
+ 	issue.CustomerOrderID = &order.ID
++	issue.OrganizationID = copyReference(order.OrganizationID)
++	issue.PayerID = copyReference(order.PayerID)
++	issue.ContractID = copyReference(order.ContractID)
+ 
+ 	awaited, err := customer_orders.Register.Balances(ctx, accumulation.Filter{"customer_order_id": order.ID})
+ 	if err != nil {
+@@ -56,6 +59,13 @@ func FromCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder,
+ 	return nil
+ }
+ 
++func copyReference(reference *id.ID) *id.ID {
++	if reference == nil {
++		return nil
++	}
++	return new(*reference)
++}
++
+ // share is the part of a line's amount for part of its quantity.
+ func share(amount types.MinorUnits, part, whole types.Quantity) types.MinorUnits {
+ 	if part == whole || whole == 0 {
+diff --git a/configurations/trade/domain/documents/goods_issue/model.go b/configurations/trade/domain/documents/goods_issue/model.go
+index 98681b26..50b106b3 100644
+--- a/configurations/trade/domain/documents/goods_issue/model.go
++++ b/configurations/trade/domain/documents/goods_issue/model.go
+@@ -12,10 +12,12 @@ import (
+ 	"fmt"
+ 
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+@@ -26,7 +28,7 @@ import (
+ // Definition is shared by persistence, service, registration and wire contracts.
+ var Definition = entity.Definition{
+ 	Key: "goods_issue", Name: "GoodsIssue", Route: "goods-issue", Table: "doc_goods_issues",
+-	Kind: entity.DocumentKind,
++	Kind: entity.DocumentKind, RLSDimensions: map[string]string{"organization": "organization_id"},
+ 	// A document without a number gets the next one of its yearly series (РН-2026-00001).
+ 	Number: entity.NumberRule{Prefix: "РН"},
+ 	Parts:  []entity.Part{{Key: "goods", Field: "goods"}},
+@@ -37,9 +39,12 @@ var Definition = entity.Definition{
+ // GoodsIssue is one sale of parts to a customer.
+ type GoodsIssue struct {
+ 	entity.Document
+-	CustomerID  id.ID `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" binding:"required"`
+-	WarehouseID id.ID `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
+-	CurrencyID  id.ID `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
++	OrganizationID *id.ID `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
++	PayerID        *id.ID `db:"payer_id" json:"payerId,omitempty" meta:"label:Плательщик,ref:counterparty"`
++	ContractID     *id.ID `db:"contract_id" json:"contractId,omitempty" meta:"label:Договор,ref:contract"`
++	CustomerID     id.ID  `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" binding:"required"`
++	WarehouseID    id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
++	CurrencyID     id.ID  `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
+ 	// CustomerOrderID is the order the issue ships, if any.
+ 	CustomerOrderID *id.ID      `db:"customer_order_id" json:"customerOrderId,omitempty" meta:"label:Заказ покупателя,ref:customer_order"`
+ 	Goods           []GoodsLine `db:"-" json:"goods" meta:"label:Товары"`
+@@ -61,10 +66,38 @@ func (GoodsIssue) EntityDefinition() entity.Definition { return Definition }
+ 
+ func (e *GoodsIssue) GetDocumentType() string { return Definition.Name }
+ 
++func (e *GoodsIssue) GetRLSDimensions() map[string]string {
++	return settlement_parties.OrganizationDimensions(e.OrganizationID)
++}
++
++// EffectivePayerID returns the customer when a separate payer is absent.
++func (e *GoodsIssue) EffectivePayerID() id.ID {
++	if e.PayerID == nil || id.IsNil(*e.PayerID) {
++		return e.CustomerID
++	}
++	return *e.PayerID
++}
++
++// SettlementParties returns the references used to validate settlements.
++func (e *GoodsIssue) SettlementParties() settlement_parties.Parties {
++	return settlement_parties.Parties{
++		OrganizationID: e.OrganizationID, PayerID: e.PayerID, ContractID: e.ContractID,
++		CounterpartyID: e.EffectivePayerID(), CurrencyID: e.CurrencyID, ContractKind: settlement_parties.Sale,
++	}
++}
++
++// SetOrganizationID assigns the default organization by value.
++func (e *GoodsIssue) SetOrganizationID(organization id.ID) {
++	e.OrganizationID = &organization
++}
++
+ func (e *GoodsIssue) Validate(ctx context.Context) error {
+ 	if err := e.Document.Validate(ctx); err != nil {
+ 		return err
+ 	}
++	if err := settlement_parties.ValidateReferences(e.OrganizationID, e.PayerID, e.ContractID); err != nil {
++		return err
++	}
+ 	for _, line := range e.Goods {
+ 		if !line.Quantity.IsPositive() {
+ 			return apperror.NewValidation(fmt.Sprintf("line %d: the quantity must be positive", line.LineNo))
+@@ -102,8 +135,16 @@ func (e *GoodsIssue) CanPost(ctx context.Context) error {
+ // it also takes the quantity from the order. The line is a sale: its
+ // quantity and revenue, costed by the month closing.
+ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
++	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
++		return err
++	}
+ 	order := stock.OrderOf(e.CustomerOrderID)
++	var amount types.MinorUnits
+ 	for _, line := range e.Goods {
++		amount += line.Amount
++		if amount.IsNegative() {
++			return apperror.NewValidation("Сумма накладной превышает допустимое значение")
++		}
+ 		warehouse_stock.Register.Expense(out, warehouse_stock.Movement{
+ 			WarehouseID: e.WarehouseID, ItemID: line.ItemID, Quantity: line.Quantity,
+ 		})
+@@ -131,10 +172,19 @@ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Move
+ 			Quantity: line.Quantity, Revenue: line.Amount,
+ 		})
+ 	}
++	if !amount.IsZero() {
++		customer_settlements.Register.Receipt(out, customer_settlements.Movement{
++			OrganizationID: *e.OrganizationID, CounterpartyID: e.EffectivePayerID(),
++			ContractID: customer_settlements.ContractOf(e.ContractID), CurrencyID: e.CurrencyID, Amount: amount,
++		})
++	}
+ 	return nil
+ }
+ 
+ // GetLineCount sizes the movement set.
+ func (e *GoodsIssue) GetLineCount() int { return len(e.Goods) }
+ 
+-var _ accumulation.Source = (*GoodsIssue)(nil)
++var (
++	_ accumulation.Source         = (*GoodsIssue)(nil)
++	_ settlement_parties.Document = (*GoodsIssue)(nil)
++)
+diff --git a/configurations/trade/domain/documents/goods_issue/model_test.go b/configurations/trade/domain/documents/goods_issue/model_test.go
+new file mode 100644
+index 00000000..6c9b4c40
+--- /dev/null
++++ b/configurations/trade/domain/documents/goods_issue/model_test.go
+@@ -0,0 +1,109 @@
++package goods_issue
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
++)
++
++func TestValidateSettlementReferences(t *testing.T) {
++	tests := []struct {
++		name string
++		give GoodsIssue
++		want string
++	}{
++		{name: "missing organization", want: "Укажите организацию"},
++		{name: "zero organization", give: GoodsIssue{OrganizationID: new(id.Nil())}, want: "Укажите организацию"},
++		{name: "zero contract", give: GoodsIssue{OrganizationID: new(id.New()), ContractID: new(id.Nil())}, want: "Укажите договор"},
++		{name: "zero payer", give: GoodsIssue{OrganizationID: new(id.New()), PayerID: new(id.Nil())}, want: "Укажите плательщика"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			doc := tt.give
++			doc.Document = entity.NewDocument()
++			err := doc.Validate(t.Context())
++			require.ErrorContains(t, err, tt.want)
++			require.Equal(t, 400, apperror.GetHTTPStatus(err))
++		})
++	}
++}
++
++func TestEffectivePayerID(t *testing.T) {
++	customer, payer := id.New(), id.New()
++	tests := []struct {
++		name string
++		give *id.ID
++		want id.ID
++	}{
++		{name: "missing payer", want: customer},
++		{name: "zero payer", give: new(id.Nil()), want: customer},
++		{name: "separate payer", give: &payer, want: payer},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			doc := GoodsIssue{CustomerID: customer, PayerID: tt.give}
++			require.Equal(t, tt.want, doc.EffectivePayerID())
++		})
++	}
++}
++
++func TestRegisterMovementsForSettlements(t *testing.T) {
++	organization, counterparty, contract, currency := id.New(), id.New(), id.New(), id.New()
++	doc := &GoodsIssue{
++		Document: entity.NewDocument(), OrganizationID: &organization, CustomerID: id.New(), PayerID: &counterparty, ContractID: &contract,
++		CurrencyID: currency, WarehouseID: id.New(),
++		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123}, {ItemID: id.New(), Quantity: 1000, Amount: 456}},
++	}
++	movements := &posting.MovementSet{}
++	err := (accumulation.Visitor{}).CollectMovements(t.Context(), doc, movements)
++	require.NoError(t, err)
++	raw, found := movements.GetExtension(customer_settlements.Register.Key())
++	require.True(t, found)
++	want := []customer_settlements.Movement{{
++		MovementBase: entity.MovementBase{
++			RecorderID: doc.ID, RecorderType: doc.GetDocumentType(), RecorderVersion: 1, Period: doc.Date, RecordType: entity.RecordTypeReceipt,
++		},
++		OrganizationID: organization, CounterpartyID: counterparty, ContractID: contract, CurrencyID: currency, Amount: 579,
++	}}
++	require.Equal(t, want, raw)
++
++	repeated := &posting.MovementSet{}
++	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, repeated)
++	require.NoError(t, err)
++	require.Equal(t, movements, repeated)
++
++	doc.Goods[0].Amount, doc.Goods[1].Amount = 0, 0
++	empty := &posting.MovementSet{}
++	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, empty)
++	require.NoError(t, err)
++	_, found = empty.GetExtension(customer_settlements.Register.Key())
++	require.False(t, found)
++}
++
++func TestRegisterMovementsRequiresOrganization(t *testing.T) {
++	tests := []struct {
++		name string
++		give *id.ID
++	}{
++		{name: "missing organization"},
++		{name: "zero organization", give: new(id.Nil())},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			doc := &GoodsIssue{
++				Document: entity.NewDocument(), OrganizationID: tt.give,
++				Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123}},
++			}
++			err := (accumulation.Visitor{}).CollectMovements(t.Context(), doc, &posting.MovementSet{})
++			require.ErrorContains(t, err, "Укажите организацию")
++			require.Equal(t, 400, apperror.GetHTTPStatus(err))
++		})
++	}
++}
+diff --git a/configurations/trade/domain/documents/goods_receipt/basis.go b/configurations/trade/domain/documents/goods_receipt/basis.go
+index e99f9b0a..4466e81d 100644
+--- a/configurations/trade/domain/documents/goods_receipt/basis.go
++++ b/configurations/trade/domain/documents/goods_receipt/basis.go
+@@ -18,6 +18,9 @@ import (
+ // purchase prices are the user's to fill.
+ func ForCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder, receipt *GoodsReceipt) error {
+ 	receipt.WarehouseID, receipt.CurrencyID = order.WarehouseID, order.CurrencyID
++	if order.OrganizationID != nil {
++		receipt.OrganizationID = new(*order.OrganizationID)
++	}
+ 
+ 	awaited, err := customer_orders.Register.Balances(ctx, accumulation.Filter{"customer_order_id": order.ID})
+ 	if err != nil {
+diff --git a/configurations/trade/domain/documents/goods_receipt/model.go b/configurations/trade/domain/documents/goods_receipt/model.go
+index bf6b5f0d..45e62faf 100644
+--- a/configurations/trade/domain/documents/goods_receipt/model.go
++++ b/configurations/trade/domain/documents/goods_receipt/model.go
+@@ -8,10 +8,13 @@ import (
+ 	"context"
+ 	"fmt"
+ 
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+@@ -22,7 +25,7 @@ import (
+ // Definition is shared by persistence, service, registration and wire contracts.
+ var Definition = entity.Definition{
+ 	Key: "goods_receipt", Name: "GoodsReceipt", Route: "goods-receipt", Table: "doc_goods_receipts",
+-	Kind: entity.DocumentKind,
++	Kind: entity.DocumentKind, RLSDimensions: map[string]string{"organization": "organization_id"},
+ 	// A document without a number gets the next one of its yearly series (ПН-2026-00001).
+ 	Number: entity.NumberRule{Prefix: "ПН"},
+ 	Parts:  []entity.Part{{Key: "goods", Field: "goods"}},
+@@ -33,10 +36,12 @@ var Definition = entity.Definition{
+ // GoodsReceipt is one delivery from a supplier.
+ type GoodsReceipt struct {
+ 	entity.Document
+-	SupplierID  id.ID       `db:"supplier_id" json:"supplierId" meta:"label:Поставщик,ref:counterparty" binding:"required"`
+-	WarehouseID id.ID       `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
+-	CurrencyID  id.ID       `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
+-	Goods       []GoodsLine `db:"-" json:"goods" meta:"label:Товары"`
++	OrganizationID *id.ID      `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
++	ContractID     *id.ID      `db:"contract_id" json:"contractId,omitempty" meta:"label:Договор,ref:contract"`
++	SupplierID     id.ID       `db:"supplier_id" json:"supplierId" meta:"label:Поставщик,ref:counterparty" binding:"required"`
++	WarehouseID    id.ID       `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
++	CurrencyID     id.ID       `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
++	Goods          []GoodsLine `db:"-" json:"goods" meta:"label:Товары"`
+ }
+ 
+ // GoodsLine is a row of the goods table part (doc_goods_receipts__goods).
+@@ -56,10 +61,30 @@ func (GoodsReceipt) EntityDefinition() entity.Definition { return Definition }
+ 
+ func (e *GoodsReceipt) GetDocumentType() string { return Definition.Name }
+ 
++func (e *GoodsReceipt) GetRLSDimensions() map[string]string {
++	return settlement_parties.OrganizationDimensions(e.OrganizationID)
++}
++
++// SettlementParties returns the references used to validate settlements.
++func (e *GoodsReceipt) SettlementParties() settlement_parties.Parties {
++	return settlement_parties.Parties{
++		OrganizationID: e.OrganizationID, ContractID: e.ContractID,
++		CounterpartyID: e.SupplierID, CurrencyID: e.CurrencyID, ContractKind: settlement_parties.Supply,
++	}
++}
++
++// SetOrganizationID assigns the default organization by value.
++func (e *GoodsReceipt) SetOrganizationID(organization id.ID) {
++	e.OrganizationID = &organization
++}
++
+ func (e *GoodsReceipt) Validate(ctx context.Context) error {
+ 	if err := e.Document.Validate(ctx); err != nil {
+ 		return err
+ 	}
++	if err := settlement_parties.ValidateReferences(e.OrganizationID, nil, e.ContractID); err != nil {
++		return err
++	}
+ 	for _, line := range e.Goods {
+ 		if !line.Quantity.IsPositive() {
+ 			return apperror.NewValidation(fmt.Sprintf("line %d: the quantity must be positive", line.LineNo))
+@@ -89,7 +114,15 @@ func (e *GoodsReceipt) CanPost(ctx context.Context) error {
+ // free or reserved for the line's customer order, and records the line as
+ // a purchase, which the month closing takes into the stock's cost.
+ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
++	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
++		return err
++	}
++	var amount types.MinorUnits
+ 	for _, line := range e.Goods {
++		amount += line.Amount
++		if amount.IsNegative() {
++			return apperror.NewValidation("Сумма накладной превышает допустимое значение")
++		}
+ 		warehouse_stock.Register.Receipt(out, warehouse_stock.Movement{
+ 			WarehouseID: e.WarehouseID, ItemID: line.ItemID, Quantity: line.Quantity,
+ 		})
+@@ -101,10 +134,19 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
+ 			Quantity: line.Quantity, Amount: line.Amount,
+ 		})
+ 	}
++	if !amount.IsZero() {
++		supplier_settlements.Register.Receipt(out, supplier_settlements.Movement{
++			OrganizationID: *e.OrganizationID, CounterpartyID: e.SupplierID,
++			ContractID: customer_settlements.ContractOf(e.ContractID), CurrencyID: e.CurrencyID, Amount: amount,
++		})
++	}
+ 	return nil
+ }
+ 
+ // GetLineCount sizes the movement set.
+ func (e *GoodsReceipt) GetLineCount() int { return len(e.Goods) }
+ 
+-var _ accumulation.Source = (*GoodsReceipt)(nil)
++var (
++	_ accumulation.Source         = (*GoodsReceipt)(nil)
++	_ settlement_parties.Document = (*GoodsReceipt)(nil)
++)
+diff --git a/configurations/trade/domain/documents/goods_receipt/model_test.go b/configurations/trade/domain/documents/goods_receipt/model_test.go
+new file mode 100644
+index 00000000..822af79f
+--- /dev/null
++++ b/configurations/trade/domain/documents/goods_receipt/model_test.go
+@@ -0,0 +1,89 @@
++package goods_receipt
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
++)
++
++func TestValidateSettlementReferences(t *testing.T) {
++	tests := []struct {
++		name string
++		give GoodsReceipt
++		want string
++	}{
++		{name: "missing organization", want: "Укажите организацию"},
++		{name: "zero organization", give: GoodsReceipt{OrganizationID: new(id.Nil())}, want: "Укажите организацию"},
++		{name: "zero contract", give: GoodsReceipt{OrganizationID: new(id.New()), ContractID: new(id.Nil())}, want: "Укажите договор"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			doc := tt.give
++			doc.Document = entity.NewDocument()
++			err := doc.Validate(t.Context())
++			require.ErrorContains(t, err, tt.want)
++			require.Equal(t, 400, apperror.GetHTTPStatus(err))
++		})
++	}
++}
++
++func TestRegisterMovementsForSettlements(t *testing.T) {
++	organization, counterparty, contract, currency := id.New(), id.New(), id.New(), id.New()
++	doc := &GoodsReceipt{
++		Document: entity.NewDocument(), OrganizationID: &organization, SupplierID: counterparty, ContractID: &contract,
++		CurrencyID: currency, WarehouseID: id.New(),
++		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123}, {ItemID: id.New(), Quantity: 1000, Amount: 456}},
++	}
++	movements := &posting.MovementSet{}
++	err := (accumulation.Visitor{}).CollectMovements(t.Context(), doc, movements)
++	require.NoError(t, err)
++	raw, found := movements.GetExtension(supplier_settlements.Register.Key())
++	require.True(t, found)
++	want := []supplier_settlements.Movement{{
++		MovementBase: entity.MovementBase{
++			RecorderID: doc.ID, RecorderType: doc.GetDocumentType(), RecorderVersion: 1, Period: doc.Date, RecordType: entity.RecordTypeReceipt,
++		},
++		OrganizationID: organization, CounterpartyID: counterparty, ContractID: contract, CurrencyID: currency, Amount: 579,
++	}}
++	require.Equal(t, want, raw)
++
++	repeated := &posting.MovementSet{}
++	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, repeated)
++	require.NoError(t, err)
++	require.Equal(t, movements, repeated)
++
++	doc.Goods[0].Amount, doc.Goods[1].Amount = 0, 0
++	empty := &posting.MovementSet{}
++	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, empty)
++	require.NoError(t, err)
++	_, found = empty.GetExtension(supplier_settlements.Register.Key())
++	require.False(t, found)
++}
++
++func TestRegisterMovementsRequiresOrganization(t *testing.T) {
++	tests := []struct {
++		name string
++		give *id.ID
++	}{
++		{name: "missing organization"},
++		{name: "zero organization", give: new(id.Nil())},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			doc := &GoodsReceipt{
++				Document: entity.NewDocument(), OrganizationID: tt.give,
++				Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123}},
++			}
++			err := (accumulation.Visitor{}).CollectMovements(t.Context(), doc, &posting.MovementSet{})
++			require.ErrorContains(t, err, "Укажите организацию")
++			require.Equal(t, 400, apperror.GetHTTPStatus(err))
++		})
++	}
++}
+diff --git a/configurations/trade/domain/registers/customer_settlements/movement.go b/configurations/trade/domain/registers/customer_settlements/movement.go
+new file mode 100644
+index 00000000..9d87c4b3
+--- /dev/null
++++ b/configurations/trade/domain/registers/customer_settlements/movement.go
+@@ -0,0 +1,34 @@
++// Package customer_settlements keeps balances by organization, counterparty,
++// contract and document currency. The goods issue records the payer's debt.
++package customer_settlements
++
++import (
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
++)
++
++// Movement is one change in the balance of a settlement.
++type Movement struct {
++	entity.MovementBase
++
++	OrganizationID id.ID            `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
++	CounterpartyID id.ID            `db:"counterparty_id" json:"counterpartyId" meta:"label:Плательщик,ref:counterparty" register:"dimension"`
++	ContractID     id.ID            `db:"contract_id" json:"contractId" meta:"label:Договор,ref:contract" register:"dimension"`
++	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
++	Amount         types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
++}
++
++// Register holds debts as positive balances and advances as negative balances.
++var Register = accumulation.New[Movement](accumulation.Definition{
++	Key: "customer_settlements", Label: "Расчёты с покупателями", Table: "reg_customer_settlements", Kind: accumulation.Balances,
++})
++
++// ContractOf uses the zero ID for settlements without a contract.
++func ContractOf(contract *id.ID) id.ID {
++	if contract == nil {
++		return id.Nil()
++	}
++	return *contract
++}
+diff --git a/configurations/trade/domain/registers/supplier_settlements/movement.go b/configurations/trade/domain/registers/supplier_settlements/movement.go
+new file mode 100644
+index 00000000..f2142f4c
+--- /dev/null
++++ b/configurations/trade/domain/registers/supplier_settlements/movement.go
+@@ -0,0 +1,26 @@
++// Package supplier_settlements keeps balances by organization, counterparty,
++// contract and document currency. The goods receipt records the debt to the supplier.
++package supplier_settlements
++
++import (
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
++)
++
++// Movement is one change in the balance of a settlement.
++type Movement struct {
++	entity.MovementBase
++
++	OrganizationID id.ID            `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
++	CounterpartyID id.ID            `db:"counterparty_id" json:"counterpartyId" meta:"label:Поставщик,ref:counterparty" register:"dimension"`
++	ContractID     id.ID            `db:"contract_id" json:"contractId" meta:"label:Договор,ref:contract" register:"dimension"`
++	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
++	Amount         types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
++}
++
++// Register holds debts as positive balances and advances as negative balances.
++var Register = accumulation.New[Movement](accumulation.Definition{
++	Key: "supplier_settlements", Label: "Расчёты с поставщиками", Table: "reg_supplier_settlements", Kind: accumulation.Balances,
++})
+diff --git a/configurations/trade/domain/settlement_parties/parties.go b/configurations/trade/domain/settlement_parties/parties.go
+new file mode 100644
+index 00000000..c9c7ae96
+--- /dev/null
++++ b/configurations/trade/domain/settlement_parties/parties.go
+@@ -0,0 +1,146 @@
++// Package settlement_parties checks the parties and contract a trade document uses.
++package settlement_parties
++
++import (
++	"context"
++
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++)
++
++const (
++	CodeMultipleDefaultOrganizations = "TRADE_MULTIPLE_DEFAULT_ORGANIZATIONS"
++	CodeInvalidOrganization          = "TRADE_INVALID_ORGANIZATION"
++	CodeInvalidContract              = "TRADE_INVALID_CONTRACT"
++)
++
++const (
++	Sale   = "sale"
++	Supply = "supply"
++	_other = "other"
++)
++
++// Reader holds the selected organizations and contract stable until the
++// caller's document transaction completes.
++type Reader interface {
++	DefaultOrganizations(ctx context.Context) ([]id.ID, error)
++	HasActiveOrganization(ctx context.Context, organization id.ID) (bool, error)
++	ActiveContract(ctx context.Context, contract id.ID) (*Contract, error)
++}
++
++// Contract is the part of an active contract relevant to settlements.
++type Contract struct {
++	CounterpartyID id.ID
++	CurrencyID     *id.ID
++	Kind           string
++}
++
++// Parties holds the references used to validate a document's settlements.
++type Parties struct {
++	OrganizationID *id.ID
++	PayerID        *id.ID
++	ContractID     *id.ID
++	CounterpartyID id.ID
++	CurrencyID     id.ID
++	ContractKind   string
++}
++
++// Document opts into settlement checks when posted. SetOrganizationID assigns
++// the default organization to a new document by value.
++type Document interface {
++	SettlementParties() Parties
++	SetOrganizationID(id.ID)
++}
++
++// OrganizationDimensions leaves the organization unscoped until the document
++// service has a value, including when a hidden field is restored on update.
++func OrganizationDimensions(organization *id.ID) map[string]string {
++	if organization == nil || id.IsNil(*organization) {
++		return map[string]string{}
++	}
++	return map[string]string{"organization": organization.String()}
++}
++
++// ValidateReferences checks the document's references without reading storage.
++func ValidateReferences(organization, payer, contract *id.ID) error {
++	if err := ValidateOrganizationReference(organization); err != nil {
++		return err
++	}
++	return ValidateOptionalReferences(payer, contract)
++}
++
++// ValidateOrganizationReference requires a nonzero organization reference.
++func ValidateOrganizationReference(organization *id.ID) error {
++	if organization == nil || id.IsNil(*organization) {
++		return organizationRequired()
++	}
++	return nil
++}
++
++// ValidateOptionalReferences rejects zero IDs before a default is resolved.
++func ValidateOptionalReferences(payer, contract *id.ID) error {
++	if payer != nil && id.IsNil(*payer) {
++		return apperror.NewValidation("Укажите плательщика или очистите поле").WithDetail("field", "payer_id")
++	}
++	if contract != nil && id.IsNil(*contract) {
++		return apperror.NewValidation("Укажите договор или очистите поле").WithDetail("field", "contract_id")
++	}
++	return nil
++}
++
++func organizationRequired() *apperror.AppError {
++	return apperror.NewValidation("Укажите организацию").WithDetail("field", "organization_id")
++}
++
++// DefaultOrganization finds the organization for a new document.
++func DefaultOrganization(ctx context.Context, reader Reader) (*id.ID, error) {
++	organizations, err := reader.DefaultOrganizations(ctx)
++	if err != nil {
++		return nil, err
++	}
++	switch len(organizations) {
++	case 0:
++		return nil, organizationRequired()
++	case 1:
++		return &organizations[0], nil
++	default:
++		return nil, apperror.NewBusinessRule(CodeMultipleDefaultOrganizations, "Основных организаций несколько — укажите организацию")
++	}
++}
++
++// Check validates the references, then reads the organization and contract
++// in that order. The contract, if present, must suit the settlement party.
++func Check(ctx context.Context, reader Reader, parties Parties) error {
++	if err := ValidateReferences(parties.OrganizationID, parties.PayerID, parties.ContractID); err != nil {
++		return err
++	}
++
++	active, err := reader.HasActiveOrganization(ctx, *parties.OrganizationID)
++	if err != nil {
++		return err
++	}
++	if !active {
++		return apperror.NewBusinessRule(CodeInvalidOrganization, "Выберите действующую организацию")
++	}
++	return CheckContract(ctx, reader, parties)
++}
++
++// CheckContract checks the contract after the references are validated and
++// an active organization has been locked in the document transaction.
++func CheckContract(ctx context.Context, reader Reader, parties Parties) error {
++	if parties.ContractID == nil {
++		return nil
++	}
++
++	contract, err := reader.ActiveContract(ctx, *parties.ContractID)
++	if err != nil {
++		return err
++	}
++	if contract == nil ||
++		contract.CounterpartyID != parties.CounterpartyID ||
++		(contract.Kind != parties.ContractKind && contract.Kind != _other) ||
++		(contract.CurrencyID != nil && *contract.CurrencyID != parties.CurrencyID) {
++		return apperror.NewBusinessRule(CodeInvalidContract, "Договор не подходит для расчётов по документу")
++	}
++	return nil
++}
+diff --git a/configurations/trade/domain/settlement_parties/parties_test.go b/configurations/trade/domain/settlement_parties/parties_test.go
+new file mode 100644
+index 00000000..5b9bc351
+--- /dev/null
++++ b/configurations/trade/domain/settlement_parties/parties_test.go
+@@ -0,0 +1,27 @@
++package settlement_parties
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++)
++
++func TestOrganizationDimensions(t *testing.T) {
++	organization := id.New()
++	tests := []struct {
++		name string
++		give *id.ID
++		want map[string]string
++	}{
++		{name: "missing organization", want: map[string]string{}},
++		{name: "zero organization", give: new(id.Nil()), want: map[string]string{}},
++		{name: "known organization", give: &organization, want: map[string]string{"organization": organization.String()}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			require.Equal(t, tt.want, OrganizationDimensions(tt.give))
++		})
++	}
++}
+diff --git a/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo/parties.go b/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo/parties.go
+new file mode 100644
+index 00000000..3e6c57c8
+--- /dev/null
++++ b/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo/parties.go
+@@ -0,0 +1,71 @@
++// Package settlement_parties_repo reads settlement references in the document transaction.
++package settlement_parties_repo
++
++import (
++	"context"
++	"errors"
++	"fmt"
++
++	"github.com/jackc/pgx/v5"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++)
++
++// Reader implements the settlement reference port.
++type Reader struct{}
++
++// DefaultOrganizations reads up to two active defaults, enough to distinguish
++// a missing, unique or ambiguous choice.
++func (Reader) DefaultOrganizations(ctx context.Context) ([]id.ID, error) {
++	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
++	rows, err := querier.Query(ctx, `
++		SELECT id FROM cat_organizations
++		WHERE is_default AND NOT deletion_mark AND _deleted_at IS NULL
++		ORDER BY id LIMIT 2 FOR SHARE
++	`)
++	if err != nil {
++		return nil, fmt.Errorf("read default organizations: %w", err)
++	}
++	organizations, err := pgx.CollectRows(rows, pgx.RowTo[id.ID])
++	if err != nil {
++		return nil, fmt.Errorf("read default organizations: %w", err)
++	}
++	return organizations, nil
++}
++
++// HasActiveOrganization reports whether the given organization can be used.
++func (Reader) HasActiveOrganization(ctx context.Context, organization id.ID) (bool, error) {
++	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
++	var selected id.ID
++	err := querier.QueryRow(ctx, `
++		SELECT id FROM cat_organizations WHERE id = $1 AND NOT deletion_mark AND _deleted_at IS NULL FOR SHARE
++	`, organization).Scan(&selected)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return false, nil
++	}
++	if err != nil {
++		return false, fmt.Errorf("read settlement organization: %w", err)
++	}
++	return true, nil
++}
++
++// ActiveContract returns nil when the contract is missing or marked for deletion.
++func (Reader) ActiveContract(ctx context.Context, contractID id.ID) (*settlement_parties.Contract, error) {
++	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
++	var contract settlement_parties.Contract
++	err := querier.QueryRow(ctx, `
++		SELECT counterparty_id, currency_id, type FROM cat_contracts
++		WHERE id = $1 AND NOT deletion_mark AND _deleted_at IS NULL FOR SHARE
++	`, contractID).Scan(&contract.CounterpartyID, &contract.CurrencyID, &contract.Kind)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return nil, nil
++	}
++	if err != nil {
++		return nil, fmt.Errorf("read settlement contract: %w", err)
++	}
++	return &contract, nil
++}
++
++var _ settlement_parties.Reader = Reader{}
+diff --git a/db/configuration/trade/00002_trade_stock.sql b/db/configuration/trade/00002_trade_stock.sql
+index a7afd388..6e5e2134 100644
+--- a/db/configuration/trade/00002_trade_stock.sql
++++ b/db/configuration/trade/00002_trade_stock.sql
+@@ -20,6 +20,9 @@ CREATE TABLE doc_customer_orders (
+  basis_id UUID,
+  description TEXT NOT NULL DEFAULT '',
+  customer_id UUID NOT NULL REFERENCES cat_counterparties(id),
++ organization_id UUID NOT NULL REFERENCES cat_organizations(id),
++ payer_id      UUID REFERENCES cat_counterparties(id),
++ contract_id   UUID REFERENCES cat_contracts(id),
+  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
+  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
+  state_id UUID REFERENCES cat_customer_order_states(id),
+@@ -39,6 +42,9 @@ CREATE UNIQUE INDEX idx_doc_customer_orders_number ON doc_customer_orders (numbe
+  WHERE _deleted_at IS NULL AND number != '';
+ CREATE INDEX idx_doc_customer_orders_keyset ON doc_customer_orders (date,id) WHERE _deleted_at IS NULL;
+ CREATE INDEX idx_doc_customer_orders_txid ON doc_customer_orders (_txid) WHERE _deleted_at IS NULL;
++CREATE INDEX idx_doc_customer_orders_organization ON doc_customer_orders (organization_id);
++CREATE INDEX idx_doc_customer_orders_payer ON doc_customer_orders (payer_id) WHERE payer_id IS NOT NULL;
++CREATE INDEX idx_doc_customer_orders_contract ON doc_customer_orders (contract_id) WHERE contract_id IS NOT NULL;
+ CREATE TRIGGER trg_doc_customer_orders_txid BEFORE UPDATE ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION update_txid_column();
+ CREATE TRIGGER trg_doc_customer_orders_soft_delete BEFORE UPDATE OF deletion_mark ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
+ CREATE TRIGGER trg_doc_customer_orders_updated_at BEFORE UPDATE ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+@@ -84,6 +90,8 @@ CREATE TABLE doc_goods_receipts (
+  basis_id UUID,
+  description TEXT NOT NULL DEFAULT '',
+  supplier_id UUID NOT NULL REFERENCES cat_counterparties(id),
++ organization_id UUID NOT NULL REFERENCES cat_organizations(id),
++ contract_id   UUID REFERENCES cat_contracts(id),
+  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
+  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
+  created_by UUID,
+@@ -101,6 +109,8 @@ CREATE UNIQUE INDEX idx_doc_goods_receipts_number ON doc_goods_receipts (number)
+  WHERE _deleted_at IS NULL AND number != '';
+ CREATE INDEX idx_doc_goods_receipts_keyset ON doc_goods_receipts (date,id) WHERE _deleted_at IS NULL;
+ CREATE INDEX idx_doc_goods_receipts_txid ON doc_goods_receipts (_txid) WHERE _deleted_at IS NULL;
++CREATE INDEX idx_doc_goods_receipts_organization ON doc_goods_receipts (organization_id);
++CREATE INDEX idx_doc_goods_receipts_contract ON doc_goods_receipts (contract_id) WHERE contract_id IS NOT NULL;
+ CREATE TRIGGER trg_doc_goods_receipts_txid BEFORE UPDATE ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION update_txid_column();
+ CREATE TRIGGER trg_doc_goods_receipts_soft_delete BEFORE UPDATE OF deletion_mark ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
+ CREATE TRIGGER trg_doc_goods_receipts_updated_at BEFORE UPDATE ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+@@ -230,11 +240,53 @@ CREATE TRIGGER trg_reg_customer_orders_balances_delete
+     AFTER DELETE ON reg_customer_orders_movements
+     REFERENCING OLD TABLE AS old_rows
+     FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_orders_balances', 'customer_order_id,item_id', 'quantity');
++
++CREATE TABLE reg_supplier_settlements_movements (
++ line_id           UUID        PRIMARY KEY,
++ recorder_id       UUID        NOT NULL,
++ recorder_type     TEXT        NOT NULL,
++ recorder_version  INT         NOT NULL,
++ period            TIMESTAMPTZ NOT NULL,
++ record_type       TEXT        NOT NULL CHECK (record_type IN ('receipt', 'expense')),
++ created_at        TIMESTAMPTZ NOT NULL,
++ organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
++ counterparty_id   UUID        NOT NULL REFERENCES cat_counterparties(id),
++ contract_id       UUID        NOT NULL,
++ currency_id       UUID        NOT NULL REFERENCES cat_currencies(id),
++ amount            BIGINT      NOT NULL CHECK (amount > 0)
++);
++COMMENT ON TABLE reg_supplier_settlements_movements IS 'Расчёты с поставщиками — движения по договорам, нулевой договор означает расчёты без договора';
++CREATE INDEX idx_reg_supplier_settlements_movements_recorder ON reg_supplier_settlements_movements (recorder_id, recorder_version);
++CREATE INDEX idx_reg_supplier_settlements_movements_dimensions ON reg_supplier_settlements_movements (organization_id, counterparty_id, contract_id, currency_id, period);
++CREATE TRIGGER trg_reg_supplier_settlements_immutable BEFORE UPDATE ON reg_supplier_settlements_movements
++    FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
++
++CREATE TABLE reg_supplier_settlements_balances (
++ organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
++ counterparty_id   UUID        NOT NULL REFERENCES cat_counterparties(id),
++ contract_id       UUID        NOT NULL,
++ currency_id       UUID        NOT NULL REFERENCES cat_currencies(id),
++ amount            BIGINT      NOT NULL DEFAULT 0,
++ updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++ PRIMARY KEY (organization_id, counterparty_id, contract_id, currency_id)
++);
++COMMENT ON TABLE reg_supplier_settlements_balances IS 'Расчёты с поставщиками — остатки в валюте документа, ведутся триггерами движений';
++CREATE TRIGGER trg_reg_supplier_settlements_balances_insert
++    AFTER INSERT ON reg_supplier_settlements_movements
++    REFERENCING NEW TABLE AS new_rows
++    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id', 'amount');
++CREATE TRIGGER trg_reg_supplier_settlements_balances_delete
++    AFTER DELETE ON reg_supplier_settlements_movements
++    REFERENCING OLD TABLE AS old_rows
++    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id', 'amount');
++
+ -- +goose StatementEnd
+ 
+ -- +goose Down
+ -- +goose StatementBegin
+ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
++DROP TABLE reg_supplier_settlements_balances;
++DROP TABLE reg_supplier_settlements_movements;
+ DROP TABLE reg_customer_orders_balances;
+ DROP TABLE reg_customer_orders_movements;
+ DROP TABLE reg_stock_balances;
+diff --git a/db/configuration/trade/00003_trade_goods_issue.sql b/db/configuration/trade/00003_trade_goods_issue.sql
+index 37f75f6f..7ff1ff26 100644
+--- a/db/configuration/trade/00003_trade_goods_issue.sql
++++ b/db/configuration/trade/00003_trade_goods_issue.sql
+@@ -17,6 +17,9 @@ CREATE TABLE doc_goods_issues (
+  basis_id UUID,
+  description TEXT NOT NULL DEFAULT '',
+  customer_id UUID NOT NULL REFERENCES cat_counterparties(id),
++ organization_id UUID NOT NULL REFERENCES cat_organizations(id),
++ payer_id      UUID REFERENCES cat_counterparties(id),
++ contract_id   UUID REFERENCES cat_contracts(id),
+  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
+  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
+  customer_order_id UUID REFERENCES doc_customer_orders(id),
+@@ -35,6 +38,9 @@ CREATE UNIQUE INDEX idx_doc_goods_issues_number ON doc_goods_issues (number)
+  WHERE _deleted_at IS NULL AND number != '';
+ CREATE INDEX idx_doc_goods_issues_keyset ON doc_goods_issues (date,id) WHERE _deleted_at IS NULL;
+ CREATE INDEX idx_doc_goods_issues_txid ON doc_goods_issues (_txid) WHERE _deleted_at IS NULL;
++CREATE INDEX idx_doc_goods_issues_organization ON doc_goods_issues (organization_id);
++CREATE INDEX idx_doc_goods_issues_payer ON doc_goods_issues (payer_id) WHERE payer_id IS NOT NULL;
++CREATE INDEX idx_doc_goods_issues_contract ON doc_goods_issues (contract_id) WHERE contract_id IS NOT NULL;
+ CREATE TRIGGER trg_doc_goods_issues_txid BEFORE UPDATE ON doc_goods_issues FOR EACH ROW EXECUTE FUNCTION update_txid_column();
+ CREATE TRIGGER trg_doc_goods_issues_soft_delete BEFORE UPDATE OF deletion_mark ON doc_goods_issues FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
+ CREATE TRIGGER trg_doc_goods_issues_updated_at BEFORE UPDATE ON doc_goods_issues FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+@@ -51,11 +57,53 @@ CREATE TABLE doc_goods_issues__goods (
+  amount BIGINT NOT NULL DEFAULT 0 CHECK (amount >= 0)
+ );
+ CREATE INDEX idx_doc_goods_issues__goods_document ON doc_goods_issues__goods (document_id, line_no);
++
++CREATE TABLE reg_customer_settlements_movements (
++ line_id           UUID        PRIMARY KEY,
++ recorder_id       UUID        NOT NULL,
++ recorder_type     TEXT        NOT NULL,
++ recorder_version  INT         NOT NULL,
++ period            TIMESTAMPTZ NOT NULL,
++ record_type       TEXT        NOT NULL CHECK (record_type IN ('receipt', 'expense')),
++ created_at        TIMESTAMPTZ NOT NULL,
++ organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
++ counterparty_id   UUID        NOT NULL REFERENCES cat_counterparties(id),
++ contract_id       UUID        NOT NULL,
++ currency_id       UUID        NOT NULL REFERENCES cat_currencies(id),
++ amount            BIGINT      NOT NULL CHECK (amount > 0)
++);
++COMMENT ON TABLE reg_customer_settlements_movements IS 'Расчёты с покупателями — движения по договорам, нулевой договор означает расчёты без договора';
++CREATE INDEX idx_reg_customer_settlements_movements_recorder ON reg_customer_settlements_movements (recorder_id, recorder_version);
++CREATE INDEX idx_reg_customer_settlements_movements_dimensions ON reg_customer_settlements_movements (organization_id, counterparty_id, contract_id, currency_id, period);
++CREATE TRIGGER trg_reg_customer_settlements_immutable BEFORE UPDATE ON reg_customer_settlements_movements
++    FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
++
++CREATE TABLE reg_customer_settlements_balances (
++ organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
++ counterparty_id   UUID        NOT NULL REFERENCES cat_counterparties(id),
++ contract_id       UUID        NOT NULL,
++ currency_id       UUID        NOT NULL REFERENCES cat_currencies(id),
++ amount            BIGINT      NOT NULL DEFAULT 0,
++ updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++ PRIMARY KEY (organization_id, counterparty_id, contract_id, currency_id)
++);
++COMMENT ON TABLE reg_customer_settlements_balances IS 'Расчёты с покупателями — остатки в валюте документа, ведутся триггерами движений';
++CREATE TRIGGER trg_reg_customer_settlements_balances_insert
++    AFTER INSERT ON reg_customer_settlements_movements
++    REFERENCING NEW TABLE AS new_rows
++    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id', 'amount');
++CREATE TRIGGER trg_reg_customer_settlements_balances_delete
++    AFTER DELETE ON reg_customer_settlements_movements
++    REFERENCING OLD TABLE AS old_rows
++    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id', 'amount');
++
+ -- +goose StatementEnd
+ 
+ -- +goose Down
+ -- +goose StatementBegin
+ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
++DROP TABLE reg_customer_settlements_balances;
++DROP TABLE reg_customer_settlements_movements;
+ DROP TABLE doc_goods_issues__goods;
+ DROP TABLE doc_goods_issues;
+ -- +goose StatementEnd
+diff --git a/docs/automotive/architecture.md b/docs/automotive/architecture.md
+index fd6eb905..3f7d22f8 100644
+--- a/docs/automotive/architecture.md
++++ b/docs/automotive/architecture.md
+@@ -194,10 +194,10 @@ configurations/automotive/
+    - виды цен;
+    - ячейки под опцией;
+    - заказ поставщику и размещение потребности;
+-   - взаиморасчёты и деньги;
++   - взаиморасчёты по накладным — сделано (срез 004). Банк, касса и оплаты — следующий срез;
+    - перемещение, списание, инвентаризация;
+    - заказ-наряд с работами, материалами и исполнителями под опцией `work_orders`;
+-   - плательщик в заказах, заказ-нарядах, накладных и взаиморасчётах;
++   - плательщик в заказе покупателя, расходной накладной и взаиморасчётах — сделано (срез 004). Плательщик в заказ-наряде появится вместе с документом;
+    - штрихкоды и аналоги.
+ 3. **Надстройка, MVP — магазин и экспресс-сервис:**
+    - бренды и нормализация артикулов: нормализованный артикул и строковый бренд у номенклатуры уже есть, справочник `part_brand` — после ссылок в расширениях;
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 7b10af17..4195023e 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,6 +2,15 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
++## 3.14.0 — 2026-12-04
++
++Только добавления. Конфигурации для SDK 3.0.0–3.13.0 совместимы.
++
++- `configuration.Assemble` проверяет совместимость и собирает базу с надстройкой.
++- `registers/accumulation.Visitor` собирает движения документа в набор проведения. Его можно вызвать в доменном тесте без БД.
++- `postgres.NewRefResolverRepo` создаёт резолвер ссылок с проверкой прав чтения.
++- `security_profile.SecurityProfile`, `security_profile.BuildSecurityContext` и `security.WithDataScope` позволяют собрать контекст тестового профиля с RLS и FLS через публичный API.
++
+ ## 3.13.0 — 2026-11-30
+ 
+ - `registry.AddPart[T, L](addOn, key, label)` объявляет собственную табличную часть надстройки у документа `registry.Document`. `AddedPart.Of` даёт доступ к строкам, `AddedPart.OnWrite` вызывается после их проверки в транзакции записи.
+diff --git a/docs/sdk/README.md b/docs/sdk/README.md
+index 740a56c1..aef3b144 100644
+--- a/docs/sdk/README.md
++++ b/docs/sdk/README.md
+@@ -44,7 +44,7 @@
+ - **Привязка тенанта.** Маршрут, который сам находит тенанта (по ключу API, по публичной ссылке), вызывает `middleware.BindTenant(ctx, manager, tenantID)`: пул, менеджер транзакций и тенант попадают в контекст так же, как в `TenantDB`. Сырого пула, `ManagedPool` и менеджера транзакций над пулом в рабочих пакетах фасада нет.
+ - **Группы маршрутов.** Группа под своим префиксом с цепочкой платформы — `RouteContext.ProtectedGroup(path)` (как `Protected`) или `RouteContext.Authenticated(path)` (тенант, аутентификация и admin guard без профиля безопасности, для маршрутов со своей политикой). Отдельные `TenantDB`, `Auth`, `AdminGuard`, `SecurityContext` конфигурации не нужны.
+ - **Ссылки.** `ReferenceResolver.Resolve(ctx)` читает имена через авторизованный reader запроса; пул ему не передаётся.
+-- **Тестовые фикстуры.** Своя база для теста — `sdktest.Migrate`, `sdktest.OpenPool`, `sdktest.NewTxManager`, `sdktest.WithPool`. Рабочий код конфигурации `sdktest` не импортирует (`TestSDKTestStaysInTests`; исключение — пакеты тестовой поддержки с именем `*test`).
++- **Тестовые фикстуры.** Для своей базы в тесте доступны `sdktest.Migrate`, `sdktest.OpenPool`, `sdktest.NewTxManager` и `sdktest.WithPool`. `TestSDKTestStaysInTests` разрешает импорт `sdktest` и его подпакетов в файлах тестов и в пакетах тестовой поддержки с именем `*test`.
+ - **Проверки платформы — в платформе.** Сверка служебных маршрутов платформы (автоматизация, аутентификация, списки) с контрактами живёт в `internal/configuration/none`, конфигурация проверяет только свои.
+ 
+ - **Ключ шифрования — у платформы.** Ключ учётных данных (`AUTOMATION_ENCRYPTION_KEY`) читает только `secretbox`. Конфигурация шифрует учётные данные своих провайдеров `secretbox.Seal`/`Open` и проверяет готовность ключа `secretbox.Ready`. Расшифрованные учётные данные аккаунта интеграции она получает `catalog_repo.AccountCredentials(ctx, id)`, а имена ключей для проверок пула — `PoolAccountKeys(ctx, poolID)`, `AccountKeyNames(ctx, ids)` и `AccountKeysOf(account)`. Ни ключа, ни шифротекста учётных данных интеграций в фасаде нет. Рабочий код конфигурации не называет секрет ключа (`TestConfigurationsDoNotHoldTheEncryptionKey`). Блокировка `LockIntegrationConfiguration` остаётся в фасаде: это общий контракт всех потребителей пулов (`integrations.PoolConsumer`).
+@@ -56,7 +56,7 @@
+ - **Валюты — у платформы.** Конфигурация хранит ID валюты в своих строках (валюта токена), а ISO-код получает через `postgres.CurrencyCodes(ctx, ids)` после своего запроса. Код валюты с пометкой удаления по-прежнему виден: строки, которые на неё ссылаются, продолжают его показывать. Рабочий код конфигурации не называет `cat_currencies` (`TestConfigurationsReadCurrenciesThroughThePlatform`).
+ - **Источники курсов — у платформы.** Если конфигурация переносит собственный ключ источника курсов в пул интеграций (импорт CoinGecko), она получает такие источники через `catalog_repo.RateSourcesWithOwnKey(ctx, тип)`, а переносит ключ `catalog_repo.MoveRateSourceKeyToPool(ctx, источник, пул)`. Перенос подчиняется правилам формы справочника: пул принимает только источник CoinGecko, и только активный пул CoinGecko Demo. Ключ источника стирается, версия увеличивается. Рабочий код конфигурации не называет `cat_rate_sources` (`TestConfigurationsUseThePlatformRateSources`).
+ 
+-Типы — это алиасы платформенных, функции — тонкие обёртки. Собственных типов у фасада нет, кроме ограничений для дженериков и тестового `sdktest.Tenant`. Это проверяет `internal/architecture` (`TestSDKIsAFacade`).
++Типы — это алиасы платформенных, функции — одноимённые тонкие обёртки. Собственных типов у фасада нет, кроме ограничений для дженериков и тестового `sdktest.Tenant`. Это проверяет `internal/architecture` (`TestSDKIsAFacade`).
+ 
+ Все конфигурации — [«Торговля и сервис»](../trade/README.md), надстройка [«Автобизнес»](../automotive/README.md) и крипто — в коде и тестах импортируют из платформы только `pkg/sdk`; надстройка — ещё пакеты своей базы. Это закреплено тестом (`TestSDKConfigurationsUseOnlyThePublicAPI`, список `sdkConfigurations`). «Торговле и сервису» хватает 12 пакетов ядра, крипто использует 61 пакет фасада.
+ 
+diff --git a/docs/trade/README.md b/docs/trade/README.md
+index 95786f97..cc545bcd 100644
+--- a/docs/trade/README.md
++++ b/docs/trade/README.md
+@@ -20,6 +20,8 @@
+ | Регистр накопления «Заказы покупателей» (что заказ ещё ждёт к отгрузке) | `customer_orders` | `reg_customer_orders_movements`, `reg_customer_orders_balances` | [`domain/registers/customer_orders`](../../configurations/trade/domain/registers/customer_orders) |
+ | Регистр накопления «Закупки» (обороты: количество и сумма по складу, номенклатуре, поставщику, валюте) | `purchases` | `reg_purchases_movements` | [`domain/registers/purchases`](../../configurations/trade/domain/registers/purchases) |
+ | Регистр накопления «Продажи» (обороты: количество, выручка и себестоимость по складу, номенклатуре, покупателю, валюте) | `sales` | `reg_sales_movements` | [`domain/registers/sales`](../../configurations/trade/domain/registers/sales) |
++| Регистр накопления «Расчёты с покупателями» (долг плательщика) | `customer_settlements` | `reg_customer_settlements_movements`, `reg_customer_settlements_balances` | [`domain/registers/customer_settlements`](../../configurations/trade/domain/registers/customer_settlements) |
++| Регистр накопления «Расчёты с поставщиками» (долг перед поставщиком) | `supplier_settlements` | `reg_supplier_settlements_movements`, `reg_supplier_settlements_balances` | [`domain/registers/supplier_settlements`](../../configurations/trade/domain/registers/supplier_settlements) |
+ | Регистр накопления «Себестоимость запасов» (количество и стоимость остатка в валюте учёта, пишет только закрытие месяца) | `inventory_cost` | `reg_inventory_cost_movements`, `reg_inventory_cost_balances` | [`domain/registers/inventory_cost`](../../configurations/trade/domain/registers/inventory_cost) |
+ | Документ «Закрытие месяца» (себестоимость продаж месяца по средней) | `month_closing` | `doc_month_closings` | [`domain/documents/month_closing`](../../configurations/trade/domain/documents/month_closing/model.go) |
+ 
+@@ -46,8 +48,8 @@
+   Перед каждой записью заказа обработчик `ApplyState` (статус состояния читает порт `order_state.Statuses`, его реализация — [`order_state_repo`](../../configurations/trade/infrastructure/storage/postgres/order_state_repo/statuses.go)) берёт статус состояния и для закрытого заказа считает «Отменено» и «Снято с резерва» по регистрам, так чтобы после проведения заказ ничего не ждал и ничего не держал в резерве. Проведение остаётся функцией документа. Повторное открытие обнуляет оба поля и возвращает резерв, если свободного остатка хватает. Отгрузить по закрытому заказу или отменить проведение отгруженного нельзя: это не даст контроль «Заказов покупателей».
+ - Перед каждой записью заказа (`customer_order.BeforeSave`) строки без цены берут цену номенклатуры на дату заказа в его валюте из «Цен номенклатуры» и сумму по ней, а смена состояния записывается в «Историю состояний заказов» с автором. Повторная запись того же состояния истории не добавляет.
+ - Ввод на основании заказа ([`goods_issue/basis.go`](../../configurations/trade/domain/documents/goods_issue/basis.go), [`goods_receipt/basis.go`](../../configurations/trade/domain/documents/goods_receipt/basis.go)):
+-  - **Расходная накладная** — покупатель, склад и валюта заказа. В строках то, что заказ ещё ждёт к отгрузке («Заказы покупателей»), «Из резерва» — сколько из этого зарезервировано («Запасы»), сумма — пропорционально количеству. Полностью отгруженный или не проведённый заказ накладную не даёт.
+-  - **Приходная накладная под заказ** — склад и валюта заказа. В строках то, что заказ ждёт сверх резерва, каждая строка под заказом, поэтому приход сразу встаёт в резерв. Поставщик и закупочные цены заполняет пользователь.
++  - **Расходная накладная** — покупатель, склад, валюта, организация, плательщик и договор заказа. В строках то, что заказ ещё ждёт к отгрузке («Заказы покупателей»), «Из резерва» — сколько из этого зарезервировано («Запасы»), сумма — пропорционально количеству. Полностью отгруженный или не проведённый заказ накладную не даёт.
++  - **Приходная накладная под заказ** — склад, валюта и организация заказа. В строках то, что заказ ждёт сверх резерва, каждая строка под заказом, поэтому приход сразу встаёт в резерв. Поставщика, его договор и закупочные цены заполняет пользователь.
+ - Свободный остаток = физический остаток минус резервы: он хранится строкой с пустым заказом в «Запасах», поэтому другой покупатель не может взять чужой резерв, а заказ берёт свой.
+ - Запасы не уходят в минус: расходная накладная на большее количество, чем есть на складе, не проводится, как и перепроведение или отмена приходной, из которой уже продали. Сообщение называет склад, номенклатуру, остаток, требуемое и недостающее количество.
+ - Себестоимость продаж считает документ «Закрытие месяца» по средней за месяц в валюте учёта: стоимость остатка на начало месяца плюс закупки месяца, делённые на их количество ([закрытие месяца](../systems/document-sequences.md#закрытие-месяца-в-автозапчастях)). Приходные и расходные накладные входят в последовательность себестоимости: изменение накладной в закрытом месяце требует перепровести закрытия с этого месяца по порядку, форма закрытия об этом предупреждает.
+@@ -56,6 +58,20 @@
+ - Конфигурация не импортирует ни крипто, ни свою надстройку: это проверяет `internal/architecture`.
+ - Код и тесты конфигурации импортируют из платформы только публичный API `pkg/sdk` ([описание](../sdk/README.md)): так её можно вынести в отдельный репозиторий. Это тоже закреплено тестом.
+ 
++## Взаиморасчёты
++
++Заказ покупателя, приходная и расходная накладные требуют действующую организацию. При создании документа без организации применяется единственная активная основная организация. Если подходящей основной организации нет или их несколько, её нужно выбрать. При изменении и перепроведении организация передаётся явно. Скрытый политикой записи реквизит сохраняет прежнее значение. Демо-сид делает основной активную организацию с наименьшим кодом или создаёт её, если активных организаций нет.
++
++У заказа и расходной накладной можно указать отдельного плательщика. По умолчанию им считается покупатель. «Продажи» учитывают покупателя, «Расчёты с покупателями» учитывают плательщика. В приходной накладной расчёты ведутся с поставщиком.
++
++Договор необязателен. При записи и проведении проверяются его принадлежность плательщику или поставщику, вид и статус удаления. Для покупателя подходят виды `sale` и `other`, для поставщика — `supply` и `other`. Если у договора задана валюта, она должна совпадать с валютой документа. Помеченные на удаление организация и договор отклоняются.
++
++Расходная накладная увеличивает долг плательщика, а приходная — долг перед поставщиком. Каждая проведённая накладная делает одно движение на сумму товарных строк. При нулевой сумме или проведении заказа движения расчётов отсутствуют. Перепроведение заменяет движение, отмена проведения убирает его вклад в остаток.
++
++Оба регистра хранят остаток по организации, контрагенту, договору и валюте документа. Для расчётов без договора используется нулевой UUID. Положительный остаток означает долг, отрицательный — аванс. В срезе оплат появится отдельный регистр открытых позиций для расчётов по документам и заказам, зачёта авансов и отслеживания сроков оплаты.
++
++[Профиль доступа](../systems/auth-security.md#3-security-profiles-rls-и-fls) с измерением `organization` ограничивает список, чтение и изменение всех трёх видов документов разрешёнными организациями. Политики полей документа распространяются на соответствующие колонки движений расчётов.
++
+ ## Запуск
+ 
+ | Что | Команда |
+@@ -63,13 +79,13 @@
+ | API-сервер | `go run ./cmd/trade-server` |
+ | Воркер | `go run ./cmd/trade-worker` |
+ | Тенанты (`init-meta`, `create`, `migrate`) | `go run ./cmd/trade-tenant …` |
+-| Сид (с `SEED_DEMO_DATA=true` — три склада и три позиции) | `go run ./cmd/trade-seed` |
++| Сид (с `SEED_DEMO_DATA=true` — основная организация, три склада и три позиции) | `go run ./cmd/trade-seed` |
+ | Фронтенд | `cd frontend && npm run configure -- trade && npm run dev` |
+ | Проверка всех конфигураций | `make check-configurations` |
+ 
+ Миграции лежат в [`db/configuration/trade/`](../../db/configuration/trade), их история — `goose_db_version_trade`. Свои страницы фронтенду не нужны: справочники и документы показываются универсальными списками и формами платформы. `frontend/configuration/trade` регистрирует только контракты и навигацию.
+ 
+-Версия конфигурации для надстроек — `content.Version` (сейчас 1.0.0). Пакеты `configurations/trade/domain` — её публичный API для надстроек: добавления в них поднимают минорную версию, несовместимые изменения — мажорную.
++Версия конфигурации для надстроек — `content.Version` (сейчас 1.1.0). Пакеты `configurations/trade/domain` — её публичный API для надстроек: добавления в них поднимают минорную версию, несовместимые изменения — мажорную.
+ 
+ Интеграционные тесты [`stock_integration_test.go`](../../configurations/trade/content/stock_integration_test.go) создают тенанта с миграциями конфигурации и проверяют проведение, перепроведение и отмену, контроль остатков при продаже, сценарий заказа с резервом и приходом под заказ, заполнение документов на основании заказа, а также что в базе нет крипто-таблиц.
+ 
+diff --git a/frontend/configuration/trade/lib/generated/http-contract-routes.ts b/frontend/configuration/trade/lib/generated/http-contract-routes.ts
+index a572efd7..bd22b53f 100644
+--- a/frontend/configuration/trade/lib/generated/http-contract-routes.ts
++++ b/frontend/configuration/trade/lib/generated/http-contract-routes.ts
+@@ -36,42 +36,42 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/catalog/customer-order-states/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/customer-order", request: null, requestFields: null, response: Wire.CustomerOrderCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/customer-order/:id", request: null, requestFields: null, responseParts: ["goods"], response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/customer-order", request: Wire.CreateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "customerId", "warehouseId", "currencyId", "stateId", "goods", "postImmediately"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "PUT", path: "/document/customer-order/:id", request: Wire.UpdateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "customerId", "warehouseId", "currencyId", "stateId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/customer-order", request: Wire.CreateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "stateId", "goods", "postImmediately"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/document/customer-order/:id", request: Wire.UpdateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "stateId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/customer-order/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], responseParts: ["goods"], response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/:id/post", request: null, requestFields: null, responseParts: ["goods"], response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/:id/unpost", request: null, requestFields: null, responseParts: ["goods"], response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "PUT", path: "/document/customer-order/:id/repost", request: Wire.UpdateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "customerId", "warehouseId", "currencyId", "stateId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/document/customer-order/:id/repost", request: Wire.UpdateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "stateId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/customer-order/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/customer-order/:id/status-history", request: null, requestFields: null, response: Platform.DocumentStatusHistoryResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-receipt", request: null, requestFields: null, response: Wire.GoodsReceiptCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-receipt/:id", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/goods-receipt", request: Wire.CreateGoodsReceiptRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "supplierId", "warehouseId", "currencyId", "goods", "postImmediately"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "price", "amount", "customerOrderId"] }, response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "PUT", path: "/document/goods-receipt/:id", request: Wire.UpdateGoodsReceiptRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "supplierId", "warehouseId", "currencyId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "price", "amount", "customerOrderId"] }, response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/goods-receipt", request: Wire.CreateGoodsReceiptRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "contractId", "supplierId", "warehouseId", "currencyId", "goods", "postImmediately"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "price", "amount", "customerOrderId"] }, response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/document/goods-receipt/:id", request: Wire.UpdateGoodsReceiptRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "contractId", "supplierId", "warehouseId", "currencyId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "price", "amount", "customerOrderId"] }, response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/goods-receipt/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-receipt/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], responseParts: ["goods"], response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-receipt/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-receipt/:id/post", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-receipt/:id/unpost", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "PUT", path: "/document/goods-receipt/:id/repost", request: Wire.UpdateGoodsReceiptRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "supplierId", "warehouseId", "currencyId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "price", "amount", "customerOrderId"] }, response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/document/goods-receipt/:id/repost", request: Wire.UpdateGoodsReceiptRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "contractId", "supplierId", "warehouseId", "currencyId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "price", "amount", "customerOrderId"] }, response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-receipt/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-receipt/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-receipt/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-receipt/based-on/customer_order/:id", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-issue", request: null, requestFields: null, response: Wire.GoodsIssueCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-issue/:id", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/goods-issue", request: Wire.CreateGoodsIssueRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "customerId", "warehouseId", "currencyId", "customerOrderId", "goods", "postImmediately"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "PUT", path: "/document/goods-issue/:id", request: Wire.UpdateGoodsIssueRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "customerId", "warehouseId", "currencyId", "customerOrderId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/goods-issue", request: Wire.CreateGoodsIssueRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "customerOrderId", "goods", "postImmediately"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/document/goods-issue/:id", request: Wire.UpdateGoodsIssueRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "customerOrderId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/goods-issue/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-issue/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], responseParts: ["goods"], response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-issue/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-issue/:id/post", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-issue/:id/unpost", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "PUT", path: "/document/goods-issue/:id/repost", request: Wire.UpdateGoodsIssueRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "customerId", "warehouseId", "currencyId", "customerOrderId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/document/goods-issue/:id/repost", request: Wire.UpdateGoodsIssueRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "customerOrderId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-issue/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-issue/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-issue/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+diff --git a/frontend/configuration/trade/lib/generated/http-contract-schemas.ts b/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
+index fa4e65ce..8453316b 100644
+--- a/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
++++ b/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
+@@ -14,6 +14,9 @@ export const CreateCustomerOrderRequestSchema: z.ZodType<Wire.CreateCustomerOrde
+   "basisType": z.string().optional(),
+   "basisId": z.string().nullable().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "organizationId": z.string().nullable().optional(),
++  "payerId": z.string().nullable().optional(),
++  "contractId": z.string().nullable().optional(),
+   "customerId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
+@@ -36,6 +39,9 @@ export const CreateGoodsIssueRequestSchema: z.ZodType<Wire.CreateGoodsIssueReque
+   "basisType": z.string().optional(),
+   "basisId": z.string().nullable().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "organizationId": z.string().nullable().optional(),
++  "payerId": z.string().nullable().optional(),
++  "contractId": z.string().nullable().optional(),
+   "customerId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
+@@ -51,6 +57,8 @@ export const CreateGoodsReceiptRequestSchema: z.ZodType<Wire.CreateGoodsReceiptR
+   "basisType": z.string().optional(),
+   "basisId": z.string().nullable().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "organizationId": z.string().nullable().optional(),
++  "contractId": z.string().nullable().optional(),
+   "supplierId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
+@@ -143,11 +151,17 @@ export const CustomerOrderResponseSchema: z.ZodType<Wire.CustomerOrderResponse>
+   "basisType": z.string().optional(),
+   "basisId": z.string().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "organizationId": z.string().optional(),
++  "payerId": z.string().optional(),
++  "contractId": z.string().optional(),
+   "customerId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
+   "stateId": z.string().optional(),
+   "status": z.string(),
++  "organization": Platform.PostgresRefDisplaySchema.optional(),
++  "payer": Platform.PostgresRefDisplaySchema.optional(),
++  "contract": Platform.PostgresRefDisplaySchema.optional(),
+   "customer": Platform.PostgresRefDisplaySchema.optional(),
+   "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+   "currency": Platform.PostgresRefDisplaySchema.optional(),
+@@ -219,10 +233,16 @@ export const GoodsIssueResponseSchema: z.ZodType<Wire.GoodsIssueResponse> = z.la
+   "basisType": z.string().optional(),
+   "basisId": z.string().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "organizationId": z.string().optional(),
++  "payerId": z.string().optional(),
++  "contractId": z.string().optional(),
+   "customerId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
+   "customerOrderId": z.string().optional(),
++  "organization": Platform.PostgresRefDisplaySchema.optional(),
++  "payer": Platform.PostgresRefDisplaySchema.optional(),
++  "contract": Platform.PostgresRefDisplaySchema.optional(),
+   "customer": Platform.PostgresRefDisplaySchema.optional(),
+   "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+   "currency": Platform.PostgresRefDisplaySchema.optional(),
+@@ -273,9 +293,13 @@ export const GoodsReceiptResponseSchema: z.ZodType<Wire.GoodsReceiptResponse> =
+   "basisType": z.string().optional(),
+   "basisId": z.string().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "organizationId": z.string().optional(),
++  "contractId": z.string().optional(),
+   "supplierId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
++  "organization": Platform.PostgresRefDisplaySchema.optional(),
++  "contract": Platform.PostgresRefDisplaySchema.optional(),
+   "supplier": Platform.PostgresRefDisplaySchema.optional(),
+   "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+   "currency": Platform.PostgresRefDisplaySchema.optional(),
+@@ -382,6 +406,9 @@ export const UpdateCustomerOrderRequestSchema: z.ZodType<Wire.UpdateCustomerOrde
+   "basisType": z.string().optional(),
+   "basisId": z.string().nullable().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "organizationId": z.string().nullable().optional(),
++  "payerId": z.string().nullable().optional(),
++  "contractId": z.string().nullable().optional(),
+   "customerId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
+@@ -405,6 +432,9 @@ export const UpdateGoodsIssueRequestSchema: z.ZodType<Wire.UpdateGoodsIssueReque
+   "basisType": z.string().optional(),
+   "basisId": z.string().nullable().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "organizationId": z.string().nullable().optional(),
++  "payerId": z.string().nullable().optional(),
++  "contractId": z.string().nullable().optional(),
+   "customerId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
+@@ -420,6 +450,8 @@ export const UpdateGoodsReceiptRequestSchema: z.ZodType<Wire.UpdateGoodsReceiptR
+   "basisType": z.string().optional(),
+   "basisId": z.string().nullable().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "organizationId": z.string().nullable().optional(),
++  "contractId": z.string().nullable().optional(),
+   "supplierId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
+diff --git a/frontend/configuration/trade/types/generated/http-contracts.ts b/frontend/configuration/trade/types/generated/http-contracts.ts
+index 61626f13..c5e3ba23 100644
+--- a/frontend/configuration/trade/types/generated/http-contracts.ts
++++ b/frontend/configuration/trade/types/generated/http-contracts.ts
+@@ -11,6 +11,9 @@ export type CreateCustomerOrderRequest = {
+   "basisType"?: string
+   "basisId"?: string | null
+   "attributes"?: Record<string, JsonValue>
++  "organizationId"?: string | null
++  "payerId"?: string | null
++  "contractId"?: string | null
+   "customerId": string
+   "warehouseId": string
+   "currencyId": string
+@@ -33,6 +36,9 @@ export type CreateGoodsIssueRequest = {
+   "basisType"?: string
+   "basisId"?: string | null
+   "attributes"?: Record<string, JsonValue>
++  "organizationId"?: string | null
++  "payerId"?: string | null
++  "contractId"?: string | null
+   "customerId": string
+   "warehouseId": string
+   "currencyId": string
+@@ -48,6 +54,8 @@ export type CreateGoodsReceiptRequest = {
+   "basisType"?: string
+   "basisId"?: string | null
+   "attributes"?: Record<string, JsonValue>
++  "organizationId"?: string | null
++  "contractId"?: string | null
+   "supplierId": string
+   "warehouseId": string
+   "currencyId": string
+@@ -140,11 +148,17 @@ export type CustomerOrderResponse = {
+   "basisType"?: string
+   "basisId"?: string
+   "attributes"?: Record<string, JsonValue>
++  "organizationId"?: string
++  "payerId"?: string
++  "contractId"?: string
+   "customerId": string
+   "warehouseId": string
+   "currencyId": string
+   "stateId"?: string
+   "status": string
++  "organization"?: Platform.PostgresRefDisplay
++  "payer"?: Platform.PostgresRefDisplay
++  "contract"?: Platform.PostgresRefDisplay
+   "customer"?: Platform.PostgresRefDisplay
+   "warehouse"?: Platform.PostgresRefDisplay
+   "currency"?: Platform.PostgresRefDisplay
+@@ -216,10 +230,16 @@ export type GoodsIssueResponse = {
+   "basisType"?: string
+   "basisId"?: string
+   "attributes"?: Record<string, JsonValue>
++  "organizationId"?: string
++  "payerId"?: string
++  "contractId"?: string
+   "customerId": string
+   "warehouseId": string
+   "currencyId": string
+   "customerOrderId"?: string
++  "organization"?: Platform.PostgresRefDisplay
++  "payer"?: Platform.PostgresRefDisplay
++  "contract"?: Platform.PostgresRefDisplay
+   "customer"?: Platform.PostgresRefDisplay
+   "warehouse"?: Platform.PostgresRefDisplay
+   "currency"?: Platform.PostgresRefDisplay
+@@ -270,9 +290,13 @@ export type GoodsReceiptResponse = {
+   "basisType"?: string
+   "basisId"?: string
+   "attributes"?: Record<string, JsonValue>
++  "organizationId"?: string
++  "contractId"?: string
+   "supplierId": string
+   "warehouseId": string
+   "currencyId": string
++  "organization"?: Platform.PostgresRefDisplay
++  "contract"?: Platform.PostgresRefDisplay
+   "supplier"?: Platform.PostgresRefDisplay
+   "warehouse"?: Platform.PostgresRefDisplay
+   "currency"?: Platform.PostgresRefDisplay
+@@ -379,6 +403,9 @@ export type UpdateCustomerOrderRequest = {
+   "basisType"?: string
+   "basisId"?: string | null
+   "attributes"?: Record<string, JsonValue>
++  "organizationId"?: string | null
++  "payerId"?: string | null
++  "contractId"?: string | null
+   "customerId": string
+   "warehouseId": string
+   "currencyId": string
+@@ -402,6 +429,9 @@ export type UpdateGoodsIssueRequest = {
+   "basisType"?: string
+   "basisId"?: string | null
+   "attributes"?: Record<string, JsonValue>
++  "organizationId"?: string | null
++  "payerId"?: string | null
++  "contractId"?: string | null
+   "customerId": string
+   "warehouseId": string
+   "currencyId": string
+@@ -417,6 +447,8 @@ export type UpdateGoodsReceiptRequest = {
+   "basisType"?: string
+   "basisId"?: string | null
+   "attributes"?: Record<string, JsonValue>
++  "organizationId"?: string | null
++  "contractId"?: string | null
+   "supplierId": string
+   "warehouseId": string
+   "currencyId": string
+diff --git a/internal/architecture/sdk_boundary_test.go b/internal/architecture/sdk_boundary_test.go
+index 0d77d3cf..453336b2 100644
+--- a/internal/architecture/sdk_boundary_test.go
++++ b/internal/architecture/sdk_boundary_test.go
+@@ -120,11 +120,12 @@ func declaredTypes(decl ast.Decl) []declaredType {
+ }
+ 
+ // TestSDKTestStaysInTests keeps pkg/sdk/sdktest out of a configuration's run
+-// time: its fixtures build transaction managers over raw pools and bind
++// time, including its subpackages: its fixtures build transaction managers over raw pools and bind
+ // tenants by hand, which the platform does for configuration code. Tests and
+ // test-support packages (named *test) may use it.
+ func TestSDKTestStaysInTests(t *testing.T) {
+ 	t.Parallel()
++	const sdkTestPkg = "github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+ 	repoRoot := repositoryRoot(t)
+ 	for _, name := range sdkConfigurations {
+ 		err := filepath.WalkDir(configurationDir(repoRoot, name), func(path string, entry fs.DirEntry, walkErr error) error {
+@@ -139,7 +140,7 @@ func TestSDKTestStaysInTests(t *testing.T) {
+ 				return nil
+ 			}
+ 			for _, imported := range file.Imports {
+-				if value, _ := strconv.Unquote(imported.Path.Value); value == "github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest" {
++				if value, _ := strconv.Unquote(imported.Path.Value); value == sdkTestPkg || strings.HasPrefix(value, sdkTestPkg+"/") {
+ 					rel, _ := filepath.Rel(repoRoot, path)
+ 					t.Errorf("%s imports %s outside tests", filepath.ToSlash(rel), value)
+ 				}
+diff --git a/pkg/sdk/configuration/configuration.go b/pkg/sdk/configuration/configuration.go
+index f8a5bae6..3ba92d0a 100644
+--- a/pkg/sdk/configuration/configuration.go
++++ b/pkg/sdk/configuration/configuration.go
+@@ -40,6 +40,9 @@ type (
+ // the platform's repository. One kept in its own repository embeds its own.
+ func EmbeddedMigrations(name string) (fs.FS, error) { return dbassets.ConfigurationMigrations(name) }
+ 
++// Assemble checks and assembles the base and optional add-on as one configuration.
++func Assemble(cfg Configuration) (Configuration, error) { return core.Assemble(cfg) }
++
+ // Compose assembles the application's factory registry: the platform's
+ // shared entities (platformcontent), the configuration's, then each client
+ // extension (extensions.Register). The server and the worker both start from
+diff --git a/pkg/sdk/postgres/postgres.go b/pkg/sdk/postgres/postgres.go
+index 0a1529fe..7abf1eae 100644
+--- a/pkg/sdk/postgres/postgres.go
++++ b/pkg/sdk/postgres/postgres.go
+@@ -137,6 +137,11 @@ func NewRefFinderRepo(registry *metadata.Registry) *core.RefFinderRepo {
+ 	return core.NewRefFinderRepo(registry)
+ }
+ 
++// NewRefResolverRepo creates the authorized resolver for document references.
++func NewRefResolverRepo(registry *metadata.Registry) *core.RefResolverRepo {
++	return core.NewRefResolverRepo(registry)
++}
++
+ // NewReferenceResolver creates a new resolver.
+ func NewReferenceResolver() *core.ReferenceResolver { return core.NewReferenceResolver() }
+ 
+diff --git a/pkg/sdk/registers/accumulation/accumulation.go b/pkg/sdk/registers/accumulation/accumulation.go
+index 4c1deca1..ece705af 100644
+--- a/pkg/sdk/registers/accumulation/accumulation.go
++++ b/pkg/sdk/registers/accumulation/accumulation.go
+@@ -47,6 +47,8 @@ type (
+ 	Source = core.Source
+ 	// Movements collects a document's movements in its registers.
+ 	Movements = core.Movements
++	// Visitor collects declarative movements from a document into a posting set.
++	Visitor = core.Visitor
+ 	// Declared is a register whatever its movement type.
+ 	Declared = core.Declared
+ 	// Shortage is one resource a posting would take below zero in a
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index d0f0e9a1..7c769fbe 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "3.13.0"
++const APIVersion = "3.14.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index 1a8dde21..f67aa18c 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -24,7 +24,8 @@ func TestCompatible(t *testing.T) {
+ 		{"3.11.0", true},
+ 		{"3.12.0", true},
+ 		{"3.13.0", true},
+-		{"3.14.0", false},
++		{"3.14.0", true},
++		{"3.15.0", false},
+ 		{"2.9.0", false},
+ 		{"4.0.0", false},
+ 		{"3.0", false},
+diff --git a/pkg/sdk/security/security.go b/pkg/sdk/security/security.go
+index 7d6cd741..6aa44b70 100644
+--- a/pkg/sdk/security/security.go
++++ b/pkg/sdk/security/security.go
+@@ -84,6 +84,11 @@ func WithFieldPolicies(ctx context.Context, policies map[string]*core.FieldPolic
+ 	return core.WithFieldPolicies(ctx, policies)
+ }
+ 
++// WithDataScope adds the profile's row-level restrictions to the context.
++func WithDataScope(ctx context.Context, scope *core.DataScope) context.Context {
++	return core.WithDataScope(ctx, scope)
++}
++
+ // WithPolicyRules adds policy rules to the request context.
+ func WithPolicyRules(ctx context.Context, rules []core.PolicyRule) context.Context {
+ 	return core.WithPolicyRules(ctx, rules)
+diff --git a/pkg/sdk/security_profile/security_profile.go b/pkg/sdk/security_profile/security_profile.go
+index 079eaae1..e65b2811 100644
+--- a/pkg/sdk/security_profile/security_profile.go
++++ b/pkg/sdk/security_profile/security_profile.go
+@@ -6,6 +6,8 @@ import (
+ )
+ 
+ type (
++	// SecurityProfile holds row and field policies and CEL rules for a user.
++	SecurityProfile = core.SecurityProfile
+ 	// PolicyRule is a CEL-based authorization rule attached to a SecurityProfile.
+ 	// When evaluated, the CEL expression receives document/entity data, user context,
+ 	// action name, and current timestamp. The expression must return a bool.
+@@ -18,3 +20,8 @@ type (
+ 	// If no rule matches → operation is allowed (RLS/FLS already filtered).
+ 	PolicyRule = core.PolicyRule
+ )
++
++// BuildSecurityContext resolves the RLS, FLS and CEL policies of a profile.
++func BuildSecurityContext(profile *SecurityProfile, isAdmin bool) *core.SecurityContext {
++	return core.BuildSecurityContext(profile, isAdmin)
++}

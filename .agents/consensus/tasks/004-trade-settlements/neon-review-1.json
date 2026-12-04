@@ -1,0 +1,61 @@
+{
+  "remarks": [
+    {
+      "category": "architecture",
+      "cause": "executor_error",
+      "file": "pkg/sdk/sdktest/postingtest/accumulation.go:13",
+      "fix": "1) Удалить pkg/sdk/sdktest/postingtest: в pkg/sdk/registers/accumulation (он уже в слое domain) выставить тонкий алиас `type Visitor = core.Visitor`, и вызывать `(accumulation.Visitor{}).CollectMovements(ctx, doc, set)` напрямую в доменных тестах. 2) Остальные недостающие для тестов символы оформить по правилам boundaries.md §3 — одноимёнными тонкими обёртками (`configuration.Assemble`, `postgres.NewRefResolverRepo`; если нужна тестовая обёртка профиля в `sdktest` — вынести сборку в платформенный хелпер и проверять `user := appctx.GetUser(ctx); isAdmin := user != nil && user.IsAdmin`). 3) Зафиксировать расширение `pkg/sdk` в `docs/sdk/CHANGELOG.md` и `docs/sdk/README.md`, поднять `sdk.APIVersion` до `3.14.0` и согласовать `APIVersion()` у `trade` и `automotive` (отметив в spec, что прежняя строка «pkg/sdk не меняется» была невыполнима для критериев 8, 10, 11, 13 из SDK-тестов).",
+      "id": "N1",
+      "remark": "Расширение `pkg/sdk` нарушает правила границы фасада и версионирования (`references/boundaries.md` §3): 1) добавлены 4 публичных символа (`sdktest.Assemble`, `sdktest.WithSecurityProfile`, `sdktest.MovementRefResolver` в `pkg/sdk/sdktest/configuration_integration.go:18-34` и новый подпакет `pkg/sdk/sdktest/postingtest`) без записи в `docs/sdk/CHANGELOG.md` / `docs/sdk/README.md` и без подъёма `sdk.APIVersion` (`pkg/sdk/sdk.go:30` = `3.13.0`), тогда как `trade.APIVersion()` объявлена `3.9.0` (`configurations/trade/content/configuration.go:44`), а `automotive` — `3.13.0`: при сборке в отдельном репозитории против заявленной версии SDK тесты не скомпилируются; 2) подпакет `pkg/sdk/sdktest/postingtest` обходит `TestSDKTestStaysInTests` (см. N2) и держит собственную логику склейки внутри `pkg/sdk`; 3) `sdktest.WithSecurityProfile` (`configuration_integration.go:26`) тоже содержит логику склейки прямо в `pkg/sdk` и паникует (`appctx.GetUser(ctx).IsAdmin`) при отсутствии пользователя в `ctx`; 4) `sdktest.MovementRefResolver` переименовывает внутренний `postgres.NewRefResolverRepo` (нарушая правило «то же имя, что у внутреннего»), а `sdktest.Assemble` закрывает чистую `configuration.Assemble` тегом `//go:build integration` в отрыве от `pkg/sdk/configuration`.",
+      "severity": "blocker"
+    },
+    {
+      "category": "architecture",
+      "cause": "tooling_gap",
+      "file": "internal/architecture/sdk_boundary_test.go:142",
+      "fix": "Заменить точное сравнение в `TestSDKTestStaysInTests` на `value == sdkTestPkg || strings.HasPrefix(value, sdkTestPkg+\"/\")`, где `sdkTestPkg = \"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest\"`. Дополнительно в gates/архитектурных тестах стоит сверять, что изменения в `pkg/sdk/` не оставляют `docs/sdk/CHANGELOG.md` нетронутым.",
+      "id": "N2",
+      "remark": "`TestSDKTestStaysInTests` проверяет только точное совпадение `value == \"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest\"`, поэтому любой подпакет под `pkg/sdk/sdktest/...` (включая добавленный `pkg/sdk/sdktest/postingtest`) не блокируется архитектурным тестом и может быть импортирован из рабочего кода конфигураций.",
+      "severity": "major"
+    },
+    {
+      "category": "architecture",
+      "cause": "spec_gap",
+      "file": "configurations/trade/content/settlement_parties.go:24-82",
+      "fix": "Объявить в публичном доменном пакете `configurations/trade/domain/settlement_parties` открытый интерфейс `Document` (`SettlementParties() Parties`) — и опционально интерфейс доступа к ссылке организации для хука создания (`OrganizationSlot() **id.ID` или `SetOrganizationID(*id.ID)`). Реализовать его на `CustomerOrder`, `GoodsIssue`, `GoodsReceipt`. Тогда `settlementPosting.InstallPosting` проверяет `if d, ok := doc.(settlement_parties.Document); ok` для любого документа базы и надстройки без `switch`, а `configureSettlementHooks` получает типобезопасное ограничение на этапе компиляции без риска nil-паники.",
+      "id": "N3",
+      "remark": "`settlementFieldsOf(doc posting.Postable)` реализован закрытым `switch doc.(type)` по трём конкретным типам в неэкспортируемом пакете `configurations/trade/content`. Это ломает расширяемость на уровне базы и надстройки: 1) любой новый документ надстройки `automotive` с организацией/договором (например, `subcontract_order`, `tire_storage_in` из `docs/automotive/architecture.md#4.3`) не может попасть в `switch` (`trade` не вправе импортировать надстройку), поэтому `settlementPosting.InstallPosting` (`ValidateInTransaction`) в собранном стеке молча пропустит его через `default: return nil`; 2) в самой базе `trade` в следующем срезе (оплаты, возвраты, заказ-наряд) забытый `case` молча отключает проверку при проведении, а передача такого сервиса в `configureSettlementHooks` паникует на строке 57 (`*fields.organization == nil` без проверки `fields.organization == nil`, которая есть в `check()` на строке 47). В 1С:БСП/УНФ/ERP для этого используется расширяемый `ОпределяемыйТип` (подписка на `ПередЗаписью`/`ОбработкаПроведения` работает с документами расширений `.cfe`), в ERPNext — базовый контракт `AccountsController` (`erpnext/controllers/accounts_controller.py`), в самом Metapus — открытые интерфейсы (`accumulation.Source`, `entity.SequencePeriod`, `security.RLSDimensionable`).",
+      "severity": "major"
+    },
+    {
+      "category": "performance",
+      "cause": "executor_error",
+      "file": "configurations/trade/content/settlement_parties.go:54-69",
+      "fix": "Перед обращением к БД в `BeforeCreate` проверять нулевые ссылки `PayerID`/`ContractID` (не `OrganizationID`), а если `DefaultOrganization` уже нашла и заблокировала `FOR SHARE` единственную активную основную организацию — пропускать повторный `HasActiveOrganization` и переходить сразу к проверке договора (`ActiveContract`). Проблему самого `BaseHeaderDocumentService.PostAndSave` (`internal/domain/header_document_service.go:471`, вызов `BeforeCreate` для сохранённых документов и опора на `version == 1`), из-за которой пришлось добавить `Repo.GetByID` в `BeforeCreate`, стоит завести отдельной платформенной задачей, а пока `Repo.GetByID` сохранить.",
+      "id": "N4",
+      "remark": "При каждом создании документа без `organizationId` (основной сценарий UI) `BeforeCreate` делает лишнюю работу в БД: 1) `DefaultOrganization` уже выбирает активную организацию с `NOT deletion_mark AND _deleted_at IS NULL FOR SHARE` в текущей транзакции, после чего `fields.check(ctx)` на строке 68 сразу делает повторный `SELECT ... FOR SHARE` (`HasActiveOrganization`) по той же строке; 2) при `OrganizationID == nil` и некорректном `PayerID`/`ContractID == id.Nil()` сначала выполняются запросы `Repo.GetByID` и `DefaultOrganizations` (с `FOR SHARE`), и только потом `ValidateReferences` возвращает 400 (спецификация, п. 3: проверки нулевых ссылок без БД — до SQL). Сама проверка существования через `service.Repo.GetByID` оправдана как обход бага платформы в `PostAndSave` (`header_document_service.go:452,471,498`, где сохранённый черновик имеет `version == 1`).",
+      "severity": "minor"
+    },
+    {
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "configurations/trade/domain/documents/goods_issue/model.go:161",
+      "fix": "В `GoodsIssue.RegisterMovements` (`goods_issue/model.go:161`) и `GoodsReceipt.RegisterMovements` (`goods_receipt/model.go:123`) проверять `if e.OrganizationID == nil || id.IsNil(*e.OrganizationID)` перед разыменованием и возвращать `apperror.NewValidation` (либо вызывать `settlement_parties.ValidateReferences`).",
+      "id": "N5",
+      "remark": "В публичных методах `GoodsIssue.RegisterMovements` (`goods_issue/model.go:161`) и `GoodsReceipt.RegisterMovements` (`goods_receipt/model.go:123`) выполняется безусловное разыменование `*e.OrganizationID`. В `PostingEngine.Post` этому предшествует `CanPost` → `Validate`, но прямой вызов `RegisterMovements` (в тестах, предпросмотре движений или новом visitor) с `OrganizationID == nil` вызовет nil-pointer панику вместо ошибки валидации.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "12",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "configurations/trade/content/seed_integration_test.go:52-65",
+      "fix": "Добавить подтест (или шаг), где активная организация с бо́льшим кодом (`Z`) уже помечена `is_default = TRUE`, а активная организация с меньшим кодом (`B`) имеет `is_default = FALSE`, и проверить, что `Seed(Demo: true)` оставляет `Z` единственной основной и не выставляет `is_default = TRUE` на `B`.",
+      "id": "N6",
+      "remark": "В `TestSeedMakesADefaultOrganization/promotes_first_active_organization_only_in_demo_mode` повторный вызов `Seed(Demo: true)` (строка 63) выполняется, когда основной уже является организация с наименьшим кодом (`B`). В этом случае защита `AND NOT is_default` (`seed.go:24`) сама блокирует обновление `B`, поэтому ветка `AND NOT EXISTS (SELECT 1 FROM active WHERE is_default)` (`seed.go:25`) тестом не доказана: при уже существующей основной с бо́льшим кодом (`Z`) поломка `NOT EXISTS` создала бы вторую основную организацию и сломала бы создание документов (422).",
+      "severity": "minor"
+    }
+  ],
+  "summary": "Проверены все 13 критериев приёмки по коду тестов, полные реализации изменённых функций, порядок RLS/FLS/хуков/Validate, блокировки FOR SHARE, CTE-сид, миграции и сгенерированные контракты. Регистры расчётов, перепроведение/отмена, RLS/FLS, порядок блокировок `cat_organizations` (`ORDER BY id`) → `cat_contracts` (`FOR SHARE`), работа `GetRLSDimensions()` при `nil` с `RestoreMaskedFields` и однооператорный CTE-сид реализованы корректно; критерии 1–11 и 13 доказаны тестами целиком, по критерию 12 есть небольшой пробел в покрытии ветки `NOT EXISTS` (N6). Вердикт `rework` из-за границы SDK и расширяемости проверки проведения: в `pkg/sdk/sdktest` добавлены 4 символа и новый подпакет `postingtest` в обход `TestSDKTestStaysInTests`, без записи в CHANGELOG и синхронизации `sdk.APIVersion`/`trade.APIVersion()`, с логикой склейки и nil-паникой внутри `pkg/sdk` (N1, плюс tooling_gap в `TestSDKTestStaysInTests` — N2), а `settlementPosting` использует закрытый `switch` по трём типам, отрезая документы надстроек и создавая nil-панику в `configureSettlementHooks` (N3).",
+  "verdict": "rework"
+}

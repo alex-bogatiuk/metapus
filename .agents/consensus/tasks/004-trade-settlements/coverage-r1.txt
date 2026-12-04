@@ -1,0 +1,15 @@
+Изменённых строк с операторами: 225, без покрытия: 22
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+configurations/trade/content/seed.go  e.Seed  не покрыто 2 из 18 изменённых строк: 32-33
+configurations/trade/domain/documents/goods_issue/basis.go  copyReference  не покрыто 2 из 4 изменённых строк: 64-65
+configurations/trade/domain/documents/goods_issue/model.go  GoodsIssue.RegisterMovements  не покрыто 2 из 11 изменённых строк: 130-131
+configurations/trade/domain/documents/goods_receipt/model.go  GoodsReceipt.RegisterMovements  не покрыто 2 из 11 изменённых строк: 108-109
+configurations/trade/domain/settlement_parties/parties.go  Check  не покрыто 4 из 24 изменённых строк: 100-101,111-112
+configurations/trade/domain/settlement_parties/parties.go  DefaultOrganization  не покрыто 2 из 8 изменённых строк: 79-80
+configurations/trade/infrastructure/storage/postgres/settlement_parties_repo/parties.go  r.ActiveContract  не покрыто 2 из 13 изменённых строк: 66-67
+configurations/trade/infrastructure/storage/postgres/settlement_parties_repo/parties.go  r.DefaultOrganizations  не покрыто 4 из 14 изменённых строк: 29-30,33-34
+configurations/trade/infrastructure/storage/postgres/settlement_parties_repo/parties.go  r.HasActiveOrganization  не покрыто 2 из 12 изменённых строк: 49-50
+
+Нет в профилях покрытия (пакет не тестировался):
+  configurations/trade/domain/registers/supplier_settlements/movement.go
