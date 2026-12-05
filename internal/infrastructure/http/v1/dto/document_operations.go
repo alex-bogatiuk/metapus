@@ -2,8 +2,8 @@ package dto
 
 import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
-	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
 )
 
@@ -24,12 +24,12 @@ type BatchActionResponse struct {
 	Failed  int                 `json:"failed"`
 }
 type BatchActionByFilterRequest struct {
-	Filter         json.RawMessage `json:"filter"` // JSON-encoded []filter.Item
-	Action         string          `json:"action" binding:"required,oneof=post unpost setDeletionMark clearDeletionMark"`
-	ExcludeIDs     []string        `json:"excludeIds"`     // IDs to skip (user manually unchecked)
-	IncludeDeleted bool            `json:"includeDeleted"` // match current list view
-	OrderBy        string          `json:"orderBy"`        // current sort (for filter consistency)
-	Search         string          `json:"search"`         // current search text
+	Filter         []filter.Item `json:"filter" contract:"nullable"`
+	Action         string        `json:"action" binding:"required,oneof=post unpost setDeletionMark clearDeletionMark"`
+	ExcludeIDs     []string      `json:"excludeIds"`     // IDs to skip (user manually unchecked)
+	IncludeDeleted bool          `json:"includeDeleted"` // match current list view
+	OrderBy        string        `json:"orderBy"`        // current sort (for filter consistency)
+	Search         string        `json:"search"`         // current search text
 }
 type DocumentMovementsResponse struct {
 	Movements []entity.DocumentMovement `json:"movements"`

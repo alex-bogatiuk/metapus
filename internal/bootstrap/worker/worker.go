@@ -390,7 +390,7 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 		defer ticker.Stop()
 		for ctx.Err() == nil {
 			recorder.RecordIfWork(ctx, "outbox.recover_stuck", "outbox", func(ctx context.Context) (int, error) {
-				n, err := recoveryRelay.RecoverStuck(ctx, postgres.DefaultStuckTimeout())
+				n, err := recoveryRelay.RecoverStuck(ctx)
 				return int(n), err
 			})
 			select {

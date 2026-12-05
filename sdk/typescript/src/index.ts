@@ -24,7 +24,8 @@ export type BindInvoiceReferenceRequest =
   ({ orderId: string; externalId?: string } | { orderId?: string; externalId: string }) &
   { metadata?: Record<string, string> };
 export interface Payment {
-  id: string; txHash: string; logIndex: number; amount: string; status: string;
+  id: string; txHash: string; eventKind: "native_value" | "contract_log" | "internal_value"; eventIndex: number;
+  amount: string; feeAmount: string; netAmount: string; status: string;
   canonicality: "canonical" | "orphaned" | "unknown"; finalityStatus: string;
   confirmations: number; requiredConfirmations: number; sourceAddress?: string;
   sourceNonce?: number; replacementTxHash?: string; detectedAt: string; confirmedAt?: string;

@@ -1780,7 +1780,7 @@ export type MerchantPaymentResponse = {
   "id": string
   "txHash": string
   "eventKind": string
-  "logIndex": number
+  "eventIndex": number
   "amount": string
   "feeAmount": string
   "netAmount": string

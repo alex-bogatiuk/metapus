@@ -217,9 +217,8 @@ export function buildFilterItems(
             ? (periodField ?? "date")
             : camelToSnake(key)
 
-        // Look up the field logic type and valueScale from metadata
+        // Look up the field type from metadata
         let fieldType: string | undefined
-        let valueScale: number | undefined
         if (key === PERIOD_FILTER_KEY) {
             fieldType = "date"
         } else {
@@ -233,15 +232,11 @@ export function buildFilterItems(
                 }
             }
             fieldType = meta?.fieldType
-            valueScale = meta?.valueScale
         }
-
-        // Helper: attach scale only when non-zero
-        const scaleOpt = valueScale ? { scale: valueScale } : {}
 
         // Nullary operators — no value required
         if (isNullaryOperator(operator)) {
-            items.push({ field: dbField, fieldType, operator, ...scaleOpt })
+            items.push({ field: dbField, fieldType, operator })
             continue
         }
 
@@ -252,10 +247,10 @@ export function buildFilterItems(
         if (isBetweenOperator(operator)) {
             const range = value as { from?: string | number; to?: string | number }
             if (range.from !== undefined && range.from !== null && range.from !== "") {
-                items.push({ field: dbField, fieldType, operator: "gte", value: range.from, ...scaleOpt })
+                items.push({ field: dbField, fieldType, operator: "gte", value: range.from })
             }
             if (range.to !== undefined && range.to !== null && range.to !== "") {
-                items.push({ field: dbField, fieldType, operator: "lte", value: range.to, ...scaleOpt })
+                items.push({ field: dbField, fieldType, operator: "lte", value: range.to })
             }
             continue
         }
@@ -269,18 +264,18 @@ export function buildFilterItems(
                         ? (v as { id: string }).id
                         : v
                 )
-                items.push({ field: dbField, fieldType, operator, value: ids, ...scaleOpt })
+                items.push({ field: dbField, fieldType, operator, value: ids })
             }
             continue
         }
 
         // Boolean: convert string "true"/"false" to actual boolean
         if (typeof value === "string" && (value === "true" || value === "false")) {
-            items.push({ field: dbField, fieldType, operator, value: value === "true", ...scaleOpt })
+            items.push({ field: dbField, fieldType, operator, value: value === "true" })
             continue
         }
         if (typeof value === "boolean") {
-            items.push({ field: dbField, fieldType, operator, value, ...scaleOpt })
+            items.push({ field: dbField, fieldType, operator, value })
             continue
         }
 
@@ -288,7 +283,7 @@ export function buildFilterItems(
         if (typeof value === "object" && value !== null && "id" in value && "name" in value) {
             const id = (value as { id: string }).id
             if (id) {
-                items.push({ field: dbField, fieldType, operator, value: id, ...scaleOpt })
+                items.push({ field: dbField, fieldType, operator, value: id })
             }
             continue
         }
@@ -297,19 +292,19 @@ export function buildFilterItems(
         if (typeof value === "object" && value !== null && ("from" in value || "to" in value)) {
             const range = value as { from?: string; to?: string }
             if (range.from) {
-                items.push({ field: dbField, fieldType, operator: "gte", value: range.from, ...scaleOpt })
+                items.push({ field: dbField, fieldType, operator: "gte", value: range.from })
             }
             if (range.to) {
-                items.push({ field: dbField, fieldType, operator: "lte", value: range.to, ...scaleOpt })
+                items.push({ field: dbField, fieldType, operator: "lte", value: range.to })
             }
             continue
         }
 
         // Scalar values (string, number)
         if (typeof value === "string" && value.trim()) {
-            items.push({ field: dbField, fieldType, operator, value: value.trim(), ...scaleOpt })
+            items.push({ field: dbField, fieldType, operator, value: value.trim() })
         } else if (typeof value === "number") {
-            items.push({ field: dbField, fieldType, operator, value, ...scaleOpt })
+            items.push({ field: dbField, fieldType, operator, value })
         }
     }
 

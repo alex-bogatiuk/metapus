@@ -28,7 +28,8 @@ test("quantity filters preserve decimals and reject precision or range loss", ()
     for (const value of ["-922337203685477.5808", "922337203685477.5807", "0.0001"]) {
         expect(exactFilterEntryError(quantity, { operator: "eq", value })).toBeUndefined()
         expect(extractFilterValue({ quantity: value }, "quantity", quantity)).toBe(value)
-        expect(buildFilterItems({ quantity: { operator: "eq", value } }, [quantity])[0].value).toBe(value)
+        const items = buildFilterItems({ quantity: { operator: "eq", value } }, [quantity])
+        expect(items).toStrictEqual([{ field: "quantity", fieldType: "number", operator: "eq", value }])
     }
     for (const value of ["922337203685477.5808", "0.00001", "1e2", ".1", "1.", " 1"]) {
         expect(exactFilterEntryError(quantity, { operator: "eq", value })).toBeTruthy()

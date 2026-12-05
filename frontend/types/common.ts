@@ -45,8 +45,6 @@ export interface AdvancedFilterItem {
   fieldType?: string
   operator: ComparisonOperator
   value?: JsonValue
-  /** Storage multiplier for scaled numeric types (e.g. 10000 for Quantity, 100 for Money). */
-  scale?: number
 }
 
 /** Cursor-paginated list response envelope from the API. */

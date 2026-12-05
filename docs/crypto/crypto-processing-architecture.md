@@ -798,7 +798,8 @@ internal/configuration/crypto/infrastructure/crypto_worker/sweep_executor.go —
 internal/configuration/crypto/infrastructure/crypto_worker/withdrawal_executor.go — выплаты мерчантам
 internal/configuration/crypto/infrastructure/crypto_worker/treasury_executor.go   — treasury withdrawal
 internal/configuration/crypto/infrastructure/storage/postgres/outbound_repo/outbound_settlement.go — результат и network fee
-internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator.go — atomic finality активации
+internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator.go — сборка координатора активации
+internal/configuration/crypto/application/outboundapp/activation_finality.go — транзакции привязки и финализации активации
 internal/configuration/crypto/infrastructure/crypto_worker/reconciliation.go — сверка blockchain/ledger
 internal/configuration/crypto/domain/documents/crypto_network_operation/     — модель и сервис сетевой криптооперации
 internal/domain/strict_document.go                       — защита системных документов

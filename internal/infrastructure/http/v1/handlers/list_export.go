@@ -3,9 +3,6 @@ package handlers
 import (
 	"bytes"
 	"fmt"
-	"github.com/alex-bogatiuk/metapus/internal/core/types"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
 	"net/http"
 	"reflect"
 	"strings"
@@ -15,8 +12,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	domainFilter "github.com/alex-bogatiuk/metapus/internal/domain/filter"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/listexport"
 )
@@ -28,7 +28,7 @@ const ExportMaxRows = 50_000
 // ParseExportRequest parses and validates an ExportListRequest from the gin context.
 func ParseExportRequest(c *gin.Context) (dto.ExportListRequest, domain.ListFilter, error) {
 	var req dto.ExportListRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := jsoncodec.DecodeRequestPreserveNumbers(c.Request.Body, &req); err != nil {
 		return req, domain.ListFilter{}, apperror.NewInvalidRequest(err)
 	}
 
@@ -47,17 +47,10 @@ func ParseExportRequest(c *gin.Context) (dto.ExportListRequest, domain.ListFilte
 	}
 	// No cursor — export always from the beginning
 
-	// Parse advanced filters from JSON
-	if len(req.Filter) > 0 && string(req.Filter) != "null" {
-		var advFilters []domainFilter.Item
-		if err := json.UnmarshalPreserveNumbers(req.Filter, &advFilters); err != nil {
-			return req, filter, apperror.NewValidation("invalid filter format").WithCause(err)
-		}
-		if err := domainFilter.ValidateItems(advFilters); err != nil {
-			return req, filter, apperror.NewValidation("invalid filter").WithCause(err)
-		}
-		filter.AdvancedFilters = advFilters
+	if err := domainFilter.ValidateItems(req.Filter); err != nil {
+		return req, filter, apperror.NewValidation("invalid filter").WithCause(err)
 	}
+	filter.AdvancedFilters = req.Filter
 
 	// Inject RLS DataScope from context
 	filter.DataScope = security.GetDataScope(c.Request.Context())

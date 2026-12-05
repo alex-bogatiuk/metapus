@@ -1,5 +1,11 @@
 // Command integration-test runs the complete database suite against a fresh,
 // uniquely named database in an explicitly configured test cluster.
+//
+// Arguments, if any, replace the package pattern "./...": they are passed to
+// go test after the runner's own flags, so a targeted run gets the same
+// migrated database and environment as the full suite, for example
+//
+//	go run ./cmd/integration-test -run '^TestWorkerReliability' ./internal/infrastructure/storage/postgres/
 package main
 
 import (
@@ -26,13 +32,13 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx); err != nil {
+	if err := run(ctx, os.Args[1:]...); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context) error {
+func run(ctx context.Context, goTestArgs ...string) error {
 	adminDSN := os.Getenv("METAPUS_TEST_ADMIN_DSN")
 	if adminDSN == "" {
 		return errors.New("METAPUS_TEST_ADMIN_DSN must identify a disposable PostgreSQL test cluster")
@@ -69,41 +75,46 @@ func run(ctx context.Context) error {
 	}
 	migrationTarget := *target
 	migrationTarget.Path = "/" + migrationName
+	fmt.Println("Migration database:", migrationName)
 	for i := range env {
 		if strings.HasPrefix(env[i], "METAPUS_TEST_MIGRATION_DSN=") {
 			env[i] = "METAPUS_TEST_MIGRATION_DSN=" + migrationTarget.String()
 		}
 	}
 
-	list := exec.CommandContext(ctx, "go", "test", "-tags=integration", "-list", "^Test", "./...")
-	list.Env = env
-	output, err := list.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("list integration tests: %w\n%s", err, output)
-	}
-	for _, test := range []string{
-		"TestRunAllFreshCryptoLifecycleSchema",
-		"TestWithdrawalRecoveryReusesSignedAttemptAfterBroadcastBeforePostFailure",
-		"TestNonceReservationIsConcurrentIdempotentAndReclaimsOnlyUnsignedTail",
-		"TestWithdrawalRecoveryFinalityCompletesOnceWithTwoWorkers",
-		"TestRefreshCleanupPreservesRecentRevocationsIncludingExpiredTokens",
-		"TestAuthorizedSupplementalReadMatrixAcrossTenants",
-		"TestCatalogPresenterMasksEveryResponseAndReauthorizesReplay",
-		"TestCELSQLMatchesGoPolicyEngineBeforeAggregation",
-		"TestReportPoliciesApplyBeforeUnionAndAggregation",
-		"TestBuiltInJournalUsesFreshCryptoSchema",
-		"TestHierarchyWritersSerializeMovesAndRejectExistingCycles",
-		"TestCatalogAuditAndOutboxCommitAtomically",
-		"TestTransactionAfterCommitTracksSavepointOutcome",
-		"TestNullableKeysetEveryDirectionAndExactBoundary",
-		"TestFreshSchemaAuthNamesUUIDDefaultsAndTenantBindingExceptions",
-		"TestDeclaredTablePartsMatchSchema",
-		"TestTenantPoolLifecycleConcurrentCreationReferencesAndShutdown",
-		"TestIntegrationAccountsPersistQuotaAndConcurrentSelection",
-		"TestRPCBindingPicksUpTenantChangesWithoutRestart",
-	} {
-		if !strings.Contains("\n"+string(output), "\n"+test+"\n") && !strings.Contains("\n"+string(output), "\n"+test+"\r\n") {
-			return fmt.Errorf("integration build omitted required test %s", test)
+	// The full suite proves that the build still contains the tests the gate
+	// relies on; a targeted run chooses its own tests.
+	if len(goTestArgs) == 0 {
+		list := exec.CommandContext(ctx, "go", "test", "-tags=integration", "-list", "^Test", "./...")
+		list.Env = env
+		output, err := list.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("list integration tests: %w\n%s", err, output)
+		}
+		for _, test := range []string{
+			"TestRunAllFreshCryptoLifecycleSchema",
+			"TestWithdrawalRecoveryReusesSignedAttemptAfterBroadcastBeforePostFailure",
+			"TestNonceReservationIsConcurrentIdempotentAndReclaimsOnlyUnsignedTail",
+			"TestWithdrawalRecoveryFinalityCompletesOnceWithTwoWorkers",
+			"TestRefreshCleanupPreservesRecentRevocationsIncludingExpiredTokens",
+			"TestAuthorizedSupplementalReadMatrixAcrossTenants",
+			"TestCatalogPresenterMasksEveryResponseAndReauthorizesReplay",
+			"TestCELSQLMatchesGoPolicyEngineBeforeAggregation",
+			"TestReportPoliciesApplyBeforeUnionAndAggregation",
+			"TestBuiltInJournalUsesFreshCryptoSchema",
+			"TestHierarchyWritersSerializeMovesAndRejectExistingCycles",
+			"TestCatalogAuditAndOutboxCommitAtomically",
+			"TestTransactionAfterCommitTracksSavepointOutcome",
+			"TestNullableKeysetEveryDirectionAndExactBoundary",
+			"TestFreshSchemaAuthNamesUUIDDefaultsAndTenantBindingExceptions",
+			"TestDeclaredTablePartsMatchSchema",
+			"TestTenantPoolLifecycleConcurrentCreationReferencesAndShutdown",
+			"TestIntegrationAccountsPersistQuotaAndConcurrentSelection",
+			"TestRPCBindingPicksUpTenantChangesWithoutRestart",
+		} {
+			if !strings.Contains("\n"+string(output), "\n"+test+"\n") && !strings.Contains("\n"+string(output), "\n"+test+"\r\n") {
+				return fmt.Errorf("integration build omitted required test %s", test)
+			}
 		}
 	}
 	// Verify the target before applying any migration.
@@ -136,7 +147,7 @@ func run(ctx context.Context) error {
 	}
 	// crypto_repo alone runs about eight minutes on a developer machine and
 	// several times that on a CI runner, past go test's 10-minute default.
-	args := []string{"-tags=integration", "-race", "-count=1", "-p=1", "-timeout=60m", "./..."}
+	args := testArgs(goTestArgs)
 	cmd := exec.CommandContext(ctx, "go", append([]string{"test"}, args...)...)
 	if junit := os.Getenv("METAPUS_TEST_JUNIT_FILE"); junit != "" {
 		cmd = exec.CommandContext(ctx, "gotestsum", append([]string{"--junitfile", junit, "--format", "standard-verbose", "--"}, args...)...)
@@ -174,4 +185,14 @@ func integrationEnv(original []string, adminDSN, dsn string) []string {
 		env = append(env, key+"="+value)
 	}
 	return env
+}
+
+// testArgs returns the go test arguments: the runner's flags, then either the
+// caller's arguments or the whole module.
+func testArgs(extra []string) []string {
+	args := []string{"-tags=integration", "-race", "-count=1", "-p=1", "-timeout=60m"}
+	if len(extra) == 0 {
+		return append(args, "./...")
+	}
+	return append(args, extra...)
 }

@@ -83,7 +83,8 @@ go test -tags=integration ./internal/configuration/crypto/infrastructure/storage
 | W-10 | Kill switch | новая invoice allocation и delivery остановлены; event/job не удалены и восстановлены после enable |
 
 В Ethereum evidence обязательно содержит successful receipt, канонический
-block hash, `transactionHash + logIndex`, sender и nonce. `payment.replaced`
+block hash, `transactionHash` и индекс лога `logIndex`, sender и nonce.
+В Merchant API индекс этого лога передаётся как `eventIndex`. `payment.replaced`
 принимается только вместе с доказанным same-sender/same-nonce replacement.
 В TRON evidence содержит successful transaction result и solidified/finality
 наблюдение по platform policy.

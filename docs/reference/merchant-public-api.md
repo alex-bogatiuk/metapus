@@ -302,7 +302,8 @@ GET /merchant/v1/invoices/{id}
     {
       "id": "019e17ba-3100-7a12-9abc-112233445566",
       "txHash": "7c9d...e1f0",
-      "logIndex": 0,
+      "eventKind": "contract_log",
+      "eventIndex": 0,
       "amount": "10500000",
       "feeAmount": "105000",
       "netAmount": "10395000",
@@ -317,6 +318,10 @@ GET /merchant/v1/invoices/{id}
   ]
 }
 ```
+
+- `payments[].id` — идентификатор платежа в Metapus.
+- Событие сети определяется сетью инвойса, `txHash`, видом `eventKind` и индексом `eventIndex` внутри этого вида. Для `contract_log` это индекс лога, для TRON `native_value` — позиция контракта транзакции, для TRON `internal_value` — сквозная позиция среди всех `callValueInfo`.
+- `Metapus-Event-Id` — ключ дедупликации доставки вебхука. Повторные попытки доставки одного события передают тот же ID.
 
 ### cURL
 
@@ -678,3 +683,7 @@ Customer-facing endpoints:
 - [ ] Webhook handler отвечает `2xx` быстро и выполняет тяжёлую обработку асинхронно.
 - [ ] API-ключи ротируются и имеют минимально необходимые scopes.
 - [ ] Тестовый и production ключи не смешиваются.
+
+## 15. Совместимость
+
+- **2026-12-05** — в объекте платежа Merchant API поле `logIndex` переименовано в `eventIndex`. Go SDK и TypeScript SDK теперь предоставляют также `eventKind`. Версия TypeScript SDK — 0.2.0.

@@ -31,8 +31,8 @@ Raw trace index относится к первому источнику proof и
 | internal_value | Сквозная позиция всех callValueInfo до фильтрации |
 
 Для внутренних переводов сохраняются trace hash, позиция trace и позиция
-callValueInfo. `logIndex` Merchant API сохраняет совместимость и обозначает
-индекс события; `eventKind` различает три вида. Суммы остаются целыми minor units.
+callValueInfo. В Merchant API `eventIndex` обозначает индекс события в пределах
+`eventKind`. Суммы передаются целыми minor units.
 
 Позднее provisional событие не понижает уже подтверждённый платёж. Для
 проведённого TRON-платежа согласованное исчезновение сохраняет absence proof,

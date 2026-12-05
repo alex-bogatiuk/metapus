@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Metapus Merchant API
-  version: 2026-08-26
+  version: '2026-12-05'
   description: Canonical invoice API and at-least-once merchant webhooks. Fulfil only on invoice.completed.
 servers:
   - url: '{baseUrl}/merchant/v1'
@@ -380,12 +380,12 @@ components:
         customerId: { type: [string, 'null'] }
     Payment:
       type: object
-      required: [id, txHash, eventKind, logIndex, amount, feeAmount, netAmount, status, canonicality, finalityStatus, confirmations, requiredConfirmations, detectedAt]
+      required: [id, txHash, eventKind, eventIndex, amount, feeAmount, netAmount, status, canonicality, finalityStatus, confirmations, requiredConfirmations, detectedAt]
       properties:
         id: { type: string, format: uuid }
         txHash: { type: string }
         eventKind: { type: string, enum: [native_value, contract_log, internal_value] }
-        logIndex: { type: integer, format: int64, description: 'Index of the event identified by eventKind; retained for compatibility.' }
+        eventIndex: { type: integer, format: int64, description: 'Index of the event within the specified eventKind.' }
         amount: { $ref: '#/components/schemas/Amount' }
         feeAmount: { $ref: '#/components/schemas/Amount' }
         netAmount: { $ref: '#/components/schemas/Amount' }

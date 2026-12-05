@@ -42,3 +42,10 @@ func TestIntegrationEnvironmentCannotReuseInputDatabase(t *testing.T) {
 		require.Equal(t, 1, count)
 	}
 }
+
+func TestIntegrationRunnerRunsTheWholeSuiteOrTheGivenArguments(t *testing.T) {
+	flags := []string{"-tags=integration", "-race", "-count=1", "-p=1", "-timeout=60m"}
+	require.Equal(t, append(append([]string{}, flags...), "./..."), testArgs(nil))
+	given := []string{"-run", "^TestX$", "-coverprofile=c.out", "./internal/x/"}
+	require.Equal(t, append(append([]string{}, flags...), given...), testArgs(given))
+}

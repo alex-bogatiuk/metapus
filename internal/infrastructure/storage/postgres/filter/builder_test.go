@@ -79,7 +79,7 @@ func TestExactFiltersIgnoreClientStorageHints(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fields := map[string]filter.FieldSpec{"amount": {Kind: tc.kind}}
 			for _, hint := range []string{"", "money", "date", "number"} {
-				item := filter.Item{Field: "amount", Operator: filter.Equal, FieldType: hint, Scale: math.MaxInt, Value: tc.value}
+				item := filter.Item{Field: "amount", Operator: filter.Equal, FieldType: hint, Value: tc.value}
 				for _, build := range []func() (squirrel.Sqlizer, error){
 					func() (squirrel.Sqlizer, error) {
 						items, err := BuildConditions([]filter.Item{item}, fields, "parent")

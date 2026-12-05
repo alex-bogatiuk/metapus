@@ -5,7 +5,7 @@ import { api } from "../../lib/api"
 import { jsonObjectSchema } from "../../lib/json-value"
 import { buildDisplayRows } from "../../lib/report-grouping"
 import { groupedReportResponseSchema, displayRowSchema } from "../../lib/schemas/report-results"
-import { reportVariantSchema, restoreVariantState } from "../../lib/schemas/report-variants"
+import { reportVariantSchema, restoreVariantState, variantConfigSchema } from "../../lib/schemas/report-variants"
 import { ids } from "../helpers"
 
 test("browser grouping matches the Go JSON facade, omitted depth and exact currency totals", () => {
@@ -20,11 +20,15 @@ test("browser grouping matches the Go JSON facade, omitted depth and exact curre
 })
 
 test("report variants validate the complete configuration before restoring a tab", async () => {
+    const filter = { field: "quantity", fieldType: "number", operator: "eq", value: "922337203685477.5807" }
     const wire = {
         id: ids.token, datasetKey: "document-journal", name: "Exact", authorId: ids.user, visibility: "personal", isDefault: false,
         config: { selectedFields: ["total_amount"], visibleColumns: ["total_amount"], groupBy: [], sortColumn: null, sortDirection: "asc", filters: { posted: true, __advancedState: { total_amount: { operator: "eq", value: "9007199254740993" } } }, advancedFilters: [] },
         version: 1, createdAt: "2026-09-13T00:00:00Z", updatedAt: "2026-09-13T00:00:00Z",
     }
+    expect(variantConfigSchema.parse({
+        ...wire.config, advancedFilters: [{ ...filter, scale: 10000 }],
+    }).advancedFilters).toStrictEqual([filter])
     expect(restoreVariantState(wire)).toMatchObject({ filters: { posted: true }, advancedState: wire.config.filters.__advancedState })
     const nativeFetch = globalThis.fetch
     try {

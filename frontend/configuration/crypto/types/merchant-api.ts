@@ -103,8 +103,8 @@ export interface MerchantPaymentResponse {
   id: string
   txHash: string
   eventKind: string
-  /** Event index for eventKind; name retained for compatibility. */
-  logIndex: number
+  /** Index within the specified eventKind. */
+  eventIndex: number
   amount: string
   feeAmount: string
   netAmount: string

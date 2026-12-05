@@ -1,7 +1,7 @@
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 
 /**
- * Report metadata types — mirrors backend platform.ReportMeta.
+ * Report metadata types mirror contract.ReportMeta in internal/domain/reports/contract.
  *
  * These types are returned by GET /reports/{key}/metadata
  * and used by useReportPage to auto-generate filter controls,

@@ -8,6 +8,30 @@ import (
 	"testing"
 )
 
+func TestInvoiceDecodesPaymentEventIdentityAndAmounts(t *testing.T) {
+	const response = `{"payments":[
+		{"id":"native-payment","txHash":"native-tx","eventKind":"native_value","eventIndex":0,"amount":"910","feeAmount":"17","netAmount":"893"},
+		{"id":"log-payment","txHash":"log-tx","eventKind":"contract_log","eventIndex":7,"amount":"9007199254741016","feeAmount":"23","netAmount":"9007199254740993"}
+	]}`
+
+	var invoice Invoice
+	if err := json.Unmarshal([]byte(response), &invoice); err != nil {
+		t.Fatal(err)
+	}
+	want := []Payment{
+		{ID: "native-payment", TxHash: "native-tx", EventKind: "native_value", EventIndex: 0, Amount: "910", FeeAmount: "17", NetAmount: "893"},
+		{ID: "log-payment", TxHash: "log-tx", EventKind: "contract_log", EventIndex: 7, Amount: "9007199254741016", FeeAmount: "23", NetAmount: "9007199254740993"},
+	}
+	if len(invoice.Payments) != len(want) {
+		t.Fatalf("got %d payments, want %d", len(invoice.Payments), len(want))
+	}
+	for i, payment := range invoice.Payments {
+		if payment != want[i] {
+			t.Errorf("payment %d = %+v, want %+v", i, payment, want[i])
+		}
+	}
+}
+
 func TestClientCreateInvoiceAndCancelContract(t *testing.T) {
 	var requests int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

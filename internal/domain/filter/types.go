@@ -35,7 +35,6 @@ type Item struct {
 	FieldType string         `json:"fieldType,omitempty"` // Display hint only; server registration determines storage semantics
 	Operator  ComparisonType `json:"operator"`            // Comparison mode
 	Value     any            `json:"value"`               // Value (string, number, array of IDs)
-	Scale     int            `json:"scale,omitzero"`      // Legacy display hint; never trusted for conversion
 }
 
 // TablePartInfo describes a child table (table part / tabular section)

@@ -66,3 +66,25 @@ func TestMerchantV1PublicJSONPropertiesAreCamelCase(t *testing.T) {
 		}
 	}
 }
+
+func TestMerchantV1PaymentEventIdentity(t *testing.T) {
+	raw, err := os.ReadFile("merchant-v1.yaml")
+	require.NoError(t, err)
+	var document map[string]any
+	require.NoError(t, yaml.Unmarshal(raw, &document))
+	require.Equal(t, "2026-12-05", document["info"].(map[string]any)["version"])
+
+	schemas := document["components"].(map[string]any)["schemas"].(map[string]any)
+	payment := schemas["Payment"].(map[string]any)
+	required := payment["required"].([]any)
+	require.Contains(t, required, "eventKind")
+	require.Contains(t, required, "eventIndex")
+	require.NotContains(t, required, "logIndex")
+
+	properties := payment["properties"].(map[string]any)
+	require.NotContains(t, properties, "logIndex")
+	require.Equal(t, "string", properties["eventKind"].(map[string]any)["type"])
+	eventIndex := properties["eventIndex"].(map[string]any)
+	require.Equal(t, "integer", eventIndex["type"])
+	require.Equal(t, "int64", eventIndex["format"])
+}

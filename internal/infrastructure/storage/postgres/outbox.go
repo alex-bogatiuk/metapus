@@ -33,14 +33,6 @@ const (
 	OutboxStatusFailed     OutboxStatus = "failed"
 )
 
-// _defaultStuckTimeout is how long a message can stay in 'processing'
-// before RecoverStuck resets it to 'pending'. Must be significantly
-// longer than the longest adapter call (Telegram, email, webhook).
-const _defaultStuckTimeout = 5 * time.Minute
-
-// DefaultStuckTimeout returns the default timeout for stuck message recovery.
-func DefaultStuckTimeout() time.Duration { return _defaultStuckTimeout }
-
 // OutboxMessage represents a message in the transactional outbox.
 type OutboxMessage struct {
 	ID            id.ID        `db:"id"`
@@ -509,11 +501,8 @@ func (r *OutboxRelay) markPublished(ctx context.Context, msg *OutboxMessage) err
 	return err
 }
 
-// RecoverStuck resets messages stuck in 'processing' (worker crash, OOM, etc.)
-// back to 'pending' so they can be retried.
-// Called periodically by the worker relay loop (e.g. every cleanup cycle).
-func (r *OutboxRelay) RecoverStuck(ctx context.Context, timeout time.Duration) (int64, error) {
-	_ = timeout // Compatibility: expiry is determined by the persisted lease.
+// RecoverStuck returns processing messages with expired leases to pending.
+func (r *OutboxRelay) RecoverStuck(ctx context.Context) (int64, error) {
 	result, err := r.pool.Exec(ctx, `
 		UPDATE sys_outbox
 		SET status = $1, claim_token=NULL, claimed_at=NULL, lease_until=NULL

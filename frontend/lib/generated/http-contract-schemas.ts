@@ -228,7 +228,7 @@ export const BaseResponseSchema: z.ZodType<Wire.BaseResponse> = z.lazy(() => z.o
 }))
 
 export const BatchActionByFilterRequestSchema: z.ZodType<Wire.BatchActionByFilterRequest> = z.lazy(() => z.strictObject({
-  "filter": jsonValueSchema.optional(),
+  "filter": z.array(FilterItemInputSchema).nullable().optional(),
   "action": z.string(),
   "excludeIds": z.array(z.string()).optional(),
   "includeDeleted": z.boolean().optional(),
@@ -1035,7 +1035,7 @@ export const ExportColumnSchema: z.ZodType<Wire.ExportColumn> = z.lazy(() => z.o
 
 export const ExportListRequestSchema: z.ZodType<Wire.ExportListRequest> = z.lazy(() => z.strictObject({
   "columns": z.array(DtoExportColumnInputSchema),
-  "filter": jsonValueSchema.optional(),
+  "filter": z.array(FilterItemInputSchema).nullable().optional(),
   "orderBy": z.string().optional(),
   "includeDeleted": z.boolean().optional(),
   "search": z.string().optional(),
@@ -1081,7 +1081,6 @@ export const FilterItemSchema: z.ZodType<Wire.FilterItem> = z.lazy(() => z.objec
   "fieldType": z.string().optional(),
   "operator": z.string(),
   "value": jsonValueSchema.nullable(),
-  "scale": z.number().int().optional(),
 }))
 
 export const FilterItemInputSchema: z.ZodType<Wire.FilterItemInput> = z.lazy(() => z.strictObject({
@@ -1089,7 +1088,6 @@ export const FilterItemInputSchema: z.ZodType<Wire.FilterItemInput> = z.lazy(() 
   "fieldType": z.string().optional(),
   "operator": z.string().optional(),
   "value": jsonValueSchema.optional(),
-  "scale": z.number().int().optional(),
 }))
 
 export const FindReferencesRequestSchema: z.ZodType<Wire.FindReferencesRequest> = z.lazy(() => z.strictObject({

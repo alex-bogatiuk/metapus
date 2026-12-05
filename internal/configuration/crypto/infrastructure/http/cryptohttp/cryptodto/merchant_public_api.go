@@ -125,8 +125,8 @@ type MerchantPaymentResponse struct {
 	ID        string `json:"id"`
 	TxHash    string `json:"txHash"`
 	EventKind string `json:"eventKind"`
-	// LogIndex is the event index for the specified eventKind, retained for compatibility.
-	LogIndex              int64   `json:"logIndex"`
+	// EventIndex is the index within the specified eventKind.
+	EventIndex            int64   `json:"eventIndex"`
 	Amount                string  `json:"amount"`
 	FeeAmount             string  `json:"feeAmount"`
 	NetAmount             string  `json:"netAmount"`

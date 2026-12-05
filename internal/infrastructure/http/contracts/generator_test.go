@@ -35,9 +35,12 @@ func TestGenerationUsesHTTPFacadePresenceAndSpecialTypes(t *testing.T) {
 	require.NotContains(t, string(output), `"optional"?: string | null`)
 	require.NotContains(t, string(output), "Secret")
 	type input struct {
-		Required *httpvalue.MinorUnits `json:"amount" binding:"required"`
-		Optional *httpvalue.MinorUnits `json:"optional,omitempty"`
-		Quantity types.Quantity        `json:"quantity" binding:"required"`
+		Required       *httpvalue.MinorUnits `json:"amount" binding:"required"`
+		Optional       *httpvalue.MinorUnits `json:"optional,omitempty"`
+		Quantity       types.Quantity        `json:"quantity" binding:"required"`
+		Values         []string              `json:"values"`
+		Nullable       []string              `json:"nullable" contract:"nullable"`
+		RequiredValues []string              `json:"requiredValues" binding:"required" contract:"nullable"`
 	}
 	output, err = Generate([]Contract{Request[input]("Input")})
 	require.NoError(t, err)
@@ -45,12 +48,17 @@ func TestGenerationUsesHTTPFacadePresenceAndSpecialTypes(t *testing.T) {
 	require.NotContains(t, string(output), `"amount": MinorUnits | null`)
 	require.Contains(t, string(output), `"optional"?: MinorUnits | null`)
 	require.Contains(t, string(output), `"quantity": number | string`)
+	require.Contains(t, string(output), "\"nullable\"?: Array<string> | null\n")
+	require.Contains(t, string(output), "\"values\"?: Array<string>\n")
+	require.Contains(t, string(output), "\"requiredValues\": Array<string>\n")
 	schemas, err := GenerateSchemas([]Contract{Response[presenceFixture]("Presence"), Request[input]("Input")})
 	require.NoError(t, err)
 	for _, line := range []string{
 		`"optional": z.string().optional()`, `"nullable": z.string().nullable()`,
 		`"false": z.boolean()`, `"zero": z.number().int()`, `"omitZero": z.number().int().optional()`,
 		`"amount": minorUnitsSchema`, `"optional": minorUnitsSchema.nullable().optional()`,
+		`"nullable": z.array(z.string()).nullable().optional(),`,
+		`"values": z.array(z.string()).optional(),`, `"requiredValues": z.array(z.string()),`,
 	} {
 		require.Contains(t, string(schemas), line)
 	}

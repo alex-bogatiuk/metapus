@@ -12,7 +12,7 @@ const variantFiltersSchema = jsonObjectSchema.superRefine((value, context) => {
 export const advancedFilterItemSchema = z.object({
     field: z.string().min(1), fieldType: z.string().optional(),
     operator: comparisonOperatorSchema.exclude(["between"]),
-    value: jsonValueSchema.default(null), scale: z.number().int().optional(),
+    value: jsonValueSchema.default(null),
 })
 export const variantConfigSchema = z.object({
     selectedFields: z.array(z.string()), visibleColumns: z.array(z.string()), groupBy: z.array(z.string()),

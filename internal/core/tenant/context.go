@@ -60,8 +60,8 @@ func GetTenant(ctx context.Context) *Tenant {
 	return t
 }
 
-// GetTenantID returns tenant ID or empty string.
-// Alias for backwards compatibility with existing code.
+// GetTenantID returns the ID of the tenant bound by WithTenant in an HTTP
+// request or worker context, or an empty string if no tenant is bound.
 func GetTenantID(ctx context.Context) string {
 	if t := GetTenant(ctx); t != nil {
 		return t.ID

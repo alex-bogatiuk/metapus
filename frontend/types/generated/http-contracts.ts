@@ -224,7 +224,7 @@ export type BaseResponse = {
 }
 
 export type BatchActionByFilterRequest = {
-  "filter"?: JsonValue
+  "filter"?: Array<FilterItemInput> | null
   "action": string
   "excludeIds"?: Array<string>
   "includeDeleted"?: boolean
@@ -1031,7 +1031,7 @@ export type ExportColumn = {
 
 export type ExportListRequest = {
   "columns": Array<DtoExportColumnInput>
-  "filter"?: JsonValue
+  "filter"?: Array<FilterItemInput> | null
   "orderBy"?: string
   "includeDeleted"?: boolean
   "search"?: string
@@ -1077,7 +1077,6 @@ export type FilterItem = {
   "fieldType"?: string
   "operator": string
   "value": JsonValue | null
-  "scale"?: number
 }
 
 export type FilterItemInput = {
@@ -1085,7 +1084,6 @@ export type FilterItemInput = {
   "fieldType"?: string
   "operator"?: string
   "value"?: JsonValue
-  "scale"?: number
 }
 
 export type FindReferencesRequest = {

@@ -1782,7 +1782,7 @@ export const MerchantPaymentResponseSchema: z.ZodType<Wire.MerchantPaymentRespon
   "id": z.string(),
   "txHash": z.string(),
   "eventKind": z.string(),
-  "logIndex": z.number().int(),
+  "eventIndex": z.number().int(),
   "amount": z.string(),
   "feeAmount": z.string(),
   "netAmount": z.string(),

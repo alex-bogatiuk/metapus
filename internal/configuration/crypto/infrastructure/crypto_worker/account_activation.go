@@ -29,7 +29,7 @@ type AccountActivationExecutor struct {
 	outboundRepo   *OutboundRepo
 	authorizations *SigningAuthorizationService
 	feeBudget      *FeeBudgetManager
-	operations     *CryptoNetworkOperationCoordinator
+	operations     *outboundapp.NetworkOperationCoordinator
 	walletPoolRepo crypto.WalletPoolActivationStatusRepository
 	tenantID       string
 	workerID       string
@@ -45,7 +45,7 @@ func NewAccountActivationExecutor(
 	outboundRepo *OutboundRepo,
 	authorizations *SigningAuthorizationService,
 	feeBudget *FeeBudgetManager,
-	operations *CryptoNetworkOperationCoordinator,
+	operations *outboundapp.NetworkOperationCoordinator,
 	walletPoolRepo crypto.WalletPoolActivationStatusRepository,
 	tenantID string,
 	recorder *workerjob.Recorder,

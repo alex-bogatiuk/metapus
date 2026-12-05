@@ -25,7 +25,7 @@ func TestReportsResolveExactFiltersFromDatasetMetadata(t *testing.T) {
 		{dataset, "amount", "9007199254740993", 9007199254740993},
 		{dataset, "amount", "-9223372036854775808", math.MinInt64},
 	} {
-		q, err := c.BuildQuery(ctx, compiler.QueryRequest{Dataset: tc.dataset, AdvancedFilters: []filter.Item{{Field: tc.field, FieldType: "date", Scale: math.MaxInt, Operator: filter.GreaterOrEqual, Value: tc.value}}})
+		q, err := c.BuildQuery(ctx, compiler.QueryRequest{Dataset: tc.dataset, AdvancedFilters: []filter.Item{{Field: tc.field, FieldType: "date", Operator: filter.GreaterOrEqual, Value: tc.value}}})
 		require.NoError(t, err)
 		sql, args, err := q.ToSql()
 		require.NoError(t, err)

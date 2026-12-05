@@ -1,16 +1,16 @@
 package dto
 
-import "github.com/alex-bogatiuk/metapus/internal/core/json"
+import "github.com/alex-bogatiuk/metapus/internal/domain/filter"
 
 // ExportListRequest is the DTO for universal list export to XLSX.
 // Frontend sends the visible columns (in display order) along with the same
 // filter parameters used by the List endpoint.
 type ExportListRequest struct {
-	Columns        []ExportColumn  `json:"columns" binding:"required,min=1,max=100"`
-	Filter         json.RawMessage `json:"filter"`
-	OrderBy        string          `json:"orderBy"`
-	IncludeDeleted bool            `json:"includeDeleted"`
-	Search         string          `json:"search"`
+	Columns        []ExportColumn `json:"columns" binding:"required,min=1,max=100"`
+	Filter         []filter.Item  `json:"filter" contract:"nullable"`
+	OrderBy        string         `json:"orderBy"`
+	IncludeDeleted bool           `json:"includeDeleted"`
+	Search         string         `json:"search"`
 }
 
 // ExportColumn describes a single column to include in the export.

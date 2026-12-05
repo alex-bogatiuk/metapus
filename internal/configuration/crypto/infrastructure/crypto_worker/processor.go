@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/application/cryptoapp"
+	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/application/outboundapp"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/catalogs/token"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/catalogs/wallet"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
@@ -585,10 +586,10 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 			p.outboundRepo,
 			p.authorizations,
 			p.feeBudget,
-			func() *CryptoNetworkOperationCoordinator {
+			func() *outboundapp.NetworkOperationCoordinator {
 				repo := crypto_document_repo.NewCryptoNetworkOperationRepo()
 				service := crypto_network_operation.NewService(repo, p.postingEngine, p.numerator, nil)
-				return NewCryptoNetworkOperationCoordinator(repo, service, p.feeBudget)
+				return newNetworkOperationCoordinator(repo, service, p.feeBudget)
 			}(),
 			p.walletPoolRepo,
 			p.cfg.TenantID,

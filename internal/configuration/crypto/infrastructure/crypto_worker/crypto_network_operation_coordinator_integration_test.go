@@ -107,7 +107,7 @@ func TestIntegrationActivationFinalityPostsDocumentOnce(t *testing.T) {
 			repo := crypto_document_repo.NewCryptoNetworkOperationRepo()
 			service := crypto_network_operation.NewService(repo, engine, fixedNetworkOperationNumerator{}, nil)
 			feeBudget := NewFeeBudgetManager()
-			coordinator := NewCryptoNetworkOperationCoordinator(repo, service, feeBudget)
+			coordinator := newNetworkOperationCoordinator(repo, service, feeBudget)
 			task := AccountActivationTask{
 				ActivationID: activationID, WalletID: targetWalletID, NetworkID: networkID,
 				Address: "TTarget" + suffix, HotWallet: HotWallet{ID: sourceWalletID}, CostTokenID: tokenID,

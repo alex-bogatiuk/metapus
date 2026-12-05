@@ -11,7 +11,7 @@ import { ids } from "../helpers"
 import type { BatchProgressEvent } from "../../types/common"
 import type { JsonValue } from "../../lib/json-value"
 import { invalidateResolveCache, resolveRefs, resolveSingleRef } from "../../lib/ref-resolver"
-import { BatchActionByFilterRequestSchema, ResolveRefsRequestSchema } from "../../lib/generated/http-contract-schemas"
+import { BatchActionByFilterRequestSchema, ExportListRequestSchema, ResolveRefsRequestSchema } from "../../lib/generated/http-contract-schemas"
 import { registerHTTPRoutes } from "../../lib/http-contracts"
 
 test.describe.configure({ mode: "serial" })
@@ -137,6 +137,19 @@ test("SSE validates split frames and omitted zero counters before callbacks", as
     { type: "completed", total: 2, processed: 2, success: 2, failed: 0 },
   ])
 })
+
+for (const { name, schema, body } of [
+  { name: "XLSX export", schema: ExportListRequestSchema, body: { columns: [{ key: "quantity", label: "Quantity" }] } },
+  { name: "batch action by filter", schema: BatchActionByFilterRequestSchema, body: { action: "post" } },
+]) {
+  test(`${name} request validates nested filters and preserves exact values`, () => {
+    const item = { field: "quantity", operator: "eq", value: "922337203685477.5807" }
+    expect(schema.safeParse({ ...body, filter: [{ ...item, scale: 10000 }] }).success).toBe(false)
+    expect(schema.parse({ ...body, filter: [item] })).toStrictEqual({ ...body, filter: [item] })
+    expect(schema.parse({ ...body, filter: null })).toStrictEqual({ ...body, filter: null })
+    expect(schema.parse(body)).toStrictEqual(body)
+  })
+}
 
 test("JSON snapshots omit optional fields while preserving exact monetary strings", () => {
   expect(jsonObjectSnapshot({ amount: "9007199254740993", empty: undefined, nested: { optional: undefined } }))

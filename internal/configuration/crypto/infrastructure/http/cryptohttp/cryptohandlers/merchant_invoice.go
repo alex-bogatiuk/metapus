@@ -532,7 +532,7 @@ func merchantPaymentResponses(items []cryptoapp.MerchantInvoicePayment) []crypto
 	result := make([]cryptodto.MerchantPaymentResponse, 0, len(items))
 	for _, source := range items {
 		item := cryptodto.MerchantPaymentResponse{
-			ID: source.ID.String(), TxHash: source.TxHash, LogIndex: source.EventIndex, EventKind: source.EventKind,
+			ID: source.ID.String(), TxHash: source.TxHash, EventKind: source.EventKind, EventIndex: source.EventIndex,
 			Amount: source.Amount, FeeAmount: source.FeeAmount, NetAmount: source.NetAmount,
 			Status: source.Status, Canonicality: source.Canonicality, FinalityStatus: source.FinalityStatus,
 			Confirmations: source.Confirmations, RequiredConfirmations: source.RequiredConfirmations,

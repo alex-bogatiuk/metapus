@@ -36,8 +36,8 @@ var (
 // GetTenant retrieves tenant from context.
 func GetTenant(ctx context.Context) *core.Tenant { return core.GetTenant(ctx) }
 
-// GetTenantID returns tenant ID or empty string.
-// Alias for backwards compatibility with existing code.
+// GetTenantID returns the ID of the tenant bound by WithTenant in an HTTP
+// request or worker context, or an empty string if no tenant is bound.
 func GetTenantID(ctx context.Context) string { return core.GetTenantID(ctx) }
 
 // GetTxManager retrieves TxManager from context.

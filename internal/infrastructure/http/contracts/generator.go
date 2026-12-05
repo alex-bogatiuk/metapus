@@ -483,7 +483,10 @@ func fieldPresence(field reflect.StructField, direction Direction) (optional, nu
 			}
 		}
 		optional = !required
-		nullable = field.Type.Kind() == reflect.Pointer && !required
+		// Request slices may explicitly accept null even though nil slices
+		// marshal as empty arrays.
+		nullableSlice := field.Type.Kind() == reflect.Slice && field.Tag.Get("contract") == "nullable"
+		nullable = !required && (field.Type.Kind() == reflect.Pointer || nullableSlice)
 	}
 	return optional, nullable, nil
 }

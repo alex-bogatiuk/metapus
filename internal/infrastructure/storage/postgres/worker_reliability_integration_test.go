@@ -75,8 +75,13 @@ func TestWorkerReliabilityOutboxOwnershipAndIsolation(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `SELECT claim_token FROM sys_outbox WHERE id=$1`, externalID).Scan(&oldToken))
 
 	// Event age is unrelated to ownership: an old event with a live claim stays owned.
-	_, err := relay.RecoverStuck(ctx, time.Second)
+	_, err := relay.RecoverStuck(ctx)
 	require.NoError(t, err)
+	var status OutboxStatus
+	var currentToken id.ID
+	require.NoError(t, pool.QueryRow(ctx, `SELECT status, claim_token FROM sys_outbox WHERE id=$1`, externalID).Scan(&status, &currentToken))
+	require.Equal(t, OutboxStatusProcessing, status)
+	require.Equal(t, oldToken, currentToken)
 	competing := NewOutboxRelay(pool, 1, reliabilityHandler(func(context.Context, *OutboxMessage) error {
 		return errors.New("competing worker must not handle a live claim")
 	})).FilterAggregates([]string{externalClass}, nil)
@@ -91,8 +96,15 @@ func TestWorkerReliabilityOutboxOwnershipAndIsolation(t *testing.T) {
 	// Simulate a lost owner followed by a new replica acquiring the expired claim.
 	_, err = pool.Exec(ctx, `UPDATE sys_outbox SET lease_until=clock_timestamp()-INTERVAL '1 second' WHERE id=$1`, externalID)
 	require.NoError(t, err)
-	_, err = relay.RecoverStuck(ctx, time.Second)
+	_, err = relay.RecoverStuck(ctx)
 	require.NoError(t, err)
+	var claimCleared bool
+	require.NoError(t, pool.QueryRow(ctx, `
+		SELECT status, claim_token IS NULL AND claimed_at IS NULL AND lease_until IS NULL
+		FROM sys_outbox WHERE id=$1
+	`, externalID).Scan(&status, &claimCleared))
+	require.Equal(t, OutboxStatusPending, status)
+	require.True(t, claimCleared)
 	newStarted, newRelease, newDone := make(chan id.ID, 1), make(chan struct{}), make(chan error, 1)
 	newRelay := NewOutboxRelay(pool, 1, reliabilityHandler(func(ctx context.Context, msg *OutboxMessage) error {
 		newStarted <- msg.ClaimToken

@@ -68,8 +68,11 @@ type ListResponse[T any] struct {
 type Payment struct {
 	ID                    string     `json:"id"`
 	TxHash                string     `json:"txHash"`
-	LogIndex              int64      `json:"logIndex"`
+	EventKind             string     `json:"eventKind"`
+	EventIndex            int64      `json:"eventIndex"`
 	Amount                string     `json:"amount"`
+	FeeAmount             string     `json:"feeAmount"`
+	NetAmount             string     `json:"netAmount"`
 	Status                string     `json:"status"`
 	Canonicality          string     `json:"canonicality"`
 	FinalityStatus        string     `json:"finalityStatus"`

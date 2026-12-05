@@ -1,9 +1,9 @@
 {
   "name": "@metapus/merchant-sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "scripts": { "build": "tsc", "test": "npm run build && node --test test/*.test.mjs" },
+  "scripts": { "build": "tsc", "test": "npm run build && tsc --noEmit --strict --module NodeNext test/payment.types.ts && node --test test/*.test.mjs" },
   "devDependencies": { "@types/node": "^24.0.0", "typescript": "^5.9.0" }
 }

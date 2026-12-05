@@ -5,8 +5,6 @@ import { DataTableSkeleton } from "@/components/shared/data-table-skeleton"
 import { Button } from "@/components/ui/button"
 
 interface ListContentProps {
-  /** Legacy alias. Prefer initialLoading for new callers. */
-  loading?: boolean
   /** Cold-load state: no cached content exists, so skeleton is allowed. */
   initialLoading?: boolean
   /** Background reload while cached content remains visible. */
@@ -19,8 +17,7 @@ interface ListContentProps {
 }
 
 export function ListContent({
-  loading,
-  initialLoading,
+  initialLoading = false,
   refreshing = false,
   error,
   isEmpty,
@@ -28,9 +25,7 @@ export function ListContent({
   emptyMessage = "Список пуст.",
   children,
 }: ListContentProps) {
-  const shouldShowSkeleton = initialLoading ?? loading ?? false
-
-  if (shouldShowSkeleton) {
+  if (initialLoading) {
     return <DataTableSkeleton showToolbar={false} />
   }
 

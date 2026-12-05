@@ -19,6 +19,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	domainFilter "github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
@@ -821,7 +822,8 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) BatchActionByFilter(c *gi
 	ctx := c.Request.Context()
 
 	var req dto.BatchActionByFilterRequest
-	if !h.BindJSON(c, &req) {
+	if err := jsoncodec.DecodeRequestPreserveNumbers(c.Request.Body, &req); err != nil {
+		h.Error(c, apperror.NewInvalidRequest(err))
 		return
 	}
 	if !h.authorizeBatchAction(c, req.Action) {
@@ -837,19 +839,11 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) BatchActionByFilter(c *gi
 		listFilter.OrderBy = "-date"
 	}
 
-	// Parse advanced filters from JSON
-	if len(req.Filter) > 0 && string(req.Filter) != "null" {
-		var advFilters []domainFilter.Item
-		if err := json.UnmarshalPreserveNumbers(req.Filter, &advFilters); err != nil {
-			h.Error(c, apperror.NewValidation("invalid filter format").WithCause(err))
-			return
-		}
-		if err := domainFilter.ValidateItems(advFilters); err != nil {
-			h.Error(c, apperror.NewValidation("invalid filter").WithCause(err))
-			return
-		}
-		listFilter.AdvancedFilters = advFilters
+	if err := domainFilter.ValidateItems(req.Filter); err != nil {
+		h.Error(c, apperror.NewValidation("invalid filter").WithCause(err))
+		return
 	}
+	listFilter.AdvancedFilters = req.Filter
 
 	// Inject RLS DataScope from context
 	listFilter.DataScope = security.GetDataScope(ctx)

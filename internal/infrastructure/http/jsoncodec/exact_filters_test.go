@@ -27,6 +27,7 @@ func TestExactRequestBindingPreservesFilterNumbersAndStrictMoney(t *testing.T) {
 	for _, body := range []string{
 		`{"amount":1}`, `{"amount":"1","extra":true}`, `{"amount":"1"} {}`,
 		`{"filters":[{"field":"quantity","operator":"eq","value":1,"extra":true}]}`,
+		`{"filters":[{"field":"quantity","operator":"eq","value":1,"scale":10000}]}`,
 	} {
 		require.Error(t, DecodeRequestPreserveNumbers(strings.NewReader(body), &request{}), body)
 	}
