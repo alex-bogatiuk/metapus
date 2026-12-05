@@ -1,0 +1,11 @@
+{
+ "id": "007-rate-source-pool-only",
+ "plan_ref": "анализ устаревшего кода перед первым production-релизом, группа 2 (ключи источников курсов)",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 3,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Keep the CoinGecko key only in the integration pool",
+ "architect": "astra"
+}

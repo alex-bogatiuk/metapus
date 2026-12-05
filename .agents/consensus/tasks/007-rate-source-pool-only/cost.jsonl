@@ -1,0 +1,6 @@
+{"ts": "2026-12-04T21:37:42+00:00", "agent": "astra", "call": "astra-design-1", "status": "ok", "seconds": 215, "input_tokens": 1575008, "cached_input_tokens": 1454848, "cache_write_input_tokens": 0, "output_tokens": 7432, "reasoning_output_tokens": 208}
+{"ts": "2026-12-04T22:00:37+00:00", "agent": "sol", "call": "r1", "status": "ok", "seconds": 1302, "input_tokens": 19129513, "cached_input_tokens": 18923776, "cache_write_input_tokens": 0, "output_tokens": 51247, "reasoning_output_tokens": 19467}
+{"ts": "2026-12-04T22:04:46+00:00", "agent": "astra", "call": "astra-review-1", "status": "limit", "seconds": 127}
+{"ts": "2026-12-05T00:59:03+00:00", "agent": "astra", "call": "astra-review-1", "status": "ok", "seconds": 124, "input_tokens": 2462333, "cached_input_tokens": 2243968, "cache_write_input_tokens": 0, "output_tokens": 6599, "reasoning_output_tokens": 956}
+{"ts": "2026-12-05T01:07:20+00:00", "agent": "astra", "call": "astra-review-2", "status": "ok", "seconds": 115, "input_tokens": 531449, "cached_input_tokens": 452480, "cache_write_input_tokens": 0, "output_tokens": 3614, "reasoning_output_tokens": 291}
+{"ts": "2026-12-05T01:14:46+00:00", "agent": "astra", "call": "astra-review-3", "status": "ok", "seconds": 87, "input_tokens": 494913, "cached_input_tokens": 427520, "cache_write_input_tokens": 0, "output_tokens": 3110, "reasoning_output_tokens": 228}

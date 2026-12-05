@@ -1,0 +1,124 @@
+diff --git a/internal/infrastructure/rate_feed/worker.go b/internal/infrastructure/rate_feed/worker.go
+index 662e0c2c..7ff17237 100644
+--- a/internal/infrastructure/rate_feed/worker.go
++++ b/internal/infrastructure/rate_feed/worker.go
+@@ -99,12 +99,6 @@ func (w *Worker) doFetch(ctx context.Context) (int, error) {
+ 
+ func (w *Worker) fetchWithPool(ctx context.Context, cfg er.Configuration, token id.ID, active []er.Mapping, poolID id.ID) er.FetchResult {
+ 	runtime := integration_repo.NewRuntime(_feedCatalog)
+-	// Check the pool before the shared cache can answer: the check writes
+-	// nothing, so it neither moves the pool's cursor nor takes the recovery
+-	// probe lease that the request's own selection needs.
+-	if err := runtime.Available(ctx, poolID, "default", integrations.CoinGeckoDemo); err != nil {
+-		return w.fetcher.PoolUnavailable(active, err)
+-	}
+ 	workCtx, cancel := context.WithCancel(ctx)
+ 	done := make(chan struct{})
+ 	go func() {
+@@ -134,7 +128,16 @@ func (w *Worker) fetchWithPool(ctx context.Context, cfg er.Configuration, token
+ 	}
+ 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+ 	fetcher.client = &client
+-	result := fetcher.FetchRates(workCtx, active, cfg.RateLimitRPM)
++	// Check the pool inside the lease, before the shared cache can answer: the
++	// check writes nothing, so it neither moves the pool's cursor nor takes the
++	// recovery probe lease that the request's own selection needs. Losing the
++	// lease cancels workCtx and with it a check still waiting for the database.
++	var result er.FetchResult
++	if err := runtime.Available(workCtx, poolID, "default", integrations.CoinGeckoDemo); err != nil {
++		result = fetcher.PoolUnavailable(active, err)
++	} else {
++		result = fetcher.FetchRates(workCtx, active, cfg.RateLimitRPM)
++	}
+ 	// Join the renewal goroutine before committing; no unowned background work.
+ 	cancel()
+ 	<-done
+diff --git a/internal/infrastructure/rate_feed/worker_integration_test.go b/internal/infrastructure/rate_feed/worker_integration_test.go
+index 16847e49..9064dcc4 100644
+--- a/internal/infrastructure/rate_feed/worker_integration_test.go
++++ b/internal/infrastructure/rate_feed/worker_integration_test.go
+@@ -23,6 +23,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/integration_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
+@@ -523,3 +524,28 @@ func TestRateWorkerKeepsCachedQuotesWhenTheProviderThrottles(t *testing.T) {
+ 	require.False(t, state.NextRunAt.Before(before.Add(30*time.Minute)), state.NextRunAt)
+ 	require.False(t, state.NextRunAt.After(after.Add(30*time.Minute)), state.NextRunAt)
+ }
++
++func TestRateWorkerChecksAFreshPoolFromItsFirstAccount(t *testing.T) {
++	f := newRateWorkerFixture(t)
++	f.selectSource(t)
++	f.addMapping(t, "USDT", "tether")
++	pool := f.createPool(t, "first-key", "second-key")
++	// Only the second account is unusable: its credentials no longer decrypt.
++	_, err := f.db.Exec(f.ctx, `UPDATE cat_integration_accounts SET credentials_enc='\x00'::bytea WHERE id=$1`, pool.AccountIDs[1])
++	require.NoError(t, err)
++	stateRows := func() int {
++		var n int
++		require.NoError(t, f.db.QueryRow(f.ctx, `SELECT count(*) FROM sys_integration_pool_state WHERE pool_id=$1`, pool.ID).Scan(&n))
++		return n
++	}
++	require.Zero(t, stateRows(), "a fresh pool has no selection state")
++
++	runtime := integration_repo.NewRuntime(_feedCatalog)
++	require.NoError(t, runtime.Available(f.ctx, pool.ID, "default", integrations.CoinGeckoDemo))
++	require.Zero(t, stateRows(), "the check writes nothing")
++
++	work, err := f.worker.doFetch(f.ctx)
++	require.NoError(t, err)
++	require.Equal(t, 1, work)
++	require.Equal(t, []string{"first-key"}, f.transport.keys, "Select starts from the same first account")
++}
+diff --git a/internal/infrastructure/storage/postgres/integration_repo/runtime.go b/internal/infrastructure/storage/postgres/integration_repo/runtime.go
+index f0b1de71..f2648cf2 100644
+--- a/internal/infrastructure/storage/postgres/integration_repo/runtime.go
++++ b/internal/infrastructure/storage/postgres/integration_repo/runtime.go
+@@ -98,21 +98,29 @@ func (r *Runtime) Available(ctx context.Context, poolID id.ID, slot string, prov
+ 	if err != nil {
+ 		return err
+ 	}
+-	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+-	if _, err := loadPool(ctx, q, poolID, provider); err != nil {
+-		return err
+-	}
+-	var current *id.ID
+-	var pos int
+-	if err := q.QueryRow(ctx, `SELECT account_id,position FROM sys_integration_pool_state WHERE pool_id=$1`, poolID).Scan(&current, &pos); err != nil && err != pgx.ErrNoRows {
+-		return fmt.Errorf("read pool selection: %w", err)
+-	}
+-	candidates, err := loadCandidates(ctx, q, poolID, provider)
+-	if err != nil {
++	// One snapshot for the pool, its cursor and its accounts: a concurrent save
++	// that changes several of them is seen whole or not at all.
++	opts := postgres.DefaultTxOptions()
++	opts.IsolationLevel, opts.AccessMode = pgx.RepeatableRead, pgx.ReadOnly
++	tm := postgres.MustGetTxManager(ctx)
++	return tm.RunInTransactionWithOptions(ctx, opts, func(ctx context.Context) error {
++		q := tm.GetQuerier(ctx)
++		if _, err := loadPool(ctx, q, poolID, provider); err != nil {
++			return err
++		}
++		// Without a state row Select starts from the column default: no account, position -1.
++		var current *id.ID
++		pos := -1
++		if err := q.QueryRow(ctx, `SELECT account_id,position FROM sys_integration_pool_state WHERE pool_id=$1`, poolID).Scan(&current, &pos); err != nil && err != pgx.ErrNoRows {
++			return fmt.Errorf("read pool selection: %w", err)
++		}
++		candidates, err := loadCandidates(ctx, q, poolID, provider)
++		if err != nil {
++			return err
++		}
++		_, err = pick(definition, candidates, startIndex(candidates, current, pos), slot, r.Now(), nil)
+ 		return err
+-	}
+-	_, err = pick(definition, candidates, startIndex(candidates, current, pos), slot, r.Now(), nil)
+-	return err
++	})
+ }
+ 
+ func (r *Runtime) definition(provider integrations.Provider, slot string) (integrations.ProviderDefinition, string, error) {

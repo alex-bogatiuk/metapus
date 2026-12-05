@@ -1,0 +1,3032 @@
+diff --git a/.agents/skills/metapus-architecture/SKILL.md b/.agents/skills/metapus-architecture/SKILL.md
+index 2c4005ca..d9c51869 100644
+--- a/.agents/skills/metapus-architecture/SKILL.md
++++ b/.agents/skills/metapus-architecture/SKILL.md
+@@ -95,7 +95,7 @@ frontend/{components,lib,hooks,stores,types}   платформа; frontend/conf
+ | Конфигурация не пишет в `sys_event_log` и `sys_notifications`: аудит — `NewEventLogRepo().Write`, уведомления — `NewNotificationRepo().CreateBatch`, уже уведомлённые — `UsersNotifiedWith` | `TestConfigurationsUseThePlatformEventLogAndNotifications` |
+ | Конфигурация не читает `auth_*` платформы: email и имя — `postgres.UserCards(ctx, ids)` после своего запроса, администраторы — `postgres.ActiveAdminIDs` | `TestConfigurationsReadPlatformUsersThroughThePlatform` |
+ | Конфигурация не читает `cat_currencies`: ISO-коды — `postgres.CurrencyCodes(ctx, ids)` после своего запроса | `TestConfigurationsReadCurrenciesThroughThePlatform` |
+-| Конфигурация не трогает `cat_rate_sources`: источники с собственным ключом — `catalog_repo.RateSourcesWithOwnKey`, перенос ключа в пул — `catalog_repo.MoveRateSourceKeyToPool` | `TestConfigurationsUseThePlatformRateSources` |
++| Конфигурация не трогает `cat_rate_sources`: демо-источники — `SeedEnv.RateSources`, соответствия — `demoseed.MapRate`; источник и его пул аккаунтов выбирает администратор | `TestConfigurationsUseThePlatformRateSources` |
+ | Код и миграции платформы не называют таблиц конфигурации; тесты платформы не импортируют конфигурацию | `configuration_storage_test.go` |
+ | Каждая команда `cmd/` отнесена к платформе или конфигурации; платформенные не знают конфигураций | `configuration_commands_test.go` |
+ | `encoding/json` — только в фасаде `internal/core/json` | `TestEncodingJSONV1IsIsolatedToCompatibilityFacades` |
+diff --git a/.agents/skills/metapus-architecture/references/boundaries.md b/.agents/skills/metapus-architecture/references/boundaries.md
+index 577e0ce7..e3561009 100644
+--- a/.agents/skills/metapus-architecture/references/boundaries.md
++++ b/.agents/skills/metapus-architecture/references/boundaries.md
+@@ -89,7 +89,7 @@
+ - `TestConfigurationsUseThePlatformEventLogAndNotifications` — аудит пишет `postgres.NewEventLogRepo().Write(ctx, eventlog.Event{…})` в транзакции операции. Платформа сама добавляет trace и request ID, а пользователя берёт из контекста, если `UserID` пуст. Уведомления создаёт `postgres.NewNotificationRepo().CreateBatch`. Получателей строит конфигурация из своих таблиц, а уже уведомлённых по атрибуту события исключает `UsersNotifiedWith`.
+ - `TestConfigurationsReadPlatformUsersThroughThePlatform` — вместо `LEFT JOIN auth_users` конфигурация выбирает свои строки с ID пользователя, закрывает `rows`, затем вызывает `postgres.UserCards(ctx, ids)` и подставляет `Email`/`DisplayName`. Пропавший или помеченный на удаление пользователь карточки не имеет, как при старом `LEFT JOIN … deletion_mark = FALSE`. Сортировать или фильтровать по имени пользователя в SQL конфигурации нельзя; если это понадобится, нужен метод платформы.
+ - `TestConfigurationsReadCurrenciesThroughThePlatform` — вместо `LEFT JOIN cat_currencies` конфигурация выбирает свой `currency_id`, закрывает `rows` и подставляет коды из `postgres.CurrencyCodes(ctx, ids)`. Валюта с пометкой удаления код сохраняет, у пропавшей кода нет (пустая строка, как при старом `COALESCE(iso_code, '')`).
+-- `TestConfigurationsUseThePlatformRateSources` — источники курсов меняет платформа. `MoveRateSourceKeyToPool` проверяет пул по правилам формы справочника (только CoinGecko и только активный пул CoinGecko Demo), берёт блокировку конфигурации интеграций и возвращает Validation или NotFound, а не молча ничего не меняет.
++- `TestConfigurationsUseThePlatformRateSources` — источники курсов принадлежат платформе. Конфигурация получает демо-источники в `SeedEnv.RateSources` и заводит соответствия через `demoseed.MapRate`. Ключ CoinGecko живёт только в пуле аккаунтов интеграций, который администратор выбирает в карточке источника.
+ - `TestCryptoWorkerRuntimeDoesNotExecuteSQL` — пакет `crypto/infrastructure/crypto_worker` не импортирует `database/sql` и pgx: воркер держит таймеры, остановку и клиентов, а SQL — в репозиториях, реализующих порты `application/`.
+ - `configuration_commands_test.go` — каждая программа в `cmd/` есть в `configurationCommands` или `platformCommands` (новая команда без классификации — ошибка). Платформенные команды и их тесты не импортируют конфигурацию и не называют её таблиц. Команда конфигурации — однострочный `main`, вызывающий `launch.Server|Worker|Tenant|Seed(конфигурация, опции…)` из `pkg/sdk/launch`. `TestConfigurationCommandsUseThePublicLauncher` разрешает командам конфигураций из платформы только `pkg/sdk` и `extensions`; утилиты крипто, которые пока сами открывают пулы и секреты, перечислены в `knownConfigurationCommandPlatformImports` — из списка только удаляют.
+ - `TestEncodingJSONV1IsIsolatedToCompatibilityFacades` — JSON только через `internal/core/json` (`pkg/sdk/json`).
+diff --git a/configs/.env.example b/configs/.env.example
+index 9f7e05d4..6a6cce9d 100644
+--- a/configs/.env.example
++++ b/configs/.env.example
+@@ -84,9 +84,6 @@ CRYPTO_ADMIN_APPROVAL_SIGNING_PRIVATE_KEY=
+ CRYPTO_RISK_APPROVAL_SIGNING_PUBLIC_KEY=
+ CRYPTO_RISK_APPROVAL_SIGNING_PRIVATE_KEY=
+ 
+-# CoinGecko Demo key for the exchange-rate worker (never exposed to clients).
+-COINGECKO_DEMO_API_KEY=CG-ZMRA5d6zb9uh3vfT7mzc8Nqi
+-
+ # Internal HTML-to-PDF capability; leave unset to disable PDF (HTML/DOCX still work).
+ # Compose supplies http://pdf-renderer:8081 on the private PDF network.
+ PDF_RENDERER_URL=
+diff --git a/db/migrations/00004_platform.sql b/db/migrations/00004_platform.sql
+index 9cea1a57..7967ec6a 100644
+--- a/db/migrations/00004_platform.sql
++++ b/db/migrations/00004_platform.sql
+@@ -530,12 +530,9 @@ CREATE TABLE cat_rate_sources (
+     is_folder BOOLEAN      NOT NULL DEFAULT FALSE,
+ 
+     -- Rate source specific fields
+-    source_type    VARCHAR(50)  NOT NULL,            -- 'coingecko', 'binance', 'coinmarketcap', 'manual'
++    source_type    VARCHAR(50)  NOT NULL,            -- 'coingecko', 'manual'
+     base_url       VARCHAR(255),                     -- API base URL (e.g. 'https://api.coingecko.com/api/v3')
+     integration_pool_id UUID REFERENCES cat_integration_pools(id) ON DELETE RESTRICT,
+-    api_key        TEXT CHECK (api_key IS NULL OR (
+-        octet_length(api_key) BETWEEN 1 AND 512 AND api_key !~ '[[:cntrl:]]'
+-    )),                                             -- write-only provider credential managed in ERP
+     rate_limit_rpm INT          NOT NULL DEFAULT 100, -- requests per minute
+     priority       INT          NOT NULL DEFAULT 100, -- for fallback ordering (lower = higher priority)
+     is_active      BOOLEAN      NOT NULL DEFAULT TRUE
+@@ -545,7 +542,7 @@ CREATE INDEX idx_cat_rate_sources_name ON cat_rate_sources USING gin (name gin_t
+ CREATE INDEX idx_cat_rate_sources_txid ON cat_rate_sources (_txid) WHERE _deleted_at IS NULL;
+ CREATE INDEX idx_cat_rate_sources_active ON cat_rate_sources (priority) WHERE is_active = TRUE AND deletion_mark = FALSE;
+ CREATE INDEX idx_cat_rate_sources_name_id ON cat_rate_sources (name ASC, id ASC);
+-COMMENT ON TABLE cat_rate_sources IS 'Справочник Источники курсов — провайдеры курсов валют (CoinGecko, Binance, ручной ввод)';
++COMMENT ON TABLE cat_rate_sources IS 'Справочник Источники курсов — провайдеры курсов валют (CoinGecko, ручной ввод)';
+ 
+ -- Rate Source Mappings register (Регистр сведений «Соответствие валют источникам»)
+ CREATE TABLE reg_rate_source_mappings (
+diff --git a/docs/METADATA.md b/docs/METADATA.md
+index ee77e683..868cd76a 100644
+--- a/docs/METADATA.md
++++ b/docs/METADATA.md
+@@ -339,7 +339,6 @@ Metapus
+ | Тип источника | `SourceType` / `sourceType` | Перечисление `rate_source.SourceType` | — |
+ | API URL | `BaseURL` / `baseUrl` | Строка; допускает null в модели | — |
+ | Пул аккаунтов | `IntegrationPoolID` / `integrationPoolId` | Ссылка → Пулы аккаунтов интеграций; допускает null в модели | — |
+-| Ключ API | `APIKey` | Строка; допускает null в модели | Внутреннее поле; JSON скрыт; Только запись через специальный контракт |
+ | Лимит запросов/мин | `RateLimitRPM` / `rateLimitRpm` | Целое число | — |
+ | Приоритет | `Priority` / `priority` | Целое число | — |
+ | Активен | `IsActive` / `isActive` | Булево | — |
+@@ -1128,7 +1127,7 @@ Deferred constraints проверяют полный набор receipt/custody/
+ | `counterparty.LegalForm` | `individual`, `sole_trader`, `company`, `government` | [model.go](../internal/domain/catalogs/counterparty/model.go) |
+ | `merchant.KYBStatus` | `pending`, `approved`, `rejected` | [model.go](../internal/configuration/crypto/domain/catalogs/merchant/model.go) |
+ | `organization.TaxSystem` | `osno`, `usn_income`, `usn_income_expense`, `envd`, `patent` | [model.go](../internal/domain/catalogs/organization/model.go) |
+-| `rate_source.SourceType` | `coingecko`, `binance`, `coinmarketcap`, `manual` | [model.go](../internal/domain/catalogs/rate_source/model.go) |
++| `rate_source.SourceType` | `coingecko`, `manual` | [model.go](../internal/domain/catalogs/rate_source/model.go) |
+ | `token.TokenStandard` | `native`, `TRC-20`, `ERC-20`, `BEP-20`, `SPL`, `Jetton` | [model.go](../internal/configuration/crypto/domain/catalogs/token/model.go) |
+ | `wallet.AllocationMode` | `transient`, `persistent` | [model.go](../internal/configuration/crypto/domain/catalogs/wallet/model.go) |
+ | `wallet.ChainActivationStatus` | `unknown`, `activating`, `active`, `held`, `failed` | [model.go](../internal/configuration/crypto/domain/catalogs/wallet/model.go) |
+diff --git a/docs/operations/integration-accounts.md b/docs/operations/integration-accounts.md
+index 7874b24a..61740498 100644
+--- a/docs/operations/integration-accounts.md
++++ b/docs/operations/integration-accounts.md
+@@ -23,7 +23,7 @@
+ 
+ «Имя ключа» выбирает, какой именованный ключ выбранного аккаунта пула читает подключение. Имя задаёт профиль провайдера (Infura, dRPC и Chainstack по сети, GetBlock по роли, Alchemy — единственный ключ `default`): форма показывает его только для чтения, а сервер подставляет его вместо пустого значения или `default`. Форма аккаунта для таких провайдеров показывает поля ключей с подписями, а не имена: у Chainstack это необязательные «Токен TRON Nile» и «Токен Ethereum Sepolia» (нужен хотя бы один), у Alchemy — один «Ключ API Alchemy». Сервер отклоняет подключение, состав пула и замену ключей аккаунта, если в аккаунте с ключами нет имени, которое читает подключение этого пула. Аккаунты без ключей в этой проверке не участвуют. Если отсутствие ключа всё же обнаружено при работе, статус RPC показывает причину `pool_key_missing`. Несколько аккаунтов Alchemy дают один голос при проверке canonical/quorum.
+ 
+-Для сети выберите источник RPC `database`. При `file` продолжает действовать прежний `CRYPTO_CHAIN_CONFIG_FILE`. Переведённая в `database` сеть при ошибке не возвращается к файловым ключам. Связь с CoinGecko задаётся полем «Пул аккаунтов» существующего источника курсов; mappings и история котировок сохраняются.
++Для сети выберите источник RPC `database`. При `file` продолжает действовать прежний `CRYPTO_CHAIN_CONFIG_FILE`. Переведённая в `database` сеть при ошибке не возвращается к файловым ключам. Пул CoinGecko Demo выбирается в поле «Пул аккаунтов» в карточке источника курсов.
+ 
+ ### Alchemy: EVM и TRON
+ 
+@@ -178,12 +178,12 @@ DB RPC transport проверяет публичность всех DNS-адре
+ 
+ ## Перенос конфигурации из chains.json
+ 
+-Схема интеграций входит в миграции; существующие стенды пересоздаются с нуля, отдельного обновления схемы нет. Операторский инструмент `cmd/integration-config` переносит RPC и источники курсов из прежнего chains.json в БД. Он не меняет goose history, Meta-DB, финансовые документы, регистры или checkpoints.
++Схема интеграций входит в миграции; существующие стенды пересоздаются с нуля, отдельного обновления схемы нет. Операторский инструмент `cmd/integration-config` переносит конфигурацию RPC из прежнего chains.json в БД. Он не меняет goose history, Meta-DB, финансовые документы, регистры или checkpoints.
+ 
+ 1. Снимите штатный backup нужной tenant-БД и защищённые копии исходного chains.json и ключа шифрования. Убедитесь, что проверено восстановление backup.
+ 2. Настройте `DATABASE_URL_FILE` именно этой tenant-БД. У app, worker и монитора должен быть одинаковый существующий 32-байтовый `AUTOMATION_ENCRYPTION_KEY_FILE`, хранящийся вне БД. Его потеря делает credentials нечитаемыми. Не указывайте секреты в CLI-аргументах.
+-3. Разверните новый backend/worker/монитор и frontend обычной процедурой. На этом одноразовом шаге требуется штатный перезапуск. До импорта RPC и источники курсов продолжают использовать прежнюю конфигурацию.
+-4. Подготовьте JSON-сопоставление без значений ключей. Ключи берутся из старого chains.json/секретных файлов и старого реквизита CoinGecko. Все секретные подключения требуют явного сопоставления внешнему аккаунту, чтобы разные ключи одной подписки не превратились в независимые квоты.
++3. Разверните новый backend/worker/монитор и frontend обычной процедурой. На этом одноразовом шаге требуется штатный перезапуск. До импорта RPC продолжает использовать файловую конфигурацию.
++4. Подготовьте JSON-сопоставление без значений ключей. Ключи RPC берутся из chains.json и файлов секретов. Все секретные подключения требуют явного сопоставления внешнему аккаунту, чтобы разные ключи одной подписки не превратились в независимые квоты.
+ 
+ ```json
+ {
+@@ -192,23 +192,18 @@ DB RPC transport проверяет публичность всех DNS-адре
+     "name": "Alchemy A",
+     "poolCode": "ALCHEMY-SEPOLIA",
+     "slot": "default"
+-  },
+-  "rateSource:COINGECKO": {
+-    "externalAccountRef": "coingecko-account-a",
+-    "name": "CoinGecko A",
+-    "poolCode": "COINGECKO-DEMO"
+   }
+ }
+ ```
+ 
+-Имена сети, провайдера и источника замените их действительными кодами. Для нескольких ключей одного аккаунта используйте одинаковый `externalAccountRef` и разные слоты. Account/pool provider должен быть совместим со всеми привязками.
++Подставьте код сети, роль и идентификатор подключения из chains.json. Лишние сопоставления отклоняются до записи. Для нескольких ключей одного аккаунта используйте одинаковый `externalAccountRef` и разные слоты. Account/pool provider должен быть совместим со всеми привязками.
+ 
+ ```sh
+ go run ./cmd/integration-config --chains /secure/chains.json --mapping /secure/integration-mapping.json
+ go run ./cmd/integration-config --chains /secure/chains.json --mapping /secure/integration-mapping.json --apply
+ ```
+ 
+-Сухой прогон выполняет те же проверки и откатывает транзакцию. Вывод содержит только счётчики. Применение сохраняет исходные priorities, keep-alive, интервалы, роли и family settings. Ключи шифруются до записи. Старый CoinGecko api_key очищается одновременно с установкой ссылки на пул; поэтому импорт выполняется после обновления worker. Повторный импорт не создаёт дубликаты и не перезаписывает вручную заменённые ключи или состав пула; конфликт требует явного согласования.
++Сухой прогон выполняет те же проверки и откатывает транзакцию. Вывод содержит только счётчики. Применение сохраняет исходные priorities, keep-alive, интервалы, роли и family settings. Ключи шифруются до записи. Повторный импорт не создаёт дубликаты и не перезаписывает вручную заменённые ключи или состав пула; конфликт требует явного согласования.
+ 
+ Когда профиль провайдера начинает задавать имя ключа (так было с Alchemy), сохранённые аккаунты и подключения приводятся к нему той же командой:
+ 
+@@ -230,8 +225,6 @@ go run ./cmd/integration-config --chains /secure/chains.json --mapping /secure/i
+ 
+ ## Откат
+ 
+-После очистки legacy CoinGecko api_key предыдущий worker без подготовки запускать нельзя: он не знает пулов. Предпочтительный откат — исправление DB-настроек и повторное развёртывание совместимого binary.
+-
+ Явный возврат RPC сети в `file` использует только заранее проверенный актуальный файл. Он не должен обнулять сохранённые состояния квот или возвращать отозванный ключ. Наличие backup не доказывает действительность ключа у провайдера. Восстановление всей БД выполняется штатной процедурой с проверкой совместимости ledger/checkpoints; инструмент импорта не делает автоматический destructive rollback.
+ 
+ ## Проверки реализации
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 0b1255ec..e1ae5c40 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -17,6 +17,8 @@
+ - `posting.LineCounter`.
+ - Поле `SettlementMovements` и методы `AddSettlement` и `TotalCount` у `posting.MovementSet`. Движения всех регистров хранятся в `Extensions`.
+ - Метод `DeleteMovementsByRecorder` у `registers.BaseAccumulationRepo`.
++- `postgres/catalog_repo.RateSourceKey`, `RateSourcesWithOwnKey` и `MoveRateSourceKeyToPool`.
++- Поле `APIKey` у `registers/exchange_rate.Configuration`. Источник CoinGecko получает ключ из пула аккаунтов интеграций.
+ 
+ Все конфигурации репозитория объявляют SDK 4.0.0. Удаления вошли сразу в мажорную версию по дорелизному правилу, без периода `Deprecated`. [Версионирование SDK](README.md#версионирование)
+ 
+diff --git a/docs/sdk/README.md b/docs/sdk/README.md
+index af0b24d0..f4649afe 100644
+--- a/docs/sdk/README.md
++++ b/docs/sdk/README.md
+@@ -54,7 +54,6 @@
+ - **Журнал событий и уведомления — у платформы.** Запись аудита конфигурация делает через `postgres.NewEventLogRepo().Write` в своей транзакции, уведомления пользователям — через `postgres.NewNotificationRepo().CreateBatch`. Повторная доставка одного события исключает уже уведомлённых пользователей через `UsersNotifiedWith(ctx, ключ, значение)`: метод учитывает и прочитанные, и удалённые уведомления. Рабочий код конфигурации не называет `sys_event_log*` и `sys_notifications` (`TestConfigurationsUseThePlatformEventLogAndNotifications`).
+ - **Пользователи — у платформы.** Конфигурация хранит ID пользователей в своих строках (утвердивший, участник мерчанта), а email и имя получает через `postgres.UserCards(ctx, ids)`. `DisplayName` — это имя и фамилия, а если они пустые, то email. Пользователь с пометкой удаления карточки не имеет. Получателей-администраторов даёт `postgres.ActiveAdminIDs`. Карточки подставляются в Go после своего запроса; закройте строки запроса до вызова, если он идёт в той же транзакции. Рабочий код конфигурации не называет таблиц `auth_*` платформы (`TestConfigurationsReadPlatformUsersThroughThePlatform`).
+ - **Валюты — у платформы.** Конфигурация хранит ID валюты в своих строках (валюта токена), а ISO-код получает через `postgres.CurrencyCodes(ctx, ids)` после своего запроса. Код валюты с пометкой удаления по-прежнему виден: строки, которые на неё ссылаются, продолжают его показывать. Рабочий код конфигурации не называет `cat_currencies` (`TestConfigurationsReadCurrenciesThroughThePlatform`).
+-- **Источники курсов — у платформы.** Если конфигурация переносит собственный ключ источника курсов в пул интеграций (импорт CoinGecko), она получает такие источники через `catalog_repo.RateSourcesWithOwnKey(ctx, тип)`, а переносит ключ `catalog_repo.MoveRateSourceKeyToPool(ctx, источник, пул)`. Перенос подчиняется правилам формы справочника: пул принимает только источник CoinGecko, и только активный пул CoinGecko Demo. Ключ источника стирается, версия увеличивается. Рабочий код конфигурации не называет `cat_rate_sources` (`TestConfigurationsUseThePlatformRateSources`).
+ 
+ Типы — это алиасы платформенных, функции — одноимённые тонкие обёртки. Собственных типов у фасада нет, кроме ограничений для дженериков и тестового `sdktest.Tenant`. Это проверяет `internal/architecture` (`TestSDKIsAFacade`).
+ 
+diff --git a/docs/systems/exchange-rates-design.md b/docs/systems/exchange-rates-design.md
+index 3db35f32..386bd343 100644
+--- a/docs/systems/exchange-rates-design.md
++++ b/docs/systems/exchange-rates-design.md
+@@ -6,7 +6,7 @@
+ 
+ ## Назначение и границы
+ 
+-Подсистема оценивает криптовалютные остатки Portal и предоставляет ERP рабочее место «Деньги → Курсы валют». Котировка объясняет оценку на конкретный момент; она не задаёт условия исполнения платежа, инвойса или вывода.
++Подсистема оценивает криптовалютные остатки Portal и предоставляет ERP рабочее место «Справочники → Финансы и валюты → Курсы валют». Котировка объясняет оценку на конкретный момент; она не задаёт условия исполнения платежа, инвойса или вывода.
+ 
+ | Решение | Первая версия |
+ |---|---|
+@@ -15,9 +15,9 @@
+ | Получение | Каждые 300 секунд, пакеты до 250 уникальных внешних ID |
+ | Актуальность | Возраст от времени провайдера строго меньше 900 секунд |
+ | История | Неизменяемые наблюдения без автоматической очистки |
+-| Изменение настроек | Через ERP; ключ и новые соответствия подхватываются без рестарта |
++| Изменение настроек | Через ERP; замена ключа аккаунта и новые соответствия подхватываются без рестарта |
+ | Обновление списка | Только повторное чтение сохранённых данных |
+-| Схема | Исходные миграции для новой БД; для заполненных окружений — явный [операторский перенос интеграций](../operations/integration-accounts.md), без reset |
++| Схема | Исходные миграции платформы для новой tenant-БД |
+ 
+ ERP-принцип — периодический регистр сведений, доступный пользователям, и явное ограничение возраста курса. См. [1С: регистры сведений](https://1c-dn.com/library/tutorials/practical_developer_guide_understanding_information_registers/) и [ERPNext: допустимый возраст курса](https://docs.frappe.io/erpnext/exchange-rate-field-frozen).
+ 
+@@ -39,13 +39,13 @@ ERP-принцип — периодический регистр сведени
+ 
+ ## Настройки и загрузчик
+ 
+-`sys_settings.exchange_rates` и типизированная секция API `exchangeRates` содержат только `sourceId`. Seed записывает UUID созданного CoinGecko-источника, если выбор пуст. Переименование не меняет выбор.
++`sys_settings.exchange_rates` и типизированная секция API `exchangeRates` содержат только `sourceId`. Демо-сид (`SEED_DEMO_DATA=true`) записывает UUID созданного CoinGecko-источника, если выбор пуст. Переименование не меняет выбор.
+ 
+ Цикл запускается для каждого tenant независимо от наличия соответствий. Перед попыткой читает выбранный источник и актуальные соответствия. Для каждой группы уникальных CoinGecko ID выполняется запрос Demo `/simple/price` с `vs_currencies=usd`, `include_last_updated_at=true`, `precision=full`. Один внешний ID может обслуживать несколько явно настроенных соответствий.
+ 
+-В обычной конфигурации источник ссылается на пул аккаунтов CoinGecko Demo через `integration_pool_id`. Worker читает настройки источника перед попыткой и использует Integration Transport для подстановки ключа в `x-cg-demo-api-key`. Ключи хранятся в зашифрованных credentials. Legacy `cat_rate_sources.api_key` используется как fallback для источника без пула и очищается при импорте конфигурации в пул. `rateLimitRpm` ограничивает частоту запросов источника. Таймаут запроса — 15 секунд. HTTP выполняется вне транзакции. [Настройка пулов](../operations/integration-accounts.md)
++Для загрузки курсов источник ссылается на пул аккаунтов CoinGecko Demo через `integration_pool_id`. Worker читает настройки источника перед попыткой и использует Integration Transport для подстановки ключа в `x-cg-demo-api-key`. Ключи хранятся в зашифрованных реквизитах аккаунтов. `rateLimitRpm` ограничивает частоту запросов источника. Таймаут запроса — 15 секунд. HTTP выполняется вне транзакции. [Настройка пулов](../operations/integration-accounts.md)
+ 
+-Отсутствующая цена, неположительное или непредставимое число, отсутствие времени, время в будущем — ошибки пары. Ошибка отдельной пары не мешает сохранить остальные. Время получения фиксируется после чтения ответа. При отсутствии ключа состояние загрузки показывает проблему конфигурации, остальные задачи продолжаются.
++Отсутствующая цена, неположительное или непредставимое число, отсутствие времени, время в будущем — ошибки пары. Ошибка отдельной пары не мешает сохранить остальные. Время получения фиксируется после чтения ответа. Если у выбранного активного источника нет пула, наступившая попытка получает статус `failed` с проблемой `integration_pool_missing`. Пул проверяется в начале каждой попытки только чтением: проверка не сдвигает текущий аккаунт пула и не занимает пробный запрос восстанавливающегося аккаунта. Если в пуле нет годного аккаунта, попытка получает `failed` с диагностикой пула и отсрочкой до ближайшего восстановления, а котировки из 30-секундного кэша не засчитываются: кэш общий для всех тенантов процесса. Воркер продолжает остальные задачи.
+ 
+ ### Владение попыткой
+ 
+@@ -103,7 +103,7 @@ Seed выдаёт чтение регистра admin/accountant/manager/user, 
+ 
+ ## Интерфейс
+ 
+-ERP: `/finance/exchange-rates`, пункт в группе «Деньги», command palette и название вкладки. Фильтры и открытые панели отражаются в URL. Список показывает кратность, курс, источник, время провайдера и получения, состояние и причину. Детали доступны кнопками с клавиатуры и касанием. История показывает все сохранённые версии и позволяет открыть конкретную запись по ссылке.
++ERP: `/finance/exchange-rates`, пункт в группе «Финансы и валюты» раздела «Справочники», command palette и название вкладки. Фильтры и открытые панели отражаются в URL. Список показывает кратность, курс, источник, время провайдера и получения, состояние и причину. Детали доступны кнопками с клавиатуры и касанием. История показывает все сохранённые версии и позволяет открыть конкретную запись по ссылке.
+ 
+ Форма источника расширяет AutoForm редактором соответствий. Конфликт не стирает ввод; повторное сохранение явно применяет его к загруженной новой версии. Закрытие изменённого редактора требует подтверждения. Состояние загрузчика показано отдельно: ошибка последней попытки не делает свежий курс устаревшим.
+ 
+@@ -113,7 +113,7 @@ ERP: `/finance/exchange-rates`, пункт в группе «Деньги», com
+ 
+ - Домен: TTL 899/900, состояния и identity, дедупликация валют, точная кратность, малые цены, большие суммы, округление после агрегации, независимая полнота карточек.
+ - PostgreSQL: неизменяемость, версии и повторы, конкурентное владение, истечение lease, изменение соответствий, откат пакета, курсоры и изоляция снимка.
+-- Worker: локальный HTTP-сервер вместо CoinGecko, пакетирование, частичный/пустой/невалидный ответ, отсутствие ключа, 429 и timeout, добавление соответствия без рестарта.
++- Worker: тестовый HTTP-транспорт, пакетирование, частичный/пустой/невалидный ответ, отсутствие пула, 429 и таймаут, добавление соответствия без рестарта.
+ - API/UI: разрешённая роль без admin bypass, запрет настройки читателю, отсутствие секретов и чужих позиций Portal, конфликт формы, клавиатура, история, точность и истечение актуальности.
+ 
+ Обязательные команды: `go build ./...`, `golangci-lint run ./...`, `go test -short -race ./...`, целевые integration-тесты, `npx tsc --noEmit`, `npm run lint`, целевые Playwright-сценарии. Интеграция выполняется только на отдельной свежей БД.
+diff --git a/docs/systems/exchange-rates.md b/docs/systems/exchange-rates.md
+index 7cf9d3bb..077b89e6 100644
+--- a/docs/systems/exchange-rates.md
++++ b/docs/systems/exchange-rates.md
+@@ -11,12 +11,12 @@
+ 
+ ## Настройка на чистом окружении
+ 
+-1. Создайте **новую** tenant-БД и примените исходные миграции проекта. Для заполненной БД используйте [операторский перенос интеграций](../operations/integration-accounts.md); reset не нужен.
+-2. Выполните штатный seed. Он создаёт CoinGecko-источник и записывает его UUID в `exchangeRates.sourceId`, если источник ещё не выбран.
++1. Создайте tenant-БД и примените исходные миграции проекта.
++2. Создайте источник типа CoinGecko в «Справочники → Финансы и валюты → Источники курсов» или используйте источник, созданный сидом при `SEED_DEMO_DATA=true`.
+ 3. Администратор открывает «Настройки → Курсы валют» и выбирает источник CoinGecko. Валюта оценки — USD.
+-4. В «Справочники → Интеграции» создайте аккаунты CoinGecko Demo с постоянными ключами и упорядоченный пул. В «Деньги → Источники курсов» выберите этот пул, включите источник, установите `rateLimitRpm` и задайте соответствия, например USDT → `tether`, BTC → `bitcoin`, ETH → `ethereum`. Ключи шифруются в tenant-БД и не возвращаются в API. Используется Demo endpoint `https://api.coingecko.com/api/v3/simple/price` и заголовок `x-cg-demo-api-key`. Ротация аккаунтов сохраняет источник и происхождение курсов. Подробности — [эксплуатация интеграций](../operations/integration-accounts.md).
++4. В «Справочники → Интеграции» создайте аккаунты CoinGecko Demo с постоянными ключами и упорядоченный пул. В «Справочники → Финансы и валюты → Источники курсов» выберите этот пул, включите источник, установите `rateLimitRpm` и задайте соответствия, например USDT → `tether`, BTC → `bitcoin`, ETH → `ethereum`. Ключи шифруются в tenant-БД и не возвращаются в API. Используется Demo endpoint `https://api.coingecko.com/api/v3/simple/price` и заголовок `x-cg-demo-api-key`. Ротация аккаунтов сохраняет источник и происхождение курсов. Подробности — [эксплуатация интеграций](../operations/integration-accounts.md).
+ 5. Одна валюта Metapus может обслуживать токены в нескольких сетях.
+-6. Откройте «Деньги → Курсы валют». После следующего получения появятся курс, три времени, версия и история. Новое соответствие подхватывается без рестарта worker.
++6. Откройте «Справочники → Финансы и валюты → Курсы валют». После следующего получения появятся курс, три времени, версия и история. Новое соответствие подхватывается без рестарта worker.
+ 
+ Загрузка выполняется каждые 5 минут, актуальность — меньше 15 минут от timestamp CoinGecko. Эти параметры являются серверными константами. Лимит запросов применяется к одному источнику; при использовании одного Demo-ключа несколькими tenant учитывайте их суммарное потребление квоты провайдера.
+ 
+@@ -31,7 +31,8 @@
+ | Соответствие изменилось | Дождаться получения по новой версии; история старого ID сохранена |
+ | Источник/соответствие выключены | Активность нужных настроек |
+ | Курс устарел | Возраст timestamp провайдера; последняя успешная загрузка сама по себе не гарантирует свежесть |
+-| Не настроен ключ | Пул выбранного источника, активность аккаунтов и настроенные ключи |
++| Не выбран пул | Поле «Пул аккаунтов» в карточке источника CoinGecko (`integration_pool_missing`) |
++| Нет доступных аккаунтов интеграции | Активность аккаунтов, ключи и состояние квоты выбранного пула |
+ | HTTP 429 | `Retry-After` и квота ключа |
+ | Ошибка цены или времени | Диагностика пары; валидные пары того же ответа сохраняются |
+ 
+@@ -43,7 +44,7 @@
+ 
+ ## Проверка изолированного окружения
+ 
+-Используйте отдельный тестовый PostgreSQL. Для теста исходных миграций передайте DSN свежей БД через `METAPUS_TEST_MIGRATION_DSN`. Для целевых тестов передайте DSN кластера через `METAPUS_TEST_ADMIN_DSN`. Целевые тесты создают свои базы с помощью учётной записи с правом `CREATE DATABASE`, поэтому пакеты можно запускать параллельно. Тестовые базы сохраняются для диагностики до удаления контейнера. HTTP-ответы CoinGecko в тестах возвращает локальный `httptest.Server`.
++Используйте отдельный тестовый PostgreSQL. Для теста исходных миграций передайте DSN свежей БД через `METAPUS_TEST_MIGRATION_DSN`. Для целевых тестов передайте DSN кластера через `METAPUS_TEST_ADMIN_DSN`. Целевые тесты создают свои базы с помощью учётной записи с правом `CREATE DATABASE`, поэтому пакеты можно запускать параллельно. Тестовые базы сохраняются для диагностики до удаления контейнера. Модульные тесты фетчера используют `httptest.Server`. Тесты воркера пропускают запросы через профиль CoinGecko и записывающий HTTP-транспорт.
+ 
+ ```powershell
+ go test -tags integration ./internal/infrastructure/storage/postgres/migration -run TestRunAllFreshCryptoLifecycleSchema -count=1
+diff --git a/frontend/components/exchange-rates/rate-source-form.tsx b/frontend/components/exchange-rates/rate-source-form.tsx
+index 3c00c35e..971c1c0e 100644
+--- a/frontend/components/exchange-rates/rate-source-form.tsx
++++ b/frontend/components/exchange-rates/rate-source-form.tsx
+@@ -50,7 +50,7 @@ export default function RateSourceForm({ id, entityName }: EntityFormProps) {
+       entityName={entityName}
+       entityType="catalog"
+       routePrefix="rate-sources"
+-      hiddenFields={["baseUrl", "priority", "apiKey"]}
++      hiddenFields={["baseUrl", "priority"]}
+       readOnly={!canWrite}
+       appendContent={
+         <div className="space-y-4">
+diff --git a/frontend/lib/generated/http-contract-routes.ts b/frontend/lib/generated/http-contract-routes.ts
+index 440521cb..82dc79ac 100644
+--- a/frontend/lib/generated/http-contract-routes.ts
++++ b/frontend/lib/generated/http-contract-routes.ts
+@@ -191,8 +191,8 @@ export const httpRoutes = [
+   { scope: "api", method: "GET", path: "/catalog/rate-sources/tree", request: null, requestFields: null, response: Wire.RateSourceTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/rate-sources", request: null, requestFields: null, response: Wire.RateSourceCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/rate-sources/:id", request: null, requestFields: null, response: Wire.RateSourceResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/rate-sources", request: Wire.CreateRateSourceRequestSchema, requestFields: ["integrationPoolId", "code", "name", "sourceType", "rateLimitRpm", "apiKey", "isActive", "parentId", "isFolder", "attributes"], response: Wire.RateSourceResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "PUT", path: "/catalog/rate-sources/:id", request: Wire.UpdateRateSourceRequestSchema, requestFields: ["integrationPoolId", "code", "name", "sourceType", "rateLimitRpm", "apiKey", "isActive", "parentId", "isFolder", "attributes", "version"], response: Wire.RateSourceResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/rate-sources", request: Wire.CreateRateSourceRequestSchema, requestFields: ["integrationPoolId", "code", "name", "sourceType", "rateLimitRpm", "isActive", "parentId", "isFolder", "attributes"], response: Wire.RateSourceResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/catalog/rate-sources/:id", request: Wire.UpdateRateSourceRequestSchema, requestFields: ["integrationPoolId", "code", "name", "sourceType", "rateLimitRpm", "isActive", "parentId", "isFolder", "attributes", "version"], response: Wire.RateSourceResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/rate-sources/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/rate-sources/:id/deletion-mark", request: Wire.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.SuccessResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/rate-sources/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index 00ae7862..5fbeed33 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -550,12 +550,11 @@ export const CreatePolicyRuleRequestSchema: z.ZodType<Wire.CreatePolicyRuleReque
+ }))
+ 
+ export const CreateRateSourceRequestSchema: z.ZodType<Wire.CreateRateSourceRequest> = z.lazy(() => z.strictObject({
+-  "integrationPoolId": z.string().nullable().optional(),
++  "integrationPoolId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+   "code": z.string().optional(),
+   "name": z.string(),
+   "sourceType": z.string(),
+   "rateLimitRpm": z.number().int().optional(),
+-  "apiKey": z.string().nullable().optional(),
+   "isActive": z.boolean().optional(),
+   "parentId": z.string().nullable().optional(),
+   "isFolder": z.boolean().optional(),
+@@ -1713,7 +1712,6 @@ export const RateSourceResponseSchema: z.ZodType<Wire.RateSourceResponse> = z.la
+   "sourceType": z.string(),
+   "baseUrl": z.string().optional(),
+   "rateLimitRpm": z.number().int(),
+-  "apiKeyConfigured": z.boolean(),
+   "priority": z.number().int(),
+   "isActive": z.boolean(),
+   "parentId": z.string().optional(),
+@@ -2213,12 +2211,11 @@ export const UpdateRateMappingRequestSchema: z.ZodType<Wire.UpdateRateMappingReq
+ }))
+ 
+ export const UpdateRateSourceRequestSchema: z.ZodType<Wire.UpdateRateSourceRequest> = z.lazy(() => z.strictObject({
+-  "integrationPoolId": z.string().nullable().optional(),
++  "integrationPoolId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+   "code": z.string().optional(),
+   "name": z.string(),
+   "sourceType": z.string(),
+   "rateLimitRpm": z.number().int().optional(),
+-  "apiKey": z.string().nullable().optional(),
+   "isActive": z.boolean().optional(),
+   "parentId": z.string().nullable().optional(),
+   "isFolder": z.boolean().optional(),
+diff --git a/frontend/lib/navigation.ts b/frontend/lib/navigation.ts
+index a9f798ab..aa3755ed 100644
+--- a/frontend/lib/navigation.ts
++++ b/frontend/lib/navigation.ts
+@@ -158,7 +158,7 @@ const platformNavigation: Navigation = {
+     { id: "nav:organizations", label: "Организации", url: "/catalogs/organizations", keywords: "организации фирмы organization", section: "navigate" },
+     { id: "nav:currencies", label: "Валюты", url: "/catalogs/currencies", keywords: "валюты currency", section: "navigate" },
+     { id: "nav:contracts", label: "Договоры", url: "/catalogs/contracts", keywords: "договоры contract", section: "navigate" },
+-    { id: "nav:rate-sources", label: "Источники курсов", url: "/catalogs/rate-sources", keywords: "источники курсов rate sources coingecko binance", section: "navigate" },
++    { id: "nav:rate-sources", label: "Источники курсов", url: "/catalogs/rate-sources", keywords: "источники курсов rate sources coingecko", section: "navigate" },
+ 
+     // Create (quick actions)
+     { id: "create:counterparty", label: "Создать контрагента", url: "/catalogs/counterparties/new", icon: Plus, keywords: "создать новый контрагент", section: "create" },
+diff --git a/frontend/lib/settings-registry.ts b/frontend/lib/settings-registry.ts
+index 6076ffdd..18fbcc89 100644
+--- a/frontend/lib/settings-registry.ts
++++ b/frontend/lib/settings-registry.ts
+@@ -138,7 +138,7 @@ export const settingsSections: SettingSectionDef[] = [
+           {
+             key: "sourceId",
+             label: "Источник CoinGecko",
+-            description: "Получение каждые 5 минут, актуальность 15 минут. Ключ задаётся в карточке источника курсов.",
++            description: "Получение каждые 5 минут, актуальность 15 минут. Выберите пул аккаунтов CoinGecko Demo в карточке источника.",
+             type: "reference",
+             apiEndpoint: "/catalog/rate-sources",
+           },
+diff --git a/frontend/tests/exchange-rates.spec.ts b/frontend/tests/exchange-rates.spec.ts
+index a1591ffe..86c1a3ae 100644
+--- a/frontend/tests/exchange-rates.spec.ts
++++ b/frontend/tests/exchange-rates.spec.ts
+@@ -1,3 +1,4 @@
++import { defaultSystemSettings } from "../types/settings"
+ import type { JsonObject } from "@/lib/json-value"
+ import { expect, test, type Page, type Route } from "@playwright/test"
+ import {
+@@ -226,7 +227,7 @@ test("mapping version conflict keeps input and close asks to discard", async ({
+     const common = commonAPIResponse(path, admin)
+     if (common !== undefined) return json(route, common)
+     if (path.endsWith(`/rate-sources/${source.id}`))
+-      return json(route, { ...source, version: 1, rateLimitRpm: 30, isActive: true, apiKeyConfigured: false, priority: 0, isFolder: false, deletionMark: false })
++      return json(route, { ...source, version: 1, rateLimitRpm: 30, isActive: true, priority: 0, isFolder: false, deletionMark: false })
+     if (path.endsWith("/mappings"))
+       return json(route, {
+         baseCurrency: usd,
+@@ -271,7 +272,7 @@ test("mapping version conflict keeps input and close asks to discard", async ({
+   await expect(page.getByLabel("CoinGecko ID", { exact: true })).toHaveValue("usd-coin")
+ })
+ 
+-test("rate source binds an integration pool without displaying legacy API keys", async ({ page }) => {
++test("rate source saves an account pool without an API key field", async ({ page }) => {
+   const admin = { ...erpUser, isAdmin: true }
+   await installSession(page, admin)
+   let savedBody: JsonObject | null = null
+@@ -287,7 +288,6 @@ test("rate source binds an integration pool without displaying legacy API keys",
+       { name: "baseUrl", type: "string", label: "Базовый URL" },
+       { name: "priority", type: "integer", label: "Приоритет" },
+       { name: "rateLimitRpm", type: "integer", label: "Лимит запросов/мин" },
+-      { name: "apiKey", type: "string", label: "Ключ API", writeOnly: true, listHidden: true },
+       { name: "integrationPoolId", type: "reference", label: "Пул аккаунтов", referenceType: "integration_pool" },
+       { name: "isActive", type: "boolean", label: "Активен" }
+     ]
+@@ -297,7 +297,6 @@ test("rate source binds an integration pool without displaying legacy API keys",
+     baseUrl: "https://api.coingecko.com/api/v3",
+     priority: 100,
+     rateLimitRpm: 30,
+-    apiKeyConfigured: true,
+     isActive: true,
+     isFolder: false,
+     deletionMark: false,
+@@ -351,6 +350,22 @@ test("rate source binds an integration pool without displaying legacy API keys",
+   expect(savedBody).not.toHaveProperty("priority")
+ })
+ 
++test("exchange rate settings direct administrators to the CoinGecko account pool", async ({ page }) => {
++  const admin = { ...erpUser, isAdmin: true }
++  await installSession(page, admin)
++  await page.route("**/api/v1/**", (route) => {
++    const path = new URL(route.request().url()).pathname
++    if (path === "/api/v1/settings") return json(route, defaultSystemSettings())
++    const common = commonAPIResponse(path, admin)
++    return json(route, common ?? { items: [] })
++  })
++
++  await page.goto("/settings")
++  await page.getByRole("navigation", { name: "Модули" }).getByRole("button", { name: /Курсы валют/ }).click()
++  await expect(page.getByText("Выберите пул аккаунтов CoinGecko Demo в карточке источника.", { exact: false })).toBeVisible()
++  await expect(page.getByText("Ключ задаётся в карточке источника курсов.", { exact: false })).toHaveCount(0)
++})
++
+ for (const [field, nextValue] of [["policyVersion", "2"], ["tenantId", "another-tenant"], ["sessionId", ids.wallet]] as const) {
+   test(`SWR discards cached permissions for the same user after ${field} changes`, async ({ page, context }) => {
+     await ratesRoutes(page, ["register:exchange_rate:read"])
+diff --git a/frontend/tests/token-currency.spec.ts b/frontend/tests/token-currency.spec.ts
+index a728f177..5baaab90 100644
+--- a/frontend/tests/token-currency.spec.ts
++++ b/frontend/tests/token-currency.spec.ts
+@@ -14,7 +14,7 @@ const editableToken = {
+   contractAddress: "0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9",
+   symbol: "PYUSD", decimalPlaces: 6, tokenStandard: "ERC-20", isActive: true,
+   sweepThreshold: "1000000", sweepMaxAgeHours: 1, sweepRetainAmount: "0",
+-  isFolder: false, attributes: { note: "Preserve custom attributes" },
++  attributes: { note: "Preserve custom attributes" },
+ }
+ const tokenMetadata = {
+   key: "token", name: "Token", type: "catalog", routePrefix: "tokens",
+@@ -50,25 +50,25 @@ test("catalog payload preserves cleared values, large amount strings and write-o
+   expect(buildCatalogFormPayload(fields, { ...draft, apiKey: "" }, false)).toEqual({ ...expected, apiKey: "" })
+ })
+ 
+-test("catalog payload excludes form-specific hidden requisites", () => {
++test("rate source save excludes a stale draft key and hidden requisites", () => {
+   const fields = [
+     { name: "name" },
+     { name: "baseUrl" },
+     { name: "priority" },
+-    { name: "apiKey" },
++    { name: "integrationPoolId" },
+   ]
+   const draft = {
+     name: "CoinGecko",
+     baseUrl: "https://api.coingecko.com/api/v3",
+     priority: 100,
+     apiKey: "rotated-demo-key",
+-    apiKeyConfigured: true,
++    integrationPoolId: null,
+     version: 4,
+   }
+ 
+   expect(buildCatalogFormPayload(fields, draft, false, ["baseUrl", "priority"])).toEqual({
+     name: "CoinGecko",
+-    apiKey: "rotated-demo-key",
++    integrationPoolId: null,
+     version: 4,
+   })
+ })
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index 30008cc8..08c06ca9 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -551,7 +551,6 @@ export type CreateRateSourceRequest = {
+   "name": string
+   "sourceType": string
+   "rateLimitRpm"?: number
+-  "apiKey"?: string | null
+   "isActive"?: boolean
+   "parentId"?: string | null
+   "isFolder"?: boolean
+@@ -1709,7 +1708,6 @@ export type RateSourceResponse = {
+   "sourceType": string
+   "baseUrl"?: string
+   "rateLimitRpm": number
+-  "apiKeyConfigured": boolean
+   "priority": number
+   "isActive": boolean
+   "parentId"?: string
+@@ -2214,7 +2212,6 @@ export type UpdateRateSourceRequest = {
+   "name": string
+   "sourceType": string
+   "rateLimitRpm"?: number
+-  "apiKey"?: string | null
+   "isActive"?: boolean
+   "parentId"?: string | null
+   "isFolder"?: boolean
+diff --git a/internal/architecture/sdk_boundary_test.go b/internal/architecture/sdk_boundary_test.go
+index 453336b2..7a000a8e 100644
+--- a/internal/architecture/sdk_boundary_test.go
++++ b/internal/architecture/sdk_boundary_test.go
+@@ -235,7 +235,7 @@ func TestConfigurationsReadCurrenciesThroughThePlatform(t *testing.T) {
+ func TestConfigurationsUseThePlatformRateSources(t *testing.T) {
+ 	t.Parallel()
+ 	requireConfigurationsDoNotName(t, `cat_rate_sources`,
+-		"read and move rate source keys through pkg/sdk/postgres/catalog_repo (RateSourcesWithOwnKey, MoveRateSourceKeyToPool)")
++		"use demo sources from SeedEnv.RateSources and add mappings through demoseed.MapRate; administrators select the source and its pool")
+ }
+ 
+ // requireConfigurationsDoNotName fails for every string literal in the
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import.go
+index c09ee42d..6853e98a 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import.go
+@@ -5,8 +5,6 @@ import (
+ 	"crypto/sha256"
+ 	"errors"
+ 	"fmt"
+-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/cryptointegrations"
+-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto/cryptoprofiles"
+ 	"sort"
+ 	"strings"
+ 	"time"
+@@ -14,8 +12,10 @@ import (
+ 	"github.com/jackc/pgx/v5"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/cryptointegrations"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/rpcconfig"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/chainconfig"
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto/cryptoprofiles"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
+@@ -24,9 +24,8 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/catalog_repo"
+ )
+ 
+-// ImportBinding contains no secrets. Endpoint keys are NETWORK/role/providerId;
+-// exchange-rate keys are rateSource:CODE. ExternalAccountRef is explicit because
+-// separate API keys need not represent separate external quota accounts.
++// ImportBinding contains no secrets. Endpoint keys are NETWORK/role/providerId.
++// ExternalAccountRef identifies the quota account, which may have several API keys.
+ type ImportBinding struct {
+ 	ExternalAccountRef   string     `json:"externalAccountRef"`
+ 	CredentialsExpiresAt *time.Time `json:"credentialsExpiresAt"`
+@@ -38,7 +37,6 @@ type ImportReport struct {
+ 	Accounts          int `json:"accounts"`
+ 	Pools             int `json:"pools"`
+ 	Endpoints         int `json:"endpoints"`
+-	RateSources       int `json:"rateSources"`
+ 	ActivatedNetworks int `json:"activatedNetworks"`
+ }
+ type importedEndpoint struct {
+@@ -60,6 +58,7 @@ func ImportConfiguration(ctx context.Context, cfg *chainconfig.File, bindings ma
+ 	accounts := map[string]*importedAccount{}
+ 	poolMembers := map[string][]string{}
+ 	poolProvider := map[string]integrations.Provider{}
++	usedBindings := make(map[string]struct{}, len(bindings))
+ 	// profileSlot is the key name fixed by the provider profile, if any.
+ 	add := func(target string, provider integrations.Provider, secret, profileSlot string) (string, string, error) {
+ 		b, ok := bindings[target]
+@@ -111,6 +110,7 @@ func ImportConfiguration(ctx context.Context, cfg *chainconfig.File, bindings ma
+ 		if !found {
+ 			poolMembers[b.PoolCode] = append(poolMembers[b.PoolCode], code)
+ 		}
++		usedBindings[target] = struct{}{}
+ 		return b.PoolCode, b.Slot, nil
+ 	}
+ 	var endpoints []importedEndpoint
+@@ -169,24 +169,17 @@ func ImportConfiguration(ctx context.Context, cfg *chainconfig.File, bindings ma
+ 			}
+ 		}
+ 	}
+-	type source struct {
+-		uid                 id.ID
+-		code, key, poolCode string
+-	}
+-	var sources []source
+-	ownKeys, err := catalog_repo.RateSourcesWithOwnKey(ctx, "coingecko")
+-	if err != nil {
+-		return report, err
+-	}
+-	for _, own := range ownKeys {
+-		sources = append(sources, source{uid: own.ID, code: own.Code, key: own.APIKey})
+-	}
+-	for i := range sources {
+-		sources[i].poolCode, _, err = add("rateSource:"+sources[i].code, integrations.CoinGeckoDemo, sources[i].key, "")
+-		if err != nil {
+-			return report, err
++	if len(usedBindings) != len(bindings) {
++		unused := make([]string, 0, len(bindings)-len(usedBindings))
++		for target := range bindings {
++			if _, used := usedBindings[target]; !used {
++				unused = append(unused, target)
++			}
+ 		}
++		sort.Strings(unused)
++		return report, fmt.Errorf("unused RPC mappings: %s", strings.Join(unused, ", "))
+ 	}
++	var err error
+ 	ar, pr, er := NewIntegrationAccountRepo(), NewIntegrationPoolRepo(), NewCryptoRPCEndpointRepo()
+ 	accountIDs := map[string]id.ID{}
+ 	accountCodes := make([]string, 0, len(accounts))
+@@ -331,12 +324,6 @@ func ImportConfiguration(ctx context.Context, cfg *chainconfig.File, bindings ma
+ 			report.ActivatedNetworks += int(tag.RowsAffected())
+ 		}
+ 	}
+-	for _, s := range sources {
+-		if err = catalog_repo.MoveRateSourceKeyToPool(ctx, s.uid, poolIDs[s.poolCode]); err != nil {
+-			return report, err
+-		}
+-		report.RateSources++
+-	}
+ 	return report, nil
+ }
+ func isMissing(err error) bool { return errors.Is(err, pgx.ErrNoRows) || apperror.IsNotFound(err) }
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import_integration_test.go
+index df1c09ca..4a23bb02 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import_integration_test.go
+@@ -5,61 +5,65 @@ package crypto_integration_repo
+ import (
+ 	"context"
+ 	"errors"
+-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/cryptointegrations"
+ 	"testing"
+ 
++	"github.com/jackc/pgx/v5/pgxpool"
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/chainconfig"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/integration_repo"
+ )
+ 
++func rpcImportInput(t *testing.T, ctx context.Context, db *pgxpool.Pool) (id.ID, *chainconfig.File, map[string]ImportBinding) {
++	t.Helper()
++	var networkID id.ID
++	var code string
++	require.NoError(t, db.QueryRow(ctx, `SELECT id,code FROM cat_blockchain_networks WHERE chain_family='evm' AND rpc_config_source='file' ORDER BY code LIMIT 1`).Scan(&networkID, &code))
++	cfg := &chainconfig.File{Networks: map[string]chainconfig.Network{
++		code: {Roles: map[chainconfig.Role][]chainconfig.Endpoint{
++			chainconfig.RoleRPC: {
++				{ProviderID: "alchemy", URL: "https://eth-sepolia.g.alchemy.com/v2/import-test-key"},
++				{ProviderID: "publicnode", URL: "https://ethereum-sepolia-rpc.publicnode.com", Priority: 20},
++			},
++		}},
++	}}
++	bindings := map[string]ImportBinding{
++		code + "/rpc/alchemy": {ExternalAccountRef: "alchemy-account-a", Name: "Alchemy A", PoolCode: "ALCHEMY"},
++	}
++	return networkID, cfg, bindings
++}
++
+ func TestImportIsAtomicAndRepeatable(t *testing.T) {
+ 	t.Setenv("AUTOMATION_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
+ 	ctx, db := fixtureDB(t)
+ 	tm := postgres.MustGetTxManager(ctx)
+-	sourceID, currencyID, baseID, quoteID := id.New(), id.New(), id.New(), id.New()
+-	_, err := db.Exec(ctx, `INSERT INTO cat_rate_sources(id,code,name,source_type,api_key) VALUES($1,'LEGACY-CG','Legacy CoinGecko','coingecko','legacy-cg-key')`, sourceID)
+-	require.NoError(t, err)
+-	_, err = db.Exec(ctx, `INSERT INTO cat_currencies(id,code,name,iso_code,symbol) VALUES($1,'TEST-A','A','TSA','A'),($2,'TEST-B','B','TSB','B')`, currencyID, baseID)
+-	require.NoError(t, err)
+-	_, err = db.Exec(ctx, `INSERT INTO reg_rate_source_mappings(currency_id,base_currency_id,rate_source_id,external_id) VALUES($1,$2,$3,'test-coin')`, currencyID, baseID, sourceID)
+-	require.NoError(t, err)
+-	_, err = db.Exec(ctx, `INSERT INTO reg_exchange_rates(id,currency_id,base_currency_id,rate_source_id,rate,provider_updated_at,received_at,version,mapping_version,feed_attempt_id) VALUES($1,$2,$3,$4,1.25,NOW(),NOW(),1,1,$5)`, quoteID, currencyID, baseID, sourceID, id.New())
+-	require.NoError(t, err)
+-
+-	var networkID id.ID
+-	var code string
+-	require.NoError(t, db.QueryRow(ctx, `SELECT id,code FROM cat_blockchain_networks WHERE chain_family='evm' LIMIT 1`).Scan(&networkID, &code))
+-	cfg := &chainconfig.File{Networks: map[string]chainconfig.Network{code: {Roles: map[chainconfig.Role][]chainconfig.Endpoint{chainconfig.RoleRPC: {{ProviderID: "alchemy", URL: "https://eth-sepolia.g.alchemy.com/v2/import-test-key"}, {ProviderID: "publicnode", URL: "https://ethereum-sepolia-rpc.publicnode.com", Priority: 20}}}}}}
+-	bindings := map[string]ImportBinding{code + "/rpc/alchemy": {ExternalAccountRef: "alchemy-account-a", Name: "Alchemy A", PoolCode: "ALCHEMY"}, "rateSource:LEGACY-CG": {ExternalAccountRef: "cg-a", Name: "CoinGecko A", PoolCode: "CG-POOL"}}
++	networkID, cfg, bindings := rpcImportInput(t, ctx, db)
+ 	rollback := errors.New("dry-run")
+-	err = tm.RunInTransaction(ctx, func(ctx context.Context) error {
+-		r, e := ImportConfiguration(ctx, cfg, bindings, true)
+-		if e != nil {
+-			return e
+-		}
+-		require.Equal(t, 2, r.Accounts)
+-		require.Equal(t, 1, r.RateSources)
+-		require.Equal(t, 2, r.Endpoints)
++	want := ImportReport{Accounts: 1, Pools: 1, Endpoints: 2, ActivatedNetworks: 1}
++	err := tm.RunInTransaction(ctx, func(ctx context.Context) error {
++		report, err := ImportConfiguration(ctx, cfg, bindings, true)
++		require.NoError(t, err)
++		require.Equal(t, want, report)
+ 		return rollback
+ 	})
+ 	require.ErrorIs(t, err, rollback)
+-	var accounts int
+-	require.NoError(t, db.QueryRow(ctx, `SELECT count(*) FROM cat_integration_accounts`).Scan(&accounts))
+-	require.Zero(t, accounts, "a rolled back import leaves no accounts")
++	assertRPCImportMadeNoChanges(t, ctx, db, networkID)
+ 	require.NoError(t, tm.RunInTransaction(ctx, func(ctx context.Context) error {
+-		_, e := ImportConfiguration(ctx, cfg, bindings, true)
+-		return e
++		report, err := ImportConfiguration(ctx, cfg, bindings, true)
++		require.NoError(t, err)
++		require.Equal(t, want, report)
++		encoded, err := json.Marshal(report)
++		require.NoError(t, err)
++		require.JSONEq(t, `{"accounts":1,"pools":1,"endpoints":2,"activatedNetworks":1}`, string(encoded))
++		return nil
+ 	}))
+ 	require.NoError(t, tm.RunInTransaction(ctx, func(ctx context.Context) error {
+-		r, e := ImportConfiguration(ctx, cfg, bindings, true)
+-		require.Equal(t, ImportReport{}, r)
+-		return e
++		report, err := ImportConfiguration(ctx, cfg, bindings, true)
++		require.Equal(t, ImportReport{}, report)
++		return err
+ 	}))
+ 	var storedURL, source string
+ 	require.NoError(t, db.QueryRow(ctx, `SELECT url FROM sys_crypto_rpc_endpoints WHERE network_id=$1 AND provider_id='alchemy'`, networkID).Scan(&storedURL))
+@@ -69,18 +73,54 @@ func TestImportIsAtomicAndRepeatable(t *testing.T) {
+ 	loaded, err := LoadRPCNetwork(ctx, crypto.NetworkRef{ID: networkID}, chainconfig.Network{})
+ 	require.NoError(t, err)
+ 	require.Len(t, loaded.Endpoints(chainconfig.RoleRPC), 2)
+-	var poolID *id.ID
+-	var legacyKey *string
+-	var unchanged int
+-	require.NoError(t, db.QueryRow(ctx, `SELECT integration_pool_id,api_key FROM cat_rate_sources WHERE id=$1`, sourceID).Scan(&poolID, &legacyKey))
+-	require.NotNil(t, poolID)
+-	require.Nil(t, legacyKey)
+-	selected, err := integration_repo.NewRuntime(cryptointegrations.Catalog()).Select(ctx, *poolID, "default", integrations.CoinGeckoDemo)
+-	require.NoError(t, err)
+-	require.Equal(t, "legacy-cg-key", selected.Key)
+-	require.NoError(t, db.QueryRow(ctx, `SELECT count(*) FROM reg_rate_source_mappings WHERE currency_id=$1 AND base_currency_id=$2 AND rate_source_id=$3 AND version=1`, currencyID, baseID, sourceID).Scan(&unchanged))
+-	require.Equal(t, 1, unchanged)
+-	require.NoError(t, db.QueryRow(ctx, `SELECT count(*) FROM reg_exchange_rates WHERE id=$1 AND rate_source_id=$2 AND rate=1.25 AND version=1`, quoteID, sourceID).Scan(&unchanged))
+-	require.Equal(t, 1, unchanged)
++}
++
++func TestImportRejectsUnusedBindings(t *testing.T) {
++	t.Setenv("AUTOMATION_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
++	ctx, db := fixtureDB(t)
++	tm := postgres.MustGetTxManager(ctx)
++	networkID, cfg, bindings := rpcImportInput(t, ctx, db)
++	var code string
++	for networkCode := range cfg.Networks {
++		code = networkCode
++	}
++	tests := []struct {
++		name string
++		give string
++	}{
++		{name: "unknown target", give: "rateSource:X"},
++		{name: "mistyped RPC target", give: code + "/rpc/alchmey"},
++		{name: "keyless RPC target", give: code + "/rpc/publicnode"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			bindings[tt.give] = ImportBinding{ExternalAccountRef: "unused-account", PoolCode: "UNUSED"}
++			defer delete(bindings, tt.give)
++			require.NoError(t, tm.RunInTransaction(ctx, func(ctx context.Context) error {
++				report, err := ImportConfiguration(ctx, cfg, bindings, true)
++				require.EqualError(t, err, "unused RPC mappings: "+tt.give)
++				require.Equal(t, ImportReport{}, report)
++				// Commit the transaction so an accidental write cannot be hidden by rollback.
++				return nil
++			}))
++			assertRPCImportMadeNoChanges(t, ctx, db, networkID)
++		})
++	}
++}
+ 
++func assertRPCImportMadeNoChanges(t *testing.T, ctx context.Context, db *pgxpool.Pool, networkID id.ID) {
++	t.Helper()
++	var accounts, pools, endpoints, settings int
++	var source string
++	require.NoError(t, db.QueryRow(ctx, `SELECT
++		(SELECT count(*) FROM cat_integration_accounts),
++		(SELECT count(*) FROM cat_integration_pools),
++		(SELECT count(*) FROM sys_crypto_rpc_endpoints),
++		(SELECT count(*) FROM sys_crypto_rpc_network_settings),
++		rpc_config_source FROM cat_blockchain_networks WHERE id=$1`, networkID).Scan(&accounts, &pools, &endpoints, &settings, &source))
++	require.Zero(t, accounts)
++	require.Zero(t, pools)
++	require.Zero(t, endpoints)
++	require.Zero(t, settings)
++	require.Equal(t, "file", source)
+ }
+diff --git a/internal/domain/catalogs/rate_source/model.go b/internal/domain/catalogs/rate_source/model.go
+index dada8d19..6af20420 100644
+--- a/internal/domain/catalogs/rate_source/model.go
++++ b/internal/domain/catalogs/rate_source/model.go
+@@ -1,10 +1,9 @@
+ // Package rate_source provides the RateSource catalog.
+-// RateSources represent exchange rate providers (CoinGecko, Binance, manual entry, etc.).
++// RateSources represent exchange rate providers (CoinGecko or manual entry).
+ package rate_source
+ 
+ import (
+ 	"context"
+-	"strings"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+@@ -20,7 +19,7 @@ type SourceType string
+ type RateSource struct {
+ 	entity.Catalog
+ 
+-	// SourceType identifies the provider integration (e.g. "coingecko", "binance", "manual").
++	// SourceType identifies the provider integration ("coingecko" or "manual").
+ 	SourceType SourceType `db:"source_type" json:"sourceType" meta:"label:Тип источника"`
+ 
+ 	// BaseURL is the API base URL for the provider.
+@@ -28,10 +27,6 @@ type RateSource struct {
+ 
+ 	IntegrationPoolID *id.ID `db:"integration_pool_id" json:"integrationPoolId,omitempty" meta:"label:Пул аккаунтов,ref:integration_pool"`
+ 
+-	// APIKey is a provider credential stored as a catalog requisite. The stored
+-	// value is never serialized; metadata exposes only a write-only form field.
+-	APIKey *string `db:"api_key" json:"-" meta:"name:apiKey,label:Ключ API,writeOnly:true,list:false"`
+-
+ 	// RateLimitRPM is the maximum number of requests per minute.
+ 	RateLimitRPM int `db:"rate_limit_rpm" json:"rateLimitRpm" meta:"label:Лимит запросов/мин"`
+ 
+@@ -53,17 +48,6 @@ func NewRateSource(code, name, sourceType string) *RateSource {
+ 	}
+ }
+ 
+-// SetAPIKey normalizes an explicitly supplied credential. An empty value clears
+-// the requisite; omission is handled by the DTO and leaves the current value.
+-func (rs *RateSource) SetAPIKey(value string) {
+-	value = strings.TrimSpace(value)
+-	if value == "" {
+-		rs.APIKey = nil
+-		return
+-	}
+-	rs.APIKey = &value
+-}
+-
+ // Validate implements entity.Validatable.
+ func (rs *RateSource) Validate(ctx context.Context) error {
+ 	if err := rs.Catalog.Validate(ctx); err != nil {
+@@ -85,13 +69,6 @@ func (rs *RateSource) Validate(ctx context.Context) error {
+ 			WithDetail("field", "priority")
+ 	}
+ 
+-	if rs.APIKey != nil {
+-		if len(*rs.APIKey) > 512 || strings.ContainsAny(*rs.APIKey, "\r\n") {
+-			return apperror.NewValidation("API key must be at most 512 bytes and contain no line breaks").
+-				WithDetail("field", "apiKey")
+-		}
+-	}
+-
+ 	return nil
+ }
+ 
+diff --git a/internal/domain/catalogs/rate_source/model_test.go b/internal/domain/catalogs/rate_source/model_test.go
+deleted file mode 100644
+index f7a5e7cc..00000000
+--- a/internal/domain/catalogs/rate_source/model_test.go
++++ /dev/null
+@@ -1,33 +0,0 @@
+-package rate_source
+-
+-import (
+-	"context"
+-	"strings"
+-	"testing"
+-)
+-
+-func TestRateSourceAPIKeyValidation(t *testing.T) {
+-	rs := NewRateSource("CG", "CoinGecko", "coingecko")
+-	rs.SetAPIKey("  demo-key  ")
+-	if rs.APIKey == nil || *rs.APIKey != "demo-key" {
+-		t.Fatalf("normalized api key = %v", rs.APIKey)
+-	}
+-	if err := rs.Validate(context.Background()); err != nil {
+-		t.Fatalf("valid api key rejected: %v", err)
+-	}
+-
+-	rs.SetAPIKey("line\nbreak")
+-	if err := rs.Validate(context.Background()); err == nil {
+-		t.Fatal("api key with a line break must be rejected")
+-	}
+-
+-	rs.SetAPIKey(strings.Repeat("a", 513))
+-	if err := rs.Validate(context.Background()); err == nil {
+-		t.Fatal("api key over 512 bytes must be rejected")
+-	}
+-
+-	rs.SetAPIKey("   ")
+-	if rs.APIKey != nil {
+-		t.Fatal("blank api key must clear the requisite")
+-	}
+-}
+diff --git a/internal/domain/integrations/providers.go b/internal/domain/integrations/providers.go
+index 9f14641a..13204ee5 100644
+--- a/internal/domain/integrations/providers.go
++++ b/internal/domain/integrations/providers.go
+@@ -57,8 +57,8 @@ type CredentialURLImport struct {
+ }
+ 
+ // ProviderDefinition is the shared contract for validation, metadata and UI.
+-// Existing identifiers remain stable, including legacy profiles whose consumers
+-// have not yet moved to the integration account mechanism.
++// Telegram and SMTP appear in the provider catalog. Automation stores their
++// credentials.
+ type ProviderDefinition struct {
+ 	ID                          Provider
+ 	Label                       string
+diff --git a/internal/domain/registers/exchange_rate/model.go b/internal/domain/registers/exchange_rate/model.go
+index d80a5831..9d4e3082 100644
+--- a/internal/domain/registers/exchange_rate/model.go
++++ b/internal/domain/registers/exchange_rate/model.go
+@@ -101,7 +101,6 @@ type Configuration struct {
+ 	SourceVersion     int         `json:"-"`
+ 	SettingsVersion   int         `json:"-"`
+ 	RateLimitRPM      int         `json:"-"`
+-	APIKey            string      `json:"-"`
+ }
+ 
+ type Candidate struct {
+diff --git a/internal/infrastructure/http/v1/dto/rate_source.go b/internal/infrastructure/http/v1/dto/rate_source.go
+index 5f696853..4b5b69e6 100644
+--- a/internal/infrastructure/http/v1/dto/rate_source.go
++++ b/internal/infrastructure/http/v1/dto/rate_source.go
+@@ -3,22 +3,22 @@ package dto
+ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/rate_source"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
+ )
+ 
+ // --- Request DTOs ---
+ 
+ // CreateRateSourceRequest is the request body for creating a rate source.
+ type CreateRateSourceRequest struct {
+-	IntegrationPoolID *string           `json:"integrationPoolId"`
+-	Code              string            `json:"code"`
+-	Name              string            `json:"name" binding:"required"`
+-	SourceType        string            `json:"sourceType" binding:"required"`
+-	RateLimitRPM      int               `json:"rateLimitRpm"`
+-	APIKey            *string           `json:"apiKey"`
+-	IsActive          bool              `json:"isActive"`
+-	ParentID          *string           `json:"parentId"`
+-	IsFolder          bool              `json:"isFolder"`
+-	Attributes        entity.Attributes `json:"attributes"`
++	IntegrationPoolID httpvalue.OptionalID `json:"integrationPoolId"`
++	Code              string               `json:"code"`
++	Name              string               `json:"name" binding:"required"`
++	SourceType        string               `json:"sourceType" binding:"required"`
++	RateLimitRPM      int                  `json:"rateLimitRpm"`
++	IsActive          bool                 `json:"isActive"`
++	ParentID          *string              `json:"parentId"`
++	IsFolder          bool                 `json:"isFolder"`
++	Attributes        entity.Attributes    `json:"attributes"`
+ }
+ 
+ // ToEntity converts DTO to domain entity.
+@@ -27,10 +27,7 @@ func (r *CreateRateSourceRequest) ToEntity() *rate_source.RateSource {
+ 	if r.RateLimitRPM > 0 {
+ 		rs.RateLimitRPM = r.RateLimitRPM
+ 	}
+-	if r.APIKey != nil {
+-		rs.SetAPIKey(*r.APIKey)
+-	}
+-	rs.IntegrationPoolID = StringPtrToIDPtr(r.IntegrationPoolID)
++	rs.IntegrationPoolID = r.IntegrationPoolID.Value
+ 	rs.IsActive = r.IsActive
+ 	rs.ParentID = StringPtrToIDPtr(r.ParentID)
+ 	rs.IsFolder = r.IsFolder
+@@ -40,18 +37,16 @@ func (r *CreateRateSourceRequest) ToEntity() *rate_source.RateSource {
+ 
+ // UpdateRateSourceRequest is the request body for updating a rate source.
+ type UpdateRateSourceRequest struct {
+-	IntegrationPoolID *string `json:"integrationPoolId"`
+-	Code              string  `json:"code"`
+-	Name              string  `json:"name" binding:"required"`
+-	SourceType        string  `json:"sourceType" binding:"required"`
+-	RateLimitRPM      int     `json:"rateLimitRpm"`
+-	// APIKey is write-only. nil means "leave unchanged"; an empty string clears it.
+-	APIKey     *string           `json:"apiKey"`
+-	IsActive   bool              `json:"isActive"`
+-	ParentID   *string           `json:"parentId"`
+-	IsFolder   bool              `json:"isFolder"`
+-	Attributes entity.Attributes `json:"attributes"`
+-	Version    int               `json:"version" binding:"required"`
++	IntegrationPoolID httpvalue.OptionalID `json:"integrationPoolId"`
++	Code              string               `json:"code"`
++	Name              string               `json:"name" binding:"required"`
++	SourceType        string               `json:"sourceType" binding:"required"`
++	RateLimitRPM      int                  `json:"rateLimitRpm"`
++	IsActive          bool                 `json:"isActive"`
++	ParentID          *string              `json:"parentId"`
++	IsFolder          bool                 `json:"isFolder"`
++	Attributes        entity.Attributes    `json:"attributes"`
++	Version           int                  `json:"version" binding:"required"`
+ }
+ 
+ // ApplyTo applies update DTO to existing entity.
+@@ -60,11 +55,8 @@ func (r *UpdateRateSourceRequest) ApplyTo(rs *rate_source.RateSource) {
+ 	rs.Name = r.Name
+ 	rs.SourceType = rate_source.SourceType(r.SourceType)
+ 	rs.RateLimitRPM = r.RateLimitRPM
+-	if r.APIKey != nil {
+-		rs.SetAPIKey(*r.APIKey)
+-	}
+-	if r.IntegrationPoolID != nil {
+-		rs.IntegrationPoolID = StringPtrToIDPtr(r.IntegrationPoolID)
++	if r.IntegrationPoolID.Set {
++		rs.IntegrationPoolID = r.IntegrationPoolID.Value
+ 	}
+ 	rs.IsActive = r.IsActive
+ 	rs.ParentID = StringPtrToIDPtr(r.ParentID)
+@@ -84,7 +76,6 @@ type RateSourceResponse struct {
+ 	SourceType        string            `json:"sourceType"`
+ 	BaseURL           *string           `json:"baseUrl,omitempty"`
+ 	RateLimitRPM      int               `json:"rateLimitRpm"`
+-	APIKeyConfigured  bool              `json:"apiKeyConfigured"`
+ 	Priority          int               `json:"priority"`
+ 	IsActive          bool              `json:"isActive"`
+ 	ParentID          *string           `json:"parentId,omitempty"`
+@@ -104,7 +95,6 @@ func FromRateSource(rs *rate_source.RateSource) *RateSourceResponse {
+ 		SourceType:        string(rs.SourceType),
+ 		BaseURL:           rs.BaseURL,
+ 		RateLimitRPM:      rs.RateLimitRPM,
+-		APIKeyConfigured:  rs.APIKey != nil,
+ 		Priority:          rs.Priority,
+ 		IsActive:          rs.IsActive,
+ 		ParentID:          IDToStringPtr(rs.ParentID),
+diff --git a/internal/infrastructure/http/v1/dto/rate_source_test.go b/internal/infrastructure/http/v1/dto/rate_source_test.go
+deleted file mode 100644
+index 303df944..00000000
+--- a/internal/infrastructure/http/v1/dto/rate_source_test.go
++++ /dev/null
+@@ -1,40 +0,0 @@
+-package dto
+-
+-import (
+-	"strings"
+-	"testing"
+-
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
+-	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/rate_source"
+-)
+-
+-func TestRateSourceAPIKeyIsWriteOnly(t *testing.T) {
+-	rs := rate_source.NewRateSource("CG", "CoinGecko", "coingecko")
+-	rs.SetAPIKey("stored-demo-key")
+-
+-	raw, err := json.Marshal(FromRateSource(rs))
+-	if err != nil {
+-		t.Fatalf("marshal response: %v", err)
+-	}
+-	if strings.Contains(string(raw), "stored-demo-key") || strings.Contains(string(raw), `"apiKey"`) {
+-		t.Fatalf("response exposed api key: %s", raw)
+-	}
+-	if !strings.Contains(string(raw), `"apiKeyConfigured":true`) {
+-		t.Fatalf("response omitted configured marker: %s", raw)
+-	}
+-
+-	(&UpdateRateSourceRequest{APIKey: nil}).ApplyTo(rs)
+-	if rs.APIKey == nil || *rs.APIKey != "stored-demo-key" {
+-		t.Fatal("omitted apiKey must preserve the stored value")
+-	}
+-	replacement := "replacement"
+-	(&UpdateRateSourceRequest{APIKey: &replacement}).ApplyTo(rs)
+-	if rs.APIKey == nil || *rs.APIKey != replacement {
+-		t.Fatal("supplied apiKey must replace the stored value")
+-	}
+-	empty := ""
+-	(&UpdateRateSourceRequest{APIKey: &empty}).ApplyTo(rs)
+-	if rs.APIKey != nil {
+-		t.Fatal("empty apiKey must clear the stored value")
+-	}
+-}
+diff --git a/internal/infrastructure/rate_feed/coingecko.go b/internal/infrastructure/rate_feed/coingecko.go
+index b6711341..c2ec43ef 100644
+--- a/internal/infrastructure/rate_feed/coingecko.go
++++ b/internal/infrastructure/rate_feed/coingecko.go
+@@ -2,6 +2,7 @@ package rate_feed
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"fmt"
+ 	"io"
+ 	"net/http"
+@@ -15,7 +16,9 @@ import (
+ 	"github.com/shopspring/decimal"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
+ 	er "github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
++	integrationhttp "github.com/alex-bogatiuk/metapus/internal/infrastructure/integrations"
+ )
+ 
+ const (
+@@ -44,6 +47,8 @@ type CoinGeckoFetcher struct {
+ 	cache   *coinQuoteCache
+ }
+ 
++var errPoolUnavailable = errors.New("пул аккаунтов CoinGecko отсутствует или недоступен")
++
+ func NewCoinGeckoFetcher() *CoinGeckoFetcher {
+ 	return &CoinGeckoFetcher{
+ 		client:  &http.Client{Timeout: _httpTimeout},
+@@ -53,13 +58,8 @@ func NewCoinGeckoFetcher() *CoinGeckoFetcher {
+ 	}
+ }
+ 
+-func (f *CoinGeckoFetcher) FetchRates(ctx context.Context, mappings []er.Mapping, rpm int, apiKey string) er.FetchResult {
++func (f *CoinGeckoFetcher) FetchRates(ctx context.Context, mappings []er.Mapping, rpm int) er.FetchResult {
+ 	result := er.FetchResult{Observations: make([]er.Observation, 0, len(mappings)), Problems: []er.Problem{}, Requested: len(mappings)}
+-	apiKey = strings.TrimSpace(apiKey)
+-	if apiKey == "" {
+-		result.Problems = append(result.Problems, er.Problem{Code: "api_key_missing", Message: "В источнике CoinGecko не настроен ключ API"})
+-		return result
+-	}
+ 	lookup := make(map[string][]er.Mapping, len(mappings))
+ 	for _, m := range mappings {
+ 		lookup[m.ExternalID] = append(lookup[m.ExternalID], m)
+@@ -99,7 +99,7 @@ func (f *CoinGeckoFetcher) FetchRates(ctx context.Context, mappings []er.Mapping
+ 			break
+ 		}
+ 		batch := ids[start:min(start+_maxBatch, len(ids))]
+-		raw, received, retry, err := f.fetchBatch(ctx, batch, apiKey)
++		raw, received, retry, err := f.fetchBatch(ctx, batch)
+ 		next = time.Now().Add(time.Minute / time.Duration(max(1, rpm)))
+ 		if retry != nil {
+ 			result.RetryAt = retry
+@@ -176,7 +176,7 @@ func waitUntil(ctx context.Context, at time.Time) bool {
+ 		return true
+ 	}
+ }
+-func (f *CoinGeckoFetcher) fetchBatch(ctx context.Context, ids []string, apiKey string) (map[string]json.RawMessage, time.Time, *time.Time, error) {
++func (f *CoinGeckoFetcher) fetchBatch(ctx context.Context, ids []string) (map[string]json.RawMessage, time.Time, *time.Time, error) {
+ 	u, err := url.Parse(f.baseURL + "/simple/price")
+ 	if err != nil {
+ 		return nil, time.Time{}, nil, fmt.Errorf("некорректный адрес провайдера")
+@@ -192,9 +192,11 @@ func (f *CoinGeckoFetcher) fetchBatch(ctx context.Context, ids []string, apiKey
+ 		return nil, time.Time{}, nil, fmt.Errorf("не удалось создать запрос провайдера")
+ 	}
+ 	req.Header.Set("Accept", "application/json")
+-	req.Header.Set("x-cg-demo-api-key", apiKey)
+ 	resp, err := f.client.Do(req)
+ 	if err != nil {
++		if retry, reason, ok := f.poolFailure(err); ok {
++			return nil, time.Time{}, retry, reason
++		}
+ 		return nil, time.Time{}, nil, fmt.Errorf("не удалось получить ответ CoinGecko")
+ 	}
+ 	defer func() { _ = resp.Body.Close() }()
+@@ -224,3 +226,39 @@ func (f *CoinGeckoFetcher) fetchBatch(ctx context.Context, ids []string, apiKey
+ 	}
+ 	return raw, received, nil, nil
+ }
++
++// PoolUnavailable fails every pair of an attempt whose pool has no usable
++// account. The shared cache is not consulted: its quotes were paid for by other
++// pools and count only for a source that could make the request itself.
++func (f *CoinGeckoFetcher) PoolUnavailable(mappings []er.Mapping, err error) er.FetchResult {
++	retry, reason, ok := f.poolFailure(err)
++	if !ok {
++		reason = errPoolUnavailable
++	}
++	result := er.FetchResult{Observations: []er.Observation{}, Problems: []er.Problem{}, Requested: len(mappings), RetryAt: retry}
++	for _, m := range mappings {
++		cid := m.Currency.ID
++		result.Problems = append(result.Problems, er.Problem{CurrencyID: &cid, Code: "provider_error", Message: reason.Error()})
++	}
++	if len(mappings) == 0 {
++		result.Problems = append(result.Problems, er.Problem{Code: "provider_error", Message: reason.Error()})
++	}
++	return result
++}
++
++// poolFailure recognises a failure to obtain an account of the source's pool:
++// no request reached CoinGecko, so the message names the pool, not the provider.
++func (f *CoinGeckoFetcher) poolFailure(err error) (*time.Time, error, bool) {
++	var unavailable *integrations.PoolUnavailableError
++	if errors.As(err, &unavailable) {
++		var retry *time.Time
++		if unavailable.RetryAt.After(f.now()) {
++			retry = &unavailable.RetryAt
++		}
++		return retry, unavailable.Unwrap(), true
++	}
++	if errors.Is(err, integrationhttp.ErrUnavailable) {
++		return nil, errPoolUnavailable, true
++	}
++	return nil, nil, false
++}
+diff --git a/internal/infrastructure/rate_feed/coingecko_test.go b/internal/infrastructure/rate_feed/coingecko_test.go
+index 66e5f588..cbcd908d 100644
+--- a/internal/infrastructure/rate_feed/coingecko_test.go
++++ b/internal/infrastructure/rate_feed/coingecko_test.go
+@@ -3,24 +3,31 @@ package rate_feed
+ import (
+ 	"context"
+ 	"fmt"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	er "github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
+-	"github.com/stretchr/testify/require"
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"strings"
+ 	"sync/atomic"
+ 	"testing"
+ 	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
++	er "github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
++	integrationhttp "github.com/alex-bogatiuk/metapus/internal/infrastructure/integrations"
+ )
+ 
+ func mapping(coin string) er.Mapping {
+ 	return er.Mapping{Currency: er.CurrencyRef{ID: id.New()}, ExternalID: coin, IsActive: true, Version: 1}
+ }
+-func TestCoinGeckoExactPartialResponse(t *testing.T) {
++func TestCoinGeckoFetcherLeavesAuthorizationToTheTransport(t *testing.T) {
+ 	at := time.Now().UTC().Truncate(time.Second)
+ 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+-		if r.Header.Get("x-cg-demo-api-key") != "local-test" || r.URL.Query().Get("precision") != "full" || r.URL.Query().Get("include_last_updated_at") != "true" || r.URL.Query().Get("vs_currencies") != "usd" {
++		if len(r.Header.Values("x-cg-demo-api-key")) != 0 {
++			t.Error("fetcher sent an authorization header without the integration transport")
++		}
++		if r.URL.Query().Get("precision") != "full" || r.URL.Query().Get("include_last_updated_at") != "true" || r.URL.Query().Get("vs_currencies") != "usd" {
+ 			t.Error("invalid provider contract")
+ 		}
+ 		_, _ = fmt.Fprintf(w, `{"ok":{"usd":0.123456789123456789,"last_updated_at":%d},"future":{"usd":1,"last_updated_at":%d},"tiny":{"usd":0.0000000000000000001,"last_updated_at":%d},"nostamp":{"usd":1},"zero":{"usd":0,"last_updated_at":%d}}`, at.Unix(), at.Add(time.Hour).Unix(), at.Unix(), at.Unix())
+@@ -28,7 +35,7 @@ func TestCoinGeckoExactPartialResponse(t *testing.T) {
+ 	defer server.Close()
+ 	f := NewCoinGeckoFetcher()
+ 	f.baseURL = server.URL
+-	result := f.FetchRates(context.Background(), []er.Mapping{mapping("ok"), mapping("ok"), mapping("future"), mapping("tiny"), mapping("nostamp"), mapping("zero"), mapping("absent")}, 1000, "local-test")
++	result := f.FetchRates(context.Background(), []er.Mapping{mapping("ok"), mapping("ok"), mapping("future"), mapping("tiny"), mapping("nostamp"), mapping("zero"), mapping("absent")}, 1000)
+ 	require.Equal(t, 7, result.Requested)
+ 	require.Len(t, result.Observations, 2)
+ 	require.Len(t, result.Problems, 5)
+@@ -52,31 +59,28 @@ func TestCoinGeckoBatchLimitAndFanout(t *testing.T) {
+ 		mappings = append(mappings, mapping(fmt.Sprintf("coin-%d", i)))
+ 	}
+ 	mappings = append(mappings, mappings[0])
+-	result := f.FetchRates(context.Background(), mappings, 60000, "test")
++	result := f.FetchRates(context.Background(), mappings, 60000)
+ 	require.Equal(t, int32(2), calls.Load())
+ 	require.Equal(t, 252, result.Requested)
+ 	require.Empty(t, result.Observations)
+ 	require.Len(t, result.Problems, 252)
+ }
+-func TestCoinGeckoRetryTimeoutAndConfiguration(t *testing.T) {
+-	f := NewCoinGeckoFetcher()
+-	result := f.FetchRates(context.Background(), []er.Mapping{mapping("tether")}, 30, "")
+-	require.Equal(t, "api_key_missing", result.Problems[0].Code)
++func TestCoinGeckoRetryAndTimeout(t *testing.T) {
+ 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 		w.Header().Set("Retry-After", "1800")
+ 		w.WriteHeader(429)
+ 	}))
+ 	defer server.Close()
+-	f = NewCoinGeckoFetcher()
++	f := NewCoinGeckoFetcher()
+ 	f.baseURL = server.URL
+-	result = f.FetchRates(context.Background(), []er.Mapping{mapping("tether")}, 30, "test")
++	result := f.FetchRates(context.Background(), []er.Mapping{mapping("tether")}, 30)
+ 	require.NotNil(t, result.RetryAt)
+ 	require.True(t, result.RetryAt.After(time.Now().Add(29*time.Minute)))
+ 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+ 	defer slow.Close()
+ 	f.baseURL = slow.URL
+ 	f.client.Timeout = 20 * time.Millisecond
+-	result = f.FetchRates(context.Background(), []er.Mapping{mapping("tether")}, 30, "test")
++	result = f.FetchRates(context.Background(), []er.Mapping{mapping("tether")}, 30)
+ 	require.Empty(t, result.Observations)
+ 	require.Len(t, result.Problems, 1)
+ 	require.Equal(t, 15*time.Second, NewCoinGeckoFetcher().client.Timeout)
+@@ -104,25 +108,60 @@ func TestCoinGeckoQuoteCacheAcrossTenants(t *testing.T) {
+ 	f.now = func() time.Time { return now }
+ 
+ 	// Tenant 1 fetches bitcoin + tether -> 1 HTTP call
+-	res1 := f.FetchRates(context.Background(), []er.Mapping{mapping("bitcoin"), mapping("tether")}, 1000, "key-1")
++	res1 := f.FetchRates(context.Background(), []er.Mapping{mapping("bitcoin"), mapping("tether")}, 1000)
+ 	require.Equal(t, int32(1), calls.Load())
+ 	require.Len(t, res1.Observations, 2)
+ 
+ 	// Tenant 2 fetches bitcoin + tether within TTL -> 0 additional HTTP calls
+ 	now = now.Add(10 * time.Second)
+-	res2 := f.FetchRates(context.Background(), []er.Mapping{mapping("bitcoin"), mapping("tether")}, 1000, "key-2")
++	res2 := f.FetchRates(context.Background(), []er.Mapping{mapping("bitcoin"), mapping("tether")}, 1000)
+ 	require.Equal(t, int32(1), calls.Load())
+ 	require.Len(t, res2.Observations, 2)
+ 
+ 	// Tenant 3 fetches bitcoin + ethereum within TTL -> only ethereum hits HTTP
+-	res3 := f.FetchRates(context.Background(), []er.Mapping{mapping("bitcoin"), mapping("ethereum")}, 1000, "key-3")
++	res3 := f.FetchRates(context.Background(), []er.Mapping{mapping("bitcoin"), mapping("ethereum")}, 1000)
+ 	require.Equal(t, int32(2), calls.Load())
+ 	require.Len(t, res3.Observations, 2)
+ 
+ 	// After TTL expires, bitcoin is fetched again
+ 	now = now.Add(31 * time.Second)
+-	res4 := f.FetchRates(context.Background(), []er.Mapping{mapping("bitcoin")}, 1000, "key-1")
++	res4 := f.FetchRates(context.Background(), []er.Mapping{mapping("bitcoin")}, 1000)
+ 	require.Equal(t, int32(3), calls.Load())
+ 	require.Len(t, res4.Observations, 1)
+ 	require.Equal(t, "66000", res4.Observations[0].Rate.String())
+ }
++
++func TestCoinGeckoNamesThePoolWhenNoRequestLeft(t *testing.T) {
++	now := time.Now().UTC()
++	retryAt := now.Add(time.Hour)
++	for _, tt := range []struct {
++		name      string
++		give      error
++		wantRetry *time.Time
++		wantText  string
++	}{
++		{name: "exhausted accounts", give: &integrations.PoolUnavailableError{Reason: integrations.Exhausted, RetryAt: retryAt}, wantRetry: &retryAt, wantText: "Нет доступных аккаунтов интеграции"},
++		{name: "past retry time", give: &integrations.PoolUnavailableError{RetryAt: now.Add(-time.Minute)}, wantText: "Нет доступных аккаунтов интеграции"},
++		{name: "disabled pool behind the transport", give: fmt.Errorf("transport: %w", fmt.Errorf("%w: account selection failed", integrationhttp.ErrUnavailable)), wantText: errPoolUnavailable.Error()},
++		{name: "disabled pool before the request", give: fmt.Errorf("Пул интеграции отсутствует или отключён"), wantText: errPoolUnavailable.Error()},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			f := NewCoinGeckoFetcher()
++			f.now = func() time.Time { return now }
++			m := mapping("tether")
++			result := f.PoolUnavailable([]er.Mapping{m}, tt.give)
++			require.Empty(t, result.Observations)
++			require.Equal(t, 1, result.Requested)
++			require.Equal(t, tt.wantRetry, result.RetryAt)
++			require.Len(t, result.Problems, 1)
++			require.Equal(t, &m.Currency.ID, result.Problems[0].CurrencyID)
++			require.Equal(t, "provider_error", result.Problems[0].Code)
++			require.Contains(t, result.Problems[0].Message, tt.wantText)
++		})
++	}
++	t.Run("no mappings", func(t *testing.T) {
++		result := NewCoinGeckoFetcher().PoolUnavailable(nil, &integrations.PoolUnavailableError{})
++		require.Len(t, result.Problems, 1)
++		require.Nil(t, result.Problems[0].CurrencyID)
++	})
++}
+diff --git a/internal/infrastructure/rate_feed/worker.go b/internal/infrastructure/rate_feed/worker.go
+index 8cc75a96..7ff17237 100644
+--- a/internal/infrastructure/rate_feed/worker.go
++++ b/internal/infrastructure/rate_feed/worker.go
+@@ -3,6 +3,7 @@ package rate_feed
+ import (
+ 	"context"
+ 	"fmt"
++	"net/http"
+ 	"time"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+@@ -12,11 +13,10 @@ import (
+ 	integrationhttp "github.com/alex-bogatiuk/metapus/internal/infrastructure/integrations"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/integration_repo"
+ 	"github.com/alex-bogatiuk/metapus/pkg/logger"
+-	"net/http"
+ )
+ 
+-// feedCatalog holds the platform providers; the feed reads only CoinGecko pools.
+-var feedCatalog = integrations.PlatformCatalog()
++// _feedCatalog holds the platform providers; the feed reads only CoinGecko pools.
++var _feedCatalog = integrations.PlatformCatalog()
+ 
+ type Worker struct {
+ 	repo     er.FeedRepository
+@@ -72,6 +72,33 @@ func (w *Worker) doFetch(ctx context.Context) (int, error) {
+ 			active = append(active, m)
+ 		}
+ 	}
++	var result er.FetchResult
++	if cfg.IntegrationPoolID == nil {
++		result = er.FetchResult{
++			Requested: len(active),
++			Problems: []er.Problem{{
++				Code:    "integration_pool_missing",
++				Message: "У источника CoinGecko не выбран пул аккаунтов",
++			}},
++		}
++	} else {
++		result = w.fetchWithPool(ctx, cfg, token, active, *cfg.IntegrationPoolID)
++	}
++	state, err := w.repo.Finish(ctx, cfg, token, result)
++	if err != nil {
++		if failErr := w.repo.Fail(ctx, cfg, token, "Не удалось сохранить котировки", result.Requested); failErr != nil {
++			return 0, fmt.Errorf("save rates: %w; record failure: %v", err, failErr)
++		}
++		return 0, err
++	}
++	if state.Status == "failed" || state.Status == "partial" {
++		return state.Received, fmt.Errorf("получены курсы для %d из %d пар: %s", state.Received, state.Requested, state.Status)
++	}
++	return max(1, state.Received), nil
++}
++
++func (w *Worker) fetchWithPool(ctx context.Context, cfg er.Configuration, token id.ID, active []er.Mapping, poolID id.ID) er.FetchResult {
++	runtime := integration_repo.NewRuntime(_feedCatalog)
+ 	workCtx, cancel := context.WithCancel(ctx)
+ 	done := make(chan struct{})
+ 	go func() {
+@@ -91,30 +118,28 @@ func (w *Worker) doFetch(ctx context.Context) (int, error) {
+ 			}
+ 		}
+ 	}()
+-	fetcher := w.fetcher
+-	apiKey := cfg.APIKey
+-	if cfg.IntegrationPoolID != nil {
+-		copyFetcher := *w.fetcher
+-		client := *w.fetcher.client
+-		client.Transport = &integrationhttp.Transport{Base: client.Transport, Repository: integration_repo.NewRuntime(feedCatalog), PoolID: *cfg.IntegrationPoolID, Provider: integrations.CoinGeckoDemo}
+-		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+-		copyFetcher.client = &client
+-		fetcher = &copyFetcher
+-		apiKey = "managed-by-integration-pool"
++	fetcher := *w.fetcher
++	client := *fetcher.client
++	client.Transport = &integrationhttp.Transport{
++		Base:       client.Transport,
++		Repository: runtime,
++		PoolID:     poolID,
++		Provider:   integrations.CoinGeckoDemo,
++	}
++	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
++	fetcher.client = &client
++	// Check the pool inside the lease, before the shared cache can answer: the
++	// check writes nothing, so it neither moves the pool's cursor nor takes the
++	// recovery probe lease that the request's own selection needs. Losing the
++	// lease cancels workCtx and with it a check still waiting for the database.
++	var result er.FetchResult
++	if err := runtime.Available(workCtx, poolID, "default", integrations.CoinGeckoDemo); err != nil {
++		result = fetcher.PoolUnavailable(active, err)
++	} else {
++		result = fetcher.FetchRates(workCtx, active, cfg.RateLimitRPM)
+ 	}
+-	result := fetcher.FetchRates(workCtx, active, cfg.RateLimitRPM, apiKey)
+ 	// Join the renewal goroutine before committing; no unowned background work.
+ 	cancel()
+ 	<-done
+-	state, err := w.repo.Finish(ctx, cfg, token, result)
+-	if err != nil {
+-		if failErr := w.repo.Fail(ctx, cfg, token, "Не удалось сохранить котировки", result.Requested); failErr != nil {
+-			return 0, fmt.Errorf("save rates: %w; record failure: %v", err, failErr)
+-		}
+-		return 0, err
+-	}
+-	if state.Status == "failed" || state.Status == "partial" {
+-		return state.Received, fmt.Errorf("получены курсы для %d из %d пар: %s", state.Received, state.Requested, state.Status)
+-	}
+-	return max(1, state.Received), nil
++	return result
+ }
+diff --git a/internal/infrastructure/rate_feed/worker_integration_test.go b/internal/infrastructure/rate_feed/worker_integration_test.go
+index af889c79..9064dcc4 100644
+--- a/internal/infrastructure/rate_feed/worker_integration_test.go
++++ b/internal/infrastructure/rate_feed/worker_integration_test.go
+@@ -5,146 +5,547 @@ package rate_feed
+ import (
+ 	"context"
+ 	"fmt"
++	"io"
++	"net/http"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5/pgxpool"
++	"github.com/stretchr/testify/require"
++
+ 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
+ 	er "github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/integration_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
+-	"github.com/jackc/pgx/v5/pgxpool"
+-	"github.com/stretchr/testify/require"
+-	"net/http"
+-	"net/http/httptest"
+-	"sync/atomic"
+-	"testing"
+-	"time"
+ )
+ 
+-func TestRateWorkerReloadsConfigurationAndPreservesPartialResults(t *testing.T) {
++type rateWorkerFixture struct {
++	ctx       context.Context
++	db        *pgxpool.Pool
++	source    id.ID
++	base      er.CurrencyRef
++	worker    *Worker
++	repo      *register_repo.ExchangeRateRepo
++	now       time.Time
++	transport *coinGeckoRecorder
++}
++
++type coinGeckoRecorder struct {
++	keys    []string
++	respond func(*http.Request) (*http.Response, error)
++}
++
++func (r *coinGeckoRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
++	if req.URL.Scheme != "https" || req.URL.Host != "api.coingecko.com" || req.URL.Path != "/api/v3/simple/price" {
++		return nil, fmt.Errorf("unexpected CoinGecko request URL: %s", req.URL)
++	}
++	r.keys = append(r.keys, req.Header.Get("x-cg-demo-api-key"))
++	return r.respond(req)
++}
++
++func coinGeckoResponse(status int, body string) *http.Response {
++	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
++}
++
++func newRateWorkerFixture(t *testing.T) *rateWorkerFixture {
++	t.Helper()
++	t.Setenv("AUTOMATION_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
+ 	dsn := testsupport.ExchangeRateDSN(t)
+-	require.NotEmpty(t, dsn)
+ 	output, err := migration.RunAll(dsn)
+ 	require.NoError(t, err, output)
+-	ctx := context.Background()
+-	pool, err := pgxpool.New(ctx, dsn)
++	ctx := t.Context()
++	db, err := pgxpool.New(ctx, dsn)
+ 	require.NoError(t, err)
+-	defer pool.Close()
+-	ctx = tenant.WithTxManager(ctx, postgres.NewTxManagerFromRawPool(pool))
++	t.Cleanup(db.Close)
++	ctx = tenant.WithTxManager(ctx, postgres.NewTxManagerFromRawPool(db))
+ 	ctx = appctx.WithUser(ctx, &appctx.UserContext{UserID: id.New().String(), Permissions: []string{"catalog:rate_source:update"}})
+ 	source := id.New()
+-	_, err = pool.Exec(ctx, `INSERT INTO cat_rate_sources(id,code,name,source_type,api_key) VALUES($1,$2,'Worker fixture','coingecko','local-test')`, source, "WORKER-"+id.Compact(source))
++	_, err = db.Exec(ctx, `INSERT INTO cat_rate_sources(id,code,name,source_type) VALUES($1,'CG','Worker fixture','coingecko')`, source)
+ 	require.NoError(t, err)
+-	_, err = pool.Exec(ctx, `INSERT INTO cat_currencies(code,name,iso_code,symbol) VALUES('USD','US Dollar','USD','$'),('USDT','Tether','USDT','USDT'),('BTC','Bitcoin','BTC','BTC') ON CONFLICT DO NOTHING`)
+-	require.NoError(t, err)
+-	_, err = pool.Exec(ctx, `UPDATE sys_settings SET exchange_rates=jsonb_build_object('sourceId',$1::text),version=version+1`, source)
++	_, err = db.Exec(ctx, `INSERT INTO cat_currencies(code,name,iso_code,symbol) VALUES('USD','US Dollar','USD','$'),('USDT','Tether','USDT','USDT'),('BTC','Bitcoin','BTC','BTC') ON CONFLICT DO NOTHING`)
+ 	require.NoError(t, err)
+ 	repo := register_repo.NewExchangeRateRepo()
+ 	cfg, err := repo.LoadConfiguration(ctx)
+ 	require.NoError(t, err)
+-	var calls atomic.Int32
+-	var rotatedKeyCalls atomic.Int32
+-	var mode atomic.Int32
+-	started, release := make(chan struct{}, 1), make(chan struct{})
+-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+-		calls.Add(1)
+-		if r.Header.Get("x-cg-demo-api-key") == "rotated-test" {
+-			rotatedKeyCalls.Add(1)
++	f := &rateWorkerFixture{ctx: ctx, db: db, source: source, base: cfg.BaseCurrency, repo: repo, now: time.Now().UTC()}
++	f.transport = &coinGeckoRecorder{respond: func(*http.Request) (*http.Response, error) {
++		stamp := f.now.Add(-time.Minute).Unix()
++		return coinGeckoResponse(http.StatusOK, fmt.Sprintf(`{"tether":{"usd":0.999712345678912345,"last_updated_at":%d},"bitcoin":{"usd":"bad","last_updated_at":%d}}`, stamp, stamp)), nil
++	}}
++	fetcher := NewCoinGeckoFetcher()
++	fetcher.client.Transport = f.transport
++	fetcher.now = func() time.Time { return f.now }
++	f.worker = &Worker{repo: repo, fetcher: fetcher}
++	return f
++}
++
++func (f *rateWorkerFixture) selectSource(t *testing.T) {
++	t.Helper()
++	_, err := f.db.Exec(f.ctx, `UPDATE sys_settings SET exchange_rates=jsonb_build_object('sourceId',$1::text),version=version+1`, f.source)
++	require.NoError(t, err)
++}
++
++func (f *rateWorkerFixture) addMapping(t *testing.T, code, external string) er.Mapping {
++	t.Helper()
++	var currency id.ID
++	require.NoError(t, f.db.QueryRow(f.ctx, `SELECT id FROM cat_currencies WHERE iso_code=$1`, code).Scan(&currency))
++	m, err := f.repo.PutMapping(f.ctx, er.Mapping{
++		Currency: er.CurrencyRef{ID: currency}, BaseCurrency: f.base, SourceID: f.source, ExternalID: external, IsActive: true,
++	}, 0)
++	require.NoError(t, err)
++	return m
++}
++
++func (f *rateWorkerFixture) due(t *testing.T) {
++	t.Helper()
++	_, err := f.db.Exec(f.ctx, `UPDATE sys_rate_feed_state SET next_run_at=clock_timestamp()-interval '1 second' WHERE rate_source_id=$1`, f.source)
++	require.NoError(t, err)
++}
++
++func (f *rateWorkerFixture) state(t *testing.T) er.FeedState {
++	t.Helper()
++	state, err := f.repo.FeedState(f.ctx, f.source, f.base.ID)
++	require.NoError(t, err)
++	return state
++}
++
++func (f *rateWorkerFixture) updatePool(t *testing.T, body string) {
++	t.Helper()
++	var request dto.UpdateRateSourceRequest
++	require.NoError(t, json.Unmarshal([]byte(body), &request))
++	require.NoError(t, postgres.MustGetTxManager(f.ctx).RunInTransaction(f.ctx, func(ctx context.Context) error {
++		repo := catalog_repo.NewRateSourceRepo()
++		source, err := repo.GetByID(ctx, f.source)
++		if err != nil {
++			return err
+ 		}
+-		switch mode.Load() {
+-		case 1:
+-			w.Header().Set("Retry-After", "1800")
+-			w.WriteHeader(429)
+-			return
+-		case 2:
+-			started <- struct{}{}
+-			select {
+-			case <-release:
+-			case <-r.Context().Done():
+-				return
++		request.Code, request.Name, request.SourceType = source.Code, source.Name, string(source.SourceType)
++		request.RateLimitRPM, request.Version, request.IsActive = source.RateLimitRPM, source.Version, source.IsActive
++		request.ApplyTo(source)
++		return repo.Update(ctx, source)
++	}))
++}
++
++func (f *rateWorkerFixture) createPool(t *testing.T, keys ...string) *integrations.Pool {
++	t.Helper()
++	accounts := catalog_repo.NewIntegrationAccountRepo()
++	pool := integrations.NewPool("CG-POOL", "CoinGecko pool")
++	pool.Provider = integrations.CoinGeckoDemo
++	require.NoError(t, postgres.MustGetTxManager(f.ctx).RunInTransaction(f.ctx, func(ctx context.Context) error {
++		for i, key := range keys {
++			account := integrations.NewAccount(fmt.Sprintf("CG-%d", i), "CoinGecko account")
++			account.Provider = pool.Provider
++			if err := prepareCoinGeckoKey(ctx, accounts, account, key); err != nil {
++				return err
++			}
++			if err := accounts.Create(ctx, account); err != nil {
++				return err
+ 			}
++			pool.AccountIDs = append(pool.AccountIDs, account.ID)
+ 		}
+-		_, _ = fmt.Fprintf(w, `{"tether":{"usd":0.999712345678912345,"last_updated_at":%d},"bitcoin":{"usd":"bad","last_updated_at":%d}}`, time.Now().Add(-time.Minute).Unix(), time.Now().Unix())
++		return catalog_repo.NewIntegrationPoolRepo().Create(ctx, pool)
+ 	}))
+-	defer server.Close()
+-	fetcher := NewCoinGeckoFetcher()
+-	fetcher.baseURL = server.URL
+-	worker := &Worker{repo: repo, fetcher: fetcher}
+-	_, err = worker.doFetch(ctx)
+-	require.NoError(t, err)
+-	require.Zero(t, calls.Load(), "no mappings at startup")
+-	add := func(code, external string) er.Mapping {
+-		var currency id.ID
+-		require.NoError(t, pool.QueryRow(ctx, `SELECT id FROM cat_currencies WHERE iso_code=$1`, code).Scan(&currency))
+-		m, e := repo.PutMapping(ctx, er.Mapping{Currency: er.CurrencyRef{ID: currency}, BaseCurrency: cfg.BaseCurrency, SourceID: source, ExternalID: external, IsActive: true}, 0)
+-		require.NoError(t, e)
+-		return m
++	f.updatePool(t, fmt.Sprintf(`{"integrationPoolId":%q}`, pool.ID.String()))
++	return pool
++}
++
++func prepareCoinGeckoKey(ctx context.Context, repo *catalog_repo.IntegrationAccountRepo, account *integrations.Account, key string) error {
++	definition, err := _feedCatalog.Require(account.Provider)
++	if err != nil {
++		return err
+ 	}
+-	m := add("USDT", "tether")
+-	add("BTC", "bitcoin")
+-	due := func() {
+-		_, e := pool.Exec(ctx, `UPDATE sys_rate_feed_state SET next_run_at=clock_timestamp()-interval '1 second' WHERE rate_source_id=$1`, source)
+-		require.NoError(t, e)
++	account.PendingCredentials = &integrations.Credentials{Keys: []integrations.NamedKey{{Name: "default", Value: key}}}
++	return repo.Prepare(ctx, account, definition)
++}
++
++func TestRateWorkerReportsAMissingPool(t *testing.T) {
++	assertMissingPool := func(t *testing.T, f *rateWorkerFixture, requested int) {
++		t.Helper()
++		work, err := f.worker.doFetch(f.ctx)
++		require.Error(t, err)
++		require.Zero(t, work)
++		state := f.state(t)
++		require.Equal(t, "failed", state.Status)
++		require.Equal(t, requested, state.Requested)
++		require.Zero(t, state.Received)
++		require.Equal(t, []er.Problem{{
++			Code: "integration_pool_missing", Message: "У источника CoinGecko не выбран пул аккаунтов",
++		}}, state.Problems)
+ 	}
+-	due()
+-	_, err = worker.doFetch(ctx)
+-	require.Error(t, err, "partial response is recorded as a worker diagnostic")
+-	state, err := repo.FeedState(ctx, source, cfg.BaseCurrency.ID)
++
++	t.Run("selected and due", func(t *testing.T) {
++		f := newRateWorkerFixture(t)
++		f.selectSource(t)
++		assertMissingPool(t, f, 0)
++		require.Empty(t, f.transport.keys)
++		f.addMapping(t, "USDT", "tether")
++		lastAttempt := f.state(t).LastAttemptAt
++		work, err := f.worker.doFetch(f.ctx)
++		require.NoError(t, err)
++		require.Zero(t, work)
++		require.Equal(t, lastAttempt, f.state(t).LastAttemptAt, "a scheduled future attempt is left alone")
++		f.due(t)
++		assertMissingPool(t, f, 1)
++		require.Empty(t, f.transport.keys)
++	})
++
++	for _, tt := range []struct {
++		name          string
++		giveSelection bool
++	}{
++		{name: "unselected"},
++		{name: "disabled", giveSelection: true},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			f := newRateWorkerFixture(t)
++			f.addMapping(t, "USDT", "tether")
++			if tt.giveSelection {
++				f.selectSource(t)
++				_, err := f.db.Exec(f.ctx, `UPDATE cat_rate_sources SET is_active=false WHERE id=$1`, f.source)
++				require.NoError(t, err)
++			}
++			work, err := f.worker.doFetch(f.ctx)
++			require.NoError(t, err)
++			require.Zero(t, work)
++			require.Empty(t, f.transport.keys)
++			state := f.state(t)
++			require.Equal(t, "idle", state.Status)
++			require.Empty(t, state.Problems)
++		})
++	}
++
++	t.Run("pool cleared while the quote is cached", func(t *testing.T) {
++		f := newRateWorkerFixture(t)
++		f.selectSource(t)
++		f.addMapping(t, "USDT", "tether")
++		f.createPool(t, "test-demo-key")
++		work, err := f.worker.doFetch(f.ctx)
++		require.NoError(t, err)
++		require.Equal(t, 1, work)
++		require.Equal(t, "succeeded", f.state(t).Status)
++		require.Equal(t, []string{"test-demo-key"}, f.transport.keys)
++		// Make another attempt due without advancing the fetcher's clock.
++		f.due(t)
++		work, err = f.worker.doFetch(f.ctx)
++		require.NoError(t, err)
++		require.Equal(t, 1, work)
++		require.Len(t, f.transport.keys, 1, "the fresh quote was served by the cache")
++		f.updatePool(t, `{"integrationPoolId":null}`)
++		cfg, err := f.repo.LoadConfiguration(f.ctx)
++		require.NoError(t, err)
++		require.Nil(t, cfg.IntegrationPoolID)
++		f.due(t)
++		assertMissingPool(t, f, 1)
++		require.Len(t, f.transport.keys, 1)
++	})
++}
++
++func TestRateWorkerReloadsConfigurationAndPreservesPartialResults(t *testing.T) {
++	f := newRateWorkerFixture(t)
++	f.selectSource(t)
++	pool := f.createPool(t, "test-demo-key", "second-demo-key")
++	_, err := f.worker.doFetch(f.ctx)
+ 	require.NoError(t, err)
++	require.Empty(t, f.transport.keys, "no mappings at startup")
++
++	m := f.addMapping(t, "USDT", "tether")
++	f.addMapping(t, "BTC", "bitcoin")
++	f.due(t)
++	_, err = f.worker.doFetch(f.ctx)
++	require.Error(t, err, "partial response is recorded as a worker diagnostic")
++	require.Equal(t, []string{"test-demo-key"}, f.transport.keys)
++	state := f.state(t)
+ 	require.Equal(t, "partial", state.Status)
+ 	require.Equal(t, 2, state.Requested)
+ 	require.Equal(t, 1, state.Received)
+ 	require.Equal(t, 1, state.Inserted)
+ 	require.Equal(t, 1, state.Rejected)
+-	history, err := repo.History(ctx, er.HistoryFilter{CurrencyID: m.Currency.ID, BaseCurrencyID: cfg.BaseCurrency.ID, SourceID: &source, From: time.Now().Add(-time.Hour), To: time.Now(), Limit: 100})
++	history, err := f.repo.History(f.ctx, er.HistoryFilter{CurrencyID: m.Currency.ID, BaseCurrencyID: f.base.ID, SourceID: &f.source, From: f.now.Add(-time.Hour), To: f.now, Limit: 100})
+ 	require.NoError(t, err)
+ 	require.Len(t, history, 1)
+ 	require.Equal(t, "0.999712345678912345", history[0].Rate.String())
+-	_, err = pool.Exec(ctx, `UPDATE cat_rate_sources SET api_key='rotated-test',version=version+1 WHERE id=$1`, source)
+-	require.NoError(t, err)
+-	due()
+-	_, err = worker.doFetch(ctx)
+-	require.Error(t, err, "partial provider response remains diagnostic after credential rotation")
+-	require.Positive(t, rotatedKeyCalls.Load(), "worker must reload the catalog credential without restart")
+-	due()
+-	mode.Store(1)
+-	_, err = worker.doFetch(ctx)
+-	require.Error(t, err)
+-	state, err = repo.FeedState(ctx, source, cfg.BaseCurrency.ID)
+-	require.NoError(t, err)
+-	require.True(t, state.NextRunAt.After(time.Now().Add(29*time.Minute)))
+-	selected, err := er.NewService(repo).ResolveBatch(ctx, cfg, []id.ID{m.Currency.ID}, time.Now())
+-	require.NoError(t, err)
+-	require.Equal(t, er.StatusFresh, selected[m.Currency.ID].Status, "HTTP error must not invalidate fresh price")
+-	due()
+-	mode.Store(2)
++
++	require.NoError(t, postgres.MustGetTxManager(f.ctx).RunInTransaction(f.ctx, func(ctx context.Context) error {
++		accounts := catalog_repo.NewIntegrationAccountRepo()
++		a, err := accounts.GetByID(ctx, pool.AccountIDs[0])
++		if err != nil {
++			return err
++		}
++		if err = prepareCoinGeckoKey(ctx, accounts, a, "rotated-demo-key"); err != nil {
++			return err
++		}
++		return accounts.Update(ctx, a)
++	}))
++	f.now = f.now.Add(_quoteCacheTTL)
++	f.due(t)
++	_, err = f.worker.doFetch(f.ctx)
++	require.Error(t, err, "partial response remains diagnostic after credential rotation")
++	require.Equal(t, []string{"test-demo-key", "rotated-demo-key"}, f.transport.keys)
++	state = f.state(t)
++	require.Equal(t, "partial", state.Status)
++	require.Equal(t, 1, state.Received)
++	require.Equal(t, 1, state.Inserted)
++
++	f.now = f.now.Add(_quoteCacheTTL)
++	f.due(t)
++	started, release := make(chan struct{}), make(chan struct{})
++	respond := f.transport.respond
++	f.transport.respond = func(req *http.Request) (*http.Response, error) {
++		select {
++		case started <- struct{}{}:
++		case <-req.Context().Done():
++			return nil, req.Context().Err()
++		}
++		select {
++		case <-release:
++			return respond(req)
++		case <-req.Context().Done():
++			return nil, req.Context().Err()
++		}
++	}
++	ctx, cancel := context.WithCancel(f.ctx)
++	defer cancel()
+ 	completed := make(chan error, 1)
+-	go func() { _, e := worker.doFetch(ctx); completed <- e }()
++	go func() { _, err := f.worker.doFetch(ctx); completed <- err }()
+ 	select {
+ 	case <-started:
+ 	case <-time.After(5 * time.Second):
+ 		t.Fatal("fetch did not start")
+ 	}
+-	second := &Worker{repo: repo, fetcher: fetcher}
+-	work, err := second.doFetch(ctx)
++	second := &Worker{repo: f.repo, fetcher: f.worker.fetcher}
++	work, err := second.doFetch(f.ctx)
+ 	require.NoError(t, err)
+ 	require.Zero(t, work)
+ 	m.ExternalID = "usd-coin"
+-	_, err = repo.PutMapping(ctx, m, m.Version)
++	_, err = f.repo.PutMapping(f.ctx, m, m.Version)
+ 	require.NoError(t, err)
+ 	close(release)
+ 	require.Error(t, <-completed)
+-	state, err = repo.FeedState(ctx, source, cfg.BaseCurrency.ID)
+-	require.NoError(t, err)
++	state = f.state(t)
+ 	require.Zero(t, state.Inserted)
+ 	require.Equal(t, 2, state.Rejected)
+-	due()
+-	_, err = pool.Exec(ctx, `UPDATE cat_rate_sources SET api_key=NULL,version=version+1 WHERE id=$1`, source)
++}
++
++func TestRateWorkerKeepsTheRetryAfterOfAnExhaustedPool(t *testing.T) {
++	f := newRateWorkerFixture(t)
++	f.selectSource(t)
++	m := f.addMapping(t, "USDT", "tether")
++	pool := f.createPool(t, "test-demo-key")
++
++	_, err := f.worker.doFetch(f.ctx)
++	require.NoError(t, err)
++	f.now = f.now.Add(_quoteCacheTTL)
++	f.due(t)
++	f.transport.respond = func(*http.Request) (*http.Response, error) {
++		response := coinGeckoResponse(http.StatusTooManyRequests, `{}`)
++		response.Header.Set("Retry-After", "1800")
++		return response, nil
++	}
++	before := time.Now()
++	_, err = f.worker.doFetch(f.ctx)
++	require.Error(t, err)
++	after := time.Now()
++	require.Len(t, f.transport.keys, 2, "one successful request and one 429")
++	state := f.state(t)
++	require.Equal(t, "failed", state.Status)
++	require.Len(t, state.Problems, 1)
++	require.Equal(t, "provider_error", state.Problems[0].Code)
++	require.Contains(t, state.Problems[0].Message, "INTEGRATION_POOL_UNAVAILABLE")
++	require.False(t, state.NextRunAt.Before(before.Add(30*time.Minute)), state.NextRunAt)
++	require.False(t, state.NextRunAt.After(after.Add(30*time.Minute)), state.NextRunAt)
++	cfg, err := f.repo.LoadConfiguration(f.ctx)
+ 	require.NoError(t, err)
+-	_, err = worker.doFetch(ctx)
++	selected, err := er.NewService(f.repo).ResolveBatch(f.ctx, cfg, []id.ID{m.Currency.ID}, time.Now())
++	require.NoError(t, err)
++	require.Equal(t, er.StatusFresh, selected[m.Currency.ID].Status, "an HTTP error leaves the saved quote usable")
++
++	f.due(t)
++	_, err = f.worker.doFetch(f.ctx)
+ 	require.Error(t, err)
+-	state, err = repo.FeedState(ctx, source, cfg.BaseCurrency.ID)
++	require.Len(t, f.transport.keys, 2, "a pool with no usable account makes no outbound request")
++	blocked := f.state(t)
++	require.Equal(t, "failed", blocked.Status)
++	require.Equal(t, state.Problems, blocked.Problems)
++	require.Equal(t, state.NextRunAt, blocked.NextRunAt)
++
++	_, err = f.db.Exec(f.ctx, `UPDATE cat_integration_accounts SET is_active=false WHERE id=$1`, pool.AccountIDs[0])
++	require.NoError(t, err)
++	f.due(t)
++	before = time.Now()
++	_, err = f.worker.doFetch(f.ctx)
++	require.Error(t, err)
++	after = time.Now()
++	require.Len(t, f.transport.keys, 2, "an inactive account makes no outbound request")
++	inactive := f.state(t)
++	require.Equal(t, "failed", inactive.Status)
++	require.Equal(t, state.Problems, inactive.Problems)
++	require.False(t, inactive.NextRunAt.Before(before.Add(er.FetchInterval)), inactive.NextRunAt)
++	require.False(t, inactive.NextRunAt.After(after.Add(er.FetchInterval)), inactive.NextRunAt)
++}
++
++func TestRateWorkerFailsOnAnUnusablePoolEvenWhenTheCacheAnswers(t *testing.T) {
++	for _, tt := range []struct {
++		name        string
++		warm        bool
++		partial     bool
++		disable     string
++		wantMessage string
++	}{
++		{name: "partly cached, inactive account", warm: true, partial: true, disable: `UPDATE cat_integration_accounts SET is_active=false WHERE id=$1`, wantMessage: "INTEGRATION_POOL_UNAVAILABLE"},
++		{name: "cached quote, inactive account", warm: true, disable: `UPDATE cat_integration_accounts SET is_active=false WHERE id=$1`, wantMessage: "INTEGRATION_POOL_UNAVAILABLE"},
++		{name: "cached quote, disabled pool", warm: true, disable: `UPDATE cat_integration_pools SET is_active=false WHERE id=$1`, wantMessage: errPoolUnavailable.Error()},
++		{name: "cold cache, disabled pool", disable: `UPDATE cat_integration_pools SET is_active=false WHERE id=$1`, wantMessage: errPoolUnavailable.Error()},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			f := newRateWorkerFixture(t)
++			f.selectSource(t)
++			f.addMapping(t, "USDT", "tether")
++			requested := 1
++			if tt.partial {
++				// The fixture's bitcoin price is invalid, so only tether is cached.
++				f.addMapping(t, "BTC", "bitcoin")
++				requested = 2
++			}
++			pool := f.createPool(t, "test-demo-key")
++			calls := 0
++			var lastSuccess *time.Time
++			if tt.warm {
++				_, err := f.worker.doFetch(f.ctx)
++				require.Equal(t, tt.partial, err != nil, err)
++				calls = 1
++				lastSuccess = f.state(t).LastSuccessAt
++				require.NotNil(t, lastSuccess)
++			}
++			target := pool.ID
++			if strings.Contains(tt.disable, "cat_integration_accounts") {
++				target = pool.AccountIDs[0]
++			}
++			_, err := f.db.Exec(f.ctx, tt.disable, target)
++			require.NoError(t, err)
++			// The fetcher's clock stays put: a warm quote is still inside its TTL.
++			f.due(t)
++			_, err = f.worker.doFetch(f.ctx)
++			require.Error(t, err)
++			require.Len(t, f.transport.keys, calls, "an unusable pool makes no outbound request")
++			state := f.state(t)
++			require.Equal(t, "failed", state.Status)
++			require.Zero(t, state.Received)
++			require.Len(t, state.Problems, requested)
++			for _, problem := range state.Problems {
++				require.Equal(t, "provider_error", problem.Code)
++				require.Contains(t, problem.Message, tt.wantMessage)
++			}
++			require.Equal(t, lastSuccess, state.LastSuccessAt)
++		})
++	}
++}
++
++func TestRateWorkerChecksThePoolWithoutTakingItsAccount(t *testing.T) {
++	f := newRateWorkerFixture(t)
++	f.selectSource(t)
++	f.addMapping(t, "USDT", "tether")
++	pool := f.createPool(t, "test-demo-key")
++	_, err := f.worker.doFetch(f.ctx)
++	require.NoError(t, err)
++	require.Len(t, f.transport.keys, 1)
++
++	// The only account is recovering: its exhaustion ended and its probe lease is free.
++	account := pool.AccountIDs[0]
++	_, err = f.db.Exec(f.ctx, `INSERT INTO sys_integration_account_state(account_id,period_start,period_end,exhausted_until) VALUES($1,date_trunc('month',clock_timestamp()),date_trunc('month',clock_timestamp())+interval '1 month',clock_timestamp()-interval '1 minute')
++		ON CONFLICT (account_id) DO UPDATE SET exhausted_until=EXCLUDED.exhausted_until,probe_lease_until=NULL`, account)
++	require.NoError(t, err)
++	type poolState struct {
++		AccountID        *id.ID
++		Position         int
++		SelectionVersion int64
++		ProbeLeaseUntil  *time.Time
++	}
++	read := func() poolState {
++		var s poolState
++		require.NoError(t, f.db.QueryRow(f.ctx, `SELECT p.account_id,p.position,p.selection_version,a.probe_lease_until FROM sys_integration_pool_state p, sys_integration_account_state a WHERE p.pool_id=$1 AND a.account_id=$2`, pool.ID, account).Scan(&s.AccountID, &s.Position, &s.SelectionVersion, &s.ProbeLeaseUntil))
++		return s
++	}
++	before := read()
++	require.Nil(t, before.ProbeLeaseUntil)
++
++	f.due(t)
++	work, err := f.worker.doFetch(f.ctx)
++	require.NoError(t, err)
++	require.Equal(t, 1, work)
++	require.Len(t, f.transport.keys, 1, "the cache answered")
++	require.Equal(t, "succeeded", f.state(t).Status)
++	require.Equal(t, before, read(), "the pool check moved no cursor and took no probe lease")
++
++	// The next request still gets the recovering account.
++	f.addMapping(t, "BTC", "bitcoin")
++	f.due(t)
++	_, err = f.worker.doFetch(f.ctx)
++	require.Error(t, err, "the fixture's bitcoin price is invalid")
++	require.Equal(t, []string{"test-demo-key", "test-demo-key"}, f.transport.keys)
++	require.Equal(t, "partial", f.state(t).Status)
++}
++
++func TestRateWorkerKeepsCachedQuotesWhenTheProviderThrottles(t *testing.T) {
++	f := newRateWorkerFixture(t)
++	f.selectSource(t)
++	tether := f.addMapping(t, "USDT", "tether")
++	f.addMapping(t, "BTC", "bitcoin")
++	f.createPool(t, "test-demo-key")
++	_, err := f.worker.doFetch(f.ctx)
++	require.Error(t, err, "the fixture's bitcoin price is invalid, so only tether is cached")
++	require.Len(t, f.transport.keys, 1)
++
++	f.transport.respond = func(*http.Request) (*http.Response, error) {
++		response := coinGeckoResponse(http.StatusTooManyRequests, `{}`)
++		response.Header.Set("Retry-After", "1800")
++		return response, nil
++	}
++	f.due(t)
++	before := time.Now()
++	_, err = f.worker.doFetch(f.ctx)
++	require.Error(t, err)
++	after := time.Now()
++	require.Len(t, f.transport.keys, 2, "bitcoin went to CoinGecko once")
++	state := f.state(t)
++	require.Equal(t, "partial", state.Status)
++	require.Equal(t, 1, state.Received)
++	require.Len(t, state.Problems, 1)
++	require.NotEqual(t, tether.Currency.ID, *state.Problems[0].CurrencyID)
++	require.False(t, state.NextRunAt.Before(before.Add(30*time.Minute)), state.NextRunAt)
++	require.False(t, state.NextRunAt.After(after.Add(30*time.Minute)), state.NextRunAt)
++}
++
++func TestRateWorkerChecksAFreshPoolFromItsFirstAccount(t *testing.T) {
++	f := newRateWorkerFixture(t)
++	f.selectSource(t)
++	f.addMapping(t, "USDT", "tether")
++	pool := f.createPool(t, "first-key", "second-key")
++	// Only the second account is unusable: its credentials no longer decrypt.
++	_, err := f.db.Exec(f.ctx, `UPDATE cat_integration_accounts SET credentials_enc='\x00'::bytea WHERE id=$1`, pool.AccountIDs[1])
++	require.NoError(t, err)
++	stateRows := func() int {
++		var n int
++		require.NoError(t, f.db.QueryRow(f.ctx, `SELECT count(*) FROM sys_integration_pool_state WHERE pool_id=$1`, pool.ID).Scan(&n))
++		return n
++	}
++	require.Zero(t, stateRows(), "a fresh pool has no selection state")
++
++	runtime := integration_repo.NewRuntime(_feedCatalog)
++	require.NoError(t, runtime.Available(f.ctx, pool.ID, "default", integrations.CoinGeckoDemo))
++	require.Zero(t, stateRows(), "the check writes nothing")
++
++	work, err := f.worker.doFetch(f.ctx)
+ 	require.NoError(t, err)
+-	require.Equal(t, "api_key_missing", state.Problems[0].Code)
++	require.Equal(t, 1, work)
++	require.Equal(t, []string{"first-key"}, f.transport.keys, "Select starts from the same first account")
+ }
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/rate_source.go b/internal/infrastructure/storage/postgres/catalog_repo/rate_source.go
+index bdbe2b22..210baeba 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/rate_source.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/rate_source.go
+@@ -2,6 +2,7 @@ package catalog_repo
+ 
+ import (
+ 	"context"
++
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/rate_source"
+@@ -45,7 +46,6 @@ func (r *RateSourceRepo) validatePool(ctx context.Context, s *rate_source.RateSo
+ 	if !valid {
+ 		return apperror.NewValidation("Выберите пул CoinGecko Demo")
+ 	}
+-	s.APIKey = nil
+ 	return nil
+ }
+ func (r *RateSourceRepo) Create(ctx context.Context, s *rate_source.RateSource) error {
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/rate_source_integration_test.go b/internal/infrastructure/storage/postgres/catalog_repo/rate_source_integration_test.go
+new file mode 100644
+index 00000000..131bbec6
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/catalog_repo/rate_source_integration_test.go
+@@ -0,0 +1,68 @@
++//go:build integration
++
++package catalog_repo_test
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/rate_source"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++)
++
++func TestRateSourceRepoRejectsForeignPools(t *testing.T) {
++	tenant := testsupport.NewSecurityTenants(t)[0]
++	ctx := tenant.Context(appctx.UserContext{})
++	pool := func(code, provider string, marked bool) id.ID {
++		t.Helper()
++		uid := id.New()
++		_, err := tenant.Pool.Exec(ctx, `INSERT INTO cat_integration_pools(id,code,name,provider,deletion_mark) VALUES($1,$2,$2,$3,$4)`, uid, code, provider, marked)
++		require.NoError(t, err)
++		return uid
++	}
++	good := pool("CG", "coingecko_demo", false)
++	repo := catalog_repo.NewRateSourceRepo()
++	existing := rate_source.NewRateSource("EXISTING", "Source", "coingecko")
++	existing.IntegrationPoolID = &good
++	require.NoError(t, tenant.Tx.RunInTransaction(ctx, func(ctx context.Context) error { return repo.Create(ctx, existing) }))
++
++	tests := []struct {
++		name     string
++		giveType string
++		givePool id.ID
++	}{
++		{name: "wrong provider", giveType: "coingecko", givePool: pool("OTHER", "getblock_net", false)},
++		{name: "marked pool", giveType: "coingecko", givePool: pool("MARKED", "coingecko_demo", true)},
++		{name: "manual source", giveType: "manual", givePool: good},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			invalid := rate_source.NewRateSource("INVALID", "Invalid", tt.giveType)
++			invalid.IntegrationPoolID = &tt.givePool
++			err := tenant.Tx.RunInTransaction(ctx, func(ctx context.Context) error { return repo.Create(ctx, invalid) })
++			var appErr *apperror.AppError
++			require.ErrorAs(t, err, &appErr)
++			require.Equal(t, apperror.CodeValidation, appErr.Code)
++			_, err = repo.GetByID(ctx, invalid.ID)
++			require.True(t, apperror.IsNotFound(err), "%v", err)
++
++			updated := *existing
++			updated.SourceType = rate_source.SourceType(tt.giveType)
++			updated.IntegrationPoolID = &tt.givePool
++			err = tenant.Tx.RunInTransaction(ctx, func(ctx context.Context) error { return repo.Update(ctx, &updated) })
++			require.ErrorAs(t, err, &appErr)
++			require.Equal(t, apperror.CodeValidation, appErr.Code)
++			stored, err := repo.GetByID(ctx, existing.ID)
++			require.NoError(t, err)
++			require.Equal(t, &good, stored.IntegrationPoolID)
++			require.Equal(t, existing.SourceType, stored.SourceType)
++			require.Equal(t, existing.Version, stored.Version)
++		})
++	}
++}
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/rate_source_keys.go b/internal/infrastructure/storage/postgres/catalog_repo/rate_source_keys.go
+deleted file mode 100644
+index 9e933445..00000000
+--- a/internal/infrastructure/storage/postgres/catalog_repo/rate_source_keys.go
++++ /dev/null
+@@ -1,72 +0,0 @@
+-package catalog_repo
+-
+-import (
+-	"context"
+-	"fmt"
+-
+-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+-)
+-
+-// RateSourceKey is a rate source that still keeps its provider key on the
+-// source itself instead of an integration pool.
+-type RateSourceKey struct {
+-	ID     id.ID
+-	Code   string
+-	APIKey string
+-}
+-
+-// RateSourcesWithOwnKey lists, in code order, the rate sources of the type
+-// that are not marked for deletion and keep a key of their own.
+-func RateSourcesWithOwnKey(ctx context.Context, sourceType string) ([]RateSourceKey, error) {
+-	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
+-		SELECT id, code, api_key FROM cat_rate_sources
+-		WHERE source_type = $1 AND api_key IS NOT NULL AND api_key <> ''
+-		  AND NOT deletion_mark AND _deleted_at IS NULL
+-		ORDER BY code`, sourceType)
+-	if err != nil {
+-		return nil, fmt.Errorf("list rate source keys: %w", err)
+-	}
+-	defer rows.Close()
+-	out := []RateSourceKey{}
+-	for rows.Next() {
+-		var key RateSourceKey
+-		if err := rows.Scan(&key.ID, &key.Code, &key.APIKey); err != nil {
+-			return nil, fmt.Errorf("scan rate source key: %w", err)
+-		}
+-		out = append(out, key)
+-	}
+-	if err := rows.Err(); err != nil {
+-		return nil, fmt.Errorf("list rate source keys: %w", err)
+-	}
+-	return out, nil
+-}
+-
+-// MoveRateSourceKeyToPool makes the rate source take its key from the pool
+-// and drops the key it kept itself, under the rules of the catalog form:
+-// only a CoinGecko source takes a pool, and only a CoinGecko Demo pool that
+-// is not marked for deletion.
+-func MoveRateSourceKeyToPool(ctx context.Context, sourceID, poolID id.ID) error {
+-	if err := LockIntegrationConfiguration(ctx); err != nil {
+-		return err
+-	}
+-	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+-	var valid bool
+-	if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cat_integration_pools WHERE id=$1 AND provider='coingecko_demo' AND NOT deletion_mark AND _deleted_at IS NULL)`, poolID).Scan(&valid); err != nil {
+-		return fmt.Errorf("check rate source pool: %w", err)
+-	}
+-	if !valid {
+-		return apperror.NewValidation("Выберите пул CoinGecko Demo")
+-	}
+-	tag, err := q.Exec(ctx, `
+-		UPDATE cat_rate_sources SET integration_pool_id=$2, api_key=NULL, version=version+1
+-		WHERE id=$1 AND source_type='coingecko' AND NOT deletion_mark AND _deleted_at IS NULL`, sourceID, poolID)
+-	if err != nil {
+-		return fmt.Errorf("move rate source key to pool: %w", err)
+-	}
+-	if tag.RowsAffected() == 0 {
+-		return apperror.NewNotFound("rate_source", sourceID.String())
+-	}
+-	return nil
+-}
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/rate_source_keys_integration_test.go b/internal/infrastructure/storage/postgres/catalog_repo/rate_source_keys_integration_test.go
+deleted file mode 100644
+index 05825625..00000000
+--- a/internal/infrastructure/storage/postgres/catalog_repo/rate_source_keys_integration_test.go
++++ /dev/null
+@@ -1,77 +0,0 @@
+-//go:build integration
+-
+-package catalog_repo_test
+-
+-import (
+-	"context"
+-	"errors"
+-	"testing"
+-
+-	"github.com/stretchr/testify/require"
+-
+-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+-	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
+-)
+-
+-func TestRateSourceKeysMoveToPools(t *testing.T) {
+-	tenant := testsupport.NewSecurityTenants(t)[0]
+-	ctx := tenant.Context(appctx.UserContext{})
+-	source := func(code, sourceType string, key *string, marked bool) id.ID {
+-		uid := id.New()
+-		_, err := tenant.Pool.Exec(ctx, `INSERT INTO cat_rate_sources(id,code,name,source_type,api_key,deletion_mark) VALUES($1,$2,$2,$3,$4,$5)`, uid, code, sourceType, key, marked)
+-		require.NoError(t, err)
+-		return uid
+-	}
+-	pool := func(code, provider string, marked bool) id.ID {
+-		uid := id.New()
+-		_, err := tenant.Pool.Exec(ctx, `INSERT INTO cat_integration_pools(id,code,name,provider,deletion_mark) VALUES($1,$2,$2,$3,$4)`, uid, code, provider, marked)
+-		require.NoError(t, err)
+-		return uid
+-	}
+-	key := func(value string) *string { return &value }
+-	second := source("CG-B", "coingecko", key("key-b"), false)
+-	first := source("CG-A", "coingecko", key("key-a"), false)
+-	source("CG-NOKEY", "coingecko", nil, false)
+-	source("CG-MARKED", "coingecko", key("key-marked"), true)
+-	binance := source("BN-A", "binance", key("key-bn"), false)
+-
+-	keys, err := catalog_repo.RateSourcesWithOwnKey(ctx, "coingecko")
+-	require.NoError(t, err)
+-	require.Equal(t, []catalog_repo.RateSourceKey{{ID: first, Code: "CG-A", APIKey: "key-a"}, {ID: second, Code: "CG-B", APIKey: "key-b"}}, keys)
+-
+-	demo := pool("POOL-CG", "coingecko_demo", false)
+-	require.NoError(t, tenant.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
+-		return catalog_repo.MoveRateSourceKeyToPool(ctx, first, demo)
+-	}))
+-	var poolID *id.ID
+-	var stored *string
+-	var version int
+-	require.NoError(t, tenant.Pool.QueryRow(ctx, `SELECT integration_pool_id,api_key,version FROM cat_rate_sources WHERE id=$1`, first).Scan(&poolID, &stored, &version))
+-	require.NotNil(t, poolID)
+-	require.Equal(t, demo, *poolID)
+-	require.Nil(t, stored)
+-	require.Equal(t, 2, version)
+-	keys, err = catalog_repo.RateSourcesWithOwnKey(ctx, "coingecko")
+-	require.NoError(t, err)
+-	require.Len(t, keys, 1)
+-
+-	for _, wrong := range []id.ID{pool("POOL-OTHER", "getblock_net", false), pool("POOL-GONE", "coingecko_demo", true), id.New()} {
+-		err = tenant.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
+-			return catalog_repo.MoveRateSourceKeyToPool(ctx, second, wrong)
+-		})
+-		var appErr *apperror.AppError
+-		require.True(t, errors.As(err, &appErr), "%v", err)
+-		require.Equal(t, apperror.CodeValidation, appErr.Code)
+-	}
+-	for _, wrong := range []id.ID{binance, id.New()} {
+-		err = tenant.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
+-			return catalog_repo.MoveRateSourceKeyToPool(ctx, wrong, demo)
+-		})
+-		require.True(t, apperror.IsNotFound(err), "%v", err)
+-	}
+-	require.NoError(t, tenant.Pool.QueryRow(ctx, `SELECT api_key FROM cat_rate_sources WHERE id=$1`, second).Scan(&stored))
+-	require.Equal(t, "key-b", *stored, "a refused move keeps the source's own key")
+-}
+diff --git a/internal/infrastructure/storage/postgres/integration_repo/runtime.go b/internal/infrastructure/storage/postgres/integration_repo/runtime.go
+index 88f7e1af..f2648cf2 100644
+--- a/internal/infrastructure/storage/postgres/integration_repo/runtime.go
++++ b/internal/infrastructure/storage/postgres/integration_repo/runtime.go
+@@ -38,30 +38,17 @@ type candidate struct {
+ }
+ 
+ func (r *Runtime) Select(ctx context.Context, poolID id.ID, slot string, provider integrations.Provider) (integrations.Selection, error) {
+-	definition, err := r.catalog.Require(provider)
++	definition, slot, err := r.definition(provider, slot)
+ 	if err != nil {
+ 		return integrations.Selection{}, err
+ 	}
+-	if definition.PoolSelectionDenied != "" {
+-		return integrations.Selection{}, apperror.NewValidation(definition.PoolSelectionDenied)
+-	}
+-	if slot == "" {
+-		slot = "default"
+-	}
+ 	var out integrations.Selection
+ 	tm := postgres.MustGetTxManager(ctx)
+ 	err = tm.RunInTransaction(ctx, func(ctx context.Context) error {
+ 		q := tm.GetQuerier(ctx)
+-		var actual integrations.Provider
+-		var poolVersion int
+-		if err := q.QueryRow(ctx, `SELECT provider,version FROM cat_integration_pools WHERE id=$1 AND is_active AND NOT deletion_mark AND _deleted_at IS NULL`, poolID).Scan(&actual, &poolVersion); err != nil {
+-			if err == pgx.ErrNoRows {
+-				return apperror.NewValidation("Пул интеграции отсутствует или отключён")
+-			}
+-			return fmt.Errorf("load integration pool: %w", err)
+-		}
+-		if actual != provider {
+-			return apperror.NewValidation("Провайдер пула не соответствует подключению")
++		poolVersion, err := loadPool(ctx, q, poolID, provider)
++		if err != nil {
++			return err
+ 		}
+ 		if _, err := q.Exec(ctx, `INSERT INTO sys_integration_pool_state(pool_id) VALUES($1) ON CONFLICT DO NOTHING`, poolID); err != nil {
+ 			return fmt.Errorf("initialize pool selection: %w", err)
+@@ -73,135 +60,236 @@ func (r *Runtime) Select(ctx context.Context, poolID id.ID, slot string, provide
+ 		if err := q.QueryRow(ctx, `SELECT account_id,position,selection_version FROM sys_integration_pool_state WHERE pool_id=$1 FOR UPDATE`, poolID).Scan(&current, &pos, &selectionVersion); err != nil {
+ 			return fmt.Errorf("lock pool selection: %w", err)
+ 		}
+-		rows, err := q.Query(ctx, `SELECT a.id,a.name,a.provider,a.version,a.credentials_enc,a.credentials_version,a.reset_day,a.reset_timezone,a.credentials_expires_at,a.manual_period_started_at,a.manual_period_version,COALESCE(s.manual_period_version,0),m.position,s.exhausted_until,s.throttled_until,s.probe_lease_until,COALESCE(s.invalid_credentials_version,-1),COALESCE(s.invalid_slots,'{}'::text[]) FROM sys_integration_pool_accounts m JOIN cat_integration_accounts a ON a.id=m.account_id LEFT JOIN sys_integration_account_state s ON s.account_id=a.id WHERE m.pool_id=$1 AND a.provider=$2 AND a.is_active AND NOT a.deletion_mark AND a._deleted_at IS NULL ORDER BY m.position`, poolID, provider)
++		candidates, err := loadCandidates(ctx, q, poolID, provider)
++		if err != nil {
++			return err
++		}
++		now := r.Now()
++		p, err := pick(definition, candidates, startIndex(candidates, current, pos), slot, now, func(a integrations.Account) (bool, error) {
++			tag, err := q.Exec(ctx, `UPDATE sys_integration_account_state SET probe_lease_until=$2 WHERE account_id=$1 AND (probe_lease_until IS NULL OR probe_lease_until<=$3)`, a.ID, now.Add(30*time.Second), now)
++			if err != nil {
++				return false, err
++			}
++			return tag.RowsAffected() > 0, nil
++		})
+ 		if err != nil {
+-			return fmt.Errorf("load available integration accounts: %w", err)
+-		}
+-		candidates := make([]candidate, 0, 8)
+-		for rows.Next() {
+-			var c candidate
+-			if err := rows.Scan(&c.account.ID, &c.account.Name, &c.account.Provider, &c.account.Version, &c.account.CredentialsEnc, &c.account.CredentialsVersion, &c.account.ResetDay, &c.account.ResetTimezone, &c.account.CredentialsExpiresAt, &c.account.ManualPeriodStartedAt, &c.account.ManualPeriodVersion, &c.stateManualVersion, &c.position, &c.exhausted, &c.throttled, &c.probe, &c.invalidVersion, &c.invalidSlots); err != nil {
+-				rows.Close()
+-				return fmt.Errorf("scan integration account: %w", err)
++			return err
++		}
++		c, a := p.candidate, p.candidate.account
++		if current == nil || *current != a.ID || pos != c.position {
++			selectionVersion++
++			if _, err := q.Exec(ctx, `UPDATE sys_integration_pool_state SET account_id=$2,position=$3,selection_version=$4,reason='account_selected',updated_at=$5 WHERE pool_id=$1`, poolID, a.ID, c.position, selectionVersion, now); err != nil {
++				return err
+ 			}
+-			candidates = append(candidates, c)
+ 		}
+-		rows.Close()
+-		if err := rows.Err(); err != nil {
++		out = integrations.Selection{ExhaustionRecheck: definition.ExhaustionRecheck, PoolID: poolID, AccountID: a.ID, AccountName: a.Name, Provider: provider, PoolVersion: poolVersion, AccountVersion: a.Version, CredentialsVersion: a.CredentialsVersion, SelectionVersion: selectionVersion, PeriodStart: p.begin, PeriodEnd: p.end, Slot: slot, Key: p.secret, Recovery: c.exhausted != nil && !definition.ManualPeriod(), CredentialsExpiresAt: a.CredentialsExpiresAt, ManualPeriodVersion: a.ManualPeriodVersion}
++		return nil
++	})
++	return out, err
++}
++
++// Available reports whether Select would find an account of the pool now. It
++// writes nothing: the pool's cursor stays put and no recovery probe lease is
++// taken, so a caller that needs no request can check the pool without keeping
++// the next request from its account. A recovering account whose probe lease is
++// free counts as available. Errors are those of Select.
++func (r *Runtime) Available(ctx context.Context, poolID id.ID, slot string, provider integrations.Provider) error {
++	definition, slot, err := r.definition(provider, slot)
++	if err != nil {
++		return err
++	}
++	// One snapshot for the pool, its cursor and its accounts: a concurrent save
++	// that changes several of them is seen whole or not at all.
++	opts := postgres.DefaultTxOptions()
++	opts.IsolationLevel, opts.AccessMode = pgx.RepeatableRead, pgx.ReadOnly
++	tm := postgres.MustGetTxManager(ctx)
++	return tm.RunInTransactionWithOptions(ctx, opts, func(ctx context.Context) error {
++		q := tm.GetQuerier(ctx)
++		if _, err := loadPool(ctx, q, poolID, provider); err != nil {
+ 			return err
+ 		}
+-		// Keep the current account while healthy; otherwise continue after its position.
+-		start := 0
++		// Without a state row Select starts from the column default: no account, position -1.
++		var current *id.ID
++		pos := -1
++		if err := q.QueryRow(ctx, `SELECT account_id,position FROM sys_integration_pool_state WHERE pool_id=$1`, poolID).Scan(&current, &pos); err != nil && err != pgx.ErrNoRows {
++			return fmt.Errorf("read pool selection: %w", err)
++		}
++		candidates, err := loadCandidates(ctx, q, poolID, provider)
++		if err != nil {
++			return err
++		}
++		_, err = pick(definition, candidates, startIndex(candidates, current, pos), slot, r.Now(), nil)
++		return err
++	})
++}
++
++func (r *Runtime) definition(provider integrations.Provider, slot string) (integrations.ProviderDefinition, string, error) {
++	definition, err := r.catalog.Require(provider)
++	if err != nil {
++		return definition, "", err
++	}
++	if definition.PoolSelectionDenied != "" {
++		return definition, "", apperror.NewValidation(definition.PoolSelectionDenied)
++	}
++	if slot == "" {
++		slot = "default"
++	}
++	return definition, slot, nil
++}
++
++func loadPool(ctx context.Context, q postgres.Querier, poolID id.ID, provider integrations.Provider) (int, error) {
++	var actual integrations.Provider
++	var version int
++	if err := q.QueryRow(ctx, `SELECT provider,version FROM cat_integration_pools WHERE id=$1 AND is_active AND NOT deletion_mark AND _deleted_at IS NULL`, poolID).Scan(&actual, &version); err != nil {
++		if err == pgx.ErrNoRows {
++			return 0, apperror.NewValidation("Пул интеграции отсутствует или отключён")
++		}
++		return 0, fmt.Errorf("load integration pool: %w", err)
++	}
++	if actual != provider {
++		return 0, apperror.NewValidation("Провайдер пула не соответствует подключению")
++	}
++	return version, nil
++}
++
++func loadCandidates(ctx context.Context, q postgres.Querier, poolID id.ID, provider integrations.Provider) ([]candidate, error) {
++	rows, err := q.Query(ctx, `SELECT a.id,a.name,a.provider,a.version,a.credentials_enc,a.credentials_version,a.reset_day,a.reset_timezone,a.credentials_expires_at,a.manual_period_started_at,a.manual_period_version,COALESCE(s.manual_period_version,0),m.position,s.exhausted_until,s.throttled_until,s.probe_lease_until,COALESCE(s.invalid_credentials_version,-1),COALESCE(s.invalid_slots,'{}'::text[]) FROM sys_integration_pool_accounts m JOIN cat_integration_accounts a ON a.id=m.account_id LEFT JOIN sys_integration_account_state s ON s.account_id=a.id WHERE m.pool_id=$1 AND a.provider=$2 AND a.is_active AND NOT a.deletion_mark AND a._deleted_at IS NULL ORDER BY m.position`, poolID, provider)
++	if err != nil {
++		return nil, fmt.Errorf("load available integration accounts: %w", err)
++	}
++	defer rows.Close()
++	candidates := make([]candidate, 0, 8)
++	for rows.Next() {
++		var c candidate
++		if err := rows.Scan(&c.account.ID, &c.account.Name, &c.account.Provider, &c.account.Version, &c.account.CredentialsEnc, &c.account.CredentialsVersion, &c.account.ResetDay, &c.account.ResetTimezone, &c.account.CredentialsExpiresAt, &c.account.ManualPeriodStartedAt, &c.account.ManualPeriodVersion, &c.stateManualVersion, &c.position, &c.exhausted, &c.throttled, &c.probe, &c.invalidVersion, &c.invalidSlots); err != nil {
++			return nil, fmt.Errorf("scan integration account: %w", err)
++		}
++		candidates = append(candidates, c)
++	}
++	return candidates, rows.Err()
++}
++
++// startIndex keeps the current account while healthy; otherwise selection
++// continues after its position.
++func startIndex(candidates []candidate, current *id.ID, pos int) int {
++	start := 0
++	for i, c := range candidates {
++		if c.position > pos {
++			start = i
++			break
++		}
++	}
++	if current != nil {
+ 		for i, c := range candidates {
+-			if c.position > pos {
++			if c.account.ID == *current {
+ 				start = i
+ 				break
+ 			}
+ 		}
+-		if current != nil {
+-			for i, c := range candidates {
+-				if c.account.ID == *current {
+-					start = i
+-					break
+-				}
+-			}
+-		}
+-		now := r.Now()
+-		var unavailable integrations.PoolUnavailableError
+-		exhaustedCount, expiredCount, missingKeyCount := 0, 0, 0
+-		noteRetry := func(at time.Time) {
+-			if at.After(now) && (unavailable.RetryAt.IsZero() || at.Before(unavailable.RetryAt)) {
+-				unavailable.RetryAt = at
+-			}
++	}
++	return start
++}
++
++type picked struct {
++	candidate  candidate
++	secret     string
++	begin, end time.Time
++}
++
++// pick returns the first usable account from start onwards. claimProbe takes the
++// recovery probe lease of an account whose exhaustion has ended; nil only reads
++// it, so a free lease counts as usable. With no usable account the error is a
++// *integrations.PoolUnavailableError.
++func pick(definition integrations.ProviderDefinition, candidates []candidate, start int, slot string, now time.Time, claimProbe func(integrations.Account) (bool, error)) (picked, error) {
++	var unavailable integrations.PoolUnavailableError
++	exhaustedCount, expiredCount, missingKeyCount := 0, 0, 0
++	noteRetry := func(at time.Time) {
++		if at.After(now) && (unavailable.RetryAt.IsZero() || at.Before(unavailable.RetryAt)) {
++			unavailable.RetryAt = at
+ 		}
+-		for n := 0; n < len(candidates); n++ {
+-			c := candidates[(start+n)%len(candidates)]
+-			a := c.account
+-			if definition.ManualPeriod() {
+-				if a.Expired(definition, now) {
+-					expiredCount++
+-					continue
+-				}
+-				if c.stateManualVersion != a.ManualPeriodVersion {
+-					c.exhausted, c.throttled, c.probe = nil, nil, nil
+-					c.invalidVersion = -1
+-					c.invalidSlots = nil
+-				}
+-			}
+-			if c.exhausted != nil && (definition.ManualPeriod() || now.Before(*c.exhausted)) {
+-				exhaustedCount++
+-				if !definition.ManualPeriod() {
+-					noteRetry(*c.exhausted)
+-				}
++	}
++	for n := 0; n < len(candidates); n++ {
++		c := candidates[(start+n)%len(candidates)]
++		a := c.account
++		if definition.ManualPeriod() {
++			if a.Expired(definition, now) {
++				expiredCount++
+ 				continue
+ 			}
+-			if c.throttled != nil && now.Before(*c.throttled) {
+-				unavailable.Reason = integrations.Throttled
+-				noteRetry(*c.throttled)
+-				continue
++			if c.stateManualVersion != a.ManualPeriodVersion {
++				c.exhausted, c.throttled, c.probe = nil, nil, nil
++				c.invalidVersion = -1
++				c.invalidSlots = nil
+ 			}
+-			if len(a.CredentialsEnc) == 0 {
+-				continue
++		}
++		if c.exhausted != nil && (definition.ManualPeriod() || now.Before(*c.exhausted)) {
++			exhaustedCount++
++			if !definition.ManualPeriod() {
++				noteRetry(*c.exhausted)
+ 			}
+-			invalid := false
+-			if c.invalidVersion == a.CredentialsVersion {
+-				for _, s := range c.invalidSlots {
+-					if s == slot {
+-						invalid = true
+-					}
++			continue
++		}
++		if c.throttled != nil && now.Before(*c.throttled) {
++			unavailable.Reason = integrations.Throttled
++			noteRetry(*c.throttled)
++			continue
++		}
++		if len(a.CredentialsEnc) == 0 {
++			continue
++		}
++		invalid := false
++		if c.invalidVersion == a.CredentialsVersion {
++			for _, s := range c.invalidSlots {
++				if s == slot {
++					invalid = true
+ 				}
+ 			}
+-			if invalid {
+-				continue
+-			}
+-			begin, end, err := quotaPeriod(definition, &a, now)
+-			if err != nil {
+-				return err
+-			}
++		}
++		if invalid {
++			continue
++		}
++		begin, end, err := quotaPeriod(definition, &a, now)
++		if err != nil {
++			return picked{}, err
++		}
+ 
+-			credentials, err := catalog_repo.OpenCredentials(a.CredentialsEnc)
+-			if err != nil {
+-				return err
+-			}
+-			secret, ok := credentials.Key(slot)
+-			if !ok {
+-				missingKeyCount++
++		credentials, err := catalog_repo.OpenCredentials(a.CredentialsEnc)
++		if err != nil {
++			return picked{}, err
++		}
++		secret, ok := credentials.Key(slot)
++		if !ok {
++			missingKeyCount++
++			continue
++		}
++		if c.exhausted != nil && !now.Before(*c.exhausted) {
++			if c.probe != nil && now.Before(*c.probe) {
++				noteRetry(*c.probe)
+ 				continue
+ 			}
+-			if c.exhausted != nil && !now.Before(*c.exhausted) {
+-				if c.probe != nil && now.Before(*c.probe) {
+-					noteRetry(*c.probe)
+-					continue
+-				}
+-				tag, err := q.Exec(ctx, `UPDATE sys_integration_account_state SET probe_lease_until=$2 WHERE account_id=$1 AND (probe_lease_until IS NULL OR probe_lease_until<=$3)`, a.ID, now.Add(30*time.Second), now)
++			if claimProbe != nil {
++				claimed, err := claimProbe(a)
+ 				if err != nil {
+-					return err
++					return picked{}, err
+ 				}
+-				if tag.RowsAffected() == 0 {
++				if !claimed {
+ 					continue
+ 				}
+ 			}
+-			if current == nil || *current != a.ID || pos != c.position {
+-				selectionVersion++
+-				if _, err := q.Exec(ctx, `UPDATE sys_integration_pool_state SET account_id=$2,position=$3,selection_version=$4,reason='account_selected',updated_at=$5 WHERE pool_id=$1`, poolID, a.ID, c.position, selectionVersion, now); err != nil {
+-					return err
+-				}
+-			}
+-			out = integrations.Selection{ExhaustionRecheck: definition.ExhaustionRecheck, PoolID: poolID, AccountID: a.ID, AccountName: a.Name, Provider: provider, PoolVersion: poolVersion, AccountVersion: a.Version, CredentialsVersion: a.CredentialsVersion, SelectionVersion: selectionVersion, PeriodStart: begin, PeriodEnd: end, Slot: slot, Key: secret, Recovery: c.exhausted != nil && !definition.ManualPeriod(), CredentialsExpiresAt: a.CredentialsExpiresAt, ManualPeriodVersion: a.ManualPeriodVersion}
+-			return nil
+-		}
+-		if len(candidates) > 0 && expiredCount == len(candidates) {
+-			unavailable.Reason = integrations.Expired
+-		}
+-		if len(candidates) > 0 && exhaustedCount == len(candidates) {
+-			unavailable.Reason = integrations.Exhausted
+-		}
+-		if unavailable.Reason == "" && missingKeyCount > 0 {
+-			unavailable.Reason = integrations.KeyMissing
+ 		}
+-		return &unavailable
+-	})
+-	return out, err
++		c.account = a
++		return picked{candidate: c, secret: secret, begin: begin, end: end}, nil
++	}
++	if len(candidates) > 0 && expiredCount == len(candidates) {
++		unavailable.Reason = integrations.Expired
++	}
++	if len(candidates) > 0 && exhaustedCount == len(candidates) {
++		unavailable.Reason = integrations.Exhausted
++	}
++	if unavailable.Reason == "" && missingKeyCount > 0 {
++		unavailable.Reason = integrations.KeyMissing
++	}
++	return picked{}, &unavailable
+ }
+ 
+ func (r *Runtime) Report(ctx context.Context, s integrations.Selection, f integrations.Failure, retry time.Time) error {
+diff --git a/internal/infrastructure/storage/postgres/migration/runner_integration_test.go b/internal/infrastructure/storage/postgres/migration/runner_integration_test.go
+index 5eeb0b9f..8b434242 100644
+--- a/internal/infrastructure/storage/postgres/migration/runner_integration_test.go
++++ b/internal/infrastructure/storage/postgres/migration/runner_integration_test.go
+@@ -223,3 +223,20 @@ func TestRunAllFreshCryptoLifecycleSchema(t *testing.T) {
+ 	require.NoError(t, db.QueryRow(`SELECT to_regclass('reg_crypto_transfer_verifications') IS NOT NULL`).Scan(&watcherHistory))
+ 	require.True(t, watcherHistory)
+ }
++
++func TestFreshSchemaHasNoRateSourceKey(t *testing.T) {
++	dsn := os.Getenv("METAPUS_TEST_MIGRATION_DSN")
++	require.NotEmpty(t, dsn, "explicit disposable migration database required")
++	result, err := Run(dsn)
++	require.NoError(t, err, result.Output)
++	db, err := sql.Open("pgx", dsn)
++	require.NoError(t, err)
++	t.Cleanup(func() { require.NoError(t, db.Close()) })
++	var hasKey, hasPool bool
++	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT
++		COALESCE(bool_or(column_name='api_key'), false),
++		COALESCE(bool_or(column_name='integration_pool_id'), false)
++		FROM information_schema.columns WHERE table_schema='public' AND table_name='cat_rate_sources'`).Scan(&hasKey, &hasPool))
++	require.False(t, hasKey)
++	require.True(t, hasPool)
++}
+diff --git a/internal/infrastructure/storage/postgres/register_repo/exchange_rate.go b/internal/infrastructure/storage/postgres/register_repo/exchange_rate.go
+index 8a1fb9dc..e72e62f5 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/exchange_rate.go
++++ b/internal/infrastructure/storage/postgres/register_repo/exchange_rate.go
+@@ -48,8 +48,8 @@ func (r *ExchangeRateRepo) LoadConfiguration(ctx context.Context) (er.Configurat
+ 	}
+ 	var source []byte
+ 	err := q.QueryRow(ctx, `SELECT s.version, CASE WHEN rs.id IS NULL THEN NULL ELSE `+_sourceJSON+` END,
+- COALESCE(rs.is_active AND NOT rs.deletion_mark AND rs._deleted_at IS NULL AND NOT rs.is_folder AND rs.source_type='coingecko',false),COALESCE(rs.version,0),COALESCE(rs.rate_limit_rpm,1),COALESCE(rs.api_key,''),rs.integration_pool_id
+- FROM sys_settings s LEFT JOIN cat_rate_sources rs ON rs.id::text=s.exchange_rates->>'sourceId' WHERE s.singleton`).Scan(&cfg.SettingsVersion, &source, &cfg.SourceActive, &cfg.SourceVersion, &cfg.RateLimitRPM, &cfg.APIKey, &cfg.IntegrationPoolID)
++ COALESCE(rs.is_active AND NOT rs.deletion_mark AND rs._deleted_at IS NULL AND NOT rs.is_folder AND rs.source_type='coingecko',false),COALESCE(rs.version,0),COALESCE(rs.rate_limit_rpm,1),rs.integration_pool_id
++ FROM sys_settings s LEFT JOIN cat_rate_sources rs ON rs.id::text=s.exchange_rates->>'sourceId' WHERE s.singleton`).Scan(&cfg.SettingsVersion, &source, &cfg.SourceActive, &cfg.SourceVersion, &cfg.RateLimitRPM, &cfg.IntegrationPoolID)
+ 	if err != nil {
+ 		return cfg, fmt.Errorf("load rate configuration: %w", err)
+ 	}
+diff --git a/internal/platformcontent/catalogs.go b/internal/platformcontent/catalogs.go
+index 8dd6ca2a..ee790da5 100644
+--- a/internal/platformcontent/catalogs.go
++++ b/internal/platformcontent/catalogs.go
+@@ -53,8 +53,6 @@ func init() {
+ 	// Rate Source Types
+ 	metadata.RegisterEnum[rate_source.SourceType]([]metadata.EnumValue{
+ 		{Value: "coingecko", Label: "CoinGecko"},
+-		{Value: "binance", Label: "Binance"},
+-		{Value: "coinmarketcap", Label: "CoinMarketCap"},
+ 		{Value: "manual", Label: "Ручной ввод"},
+ 	})
+ }
+diff --git a/internal/platformcontent/exchange_rates_integration_test.go b/internal/platformcontent/exchange_rates_integration_test.go
+index 43d05ef0..84040753 100644
+--- a/internal/platformcontent/exchange_rates_integration_test.go
++++ b/internal/platformcontent/exchange_rates_integration_test.go
+@@ -3,22 +3,30 @@
+ package platformcontent
+ 
+ import (
++	"bytes"
+ 	"context"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++	"github.com/jackc/pgx/v5/pgxpool"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
+ 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+ 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
+-	"github.com/gin-gonic/gin"
+-	"github.com/jackc/pgx/v5/pgxpool"
+-	"github.com/stretchr/testify/require"
+-	"net/http"
+-	"net/http/httptest"
+-	"testing"
+ )
+ 
+ func TestExchangeRateRoutesWithPersistedReaderPermissions(t *testing.T) {
+@@ -81,3 +89,110 @@ func TestExchangeRateRoutesWithPersistedReaderPermissions(t *testing.T) {
+ 	check(reader, http.MethodPut, "/api/v1/catalog/rate-sources/"+id.New().String()+"/mappings/"+id.New().String()+"/"+id.New().String(), 403)
+ 	check(makeRouter(nil), http.MethodGet, "/api/v1/registers/exchange-rates/current", 403)
+ }
++
++func TestRateSourceRoutesHaveNoAPIKeyAndClearThePool(t *testing.T) {
++	dsn := testsupport.ExchangeRateDSN(t)
++	output, err := migration.RunAll(dsn)
++	require.NoError(t, err, output)
++	pool, err := pgxpool.New(t.Context(), dsn)
++	require.NoError(t, err)
++	t.Cleanup(pool.Close)
++	ctx := tenant.WithTxManager(t.Context(), postgres.NewTxManagerFromRawPool(pool))
++	ctx = appctx.WithUser(ctx, &appctx.UserContext{UserID: id.New().String(), IsAdmin: true})
++	ctx = security.WithDataScope(ctx, &security.DataScope{IsAdmin: true})
++	factories := v1.NewFactoryRegistry()
++	Register(factories, Integrations{})
++	ctx = readaccess.WithService(ctx, postgres.NewAuthorizedReadService(v1.BuildReadRegistry(factories), nil))
++	var poolID string
++	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO cat_integration_pools(code,name,provider)
++		VALUES('CG','CoinGecko pool','coingecko_demo') RETURNING id::text`).Scan(&poolID))
++
++	const path = "/api/v1/catalog/rate-sources"
++	router := gin.New()
++	router.Use(middleware.ErrorHandler())
++	registration := &RateSourceRegistration{}
++	handler := registration.Build(v1.CatalogDeps{BaseHandler: handlers.NewBaseHandler()})
++	v1.RegisterCatalogRoutes(router.Group(path), handler, registration.Permission())
++	request := func(t *testing.T, method, path string, body map[string]any, status int) dto.RateSourceResponse {
++		t.Helper()
++		raw, err := json.Marshal(body)
++		require.NoError(t, err)
++		req := httptest.NewRequest(method, path, bytes.NewReader(raw)).WithContext(ctx)
++		req.Header.Set("Content-Type", "application/json")
++		res := httptest.NewRecorder()
++		router.ServeHTTP(res, req)
++		require.Equal(t, status, res.Code, res.Body.String())
++		var entity dto.RateSourceResponse
++		if status == http.StatusOK || status == http.StatusCreated {
++			var fields map[string]json.RawMessage
++			require.NoError(t, json.Unmarshal(res.Body.Bytes(), &fields))
++			require.NotContains(t, fields, "apiKey")
++			require.NotContains(t, fields, "apiKeyConfigured")
++			require.NoError(t, json.Unmarshal(res.Body.Bytes(), &entity))
++		}
++		return entity
++	}
++
++	body := map[string]any{
++		"code": "CG", "name": "CoinGecko", "sourceType": "coingecko", "rateLimitRpm": 30, "isActive": true, "integrationPoolId": poolID,
++	}
++	keys := []struct {
++		name string
++		give any
++	}{
++		{name: "string", give: "rejected-key"},
++		{name: "null", give: nil},
++		{name: "empty string", give: ""},
++	}
++	for _, tt := range keys {
++		t.Run("POST rejects "+tt.name, func(t *testing.T) {
++			body["apiKey"] = tt.give
++			request(t, http.MethodPost, path, body, http.StatusBadRequest)
++		})
++	}
++	delete(body, "apiKey")
++	created := request(t, http.MethodPost, path, body, http.StatusCreated)
++	require.Equal(t, &poolID, created.IntegrationPoolID)
++	itemPath := path + "/" + created.ID
++	body["version"] = created.Version
++	for _, tt := range keys {
++		t.Run("PUT rejects "+tt.name, func(t *testing.T) {
++			body["apiKey"] = tt.give
++			request(t, http.MethodPut, itemPath, body, http.StatusBadRequest)
++		})
++	}
++	delete(body, "apiKey")
++	request(t, http.MethodPut, itemPath, body, http.StatusOK)
++	read := request(t, http.MethodGet, itemPath, nil, http.StatusOK)
++	require.Equal(t, &poolID, read.IntegrationPoolID)
++	body["version"] = read.Version
++
++	t.Run("omitted pool preserves it", func(t *testing.T) {
++		delete(body, "integrationPoolId")
++		request(t, http.MethodPut, itemPath, body, http.StatusOK)
++		read = request(t, http.MethodGet, itemPath, nil, http.StatusOK)
++		require.Equal(t, &poolID, read.IntegrationPoolID)
++		body["version"] = read.Version
++	})
++	t.Run("null clears the pool", func(t *testing.T) {
++		body["integrationPoolId"] = nil
++		request(t, http.MethodPut, itemPath, body, http.StatusOK)
++		read = request(t, http.MethodGet, itemPath, nil, http.StatusOK)
++		require.Nil(t, read.IntegrationPoolID)
++		body["version"] = read.Version
++	})
++	t.Run("UUID assigns the pool", func(t *testing.T) {
++		body["integrationPoolId"] = poolID
++		request(t, http.MethodPut, itemPath, body, http.StatusOK)
++		read = request(t, http.MethodGet, itemPath, nil, http.StatusOK)
++		require.Equal(t, &poolID, read.IntegrationPoolID)
++		body["version"] = read.Version
++	})
++	t.Run("invalid UUID is rejected", func(t *testing.T) {
++		body["integrationPoolId"] = "not-a-uuid"
++		request(t, http.MethodPut, itemPath, body, http.StatusBadRequest)
++		stored := request(t, http.MethodGet, itemPath, nil, http.StatusOK)
++		require.Equal(t, read.Version, stored.Version)
++		require.Equal(t, &poolID, stored.IntegrationPoolID)
++	})
++}
+diff --git a/internal/platformcontent/exchange_rates_test.go b/internal/platformcontent/exchange_rates_test.go
+new file mode 100644
+index 00000000..6fca9b69
+--- /dev/null
++++ b/internal/platformcontent/exchange_rates_test.go
+@@ -0,0 +1,22 @@
++package platformcontent
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++)
++
++func TestRateSourceMetadataHasNoAPIKey(t *testing.T) {
++	factories := v1.NewFactoryRegistry()
++	Register(factories, Integrations{})
++	source, ok := v1.BuildReadRegistry(factories).Get("rate_source")
++	require.True(t, ok)
++	fields := make([]string, 0, len(source.Fields))
++	for _, field := range source.Fields {
++		fields = append(fields, field.Name)
++	}
++	require.NotContains(t, fields, "apiKey")
++	require.Contains(t, fields, "integrationPoolId")
++}
+diff --git a/pkg/sdk/integrations/integrations.go b/pkg/sdk/integrations/integrations.go
+index ee60a82d..77371187 100644
+--- a/pkg/sdk/integrations/integrations.go
++++ b/pkg/sdk/integrations/integrations.go
+@@ -43,8 +43,8 @@ type (
+ 	// Provider identifies a ProviderDefinition of the application's Catalog.
+ 	Provider = core.Provider
+ 	// ProviderDefinition is the shared contract for validation, metadata and UI.
+-	// Existing identifiers remain stable, including legacy profiles whose consumers
+-	// have not yet moved to the integration account mechanism.
++	// Telegram and SMTP appear in the provider catalog. Automation stores their
++	// credentials.
+ 	ProviderDefinition = core.ProviderDefinition
+ 	Selection          = core.Selection
+ )
+diff --git a/pkg/sdk/postgres/catalog_repo/catalog_repo.go b/pkg/sdk/postgres/catalog_repo/catalog_repo.go
+index 65e42374..06b88da6 100644
+--- a/pkg/sdk/postgres/catalog_repo/catalog_repo.go
++++ b/pkg/sdk/postgres/catalog_repo/catalog_repo.go
+@@ -20,9 +20,6 @@ type (
+ 	BaseCatalogRepo[T any] = core.BaseCatalogRepo[T]
+ 	IntegrationAccountRepo = core.IntegrationAccountRepo
+ 	IntegrationPoolRepo    = core.IntegrationPoolRepo
+-	// RateSourceKey is a rate source that still keeps its provider key on
+-	// the source itself instead of an integration pool.
+-	RateSourceKey = core.RateSourceKey
+ )
+ 
+ // AccountKeyNames reads the key names, never values, of accounts in the given order.
+@@ -126,15 +123,3 @@ func LockUsableAccount(ctx context.Context, accountID id.ID, provider integratio
+ func CreateKeylessAccount(ctx context.Context, accountID id.ID, code, name string, provider integrations.Provider) error {
+ 	return core.CreateKeylessAccount(ctx, accountID, code, name, provider)
+ }
+-
+-// RateSourcesWithOwnKey lists, in code order, the rate sources of the type
+-// that are not marked for deletion and keep a key of their own.
+-func RateSourcesWithOwnKey(ctx context.Context, sourceType string) ([]RateSourceKey, error) {
+-	return core.RateSourcesWithOwnKey(ctx, sourceType)
+-}
+-
+-// MoveRateSourceKeyToPool makes a CoinGecko rate source take its key from a
+-// CoinGecko Demo pool and drops the key it kept itself.
+-func MoveRateSourceKeyToPool(ctx context.Context, sourceID, poolID id.ID) error {
+-	return core.MoveRateSourceKeyToPool(ctx, sourceID, poolID)
+-}
+diff --git a/single-tenant-deployment/.env.example b/single-tenant-deployment/.env.example
+index e1c62429..fadb8c26 100644
+--- a/single-tenant-deployment/.env.example
++++ b/single-tenant-deployment/.env.example
+@@ -74,6 +74,3 @@ METAPUS_VERSION=v1.0.0
+ # APP_PORT=8080
+ # FRONTEND_PORT=3000
+ # POSTGRES_PORT=5432
+-
+-# CoinGecko Demo key for the exchange-rate worker (never exposed to clients).
+-COINGECKO_DEMO_API_KEY=

@@ -1,0 +1,10 @@
+Изменённых строк с операторами: 236, без покрытия: 46
+Профили: cover-unit-r4.out, cover-int-r4.out
+
+internal/infrastructure/rate_feed/worker.go  Worker.doFetch  не покрыто 4 из 21 изменённых строк: 89-92
+internal/infrastructure/storage/postgres/integration_repo/runtime.go  Runtime.Available  не покрыто 6 из 21 изменённых строк: 99-100,115-116,119-120
+internal/infrastructure/storage/postgres/integration_repo/runtime.go  Runtime.Select  не покрыто 5 из 25 изменённых строк: 65-66,71-72,82
+internal/infrastructure/storage/postgres/integration_repo/runtime.go  Runtime.definition  не покрыто 6 из 11 изменённых строк: 129-130,132-133,135-136
+internal/infrastructure/storage/postgres/integration_repo/runtime.go  loadCandidates  не покрыто 4 из 13 изменённых строк: 158-159,165-166
+internal/infrastructure/storage/postgres/integration_repo/runtime.go  loadPool  не покрыто 3 из 11 изменённых строк: 147,150-151
+internal/infrastructure/storage/postgres/integration_repo/runtime.go  pick  не покрыто 18 из 64 изменённых строк: 215-216,219-222,238,242-244,249,253-254,258-259,273,284-285

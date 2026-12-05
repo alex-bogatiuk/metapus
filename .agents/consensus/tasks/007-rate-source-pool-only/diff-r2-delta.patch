@@ -1,0 +1,283 @@
+diff --git a/docs/systems/exchange-rates-design.md b/docs/systems/exchange-rates-design.md
+index ca27b804..9ed394bb 100644
+--- a/docs/systems/exchange-rates-design.md
++++ b/docs/systems/exchange-rates-design.md
+@@ -6,7 +6,7 @@
+ 
+ ## Назначение и границы
+ 
+-Подсистема оценивает криптовалютные остатки Portal и предоставляет ERP рабочее место «Деньги → Курсы валют». Котировка объясняет оценку на конкретный момент; она не задаёт условия исполнения платежа, инвойса или вывода.
++Подсистема оценивает криптовалютные остатки Portal и предоставляет ERP рабочее место «Справочники → Финансы и валюты → Курсы валют». Котировка объясняет оценку на конкретный момент; она не задаёт условия исполнения платежа, инвойса или вывода.
+ 
+ | Решение | Первая версия |
+ |---|---|
+@@ -103,7 +103,7 @@ Seed выдаёт чтение регистра admin/accountant/manager/user, 
+ 
+ ## Интерфейс
+ 
+-ERP: `/finance/exchange-rates`, пункт в группе «Деньги», command palette и название вкладки. Фильтры и открытые панели отражаются в URL. Список показывает кратность, курс, источник, время провайдера и получения, состояние и причину. Детали доступны кнопками с клавиатуры и касанием. История показывает все сохранённые версии и позволяет открыть конкретную запись по ссылке.
++ERP: `/finance/exchange-rates`, пункт в группе «Финансы и валюты» раздела «Справочники», command palette и название вкладки. Фильтры и открытые панели отражаются в URL. Список показывает кратность, курс, источник, время провайдера и получения, состояние и причину. Детали доступны кнопками с клавиатуры и касанием. История показывает все сохранённые версии и позволяет открыть конкретную запись по ссылке.
+ 
+ Форма источника расширяет AutoForm редактором соответствий. Конфликт не стирает ввод; повторное сохранение явно применяет его к загруженной новой версии. Закрытие изменённого редактора требует подтверждения. Состояние загрузчика показано отдельно: ошибка последней попытки не делает свежий курс устаревшим.
+ 
+diff --git a/docs/systems/exchange-rates.md b/docs/systems/exchange-rates.md
+index 435c0732..077b89e6 100644
+--- a/docs/systems/exchange-rates.md
++++ b/docs/systems/exchange-rates.md
+@@ -12,11 +12,11 @@
+ ## Настройка на чистом окружении
+ 
+ 1. Создайте tenant-БД и примените исходные миграции проекта.
+-2. Создайте источник типа CoinGecko в «Деньги → Источники курсов» или используйте источник, созданный сидом при `SEED_DEMO_DATA=true`.
++2. Создайте источник типа CoinGecko в «Справочники → Финансы и валюты → Источники курсов» или используйте источник, созданный сидом при `SEED_DEMO_DATA=true`.
+ 3. Администратор открывает «Настройки → Курсы валют» и выбирает источник CoinGecko. Валюта оценки — USD.
+-4. В «Справочники → Интеграции» создайте аккаунты CoinGecko Demo с постоянными ключами и упорядоченный пул. В «Деньги → Источники курсов» выберите этот пул, включите источник, установите `rateLimitRpm` и задайте соответствия, например USDT → `tether`, BTC → `bitcoin`, ETH → `ethereum`. Ключи шифруются в tenant-БД и не возвращаются в API. Используется Demo endpoint `https://api.coingecko.com/api/v3/simple/price` и заголовок `x-cg-demo-api-key`. Ротация аккаунтов сохраняет источник и происхождение курсов. Подробности — [эксплуатация интеграций](../operations/integration-accounts.md).
++4. В «Справочники → Интеграции» создайте аккаунты CoinGecko Demo с постоянными ключами и упорядоченный пул. В «Справочники → Финансы и валюты → Источники курсов» выберите этот пул, включите источник, установите `rateLimitRpm` и задайте соответствия, например USDT → `tether`, BTC → `bitcoin`, ETH → `ethereum`. Ключи шифруются в tenant-БД и не возвращаются в API. Используется Demo endpoint `https://api.coingecko.com/api/v3/simple/price` и заголовок `x-cg-demo-api-key`. Ротация аккаунтов сохраняет источник и происхождение курсов. Подробности — [эксплуатация интеграций](../operations/integration-accounts.md).
+ 5. Одна валюта Metapus может обслуживать токены в нескольких сетях.
+-6. Откройте «Деньги → Курсы валют». После следующего получения появятся курс, три времени, версия и история. Новое соответствие подхватывается без рестарта worker.
++6. Откройте «Справочники → Финансы и валюты → Курсы валют». После следующего получения появятся курс, три времени, версия и история. Новое соответствие подхватывается без рестарта worker.
+ 
+ Загрузка выполняется каждые 5 минут, актуальность — меньше 15 минут от timestamp CoinGecko. Эти параметры являются серверными константами. Лимит запросов применяется к одному источнику; при использовании одного Demo-ключа несколькими tenant учитывайте их суммарное потребление квоты провайдера.
+ 
+diff --git a/frontend/lib/navigation.ts b/frontend/lib/navigation.ts
+index a9f798ab..aa3755ed 100644
+--- a/frontend/lib/navigation.ts
++++ b/frontend/lib/navigation.ts
+@@ -158,7 +158,7 @@ const platformNavigation: Navigation = {
+     { id: "nav:organizations", label: "Организации", url: "/catalogs/organizations", keywords: "организации фирмы organization", section: "navigate" },
+     { id: "nav:currencies", label: "Валюты", url: "/catalogs/currencies", keywords: "валюты currency", section: "navigate" },
+     { id: "nav:contracts", label: "Договоры", url: "/catalogs/contracts", keywords: "договоры contract", section: "navigate" },
+-    { id: "nav:rate-sources", label: "Источники курсов", url: "/catalogs/rate-sources", keywords: "источники курсов rate sources coingecko binance", section: "navigate" },
++    { id: "nav:rate-sources", label: "Источники курсов", url: "/catalogs/rate-sources", keywords: "источники курсов rate sources coingecko", section: "navigate" },
+ 
+     // Create (quick actions)
+     { id: "create:counterparty", label: "Создать контрагента", url: "/catalogs/counterparties/new", icon: Plus, keywords: "создать новый контрагент", section: "create" },
+diff --git a/internal/infrastructure/rate_feed/coingecko.go b/internal/infrastructure/rate_feed/coingecko.go
+index 50edd2e6..2aef3ef2 100644
+--- a/internal/infrastructure/rate_feed/coingecko.go
++++ b/internal/infrastructure/rate_feed/coingecko.go
+@@ -18,6 +18,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
+ 	er "github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
++	integrationhttp "github.com/alex-bogatiuk/metapus/internal/infrastructure/integrations"
+ )
+ 
+ const (
+@@ -44,8 +45,20 @@ type CoinGeckoFetcher struct {
+ 	baseURL string
+ 	now     func() time.Time
+ 	cache   *coinQuoteCache
++	// ready confirms that the source's pool can serve a request. It runs only
++	// when the shared cache answers every pair, so a pool without a usable
++	// account fails the attempt even though no request leaves the process.
++	ready func(context.Context) error
+ }
+ 
++// poolDown marks a batch that never left the process because the source's
++// pool had no usable account; its text is the pool diagnostic.
++type poolDown struct{ reason error }
++
++func (e *poolDown) Error() string { return e.reason.Error() }
++
++var errPoolUnavailable = errors.New("пул аккаунтов CoinGecko отсутствует или недоступен")
++
+ func NewCoinGeckoFetcher() *CoinGeckoFetcher {
+ 	return &CoinGeckoFetcher{
+ 		client:  &http.Client{Timeout: _httpTimeout},
+@@ -63,12 +76,17 @@ func (f *CoinGeckoFetcher) FetchRates(ctx context.Context, mappings []er.Mapping
+ 	}
+ 	now := f.now()
+ 	ids := make([]string, 0, len(lookup))
++	// Cached quotes count only once the source's pool has proven usable in this
++	// attempt: a pool without a usable account fails the attempt (served stays
++	// false and poolReason explains why).
++	var cachedObservations []er.Observation
++	served, poolReason := false, error(nil)
+ 	if f.cache != nil {
+ 		f.cache.mu.Lock()
+ 		for k := range lookup {
+ 			if cached, ok := f.cache.entries[f.baseURL+"\x00"+k]; ok && now.Before(cached.expiresAt) {
+ 				for _, m := range lookup[k] {
+-					result.Observations = append(result.Observations, er.Observation{
++					cachedObservations = append(cachedObservations, er.Observation{
+ 						Mapping:           m,
+ 						Rate:              cached.rate,
+ 						ProviderUpdatedAt: cached.providerUpdatedAt,
+@@ -85,8 +103,17 @@ func (f *CoinGeckoFetcher) FetchRates(ctx context.Context, mappings []er.Mapping
+ 			ids = append(ids, k)
+ 		}
+ 	}
+-	if len(ids) == 0 {
+-		return result
++	if len(ids) == 0 && len(cachedObservations) > 0 {
++		served = true
++		if f.ready != nil {
++			if err := f.ready(ctx); err != nil {
++				retry, reason, ok := f.poolFailure(err)
++				if !ok {
++					reason = errPoolUnavailable
++				}
++				served, poolReason, result.RetryAt = false, reason, retry
++			}
++		}
+ 	}
+ 	sort.Strings(ids)
+ 	var next time.Time
+@@ -101,6 +128,14 @@ func (f *CoinGeckoFetcher) FetchRates(ctx context.Context, mappings []er.Mapping
+ 		if retry != nil {
+ 			result.RetryAt = retry
+ 		}
++		var down *poolDown
++		if errors.As(err, &down) {
++			if poolReason == nil {
++				poolReason = down.reason
++			}
++		} else {
++			served = true
++		}
+ 		if err != nil {
+ 			for _, coin := range batch {
+ 				for _, m := range lookup[coin] {
+@@ -154,6 +189,14 @@ func (f *CoinGeckoFetcher) FetchRates(ctx context.Context, mappings []er.Mapping
+ 			}
+ 		}
+ 	}
++	if !served && poolReason != nil {
++		for _, o := range cachedObservations {
++			cid := o.Mapping.Currency.ID
++			result.Problems = append(result.Problems, er.Problem{CurrencyID: &cid, Code: "provider_error", Message: poolReason.Error()})
++		}
++		return result
++	}
++	result.Observations = append(result.Observations, cachedObservations...)
+ 	return result
+ }
+ func waitUntil(ctx context.Context, at time.Time) bool {
+@@ -191,13 +234,8 @@ func (f *CoinGeckoFetcher) fetchBatch(ctx context.Context, ids []string) (map[st
+ 	req.Header.Set("Accept", "application/json")
+ 	resp, err := f.client.Do(req)
+ 	if err != nil {
+-		var unavailable *integrations.PoolUnavailableError
+-		if errors.As(err, &unavailable) {
+-			var retry *time.Time
+-			if unavailable.RetryAt.After(f.now()) {
+-				retry = &unavailable.RetryAt
+-			}
+-			return nil, time.Time{}, retry, unavailable.Unwrap()
++		if retry, reason, ok := f.poolFailure(err); ok {
++			return nil, time.Time{}, retry, &poolDown{reason: reason}
+ 		}
+ 		return nil, time.Time{}, nil, fmt.Errorf("не удалось получить ответ CoinGecko")
+ 	}
+@@ -228,3 +266,20 @@ func (f *CoinGeckoFetcher) fetchBatch(ctx context.Context, ids []string) (map[st
+ 	}
+ 	return raw, received, nil, nil
+ }
++
++// poolFailure recognises a failure to obtain an account of the source's pool:
++// no request reached CoinGecko, so the message names the pool, not the provider.
++func (f *CoinGeckoFetcher) poolFailure(err error) (*time.Time, error, bool) {
++	var unavailable *integrations.PoolUnavailableError
++	if errors.As(err, &unavailable) {
++		var retry *time.Time
++		if unavailable.RetryAt.After(f.now()) {
++			retry = &unavailable.RetryAt
++		}
++		return retry, unavailable.Unwrap(), true
++	}
++	if errors.Is(err, integrationhttp.ErrUnavailable) {
++		return nil, errPoolUnavailable, true
++	}
++	return nil, nil, false
++}
+diff --git a/internal/infrastructure/rate_feed/worker.go b/internal/infrastructure/rate_feed/worker.go
+index 7c9240dd..bea32b19 100644
+--- a/internal/infrastructure/rate_feed/worker.go
++++ b/internal/infrastructure/rate_feed/worker.go
+@@ -119,14 +119,19 @@ func (w *Worker) fetchWithPool(ctx context.Context, cfg er.Configuration, token
+ 	}()
+ 	fetcher := *w.fetcher
+ 	client := *fetcher.client
++	runtime := integration_repo.NewRuntime(_feedCatalog)
+ 	client.Transport = &integrationhttp.Transport{
+ 		Base:       client.Transport,
+-		Repository: integration_repo.NewRuntime(_feedCatalog),
++		Repository: runtime,
+ 		PoolID:     poolID,
+ 		Provider:   integrations.CoinGeckoDemo,
+ 	}
+ 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+ 	fetcher.client = &client
++	fetcher.ready = func(ctx context.Context) error {
++		_, err := runtime.Select(ctx, poolID, "default", integrations.CoinGeckoDemo)
++		return err
++	}
+ 	result := fetcher.FetchRates(workCtx, active, cfg.RateLimitRPM)
+ 	// Join the renewal goroutine before committing; no unowned background work.
+ 	cancel()
+diff --git a/internal/infrastructure/rate_feed/worker_integration_test.go b/internal/infrastructure/rate_feed/worker_integration_test.go
+index 1be77e7e..2885c2c4 100644
+--- a/internal/infrastructure/rate_feed/worker_integration_test.go
++++ b/internal/infrastructure/rate_feed/worker_integration_test.go
+@@ -391,3 +391,60 @@ func TestRateWorkerKeepsTheRetryAfterOfAnExhaustedPool(t *testing.T) {
+ 	require.False(t, inactive.NextRunAt.Before(before.Add(er.FetchInterval)), inactive.NextRunAt)
+ 	require.False(t, inactive.NextRunAt.After(after.Add(er.FetchInterval)), inactive.NextRunAt)
+ }
++
++func TestRateWorkerFailsOnAnUnusablePoolEvenWhenTheCacheAnswers(t *testing.T) {
++	for _, tt := range []struct {
++		name        string
++		warm        bool
++		partial     bool
++		disable     string
++		wantMessage string
++	}{
++		{name: "partly cached, inactive account", warm: true, partial: true, disable: `UPDATE cat_integration_accounts SET is_active=false WHERE id=$1`, wantMessage: "INTEGRATION_POOL_UNAVAILABLE"},
++		{name: "cached quote, inactive account", warm: true, disable: `UPDATE cat_integration_accounts SET is_active=false WHERE id=$1`, wantMessage: "INTEGRATION_POOL_UNAVAILABLE"},
++		{name: "cached quote, disabled pool", warm: true, disable: `UPDATE cat_integration_pools SET is_active=false WHERE id=$1`, wantMessage: errPoolUnavailable.Error()},
++		{name: "cold cache, disabled pool", disable: `UPDATE cat_integration_pools SET is_active=false WHERE id=$1`, wantMessage: errPoolUnavailable.Error()},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			f := newRateWorkerFixture(t)
++			f.selectSource(t)
++			f.addMapping(t, "USDT", "tether")
++			requested := 1
++			if tt.partial {
++				// The fixture's bitcoin price is invalid, so only tether is cached.
++				f.addMapping(t, "BTC", "bitcoin")
++				requested = 2
++			}
++			pool := f.createPool(t, "test-demo-key")
++			calls := 0
++			var lastSuccess *time.Time
++			if tt.warm {
++				_, err := f.worker.doFetch(f.ctx)
++				require.Equal(t, tt.partial, err != nil, err)
++				calls = 1
++				lastSuccess = f.state(t).LastSuccessAt
++				require.NotNil(t, lastSuccess)
++			}
++			target := pool.ID
++			if strings.Contains(tt.disable, "cat_integration_accounts") {
++				target = pool.AccountIDs[0]
++			}
++			_, err := f.db.Exec(f.ctx, tt.disable, target)
++			require.NoError(t, err)
++			// The fetcher's clock stays put: a warm quote is still inside its TTL.
++			f.due(t)
++			_, err = f.worker.doFetch(f.ctx)
++			require.Error(t, err)
++			require.Len(t, f.transport.keys, calls, "an unusable pool makes no outbound request")
++			state := f.state(t)
++			require.Equal(t, "failed", state.Status)
++			require.Zero(t, state.Received)
++			require.Len(t, state.Problems, requested)
++			for _, problem := range state.Problems {
++				require.Equal(t, "provider_error", problem.Code)
++				require.Contains(t, problem.Message, tt.wantMessage)
++			}
++			require.Equal(t, lastSuccess, state.LastSuccessAt)
++		})
++	}
++}

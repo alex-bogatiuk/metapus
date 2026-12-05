@@ -1,0 +1,4 @@
+Изменённых строк с операторами: 56, без покрытия: 4
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+internal/infrastructure/rate_feed/worker.go  Worker.doFetch  не покрыто 4 из 21 изменённых строк: 89-92

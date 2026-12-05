@@ -1,0 +1,96 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "Пул должен оставаться необязательным при записи источника. Диагностика `integration_pool_missing` нужна при попытке загрузки выбранного активного источника. До утверждения спецификации стоит закрыть очистку пула через форму, сохранить `Retry-After` при исчерпании пула и убрать ключ из шаблонов окружения. Матрица ниже сверена с кодом статически, тесты в этом раунде не запускались.",
+  "objections": [
+    {
+      "id": "N1",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерии 2 и 10 — снятие пула через форму",
+      "objection": "При очистке ссылки форма отправляет `integrationPoolId: null`. В `ApplyTo` пропуск и `null` дают один `nil`, поэтому сервер сохраняет прежний пул. Администратор может очистить поле, получить успешный ответ и продолжить расходовать квоту прежнего аккаунта.",
+      "proposal": "Использовать существующий `httpvalue.OptionalID` для обновления. Проверить через PUT и повторное чтение, что пропуск сохраняет пул, `null` снимает его, UUID назначает пул, а неверный UUID даёт 400. После снятия пула проверить `integration_pool_missing` даже при наличии свежей котировки в кэше.",
+      "evidence": "frontend/components/shared/auto-form.tsx:292, internal/infrastructure/http/v1/dto/rate_source.go:66, internal/infrastructure/http/v1/dto/common.go:172, internal/infrastructure/http/httpvalue/optional_id.go:11, internal/infrastructure/rate_feed/coingecko.go:69"
+    },
+    {
+      "id": "N2",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерий 3 — выбранный пул временно недоступен",
+      "objection": "Сценарий с `429` изменится при переходе на обязательный транспорт. При длинном `Retry-After` транспорт помечает аккаунт и повторяет выбор. Когда доступных аккаунтов больше нет, он возвращает `PoolUnavailableError` со временем повтора. Фетчер сводит ошибку к общему сообщению и теряет срок. Существующий тест ожидает отсрочку на 30 минут.",
+      "proposal": "Передавать будущий `PoolUnavailableError.RetryAt` в `FetchResult.RetryAt`. Сохранить проверку `next_run_at` для пула с одним аккаунтом и `Retry-After: 1800`. Отдельно проверить выбранный пул без пригодного ключа: исходящих запросов нет, попытка завершается ошибкой, код `integration_pool_missing` зарезервирован для отсутствующей ссылки.",
+      "evidence": "internal/infrastructure/rate_feed/worker_integration_test.go:116, internal/infrastructure/integrations/pool_governor.go:176, internal/infrastructure/integrations/transport.go:92, internal/infrastructure/rate_feed/coingecko.go:196, internal/infrastructure/storage/postgres/register_repo/rate_feed_state.go:136"
+    },
+    {
+      "id": "N3",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерии 2–4 — проверка транспорта без обращения к CoinGecko",
+      "objection": "Существующий тест подставляет `httptest.Server.URL` в `baseURL`. Профиль допускает только HTTPS и `api.coingecko.com` на стандартном порту. С настоящим профилем положительная проверка оборвётся до локального сервера. Ноль запросов сам по себе также легко получить при отсутствии соответствий или ещё не наступившем запуске.",
+      "proposal": "Оставить URL CoinGecko и настоящий профиль, подставить записывающий `Base` RoundTripper под транспортом интеграций. Для активного соответствия и наступившей попытки проверить ноль вызовов без пула, затем на том же воркере — вызовы с первым и заменённым ключом аккаунта. Для проверки ротации обеспечить промах кэша. В отдельном тесте фетчера проверять отсутствие самого заголовка.",
+      "evidence": "internal/infrastructure/rate_feed/worker_integration_test.go:72, internal/infrastructure/integrations/profiles/coingecko.go:9, internal/infrastructure/integrations/profiles/authorization.go:21, internal/infrastructure/integrations/transport.go:248, internal/infrastructure/rate_feed/worker.go:99"
+    },
+    {
+      "id": "N4",
+      "severity": "major",
+      "category": "security",
+      "topic": "Шаблоны окружения предлагают отдельный ключ воркера",
+      "objection": "Оба `.env.example` предлагают оператору задать `COINGECKO_DEMO_API_KEY`. В `configs/.env.example` переменная уже содержит непустое значение. Рабочего потребителя этой переменной в репозитории я не нашёл.",
+      "proposal": "Удалить переменную и комментарий из обоих шаблонов. В проверку полноты включить скрытые файлы и каталог поставки. Если значение выдавалось провайдером, отозвать его у провайдера.",
+      "evidence": "configs/.env.example:87, single-tenant-deployment/.env.example:78"
+    },
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерий 5 — отказ на удалённое поле уже определён",
+      "objection": "Спецификация одновременно требует отказа и разрешает определить результат после реализации. Оба обработчика используют `BindJSON`, а общий кодек включает строгую проверку неизвестных полей. Тест сериализации DTO не доказывает поведение маршрутов.",
+      "proposal": "Зафиксировать 400 для POST и PUT с верхнеуровневым `apiKey`, включая `null` и пустую строку. Передавать остальные обязательные поля корректно и тем же запросом без `apiKey` подтвердить успех. Проверить отсутствие `apiKey` и `apiKeyConfigured` в реальном ответе.",
+      "evidence": "internal/infrastructure/http/v1/handlers/catalog.go:168, internal/infrastructure/http/v1/handlers/catalog.go:205, internal/infrastructure/http/jsoncodec/codec.go:21, internal/platformcontent/exchange_rates.go:42"
+    },
+    {
+      "id": "N6",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерий 10 — сохранение черновика и запуск браузерного теста",
+      "objection": "Тест в `token-currency.spec.ts` прямо ожидает отправку `apiKey` для CoinGecko. В `exchange-rates.spec.ts` метаданные подменены фикстурой. Удаление поля из фикстуры докажет только отрисовку, а `test:unit` вообще не запускает этот файл.",
+      "proposal": "Переделать тест про CoinGecko: дать черновик с посторонним `apiKey` и текущие метаданные без него, затем проверить тело сохранения. Штатные `buildCatalogFormPayload` и `projectFormRequest` уже фильтруют поля. Критерий 6 проверять на метаданных платформы, а в команды приёмки добавить явный запуск нужного Playwright spec. Причина пропуска запуска — `tooling_gap`.",
+      "evidence": "frontend/tests/token-currency.spec.ts:54, frontend/tests/exchange-rates.spec.ts:290, frontend/lib/catalog-form-payload.ts:21, frontend/lib/http-contracts.ts:185, frontend/playwright.unit.config.ts:5"
+    },
+    {
+      "id": "N7",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерий 7 — неизвестное сопоставление при импорте RPC",
+      "objection": "Импорт перебирает подключения из `cfg` и ищет `bindings[target]`. Лишние записи карты он молча пропускает. Специальный отказ только по префиксу `rateSource:` оставит в крипто знание об удалённом формате и сохранит то же поведение для опечаток.",
+      "proposal": "До первой записи сверять переданные сопоставления с целями RPC, которые импорт действительно использует. В `TestImportIsAtomicAndRepeatable` сохранить проверки повтора и dry-run. Добавить смешанный ввод с валидным RPC и лишним ключом, проверить ошибку, отсутствие новых аккаунтов, пулов и подключений, а также прежний режим сети. Повторить с обычной опечаткой вместо `rateSource:X`.",
+      "evidence": "internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import.go:65, internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import.go:140, internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import.go:190, internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/import_integration_test.go:21"
+    },
+    {
+      "id": "N8",
+      "severity": "minor",
+      "category": "architecture",
+      "topic": "Критерии 8 и 9 — состав удаления SDK и подсказка стража",
+      "objection": "Из SDK исчезают также обращение к `exchange_rate.Configuration.APIKey` через публичный алиас и возможность собрать литерал с этим полем. Правило объединения изменений в 4.0.0 привязано к отсутствию релизного тега. Поиск по всем документам заденет историческую запись о добавлении API и саму спецификацию. Подсказка стража приписывает `demoseed` запись котировок, хотя `MapRate` записывает соответствия.",
+      "proposal": "Сохранить страж. Указать в подсказке `SeedEnv.RateSources` и `demoseed.MapRate`. В «Удалено» 4.0.0 перечислить три символа и поле публичного алиаса. Указать, что локального тега `sdk/v4.0.0` нет. Ограничить поиск целыми именами в действующем коде и документации, исключить историю CHANGELOG и архивы consensus.",
+      "evidence": "pkg/sdk/registers/exchange_rate/exchange_rate.go:15, internal/domain/registers/exchange_rate/model.go:104, .agents/skills/metapus-architecture/references/boundaries.md:79, docs/sdk/CHANGELOG.md:141, internal/architecture/sdk_boundary_test.go:235, internal/configuration/crypto/content/seed.go:69"
+    },
+    {
+      "id": "N9",
+      "severity": "major",
+      "category": "docs",
+      "topic": "Первичная настройка и состояние после сида",
+      "objection": "Настройки UI отправляют пользователя вводить ключ в карточке источника. Руководство обещает, что штатный сид выберет источник. В коде создание источников включается через `SEED_DEMO_DATA`, а свежие настройки содержат `sourceId: null`. В таком состоянии воркер пропускает попытку. Оператор, следующий руководству, может ждать диагностику, которая ещё не должна появиться.",
+      "proposal": "Описать последовательность: создать источник или взять демо-источник, выбрать его в настройках, создать аккаунт CoinGecko Demo и назначить пул в карточке. В критерии 2 различить пустой выбор, выключенный источник и выбранный активный источник без пула, в том числе с нулём соответствий. Исправить также перечень реквизитов и типов в `docs/METADATA.md` и убрать из операторской инструкции пример `rateSource:COINGECKO`.",
+      "evidence": "frontend/lib/settings-registry.ts:141, docs/systems/exchange-rates.md:14, internal/bootstrap/seed/seed.go:76, db/migrations/00004_platform.sql:30, internal/infrastructure/rate_feed/worker.go:54, docs/METADATA.md:342, docs/METADATA.md:1131, docs/operations/integration-accounts.md:196"
+    },
+    {
+      "id": "N10",
+      "severity": "minor",
+      "category": "tests",
+      "topic": "Границы проверки единственного способа настроить доступ",
+      "objection": "После удаления теста переноса матрица проверяет пригодный пул и отсутствие пула, но пропускает отказ при выборе пула другого провайдера, помеченного пула и пула у источника `manual`. Строки про XLSX и отчёты оставляют открытым вопрос, хотя точки входа уже определены.",
+      "proposal": "Проверить отказ на перечисленные привязки через обычную запись `RateSourceRepo` и сохранность прежней ссылки. В таблице влияния зафиксировать, что у вручную зарегистрированного справочника нет импорта XLSX, экспорт строится из DTO, компилятор отчётов исключает `WriteOnly`, аудит записи сохраняет операцию и версию. В сидах политик полей, демоданных и `sdktest` отдельного пути ключа не обнаружено.",
+      "evidence": "internal/infrastructure/storage/postgres/catalog_repo/rate_source.go:35, internal/infrastructure/storage/postgres/catalog_repo/rate_source_keys_integration_test.go:61, internal/platformcontent/exchange_rates.go:23, docs/systems/data-import.md:30, internal/infrastructure/http/v1/handlers/list_export.go:169, internal/infrastructure/reporting/compiler/resolver.go:247, internal/domain/catalog_eventlog.go:29, pkg/sdk/sdktest/tenant.go:66"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+-run ^TestFreshSchemaHasNoRateSourceKey$ ./internal/infrastructure/storage/postgres/migration/
+-run ^TestRateWorker ./internal/infrastructure/rate_feed/
+-run ^TestExchangeRate ./internal/infrastructure/storage/postgres/register_repo/
+-run ^(TestExchangeRateRoutesWithPersistedReaderPermissions|TestRateSourceRoutesHaveNoAPIKeyAndClearThePool)$ ./internal/platformcontent/
+-run ^TestRateSourceRepoRejectsForeignPools$ ./internal/infrastructure/storage/postgres/catalog_repo/
+-run ^TestImport ./internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/
+-run ^Test ./internal/infrastructure/storage/postgres/integration_repo/
