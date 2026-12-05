@@ -158,7 +158,7 @@ const platformNavigation: Navigation = {
     { id: "nav:organizations", label: "Организации", url: "/catalogs/organizations", keywords: "организации фирмы organization", section: "navigate" },
     { id: "nav:currencies", label: "Валюты", url: "/catalogs/currencies", keywords: "валюты currency", section: "navigate" },
     { id: "nav:contracts", label: "Договоры", url: "/catalogs/contracts", keywords: "договоры contract", section: "navigate" },
-    { id: "nav:rate-sources", label: "Источники курсов", url: "/catalogs/rate-sources", keywords: "источники курсов rate sources coingecko binance", section: "navigate" },
+    { id: "nav:rate-sources", label: "Источники курсов", url: "/catalogs/rate-sources", keywords: "источники курсов rate sources coingecko", section: "navigate" },
 
     // Create (quick actions)
     { id: "create:counterparty", label: "Создать контрагента", url: "/catalogs/counterparties/new", icon: Plus, keywords: "создать новый контрагент", section: "create" },

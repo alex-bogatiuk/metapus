@@ -530,12 +530,9 @@ CREATE TABLE cat_rate_sources (
     is_folder BOOLEAN      NOT NULL DEFAULT FALSE,
 
     -- Rate source specific fields
-    source_type    VARCHAR(50)  NOT NULL,            -- 'coingecko', 'binance', 'coinmarketcap', 'manual'
+    source_type    VARCHAR(50)  NOT NULL,            -- 'coingecko', 'manual'
     base_url       VARCHAR(255),                     -- API base URL (e.g. 'https://api.coingecko.com/api/v3')
     integration_pool_id UUID REFERENCES cat_integration_pools(id) ON DELETE RESTRICT,
-    api_key        TEXT CHECK (api_key IS NULL OR (
-        octet_length(api_key) BETWEEN 1 AND 512 AND api_key !~ '[[:cntrl:]]'
-    )),                                             -- write-only provider credential managed in ERP
     rate_limit_rpm INT          NOT NULL DEFAULT 100, -- requests per minute
     priority       INT          NOT NULL DEFAULT 100, -- for fallback ordering (lower = higher priority)
     is_active      BOOLEAN      NOT NULL DEFAULT TRUE
@@ -545,7 +542,7 @@ CREATE INDEX idx_cat_rate_sources_name ON cat_rate_sources USING gin (name gin_t
 CREATE INDEX idx_cat_rate_sources_txid ON cat_rate_sources (_txid) WHERE _deleted_at IS NULL;
 CREATE INDEX idx_cat_rate_sources_active ON cat_rate_sources (priority) WHERE is_active = TRUE AND deletion_mark = FALSE;
 CREATE INDEX idx_cat_rate_sources_name_id ON cat_rate_sources (name ASC, id ASC);
-COMMENT ON TABLE cat_rate_sources IS 'Справочник Источники курсов — провайдеры курсов валют (CoinGecko, Binance, ручной ввод)';
+COMMENT ON TABLE cat_rate_sources IS 'Справочник Источники курсов — провайдеры курсов валют (CoinGecko, ручной ввод)';
 
 -- Rate Source Mappings register (Регистр сведений «Соответствие валют источникам»)
 CREATE TABLE reg_rate_source_mappings (

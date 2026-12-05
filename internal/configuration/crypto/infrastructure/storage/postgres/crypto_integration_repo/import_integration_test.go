@@ -5,61 +5,65 @@ package crypto_integration_repo
 import (
 	"context"
 	"errors"
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/cryptointegrations"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/chainconfig"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/integration_repo"
 )
+
+func rpcImportInput(t *testing.T, ctx context.Context, db *pgxpool.Pool) (id.ID, *chainconfig.File, map[string]ImportBinding) {
+	t.Helper()
+	var networkID id.ID
+	var code string
+	require.NoError(t, db.QueryRow(ctx, `SELECT id,code FROM cat_blockchain_networks WHERE chain_family='evm' AND rpc_config_source='file' ORDER BY code LIMIT 1`).Scan(&networkID, &code))
+	cfg := &chainconfig.File{Networks: map[string]chainconfig.Network{
+		code: {Roles: map[chainconfig.Role][]chainconfig.Endpoint{
+			chainconfig.RoleRPC: {
+				{ProviderID: "alchemy", URL: "https://eth-sepolia.g.alchemy.com/v2/import-test-key"},
+				{ProviderID: "publicnode", URL: "https://ethereum-sepolia-rpc.publicnode.com", Priority: 20},
+			},
+		}},
+	}}
+	bindings := map[string]ImportBinding{
+		code + "/rpc/alchemy": {ExternalAccountRef: "alchemy-account-a", Name: "Alchemy A", PoolCode: "ALCHEMY"},
+	}
+	return networkID, cfg, bindings
+}
 
 func TestImportIsAtomicAndRepeatable(t *testing.T) {
 	t.Setenv("AUTOMATION_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
 	ctx, db := fixtureDB(t)
 	tm := postgres.MustGetTxManager(ctx)
-	sourceID, currencyID, baseID, quoteID := id.New(), id.New(), id.New(), id.New()
-	_, err := db.Exec(ctx, `INSERT INTO cat_rate_sources(id,code,name,source_type,api_key) VALUES($1,'LEGACY-CG','Legacy CoinGecko','coingecko','legacy-cg-key')`, sourceID)
-	require.NoError(t, err)
-	_, err = db.Exec(ctx, `INSERT INTO cat_currencies(id,code,name,iso_code,symbol) VALUES($1,'TEST-A','A','TSA','A'),($2,'TEST-B','B','TSB','B')`, currencyID, baseID)
-	require.NoError(t, err)
-	_, err = db.Exec(ctx, `INSERT INTO reg_rate_source_mappings(currency_id,base_currency_id,rate_source_id,external_id) VALUES($1,$2,$3,'test-coin')`, currencyID, baseID, sourceID)
-	require.NoError(t, err)
-	_, err = db.Exec(ctx, `INSERT INTO reg_exchange_rates(id,currency_id,base_currency_id,rate_source_id,rate,provider_updated_at,received_at,version,mapping_version,feed_attempt_id) VALUES($1,$2,$3,$4,1.25,NOW(),NOW(),1,1,$5)`, quoteID, currencyID, baseID, sourceID, id.New())
-	require.NoError(t, err)
-
-	var networkID id.ID
-	var code string
-	require.NoError(t, db.QueryRow(ctx, `SELECT id,code FROM cat_blockchain_networks WHERE chain_family='evm' LIMIT 1`).Scan(&networkID, &code))
-	cfg := &chainconfig.File{Networks: map[string]chainconfig.Network{code: {Roles: map[chainconfig.Role][]chainconfig.Endpoint{chainconfig.RoleRPC: {{ProviderID: "alchemy", URL: "https://eth-sepolia.g.alchemy.com/v2/import-test-key"}, {ProviderID: "publicnode", URL: "https://ethereum-sepolia-rpc.publicnode.com", Priority: 20}}}}}}
-	bindings := map[string]ImportBinding{code + "/rpc/alchemy": {ExternalAccountRef: "alchemy-account-a", Name: "Alchemy A", PoolCode: "ALCHEMY"}, "rateSource:LEGACY-CG": {ExternalAccountRef: "cg-a", Name: "CoinGecko A", PoolCode: "CG-POOL"}}
+	networkID, cfg, bindings := rpcImportInput(t, ctx, db)
 	rollback := errors.New("dry-run")
-	err = tm.RunInTransaction(ctx, func(ctx context.Context) error {
-		r, e := ImportConfiguration(ctx, cfg, bindings, true)
-		if e != nil {
-			return e
-		}
-		require.Equal(t, 2, r.Accounts)
-		require.Equal(t, 1, r.RateSources)
-		require.Equal(t, 2, r.Endpoints)
+	want := ImportReport{Accounts: 1, Pools: 1, Endpoints: 2, ActivatedNetworks: 1}
+	err := tm.RunInTransaction(ctx, func(ctx context.Context) error {
+		report, err := ImportConfiguration(ctx, cfg, bindings, true)
+		require.NoError(t, err)
+		require.Equal(t, want, report)
 		return rollback
 	})
 	require.ErrorIs(t, err, rollback)
-	var accounts int
-	require.NoError(t, db.QueryRow(ctx, `SELECT count(*) FROM cat_integration_accounts`).Scan(&accounts))
-	require.Zero(t, accounts, "a rolled back import leaves no accounts")
+	assertRPCImportMadeNoChanges(t, ctx, db, networkID)
 	require.NoError(t, tm.RunInTransaction(ctx, func(ctx context.Context) error {
-		_, e := ImportConfiguration(ctx, cfg, bindings, true)
-		return e
+		report, err := ImportConfiguration(ctx, cfg, bindings, true)
+		require.NoError(t, err)
+		require.Equal(t, want, report)
+		encoded, err := json.Marshal(report)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"accounts":1,"pools":1,"endpoints":2,"activatedNetworks":1}`, string(encoded))
+		return nil
 	}))
 	require.NoError(t, tm.RunInTransaction(ctx, func(ctx context.Context) error {
-		r, e := ImportConfiguration(ctx, cfg, bindings, true)
-		require.Equal(t, ImportReport{}, r)
-		return e
+		report, err := ImportConfiguration(ctx, cfg, bindings, true)
+		require.Equal(t, ImportReport{}, report)
+		return err
 	}))
 	var storedURL, source string
 	require.NoError(t, db.QueryRow(ctx, `SELECT url FROM sys_crypto_rpc_endpoints WHERE network_id=$1 AND provider_id='alchemy'`, networkID).Scan(&storedURL))
@@ -69,18 +73,54 @@ func TestImportIsAtomicAndRepeatable(t *testing.T) {
 	loaded, err := LoadRPCNetwork(ctx, crypto.NetworkRef{ID: networkID}, chainconfig.Network{})
 	require.NoError(t, err)
 	require.Len(t, loaded.Endpoints(chainconfig.RoleRPC), 2)
-	var poolID *id.ID
-	var legacyKey *string
-	var unchanged int
-	require.NoError(t, db.QueryRow(ctx, `SELECT integration_pool_id,api_key FROM cat_rate_sources WHERE id=$1`, sourceID).Scan(&poolID, &legacyKey))
-	require.NotNil(t, poolID)
-	require.Nil(t, legacyKey)
-	selected, err := integration_repo.NewRuntime(cryptointegrations.Catalog()).Select(ctx, *poolID, "default", integrations.CoinGeckoDemo)
-	require.NoError(t, err)
-	require.Equal(t, "legacy-cg-key", selected.Key)
-	require.NoError(t, db.QueryRow(ctx, `SELECT count(*) FROM reg_rate_source_mappings WHERE currency_id=$1 AND base_currency_id=$2 AND rate_source_id=$3 AND version=1`, currencyID, baseID, sourceID).Scan(&unchanged))
-	require.Equal(t, 1, unchanged)
-	require.NoError(t, db.QueryRow(ctx, `SELECT count(*) FROM reg_exchange_rates WHERE id=$1 AND rate_source_id=$2 AND rate=1.25 AND version=1`, quoteID, sourceID).Scan(&unchanged))
-	require.Equal(t, 1, unchanged)
+}
 
+func TestImportRejectsUnusedBindings(t *testing.T) {
+	t.Setenv("AUTOMATION_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
+	ctx, db := fixtureDB(t)
+	tm := postgres.MustGetTxManager(ctx)
+	networkID, cfg, bindings := rpcImportInput(t, ctx, db)
+	var code string
+	for networkCode := range cfg.Networks {
+		code = networkCode
+	}
+	tests := []struct {
+		name string
+		give string
+	}{
+		{name: "unknown target", give: "rateSource:X"},
+		{name: "mistyped RPC target", give: code + "/rpc/alchmey"},
+		{name: "keyless RPC target", give: code + "/rpc/publicnode"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bindings[tt.give] = ImportBinding{ExternalAccountRef: "unused-account", PoolCode: "UNUSED"}
+			defer delete(bindings, tt.give)
+			require.NoError(t, tm.RunInTransaction(ctx, func(ctx context.Context) error {
+				report, err := ImportConfiguration(ctx, cfg, bindings, true)
+				require.EqualError(t, err, "unused RPC mappings: "+tt.give)
+				require.Equal(t, ImportReport{}, report)
+				// Commit the transaction so an accidental write cannot be hidden by rollback.
+				return nil
+			}))
+			assertRPCImportMadeNoChanges(t, ctx, db, networkID)
+		})
+	}
+}
+
+func assertRPCImportMadeNoChanges(t *testing.T, ctx context.Context, db *pgxpool.Pool, networkID id.ID) {
+	t.Helper()
+	var accounts, pools, endpoints, settings int
+	var source string
+	require.NoError(t, db.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM cat_integration_accounts),
+		(SELECT count(*) FROM cat_integration_pools),
+		(SELECT count(*) FROM sys_crypto_rpc_endpoints),
+		(SELECT count(*) FROM sys_crypto_rpc_network_settings),
+		rpc_config_source FROM cat_blockchain_networks WHERE id=$1`, networkID).Scan(&accounts, &pools, &endpoints, &settings, &source))
+	require.Zero(t, accounts)
+	require.Zero(t, pools)
+	require.Zero(t, endpoints)
+	require.Zero(t, settings)
+	require.Equal(t, "file", source)
 }

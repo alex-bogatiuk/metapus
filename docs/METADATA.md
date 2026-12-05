@@ -339,7 +339,6 @@ Metapus
 | Тип источника | `SourceType` / `sourceType` | Перечисление `rate_source.SourceType` | — |
 | API URL | `BaseURL` / `baseUrl` | Строка; допускает null в модели | — |
 | Пул аккаунтов | `IntegrationPoolID` / `integrationPoolId` | Ссылка → Пулы аккаунтов интеграций; допускает null в модели | — |
-| Ключ API | `APIKey` | Строка; допускает null в модели | Внутреннее поле; JSON скрыт; Только запись через специальный контракт |
 | Лимит запросов/мин | `RateLimitRPM` / `rateLimitRpm` | Целое число | — |
 | Приоритет | `Priority` / `priority` | Целое число | — |
 | Активен | `IsActive` / `isActive` | Булево | — |
@@ -1128,7 +1127,7 @@ Deferred constraints проверяют полный набор receipt/custody/
 | `counterparty.LegalForm` | `individual`, `sole_trader`, `company`, `government` | [model.go](../internal/domain/catalogs/counterparty/model.go) |
 | `merchant.KYBStatus` | `pending`, `approved`, `rejected` | [model.go](../internal/configuration/crypto/domain/catalogs/merchant/model.go) |
 | `organization.TaxSystem` | `osno`, `usn_income`, `usn_income_expense`, `envd`, `patent` | [model.go](../internal/domain/catalogs/organization/model.go) |
-| `rate_source.SourceType` | `coingecko`, `binance`, `coinmarketcap`, `manual` | [model.go](../internal/domain/catalogs/rate_source/model.go) |
+| `rate_source.SourceType` | `coingecko`, `manual` | [model.go](../internal/domain/catalogs/rate_source/model.go) |
 | `token.TokenStandard` | `native`, `TRC-20`, `ERC-20`, `BEP-20`, `SPL`, `Jetton` | [model.go](../internal/configuration/crypto/domain/catalogs/token/model.go) |
 | `wallet.AllocationMode` | `transient`, `persistent` | [model.go](../internal/configuration/crypto/domain/catalogs/wallet/model.go) |
 | `wallet.ChainActivationStatus` | `unknown`, `activating`, `active`, `held`, `failed` | [model.go](../internal/configuration/crypto/domain/catalogs/wallet/model.go) |

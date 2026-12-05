@@ -138,7 +138,7 @@ export const settingsSections: SettingSectionDef[] = [
           {
             key: "sourceId",
             label: "Источник CoinGecko",
-            description: "Получение каждые 5 минут, актуальность 15 минут. Ключ задаётся в карточке источника курсов.",
+            description: "Получение каждые 5 минут, актуальность 15 минут. Выберите пул аккаунтов CoinGecko Demo в карточке источника.",
             type: "reference",
             apiEndpoint: "/catalog/rate-sources",
           },

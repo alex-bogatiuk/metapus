@@ -1,10 +1,9 @@
 // Package rate_source provides the RateSource catalog.
-// RateSources represent exchange rate providers (CoinGecko, Binance, manual entry, etc.).
+// RateSources represent exchange rate providers (CoinGecko or manual entry).
 package rate_source
 
 import (
 	"context"
-	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
@@ -20,17 +19,13 @@ type SourceType string
 type RateSource struct {
 	entity.Catalog
 
-	// SourceType identifies the provider integration (e.g. "coingecko", "binance", "manual").
+	// SourceType identifies the provider integration ("coingecko" or "manual").
 	SourceType SourceType `db:"source_type" json:"sourceType" meta:"label:Тип источника"`
 
 	// BaseURL is the API base URL for the provider.
 	BaseURL *string `db:"base_url" json:"baseUrl,omitempty" meta:"label:API URL"`
 
 	IntegrationPoolID *id.ID `db:"integration_pool_id" json:"integrationPoolId,omitempty" meta:"label:Пул аккаунтов,ref:integration_pool"`
-
-	// APIKey is a provider credential stored as a catalog requisite. The stored
-	// value is never serialized; metadata exposes only a write-only form field.
-	APIKey *string `db:"api_key" json:"-" meta:"name:apiKey,label:Ключ API,writeOnly:true,list:false"`
 
 	// RateLimitRPM is the maximum number of requests per minute.
 	RateLimitRPM int `db:"rate_limit_rpm" json:"rateLimitRpm" meta:"label:Лимит запросов/мин"`
@@ -53,17 +48,6 @@ func NewRateSource(code, name, sourceType string) *RateSource {
 	}
 }
 
-// SetAPIKey normalizes an explicitly supplied credential. An empty value clears
-// the requisite; omission is handled by the DTO and leaves the current value.
-func (rs *RateSource) SetAPIKey(value string) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		rs.APIKey = nil
-		return
-	}
-	rs.APIKey = &value
-}
-
 // Validate implements entity.Validatable.
 func (rs *RateSource) Validate(ctx context.Context) error {
 	if err := rs.Catalog.Validate(ctx); err != nil {
@@ -83,13 +67,6 @@ func (rs *RateSource) Validate(ctx context.Context) error {
 	if rs.Priority < 1 {
 		return apperror.NewValidation("priority must be at least 1").
 			WithDetail("field", "priority")
-	}
-
-	if rs.APIKey != nil {
-		if len(*rs.APIKey) > 512 || strings.ContainsAny(*rs.APIKey, "\r\n") {
-			return apperror.NewValidation("API key must be at most 512 bytes and contain no line breaks").
-				WithDetail("field", "apiKey")
-		}
 	}
 
 	return nil

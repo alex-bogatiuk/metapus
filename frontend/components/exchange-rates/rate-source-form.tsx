@@ -50,7 +50,7 @@ export default function RateSourceForm({ id, entityName }: EntityFormProps) {
       entityName={entityName}
       entityType="catalog"
       routePrefix="rate-sources"
-      hiddenFields={["baseUrl", "priority", "apiKey"]}
+      hiddenFields={["baseUrl", "priority"]}
       readOnly={!canWrite}
       appendContent={
         <div className="space-y-4">

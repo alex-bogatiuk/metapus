@@ -48,8 +48,8 @@ func (r *ExchangeRateRepo) LoadConfiguration(ctx context.Context) (er.Configurat
 	}
 	var source []byte
 	err := q.QueryRow(ctx, `SELECT s.version, CASE WHEN rs.id IS NULL THEN NULL ELSE `+_sourceJSON+` END,
- COALESCE(rs.is_active AND NOT rs.deletion_mark AND rs._deleted_at IS NULL AND NOT rs.is_folder AND rs.source_type='coingecko',false),COALESCE(rs.version,0),COALESCE(rs.rate_limit_rpm,1),COALESCE(rs.api_key,''),rs.integration_pool_id
- FROM sys_settings s LEFT JOIN cat_rate_sources rs ON rs.id::text=s.exchange_rates->>'sourceId' WHERE s.singleton`).Scan(&cfg.SettingsVersion, &source, &cfg.SourceActive, &cfg.SourceVersion, &cfg.RateLimitRPM, &cfg.APIKey, &cfg.IntegrationPoolID)
+ COALESCE(rs.is_active AND NOT rs.deletion_mark AND rs._deleted_at IS NULL AND NOT rs.is_folder AND rs.source_type='coingecko',false),COALESCE(rs.version,0),COALESCE(rs.rate_limit_rpm,1),rs.integration_pool_id
+ FROM sys_settings s LEFT JOIN cat_rate_sources rs ON rs.id::text=s.exchange_rates->>'sourceId' WHERE s.singleton`).Scan(&cfg.SettingsVersion, &source, &cfg.SourceActive, &cfg.SourceVersion, &cfg.RateLimitRPM, &cfg.IntegrationPoolID)
 	if err != nil {
 		return cfg, fmt.Errorf("load rate configuration: %w", err)
 	}

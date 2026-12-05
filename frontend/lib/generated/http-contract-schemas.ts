@@ -550,12 +550,11 @@ export const CreatePolicyRuleRequestSchema: z.ZodType<Wire.CreatePolicyRuleReque
 }))
 
 export const CreateRateSourceRequestSchema: z.ZodType<Wire.CreateRateSourceRequest> = z.lazy(() => z.strictObject({
-  "integrationPoolId": z.string().nullable().optional(),
+  "integrationPoolId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "code": z.string().optional(),
   "name": z.string(),
   "sourceType": z.string(),
   "rateLimitRpm": z.number().int().optional(),
-  "apiKey": z.string().nullable().optional(),
   "isActive": z.boolean().optional(),
   "parentId": z.string().nullable().optional(),
   "isFolder": z.boolean().optional(),
@@ -1713,7 +1712,6 @@ export const RateSourceResponseSchema: z.ZodType<Wire.RateSourceResponse> = z.la
   "sourceType": z.string(),
   "baseUrl": z.string().optional(),
   "rateLimitRpm": z.number().int(),
-  "apiKeyConfigured": z.boolean(),
   "priority": z.number().int(),
   "isActive": z.boolean(),
   "parentId": z.string().optional(),
@@ -2213,12 +2211,11 @@ export const UpdateRateMappingRequestSchema: z.ZodType<Wire.UpdateRateMappingReq
 }))
 
 export const UpdateRateSourceRequestSchema: z.ZodType<Wire.UpdateRateSourceRequest> = z.lazy(() => z.strictObject({
-  "integrationPoolId": z.string().nullable().optional(),
+  "integrationPoolId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "code": z.string().optional(),
   "name": z.string(),
   "sourceType": z.string(),
   "rateLimitRpm": z.number().int().optional(),
-  "apiKey": z.string().nullable().optional(),
   "isActive": z.boolean().optional(),
   "parentId": z.string().nullable().optional(),
   "isFolder": z.boolean().optional(),

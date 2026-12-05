@@ -551,7 +551,6 @@ export type CreateRateSourceRequest = {
   "name": string
   "sourceType": string
   "rateLimitRpm"?: number
-  "apiKey"?: string | null
   "isActive"?: boolean
   "parentId"?: string | null
   "isFolder"?: boolean
@@ -1709,7 +1708,6 @@ export type RateSourceResponse = {
   "sourceType": string
   "baseUrl"?: string
   "rateLimitRpm": number
-  "apiKeyConfigured": boolean
   "priority": number
   "isActive": boolean
   "parentId"?: string
@@ -2214,7 +2212,6 @@ export type UpdateRateSourceRequest = {
   "name": string
   "sourceType": string
   "rateLimitRpm"?: number
-  "apiKey"?: string | null
   "isActive"?: boolean
   "parentId"?: string | null
   "isFolder"?: boolean

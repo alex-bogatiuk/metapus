@@ -57,8 +57,8 @@ type CredentialURLImport struct {
 }
 
 // ProviderDefinition is the shared contract for validation, metadata and UI.
-// Existing identifiers remain stable, including legacy profiles whose consumers
-// have not yet moved to the integration account mechanism.
+// Telegram and SMTP appear in the provider catalog. Automation stores their
+// credentials.
 type ProviderDefinition struct {
 	ID                          Provider
 	Label                       string

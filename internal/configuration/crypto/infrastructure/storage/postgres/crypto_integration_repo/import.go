@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/cryptointegrations"
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto/cryptoprofiles"
 	"sort"
 	"strings"
 	"time"
@@ -14,8 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/cryptointegrations"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/rpcconfig"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/chainconfig"
+	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto/cryptoprofiles"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
@@ -24,9 +24,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/catalog_repo"
 )
 
-// ImportBinding contains no secrets. Endpoint keys are NETWORK/role/providerId;
-// exchange-rate keys are rateSource:CODE. ExternalAccountRef is explicit because
-// separate API keys need not represent separate external quota accounts.
+// ImportBinding contains no secrets. Endpoint keys are NETWORK/role/providerId.
+// ExternalAccountRef identifies the quota account, which may have several API keys.
 type ImportBinding struct {
 	ExternalAccountRef   string     `json:"externalAccountRef"`
 	CredentialsExpiresAt *time.Time `json:"credentialsExpiresAt"`
@@ -38,7 +37,6 @@ type ImportReport struct {
 	Accounts          int `json:"accounts"`
 	Pools             int `json:"pools"`
 	Endpoints         int `json:"endpoints"`
-	RateSources       int `json:"rateSources"`
 	ActivatedNetworks int `json:"activatedNetworks"`
 }
 type importedEndpoint struct {
@@ -60,6 +58,7 @@ func ImportConfiguration(ctx context.Context, cfg *chainconfig.File, bindings ma
 	accounts := map[string]*importedAccount{}
 	poolMembers := map[string][]string{}
 	poolProvider := map[string]integrations.Provider{}
+	usedBindings := make(map[string]struct{}, len(bindings))
 	// profileSlot is the key name fixed by the provider profile, if any.
 	add := func(target string, provider integrations.Provider, secret, profileSlot string) (string, string, error) {
 		b, ok := bindings[target]
@@ -111,6 +110,7 @@ func ImportConfiguration(ctx context.Context, cfg *chainconfig.File, bindings ma
 		if !found {
 			poolMembers[b.PoolCode] = append(poolMembers[b.PoolCode], code)
 		}
+		usedBindings[target] = struct{}{}
 		return b.PoolCode, b.Slot, nil
 	}
 	var endpoints []importedEndpoint
@@ -169,24 +169,17 @@ func ImportConfiguration(ctx context.Context, cfg *chainconfig.File, bindings ma
 			}
 		}
 	}
-	type source struct {
-		uid                 id.ID
-		code, key, poolCode string
-	}
-	var sources []source
-	ownKeys, err := catalog_repo.RateSourcesWithOwnKey(ctx, "coingecko")
-	if err != nil {
-		return report, err
-	}
-	for _, own := range ownKeys {
-		sources = append(sources, source{uid: own.ID, code: own.Code, key: own.APIKey})
-	}
-	for i := range sources {
-		sources[i].poolCode, _, err = add("rateSource:"+sources[i].code, integrations.CoinGeckoDemo, sources[i].key, "")
-		if err != nil {
-			return report, err
+	if len(usedBindings) != len(bindings) {
+		unused := make([]string, 0, len(bindings)-len(usedBindings))
+		for target := range bindings {
+			if _, used := usedBindings[target]; !used {
+				unused = append(unused, target)
+			}
 		}
+		sort.Strings(unused)
+		return report, fmt.Errorf("unused RPC mappings: %s", strings.Join(unused, ", "))
 	}
+	var err error
 	ar, pr, er := NewIntegrationAccountRepo(), NewIntegrationPoolRepo(), NewCryptoRPCEndpointRepo()
 	accountIDs := map[string]id.ID{}
 	accountCodes := make([]string, 0, len(accounts))
@@ -330,12 +323,6 @@ func ImportConfiguration(ctx context.Context, cfg *chainconfig.File, bindings ma
 			}
 			report.ActivatedNetworks += int(tag.RowsAffected())
 		}
-	}
-	for _, s := range sources {
-		if err = catalog_repo.MoveRateSourceKeyToPool(ctx, s.uid, poolIDs[s.poolCode]); err != nil {
-			return report, err
-		}
-		report.RateSources++
 	}
 	return report, nil
 }

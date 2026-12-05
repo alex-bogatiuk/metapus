@@ -3,22 +3,22 @@ package dto
 import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/rate_source"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
 )
 
 // --- Request DTOs ---
 
 // CreateRateSourceRequest is the request body for creating a rate source.
 type CreateRateSourceRequest struct {
-	IntegrationPoolID *string           `json:"integrationPoolId"`
-	Code              string            `json:"code"`
-	Name              string            `json:"name" binding:"required"`
-	SourceType        string            `json:"sourceType" binding:"required"`
-	RateLimitRPM      int               `json:"rateLimitRpm"`
-	APIKey            *string           `json:"apiKey"`
-	IsActive          bool              `json:"isActive"`
-	ParentID          *string           `json:"parentId"`
-	IsFolder          bool              `json:"isFolder"`
-	Attributes        entity.Attributes `json:"attributes"`
+	IntegrationPoolID httpvalue.OptionalID `json:"integrationPoolId"`
+	Code              string               `json:"code"`
+	Name              string               `json:"name" binding:"required"`
+	SourceType        string               `json:"sourceType" binding:"required"`
+	RateLimitRPM      int                  `json:"rateLimitRpm"`
+	IsActive          bool                 `json:"isActive"`
+	ParentID          *string              `json:"parentId"`
+	IsFolder          bool                 `json:"isFolder"`
+	Attributes        entity.Attributes    `json:"attributes"`
 }
 
 // ToEntity converts DTO to domain entity.
@@ -27,10 +27,7 @@ func (r *CreateRateSourceRequest) ToEntity() *rate_source.RateSource {
 	if r.RateLimitRPM > 0 {
 		rs.RateLimitRPM = r.RateLimitRPM
 	}
-	if r.APIKey != nil {
-		rs.SetAPIKey(*r.APIKey)
-	}
-	rs.IntegrationPoolID = StringPtrToIDPtr(r.IntegrationPoolID)
+	rs.IntegrationPoolID = r.IntegrationPoolID.Value
 	rs.IsActive = r.IsActive
 	rs.ParentID = StringPtrToIDPtr(r.ParentID)
 	rs.IsFolder = r.IsFolder
@@ -40,18 +37,16 @@ func (r *CreateRateSourceRequest) ToEntity() *rate_source.RateSource {
 
 // UpdateRateSourceRequest is the request body for updating a rate source.
 type UpdateRateSourceRequest struct {
-	IntegrationPoolID *string `json:"integrationPoolId"`
-	Code              string  `json:"code"`
-	Name              string  `json:"name" binding:"required"`
-	SourceType        string  `json:"sourceType" binding:"required"`
-	RateLimitRPM      int     `json:"rateLimitRpm"`
-	// APIKey is write-only. nil means "leave unchanged"; an empty string clears it.
-	APIKey     *string           `json:"apiKey"`
-	IsActive   bool              `json:"isActive"`
-	ParentID   *string           `json:"parentId"`
-	IsFolder   bool              `json:"isFolder"`
-	Attributes entity.Attributes `json:"attributes"`
-	Version    int               `json:"version" binding:"required"`
+	IntegrationPoolID httpvalue.OptionalID `json:"integrationPoolId"`
+	Code              string               `json:"code"`
+	Name              string               `json:"name" binding:"required"`
+	SourceType        string               `json:"sourceType" binding:"required"`
+	RateLimitRPM      int                  `json:"rateLimitRpm"`
+	IsActive          bool                 `json:"isActive"`
+	ParentID          *string              `json:"parentId"`
+	IsFolder          bool                 `json:"isFolder"`
+	Attributes        entity.Attributes    `json:"attributes"`
+	Version           int                  `json:"version" binding:"required"`
 }
 
 // ApplyTo applies update DTO to existing entity.
@@ -60,11 +55,8 @@ func (r *UpdateRateSourceRequest) ApplyTo(rs *rate_source.RateSource) {
 	rs.Name = r.Name
 	rs.SourceType = rate_source.SourceType(r.SourceType)
 	rs.RateLimitRPM = r.RateLimitRPM
-	if r.APIKey != nil {
-		rs.SetAPIKey(*r.APIKey)
-	}
-	if r.IntegrationPoolID != nil {
-		rs.IntegrationPoolID = StringPtrToIDPtr(r.IntegrationPoolID)
+	if r.IntegrationPoolID.Set {
+		rs.IntegrationPoolID = r.IntegrationPoolID.Value
 	}
 	rs.IsActive = r.IsActive
 	rs.ParentID = StringPtrToIDPtr(r.ParentID)
@@ -84,7 +76,6 @@ type RateSourceResponse struct {
 	SourceType        string            `json:"sourceType"`
 	BaseURL           *string           `json:"baseUrl,omitempty"`
 	RateLimitRPM      int               `json:"rateLimitRpm"`
-	APIKeyConfigured  bool              `json:"apiKeyConfigured"`
 	Priority          int               `json:"priority"`
 	IsActive          bool              `json:"isActive"`
 	ParentID          *string           `json:"parentId,omitempty"`
@@ -104,7 +95,6 @@ func FromRateSource(rs *rate_source.RateSource) *RateSourceResponse {
 		SourceType:        string(rs.SourceType),
 		BaseURL:           rs.BaseURL,
 		RateLimitRPM:      rs.RateLimitRPM,
-		APIKeyConfigured:  rs.APIKey != nil,
 		Priority:          rs.Priority,
 		IsActive:          rs.IsActive,
 		ParentID:          IDToStringPtr(rs.ParentID),

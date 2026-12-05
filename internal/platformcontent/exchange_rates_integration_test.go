@@ -3,22 +3,30 @@
 package platformcontent
 
 import (
+	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
+
+	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/json"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
-	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/stretchr/testify/require"
-	"net/http"
-	"net/http/httptest"
-	"testing"
 )
 
 func TestExchangeRateRoutesWithPersistedReaderPermissions(t *testing.T) {
@@ -80,4 +88,111 @@ func TestExchangeRateRoutesWithPersistedReaderPermissions(t *testing.T) {
 	check(reader, http.MethodGet, "/api/v1/catalog/rate-sources/"+id.New().String()+"/mappings", 403)
 	check(reader, http.MethodPut, "/api/v1/catalog/rate-sources/"+id.New().String()+"/mappings/"+id.New().String()+"/"+id.New().String(), 403)
 	check(makeRouter(nil), http.MethodGet, "/api/v1/registers/exchange-rates/current", 403)
+}
+
+func TestRateSourceRoutesHaveNoAPIKeyAndClearThePool(t *testing.T) {
+	dsn := testsupport.ExchangeRateDSN(t)
+	output, err := migration.RunAll(dsn)
+	require.NoError(t, err, output)
+	pool, err := pgxpool.New(t.Context(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	ctx := tenant.WithTxManager(t.Context(), postgres.NewTxManagerFromRawPool(pool))
+	ctx = appctx.WithUser(ctx, &appctx.UserContext{UserID: id.New().String(), IsAdmin: true})
+	ctx = security.WithDataScope(ctx, &security.DataScope{IsAdmin: true})
+	factories := v1.NewFactoryRegistry()
+	Register(factories, Integrations{})
+	ctx = readaccess.WithService(ctx, postgres.NewAuthorizedReadService(v1.BuildReadRegistry(factories), nil))
+	var poolID string
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO cat_integration_pools(code,name,provider)
+		VALUES('CG','CoinGecko pool','coingecko_demo') RETURNING id::text`).Scan(&poolID))
+
+	const path = "/api/v1/catalog/rate-sources"
+	router := gin.New()
+	router.Use(middleware.ErrorHandler())
+	registration := &RateSourceRegistration{}
+	handler := registration.Build(v1.CatalogDeps{BaseHandler: handlers.NewBaseHandler()})
+	v1.RegisterCatalogRoutes(router.Group(path), handler, registration.Permission())
+	request := func(t *testing.T, method, path string, body map[string]any, status int) dto.RateSourceResponse {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		require.NoError(t, err)
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		require.Equal(t, status, res.Code, res.Body.String())
+		var entity dto.RateSourceResponse
+		if status == http.StatusOK || status == http.StatusCreated {
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(res.Body.Bytes(), &fields))
+			require.NotContains(t, fields, "apiKey")
+			require.NotContains(t, fields, "apiKeyConfigured")
+			require.NoError(t, json.Unmarshal(res.Body.Bytes(), &entity))
+		}
+		return entity
+	}
+
+	body := map[string]any{
+		"code": "CG", "name": "CoinGecko", "sourceType": "coingecko", "rateLimitRpm": 30, "isActive": true, "integrationPoolId": poolID,
+	}
+	keys := []struct {
+		name string
+		give any
+	}{
+		{name: "string", give: "rejected-key"},
+		{name: "null", give: nil},
+		{name: "empty string", give: ""},
+	}
+	for _, tt := range keys {
+		t.Run("POST rejects "+tt.name, func(t *testing.T) {
+			body["apiKey"] = tt.give
+			request(t, http.MethodPost, path, body, http.StatusBadRequest)
+		})
+	}
+	delete(body, "apiKey")
+	created := request(t, http.MethodPost, path, body, http.StatusCreated)
+	require.Equal(t, &poolID, created.IntegrationPoolID)
+	itemPath := path + "/" + created.ID
+	body["version"] = created.Version
+	for _, tt := range keys {
+		t.Run("PUT rejects "+tt.name, func(t *testing.T) {
+			body["apiKey"] = tt.give
+			request(t, http.MethodPut, itemPath, body, http.StatusBadRequest)
+		})
+	}
+	delete(body, "apiKey")
+	request(t, http.MethodPut, itemPath, body, http.StatusOK)
+	read := request(t, http.MethodGet, itemPath, nil, http.StatusOK)
+	require.Equal(t, &poolID, read.IntegrationPoolID)
+	body["version"] = read.Version
+
+	t.Run("omitted pool preserves it", func(t *testing.T) {
+		delete(body, "integrationPoolId")
+		request(t, http.MethodPut, itemPath, body, http.StatusOK)
+		read = request(t, http.MethodGet, itemPath, nil, http.StatusOK)
+		require.Equal(t, &poolID, read.IntegrationPoolID)
+		body["version"] = read.Version
+	})
+	t.Run("null clears the pool", func(t *testing.T) {
+		body["integrationPoolId"] = nil
+		request(t, http.MethodPut, itemPath, body, http.StatusOK)
+		read = request(t, http.MethodGet, itemPath, nil, http.StatusOK)
+		require.Nil(t, read.IntegrationPoolID)
+		body["version"] = read.Version
+	})
+	t.Run("UUID assigns the pool", func(t *testing.T) {
+		body["integrationPoolId"] = poolID
+		request(t, http.MethodPut, itemPath, body, http.StatusOK)
+		read = request(t, http.MethodGet, itemPath, nil, http.StatusOK)
+		require.Equal(t, &poolID, read.IntegrationPoolID)
+		body["version"] = read.Version
+	})
+	t.Run("invalid UUID is rejected", func(t *testing.T) {
+		body["integrationPoolId"] = "not-a-uuid"
+		request(t, http.MethodPut, itemPath, body, http.StatusBadRequest)
+		stored := request(t, http.MethodGet, itemPath, nil, http.StatusOK)
+		require.Equal(t, read.Version, stored.Version)
+		require.Equal(t, &poolID, stored.IntegrationPoolID)
+	})
 }

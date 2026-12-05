@@ -2,6 +2,7 @@ package rate_feed
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,7 +16,9 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	er "github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
+	integrationhttp "github.com/alex-bogatiuk/metapus/internal/infrastructure/integrations"
 )
 
 const (
@@ -44,6 +47,8 @@ type CoinGeckoFetcher struct {
 	cache   *coinQuoteCache
 }
 
+var errPoolUnavailable = errors.New("пул аккаунтов CoinGecko отсутствует или недоступен")
+
 func NewCoinGeckoFetcher() *CoinGeckoFetcher {
 	return &CoinGeckoFetcher{
 		client:  &http.Client{Timeout: _httpTimeout},
@@ -53,13 +58,8 @@ func NewCoinGeckoFetcher() *CoinGeckoFetcher {
 	}
 }
 
-func (f *CoinGeckoFetcher) FetchRates(ctx context.Context, mappings []er.Mapping, rpm int, apiKey string) er.FetchResult {
+func (f *CoinGeckoFetcher) FetchRates(ctx context.Context, mappings []er.Mapping, rpm int) er.FetchResult {
 	result := er.FetchResult{Observations: make([]er.Observation, 0, len(mappings)), Problems: []er.Problem{}, Requested: len(mappings)}
-	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" {
-		result.Problems = append(result.Problems, er.Problem{Code: "api_key_missing", Message: "В источнике CoinGecko не настроен ключ API"})
-		return result
-	}
 	lookup := make(map[string][]er.Mapping, len(mappings))
 	for _, m := range mappings {
 		lookup[m.ExternalID] = append(lookup[m.ExternalID], m)
@@ -99,7 +99,7 @@ func (f *CoinGeckoFetcher) FetchRates(ctx context.Context, mappings []er.Mapping
 			break
 		}
 		batch := ids[start:min(start+_maxBatch, len(ids))]
-		raw, received, retry, err := f.fetchBatch(ctx, batch, apiKey)
+		raw, received, retry, err := f.fetchBatch(ctx, batch)
 		next = time.Now().Add(time.Minute / time.Duration(max(1, rpm)))
 		if retry != nil {
 			result.RetryAt = retry
@@ -176,7 +176,7 @@ func waitUntil(ctx context.Context, at time.Time) bool {
 		return true
 	}
 }
-func (f *CoinGeckoFetcher) fetchBatch(ctx context.Context, ids []string, apiKey string) (map[string]json.RawMessage, time.Time, *time.Time, error) {
+func (f *CoinGeckoFetcher) fetchBatch(ctx context.Context, ids []string) (map[string]json.RawMessage, time.Time, *time.Time, error) {
 	u, err := url.Parse(f.baseURL + "/simple/price")
 	if err != nil {
 		return nil, time.Time{}, nil, fmt.Errorf("некорректный адрес провайдера")
@@ -192,9 +192,11 @@ func (f *CoinGeckoFetcher) fetchBatch(ctx context.Context, ids []string, apiKey 
 		return nil, time.Time{}, nil, fmt.Errorf("не удалось создать запрос провайдера")
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("x-cg-demo-api-key", apiKey)
 	resp, err := f.client.Do(req)
 	if err != nil {
+		if retry, reason, ok := f.poolFailure(err); ok {
+			return nil, time.Time{}, retry, reason
+		}
 		return nil, time.Time{}, nil, fmt.Errorf("не удалось получить ответ CoinGecko")
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -223,4 +225,40 @@ func (f *CoinGeckoFetcher) fetchBatch(ctx context.Context, ids []string, apiKey 
 		return nil, received, nil, fmt.Errorf("некорректный ответ CoinGecko")
 	}
 	return raw, received, nil, nil
+}
+
+// PoolUnavailable fails every pair of an attempt whose pool has no usable
+// account. The shared cache is not consulted: its quotes were paid for by other
+// pools and count only for a source that could make the request itself.
+func (f *CoinGeckoFetcher) PoolUnavailable(mappings []er.Mapping, err error) er.FetchResult {
+	retry, reason, ok := f.poolFailure(err)
+	if !ok {
+		reason = errPoolUnavailable
+	}
+	result := er.FetchResult{Observations: []er.Observation{}, Problems: []er.Problem{}, Requested: len(mappings), RetryAt: retry}
+	for _, m := range mappings {
+		cid := m.Currency.ID
+		result.Problems = append(result.Problems, er.Problem{CurrencyID: &cid, Code: "provider_error", Message: reason.Error()})
+	}
+	if len(mappings) == 0 {
+		result.Problems = append(result.Problems, er.Problem{Code: "provider_error", Message: reason.Error()})
+	}
+	return result
+}
+
+// poolFailure recognises a failure to obtain an account of the source's pool:
+// no request reached CoinGecko, so the message names the pool, not the provider.
+func (f *CoinGeckoFetcher) poolFailure(err error) (*time.Time, error, bool) {
+	var unavailable *integrations.PoolUnavailableError
+	if errors.As(err, &unavailable) {
+		var retry *time.Time
+		if unavailable.RetryAt.After(f.now()) {
+			retry = &unavailable.RetryAt
+		}
+		return retry, unavailable.Unwrap(), true
+	}
+	if errors.Is(err, integrationhttp.ErrUnavailable) {
+		return nil, errPoolUnavailable, true
+	}
+	return nil, nil, false
 }

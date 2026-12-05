@@ -17,6 +17,8 @@
 - `posting.LineCounter`.
 - Поле `SettlementMovements` и методы `AddSettlement` и `TotalCount` у `posting.MovementSet`. Движения всех регистров хранятся в `Extensions`.
 - Метод `DeleteMovementsByRecorder` у `registers.BaseAccumulationRepo`.
+- `postgres/catalog_repo.RateSourceKey`, `RateSourcesWithOwnKey` и `MoveRateSourceKeyToPool`.
+- Поле `APIKey` у `registers/exchange_rate.Configuration`. Источник CoinGecko получает ключ из пула аккаунтов интеграций.
 
 Все конфигурации репозитория объявляют SDK 4.0.0. Удаления вошли сразу в мажорную версию по дорелизному правилу, без периода `Deprecated`. [Версионирование SDK](README.md#версионирование)
 

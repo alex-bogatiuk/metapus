@@ -223,3 +223,20 @@ func TestRunAllFreshCryptoLifecycleSchema(t *testing.T) {
 	require.NoError(t, db.QueryRow(`SELECT to_regclass('reg_crypto_transfer_verifications') IS NOT NULL`).Scan(&watcherHistory))
 	require.True(t, watcherHistory)
 }
+
+func TestFreshSchemaHasNoRateSourceKey(t *testing.T) {
+	dsn := os.Getenv("METAPUS_TEST_MIGRATION_DSN")
+	require.NotEmpty(t, dsn, "explicit disposable migration database required")
+	result, err := Run(dsn)
+	require.NoError(t, err, result.Output)
+	db, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	var hasKey, hasPool bool
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT
+		COALESCE(bool_or(column_name='api_key'), false),
+		COALESCE(bool_or(column_name='integration_pool_id'), false)
+		FROM information_schema.columns WHERE table_schema='public' AND table_name='cat_rate_sources'`).Scan(&hasKey, &hasPool))
+	require.False(t, hasKey)
+	require.True(t, hasPool)
+}

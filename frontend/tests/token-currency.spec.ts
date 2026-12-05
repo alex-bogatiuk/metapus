@@ -14,7 +14,7 @@ const editableToken = {
   contractAddress: "0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9",
   symbol: "PYUSD", decimalPlaces: 6, tokenStandard: "ERC-20", isActive: true,
   sweepThreshold: "1000000", sweepMaxAgeHours: 1, sweepRetainAmount: "0",
-  isFolder: false, attributes: { note: "Preserve custom attributes" },
+  attributes: { note: "Preserve custom attributes" },
 }
 const tokenMetadata = {
   key: "token", name: "Token", type: "catalog", routePrefix: "tokens",
@@ -50,25 +50,25 @@ test("catalog payload preserves cleared values, large amount strings and write-o
   expect(buildCatalogFormPayload(fields, { ...draft, apiKey: "" }, false)).toEqual({ ...expected, apiKey: "" })
 })
 
-test("catalog payload excludes form-specific hidden requisites", () => {
+test("rate source save excludes a stale draft key and hidden requisites", () => {
   const fields = [
     { name: "name" },
     { name: "baseUrl" },
     { name: "priority" },
-    { name: "apiKey" },
+    { name: "integrationPoolId" },
   ]
   const draft = {
     name: "CoinGecko",
     baseUrl: "https://api.coingecko.com/api/v3",
     priority: 100,
     apiKey: "rotated-demo-key",
-    apiKeyConfigured: true,
+    integrationPoolId: null,
     version: 4,
   }
 
   expect(buildCatalogFormPayload(fields, draft, false, ["baseUrl", "priority"])).toEqual({
     name: "CoinGecko",
-    apiKey: "rotated-demo-key",
+    integrationPoolId: null,
     version: 4,
   })
 })

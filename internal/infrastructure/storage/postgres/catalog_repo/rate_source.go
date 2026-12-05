@@ -2,6 +2,7 @@ package catalog_repo
 
 import (
 	"context"
+
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/rate_source"
@@ -45,7 +46,6 @@ func (r *RateSourceRepo) validatePool(ctx context.Context, s *rate_source.RateSo
 	if !valid {
 		return apperror.NewValidation("Выберите пул CoinGecko Demo")
 	}
-	s.APIKey = nil
 	return nil
 }
 func (r *RateSourceRepo) Create(ctx context.Context, s *rate_source.RateSource) error {

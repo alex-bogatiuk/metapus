@@ -235,7 +235,7 @@ func TestConfigurationsReadCurrenciesThroughThePlatform(t *testing.T) {
 func TestConfigurationsUseThePlatformRateSources(t *testing.T) {
 	t.Parallel()
 	requireConfigurationsDoNotName(t, `cat_rate_sources`,
-		"read and move rate source keys through pkg/sdk/postgres/catalog_repo (RateSourcesWithOwnKey, MoveRateSourceKeyToPool)")
+		"use demo sources from SeedEnv.RateSources and add mappings through demoseed.MapRate; administrators select the source and its pool")
 }
 
 // requireConfigurationsDoNotName fails for every string literal in the

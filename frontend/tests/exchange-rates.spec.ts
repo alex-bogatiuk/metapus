@@ -1,3 +1,4 @@
+import { defaultSystemSettings } from "../types/settings"
 import type { JsonObject } from "@/lib/json-value"
 import { expect, test, type Page, type Route } from "@playwright/test"
 import {
@@ -226,7 +227,7 @@ test("mapping version conflict keeps input and close asks to discard", async ({ 
     const common = commonAPIResponse(path, admin)
     if (common !== undefined) return json(route, common)
     if (path.endsWith(`/rate-sources/${source.id}`))
-      return json(route, { ...source, version: 1, rateLimitRpm: 30, isActive: true, apiKeyConfigured: false, priority: 0, isFolder: false, deletionMark: false })
+      return json(route, { ...source, version: 1, rateLimitRpm: 30, isActive: true, priority: 0, isFolder: false, deletionMark: false })
     if (path.endsWith("/mappings"))
       return json(route, {
         baseCurrency: usd,
@@ -271,7 +272,7 @@ test("mapping version conflict keeps input and close asks to discard", async ({ 
   await expect(page.getByLabel("CoinGecko ID", { exact: true })).toHaveValue("usd-coin")
 })
 
-test("rate source binds an integration pool without displaying legacy API keys", async ({ page }) => {
+test("rate source saves an account pool without an API key field", async ({ page }) => {
   const admin = { ...erpUser, isAdmin: true }
   await installSession(page, admin)
   let savedBody: JsonObject | null = null
@@ -287,7 +288,6 @@ test("rate source binds an integration pool without displaying legacy API keys",
       { name: "baseUrl", type: "string", label: "Базовый URL" },
       { name: "priority", type: "integer", label: "Приоритет" },
       { name: "rateLimitRpm", type: "integer", label: "Лимит запросов/мин" },
-      { name: "apiKey", type: "string", label: "Ключ API", writeOnly: true, listHidden: true },
       { name: "integrationPoolId", type: "reference", label: "Пул аккаунтов", referenceType: "integration_pool" },
       { name: "isActive", type: "boolean", label: "Активен" }
     ]
@@ -297,7 +297,6 @@ test("rate source binds an integration pool without displaying legacy API keys",
     baseUrl: "https://api.coingecko.com/api/v3",
     priority: 100,
     rateLimitRpm: 30,
-    apiKeyConfigured: true,
     isActive: true,
     isFolder: false,
     deletionMark: false,
@@ -349,6 +348,22 @@ test("rate source binds an integration pool without displaying legacy API keys",
   expect(savedBody).not.toHaveProperty("apiKey")
   expect(savedBody).not.toHaveProperty("baseUrl")
   expect(savedBody).not.toHaveProperty("priority")
+})
+
+test("exchange rate settings direct administrators to the CoinGecko account pool", async ({ page }) => {
+  const admin = { ...erpUser, isAdmin: true }
+  await installSession(page, admin)
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === "/api/v1/settings") return json(route, defaultSystemSettings())
+    const common = commonAPIResponse(path, admin)
+    return json(route, common ?? { items: [] })
+  })
+
+  await page.goto("/settings")
+  await page.getByRole("navigation", { name: "Модули" }).getByRole("button", { name: /Курсы валют/ }).click()
+  await expect(page.getByText("Выберите пул аккаунтов CoinGecko Demo в карточке источника.", { exact: false })).toBeVisible()
+  await expect(page.getByText("Ключ задаётся в карточке источника курсов.", { exact: false })).toHaveCount(0)
 })
 
 for (const [field, nextValue] of [["policyVersion", "2"], ["tenantId", "another-tenant"], ["sessionId", ids.wallet]] as const) {

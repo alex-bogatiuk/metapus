@@ -53,8 +53,6 @@ func init() {
 	// Rate Source Types
 	metadata.RegisterEnum[rate_source.SourceType]([]metadata.EnumValue{
 		{Value: "coingecko", Label: "CoinGecko"},
-		{Value: "binance", Label: "Binance"},
-		{Value: "coinmarketcap", Label: "CoinMarketCap"},
 		{Value: "manual", Label: "Ручной ввод"},
 	})
 }

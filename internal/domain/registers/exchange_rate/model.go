@@ -101,7 +101,6 @@ type Configuration struct {
 	SourceVersion     int         `json:"-"`
 	SettingsVersion   int         `json:"-"`
 	RateLimitRPM      int         `json:"-"`
-	APIKey            string      `json:"-"`
 }
 
 type Candidate struct {

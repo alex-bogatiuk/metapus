@@ -38,30 +38,17 @@ type candidate struct {
 }
 
 func (r *Runtime) Select(ctx context.Context, poolID id.ID, slot string, provider integrations.Provider) (integrations.Selection, error) {
-	definition, err := r.catalog.Require(provider)
+	definition, slot, err := r.definition(provider, slot)
 	if err != nil {
 		return integrations.Selection{}, err
-	}
-	if definition.PoolSelectionDenied != "" {
-		return integrations.Selection{}, apperror.NewValidation(definition.PoolSelectionDenied)
-	}
-	if slot == "" {
-		slot = "default"
 	}
 	var out integrations.Selection
 	tm := postgres.MustGetTxManager(ctx)
 	err = tm.RunInTransaction(ctx, func(ctx context.Context) error {
 		q := tm.GetQuerier(ctx)
-		var actual integrations.Provider
-		var poolVersion int
-		if err := q.QueryRow(ctx, `SELECT provider,version FROM cat_integration_pools WHERE id=$1 AND is_active AND NOT deletion_mark AND _deleted_at IS NULL`, poolID).Scan(&actual, &poolVersion); err != nil {
-			if err == pgx.ErrNoRows {
-				return apperror.NewValidation("Пул интеграции отсутствует или отключён")
-			}
-			return fmt.Errorf("load integration pool: %w", err)
-		}
-		if actual != provider {
-			return apperror.NewValidation("Провайдер пула не соответствует подключению")
+		poolVersion, err := loadPool(ctx, q, poolID, provider)
+		if err != nil {
+			return err
 		}
 		if _, err := q.Exec(ctx, `INSERT INTO sys_integration_pool_state(pool_id) VALUES($1) ON CONFLICT DO NOTHING`, poolID); err != nil {
 			return fmt.Errorf("initialize pool selection: %w", err)
@@ -73,135 +60,236 @@ func (r *Runtime) Select(ctx context.Context, poolID id.ID, slot string, provide
 		if err := q.QueryRow(ctx, `SELECT account_id,position,selection_version FROM sys_integration_pool_state WHERE pool_id=$1 FOR UPDATE`, poolID).Scan(&current, &pos, &selectionVersion); err != nil {
 			return fmt.Errorf("lock pool selection: %w", err)
 		}
-		rows, err := q.Query(ctx, `SELECT a.id,a.name,a.provider,a.version,a.credentials_enc,a.credentials_version,a.reset_day,a.reset_timezone,a.credentials_expires_at,a.manual_period_started_at,a.manual_period_version,COALESCE(s.manual_period_version,0),m.position,s.exhausted_until,s.throttled_until,s.probe_lease_until,COALESCE(s.invalid_credentials_version,-1),COALESCE(s.invalid_slots,'{}'::text[]) FROM sys_integration_pool_accounts m JOIN cat_integration_accounts a ON a.id=m.account_id LEFT JOIN sys_integration_account_state s ON s.account_id=a.id WHERE m.pool_id=$1 AND a.provider=$2 AND a.is_active AND NOT a.deletion_mark AND a._deleted_at IS NULL ORDER BY m.position`, poolID, provider)
+		candidates, err := loadCandidates(ctx, q, poolID, provider)
 		if err != nil {
-			return fmt.Errorf("load available integration accounts: %w", err)
-		}
-		candidates := make([]candidate, 0, 8)
-		for rows.Next() {
-			var c candidate
-			if err := rows.Scan(&c.account.ID, &c.account.Name, &c.account.Provider, &c.account.Version, &c.account.CredentialsEnc, &c.account.CredentialsVersion, &c.account.ResetDay, &c.account.ResetTimezone, &c.account.CredentialsExpiresAt, &c.account.ManualPeriodStartedAt, &c.account.ManualPeriodVersion, &c.stateManualVersion, &c.position, &c.exhausted, &c.throttled, &c.probe, &c.invalidVersion, &c.invalidSlots); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan integration account: %w", err)
-			}
-			candidates = append(candidates, c)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return err
 		}
-		// Keep the current account while healthy; otherwise continue after its position.
-		start := 0
+		now := r.Now()
+		p, err := pick(definition, candidates, startIndex(candidates, current, pos), slot, now, func(a integrations.Account) (bool, error) {
+			tag, err := q.Exec(ctx, `UPDATE sys_integration_account_state SET probe_lease_until=$2 WHERE account_id=$1 AND (probe_lease_until IS NULL OR probe_lease_until<=$3)`, a.ID, now.Add(30*time.Second), now)
+			if err != nil {
+				return false, err
+			}
+			return tag.RowsAffected() > 0, nil
+		})
+		if err != nil {
+			return err
+		}
+		c, a := p.candidate, p.candidate.account
+		if current == nil || *current != a.ID || pos != c.position {
+			selectionVersion++
+			if _, err := q.Exec(ctx, `UPDATE sys_integration_pool_state SET account_id=$2,position=$3,selection_version=$4,reason='account_selected',updated_at=$5 WHERE pool_id=$1`, poolID, a.ID, c.position, selectionVersion, now); err != nil {
+				return err
+			}
+		}
+		out = integrations.Selection{ExhaustionRecheck: definition.ExhaustionRecheck, PoolID: poolID, AccountID: a.ID, AccountName: a.Name, Provider: provider, PoolVersion: poolVersion, AccountVersion: a.Version, CredentialsVersion: a.CredentialsVersion, SelectionVersion: selectionVersion, PeriodStart: p.begin, PeriodEnd: p.end, Slot: slot, Key: p.secret, Recovery: c.exhausted != nil && !definition.ManualPeriod(), CredentialsExpiresAt: a.CredentialsExpiresAt, ManualPeriodVersion: a.ManualPeriodVersion}
+		return nil
+	})
+	return out, err
+}
+
+// Available reports whether Select would find an account of the pool now. It
+// writes nothing: the pool's cursor stays put and no recovery probe lease is
+// taken, so a caller that needs no request can check the pool without keeping
+// the next request from its account. A recovering account whose probe lease is
+// free counts as available. Errors are those of Select.
+func (r *Runtime) Available(ctx context.Context, poolID id.ID, slot string, provider integrations.Provider) error {
+	definition, slot, err := r.definition(provider, slot)
+	if err != nil {
+		return err
+	}
+	// One snapshot for the pool, its cursor and its accounts: a concurrent save
+	// that changes several of them is seen whole or not at all.
+	opts := postgres.DefaultTxOptions()
+	opts.IsolationLevel, opts.AccessMode = pgx.RepeatableRead, pgx.ReadOnly
+	tm := postgres.MustGetTxManager(ctx)
+	return tm.RunInTransactionWithOptions(ctx, opts, func(ctx context.Context) error {
+		q := tm.GetQuerier(ctx)
+		if _, err := loadPool(ctx, q, poolID, provider); err != nil {
+			return err
+		}
+		// Without a state row Select starts from the column default: no account, position -1.
+		var current *id.ID
+		pos := -1
+		if err := q.QueryRow(ctx, `SELECT account_id,position FROM sys_integration_pool_state WHERE pool_id=$1`, poolID).Scan(&current, &pos); err != nil && err != pgx.ErrNoRows {
+			return fmt.Errorf("read pool selection: %w", err)
+		}
+		candidates, err := loadCandidates(ctx, q, poolID, provider)
+		if err != nil {
+			return err
+		}
+		_, err = pick(definition, candidates, startIndex(candidates, current, pos), slot, r.Now(), nil)
+		return err
+	})
+}
+
+func (r *Runtime) definition(provider integrations.Provider, slot string) (integrations.ProviderDefinition, string, error) {
+	definition, err := r.catalog.Require(provider)
+	if err != nil {
+		return definition, "", err
+	}
+	if definition.PoolSelectionDenied != "" {
+		return definition, "", apperror.NewValidation(definition.PoolSelectionDenied)
+	}
+	if slot == "" {
+		slot = "default"
+	}
+	return definition, slot, nil
+}
+
+func loadPool(ctx context.Context, q postgres.Querier, poolID id.ID, provider integrations.Provider) (int, error) {
+	var actual integrations.Provider
+	var version int
+	if err := q.QueryRow(ctx, `SELECT provider,version FROM cat_integration_pools WHERE id=$1 AND is_active AND NOT deletion_mark AND _deleted_at IS NULL`, poolID).Scan(&actual, &version); err != nil {
+		if err == pgx.ErrNoRows {
+			return 0, apperror.NewValidation("Пул интеграции отсутствует или отключён")
+		}
+		return 0, fmt.Errorf("load integration pool: %w", err)
+	}
+	if actual != provider {
+		return 0, apperror.NewValidation("Провайдер пула не соответствует подключению")
+	}
+	return version, nil
+}
+
+func loadCandidates(ctx context.Context, q postgres.Querier, poolID id.ID, provider integrations.Provider) ([]candidate, error) {
+	rows, err := q.Query(ctx, `SELECT a.id,a.name,a.provider,a.version,a.credentials_enc,a.credentials_version,a.reset_day,a.reset_timezone,a.credentials_expires_at,a.manual_period_started_at,a.manual_period_version,COALESCE(s.manual_period_version,0),m.position,s.exhausted_until,s.throttled_until,s.probe_lease_until,COALESCE(s.invalid_credentials_version,-1),COALESCE(s.invalid_slots,'{}'::text[]) FROM sys_integration_pool_accounts m JOIN cat_integration_accounts a ON a.id=m.account_id LEFT JOIN sys_integration_account_state s ON s.account_id=a.id WHERE m.pool_id=$1 AND a.provider=$2 AND a.is_active AND NOT a.deletion_mark AND a._deleted_at IS NULL ORDER BY m.position`, poolID, provider)
+	if err != nil {
+		return nil, fmt.Errorf("load available integration accounts: %w", err)
+	}
+	defer rows.Close()
+	candidates := make([]candidate, 0, 8)
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.account.ID, &c.account.Name, &c.account.Provider, &c.account.Version, &c.account.CredentialsEnc, &c.account.CredentialsVersion, &c.account.ResetDay, &c.account.ResetTimezone, &c.account.CredentialsExpiresAt, &c.account.ManualPeriodStartedAt, &c.account.ManualPeriodVersion, &c.stateManualVersion, &c.position, &c.exhausted, &c.throttled, &c.probe, &c.invalidVersion, &c.invalidSlots); err != nil {
+			return nil, fmt.Errorf("scan integration account: %w", err)
+		}
+		candidates = append(candidates, c)
+	}
+	return candidates, rows.Err()
+}
+
+// startIndex keeps the current account while healthy; otherwise selection
+// continues after its position.
+func startIndex(candidates []candidate, current *id.ID, pos int) int {
+	start := 0
+	for i, c := range candidates {
+		if c.position > pos {
+			start = i
+			break
+		}
+	}
+	if current != nil {
 		for i, c := range candidates {
-			if c.position > pos {
+			if c.account.ID == *current {
 				start = i
 				break
 			}
 		}
-		if current != nil {
-			for i, c := range candidates {
-				if c.account.ID == *current {
-					start = i
-					break
-				}
-			}
-		}
-		now := r.Now()
-		var unavailable integrations.PoolUnavailableError
-		exhaustedCount, expiredCount, missingKeyCount := 0, 0, 0
-		noteRetry := func(at time.Time) {
-			if at.After(now) && (unavailable.RetryAt.IsZero() || at.Before(unavailable.RetryAt)) {
-				unavailable.RetryAt = at
-			}
-		}
-		for n := 0; n < len(candidates); n++ {
-			c := candidates[(start+n)%len(candidates)]
-			a := c.account
-			if definition.ManualPeriod() {
-				if a.Expired(definition, now) {
-					expiredCount++
-					continue
-				}
-				if c.stateManualVersion != a.ManualPeriodVersion {
-					c.exhausted, c.throttled, c.probe = nil, nil, nil
-					c.invalidVersion = -1
-					c.invalidSlots = nil
-				}
-			}
-			if c.exhausted != nil && (definition.ManualPeriod() || now.Before(*c.exhausted)) {
-				exhaustedCount++
-				if !definition.ManualPeriod() {
-					noteRetry(*c.exhausted)
-				}
-				continue
-			}
-			if c.throttled != nil && now.Before(*c.throttled) {
-				unavailable.Reason = integrations.Throttled
-				noteRetry(*c.throttled)
-				continue
-			}
-			if len(a.CredentialsEnc) == 0 {
-				continue
-			}
-			invalid := false
-			if c.invalidVersion == a.CredentialsVersion {
-				for _, s := range c.invalidSlots {
-					if s == slot {
-						invalid = true
-					}
-				}
-			}
-			if invalid {
-				continue
-			}
-			begin, end, err := quotaPeriod(definition, &a, now)
-			if err != nil {
-				return err
-			}
+	}
+	return start
+}
 
-			credentials, err := catalog_repo.OpenCredentials(a.CredentialsEnc)
-			if err != nil {
-				return err
-			}
-			secret, ok := credentials.Key(slot)
-			if !ok {
-				missingKeyCount++
+type picked struct {
+	candidate  candidate
+	secret     string
+	begin, end time.Time
+}
+
+// pick returns the first usable account from start onwards. claimProbe takes the
+// recovery probe lease of an account whose exhaustion has ended; nil only reads
+// it, so a free lease counts as usable. With no usable account the error is a
+// *integrations.PoolUnavailableError.
+func pick(definition integrations.ProviderDefinition, candidates []candidate, start int, slot string, now time.Time, claimProbe func(integrations.Account) (bool, error)) (picked, error) {
+	var unavailable integrations.PoolUnavailableError
+	exhaustedCount, expiredCount, missingKeyCount := 0, 0, 0
+	noteRetry := func(at time.Time) {
+		if at.After(now) && (unavailable.RetryAt.IsZero() || at.Before(unavailable.RetryAt)) {
+			unavailable.RetryAt = at
+		}
+	}
+	for n := 0; n < len(candidates); n++ {
+		c := candidates[(start+n)%len(candidates)]
+		a := c.account
+		if definition.ManualPeriod() {
+			if a.Expired(definition, now) {
+				expiredCount++
 				continue
 			}
-			if c.exhausted != nil && !now.Before(*c.exhausted) {
-				if c.probe != nil && now.Before(*c.probe) {
-					noteRetry(*c.probe)
-					continue
+			if c.stateManualVersion != a.ManualPeriodVersion {
+				c.exhausted, c.throttled, c.probe = nil, nil, nil
+				c.invalidVersion = -1
+				c.invalidSlots = nil
+			}
+		}
+		if c.exhausted != nil && (definition.ManualPeriod() || now.Before(*c.exhausted)) {
+			exhaustedCount++
+			if !definition.ManualPeriod() {
+				noteRetry(*c.exhausted)
+			}
+			continue
+		}
+		if c.throttled != nil && now.Before(*c.throttled) {
+			unavailable.Reason = integrations.Throttled
+			noteRetry(*c.throttled)
+			continue
+		}
+		if len(a.CredentialsEnc) == 0 {
+			continue
+		}
+		invalid := false
+		if c.invalidVersion == a.CredentialsVersion {
+			for _, s := range c.invalidSlots {
+				if s == slot {
+					invalid = true
 				}
-				tag, err := q.Exec(ctx, `UPDATE sys_integration_account_state SET probe_lease_until=$2 WHERE account_id=$1 AND (probe_lease_until IS NULL OR probe_lease_until<=$3)`, a.ID, now.Add(30*time.Second), now)
+			}
+		}
+		if invalid {
+			continue
+		}
+		begin, end, err := quotaPeriod(definition, &a, now)
+		if err != nil {
+			return picked{}, err
+		}
+
+		credentials, err := catalog_repo.OpenCredentials(a.CredentialsEnc)
+		if err != nil {
+			return picked{}, err
+		}
+		secret, ok := credentials.Key(slot)
+		if !ok {
+			missingKeyCount++
+			continue
+		}
+		if c.exhausted != nil && !now.Before(*c.exhausted) {
+			if c.probe != nil && now.Before(*c.probe) {
+				noteRetry(*c.probe)
+				continue
+			}
+			if claimProbe != nil {
+				claimed, err := claimProbe(a)
 				if err != nil {
-					return err
+					return picked{}, err
 				}
-				if tag.RowsAffected() == 0 {
+				if !claimed {
 					continue
 				}
 			}
-			if current == nil || *current != a.ID || pos != c.position {
-				selectionVersion++
-				if _, err := q.Exec(ctx, `UPDATE sys_integration_pool_state SET account_id=$2,position=$3,selection_version=$4,reason='account_selected',updated_at=$5 WHERE pool_id=$1`, poolID, a.ID, c.position, selectionVersion, now); err != nil {
-					return err
-				}
-			}
-			out = integrations.Selection{ExhaustionRecheck: definition.ExhaustionRecheck, PoolID: poolID, AccountID: a.ID, AccountName: a.Name, Provider: provider, PoolVersion: poolVersion, AccountVersion: a.Version, CredentialsVersion: a.CredentialsVersion, SelectionVersion: selectionVersion, PeriodStart: begin, PeriodEnd: end, Slot: slot, Key: secret, Recovery: c.exhausted != nil && !definition.ManualPeriod(), CredentialsExpiresAt: a.CredentialsExpiresAt, ManualPeriodVersion: a.ManualPeriodVersion}
-			return nil
 		}
-		if len(candidates) > 0 && expiredCount == len(candidates) {
-			unavailable.Reason = integrations.Expired
-		}
-		if len(candidates) > 0 && exhaustedCount == len(candidates) {
-			unavailable.Reason = integrations.Exhausted
-		}
-		if unavailable.Reason == "" && missingKeyCount > 0 {
-			unavailable.Reason = integrations.KeyMissing
-		}
-		return &unavailable
-	})
-	return out, err
+		c.account = a
+		return picked{candidate: c, secret: secret, begin: begin, end: end}, nil
+	}
+	if len(candidates) > 0 && expiredCount == len(candidates) {
+		unavailable.Reason = integrations.Expired
+	}
+	if len(candidates) > 0 && exhaustedCount == len(candidates) {
+		unavailable.Reason = integrations.Exhausted
+	}
+	if unavailable.Reason == "" && missingKeyCount > 0 {
+		unavailable.Reason = integrations.KeyMissing
+	}
+	return picked{}, &unavailable
 }
 
 func (r *Runtime) Report(ctx context.Context, s integrations.Selection, f integrations.Failure, retry time.Time) error {
