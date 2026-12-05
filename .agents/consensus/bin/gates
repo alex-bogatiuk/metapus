@@ -53,44 +53,50 @@ integration() {
   coverpkg=$( [[ -n $go_pkgs ]] && go list -e -tags integration \
     -f '{{if or .GoFiles .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' $go_pkgs 2>/dev/null |
     sed "s|^$root/|./|" | paste -sd, - )
-  # Тесты миграций платформы (storage/postgres/migration) откатывают и
-  # применяют всю схему: им нужна своя пустая база (METAPUS_TEST_MIGRATION_DSN),
-  # а свои базы тесты создают через адрес кластера (METAPUS_TEST_ADMIN_DSN),
-  # как в cmd/integration-test. База создаётся одна на прогон и удаляется после.
-  # Кластер — всегда одноразовый metapus-it-pg: базу gates создают в нём через
-  # docker exec, и внешний METAPUS_TEST_ADMIN_DSN указал бы тестам другой сервер.
+  # Кластер — всегда одноразовый metapus-it-pg: внешний METAPUS_TEST_ADMIN_DSN
+  # указал бы тестам другой сервер.
   local admin=$consensus_pg_dsn
-  local migdb="consensus_migrations_${round}_$$_$RANDOM"
-  local migdsn=${admin/\/postgres\?//$migdb?}
-  # Тесты миграций откатывают всю схему: подстановка обязана дать другую базу.
-  if [[ $migdsn == "$admin" ]]; then
-    echo "METAPUS_TEST_ADMIN_DSN должен указывать на базу postgres с параметрами (…/postgres?…)"
-    return 1
-  fi
-  if ! docker exec metapus-it-pg psql -U postgres -qc "CREATE DATABASE $migdb" >"$out" 2>&1; then
-    echo "не удалось создать базу $migdb для тестов миграций"
-    return 1
-  fi
+  : >"$out"
   local code=0 n=0 args prof part profiles=()
   while IFS= read -r args || [[ -n $args ]]; do
     [[ -z ${args//[[:space:]]/} || $args == \#* ]] && continue
     n=$((n + 1)); prof="$cov_int.$n"; part="$out.$n"; rm -f "$prof"
+    # cmd/integration-test готовит свежую базу с платформой и крипто
+    # (METAPUS_TEST_DATABASE_DSN) и пустую базу миграций, как полный прогон,
+    # и передаёт аргументы строки в go test после своих флагов.
     # shellcheck disable=SC2086
+    local line_code=0
     METAPUS_TEST_ADMIN_DSN=$admin \
-    METAPUS_TEST_MIGRATION_DSN=$migdsn \
-      go test -tags integration -p=1 -count=1 -v ${coverpkg:+-coverpkg="$coverpkg" -coverprofile="$prof"} \
-      $args >"$part" 2>&1 || code=1
-    printf '\n== go test %s\n' "$args" >>"$out"; cat "$part" >>"$out"
+      go run ./cmd/integration-test -v ${coverpkg:+-coverpkg="$coverpkg" -coverprofile="$prof"} \
+      $args >"$part" 2>&1 || line_code=1
     # Каждая строка должна пройти хотя бы один тест: -run без совпадений
     # даёт «ok», и PASS соседней строки его бы скрыл.
-    if ! grep -qE '^\s*--- PASS' "$part"; then
+    if (( ! line_code )) && ! grep -qE '^\s*--- PASS' "$part"; then
       echo "строка $n файла integration не прошла ни одного теста: $args"
-      code=1
+      line_code=1
+    fi
+    (( line_code )) && code=1
+    printf '\n== go test %s\n' "$args" >>"$out"; cat "$part" >>"$out"
+    # Свои базы раннер называет до запуска go test, по строке на каждую; берётся
+    # только первая строка каждой метки, так что вывод тестов список не меняет.
+    # Зелёная строка их удаляет, красная оставляет для разбора, как сам раннер.
+    if (( ! line_code )); then
+      local db
+      for db in $(awk '
+          !seen_i && /^Integration database: [a-z0-9_]+$/ { print $3; seen_i = 1 }
+          !seen_m && /^Migration database: [a-z0-9_]+$/   { print $3; seen_m = 1 }' "$part"); do
+        if docker exec metapus-it-pg psql -U postgres -v ON_ERROR_STOP=1 -qc \
+            "DROP DATABASE \"$db\" WITH (FORCE)" >>"$out" 2>&1; then
+          printf 'dropped %s\n' "$db" >>"$out"
+        else
+          echo "строка $n файла integration: не удалось удалить базу $db"
+          code=1
+        fi
+      done
     fi
     rm -f "$part"
     [[ -s $prof ]] && profiles+=("$prof")
   done <"$task_dir/integration"
-  docker exec metapus-it-pg psql -U postgres -qc "DROP DATABASE $migdb WITH (FORCE)" >/dev/null 2>&1
   # Профили покрытия строк складываются в один (заголовок mode — один раз).
   if (( ${#profiles[@]} )); then
     { head -1 "${profiles[0]}"; for prof in "${profiles[@]}"; do tail -n +2 "$prof"; done; } >"$cov_int"

@@ -1,0 +1,11 @@
+{
+ "id": "008-dead-code",
+ "plan_ref": "анализ устаревшего кода перед первым production-релизом, группа 3 (мелкий мёртвый код)",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 2,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Remove dead code and name merchant payment events by eventIndex",
+ "architect": "astra"
+}

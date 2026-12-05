@@ -1,0 +1,14 @@
+Изменённых строк с операторами: 57, без покрытия: 40
+Профили: cover-unit-r2.out, cover-int-r2.out
+
+cmd/integration-test/main.go  main  не покрыто 1 из 1 изменённых строк: 35
+cmd/integration-test/main.go  run  не покрыто 33 из 33 изменённых строк: 78,87-117,150
+internal/bootstrap/worker/worker.go  MultiTenantWorker.runTenantWorker  не покрыто 1 из 1 изменённых строк: 393
+internal/configuration/crypto/infrastructure/crypto_worker/processor.go  CryptoProcessor.Start  не покрыто 2 из 2 изменённых строк: 589,592
+internal/infrastructure/http/v1/handlers/document.go  BaseDocumentHandler.BatchActionByFilter  не покрыто 2 из 6 изменённых строк: 843-844
+internal/infrastructure/http/v1/handlers/list_export.go  ParseExportRequest  не покрыто 1 из 4 изменённых строк: 51
+
+Нет в профилях покрытия (пакет не тестировался):
+  internal/infrastructure/http/v1/dto/document_operations.go
+  internal/infrastructure/http/v1/dto/export.go
+  sdk/go/metapus/types.go

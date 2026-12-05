@@ -1,0 +1,10 @@
+Изменённых строк с операторами: 45, без покрытия: 36
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+cmd/integration-test/main.go  main  не покрыто 1 из 1 изменённых строк: 35
+cmd/integration-test/main.go  run  не покрыто 32 из 32 изменённых строк: 86-116,149
+internal/bootstrap/worker/worker.go  MultiTenantWorker.runTenantWorker  не покрыто 1 из 1 изменённых строк: 393
+internal/configuration/crypto/infrastructure/crypto_worker/processor.go  CryptoProcessor.Start  не покрыто 2 из 2 изменённых строк: 589,592
+
+Нет в профилях покрытия (пакет не тестировался):
+  sdk/go/metapus/types.go

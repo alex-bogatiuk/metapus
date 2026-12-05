@@ -1,0 +1,2 @@
+-run ^TestWorkerReliability ./internal/infrastructure/storage/postgres/
+-run ^(TestActivationCost|TestIntegrationActivation|TestActivationFinalization|TestNetworkFeeV2) ./internal/configuration/crypto/infrastructure/crypto_worker/

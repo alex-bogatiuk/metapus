@@ -1,0 +1,3 @@
+Реализуй `.agents/consensus/tasks/008-dead-code/spec.md` (статус agreed). Стадия MVP: без слоёв совместимости, алиасов и `Deprecated`. `.agents/` не трогай.
+
+Закончи отчётом: матрица критериев (критерий → тест → что утверждает → результат прогона) и список изменённых файлов. Прогони проверки из раздела «Проверки», включая `(cd sdk/go && go test ./...)`, `(cd sdk/typescript && npm test)`, фронтенд `npm run typecheck` и unit-тесты фронтенда, и интеграционные из `.agents/consensus/tasks/008-dead-code/integration` с `METAPUS_TEST_ADMIN_DSN=postgres://postgres:postgres@localhost:55432/postgres?sslmode=disable`.

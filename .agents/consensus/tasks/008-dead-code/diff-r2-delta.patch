@@ -1,0 +1,822 @@
+diff --git a/cmd/integration-test/main.go b/cmd/integration-test/main.go
+index 4043e215..c1db8d79 100644
+--- a/cmd/integration-test/main.go
++++ b/cmd/integration-test/main.go
+@@ -75,6 +75,7 @@ func run(ctx context.Context, goTestArgs ...string) error {
+ 	}
+ 	migrationTarget := *target
+ 	migrationTarget.Path = "/" + migrationName
++	fmt.Println("Migration database:", migrationName)
+ 	for i := range env {
+ 		if strings.HasPrefix(env[i], "METAPUS_TEST_MIGRATION_DSN=") {
+ 			env[i] = "METAPUS_TEST_MIGRATION_DSN=" + migrationTarget.String()
+diff --git a/frontend/configuration/crypto/lib/generated/http-contract-routes.ts b/frontend/configuration/crypto/lib/generated/http-contract-routes.ts
+index 1bcf8837..a3a84ec1 100644
+--- a/frontend/configuration/crypto/lib/generated/http-contract-routes.ts
++++ b/frontend/configuration/crypto/lib/generated/http-contract-routes.ts
+@@ -11,7 +11,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/crypto-rpc-endpoints/:id", request: Wire.UpdateCryptoRPCEndpointRequestSchema, requestFields: ["code", "name", "networkId", "role", "providerId", "trustGroup", "url", "poolId", "credentialSlot", "priority", "minRequestIntervalMs", "disableKeepAlives", "isActive", "version"], response: Wire.CryptoRPCEndpointResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/crypto-rpc-endpoints/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/crypto-rpc-endpoints/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/crypto-rpc-endpoints/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/crypto-rpc-endpoints/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/blockchain-networks/tree", request: null, requestFields: null, response: Wire.BlockchainNetworkTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/blockchain-networks", request: null, requestFields: null, response: Wire.BlockchainNetworkCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/blockchain-networks/:id", request: null, requestFields: null, response: Wire.BlockchainNetworkResponseSchema, optionalRequest: false },
+@@ -19,7 +19,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/blockchain-networks/:id", request: Wire.UpdateBlockchainNetworkRequestSchema, requestFields: ["rpcConfigSource", "code", "name", "chainFamily", "networkIdentifier", "nativeTokenSymbol", "nativeDecimals", "confirmationsNeeded", "blockTimeSeconds", "explorerUrl", "color", "isActive", "parentId", "isFolder", "attributes", "version"], response: Wire.BlockchainNetworkResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/blockchain-networks/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/blockchain-networks/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/blockchain-networks/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/blockchain-networks/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/tokens/tree", request: null, requestFields: null, response: Wire.CryptoTokenTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/tokens", request: null, requestFields: null, response: Wire.CryptoTokenCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/tokens/:id", request: null, requestFields: null, response: Wire.CryptoTokenResponseSchema, optionalRequest: false },
+@@ -27,7 +27,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/tokens/:id", request: Wire.UpdateTokenRequestSchema, requestFields: ["code", "name", "attributes", "networkId", "contractAddress", "symbol", "decimalPlaces", "tokenStandard", "isActive", "currencyId", "sweepThreshold", "sweepMaxAgeHours", "sweepRetainAmount", "version"], response: Wire.CryptoTokenResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/tokens/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/tokens/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/tokens/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/tokens/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/tokens/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/tokens/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/merchants/tree", request: null, requestFields: null, response: Wire.MerchantTreeResponseSchema, optionalRequest: false },
+@@ -37,7 +37,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/merchants/:id", request: Wire.UpdateMerchantRequestSchema, requestFields: ["code", "name", "legalName", "webhookUrl", "isActive", "kybStatus", "parentId", "isFolder", "attributes", "version"], response: Wire.MerchantResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/merchants/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/merchants/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/merchants/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/merchants/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/wallets/tree", request: null, requestFields: null, response: Wire.WalletTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/wallets", request: null, requestFields: null, response: Wire.WalletCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/wallets/:id", request: null, requestFields: null, response: Wire.WalletResponseSchema, optionalRequest: false },
+@@ -45,7 +45,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/wallets/:id", request: Wire.UpdateWalletRequestSchema, requestFields: ["code", "name", "networkId", "merchantId", "address", "derivationPath", "vaultKeyId", "tier", "status", "allocationMode", "customerId", "isActive", "lastSweptAt", "chainActivationStatus", "parentId", "isFolder", "attributes", "version"], response: Wire.WalletResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/wallets/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/wallets/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/wallets/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/wallets/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/crypto-provider-accounts/tree", request: null, requestFields: null, response: Wire.CryptoProviderAccountTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/crypto-provider-accounts", request: null, requestFields: null, response: Wire.CryptoProviderAccountCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/crypto-provider-accounts/:id", request: null, requestFields: null, response: Wire.CryptoProviderAccountResponseSchema, optionalRequest: false },
+@@ -53,14 +53,14 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/crypto-provider-accounts/:id", request: Wire.UpdateCryptoProviderAccountRequestSchema, requestFields: ["code", "name", "provider", "networkId", "balanceTokenId", "externalAccountRef", "baseUrl", "apiKey", "apiSecret", "callbackUrl", "isActive", "version"], response: Wire.CryptoProviderAccountResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/crypto-provider-accounts/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/crypto-provider-accounts/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/crypto-provider-accounts/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/crypto-provider-accounts/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-invoice", request: null, requestFields: null, response: Wire.CryptoInvoiceCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-invoice/:id", request: null, requestFields: null, response: Wire.CryptoInvoiceResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/crypto-invoice", request: Wire.CreateCryptoInvoiceRequestSchema, requestFields: ["number", "date", "merchantId", "tokenId", "expectedAmount", "expiresAt", "notificationUrl", "externalId", "orderId", "customerId", "description", "postImmediately"], response: Wire.CryptoInvoiceResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/document/crypto-invoice/:id", request: Wire.UpdateCryptoInvoiceRequestSchema, requestFields: ["version", "number", "date", "merchantId", "tokenId", "expectedAmount", "expiresAt", "notificationUrl", "externalId", "orderId", "customerId", "description"], response: Wire.CryptoInvoiceResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/crypto-invoice/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/crypto-invoice/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.CryptoInvoiceResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/crypto-invoice/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/crypto-invoice/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/crypto-invoice/:id/post", request: null, requestFields: null, response: Wire.CryptoInvoiceResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/crypto-invoice/:id/unpost", request: null, requestFields: null, response: Wire.CryptoInvoiceResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/document/crypto-invoice/:id/repost", request: Wire.UpdateCryptoInvoiceRequestSchema, requestFields: ["version", "number", "date", "merchantId", "tokenId", "expectedAmount", "expiresAt", "notificationUrl", "externalId", "orderId", "customerId", "description"], response: Wire.CryptoInvoiceResponseSchema, optionalRequest: false },
+@@ -69,33 +69,33 @@ export const httpRoutes = [
+   { scope: "api", method: "GET", path: "/document/crypto-invoice/print-forms", request: null, requestFields: null, response: Platform.PrintFormsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-invoice/:id/print", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/crypto-invoice/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/crypto-invoice/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/crypto-invoice/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], requestParts: { "filter": ["field", "fieldType", "operator", "value"] }, response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-payment", request: null, requestFields: null, response: Wire.CryptoPaymentCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-payment/:id", request: null, requestFields: null, response: Wire.CryptoPaymentResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/crypto-payment/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/crypto-payment/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-payment/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-payment/:id/related-documents", request: null, requestFields: null, response: Platform.RelatedDocumentsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-withdrawal", request: null, requestFields: null, response: Wire.CryptoWithdrawalCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-withdrawal/:id", request: null, requestFields: null, response: Wire.CryptoWithdrawalResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/crypto-withdrawal/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/crypto-withdrawal/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-withdrawal/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-withdrawal/:id/related-documents", request: null, requestFields: null, response: Platform.RelatedDocumentsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-sweep", request: null, requestFields: null, response: Wire.CryptoSweepCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-sweep/:id", request: null, requestFields: null, response: Wire.CryptoSweepDetailResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/crypto-sweep/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/crypto-sweep/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-sweep/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-sweep/:id/related-documents", request: null, requestFields: null, response: Platform.RelatedDocumentsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/crypto-sweep/:id/retry", request: null, requestFields: null, response: Platform.SuccessResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-provider-balance-operation", request: null, requestFields: null, response: Wire.CryptoProviderBalanceOperationCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-provider-balance-operation/:id", request: null, requestFields: null, response: Wire.CryptoProviderBalanceOperationDetailSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/crypto-provider-balance-operation/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/crypto-provider-balance-operation/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-provider-balance-operation/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/crypto-provider-balance-operation/provider-balance-incidents/:incidentId/prepare-opening", request: Wire.PrepareProviderOpeningRequestSchema, requestFields: ["observationId", "reason"], response: Wire.ProviderBalanceDecisionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/crypto-provider-balance-operation/:id/approve", request: Wire.ProviderBalanceDecisionRequestSchema, requestFields: ["version", "reason"], response: Wire.ProviderBalanceDecisionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/crypto-provider-balance-operation/:id/reject", request: Wire.ProviderBalanceDecisionRequestSchema, requestFields: ["version", "reason"], response: Wire.ProviderBalanceDecisionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-resource-rental", request: null, requestFields: null, response: Wire.CryptoResourceRentalCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-resource-rental/:id", request: null, requestFields: null, response: Wire.CryptoResourceRentalResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/crypto-resource-rental/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/crypto-resource-rental/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-resource-rental/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-resource-rental/:id/related-documents", request: null, requestFields: null, response: Platform.RelatedDocumentsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-resource-rental/metrics", request: null, requestFields: null, response: Wire.ResourceRentalMetricsResponseSchema, optionalRequest: false },
+@@ -106,7 +106,7 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/document/crypto-resource-rental/:id/retry", request: null, requestFields: null, response: Platform.SuccessResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-network-operation", request: null, requestFields: null, response: Wire.CryptoNetworkOperationCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-network-operation/:id", request: null, requestFields: null, response: Wire.CryptoNetworkOperationResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/crypto-network-operation/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/crypto-network-operation/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-network-operation/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-network-operation/:id/related-documents", request: null, requestFields: null, response: Platform.RelatedDocumentsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/treasury-withdrawal", request: null, requestFields: null, response: Wire.TreasuryWithdrawalCursorResponseSchema, optionalRequest: false },
+@@ -114,7 +114,7 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/document/treasury-withdrawal", request: Wire.CreateTreasuryWithdrawalRequestSchema, requestFields: ["tokenId", "sourceWalletId", "addressId", "destAddress", "amount", "description"], response: Wire.TreasuryWithdrawalResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/document/treasury-withdrawal/:id", request: Wire.UpdateTreasuryWithdrawalRequestSchema, requestFields: ["description"], response: Wire.TreasuryWithdrawalResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/treasury-withdrawal/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/treasury-withdrawal/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/treasury-withdrawal/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/treasury-withdrawal/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/treasury-withdrawal/:id/related-documents", request: null, requestFields: null, response: Platform.RelatedDocumentsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/treasury-withdrawal/addresses", request: null, requestFields: null, response: Wire.TreasuryAddressListResponseSchema, optionalRequest: false },
+@@ -140,18 +140,18 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/document/treasury-withdrawal/reconciliation/financial-adjustments/:adjustmentId/reject", request: Wire.ApproveRejectRequestSchema, requestFields: ["reason"], response: Wire.FinancialAdjustmentResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-custody-receipt", request: null, requestFields: null, response: Wire.CryptoCustodyReceiptCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-custody-receipt/:id", request: null, requestFields: null, response: Wire.CryptoCustodyReceiptResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/crypto-custody-receipt/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/crypto-custody-receipt/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-custody-receipt/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-merchant-credit", request: null, requestFields: null, response: Wire.CryptoMerchantCreditCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-merchant-credit/:id", request: null, requestFields: null, response: Wire.CryptoMerchantCreditResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/crypto-merchant-credit/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/crypto-merchant-credit/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-merchant-credit/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-platform-funding", request: null, requestFields: null, response: Wire.CryptoPlatformFundingCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-platform-funding/:id", request: null, requestFields: null, response: Wire.CryptoPlatformFundingResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/crypto-platform-funding/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/crypto-platform-funding/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/crypto-platform-funding/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/withdrawal-request", request: null, requestFields: null, response: Wire.AdminWithdrawalRequestListResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/withdrawal-request/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/withdrawal-request/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/withdrawal-request/:id", request: null, requestFields: null, response: Wire.AdminWithdrawalRequestDetailSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/withdrawal-request/:id/related-documents", request: null, requestFields: null, response: Platform.RelatedDocumentsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/withdrawal-request/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+diff --git a/frontend/configuration/trade/lib/generated/http-contract-routes.ts b/frontend/configuration/trade/lib/generated/http-contract-routes.ts
+index bd22b53f..231df538 100644
+--- a/frontend/configuration/trade/lib/generated/http-contract-routes.ts
++++ b/frontend/configuration/trade/lib/generated/http-contract-routes.ts
+@@ -11,7 +11,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/items/:id", request: Wire.UpdateItemRequestSchema, requestFields: ["code", "name", "parentId", "isFolder", "attributes", "article", "manufacturer", "unit", "version"], response: Wire.ItemResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/items/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/items/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/items/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/items/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/items/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/items/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/warehouses/tree", request: null, requestFields: null, response: Wire.WarehouseTreeResponseSchema, optionalRequest: false },
+@@ -21,7 +21,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/warehouses/:id", request: Wire.UpdateWarehouseRequestSchema, requestFields: ["code", "name", "attributes", "address", "version"], response: Wire.WarehouseResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/warehouses/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/warehouses/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/warehouses/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/warehouses/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/warehouses/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/warehouses/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/customer-order-states/tree", request: null, requestFields: null, response: Wire.CustomerOrderStateTreeResponseSchema, optionalRequest: false },
+@@ -31,7 +31,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/customer-order-states/:id", request: Wire.UpdateCustomerOrderStateRequestSchema, requestFields: ["code", "name", "attributes", "status", "version"], response: Wire.CustomerOrderStateResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/customer-order-states/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/customer-order-states/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/customer-order-states/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/customer-order-states/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/customer-order-states/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/customer-order-states/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/customer-order", request: null, requestFields: null, response: Wire.CustomerOrderCursorResponseSchema, optionalRequest: false },
+@@ -40,13 +40,13 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/document/customer-order/:id", request: Wire.UpdateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "stateId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/customer-order/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], responseParts: ["goods"], response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/customer-order/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/customer-order/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/:id/post", request: null, requestFields: null, responseParts: ["goods"], response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/:id/unpost", request: null, requestFields: null, responseParts: ["goods"], response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/document/customer-order/:id/repost", request: Wire.UpdateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "stateId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/customer-order/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/customer-order/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/customer-order/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], requestParts: { "filter": ["field", "fieldType", "operator", "value"] }, response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/customer-order/:id/status-history", request: null, requestFields: null, response: Platform.DocumentStatusHistoryResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-receipt", request: null, requestFields: null, response: Wire.GoodsReceiptCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-receipt/:id", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+@@ -54,13 +54,13 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/document/goods-receipt/:id", request: Wire.UpdateGoodsReceiptRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "contractId", "supplierId", "warehouseId", "currencyId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "price", "amount", "customerOrderId"] }, response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/goods-receipt/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-receipt/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], responseParts: ["goods"], response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/goods-receipt/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/goods-receipt/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-receipt/:id/post", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-receipt/:id/unpost", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/document/goods-receipt/:id/repost", request: Wire.UpdateGoodsReceiptRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "contractId", "supplierId", "warehouseId", "currencyId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "price", "amount", "customerOrderId"] }, response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-receipt/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-receipt/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/goods-receipt/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/goods-receipt/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], requestParts: { "filter": ["field", "fieldType", "operator", "value"] }, response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-receipt/based-on/customer_order/:id", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsReceiptResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-issue", request: null, requestFields: null, response: Wire.GoodsIssueCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-issue/:id", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+@@ -68,13 +68,13 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/document/goods-issue/:id", request: Wire.UpdateGoodsIssueRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "customerOrderId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/goods-issue/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-issue/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], responseParts: ["goods"], response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/goods-issue/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/goods-issue/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-issue/:id/post", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-issue/:id/unpost", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/document/goods-issue/:id/repost", request: Wire.UpdateGoodsIssueRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "customerOrderId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-issue/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/goods-issue/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/goods-issue/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/goods-issue/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], requestParts: { "filter": ["field", "fieldType", "operator", "value"] }, response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/goods-issue/based-on/customer_order/:id", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/price-setting", request: null, requestFields: null, response: Wire.PriceSettingCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/price-setting/:id", request: null, requestFields: null, responseParts: ["prices"], response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+@@ -82,25 +82,25 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/document/price-setting/:id", request: Wire.UpdatePriceSettingRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "currencyId", "prices", "version"], responseParts: ["prices"], requestParts: { "prices": ["lineId", "itemId", "price"] }, response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/price-setting/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/price-setting/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], responseParts: ["prices"], response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/price-setting/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/price-setting/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/price-setting/:id/post", request: null, requestFields: null, responseParts: ["prices"], response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/price-setting/:id/unpost", request: null, requestFields: null, responseParts: ["prices"], response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/document/price-setting/:id/repost", request: Wire.UpdatePriceSettingRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "currencyId", "prices", "version"], responseParts: ["prices"], requestParts: { "prices": ["lineId", "itemId", "price"] }, response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/price-setting/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/price-setting/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/price-setting/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/price-setting/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], requestParts: { "filter": ["field", "fieldType", "operator", "value"] }, response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/month-closing", request: null, requestFields: null, response: Wire.MonthClosingCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/month-closing/:id", request: null, requestFields: null, response: Wire.MonthClosingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/month-closing", request: Wire.CreateMonthClosingRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "currencyId", "postImmediately"], response: Wire.MonthClosingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/document/month-closing/:id", request: Wire.UpdateMonthClosingRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "currencyId", "version"], response: Wire.MonthClosingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/month-closing/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/month-closing/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.MonthClosingResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/month-closing/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/month-closing/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/month-closing/:id/post", request: null, requestFields: null, response: Wire.MonthClosingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/month-closing/:id/unpost", request: null, requestFields: null, response: Wire.MonthClosingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/document/month-closing/:id/repost", request: Wire.UpdateMonthClosingRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "currencyId", "version"], response: Wire.MonthClosingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/month-closing/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/month-closing/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/month-closing/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/month-closing/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], requestParts: { "filter": ["field", "fieldType", "operator", "value"] }, response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/month-closing/:id/sequence", request: null, requestFields: null, response: Platform.SequenceStateResponseSchema, optionalRequest: false },
+ ] as const satisfies readonly HTTPRouteContract[]
+diff --git a/frontend/lib/generated/http-contract-routes.ts b/frontend/lib/generated/http-contract-routes.ts
+index d103b724..e3f4a5ec 100644
+--- a/frontend/lib/generated/http-contract-routes.ts
++++ b/frontend/lib/generated/http-contract-routes.ts
+@@ -139,7 +139,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/counterparties/:id", request: Wire.UpdateCounterpartyRequestSchema, requestFields: ["code", "name", "parentId", "isFolder", "attributes", "type", "legalForm", "fullName", "inn", "kpp", "ogrn", "legalAddress", "actualAddress", "phone", "email", "contactPerson", "comment", "version"], response: Wire.CounterpartyResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/counterparties/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/counterparties/:id/deletion-mark", request: Wire.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/counterparties/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/counterparties/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/counterparties/import/preview", request: Wire.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Wire.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/counterparties/import", request: Wire.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Wire.ImportCatalogResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/currencies/tree", request: null, requestFields: null, response: Wire.CurrencyTreeResponseSchema, optionalRequest: false },
+@@ -149,7 +149,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/currencies/:id", request: Wire.UpdateCurrencyRequestSchema, requestFields: ["code", "name", "attributes", "isoCode", "isoNumericCode", "symbol", "decimalPlaces", "isBase", "country", "version"], response: Wire.CurrencyResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/currencies/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/currencies/:id/deletion-mark", request: Wire.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/currencies/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/currencies/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/currencies/import/preview", request: Wire.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Wire.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/currencies/import", request: Wire.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Wire.ImportCatalogResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/organizations/tree", request: null, requestFields: null, response: Wire.OrganizationTreeResponseSchema, optionalRequest: false },
+@@ -159,7 +159,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/organizations/:id", request: Wire.UpdateOrganizationRequestSchema, requestFields: ["code", "name", "attributes", "fullName", "inn", "kpp", "ogrn", "legalAddress", "actualAddress", "phone", "email", "website", "baseCurrencyId", "isDefault", "director", "accountant", "logoUrl", "taxSystem", "vatPayer", "fiscalYearStart", "version"], response: Wire.OrganizationResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/organizations/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/organizations/:id/deletion-mark", request: Wire.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/organizations/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/organizations/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/organizations/import/preview", request: Wire.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Wire.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/organizations/import", request: Wire.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Wire.ImportCatalogResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/contracts/tree", request: null, requestFields: null, response: Wire.ContractTreeResponseSchema, optionalRequest: false },
+@@ -169,7 +169,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/contracts/:id", request: Wire.UpdateContractRequestSchema, requestFields: ["code", "name", "attributes", "counterpartyId", "type", "currencyId", "validFrom", "validTo", "paymentTermDays", "description", "version"], response: Wire.ContractResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/contracts/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/contracts/:id/deletion-mark", request: Wire.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/contracts/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/contracts/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/contracts/import/preview", request: Wire.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Wire.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/contracts/import", request: Wire.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Wire.ImportCatalogResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/integration-accounts/tree", request: null, requestFields: null, response: Wire.IntegrationAccountTreeResponseSchema, optionalRequest: false },
+@@ -179,7 +179,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/integration-accounts/:id", request: Wire.UpdateIntegrationAccountRequestSchema, requestFields: ["code", "name", "provider", "externalAccountRef", "isActive", "resetDay", "resetTimezone", "credentialsExpiresAt", "credentials", "version"], response: Wire.IntegrationAccountResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/integration-accounts/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/integration-accounts/:id/deletion-mark", request: Wire.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/integration-accounts/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/integration-accounts/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/integration-pools/tree", request: null, requestFields: null, response: Wire.IntegrationPoolTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/integration-pools", request: null, requestFields: null, response: Wire.IntegrationPoolCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/integration-pools/:id", request: null, requestFields: null, response: Wire.IntegrationPoolResponseSchema, optionalRequest: false },
+@@ -187,7 +187,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/integration-pools/:id", request: Wire.UpdateIntegrationPoolRequestSchema, requestFields: ["code", "name", "provider", "isActive", "accountIds", "version"], response: Wire.IntegrationPoolResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/integration-pools/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/integration-pools/:id/deletion-mark", request: Wire.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/integration-pools/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/integration-pools/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/rate-sources/tree", request: null, requestFields: null, response: Wire.RateSourceTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/rate-sources", request: null, requestFields: null, response: Wire.RateSourceCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/rate-sources/:id", request: null, requestFields: null, response: Wire.RateSourceResponseSchema, optionalRequest: false },
+@@ -195,7 +195,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/catalog/rate-sources/:id", request: Wire.UpdateRateSourceRequestSchema, requestFields: ["integrationPoolId", "code", "name", "sourceType", "rateLimitRpm", "isActive", "parentId", "isFolder", "attributes", "version"], response: Wire.RateSourceResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/catalog/rate-sources/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/rate-sources/:id/deletion-mark", request: Wire.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.SuccessResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/catalog/rate-sources/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/rate-sources/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/rate-sources/:id/mappings", request: null, requestFields: null, response: Wire.ExchangeRateMappingsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/rate-sources/:id/feed-state", request: null, requestFields: null, response: Wire.ExchangeRateFeedStateResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/catalog/rate-sources/:id/mappings/:currencyId/:baseCurrencyId", request: Wire.UpdateRateMappingRequestSchema, requestFields: ["externalId", "isActive", "expectedVersion"], response: Wire.ExchangeRateMappingResponseSchema, optionalRequest: false },
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index f80d0638..09fa9f3b 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -228,7 +228,7 @@ export const BaseResponseSchema: z.ZodType<Wire.BaseResponse> = z.lazy(() => z.o
+ }))
+ 
+ export const BatchActionByFilterRequestSchema: z.ZodType<Wire.BatchActionByFilterRequest> = z.lazy(() => z.strictObject({
+-  "filter": jsonValueSchema.optional(),
++  "filter": z.array(FilterItemInputSchema).nullable().optional(),
+   "action": z.string(),
+   "excludeIds": z.array(z.string()).optional(),
+   "includeDeleted": z.boolean().optional(),
+@@ -1035,7 +1035,7 @@ export const ExportColumnSchema: z.ZodType<Wire.ExportColumn> = z.lazy(() => z.o
+ 
+ export const ExportListRequestSchema: z.ZodType<Wire.ExportListRequest> = z.lazy(() => z.strictObject({
+   "columns": z.array(DtoExportColumnInputSchema),
+-  "filter": jsonValueSchema.optional(),
++  "filter": z.array(FilterItemInputSchema).nullable().optional(),
+   "orderBy": z.string().optional(),
+   "includeDeleted": z.boolean().optional(),
+   "search": z.string().optional(),
+diff --git a/frontend/tests/unit/boundary-contracts.spec.ts b/frontend/tests/unit/boundary-contracts.spec.ts
+index e78cbf8a..4a9d6b81 100644
+--- a/frontend/tests/unit/boundary-contracts.spec.ts
++++ b/frontend/tests/unit/boundary-contracts.spec.ts
+@@ -11,7 +11,7 @@ import { ids } from "../helpers"
+ import type { BatchProgressEvent } from "../../types/common"
+ import type { JsonValue } from "../../lib/json-value"
+ import { invalidateResolveCache, resolveRefs, resolveSingleRef } from "../../lib/ref-resolver"
+-import { BatchActionByFilterRequestSchema, ResolveRefsRequestSchema } from "../../lib/generated/http-contract-schemas"
++import { BatchActionByFilterRequestSchema, ExportListRequestSchema, ResolveRefsRequestSchema } from "../../lib/generated/http-contract-schemas"
+ import { registerHTTPRoutes } from "../../lib/http-contracts"
+ 
+ test.describe.configure({ mode: "serial" })
+@@ -138,6 +138,19 @@ test("SSE validates split frames and omitted zero counters before callbacks", as
+   ])
+ })
+ 
++for (const { name, schema, body } of [
++  { name: "XLSX export", schema: ExportListRequestSchema, body: { columns: [{ key: "quantity", label: "Quantity" }] } },
++  { name: "batch action by filter", schema: BatchActionByFilterRequestSchema, body: { action: "post" } },
++]) {
++  test(`${name} request validates nested filters and preserves exact values`, () => {
++    const item = { field: "quantity", operator: "eq", value: "922337203685477.5807" }
++    expect(schema.safeParse({ ...body, filter: [{ ...item, scale: 10000 }] }).success).toBe(false)
++    expect(schema.parse({ ...body, filter: [item] })).toStrictEqual({ ...body, filter: [item] })
++    expect(schema.parse({ ...body, filter: null })).toStrictEqual({ ...body, filter: null })
++    expect(schema.parse(body)).toStrictEqual(body)
++  })
++}
++
+ test("JSON snapshots omit optional fields while preserving exact monetary strings", () => {
+   expect(jsonObjectSnapshot({ amount: "9007199254740993", empty: undefined, nested: { optional: undefined } }))
+     .toEqual({ amount: "9007199254740993", nested: {} })
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index ee864d82..b960619e 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -224,7 +224,7 @@ export type BaseResponse = {
+ }
+ 
+ export type BatchActionByFilterRequest = {
+-  "filter"?: JsonValue
++  "filter"?: Array<FilterItemInput> | null
+   "action": string
+   "excludeIds"?: Array<string>
+   "includeDeleted"?: boolean
+@@ -1031,7 +1031,7 @@ export type ExportColumn = {
+ 
+ export type ExportListRequest = {
+   "columns": Array<DtoExportColumnInput>
+-  "filter"?: JsonValue
++  "filter"?: Array<FilterItemInput> | null
+   "orderBy"?: string
+   "includeDeleted"?: boolean
+   "search"?: string
+diff --git a/frontend/types/report-meta.ts b/frontend/types/report-meta.ts
+index f93f3d5e..467c8b86 100644
+--- a/frontend/types/report-meta.ts
++++ b/frontend/types/report-meta.ts
+@@ -1,7 +1,7 @@
+ import type { JsonObject, JsonValue } from "@/lib/json-value"
+ 
+ /**
+- * Report metadata types — mirrors backend platform.ReportMeta.
++ * Report metadata types mirror contract.ReportMeta in internal/domain/reports/contract.
+  *
+  * These types are returned by GET /reports/{key}/metadata
+  * and used by useReportPage to auto-generate filter controls,
+diff --git a/internal/infrastructure/http/contracts/generator.go b/internal/infrastructure/http/contracts/generator.go
+index 6f62aeb7..a55735cf 100644
+--- a/internal/infrastructure/http/contracts/generator.go
++++ b/internal/infrastructure/http/contracts/generator.go
+@@ -483,7 +483,10 @@ func fieldPresence(field reflect.StructField, direction Direction) (optional, nu
+ 			}
+ 		}
+ 		optional = !required
+-		nullable = field.Type.Kind() == reflect.Pointer && !required
++		// Request slices may explicitly accept null even though nil slices
++		// marshal as empty arrays.
++		nullableSlice := field.Type.Kind() == reflect.Slice && field.Tag.Get("contract") == "nullable"
++		nullable = !required && (field.Type.Kind() == reflect.Pointer || nullableSlice)
+ 	}
+ 	return optional, nullable, nil
+ }
+diff --git a/internal/infrastructure/http/contracts/generator_test.go b/internal/infrastructure/http/contracts/generator_test.go
+index 775a77c2..5ddf876c 100644
+--- a/internal/infrastructure/http/contracts/generator_test.go
++++ b/internal/infrastructure/http/contracts/generator_test.go
+@@ -35,9 +35,12 @@ func TestGenerationUsesHTTPFacadePresenceAndSpecialTypes(t *testing.T) {
+ 	require.NotContains(t, string(output), `"optional"?: string | null`)
+ 	require.NotContains(t, string(output), "Secret")
+ 	type input struct {
+-		Required *httpvalue.MinorUnits `json:"amount" binding:"required"`
+-		Optional *httpvalue.MinorUnits `json:"optional,omitempty"`
+-		Quantity types.Quantity        `json:"quantity" binding:"required"`
++		Required       *httpvalue.MinorUnits `json:"amount" binding:"required"`
++		Optional       *httpvalue.MinorUnits `json:"optional,omitempty"`
++		Quantity       types.Quantity        `json:"quantity" binding:"required"`
++		Values         []string              `json:"values"`
++		Nullable       []string              `json:"nullable" contract:"nullable"`
++		RequiredValues []string              `json:"requiredValues" binding:"required" contract:"nullable"`
+ 	}
+ 	output, err = Generate([]Contract{Request[input]("Input")})
+ 	require.NoError(t, err)
+@@ -45,12 +48,17 @@ func TestGenerationUsesHTTPFacadePresenceAndSpecialTypes(t *testing.T) {
+ 	require.NotContains(t, string(output), `"amount": MinorUnits | null`)
+ 	require.Contains(t, string(output), `"optional"?: MinorUnits | null`)
+ 	require.Contains(t, string(output), `"quantity": number | string`)
++	require.Contains(t, string(output), "\"nullable\"?: Array<string> | null\n")
++	require.Contains(t, string(output), "\"values\"?: Array<string>\n")
++	require.Contains(t, string(output), "\"requiredValues\": Array<string>\n")
+ 	schemas, err := GenerateSchemas([]Contract{Response[presenceFixture]("Presence"), Request[input]("Input")})
+ 	require.NoError(t, err)
+ 	for _, line := range []string{
+ 		`"optional": z.string().optional()`, `"nullable": z.string().nullable()`,
+ 		`"false": z.boolean()`, `"zero": z.number().int()`, `"omitZero": z.number().int().optional()`,
+ 		`"amount": minorUnitsSchema`, `"optional": minorUnitsSchema.nullable().optional()`,
++		`"nullable": z.array(z.string()).nullable().optional(),`,
++		`"values": z.array(z.string()).optional(),`, `"requiredValues": z.array(z.string()),`,
+ 	} {
+ 		require.Contains(t, string(schemas), line)
+ 	}
+diff --git a/internal/infrastructure/http/v1/dto/document_operations.go b/internal/infrastructure/http/v1/dto/document_operations.go
+index eeb7c65e..97605925 100644
+--- a/internal/infrastructure/http/v1/dto/document_operations.go
++++ b/internal/infrastructure/http/v1/dto/document_operations.go
+@@ -2,8 +2,8 @@ package dto
+ 
+ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
+ )
+ 
+@@ -24,12 +24,12 @@ type BatchActionResponse struct {
+ 	Failed  int                 `json:"failed"`
+ }
+ type BatchActionByFilterRequest struct {
+-	Filter         json.RawMessage `json:"filter"` // JSON-encoded []filter.Item
+-	Action         string          `json:"action" binding:"required,oneof=post unpost setDeletionMark clearDeletionMark"`
+-	ExcludeIDs     []string        `json:"excludeIds"`     // IDs to skip (user manually unchecked)
+-	IncludeDeleted bool            `json:"includeDeleted"` // match current list view
+-	OrderBy        string          `json:"orderBy"`        // current sort (for filter consistency)
+-	Search         string          `json:"search"`         // current search text
++	Filter         []filter.Item `json:"filter" contract:"nullable"`
++	Action         string        `json:"action" binding:"required,oneof=post unpost setDeletionMark clearDeletionMark"`
++	ExcludeIDs     []string      `json:"excludeIds"`     // IDs to skip (user manually unchecked)
++	IncludeDeleted bool          `json:"includeDeleted"` // match current list view
++	OrderBy        string        `json:"orderBy"`        // current sort (for filter consistency)
++	Search         string        `json:"search"`         // current search text
+ }
+ type DocumentMovementsResponse struct {
+ 	Movements []entity.DocumentMovement `json:"movements"`
+diff --git a/internal/infrastructure/http/v1/dto/export.go b/internal/infrastructure/http/v1/dto/export.go
+index ef92fac5..157621d1 100644
+--- a/internal/infrastructure/http/v1/dto/export.go
++++ b/internal/infrastructure/http/v1/dto/export.go
+@@ -1,16 +1,16 @@
+ package dto
+ 
+-import "github.com/alex-bogatiuk/metapus/internal/core/json"
++import "github.com/alex-bogatiuk/metapus/internal/domain/filter"
+ 
+ // ExportListRequest is the DTO for universal list export to XLSX.
+ // Frontend sends the visible columns (in display order) along with the same
+ // filter parameters used by the List endpoint.
+ type ExportListRequest struct {
+-	Columns        []ExportColumn  `json:"columns" binding:"required,min=1,max=100"`
+-	Filter         json.RawMessage `json:"filter"`
+-	OrderBy        string          `json:"orderBy"`
+-	IncludeDeleted bool            `json:"includeDeleted"`
+-	Search         string          `json:"search"`
++	Columns        []ExportColumn `json:"columns" binding:"required,min=1,max=100"`
++	Filter         []filter.Item  `json:"filter" contract:"nullable"`
++	OrderBy        string         `json:"orderBy"`
++	IncludeDeleted bool           `json:"includeDeleted"`
++	Search         string         `json:"search"`
+ }
+ 
+ // ExportColumn describes a single column to include in the export.
+diff --git a/internal/infrastructure/http/v1/handlers/document.go b/internal/infrastructure/http/v1/handlers/document.go
+index 4159e56f..55bdb21c 100644
+--- a/internal/infrastructure/http/v1/handlers/document.go
++++ b/internal/infrastructure/http/v1/handlers/document.go
+@@ -1,7 +1,6 @@
+ package handlers
+ 
+ import (
+-	"bytes"
+ 	"context"
+ 	"fmt"
+ 	"net/http"
+@@ -823,7 +822,8 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) BatchActionByFilter(c *gi
+ 	ctx := c.Request.Context()
+ 
+ 	var req dto.BatchActionByFilterRequest
+-	if !h.BindJSON(c, &req) {
++	if err := jsoncodec.DecodeRequestPreserveNumbers(c.Request.Body, &req); err != nil {
++		h.Error(c, apperror.NewInvalidRequest(err))
+ 		return
+ 	}
+ 	if !h.authorizeBatchAction(c, req.Action) {
+@@ -839,19 +839,11 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) BatchActionByFilter(c *gi
+ 		listFilter.OrderBy = "-date"
+ 	}
+ 
+-	// Parse advanced filters from JSON
+-	if len(req.Filter) > 0 && string(req.Filter) != "null" {
+-		var advFilters []domainFilter.Item
+-		if err := jsoncodec.DecodeRequestPreserveNumbers(bytes.NewReader(req.Filter), &advFilters); err != nil {
+-			h.Error(c, apperror.NewValidation("invalid filter format").WithCause(err))
+-			return
+-		}
+-		if err := domainFilter.ValidateItems(advFilters); err != nil {
+-			h.Error(c, apperror.NewValidation("invalid filter").WithCause(err))
+-			return
+-		}
+-		listFilter.AdvancedFilters = advFilters
++	if err := domainFilter.ValidateItems(req.Filter); err != nil {
++		h.Error(c, apperror.NewValidation("invalid filter").WithCause(err))
++		return
+ 	}
++	listFilter.AdvancedFilters = req.Filter
+ 
+ 	// Inject RLS DataScope from context
+ 	listFilter.DataScope = security.GetDataScope(ctx)
+diff --git a/internal/infrastructure/http/v1/handlers/filter_bodies_test.go b/internal/infrastructure/http/v1/handlers/filter_bodies_test.go
+index e56536a6..61bb14bb 100644
+--- a/internal/infrastructure/http/v1/handlers/filter_bodies_test.go
++++ b/internal/infrastructure/http/v1/handlers/filter_bodies_test.go
+@@ -38,49 +38,82 @@ func TestFilterBodiesRejectUnknownItemKeys(t *testing.T) {
+ 	gin.SetMode(gin.TestMode)
+ 	const (
+ 		quantity = "922337203685477.5807"
+-		columns  = `"columns":[{"key":"quantity","label":"Quantity"}]`
+-		action   = `"action":"post"`
+-		scale    = `,"scale":10000`
++		item     = `"filter":[{"field":"quantity","operator":"eq","value":`
+ 	)
++	routes := []struct {
++		name       string
++		path       string
++		fields     string
++		listMethod bool
++	}{
++		{"export", "/docs/export", `"columns":[{"key":"quantity","label":"Quantity"}]`, true},
++		{"batch", "/docs/batch-action-by-filter", `"action":"post"`, false},
++	}
+ 	tests := []struct {
+-		name        string
+-		givePath    string
+-		giveFields  string
+-		giveExtra   string
+-		wantStatus  int
+-		wantList    int
+-		wantListIDs int
++		name                string
++		giveFilter          string
++		giveWithoutRequired bool
++		wantStatus          int
++		wantValue           any
+ 	}{
+-		{"export rejects scale", "/docs/export", columns, scale, http.StatusBadRequest, 0, 0},
+-		{"export keeps exact quantity", "/docs/export", columns, "", http.StatusOK, 1, 0},
+-		{"batch rejects scale", "/docs/batch-action-by-filter", action, scale, http.StatusBadRequest, 0, 0},
+-		{"batch keeps exact quantity", "/docs/batch-action-by-filter", action, "", http.StatusOK, 0, 1},
++		{"rejects scale", item + quantity + `,"scale":10000}]`, false, http.StatusBadRequest, nil},
++		{"keeps exact number", item + quantity + `}]`, false, http.StatusOK, json.Number(quantity)},
++		{"keeps exact string", item + `"` + quantity + `"}]`, false, http.StatusOK, quantity},
++		{"accepts omitted filter", "", false, http.StatusOK, nil},
++		{"accepts null filter", `"filter":null`, false, http.StatusOK, nil},
++		{"validates required fields", item + quantity + `}]`, true, http.StatusBadRequest, nil},
+ 	}
+ 
+-	for _, tt := range tests {
+-		t.Run(tt.name, func(t *testing.T) {
+-			service := &filterBodyService{}
+-			h := NewBaseDocumentHandler(NewBaseHandler(), BaseDocumentHandlerConfig[struct{}, struct{}, struct{}]{Service: service})
+-			router := gin.New()
+-			router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
+-				c.Set("permissions_set", map[string]struct{}{"document:fixture:post": {}})
+-				c.Request = c.Request.WithContext(appctx.WithUser(c.Request.Context(), &appctx.UserContext{UserID: id.New().String()}))
+-			})
+-			h.ConfigureRouteAccess("document:fixture", metadata.DocumentCapabilities{Post: true})
+-			router.POST("/docs/export", h.ExportList)
+-			router.POST("/docs/batch-action-by-filter", h.BatchActionByFilter)
++	for _, route := range routes {
++		t.Run(route.name, func(t *testing.T) {
++			for _, tt := range tests {
++				t.Run(tt.name, func(t *testing.T) {
++					service := &filterBodyService{}
++					h := NewBaseDocumentHandler(NewBaseHandler(), BaseDocumentHandlerConfig[struct{}, struct{}, struct{}]{Service: service})
++					router := gin.New()
++					router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
++						c.Set("permissions_set", map[string]struct{}{"document:fixture:post": {}})
++						c.Request = c.Request.WithContext(appctx.WithUser(c.Request.Context(), &appctx.UserContext{UserID: id.New().String()}))
++					})
++					h.ConfigureRouteAccess("document:fixture", metadata.DocumentCapabilities{Post: true})
++					router.POST("/docs/export", h.ExportList)
++					router.POST("/docs/batch-action-by-filter", h.BatchActionByFilter)
++
++					fields := make([]string, 0, 2)
++					if !tt.giveWithoutRequired {
++						fields = append(fields, route.fields)
++					}
++					if tt.giveFilter != "" {
++						fields = append(fields, tt.giveFilter)
++					}
++					body := "{" + strings.Join(fields, ",") + "}"
++					req := httptest.NewRequest(http.MethodPost, route.path, strings.NewReader(body))
++					req.Header.Set("Content-Type", "application/json")
++					rec := httptest.NewRecorder()
++					router.ServeHTTP(rec, req)
+ 
+-			body := `{` + tt.giveFields + `,"filter":[{"field":"quantity","operator":"eq","value":` + quantity + tt.giveExtra + `}]}`
+-			req := httptest.NewRequest(http.MethodPost, tt.givePath, strings.NewReader(body))
+-			req.Header.Set("Content-Type", "application/json")
+-			rec := httptest.NewRecorder()
+-			router.ServeHTTP(rec, req)
++					require.Equal(t, tt.wantStatus, rec.Code)
++					if tt.wantStatus == http.StatusBadRequest {
++						require.Empty(t, service.listCalls)
++						require.Empty(t, service.listIDCalls)
++						require.Contains(t, rec.Body.String(), "invalid request body")
++						return
++					}
+ 
+-			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
+-			require.Len(t, service.listCalls, tt.wantList)
+-			require.Len(t, service.listIDCalls, tt.wantListIDs)
+-			for _, call := range append(service.listCalls, service.listIDCalls...) {
+-				require.Equal(t, []filter.Item{{Field: "quantity", Operator: filter.Equal, Value: json.Number(quantity)}}, call.AdvancedFilters)
++					calls := service.listIDCalls
++					if route.listMethod {
++						require.Empty(t, service.listIDCalls)
++						calls = service.listCalls
++					} else {
++						require.Empty(t, service.listCalls)
++					}
++					require.Len(t, calls, 1)
++					var wantFilters []filter.Item
++					if tt.wantValue != nil {
++						wantFilters = []filter.Item{{Field: "quantity", Operator: filter.Equal, Value: tt.wantValue}}
++					}
++					require.Equal(t, wantFilters, calls[0].AdvancedFilters)
++				})
+ 			}
+ 		})
+ 	}
+diff --git a/internal/infrastructure/http/v1/handlers/list_export.go b/internal/infrastructure/http/v1/handlers/list_export.go
+index 591ee7b1..cc2654e2 100644
+--- a/internal/infrastructure/http/v1/handlers/list_export.go
++++ b/internal/infrastructure/http/v1/handlers/list_export.go
+@@ -28,7 +28,7 @@ const ExportMaxRows = 50_000
+ // ParseExportRequest parses and validates an ExportListRequest from the gin context.
+ func ParseExportRequest(c *gin.Context) (dto.ExportListRequest, domain.ListFilter, error) {
+ 	var req dto.ExportListRequest
+-	if err := c.ShouldBindJSON(&req); err != nil {
++	if err := jsoncodec.DecodeRequestPreserveNumbers(c.Request.Body, &req); err != nil {
+ 		return req, domain.ListFilter{}, apperror.NewInvalidRequest(err)
+ 	}
+ 
+@@ -47,17 +47,10 @@ func ParseExportRequest(c *gin.Context) (dto.ExportListRequest, domain.ListFilte
+ 	}
+ 	// No cursor — export always from the beginning
+ 
+-	// Parse advanced filters from JSON
+-	if len(req.Filter) > 0 && string(req.Filter) != "null" {
+-		var advFilters []domainFilter.Item
+-		if err := jsoncodec.DecodeRequestPreserveNumbers(bytes.NewReader(req.Filter), &advFilters); err != nil {
+-			return req, filter, apperror.NewValidation("invalid filter format").WithCause(err)
+-		}
+-		if err := domainFilter.ValidateItems(advFilters); err != nil {
+-			return req, filter, apperror.NewValidation("invalid filter").WithCause(err)
+-		}
+-		filter.AdvancedFilters = advFilters
++	if err := domainFilter.ValidateItems(req.Filter); err != nil {
++		return req, filter, apperror.NewValidation("invalid filter").WithCause(err)
+ 	}
++	filter.AdvancedFilters = req.Filter
+ 
+ 	// Inject RLS DataScope from context
+ 	filter.DataScope = security.GetDataScope(c.Request.Context())
+diff --git a/sdk/go/metapus/client_test.go b/sdk/go/metapus/client_test.go
+index 2ffcc0a4..a1a95b11 100644
+--- a/sdk/go/metapus/client_test.go
++++ b/sdk/go/metapus/client_test.go
+@@ -8,10 +8,10 @@ import (
+ 	"testing"
+ )
+ 
+-func TestInvoiceDecodesPaymentEventIdentity(t *testing.T) {
++func TestInvoiceDecodesPaymentEventIdentityAndAmounts(t *testing.T) {
+ 	const response = `{"payments":[
+-		{"id":"native-payment","txHash":"native-tx","eventKind":"native_value","eventIndex":0},
+-		{"id":"log-payment","txHash":"log-tx","eventKind":"contract_log","eventIndex":7}
++		{"id":"native-payment","txHash":"native-tx","eventKind":"native_value","eventIndex":0,"amount":"910","feeAmount":"17","netAmount":"893"},
++		{"id":"log-payment","txHash":"log-tx","eventKind":"contract_log","eventIndex":7,"amount":"9007199254741016","feeAmount":"23","netAmount":"9007199254740993"}
+ 	]}`
+ 
+ 	var invoice Invoice
+@@ -19,8 +19,8 @@ func TestInvoiceDecodesPaymentEventIdentity(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ 	want := []Payment{
+-		{ID: "native-payment", TxHash: "native-tx", EventKind: "native_value", EventIndex: 0},
+-		{ID: "log-payment", TxHash: "log-tx", EventKind: "contract_log", EventIndex: 7},
++		{ID: "native-payment", TxHash: "native-tx", EventKind: "native_value", EventIndex: 0, Amount: "910", FeeAmount: "17", NetAmount: "893"},
++		{ID: "log-payment", TxHash: "log-tx", EventKind: "contract_log", EventIndex: 7, Amount: "9007199254741016", FeeAmount: "23", NetAmount: "9007199254740993"},
+ 	}
+ 	if len(invoice.Payments) != len(want) {
+ 		t.Fatalf("got %d payments, want %d", len(invoice.Payments), len(want))
+diff --git a/sdk/go/metapus/types.go b/sdk/go/metapus/types.go
+index b55246e0..8fdc2a55 100644
+--- a/sdk/go/metapus/types.go
++++ b/sdk/go/metapus/types.go
+@@ -71,6 +71,8 @@ type Payment struct {
+ 	EventKind             string     `json:"eventKind"`
+ 	EventIndex            int64      `json:"eventIndex"`
+ 	Amount                string     `json:"amount"`
++	FeeAmount             string     `json:"feeAmount"`
++	NetAmount             string     `json:"netAmount"`
+ 	Status                string     `json:"status"`
+ 	Canonicality          string     `json:"canonicality"`
+ 	FinalityStatus        string     `json:"finalityStatus"`
+diff --git a/sdk/typescript/src/index.ts b/sdk/typescript/src/index.ts
+index e888e63a..d6f79205 100644
+--- a/sdk/typescript/src/index.ts
++++ b/sdk/typescript/src/index.ts
+@@ -24,7 +24,8 @@ export type BindInvoiceReferenceRequest =
+   ({ orderId: string; externalId?: string } | { orderId?: string; externalId: string }) &
+   { metadata?: Record<string, string> };
+ export interface Payment {
+-  id: string; txHash: string; eventKind: string; eventIndex: number; amount: string; status: string;
++  id: string; txHash: string; eventKind: "native_value" | "contract_log" | "internal_value"; eventIndex: number;
++  amount: string; feeAmount: string; netAmount: string; status: string;
+   canonicality: "canonical" | "orphaned" | "unknown"; finalityStatus: string;
+   confirmations: number; requiredConfirmations: number; sourceAddress?: string;
+   sourceNonce?: number; replacementTxHash?: string; detectedAt: string; confirmedAt?: string;
+diff --git a/sdk/typescript/test/payment.types.ts b/sdk/typescript/test/payment.types.ts
+index abe9f113..31d1934f 100644
+--- a/sdk/typescript/test/payment.types.ts
++++ b/sdk/typescript/test/payment.types.ts
+@@ -1,8 +1,16 @@
+-import type { Payment } from "../dist/index.js";
++import type { Invoice } from "../dist/index.js";
+ 
+-declare const payment: Payment;
++declare const invoice: Invoice;
+ 
+-const eventKind: string = payment.eventKind;
++const payment = invoice.payments[0];
++const eventKind: "native_value" | "contract_log" | "internal_value" = payment.eventKind;
+ const eventIndex: number = payment.eventIndex;
++const feeAmount: string = payment.feeAmount;
++const netAmount: string = payment.netAmount;
++payment.eventKind = "native_value";
++payment.eventKind = "contract_log";
++payment.eventKind = "internal_value";
++// @ts-expect-error Unknown event kinds are outside the Merchant API contract.
++payment.eventKind = "unknown";
+ // @ts-expect-error The Merchant API removed logIndex.
+ payment.logIndex;

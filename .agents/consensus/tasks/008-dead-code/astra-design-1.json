@@ -1,0 +1,69 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "Матрица оставляет два существенных пробела. Тест критерия 3 может пройти при работающих POST-обработчиках, которые по-прежнему принимают `scale`. Критерии 8–10 допускают расхождение между ответом Merchant API, его OpenAPI-схемой и типами SDK. Поиск по репозиторию нашёл единственный рабочий вызов `DefaultStuckTimeout` в платформенном воркере, экспорта через `pkg/sdk` нет. Выводы получены чтением кода, без запуска тестов.",
+  "objections": [
+    {
+      "id": "N1",
+      "severity": "blocker",
+      "category": "correctness",
+      "topic": "Критерий 3 · строгий разбор фильтра в теле",
+      "objection": "Выгрузка XLSX и `batch-action-by-filter` принимают `filter` как `json.RawMessage`. Оба обработчика затем вызывают нестрогий `UnmarshalPreserveNumbers`. После удаления `Item.Scale` запрос с этим ключом пройдёт разбор, а массовая операция сможет дойти до выбора документов. Тест с локальной структурой `Filters []filter.Item` этого пути не касается.",
+      "proposal": "Для обоих POST-входов задать строгий разбор вложенного фильтра с сохранением числовых литералов. Проверить на каждом входе, что корректное тело с вложенным `scale` даёт 400 до обращения к сервису, а такое же тело без `scale` сохраняет точное значение количества. Строгость GET `?filter=` обоснованно оставить за рамками и отдельно зафиксировать, что запрос с лишним ключом применяет остальные условия.",
+      "evidence": "internal/infrastructure/http/v1/handlers/list_export.go:53, internal/infrastructure/http/v1/handlers/document.go:843, internal/infrastructure/http/v1/handlers/base.go:150, internal/infrastructure/http/jsoncodec/exact_filters_test.go:13"
+    },
+    {
+      "id": "N2",
+      "severity": "blocker",
+      "category": "correctness",
+      "topic": "Критерии 8 и 10 · опубликованный контракт Merchant API",
+      "objection": "В списке файлов пропущен `api/openapi/merchant-v1.yaml`. Там `Payment.required` требует `logIndex`, а `Payment.properties` объявляет его тип. После выполнения черновика клиент, сгенерированный по этой схеме, будет ожидать поле, которое сервер уже удалил. Тесты YAML проверяют ссылки и стиль имён, поэтому пропустят расхождение. Причина — `tooling_gap`.",
+      "proposal": "Переименовать поле в `required` и `properties`, сохранить тип `integer/int64` и поднять датированную `info.version` Merchant API. В проверку договора включить фактический JSON платежа из маппера и схему `Payment`, с обязательными `eventKind` и `eventIndex` и отсутствием `logIndex` в обоих описаниях. `configuration.Versioned` используется для совместимости надстроек, а `cryptoConfiguration.APIVersion()` объявляет версию платформенного SDK. Версию формата HTTP следует фиксировать в OpenAPI. Дату `MerchantWebhookAPIVersion` привязывать к изменениям конверта вебхука.",
+      "evidence": "api/openapi/merchant-v1.yaml:4, api/openapi/merchant-v1.yaml:383, api/openapi/merchant-v1.yaml:388, api/openapi/merchant_v1_test.go:52, internal/configuration/stack.go:40, internal/configuration/crypto/content/configuration.go:29, internal/configuration/crypto/domain/crypto/lifecycle_webhook.go:13"
+    },
+    {
+      "id": "N3",
+      "severity": "major",
+      "category": "domain",
+      "topic": "Критерий 9 · идентичность платежа и повторная доставка",
+      "objection": "Переименование сохраняет нужный индекс, но обоснование называет тройку `txHash + eventKind + eventIndex` ключом идемпотентности мерчанта. Идентичность события сети включает также сеть. Повторы доставки мерчант распознаёт по `Metapus-Event-Id`. Платёжный вебхук уже передаёт `eventIndex` и `paymentId`. В Go и TS SDK у `Payment` отсутствует `eventKind`, поэтому типизированный клиент даже после переименования не сможет различить одинаковые индексы разных видов событий.",
+      "proposal": "В документации различить платёж, событие сети и доставку вебхука. Добавить `eventKind` в Go и TS `Payment` и в пример ответа. Через маппер и SDK проверить индекс 0 и ненулевой индекс для разных `eventKind`. В TS включить проверку компилятором, что у `Payment` доступны оба новых поля и отсутствует `logIndex`: тест `.mjs` над `response.json()` пройдёт даже со старым интерфейсом. Python `get_invoice` возвращает словарь, отдельного поля для переименования там нет.",
+      "evidence": "db/configuration/crypto/00001_crypto_core.sql:2146, docs/reference/merchant-public-api.md:532, internal/configuration/crypto/domain/crypto/event_processor.go:934, sdk/go/metapus/types.go:68, sdk/typescript/src/index.ts:26, sdk/typescript/src/index.ts:129, sdk/python/metapus/client.py:18"
+    },
+    {
+      "id": "N4",
+      "severity": "major",
+      "category": "scope",
+      "topic": "Критерии 4 и 5 · сохранённые варианты и автоматизации",
+      "objection": "В ручной Zod-схеме `advancedFilterItemSchema` поле `scale` останется объявленным после регенерации. Чтение сохранённого варианта уже прослеживается до нестрогого `json.Unmarshal`. У автоматизаций отдельный путь: правило хранит `variantId` и `extraFilters`, рабочий воркер передаёт `nil` вместо загрузчика вариантов, а `VariantSnapshot` содержит только обычные `Filters`. Тест компилятора не доказывает применение расширенного отбора в автоматизации.",
+      "proposal": "Удалить `scale` также из `frontend/lib/schemas/report-variants.ts`. В матрице указать проверку восстановления варианта с точной строкой значения и выдачи `advancedFilters` без `scale`. Зафиксировать отсутствие прямого потребителя `Item.Scale` в автоматизациях. Пропуск выбранного варианта при фоновом формировании отчёта вынести отдельной задачей: он может расширить выборку независимо от удаления поля.",
+      "evidence": "frontend/lib/schemas/report-variants.ts:15, internal/infrastructure/storage/postgres/report_variant_repo.go:121, internal/domain/reports/variants/model.go:46, internal/domain/automations/report_config.go:49, internal/bootstrap/worker/worker.go:478, internal/infrastructure/automation/reporting/generator.go:229"
+    },
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерий 7 · отсутствие зависимостей координатора",
+      "objection": "Тест вызывает два метода на nil-получателе. Он останется зелёным, если при удалении фасада фабрика передаст nil `*Service` или nil `*FeeBudgetManager` в интерфейс. Тогда координатор сочтёт зависимость настроенной. Это конкретная гарантия удаляемой обёртки.",
+      "proposal": "Оставить проверки nil-получателя и добавить случаи через реальную фабрику. При отсутствующем `Service` проверить отказ обычной и восстановительной регистрации broadcast. При отсутствующем `FeeBudgetManager` проверить отказ обычной и ремонтной финализации. Остальные зависимости должны быть заданы, а ошибка должна указывать на ненастроенный координатор до открытия транзакции.",
+      "evidence": "internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator.go:19, internal/configuration/crypto/infrastructure/crypto_worker/optional_execution_ports_test.go:18, internal/configuration/crypto/application/outboundapp/activation_finality.go:63, internal/configuration/crypto/application/outboundapp/activation_finality.go:126"
+    },
+    {
+      "id": "N6",
+      "severity": "minor",
+      "category": "tests",
+      "topic": "Критерии 1 и 2 · доказательство удаления",
+      "objection": "`go build` пройдёт с оставленными реэкспортами, а `tsc` — с оставленным необязательным `loading`. Поиск только по `platform.Report…` также пропускает `FieldTreeNode`, `EnumValue` и `MoneySources`. Причина — `tooling_gap` в матрице.",
+      "proposal": "Дополнить положительную сборку проверкой diff на отсутствие всех девяти объявлений в `internal/platform` и на удаление `loading` из `ListContentProps` и реализации. Этого достаточно для разового удаления.",
+      "evidence": "internal/platform/report_contract.go:6, frontend/components/shared/list-content.tsx:7, frontend/components/shared/list-content.tsx:31, frontend/components/shared/catalog-list-page.tsx:660"
+    },
+    {
+      "id": "N7",
+      "severity": "minor",
+      "category": "docs",
+      "topic": "Критерий 11 · источник ID тенанта",
+      "objection": "Фраза «тенант запроса» слишком узкая. Воркер сам привязывает тенанта к контексту и использует его ID при обработке заданий без HTTP-запроса. `appctx.GetTenantID` извлекает ID из записи пользователя.",
+      "proposal": "Сохранить обе функции. В комментарии `tenant.GetTenantID` указать, что она возвращает ID тенанта, привязанного к контексту через `WithTenant`, либо пустую строку. Этой формулировки достаточно и для публичной обёртки.",
+      "evidence": "internal/core/tenant/context.go:65, internal/core/context/user.go:75, internal/bootstrap/worker/worker.go:331, pkg/sdk/tenant/tenant.go:41"
+    }
+  ]
+}

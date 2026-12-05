@@ -1,0 +1,1427 @@
+diff --git a/api/openapi/merchant-v1.yaml b/api/openapi/merchant-v1.yaml
+index 3add5630..4d3cfad2 100644
+--- a/api/openapi/merchant-v1.yaml
++++ b/api/openapi/merchant-v1.yaml
+@@ -1,7 +1,7 @@
+ openapi: 3.1.0
+ info:
+   title: Metapus Merchant API
+-  version: 2026-08-26
++  version: '2026-12-05'
+   description: Canonical invoice API and at-least-once merchant webhooks. Fulfil only on invoice.completed.
+ servers:
+   - url: '{baseUrl}/merchant/v1'
+@@ -380,12 +380,12 @@ components:
+         customerId: { type: [string, 'null'] }
+     Payment:
+       type: object
+-      required: [id, txHash, eventKind, logIndex, amount, feeAmount, netAmount, status, canonicality, finalityStatus, confirmations, requiredConfirmations, detectedAt]
++      required: [id, txHash, eventKind, eventIndex, amount, feeAmount, netAmount, status, canonicality, finalityStatus, confirmations, requiredConfirmations, detectedAt]
+       properties:
+         id: { type: string, format: uuid }
+         txHash: { type: string }
+         eventKind: { type: string, enum: [native_value, contract_log, internal_value] }
+-        logIndex: { type: integer, format: int64, description: 'Index of the event identified by eventKind; retained for compatibility.' }
++        eventIndex: { type: integer, format: int64, description: 'Index of the event within the specified eventKind.' }
+         amount: { $ref: '#/components/schemas/Amount' }
+         feeAmount: { $ref: '#/components/schemas/Amount' }
+         netAmount: { $ref: '#/components/schemas/Amount' }
+diff --git a/api/openapi/merchant_v1_test.go b/api/openapi/merchant_v1_test.go
+index 481e64c5..0288f508 100644
+--- a/api/openapi/merchant_v1_test.go
++++ b/api/openapi/merchant_v1_test.go
+@@ -66,3 +66,25 @@ func TestMerchantV1PublicJSONPropertiesAreCamelCase(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestMerchantV1PaymentEventIdentity(t *testing.T) {
++	raw, err := os.ReadFile("merchant-v1.yaml")
++	require.NoError(t, err)
++	var document map[string]any
++	require.NoError(t, yaml.Unmarshal(raw, &document))
++	require.Equal(t, "2026-12-05", document["info"].(map[string]any)["version"])
++
++	schemas := document["components"].(map[string]any)["schemas"].(map[string]any)
++	payment := schemas["Payment"].(map[string]any)
++	required := payment["required"].([]any)
++	require.Contains(t, required, "eventKind")
++	require.Contains(t, required, "eventIndex")
++	require.NotContains(t, required, "logIndex")
++
++	properties := payment["properties"].(map[string]any)
++	require.NotContains(t, properties, "logIndex")
++	require.Equal(t, "string", properties["eventKind"].(map[string]any)["type"])
++	eventIndex := properties["eventIndex"].(map[string]any)
++	require.Equal(t, "integer", eventIndex["type"])
++	require.Equal(t, "int64", eventIndex["format"])
++}
+diff --git a/cmd/integration-test/main.go b/cmd/integration-test/main.go
+index 003d8f71..4043e215 100644
+--- a/cmd/integration-test/main.go
++++ b/cmd/integration-test/main.go
+@@ -1,5 +1,11 @@
+ // Command integration-test runs the complete database suite against a fresh,
+ // uniquely named database in an explicitly configured test cluster.
++//
++// Arguments, if any, replace the package pattern "./...": they are passed to
++// go test after the runner's own flags, so a targeted run gets the same
++// migrated database and environment as the full suite, for example
++//
++//	go run ./cmd/integration-test -run '^TestWorkerReliability' ./internal/infrastructure/storage/postgres/
+ package main
+ 
+ import (
+@@ -26,13 +32,13 @@ import (
+ func main() {
+ 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+ 	defer stop()
+-	if err := run(ctx); err != nil {
++	if err := run(ctx, os.Args[1:]...); err != nil {
+ 		fmt.Fprintln(os.Stderr, err)
+ 		os.Exit(1)
+ 	}
+ }
+ 
+-func run(ctx context.Context) error {
++func run(ctx context.Context, goTestArgs ...string) error {
+ 	adminDSN := os.Getenv("METAPUS_TEST_ADMIN_DSN")
+ 	if adminDSN == "" {
+ 		return errors.New("METAPUS_TEST_ADMIN_DSN must identify a disposable PostgreSQL test cluster")
+@@ -75,35 +81,39 @@ func run(ctx context.Context) error {
+ 		}
+ 	}
+ 
+-	list := exec.CommandContext(ctx, "go", "test", "-tags=integration", "-list", "^Test", "./...")
+-	list.Env = env
+-	output, err := list.CombinedOutput()
+-	if err != nil {
+-		return fmt.Errorf("list integration tests: %w\n%s", err, output)
+-	}
+-	for _, test := range []string{
+-		"TestRunAllFreshCryptoLifecycleSchema",
+-		"TestWithdrawalRecoveryReusesSignedAttemptAfterBroadcastBeforePostFailure",
+-		"TestNonceReservationIsConcurrentIdempotentAndReclaimsOnlyUnsignedTail",
+-		"TestWithdrawalRecoveryFinalityCompletesOnceWithTwoWorkers",
+-		"TestRefreshCleanupPreservesRecentRevocationsIncludingExpiredTokens",
+-		"TestAuthorizedSupplementalReadMatrixAcrossTenants",
+-		"TestCatalogPresenterMasksEveryResponseAndReauthorizesReplay",
+-		"TestCELSQLMatchesGoPolicyEngineBeforeAggregation",
+-		"TestReportPoliciesApplyBeforeUnionAndAggregation",
+-		"TestBuiltInJournalUsesFreshCryptoSchema",
+-		"TestHierarchyWritersSerializeMovesAndRejectExistingCycles",
+-		"TestCatalogAuditAndOutboxCommitAtomically",
+-		"TestTransactionAfterCommitTracksSavepointOutcome",
+-		"TestNullableKeysetEveryDirectionAndExactBoundary",
+-		"TestFreshSchemaAuthNamesUUIDDefaultsAndTenantBindingExceptions",
+-		"TestDeclaredTablePartsMatchSchema",
+-		"TestTenantPoolLifecycleConcurrentCreationReferencesAndShutdown",
+-		"TestIntegrationAccountsPersistQuotaAndConcurrentSelection",
+-		"TestRPCBindingPicksUpTenantChangesWithoutRestart",
+-	} {
+-		if !strings.Contains("\n"+string(output), "\n"+test+"\n") && !strings.Contains("\n"+string(output), "\n"+test+"\r\n") {
+-			return fmt.Errorf("integration build omitted required test %s", test)
++	// The full suite proves that the build still contains the tests the gate
++	// relies on; a targeted run chooses its own tests.
++	if len(goTestArgs) == 0 {
++		list := exec.CommandContext(ctx, "go", "test", "-tags=integration", "-list", "^Test", "./...")
++		list.Env = env
++		output, err := list.CombinedOutput()
++		if err != nil {
++			return fmt.Errorf("list integration tests: %w\n%s", err, output)
++		}
++		for _, test := range []string{
++			"TestRunAllFreshCryptoLifecycleSchema",
++			"TestWithdrawalRecoveryReusesSignedAttemptAfterBroadcastBeforePostFailure",
++			"TestNonceReservationIsConcurrentIdempotentAndReclaimsOnlyUnsignedTail",
++			"TestWithdrawalRecoveryFinalityCompletesOnceWithTwoWorkers",
++			"TestRefreshCleanupPreservesRecentRevocationsIncludingExpiredTokens",
++			"TestAuthorizedSupplementalReadMatrixAcrossTenants",
++			"TestCatalogPresenterMasksEveryResponseAndReauthorizesReplay",
++			"TestCELSQLMatchesGoPolicyEngineBeforeAggregation",
++			"TestReportPoliciesApplyBeforeUnionAndAggregation",
++			"TestBuiltInJournalUsesFreshCryptoSchema",
++			"TestHierarchyWritersSerializeMovesAndRejectExistingCycles",
++			"TestCatalogAuditAndOutboxCommitAtomically",
++			"TestTransactionAfterCommitTracksSavepointOutcome",
++			"TestNullableKeysetEveryDirectionAndExactBoundary",
++			"TestFreshSchemaAuthNamesUUIDDefaultsAndTenantBindingExceptions",
++			"TestDeclaredTablePartsMatchSchema",
++			"TestTenantPoolLifecycleConcurrentCreationReferencesAndShutdown",
++			"TestIntegrationAccountsPersistQuotaAndConcurrentSelection",
++			"TestRPCBindingPicksUpTenantChangesWithoutRestart",
++		} {
++			if !strings.Contains("\n"+string(output), "\n"+test+"\n") && !strings.Contains("\n"+string(output), "\n"+test+"\r\n") {
++				return fmt.Errorf("integration build omitted required test %s", test)
++			}
+ 		}
+ 	}
+ 	// Verify the target before applying any migration.
+@@ -136,7 +146,7 @@ func run(ctx context.Context) error {
+ 	}
+ 	// crypto_repo alone runs about eight minutes on a developer machine and
+ 	// several times that on a CI runner, past go test's 10-minute default.
+-	args := []string{"-tags=integration", "-race", "-count=1", "-p=1", "-timeout=60m", "./..."}
++	args := testArgs(goTestArgs)
+ 	cmd := exec.CommandContext(ctx, "go", append([]string{"test"}, args...)...)
+ 	if junit := os.Getenv("METAPUS_TEST_JUNIT_FILE"); junit != "" {
+ 		cmd = exec.CommandContext(ctx, "gotestsum", append([]string{"--junitfile", junit, "--format", "standard-verbose", "--"}, args...)...)
+@@ -175,3 +185,13 @@ func integrationEnv(original []string, adminDSN, dsn string) []string {
+ 	}
+ 	return env
+ }
++
++// testArgs returns the go test arguments: the runner's flags, then either the
++// caller's arguments or the whole module.
++func testArgs(extra []string) []string {
++	args := []string{"-tags=integration", "-race", "-count=1", "-p=1", "-timeout=60m"}
++	if len(extra) == 0 {
++		return append(args, "./...")
++	}
++	return append(args, extra...)
++}
+diff --git a/cmd/integration-test/main_test.go b/cmd/integration-test/main_test.go
+index 2b67ae8c..6860b7ca 100644
+--- a/cmd/integration-test/main_test.go
++++ b/cmd/integration-test/main_test.go
+@@ -42,3 +42,10 @@ func TestIntegrationEnvironmentCannotReuseInputDatabase(t *testing.T) {
+ 		require.Equal(t, 1, count)
+ 	}
+ }
++
++func TestIntegrationRunnerRunsTheWholeSuiteOrTheGivenArguments(t *testing.T) {
++	flags := []string{"-tags=integration", "-race", "-count=1", "-p=1", "-timeout=60m"}
++	require.Equal(t, append(append([]string{}, flags...), "./..."), testArgs(nil))
++	given := []string{"-run", "^TestX$", "-coverprofile=c.out", "./internal/x/"}
++	require.Equal(t, append(append([]string{}, flags...), given...), testArgs(given))
++}
+diff --git a/docs/crypto/crypto-processing-architecture.md b/docs/crypto/crypto-processing-architecture.md
+index b6e6ad8c..f7e15a9d 100644
+--- a/docs/crypto/crypto-processing-architecture.md
++++ b/docs/crypto/crypto-processing-architecture.md
+@@ -798,7 +798,8 @@ internal/configuration/crypto/infrastructure/crypto_worker/sweep_executor.go —
+ internal/configuration/crypto/infrastructure/crypto_worker/withdrawal_executor.go — выплаты мерчантам
+ internal/configuration/crypto/infrastructure/crypto_worker/treasury_executor.go   — treasury withdrawal
+ internal/configuration/crypto/infrastructure/storage/postgres/outbound_repo/outbound_settlement.go — результат и network fee
+-internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator.go — atomic finality активации
++internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator.go — сборка координатора активации
++internal/configuration/crypto/application/outboundapp/activation_finality.go — транзакции привязки и финализации активации
+ internal/configuration/crypto/infrastructure/crypto_worker/reconciliation.go — сверка blockchain/ledger
+ internal/configuration/crypto/domain/documents/crypto_network_operation/     — модель и сервис сетевой криптооперации
+ internal/domain/strict_document.go                       — защита системных документов
+diff --git a/docs/operations/merchant-webhooks-production-readiness.md b/docs/operations/merchant-webhooks-production-readiness.md
+index 66c1c8f4..17e4e3bb 100644
+--- a/docs/operations/merchant-webhooks-production-readiness.md
++++ b/docs/operations/merchant-webhooks-production-readiness.md
+@@ -83,7 +83,8 @@ go test -tags=integration ./internal/configuration/crypto/infrastructure/storage
+ | W-10 | Kill switch | новая invoice allocation и delivery остановлены; event/job не удалены и восстановлены после enable |
+ 
+ В Ethereum evidence обязательно содержит successful receipt, канонический
+-block hash, `transactionHash + logIndex`, sender и nonce. `payment.replaced`
++block hash, `transactionHash` и индекс лога `logIndex`, sender и nonce.
++В Merchant API индекс этого лога передаётся как `eventIndex`. `payment.replaced`
+ принимается только вместе с доказанным same-sender/same-nonce replacement.
+ В TRON evidence содержит successful transaction result и solidified/finality
+ наблюдение по platform policy.
+diff --git a/docs/operations/tron-block-ingestion.md b/docs/operations/tron-block-ingestion.md
+index bb234efc..d3f4c2d2 100644
+--- a/docs/operations/tron-block-ingestion.md
++++ b/docs/operations/tron-block-ingestion.md
+@@ -31,8 +31,8 @@ Raw trace index относится к первому источнику proof и
+ | internal_value | Сквозная позиция всех callValueInfo до фильтрации |
+ 
+ Для внутренних переводов сохраняются trace hash, позиция trace и позиция
+-callValueInfo. `logIndex` Merchant API сохраняет совместимость и обозначает
+-индекс события; `eventKind` различает три вида. Суммы остаются целыми minor units.
++callValueInfo. В Merchant API `eventIndex` обозначает индекс события в пределах
++`eventKind`. Суммы передаются целыми minor units.
+ 
+ Позднее provisional событие не понижает уже подтверждённый платёж. Для
+ проведённого TRON-платежа согласованное исчезновение сохраняет absence proof,
+diff --git a/docs/reference/merchant-public-api.md b/docs/reference/merchant-public-api.md
+index f74c8ef7..c325c39f 100644
+--- a/docs/reference/merchant-public-api.md
++++ b/docs/reference/merchant-public-api.md
+@@ -302,7 +302,8 @@ GET /merchant/v1/invoices/{id}
+     {
+       "id": "019e17ba-3100-7a12-9abc-112233445566",
+       "txHash": "7c9d...e1f0",
+-      "logIndex": 0,
++      "eventKind": "contract_log",
++      "eventIndex": 0,
+       "amount": "10500000",
+       "feeAmount": "105000",
+       "netAmount": "10395000",
+@@ -318,6 +319,10 @@ GET /merchant/v1/invoices/{id}
+ }
+ ```
+ 
++- `payments[].id` — идентификатор платежа в Metapus.
++- Событие сети определяется сетью инвойса, `txHash`, видом `eventKind` и индексом `eventIndex` внутри этого вида. Для `contract_log` это индекс лога, для TRON `native_value` — позиция контракта транзакции, для TRON `internal_value` — сквозная позиция среди всех `callValueInfo`.
++- `Metapus-Event-Id` — ключ дедупликации доставки вебхука. Повторные попытки доставки одного события передают тот же ID.
++
+ ### cURL
+ 
+ ```bash
+@@ -678,3 +683,7 @@ Customer-facing endpoints:
+ - [ ] Webhook handler отвечает `2xx` быстро и выполняет тяжёлую обработку асинхронно.
+ - [ ] API-ключи ротируются и имеют минимально необходимые scopes.
+ - [ ] Тестовый и production ключи не смешиваются.
++
++## 15. Совместимость
++
++- **2026-12-05** — в объекте платежа Merchant API поле `logIndex` переименовано в `eventIndex`. Go SDK и TypeScript SDK теперь предоставляют также `eventKind`. Версия TypeScript SDK — 0.2.0.
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index e1ae5c40..e837d296 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -19,6 +19,7 @@
+ - Метод `DeleteMovementsByRecorder` у `registers.BaseAccumulationRepo`.
+ - `postgres/catalog_repo.RateSourceKey`, `RateSourcesWithOwnKey` и `MoveRateSourceKeyToPool`.
+ - Поле `APIKey` у `registers/exchange_rate.Configuration`. Источник CoinGecko получает ключ из пула аккаунтов интеграций.
++- Поле `Scale` у `filter.Item`. Масштаб для фильтрации берётся из серверных метаданных поля.
+ 
+ Все конфигурации репозитория объявляют SDK 4.0.0. Удаления вошли сразу в мажорную версию по дорелизному правилу, без периода `Deprecated`. [Версионирование SDK](README.md#версионирование)
+ 
+diff --git a/docs/systems/filtering.md b/docs/systems/filtering.md
+index 8836092c..30d3faab 100644
+--- a/docs/systems/filtering.md
++++ b/docs/systems/filtering.md
+@@ -55,7 +55,7 @@ WHERE total_amount = $1 -- аргумент int64(1000)
+ 
+ В смешанном списке условие относится к минимальным единицам каждой валюты; UI обозначает единицы ввода. Для отбора по одной валюте дополнительно задаётся валютное измерение. Конвертация валют не выполняется.
+ 
+-Типы и масштабирование определяет сервер: `postgres.ExtractFilterFields[T]` читает реальные типы и `db` tags, а report resolver использует dataset/metadata. `filter.Resolve` создаёт проверенное условие, которое принимает SQL builder. Присланные `fieldType`/`scale` остаются подсказками отображения и не меняют семантику. Один контракт применяется к полям шапки, табличным частям, связанным полям и отчётам. Внутренние JSONB/JWS/HMAC codecs не меняются.
++Сервер определяет типы и масштабирование по типам полей и тегам `db` через `postgres.ExtractFilterFields[T]`, а для отчётов использует метаданные датасета. `filter.Resolve` создаёт проверенное условие для SQL builder. Поле `fieldType` служит подсказкой отображения. Тела POST-запросов выгрузки XLSX и массового действия по фильтру с ключом `scale` в элементе фильтра отклоняются с HTTP 400. Один контракт применяется к полям шапки, табличным частям, связанным полям и отчётам. Внутренние JSONB/JWS/HMAC codecs не меняются.
+ 
+ ## 4. Операторы и Иерархия
+ 
+diff --git a/frontend/components/shared/list-content.tsx b/frontend/components/shared/list-content.tsx
+index 447938a0..134e9590 100644
+--- a/frontend/components/shared/list-content.tsx
++++ b/frontend/components/shared/list-content.tsx
+@@ -5,8 +5,6 @@ import { DataTableSkeleton } from "@/components/shared/data-table-skeleton"
+ import { Button } from "@/components/ui/button"
+ 
+ interface ListContentProps {
+-  /** Legacy alias. Prefer initialLoading for new callers. */
+-  loading?: boolean
+   /** Cold-load state: no cached content exists, so skeleton is allowed. */
+   initialLoading?: boolean
+   /** Background reload while cached content remains visible. */
+@@ -19,8 +17,7 @@ interface ListContentProps {
+ }
+ 
+ export function ListContent({
+-  loading,
+-  initialLoading,
++  initialLoading = false,
+   refreshing = false,
+   error,
+   isEmpty,
+@@ -28,9 +25,7 @@ export function ListContent({
+   emptyMessage = "Список пуст.",
+   children,
+ }: ListContentProps) {
+-  const shouldShowSkeleton = initialLoading ?? loading ?? false
+-
+-  if (shouldShowSkeleton) {
++  if (initialLoading) {
+     return <DataTableSkeleton showToolbar={false} />
+   }
+ 
+diff --git a/frontend/configuration/crypto/lib/generated/http-contract-schemas.ts b/frontend/configuration/crypto/lib/generated/http-contract-schemas.ts
+index 72c6aec1..ce9f635d 100644
+--- a/frontend/configuration/crypto/lib/generated/http-contract-schemas.ts
++++ b/frontend/configuration/crypto/lib/generated/http-contract-schemas.ts
+@@ -1782,7 +1782,7 @@ export const MerchantPaymentResponseSchema: z.ZodType<Wire.MerchantPaymentRespon
+   "id": z.string(),
+   "txHash": z.string(),
+   "eventKind": z.string(),
+-  "logIndex": z.number().int(),
++  "eventIndex": z.number().int(),
+   "amount": z.string(),
+   "feeAmount": z.string(),
+   "netAmount": z.string(),
+diff --git a/frontend/configuration/crypto/types/generated/http-contracts.ts b/frontend/configuration/crypto/types/generated/http-contracts.ts
+index 10a1150b..9c8b44aa 100644
+--- a/frontend/configuration/crypto/types/generated/http-contracts.ts
++++ b/frontend/configuration/crypto/types/generated/http-contracts.ts
+@@ -1780,7 +1780,7 @@ export type MerchantPaymentResponse = {
+   "id": string
+   "txHash": string
+   "eventKind": string
+-  "logIndex": number
++  "eventIndex": number
+   "amount": string
+   "feeAmount": string
+   "netAmount": string
+diff --git a/frontend/configuration/crypto/types/merchant-api.ts b/frontend/configuration/crypto/types/merchant-api.ts
+index e2b0a52d..36cafeff 100644
+--- a/frontend/configuration/crypto/types/merchant-api.ts
++++ b/frontend/configuration/crypto/types/merchant-api.ts
+@@ -103,8 +103,8 @@ export interface MerchantPaymentResponse {
+   id: string
+   txHash: string
+   eventKind: string
+-  /** Event index for eventKind; name retained for compatibility. */
+-  logIndex: number
++  /** Index within the specified eventKind. */
++  eventIndex: number
+   amount: string
+   feeAmount: string
+   netAmount: string
+diff --git a/frontend/lib/filter-utils.ts b/frontend/lib/filter-utils.ts
+index 1b5bb8b8..27d67ba2 100644
+--- a/frontend/lib/filter-utils.ts
++++ b/frontend/lib/filter-utils.ts
+@@ -217,9 +217,8 @@ export function buildFilterItems(
+             ? (periodField ?? "date")
+             : camelToSnake(key)
+ 
+-        // Look up the field logic type and valueScale from metadata
++        // Look up the field type from metadata
+         let fieldType: string | undefined
+-        let valueScale: number | undefined
+         if (key === PERIOD_FILTER_KEY) {
+             fieldType = "date"
+         } else {
+@@ -233,15 +232,11 @@ export function buildFilterItems(
+                 }
+             }
+             fieldType = meta?.fieldType
+-            valueScale = meta?.valueScale
+         }
+ 
+-        // Helper: attach scale only when non-zero
+-        const scaleOpt = valueScale ? { scale: valueScale } : {}
+-
+         // Nullary operators — no value required
+         if (isNullaryOperator(operator)) {
+-            items.push({ field: dbField, fieldType, operator, ...scaleOpt })
++            items.push({ field: dbField, fieldType, operator })
+             continue
+         }
+ 
+@@ -252,10 +247,10 @@ export function buildFilterItems(
+         if (isBetweenOperator(operator)) {
+             const range = value as { from?: string | number; to?: string | number }
+             if (range.from !== undefined && range.from !== null && range.from !== "") {
+-                items.push({ field: dbField, fieldType, operator: "gte", value: range.from, ...scaleOpt })
++                items.push({ field: dbField, fieldType, operator: "gte", value: range.from })
+             }
+             if (range.to !== undefined && range.to !== null && range.to !== "") {
+-                items.push({ field: dbField, fieldType, operator: "lte", value: range.to, ...scaleOpt })
++                items.push({ field: dbField, fieldType, operator: "lte", value: range.to })
+             }
+             continue
+         }
+@@ -269,18 +264,18 @@ export function buildFilterItems(
+                         ? (v as { id: string }).id
+                         : v
+                 )
+-                items.push({ field: dbField, fieldType, operator, value: ids, ...scaleOpt })
++                items.push({ field: dbField, fieldType, operator, value: ids })
+             }
+             continue
+         }
+ 
+         // Boolean: convert string "true"/"false" to actual boolean
+         if (typeof value === "string" && (value === "true" || value === "false")) {
+-            items.push({ field: dbField, fieldType, operator, value: value === "true", ...scaleOpt })
++            items.push({ field: dbField, fieldType, operator, value: value === "true" })
+             continue
+         }
+         if (typeof value === "boolean") {
+-            items.push({ field: dbField, fieldType, operator, value, ...scaleOpt })
++            items.push({ field: dbField, fieldType, operator, value })
+             continue
+         }
+ 
+@@ -288,7 +283,7 @@ export function buildFilterItems(
+         if (typeof value === "object" && value !== null && "id" in value && "name" in value) {
+             const id = (value as { id: string }).id
+             if (id) {
+-                items.push({ field: dbField, fieldType, operator, value: id, ...scaleOpt })
++                items.push({ field: dbField, fieldType, operator, value: id })
+             }
+             continue
+         }
+@@ -297,19 +292,19 @@ export function buildFilterItems(
+         if (typeof value === "object" && value !== null && ("from" in value || "to" in value)) {
+             const range = value as { from?: string; to?: string }
+             if (range.from) {
+-                items.push({ field: dbField, fieldType, operator: "gte", value: range.from, ...scaleOpt })
++                items.push({ field: dbField, fieldType, operator: "gte", value: range.from })
+             }
+             if (range.to) {
+-                items.push({ field: dbField, fieldType, operator: "lte", value: range.to, ...scaleOpt })
++                items.push({ field: dbField, fieldType, operator: "lte", value: range.to })
+             }
+             continue
+         }
+ 
+         // Scalar values (string, number)
+         if (typeof value === "string" && value.trim()) {
+-            items.push({ field: dbField, fieldType, operator, value: value.trim(), ...scaleOpt })
++            items.push({ field: dbField, fieldType, operator, value: value.trim() })
+         } else if (typeof value === "number") {
+-            items.push({ field: dbField, fieldType, operator, value, ...scaleOpt })
++            items.push({ field: dbField, fieldType, operator, value })
+         }
+     }
+ 
+diff --git a/frontend/lib/generated/http-contract-routes.ts b/frontend/lib/generated/http-contract-routes.ts
+index 82dc79ac..d103b724 100644
+--- a/frontend/lib/generated/http-contract-routes.ts
++++ b/frontend/lib/generated/http-contract-routes.ts
+@@ -61,8 +61,8 @@ export const httpRoutes = [
+   { scope: "api", method: "DELETE", path: "/me/list-views/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/me/list-views/:id/default", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/reports/:dataset/metadata", request: null, requestFields: null, response: Wire.ReportMetadataResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/reports/:dataset", request: Wire.DatasetQueryRequestSchema, requestFields: ["dataset", "select", "groupBy", "orderBy", "orderDir", "filters", "advancedFilters", "limit", "offset", "exportColumns", "exportGroupBy"], requestParts: { "advancedFilters": ["field", "fieldType", "operator", "value", "scale"] }, response: Wire.DatasetQueryResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/reports/:dataset/grouped", request: Wire.DatasetQueryRequestSchema, requestFields: ["dataset", "select", "groupBy", "orderBy", "orderDir", "filters", "advancedFilters", "limit", "offset", "exportColumns", "exportGroupBy"], requestParts: { "advancedFilters": ["field", "fieldType", "operator", "value", "scale"] }, response: Wire.GroupedReportResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/reports/:dataset", request: Wire.DatasetQueryRequestSchema, requestFields: ["dataset", "select", "groupBy", "orderBy", "orderDir", "filters", "advancedFilters", "limit", "offset", "exportColumns", "exportGroupBy"], requestParts: { "advancedFilters": ["field", "fieldType", "operator", "value"] }, response: Wire.DatasetQueryResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/reports/:dataset/grouped", request: Wire.DatasetQueryRequestSchema, requestFields: ["dataset", "select", "groupBy", "orderBy", "orderDir", "filters", "advancedFilters", "limit", "offset", "exportColumns", "exportGroupBy"], requestParts: { "advancedFilters": ["field", "fieldType", "operator", "value"] }, response: Wire.GroupedReportResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/reports/:dataset/variants", request: null, requestFields: null, response: Wire.VariantListResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/reports/variants", request: Wire.CreateVariantRequestSchema, requestFields: ["datasetKey", "name", "visibility", "isDefault", "config"], response: Wire.VariantResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/reports/variants/:id", request: Wire.UpdateVariantRequestSchema, requestFields: ["name", "visibility", "isDefault", "config", "version"], response: Wire.StatusResponseSchema, optionalRequest: false },
+@@ -130,7 +130,7 @@ export const httpRoutes = [
+   { scope: "api", method: "GET", path: "/registers/exchange-rates/current", request: null, requestFields: null, response: Wire.CurrentExchangeRatesResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/registers/exchange-rates/history", request: null, requestFields: null, response: Wire.ExchangeRateHistoryResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/registers/exchange-rates/:id", request: null, requestFields: null, response: Wire.ExchangeRateQuoteResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/reports/:dataset/export", request: Wire.DatasetQueryRequestSchema, requestFields: ["dataset", "select", "groupBy", "orderBy", "orderDir", "filters", "advancedFilters", "limit", "offset", "exportColumns", "exportGroupBy"], requestParts: { "advancedFilters": ["field", "fieldType", "operator", "value", "scale"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/reports/:dataset/export", request: Wire.DatasetQueryRequestSchema, requestFields: ["dataset", "select", "groupBy", "orderBy", "orderDir", "filters", "advancedFilters", "limit", "offset", "exportColumns", "exportGroupBy"], requestParts: { "advancedFilters": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/export-table-part", request: Wire.ExportTablePartRequestSchema, requestFields: ["title", "documentTitle", "columns", "rows"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/counterparties/tree", request: null, requestFields: null, response: Wire.CounterpartyTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/counterparties", request: null, requestFields: null, response: Wire.CounterpartyCursorResponseSchema, optionalRequest: false },
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index 5fbeed33..f80d0638 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -1081,7 +1081,6 @@ export const FilterItemSchema: z.ZodType<Wire.FilterItem> = z.lazy(() => z.objec
+   "fieldType": z.string().optional(),
+   "operator": z.string(),
+   "value": jsonValueSchema.nullable(),
+-  "scale": z.number().int().optional(),
+ }))
+ 
+ export const FilterItemInputSchema: z.ZodType<Wire.FilterItemInput> = z.lazy(() => z.strictObject({
+@@ -1089,7 +1088,6 @@ export const FilterItemInputSchema: z.ZodType<Wire.FilterItemInput> = z.lazy(()
+   "fieldType": z.string().optional(),
+   "operator": z.string().optional(),
+   "value": jsonValueSchema.optional(),
+-  "scale": z.number().int().optional(),
+ }))
+ 
+ export const FindReferencesRequestSchema: z.ZodType<Wire.FindReferencesRequest> = z.lazy(() => z.strictObject({
+diff --git a/frontend/lib/schemas/report-variants.ts b/frontend/lib/schemas/report-variants.ts
+index 7c0a08d2..7eb08614 100644
+--- a/frontend/lib/schemas/report-variants.ts
++++ b/frontend/lib/schemas/report-variants.ts
+@@ -12,7 +12,7 @@ const variantFiltersSchema = jsonObjectSchema.superRefine((value, context) => {
+ export const advancedFilterItemSchema = z.object({
+     field: z.string().min(1), fieldType: z.string().optional(),
+     operator: comparisonOperatorSchema.exclude(["between"]),
+-    value: jsonValueSchema.default(null), scale: z.number().int().optional(),
++    value: jsonValueSchema.default(null),
+ })
+ export const variantConfigSchema = z.object({
+     selectedFields: z.array(z.string()), visibleColumns: z.array(z.string()), groupBy: z.array(z.string()),
+diff --git a/frontend/tests/unit/exact-filters.spec.ts b/frontend/tests/unit/exact-filters.spec.ts
+index d2af5f92..a7cccfa6 100644
+--- a/frontend/tests/unit/exact-filters.spec.ts
++++ b/frontend/tests/unit/exact-filters.spec.ts
+@@ -28,7 +28,8 @@ test("quantity filters preserve decimals and reject precision or range loss", ()
+     for (const value of ["-922337203685477.5808", "922337203685477.5807", "0.0001"]) {
+         expect(exactFilterEntryError(quantity, { operator: "eq", value })).toBeUndefined()
+         expect(extractFilterValue({ quantity: value }, "quantity", quantity)).toBe(value)
+-        expect(buildFilterItems({ quantity: { operator: "eq", value } }, [quantity])[0].value).toBe(value)
++        const items = buildFilterItems({ quantity: { operator: "eq", value } }, [quantity])
++        expect(items).toStrictEqual([{ field: "quantity", fieldType: "number", operator: "eq", value }])
+     }
+     for (const value of ["922337203685477.5808", "0.00001", "1e2", ".1", "1.", " 1"]) {
+         expect(exactFilterEntryError(quantity, { operator: "eq", value })).toBeTruthy()
+diff --git a/frontend/tests/unit/report-contracts.spec.ts b/frontend/tests/unit/report-contracts.spec.ts
+index 9f7f6dfd..aeb81278 100644
+--- a/frontend/tests/unit/report-contracts.spec.ts
++++ b/frontend/tests/unit/report-contracts.spec.ts
+@@ -5,7 +5,7 @@ import { api } from "../../lib/api"
+ import { jsonObjectSchema } from "../../lib/json-value"
+ import { buildDisplayRows } from "../../lib/report-grouping"
+ import { groupedReportResponseSchema, displayRowSchema } from "../../lib/schemas/report-results"
+-import { reportVariantSchema, restoreVariantState } from "../../lib/schemas/report-variants"
++import { reportVariantSchema, restoreVariantState, variantConfigSchema } from "../../lib/schemas/report-variants"
+ import { ids } from "../helpers"
+ 
+ test("browser grouping matches the Go JSON facade, omitted depth and exact currency totals", () => {
+@@ -20,11 +20,15 @@ test("browser grouping matches the Go JSON facade, omitted depth and exact curre
+ })
+ 
+ test("report variants validate the complete configuration before restoring a tab", async () => {
++    const filter = { field: "quantity", fieldType: "number", operator: "eq", value: "922337203685477.5807" }
+     const wire = {
+         id: ids.token, datasetKey: "document-journal", name: "Exact", authorId: ids.user, visibility: "personal", isDefault: false,
+         config: { selectedFields: ["total_amount"], visibleColumns: ["total_amount"], groupBy: [], sortColumn: null, sortDirection: "asc", filters: { posted: true, __advancedState: { total_amount: { operator: "eq", value: "9007199254740993" } } }, advancedFilters: [] },
+         version: 1, createdAt: "2026-09-13T00:00:00Z", updatedAt: "2026-09-13T00:00:00Z",
+     }
++    expect(variantConfigSchema.parse({
++        ...wire.config, advancedFilters: [{ ...filter, scale: 10000 }],
++    }).advancedFilters).toStrictEqual([filter])
+     expect(restoreVariantState(wire)).toMatchObject({ filters: { posted: true }, advancedState: wire.config.filters.__advancedState })
+     const nativeFetch = globalThis.fetch
+     try {
+diff --git a/frontend/types/common.ts b/frontend/types/common.ts
+index 5158abb6..96a1da65 100644
+--- a/frontend/types/common.ts
++++ b/frontend/types/common.ts
+@@ -45,8 +45,6 @@ export interface AdvancedFilterItem {
+   fieldType?: string
+   operator: ComparisonOperator
+   value?: JsonValue
+-  /** Storage multiplier for scaled numeric types (e.g. 10000 for Quantity, 100 for Money). */
+-  scale?: number
+ }
+ 
+ /** Cursor-paginated list response envelope from the API. */
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index 08c06ca9..ee864d82 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -1077,7 +1077,6 @@ export type FilterItem = {
+   "fieldType"?: string
+   "operator": string
+   "value": JsonValue | null
+-  "scale"?: number
+ }
+ 
+ export type FilterItemInput = {
+@@ -1085,7 +1084,6 @@ export type FilterItemInput = {
+   "fieldType"?: string
+   "operator"?: string
+   "value"?: JsonValue
+-  "scale"?: number
+ }
+ 
+ export type FindReferencesRequest = {
+diff --git a/internal/bootstrap/worker/worker.go b/internal/bootstrap/worker/worker.go
+index 7c0e2d60..9764b0a1 100644
+--- a/internal/bootstrap/worker/worker.go
++++ b/internal/bootstrap/worker/worker.go
+@@ -390,7 +390,7 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
+ 		defer ticker.Stop()
+ 		for ctx.Err() == nil {
+ 			recorder.RecordIfWork(ctx, "outbox.recover_stuck", "outbox", func(ctx context.Context) (int, error) {
+-				n, err := recoveryRelay.RecoverStuck(ctx, postgres.DefaultStuckTimeout())
++				n, err := recoveryRelay.RecoverStuck(ctx)
+ 				return int(n), err
+ 			})
+ 			select {
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/account_activation.go b/internal/configuration/crypto/infrastructure/crypto_worker/account_activation.go
+index e86ad65a..e47a8059 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/account_activation.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/account_activation.go
+@@ -29,7 +29,7 @@ type AccountActivationExecutor struct {
+ 	outboundRepo   *OutboundRepo
+ 	authorizations *SigningAuthorizationService
+ 	feeBudget      *FeeBudgetManager
+-	operations     *CryptoNetworkOperationCoordinator
++	operations     *outboundapp.NetworkOperationCoordinator
+ 	walletPoolRepo crypto.WalletPoolActivationStatusRepository
+ 	tenantID       string
+ 	workerID       string
+@@ -45,7 +45,7 @@ func NewAccountActivationExecutor(
+ 	outboundRepo *OutboundRepo,
+ 	authorizations *SigningAuthorizationService,
+ 	feeBudget *FeeBudgetManager,
+-	operations *CryptoNetworkOperationCoordinator,
++	operations *outboundapp.NetworkOperationCoordinator,
+ 	walletPoolRepo crypto.WalletPoolActivationStatusRepository,
+ 	tenantID string,
+ 	recorder *workerjob.Recorder,
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/activation_cost_claim_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/activation_cost_claim_integration_test.go
+index 1590fb85..abf6a2be 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/activation_cost_claim_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/activation_cost_claim_integration_test.go
+@@ -41,7 +41,7 @@ func TestActivationCostRepairFencingPreservesFinancialOwner(t *testing.T) {
+ 			engine.AddRecorder(cryptoposting.NewCryptoPlatformCostRecorder(crypto_platform_cost.NewService(crypto_register_repo.NewCryptoPlatformCostRepo())))
+ 			repo := crypto_document_repo.NewCryptoNetworkOperationRepo()
+ 			service := crypto_network_operation.NewService(repo, engine, fixedNetworkOperationNumerator{}, nil)
+-			coordinator := NewCryptoNetworkOperationCoordinator(repo, service, NewFeeBudgetManager())
++			coordinator := newNetworkOperationCoordinator(repo, service, NewFeeBudgetManager())
+ 			outbound := NewOutboundRepo()
+ 			operation, err := coordinator.EnsureActivationBroadcast(f.ctx, AccountActivationTask{ActivationID: f.reservation.BasisID, WalletID: target, NetworkID: f.reservation.NetworkID, Address: "0x00000000000000000000000000000000000000cd", HotWallet: HotWallet{ID: f.reservation.PayerWalletID}, CostTokenID: f.reservation.NativeTokenID}, f.receipt.TxHash)
+ 			require.NoError(t, err)
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator.go b/internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator.go
+index 94e842ff..f48d84e5 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator.go
+@@ -1,22 +1,14 @@
+ package crypto_worker
+ 
+ import (
+-	"context"
+ 	"time"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/application/outboundapp"
+-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/documents/crypto_network_operation"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+ )
+ 
+-// Compatibility facade used by runtime composition; application owns the transaction.
+-type CryptoNetworkOperationCoordinator struct {
+-	*outboundapp.NetworkOperationCoordinator
+-}
+-
+-func NewCryptoNetworkOperationCoordinator(repo crypto_network_operation.Repository, service *crypto_network_operation.Service, fees *FeeBudgetManager) *CryptoNetworkOperationCoordinator {
++func newNetworkOperationCoordinator(repo crypto_network_operation.Repository, service *crypto_network_operation.Service, fees *FeeBudgetManager) *outboundapp.NetworkOperationCoordinator {
+ 	var commands outboundapp.NetworkOperationCommands
+ 	if service != nil {
+ 		commands = service
+@@ -25,36 +17,5 @@ func NewCryptoNetworkOperationCoordinator(repo crypto_network_operation.Reposito
+ 	if fees != nil {
+ 		settlement = fees
+ 	}
+-	return &CryptoNetworkOperationCoordinator{outboundapp.NewNetworkOperationCoordinator(repo, commands, settlement, activationWorkflowStore{}, tenant.ContextTxManager{}, time.Now)}
+-}
+-
+-func (c *CryptoNetworkOperationCoordinator) EnsureActivationBroadcast(ctx context.Context, task AccountActivationTask, hash string) (id.ID, error) {
+-	var service *outboundapp.NetworkOperationCoordinator
+-	if c != nil {
+-		service = c.NetworkOperationCoordinator
+-	}
+-	return service.EnsureActivationBroadcast(ctx, task, hash)
+-}
+-func (c *CryptoNetworkOperationCoordinator) FinalizeActivation(ctx context.Context, activation, reservation id.ID, receipt crypto.ChainReceipt) (*crypto_network_operation.CryptoNetworkOperation, error) {
+-	var service *outboundapp.NetworkOperationCoordinator
+-	if c != nil {
+-		service = c.NetworkOperationCoordinator
+-	}
+-	return service.FinalizeActivation(ctx, activation, reservation, receipt)
+-}
+-
+-func (c *CryptoNetworkOperationCoordinator) FinalizeActivationRepair(ctx context.Context, task outboundapp.ActivationCostRepairTask, reservation id.ID, receipt crypto.ChainReceipt) (*crypto_network_operation.CryptoNetworkOperation, error) {
+-	var service *outboundapp.NetworkOperationCoordinator
+-	if c != nil {
+-		service = c.NetworkOperationCoordinator
+-	}
+-	return service.FinalizeActivationRepair(ctx, task, reservation, receipt)
+-}
+-
+-func (c *CryptoNetworkOperationCoordinator) RecoverActivationBroadcast(ctx context.Context, task AccountActivationTask, hash string) (id.ID, error) {
+-	var service *outboundapp.NetworkOperationCoordinator
+-	if c != nil {
+-		service = c.NetworkOperationCoordinator
+-	}
+-	return service.RecoverActivationBroadcast(ctx, task, hash)
++	return outboundapp.NewNetworkOperationCoordinator(repo, commands, settlement, activationWorkflowStore{}, tenant.ContextTxManager{}, time.Now)
+ }
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator_integration_test.go
+index 5b7d07cb..3f1010e5 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/crypto_network_operation_coordinator_integration_test.go
+@@ -107,7 +107,7 @@ func TestIntegrationActivationFinalityPostsDocumentOnce(t *testing.T) {
+ 			repo := crypto_document_repo.NewCryptoNetworkOperationRepo()
+ 			service := crypto_network_operation.NewService(repo, engine, fixedNetworkOperationNumerator{}, nil)
+ 			feeBudget := NewFeeBudgetManager()
+-			coordinator := NewCryptoNetworkOperationCoordinator(repo, service, feeBudget)
++			coordinator := newNetworkOperationCoordinator(repo, service, feeBudget)
+ 			task := AccountActivationTask{
+ 				ActivationID: activationID, WalletID: targetWalletID, NetworkID: networkID,
+ 				Address: "TTarget" + suffix, HotWallet: HotWallet{ID: sourceWalletID}, CostTokenID: tokenID,
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/network_fee_recognition_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/network_fee_recognition_integration_test.go
+index 66f0e323..f2095778 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/network_fee_recognition_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/network_fee_recognition_integration_test.go
+@@ -168,7 +168,7 @@ func TestNetworkFeeV2ActivationUsesDocumentOwner(t *testing.T) {
+ 		engine.AddRecorder(cryptoposting.NewCryptoPlatformCostRecorder(crypto_platform_cost.NewService(crypto_register_repo.NewCryptoPlatformCostRepo())))
+ 		repo := crypto_document_repo.NewCryptoNetworkOperationRepo()
+ 		service := crypto_network_operation.NewService(repo, engine, fixedNetworkOperationNumerator{}, nil)
+-		coordinator := NewCryptoNetworkOperationCoordinator(repo, service, NewFeeBudgetManager())
++		coordinator := newNetworkOperationCoordinator(repo, service, NewFeeBudgetManager())
+ 		doc, err := coordinator.EnsureActivationBroadcast(f.ctx, AccountActivationTask{ActivationID: f.reservation.BasisID, WalletID: target, NetworkID: f.reservation.NetworkID, Address: "0x00000000000000000000000000000000000000cd", HotWallet: HotWallet{ID: f.reservation.PayerWalletID}, CostTokenID: f.reservation.NativeTokenID}, f.receipt.TxHash)
+ 		require.NoError(t, err)
+ 		finalized, err := coordinator.FinalizeActivation(f.ctx, f.reservation.BasisID, f.reservation.ID, f.receipt)
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/optional_execution_ports_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/optional_execution_ports_test.go
+index b75aa6e0..ceaca71e 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/optional_execution_ports_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/optional_execution_ports_test.go
+@@ -1,12 +1,19 @@
+ package crypto_worker
+ 
+ import (
++	"context"
++	"errors"
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/require"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/application/outboundapp"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/documents/crypto_network_operation"
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_document_repo"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/tx"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+ )
+ 
+@@ -15,9 +22,51 @@ func TestOptionalExecutionFacadesFailClosedWhenAbsent(t *testing.T) {
+ 	ready, err := funding.Ensure(t.Context(), nil, crypto.NetworkPolicy{}, NativeFundingRequest{}, nil, types.ZeroRawAmount())
+ 	require.False(t, ready)
+ 	require.ErrorIs(t, err, ErrNativeFundingHeld)
+-	var operations *CryptoNetworkOperationCoordinator
++	const notConfigured = "crypto network operation coordinator is not configured"
++	var operations *outboundapp.NetworkOperationCoordinator
+ 	_, err = operations.EnsureActivationBroadcast(t.Context(), AccountActivationTask{}, "saved-hash")
+-	require.Error(t, err)
++	require.EqualError(t, err, notConfigured)
+ 	_, err = operations.FinalizeActivation(t.Context(), id.New(), id.New(), crypto.ChainReceipt{})
+-	require.Error(t, err)
++	require.EqualError(t, err, notConfigured)
++
++	repo := crypto_document_repo.NewCryptoNetworkOperationRepo()
++	t.Run("missing network operation service", func(t *testing.T) {
++		txm := &activationTransactionSpy{}
++		ctx := tenant.WithTxManager(t.Context(), txm)
++		operations := newNetworkOperationCoordinator(repo, nil, NewFeeBudgetManager())
++
++		_, err := operations.EnsureActivationBroadcast(ctx, AccountActivationTask{}, "saved-hash")
++		require.EqualError(t, err, notConfigured)
++		_, err = operations.RecoverActivationBroadcast(ctx, AccountActivationTask{}, "saved-hash")
++		require.EqualError(t, err, notConfigured)
++		require.Zero(t, txm.calls)
++	})
++	t.Run("missing fee budget manager", func(t *testing.T) {
++		txm := &activationTransactionSpy{}
++		ctx := tenant.WithTxManager(t.Context(), txm)
++		service := crypto_network_operation.NewService(repo, nil, nil, nil)
++		operations := newNetworkOperationCoordinator(repo, service, nil)
++		activationID, reservationID := id.New(), id.New()
++		receipt := crypto.ChainReceipt{
++			Status:       crypto.ReceiptSucceeded,
++			Canonicality: crypto.CanonicalityCanonical,
++			Finality:     crypto.FinalitySolidified,
++		}
++
++		_, err := operations.FinalizeActivation(ctx, activationID, reservationID, receipt)
++		require.EqualError(t, err, notConfigured)
++		_, err = operations.FinalizeActivationRepair(ctx, outboundapp.ActivationCostRepairTask{ActivationID: activationID}, reservationID, receipt)
++		require.EqualError(t, err, notConfigured)
++		require.Zero(t, txm.calls)
++	})
++}
++
++type activationTransactionSpy struct {
++	tx.Manager
++	calls int
++}
++
++func (s *activationTransactionSpy) RunInTransaction(context.Context, func(context.Context) error) error {
++	s.calls++
++	return errors.New("unexpected activation transaction")
+ }
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/processor.go b/internal/configuration/crypto/infrastructure/crypto_worker/processor.go
+index debfc8b4..d16ef8c8 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/processor.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/processor.go
+@@ -21,6 +21,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/application/cryptoapp"
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/application/outboundapp"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/catalogs/token"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/catalogs/wallet"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+@@ -585,10 +586,10 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
+ 			p.outboundRepo,
+ 			p.authorizations,
+ 			p.feeBudget,
+-			func() *CryptoNetworkOperationCoordinator {
++			func() *outboundapp.NetworkOperationCoordinator {
+ 				repo := crypto_document_repo.NewCryptoNetworkOperationRepo()
+ 				service := crypto_network_operation.NewService(repo, p.postingEngine, p.numerator, nil)
+-				return NewCryptoNetworkOperationCoordinator(repo, service, p.feeBudget)
++				return newNetworkOperationCoordinator(repo, service, p.feeBudget)
+ 			}(),
+ 			p.walletPoolRepo,
+ 			p.cfg.TenantID,
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/selector_lock_order_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/selector_lock_order_integration_test.go
+index e8b9c168..e8d857d6 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/selector_lock_order_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/selector_lock_order_integration_test.go
+@@ -170,7 +170,7 @@ func TestActivationFinalizationLocksTargetBeforeWorkflowRow(t *testing.T) {
+ 			engine.AddRecorder(cryptoposting.NewCryptoPlatformCostRecorder(crypto_platform_cost.NewService(crypto_register_repo.NewCryptoPlatformCostRepo())))
+ 			repo := crypto_document_repo.NewCryptoNetworkOperationRepo()
+ 			service := crypto_network_operation.NewService(repo, engine, fixedNetworkOperationNumerator{}, nil)
+-			coordinator := NewCryptoNetworkOperationCoordinator(repo, service, NewFeeBudgetManager())
++			coordinator := newNetworkOperationCoordinator(repo, service, NewFeeBudgetManager())
+ 			doc, err := coordinator.EnsureActivationBroadcast(f.ctx, AccountActivationTask{ActivationID: f.reservation.BasisID, WalletID: target, NetworkID: f.reservation.NetworkID,
+ 				Address: "0x00000000000000000000000000000000000000cd", HotWallet: HotWallet{ID: f.reservation.PayerWalletID}, CostTokenID: f.reservation.NativeTokenID}, f.receipt.TxHash)
+ 			require.NoError(t, err)
+diff --git a/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptodto/merchant_public_api.go b/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptodto/merchant_public_api.go
+index 42eb5004..31789c4d 100644
+--- a/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptodto/merchant_public_api.go
++++ b/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptodto/merchant_public_api.go
+@@ -125,8 +125,8 @@ type MerchantPaymentResponse struct {
+ 	ID        string `json:"id"`
+ 	TxHash    string `json:"txHash"`
+ 	EventKind string `json:"eventKind"`
+-	// LogIndex is the event index for the specified eventKind, retained for compatibility.
+-	LogIndex              int64   `json:"logIndex"`
++	// EventIndex is the index within the specified eventKind.
++	EventIndex            int64   `json:"eventIndex"`
+ 	Amount                string  `json:"amount"`
+ 	FeeAmount             string  `json:"feeAmount"`
+ 	NetAmount             string  `json:"netAmount"`
+diff --git a/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptohandlers/merchant_invoice.go b/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptohandlers/merchant_invoice.go
+index 8545fea9..a73a0af6 100644
+--- a/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptohandlers/merchant_invoice.go
++++ b/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptohandlers/merchant_invoice.go
+@@ -532,7 +532,7 @@ func merchantPaymentResponses(items []cryptoapp.MerchantInvoicePayment) []crypto
+ 	result := make([]cryptodto.MerchantPaymentResponse, 0, len(items))
+ 	for _, source := range items {
+ 		item := cryptodto.MerchantPaymentResponse{
+-			ID: source.ID.String(), TxHash: source.TxHash, LogIndex: source.EventIndex, EventKind: source.EventKind,
++			ID: source.ID.String(), TxHash: source.TxHash, EventKind: source.EventKind, EventIndex: source.EventIndex,
+ 			Amount: source.Amount, FeeAmount: source.FeeAmount, NetAmount: source.NetAmount,
+ 			Status: source.Status, Canonicality: source.Canonicality, FinalityStatus: source.FinalityStatus,
+ 			Confirmations: source.Confirmations, RequiredConfirmations: source.RequiredConfirmations,
+diff --git a/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptohandlers/merchant_invoice_test.go b/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptohandlers/merchant_invoice_test.go
+index dea5575f..30a716ad 100644
+--- a/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptohandlers/merchant_invoice_test.go
++++ b/internal/configuration/crypto/infrastructure/http/cryptohttp/cryptohandlers/merchant_invoice_test.go
+@@ -1,15 +1,65 @@
+ package cryptohandlers
+ 
+ import (
++	"maps"
+ 	"net/http"
+ 	"net/http/httptest"
++	"os"
++	"slices"
++	"strconv"
+ 	"testing"
++	"time"
+ 
+ 	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++	"gopkg.in/yaml.v3"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/application/cryptoapp"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+ )
+ 
++func TestMerchantPaymentResponseCarriesEventIndex(t *testing.T) {
++	raw, err := os.ReadFile("../../../../../../../api/openapi/merchant-v1.yaml")
++	require.NoError(t, err)
++	var document map[string]any
++	require.NoError(t, yaml.Unmarshal(raw, &document))
++	schemas := document["components"].(map[string]any)["schemas"].(map[string]any)
++	payment := schemas["Payment"].(map[string]any)
++	required := payment["required"].([]any)
++	properties := payment["properties"].(map[string]any)
++
++	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
++	nonce := int64(4)
++	sources := []cryptoapp.MerchantInvoicePayment{
++		{ID: id.New(), TxHash: "native-tx", EventKind: "native_value", EventIndex: 0, DetectedAt: now},
++		{
++			ID: id.New(), TxHash: "log-tx", EventKind: "contract_log", EventIndex: 7, DetectedAt: now,
++			SourceNonce: &nonce, SourceAddress: "sender", ReplacementTxHash: "replacement-tx", ConfirmedAt: &now,
++		},
++	}
++	responses := merchantPaymentResponses(sources)
++	require.Len(t, responses, len(sources))
++	for i, source := range sources {
++		t.Run(source.EventKind, func(t *testing.T) {
++			wire, err := json.Marshal(responses[i])
++			require.NoError(t, err)
++			var fields map[string]json.RawMessage
++			require.NoError(t, json.Unmarshal(wire, &fields))
++			require.NotContains(t, fields, "logIndex")
++			require.Equal(t, strconv.Quote(source.EventKind), string(fields["eventKind"]))
++			require.Equal(t, strconv.FormatInt(source.EventIndex, 10), string(fields["eventIndex"]))
++
++			keys := slices.Collect(maps.Keys(fields))
++			if source.ConfirmedAt == nil {
++				require.ElementsMatch(t, required, keys)
++			} else {
++				require.ElementsMatch(t, slices.Collect(maps.Keys(properties)), keys)
++			}
++		})
++	}
++}
++
+ func TestParseMerchantInvoiceListFilter(t *testing.T) {
+ 	gin.SetMode(gin.TestMode)
+ 	merchantID := id.New()
+diff --git a/internal/core/tenant/context.go b/internal/core/tenant/context.go
+index db2a5408..07c03b3c 100644
+--- a/internal/core/tenant/context.go
++++ b/internal/core/tenant/context.go
+@@ -60,8 +60,8 @@ func GetTenant(ctx context.Context) *Tenant {
+ 	return t
+ }
+ 
+-// GetTenantID returns tenant ID or empty string.
+-// Alias for backwards compatibility with existing code.
++// GetTenantID returns the ID of the tenant bound by WithTenant in an HTTP
++// request or worker context, or an empty string if no tenant is bound.
+ func GetTenantID(ctx context.Context) string {
+ 	if t := GetTenant(ctx); t != nil {
+ 		return t.ID
+diff --git a/internal/domain/filter/types.go b/internal/domain/filter/types.go
+index b64a26d9..0e47ceb2 100644
+--- a/internal/domain/filter/types.go
++++ b/internal/domain/filter/types.go
+@@ -35,7 +35,6 @@ type Item struct {
+ 	FieldType string         `json:"fieldType,omitempty"` // Display hint only; server registration determines storage semantics
+ 	Operator  ComparisonType `json:"operator"`            // Comparison mode
+ 	Value     any            `json:"value"`               // Value (string, number, array of IDs)
+-	Scale     int            `json:"scale,omitzero"`      // Legacy display hint; never trusted for conversion
+ }
+ 
+ // TablePartInfo describes a child table (table part / tabular section)
+diff --git a/internal/domain/reports/variants/model_test.go b/internal/domain/reports/variants/model_test.go
+new file mode 100644
+index 00000000..200a43f7
+--- /dev/null
++++ b/internal/domain/reports/variants/model_test.go
+@@ -0,0 +1,23 @@
++package variants
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
++)
++
++func TestSavedVariantReadsFilterWithoutScale(t *testing.T) {
++	const saved = `{"advancedFilters":[{"field":"quantity","fieldType":"number","operator":"eq","value":"922337203685477.5807","scale":10000}]}`
++	var config VariantConfig
++	require.NoError(t, json.Unmarshal([]byte(saved), &config))
++	require.Equal(t, []filter.Item{
++		{Field: "quantity", FieldType: "number", Operator: filter.Equal, Value: "922337203685477.5807"},
++	}, config.AdvancedFilters)
++
++	wire, err := json.Marshal(config.AdvancedFilters)
++	require.NoError(t, err)
++	require.JSONEq(t, `[{"field":"quantity","fieldType":"number","operator":"eq","value":"922337203685477.5807"}]`, string(wire))
++}
+diff --git a/internal/infrastructure/http/jsoncodec/exact_filters_test.go b/internal/infrastructure/http/jsoncodec/exact_filters_test.go
+index 52c9e583..596ddba0 100644
+--- a/internal/infrastructure/http/jsoncodec/exact_filters_test.go
++++ b/internal/infrastructure/http/jsoncodec/exact_filters_test.go
+@@ -27,6 +27,7 @@ func TestExactRequestBindingPreservesFilterNumbersAndStrictMoney(t *testing.T) {
+ 	for _, body := range []string{
+ 		`{"amount":1}`, `{"amount":"1","extra":true}`, `{"amount":"1"} {}`,
+ 		`{"filters":[{"field":"quantity","operator":"eq","value":1,"extra":true}]}`,
++		`{"filters":[{"field":"quantity","operator":"eq","value":1,"scale":10000}]}`,
+ 	} {
+ 		require.Error(t, DecodeRequestPreserveNumbers(strings.NewReader(body), &request{}), body)
+ 	}
+diff --git a/internal/infrastructure/http/v1/handlers/document.go b/internal/infrastructure/http/v1/handlers/document.go
+index 420ffdc2..4159e56f 100644
+--- a/internal/infrastructure/http/v1/handlers/document.go
++++ b/internal/infrastructure/http/v1/handlers/document.go
+@@ -1,6 +1,7 @@
+ package handlers
+ 
+ import (
++	"bytes"
+ 	"context"
+ 	"fmt"
+ 	"net/http"
+@@ -19,6 +20,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	domainFilter "github.com/alex-bogatiuk/metapus/internal/domain/filter"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+@@ -840,7 +842,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) BatchActionByFilter(c *gi
+ 	// Parse advanced filters from JSON
+ 	if len(req.Filter) > 0 && string(req.Filter) != "null" {
+ 		var advFilters []domainFilter.Item
+-		if err := json.UnmarshalPreserveNumbers(req.Filter, &advFilters); err != nil {
++		if err := jsoncodec.DecodeRequestPreserveNumbers(bytes.NewReader(req.Filter), &advFilters); err != nil {
+ 			h.Error(c, apperror.NewValidation("invalid filter format").WithCause(err))
+ 			return
+ 		}
+diff --git a/internal/infrastructure/http/v1/handlers/filter_bodies_test.go b/internal/infrastructure/http/v1/handlers/filter_bodies_test.go
+new file mode 100644
+index 00000000..e56536a6
+--- /dev/null
++++ b/internal/infrastructure/http/v1/handlers/filter_bodies_test.go
+@@ -0,0 +1,87 @@
++package handlers
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++type filterBodyService struct {
++	domain.DocumentService[struct{}]
++	listCalls, listIDCalls []domain.ListFilter
++}
++
++func (s *filterBodyService) List(_ context.Context, f domain.ListFilter) (domain.CursorListResult[struct{}], error) {
++	s.listCalls = append(s.listCalls, f)
++	return domain.CursorListResult[struct{}]{}, nil
++}
++
++func (s *filterBodyService) ListIDs(_ context.Context, f domain.ListFilter, _ int) ([]id.ID, error) {
++	s.listIDCalls = append(s.listIDCalls, f)
++	return nil, nil
++}
++
++func TestFilterBodiesRejectUnknownItemKeys(t *testing.T) {
++	gin.SetMode(gin.TestMode)
++	const (
++		quantity = "922337203685477.5807"
++		columns  = `"columns":[{"key":"quantity","label":"Quantity"}]`
++		action   = `"action":"post"`
++		scale    = `,"scale":10000`
++	)
++	tests := []struct {
++		name        string
++		givePath    string
++		giveFields  string
++		giveExtra   string
++		wantStatus  int
++		wantList    int
++		wantListIDs int
++	}{
++		{"export rejects scale", "/docs/export", columns, scale, http.StatusBadRequest, 0, 0},
++		{"export keeps exact quantity", "/docs/export", columns, "", http.StatusOK, 1, 0},
++		{"batch rejects scale", "/docs/batch-action-by-filter", action, scale, http.StatusBadRequest, 0, 0},
++		{"batch keeps exact quantity", "/docs/batch-action-by-filter", action, "", http.StatusOK, 0, 1},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			service := &filterBodyService{}
++			h := NewBaseDocumentHandler(NewBaseHandler(), BaseDocumentHandlerConfig[struct{}, struct{}, struct{}]{Service: service})
++			router := gin.New()
++			router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
++				c.Set("permissions_set", map[string]struct{}{"document:fixture:post": {}})
++				c.Request = c.Request.WithContext(appctx.WithUser(c.Request.Context(), &appctx.UserContext{UserID: id.New().String()}))
++			})
++			h.ConfigureRouteAccess("document:fixture", metadata.DocumentCapabilities{Post: true})
++			router.POST("/docs/export", h.ExportList)
++			router.POST("/docs/batch-action-by-filter", h.BatchActionByFilter)
++
++			body := `{` + tt.giveFields + `,"filter":[{"field":"quantity","operator":"eq","value":` + quantity + tt.giveExtra + `}]}`
++			req := httptest.NewRequest(http.MethodPost, tt.givePath, strings.NewReader(body))
++			req.Header.Set("Content-Type", "application/json")
++			rec := httptest.NewRecorder()
++			router.ServeHTTP(rec, req)
++
++			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
++			require.Len(t, service.listCalls, tt.wantList)
++			require.Len(t, service.listIDCalls, tt.wantListIDs)
++			for _, call := range append(service.listCalls, service.listIDCalls...) {
++				require.Equal(t, []filter.Item{{Field: "quantity", Operator: filter.Equal, Value: json.Number(quantity)}}, call.AdvancedFilters)
++			}
++		})
++	}
++}
+diff --git a/internal/infrastructure/http/v1/handlers/list_export.go b/internal/infrastructure/http/v1/handlers/list_export.go
+index de482489..591ee7b1 100644
+--- a/internal/infrastructure/http/v1/handlers/list_export.go
++++ b/internal/infrastructure/http/v1/handlers/list_export.go
+@@ -3,9 +3,6 @@ package handlers
+ import (
+ 	"bytes"
+ 	"fmt"
+-	"github.com/alex-bogatiuk/metapus/internal/core/types"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
+ 	"net/http"
+ 	"reflect"
+ 	"strings"
+@@ -15,8 +12,11 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/core/types"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	domainFilter "github.com/alex-bogatiuk/metapus/internal/domain/filter"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/listexport"
+ )
+@@ -50,7 +50,7 @@ func ParseExportRequest(c *gin.Context) (dto.ExportListRequest, domain.ListFilte
+ 	// Parse advanced filters from JSON
+ 	if len(req.Filter) > 0 && string(req.Filter) != "null" {
+ 		var advFilters []domainFilter.Item
+-		if err := json.UnmarshalPreserveNumbers(req.Filter, &advFilters); err != nil {
++		if err := jsoncodec.DecodeRequestPreserveNumbers(bytes.NewReader(req.Filter), &advFilters); err != nil {
+ 			return req, filter, apperror.NewValidation("invalid filter format").WithCause(err)
+ 		}
+ 		if err := domainFilter.ValidateItems(advFilters); err != nil {
+diff --git a/internal/infrastructure/reporting/compiler/exact_filters_test.go b/internal/infrastructure/reporting/compiler/exact_filters_test.go
+index 1af753f2..c1bc81a6 100644
+--- a/internal/infrastructure/reporting/compiler/exact_filters_test.go
++++ b/internal/infrastructure/reporting/compiler/exact_filters_test.go
+@@ -25,7 +25,7 @@ func TestReportsResolveExactFiltersFromDatasetMetadata(t *testing.T) {
+ 		{dataset, "amount", "9007199254740993", 9007199254740993},
+ 		{dataset, "amount", "-9223372036854775808", math.MinInt64},
+ 	} {
+-		q, err := c.BuildQuery(ctx, compiler.QueryRequest{Dataset: tc.dataset, AdvancedFilters: []filter.Item{{Field: tc.field, FieldType: "date", Scale: math.MaxInt, Operator: filter.GreaterOrEqual, Value: tc.value}}})
++		q, err := c.BuildQuery(ctx, compiler.QueryRequest{Dataset: tc.dataset, AdvancedFilters: []filter.Item{{Field: tc.field, FieldType: "date", Operator: filter.GreaterOrEqual, Value: tc.value}}})
+ 		require.NoError(t, err)
+ 		sql, args, err := q.ToSql()
+ 		require.NoError(t, err)
+diff --git a/internal/infrastructure/storage/postgres/filter/builder_test.go b/internal/infrastructure/storage/postgres/filter/builder_test.go
+index 60546e9d..a4c4fb46 100644
+--- a/internal/infrastructure/storage/postgres/filter/builder_test.go
++++ b/internal/infrastructure/storage/postgres/filter/builder_test.go
+@@ -79,7 +79,7 @@ func TestExactFiltersIgnoreClientStorageHints(t *testing.T) {
+ 		t.Run(tc.name, func(t *testing.T) {
+ 			fields := map[string]filter.FieldSpec{"amount": {Kind: tc.kind}}
+ 			for _, hint := range []string{"", "money", "date", "number"} {
+-				item := filter.Item{Field: "amount", Operator: filter.Equal, FieldType: hint, Scale: math.MaxInt, Value: tc.value}
++				item := filter.Item{Field: "amount", Operator: filter.Equal, FieldType: hint, Value: tc.value}
+ 				for _, build := range []func() (squirrel.Sqlizer, error){
+ 					func() (squirrel.Sqlizer, error) {
+ 						items, err := BuildConditions([]filter.Item{item}, fields, "parent")
+diff --git a/internal/infrastructure/storage/postgres/outbox.go b/internal/infrastructure/storage/postgres/outbox.go
+index 3c323e62..8ca42d74 100644
+--- a/internal/infrastructure/storage/postgres/outbox.go
++++ b/internal/infrastructure/storage/postgres/outbox.go
+@@ -33,14 +33,6 @@ const (
+ 	OutboxStatusFailed     OutboxStatus = "failed"
+ )
+ 
+-// _defaultStuckTimeout is how long a message can stay in 'processing'
+-// before RecoverStuck resets it to 'pending'. Must be significantly
+-// longer than the longest adapter call (Telegram, email, webhook).
+-const _defaultStuckTimeout = 5 * time.Minute
+-
+-// DefaultStuckTimeout returns the default timeout for stuck message recovery.
+-func DefaultStuckTimeout() time.Duration { return _defaultStuckTimeout }
+-
+ // OutboxMessage represents a message in the transactional outbox.
+ type OutboxMessage struct {
+ 	ID            id.ID        `db:"id"`
+@@ -509,11 +501,8 @@ func (r *OutboxRelay) markPublished(ctx context.Context, msg *OutboxMessage) err
+ 	return err
+ }
+ 
+-// RecoverStuck resets messages stuck in 'processing' (worker crash, OOM, etc.)
+-// back to 'pending' so they can be retried.
+-// Called periodically by the worker relay loop (e.g. every cleanup cycle).
+-func (r *OutboxRelay) RecoverStuck(ctx context.Context, timeout time.Duration) (int64, error) {
+-	_ = timeout // Compatibility: expiry is determined by the persisted lease.
++// RecoverStuck returns processing messages with expired leases to pending.
++func (r *OutboxRelay) RecoverStuck(ctx context.Context) (int64, error) {
+ 	result, err := r.pool.Exec(ctx, `
+ 		UPDATE sys_outbox
+ 		SET status = $1, claim_token=NULL, claimed_at=NULL, lease_until=NULL
+diff --git a/internal/infrastructure/storage/postgres/worker_reliability_integration_test.go b/internal/infrastructure/storage/postgres/worker_reliability_integration_test.go
+index 538a1c9c..1340e3cc 100644
+--- a/internal/infrastructure/storage/postgres/worker_reliability_integration_test.go
++++ b/internal/infrastructure/storage/postgres/worker_reliability_integration_test.go
+@@ -75,8 +75,13 @@ func TestWorkerReliabilityOutboxOwnershipAndIsolation(t *testing.T) {
+ 	require.NoError(t, pool.QueryRow(ctx, `SELECT claim_token FROM sys_outbox WHERE id=$1`, externalID).Scan(&oldToken))
+ 
+ 	// Event age is unrelated to ownership: an old event with a live claim stays owned.
+-	_, err := relay.RecoverStuck(ctx, time.Second)
++	_, err := relay.RecoverStuck(ctx)
+ 	require.NoError(t, err)
++	var status OutboxStatus
++	var currentToken id.ID
++	require.NoError(t, pool.QueryRow(ctx, `SELECT status, claim_token FROM sys_outbox WHERE id=$1`, externalID).Scan(&status, &currentToken))
++	require.Equal(t, OutboxStatusProcessing, status)
++	require.Equal(t, oldToken, currentToken)
+ 	competing := NewOutboxRelay(pool, 1, reliabilityHandler(func(context.Context, *OutboxMessage) error {
+ 		return errors.New("competing worker must not handle a live claim")
+ 	})).FilterAggregates([]string{externalClass}, nil)
+@@ -91,8 +96,15 @@ func TestWorkerReliabilityOutboxOwnershipAndIsolation(t *testing.T) {
+ 	// Simulate a lost owner followed by a new replica acquiring the expired claim.
+ 	_, err = pool.Exec(ctx, `UPDATE sys_outbox SET lease_until=clock_timestamp()-INTERVAL '1 second' WHERE id=$1`, externalID)
+ 	require.NoError(t, err)
+-	_, err = relay.RecoverStuck(ctx, time.Second)
++	_, err = relay.RecoverStuck(ctx)
+ 	require.NoError(t, err)
++	var claimCleared bool
++	require.NoError(t, pool.QueryRow(ctx, `
++		SELECT status, claim_token IS NULL AND claimed_at IS NULL AND lease_until IS NULL
++		FROM sys_outbox WHERE id=$1
++	`, externalID).Scan(&status, &claimCleared))
++	require.Equal(t, OutboxStatusPending, status)
++	require.True(t, claimCleared)
+ 	newStarted, newRelease, newDone := make(chan id.ID, 1), make(chan struct{}), make(chan error, 1)
+ 	newRelay := NewOutboxRelay(pool, 1, reliabilityHandler(func(ctx context.Context, msg *OutboxMessage) error {
+ 		newStarted <- msg.ClaimToken
+diff --git a/internal/platform/report_contract.go b/internal/platform/report_contract.go
+deleted file mode 100644
+index 1a4ebcb6..00000000
+--- a/internal/platform/report_contract.go
++++ /dev/null
+@@ -1,14 +0,0 @@
+-// Package platform reexports neutral report contracts for extension compatibility.
+-package platform
+-
+-import "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
+-
+-type ReportMeta = contract.ReportMeta
+-type FieldTreeNode = contract.FieldTreeNode
+-type EnumValue = contract.EnumValue
+-type ReportFilter = contract.ReportFilter
+-type ReportColumn = contract.ReportColumn
+-type ReportGroupBy = contract.ReportGroupBy
+-type ReportTotal = contract.ReportTotal
+-type MoneySources = contract.MoneySources
+-type ReportSort = contract.ReportSort
+diff --git a/pkg/sdk/tenant/tenant.go b/pkg/sdk/tenant/tenant.go
+index 072cf766..4939d264 100644
+--- a/pkg/sdk/tenant/tenant.go
++++ b/pkg/sdk/tenant/tenant.go
+@@ -36,8 +36,8 @@ var (
+ // GetTenant retrieves tenant from context.
+ func GetTenant(ctx context.Context) *core.Tenant { return core.GetTenant(ctx) }
+ 
+-// GetTenantID returns tenant ID or empty string.
+-// Alias for backwards compatibility with existing code.
++// GetTenantID returns the ID of the tenant bound by WithTenant in an HTTP
++// request or worker context, or an empty string if no tenant is bound.
+ func GetTenantID(ctx context.Context) string { return core.GetTenantID(ctx) }
+ 
+ // GetTxManager retrieves TxManager from context.
+diff --git a/sdk/go/metapus/client_test.go b/sdk/go/metapus/client_test.go
+index 0f1c2e05..2ffcc0a4 100644
+--- a/sdk/go/metapus/client_test.go
++++ b/sdk/go/metapus/client_test.go
+@@ -8,6 +8,30 @@ import (
+ 	"testing"
+ )
+ 
++func TestInvoiceDecodesPaymentEventIdentity(t *testing.T) {
++	const response = `{"payments":[
++		{"id":"native-payment","txHash":"native-tx","eventKind":"native_value","eventIndex":0},
++		{"id":"log-payment","txHash":"log-tx","eventKind":"contract_log","eventIndex":7}
++	]}`
++
++	var invoice Invoice
++	if err := json.Unmarshal([]byte(response), &invoice); err != nil {
++		t.Fatal(err)
++	}
++	want := []Payment{
++		{ID: "native-payment", TxHash: "native-tx", EventKind: "native_value", EventIndex: 0},
++		{ID: "log-payment", TxHash: "log-tx", EventKind: "contract_log", EventIndex: 7},
++	}
++	if len(invoice.Payments) != len(want) {
++		t.Fatalf("got %d payments, want %d", len(invoice.Payments), len(want))
++	}
++	for i, payment := range invoice.Payments {
++		if payment != want[i] {
++			t.Errorf("payment %d = %+v, want %+v", i, payment, want[i])
++		}
++	}
++}
++
+ func TestClientCreateInvoiceAndCancelContract(t *testing.T) {
+ 	var requests int
+ 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+diff --git a/sdk/go/metapus/types.go b/sdk/go/metapus/types.go
+index 2ec1a4bf..b55246e0 100644
+--- a/sdk/go/metapus/types.go
++++ b/sdk/go/metapus/types.go
+@@ -68,7 +68,8 @@ type ListResponse[T any] struct {
+ type Payment struct {
+ 	ID                    string     `json:"id"`
+ 	TxHash                string     `json:"txHash"`
+-	LogIndex              int64      `json:"logIndex"`
++	EventKind             string     `json:"eventKind"`
++	EventIndex            int64      `json:"eventIndex"`
+ 	Amount                string     `json:"amount"`
+ 	Status                string     `json:"status"`
+ 	Canonicality          string     `json:"canonicality"`
+diff --git a/sdk/typescript/package-lock.json b/sdk/typescript/package-lock.json
+index 319856ed..4e4ee9a7 100644
+--- a/sdk/typescript/package-lock.json
++++ b/sdk/typescript/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "@metapus/merchant-sdk",
+-  "version": "0.1.0",
++  "version": "0.2.0",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "@metapus/merchant-sdk",
+-      "version": "0.1.0",
++      "version": "0.2.0",
+       "devDependencies": {
+         "@types/node": "^24.0.0",
+         "typescript": "^5.9.0"
+diff --git a/sdk/typescript/package.json b/sdk/typescript/package.json
+index 02a13c74..cfb38919 100644
+--- a/sdk/typescript/package.json
++++ b/sdk/typescript/package.json
+@@ -1,9 +1,9 @@
+ {
+   "name": "@metapus/merchant-sdk",
+-  "version": "0.1.0",
++  "version": "0.2.0",
+   "type": "module",
+   "main": "dist/index.js",
+   "types": "dist/index.d.ts",
+-  "scripts": { "build": "tsc", "test": "npm run build && node --test test/*.test.mjs" },
++  "scripts": { "build": "tsc", "test": "npm run build && tsc --noEmit --strict --module NodeNext test/payment.types.ts && node --test test/*.test.mjs" },
+   "devDependencies": { "@types/node": "^24.0.0", "typescript": "^5.9.0" }
+ }
+diff --git a/sdk/typescript/src/index.ts b/sdk/typescript/src/index.ts
+index f76e9817..e888e63a 100644
+--- a/sdk/typescript/src/index.ts
++++ b/sdk/typescript/src/index.ts
+@@ -24,7 +24,7 @@ export type BindInvoiceReferenceRequest =
+   ({ orderId: string; externalId?: string } | { orderId?: string; externalId: string }) &
+   { metadata?: Record<string, string> };
+ export interface Payment {
+-  id: string; txHash: string; logIndex: number; amount: string; status: string;
++  id: string; txHash: string; eventKind: string; eventIndex: number; amount: string; status: string;
+   canonicality: "canonical" | "orphaned" | "unknown"; finalityStatus: string;
+   confirmations: number; requiredConfirmations: number; sourceAddress?: string;
+   sourceNonce?: number; replacementTxHash?: string; detectedAt: string; confirmedAt?: string;
+diff --git a/sdk/typescript/test/payment.types.ts b/sdk/typescript/test/payment.types.ts
+new file mode 100644
+index 00000000..abe9f113
+--- /dev/null
++++ b/sdk/typescript/test/payment.types.ts
+@@ -0,0 +1,8 @@
++import type { Payment } from "../dist/index.js";
++
++declare const payment: Payment;
++
++const eventKind: string = payment.eventKind;
++const eventIndex: number = payment.eventIndex;
++// @ts-expect-error The Merchant API removed logIndex.
++payment.logIndex;
