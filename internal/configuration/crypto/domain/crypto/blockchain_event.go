@@ -3,6 +3,7 @@
 package crypto
 
 import (
+	"errors"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -39,6 +40,8 @@ const (
 	EventKindInternalValue EventKind = "internal_value"
 )
 
+var ErrInvalidEventKind = errors.New("invalid blockchain event kind")
+
 func (k EventKind) Valid() bool {
 	return k == EventKindNativeValue || k == EventKindContractLog || k == EventKindInternalValue
 }
@@ -59,10 +62,8 @@ type BlockchainEvent struct {
 	EventIndex int64 `json:"eventIndex"`
 
 	EventKind EventKind `json:"eventKind"`
-	// DecoderVersion stores the evidence schema under its frozen JSON name.
-	// TRON adapters set it explicitly; zero is the EVM watcher form and reads
-	// as schema 1 (see EffectiveEvidenceSchema).
-	DecoderVersion int `json:"decoderVersion,omitempty"`
+	// DecoderVersion is the required transfer evidence schema. See ValidateEvidenceForm.
+	DecoderVersion int `json:"decoderVersion"`
 	// Trace metadata is audit evidence, independent of the stable event index.
 	TraceHash      string `json:"traceHash,omitempty"`
 	TraceIndex     *int64 `json:"traceIndex,omitempty"`
@@ -112,16 +113,4 @@ type BlockchainEvent struct {
 
 	// Timestamp of the blockchain event
 	Timestamp time.Time `json:"timestamp"`
-}
-
-// EffectiveEventKind keeps old adapters and persisted replay payloads
-// deterministic while new adapters set EventKind explicitly.
-func (e BlockchainEvent) EffectiveEventKind() EventKind {
-	if e.EventKind.Valid() {
-		return e.EventKind
-	}
-	if e.TokenContract == "" {
-		return EventKindNativeValue
-	}
-	return EventKindContractLog
 }

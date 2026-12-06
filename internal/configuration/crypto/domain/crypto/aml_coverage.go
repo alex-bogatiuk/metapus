@@ -64,7 +64,7 @@ func NewAMLCoverageIndex(events []BlockchainEvent, sources []VerificationSource,
 
 func (index AMLCoverageIndex) CoverageFor(expected BlockchainEvent) TransferCoverage {
 	status := index.nativeCoverage
-	if expected.EffectiveEventKind() == EventKindContractLog {
+	if expected.EventKind == EventKindContractLog {
 		status = index.logCoverage
 	}
 	return TransferCoverage{status: status, observedEffects: index.counts[amlCoverageKey{expected.NetworkID, expected.TxHash, expected.ToAddress, expected.TokenContract}]}

@@ -62,7 +62,7 @@ func (r *AMLRepository) ObserveVerification(ctx context.Context, proofID id.ID) 
 	if event.Canonicality == crypto.CanonicalityOrphaned {
 		rows, err := q.Query(ctx, `UPDATE reg_crypto_aml_effect_chain_states cs SET canonicality='orphaned',verification_id=$6,updated_at=NOW()
    FROM reg_crypto_aml_effects e WHERE e.id=cs.effect_id AND e.network_id=$1 AND e.tx_hash=$2 AND e.event_kind=$3 AND e.event_index=$4 AND e.economics_hash=$5
-   AND cs.canonicality<>'orphaned' RETURNING e.wallet_id,e.token_id`, event.NetworkID, event.TxHash, event.EffectiveEventKind(), event.EventIndex, event.EconomicsHash(), proofID)
+   AND cs.canonicality<>'orphaned' RETURNING e.wallet_id,e.token_id`, event.NetworkID, event.TxHash, event.EventKind, event.EventIndex, event.EconomicsHash(), proofID)
 		if err != nil {
 			return err
 		}
@@ -102,7 +102,7 @@ func (r *AMLRepository) ObserveVerification(ctx context.Context, proofID id.ID) 
  JOIN reg_crypto_signing_authorizations a ON a.id=x.signing_authorization_id AND a.signed_envelope IS NOT NULL
  JOIN cat_wallets sw ON sw.network_id=x.network_id AND sw.address_key=x.source_address_key AND sw.custody_merchant_id=$8
  WHERE x.network_id=$1 AND x.tx_hash=$2 AND x.event_kind=$3 AND x.destination_address_key=$4 AND x.source_address_key=$5
- AND x.token_id=$6 AND x.amount=$7 AND a.merchant_id=$8`, event.NetworkID, event.TxHash, event.EffectiveEventKind(), canonicalAMLAddress(event.ToAddress, scope.Family), canonicalAMLAddress(event.FromAddress, scope.Family), scope.TokenID, event.Amount, scope.MerchantID)
+ AND x.token_id=$6 AND x.amount=$7 AND a.merchant_id=$8`, event.NetworkID, event.TxHash, event.EventKind, canonicalAMLAddress(event.ToAddress, scope.Family), canonicalAMLAddress(event.FromAddress, scope.Family), scope.TokenID, event.Amount, scope.MerchantID)
 	if err != nil {
 		return err
 	}
@@ -127,10 +127,10 @@ func (r *AMLRepository) ObserveVerification(ctx context.Context, proofID id.ID) 
 	var effectID id.ID
 	err = q.QueryRow(ctx, `INSERT INTO reg_crypto_aml_effects(wallet_id,merchant_id,network_id,token_id,verification_id,tx_hash,event_kind,event_index,block_number,block_hash,economics_hash,amount,source_wallet_id,expected_effect_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
- ON CONFLICT(network_id,tx_hash,event_kind,event_index,block_hash,economics_hash,wallet_id) DO NOTHING RETURNING id`, walletID, scope.MerchantID, scope.NetworkID, scope.TokenID, proofID, event.TxHash, event.EffectiveEventKind(), event.EventIndex, event.BlockNumber, event.BlockHash, event.EconomicsHash(), event.Amount, sourceID, expectedID).Scan(&effectID)
+ ON CONFLICT(network_id,tx_hash,event_kind,event_index,block_hash,economics_hash,wallet_id) DO NOTHING RETURNING id`, walletID, scope.MerchantID, scope.NetworkID, scope.TokenID, proofID, event.TxHash, event.EventKind, event.EventIndex, event.BlockNumber, event.BlockHash, event.EconomicsHash(), event.Amount, sourceID, expectedID).Scan(&effectID)
 	inserted := err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
-		if err = q.QueryRow(ctx, `SELECT id FROM reg_crypto_aml_effects WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4 AND block_hash=$5 AND economics_hash=$6 AND wallet_id=$7`, event.NetworkID, event.TxHash, event.EffectiveEventKind(), event.EventIndex, event.BlockHash, event.EconomicsHash(), walletID).Scan(&effectID); err != nil {
+		if err = q.QueryRow(ctx, `SELECT id FROM reg_crypto_aml_effects WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4 AND block_hash=$5 AND economics_hash=$6 AND wallet_id=$7`, event.NetworkID, event.TxHash, event.EventKind, event.EventIndex, event.BlockHash, event.EconomicsHash(), walletID).Scan(&effectID); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -140,7 +140,7 @@ func (r *AMLRepository) ObserveVerification(ctx context.Context, proofID id.ID) 
  ON CONFLICT(effect_id) DO UPDATE SET canonicality='canonical',verification_id=EXCLUDED.verification_id,updated_at=NOW(),
  coverage_complete=reg_crypto_aml_effect_chain_states.coverage_complete AND EXCLUDED.coverage_complete
  WHERE reg_crypto_aml_effect_chain_states.canonicality<>'canonical' OR
-       (reg_crypto_aml_effect_chain_states.coverage_complete AND NOT EXCLUDED.coverage_complete)`, effectID, proofID, proof.MatchingEffects == 1 && event.EffectiveEventKind() != crypto.EventKindInternalValue)
+       (reg_crypto_aml_effect_chain_states.coverage_complete AND NOT EXCLUDED.coverage_complete)`, effectID, proofID, proof.MatchingEffects == 1 && event.EventKind != crypto.EventKindInternalValue)
 	if err != nil {
 		return err
 	}
@@ -149,7 +149,7 @@ func (r *AMLRepository) ObserveVerification(ctx context.Context, proofID id.ID) 
 	}
 	if inserted && sourceID == nil {
 		jobID, err := r.EnqueueAMLCheck(ctx, EnqueueAMLInput{WalletID: walletID, ProviderAccountID: scope.AccountID, MappingVersion: scope.MappingVersion, DeadlineAt: time.Now().Add(time.Duration(scope.DeadlineSeconds) * time.Second),
-			Request: aml.CheckRequest{MerchantID: scope.MerchantID, NetworkID: scope.NetworkID, TokenID: scope.TokenID, Kind: aml.TransferSubject, ContractAddress: event.TokenContract, Address: event.ToAddress, TxHash: event.TxHash, EventKind: string(event.EffectiveEventKind()), EventIndex: event.EventIndex, BlockHash: event.BlockHash, EconomicsHash: event.EconomicsHash(), MatchingEffects: proof.MatchingEffects}})
+			Request: aml.CheckRequest{MerchantID: scope.MerchantID, NetworkID: scope.NetworkID, TokenID: scope.TokenID, Kind: aml.TransferSubject, ContractAddress: event.TokenContract, Address: event.ToAddress, TxHash: event.TxHash, EventKind: string(event.EventKind), EventIndex: event.EventIndex, BlockHash: event.BlockHash, EconomicsHash: event.EconomicsHash(), MatchingEffects: proof.MatchingEffects}})
 		if err != nil {
 			return err
 		}

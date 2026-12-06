@@ -107,7 +107,10 @@ func (r *BlockIngestionRepo) CaptureBlock(ctx context.Context, capture crypto.Ca
 		}
 		coverage := crypto.NewAMLCoverageIndex(capture.Events, capture.Sources, version)
 		for _, event := range capture.Events {
-			if event.EffectiveEvidenceSchema() != version {
+			if err := event.ValidateEvidenceForm(); err != nil {
+				return err
+			}
+			if event.DecoderVersion != version {
 				return crypto.ErrDecoderVersionConflict
 			}
 			if event.NetworkID != state.NetworkID || event.BlockNumber != capture.Commit.Block.BlockNumber || event.BlockHash != capture.Commit.Block.BlockHash {
@@ -195,11 +198,20 @@ func (r *BlockIngestionRepo) saveVerification(ctx context.Context, proof crypto.
 	if err := lockVerificationRecipient(ctx, proof.Event); err != nil {
 		return id.ID{}, err
 	}
+	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var version int
-	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT decoder_version FROM sys_crypto_block_ingestion WHERE network_id=$1 FOR SHARE`, proof.Event.NetworkID).Scan(&version)
+	err := q.QueryRow(ctx, `SELECT decoder_version FROM sys_crypto_block_ingestion WHERE network_id=$1 FOR SHARE`, proof.Event.NetworkID).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
-		version = crypto.TransferEvidenceSchemaV1
-	} else if err != nil {
+		var family crypto.ChainFamily
+		if err := q.QueryRow(ctx, `SELECT chain_family FROM cat_blockchain_networks WHERE id=$1`, proof.Event.NetworkID).Scan(&family); err != nil {
+			return id.ID{}, fmt.Errorf("read evidence network family: %w", err)
+		}
+		if family == crypto.ChainFamilyTRON {
+			return id.ID{}, crypto.ErrDecoderVersionConflict
+		}
+		version, err = crypto.TransferEvidenceSchemaFor(family)
+	}
+	if err != nil {
 		return id.ID{}, err
 	}
 	if version != proof.DecoderVersion {
@@ -216,7 +228,6 @@ func (r *BlockIngestionRepo) saveVerification(ctx context.Context, proof crypto.
 	if err != nil {
 		return id.ID{}, err
 	}
-	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var result id.ID
 	err = q.QueryRow(ctx, `INSERT INTO reg_crypto_transfer_verifications(id,network_id,tx_hash,event_kind,event_index,block_number,block_hash,economics_hash,confirmations,evidence,verified_at,evidence_hash)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12) ON CONFLICT(network_id,tx_hash,event_kind,event_index,block_hash,economics_hash,confirmations,evidence_hash) DO NOTHING RETURNING id`,
@@ -273,7 +284,8 @@ func accountingPaymentBasis(payment *crypto_payment.CryptoPayment) crypto.Accoun
 
 func (r *BlockIngestionRepo) ExpectedAccountingTransfer(ctx context.Context, basis crypto.AccountingTransferBasis) (crypto.BlockchainEvent, error) {
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
-	var to, contract, family string
+	var to, contract string
+	var family crypto.ChainFamily
 	if err := q.QueryRow(ctx, `SELECT w.address,t.contract_address,n.chain_family FROM cat_wallets w,cat_tokens t,cat_blockchain_networks n WHERE w.id=$1 AND t.id=$2 AND w.network_id=$3 AND t.network_id=$3 AND n.id=$3`, basis.WalletID, basis.TokenID, basis.NetworkID).Scan(&to, &contract, &family); err != nil {
 		return crypto.BlockchainEvent{}, err
 	}
@@ -295,7 +307,7 @@ func (r *BlockIngestionRepo) ExpectedAccountingTransfer(ctx context.Context, bas
 		}
 		// Catalog display casing is not an EVM address identity. Preserve the
 		// original proof's byte contract after checking the same address/asset.
-		if family == string(crypto.ChainFamilyEVM) {
+		if family == crypto.ChainFamilyEVM {
 			if strings.EqualFold(event.FromAddress, proof.Event.FromAddress) {
 				event.FromAddress = proof.Event.FromAddress
 			}
@@ -311,6 +323,31 @@ func (r *BlockIngestionRepo) ExpectedAccountingTransfer(ctx context.Context, bas
 		event.TraceHash = proof.Event.TraceHash
 		event.TraceIndex = proof.Event.TraceIndex
 		event.CallValueIndex = proof.Event.CallValueIndex
+		return event, nil
+	}
+
+	version, err := crypto.TransferEvidenceSchemaFor(family)
+	if err != nil {
+		return crypto.BlockchainEvent{}, err
+	}
+	event.DecoderVersion = version
+	if event.EventKind == crypto.EventKindInternalValue {
+		var row crypto.InboundChainEvent
+		if err := q.QueryRow(ctx, `SELECT payload FROM reg_crypto_inbound_chain_events WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4 AND _deleted_at IS NULL`,
+			basis.NetworkID, basis.TxHash, basis.EventKind, basis.EventIndex).Scan(&row.Payload); err != nil {
+			return crypto.BlockchainEvent{}, fmt.Errorf("read expected internal transfer inbox payload: %w", err)
+		}
+		inboxEvent, err := crypto.RebuildBlockchainEvent(row)
+		if err != nil {
+			return crypto.BlockchainEvent{}, err
+		}
+		trace, err := hex.DecodeString(inboxEvent.TraceHash)
+		if err != nil || len(trace) != 32 || inboxEvent.CallValueIndex == nil || *inboxEvent.CallValueIndex < 0 {
+			return crypto.BlockchainEvent{}, fmt.Errorf("expected internal transfer inbox payload requires trace identity")
+		}
+		event.TraceHash = inboxEvent.TraceHash
+		event.TraceIndex = inboxEvent.TraceIndex
+		event.CallValueIndex = inboxEvent.CallValueIndex
 	}
 	return event, nil
 }

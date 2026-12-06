@@ -26,6 +26,9 @@ type expectedTransferCandidate struct {
 // RouteExpectedTransfer records handoff intent without taking wallet, balance,
 // effect or business-document locks. Financial ownership stays with settlement.
 func (*ExpectedTransferRepo) RouteExpectedTransfer(ctx context.Context, event crypto.BlockchainEvent) (bool, error) {
+	if !event.EventKind.Valid() {
+		return false, fmt.Errorf("%w: %q", crypto.ErrInvalidEventKind, event.EventKind)
+	}
 	tm := postgres.MustGetTxManager(ctx)
 	if tm.GetTx(ctx) == nil {
 		return false, apperror.NewValidation("expected transfer routing requires a transaction")
@@ -33,7 +36,6 @@ func (*ExpectedTransferRepo) RouteExpectedTransfer(ctx context.Context, event cr
 	if id.IsNil(event.NetworkID) || event.TxHash == "" || event.FromAddress == "" || event.ToAddress == "" || !event.Amount.IsPositive() {
 		return false, nil
 	}
-	event.EventKind = event.EffectiveEventKind()
 	q := tm.GetQuerier(ctx)
 	rows, err := q.Query(ctx, `SELECT expected_id,owner_type,owner_id,intent_valid FROM fn_crypto_expected_transfer_candidates($1,$2,$3,$4,$5,$6,$7) ORDER BY expected_id`, event.NetworkID, event.TxHash, event.EventKind, event.FromAddress, event.ToAddress, event.TokenContract, event.Amount)
 	if err != nil {
@@ -131,7 +133,7 @@ func sameExpectedObservation(a, b crypto.BlockchainEvent, family crypto.ChainFam
 		}
 		return s
 	}
-	return a.NetworkID == b.NetworkID && hash(a.TxHash) == hash(b.TxHash) && a.EffectiveEventKind() == b.EffectiveEventKind() && a.EventIndex == b.EventIndex && a.BlockNumber == b.BlockNumber && hash(a.BlockHash) == hash(b.BlockHash) && a.Amount.Equal(b.Amount) && address(a.FromAddress) == address(b.FromAddress) && address(a.ToAddress) == address(b.ToAddress) && address(a.TokenContract) == address(b.TokenContract) && a.Canonicality == b.Canonicality
+	return a.NetworkID == b.NetworkID && hash(a.TxHash) == hash(b.TxHash) && a.EventKind == b.EventKind && a.EventIndex == b.EventIndex && a.BlockNumber == b.BlockNumber && hash(a.BlockHash) == hash(b.BlockHash) && a.Amount.Equal(b.Amount) && address(a.FromAddress) == address(b.FromAddress) && address(a.ToAddress) == address(b.ToAddress) && address(a.TokenContract) == address(b.TokenContract) && a.Canonicality == b.Canonicality
 }
 
 var _ crypto.ExpectedTransferRouter = (*ExpectedTransferRepo)(nil)

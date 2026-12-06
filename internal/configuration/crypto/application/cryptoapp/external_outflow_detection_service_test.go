@@ -72,7 +72,7 @@ func (s *detectionHoldRepoStub) ResolveOperationalHolds(context.Context, string,
 
 func validExternalOutflowEvent() crypto.BlockchainEvent {
 	return crypto.BlockchainEvent{
-		NetworkID: id.New(), TxHash: "tx-external-1", EventKind: crypto.EventKindContractLog,
+		NetworkID: id.New(), TxHash: "tx-external-1", EventKind: crypto.EventKindContractLog, DecoderVersion: crypto.TRONTransferEvidenceSchema,
 		EventIndex: 3, FromAddress: "TManaged", ToAddress: "TDestination",
 		TokenContract: "TContract", Amount: types.MustRawAmount("42"), BlockNumber: 10,
 		Confirmations: 1, RequiredConfs: 19, Direction: crypto.TransferDirectionOutgoing,

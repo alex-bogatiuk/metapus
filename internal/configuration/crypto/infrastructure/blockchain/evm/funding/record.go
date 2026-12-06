@@ -80,7 +80,7 @@ func RecordConfirmedWalletFunding(
 		return chainfunding.Result{}, err
 	}
 	proof, err := verifier.VerifyTransfer(ctx, crypto.BlockchainEvent{
-		NetworkID: target.NetworkID, TxHash: hash.Hex(), EventKind: crypto.EventKindNativeValue,
+		NetworkID: target.NetworkID, TxHash: hash.Hex(), EventKind: crypto.EventKindNativeValue, DecoderVersion: crypto.TransferEvidenceSchemaV1,
 		FromAddress: transfer.FromAddress, ToAddress: transfer.ToAddress, Amount: transfer.Amount,
 		BlockNumber: transfer.BlockNumber, BlockHash: transfer.BlockHash,
 	})

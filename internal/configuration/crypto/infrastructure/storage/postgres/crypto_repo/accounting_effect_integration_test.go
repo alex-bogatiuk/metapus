@@ -39,8 +39,8 @@ func accountingProof(t *testing.T, ctx context.Context, pool *pgxpool.Pool) cryp
 		AccountingIdentity: &identity, Event: event, DecoderVersion: 1,
 		VerifiedAt: time.Now().UTC(), Outcome: "verified", ExecutionStatus: crypto.ReceiptSucceeded,
 		Sources: []crypto.VerificationSource{
-			{ProviderID: "one", LatestProviderID: "one", TrustGroup: "one", Digest: "receipt", HeadHeight: 119, HeadHash: "head"},
-			{ProviderID: "two", LatestProviderID: "two", TrustGroup: "two", Digest: "receipt", HeadHeight: 119, HeadHash: "head"},
+			{ProviderID: "one", DecoderVersion: crypto.TransferEvidenceSchemaV1, LatestProviderID: "one", TrustGroup: "one", Digest: "receipt", HeadHeight: 119, HeadHash: "head"},
+			{ProviderID: "two", DecoderVersion: crypto.TransferEvidenceSchemaV1, LatestProviderID: "two", TrustGroup: "two", Digest: "receipt", HeadHeight: 119, HeadHash: "head"},
 		},
 	}
 }

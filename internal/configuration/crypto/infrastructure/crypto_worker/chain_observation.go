@@ -26,7 +26,7 @@ func (p *CryptoProcessor) captureChainObservation(ctx context.Context, event cry
 	ctx, span := otel.Tracer("github.com/alex-bogatiuk/metapus/crypto/observation").Start(ctx, "chain.observation.capture",
 		oteltrace.WithSpanKind(oteltrace.SpanKindProducer), oteltrace.WithAttributes(
 			attribute.String("chain.network_id", event.NetworkID.String()),
-			attribute.String("chain.event_kind", string(event.EffectiveEventKind())),
+			attribute.String("chain.event_kind", string(event.EventKind)),
 		))
 	defer span.End()
 	if err := crypto_repo.NewChainObservationRepo().Capture(ctx, event); err != nil {
@@ -84,13 +84,16 @@ func (p *CryptoProcessor) processClaimedChainObservation(ctx context.Context, re
 	defer span.End()
 	var event crypto.BlockchainEvent
 	processErr := json.Unmarshal(observation.Payload, &event)
+	if processErr == nil {
+		processErr = event.ValidateEvidenceForm()
+	}
 	if processErr == nil && event.VerificationID == nil && (event.Finality == crypto.FinalitySolidified || event.EventType == crypto.EventTypeReorg) && p.drivers != nil {
 		driver, err := p.drivers.Resolve(event.NetworkID)
 		if err != nil {
 			processErr = err
 		} else if verifier, ok := driver.(crypto.TransferVerifier); ok && verifier.VerificationRequired() {
 			if !event.Amount.IsPositive() || event.FromAddress == "" || event.ToAddress == "" {
-				payment, err := crypto_document_repo.NewCryptoPaymentRepo().FindByChainEvent(workCtx, event.NetworkID, event.TxHash, string(event.EffectiveEventKind()), event.EventIndex)
+				payment, err := crypto_document_repo.NewCryptoPaymentRepo().FindByChainEvent(workCtx, event.NetworkID, event.TxHash, string(event.EventKind), event.EventIndex)
 				if err != nil {
 					processErr = err
 				} else if payment != nil {

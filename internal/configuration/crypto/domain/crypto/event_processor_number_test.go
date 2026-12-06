@@ -73,7 +73,7 @@ func TestTopUpInvoiceIsNotCreatedWithoutASeriesNumber(t *testing.T) {
 	tok.ID = id.New()
 	invoices := newMemInvoiceRepo()
 	p := &EventProcessor{invoiceSvc: invoices, numerator: failingNumbers(), nowFunc: time.Now}
-	if _, err := p.createTopUpInvoice(context.Background(), w, BlockchainEvent{Amount: types.NewRawAmountFromInt64(100)}, tok); err == nil {
+	if _, err := p.createTopUpInvoice(context.Background(), w, BlockchainEvent{EventKind: EventKindNativeValue, DecoderVersion: TRONTransferEvidenceSchema, Amount: types.NewRawAmountFromInt64(100)}, tok); err == nil {
 		t.Fatal("a top-up invoice was created without a series number")
 	}
 	if len(invoices.invoices) != 0 {

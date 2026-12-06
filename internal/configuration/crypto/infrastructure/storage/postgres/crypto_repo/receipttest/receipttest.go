@@ -94,9 +94,10 @@ func Record(t testing.TB, ctx context.Context, deps Deps, transfer Transfer) (re
 		{ProviderID: "one", LatestProviderID: "one", TrustGroup: "one", Digest: "receipt", HeadHeight: event.BlockNumber + 119, HeadHash: "head"},
 		{ProviderID: "two", LatestProviderID: "two", TrustGroup: "two", Digest: "receipt", HeadHeight: event.BlockNumber + 119, HeadHash: "head"},
 	}
-	if decoder == crypto.TRONTransferEvidenceSchema {
-		for i := range sources {
-			sources[i].DecoderVersion, sources[i].SourceDigest = decoder, "receipt"
+	for i := range sources {
+		sources[i].DecoderVersion = decoder
+		if decoder == crypto.TRONTransferEvidenceSchema {
+			sources[i].SourceDigest = "receipt"
 		}
 	}
 	proofID, err = deps.Proofs.SaveVerification(ctx, crypto.TransferVerification{

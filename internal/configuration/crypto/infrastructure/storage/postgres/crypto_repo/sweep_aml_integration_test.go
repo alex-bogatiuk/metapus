@@ -46,8 +46,6 @@ func TestSweepV2AMLUsesExactLineReceiptBeforeWholeBatchFinishes(t *testing.T) {
 	_, err = f.pool.Exec(f.ctx, `INSERT INTO reg_crypto_fee_reservations(network_id,payer_wallet_id,native_token_id,operation_token_id,reserved_principal_minor,basis_type,basis_id,purpose,attempt,strategy,max_fee_minor,tx_hash,status)
 		VALUES($1,$2,$3,$4,0,'CryptoSweepAttempt',$5,'sweep',1,'native_burn',1,$6,'broadcast')`, request.NetworkID, request.SourceWalletID, native, request.TokenID, request.SweepAttemptID, hash)
 	require.NoError(t, err)
-	_, err = f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version) VALUES($1,1,'checkpoint',1,'paused',2)`, request.NetworkID)
-	require.NoError(t, err)
 	proof := f.proof(auth.DestinationAddress, hash, 1)
 	proof.Event.FromAddress, proof.Event.Amount, proof.Event.Direction = auth.SourceAddress, request.Amount, crypto.TransferDirectionInternal
 	proof.DecoderVersion, proof.Event.DecoderVersion = 2, 2

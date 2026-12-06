@@ -131,7 +131,7 @@ func TestExpectedOutboundHandoffPreservesWorkerLeasesAndMoney(t *testing.T) {
 					keyColumn = "line_id"
 				}
 				q := tm.GetQuerier(ctx)
-				event := crypto.BlockchainEvent{NetworkID: c.network, EventType: crypto.EventTypeTransfer, Direction: crypto.TransferDirectionInternal}
+				event := crypto.BlockchainEvent{NetworkID: c.network, EventKind: crypto.EventKindNativeValue, DecoderVersion: crypto.TRONTransferEvidenceSchema, EventType: crypto.EventTypeTransfer, Direction: crypto.TransferDirectionInternal}
 				var expected id.ID
 				require.NoError(t, q.QueryRow(ctx, `SELECT x.id,x.tx_hash,x.event_kind,x.source_address_key,x.destination_address_key,x.contract_address_key,x.amount
     FROM reg_crypto_expected_chain_effects x JOIN reg_crypto_signing_authorizations a ON a.id=x.signing_authorization_id WHERE a.basis_type=$1 AND a.basis_id=$2`, ownerType, owner).Scan(&expected, &event.TxHash, &event.EventKind, &event.FromAddress, &event.ToAddress, &event.TokenContract, &event.Amount))

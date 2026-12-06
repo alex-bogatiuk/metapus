@@ -6,30 +6,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 func withNetworkCatalog(t *testing.T, fn func(context.Context, *sdktest.TxManager)) {
 	t.Helper()
-	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
-	require.NotEmpty(t, dsn, "a disposable integration database is required")
-	pool, err := pgxpool.New(context.Background(), dsn)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-	txm := sdktest.NewTxManager(pool)
-	ctx := tenant.WithTxManager(context.Background(), txm)
+	// Catalog discovery reads every active network in the database.
+	ctx, _ := custodyTestDatabase(t)
+	txm := postgres.MustGetTxManager(ctx)
 	rollback := errors.New("rollback network catalog fixture")
-	err = txm.RunInTransaction(ctx, func(txCtx context.Context) error {
+	err := txm.RunInTransaction(ctx, func(txCtx context.Context) error {
 		fn(txCtx, txm)
 		return rollback
 	})

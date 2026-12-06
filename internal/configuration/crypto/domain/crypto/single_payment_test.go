@@ -107,13 +107,13 @@ func TestSinglePayment_AdditionalTransferHeldAndPromotedAfterReorg(t *testing.T)
 	}
 	if err := f.processor.ProcessEvent(ctx, BlockchainEvent{
 		NetworkID: f.networkID, TxHash: second.TxHash, EventKind: EventKindContractLog,
-		EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
+		DecoderVersion: TRONTransferEvidenceSchema, EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.processor.ProcessEvent(ctx, BlockchainEvent{
 		NetworkID: f.networkID, TxHash: first.TxHash, EventKind: EventKindContractLog,
-		EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
+		DecoderVersion: TRONTransferEvidenceSchema, EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestSinglePayment_PostFinalityReorgKeepsInvoiceClosed(t *testing.T) {
 	selected := f.invoiceRepo.invoices[f.invoiceID].SelectedPaymentID
 	if err := f.processor.ProcessEvent(ctx, BlockchainEvent{
 		NetworkID: f.networkID, TxHash: first.TxHash, EventKind: EventKindContractLog,
-		EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
+		DecoderVersion: TRONTransferEvidenceSchema, EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
 	}); err != nil {
 		t.Fatal(err)
 	}

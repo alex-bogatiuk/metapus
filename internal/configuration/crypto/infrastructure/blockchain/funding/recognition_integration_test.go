@@ -97,8 +97,8 @@ func newFundingFixture(t *testing.T, native bool) fundingFixture {
 	identity, err := crypto.NewAccountingEffectIdentity(e, crypto.ChainFamilyEVM, ordinal)
 	require.NoError(t, err)
 	f.proof = crypto.TransferVerification{Event: e, AccountingIdentity: &identity, DecoderVersion: 1, VerifiedAt: time.Now().UTC(), Outcome: "verified", ExecutionStatus: crypto.ReceiptSucceeded,
-		Sources: []crypto.VerificationSource{{ProviderID: "one", LatestProviderID: "one", TrustGroup: "one", Digest: "receipt", HeadHash: "head", HeadHeight: 119},
-			{ProviderID: "two", LatestProviderID: "two", TrustGroup: "two", Digest: "receipt", HeadHash: "head", HeadHeight: 119}}}
+		Sources: []crypto.VerificationSource{{ProviderID: "one", DecoderVersion: crypto.TransferEvidenceSchemaV1, LatestProviderID: "one", TrustGroup: "one", Digest: "receipt", HeadHash: "head", HeadHeight: 119},
+			{ProviderID: "two", DecoderVersion: crypto.TransferEvidenceSchemaV1, LatestProviderID: "two", TrustGroup: "two", Digest: "receipt", HeadHash: "head", HeadHeight: 119}}}
 	if native {
 		f.proof.MatchingEffects = 1
 	}

@@ -60,7 +60,13 @@ func (d *TransferVerifier) VerifyExpectedTransfer(ctx context.Context, expected 
 
 func (d *TransferVerifier) verifyTransfer(ctx context.Context, expected crypto.BlockchainEvent, locate bool) (crypto.TransferVerification, error) {
 	var proof crypto.TransferVerification
-	if d.rpc == nil || expected.NetworkID != d.network.ID || expected.BlockNumber < 0 || !expected.Amount.IsPositive() || (expected.EffectiveEventKind() != crypto.EventKindNativeValue && expected.EffectiveEventKind() != crypto.EventKindContractLog) || len(expected.TxHash) != 66 || !common.IsHexAddress(expected.FromAddress) || !common.IsHexAddress(expected.ToAddress) {
+	if err := expected.ValidateEvidenceForm(); err != nil {
+		return proof, err
+	}
+	if expected.DecoderVersion != crypto.TransferEvidenceSchemaV1 {
+		return proof, crypto.ErrDecoderVersionConflict
+	}
+	if d.rpc == nil || expected.NetworkID != d.network.ID || expected.BlockNumber < 0 || !expected.Amount.IsPositive() || (expected.EventKind != crypto.EventKindNativeValue && expected.EventKind != crypto.EventKindContractLog) || len(expected.TxHash) != 66 || !common.IsHexAddress(expected.FromAddress) || !common.IsHexAddress(expected.ToAddress) {
 		return proof, crypto.ErrVerificationMismatch
 	}
 	hashBytes, err := hex.DecodeString(strings.TrimPrefix(expected.TxHash, "0x"))
@@ -84,7 +90,7 @@ func (d *TransferVerifier) verifyTransfer(ctx context.Context, expected crypto.B
 	var first observation
 	failures := make([]error, 0, len(gen.endpoints))
 	requests := 5 // head, receipt, receipt block, transaction, block recheck
-	if expected.EffectiveEventKind() == crypto.EventKindNativeValue {
+	if expected.EventKind == crypto.EventKindNativeValue {
 		requests++ // historical recipient code
 	}
 	for endpoint := range votingEndpoints(gen.readOrder(opReceipt)) {
@@ -159,7 +165,6 @@ func (d *TransferVerifier) verifyTransfer(ctx context.Context, expected crypto.B
 				return out, err
 			}
 			event := expected
-			event.EventKind = expected.EffectiveEventKind()
 			event.TxHash = tx.Hash().Hex()
 			event.FromAddress = common.HexToAddress(expected.FromAddress).Hex()
 			event.ToAddress = common.HexToAddress(expected.ToAddress).Hex()

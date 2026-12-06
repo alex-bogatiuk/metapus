@@ -22,9 +22,11 @@ import (
 func prepareTestnetEmulator(t *testing.T, family, identifier string) (amlRoutingFixture, aml.ConfigureTestnetRequest) {
 	t.Helper()
 	ctx, pool := amlTestDatabase(t)
-	f := amlRoutingFixture{ctx: ctx, pool: pool, repo: NewAMLRepository()}
+	schema, err := crypto.TransferEvidenceSchemaFor(crypto.ChainFamily(family))
+	require.NoError(t, err)
+	f := amlRoutingFixture{ctx: ctx, pool: pool, repo: NewAMLRepository(), schema: schema}
 	request := aml.ConfigureTestnetRequest{AccountID: id.New(), MerchantID: id.New(), Config: aml.EmulatorConfig{Seed: "integration-seed", MaxDelaySeconds: 0, UnknownRateBP: 1000}, Actor: "integration-test"}
-	_, err := pool.Exec(ctx, `INSERT INTO cat_merchants(id,code,name) VALUES($1,$1::uuid::text,'Testnet merchant')`, request.MerchantID)
+	_, err = pool.Exec(ctx, `INSERT INTO cat_merchants(id,code,name) VALUES($1,$1::uuid::text,'Testnet merchant')`, request.MerchantID)
 	require.NoError(t, err)
 	err = pool.QueryRow(ctx, `SELECT id FROM cat_blockchain_networks WHERE chain_family=$1 AND network_identifier=$2`, family, identifier).Scan(&request.NetworkID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -36,6 +38,9 @@ func prepareTestnetEmulator(t *testing.T, family, identifier string) (amlRouting
 	}
 	require.NoError(t, err)
 	if family == "tron" {
+		_, err = pool.Exec(ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version)
+			VALUES($1,0,'fixture',0,'shadow',$2) ON CONFLICT (network_id) DO NOTHING`, request.NetworkID, schema)
+		require.NoError(t, err)
 		token := id.New()
 		_, err = pool.Exec(ctx, `INSERT INTO cat_tokens(id,code,name,network_id,contract_address,symbol,decimal_places,token_standard,is_active) VALUES($1,$1::uuid::text,'Test contract',$2,'test-contract','TEST',6,'TRC-20',TRUE)`, token, request.NetworkID)
 		require.NoError(t, err)
@@ -102,7 +107,6 @@ func TestAMLTestnetEmulationRunsWithoutCredentialsCreditsOrPaidCalls(t *testing.
 			f.input = EnqueueAMLInput{WalletID: wallet, ProviderAccountID: request.AccountID, MappingVersion: aml.TestnetContract, Request: aml.CheckRequest{MerchantID: request.MerchantID, NetworkID: request.NetworkID, TokenID: transferToken, Address: address, ContractAddress: transferContract}}
 			proof := f.proof(address, "emulated-incoming", 1)
 			proof.Event.TokenContract = transferContract
-			proof.Event.DecoderVersion = crypto.TransferEvidenceSchemaV1
 			_, effect := f.save(t, proof)
 			claimed, err = service.RunOnce(f.ctx)
 			require.NoError(t, err)

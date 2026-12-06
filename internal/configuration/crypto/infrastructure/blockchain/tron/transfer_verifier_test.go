@@ -3,11 +3,14 @@ package tron
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/stretchr/testify/require"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
 func TestExpectedTransferLocatorRequiresUniqueEconomics(t *testing.T) {
@@ -41,4 +44,60 @@ func TestExpectedTransferLocatorRequiresUniqueEconomics(t *testing.T) {
 		require.NotNil(t, proof.AccountingIdentity)
 		require.NoError(t, proof.Validate())
 	}
+}
+
+func TestTRONVerifierRejectsImplicitSchema(t *testing.T) {
+	network := crypto.NetworkRef{ID: id.New(), Family: crypto.ChainFamilyTRON}
+	// The driver has no RPC pool, so reaching a block read panics.
+	driver := &Driver{network: network}
+	tests := []struct {
+		name       string
+		giveSchema int
+		giveKind   crypto.EventKind
+		want       error
+	}{
+		{"native missing schema", 0, crypto.EventKindNativeValue, crypto.ErrDecoderVersionConflict},
+		{"native foreign schema", crypto.TransferEvidenceSchemaV1, crypto.EventKindNativeValue, crypto.ErrDecoderVersionConflict},
+		{"log missing schema", 0, crypto.EventKindContractLog, crypto.ErrDecoderVersionConflict},
+		{"log foreign schema", crypto.TransferEvidenceSchemaV1, crypto.EventKindContractLog, crypto.ErrDecoderVersionConflict},
+		{"missing kind", crypto.TRONTransferEvidenceSchema, "", crypto.ErrInvalidEventKind},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			event := crypto.BlockchainEvent{
+				NetworkID: network.ID, TxHash: strings.Repeat("a", 64),
+				EventKind: tt.giveKind, DecoderVersion: tt.giveSchema, Amount: types.MustRawAmount("1"),
+				FromAddress: testFromHex, ToAddress: testToHex, BlockNumber: 10,
+			}
+			_, err := driver.VerifyTransfer(t.Context(), event)
+			require.ErrorIs(t, err, tt.want)
+		})
+	}
+
+	t.Run("complete internal trace", func(t *testing.T) {
+		block, receipts := blockFixture(t, 10, false)
+		receipts[0].InternalTransactions = []InternalTransaction{traceFixture(t, "call", "b", 23)}
+		data, err := assembleBlock(block, receipts)
+		require.NoError(t, err)
+		events, err := decodeTransfers(network, data, crypto.FinalitySolidified, 21)
+		require.NoError(t, err)
+		require.Len(t, events, 2)
+		expected := events[1]
+		require.Equal(t, crypto.EventKindInternalValue, expected.EventKind)
+		require.NotEmpty(t, expected.TraceHash)
+		require.NotNil(t, expected.TraceIndex)
+		require.NotNil(t, expected.CallValueIndex)
+
+		var receiptCalls atomic.Int32
+		first := rpcBlockServer(t, block, receipts, "", &receiptCalls)
+		defer first.Close()
+		second := rpcBlockServer(t, block, receipts, "", &receiptCalls)
+		defer second.Close()
+		urls := []string{first.URL, second.URL}
+		driver := &Driver{network: network, rpc: newTestRPCPool(t, urls, urls)}
+		proof, err := driver.VerifyTransfer(t.Context(), expected)
+		require.NoError(t, err)
+		require.Len(t, proof.Sources, 2)
+		require.Equal(t, expected.EconomicsHash(), proof.Event.EconomicsHash())
+	})
 }

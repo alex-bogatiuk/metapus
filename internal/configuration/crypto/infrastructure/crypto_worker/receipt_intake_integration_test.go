@@ -33,7 +33,6 @@ type receiptProofDriver struct {
 func (d receiptProofDriver) VerifyTransfer(ctx context.Context, event crypto.BlockchainEvent) (crypto.TransferVerification, error) {
 	*d.calls++
 	event.Finality, event.Canonicality, event.Confirmations = crypto.FinalitySolidified, crypto.CanonicalityCanonical, 20
-	event.DecoderVersion = crypto.TRONTransferEvidenceSchema
 	return d.fundingReceiptDriver.VerifyTransfer(ctx, event)
 }
 
@@ -50,11 +49,14 @@ func seedUnmatchedTransfer(t *testing.T, ctx context.Context, txm *sdktest.TxMan
 	_, err = txm.GetQuerier(ctx).Exec(ctx, `
 		INSERT INTO reg_crypto_inbound_chain_events(id,network_id,tx_hash,event_kind,event_index,from_address,to_address,
 			token_contract,token_id,wallet_id,amount,block_number,block_hash,block_timestamp,confirmations,required_confs,
-			finality_status,canonicality,event_type,direction,match_status,match_reason,created_at)
+			finality_status,canonicality,event_type,direction,match_status,match_reason,created_at,payload)
 		VALUES($1,$2,$3,'contract_log',0,$4,$5,$6,$7,$8,25,100,repeat('b',64),NOW(),20,1,'solidified','canonical',
-			'transfer','incoming','unmatched',$9,NOW()-$10::interval)`,
+			'transfer','incoming','unmatched',$9,NOW()-$10::interval,
+			jsonb_build_object('networkId',$2::uuid,'txHash',$3::text,'eventKind','contract_log','eventIndex',0,
+				'decoderVersion',$11::integer,'fromAddress',$4::text,'toAddress',$5::text,'tokenContract',$6::text,
+				'amount','25','blockNumber',100,'blockHash',repeat('b',64),'eventType',1,'direction','incoming'))`,
 		rowID, f.network, hash, testTRONAddress(), f.walletAddress, contract, f.token, f.wallet, reason,
-		(age + time.Second).String())
+		(age + time.Second).String(), crypto.TRONTransferEvidenceSchema)
 	require.NoError(t, err)
 	return rowID
 }

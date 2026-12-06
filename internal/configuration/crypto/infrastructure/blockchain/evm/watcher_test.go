@@ -57,16 +57,20 @@ func TestWatcherCheckpointWaitsForSuccessfulEventProcessing(t *testing.T) {
 	require.False(t, ready, "an unleased replica cannot attest address coverage")
 	state.LeaseOwner, state.FencingToken = "active-watcher", 7
 	watcher.ReplaceMonitoredAddresses([]string{monitored.Hex()})
-	var event crypto.BlockchainEvent
+	var events []crypto.BlockchainEvent
 	err = watcher.poll(t.Context(), state, crypto.BlockchainEventSinkFunc(func(_ context.Context, candidate crypto.BlockchainEvent) error {
-		event = candidate
+		events = append(events, candidate)
 		return nil
 	}))
 	require.NoError(t, err)
 	require.Equal(t, 1, stateRepo.saves)
 	require.Equal(t, 1, historyRepo.saves)
 	require.Equal(t, int64(1), state.LastBlock)
+	require.Len(t, events, 1)
+	event := events[0]
 	require.Equal(t, crypto.EventKindNativeValue, event.EventKind)
+	require.Equal(t, crypto.TransferEvidenceSchemaV1, event.DecoderVersion)
+	require.NoError(t, event.ValidateEvidenceForm())
 	require.Equal(t, "42", event.Amount.String())
 	require.Equal(t, 1, event.Confirmations)
 	require.Equal(t, crypto.CanonicalityCanonical, event.Canonicality)
@@ -280,4 +284,50 @@ func TestWatcherSplitsConfirmedQueryLimitWithoutLosingCoverage(t *testing.T) {
 		require.ErrorIs(t, err, target)
 		require.Equal(t, category, rpcErrorCategory(err))
 	}
+}
+
+func TestTokenWatcherEmitsContractLogWithSchemaV1(t *testing.T) {
+	network := testSepoliaNetwork()
+	monitored := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	contract := common.HexToAddress("0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9")
+	key, err := gethcrypto.GenerateKey()
+	require.NoError(t, err)
+	chainID := big.NewInt(11155111)
+	tx, err := gethtypes.SignNewTx(key, gethtypes.LatestSignerForChainID(chainID), &gethtypes.DynamicFeeTx{
+		ChainID: chainID, GasTipCap: big.NewInt(1), GasFeeCap: big.NewInt(2), Gas: 60000, To: &contract,
+	})
+	require.NoError(t, err)
+	block := gethtypes.NewBlock(&gethtypes.Header{Number: big.NewInt(1), Time: uint64(time.Now().Unix()), GasLimit: 30_000_000},
+		&gethtypes.Body{Transactions: []*gethtypes.Transaction{tx}}, nil, trie.NewStackTrie(nil))
+	header := block.Header()
+	transfer := gethtypes.Log{Address: contract, Topics: []common.Hash{erc20ABI.Events["Transfer"].ID,
+		common.BytesToHash(gethcrypto.PubkeyToAddress(key.PublicKey).Bytes()), common.BytesToHash(monitored.Bytes())},
+		Data: common.LeftPadBytes(big.NewInt(42).Bytes(), 32), TxHash: tx.Hash(), BlockHash: header.Hash(), BlockNumber: 1}
+	rpc := &fakeWatcherRPC{
+		latest: header, finalized: &gethtypes.Header{Number: big.NewInt(0)}, headers: map[int64]*gethtypes.Header{1: header},
+		blocks: map[int64]*gethtypes.Block{1: block}, logs: []gethtypes.Log{transfer},
+		receipts: map[common.Hash]*gethtypes.Receipt{
+			tx.Hash(): {Status: gethtypes.ReceiptStatusSuccessful, TxHash: tx.Hash(), BlockHash: header.Hash(), BlockNumber: big.NewInt(1), Logs: []*gethtypes.Log{&transfer}},
+		},
+	}
+	stateRepo, historyRepo := &fakeWatcherStateRepo{}, &fakeWatcherHistoryRepo{}
+	asset := crypto.AssetRef{TokenID: id.New(), Standard: "ERC-20", ContractAddress: contract.Hex(), Decimals: 6}
+	watcher, err := NewWatcher(WatcherConfig{Network: network, RPC: rpc, StateRepository: stateRepo,
+		BlockCommitter: &fakeBlockCommitter{stateRepo: stateRepo, historyRepo: historyRepo}, BlockHistoryRepository: historyRepo,
+		NetworkHoldRecorder: &fakeNetworkHoldRepo{}, WatcherKey: "erc20:test", Asset: &asset,
+		Addresses: []string{monitored.Hex()}, PollInterval: time.Second, Lookback: 64})
+	require.NoError(t, err)
+	state := &crypto.WatcherState{NetworkID: network.ID, WatcherKey: "erc20:test"}
+	var events []crypto.BlockchainEvent
+	require.NoError(t, watcher.poll(t.Context(), state, crypto.BlockchainEventSinkFunc(func(_ context.Context, event crypto.BlockchainEvent) error {
+		events = append(events, event)
+		return nil
+	})))
+	require.Len(t, events, 1)
+	event := events[0]
+	require.Equal(t, tx.Hash().Hex(), event.TxHash)
+	require.Equal(t, "42", event.Amount.String())
+	require.Equal(t, crypto.EventKindContractLog, event.EventKind)
+	require.Equal(t, crypto.TransferEvidenceSchemaV1, event.DecoderVersion)
+	require.NoError(t, event.ValidateEvidenceForm())
 }

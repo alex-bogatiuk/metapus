@@ -96,7 +96,7 @@ func TestFinancialAdjustmentPartialReversalBeforeReorg(t *testing.T) {
 		payment.FeeFixed = types.NewRawAmountFromInt64(5)
 		require.NoError(t, q.QueryRow(ctx, `SELECT receipt_id,event_kind FROM doc_crypto_payments WHERE id=$1`, paymentID).Scan(&payment.ReceiptID, &payment.EventKind))
 		reorg := crypto_repo.NewFinancialReorgRepo()
-		require.NoError(t, reorg.RecordFinancialReorg(ctx, payment, crypto.BlockchainEvent{BlockNumber: 1, BlockHash: "orphaned"}))
+		require.NoError(t, reorg.RecordFinancialReorg(ctx, payment, crypto.BlockchainEvent{EventKind: crypto.EventKind(payment.EventKind), DecoderVersion: crypto.TransferEvidenceSchemaV1, BlockNumber: 1, BlockHash: "orphaned"}))
 		for _, item := range []struct {
 			table     string
 			source    id.ID

@@ -37,8 +37,8 @@ func ValidTransferEvidenceSchema(version int) bool {
 	return version == TransferEvidenceSchemaV1 || version == TRONTransferEvidenceSchema
 }
 
-// TransferEvidenceSchemaFor is the single family-to-schema mapping for
-// expected transfers built outside a family adapter.
+// TransferEvidenceSchemaFor is the sole mapping from chain family to transfer
+// evidence schema.
 func TransferEvidenceSchemaFor(family ChainFamily) (int, error) {
 	switch family {
 	case ChainFamilyTRON:
@@ -50,13 +50,18 @@ func TransferEvidenceSchemaFor(family ChainFamily) (int, error) {
 	}
 }
 
-// EffectiveEvidenceSchema reads an omitted schema as schema 1: the EVM watcher
-// does not set DecoderVersion. TRON adapters always set schema 2 explicitly.
-func (e BlockchainEvent) EffectiveEvidenceSchema() int {
-	if e.DecoderVersion == 0 {
-		return TransferEvidenceSchemaV1
+// ValidateEvidenceForm requires an explicit transfer evidence schema and kind.
+func (e BlockchainEvent) ValidateEvidenceForm() error {
+	if !ValidTransferEvidenceSchema(e.DecoderVersion) {
+		return fmt.Errorf("%w: schema %d", ErrDecoderVersionConflict, e.DecoderVersion)
 	}
-	return e.DecoderVersion
+	if e.EventKind == EventKindInternalValue && e.DecoderVersion != TRONTransferEvidenceSchema {
+		return fmt.Errorf("%w: %s requires schema %d", ErrDecoderVersionConflict, e.EventKind, TRONTransferEvidenceSchema)
+	}
+	if !e.EventKind.Valid() {
+		return fmt.Errorf("%w: %q", ErrInvalidEventKind, e.EventKind)
+	}
+	return nil
 }
 
 type TraceExclusion struct {
@@ -77,7 +82,7 @@ type VerificationSource struct {
 	Digest           string           `json:"digest"`
 	HeadHeight       int64            `json:"headHeight"`
 	HeadHash         string           `json:"headHash"`
-	DecoderVersion   int              `json:"decoderVersion,omitempty"`
+	DecoderVersion   int              `json:"decoderVersion,omitzero"`
 	SourceDigest     string           `json:"sourceDigest,omitempty"`
 	ExcludedTraces   []TraceExclusion `json:"excludedTraces,omitempty"`
 }
@@ -99,14 +104,20 @@ type TransferVerification struct {
 
 func (v TransferVerification) Validate() error {
 	e := v.Event
-	if v.DecoderVersion == TRONTransferEvidenceSchema && e.EffectiveEventKind() == EventKindInternalValue {
+	if err := e.ValidateEvidenceForm(); err != nil {
+		return err
+	}
+	if !ValidTransferEvidenceSchema(v.DecoderVersion) || e.DecoderVersion != v.DecoderVersion {
+		return fmt.Errorf("%w: proof schema %d, event schema %d", ErrDecoderVersionConflict, v.DecoderVersion, e.DecoderVersion)
+	}
+	if e.EventKind == EventKindInternalValue {
 		if raw, err := hex.DecodeString(e.TraceHash); err != nil || len(raw) != 32 || e.CallValueIndex == nil || *e.CallValueIndex < 0 {
 			return fmt.Errorf("invalid internal transfer identity")
 		}
 	}
-	if v.MatchingEffects < 0 || id.IsNil(e.NetworkID) || e.TxHash == "" || !e.EventKind.Valid() || e.EventIndex < 0 ||
+	if v.MatchingEffects < 0 || id.IsNil(e.NetworkID) || e.TxHash == "" || e.EventIndex < 0 ||
 		e.BlockHash == "" || e.BlockNumber < 0 || !e.Amount.IsPositive() || e.FromAddress == "" || e.ToAddress == "" ||
-		e.Finality != FinalitySolidified || (e.Canonicality != CanonicalityCanonical && (e.Canonicality != CanonicalityOrphaned || e.EventType != EventTypeReorg)) || !ValidTransferEvidenceSchema(v.DecoderVersion) || e.EffectiveEvidenceSchema() != v.DecoderVersion ||
+		e.Finality != FinalitySolidified || (e.Canonicality != CanonicalityCanonical && (e.Canonicality != CanonicalityOrphaned || e.EventType != EventTypeReorg)) ||
 		len(v.Sources) < 2 || v.VerifiedAt.IsZero() {
 		return fmt.Errorf("invalid transfer verification")
 	}
@@ -119,12 +130,11 @@ func (v TransferVerification) Validate() error {
 	if e.Canonicality == CanonicalityOrphaned && v.Outcome != "absent" {
 		return fmt.Errorf("transfer absence not verified")
 	}
-	for _, s := range v.Sources {
-		version := s.DecoderVersion
-		if version == 0 {
-			version = TransferEvidenceSchemaV1
+	for i, s := range v.Sources {
+		if s.DecoderVersion != v.DecoderVersion {
+			return fmt.Errorf("%w: source %d schema %d, proof schema %d", ErrDecoderVersionConflict, i, s.DecoderVersion, v.DecoderVersion)
 		}
-		if version != v.DecoderVersion || (version == TRONTransferEvidenceSchema && s.SourceDigest == "") {
+		if s.DecoderVersion == TRONTransferEvidenceSchema && s.SourceDigest == "" {
 			return ErrDecoderVersionConflict
 		}
 		if s.ProviderID == "" || s.LatestProviderID == "" || s.TrustGroup == "" || s.Digest == "" || s.HeadHash == "" || s.HeadHeight < e.BlockNumber ||
@@ -150,7 +160,7 @@ func (v TransferVerification) Validate() error {
 // EconomicsHash excludes mutable confirmation metadata and transport JSON.
 // Different observations of the same transfer must bind identical economics.
 func (e BlockchainEvent) EconomicsHash() string {
-	if e.EffectiveEvidenceSchema() == TRONTransferEvidenceSchema && e.EffectiveEventKind() == EventKindInternalValue {
+	if e.DecoderVersion == TRONTransferEvidenceSchema && e.EventKind == EventKindInternalValue {
 		raw, _ := json.Marshal(struct {
 			Version                    int
 			Network                    id.ID
@@ -159,7 +169,7 @@ func (e BlockchainEvent) EconomicsHash() string {
 			Kind                       EventKind
 			Index                      int64
 			From, To, Contract, Amount string
-		}{TRONTransferEvidenceSchema, e.NetworkID, strings.ToLower(e.TxHash), strings.ToLower(e.TraceHash), e.CallValueIndex, e.EffectiveEventKind(), e.EventIndex, e.FromAddress, e.ToAddress, e.TokenContract, e.Amount.String()})
+		}{TRONTransferEvidenceSchema, e.NetworkID, strings.ToLower(e.TxHash), strings.ToLower(e.TraceHash), e.CallValueIndex, e.EventKind, e.EventIndex, e.FromAddress, e.ToAddress, e.TokenContract, e.Amount.String()})
 		hash := sha256.Sum256(raw)
 		return hex.EncodeToString(hash[:])
 	}
@@ -169,7 +179,7 @@ func (e BlockchainEvent) EconomicsHash() string {
 		Kind                       EventKind
 		Index                      int64
 		From, To, Contract, Amount string
-	}{e.NetworkID, strings.ToLower(e.TxHash), e.EffectiveEventKind(), e.EventIndex, e.FromAddress, e.ToAddress, e.TokenContract, e.Amount.String()})
+	}{e.NetworkID, strings.ToLower(e.TxHash), e.EventKind, e.EventIndex, e.FromAddress, e.ToAddress, e.TokenContract, e.Amount.String()})
 	hash := sha256.Sum256(raw)
 	return hex.EncodeToString(hash[:])
 }

@@ -24,7 +24,7 @@ func NewObservedExternalOutflowRepo() *ObservedExternalOutflowRepo {
 
 func (r *ObservedExternalOutflowRepo) UpsertExternalOutflow(ctx context.Context, event crypto.BlockchainEvent) (cryptoapp.DetectedExternalOutflow, error) {
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
-	eventKind := event.EffectiveEventKind()
+	eventKind := event.EventKind
 	finalityStatus := externalOutflowFinality(event)
 
 	var chainFamily string
@@ -158,7 +158,7 @@ func (r *ExternalOutflowIncidentRepo) UpsertExternalOutflowIncident(ctx context.
 	}
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	delta := types.ZeroRawAmount().Difference(event.Amount)
-	eventKind := event.EffectiveEventKind()
+	eventKind := event.EventKind
 	var incidentID id.ID
 	if detected.Status == crypto.ExternalOutflowResolved {
 		err := q.QueryRow(ctx, `
@@ -217,7 +217,7 @@ func (r *ExternalOutflowObservationRepo) AppendExternalOutflowObservations(ctx c
 	}
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	delta := types.ZeroRawAmount().Difference(event.Amount)
-	eventKind := event.EffectiveEventKind()
+	eventKind := event.EventKind
 	if _, err := q.Exec(ctx, `
 		INSERT INTO reg_crypto_reconciliation_observations (
 			run_id,incident_id,network_id,wallet_id,token_id,kind,
@@ -251,7 +251,7 @@ func (r *ExternalOutflowActionRepo) AppendExternalOutflowDetected(ctx context.Co
 		) VALUES ($1,'worker','chain-watcher','detected','','pending_review','unknown managed-wallet outflow',
 		          jsonb_build_object('incidentId',$2::text,'txHash',$3::text,'eventKind',$4::text,
 		                             'eventIndex',$5::bigint,'blockHash',$6::text))
-	`, detected.OutflowID, incidentID, event.TxHash, event.EffectiveEventKind(), event.EventIndex, event.BlockHash)
+	`, detected.OutflowID, incidentID, event.TxHash, event.EventKind, event.EventIndex, event.BlockHash)
 	if err != nil {
 		return fmt.Errorf("record external outflow detection action: %w", err)
 	}

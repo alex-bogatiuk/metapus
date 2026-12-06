@@ -70,7 +70,7 @@ func (a AccountingEffectIdentity) ValidateEvent(event BlockchainEvent) error {
 	}
 	switch a.Family {
 	case ChainFamilyTRON:
-		if event.EffectiveEvidenceSchema() != TRONTransferEvidenceSchema {
+		if event.DecoderVersion != TRONTransferEvidenceSchema {
 			return apperror.NewConflict("accounting effect requires current TRON evidence")
 		}
 		if a.EventKind == EventKindInternalValue {
@@ -82,7 +82,7 @@ func (a AccountingEffectIdentity) ValidateEvent(event BlockchainEvent) error {
 			return apperror.NewConflict("accounting effect does not match TRON ordinal")
 		}
 	case ChainFamilyEVM:
-		if event.EffectiveEvidenceSchema() != TransferEvidenceSchemaV1 ||
+		if event.DecoderVersion != TransferEvidenceSchemaV1 ||
 			(a.EventKind == EventKindNativeValue && event.EventIndex != 0) ||
 			(a.EventKind == EventKindContractLog && event.EventIndex < a.Ordinal) {
 			return apperror.NewConflict("accounting effect does not match EVM evidence")

@@ -163,7 +163,7 @@ func TestDecoderUseNumberAndDisallowUnknown(t *testing.T) {
 	require.Error(t, strict.Decode(&decoded))
 }
 
-func TestMarshalLegacyV1NoHTMLEscapeMatchesHistoricalITRXBody(t *testing.T) {
+func TestMarshalLegacyV1NoHTMLEscapeMatchesExternalProviderHMACBody(t *testing.T) {
 	t.Parallel()
 	type body struct {
 		Energy int    `json:"energy_amount"`

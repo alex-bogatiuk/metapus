@@ -24,12 +24,14 @@ Sweep признаёт principal каждой строки при final successf
 | TRON block decoding | Единственный `assembleBlock` с нормализацией receipts | RPC configuration не выбирает реализацию декодера |
 | TRON transfer evidence | `TRONTransferEvidenceSchema = 2` | Число 2 и policy string `tron-transfer-v2` входят в существующий hash contract |
 | EVM transfer evidence | `TransferEvidenceSchemaV1 = 1` | Схема 1 остаётся действующим EVM-форматом |
-| Исторические events | Отсутствующий `decoderVersion` интерпретируется как схема 1 | Чтение старых bytes не повышает полноту evidence |
+| Схема события | `decoderVersion` обязателен. EVM использует 1, TRON — 2, `internal_value` требует 2 | Захват наблюдения и блока, вход верификатора, проверка доказательства и чтение JSONB отклоняют события без схемы или вида |
 | Подписываемый unsigned fingerprint | Schema 1, `CanonicalizeLegacyV1` | Семейство, версия и точные исторические bytes связаны хешем |
 | iTRX HMAC | `MarshalLegacyV1NoHTMLEscape` | Vendor body codec изолирован от product JSON |
 | AML signing readiness | `aml_signing.v1` и `money_movement_intent.v2` | Совпадение поддерживаемых схем проверяется независимо от custody readiness |
 
-Новый TRON capture всегда задаёт схему 2 явно. Значения 0, 1 и неизвестные значения отклоняются до сохранения событий. Fresh DDL фиксирует `decoder_version = 2`. Verifier, watcher, funding CLI и bootstrap проверяют тот же контракт.
+Кодеки `*LegacyV1` воспроизводят байты `encoding/json` v1 для действующих внешних контрактов. Правило изоляции JSON v1 оставляет кодеки в платформенном фасаде. Подписываемый fingerprint проверяют `vault-sign-plugins/evm` и `vault-sign-plugins/tron`. Изменение формата требует отдельного синхронного обновления Metapus и обоих плагинов.
+
+Новый TRON capture всегда задаёт схему 2 явно. Значения 0, 1 и неизвестные значения отклоняются до сохранения событий. Fresh DDL фиксирует `decoder_version = 2`. Verifier, watcher, funding CLI и bootstrap проверяют тот же контракт. EVM watcher и funding явно задают схему 1. Опрос подтверждений и восстановление ожидаемого перевода определяют схему по семейству через `TransferEvidenceSchemaFor`. Для ожидаемого TRON `internal_value` без доказательства трасса берётся из inbox.
 
 Идентификаторы сохраняемых схем не перенумеровываются при переименовании Go-символов. Для нового byte-протокола требуется отдельная версия, спецификация и общие golden vectors производителей/потребителей.
 

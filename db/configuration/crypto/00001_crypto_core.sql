@@ -1991,7 +1991,7 @@ CREATE TABLE reg_crypto_chain_observations (
     network_id UUID NOT NULL REFERENCES cat_blockchain_networks(id),
     source_stream TEXT NOT NULL,
     tx_hash TEXT NOT NULL,
-    event_kind TEXT NOT NULL,
+    event_kind TEXT NOT NULL CHECK (event_kind IN ('native_value','contract_log','internal_value')),
     event_index BIGINT NOT NULL,
     block_number BIGINT NOT NULL,
     block_hash TEXT NOT NULL,

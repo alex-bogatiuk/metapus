@@ -29,8 +29,10 @@ func TestReceiptCandidatesRetireTransfersRecognizedAsWalletFunding(t *testing.T)
 		funded, plain := "0xFUNDED"+id.Compact(id.New()), "0xplain"+id.Compact(id.New())
 		insert := func(tx string) id.ID {
 			var row id.ID
-			require.NoError(t, q.QueryRow(ctx, `INSERT INTO reg_crypto_inbound_chain_events(network_id,tx_hash,event_kind,event_index,to_address,amount,block_timestamp,wallet_id,token_id,match_status,match_reason,created_at)
- VALUES($1,$2,'native_value',0,'hot',500,NOW(),$3,$4,'unmatched','no_allocation',NOW()-interval '1 hour') RETURNING id`, f.Network, tx, f.Hot, f.Native).Scan(&row))
+			require.NoError(t, q.QueryRow(ctx, `INSERT INTO reg_crypto_inbound_chain_events(network_id,tx_hash,event_kind,event_index,to_address,amount,block_timestamp,wallet_id,token_id,match_status,match_reason,created_at,payload)
+ VALUES($1,$2,'native_value',0,'hot',500,NOW(),$3,$4,'unmatched','no_allocation',NOW()-interval '1 hour',
+  jsonb_build_object('networkId',$1::uuid,'txHash',$2::text,'eventKind','native_value','decoderVersion',$5::integer,'toAddress','hot','amount','500'))
+ RETURNING id`, f.Network, tx, f.Hot, f.Native, crypto.TRONTransferEvidenceSchema).Scan(&row))
 			return row
 		}
 		fundedRow, plainRow := insert(funded), insert(plain)
@@ -70,8 +72,10 @@ func TestInFlightInboundCountsOnlyUnrecognizedTransfers(t *testing.T) {
 			if receipt {
 				receiptID = id.New()
 			}
-			_, err := q.Exec(ctx, `INSERT INTO reg_crypto_inbound_chain_events(network_id,tx_hash,event_kind,event_index,to_address,amount,block_timestamp,wallet_id,token_id,match_status,canonicality,receipt_id)
- VALUES($1,$2,'native_value',0,'hot',$3,NOW(),$4,$5,$6,$7,$8)`, f.Network, "tx"+id.Compact(id.New()), amount, f.Hot, f.Native, status, canonicality, receiptID)
+			_, err := q.Exec(ctx, `INSERT INTO reg_crypto_inbound_chain_events(network_id,tx_hash,event_kind,event_index,to_address,amount,block_timestamp,wallet_id,token_id,match_status,canonicality,receipt_id,payload)
+ VALUES($1,$2,'native_value',0,'hot',$3,NOW(),$4,$5,$6,$7,$8,
+  jsonb_build_object('networkId',$1::uuid,'txHash',$2::text,'eventKind','native_value','decoderVersion',$9::integer,'toAddress','hot','amount',$3::numeric::text))`,
+				f.Network, "tx"+id.Compact(id.New()), amount, f.Hot, f.Native, status, canonicality, receiptID, crypto.TRONTransferEvidenceSchema)
 			require.NoError(t, err)
 		}
 		insert(100, "unmatched", "canonical", false) // awaiting receipt

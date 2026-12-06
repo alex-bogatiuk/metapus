@@ -86,7 +86,6 @@ func (s *ExternalOutflowDetectionService) RecordExternalOutflow(ctx context.Cont
 	event.ToAddress = strings.TrimSpace(event.ToAddress)
 	event.TokenContract = strings.TrimSpace(event.TokenContract)
 	event.BlockHash = strings.TrimSpace(event.BlockHash)
-	event.EventKind = event.EffectiveEventKind()
 	if id.IsNil(event.NetworkID) || event.TxHash == "" || !event.EventKind.Valid() || event.EventIndex < 0 ||
 		event.FromAddress == "" || event.ToAddress == "" || !event.Amount.IsPositive() || event.BlockNumber < 0 ||
 		event.Confirmations < 0 || event.RequiredConfs < 0 {

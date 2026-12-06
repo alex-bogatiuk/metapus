@@ -46,12 +46,15 @@ func (r *ChainObservationRepo) capture(ctx context.Context, event crypto.Blockch
 	if id.IsNil(event.NetworkID) || strings.TrimSpace(event.TxHash) == "" {
 		return fmt.Errorf("chain observation requires network and transaction hash")
 	}
+	if err := event.ValidateEvidenceForm(); err != nil {
+		return err
+	}
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("encode chain observation: %w", err)
 	}
 	hash := sha256.Sum256(payload)
-	stream := string(event.EffectiveEventKind()) + ":" + strings.ToLower(event.TokenContract)
+	stream := string(event.EventKind) + ":" + strings.ToLower(event.TokenContract)
 	status := "pending"
 	if shadow {
 		stream = "shadow:" + stream
@@ -63,10 +66,10 @@ func (r *ChainObservationRepo) capture(ctx context.Context, event crypto.Blockch
 		    block_number,block_hash,payload_hash,payload,traceparent,correlation_id,causation_id,status,processed_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,CASE WHEN $13='processed' THEN NOW() END)
 		ON CONFLICT (network_id,payload_hash) DO NOTHING
-	`, event.NetworkID, stream, event.TxHash, event.EffectiveEventKind(), event.EventIndex,
+	`, event.NetworkID, stream, event.TxHash, event.EventKind, event.EventIndex,
 		event.BlockNumber, event.BlockHash, hex.EncodeToString(hash[:]), string(payload),
 		telemetry.Traceparent(ctx),
-		fmt.Sprintf("%s:%s:%s:%d", event.NetworkID, event.TxHash, event.EffectiveEventKind(), event.EventIndex),
+		fmt.Sprintf("%s:%s:%s:%d", event.NetworkID, event.TxHash, event.EventKind, event.EventIndex),
 		event.BlockHash, status)
 	if err != nil {
 		return fmt.Errorf("capture chain observation: %w", err)

@@ -123,8 +123,6 @@ func TestWithdrawalV2AMLPartialSuccessAndRevertPreserveExactPrincipal(t *testing
 	native := id.New()
 	_, err = f.pool.Exec(f.ctx, `INSERT INTO cat_tokens(id,code,name,network_id,symbol,decimal_places,token_standard) VALUES($1,$1::uuid::text,'Native',$2,'TRX',6,'native')`, native, f.input.Request.NetworkID)
 	require.NoError(t, err)
-	_, err = f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version) VALUES($1,0,'checkpoint',0,'paused',2)`, f.input.Request.NetworkID)
-	require.NoError(t, err)
 	settleRiskLineV2(t, f, intent, intent.SourceLines[0], native, true, func() {
 		// A later risk change stops new dispatch, but cannot erase an already
 		// accepted signed transfer whose final proof is now available.
@@ -155,8 +153,6 @@ func TestWithdrawalV2AMLCancellationPreservesCompletedPrincipal(t *testing.T) {
 	require.NoError(t, err)
 	native := id.New()
 	_, err = f.pool.Exec(f.ctx, `INSERT INTO cat_tokens(id,code,name,network_id,symbol,decimal_places,token_standard) VALUES($1,$1::uuid::text,'Native',$2,'TRX',6,'native')`, native, f.input.Request.NetworkID)
-	require.NoError(t, err)
-	_, err = f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version) VALUES($1,0,'checkpoint',0,'paused',2)`, f.input.Request.NetworkID)
 	require.NoError(t, err)
 	settleRiskLineV2(t, f, intent, intent.SourceLines[0], native, true, nil)
 	var refunded types.RawAmount

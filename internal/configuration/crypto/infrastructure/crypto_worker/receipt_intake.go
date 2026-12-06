@@ -116,7 +116,11 @@ func (r *receiptIntake) record(ctx context.Context, drivers *crypto.ChainDriverR
 	if !ok || !verifier.VerificationRequired() {
 		return false, errors.New("network has no independent transfer proof")
 	}
-	proof, err := verifier.VerifyTransfer(ctx, expectedInboxTransfer(row))
+	expected, err := expectedInboxTransfer(row)
+	if err != nil {
+		return false, err
+	}
+	proof, err := verifier.VerifyTransfer(ctx, expected)
 	if err != nil {
 		return false, err
 	}
@@ -155,11 +159,11 @@ func (r *receiptIntake) record(ctx context.Context, drivers *crypto.ChainDriverR
 	return recorded, err
 }
 
-func expectedInboxTransfer(row crypto.InboundChainEvent) crypto.BlockchainEvent {
-	return crypto.BlockchainEvent{
-		NetworkID: row.NetworkID, TxHash: row.TxHash, EventKind: crypto.EventKind(row.EventKind), EventIndex: row.EventIndex,
-		FromAddress: row.FromAddress, ToAddress: row.ToAddress, TokenContract: row.TokenContract, Amount: row.Amount,
-		BlockNumber: row.BlockNumber, BlockHash: row.BlockHash, RequiredConfs: row.RequiredConfs,
-		EventType: crypto.EventTypeTransfer, Direction: crypto.TransferDirectionIncoming,
+func expectedInboxTransfer(row crypto.InboundChainEvent) (crypto.BlockchainEvent, error) {
+	event, err := crypto.RebuildBlockchainEvent(row)
+	if err != nil {
+		return crypto.BlockchainEvent{}, err
 	}
+	event.Direction = crypto.TransferDirectionIncoming
+	return event, nil
 }

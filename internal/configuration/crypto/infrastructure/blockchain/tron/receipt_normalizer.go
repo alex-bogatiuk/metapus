@@ -118,7 +118,7 @@ func semanticReadFailure(err error) bool {
 }
 
 func internalTransferIdentityEqual(a, b crypto.BlockchainEvent) bool {
-	if a.EffectiveEventKind() != crypto.EventKindInternalValue || b.EffectiveEventKind() != crypto.EventKindInternalValue {
+	if a.EventKind != crypto.EventKindInternalValue || b.EventKind != crypto.EventKindInternalValue {
 		return true
 	}
 	return a.TraceHash != "" && strings.EqualFold(a.TraceHash, b.TraceHash) && a.CallValueIndex != nil && b.CallValueIndex != nil && *a.CallValueIndex == *b.CallValueIndex

@@ -4,35 +4,18 @@ package crypto_worker
 
 import (
 	"context"
-	"errors"
-	"os"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 func TestProcessorLoadsAllTokenContractsAndRefreshesNewWallets(t *testing.T) {
-	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
-	if dsn == "" {
-		t.Fatal("METAPUS_TEST_DATABASE_DSN is required for integration tests")
-	}
-
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
-
-	errRollback := errors.New("rollback integration fixture")
-	err = txm.RunInTransaction(ctx, func(txCtx context.Context) error {
+	withNetworkCatalog(t, func(txCtx context.Context, txm *sdktest.TxManager) {
 		q := txm.GetQuerier(txCtx)
 		networkID, nativeTokenID, tokenAID, tokenBID, walletID := id.New(), id.New(), id.New(), id.New(), id.New()
 		suffix := id.Compact(networkID)
@@ -87,9 +70,7 @@ func TestProcessorLoadsAllTokenContractsAndRefreshesNewWallets(t *testing.T) {
 		require.NoError(t, processor.refreshWalletAddresses(txCtx))
 		require.True(t, watcherA.IsMonitoringAddress(walletAddress))
 		require.True(t, watcherB.IsMonitoringAddress(walletAddress))
-		return errRollback
 	})
-	require.ErrorIs(t, err, errRollback)
 }
 
 // A family-neutral watcher double verifies address delivery without coupling the

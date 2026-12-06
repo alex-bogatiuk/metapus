@@ -937,6 +937,11 @@ func (p *CryptoProcessor) pollConfirmations(ctx context.Context) error {
 				}
 				return
 			}
+			schema, schemaErr := crypto.TransferEvidenceSchemaFor(driver.Network().Family)
+			if schemaErr != nil {
+				p.log.Warnw("payment transfer evidence schema unavailable", "payment_id", payment.ID, "error", schemaErr)
+				return
+			}
 			receipt, receiptErr := driver.Finality().Receipt(ctx, payment.TxHash)
 			if receiptErr != nil {
 				p.log.Warnw("payment finality read failed", "payment_id", payment.ID, "network_id", payment.NetworkID, "error", receiptErr)
@@ -961,7 +966,7 @@ func (p *CryptoProcessor) pollConfirmations(ctx context.Context) error {
 								EventIndex: payment.EventIndex, EventKind: crypto.EventKind(payment.EventKind), Amount: payment.Amount,
 								BlockNumber: payment.BlockNumber, BlockHash: canonicalHash, Finality: crypto.FinalityProvisional,
 								Canonicality: crypto.CanonicalityOrphaned, Confirmations: 0, RequiredConfs: payment.RequiredConfs,
-								EventType: crypto.EventTypeReorg}
+								EventType: crypto.EventTypeReorg, DecoderVersion: schema}
 							if processErr := p.eventProcessor.ProcessEvent(ctx, event); processErr != nil {
 								p.log.Errorw("failed to process orphaned payment", "payment_id", payment.ID,
 									"network_id", payment.NetworkID, "error", processErr)
@@ -982,18 +987,19 @@ func (p *CryptoProcessor) pollConfirmations(ctx context.Context) error {
 				eventType = crypto.EventTypeReorg
 			}
 			event := crypto.BlockchainEvent{
-				NetworkID:     payment.NetworkID,
-				TxHash:        payment.TxHash,
-				EventIndex:    payment.EventIndex,
-				EventKind:     crypto.EventKind(payment.EventKind),
-				Amount:        payment.Amount,
-				BlockNumber:   receipt.BlockHeight,
-				BlockHash:     receipt.BlockHash,
-				Finality:      receipt.Finality,
-				Canonicality:  receipt.Canonicality,
-				Confirmations: receipt.Confirmations,
-				RequiredConfs: payment.RequiredConfs,
-				EventType:     eventType,
+				NetworkID:      payment.NetworkID,
+				TxHash:         payment.TxHash,
+				EventIndex:     payment.EventIndex,
+				EventKind:      crypto.EventKind(payment.EventKind),
+				Amount:         payment.Amount,
+				BlockNumber:    receipt.BlockHeight,
+				BlockHash:      receipt.BlockHash,
+				Finality:       receipt.Finality,
+				Canonicality:   receipt.Canonicality,
+				Confirmations:  receipt.Confirmations,
+				RequiredConfs:  payment.RequiredConfs,
+				EventType:      eventType,
+				DecoderVersion: schema,
 			}
 
 			if err := p.eventProcessor.ProcessEvent(ctx, event); err != nil {

@@ -15,7 +15,7 @@ import (
 func accountingEvent() BlockchainEvent {
 	return BlockchainEvent{
 		NetworkID: id.MustParse("01900000-0000-7000-8000-000000000001"),
-		TxHash:    "0x" + strings.Repeat("a", 64), EventKind: EventKindContractLog, EventIndex: 7,
+		TxHash:    "0x" + strings.Repeat("a", 64), EventKind: EventKindContractLog, EventIndex: 7, DecoderVersion: TransferEvidenceSchemaV1,
 		FromAddress: "0xABC", ToAddress: "0xDEF", TokenContract: "0x123",
 		Amount: types.MustRawAmount("12000000"), BlockNumber: 100,
 		BlockHash: "0x" + strings.Repeat("b", 64), Confirmations: 20,

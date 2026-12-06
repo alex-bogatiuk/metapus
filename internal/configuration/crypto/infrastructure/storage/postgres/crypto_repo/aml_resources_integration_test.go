@@ -40,8 +40,6 @@ func nativeResourceFixture(t *testing.T) (amlRoutingFixture, id.ID, id.ID) {
 	_, err = f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id,enabled,policy_version,provider_account_id,mapping_version)
  VALUES($1,$2,$3,TRUE,'routing-v1',$4,'test-native-v1')`, f.input.Request.MerchantID, f.input.Request.NetworkID, native, f.input.ProviderAccountID)
 	require.NoError(t, err)
-	_, err = f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version) VALUES($1,1,'checkpoint',1,'paused',2)`, f.input.Request.NetworkID)
-	require.NoError(t, err)
 	f.input.WalletID, f.input.Request.TokenID, f.input.Request.Address = feeWallet, native, feeAddress
 	f.input.Request.ContractAddress, f.input.Request.EventKind, f.input.MappingVersion = "", "native_value", "test-native-v1"
 	f.baseline(t, feeWallet)

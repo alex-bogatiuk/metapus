@@ -332,7 +332,7 @@ func (w *Watcher) processNativeBlock(ctx context.Context, state *crypto.WatcherS
 			return amountErr
 		}
 		event := crypto.BlockchainEvent{NetworkID: w.network.ID, TxHash: tx.Hash().Hex(), EventIndex: 0,
-			EventKind: crypto.EventKindNativeValue, FromAddress: from.Hex(), ToAddress: to.Hex(), Amount: amount,
+			EventKind: crypto.EventKindNativeValue, DecoderVersion: crypto.TransferEvidenceSchemaV1, FromAddress: from.Hex(), ToAddress: to.Hex(), Amount: amount,
 			SourceAddress: from.Hex(), SourceNonce: evmNonce(tx.Nonce()),
 			BlockNumber: height, BlockHash: header.Hash().Hex(), Finality: finality, Confirmations: confirmations,
 			Canonicality:  crypto.CanonicalityCanonical,
@@ -463,7 +463,7 @@ func (w *Watcher) processTokenBlock(ctx context.Context, state *crypto.WatcherSt
 			return fmt.Errorf("recover EVM token transaction sender: %w", err)
 		}
 		event := crypto.BlockchainEvent{NetworkID: w.network.ID, TxHash: log.TxHash.Hex(), EventIndex: int64(log.Index),
-			EventKind: crypto.EventKindContractLog, FromAddress: from.Hex(), ToAddress: to.Hex(), TokenContract: contract.Hex(), Amount: amount,
+			EventKind: crypto.EventKindContractLog, DecoderVersion: crypto.TransferEvidenceSchemaV1, FromAddress: from.Hex(), ToAddress: to.Hex(), TokenContract: contract.Hex(), Amount: amount,
 			SourceAddress: source.Hex(), SourceNonce: evmNonce(transaction.Nonce()),
 			BlockNumber: height, BlockHash: header.Hash().Hex(), Finality: finality, Confirmations: confirmations,
 			Canonicality:  crypto.CanonicalityCanonical,

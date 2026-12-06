@@ -213,40 +213,24 @@ type ChainEventInbox interface {
 	ListUnmatchedForReplay(ctx context.Context, reason string, limit int) ([]InboundChainEvent, error)
 }
 
-// RebuildBlockchainEvent restores the original watcher event from the inbox payload.
+// RebuildBlockchainEvent restores the required event payload and overlays the
+// current confirmation and canonicality state of the inbox row.
 func RebuildBlockchainEvent(row InboundChainEvent) (BlockchainEvent, error) {
-	if len(row.Payload) > 0 && string(row.Payload) != "{}" && string(row.Payload) != "null" {
-		var event BlockchainEvent
-		if err := json.Unmarshal(row.Payload, &event); err != nil {
-			return BlockchainEvent{}, fmt.Errorf("decode inbound chain event payload: %w", err)
-		}
-		if event.TxHash != "" {
-			event.Confirmations = row.Confirmations
-			event.RequiredConfs = row.RequiredConfs
-			event.Finality = FinalityStatus(row.FinalityStatus)
-			event.Canonicality = CanonicalityStatus(row.Canonicality)
-			return event, nil
-		}
+	var event BlockchainEvent
+	if err := json.Unmarshal(row.Payload, &event); err != nil {
+		return BlockchainEvent{}, fmt.Errorf("decode inbound chain event payload: %w", err)
 	}
-	return BlockchainEvent{
-		NetworkID:     row.NetworkID,
-		TxHash:        row.TxHash,
-		EventIndex:    row.EventIndex,
-		EventKind:     row.EventKind,
-		FromAddress:   row.FromAddress,
-		ToAddress:     row.ToAddress,
-		TokenContract: row.TokenContract,
-		Amount:        row.Amount,
-		BlockNumber:   row.BlockNumber,
-		BlockHash:     row.BlockHash,
-		Finality:      FinalityStatus(row.FinalityStatus),
-		Canonicality:  CanonicalityStatus(row.Canonicality),
-		Confirmations: row.Confirmations,
-		RequiredConfs: row.RequiredConfs,
-		EventType:     EventTypeTransfer,
-		Direction:     TransferDirection(row.Direction),
-		Timestamp:     row.BlockTimestamp,
-	}, nil
+	if event.TxHash == "" {
+		return BlockchainEvent{}, fmt.Errorf("inbound chain event payload requires transaction hash")
+	}
+	if err := event.ValidateEvidenceForm(); err != nil {
+		return BlockchainEvent{}, err
+	}
+	event.Confirmations = row.Confirmations
+	event.RequiredConfs = row.RequiredConfs
+	event.Finality = FinalityStatus(row.FinalityStatus)
+	event.Canonicality = CanonicalityStatus(row.Canonicality)
+	return event, nil
 }
 
 // NewInboundChainEvent builds an inbox row from a watcher transfer event.
@@ -255,7 +239,7 @@ func NewInboundChainEvent(event BlockchainEvent, walletID *id.ID, tokenID *id.ID
 	if err != nil {
 		return InboundChainEvent{}, fmt.Errorf("marshal blockchain event: %w", err)
 	}
-	kind := event.EffectiveEventKind()
+	kind := event.EventKind
 	return InboundChainEvent{
 		NetworkID:      event.NetworkID,
 		TxHash:         event.TxHash,

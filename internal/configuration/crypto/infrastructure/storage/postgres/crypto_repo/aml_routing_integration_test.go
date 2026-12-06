@@ -24,17 +24,24 @@ import (
 )
 
 type amlRoutingFixture struct {
-	ctx   context.Context
-	pool  *pgxpool.Pool
-	input EnqueueAMLInput
-	repo  *AMLRepository
+	ctx    context.Context
+	pool   *pgxpool.Pool
+	input  EnqueueAMLInput
+	repo   *AMLRepository
+	schema int
 }
 
 func newAMLRoutingFixture(t *testing.T, baseline bool, family ...crypto.ChainFamily) amlRoutingFixture {
 	t.Helper()
 	ctx, pool := amlTestDatabase(t)
 	input, unused := seedAMLJob(t, ctx, pool)
-	if len(family) > 0 && family[0] == crypto.ChainFamilyEVM {
+	chainFamily := crypto.ChainFamilyTRON
+	if len(family) > 0 {
+		chainFamily = family[0]
+	}
+	schema, err := crypto.TransferEvidenceSchemaFor(chainFamily)
+	require.NoError(t, err)
+	if chainFamily == crypto.ChainFamilyEVM {
 		// Identity is selected before enabling any routing scope.
 		_, err := pool.Exec(ctx, `UPDATE cat_blockchain_networks SET chain_family='evm',network_identifier='987654321' WHERE id=$1`, input.Request.NetworkID)
 		require.NoError(t, err)
@@ -43,8 +50,12 @@ func newAMLRoutingFixture(t *testing.T, baseline bool, family ...crypto.ChainFam
 		// Recompute the family-specific address key of the seeded wallet.
 		_, err = pool.Exec(ctx, `UPDATE cat_wallets SET address=address WHERE network_id=$1`, input.Request.NetworkID)
 		require.NoError(t, err)
+	} else {
+		_, err := pool.Exec(ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version)
+			VALUES($1,1,'checkpoint',1,'paused',$2)`, input.Request.NetworkID, schema)
+		require.NoError(t, err)
 	}
-	_, err := pool.Exec(ctx, `UPDATE reg_crypto_aml_jobs SET status='needs_attention' WHERE id=$1`, unused)
+	_, err = pool.Exec(ctx, `UPDATE reg_crypto_aml_jobs SET status='needs_attention' WHERE id=$1`, unused)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO sys_crypto_custody_policies(network_id,enforced) VALUES($1,TRUE)`, input.Request.NetworkID)
 	require.NoError(t, err)
@@ -54,7 +65,7 @@ func newAMLRoutingFixture(t *testing.T, baseline bool, family ...crypto.ChainFam
 	_, err = pool.Exec(ctx, `INSERT INTO sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id,enabled,policy_version,provider_account_id,mapping_version)
  VALUES($1,$2,$3,TRUE,'routing-v1',$4,'test-mapping-v1')`, input.Request.MerchantID, input.Request.NetworkID, input.Request.TokenID, input.ProviderAccountID)
 	require.NoError(t, err)
-	f := amlRoutingFixture{ctx, pool, input, NewAMLRepository()}
+	f := amlRoutingFixture{ctx, pool, input, NewAMLRepository(), schema}
 	if baseline {
 		f.baseline(t, input.WalletID)
 	}
@@ -81,9 +92,15 @@ func amlTxHash(tx string) string {
 }
 
 func (f amlRoutingFixture) proof(to, tx string, matching int) crypto.TransferVerification {
-	event := crypto.BlockchainEvent{NetworkID: f.input.Request.NetworkID, TxHash: amlTxHash(tx), EventKind: crypto.EventKindContractLog, EventIndex: 0, FromAddress: "payer", ToAddress: to, TokenContract: "test-contract", Amount: types.MustRawAmount("100"), BlockNumber: 10, BlockHash: strings.Repeat("a", 64), Finality: crypto.FinalitySolidified, Canonicality: crypto.CanonicalityCanonical, Confirmations: 20, RequiredConfs: 1, EventType: crypto.EventTypeTransfer, Direction: crypto.TransferDirectionIncoming, Timestamp: time.Now().UTC()}
+	event := crypto.BlockchainEvent{NetworkID: f.input.Request.NetworkID, TxHash: amlTxHash(tx), EventKind: crypto.EventKindContractLog, EventIndex: 0, DecoderVersion: f.schema, FromAddress: "payer", ToAddress: to, TokenContract: "test-contract", Amount: types.MustRawAmount("100"), BlockNumber: 10, BlockHash: strings.Repeat("a", 64), Finality: crypto.FinalitySolidified, Canonicality: crypto.CanonicalityCanonical, Confirmations: 20, RequiredConfs: 1, EventType: crypto.EventTypeTransfer, Direction: crypto.TransferDirectionIncoming, Timestamp: time.Now().UTC()}
 	sources := []crypto.VerificationSource{{ProviderID: "one", LatestProviderID: "one", TrustGroup: "one", Digest: "same-digest", HeadHeight: 29, HeadHash: "same-head"}, {ProviderID: "two", LatestProviderID: "two", TrustGroup: "two", Digest: "same-digest", HeadHeight: 29, HeadHash: "same-head"}}
-	return crypto.TransferVerification{Event: event, Sources: sources, DecoderVersion: crypto.TransferEvidenceSchemaV1, MatchingEffects: matching, VerifiedAt: time.Now().UTC(), Outcome: "verified", ExecutionStatus: crypto.ReceiptSucceeded}
+	for i := range sources {
+		sources[i].DecoderVersion = f.schema
+		if f.schema == crypto.TRONTransferEvidenceSchema {
+			sources[i].SourceDigest = "source"
+		}
+	}
+	return crypto.TransferVerification{Event: event, Sources: sources, DecoderVersion: f.schema, MatchingEffects: matching, VerifiedAt: time.Now().UTC(), Outcome: "verified", ExecutionStatus: crypto.ReceiptSucceeded}
 }
 func (f amlRoutingFixture) save(t *testing.T, proof crypto.TransferVerification) (id.ID, id.ID) {
 	t.Helper()

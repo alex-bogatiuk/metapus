@@ -57,7 +57,7 @@ func validateExternalOutflowSource(ctx context.Context, run id.ID, detected cryp
  AND o.source_address_key=CASE WHEN n.chain_family='evm' THEN lower($11) ELSE $11 END
  AND o.destination_address_key=CASE WHEN n.chain_family='evm' THEN lower($12) ELSE $12 END
  AND o.contract_address_key=CASE WHEN n.chain_family='evm' THEN lower($13) ELSE $13 END)`,
-		run, detected.OutflowID, detected.NetworkID, detected.WalletID, detected.TokenID, event.TxHash, event.EffectiveEventKind(), event.EventIndex, event.Amount,
+		run, detected.OutflowID, detected.NetworkID, detected.WalletID, detected.TokenID, event.TxHash, event.EventKind, event.EventIndex, event.Amount,
 		detected.Status, event.FromAddress, event.ToAddress, event.TokenContract).Scan(&valid)
 	if err != nil {
 		return err

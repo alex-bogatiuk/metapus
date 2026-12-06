@@ -431,7 +431,8 @@ func setupTestFixture(t *testing.T, sweepThreshold int64) *testFixture {
 
 func (f *testFixture) makeTransferEvent(amount int64) BlockchainEvent {
 	return BlockchainEvent{
-		EventType:     EventTypeTransfer,
+		EventType: EventTypeTransfer,
+		EventKind: EventKindContractLog, DecoderVersion: TRONTransferEvidenceSchema,
 		NetworkID:     f.networkID,
 		TxHash:        "0xtesthash_" + id.Compact(id.New()),
 		ToAddress:     f.walletAddr,
@@ -459,17 +460,18 @@ func (f *testFixture) makeConfirmationEvent(txHash string, confs int) Blockchain
 		finality = FinalitySolidified
 	}
 	return BlockchainEvent{
-		EventType:     EventTypeConfirmation,
-		NetworkID:     f.networkID,
-		TxHash:        txHash,
-		EventKind:     EventKindContractLog,
-		ToAddress:     f.walletAddr,
-		Amount:        amount,
-		BlockNumber:   int64(100 + confs),
-		Confirmations: confs,
-		Finality:      finality,
-		RequiredConfs: 19,
-		Timestamp:     time.Now().UTC(),
+		EventType:      EventTypeConfirmation,
+		DecoderVersion: TRONTransferEvidenceSchema,
+		NetworkID:      f.networkID,
+		TxHash:         txHash,
+		EventKind:      EventKindContractLog,
+		ToAddress:      f.walletAddr,
+		Amount:         amount,
+		BlockNumber:    int64(100 + confs),
+		Confirmations:  confs,
+		Finality:       finality,
+		RequiredConfs:  19,
+		Timestamp:      time.Now().UTC(),
 	}
 }
 

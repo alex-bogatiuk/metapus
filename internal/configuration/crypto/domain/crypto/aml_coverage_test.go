@@ -24,11 +24,11 @@ func TestAMLCoverageDistinguishesObservedEffectsFromCompleteEvidence(t *testing.
 		{"unknown schema logs", EventKindContractLog, 99, false, CoverageUnknown, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			event := BlockchainEvent{TxHash: "tx", ToAddress: "receiver", EventKind: tc.kind}
-			events := []BlockchainEvent{event, event, {TxHash: "other", ToAddress: "receiver", EventKind: tc.kind}}
+			event := BlockchainEvent{TxHash: "tx", ToAddress: "receiver", EventKind: tc.kind, DecoderVersion: tc.schema}
+			events := []BlockchainEvent{event, event, {TxHash: "other", ToAddress: "receiver", EventKind: tc.kind, DecoderVersion: tc.schema}}
 			var sources []VerificationSource
 			if tc.excluded {
-				sources = []VerificationSource{{ExcludedTraces: []TraceExclusion{{Note: "metadata", Count: 1}}}}
+				sources = []VerificationSource{{DecoderVersion: tc.schema, ExcludedTraces: []TraceExclusion{{Note: "metadata", Count: 1}}}}
 			}
 			coverage := NewAMLCoverageIndex(events, sources, tc.schema).CoverageFor(event)
 			require.Equal(t, tc.status, coverage.Status())
@@ -39,7 +39,7 @@ func TestAMLCoverageDistinguishesObservedEffectsFromCompleteEvidence(t *testing.
 }
 
 func TestAMLCoverageDistinguishesProvenAbsenceFromUnknown(t *testing.T) {
-	event := BlockchainEvent{TxHash: "tx", ToAddress: "receiver", EventKind: EventKindNativeValue}
+	event := BlockchainEvent{TxHash: "tx", ToAddress: "receiver", EventKind: EventKindNativeValue, DecoderVersion: TRONTransferEvidenceSchema}
 	complete := NewAMLCoverageIndex(nil, nil, TRONTransferEvidenceSchema).CoverageFor(event)
 	require.Equal(t, CoverageComplete, complete.Status())
 	require.Zero(t, complete.MatchingEffects())

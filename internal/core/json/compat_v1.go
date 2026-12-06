@@ -9,7 +9,7 @@ import (
 	jsonv1 "encoding/json"
 )
 
-// CanonicalizeLegacyV1 reproduces encoding/json v1's historical canonical
+// CanonicalizeLegacyV1 reproduces the encoding/json v1 canonical
 // representation used by schema-version-1 unsigned transaction fingerprints.
 // It intentionally accepts duplicate names and invalid UTF-8 exactly as v1
 // did. Do not use it to define a new protocol.
@@ -32,7 +32,7 @@ func CanonicalizeLegacyV1(in []byte) ([]byte, error) {
 	return out, nil
 }
 
-// MarshalLegacyV1NoHTMLEscape reproduces the historical iTRX HMAC body:
+// MarshalLegacyV1NoHTMLEscape reproduces the external provider request body used for HMAC. It uses
 // encoding/json v1 semantics, sorted object names, preserved number literals,
 // nil maps/slices as null, and Encoder.SetEscapeHTML(false). U+2028 and U+2029
 // remain escaped, as required by the v1 encoder contract.

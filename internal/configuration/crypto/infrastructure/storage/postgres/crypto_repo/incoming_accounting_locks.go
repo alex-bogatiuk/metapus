@@ -97,7 +97,7 @@ func (*BlockIngestionRepo) LockIncomingEvent(ctx context.Context, event crypto.B
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var payment, wallet, asset id.ID
 	err := q.QueryRow(ctx, `SELECT id,wallet_id,token_id FROM doc_crypto_payments
-		WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4`, event.NetworkID, event.TxHash, event.EffectiveEventKind(), event.EventIndex).
+		WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4`, event.NetworkID, event.TxHash, event.EventKind, event.EventIndex).
 		Scan(&payment, &wallet, &asset)
 	if err == nil {
 		if err := postgres.NewDocLocker().LockDocument(ctx, "CryptoPayment", payment); err != nil {

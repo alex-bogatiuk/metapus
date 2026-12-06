@@ -37,8 +37,8 @@ modules и имеют локальный facade в `internal/json`.
 | Закрытый HTTP request | Gin `jsoncodec` / `json.UnmarshalStrict` | v2 + reject unknown + ровно одно значение |
 | Dynamic `any` | `json.UnmarshalPreserveNumbers` / `Decoder.UseNumber` | number literals не становятся `float64` |
 | PostgreSQL JSON/JSONB | `postgres.ConfigurePool`, `postgres.OpenPool` | те же product v2 defaults |
-| Unsigned fingerprint schema v1 | `json.CanonicalizeLegacyV1` | точные исторические bytes `encoding/json` v1 |
-| iTRX HMAC body | `json.MarshalLegacyV1NoHTMLEscape` | исторический v1 encoder с `SetEscapeHTML(false)` |
+| Unsigned fingerprint schema v1 | `json.CanonicalizeLegacyV1` | байты `encoding/json` v1 для действующего контракта подписи |
+| iTRX HMAC body | `json.MarshalLegacyV1NoHTMLEscape` | байты `encoding/json` v1 с `SetEscapeHTML(false)` для действующего контракта с поставщиком |
 | Vault signing plugins | module-local `internal/json` | полный `DefaultOptionsV1()` |
 
 `Unmarshal` намеренно не отклоняет unknown fields вне HTTP: JSONB и ответы

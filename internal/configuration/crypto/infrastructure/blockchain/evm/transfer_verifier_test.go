@@ -2,21 +2,23 @@ package evm
 
 import (
 	"errors"
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/chainconfig"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
-	"github.com/ethereum/go-ethereum/common"
-	gethtypes "github.com/ethereum/go-ethereum/core/types"
-	gethcrypto "github.com/ethereum/go-ethereum/crypto"
-	"github.com/stretchr/testify/require"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	gethtypes "github.com/ethereum/go-ethereum/core/types"
+	gethcrypto "github.com/ethereum/go-ethereum/crypto"
+	"github.com/stretchr/testify/require"
+
+	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/chainconfig"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
 func TestTransferVerificationRequiresIndependentExactFinalEVMQuorum(t *testing.T) {
@@ -31,7 +33,7 @@ func TestTransferVerificationRequiresIndependentExactFinalEVMQuorum(t *testing.T
 			tx, err := gethtypes.SignTx(gethtypes.NewTx(&gethtypes.DynamicFeeTx{ChainID: chain, Nonce: 4, To: &to, Value: big.NewInt(12), Gas: 21000, GasFeeCap: big.NewInt(100), GasTipCap: big.NewInt(1)}), gethtypes.LatestSignerForChainID(chain), key)
 			require.NoError(t, err)
 			header := &gethtypes.Header{Number: big.NewInt(100), Difficulty: big.NewInt(0), GasLimit: 30000000, Time: uint64(time.Now().Unix()), BaseFee: big.NewInt(1)}
-			event := crypto.BlockchainEvent{NetworkID: id.New(), TxHash: tx.Hash().Hex(), EventKind: crypto.EventKindNativeValue, FromAddress: from.Hex(), ToAddress: to.Hex(), Amount: types.MustRawAmount("12"), BlockNumber: 100, BlockHash: header.Hash().Hex(), Direction: crypto.TransferDirectionInternal}
+			event := crypto.BlockchainEvent{NetworkID: id.New(), TxHash: tx.Hash().Hex(), EventKind: crypto.EventKindNativeValue, DecoderVersion: crypto.TransferEvidenceSchemaV1, FromAddress: from.Hex(), ToAddress: to.Hex(), Amount: types.MustRawAmount("12"), BlockNumber: 100, BlockHash: header.Hash().Hex(), Direction: crypto.TransferDirectionInternal}
 			token := scenario == "erc20" || scenario == "duplicate_log" || scenario == "wrong_log"
 			if token {
 				event.EventKind = crypto.EventKindContractLog
@@ -182,6 +184,33 @@ func TestTransferVerificationRequiresIndependentExactFinalEVMQuorum(t *testing.T
 			default:
 				require.Error(t, err)
 			}
+		})
+	}
+}
+
+func TestTransferVerifierRejectsImplicitSchema(t *testing.T) {
+	network := testSepoliaNetwork()
+	// A pool without a runtime makes any RPC access fail the test.
+	verifier := &TransferVerifier{network: network, rpc: &RPCPool{}}
+	tests := []struct {
+		name       string
+		giveSchema int
+		giveKind   crypto.EventKind
+		want       error
+	}{
+		{"missing schema", 0, crypto.EventKindNativeValue, crypto.ErrDecoderVersionConflict},
+		{"foreign schema", crypto.TRONTransferEvidenceSchema, crypto.EventKindNativeValue, crypto.ErrDecoderVersionConflict},
+		{"missing kind", crypto.TransferEvidenceSchemaV1, "", crypto.ErrInvalidEventKind},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			event := crypto.BlockchainEvent{
+				NetworkID: network.ID, TxHash: common.HexToHash("0x01").Hex(),
+				EventKind: tt.giveKind, DecoderVersion: tt.giveSchema, Amount: types.MustRawAmount("1"),
+				FromAddress: common.HexToAddress("0x01").Hex(), ToAddress: common.HexToAddress("0x02").Hex(), BlockNumber: 100,
+			}
+			_, err := verifier.VerifyTransfer(t.Context(), event)
+			require.ErrorIs(t, err, tt.want)
 		})
 	}
 }

@@ -252,7 +252,7 @@ func (p *EventProcessor) processEventInTx(ctx context.Context, event BlockchainE
 			return err
 		}
 	}
-	eventKind := event.EffectiveEventKind()
+	eventKind := event.EventKind
 	existing, err := p.paymentRepo.FindByChainEvent(ctx, event.NetworkID, event.TxHash, string(eventKind), event.EventIndex)
 	if err != nil {
 		return fmt.Errorf("find payment by tx hash %s: %w", event.TxHash, err)

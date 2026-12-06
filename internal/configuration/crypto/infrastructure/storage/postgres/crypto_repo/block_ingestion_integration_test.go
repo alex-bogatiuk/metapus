@@ -5,7 +5,6 @@ package crypto_repo
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,25 +13,17 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/documents/crypto_payment"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 )
 
 func TestTRONBlockCaptureAtomicFenceProofAndTargetRegistration(t *testing.T) {
 	version := crypto.TRONTransferEvidenceSchema
-	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
-	require.NotEmpty(t, dsn)
-	pool, err := pgxpool.New(t.Context(), dsn)
-	require.NoError(t, err)
-	defer pool.Close()
-	ctx := tenant.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
+	ctx, pool := amlTestDatabase(t)
 	network, wallet, token := id.New(), id.New(), id.New()
-	_, err = pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,network_identifier,native_token_symbol,native_decimals) VALUES($1,$2,'TRON test',$2,'TRX',6)`, network, "T"+id.Compact(network))
+	_, err := pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,network_identifier,native_token_symbol,native_decimals) VALUES($1,$2,'TRON test',$2,'TRX',6)`, network, "T"+id.Compact(network))
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO cat_tokens(id,code,name,network_id,symbol,decimal_places,token_standard) VALUES($1,$2,'TRX',$3,'TRX',6,'native')`, token, "T"+id.Compact(token), network)
 	require.NoError(t, err)
@@ -76,15 +67,44 @@ func TestTRONBlockCaptureAtomicFenceProofAndTargetRegistration(t *testing.T) {
 	stale.Commit.Candidate.FencingToken++
 	require.ErrorIs(t, repo.CaptureBlock(ctx, stale), crypto.ErrWatcherLeaseLost)
 	var proofs, observations int
-	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_transfer_verifications WHERE network_id=$1`, network).Scan(&proofs))
-	require.Zero(t, proofs)
-	bad := event
-	bad.BlockHash = "different"
-	capture.Events = append(capture.Events, bad)
-	require.Error(t, repo.CaptureBlock(ctx, capture))
-	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_transfer_verifications WHERE network_id=$1`, network).Scan(&proofs))
-	require.Zero(t, proofs, "a later event failure must roll back earlier proof and observation")
-	capture.Events = []crypto.BlockchainEvent{event}
+	assertNoCapture := func(t *testing.T) {
+		t.Helper()
+		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_transfer_verifications WHERE network_id=$1`, network).Scan(&proofs))
+		require.Zero(t, proofs)
+		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_chain_observations WHERE network_id=$1`, network).Scan(&observations))
+		require.Zero(t, observations)
+		current, err := NewWatcherStateRepo().Get(ctx, network, "tron:solidified")
+		require.NoError(t, err)
+		require.Equal(t, baseline.BlockNumber, current.LastBlock)
+	}
+	tests := []struct {
+		name   string
+		change func(*crypto.BlockchainEvent)
+		want   error
+	}{
+		{"missing kind", func(event *crypto.BlockchainEvent) { event.EventKind = "" }, crypto.ErrInvalidEventKind},
+		{"foreign schema on unmonitored transfer", func(event *crypto.BlockchainEvent) {
+			event.EventKind = crypto.EventKindNativeValue
+			event.DecoderVersion = crypto.TransferEvidenceSchemaV1
+			event.ToAddress = "unmonitored"
+		}, crypto.ErrDecoderVersionConflict},
+		{"wrong block hash", func(event *crypto.BlockchainEvent) { event.BlockHash = "different" }, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bad := event
+			tt.change(&bad)
+			attempt := capture
+			attempt.Events = []crypto.BlockchainEvent{event, bad}
+			err := repo.CaptureBlock(ctx, attempt)
+			if tt.want == nil {
+				require.ErrorContains(t, err, "captured event/block mismatch")
+			} else {
+				require.ErrorIs(t, err, tt.want)
+			}
+			assertNoCapture(t)
+		})
+	}
 	// Expiry/restart grants a new fencing token. The old worker cannot
 	// commit a block it prefetched before the lease changed ownership.
 	_, err = pool.Exec(ctx, `UPDATE sys_chain_watcher_state SET lease_expires_at=NOW()-interval '1 second' WHERE network_id=$1 AND watcher_key='tron:solidified'`, network)
@@ -169,12 +189,9 @@ func TestTRONBlockCaptureAtomicFenceProofAndTargetRegistration(t *testing.T) {
 }
 
 func TestTRONShadowStoresAuditWithoutFinancialInboxOrEvidence(t *testing.T) {
-	pool, err := pgxpool.New(t.Context(), os.Getenv("METAPUS_TEST_DATABASE_DSN"))
-	require.NoError(t, err)
-	defer pool.Close()
-	ctx := tenant.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
+	ctx, pool := amlTestDatabase(t)
 	network, wallet := id.New(), id.New()
-	_, err = pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,network_identifier,native_token_symbol,native_decimals) VALUES($1,$2,'Shadow test',$2,'TRX',6)`, network, "S"+id.Compact(network))
+	_, err := pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,network_identifier,native_token_symbol,native_decimals) VALUES($1,$2,'Shadow test',$2,'TRX',6)`, network, "S"+id.Compact(network))
 	require.NoError(t, err)
 	repo := NewBlockIngestionRepo()
 	baseline := crypto.WatcherBlockFingerprint{BlockNumber: 10, BlockHash: fmt.Sprintf("%064x", 10), Timestamp: 1750000000000}
@@ -189,12 +206,24 @@ func TestTRONShadowStoresAuditWithoutFinancialInboxOrEvidence(t *testing.T) {
 	candidate := *state
 	candidate.LastBlock, candidate.LastTimestamp, candidate.Fingerprint = 11, event.Timestamp.UnixMilli(), event.BlockHash
 	capture := crypto.CapturedBlock{DecoderVersion: 2, Commit: crypto.WatcherBlockCommit{Candidate: candidate, ExpectedBlock: 10, ExpectedHash: baseline.BlockHash, Block: crypto.WatcherBlockFingerprint{BlockNumber: 11, BlockHash: event.BlockHash, Timestamp: candidate.LastTimestamp}}, ParentHash: baseline.BlockHash, Events: []crypto.BlockchainEvent{event}, Sources: []crypto.VerificationSource{{ProviderID: "untrusted-a"}, {ProviderID: "untrusted-b"}}, Shadow: true, Sequential: true}
+	invalid := capture
+	noSchema := event
+	noSchema.DecoderVersion = 0
+	invalid.Events = []crypto.BlockchainEvent{noSchema}
+	require.ErrorIs(t, repo.CaptureBlock(ctx, invalid), crypto.ErrDecoderVersionConflict)
+	var count int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_chain_observations WHERE network_id=$1`, network).Scan(&count))
+	require.Zero(t, count)
 	require.NoError(t, repo.CaptureBlock(ctx, capture))
 	var status, mode string
+	var sources []crypto.VerificationSource
 	var proofs int
-	require.NoError(t, pool.QueryRow(ctx, `SELECT status,payload->>'observationMode' FROM reg_crypto_chain_observations WHERE network_id=$1`, network).Scan(&status, &mode))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT status,payload->>'observationMode',payload->'comparisonSources' FROM reg_crypto_chain_observations WHERE network_id=$1`, network).Scan(&status, &mode, &sources))
 	require.Equal(t, "processed", status)
 	require.Equal(t, "shadow", mode)
+	require.Equal(t, capture.Sources, sources)
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_inbound_chain_events WHERE network_id=$1`, network).Scan(&count))
+	require.Zero(t, count)
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_transfer_verifications WHERE network_id=$1`, network).Scan(&proofs))
 	require.Zero(t, proofs)
 }

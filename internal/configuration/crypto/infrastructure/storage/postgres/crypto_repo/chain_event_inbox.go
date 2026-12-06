@@ -135,7 +135,7 @@ func (r *ChainEventInboxRepo) UpdateReviewChainState(ctx context.Context, event 
 		WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4
 		  AND match_status='needs_review' AND match_reason IN ('additional_single_payment','retired_deposit_address')
 		  AND _deleted_at IS NULL
-	`, event.NetworkID, event.TxHash, event.EffectiveEventKind(), event.EventIndex,
+	`, event.NetworkID, event.TxHash, event.EventKind, event.EventIndex,
 		event.Confirmations, string(event.Finality), canonicality)
 	if err != nil {
 		return fmt.Errorf("update held chain event: %w", err)

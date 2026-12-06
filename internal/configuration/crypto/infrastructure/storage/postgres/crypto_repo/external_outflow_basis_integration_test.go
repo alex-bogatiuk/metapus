@@ -32,11 +32,13 @@ func newOutflowFixture110(t *testing.T, family string) outflowFixture110 {
 	if family == "evm" {
 		standard = "ERC-20"
 	}
-	f.event = crypto.BlockchainEvent{NetworkID: f.network, TxHash: strings.Repeat("c", 64), EventKind: crypto.EventKindContractLog,
+	schema, err := crypto.TransferEvidenceSchemaFor(crypto.ChainFamily(family))
+	require.NoError(t, err)
+	f.event = crypto.BlockchainEvent{NetworkID: f.network, TxHash: strings.Repeat("c", 64), EventKind: crypto.EventKindContractLog, DecoderVersion: schema,
 		FromAddress: "source-" + f.wallet.String(), ToAddress: "external-destination", TokenContract: "asset-" + f.asset.String(),
 		Amount: types.MustRawAmount("42"), BlockNumber: 100, BlockHash: strings.Repeat("a", 64), Confirmations: 1, RequiredConfs: 19,
 		Direction: crypto.TransferDirectionOutgoing}
-	_, err := pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,chain_family,network_identifier,native_token_symbol,native_decimals,is_active)
+	_, err = pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,chain_family,network_identifier,native_token_symbol,native_decimals,is_active)
  VALUES($1,$1::uuid::text,'Outflow history',$2,$1::uuid::text,'N',6,FALSE)`, f.network, family)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO cat_tokens(id,code,name,network_id,contract_address,symbol,decimal_places,token_standard)

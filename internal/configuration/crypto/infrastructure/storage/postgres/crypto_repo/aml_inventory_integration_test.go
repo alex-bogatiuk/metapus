@@ -75,7 +75,8 @@ func (f amlRoutingFixture) proveAllocatedSweep(t *testing.T, request aml.Interna
 	require.NoError(t, err)
 	proof := f.proof(auth.DestinationAddress, txHash, 1)
 	proof.Event.FromAddress, proof.Event.Amount, proof.Event.Direction = auth.SourceAddress, request.Amount, crypto.TransferDirectionInternal
-	f.saveTRONAccountingProof(t, proof)
+	require.NoError(t, proof.BindTRONAccountingIdentity())
+	f.save(t, proof)
 	sweepID := id.New()
 	_, err = f.pool.Exec(f.ctx, `INSERT INTO doc_crypto_sweeps(id,token_id,hot_wallet_id,total_amount,posted,posted_version,status) VALUES($1,$2,$3,$4,TRUE,1,'broadcast')`, sweepID, request.TokenID, request.DestinationID, request.Amount)
 	require.NoError(t, err)
@@ -416,25 +417,4 @@ func TestAMLInventoryFinalFeeWakeupCannotBeLostDuringCapture(t *testing.T) {
 	var principal string
 	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT principal::text FROM reg_crypto_aml_inventory_positions WHERE wallet_id=$1`, f.input.WalletID).Scan(&principal))
 	require.Equal(t, "90", principal)
-}
-
-// saveTRONAccountingProof stores a fixture transfer as decoder-v2 TRON evidence
-// with a bound accounting identity. The paused reader registration exists only
-// while the proof is saved, so later fixture payments keep the default schema.
-func (f amlRoutingFixture) saveTRONAccountingProof(t *testing.T, proof crypto.TransferVerification) id.ID {
-	t.Helper()
-	_, err := f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version) VALUES($1,1,'checkpoint',1,'paused',2)`, proof.Event.NetworkID)
-	require.NoError(t, err)
-	proof.DecoderVersion, proof.Event.DecoderVersion = 2, 2
-	for i := range proof.Sources {
-		proof.Sources[i].DecoderVersion = 2
-		proof.Sources[i].SourceDigest = "signed-sweep"
-	}
-	require.NoError(t, proof.BindTRONAccountingIdentity())
-	proofID, _ := f.save(t, proof)
-	_, err = f.pool.Exec(f.ctx, `ALTER TABLE sys_crypto_block_ingestion DISABLE TRIGGER USER;
-		DELETE FROM sys_crypto_block_ingestion WHERE network_id='`+proof.Event.NetworkID.String()+`';
-		ALTER TABLE sys_crypto_block_ingestion ENABLE TRIGGER USER`)
-	require.NoError(t, err)
-	return proofID
 }

@@ -141,7 +141,7 @@ func TestRemediationSecondFinancialReorgCompensatesNewGeneration(t *testing.T) {
 				require.NoError(t, err)
 			}
 			p.PostedVersion = version
-			event := crypto.BlockchainEvent{BlockNumber: int64(version), BlockHash: "orphaned"}
+			event := crypto.BlockchainEvent{EventKind: crypto.EventKindNativeValue, DecoderVersion: crypto.TransferEvidenceSchemaV1, BlockNumber: int64(version), BlockHash: "orphaned"}
 			require.NoError(t, repo.RecordFinancialReorg(ctx, p, event))
 			require.NoError(t, repo.RecordFinancialReorg(ctx, p, event))
 		}
@@ -238,10 +238,12 @@ func TestRemediationUnmatchedReplayDoesNotStarveNewEvent(t *testing.T) {
 	withRemediationFixture(t, func(ctx context.Context, txm *sdktest.TxManager, f remediationFixture) {
 		q := txm.GetQuerier(ctx)
 		_, err := q.Exec(ctx, `INSERT INTO reg_crypto_inbound_chain_events
-			(id,network_id,tx_hash,event_kind,event_index,to_address,block_timestamp,match_status,match_reason)
+			(id,network_id,tx_hash,event_kind,event_index,to_address,block_timestamp,match_status,match_reason,payload)
 			SELECT gen_random_uuid_v7(),$1,'remediation-unmatched-'||$2||'-'||n,'native_value',0,$2,NOW(),
-			       'unmatched','no_allocation'
-			FROM generate_series(1,51) AS n`, f.network, f.code)
+			       'unmatched','no_allocation',
+			       jsonb_build_object('networkId',$1::uuid,'txHash','remediation-unmatched-'||$2||'-'||n,
+			           'eventKind','native_value','decoderVersion',$3::integer,'toAddress',$2::text)
+			FROM generate_series(1,51) AS n`, f.network, f.code, crypto.TransferEvidenceSchemaV1)
 		require.NoError(t, err)
 		inbox := crypto_repo.NewChainEventInboxRepo()
 		first, err := inbox.ListUnmatchedForReplay(ctx, crypto.MatchReasonNoAllocation, 50)
@@ -273,7 +275,7 @@ func TestRemediationWatcherAcknowledgesDurableObservations(t *testing.T) {
 		}))
 		event := crypto.BlockchainEvent{
 			NetworkID: f.network, TxHash: "remediation-observation-" + f.code,
-			EventKind: crypto.EventKindNativeValue, EventIndex: 0,
+			EventKind: crypto.EventKindNativeValue, EventIndex: 0, DecoderVersion: crypto.TransferEvidenceSchemaV1,
 			BlockNumber: 100, BlockHash: "canonical-a", Timestamp: time.Now().UTC(),
 		}
 		require.NoError(t, processor.Process(ctx, event))

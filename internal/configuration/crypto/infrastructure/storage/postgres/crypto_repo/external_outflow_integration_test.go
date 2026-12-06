@@ -70,16 +70,18 @@ func TestExternalOutflowCreatesOneIncidentAndFailClosedHolds(t *testing.T) {
 		}
 
 		event := crypto.BlockchainEvent{
-			NetworkID:     networkID,
-			TxHash:        "outflow-tx-" + suffix,
-			FromAddress:   fromAddress,
-			ToAddress:     "TExternalDestination" + suffix,
-			TokenContract: contractAddress,
-			Amount:        types.MustRawAmount("42000000"),
-			BlockNumber:   100,
-			Confirmations: 1,
-			RequiredConfs: 19,
-			Direction:     crypto.TransferDirectionOutgoing,
+			NetworkID:      networkID,
+			TxHash:         "outflow-tx-" + suffix,
+			FromAddress:    fromAddress,
+			ToAddress:      "TExternalDestination" + suffix,
+			TokenContract:  contractAddress,
+			EventKind:      crypto.EventKindContractLog,
+			DecoderVersion: crypto.TRONTransferEvidenceSchema,
+			Amount:         types.MustRawAmount("42000000"),
+			BlockNumber:    100,
+			Confirmations:  1,
+			RequiredConfs:  19,
+			Direction:      crypto.TransferDirectionOutgoing,
 		}
 		recorder := newIntegrationExternalOutflowRecorder(txm)
 		if err := recorder.RecordExternalOutflow(txCtx, event); err != nil {
@@ -161,7 +163,7 @@ func TestConcurrentExternalOutflowWorkflowCreatesOneAdjustmentAndSelectiveResolu
 			}
 			event := crypto.BlockchainEvent{
 				NetworkID: networkID, TxHash: id.Compact(networkID) + id.Compact(networkID),
-				EventKind: crypto.EventKindContractLog, EventIndex: 7,
+				EventKind: crypto.EventKindContractLog, EventIndex: 7, DecoderVersion: crypto.TRONTransferEvidenceSchema,
 				FromAddress: fromAddress, ToAddress: "TConcurrentOutflowDestination" + suffix,
 				TokenContract: contractAddress, Amount: types.MustRawAmount("42000000"),
 				BlockNumber: 100, BlockHash: strings.Repeat("b", 64),
@@ -169,7 +171,7 @@ func TestConcurrentExternalOutflowWorkflowCreatesOneAdjustmentAndSelectiveResolu
 				Direction: crypto.TransferDirectionOutgoing,
 			}
 			if internalV2 {
-				event.EventKind, event.DecoderVersion, event.TraceHash = crypto.EventKindInternalValue, 2, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+				event.EventKind, event.TraceHash = crypto.EventKindInternalValue, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 				index, rawIndex := int64(0), int64(9)
 				event.CallValueIndex, event.TraceIndex = &index, &rawIndex
 			}
@@ -211,7 +213,6 @@ func TestConcurrentExternalOutflowWorkflowCreatesOneAdjustmentAndSelectiveResolu
 				{ProviderID: "one", TrustGroup: "one", LatestProviderID: "one", Digest: "canonical", SourceDigest: "fixture", DecoderVersion: 2, HeadHeight: 119, HeadHash: strings.Repeat("c", 64)},
 				{ProviderID: "two", TrustGroup: "two", LatestProviderID: "two", Digest: "canonical", SourceDigest: "fixture", DecoderVersion: 2, HeadHeight: 119, HeadHash: strings.Repeat("c", 64)},
 			}}
-			proof.Event.DecoderVersion = 2
 			proof.Event.Canonicality = crypto.CanonicalityCanonical
 			proof.Event.Finality = crypto.FinalitySolidified
 			require.NoError(t, proof.BindTRONAccountingIdentity())

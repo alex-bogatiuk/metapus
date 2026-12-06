@@ -64,6 +64,10 @@ func (r *WorkerRuntimeRepo) ListFinalAMLInternalTransfers(ctx context.Context) (
 			rows.Close()
 			return nil, err
 		}
+		if err := event.ValidateEvidenceForm(); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		events = append(events, event)
 	}
 	err = rows.Err()

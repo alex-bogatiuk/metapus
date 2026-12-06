@@ -25,7 +25,7 @@ func TestCreateTopUpInvoiceLeavesBusinessReferencesForMerchant(t *testing.T) {
 	tok.ID = id.New()
 	p := &EventProcessor{invoiceSvc: newMemInvoiceRepo(), numerator: seriesNumbers(), nowFunc: time.Now}
 	invoice, err := p.createTopUpInvoice(context.Background(), w, BlockchainEvent{
-		TxHash: "chain-transaction", Amount: types.NewRawAmountFromInt64(100),
+		TxHash: "chain-transaction", EventKind: EventKindNativeValue, DecoderVersion: TRONTransferEvidenceSchema, Amount: types.NewRawAmountFromInt64(100),
 	}, tok)
 	if err != nil {
 		t.Fatal(err)
@@ -362,8 +362,9 @@ func TestBlockchainEvent_Fields(t *testing.T) {
 	ts := time.Now().UTC()
 
 	event := BlockchainEvent{
-		NetworkID:     netID,
-		TxHash:        "abc123",
+		NetworkID: netID,
+		TxHash:    "abc123",
+		EventKind: EventKindContractLog, DecoderVersion: TRONTransferEvidenceSchema,
 		FromAddress:   "TSender",
 		ToAddress:     "TReceiver",
 		TokenContract: "TContractXYZ",

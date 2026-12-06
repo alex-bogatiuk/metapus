@@ -36,7 +36,13 @@ func (d *Driver) VerifyExpectedTransfer(ctx context.Context, expected crypto.Blo
 }
 
 func (d *Driver) verifyTransfer(ctx context.Context, expected crypto.BlockchainEvent) (crypto.TransferVerification, error) {
-	if expected.NetworkID != d.network.ID || !validHash(expected.TxHash) || !expected.Amount.IsPositive() || !expected.EffectiveEventKind().Valid() {
+	if err := expected.ValidateEvidenceForm(); err != nil {
+		return crypto.TransferVerification{}, err
+	}
+	if expected.DecoderVersion != crypto.TRONTransferEvidenceSchema {
+		return crypto.TransferVerification{}, crypto.ErrDecoderVersionConflict
+	}
+	if expected.NetworkID != d.network.ID || !validHash(expected.TxHash) || !expected.Amount.IsPositive() {
 		return crypto.TransferVerification{}, crypto.ErrVerificationMismatch
 	}
 	expected.TxHash = strings.ToLower(expected.TxHash)
@@ -55,9 +61,6 @@ func (d *Driver) verifyTransfer(ctx context.Context, expected crypto.BlockchainE
 	data, sources, err := d.rpc.ReadAgreedBlock(ctx, height)
 	if err != nil {
 		return crypto.TransferVerification{}, err
-	}
-	if expected.EffectiveEventKind() == crypto.EventKindInternalValue && expected.EffectiveEvidenceSchema() != crypto.TRONTransferEvidenceSchema {
-		return crypto.TransferVerification{}, crypto.ErrDecoderVersionConflict
 	}
 	proof, found, err := d.matchVerifiedTransfer(expected, data, sources)
 	if err != nil || found {
@@ -79,8 +82,6 @@ func (d *Driver) verifyTransfer(ctx context.Context, expected crypto.BlockchainE
 	if expected.EventIndex < 0 {
 		return crypto.TransferVerification{}, crypto.ErrVerificationPending
 	}
-	expected.EventKind = expected.EffectiveEventKind()
-	expected.DecoderVersion = crypto.TRONTransferEvidenceSchema
 	expected.BlockNumber, expected.BlockHash = height, data.Block.BlockID
 	expected.Finality, expected.Canonicality = crypto.FinalitySolidified, crypto.CanonicalityOrphaned
 	expected.EventType = crypto.EventTypeReorg
@@ -98,7 +99,7 @@ func (d *Driver) matchVerifiedTransfer(expected crypto.BlockchainEvent, data com
 	}
 	var matched *crypto.TransferVerification
 	for _, event := range events {
-		if event.TxHash != expected.TxHash || event.EventKind != expected.EffectiveEventKind() || (expected.EventIndex >= 0 && event.EventIndex != expected.EventIndex) {
+		if event.TxHash != expected.TxHash || event.EventKind != expected.EventKind || (expected.EventIndex >= 0 && event.EventIndex != expected.EventIndex) {
 			continue
 		}
 		basis := expected
