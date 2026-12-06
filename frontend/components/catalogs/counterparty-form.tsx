@@ -2,21 +2,22 @@
 
 import { useId } from "react"
 import { Input } from "@/components/ui/input"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import type { UseCatalogFormReturn } from "@/hooks/useCatalogForm"
 import { useEntityFiltersMeta } from "@/hooks/useEntityFiltersMeta"
 import { counterpartyTypeSchema, legalFormSchema } from "@/lib/schemas/catalog-values"
 import type { CounterpartyFormState } from "@/lib/counterparty-form"
 import { codePlaceholder, useCatalogCode } from "@/lib/catalog-code"
 
-interface CounterpartyFormProps {
+interface CounterpartyFormProps extends Pick<UseCatalogFormReturn<CounterpartyFormState>, "fieldErrors" | "fieldProps"> {
   value: CounterpartyFormState
   onChange: (patch: Partial<CounterpartyFormState>) => void
 }
 
-export function CounterpartyForm({ value: f, onChange: update }: CounterpartyFormProps) {
+export function CounterpartyForm({ value: f, onChange: update, fieldErrors, fieldProps }: CounterpartyFormProps) {
   const fieldId = useId()
   const { fieldsMeta, loading: filtersLoading } = useEntityFiltersMeta("Counterparty")
   const typeFieldMeta = fieldsMeta.find(field => field.key === "type")
@@ -28,9 +29,10 @@ export function CounterpartyForm({ value: f, onChange: update }: CounterpartyFor
         <div className="p-6">
         <FieldGroup className="max-w-3xl gap-6">
           <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
-            <Field>
+            <Field data-invalid={!!fieldErrors.name}>
               <FieldLabel htmlFor={`${fieldId}-field-1`} className="text-xs text-muted-foreground">Наименование *</FieldLabel>
-              <Input id={`${fieldId}-field-1`} className="mt-1" value={f.name} onChange={(e) => { update({ name: e.target.value }) }} />
+              <Input id={`${fieldId}-field-1`} className="mt-1" value={f.name} {...fieldProps("name")} aria-invalid={!!fieldErrors.name} aria-describedby={fieldErrors.name ? `${fieldId}-name-error` : undefined} onChange={(e) => { update({ name: e.target.value }) }} />
+              {fieldErrors.name && <FieldError id={`${fieldId}-name-error`}>{fieldErrors.name}</FieldError>}
             </Field>
             <Field>
               <FieldLabel htmlFor={`${fieldId}-field-2`} className="text-xs text-muted-foreground">Код</FieldLabel>

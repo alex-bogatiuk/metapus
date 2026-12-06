@@ -8,14 +8,14 @@ import { AutomationRuleForm } from "@/components/settings/automation-rule-form"
 import { useCatalogForm } from "@/hooks/useCatalogForm"
 import { api } from "@/lib/api"
 import { createFormDraftKey } from "@/stores/useFormDraftStore"
-import { INITIAL_RULE_STATE, validateRule, mapRuleToCreate, type RuleFormState } from "@/lib/automation-rule-form"
+import { INITIAL_RULE_STATE, automationRuleFieldRules, mapRuleToCreate, type RuleFormState } from "@/lib/automation-rule-form"
 import type { CreateRuleRequest } from "@/types/automation"
 
 const formKey = createFormDraftKey<RuleFormState>("frontend/app/(main)/admin/automation-rules/new/page.tsx")
 
 function NewAutomationRulePageContent() {
   const router = useRouter()
-  const { f, update, handleChange, handleSave, saving, error } = useCatalogForm<RuleFormState, never, CreateRuleRequest, never>({
+  const { f, update, handleChange, handleSave, saving, error, fieldErrors, fieldProps } = useCatalogForm<RuleFormState, never, CreateRuleRequest, never>({
     draftKey: formKey,
     entityName: "Правило автоматизации",
     initialState: INITIAL_RULE_STATE,
@@ -23,7 +23,7 @@ function NewAutomationRulePageContent() {
       create: (data: CreateRuleRequest) => api.automation.rules.create(data),
     },
     listPath: "/admin/automation-rules",
-    validate: validateRule,
+    fieldRules: automationRuleFieldRules,
     mapToCreate: mapRuleToCreate,
     titleField: (s) => s.name || undefined,
   })
@@ -48,7 +48,7 @@ function NewAutomationRulePageContent() {
         <div className="bg-destructive/10 border-b border-destructive/20 px-4 py-2 text-sm text-destructive">{error}</div>
       )}
 
-      <AutomationRuleForm value={f} onChange={patch => { update(patch); handleChange() }} />
+      <AutomationRuleForm value={f} fieldErrors={fieldErrors} fieldProps={fieldProps} onChange={patch => { update(patch); handleChange() }} />
     </div>
   )
 }

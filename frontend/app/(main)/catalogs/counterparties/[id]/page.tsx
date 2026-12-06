@@ -5,7 +5,7 @@ import { CounterpartyForm } from "@/components/catalogs/counterparty-form"
 import { useCatalogForm } from "@/hooks/useCatalogForm"
 import { api } from "@/lib/api"
 import { createFormDraftKey } from "@/stores/useFormDraftStore"
-import { INITIAL_COUNTERPARTY_STATE, validateCounterparty, mapCounterpartyFromResponse, mapCounterpartyToUpdate } from "@/lib/counterparty-form"
+import { INITIAL_COUNTERPARTY_STATE, counterpartyFieldRules, mapCounterpartyFromResponse, mapCounterpartyToUpdate } from "@/lib/counterparty-form"
 import { Loader2 } from "lucide-react"
 import { useParams } from "next/navigation"
 
@@ -13,7 +13,7 @@ const formKey = createFormDraftKey<typeof INITIAL_COUNTERPARTY_STATE>("frontend/
 
 export default function EditCounterpartyPage() {
   const params = useParams<{ id: string }>()
-  const { f, update, handleChange, handleSave, saving, error, loading, deletionMark, entityLabel } = useCatalogForm({
+  const { f, update, handleChange, handleSave, saving, error, fieldErrors, fieldProps, loading, deletionMark, entityLabel } = useCatalogForm({
     draftKey: formKey,
     entityName: "Контрагент",
     entityKey: "counterparty",
@@ -23,7 +23,7 @@ export default function EditCounterpartyPage() {
       update: api.counterparties.update,
     },
     listPath: "/catalogs/counterparties",
-    validate: validateCounterparty,
+    fieldRules: counterpartyFieldRules,
     titleField: s => s.name || undefined,
     mapFromResponse: mapCounterpartyFromResponse,
     mapToUpdate: mapCounterpartyToUpdate,
@@ -70,7 +70,7 @@ export default function EditCounterpartyPage() {
         <div className="bg-destructive/10 border-b border-destructive/20 px-4 py-2 text-sm text-destructive">{error}</div>
       )}
 
-      <CounterpartyForm value={f} onChange={patch => { update(patch); handleChange() }} />
+      <CounterpartyForm value={f} fieldErrors={fieldErrors} fieldProps={fieldProps} onChange={patch => { update(patch); handleChange() }} />
     </div>
   )
 }

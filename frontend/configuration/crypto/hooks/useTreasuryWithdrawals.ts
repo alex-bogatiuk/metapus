@@ -1,5 +1,6 @@
 "use client"
 
+import { hasDocumentCapability } from "@/lib/document-capabilities"
 import { type SigningJobStatus } from "@/configuration/crypto/components/documents/treasury-withdrawals/withdrawals-table"
 import { useCompactMode } from "@/hooks/useCompactMode"
 import { useFormDraft } from "@/hooks/useFormDraft"
@@ -57,7 +58,7 @@ export function useTreasuryWithdrawals() {
   const compact = useCompactMode()
   const entityMeta = useMetadataStore((s) => s.getEntity("treasury_withdrawal"))
   const title = entityMeta?.presentation.plural ?? "Казначейские выводы"
-  const canCreateTreasuryWithdrawal = entityMeta?.capabilities?.create !== false
+  const canCreateTreasuryWithdrawal = hasDocumentCapability(entityMeta?.capabilities, "create")
   const approveActionLabel = entityMeta?.actions?.find((action) => action.key === "approve")?.label ?? "Одобрить"
   const rejectActionLabel = entityMeta?.actions?.find((action) => action.key === "reject")?.label ?? "Отклонить"
   const [activeTab, setActiveTab] = useState("withdrawals")

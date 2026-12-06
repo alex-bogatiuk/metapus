@@ -26,10 +26,6 @@ import type { FilterFieldMeta, FieldType } from "@/types/filter"
 export function reportMetaToFilterFieldsMeta(meta: ReportMeta): FilterFieldMeta[] {
     const result: FilterFieldMeta[] = []
 
-    if (!meta.availableFields || meta.availableFields.length === 0) {
-        return result
-    }
-
     // Build a map of explicit filter defs for ref endpoint hints
     const filterDefMap = new Map<string, ReportFilterDef>()
     for (const f of meta.filters) {

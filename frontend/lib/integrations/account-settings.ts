@@ -1,3 +1,4 @@
+import type { FieldRule } from "@/hooks/useFormValidation"
 import type { IntegrationProviderResponse, IntegrationCredentialProfileResponse } from "@/types/generated/http-contracts"
 
 export interface CredentialKey {
@@ -76,6 +77,44 @@ export function prepareCredentialKeys(provider: string, input: readonly Credenti
     errors.credentials = "Укажите полный набор ключей, предусмотренный профилем провайдера."
   }
   return { keys, errors }
+}
+
+interface CredentialRuleOptions {
+  providers: readonly IntegrationProviderResponse[]
+  isNew: boolean
+  replacing: boolean
+  secretDraft: { provider: string; keys: readonly CredentialKey[] }
+}
+
+export function integrationCredentialFieldRules<T extends { provider: string }>({
+  providers, isNew, replacing, secretDraft,
+}: CredentialRuleOptions): FieldRule<T>[] {
+  if (!isNew && !replacing) return []
+
+  // Rules share the prepared errors for a provider until the next render.
+  const errorsByProvider = new Map<string, Record<string, string>>()
+  const rule = (field: string): FieldRule<T> => ({
+    field,
+    trigger: "submit",
+    validate: ({ provider }) => {
+      if (!replacing && !credentialProfile(provider, providers)) return null
+      let errors = errorsByProvider.get(provider)
+      if (!errors) {
+        const input = secretDraft.provider === provider ? secretDraft.keys : emptyCredentialKeys(provider, providers)
+        errors = prepareCredentialKeys(provider, input, providers).errors
+        errorsByProvider.set(provider, errors)
+      }
+      return errors[field] ?? null
+    },
+  })
+
+  const rowCount = Math.max(1, secretDraft.keys.length, ...providers.map(p => p.credentials.fields.length))
+  const rules: FieldRule<T>[] = []
+  for (let index = 0; index < rowCount; index++) {
+    rules.push(rule(`key-name-${index}`), rule(`key-value-${index}`))
+  }
+  rules.push(rule("credentials"))
+  return rules
 }
 
 export function validQuotaTimezone(timezone: string): boolean {

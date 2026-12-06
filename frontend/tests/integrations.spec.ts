@@ -1,4 +1,4 @@
-import type { JsonObject } from "@/lib/json-value"
+import { jsonObjectSchema, type JsonObject } from "@/lib/json-value"
 import { expect, test, type Page } from "@playwright/test"
 import { commonAPIResponse, ids, installSession, json } from "./helpers"
 
@@ -158,11 +158,11 @@ test("changing purpose confirms clearing secrets and sends no duplicate account 
   await page.goto("/catalogs/integration-accounts/new")
   await chooseProvider(page, "Alchemy")
   await page.getByLabel("Наименование", { exact: true }).fill("CoinGecko для курсов")
-  await page.getByLabel("Значение ключа", { exact: true }).fill("rpc-secret-in-memory")
+  await page.getByLabel("Ключ API Alchemy", { exact: true }).fill("rpc-secret-in-memory")
   await page.getByRole("radio", { name: "Курсы валют", exact: true }).click()
   await expect(page.getByRole("alertdialog")).toContainText("Введённые ключи будут очищены")
   await page.getByRole("button", { name: "Продолжить редактирование", exact: true }).click()
-  await expect(page.getByLabel("Значение ключа", { exact: true })).toHaveValue("rpc-secret-in-memory")
+  await expect(page.getByLabel("Ключ API Alchemy", { exact: true })).toHaveValue("rpc-secret-in-memory")
   await page.getByRole("radio", { name: "Курсы валют", exact: true }).click()
   await page.getByRole("button", { name: "Очистить ключи и продолжить", exact: true }).click()
   await expect(page.getByLabel("Провайдер", { exact: true })).toContainText("Выберите провайдера")
@@ -178,7 +178,7 @@ test("changing purpose confirms clearing secrets and sends no duplicate account 
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("secret-in-memory")
 })
 
-test("saved legacy accounts retain their provider and show its purpose", async ({ page }) => {
+test("existing Telegram accounts retain their provider and show its purpose", async ({ page }) => {
   const writes = await setup(page, "telegram")
   await page.goto(`/catalogs/integration-accounts/${accountA.id}`)
   await expect(page.getByLabel("Назначение интеграции", { exact: true })).toHaveValue("Уведомления")
@@ -251,9 +251,9 @@ test("two Chainstack accounts accept separate Nile tokens and can be ordered in 
     await page.getByRole("button", { name: "Служебный код", exact: true }).click()
     await page.getByLabel("Код", { exact: true }).fill(`CHAINSTACK-NILE-0${index}`)
     await expect(page.getByText("Введите только токен", { exact: false })).toBeVisible()
-    await page.getByLabel("Имя ключа 1", { exact: true }).fill("nile")
+    await expect(page.getByLabel("Токен Ethereum Sepolia", { exact: true })).toHaveValue("")
     const secret = `chainstack-test-token-${index}`
-    await page.getByLabel("Значение ключа", { exact: true }).fill(secret)
+    await page.getByLabel("Токен TRON Nile", { exact: true }).fill(secret)
     await expect.poll(async () => page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(secret)
     await page.getByRole("button", { name: "Записать", exact: true }).click()
     await expect.poll(() => writes.length).toBe(index)
@@ -281,15 +281,15 @@ test("account key stays out of persisted drafts and is cleared after save", asyn
   const writes = await setup(page)
   await page.goto(`/catalogs/integration-accounts/${accountA.id}`)
   await expect(page.getByLabel("Наименование", { exact: true })).toHaveValue("Alchemy A")
-  await expect(page.getByLabel("Значение ключа", { exact: true })).toHaveCount(0)
-  await page.getByRole("button", { name: "Заменить ключи…", exact: true }).click()
+  await expect(page.getByLabel("Ключ API Alchemy", { exact: true })).toHaveCount(0)
+  await page.getByRole("button", { name: "Заменить ключ…", exact: true }).click()
   const secret = "only-in-request-not-in-browser-storage"
-  await page.getByLabel("Значение ключа", { exact: true }).fill(secret)
+  await page.getByLabel("Ключ API Alchemy", { exact: true }).fill(secret)
   await expect.poll(async () => page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(secret)
   await page.getByRole("button", { name: "Записать", exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0]).toMatchObject({ credentials: { keys: [{ name: "default", value: secret }] }, version: 1 })
-  await expect(page.getByLabel("Значение ключа", { exact: true })).toHaveCount(0)
+  await expect(page.getByLabel("Ключ API Alchemy", { exact: true })).toHaveCount(0)
   await page.getByLabel("Наименование", { exact: true }).fill("Alchemy A renamed")
   await page.getByRole("button", { name: "Записать", exact: true }).click()
   await expect.poll(() => writes.length).toBe(2)
@@ -395,8 +395,8 @@ test("key deletion is explicit, reversible before save, and sends an empty set o
 test("cancelling replacement preserves metadata edits and back navigation guards the draft", async ({ page }) => {
   const writes = await setup(page)
   await page.goto(`/catalogs/integration-accounts/${accountA.id}`)
-  await page.getByRole("button", { name: "Заменить ключи…", exact: true }).click()
-  await page.getByLabel("Значение ключа", { exact: true }).fill("unsaved-test-token")
+  await page.getByRole("button", { name: "Заменить ключ…", exact: true }).click()
+  await page.getByLabel("Ключ API Alchemy", { exact: true }).fill("unsaved-test-token")
   await page.getByLabel("Наименование", { exact: true }).fill("Unsaved name")
   await page.getByRole("button", { name: "Отменить замену", exact: true }).click()
   await expect(page.getByRole("button", { name: "Записать", exact: true })).toBeEnabled()
@@ -419,8 +419,8 @@ test("failed save keeps secret inputs for retry and never persists them", async 
     return route.fallback()
   })
   await page.goto(`/catalogs/integration-accounts/${accountA.id}`)
-  await page.getByRole("button", { name: "Заменить ключи…", exact: true }).click()
-  const input = page.getByLabel("Значение ключа", { exact: true })
+  await page.getByRole("button", { name: "Заменить ключ…", exact: true }).click()
+  const input = page.getByLabel("Ключ API Alchemy", { exact: true })
   await input.fill("retry-test-token")
   await page.getByRole("button", { name: "Записать", exact: true }).click()
   await expect(page.getByRole("alert").filter({ hasText: "Запись изменена другим пользователем" })).toBeVisible()
@@ -522,4 +522,199 @@ test("dRPC renewal requires a new date and sends one atomic update", async ({ pa
   await expect(page.getByText("Ключи сохранены", { exact: true })).toBeVisible()
   await expect(page.getByLabel("Ключ dRPC", { exact: true })).toHaveCount(0)
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("renewed-secret")
+})
+
+test("replacing a saved key validates the specific input and blocks the write until corrected", async ({ page }) => {
+  const writes = await setup(page)
+  await page.goto(`/catalogs/integration-accounts/${accountA.id}`)
+  await page.getByRole("button", { name: "Заменить ключ…", exact: true }).click()
+  const key = page.getByLabel("Ключ API Alchemy", { exact: true })
+  const save = page.getByRole("button", { name: "Записать", exact: true })
+  const invalid = "https://unsupported.example/key-kept-only-in-memory"
+  await key.fill(invalid)
+  await save.click()
+  await expect(key).toBeFocused()
+  await expect(key).toHaveAccessibleDescription(/Введите ключ допустимого формата/)
+  expect(writes).toEqual([])
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(invalid)
+
+  const replacement = "replacement-key-only-in-request"
+  await key.fill(replacement)
+  await save.click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0]).toMatchObject({ credentials: { keys: [{ name: "default", value: replacement }] }, version: 1 })
+  await expect(key).toHaveCount(0)
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(replacement)
+})
+
+for (const form of ["accounts", "pools"] as const) {
+  test(`integration ${form} block writes while the provider registry is unavailable and save after retry`, async ({ page }) => {
+    const writes = await setup(page)
+    let available = false
+    await page.route("**/api/v1/system/integrations/providers", route => available
+      ? route.fallback()
+      : json(route, { code: "INTERNAL_ERROR", message: "Unavailable" }, 500))
+    await page.goto(`/catalogs/integration-${form}/new`)
+    const save = page.getByRole("button", { name: "Записать", exact: true })
+    await expect(page.getByText("Не удалось загрузить провайдеров", { exact: false })).toBeVisible()
+    await expect(save).toBeDisabled()
+    await page.keyboard.press("Control+s")
+    expect(writes).toEqual([])
+
+    available = true
+    await page.getByRole("button", { name: "Повторить загрузку", exact: true }).click()
+    await chooseProvider(page, "Alchemy")
+    const name = page.getByLabel("Наименование", { exact: true })
+    await name.focus()
+    await name.press("Tab")
+    await expect(name).toHaveAccessibleDescription(/Укажите наименование/)
+    await name.fill("После восстановления")
+    if (form === "accounts") {
+      await page.getByLabel("Ключ API Alchemy", { exact: true }).fill("valid-test-key")
+    } else {
+      await save.click()
+      const accountPicker = page.getByRole("combobox", { name: "Добавить аккаунт", exact: true })
+      await expect(accountPicker).toBeFocused()
+      await expect(accountPicker).toHaveAccessibleDescription("Добавьте аккаунты или отключите пул")
+      expect(writes).toEqual([])
+      await accountPicker.click()
+      await page.getByRole("option", { name: accountA.name, exact: true }).click()
+    }
+    await save.click()
+    await expect.poll(() => writes.length).toBe(1)
+    expect(writes[0]).toMatchObject({ provider: "alchemy", name: "После восстановления" })
+  })
+}
+
+const counterparty = {
+  id: ids.merchant, code: "PARTNER", version: 1, deletionMark: false, isFolder: false,
+  name: "Контрагент", type: "supplier", legalForm: "company", fullName: null, inn: null,
+}
+
+test("counterparty validation shows the name error on blur and focuses it on submit", async ({ page }) => {
+  await installSession(page)
+  const writes: JsonObject[] = []
+  await page.route("**/api/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname
+    const common = commonAPIResponse(path)
+    if (common !== undefined) return json(route, common)
+    if (path === "/api/v1/catalog/counterparties" && route.request().method() === "POST") {
+      const body = jsonObjectSchema.parse(route.request().postDataJSON())
+      writes.push(body)
+      return json(route, { ...counterparty, name: body.name })
+    }
+    if (path === "/api/v1/catalog/counterparties") return json(route, { items: [], hasMore: false, hasPrev: false, totalCount: 0 })
+    return json(route, [])
+  })
+  await page.goto("/catalogs/counterparties/new")
+  const name = page.getByRole("textbox", { name: /Наименование \*/ })
+  const save = page.getByRole("button", { name: "Записать и закрыть", exact: true })
+  await name.fill(" ")
+  await name.press("Tab")
+  await expect(name).toHaveAccessibleDescription("Укажите наименование")
+  await save.click()
+  await expect(name).toBeFocused()
+  expect(writes).toEqual([])
+  await name.fill("Новый поставщик")
+  await name.press("Tab")
+  await expect(name).not.toHaveAccessibleDescription("Укажите наименование")
+  await save.click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0]).toMatchObject({ name: "Новый поставщик" })
+  await expect(page).toHaveURL(url => url.pathname === "/catalogs/counterparties")
+})
+
+test("automation validation focuses the name and the subscriber list before allowing a save", async ({ page }) => {
+  await installSession(page)
+  const writes: JsonObject[] = []
+  await page.route("**/api/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === "/api/v1/auth/me/permissions") return json(route, { items: ["system:admin"] })
+    const common = commonAPIResponse(path)
+    if (common !== undefined) return json(route, common)
+    if (path === "/api/v1/system/automation-channels") return json(route, [{
+      id: ids.wallet, name: "Канал", accountId: ids.user, destination: {}, isActive: true, deletionMark: false,
+      version: 1, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ruleCount: 0,
+    }])
+    if (path === "/api/v1/system/automation-rules" && route.request().method() === "POST") {
+      writes.push(jsonObjectSchema.parse(route.request().postDataJSON()))
+      return json(route, { id: ids.merchant })
+    }
+    if (path === "/api/v1/auth/roles") return json(route, { items: [], total: 0 })
+    return json(route, [])
+  })
+  await page.goto("/admin/automation-rules/new")
+  const name = page.getByRole("textbox", { name: /Наименование \*/ })
+  const save = page.getByRole("button", { name: "Записать и закрыть", exact: true })
+  await name.focus()
+  await name.press("Tab")
+  await expect(name).toHaveAccessibleDescription("Укажите наименование")
+  await save.click()
+  await expect(name).toBeFocused()
+  expect(writes).toEqual([])
+  await name.fill("Новое правило")
+  await save.click()
+  const addSubscriber = page.locator('[data-field="subscribers"]').getByRole("button", { name: "Добавить", exact: true })
+  await expect(addSubscriber).toBeFocused()
+  await expect(page.locator('[data-field="subscribers"]')).toContainText("Добавьте хотя бы одного подписчика")
+  expect(writes).toEqual([])
+  await addSubscriber.click()
+  await save.click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0]).toMatchObject({ name: "Новое правило", subscribers: [{ subscriberType: "channel", channelId: ids.wallet }] })
+  await expect(page).toHaveURL(url => url.pathname === "/admin/automation-rules")
+})
+
+test("returning to an account draft restores its name and leaves the key empty", async ({ page }) => {
+  const writes = await setup(page)
+  const listPath = "/catalogs/integration-accounts"
+  const newPath = `${listPath}/new`
+  await page.goto(listPath)
+  await page.getByRole("link", { name: "Создать", exact: true }).click()
+  await expect(page).toHaveURL(newPath)
+  await chooseProvider(page, "Alchemy")
+
+  const name = page.getByLabel("Наименование", { exact: true })
+  const key = page.getByLabel("Ключ API Alchemy", { exact: true })
+  const secret = `tab-draft-test-${crypto.randomUUID()}`
+  await name.fill("Аккаунт из черновика")
+  await key.fill(secret)
+  await expect(key).toHaveValue(secret)
+
+  await page.locator(`[data-tab-id="${listPath}"]`).click()
+  await expect(page).toHaveURL(listPath)
+  await page.locator(`[data-tab-id="${newPath}"]`).click()
+  await expect(page).toHaveURL(newPath)
+  await expect(name).toHaveValue("Аккаунт из черновика")
+  await expect(key).toHaveValue("")
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(secret)
+  expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toContain(secret)
+  expect(writes).toEqual([])
+})
+
+test("switching from a monthly provider clears the hidden reset-day validation", async ({ page }) => {
+  const writes = await setup(page)
+  await page.goto("/catalogs/integration-accounts/new")
+  await chooseProvider(page, "Alchemy")
+  await page.getByLabel("Наименование", { exact: true }).fill("Резервный RPC")
+  const day = page.getByLabel("День обновления квоты", { exact: true })
+  const save = page.getByRole("button", { name: "Записать", exact: true })
+  await day.fill("")
+  await day.press("Tab")
+  await expect(day).toHaveAccessibleDescription("Укажите целое число от 1 до 31.")
+  await save.click()
+  expect(writes).toEqual([])
+
+  await page.getByLabel("Провайдер", { exact: true }).click()
+  await page.getByRole("option", { name: "dRPC", exact: true }).click()
+  await expect(day).toHaveCount(0)
+  await page.getByLabel("Ключ dRPC", { exact: true }).fill("valid-manual-quota-test-key")
+  await page.getByLabel("Действует до (UTC)", { exact: true }).fill("2099-12-15T00:00")
+  await save.click()
+
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0]).toMatchObject({
+    provider: "drpc", name: "Резервный RPC", resetDay: 1, credentialsExpiresAt: "2099-12-15T00:00:00.000Z",
+  })
+  await expect(page).toHaveURL(`/catalogs/integration-accounts/${accountA.id}`)
 })

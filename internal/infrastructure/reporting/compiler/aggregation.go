@@ -2,9 +2,10 @@ package compiler
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
-	"strings"
 )
 
 type queryGrouping struct {
@@ -55,6 +56,11 @@ func (g *queryGrouping) add(expr string) {
 }
 
 func (g *queryGrouping) expression(path string, selectAlias bool) (string, error) {
+	if root, _, nested := strings.Cut(path, "."); selectAlias && nested {
+		if field := g.resolver.dataset.FindField(root); field != nil && field.FilterOnly {
+			return "", fmt.Errorf("filter parameter is not selectable")
+		}
+	}
 	expr, alias, err := g.resolver.resolvePath(path, true)
 	if err != nil {
 		return "", err

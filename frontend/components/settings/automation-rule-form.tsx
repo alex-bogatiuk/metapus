@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react"
 import dynamic from "next/dynamic"
 import { Input } from "@/components/ui/input"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { SubscriberList } from "@/components/settings/subscriber-list"
 import { ScheduleButton } from "@/components/settings/schedule-configurator"
 import { useMetadataStore } from "@/stores/useMetadataStore"
+import type { UseCatalogFormReturn } from "@/hooks/useCatalogForm"
 import { useCelCompletions } from "@/hooks/useCelCompletions"
 import { api } from "@/lib/api"
 import { getSessionGeneration, onScopeReset, isCurrentSession } from "@/lib/auth-scope"
@@ -36,12 +37,12 @@ interface Resources {
   error: string | null
 }
 
-interface AutomationRuleFormProps {
+interface AutomationRuleFormProps extends Pick<UseCatalogFormReturn<RuleFormState>, "fieldErrors" | "fieldProps"> {
   value: RuleFormState
   onChange: (patch: Partial<RuleFormState>) => void
 }
 
-export function AutomationRuleForm({ value: f, onChange: update }: AutomationRuleFormProps) {
+export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fieldProps }: AutomationRuleFormProps) {
   const fieldId = useId()
   const generation = useSyncExternalStore(onScopeReset, getSessionGeneration, () => 0)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -79,6 +80,14 @@ export function AutomationRuleForm({ value: f, onChange: update }: AutomationRul
   const handleCronChange = (cronExpression: string) => update({ cronExpression })
   const handleSubscribersChange = (subscribers: SubscriberFormEntry[]) => update({ subscribers })
 
+  const validationProps = (field: string) => ({
+    ...fieldProps(field),
+    "aria-invalid": !!fieldErrors[field],
+    "aria-describedby": fieldErrors[field] ? `${fieldId}-${field}-error` : undefined,
+  })
+  const fieldError = (field: string) => fieldErrors[field] &&
+    <FieldError id={`${fieldId}-${field}-error`}>{fieldErrors[field]}</FieldError>
+
   return (
       <ScrollArea className="flex-1">
         <FieldGroup className="p-6 max-w-5xl gap-6">
@@ -91,14 +100,15 @@ export function AutomationRuleForm({ value: f, onChange: update }: AutomationRul
           {!current && <p role="status" className="text-sm text-muted-foreground">Загрузка каналов и отчётов…</p>}
           {/* ── Header: Name + Active ────────────────────────────────── */}
           <div className="flex items-center justify-between gap-4">
-            <Field className="flex-1">
+            <Field className="flex-1" data-invalid={!!fieldErrors.name}>
               <FieldLabel htmlFor={`${fieldId}-field-1`} className="text-xs text-muted-foreground">Наименование *</FieldLabel>
-              <Input id={`${fieldId}-field-1`}
+              <Input id={`${fieldId}-field-1`} {...validationProps("name")}
                 className="mt-1"
                 value={f.name}
                 placeholder="Например: Крупное поступление → Telegram"
                 onChange={(e) => { update({ name: e.target.value }) }}
               />
+              {fieldError("name")}
             </Field>
             <div className="flex items-center gap-2 pt-4">
               <Switch id={`${fieldId}-active`} checked={f.isActive} onCheckedChange={(v) => { update({ isActive: v }) }} />
@@ -133,41 +143,44 @@ export function AutomationRuleForm({ value: f, onChange: update }: AutomationRul
 
               {/* Event type — for entity_event */}
               {f.triggerType === "entity_event" && (
-                <Field>
+                <Field data-invalid={!!fieldErrors.eventType}>
                   <FieldLabel htmlFor={`${fieldId}-field-3`} className="text-xs text-muted-foreground">Событие *</FieldLabel>
                   <Select value={f.eventType} onValueChange={(v) => { update({ eventType: v }) }}>
-                    <SelectTrigger id={`${fieldId}-field-3`} className="mt-1"><SelectValue placeholder="Выберите событие" /></SelectTrigger>
+                    <SelectTrigger id={`${fieldId}-field-3`} {...validationProps("eventType")} className="mt-1"><SelectValue placeholder="Выберите событие" /></SelectTrigger>
                     <SelectContent><SelectGroup>
                       {ENTITY_EVENT_ACTIONS.map((a) => (
                         <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>
                       ))}
                     </SelectGroup></SelectContent>
                   </Select>
+                  {fieldError("eventType")}
                 </Field>
               )}
 
               {/* Free-text event — for business_event */}
               {f.triggerType === "business_event" && (
-                <Field>
+                <Field data-invalid={!!fieldErrors.eventType}>
                   <FieldLabel htmlFor={`${fieldId}-field-4`} className="text-xs text-muted-foreground">Тип события *</FieldLabel>
-                  <Input id={`${fieldId}-field-4`}
+                  <Input id={`${fieldId}-field-4`} {...validationProps("eventType")}
                     className="mt-1"
                     placeholder="business.currency_rates_loaded"
                     value={f.eventType}
                     onChange={(e) => { update({ eventType: e.target.value }) }}
                   />
+                  {fieldError("eventType")}
                 </Field>
               )}
 
               {/* Schedule configurator — for scheduled trigger */}
               {f.triggerType === "scheduled" && (
-                <Field aria-labelledby={`${fieldId}-field-5`}>
+                <Field aria-labelledby={`${fieldId}-field-5`} {...validationProps("cronExpression")} data-invalid={!!fieldErrors.cronExpression}>
                   <FieldLabel id={`${fieldId}-field-5`} className="text-xs text-muted-foreground">Расписание *</FieldLabel>
                   <ScheduleButton
                     value={f.cronExpression}
                     onChange={handleCronChange}
                     className="w-full mt-1"
                   />
+                  {fieldError("cronExpression")}
                 </Field>
               )}
             </div>
@@ -203,10 +216,10 @@ export function AutomationRuleForm({ value: f, onChange: update }: AutomationRul
             <h3 className="text-sm font-semibold">Действие</h3>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <Field>
+              <Field data-invalid={!!fieldErrors.reactionType}>
                 <FieldLabel htmlFor={`${fieldId}-field-7`} className="text-xs text-muted-foreground">Тип действия *</FieldLabel>
                 <Select value={f.reactionType} onValueChange={(v) => { update({ reactionType: v as RuleFormState["reactionType"] }) }}>
-                  <SelectTrigger id={`${fieldId}-field-7`} className="mt-1"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id={`${fieldId}-field-7`} {...validationProps("reactionType")} className="mt-1"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectGroup>
                     <SelectItem value="notify" description="UI уведомления + внешние каналы">Уведомление</SelectItem>
                     <SelectItem value="webhook_call" description="HTTP POST/PUT/GET">Webhook API</SelectItem>
@@ -218,6 +231,7 @@ export function AutomationRuleForm({ value: f, onChange: update }: AutomationRul
                     </SelectItem>
                   </SelectGroup></SelectContent>
                 </Select>
+                {fieldError("reactionType")}
               </Field>
 
               {/* Severity selector — shown for notify reaction type */}
@@ -250,12 +264,15 @@ export function AutomationRuleForm({ value: f, onChange: update }: AutomationRul
             </div>
 
             {/* Subscribers */}
-            <SubscriberList
-              subscribers={f.subscribers}
-              channels={channels}
-              reactionType={f.reactionType}
-              onChange={handleSubscribersChange}
-            />
+            <Field {...validationProps("subscribers")} data-invalid={!!fieldErrors.subscribers}>
+              <SubscriberList
+                subscribers={f.subscribers}
+                channels={channels}
+                reactionType={f.reactionType}
+                onChange={handleSubscribersChange}
+              />
+              {fieldError("subscribers")}
+            </Field>
 
             {/* Report Config — shown for generate_report reaction */}
             {f.reactionType === "generate_report" && (
@@ -269,16 +286,17 @@ export function AutomationRuleForm({ value: f, onChange: update }: AutomationRul
 
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   {/* Dataset selector */}
-                  <Field>
+                  <Field data-invalid={!!fieldErrors.reportDatasetKey}>
                     <FieldLabel htmlFor={`${fieldId}-field-9`} className="text-xs text-muted-foreground">Набор данных *</FieldLabel>
                     <Select value={f.reportDatasetKey} onValueChange={(v) => { update({ reportDatasetKey: v }) }}>
-                      <SelectTrigger id={`${fieldId}-field-9`} className="mt-1"><SelectValue placeholder="Выберите отчёт" /></SelectTrigger>
+                      <SelectTrigger id={`${fieldId}-field-9`} {...validationProps("reportDatasetKey")} className="mt-1"><SelectValue placeholder="Выберите отчёт" /></SelectTrigger>
                       <SelectContent><SelectGroup>
                         {datasets.map(ds => (
                           <SelectItem key={ds.key} value={ds.key}>{ds.name}</SelectItem>
                         ))}
                       </SelectGroup></SelectContent>
                     </Select>
+                    {fieldError("reportDatasetKey")}
                   </Field>
 
                   {/* Period type */}
@@ -296,15 +314,16 @@ export function AutomationRuleForm({ value: f, onChange: update }: AutomationRul
 
                   {/* Custom days — shown only for custom_days period */}
                   {f.reportPeriodType === "custom_days" && (
-                    <Field>
+                    <Field data-invalid={!!fieldErrors.reportCustomDays}>
                       <FieldLabel htmlFor={`${fieldId}-field-11`} className="text-xs text-muted-foreground">Количество дней *</FieldLabel>
-                      <Input id={`${fieldId}-field-11`}
+                      <Input id={`${fieldId}-field-11`} {...validationProps("reportCustomDays")}
                         type="number"
                         className="mt-1"
                         min={1}
                         value={f.reportCustomDays}
                         onChange={(e) => { update({ reportCustomDays: Number(e.target.value) }) }}
                       />
+                      {fieldError("reportCustomDays")}
                     </Field>
                   )}
 

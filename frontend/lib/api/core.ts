@@ -414,7 +414,6 @@ export interface DocumentApi<TRes, TCreate, TUpdate> extends CatalogApi<TRes, TC
     getRelatedDocuments: (id: string) => Promise<import("@/types/common").RelatedDocumentsResponse>
     getMovements: (id: string) => Promise<import("@/types/common").DocumentMovementsResponse>
     batchAction: (ids: string[], action: import("@/types/common").BatchActionType) => Promise<import("@/types/common").BatchActionResponse>
-    batchActionByFilter: (req: import("@/types/common").BatchActionByFilterRequest) => Promise<import("@/types/common").BatchActionResponse>
     listPrintForms: () => Promise<import("@/types/print").PrintFormSummary[]>
     _basePath: string
 }
@@ -437,11 +436,6 @@ export function createDocumentApi<TRes, TCreate, TUpdate>(basePath: string): Doc
             apiFetch<import("@/types/common").BatchActionResponse>(`${basePath}/batch-action`, {
                 method: "POST",
                 body: JSON.stringify({ ids, action }),
-            }),
-        batchActionByFilter: (req: import("@/types/common").BatchActionByFilterRequest) =>
-            apiFetch<import("@/types/common").BatchActionResponse>(`${basePath}/batch-action-by-filter`, {
-                method: "POST",
-                body: JSON.stringify(req),
             }),
         listPrintForms: () =>
             apiFetch<import("@/types/print").PrintFormSummary[]>(`${basePath}/print-forms`),

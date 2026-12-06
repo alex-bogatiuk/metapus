@@ -26,7 +26,7 @@ type ReportMeta struct {
 	// AvailableFields is the auto-discovery tree of selectable fields.
 	// Built by compiler.BuildFieldTree() from Dataset + metadata.Registry.
 	// Root nodes are dataset fields; children are referenced entity attributes.
-	AvailableFields []FieldTreeNode `json:"availableFields,omitempty"`
+	AvailableFields []FieldTreeNode `json:"availableFields"`
 }
 
 // FieldTreeNode describes a node in the field selection tree for the Report Builder UI.

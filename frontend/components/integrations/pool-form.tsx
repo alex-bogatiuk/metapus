@@ -9,6 +9,7 @@ import { useCatalogForm } from "@/hooks/useCatalogForm"
 import { usePermissions } from "@/hooks/use-permissions"
 import { createFormDraftKey } from "@/stores/useFormDraftStore"
 import { integrationAccounts, integrationPools, integrationRuntime } from "@/lib/api/integrations"
+import { integrationPoolFieldRules } from "@/lib/integrations/pool-form-rules"
 import type { EntityFormProps } from "@/lib/entity-registry"
 import type * as Wire from "@/types/generated/http-contracts"
 import { FormToolbar } from "@/components/shared/form-toolbar"
@@ -41,7 +42,7 @@ export default function IntegrationPoolForm({ id, entityName }: EntityFormProps)
     listPath: "/catalogs/integration-pools", mapToCreate: s => ({code:s.code,name:s.name,provider:s.provider,isActive:s.isActive,accountIds:s.accountIds}), mapToUpdate: s => ({ code: s.code, name: s.name, provider: s.provider, isActive: s.isActive, accountIds: s.accountIds, version: s.version }),
     mapFromResponse: r => ({ code: r.code, name: r.name, kind: "", provider: r.provider, isActive: r.isActive, accountIds: r.accountIds, version: r.version }),
     getVersion: r => r.version, getDeletionMark: r => r.deletionMark, titleField: s => s.name,
-    validate: s => !registry.data ? "Не удалось загрузить провайдеров." : !registry.providers.some(p => p.id === s.provider && (id || p.canCreate)) ? "Выберите назначение и провайдера." : !s.name.trim() ? "Укажите наименование" : s.isActive && !s.accountIds.length ? "Добавьте аккаунты или отключите пул" : null,
+    fieldRules: integrationPoolFieldRules(registry.providers, !id || id === "new"),
   })
   const definition = registry.providers.find(p => p.id === form.f.provider)
   const kind = form.f.kind || definition?.kinds[0] || ""
@@ -58,21 +59,28 @@ export default function IntegrationPoolForm({ id, entityName }: EntityFormProps)
     try { await integrationRuntime.command(id, { action, reason, expectedVersion: runtime.data.selectionVersion }); await runtime.mutate(); setReason(""); toast.success("Состояние пула обновлено") } catch (e) { toast.error(e instanceof Error ? e.message : "Не удалось выполнить команду"); await runtime.mutate() } finally { setBusy(false) }
   }
   const test = async () => { if (!id) return; setBusy(true); try { const result = await integrationRuntime.test(id); if (result.ready) toast.success(result.message); else toast.error(result.message); await runtime.mutate() } catch (e) { toast.error(e instanceof Error ? e.message : "Не удалось проверить подключение") } finally { setBusy(false) } }
+  const saveDisabled = form.saving || !canWrite || !registry.data || !!registry.error
+  const save = (andClose: boolean) => { if (!saveDisabled) void form.handleSave(andClose) }
+
   if (form.loading || registry.isLoading) return <Skeleton className="h-48" />
   const options = accounts.data?.items ?? []
   return <div className="flex h-full min-h-0 flex-col overflow-hidden">
-    <FormToolbar title={form.formTitle} backHref="/catalogs/integration-pools" backTargetId={id && id !== "new" ? id : undefined} primaryAction={{ label: "Записать", onClick: () => void form.handleSave(false), disabled: form.saving || !canWrite || !registry.data }} secondaryActions={[{ label: "Записать и закрыть", onClick: () => void form.handleSave(true), disabled: form.saving || !canWrite || !registry.data }]} />
+    <FormToolbar title={form.formTitle} backHref="/catalogs/integration-pools" backTargetId={id && id !== "new" ? id : undefined} primaryAction={{ label: "Записать", onClick: () => save(false), disabled: saveDisabled }} secondaryActions={[{ label: "Записать и закрыть", onClick: () => save(true), disabled: saveDisabled }]} />
     <ScrollArea className="min-h-0 flex-1">
     <div className="max-w-4xl p-6"><FieldGroup>
       {registry.error && <Field><FieldError>Не удалось загрузить провайдеров.</FieldError><Button variant="outline" onClick={() => void registry.mutate()}>Повторить загрузку</Button></Field>}
       {form.error && <FieldError>{form.error}</FieldError>}
-      <FieldSet disabled={!canWrite || form.saving || !registry.data}><FieldLegend>Пул аккаунтов</FieldLegend><FieldGroup>
-        <IntegrationProviderFields prefix="pool" kinds={registry.kinds} providers={registry.providers} kind={kind} provider={form.f.provider} locked={form.isEditMode} onKindChange={nextKind => changeSelection({ kind: nextKind, provider: definition?.canCreate && definition.kinds.includes(nextKind) ? form.f.provider : "" })} onProviderChange={provider => changeSelection({ kind, provider })} />
+      <FieldSet disabled={saveDisabled}><FieldLegend>Пул аккаунтов</FieldLegend><FieldGroup>
+        <IntegrationProviderFields prefix="pool" kinds={registry.kinds} providers={registry.providers} kind={kind} provider={form.f.provider} locked={form.isEditMode} fieldProps={form.fieldProps} error={form.fieldErrors.provider} kindError={form.fieldErrors.kind} onKindChange={nextKind => changeSelection({ kind: nextKind, provider: definition?.canCreate && definition.kinds.includes(nextKind) ? form.f.provider : "" })} onProviderChange={provider => changeSelection({ kind, provider })} />
         {form.f.provider && <>
-        <Field><FieldLabel htmlFor="pool-name">Наименование</FieldLabel><Input id="pool-name" value={form.f.name} onChange={e => change({ name: e.target.value })} /></Field>
+        <Field data-invalid={!!form.fieldErrors.name}>
+          <FieldLabel htmlFor="pool-name">Наименование</FieldLabel>
+          <Input id="pool-name" value={form.f.name} {...form.fieldProps("name")} aria-invalid={!!form.fieldErrors.name} aria-describedby={form.fieldErrors.name ? "pool-name-error" : undefined} onChange={e => change({ name: e.target.value })} />
+          {form.fieldErrors.name && <FieldError id="pool-name-error">{form.fieldErrors.name}</FieldError>}
+        </Field>
         <Field><FieldLabel htmlFor="pool-code">Код</FieldLabel><Input id="pool-code" value={form.f.code} onChange={e => change({ code: e.target.value })} /></Field>
         <Field orientation="horizontal"><Switch id="pool-active" checked={form.f.isActive} onCheckedChange={isActive => change({ isActive })} /><FieldLabel htmlFor="pool-active">Активен</FieldLabel></Field>
-        <Field><FieldLabel>Добавить аккаунт</FieldLabel><Select value="" onValueChange={uid => change({ accountIds: [...form.f.accountIds, uid] })}><SelectTrigger aria-label="Добавить аккаунт"><SelectValue placeholder="Выберите аккаунт провайдера" /></SelectTrigger><SelectContent><SelectGroup>{options.filter(a => a.provider === form.f.provider && !form.f.accountIds.includes(a.id)).map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectGroup></SelectContent></Select><FieldDescription>Выбранный аккаунт используется до исчерпания квоты. Затем берётся следующий по списку.</FieldDescription></Field>
+        <Field data-invalid={!!form.fieldErrors.accountIds}><FieldLabel htmlFor="pool-account">Добавить аккаунт</FieldLabel><Select value="" onValueChange={uid => change({ accountIds: [...form.f.accountIds, uid] })}><SelectTrigger id="pool-account" {...form.fieldProps("accountIds")} aria-invalid={!!form.fieldErrors.accountIds} aria-describedby={form.fieldErrors.accountIds ? "pool-accounts-error" : "pool-accounts-help"}><SelectValue placeholder="Выберите аккаунт провайдера" /></SelectTrigger><SelectContent><SelectGroup>{options.filter(a => a.provider === form.f.provider && !form.f.accountIds.includes(a.id)).map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectGroup></SelectContent></Select><FieldDescription id="pool-accounts-help">Выбранный аккаунт используется до исчерпания квоты. Затем берётся следующий по списку.</FieldDescription>{form.fieldErrors.accountIds && <FieldError id="pool-accounts-error">{form.fieldErrors.accountIds}</FieldError>}</Field>
         <Table><TableHeader><TableRow><TableHead>Порядок</TableHead><TableHead>Аккаунт</TableHead><TableHead>Действия</TableHead></TableRow></TableHeader><TableBody>{form.f.accountIds.map((uid, index) => <TableRow key={uid}><TableCell>{index + 1}</TableCell><TableCell>{options.find(a => a.id === uid)?.name ?? uid}</TableCell><TableCell><div className="flex gap-2"><Button variant="outline" size="sm" disabled={index === 0} onClick={() => move(index, -1)} aria-label="Переместить выше">Выше</Button><Button variant="outline" size="sm" disabled={index === form.f.accountIds.length - 1} onClick={() => move(index, 1)} aria-label="Переместить ниже">Ниже</Button><Button variant="outline" size="sm" onClick={() => change({ accountIds: form.f.accountIds.filter(v => v !== uid) })}>Убрать</Button></div></TableCell></TableRow>)}</TableBody></Table>
         </>}
       </FieldGroup></FieldSet>

@@ -1,3 +1,4 @@
+import type { FieldRule } from "@/hooks/useFormValidation"
 import type { CounterpartyType, LegalForm, CounterpartyResponse, CreateCounterpartyRequest, UpdateCounterpartyRequest } from "@/types/catalog"
 import { counterpartyTypeSchema, legalFormSchema } from "@/lib/schemas/catalog-values"
 
@@ -49,4 +50,6 @@ export function mapCounterpartyToUpdate(value: CounterpartyFormState): UpdateCou
   return { ...mapCounterpartyToCreate(value), code: value.code, version: value.version }
 }
 
-export const validateCounterparty = (value: CounterpartyFormState): string | null => value.name.trim() ? null : "Укажите наименование"
+export const counterpartyFieldRules: FieldRule<CounterpartyFormState>[] = [
+  { field: "name", validate: value => value.name.trim() ? null : "Укажите наименование" },
+]

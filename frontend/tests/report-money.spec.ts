@@ -7,6 +7,8 @@ const sources = { currencyId: "currency_id", currencyCode: "currency", decimalPl
 const metadata: JsonObject = {
   key: "document-journal", name: "Точные суммы", filters: [{ key: "amount", label: "Сумма фильтра", type: "string" }],
   columns: [{ key: "number", label: "Документ", type: "string" }, { key: "amount", label: "Сумма", type: "money", money: sources }],
+  availableFields: [{ key: "number", name: "number", label: "Document", type: "string", kind: "dimension" },
+    { key: "amount", name: "amount", label: "Amount", type: "money", kind: "measure" }],
   groupBy: [{ key: "currency", label: "Валюта" }], totals: [{ column: "amount", func: "sum", money: sources }],
 }
 const rows = [
@@ -31,8 +33,16 @@ async function setup(page: Page, handle: (route: Route, url: URL) => Promise<voi
 }
 
 test("report preserves amounts above 2^53 at every currency scale and keeps currency totals separate", async ({ page }) => {
-  await setup(page, route => json(route, { items: rows, totalItems: rows.length, truncated: false }))
+  let query: JsonObject | undefined
+  await setup(page, (route, url) => {
+    if (url.pathname === reportPath && route.request().method() === "POST") {
+      query = jsonObjectSchema.parse(route.request().postDataJSON())
+    }
+    return json(route, { items: rows, totalItems: rows.length, truncated: false })
+  })
+  await expect(page.getByRole("button", { name: /^Поля/ })).toBeVisible()
   await page.getByRole("button", { name: "Сформировать", exact: true }).click()
+  await expect.poll(() => query?.select).toEqual(["number", "amount"])
   const expected = ["9 007 199 254 740 993 JPY", "90 071 992 547 409,93 USD", "9 007 199 254 740,993 KWD", "9 007 199,254740993 TON"]
   for (let index = 0; index < rows.length; index++) {
     await expect(page.getByRole("row").filter({ hasText: rows[index].number })).toContainText(expected[index])
@@ -147,4 +157,9 @@ test("AutoForm rejects a malformed monetary response without replacing its snaps
   await page.getByRole("button", { name: "Перезагрузить", exact: true }).click()
   await expect(page.getByRole("alert").filter({ hasText: "Не удалось обновить карточку" })).toBeVisible()
   await expect(sweepThreshold).toHaveValue("9007199254740993")
+})
+
+test("an empty tree hides the field chooser", async ({ page }) => {
+  await setup(page, route => json(route, []), { ...metadata, columns: [], availableFields: [] })
+  await expect(page.getByRole("button", { name: /^Поля/ })).toHaveCount(0)
 })

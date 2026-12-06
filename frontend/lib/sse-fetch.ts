@@ -32,13 +32,10 @@ export async function fetchSSE<T>(
     const generation = getSessionGeneration()
     const res = await apiFetchResponse(path, { method: "POST", body: JSON.stringify(body), headers: { Accept: "text/event-stream" }, signal })
 
-    // If server returned JSON instead of SSE (backward compat), handle gracefully
-    const contentType = res.headers.get("Content-Type") || ""
-    if (contentType.includes("application/json")) {
-        const data = schema.parse(await res.json())
-        assertCurrentSession(generation)
-        onEvent(data)
-        return
+    const mediaType = res.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase()
+    if (mediaType !== "text/event-stream") {
+        await res.body?.cancel().catch(() => undefined)
+        throw new Error("Сервер вернул ответ в неверном формате. Ожидался поток событий.")
     }
 
     // Parse SSE stream

@@ -1,3 +1,4 @@
+import type { FieldRule } from "@/hooks/useFormValidation"
 // Shared types and helpers for automation rule forms (new + edit).
 // Eliminates duplication between new/page.tsx and [id]/page.tsx.
 
@@ -277,26 +278,19 @@ export function mapRuleFromResponse(r: AutomationRule): RuleFormState {
   }
 }
 
-export function validateRule(s: RuleFormState): string | null {
-  if (!s.name) return "Укажите наименование"
-
-  if (s.triggerType === "scheduled") {
-    if (!s.cronExpression) return "Настройте расписание"
-  } else if (s.triggerType === "entity_event") {
-    if (!s.eventType) return "Укажите событие"
-  } else {
-    if (!s.eventType) return "Укажите тип события"
-  }
-
-  if (!s.reactionType) return "Укажите тип действия"
-
-  if (s.reactionType === "generate_report") {
-    if (!s.reportDatasetKey) return "Выберите набор данных для отчёта"
-    if (s.reportPeriodType === "custom_days" && (!s.reportCustomDays || s.reportCustomDays < 1)) {
-      return "Укажите количество дней для периода"
-    }
-  }
-
-  if (s.subscribers.length === 0) return "Добавьте хотя бы одного подписчика"
-  return null
-}
+export const automationRuleFieldRules: FieldRule<RuleFormState>[] = [
+  { field: "name", validate: s => s.name ? null : "Укажите наименование" },
+  { field: "cronExpression", validate: s => s.triggerType === "scheduled" && !s.cronExpression ? "Настройте расписание" : null },
+  { field: "eventType", validate: s => {
+    if (s.triggerType === "scheduled" || s.eventType) return null
+    return s.triggerType === "entity_event" ? "Укажите событие" : "Укажите тип события"
+  } },
+  { field: "reactionType", validate: s => s.reactionType ? null : "Укажите тип действия" },
+  { field: "reportDatasetKey", validate: s => s.reactionType === "generate_report" && !s.reportDatasetKey ? "Выберите набор данных для отчёта" : null },
+  { field: "reportCustomDays", validate: s =>
+    s.reactionType === "generate_report" && s.reportPeriodType === "custom_days" && (!s.reportCustomDays || s.reportCustomDays < 1)
+      ? "Укажите количество дней для периода"
+      : null,
+  },
+  { field: "subscribers", validate: s => s.subscribers.length > 0 ? null : "Добавьте хотя бы одного подписчика" },
+]

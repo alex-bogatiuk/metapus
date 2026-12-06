@@ -257,6 +257,10 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 		selectExprs = append(selectExprs, expr)
 	}
 
+	if len(selectExprs) == 0 {
+		return squirrel.SelectBuilder{}, apperror.NewValidation("report has no selectable fields")
+	}
+
 	// 3. Build the base query
 	var qb squirrel.SelectBuilder
 

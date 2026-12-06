@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs"
 import { z } from "zod"
 import { api } from "../../lib/api"
 import { jsonObjectSchema } from "../../lib/json-value"
+import { reportMetadataSchema } from "../../lib/schemas/report-metadata"
+import type { ReportMeta } from "../../types/report-meta"
 import { buildDisplayRows } from "../../lib/report-grouping"
 import { groupedReportResponseSchema, displayRowSchema } from "../../lib/schemas/report-results"
 import { reportVariantSchema, restoreVariantState, variantConfigSchema } from "../../lib/schemas/report-variants"
@@ -39,4 +41,15 @@ test("report variants validate the complete configuration before restoring a tab
         globalThis.fetch = async () => Response.json([invalid])
         await expect(api.reports.variants.list("document-journal")).rejects.toThrow()
     } finally { globalThis.fetch = nativeFetch }
+})
+
+test("the report metadata schema requires an array even when no fields can be selected", () => {
+    const base = { key: "test", name: "Test", filters: [], columns: [], groupBy: [], totals: [], exportFormats: [], scopeDimensions: [] }
+    expect(reportMetadataSchema.safeParse(base).success).toBe(false)
+    expect(reportMetadataSchema.safeParse({ ...base, availableFields: null }).success).toBe(false)
+    expect(reportMetadataSchema.parse({ ...base, availableFields: [] }).availableFields).toEqual([])
+
+    // @ts-expect-error The frontend contract requires availableFields.
+    const incomplete: ReportMeta = base
+    expect(reportMetadataSchema.safeParse(incomplete).success).toBe(false)
 })

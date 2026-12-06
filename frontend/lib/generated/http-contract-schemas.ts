@@ -1758,7 +1758,7 @@ export const ReportMetadataResponseSchema: z.ZodType<Wire.ReportMetadataResponse
   "exportFormats": z.array(z.string()).optional(),
   "scopeDimensions": z.array(z.string()).optional(),
   "defaultSort": ContractReportSortSchema.optional(),
-  "availableFields": z.array(ContractFieldTreeNodeSchema).optional(),
+  "availableFields": z.array(ContractFieldTreeNodeSchema),
 }))
 
 export const ResolveRefsRequestSchema: z.ZodType<Wire.ResolveRefsRequest> = z.lazy(() => z.strictObject({

@@ -870,13 +870,13 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) BatchActionByFilter(c *gi
 		ids = filtered
 	}
 
-	// Dispatch based on Accept header
+	// Stream SSE only when Accept is exactly text/event-stream.
 	if c.GetHeader("Accept") == "text/event-stream" {
 		h.streamBatchAction(c, ids, req.Action)
 		return
 	}
 
-	// Sync JSON mode (backward compatible)
+	// Otherwise, return BatchActionResponse as JSON.
 	h.syncBatchAction(c, ids, req.Action)
 }
 

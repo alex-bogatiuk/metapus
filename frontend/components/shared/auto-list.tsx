@@ -1,5 +1,6 @@
 "use client"
 
+import { hasDocumentCapability } from "@/lib/document-capabilities"
 import type { JsonObject } from "@/lib/json-value"
 
 /**
@@ -237,7 +238,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
 
     // Status icons (documents) and deletion mark styling (documents and catalogs)
     const isDocument = entityType === "document"
-    const canCreate = !isDocument || documentCapabilities?.create !== false
+    const canCreate = !isDocument || hasDocumentCapability(documentCapabilities, "create")
 
     const renderPrefix = useMemo(() => {
         if (!isDocument) return undefined

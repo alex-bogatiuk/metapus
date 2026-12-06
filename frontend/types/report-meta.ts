@@ -22,7 +22,7 @@ export interface ReportMeta {
   scopeDimensions: string[]
   defaultSort?: ReportSortDef
   /** Auto-discovery tree of selectable fields (from Query Engine). */
-  availableFields?: FieldTreeNode[]
+  availableFields: FieldTreeNode[]
 }
 
 /** Node in the field selection tree for the Report Builder UI. */

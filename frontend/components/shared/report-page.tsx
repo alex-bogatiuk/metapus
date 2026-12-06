@@ -134,7 +134,7 @@ export function ReportPage({ report, filterSlot, headerSlot }: ReportPageProps) 
                 <ColumnChooserDropdown report={report} />
 
                 {/* Field chooser (Query Engine mode) */}
-                {report.availableFields && report.availableFields.length > 0 && (
+                {report.availableFields.length > 0 && (
                     <FieldChooserDropdown report={report} />
                 )}
 
@@ -1180,7 +1180,6 @@ function ReportFilterControls({ report }: { report: UseReportPageReturn }) {
 
 function FieldChooserDropdown({ report }: { report: UseReportPageReturn }) {
     const { availableFields, selectedFields, toggleField } = report
-    if (!availableFields) return null
 
     return (
         <DropdownMenu>

@@ -43,8 +43,6 @@ interface UseCatalogFormOptions<TState, TRes, TCreate, TUpdate> {
   replaceOnSave?: boolean
   /** Compare an existing record's restored draft with the server without overwriting user input. */
   checkDraftOnLoad?: boolean
-  /** Validate form state before save. Return error string or null. */
-  validate?: (state: TState) => string | null
   /**
    * Per-field validation rules for on-blur validation with shake animation (M15).
    * When provided, fields with `data-field` attributes will validate on blur.
@@ -59,7 +57,7 @@ interface UseCatalogFormOptions<TState, TRes, TCreate, TUpdate> {
   getDeletionMark?: (response: TRes) => boolean
 }
 
-interface UseCatalogFormReturn<TState> {
+export interface UseCatalogFormReturn<TState> {
   /** Current form state. */
   f: TState
   /** Partial update of form state. */
@@ -71,6 +69,8 @@ interface UseCatalogFormReturn<TState> {
   /** Reload the saved record, or reset a new form, and discard its draft. */
   reset: () => Promise<boolean>
   clearErrors: () => void
+  setFieldError: (field: string, message: string) => void
+  clearFieldError: (field: string) => void
   /** Whether save is in progress. */
   saving: boolean
   /** Current error message, if any. */
@@ -132,7 +132,6 @@ export function useCatalogForm<
     mapToCreate,
     mapToUpdate,
     mapFromResponse,
-    validate,
     fieldRules,
     titleField,
     getVersion,
@@ -249,14 +248,7 @@ export function useCatalogForm<
   const handleSave = useCallback(
     async (andClose: boolean) => {
       if (mutationInFlight.current) return
-      // Validate (M15: field-level rules → then legacy string validate)
-      if (fieldRules && fieldRules.length > 0) {
-        if (!validation.validateAll(f)) return
-      }
-      if (validate) {
-        const err = validate(f)
-        if (err) { setError(err); return }
-      }
+      if (!validation.validateAll(f)) return
 
       mutationInFlight.current = true
       setSaving(true)
@@ -306,7 +298,7 @@ export function useCatalogForm<
     },
     [
       f, isEditMode, entityId, entityApi, mapToCreate, mapToUpdate,
-      validate, fieldRules, validation, getVersion, getDeletionMark,
+      validation, getVersion, getDeletionMark,
       clear, markClean, draftUpdate, router, listPath, closeCurrentTabOrGoToList,
       replaceOnSave, mapFromResponse, replace,
     ],
@@ -364,6 +356,8 @@ export function useCatalogForm<
     handleSave,
     reset,
     clearErrors,
+    setFieldError: validation.setFieldError,
+    clearFieldError: validation.clearFieldError,
     saving,
     error,
     fieldErrors: mergedFieldErrors,

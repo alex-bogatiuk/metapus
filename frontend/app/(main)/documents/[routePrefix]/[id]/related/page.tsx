@@ -10,9 +10,11 @@
  * Document config (apiBasePath, routePrefix, entityTypeLabel) is derived from metadata.
  */
 
+import { useCallback } from "react"
 import { useParams } from "next/navigation"
 import { RelatedDocumentsPage } from "@/components/shared/related-documents-page"
 import { apiFetch } from "@/lib/api"
+import { hasDocumentCapability } from "@/lib/document-capabilities"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import type { RelatedDocumentsResponse } from "@/types/common"
@@ -21,25 +23,29 @@ export default function DocumentCatchAllRelatedRoute() {
     const params = useParams<{ routePrefix: string; id: string }>()
     const { routePrefix, id } = params
 
-    // Resolve label + API path from metadata
-    const entity = useMetadataStore((s) => s.getEntityByRoute(routePrefix))
-    const label = entity?.presentation?.singular ?? routePrefix
-    const apiRoutePrefix = entity?.routePrefix ?? routePrefix
-    const basePath = `/document/${apiRoutePrefix}`
+    const entity = useMetadataStore(s => s.byRoute[routePrefix])
+    const loading = useMetadataStore(s => s.loading)
+    const canonicalPrefix = entity?.routePrefix
+    const basePath = `/document/${canonicalPrefix}`
+    const fetchRelated = useCallback((docId: string) =>
+        apiFetch<RelatedDocumentsResponse>(`${basePath}/${docId}/related-documents`), [basePath])
+
+    if (loading) return <p role="status" className="p-6 text-sm text-muted-foreground">Загрузка метаданных документа…</p>
+    if (!canonicalPrefix || entity?.type !== "document" || !hasDocumentCapability(entity.capabilities, "relatedDocuments")) {
+        return <p className="p-6 text-sm text-muted-foreground">Связанные документы недоступны.</p>
+    }
 
     return (
         <RelatedDocumentsPage
             documentId={id}
-            backHref={buildEntityUrlByRoute(apiRoutePrefix, "document", id)}
-            entityTypeLabel={label}
-            fetcher={(docId) =>
-                apiFetch<RelatedDocumentsResponse>(`${basePath}/${docId}/related-documents`)
-            }
+            backHref={buildEntityUrlByRoute(canonicalPrefix, "document", id)}
+            entityTypeLabel={entity.presentation.singular}
+            fetcher={fetchRelated}
             documentConfig={{
                 apiBasePath: basePath,
-                routePrefix: apiRoutePrefix,
-                entityTypeLabel: label,
-                capabilities: entity?.capabilities,
+                routePrefix: canonicalPrefix,
+                entityTypeLabel: entity.presentation.singular,
+                capabilities: entity.capabilities,
             }}
         />
     )

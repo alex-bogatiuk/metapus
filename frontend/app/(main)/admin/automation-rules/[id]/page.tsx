@@ -7,7 +7,7 @@ import { AutomationRuleForm } from "@/components/settings/automation-rule-form"
 import { useCatalogForm } from "@/hooks/useCatalogForm"
 import { api } from "@/lib/api"
 import { createFormDraftKey } from "@/stores/useFormDraftStore"
-import { INITIAL_RULE_STATE, validateRule, mapRuleToUpdate, mapRuleFromResponse, type RuleFormState } from "@/lib/automation-rule-form"
+import { INITIAL_RULE_STATE, automationRuleFieldRules, mapRuleToUpdate, mapRuleFromResponse, type RuleFormState } from "@/lib/automation-rule-form"
 import type { JsonObject } from "@/lib/json-value"
 import { Button } from "@/components/ui/button"
 import { Play } from "lucide-react"
@@ -18,7 +18,7 @@ import { toast } from "sonner"
 const formKey = createFormDraftKey<RuleFormState>("frontend/app/(main)/admin/automation-rules/[id]/page.tsx")
 
 function EditAutomationRulePageContent() {
-  const { f, update, handleChange, handleSave, saving, error, loading, deletionMark, entityId } = useCatalogForm<RuleFormState, AutomationRule, never, UpdateRuleRequest>({
+  const { f, update, handleChange, handleSave, saving, error, fieldErrors, fieldProps, loading, deletionMark, entityId } = useCatalogForm<RuleFormState, AutomationRule, never, UpdateRuleRequest>({
     draftKey: formKey,
     entityName: "Правило автоматизации",
     initialState: INITIAL_RULE_STATE,
@@ -27,7 +27,7 @@ function EditAutomationRulePageContent() {
       update: (id: string, data: UpdateRuleRequest) => api.automation.rules.update(id, data),
     },
     listPath: "/admin/automation-rules",
-    validate: validateRule,
+    fieldRules: automationRuleFieldRules,
     mapFromResponse: mapRuleFromResponse,
     mapToUpdate: mapRuleToUpdate,
     getVersion: r => r.version,
@@ -107,7 +107,7 @@ function EditAutomationRulePageContent() {
         <div className="bg-destructive/10 border-b border-destructive/20 px-4 py-2 text-sm text-destructive">{error}</div>
       )}
 
-      <AutomationRuleForm value={f} onChange={patch => { update(patch); handleChange() }} />
+      <AutomationRuleForm value={f} fieldErrors={fieldErrors} fieldProps={fieldProps} onChange={patch => { update(patch); handleChange() }} />
     </div>
   )
 }

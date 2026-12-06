@@ -23,5 +23,5 @@ export const reportMetadataSchema = z.object({
     groupBy: z.array(z.object({ key: z.string(), label: z.string(), defaultActive: z.boolean().optional() })).default([]),
     totals: z.array(z.object({ column: z.string(), func: z.enum(["sum", "count", "avg", "min", "max"]), label: z.string().optional(), money: moneySources.optional() })).default([]),
     exportFormats: z.array(z.string()).default([]), scopeDimensions: z.array(z.string()).default([]),
-    defaultSort: z.object({ column: z.string(), direction: z.enum(["asc", "desc"]) }).optional(), availableFields: z.array(fieldTreeNode).optional(),
+    defaultSort: z.object({ column: z.string(), direction: z.enum(["asc", "desc"]) }).optional(), availableFields: z.array(fieldTreeNode),
 }) satisfies z.ZodType<ReportMeta> & z.ZodType<ReportMetadataResponse>

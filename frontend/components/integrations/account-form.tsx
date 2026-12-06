@@ -12,7 +12,7 @@ import { usePermissions } from "@/hooks/use-permissions"
 import { createFormDraftKey, useFormDraftStore } from "@/stores/useFormDraftStore"
 import { integrationAccounts } from "@/lib/api/integrations"
 import { cn } from "@/lib/utils"
-import { credentialProfile, emptyCredentialKeys, expiryInputValue, expiryRequestValue, nextQuotaPeriod, normalizeCredentialKey, prepareCredentialKeys, quotaTimezones, validQuotaTimezone, type CredentialKey } from "@/lib/integrations/account-settings"
+import { credentialProfile, emptyCredentialKeys, expiryInputValue, expiryRequestValue, integrationCredentialFieldRules, nextQuotaPeriod, normalizeCredentialKey, prepareCredentialKeys, quotaTimezones, validQuotaTimezone, type CredentialKey } from "@/lib/integrations/account-settings"
 import type { EntityFormProps } from "@/lib/entity-registry"
 import type * as Wire from "@/types/generated/http-contracts"
 import { FormToolbar } from "@/components/shared/form-toolbar"
@@ -52,7 +52,6 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
   // Secrets never enter useCatalogForm, useFormDraft or browser storage.
   const [secretDraft, setSecretDraft] = useState<SecretDraft>({ provider: "", keys: [] })
   const [keyAction, setKeyAction] = useState<"keep" | "replace" | "delete">("keep")
-  const [keyErrors, setKeyErrors] = useState<Record<string, string>>({})
   const [normalized, setNormalized] = useState<Record<number, boolean>>({})
   const [savedConfigured, setSavedConfigured] = useState<boolean | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
@@ -70,9 +69,25 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
   const router = useRouter()
   const clearDraft = useFormDraftStore(s => s.clearDraft)
   const canWrite = has(`catalog:integration_account:${id && id !== "new" ? "update" : "create"}`)
-  const resetSecrets = () => { setSecretDraft({ provider: "", keys: [] }); setKeyAction("keep"); setKeyErrors({}); setNormalized({}) }
+  const resetSecrets = () => { setSecretDraft({ provider: "", keys: [] }); setKeyAction("keep"); setNormalized({}) }
   const credentials = (provider: string): Wire.IntegrationsCredentialsInput | undefined => keyAction === "delete" ? { keys: [] } : keyAction === "replace" ? { keys: prepareKeys(provider, secretDraft.provider === provider ? secretDraft.keys : emptyKeys(provider)).keys } : undefined
-  const fields = (s: State): Wire.CreateIntegrationAccountRequest => ({ code: s.code, name: s.name, provider: s.provider, externalAccountRef: s.externalAccountRef, isActive: s.isActive, resetDay: Number(s.resetDay), resetTimezone: s.resetTimezone, credentials: credentials(s.provider), credentialsExpiresAt: registry.providers.find(p => p.id === s.provider)?.quotaPolicy === "manual" ? (keyAction === "replace" || !id || id === "new" ? expiryRequestValue(s.credentialsExpiryInput) : s.credentialsExpiresAt || null) : null })
+  const quotaPolicy = (provider: string) => registry.providers.find(p => p.id === provider)?.quotaPolicy
+  const fields = (s: State): Wire.CreateIntegrationAccountRequest => {
+    const policy = quotaPolicy(s.provider)
+    return {
+      code: s.code,
+      name: s.name,
+      provider: s.provider,
+      externalAccountRef: s.externalAccountRef,
+      isActive: s.isActive,
+      resetDay: Number(policy === "monthly" ? s.resetDay : initialState.resetDay),
+      resetTimezone: s.resetTimezone,
+      credentials: credentials(s.provider),
+      credentialsExpiresAt: policy === "manual"
+        ? (keyAction === "replace" || !id || id === "new" ? expiryRequestValue(s.credentialsExpiryInput) : s.credentialsExpiresAt || null)
+        : null,
+    }
+  }
   const safeApi = { ...integrationAccounts,
     create: async (request: Wire.CreateIntegrationAccountRequest) => { const result = await integrationAccounts.create(request); resetSecrets(); return result },
     update: async (uid: string, request: Wire.UpdateIntegrationAccountRequest) => {
@@ -87,7 +102,7 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
     getVersion: r => r.version, getDeletionMark: r => r.deletionMark, titleField: s => s.name,
     fieldRules: [
       { field: "credentialsExpiryInput", validate: s => {
-        if (registry.providers.find(p => p.id === s.provider)?.quotaPolicy !== "manual" || keyAction === "delete" || (id && id !== "new" && keyAction !== "replace")) return null
+        if (quotaPolicy(s.provider) !== "manual" || keyAction === "delete" || (id && id !== "new" && keyAction !== "replace")) return null
         const value = expiryRequestValue(s.credentialsExpiryInput)
         if (!value || Date.parse(value) <= Date.now()) return "Укажите новую дату окончания в будущем (UTC)."
         return s.credentialsExpiresAt && Date.parse(value) === Date.parse(s.credentialsExpiresAt) ? "Для продления укажите новую дату окончания." : null
@@ -95,19 +110,16 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
       { field: "kind", validate: s => !id && !s.kind && !s.provider ? "Выберите назначение интеграции." : null },
       { field: "provider", validate: s => registry.providers.some(p => p.id === s.provider && (id || p.canCreate) && (id || p.kinds.includes(s.kind || p.kinds[0] || ""))) ? null : "Выберите провайдера выбранного назначения." },
       { field: "name", validate: s => s.name.trim() ? null : "Укажите наименование аккаунта." },
-      { field: "resetDay", validate: s => Number.isInteger(Number(s.resetDay)) && Number(s.resetDay) >= 1 && Number(s.resetDay) <= 31 ? null : "Укажите целое число от 1 до 31." },
+      { field: "resetDay", validate: s => {
+        if (quotaPolicy(s.provider) !== "monthly") return null
+        const day = Number(s.resetDay)
+        return Number.isInteger(day) && day >= 1 && day <= 31 ? null : "Укажите целое число от 1 до 31."
+      } },
       { field: "resetTimezone", validate: s => validQuotaTimezone(s.resetTimezone) ? null : "Выберите часовой пояс из списка." },
+      ...integrationCredentialFieldRules<State>({
+        providers: registry.providers, isNew: !id || id === "new", replacing: keyAction === "replace", secretDraft,
+      }),
     ],
-    validate: s => {
-      if (!registry.data) return "Не удалось загрузить список провайдеров. Повторите загрузку."
-      const needsKeys = keyAction === "replace" || ((!id || id === "new") && !!credentialProfile(s.provider, registry.providers))
-      const errors = needsKeys ? prepareKeys(s.provider, secretDraft.provider === s.provider ? secretDraft.keys : emptyKeys(s.provider)).errors : {}
-      setKeyErrors(errors)
-      const first = Object.keys(errors)[0]
-      if (!first) return null
-      requestAnimationFrame(() => { const input = document.getElementById(`integration-${first}`); input?.focus(); input?.scrollIntoView({ block: "center", behavior: "smooth" }) })
-      return "Проверьте поля в разделе «Ключи доступа»."
-    },
   })
   const provider = form.f.provider
   const definition = registry.providers.find(p => p.id === provider)
@@ -117,20 +129,22 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
   const keys = secretDraft.provider === provider && secretDraft.keys.length ? secretDraft.keys : emptyKeys(provider)
   const configured = savedConfigured ?? form.f.hasCredentials
   const editingKeys = keyAction === "replace" || !configured
-  const busy = form.saving || resetting || !registry.data
+  const busy = form.saving || resetting || !registry.data || !!registry.error
   const upcoming = definition?.quotaPolicy === "package" ? "Без календарного сброса" : definition?.quotaPolicy === "daily_utc" ? "Ежедневно, 00:00 UTC" : nextQuotaPeriod(Number(form.f.resetDay), form.f.resetTimezone)
   const timezoneOptions = quotaTimezones(form.f.resetTimezone).filter(zone => zone.toLowerCase().includes(zoneSearch.trim().toLowerCase()))
 
   const change = (patch: Partial<State>) => { metadataChanged.current = true; form.update(patch); form.handleChange() }
   const beginKeyEdit = () => { if (keyAction === "keep") dirtyBeforeKeys.current = isDirty; setKeyAction("replace"); form.handleChange() }
   const replaceKeys = () => {
-    beginKeyEdit(); if (definition?.quotaPolicy === "manual") form.update({ credentialsExpiryInput: "" }); setSecretDraft({ provider, keys: emptyKeys(provider) }); setKeyErrors({}); setNormalized({})
+    beginKeyEdit(); if (definition?.quotaPolicy === "manual") form.update({ credentialsExpiryInput: "" }); setSecretDraft({ provider, keys: emptyKeys(provider) }); form.clearErrors(); setNormalized({})
     requestAnimationFrame(() => document.getElementById("integration-key-value-0")?.focus())
   }
   const cancelKeys = () => { form.update({ credentialsExpiryInput: expiryInputValue(form.f.credentialsExpiresAt) }); resetSecrets(); form.clearErrors(); if (!dirtyBeforeKeys.current && !metadataChanged.current) markClean() }
   const secretChange = (index: number, patch: Partial<CredentialKey>) => {
     beginKeyEdit(); setSecretDraft({ provider, keys: keys.map((key, i) => i === index ? { ...key, ...patch } : key) })
-    setKeyErrors(previous => { const next = { ...previous }; delete next[`key-name-${index}`]; delete next[`key-value-${index}`]; delete next.credentials; return next })
+    form.clearFieldError(`key-name-${index}`)
+    form.clearFieldError(`key-value-${index}`)
+    form.clearFieldError("credentials")
     setNormalized(previous => ({ ...previous, [index]: false }))
   }
   const normalizeToken = (index: number, raw: string) => {
@@ -139,8 +153,9 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
       // Keep invalid pasted input in memory so a later save cannot silently
       // submit the previous, valid token that the user intended to replace.
       secretChange(index, { value: raw })
-      setKeyErrors(previous => ({ ...previous, [`key-value-${index}`]: result.error })); return
+      form.setFieldError(`key-value-${index}`, result.error); return
     }
+    if (!result.fromUrl && result.value === keys[index].value) return
     secretChange(index, { value: result.value }); setNormalized(previous => ({ ...previous, [index]: result.fromUrl }))
   }
   const applySelection = (selection: { kind: string; provider: string }) => {
@@ -168,7 +183,6 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
   useShortcut("integration-account.save", "mod+s", "Записать аккаунт", "editing", () => save(), { enabled: shortcutsEnabled, priority: 10 })
   useShortcut("integration-account.save-close", "mod+shift+s", "Записать и закрыть аккаунт", "editing", () => save(true), { enabled: shortcutsEnabled, priority: 10 })
   const fieldError = (key: string) => form.fieldErrors[key] ? <FieldError id={`integration-${key}-error`}>{form.fieldErrors[key]}</FieldError> : null
-  const keyError = (key: string) => keyErrors[key] ? <FieldError id={`integration-${key}-error`}>{keyErrors[key]}</FieldError> : null
 
   if (form.loading || registry.isLoading) return <Skeleton className="h-48" />
   return <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -181,7 +195,7 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
         {form.error && <Alert variant="destructive"><AlertTitle>Не удалось завершить действие</AlertTitle><AlertDescription>{form.error}</AlertDescription></Alert>}
         <FieldSet disabled={!canWrite || busy} className="gap-4"><FieldLegend>Учётная запись</FieldLegend>
           <FieldGroup className="grid gap-4 md:grid-cols-2">
-            <IntegrationProviderFields prefix="integration" kinds={registry.kinds} providers={registry.providers} kind={kind} provider={provider} locked={form.isEditMode} error={form.fieldErrors.provider} kindError={form.fieldErrors.kind} onKindChange={changeKind} onProviderChange={changeProvider} />
+            <IntegrationProviderFields prefix="integration" kinds={registry.kinds} providers={registry.providers} kind={kind} provider={provider} locked={form.isEditMode} fieldProps={form.fieldProps} error={form.fieldErrors.provider} kindError={form.fieldErrors.kind} onKindChange={changeKind} onProviderChange={changeProvider} />
             {provider && <>
             <Field className="gap-2 md:col-span-2" data-invalid={!!form.fieldErrors.name}><FieldLabel htmlFor="integration-name">Наименование <span aria-hidden="true">*</span></FieldLabel><Input id="integration-name" aria-label="Наименование" required value={form.f.name} {...form.fieldProps("name")} aria-invalid={!!form.fieldErrors.name} aria-describedby={form.fieldErrors.name ? "integration-name-error" : undefined} onChange={e => change({ name: e.target.value })}/>{fieldError("name")}</Field>
             <Field className="gap-2"><FieldLabel htmlFor="integration-reference">ID аккаунта у провайдера</FieldLabel><Input id="integration-reference" autoComplete="off" value={form.f.externalAccountRef} onChange={e => change({ externalAccountRef: e.target.value })} aria-describedby="integration-reference-help"/><FieldDescription id="integration-reference-help">Все ключи этого аккаунта используют общую квоту.</FieldDescription></Field>
@@ -195,20 +209,20 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
         <FieldSet disabled={!canWrite || busy} className="gap-4"><FieldLegend>Ключи доступа</FieldLegend>
           {profile && <FieldDescription>{profile.description}</FieldDescription>}
           {(configured || !editingKeys) && <div className="flex flex-wrap items-center gap-3"><LockKeyhole className="size-5 shrink-0 text-muted-foreground" aria-hidden="true"/><div className="flex min-w-0 flex-1 flex-col gap-1"><p className="text-sm font-medium">{keyAction === "delete" ? "Ключи будут удалены после записи" : configured ? "Ключи сохранены" : "Ключи не добавлены"}</p><p className="text-sm text-muted-foreground">{keyAction === "delete" ? "До записи сохранённые ключи не изменятся." : configured ? "Их значения скрыты. Повторный ввод не требуется." : "Добавьте ключи для запросов к провайдеру."}</p></div>{keyAction === "keep" && <Button type="button" variant="outline" size="sm" onClick={replaceKeys}>{configured ? profile?.replaceLabel ?? "Заменить ключи…" : "Добавить ключи"}</Button>}{keyAction === "delete" && <Button type="button" variant="outline" size="sm" onClick={cancelKeys}>Отменить удаление</Button>}</div>}
-          {editingKeys && keyAction !== "delete" && <FieldGroup className="gap-4">
+          {editingKeys && keyAction !== "delete" && <FieldGroup className="gap-4" {...form.fieldProps("credentials")} aria-describedby={form.fieldErrors.credentials ? "integration-credentials-error" : undefined}>
             {configured && <Alert><AlertTitle>Замена всех ключей</AlertTitle><AlertDescription>После записи новый набор заменит все сохранённые ключи. Добавьте все ключи, которые должны остаться у аккаунта.</AlertDescription></Alert>}
             {!profile && <FieldDescription>{definition?.credentials.description || "Для основного подключения используйте имя default."}</FieldDescription>}
-            {keyErrors.credentials && <FieldError>{keyErrors.credentials}</FieldError>}
+            {fieldError("credentials")}
             {keys.map((key, index) => <FieldGroup key={index} className={cn(profile ? "gap-2" : "grid gap-3 md:grid-cols-[1fr_1.5fr_auto]")}>
-              {!profile && <Field className="gap-2" data-invalid={!!keyErrors[`key-name-${index}`]}><FieldLabel htmlFor={`integration-key-name-${index}`}>Имя ключа {index + 1}</FieldLabel><Input id={`integration-key-name-${index}`} autoComplete="off" value={key.name} aria-invalid={!!keyErrors[`key-name-${index}`]} aria-describedby={keyErrors[`key-name-${index}`] ? `integration-key-name-${index}-error` : undefined} onChange={e => secretChange(index, { name: e.target.value })}/>{keyError(`key-name-${index}`)}</Field>}
-              <Field className="gap-2" data-invalid={!!keyErrors[`key-value-${index}`]}><FieldLabel htmlFor={`integration-key-value-${index}`}>{profile?.fields[index]?.label ?? "Значение ключа"}{profile && (profile.fields[index]?.optional ? <span className="font-normal text-muted-foreground"> (необязательно)</span> : <span aria-hidden="true">*</span>)}</FieldLabel><Input id={`integration-key-value-${index}`} type="password" autoComplete="new-password" spellCheck={false} value={key.value} required={!!profile && !profile.fields[index]?.optional}
-                aria-label={profile?.fields[index]?.label ?? "Значение ключа"} aria-invalid={!!keyErrors[`key-value-${index}`]} aria-describedby={`${profile ? `integration-key-help-${index} ` : ""}${keyErrors[`key-value-${index}`] ? `integration-key-value-${index}-error` : ""}`.trim() || undefined}
+              {!profile && <Field className="gap-2" data-invalid={!!form.fieldErrors[`key-name-${index}`]}><FieldLabel htmlFor={`integration-key-name-${index}`}>Имя ключа {index + 1}</FieldLabel><Input id={`integration-key-name-${index}`} {...form.fieldProps(`key-name-${index}`)} autoComplete="off" value={key.name} aria-invalid={!!form.fieldErrors[`key-name-${index}`]} aria-describedby={form.fieldErrors[`key-name-${index}`] ? `integration-key-name-${index}-error` : undefined} onChange={e => secretChange(index, { name: e.target.value })}/>{fieldError(`key-name-${index}`)}</Field>}
+              <Field className="gap-2" data-invalid={!!form.fieldErrors[`key-value-${index}`]}><FieldLabel htmlFor={`integration-key-value-${index}`}>{profile?.fields[index]?.label ?? "Значение ключа"}{profile && (profile.fields[index]?.optional ? <span className="font-normal text-muted-foreground"> (необязательно)</span> : <span aria-hidden="true">*</span>)}</FieldLabel><Input id={`integration-key-value-${index}`} {...form.fieldProps(`key-value-${index}`)} type="password" autoComplete="new-password" spellCheck={false} value={key.value} required={!!profile && !profile.fields[index]?.optional}
+                aria-label={profile?.fields[index]?.label ?? "Значение ключа"} aria-invalid={!!form.fieldErrors[`key-value-${index}`]} aria-describedby={`${profile ? `integration-key-help-${index} ` : ""}${form.fieldErrors[`key-value-${index}`] ? `integration-key-value-${index}-error` : ""}`.trim() || undefined}
                 onChange={e => secretChange(index, { value: e.target.value })} onPaste={profile ? e => { e.preventDefault(); normalizeToken(index, e.clipboardData.getData("text")) } : undefined}
                 onBlur={profile && key.value ? () => normalizeToken(index, key.value) : undefined}/>
                 {profile && <FieldDescription id={`integration-key-help-${index}`}>{profile.fields[index]?.description}</FieldDescription>}
-                {normalized[index] && <p role="status" className="flex items-center gap-1 text-xs text-muted-foreground"><Check className="size-3" aria-hidden="true"/>Из ссылки извлечён токен. Адрес не сохраняется.</p>}{keyError(`key-value-${index}`)}
+                {normalized[index] && <p role="status" className="flex items-center gap-1 text-xs text-muted-foreground"><Check className="size-3" aria-hidden="true"/>Из ссылки извлечён токен. Адрес не сохраняется.</p>}{fieldError(`key-value-${index}`)}
               </Field>
-              {!profile && <Button type="button" variant="ghost" size="icon" className="md:mt-6" aria-label={`Удалить строку ключа ${index + 1}`} disabled={keys.length === 1} onClick={() => { beginKeyEdit(); setSecretDraft({ provider, keys: keys.filter((_, i) => i !== index) }); setKeyErrors({}) }}><Trash2 data-icon="inline-start"/></Button>}
+              {!profile && <Button type="button" variant="ghost" size="icon" className="md:mt-6" aria-label={`Удалить строку ключа ${index + 1}`} disabled={keys.length === 1} onClick={() => { beginKeyEdit(); setSecretDraft({ provider, keys: keys.filter((_, i) => i !== index) }); form.clearErrors() }}><Trash2 data-icon="inline-start"/></Button>}
             </FieldGroup>)}
             <div className="flex flex-wrap gap-2">{!profile && <Button type="button" variant="outline" size="sm" disabled={keys.length >= 32} onClick={() => { beginKeyEdit(); setSecretDraft({ provider, keys: [...keys, { name: "", value: "" }] }) }}><Plus data-icon="inline-start"/>Добавить ключ</Button>}{configured && <Button type="button" variant="ghost" size="sm" onClick={cancelKeys}>Отменить замену</Button>}</div>
           </FieldGroup>}

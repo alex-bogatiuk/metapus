@@ -1,5 +1,6 @@
 "use client"
 
+import { hasDocumentCapability } from "@/lib/document-capabilities"
 import { PermissionGate } from "@/components/auth/permission-gate"
 import { SYSTEM_ADMIN } from "@/lib/system-permissions"
 /**
@@ -81,8 +82,7 @@ const toneClass = {
 function MarkedObjectsPageContent() {
     const router = useRouter()
     const openTab = useTabsStore((s) => s.openTab)
-    const getEntityByName = useMetadataStore((s) => s.getEntityByName)
-    const getLabel = useMetadataStore((s) => s.getLabel)
+    const entitiesByName = useMetadataStore((s) => s.byName)
     const requests = useLatestRequest()
 
     const [plan, setPlan] = useState<DeletionPlan | null>(null)
@@ -97,11 +97,8 @@ function MarkedObjectsPageContent() {
     const replanTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
     const entityLabel = useCallback(
-        (entityName: string) => {
-            const meta = getEntityByName(entityName)
-            return meta ? getLabel(meta.key, "singular") : entityName
-        },
-        [getEntityByName, getLabel],
+        (entityName: string) => entitiesByName[entityName]?.presentation.singular ?? entityName,
+        [entitiesByName],
     )
 
     // ── Loading ──────────────────────────────────────────────────────
@@ -180,13 +177,13 @@ function MarkedObjectsPageContent() {
     // ── Navigation ───────────────────────────────────────────────────
     const openEntity = useCallback(
         (entityName: string, entityId: string) => {
-            const meta = getEntityByName(entityName)
+            const meta = entitiesByName[entityName]
             if (!meta?.routePrefix || (meta.type !== "catalog" && meta.type !== "document")) return
             const url = buildEntityUrlByRoute(meta.routePrefix, meta.type, entityId)
             openTab({ id: url, title: resolveTitleFromUrl(url), url })
             router.push(url)
         },
-        [getEntityByName, openTab, router],
+        [entitiesByName, openTab, router],
     )
 
     const openFindReferences = useCallback(
@@ -202,13 +199,13 @@ function MarkedObjectsPageContent() {
     // ── Referencing objects ──────────────────────────────────────────
     const deletionMarkPath = useCallback(
         (entityName: string): string | null => {
-            const meta = getEntityByName(entityName)
+            const meta = entitiesByName[entityName]
             if (!meta?.routePrefix) return null
             if (meta.type === "catalog") return `/catalog/${meta.routePrefix}`
-            if (meta.type === "document" && meta.capabilities?.setDeletionMark !== false) return `/document/${meta.routePrefix}`
+            if (meta.type === "document" && hasDocumentCapability(meta.capabilities, "setDeletionMark")) return `/document/${meta.routePrefix}`
             return null
         },
-        [getEntityByName],
+        [entitiesByName],
     )
 
     const setMark = useCallback(

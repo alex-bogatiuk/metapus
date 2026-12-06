@@ -1,5 +1,6 @@
 "use client"
 
+import { hasDocumentCapability } from "@/lib/document-capabilities"
 import type { JsonObject } from "@/lib/json-value"
 
 /**
@@ -374,6 +375,10 @@ function fieldToInput(
     }
 }
 
+function allowsDocumentCreation(capabilities: DocumentCapabilities | undefined, copying: boolean): boolean {
+    return hasDocumentCapability(capabilities, "create") && (!copying || hasDocumentCapability(capabilities, "copy"))
+}
+
 export default function AutoForm({ entityName, id, entityType, routePrefix, appendContent, hiddenFields = [], readOnly = false, renderField }: AutoFormProps) {
     const router = useRouter()
     const pathname = usePathname()
@@ -382,19 +387,25 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
     // A document filled from another one (ввод на основании): the source's key and id.
     const basisType = searchParams?.get("basisType")
     const basisId = searchParams?.get("basisId")
-    const basisSource = basisType && basisId ? { type: basisType, id: basisId } : null
+    const hasBasis = !!basisType && !!basisId
     const { closeOne, closeAndShowInList } = useCloseTab()
     const isNew = !id || id === "new"
+    const isDocument = entityType === "document"
     const hasCachedMeta = useHasTabCache(tabStateKeys["autoFormMeta"])
-    const hasCachedFormData = useHasTabCache(AUTO_FORM_STATE_KEY)
-    const hasCachedContent = hasCachedMeta && ((isNew && !copyFromId && !basisSource) || hasCachedFormData)
+    const hasCachedDraft = useHasTabCache(AUTO_FORM_STATE_KEY)
+    // A cached draft counts only once a read filled it: a tab left while the
+    // first read was in flight keeps an empty draft that must be read again.
+    const [hasCachedFormData] = useState(() => hasCachedDraft && useTabStateStore.getState().get(pathname, AUTO_FORM_STATE_KEY)?.serverSnapshot != null)
+    const hasCachedContent = hasCachedMeta && ((isNew && !copyFromId && !hasBasis) || hasCachedFormData)
     const [cachedMeta, setMeta] = useTabState(tabStateKeys["autoFormMeta"], null)
     const metaRef = useRef<EntityMetadata | null>(null)
     if (cachedMeta) {
         metaRef.current = cachedMeta
     }
     const meta = cachedMeta ?? metaRef.current
-    const { state: formState, edit: editDraft, startRead, finishRead, startSave, finishSave, current: currentDraft } = useAutoFormDraft()
+    const supportsCreate = !isDocument || allowsDocumentCreation(meta?.capabilities, !!copyFromId)
+    const restoreDraft = !isNew || supportsCreate
+    const { state: formState, edit: editDraft, startRead, finishRead, startSave, finishSave, current: currentDraft } = useAutoFormDraft(restoreDraft)
     const formData = formState.draft
     // The document's currency: its money reads and is typed in major units.
     const currency = useDocumentCurrency(meta?.fields, formData)
@@ -420,7 +431,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
     // Load metadata + entity data
     useEffect(() => {
         let cancelled = false
-        const ticket = startRead()
+        const existingRead = !isNew && id ? startRead() : null
         async function load() {
             if (hasCachedContent) {
                 setLoading(false)
@@ -435,15 +446,18 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
                 if (cancelled) return
                 setMeta(metaData)
 
-                if (!isNew && id) {
+                if (isNew && isDocument && !allowsDocumentCreation(metaData.capabilities, !!copyFromId)) return
+
+                if (existingRead && id) {
                     const entity = await apiFetch<JsonObject>(`${basePath}/${id}`)
                     if (cancelled) return
-                    finishRead(parseEntityValues(metaData, entity), ticket)
-                } else if (isNew && (copyFromId || basisSource) && !hasCachedFormData) {
+                    finishRead(parseEntityValues(metaData, entity), existingRead)
+                } else if (isNew && (copyFromId || (basisType && basisId)) && !hasCachedFormData) {
+                    const ticket = startRead()
                     // A copy reads the source; a document on a basis asks the
                     // server for the draft it fills from the source.
-                    const sourceEntity = basisSource
-                        ? await apiFetch<JsonObject>(`${basePath}/based-on/${encodeURIComponent(basisSource.type)}/${encodeURIComponent(basisSource.id)}`)
+                    const sourceEntity = basisType && basisId
+                        ? await apiFetch<JsonObject>(`${basePath}/based-on/${encodeURIComponent(basisType)}/${encodeURIComponent(basisId)}`)
                         : await apiFetch<JsonObject>(`${basePath}/${copyFromId}`)
                     if (cancelled) return
                     const parsed = parseEntityValues(metaData, sourceEntity)
@@ -480,7 +494,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
         }
         load()
         return () => { cancelled = true }
-    }, [entityName, id, isNew, copyFromId, basisSource?.type, basisSource?.id, basePath, hasCachedContent, hasCachedFormData, setMeta, startRead, finishRead])
+    }, [entityName, id, isNew, isDocument, copyFromId, basisType, basisId, basePath, hasCachedContent, hasCachedFormData, setMeta, startRead, finishRead])
 
     // Update tab title when entity data loads (e.g. "CP-001 (Крипто-платежи)")
     // entityName may be PascalCase (from registry) or snake_case (from metadata key) —
@@ -493,30 +507,25 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
     const displayNumber = (typeof formData.number === "string" && formData.number) || (typeof formData.name === "string" ? formData.name : undefined)
     const tabTitle = useTabTitle(displayNumber, entityLabel, !isNew ? "edit" : copyFromId ? "copy" : "create")
 
-    const isDocument = entityType === "document"
-
     const documentCapabilities = isDocument ? meta?.capabilities : undefined
     const hasDocCapability = useCallback(
-        (key: keyof DocumentCapabilities) => documentCapabilities?.[key] !== false,
+        (key: keyof DocumentCapabilities) => hasDocumentCapability(documentCapabilities, key),
         [documentCapabilities],
     )
-    const supportsCreate = !isDocument || hasDocCapability("create")
-    const supportsUpdate = !isDocument || hasDocCapability("update")
     const supportsPost = isDocument && !isNew && hasDocCapability("post")
     const supportsUnpost = isDocument && !isNew && hasDocCapability("unpost")
-    const supportsRepost = isDocument && !isNew && hasDocCapability("repost")
     const supportsSetDeletionMark = isDocument && !isNew && hasDocCapability("setDeletionMark")
-    const canCreate = supportsCreate
-    const canUpdate = supportsUpdate
     const canPost = supportsPost
     const canUnpost = supportsUnpost
-    const canRepost = supportsRepost
+    const canRepost = isDocument && !isNew && hasDocCapability("repost")
     const canSetDeletionMark = supportsSetDeletionMark
     const canShowMovements = isDocument && !isNew && hasDocCapability("movements")
     const canShowRelatedDocuments = isDocument && !isNew && hasDocCapability("relatedDocuments")
     // Print forms are opt-in: an absent flag must not render a menu that 404s.
-    const canPrint = isDocument && !isNew && !!id && documentCapabilities?.printForms === true
-    const formReadOnly = readOnly || (!isNew && isDocument && !canUpdate && !canRepost)
+    const canPrint = isDocument && !isNew && !!id && hasDocCapability("printForms")
+    const supportsExistingSave = !isDocument || (hasDocCapability("update") && (!formData.posted || canRepost))
+    const supportsSaveCurrent = isNew ? supportsCreate : supportsExistingSave
+    const formReadOnly = readOnly || !supportsSaveCurrent
 
     // Table-part line fields come from the form's own request contract: create
     // for a new document, update (repost takes the same request) otherwise.
@@ -570,20 +579,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
     const actionAvailability = actionAvailabilityResult.success ? actionAvailabilityResult.data : undefined
 
     const handleSave = async (andClose: boolean = false) => {
-        if (readOnly || !meta) return
-        if (isNew && !canCreate) {
-            toast.error("Создание этого документа недоступно")
-            return
-        }
-        if (!isNew && isDocument && formData.posted && !canRepost) {
-            toast.error("Сохранение проведенного документа недоступно")
-            return
-        }
-        if (!isNew && !canUpdate) {
-            toast.error("Изменение этого документа недоступно")
-            return
-        }
-        if (saving) return
+        if (formReadOnly || !meta || saving) return
         const ticket = startSave()
         const snapshot = currentDraft()
         setSaving(true)
@@ -597,7 +593,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
             checkRequiredCells(meta.tableParts ?? [], data, tablePartFields)
             setPartError(null)
             const requisites = entityType === "catalog" ? buildCatalogFormPayload(meta.fields, data, isNew, hiddenFields) : data
-            const repost = !isNew && isDocument && ticket.draft.posted && canRepost
+            const repost = !isNew && isDocument && ticket.draft.posted
             const target = isNew ? basePath : `${basePath}/${id}${repost ? "/repost" : ""}`
             const payload = projectFormRequest(isNew ? "POST" : "PUT", target, requisites)
             parseEntityValues(meta, payload, "request")
@@ -644,7 +640,9 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
         const ticket = startSave()
         setSaving(true)
         try {
-            if (canRepost) {
+            // The form's body goes out only when the form itself may be written;
+            // a read-only draft is posted as stored.
+            if (canRepost && !formReadOnly) {
                 const target = `${basePath}/${id}/repost`
                 checkRequiredCells(meta.tableParts ?? [], ticket.draft, tablePartFields)
                 const payload = projectFormRequest("PUT", target, ticket.draft)
@@ -796,13 +794,13 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
         return <FormSkeleton variant={entityType} />
     }
 
-    if (isNew && isDocument && meta.capabilities?.create === false) {
+    if (isNew && !supportsCreate) {
         return (
             <div className="flex h-full items-center justify-center p-6">
                 <div className="max-w-md rounded-md border bg-card p-6 text-center shadow-sm">
                     <h1 className="text-sm font-semibold text-foreground">Создание недоступно</h1>
                     <p className="mt-2 text-sm text-muted-foreground">
-                        Этот документ создается другим workflow и не поддерживает стандартное создание в ERP.
+                        {copyFromId ? "Копирование этого документа недоступно." : "Создание этого документа недоступно."}
                     </p>
                     <Button className="mt-4" variant="outline" onClick={() => router.push(listPath)}>
                         Вернуться к списку
@@ -952,16 +950,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
         .filter((action) => !action.requiresSystemAdmin || systemAdmin)
 
     // ── Build toolbar props based on entity type and capabilities ───────
-    const canSaveCurrent = !readOnly && (isNew
-        ? canCreate
-        : isDocument
-            ? formData.posted ? canRepost : canUpdate
-            : canUpdate)
-    const supportsSaveCurrent = isNew
-        ? supportsCreate
-        : isDocument
-            ? formData.posted ? supportsRepost : supportsUpdate
-            : supportsUpdate
+    const canSaveCurrent = !formReadOnly
     const canPostCurrent = canPost && !formData.posted
     const canUnpostCurrent = canUnpost && !!formData.posted
     const supportsPostCurrent = supportsPost && !formData.posted

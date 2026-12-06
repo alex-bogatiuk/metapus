@@ -51,6 +51,8 @@ import { toast } from "sonner"
 
 // ── Helpers for dynamic column generation ───────────────────────────────
 
+const EMPTY_FIELD_TREE: FieldTreeNode[] = []
+
 /** Recursively find a FieldTreeNode by its dot-separated key. */
 function findFieldNode(nodes: FieldTreeNode[], key: string): FieldTreeNode | null {
     for (const node of nodes) {
@@ -185,8 +187,8 @@ export interface UseReportPageReturn {
     setViewMode: (mode: ReportViewMode) => void
 
     // ── Query Engine: Field Selection ────────────────────────────────
-    /** Tree of available fields from Auto-Discovery (null = legacy mode). */
-    availableFields: FieldTreeNode[] | null
+    /** Tree of available fields from Auto-Discovery. */
+    availableFields: FieldTreeNode[]
     /** Currently selected field paths (dot-separated). */
     selectedFields: string[]
     /** Toggle a field path in the selection. */
@@ -253,14 +255,14 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
     // ── Query Engine: Selected Fields ────────────────────────────────
     const [selectedFields, setSelectedFields] = useTabState(tabKeys.selectedFields, [])
 
-    const availableFields = useMemo(() => meta?.availableFields ?? null, [meta])
+    const availableFields = meta ? meta.availableFields : EMPTY_FIELD_TREE
 
 
     const toggleField = useCallback((fieldKey: string) => {
         // For root ref fields (e.g. "counterparty_id"), toggling means toggling
         // "counterparty_id.name" — the default human-readable representation.
         // This matches 1C behavior: selecting a ref field = show its Представление().
-        const node = findFieldNode(availableFields ?? [], fieldKey)
+        const node = findFieldNode(availableFields, fieldKey)
         const effectiveFieldKey = (node?.type === "ref" && !fieldKey.includes("."))
             ? fieldKey + ".name"
             : fieldKey
@@ -309,7 +311,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
             const colKey = fieldKey.replaceAll(".", "__")
             if (!staticKeys.has(colKey)) {
                 // Generate a column definition from the field tree node
-                const node = findFieldNode(availableFields ?? [], fieldKey)
+                const node = findFieldNode(availableFields, fieldKey)
                 let type = mapFieldType(node?.type)
                 let refIdKey = type === "reference" ? colKey : undefined
                 let refRoute = node?.refRoute
@@ -318,7 +320,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                 // so the user can double-click it to open the entity.
                 if (fieldKey.endsWith(".name")) {
                     const parentKey = fieldKey.slice(0, -5)
-                    const parentNode = findFieldNode(availableFields ?? [], parentKey)
+                    const parentNode = findFieldNode(availableFields, parentKey)
                     if (parentNode?.type === "ref") {
                         type = "reference"
                         refIdKey = parentKey.replaceAll(".", "__")
@@ -328,7 +330,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
 
                 dynamicCols.push({
                     key: colKey,
-                    label: buildFieldLabel(availableFields ?? [], fieldKey),
+                    label: buildFieldLabel(availableFields, fieldKey),
                     type: type,
                     sortable: node?.sortable,
                     align: (node?.type === "quantity" || node?.type === "money" || node?.type === "number") ? "right" : undefined,
@@ -389,9 +391,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                     }
                     // Initialize selected fields from availableFields (Query Engine mode)
                     // defaultKeys use __ (column keys), but selectedFields stores dot-separated paths
-                    if (data.availableFields && data.availableFields.length > 0) {
-                        setSelectedFields(defaultKeys.map((k) => k.replaceAll("__", ".")))
-                    }
+                    setSelectedFields(data.availableFields.length > 0 ? defaultKeys.map((k) => k.replaceAll("__", ".")) : [])
                     // Apply default filter values from metadata (only if not overridden by URL)
                     setFilterValues((prev) => {
                         const merged = { ...prev }
@@ -485,7 +485,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                     // also include the UUID field for navigation
                     if (fieldKey.endsWith(".name")) {
                         const parentKey = fieldKey.slice(0, -5) // remove ".name"
-                        const parentNode = findFieldNode(availableFields ?? [], parentKey)
+                        const parentNode = findFieldNode(availableFields, parentKey)
                         if (parentNode?.type === "ref") {
                             expanded.add(parentKey) // add UUID field
                         }

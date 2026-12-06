@@ -9,6 +9,7 @@ import type {
 import type { DocumentCapabilities } from "@/types/metadata"
 import { toast } from "sonner"
 import { batchProgressSchema } from "@/lib/schemas/events"
+import { allowsDocumentBatchAction } from "@/lib/document-capabilities"
 import { jsonObjectSnapshot } from "@/lib/json-value"
 
 // ── Types ───────────────────────────────────────────────────────────────
@@ -24,14 +25,13 @@ interface DocumentLike {
 interface BatchCapableApi<T> {
     list?: (params?: { limit?: number; filter?: AdvancedFilterItem[]; includeDeleted?: boolean }) => Promise<{ items: T[] }>
     batchAction: (ids: string[], action: BatchActionType) => Promise<BatchActionResponse>
-    batchActionByFilter: (req: import("@/types/common").BatchActionByFilterRequest) => Promise<BatchActionResponse>
     /** Base API path (used by SSE streaming). */
     _basePath: string
 }
 
 interface UseDocumentBatchActionsOptions<T extends DocumentLike> {
     /** Document API instance (e.g. api.goodsReceipts). */
-    api: BatchCapableApi<T>
+    api: BatchCapableApi<T> | null
     /** Replace items in-place without scroll reset. */
     replaceItems: (updated: T[]) => void
     /** Full list refresh (used for large batches). */
@@ -52,8 +52,8 @@ interface UseDocumentBatchActionsOptions<T extends DocumentLike> {
     showDeleted: boolean
     /** Clear selection (called after filter-based batch completes). */
     clearSelection: () => void
-    /** Metadata-driven document capabilities. Missing means legacy full document surface. */
-    capabilities?: DocumentCapabilities
+    /** Metadata-driven document capabilities. */
+    capabilities: DocumentCapabilities | undefined
 }
 
 interface UseDocumentBatchActionsReturn<T extends DocumentLike> {
@@ -106,31 +106,17 @@ export function useDocumentBatchActions<T extends DocumentLike>(
     const [batchBusy, setBatchBusy] = useState(false)
     const busyRef = useRef(false)
 
-    const hasCapability = useCallback(
-        (key: keyof DocumentCapabilities) => capabilities?.[key] !== false,
-        [capabilities],
-    )
-
     const isActionAllowed = useCallback(
-        (action: BatchActionType) => {
-            if (!hasCapability("batchAction")) return false
-            switch (action) {
-                case "post":
-                    return hasCapability("post")
-                case "unpost":
-                    return hasCapability("unpost")
-                case "setDeletionMark":
-                case "clearDeletionMark":
-                    return hasCapability("setDeletionMark")
-            }
-        },
-        [hasCapability],
+        (action: BatchActionType) => allowsDocumentBatchAction(
+            capabilities, selectAllByFilter ? "batchActionByFilter" : "batchAction", action,
+        ),
+        [capabilities, selectAllByFilter],
     )
 
     // ── Adaptive refetch ────────────────────────────────────────────────
     const refetchAfterBatch = useCallback(
         async (ids: string[]) => {
-            if (ids.length > POINT_UPDATE_THRESHOLD || !docApi.list) {
+            if (ids.length > POINT_UPDATE_THRESHOLD || !docApi?.list) {
                 // Large batch → single list refresh (no N+1)
                 refresh()
             } else {
@@ -160,8 +146,7 @@ export function useDocumentBatchActions<T extends DocumentLike>(
             action: BatchActionType,
             successMsg: (result: BatchActionResponse) => string,
         ) => {
-            if (ids.length === 0 || busyRef.current) return
-            if (!isActionAllowed(action)) return
+            if (!docApi || ids.length === 0 || busyRef.current || !isActionAllowed(action)) return
             busyRef.current = true
             setBatchBusy(true)
 
@@ -197,8 +182,7 @@ export function useDocumentBatchActions<T extends DocumentLike>(
             action: BatchActionType,
             successLabel: string,
         ) => {
-            if (busyRef.current) return
-            if (!hasCapability("batchActionByFilter") || !isActionAllowed(action)) return
+            if (!docApi || busyRef.current || !isActionAllowed(action)) return
             busyRef.current = true
             setBatchBusy(true)
 
@@ -298,7 +282,7 @@ export function useDocumentBatchActions<T extends DocumentLike>(
                 setBatchBusy(false)
             }
         },
-        [docApi, currentFilters, excludedIds, showDeleted, refresh, clearSelection, hasCapability, isActionAllowed],
+        [docApi, currentFilters, excludedIds, showDeleted, refresh, clearSelection, isActionAllowed],
     )
 
     // ── Post batch ──────────────────────────────────────────────────────

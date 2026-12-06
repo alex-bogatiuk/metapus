@@ -82,7 +82,7 @@ CryptoWithdrawal: на broadcast не создаёт physical principal или f
 
 ## 4. Batch operations
 
-Generic handler поддерживает batch-action и batch-action-by-filter только при соответствующих capabilities. Выбранные ID ограничены 500, virtual selection — 100000. Каждый документ выполняется отдельно; ошибка одного не откатывает остальные. `batchConcurrency` читается из tenant settings и ограничивается размером pool. При `Accept: text/event-stream` прогресс передаётся через SSE; один writer отправляет события.
+Generic handler поддерживает batch-action и batch-action-by-filter только при соответствующих capabilities. Выбранные ID ограничены 500, virtual selection — 100000. Каждый документ выполняется отдельно; ошибка одного не откатывает остальные. `batchConcurrency` читается из tenant settings и ограничивается размером pool. Маршрут `batch-action` по выбранным ID всегда возвращает JSON `BatchActionResponse`. Для `batch-action-by-filter` интерфейс запрашивает SSE с заголовком `Accept: text/event-stream`. При точном совпадении значения заголовка один writer отправляет события прогресса. При любом другом значении и при отсутствии заголовка этот маршрут возвращает JSON `BatchActionResponse`.
 
 ## 5. Debit-first и исходящие операции
 

@@ -8,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { cn } from "@/lib/utils"
 import { DataToolbar } from "@/components/shared/data-toolbar"
 import { CatalogImportDialog } from "@/components/shared/catalog-import-dialog"
+import { allowsDocumentBatchAction, hasDocumentCapability } from "@/lib/document-capabilities"
 import { findHTTPContract } from "@/lib/http-contracts"
 import { DataTable, type Column } from "@/components/shared/data-table"
 import { ColumnChooserPopover } from "@/components/shared/column-chooser-popover"
@@ -31,7 +32,7 @@ import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
 import { useShortcut } from "@/hooks/useShortcut"
 import { useScrollRestore } from "@/hooks/useScrollRestore"
 import { useColumnFilterContext } from "@/hooks/useColumnFilterContext"
-import type { CursorListParams, CursorListResponse, AdvancedFilterItem, BatchActionResponse, BatchActionType, BatchActionByFilterRequest } from "@/types/common"
+import type { CursorListParams, CursorListResponse, AdvancedFilterItem, BatchActionResponse, BatchActionType } from "@/types/common"
 import type { ListViewConfig } from "@/types/list-view"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { apiFetch, buildListQS } from "@/lib/api"
@@ -95,8 +96,8 @@ export interface CatalogListPageConfig<T extends { id: string }> {
   documentMode?: {
     /** API base path for batch operations (e.g. "/document/goods-receipt"). */
     basePath: string
-    /** Metadata-driven generic document capabilities. Missing means legacy full document surface. */
-    capabilities?: DocumentCapabilities
+    /** Metadata-driven generic document capabilities. */
+    capabilities: DocumentCapabilities | undefined
   }
 }
 
@@ -176,16 +177,18 @@ export function CatalogListPage<T extends { id: string }>({
   const docBasePath = config.documentMode?.basePath ?? ""
   const documentCapabilities = config.documentMode?.capabilities
   const hasDocCapability = useCallback(
-    (key: keyof DocumentCapabilities) => documentCapabilities?.[key] !== false,
+    (key: keyof DocumentCapabilities) => hasDocumentCapability(documentCapabilities, key),
     [documentCapabilities],
   )
-  const canDocCreate = !!config.createHref
-  const canDocCopy = isDocumentMode && hasDocCapability("copy") && !!config.createHref
-  const canDocSetDeletionMark = isDocumentMode && hasDocCapability("setDeletionMark")
-  const canDocPost = isDocumentMode && hasDocCapability("post")
-  const canDocUnpost = isDocumentMode && hasDocCapability("unpost")
-  const canDocBatchAction = isDocumentMode && hasDocCapability("batchAction")
-  const canDocBatchActionByFilter = isDocumentMode && hasDocCapability("batchActionByFilter")
+  const createHref = !isDocumentMode || hasDocCapability("create") ? config.createHref : undefined
+  const canDocCopy = isDocumentMode && hasDocCapability("copy") && !!createHref
+  const canDocUpdate = isDocumentMode && hasDocCapability("update")
+  const batchRoute = selectAllByFilter ? "batchActionByFilter" : "batchAction"
+  const canDocSetDeletionMark = allowsDocumentBatchAction(documentCapabilities, batchRoute, "setDeletionMark")
+  const canDocPost = allowsDocumentBatchAction(documentCapabilities, batchRoute, "post")
+  const canDocUnpost = allowsDocumentBatchAction(documentCapabilities, batchRoute, "unpost")
+  const canDocBatchActionByFilter = hasDocCapability("batchActionByFilter")
+    && (hasDocCapability("setDeletionMark") || hasDocCapability("post") || hasDocCapability("unpost"))
   const canExportList = !isDocumentMode || hasDocCapability("exportList")
   // Declared catalogs load items from a file (their import route exists).
   const canImport = !isDocumentMode && !!config.basePath && !!findHTTPContract("api", "POST", `${config.basePath}/import`)
@@ -203,20 +206,14 @@ export function CatalogListPage<T extends { id: string }>({
           method: "POST",
           body: JSON.stringify({ ids, action }),
         }),
-      batchActionByFilter: (req: BatchActionByFilterRequest) =>
-        apiFetch<BatchActionResponse>(`${docBasePath}/batch-action-by-filter`, {
-          method: "POST",
-          body: JSON.stringify(req),
-        }),
       _basePath: docBasePath,
     }
   }, [isDocumentMode, docBasePath, fetchList])
 
   const docItems = items.filter(isDocumentRow)
 
-  const _noopResponse: BatchActionResponse = { results: [], total: 0, success: 0, failed: 0 }
   const batchActions = useDocumentBatchActions<T & DocumentLike>({
-    api: batchApi ?? { batchAction: async () => _noopResponse, batchActionByFilter: async () => _noopResponse, _basePath: "" },
+    api: batchApi,
     replaceItems,
     refresh,
     items: docItems,
@@ -266,14 +263,14 @@ export function CatalogListPage<T extends { id: string }>({
 
   // ── Document mode: deletion mark handler ──────────────────────────
   const handleDocDeleteMark = useCallback(() => {
-    if (!isDocumentMode || !canDocSetDeletionMark || !canDocBatchAction) return
+    if (!isDocumentMode || !canDocSetDeletionMark) return
     const targets = selectedIds.length > 0
       ? docItems.filter((d) => selectedIds.includes(d.id))
       : docItems.filter((d) => d.id === focusedId)
     if (targets.length === 0) return
     const shouldMark = targets.some((d) => !d.deletionMark)
     batchActions.handleToggleDeletionMarkBatch(targets, shouldMark)
-  }, [isDocumentMode, canDocSetDeletionMark, canDocBatchAction, focusedId, docItems, selectedIds, batchActions])
+  }, [isDocumentMode, canDocSetDeletionMark, focusedId, docItems, selectedIds, batchActions])
 
   // ── Catalog mode: deletion mark handler ────────────────────────────
   const handleToggleCatalogDeletionMark = useCallback(async (targets: T[], mark: boolean) => {
@@ -327,7 +324,7 @@ export function CatalogListPage<T extends { id: string }>({
     "Пометить на удаление",
     "list",
     isDocumentMode
-      ? (canDocSetDeletionMark && canDocBatchAction ? handleDocDeleteMark : () => {})
+      ? (canDocSetDeletionMark ? handleDocDeleteMark : () => {})
       : (config.basePath ? handleCatalogDeleteMarkShortcut : () => {})
   )
   useShortcut(
@@ -335,7 +332,7 @@ export function CatalogListPage<T extends { id: string }>({
     "insert",
     "Создать",
     "list",
-    config.createHref ? () => router.push(config.createHref!) : () => {}
+    createHref ? () => router.push(createHref) : () => {}
   )
 
   // Handled by DataTable while focus is in the list; listed here for the help dialog.
@@ -358,8 +355,8 @@ export function CatalogListPage<T extends { id: string }>({
 
     return (
       <>
-        {canDocCreate && (
-          <ContextMenuItem onClick={() => config.createHref && router.push(config.createHref)}>
+        {createHref && (
+          <ContextMenuItem onClick={() => createHref && router.push(createHref)}>
             <Plus className="mr-2 h-4 w-4" />
             Создать
             <ContextMenuShortcut>Ins</ContextMenuShortcut>
@@ -372,7 +369,7 @@ export function CatalogListPage<T extends { id: string }>({
             <ContextMenuShortcut>F9</ContextMenuShortcut>
           </ContextMenuItem>
         )}
-        {!isBatch && (
+        {!isBatch && canDocUpdate && (
           <ContextMenuItem onClick={() => router.push(config.editHref(item))}>
             <Pencil className="mr-2 h-4 w-4" />
             Изменить
@@ -381,35 +378,35 @@ export function CatalogListPage<T extends { id: string }>({
         )}
         {(canDocSetDeletionMark || canDocPost || canDocUnpost) && <ContextMenuSeparator />}
         {markableCount > 0 && (
-          <ContextMenuItem onClick={() => batchActions.handleToggleDeletionMarkBatch(docTargets.filter((d) => !d.deletionMark), true)}>
+          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handleToggleDeletionMarkBatch(docTargets.filter((d) => !d.deletionMark), true)}>
             <Trash2 className="mr-2 h-4 w-4" />
             Пометить на удаление{fmtCount(markableCount)}
             {!isBatch && <ContextMenuShortcut>Del</ContextMenuShortcut>}
           </ContextMenuItem>
         )}
         {unmarkeableCount > 0 && (
-          <ContextMenuItem onClick={() => batchActions.handleToggleDeletionMarkBatch(docTargets.filter((d) => d.deletionMark), false)}>
+          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handleToggleDeletionMarkBatch(docTargets.filter((d) => d.deletionMark), false)}>
             <Trash2 className="mr-2 h-4 w-4" />
             Снять пометку удаления{fmtCount(unmarkeableCount)}
             {!isBatch && <ContextMenuShortcut>Del</ContextMenuShortcut>}
           </ContextMenuItem>
         )}
         {(canDocPost || canDocUnpost) && <ContextMenuSeparator />}
-        {postableCount > 0 && canDocBatchAction && (
-          <ContextMenuItem onClick={() => batchActions.handlePostBatch(docTargets)}>
+        {postableCount > 0 && (
+          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handlePostBatch(docTargets)}>
             <CircleCheckBig className="mr-2 h-4 w-4" />
             Провести{fmtCount(postableCount)}
           </ContextMenuItem>
         )}
-        {unpostableCount > 0 && canDocBatchAction && (
-          <ContextMenuItem onClick={() => batchActions.handleUnpostBatch(docTargets)}>
+        {unpostableCount > 0 && (
+          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handleUnpostBatch(docTargets)}>
             <CircleOff className="mr-2 h-4 w-4" />
             Отменить проведение{fmtCount(unpostableCount)}
           </ContextMenuItem>
         )}
       </>
     )
-  }, [isDocumentMode, canDocCreate, canCopy, copyFromItem, canDocSetDeletionMark, canDocPost, canDocUnpost, canDocBatchAction, batchActions, selectAllByFilter, totalCount, excludedIds, config, router])
+  }, [isDocumentMode, createHref, canDocUpdate, canCopy, copyFromItem, canDocSetDeletionMark, canDocPost, canDocUnpost, batchActions, selectAllByFilter, totalCount, excludedIds, config, router])
 
   // ── Catalog mode: context menu ────────────────────────────────────
   const renderCatalogContextMenu = useCallback((item: T, targets: T[]) => {
@@ -464,7 +461,10 @@ export function CatalogListPage<T extends { id: string }>({
   }, [isDocumentMode, config, router, canCopy, copyFromItem, handleToggleCatalogDeletionMark])
 
   // ── Resolve effective handlers (document mode auto-generated vs catalog mode vs custom override) ──
-  const effectiveRenderContextMenu = config.renderContextMenu ?? (isDocumentMode ? renderDocContextMenu : renderCatalogContextMenu)
+  const hasDocContextMenu = !!createHref || canDocCopy || canDocUpdate || canDocSetDeletionMark || canDocPost || canDocUnpost
+  const effectiveRenderContextMenu = config.renderContextMenu ?? (
+    isDocumentMode ? (hasDocContextMenu ? renderDocContextMenu : undefined) : renderCatalogContextMenu
+  )
   const effectiveCopyClick = config.onCopyClick !== undefined
     ? config.onCopyClick
     : canCopy
@@ -622,7 +622,7 @@ export function CatalogListPage<T extends { id: string }>({
     <div className="flex h-full flex-col" data-list-page>
       <DataToolbar
         title={title}
-        onCreateHref={config.createHref}
+        onCreateHref={createHref}
         onCopyClick={effectiveCopyClick}
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}

@@ -1754,7 +1754,7 @@ export type ReportMetadataResponse = {
   "exportFormats"?: Array<string>
   "scopeDimensions"?: Array<string>
   "defaultSort"?: ContractReportSort
-  "availableFields"?: Array<ContractFieldTreeNode>
+  "availableFields": Array<ContractFieldTreeNode>
 }
 
 export type ResolveRefsRequest = {
