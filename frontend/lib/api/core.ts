@@ -5,6 +5,7 @@ import { assertCurrentSession, getSessionGeneration, isCurrentSession, onScopeRe
 import { tokenResponseSchema } from "@/lib/schemas/auth"
 import { useAuthStore } from "@/stores/useAuthStore"
 import { requestStepUp } from "@/lib/step-up"
+import { sha256Hex } from "@/lib/api/sha256"
 import type { TokenResponse } from "@/types/auth"
 import type { CursorListResponse, CursorListParams } from "@/types/common"
 import type { SetDeletionMarkRequest } from "@/types/catalog"
@@ -222,18 +223,11 @@ export function shouldRetainMutationKey<T>(err: T): boolean {
 
 // A pending mutation is matched by a digest of its body, never the body: the
 // map outlives a failed request, and bodies carry API keys and passwords.
-async function bodyDigest(body: string): Promise<string | null> {
-    const subtle = globalThis.crypto?.subtle
-    if (!subtle) return null
-    const digest = new Uint8Array(await subtle.digest("SHA-256", new TextEncoder().encode(body)))
-    return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")
-}
-
-async function withStableMutationKey(scope: string, path: string, options?: RequestInit): Promise<{
+function withStableMutationKey(scope: string, path: string, options?: RequestInit): {
     options: RequestInit
     pendingIdentity?: string
     key?: string
-}> {
+} {
     const method = (options?.method ?? "GET").toUpperCase()
     if (!["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
         return { options: options ?? {} }
@@ -243,12 +237,7 @@ async function withStableMutationKey(scope: string, path: string, options?: Requ
     if (suppliedKey) {
         return { options: { ...options, headers } }
     }
-    const digest = await bodyDigest(typeof options?.body === "string" ? options.body : "")
-    if (digest === null) {
-        // No Web Crypto outside a secure context: each attempt gets its own key.
-        headers.set("Idempotency-Key", makeIdempotencyKey())
-        return { options: { ...options, headers } }
-    }
+    const digest = sha256Hex(typeof options?.body === "string" ? options.body : "")
     const pendingIdentity = `${scope}:${method}:${path}:${digest}`
     const key = pendingMutationKeys.get(pendingIdentity) ?? makeIdempotencyKey()
     pendingMutationKeys.set(pendingIdentity, key)
@@ -301,7 +290,7 @@ async function scopedJSON<T>(scope: string, base: string, path: string, options?
     const generation = getSessionGeneration()
     const contract = requireHTTPContract(scope, (options?.method ?? "GET").toUpperCase(), path)
     validateHTTPBody(contract, options?.body)
-    const stable = await withStableMutationKey(scope, path, options)
+    const stable = withStableMutationKey(scope, path, options)
     const release = () => {
         if (stable.pendingIdentity && pendingMutationKeys.get(stable.pendingIdentity) === stable.key) pendingMutationKeys.delete(stable.pendingIdentity)
     }
