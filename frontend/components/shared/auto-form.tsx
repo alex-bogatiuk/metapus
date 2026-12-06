@@ -650,6 +650,19 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
                 const updated = await apiFetch<Record<string, JsonValue>>(target, { method: "PUT", body: JSON.stringify(payload) })
                 finishSave(parseEntityValues(meta, updated), ticket)
             } else {
+                // Without the repost right a writable draft is saved first:
+                // posting takes the stored document, and the edits would be
+                // left behind in a form that can no longer write them.
+                const snapshot = currentDraft()
+                if (!formReadOnly && snapshot.dirty) {
+                    const target = `${basePath}/${id}`
+                    const data = snapshot.baseVersion !== null ? { ...ticket.draft, version: snapshot.baseVersion } : ticket.draft
+                    checkRequiredCells(meta.tableParts ?? [], data, tablePartFields)
+                    const payload = projectFormRequest("PUT", target, data)
+                    parseEntityValues(meta, payload, "request")
+                    const updated = await apiFetch<Record<string, JsonValue>>(target, { method: "PUT", body: JSON.stringify(payload) })
+                    finishSave(parseEntityValues(meta, updated), ticket)
+                }
                 await apiFetch<void>(`${basePath}/${id}/post`, { method: "POST" })
                 await refetchDoc()
             }

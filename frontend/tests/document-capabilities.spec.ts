@@ -469,6 +469,48 @@ test("posting a read-only draft sends no form body", async ({ page }) => {
   await expect(page.getByText("Проведено", { exact: true })).toBeVisible()
 })
 
+for (const edited of [true, false]) {
+  test(`posting a draft without repost writes the form first (edited=${edited})`, async ({ page }) => {
+    await installSession(page)
+    const meta = { ...invoiceMeta, capabilities: { ...readOnlyCapabilities, update: true, post: true, repost: false } }
+    const sourcePath = `${invoicePath}/${invoice.id}`
+    const writes: { request: string; body?: object }[] = []
+    let stored = { ...invoice }
+    await page.route("**/api/v1/**", route => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      if (path === "/api/v1/meta/entities") return json(route, [meta])
+      if (path === "/api/v1/meta/CryptoInvoice") return json(route, meta)
+      if (path === sourcePath && request.method() === "PUT") {
+        const body = request.postDataJSON()
+        writes.push({ request: `PUT ${path}`, body })
+        stored = { ...stored, description: body.description, version: stored.version + 1 }
+        return json(route, stored)
+      }
+      if (path === `${sourcePath}/post`) {
+        writes.push({ request: `POST ${path}` })
+        stored = { ...stored, posted: true, version: stored.version + 1 }
+        return json(route, stored)
+      }
+      if (path === sourcePath) return json(route, stored)
+      if (path === invoicePath) return json(route, { ...windowed, items: [stored] })
+      return json(route, commonAPIResponse(path) ?? [])
+    })
+
+    await page.goto(`${invoiceRoute}/${invoice.id}`)
+    const description = page.locator('[data-field="description"] input')
+    await expect(description).toHaveValue(invoice.description!)
+    await expect(description).toBeEditable()
+    if (edited) await description.fill("Правка перед проведением")
+    await page.getByRole("button", { name: "Провести", exact: true }).click()
+    await expect(page.getByText("Проведено", { exact: true })).toBeVisible()
+    expect(writes).toMatchObject(edited
+      ? [{ request: `PUT ${sourcePath}`, body: { description: "Правка перед проведением", version: 1 } }, { request: `POST ${sourcePath}/post` }]
+      : [{ request: `POST ${sourcePath}/post` }])
+    expect(stored.description).toBe(edited ? "Правка перед проведением" : invoice.description)
+  })
+}
+
 for (const scenario of [
   { pagePath: "movements", apiPath: "movements", capability: "movements", denied: "Движения документа недоступны." },
   { pagePath: "related", apiPath: "related-documents", capability: "relatedDocuments", denied: "Связанные документы недоступны." },

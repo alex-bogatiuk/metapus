@@ -3,16 +3,22 @@ package automationreport
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/alex-bogatiuk/metapus/internal/application/automation"
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
 	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+	"github.com/alex-bogatiuk/metapus/internal/domain/reports/variants"
 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
+	"github.com/alex-bogatiuk/metapus/internal/domain/viewpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/export"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
@@ -21,22 +27,14 @@ import (
 // _fileExpirationTTL is how long generated report files are kept before cleanup.
 const _fileExpirationTTL = 24 * time.Hour
 
-// VariantLoader loads a saved report variant by ID.
-// Defined as interface to avoid importing the variant repository directly.
-type VariantLoader interface {
-	GetVariantConfig(ctx context.Context, variantID string) (*VariantSnapshot, error)
+// VariantReader reads a saved report variant; a deleted variant is not found.
+type VariantReader interface {
+	GetByID(ctx context.Context, id uuid.UUID) (*variants.ReportVariant, error)
 }
 
-// VariantSnapshot is the minimal set of data needed from a saved variant.
-type VariantSnapshot struct {
-	Name           string
-	SelectedFields []string
-	VisibleColumns []string
-	GroupBy        []string
-	SortColumn     *string
-	SortDirection  string
-	Filters        map[string]any
-}
+// _variantUIStateKey is the report page's own filter-panel state stored with
+// a variant's filters. It is not a dataset parameter.
+const _variantUIStateKey = "__advancedState"
 
 // SettingsLoader loads tenant-wide settings for timezone resolution.
 type SettingsLoader interface {
@@ -50,7 +48,7 @@ type ReportGenerator struct {
 		ContextFor(context.Context, id.ID) (context.Context, error)
 	}
 	compiler       *compiler.Compiler
-	variantLoader  VariantLoader
+	variants       VariantReader
 	fileRepo       automations.FileRepository
 	settingsLoader SettingsLoader
 }
@@ -58,7 +56,7 @@ type ReportGenerator struct {
 // NewReportGenerator creates a new report generator.
 func NewReportGenerator(
 	comp *compiler.Compiler,
-	vl VariantLoader,
+	variants VariantReader,
 	fr automations.FileRepository,
 	sl SettingsLoader,
 	principals interface {
@@ -68,7 +66,7 @@ func NewReportGenerator(
 	return &ReportGenerator{
 		principals:     principals,
 		compiler:       comp,
-		variantLoader:  vl,
+		variants:       variants,
 		fileRepo:       fr,
 		settingsLoader: sl,
 	}
@@ -225,25 +223,23 @@ func (g *ReportGenerator) buildQueryRequest(
 	}
 	var variantName string
 
-	// Load variant if specified
-	if config.VariantID != nil && g.variantLoader != nil {
-		variant, err := g.variantLoader.GetVariantConfig(ctx, config.VariantID.String())
+	if config.VariantID != nil {
+		variant, err := g.loadVariant(ctx, config)
 		if err != nil {
-			return req, "", fmt.Errorf("load variant: %w", err)
+			return req, "", err
 		}
-		if variant != nil {
-			variantName = variant.Name
-			req.Select = variant.SelectedFields
-			req.GroupBy = variant.GroupBy
-			req.ExportColumns = variant.VisibleColumns
-			req.ExportGroupBy = variant.GroupBy
-			if variant.SortColumn != nil {
-				req.OrderBy = *variant.SortColumn
-				req.OrderDir = variant.SortDirection
-			}
-			// Start with variant's filters
-			req.Filters = maps.Clone(variant.Filters)
+		variantName = variant.Name
+		req.Select = variant.Config.SelectedFields
+		req.GroupBy = variant.Config.GroupBy
+		req.ExportColumns = variant.Config.VisibleColumns
+		req.ExportGroupBy = variant.Config.GroupBy
+		if variant.Config.SortColumn != nil {
+			req.OrderBy = *variant.Config.SortColumn
+			req.OrderDir = variant.Config.SortDirection
 		}
+		req.Filters = maps.Clone(variant.Config.Filters)
+		delete(req.Filters, _variantUIStateKey)
+		req.AdvancedFilters = variant.Config.AdvancedFilters
 	}
 
 	// Ensure filters map exists
@@ -273,6 +269,25 @@ func (g *ReportGenerator) buildQueryRequest(
 	maps.Copy(req.Filters, config.ExtraFilters)
 
 	return req, variantName, nil
+}
+
+// loadVariant reads the rule's variant as the report executor sees it: the
+// variant of the rule's dataset, and a personal one only of the executor.
+func (g *ReportGenerator) loadVariant(ctx context.Context, config *automations.ReportActionConfig) (*variants.ReportVariant, error) {
+	if g.variants == nil {
+		return nil, errors.New("report variant reader is unavailable")
+	}
+	variant, err := g.variants.GetByID(ctx, *config.VariantID)
+	if err != nil {
+		return nil, fmt.Errorf("load variant: %w", err)
+	}
+	if variant.DatasetKey != config.DatasetKey {
+		return nil, apperror.NewValidation("report variant belongs to another dataset").WithDetail("variantId", config.VariantID.String())
+	}
+	if err := viewpolicy.RequireView(ctx, string(variant.Visibility), variant.AuthorID); err != nil {
+		return nil, err
+	}
+	return variant, nil
 }
 
 // buildReportMeta constructs the ReportMeta needed by export.XLSX.
