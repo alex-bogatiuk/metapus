@@ -40,6 +40,9 @@ func addOnRegister(key string) *Register[addOnMovement] {
 
 func TestAddOnSourcesAreCollectedOnce(t *testing.T) {
 	base, addOn := addOnRegister("base_stock"), addOnRegister("shop_stock")
+	store := &controlTestStore{rows: make(map[string][]addOnMovement)}
+	base.Bind(store)
+	addOn.Bind(store)
 	doc := &addOnPostingDocument{Document: entity.NewDocument()}
 	doc.Date = time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
 	doc.PostedVersion = 2
@@ -59,10 +62,13 @@ func TestAddOnSourcesAreCollectedOnce(t *testing.T) {
 	visitor := NewVisitor(map[reflect.Type][]AddOnSource{
 		reflect.TypeOf(doc): {generate("first", time.Time{}), generate("second", specialPeriod)},
 	}, map[string]string{addOn.Key(): "shop"})
-	set := posting.NewMovementSet()
-	require.NoError(t, visitor.CollectMovements(t.Context(), doc, set))
-	require.NoError(t, visitor.CollectMovements(t.Context(), doc, set))
+	engine := posting.NewEngine(nil)
+	Install(engine, base, addOn)
+	posting.InstallRegistryPlanningVisitor(engine, visitor)
+	ctx := tenant.WithTxManager(t.Context(), controlTestTx{})
+	require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
 	require.Equal(t, []string{"base", "first", "second"}, order)
+	require.Len(t, store.rows, 2)
 	for _, tt := range []struct {
 		key   string
 		codes []string
@@ -71,9 +77,7 @@ func TestAddOnSourcesAreCollectedOnce(t *testing.T) {
 		{base.Key(), []string{"base"}, []time.Time{doc.Date}},
 		{addOn.Key(), []string{"first", "second"}, []time.Time{doc.Date, specialPeriod}},
 	} {
-		raw, ok := set.GetExtension(tt.key)
-		require.True(t, ok)
-		rows := raw.([]addOnMovement)
+		rows := store.rows[tt.key]
 		require.Len(t, rows, len(tt.codes))
 		for i, row := range rows {
 			require.Equal(t, tt.codes[i], row.Code)
@@ -82,6 +86,54 @@ func TestAddOnSourcesAreCollectedOnce(t *testing.T) {
 			require.Equal(t, 3, row.RecorderVersion)
 			require.Equal(t, tt.dates[i], row.Period)
 		}
+	}
+}
+
+type documentWithoutSource struct{ entity.Document }
+
+func (*documentWithoutSource) GetDocumentType() string { return "FixtureWithoutSource" }
+
+func TestVisitorWithoutMovementsLeavesTheSetEmpty(t *testing.T) {
+	base, addOn := addOnRegister("base_stock"), addOnRegister("shop_stock")
+	noMovements := func(*Movements) {}
+	recordBase := func(out *Movements) {
+		base.Receipt(out, addOnMovement{Code: "base", Quantity: 1})
+	}
+	recordAddOn := func(out *Movements) {
+		addOn.Receipt(out, addOnMovement{Code: "shop", Quantity: 1})
+	}
+	tests := []struct {
+		name      string
+		giveBase  func(*Movements)
+		giveAddOn func(*Movements)
+		want      []string
+	}{
+		{name: "without sources"},
+		{name: "empty document source", giveBase: noMovements},
+		{name: "empty add-on source without document source", giveAddOn: noMovements},
+		{name: "empty document source with add-on movements", giveBase: noMovements, giveAddOn: recordAddOn, want: []string{addOn.Key()}},
+		{name: "document movements with empty add-on source", giveBase: recordBase, giveAddOn: noMovements, want: []string{base.Key()}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var doc posting.Postable = &documentWithoutSource{entity.NewDocument()}
+			if tt.giveBase != nil {
+				doc = &addOnPostingDocument{Document: entity.NewDocument(), base: tt.giveBase}
+			}
+			var visitor Visitor
+			if tt.giveAddOn != nil {
+				visitor = NewVisitor(map[reflect.Type][]AddOnSource{
+					reflect.TypeOf(doc): {{Owner: "shop", Generate: func(_ context.Context, _ posting.Postable, out *Movements) error {
+						tt.giveAddOn(out)
+						return nil
+					}}},
+				}, map[string]string{addOn.Key(): "shop"})
+			}
+			set := posting.NewMovementSet()
+			require.NoError(t, visitor.CollectMovements(t.Context(), doc, set))
+			require.Equal(t, tt.want, set.Registers())
+			require.Equal(t, len(tt.want) == 0, set.IsEmpty())
+		})
 	}
 }
 

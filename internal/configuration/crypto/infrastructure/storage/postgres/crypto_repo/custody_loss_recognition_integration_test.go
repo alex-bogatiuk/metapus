@@ -149,11 +149,11 @@ func TestCustodyLossV2IncompleteFinancialSetRollsBack(t *testing.T) {
 			f := newCustodyLossFixture(t, "")
 			f.engine.PrepareMovementsInTransaction(func(ctx context.Context, _ posting.Postable, set *posting.MovementSet) error {
 				if component == "principal" {
-					set.SetExtension("crypto_balance", []crypto_balance.CryptoBalanceMovement{})
+					set.SetMovements("crypto_balance", []crypto_balance.CryptoBalanceMovement{})
 					return nil
 				}
 				if component == "cost" {
-					set.SetExtension("crypto_platform_cost", []crypto_platform_cost.CryptoPlatformCostMovement{})
+					set.SetMovements("crypto_platform_cost", []crypto_platform_cost.CryptoPlatformCostMovement{})
 					return nil
 				}
 				if component == "outbox" {

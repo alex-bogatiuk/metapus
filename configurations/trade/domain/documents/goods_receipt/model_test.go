@@ -44,7 +44,7 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
 	movements := &posting.MovementSet{}
 	err := (accumulation.Visitor{}).CollectMovements(t.Context(), doc, movements)
 	require.NoError(t, err)
-	raw, found := movements.GetExtension(supplier_settlements.Register.Key())
+	raw, found := movements.Movements(supplier_settlements.Register.Key())
 	require.True(t, found)
 	want := []supplier_settlements.Movement{{
 		MovementBase: entity.MovementBase{
@@ -57,13 +57,19 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
 	repeated := &posting.MovementSet{}
 	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, repeated)
 	require.NoError(t, err)
-	require.Equal(t, movements, repeated)
+	require.Equal(t, movements.Registers(), repeated.Registers())
+	for _, key := range movements.Registers() {
+		want, _ := movements.Movements(key)
+		got, found := repeated.Movements(key)
+		require.True(t, found)
+		require.Equal(t, want, got, key)
+	}
 
 	doc.Goods[0].Amount, doc.Goods[1].Amount = 0, 0
 	empty := &posting.MovementSet{}
 	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, empty)
 	require.NoError(t, err)
-	_, found = empty.GetExtension(supplier_settlements.Register.Key())
+	_, found = empty.Movements(supplier_settlements.Register.Key())
 	require.False(t, found)
 }
 

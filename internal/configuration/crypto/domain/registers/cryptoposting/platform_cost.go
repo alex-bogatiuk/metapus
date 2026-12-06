@@ -32,7 +32,7 @@ func (v *CryptoPlatformCostVisitor) CollectMovements(ctx context.Context, doc po
 		return fmt.Errorf("generate crypto platform cost movements: %w", err)
 	}
 	if len(movements) > 0 {
-		set.SetExtension(_cryptoPlatformCostExtKey, movements)
+		set.SetMovements(_cryptoPlatformCostExtKey, movements)
 	}
 	return nil
 }
@@ -49,7 +49,7 @@ func NewCryptoPlatformCostRecorder(s *crypto_platform_cost.Service) *CryptoPlatf
 func (r *CryptoPlatformCostRecorder) Name() string { return _cryptoPlatformCostExtKey }
 
 func (r *CryptoPlatformCostRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
-	raw, ok := set.GetExtension(_cryptoPlatformCostExtKey)
+	raw, ok := set.Movements(_cryptoPlatformCostExtKey)
 	if !ok {
 		return nil
 	}

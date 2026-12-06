@@ -22,18 +22,6 @@ type CryptoBalanceMovementSource interface {
 
 const _cryptoBalanceExtKey = "crypto_balance"
 
-func CryptoBalanceMovements(set *posting.MovementSet) ([]crypto_balance.CryptoBalanceMovement, error) {
-	raw, ok := set.GetExtension(_cryptoBalanceExtKey)
-	if !ok {
-		return nil, nil
-	}
-	rows, ok := raw.([]crypto_balance.CryptoBalanceMovement)
-	if !ok {
-		return nil, fmt.Errorf("invalid crypto balance movement set")
-	}
-	return rows, nil
-}
-
 // CryptoBalanceVisitor collects crypto balance movements from documents
 // that implement CryptoBalanceMovementSource.
 type CryptoBalanceVisitor struct{}
@@ -54,7 +42,7 @@ func (v *CryptoBalanceVisitor) CollectMovements(ctx context.Context, doc posting
 	}
 
 	if len(movements) > 0 {
-		set.SetExtension(_cryptoBalanceExtKey, movements)
+		set.SetMovements(_cryptoBalanceExtKey, movements)
 	}
 	return nil
 }
@@ -90,7 +78,7 @@ func (r *CryptoBalanceRecorder) LockReversalResources(ctx context.Context, recor
 var _ posting.PostingResourceLocker = (*CryptoBalanceRecorder)(nil)
 
 func (r *CryptoBalanceRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
-	raw, ok := set.GetExtension(_cryptoBalanceExtKey)
+	raw, ok := set.Movements(_cryptoBalanceExtKey)
 	if !ok {
 		return nil
 	}
@@ -110,7 +98,7 @@ func (r *CryptoBalanceRecorder) ReverseMovements(ctx context.Context, recorderID
 // ValidateBeforePost implements posting.PostingValidator — checks crypto wallet balance
 // availability for expense movements with pessimistic locking.
 func (r *CryptoBalanceRecorder) ValidateBeforePost(ctx context.Context, set *posting.MovementSet) error {
-	raw, ok := set.GetExtension(_cryptoBalanceExtKey)
+	raw, ok := set.Movements(_cryptoBalanceExtKey)
 	if !ok {
 		return nil
 	}

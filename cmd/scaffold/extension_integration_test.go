@@ -711,7 +711,7 @@ func TestExtensionReferences(t *testing.T) {
 	_, err = related.FindRelatedDocuments(readCtx, relatedRequest)
 	require.NoError(t, err)
 	target := domain.MarkedObjectRef{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(brandID)}
-	refs, err := postgres.NewRefFinderRepo(meta).FindReferences(readCtx, domain.FindReferencesRequest{EntityName: target.EntityName, EntityID: target.EntityID})
+	refs, err := postgres.NewRefFinderRepo(meta).FindReferences(readCtx, domain.FindReferencesRequest(target))
 	require.NoError(t, err)
 	wantSources := map[string]string{extProbeDefinition.Name: part["id"].(string), extOrderDefinition.Name: order["id"].(string), extBrandDefinition.Name: otherID}
 	require.Len(t, refs, len(wantSources))
@@ -766,7 +766,7 @@ func TestExtensionReferences(t *testing.T) {
 	restored := request("PUT", orderPath, 200, map[string]any{"number": "O-1", "date": date, "version": unposted["version"], "brandId": brandID})
 	require.Equal(t, brandID, restored["brandId"])
 	mark(orderPath)
-	selected = append(selected, domain.MarkedObjectRef{EntityName: relatedRequest.EntityName, EntityID: relatedRequest.EntityID})
+	selected = append(selected, domain.MarkedObjectRef(relatedRequest))
 	result, err = deleter.DeleteMarked(readCtx, selected)
 	require.NoError(t, err)
 	require.Equal(t, 4, result.Deleted, result.Items)

@@ -134,12 +134,12 @@ func (r visitMovements) CollectMovements(_ context.Context, doc posting.Postable
 		for i, line := range order.Goods {
 			rows[i] = visitMovement{order.ID, line.Qty}
 		}
-		set.SetExtension(r.Name(), rows)
+		set.SetMovements(r.Name(), rows)
 	}
 	return nil
 }
 func (r visitMovements) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
-	rows, ok := set.GetExtension(r.Name())
+	rows, ok := set.Movements(r.Name())
 	if !ok {
 		return nil
 	}
@@ -746,7 +746,7 @@ func TestAddOnPartExtension(t *testing.T) {
 		readCtx := readaccess.WithService(docContext, postgres.NewAuthorizedReadService(capture.registry, nil))
 		target := domain.MarkedObjectRef{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(item)}
 		order := domain.MarkedObjectRef{EntityName: "VisitOrder", EntityID: id.MustParse(doc["id"].(string))}
-		refs, err := postgres.NewRefFinderRepo(capture.registry).FindReferences(readCtx, domain.FindReferencesRequest{EntityName: target.EntityName, EntityID: target.EntityID})
+		refs, err := postgres.NewRefFinderRepo(capture.registry).FindReferences(readCtx, domain.FindReferencesRequest(target))
 		require.NoError(t, err)
 		require.Len(t, refs, 1)
 		require.Equal(t, order.EntityID, refs[0].SourceID)

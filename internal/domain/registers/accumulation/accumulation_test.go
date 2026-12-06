@@ -100,8 +100,8 @@ func (r *receipt) RegisterMovements(_ context.Context, out *accumulation.Movemen
 }
 
 // The visitor fills each movement's recorder, the next posted version and
-// the document's date, keeps a period the movement sets, and collects once
-// however often it is installed.
+// the document's date, keeps a period the movement sets, and replaces the
+// register's movements when called again.
 func TestVisitorStampsTheDocumentsMovements(t *testing.T) {
 	t.Parallel()
 	register := accumulation.New[stockMovement](stockDefinition)
@@ -109,9 +109,10 @@ func TestVisitorStampsTheDocumentsMovements(t *testing.T) {
 	doc.Date = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	set := posting.NewMovementSet()
 	require.NoError(t, accumulation.Visitor{}.CollectMovements(context.Background(), doc, set))
+	doc.quantity = 8
 	require.NoError(t, accumulation.Visitor{}.CollectMovements(context.Background(), doc, set))
 
-	raw, ok := set.GetExtension("stock")
+	raw, ok := set.Movements("stock")
 	require.True(t, ok)
 	movements := raw.([]stockMovement)
 	require.Len(t, movements, 2)
@@ -119,6 +120,7 @@ func TestVisitorStampsTheDocumentsMovements(t *testing.T) {
 	require.Equal(t, "Receipt", movements[0].RecorderType)
 	require.Equal(t, doc.PostedVersion+1, movements[0].RecorderVersion)
 	require.Equal(t, entity.RecordTypeReceipt, movements[0].RecordType)
+	require.Equal(t, types.Quantity(8), movements[0].Quantity)
 	require.Equal(t, doc.Date, movements[0].Period)
 	require.Equal(t, entity.RecordTypeExpense, movements[1].RecordType)
 	require.Equal(t, doc.ownPeriod, movements[1].Period)

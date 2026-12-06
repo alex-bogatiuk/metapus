@@ -16,7 +16,7 @@ type (
 	// Postable is a document the engine posts.
 	Postable = core.Postable
 	// MovementSet holds the movements a posting collected; a register keeps
-	// its own under its name (SetExtension, GetExtension).
+	// its own under its key (SetMovements, Movements). Registers lists the keys.
 	MovementSet = core.MovementSet
 	// RegisterVisitor collects a register's movements from a document.
 	RegisterVisitor = core.RegisterVisitor

@@ -160,7 +160,7 @@ func (r *Register[R]) Name() string { return r.schema.Key }
 
 // RecordFromSet writes the records a posting collected for the register.
 func (r *Register[R]) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
-	raw, ok := set.GetExtension(r.schema.Key)
+	raw, ok := set.Movements(r.schema.Key)
 	if !ok {
 		return nil
 	}

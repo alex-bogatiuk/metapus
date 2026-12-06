@@ -55,14 +55,14 @@ func TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch(t *testing.T) {
 	require.NoError(t, err)
 	owner, err := pgx.Connect(ctx, address.String())
 	require.NoError(t, err)
-	defer owner.Close(context.Background())
+	defer func() { _ = owner.Close(context.Background()) }()
 	_, err = owner.Exec(ctx, strings.ReplaceAll(string(script), "metapus_worker", role))
 	require.NoError(t, err)
 
 	address.User = url.UserPassword(role, "worker-test")
 	worker, err := pgx.Connect(ctx, address.String())
 	require.NoError(t, err)
-	defer worker.Close(context.Background())
+	defer func() { _ = worker.Close(context.Background()) }()
 
 	denied := []string{
 		"SELECT count(*) FROM auth_users",

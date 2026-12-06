@@ -43,7 +43,7 @@ func (v *CryptoMerchantBalanceVisitor) CollectMovements(ctx context.Context, doc
 	}
 
 	if len(movements) > 0 {
-		set.SetExtension(_cryptoMerchantBalanceExtKey, movements)
+		set.SetMovements(_cryptoMerchantBalanceExtKey, movements)
 	}
 	return nil
 }
@@ -61,7 +61,7 @@ func NewCryptoMerchantBalanceRecorder(s *crypto_merchant_balance.Service) *Crypt
 func (r *CryptoMerchantBalanceRecorder) Name() string { return _cryptoMerchantBalanceExtKey }
 
 func (r *CryptoMerchantBalanceRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
-	raw, ok := set.GetExtension(_cryptoMerchantBalanceExtKey)
+	raw, ok := set.Movements(_cryptoMerchantBalanceExtKey)
 	if !ok {
 		return nil
 	}
@@ -81,7 +81,7 @@ func (r *CryptoMerchantBalanceRecorder) ReverseMovements(ctx context.Context, re
 // ValidateBeforePost implements posting.PostingValidator — checks merchant balance availability
 // for expense movements with pessimistic locking (FOR UPDATE + resource ordering).
 func (r *CryptoMerchantBalanceRecorder) ValidateBeforePost(ctx context.Context, set *posting.MovementSet) error {
-	raw, ok := set.GetExtension(_cryptoMerchantBalanceExtKey)
+	raw, ok := set.Movements(_cryptoMerchantBalanceExtKey)
 	if !ok {
 		return nil
 	}

@@ -42,7 +42,7 @@ func (v *CryptoFeeVisitor) CollectMovements(ctx context.Context, doc posting.Pos
 	}
 
 	if len(movements) > 0 {
-		set.SetExtension(_cryptoFeeExtKey, movements)
+		set.SetMovements(_cryptoFeeExtKey, movements)
 	}
 	return nil
 }
@@ -60,7 +60,7 @@ func NewCryptoFeeRecorder(s *crypto_fee.Service) *CryptoFeeRecorder {
 func (r *CryptoFeeRecorder) Name() string { return _cryptoFeeExtKey }
 
 func (r *CryptoFeeRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
-	raw, ok := set.GetExtension(_cryptoFeeExtKey)
+	raw, ok := set.Movements(_cryptoFeeExtKey)
 	if !ok {
 		return nil
 	}
@@ -79,7 +79,7 @@ func (r *CryptoFeeRecorder) ReverseMovements(ctx context.Context, recorderID id.
 
 // ValidateBeforePost checks platform fee balance availability for expense movements.
 func (r *CryptoFeeRecorder) ValidateBeforePost(ctx context.Context, set *posting.MovementSet) error {
-	raw, ok := set.GetExtension(_cryptoFeeExtKey)
+	raw, ok := set.Movements(_cryptoFeeExtKey)
 	if !ok {
 		return nil
 	}

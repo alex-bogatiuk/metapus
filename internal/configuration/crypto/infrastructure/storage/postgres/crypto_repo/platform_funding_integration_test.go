@@ -69,7 +69,7 @@ func TestPlatformFundingTakesTheRemainderOnlyAfterAnotherOperatorApproves(t *tes
 	require.ErrorContains(t, err, "awaits a decision", "a merchant credit cannot race a prepared platform funding")
 
 	_, err = f.approve(doc, preparer)
-	requireAppCode(t, err, apperror.CodeForbidden)
+	_ = requireAppCode(t, err, apperror.CodeForbidden)
 	posted, err := f.approve(doc, id.New())
 	require.NoError(t, err)
 	require.Equal(t, crypto_platform_funding.StatusPosted, posted.Status)

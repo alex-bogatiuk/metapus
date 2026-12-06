@@ -102,7 +102,7 @@ func (r *Register[M]) planControl(ctx context.Context, doc posting.Postable, set
 		}
 	}
 	if set != nil {
-		collected, _ := set.GetExtension(r.schema.Key)
+		collected, _ := set.Movements(r.schema.Key)
 		movements, _ := collected.([]M)
 		for i := range movements {
 			v := reflect.ValueOf(&movements[i]).Elem()

@@ -11,8 +11,8 @@ import (
 
 // RegisterRecorder handles recording and reversal of movements for one register type.
 // Declarative registers supply their recorders when installed. For a custom
-// register, a Module installs a visitor that writes to MovementSet.Extensions
-// and a recorder that reads those movements and writes them to the register.
+// register, a Module installs a visitor that calls MovementSet.SetMovements
+// and a recorder that reads with MovementSet.Movements and writes to the register.
 type RegisterRecorder interface {
 	// Name returns the register name for logging/debugging.
 	Name() string

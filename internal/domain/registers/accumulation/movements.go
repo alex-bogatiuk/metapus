@@ -96,11 +96,12 @@ type AddOnSource struct {
 	Generate func(context.Context, posting.Postable, *Movements) error
 }
 
-// _collected marks a set that already contains the declarative movements.
-const _collected = "accumulation.collected"
-
 // Visitor collects a document's movements and those of its add-on sources into
 // a single movement set. A zero Visitor collects only the document's own.
+// Install it through the register installers, which share the engine's planning
+// slot. When calling CollectMovements directly, the caller controls how often
+// it runs. A repeated call invokes the sources again and overwrites only the
+// register keys collected on that call.
 type Visitor struct {
 	sources map[reflect.Type][]AddOnSource
 	owners  map[string]string
@@ -124,9 +125,6 @@ func NewVisitor(sources map[reflect.Type][]AddOnSource, owners map[string]string
 func (Visitor) Name() string { return "accumulation" }
 
 func (v Visitor) CollectMovements(ctx context.Context, doc posting.Postable, set *posting.MovementSet) error {
-	if _, done := set.GetExtension(_collected); done {
-		return nil
-	}
 	source, hasSource := doc.(Source)
 	sources := v.sources[reflect.TypeOf(doc)]
 	if !hasSource && len(sources) == 0 {
@@ -164,9 +162,8 @@ func (v Visitor) CollectMovements(ctx context.Context, doc posting.Postable, set
 		}
 	}
 	for _, key := range out.keys {
-		set.SetExtension(key, out.byKey[key])
+		set.SetMovements(key, out.byKey[key])
 	}
-	set.SetExtension(_collected, true)
 	return nil
 }
 

@@ -29,7 +29,7 @@ func (*CryptoReceiptSuspenseVisitor) CollectMovements(ctx context.Context, doc p
 		return err
 	}
 	if len(movements) > 0 {
-		set.SetExtension(cryptoReceiptSuspenseKey, movements)
+		set.SetMovements(cryptoReceiptSuspenseKey, movements)
 	}
 	return nil
 }
@@ -45,7 +45,7 @@ func NewCryptoReceiptSuspenseRecorder(service *crypto_receipt_suspense.Service) 
 func (*CryptoReceiptSuspenseRecorder) Name() string { return cryptoReceiptSuspenseKey }
 
 func (r *CryptoReceiptSuspenseRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
-	raw, ok := set.GetExtension(cryptoReceiptSuspenseKey)
+	raw, ok := set.Movements(cryptoReceiptSuspenseKey)
 	if !ok {
 		return nil
 	}

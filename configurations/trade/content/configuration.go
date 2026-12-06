@@ -41,7 +41,7 @@ func (trade) Name() string { return Name }
 func (trade) Version() string { return Version }
 
 // APIVersion declares the platform SDK version used by Trade.
-func (trade) APIVersion() string { return "4.0.0" }
+func (trade) APIVersion() string { return "5.0.0" }
 
 func (trade) Register(reg *registry.Registry) { register(reg) }
 

@@ -29,7 +29,7 @@ func (*CryptoProviderBalanceVisitor) CollectMovements(ctx context.Context, doc p
 		return fmt.Errorf("generate crypto provider balance movements: %w", err)
 	}
 	if len(movements) > 0 {
-		set.SetExtension(_cryptoProviderBalanceExtKey, movements)
+		set.SetMovements(_cryptoProviderBalanceExtKey, movements)
 	}
 	return nil
 }
@@ -45,7 +45,7 @@ func NewCryptoProviderBalanceRecorder(service *crypto_provider_balance.Service) 
 func (*CryptoProviderBalanceRecorder) Name() string { return _cryptoProviderBalanceExtKey }
 
 func (r *CryptoProviderBalanceRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
-	raw, ok := set.GetExtension(_cryptoProviderBalanceExtKey)
+	raw, ok := set.Movements(_cryptoProviderBalanceExtKey)
 	if !ok {
 		return nil
 	}
