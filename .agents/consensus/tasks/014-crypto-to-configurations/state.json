@@ -1,0 +1,11 @@
+{
+ "id": "014-crypto-to-configurations",
+ "plan_ref": ".agents/consensus/tasks/010-command-boundaries/spec.md#что-не-входит",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 1,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Move crypto configuration to configurations/crypto",
+ "architect": "neon"
+}

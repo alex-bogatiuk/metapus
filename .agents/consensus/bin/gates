@@ -135,7 +135,7 @@ if [[ -s $task_dir/integration ]]; then
     envfail=1
   fi
 fi
-if printf '%s\n' "$changed" | grep -q '^frontend/'; then
+if grep -q '^frontend/' <<<"$changed"; then
   step typecheck bash -c 'cd frontend && npx tsc --noEmit'
   step lint-fe   bash -c 'cd frontend && npm run lint'
   step unit-fe   bash -c 'cd frontend && npm run test:unit'

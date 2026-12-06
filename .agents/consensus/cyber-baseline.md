@@ -92,7 +92,7 @@
 Прежде чем предлагать, опишите текущее состояние по коду и документам, а не по памяти:
 - `docs/crypto/crypto-processing-architecture.md`, `docs/systems/crypto-processing.md`, `docs/systems/auth-security.md`;
 - `docs/operations/vault-tron-production.md`, `production-deployment.md`, `crypto-merchant-custody.md`, `local-vault-recovery.md`, `crypto-mainnet-go-no-go.md`, `crypto-aml-outbound.md`;
-- `vault-plugins/`, `vault-sign-plugins/`, `internal/configuration/crypto/infrastructure/vaultclient/`, `internal/configuration/crypto/application/outboundapp/`.
+- `vault-plugins/`, `vault-sign-plugins/`, `configurations/crypto/infrastructure/vaultclient/`, `configurations/crypto/application/outboundapp/`.
 
 Что известно сейчас, по документам (проверено при создании базы, перепроверяйте):
 - Подпись транзакций — Vault: Transit и плагины TRON и EVM за выделенным Vault Proxy с AppRole. Приложение токена Vault не получает, но через свой Proxy может всё, что разрешено его путям.

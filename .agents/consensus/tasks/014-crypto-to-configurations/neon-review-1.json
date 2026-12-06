@@ -1,0 +1,66 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "3",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/architecture/dependencies_test.go:59-101",
+      "fix": "Вести счётчик посещённых `.go`-файлов на каждую конфигурацию (`configFiles[c.name] += files`) и после цикла проверять `require.NotZero(t, configFiles[c.name])`, а для платформенных слоёв (`internal/core`, `internal/metadata`, `internal/domain`, `internal/application`) убрать ранний выход по `os.IsNotExist`. Аналогично в `TestInnerPackagesDoNotTransitivelyDependOnAdapters` (`dependencies_test.go:203-250`) проверять, что для каждой конфигурации из `repositoryConfigurations` найден хотя бы один внутренний слой (`domain` или `application`). Опыт Lead: с пустым каталогом `configurations/crypto` запустить `go test -short -run TestInternalLayerDependenciesPointInward ./internal/architecture` — сейчас он зелёный.",
+      "id": "N1",
+      "remark": "В `TestInternalLayerDependenciesPointInward` проверка `require.NotZero(t, files)` стоит после `if _, err := os.Stat(dir); os.IsNotExist(err) { return }`. При замене `configurations/crypto` пустым существующим каталогом (проверка (i) критерия 3) оба подтеста `domain` и `application` возвращаются по `IsNotExist`, и этот тест остаётся зелёным с 0 посещённых файлов `crypto` (хотя пакет `./internal/architecture` в целом падает на `NotZero` в остальных 12 тестах). Кроме того, если в новой или перестроенной конфигурации положить файлы в `content/` и опечататься в имени `domain/` (например, `domains/`), оба теста слоёв — и `TestInternalLayerDependenciesPointInward`, и `TestInnerPackagesDoNotTransitivelyDependOnAdapters` (`dependencies_test.go:203-215`) — пройдут с 0 проверенных внутренних пакетов. Тот же `os.IsNotExist` молча пропускает и пропавшие платформенные слои.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "3",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "configurations/crypto/infrastructure/crypto_worker/architecture_test.go:29-44",
+      "fix": "Вычислять `infrastructurePkg` из собственного пути импорта пакета через stdlib: `path.Dir(reflect.TypeFor[CryptoProcessor]().PkgPath()) + \"/\"` (с проверкой, что путь не пуст и не равен `\"./\"`), чтобы проверка автоматически пережила перенос каталога и выделение отдельного Go-модуля.",
+      "id": "N2",
+      "remark": "Префикс `infrastructurePkg` захардкожен строкой `\"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/\"`, тогда как `os.Stat` проверяет относительный путь `filepath.Join(\"..\", dir)`, а `targets` читается из `\".\"`. Цель переноса (`spec.md`, «Зачем») — возможность вынести крипто в отдельный Go-модуль или репозиторий. При смене имени модуля (как в SAP S/4HANA Package Check / `SE80`, где границы привязаны к компоненту, а не к жёсткому пути) `os.Stat(\"../blockchain/tron\")` и `len(targets) > 0` останутся зелёными, а сравнение импортов с захардкоженным префиксом молча перестанет ловить нарушения. Исполнитель следовал `spec.md:14` буквально, поэтому это `spec_gap`.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "6",
+      "category": "tests",
+      "cause": "tooling_gap",
+      "file": ".agents/consensus/bin/gates:138",
+      "fix": "Заменить `printf '%s\\n' \"$changed\" | grep -q '^frontend/'` на here-string `grep -q '^frontend/' <<<\"$changed\"` (или `grep '^frontend/' >/dev/null`). Для задачи 014 перед коммитом подтвердить `make check-configurations` (а также `npx tsc --noEmit && npm run lint && npm run test:unit` в `frontend/`), если они не зафиксированы вне `gates-r1.log`.",
+      "id": "N3",
+      "remark": "При `set -uo pipefail` (`.agents/consensus/bin/gates:12`) проверка `if printf '%s\\n' \"$changed\" | grep -q '^frontend/'; then` тихо пропустила `typecheck`, `lint-fe` и `unit-fe`: размер `$changed` составил 190 209 байт (2 316 строк), `frontend/tests/public-checkout.spec.ts` находится на строке 1182 `gates-r1.log`, `grep -q` закрыл stdin на совпадении, `printf` получил SIGPIPE (код 141), и условие стало ложным (`gates-r1.log:5168-5170` переходит от `integration` сразу к `e2e`). На корректность единственной изменённой строки `frontend/tests/public-checkout.spec.ts:7` это не повлияло (Playwright e2e прошёл 23/23), но на любом крупном переносе с правками `frontend/` гейт будет молча отключать проверки фронтенда. Дополнительно: `gates` не запускает `make check-configurations` и полный `go test -short ./...`.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "7",
+      "category": "docs",
+      "cause": "spec_gap",
+      "file": ".agents/skills/metapus-architecture/SKILL.md:85",
+      "fix": "Добавить `TestEveryConfigurationIsClassified` в `.agents/skills/metapus-architecture/SKILL.md:85`, `references/boundaries.md:44-48` и `docs/systems/extension-api.md:185-190`, а в `.agents/rules/GLOBAL.md:10` дописать `configurations/` в список каталогов Go-кода.",
+      "id": "N4",
+      "remark": "Новый инвариантный тест `TestEveryConfigurationIsClassified` не упомянут в таблице правил `.agents/skills/metapus-architecture/SKILL.md:85`, в `.agents/skills/metapus-architecture/references/boundaries.md:44-48` и в `docs/systems/extension-api.md:185-190`. Кроме того, в `.agents/rules/GLOBAL.md:10` триггер загрузки скилла `metapus-architecture` по-прежнему перечисляет `internal/, pkg/, extensions/, cmd/` без `configurations/`, хотя теперь в `configurations/` лежат все конфигурации репозитория (включая крипто).",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "7",
+      "category": "docs",
+      "cause": "pre_existing",
+      "file": "docs/guide/03-project-structure.md:13-50",
+      "fix": "Отдельной правкой обновить `docs/guide/03-project-structure.md` и `docs/guide/02-architecture.md:45` в соответствии с `README.md:129-159` (добавить `configurations/`, `internal/configuration/none`, убрать несуществующий `internal/content/` и крипто-сценарии из `internal/application/`).",
+      "id": "N5",
+      "remark": "Устаревшее описание раскладки (существовало до задачи 014): `docs/guide/03-project-structure.md` не содержит `configurations/`, перечисляет `crypto/outbound, Portal, dashboard` внутри `internal/application/` (то же в `docs/guide/02-architecture.md:45`), ссылается на несуществующий `internal/content/` и описывает `cmd/worker/` как крипто-воркер. Новичок, открывший guide, получит неверную карту репозитория.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "4",
+      "category": "architecture",
+      "cause": "pre_existing",
+      "file": "internal/infrastructure/storage/postgres/migration/crypto_contract_test.go:44",
+      "fix": "Отдельной задачей (перед выделением `crypto` в отдельный репозиторий) перенести крипто-специфичные контрактные тесты из `internal/infrastructure/storage/postgres/migration/crypto_contract_test.go` в `configurations/crypto/` (например, `content/` или `cryptoschema/`). В рамках 014 править не требуется.",
+      "id": "N6",
+      "remark": "Sol корректно нашёл и обновил оба неуказанных в спеке чтения `readSQL(t, \"configurations\", \"crypto\", \"content\", \"seed.go\")` (строки 44 и 158; пакет прошёл в `gates-r1.log:2432`). Но структурно тест платформенного пакета читает исходник конфигурации по относительному пути в обход `TestPlatformTestsDoNotImportConfiguration` (проверяет только `import`). В отличие от `content/http_contract_generated_test.go` и `content/movement_refs_test.go`, это обратное сцепление не зафиксировано в `spec.md:44` и сломает тесты платформы при выносе крипто в отдельный репозиторий (аналогично тому, как в 1С БСП/EDT тесты подсистемы платформы не читают модули прикладной конфигурации).",
+      "severity": "minor"
+    }
+  ],
+  "summary": "### Матрица «критерий → тест / проверка» (сверка отчёта Sol)\n\n| # | Критерий | Фактическое подтверждение | Доказывает ли критерий? |\n|---|---|---|---|\n| 1 | 1 125 файлов перенесены в `configurations/crypto` как `R`, `internal/configuration/crypto` удалён | На диске `internal/configuration/crypto` нет, в `configurations/crypto` ровно 1 125 файлов (1:1 с `git ls-files internal/configuration/crypto`, 0 потерянных/лишних, 0 `.DS_Store`). В `diff-r1.patch` 1 121 `rename` при `-M50%` и 4 `D`/`A` — ровно 4 файла-алиаса из `spec.md:52`, все 4 отличаются строго путём импорта (доля совпадающих строк по байтам: 42.3%–48.1%, выше `-M35%`). | Да по содержимому; индекс пока не staged (`1125 D`, `configurations/crypto/` в `??`) — Lead фиксирует `git add -A && git -c diff.renameLimit=0 diff --cached -M35% --name-status HEAD` перед коммитом. |\n| 2 | Старый путь не встречается вне исторических записей | `sol-r1.md:12,34` помечал «частично» (read-only `.agents/skills/` и запрет на `.agents/consensus/` у Sol), но в рабочем дереве все 5 файлов скиллов и `.agents/consensus/cyber-baseline.md:95` уже обновлены. `git grep` и `grep -rn` по неотслеживаемым (включая `configurations/crypto`) дают 0 текстовых совпадений вне исключений (единственный hit — игнорируемый старый бинарник `./integration-test`). | Да. |\n| 3 | Архитектурные тесты проверяют крипто на новом месте и не зеленеют вхолостую | `./internal/architecture` (`gates-r1.log:2330`, `ok 1.444s`) и `TestGenericOrchestrationDoesNotImportFamilyAdapters` (`gates-r1.log:4034`, `--- PASS`, все рабочие файлы) зелёные. `TestEveryConfigurationIsClassified` проверяет (a)–(c), `sdkConfigurations = repositoryConfigurations`, `crypto_storage_test.go` использует `configurationNamed(\"crypto\")`, проверяет `os.Stat`+`IsDir` для `crypto_worker`/`blockchain`/`crypto` и `outboundFiles > 0` (43 файла). | В основном да; два `minor`-зазора: `TestInternalLayerDependenciesPointInward` отдельно остаётся зелёным на пустом `configurations/crypto` (**N1**), а `infrastructurePkg` в `crypto_worker/architecture_test.go` захардкожен при относительном `os.Stat` (**N2**). |\n| 4 | Тесты с относительными путями находят файлы без `SKIP` | Все 9 целевых тестов — `--- PASS` без `SKIP` (`integration-r1.log`: 558, 690, 692, 1609, 1617, 1739, 4538, 4687, 4887); Sol также поймал и обновил `migration/crypto_contract_test.go:44,158` (`gates-r1.log:2432`, `ok`). Все 12 относительных путей/embed и 3 `testdata`-фикстуры проверены арифметически и на наличие целей. Все 7 устаревших шапок `// internal/configuration/crypto/...` удалены. | Да (архитектурный долг в `crypto_contract_test.go` вынесен в **N6**). |\n| 5 | Короткие и интеграционные тесты, 19 обязательных тестов | Все 3 строки `integration` зелёные; `TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch` — `--- PASS` (`integration-r1.log:6051`), `TestRunAllFreshCryptoLifecycleSchema` — `--- PASS` (`integration-r1.log:6889`); единственный `SKIP` — допустимый `TestTRC20SweepReserveLiveAcceptance`. Все 19 обязательных тестов из `cmd/integration-test/main.go:95-115` присутствуют в исходниках (5 в `configurations/crypto/`, 14 в `internal/`). | Интеграционные — да; `gates-r1.log:2333` гонял `go test -short` только по изменённым пакетам (полный `./...` и `-list '^Test'` — по отчёту Sol, Lead стоит подтвердить, если не проверялось отдельно). |\n| 6 | HTTP-контракты и фронтенд не изменились | `cmd/http-contracts -check` прошёл (`gates-r1.log:2440-2444`: `none` 222, `crypto` 476, `trade` 265, `automotive` 230). Playwright `tests/public-checkout.spec.ts` прошёл 23/23 (`gates-r1.log:5170-5219`). | Контракты и e2e — да; но `.agents/consensus/bin/gates:138` тихо пропустил `typecheck`/`lint-fe`/`unit-fe` из-за SIGPIPE (**N3**), а `make check-configurations` в `gates` не входит (заявлен в `sol-r1.md:26`). |\n| 7 | Ссылки в документах и описания раскладки актуальны | 0 битых Markdown-ссылок вне блоков кода по всему репозиторию; 248/249 упоминаний `configurations/crypto/...` существуют (1 — вымышленный пример `tronsave/` в `add-resource-provider.md:31`). Все целевые файлы из `spec.md:115-119` (`configuration-layers.md`, `extension-api.md`, `README.md`, `SKILL.md`, `boundaries.md`, `patterns.md`, `cyber-baseline.md`, `pkg/sdk/sdk.go`) обновлены. | Да; мелкие пробелы документации в **N4** и **N5**. |\n\n### Итог\nПеренос выполнен чисто: ни одного постороннего изменения в рабочем Go-коде `configurations/crypto` (1 125 файлов, включая 4 файла-алиаса) и `cmd/` (кроме шаблона `README.md.tmpl`), все импорты, относительные пути, шапки, архитектурные тесты и целевые документы обновлены, `build`/`vet`/`vet-integ`/`arch`/`lint`/`contracts`/интеграционный прогон/e2e зелёные. `blocker` и `major` замечаний нет — **approve** с 6 `minor`-замечаниями (включая `tooling_gap` по SIGPIPE в `.agents/consensus/bin/gates:138`). Перед коммитом Lead достаточно выполнить финальные ручные проверки из критериев 1, 5 и 6 (`git add -A` + `diff --cached -M35%`, `go test -short ./...`, `go test -tags=integration -list '^Test' ./...`, `make check-configurations`).",
+  "verdict": "approve"
+}
