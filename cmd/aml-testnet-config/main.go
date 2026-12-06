@@ -11,11 +11,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/aml"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/cryptoschema"
-	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
 )
 
 func main() {
@@ -55,24 +54,24 @@ func run() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	pool, err := postgres.OpenPool(ctx, dsn)
+	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
 	if err != nil {
 		return fmt.Errorf("control-plane database unavailable")
 	}
-	defer pool.Close()
+	defer closeDB()
+	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var platformSchema, cryptoSchema int
 	var enrolled bool
-	if err = pool.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil || !cryptoschema.Compatible(platformSchema, cryptoSchema) {
+	if err = q.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil || !cryptoschema.Compatible(platformSchema, cryptoSchema) {
 		return fmt.Errorf("control-plane schema version mismatch")
 	}
-	if err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database() AND vault_namespace=$1)`, namespace).Scan(&enrolled); err != nil || !enrolled {
+	if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database() AND vault_namespace=$1)`, namespace).Scan(&enrolled); err != nil || !enrolled {
 		return fmt.Errorf("database has no matching immutable Vault namespace binding")
 	}
 	var network id.ID
-	if err = pool.QueryRow(ctx, `SELECT id FROM cat_blockchain_networks WHERE code=$1`, *networkCode).Scan(&network); err != nil {
+	if err = q.QueryRow(ctx, `SELECT id FROM cat_blockchain_networks WHERE code=$1`, *networkCode).Scan(&network); err != nil {
 		return fmt.Errorf("network not found")
 	}
-	ctx = tenant.WithTxManager(ctx, postgres.NewTxManagerFromRawPool(pool))
 	config, err := crypto_repo.NewAMLRepository().ConfigureAMLTestnet(ctx, aml.ConfigureTestnetRequest{AccountID: account, MerchantID: merchant, NetworkID: network, Config: aml.EmulatorConfig{Seed: *seed, MaxDelaySeconds: *delay, UnknownRateBP: *unknown}, Actor: *actor})
 	if err != nil {
 		return err

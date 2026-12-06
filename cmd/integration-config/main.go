@@ -12,14 +12,11 @@ import (
 	"os"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/chainconfig"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo"
-	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
 )
 
 var errDryRun = errors.New("dry run rollback")
@@ -37,16 +34,15 @@ func run() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dsn)
+	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
 	if err != nil {
-		return errors.New("invalid tenant database configuration")
-	}
-	defer pool.Close()
-	if err = pool.Ping(ctx); err != nil {
+		if errors.Is(err, postgres.ErrTenantDSNInvalid) {
+			return errors.New("invalid tenant database configuration")
+		}
 		return errors.New("tenant database unavailable")
 	}
-	tm := postgres.NewTxManagerFromRawPool(pool)
-	ctx = tenant.WithTxManager(ctx, tm)
+	defer closeDB()
+	tm := postgres.MustGetTxManager(ctx)
 	var cfg *chainconfig.File
 	if *chains != "" {
 		cfg, err = chainconfig.Load(*chains)

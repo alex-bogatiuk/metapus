@@ -12,12 +12,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	walletcatalog "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/catalogs/wallet"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/cryptoschema"
-	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 )
 
 const (
@@ -52,37 +51,40 @@ func runConfigureDB(args []string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	config, err := pgxpool.ParseConfig(dsn)
+	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 2)
 	if err != nil {
-		return fmt.Errorf("parse tenant database URL: %w", err)
-	}
-	config.MaxConns = 2
-	config.MinConns = 0
-	postgres.ConfigurePool(config)
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		return fmt.Errorf("connect tenant database: %w", err)
-	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
+		if errors.Is(err, postgres.ErrTenantDSNInvalid) {
+			return fmt.Errorf("parse tenant database URL: %w", err)
+		}
 		return fmt.Errorf("ping tenant database: %w", err)
 	}
+	defer closeDB()
 
-	// Wallet watch registration takes per-network advisory locks and requires
-	// read committed; configure-db runs before any application writer starts.
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	// Wallet watch registration requires read committed for its per-network
+	// advisory locks. Keep the session's statement timeout and access mode:
+	// a read-only session refuses the writes.
+	options := postgres.DefaultTxOptions()
+	options.IsolationLevel = pgx.ReadCommitted
+	options.AccessMode = ""
+	options.StatementTimeout = 0
+	txm := postgres.MustGetTxManager(ctx)
 	keepOtherFamilies := len(walletSets) > 1
-	for _, walletSet := range walletSets {
-		if err := configureTenantDatabase(ctx, tx, absState, walletSet, keepOtherFamilies); err != nil {
-			return err
+	readyToCommit := false
+	err = txm.RunInTransactionWithOptions(ctx, options, func(txCtx context.Context) error {
+		q := txm.GetQuerier(txCtx)
+		for _, walletSet := range walletSets {
+			if err := configureTenantDatabase(txCtx, q, absState, walletSet, keepOtherFamilies); err != nil {
+				return err
+			}
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit tenant crypto configuration: %w", err)
+		readyToCommit = true
+		return nil
+	})
+	if err != nil {
+		if readyToCommit {
+			return fmt.Errorf("commit tenant crypto configuration: %w", err)
+		}
+		return err
 	}
 	networks := make([]string, 0, len(walletSets))
 	for _, walletSet := range walletSets {
@@ -186,9 +188,9 @@ func validateDerivedWalletSet(walletSet derivedWalletSet) error {
 	return nil
 }
 
-func configureTenantDatabase(ctx context.Context, tx pgx.Tx, stateDir string, walletSet derivedWalletSet, keepOtherFamilies bool) error {
+func configureTenantDatabase(ctx context.Context, q postgres.Querier, stateDir string, walletSet derivedWalletSet, keepOtherFamilies bool) error {
 	var platformSchema, cryptoSchema int
-	if err := tx.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil {
+	if err := q.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil {
 		return fmt.Errorf("verify schema version: %w", err)
 	}
 	if !cryptoschema.Compatible(platformSchema, cryptoSchema) {
@@ -201,7 +203,7 @@ func configureTenantDatabase(ctx context.Context, tx pgx.Tx, stateDir string, wa
 	}
 	var networkID, contract string
 	var decimals int
-	if err := tx.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT n.id::text, t.contract_address, t.decimal_places
 		FROM cat_blockchain_networks n
 		JOIN cat_tokens t ON t.network_id = n.id
@@ -218,7 +220,7 @@ func configureTenantDatabase(ctx context.Context, tx pgx.Tx, stateDir string, wa
 		return fmt.Errorf("unexpected %s identity: contract=%s decimals=%d", tokenCode, contract, decimals)
 	}
 	var nativeTokenCount int
-	if err := tx.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT COUNT(*)
 		FROM cat_tokens
 		WHERE network_id = $1
@@ -231,52 +233,52 @@ func configureTenantDatabase(ctx context.Context, tx pgx.Tx, stateDir string, wa
 	if nativeTokenCount != 1 {
 		return fmt.Errorf("expected exactly one active %s native token, got %d", networkCode, nativeTokenCount)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE cat_blockchain_networks SET is_active=TRUE,updated_at=NOW(),version=version+1 WHERE id=$1 AND is_active=FALSE`, networkID); err != nil {
+	if _, err := q.Exec(ctx, `UPDATE cat_blockchain_networks SET is_active=TRUE,updated_at=NOW(),version=version+1 WHERE id=$1 AND is_active=FALSE`, networkID); err != nil {
 		return fmt.Errorf("activate %s catalog: %w", networkCode, err)
 	}
 	if walletSet.Network == "ethereum_sepolia" {
 		if !keepOtherFamilies {
-			if _, err := tx.Exec(ctx, `UPDATE cat_blockchain_networks SET is_active=FALSE,updated_at=NOW(),version=version+1 WHERE code='TRON-NILE' AND is_active=TRUE`); err != nil {
+			if _, err := q.Exec(ctx, `UPDATE cat_blockchain_networks SET is_active=FALSE,updated_at=NOW(),version=version+1 WHERE code='TRON-NILE' AND is_active=TRUE`); err != nil {
 				return fmt.Errorf("deactivate TRON catalog in Sepolia-only stand: %w", err)
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE cat_tokens SET sweep_threshold=1000000,sweep_max_age_hours=1,sweep_retain_amount=0,updated_at=NOW(),version=version+1 WHERE network_id=$1 AND code='PYUSD-SEPOLIA'`, networkID); err != nil {
+		if _, err := q.Exec(ctx, `UPDATE cat_tokens SET sweep_threshold=1000000,sweep_max_age_hours=1,sweep_retain_amount=0,updated_at=NOW(),version=version+1 WHERE network_id=$1 AND code='PYUSD-SEPOLIA'`, networkID); err != nil {
 			return fmt.Errorf("configure Sepolia PYUSD sweep threshold: %w", err)
 		}
 	}
 	if walletSet.Network == "tron_nile" {
-		if _, err := tx.Exec(ctx, `UPDATE cat_tokens SET sweep_threshold=1000000,sweep_max_age_hours=1,sweep_retain_amount=1,updated_at=NOW(),version=version+1 WHERE network_id=$1 AND code='USDT-TRC20'`, networkID); err != nil {
+		if _, err := q.Exec(ctx, `UPDATE cat_tokens SET sweep_threshold=1000000,sweep_max_age_hours=1,sweep_retain_amount=1,updated_at=NOW(),version=version+1 WHERE network_id=$1 AND code='USDT-TRC20'`, networkID); err != nil {
 			return fmt.Errorf("configure Nile USDT sweep threshold: %w", err)
 		}
 	}
 
-	if err := retireUnconfiguredPoolPlaceholders(ctx, tx, networkID); err != nil {
+	if err := retireUnconfiguredPoolPlaceholders(ctx, q, networkID); err != nil {
 		return err
 	}
 	for _, wallet := range walletSet.Wallets {
-		if err := upsertFreshWallet(ctx, tx, networkID, networkCode, wallet); err != nil {
+		if err := upsertFreshWallet(ctx, q, networkID, networkCode, wallet); err != nil {
 			return err
 		}
 	}
 	if walletSet.Network == "ethereum_sepolia" {
-		if err := repairDerivedWalletActivationArtifacts(ctx, tx, networkID); err != nil {
+		if err := repairDerivedWalletActivationArtifacts(ctx, q, networkID); err != nil {
 			return err
 		}
 	}
-	if err := configureWalletPool(ctx, tx, networkID, walletSet); err != nil {
+	if err := configureWalletPool(ctx, q, networkID, walletSet); err != nil {
 		return err
 	}
 	if walletSet.Network == "ethereum_sepolia" {
-		if err := configureSepoliaNetworkPolicy(ctx, tx, networkID); err != nil {
+		if err := configureSepoliaNetworkPolicy(ctx, q, networkID); err != nil {
 			return err
 		}
 	}
 	if walletSet.Network == "tron_nile" {
-		if err := configureNileNetworkPolicy(ctx, tx, networkID); err != nil {
+		if err := configureNileNetworkPolicy(ctx, q, networkID); err != nil {
 			return err
 		}
 	}
-	commandTag, err := tx.Exec(ctx, `
+	commandTag, err := q.Exec(ctx, `
 		INSERT INTO sys_merchant_users (user_id, merchant_id, role)
 		SELECT u.id, m.id, 1
 		FROM auth_users u
@@ -299,7 +301,7 @@ func configureTenantDatabase(ctx context.Context, tx pgx.Tx, stateDir string, wa
 
 func configureWalletPool(
 	ctx context.Context,
-	tx pgx.Tx,
+	q postgres.Querier,
 	networkID string,
 	walletSet derivedWalletSet,
 ) error {
@@ -332,7 +334,7 @@ func configureWalletPool(
 	}
 
 	var fundingRecorded bool
-	if err := tx.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT EXISTS (
 		    SELECT 1
 		    FROM reg_crypto_wallet_fundings f
@@ -346,7 +348,7 @@ func configureWalletPool(
 		return fmt.Errorf("check Nile hot-wallet funding ledger: %w", err)
 	}
 
-	if _, err := tx.Exec(ctx, `
+	if _, err := q.Exec(ctx, `
 		INSERT INTO sys_crypto_wallet_derivations (
 		    network_id, derivation_path, wallet_id, source
 		)
@@ -363,7 +365,7 @@ func configureWalletPool(
 		return fmt.Errorf("publish Nile wallet derivations: %w", err)
 	}
 	var derivationIdentityConflicts int
-	if err := tx.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT COUNT(*)
 		FROM sys_crypto_wallet_derivations d
 		JOIN cat_wallets w
@@ -379,7 +381,7 @@ func configureWalletPool(
 	}
 
 	var maxPublishedIndex int64
-	if err := tx.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT COALESCE(
 		    MAX(substring(d.derivation_path FROM '/([0-9]+)$')::BIGINT),
 		    -1
@@ -397,7 +399,7 @@ func configureWalletPool(
 	}
 
 	var conflictingActiveWallets, conflictingJobs int
-	if err := tx.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT
 		    COUNT(*) FILTER (
 		        WHERE w.id IS NOT NULL
@@ -421,7 +423,7 @@ func configureWalletPool(
 
 	var existingNamespace string
 	var existingNextIndex int64
-	err := tx.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT derivation_namespace, next_index
 		FROM sys_crypto_wallet_derivation_cursors
 		WHERE network_id = $1
@@ -429,7 +431,7 @@ func configureWalletPool(
 	`, networkID).Scan(&existingNamespace, &existingNextIndex)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		if _, err = tx.Exec(ctx, `
+		if _, err = q.Exec(ctx, `
 				INSERT INTO sys_crypto_wallet_derivation_cursors (
 			    network_id, derivation_namespace, next_index, needs_review
 			) VALUES ($1, $2, $3, $4)
@@ -442,7 +444,7 @@ func configureWalletPool(
 		if existingNextIndex > nextIndex {
 			nextIndex = existingNextIndex
 		}
-		if _, err = tx.Exec(ctx, `
+		if _, err = q.Exec(ctx, `
 				UPDATE sys_crypto_wallet_derivation_cursors
 				SET next_index = $2, needs_review = $3, version = version + 1
 			WHERE network_id = $1
@@ -452,7 +454,7 @@ func configureWalletPool(
 	case canAdoptNamespace:
 		// The former namespace only belonged to retired, history-free seed
 		// placeholders. Switching generations cannot reuse any published path.
-		if _, err = tx.Exec(ctx, `
+		if _, err = q.Exec(ctx, `
 				UPDATE sys_crypto_wallet_derivation_cursors
 				SET derivation_namespace = $2, next_index = $3,
 				    needs_review = FALSE, version = version + 1
@@ -461,7 +463,7 @@ func configureWalletPool(
 			return fmt.Errorf("adopt Nile derivation namespace: %w", err)
 		}
 	default:
-		if _, err = tx.Exec(ctx, `
+		if _, err = q.Exec(ctx, `
 				UPDATE sys_crypto_wallet_derivation_cursors
 				SET needs_review = TRUE, version = version + 1
 			WHERE network_id = $1
@@ -472,7 +474,7 @@ func configureWalletPool(
 
 	var storedNamespace string
 	var needsReview bool
-	if err := tx.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT derivation_namespace, needs_review
 		FROM sys_crypto_wallet_derivation_cursors
 		WHERE network_id = $1
@@ -489,7 +491,7 @@ func configureWalletPool(
 		lastErrorMessage = "Derivation namespace изменился и требует проверки."
 	}
 	activation := walletPoolActivationParamsFor(walletSet.Network)
-	if _, err := tx.Exec(ctx, `
+	if _, err := q.Exec(ctx, `
 		INSERT INTO sys_crypto_wallet_pool_policies (
 		    network_id, enabled, low_watermark, target_ready, max_total_wallets,
 		    max_provision_batch, max_concurrent_activations,
@@ -550,8 +552,8 @@ func walletPoolActivationParamsFor(network string) [4]any {
 	return [4]any{}
 }
 
-func configureNileNetworkPolicy(ctx context.Context, tx pgx.Tx, networkID string) error {
-	if _, err := tx.Exec(ctx, `
+func configureNileNetworkPolicy(ctx context.Context, q postgres.Querier, networkID string) error {
+	if _, err := q.Exec(ctx, `
 		UPDATE sys_crypto_network_policies
 		SET enabled=FALSE,
 		    per_transaction_max_fee_minor='15000000',
@@ -572,7 +574,7 @@ func configureNileNetworkPolicy(ctx context.Context, tx pgx.Tx, networkID string
 	`, networkID); err != nil {
 		return fmt.Errorf("configure Nile network policy: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
+	if _, err := q.Exec(ctx, `
 		INSERT INTO sys_crypto_external_resource_policies (
 		    network_id, resource_strategy, provider_account_ids, provider_failure_threshold, provider_open_seconds
 		) VALUES ($1, 'burn_only', ARRAY[]::uuid[], 3, 60)
@@ -583,8 +585,8 @@ func configureNileNetworkPolicy(ctx context.Context, tx pgx.Tx, networkID string
 	return nil
 }
 
-func configureSepoliaNetworkPolicy(ctx context.Context, tx pgx.Tx, networkID string) error {
-	if _, err := tx.Exec(ctx, `
+func configureSepoliaNetworkPolicy(ctx context.Context, q postgres.Querier, networkID string) error {
+	if _, err := q.Exec(ctx, `
 		UPDATE sys_crypto_network_policies
 		SET enabled=FALSE,
 		    per_transaction_max_fee_minor='3000000000000000',
@@ -605,14 +607,14 @@ func configureSepoliaNetworkPolicy(ctx context.Context, tx pgx.Tx, networkID str
 	`, networkID); err != nil {
 		return fmt.Errorf("configure Sepolia network policy: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM sys_crypto_external_resource_policies WHERE network_id=$1`, networkID); err != nil {
+	if _, err := q.Exec(ctx, `DELETE FROM sys_crypto_external_resource_policies WHERE network_id=$1`, networkID); err != nil {
 		return fmt.Errorf("remove incompatible Sepolia resource policy: %w", err)
 	}
 	return nil
 }
 
-func retireUnconfiguredPoolPlaceholders(ctx context.Context, tx pgx.Tx, networkID string) error {
-	rows, err := tx.Query(ctx, `
+func retireUnconfiguredPoolPlaceholders(ctx context.Context, q postgres.Querier, networkID string) error {
+	rows, err := q.Query(ctx, `
 		SELECT id::text, code, deletion_mark
 		FROM cat_wallets
 		WHERE network_id = $1
@@ -644,14 +646,14 @@ func retireUnconfiguredPoolPlaceholders(ctx context.Context, tx pgx.Tx, networkI
 	rows.Close()
 
 	for _, item := range placeholders {
-		hasHistory, err := walletHasHistory(ctx, tx, item.id)
+		hasHistory, err := walletHasHistory(ctx, q, item.id)
 		if err != nil {
 			return err
 		}
 		if hasHistory {
 			return fmt.Errorf("unconfigured pool placeholder %s has financial history and cannot be retired", item.code)
 		}
-		if _, err := tx.Exec(ctx, `
+		if _, err := q.Exec(ctx, `
 			UPDATE reg_crypto_reconciliation_items
 			SET status = 'resolved',
 			    resolved_at = NOW(),
@@ -663,7 +665,7 @@ func retireUnconfiguredPoolPlaceholders(ctx context.Context, tx pgx.Tx, networkI
 			return fmt.Errorf("resolve placeholder incident %s: %w", item.code, err)
 		}
 		if !item.deleted {
-			if _, err := tx.Exec(ctx, `
+			if _, err := q.Exec(ctx, `
 				UPDATE cat_wallets
 				SET is_active = FALSE,
 				    deletion_mark = TRUE,
@@ -673,7 +675,7 @@ func retireUnconfiguredPoolPlaceholders(ctx context.Context, tx pgx.Tx, networkI
 			`, item.id); err != nil {
 				return fmt.Errorf("retire unconfigured pool placeholder %s: %w", item.code, err)
 			}
-		} else if _, err := tx.Exec(ctx, `
+		} else if _, err := q.Exec(ctx, `
 			UPDATE cat_wallets
 			SET address = 'retired:' || id::text,
 			    version = version + 1
@@ -686,11 +688,11 @@ func retireUnconfiguredPoolPlaceholders(ctx context.Context, tx pgx.Tx, networkI
 	return nil
 }
 
-func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode string, wallet derivedWallet) error {
+func upsertFreshWallet(ctx context.Context, q postgres.Querier, networkID, networkCode string, wallet derivedWallet) error {
 	networkLabel := strings.ReplaceAll(networkCode, "-", " ")
 	poolActivationStatus := poolActivationStatusFor(networkCode)
 	var existingID, existingNetworkID, existingAddress, existingPath, existingVaultKeyID string
-	err := tx.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT id::text, network_id::text, address, derivation_path, vault_key_id
 		FROM cat_wallets
 		WHERE code = $1 AND deletion_mark = FALSE
@@ -710,7 +712,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
 			existingPath != wallet.DerivationPath ||
 			existingVaultKeyID != wallet.VaultKeyID
 		if identityChanged {
-			hasHistory, historyErr := walletHasHistory(ctx, tx, existingID)
+			hasHistory, historyErr := walletHasHistory(ctx, q, existingID)
 			if historyErr != nil {
 				return historyErr
 			}
@@ -728,7 +730,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
 	switch wallet.Role {
 	case walletcatalog.WalletRoleLiquidityHot:
 		if existingID == "" {
-			_, err = tx.Exec(ctx, `
+			_, err = q.Exec(ctx, `
 				INSERT INTO cat_wallets (
 					code, name, network_id, address, derivation_path, vault_key_id,
 					tier, wallet_role, status, allocation_mode, is_active,
@@ -740,7 +742,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
 				)
 			`, wallet.Code, networkID, wallet.Address, wallet.DerivationPath, wallet.VaultKeyID, networkLabel+" Hot Wallet")
 		} else if !identityChanged {
-			_, err = tx.Exec(ctx, `
+			_, err = q.Exec(ctx, `
 				UPDATE cat_wallets
 				SET name = $2,
 				    tier = 'hot', wallet_role = 'liquidity_hot',
@@ -748,7 +750,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
 				WHERE id = $1
 			`, existingID, networkLabel+" Hot Wallet")
 		} else {
-			_, err = tx.Exec(ctx, `
+			_, err = q.Exec(ctx, `
 				UPDATE cat_wallets
 				SET network_id = $2, address = $3, derivation_path = $4, vault_key_id = $5,
 				    tier = 'hot', wallet_role = 'liquidity_hot', status = 'free', is_active = TRUE,
@@ -758,7 +760,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
 		}
 	case walletcatalog.WalletRoleNetworkFee:
 		if existingID == "" {
-			_, err = tx.Exec(ctx, `
+			_, err = q.Exec(ctx, `
 				INSERT INTO cat_wallets (
 					code, name, network_id, address, derivation_path, vault_key_id,
 					tier, wallet_role, status, allocation_mode, is_active,
@@ -770,7 +772,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
 				)
 			`, wallet.Code, networkID, wallet.Address, wallet.DerivationPath, wallet.VaultKeyID, networkLabel+" Network Fee Wallet")
 		} else if !identityChanged {
-			_, err = tx.Exec(ctx, `
+			_, err = q.Exec(ctx, `
 				UPDATE cat_wallets
 				SET name = $2,
 				    tier = 'hot', wallet_role = 'network_fee',
@@ -780,7 +782,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
 				WHERE id = $1
 			`, existingID, networkLabel+" Network Fee Wallet")
 		} else {
-			_, err = tx.Exec(ctx, `
+			_, err = q.Exec(ctx, `
 				UPDATE cat_wallets
 				SET network_id = $2, address = $3, derivation_path = $4, vault_key_id = $5,
 				    name = $6,
@@ -797,7 +799,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
 		}
 		poolHoldDetails = holdDetails
 		if existingID == "" {
-			err = tx.QueryRow(ctx, `
+			err = q.QueryRow(ctx, `
 				INSERT INTO cat_wallets (
 					code, name, network_id, address, derivation_path, vault_key_id,
 					tier, wallet_role, status, allocation_mode, is_active,
@@ -810,7 +812,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
 				RETURNING id
 			`, wallet.Code, networkLabel+" Pool "+wallet.Code, networkID, wallet.Address, wallet.DerivationPath, wallet.VaultKeyID, poolActivationStatus).Scan(&existingID)
 		} else if !identityChanged {
-			_, err = tx.Exec(ctx, `
+			_, err = q.Exec(ctx, `
 				UPDATE cat_wallets
 				SET name = $2,
 				    tier = 'pool', wallet_role = 'merchant_pool',
@@ -822,7 +824,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
 				WHERE id = $1
 			`, existingID, networkLabel+" Pool "+wallet.Code, poolActivationStatus)
 		} else {
-			_, err = tx.Exec(ctx, `
+			_, err = q.Exec(ctx, `
 				UPDATE cat_wallets
 				SET network_id = $2, address = $3, derivation_path = $4, vault_key_id = $5,
 				    tier = 'pool', wallet_role = 'merchant_pool', status = 'free', allocation_mode = 'transient',
@@ -843,7 +845,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
 		return fmt.Errorf("bind wallet %s: %w", wallet.Code, err)
 	}
 	if wallet.Role == walletcatalog.WalletRoleMerchantPool {
-		if _, err := tx.Exec(ctx, `
+		if _, err := q.Exec(ctx, `
 			INSERT INTO reg_crypto_wallet_allocation_holds (
 				wallet_id,reason,owner_type,owner_id,details,held_by
 			) VALUES ($1::uuid,'chain_balance_check_pending','wallet_reconciliation',$1::uuid::text,$2::jsonb,'public-test-bootstrap')
@@ -863,8 +865,8 @@ func poolActivationStatusFor(networkCode string) walletcatalog.ChainActivationSt
 	return walletcatalog.ChainActivationUnknown
 }
 
-func repairDerivedWalletActivationArtifacts(ctx context.Context, tx pgx.Tx, networkID string) error {
-	if _, err := tx.Exec(ctx, `
+func repairDerivedWalletActivationArtifacts(ctx context.Context, q postgres.Querier, networkID string) error {
+	if _, err := q.Exec(ctx, `
 		UPDATE reg_crypto_account_activations a
 		SET status = 'active',
 		    error_message = '',
@@ -903,9 +905,9 @@ func repairDerivedWalletActivationArtifacts(ctx context.Context, tx pgx.Tx, netw
 	return nil
 }
 
-func walletHasHistory(ctx context.Context, tx pgx.Tx, walletID string) (bool, error) {
+func walletHasHistory(ctx context.Context, q postgres.Querier, walletID string) (bool, error) {
 	var exists bool
-	err := tx.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT
 			EXISTS (SELECT 1 FROM reg_crypto_balance_movements WHERE wallet_id = $1) OR
 			EXISTS (SELECT 1 FROM reg_crypto_balance_balances WHERE wallet_id = $1 AND amount <> 0) OR

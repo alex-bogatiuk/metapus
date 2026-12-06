@@ -21,12 +21,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alex-bogatiuk/metapus/extensions"
-	"github.com/alex-bogatiuk/metapus/internal/configuration"
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content"
-	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/alex-bogatiuk/metapus/extensions"
+	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/migration"
 )
 
 func main() {

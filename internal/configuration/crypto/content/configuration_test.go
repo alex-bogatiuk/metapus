@@ -12,6 +12,6 @@ import (
 func TestCryptoKeepsTheConfigurationContract(t *testing.T) {
 	t.Parallel()
 	cfg := content.Crypto(content.Services{})
-	require.Equal(t, "4.0.0", cfg.APIVersion())
+	require.Equal(t, "4.1.0", cfg.APIVersion())
 	sdktest.Check(t, cfg)
 }

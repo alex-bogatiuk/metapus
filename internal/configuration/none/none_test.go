@@ -12,12 +12,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/platformcontent"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk"
 )
 
 func TestKeepsTheConfigurationContract(t *testing.T) {
 	t.Parallel()
 	cfg := none.New()
-	require.Equal(t, "4.0.0", cfg.APIVersion())
+	require.Equal(t, sdk.APIVersion, cfg.APIVersion())
 	configurationtest.Check(t, cfg)
 }
 

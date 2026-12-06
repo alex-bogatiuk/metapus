@@ -15,15 +15,14 @@ import (
 	automotive "github.com/alex-bogatiuk/metapus/configurations/automotive/content"
 	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/extensions"
-	"github.com/alex-bogatiuk/metapus/internal/configuration"
 	crypto "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content"
-	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 )
 
 // configurations are the repository's configurations whose frontend files
 // the command generates.
 func configurations() []configuration.Configuration {
-	return []configuration.Configuration{none.New(), crypto.Crypto(crypto.Services{}), trade.Trade(), automotive.Automotive()}
+	return []configuration.Configuration{configuration.None(), crypto.Crypto(crypto.Services{}), trade.Trade(), automotive.Automotive()}
 }
 
 func main() {

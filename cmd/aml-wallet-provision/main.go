@@ -14,9 +14,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto/merchant_provisioning"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/vaultclient"
-	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 )
 
 func main() {
@@ -54,18 +53,19 @@ func run(ctx context.Context) error {
 	if dsn == "" || addr == "" {
 		return fmt.Errorf("AML_CONTROL_DATABASE_URL and dedicated AML_CONTROL_VAULT_ADDR are required")
 	}
-	pool, err := postgres.OpenPool(ctx, dsn)
+	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
 	if err != nil {
 		return fmt.Errorf("control-plane database unavailable")
 	}
-	defer pool.Close()
+	defer closeDB()
+	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	if *enrollDatabase {
-		if _, err = pool.Exec(ctx, `INSERT INTO sys_crypto_aml_provisioning_identity(vault_namespace,database_name,enrolled_by) VALUES($1,current_database(),$2) ON CONFLICT DO NOTHING`, ids[3], *actor); err != nil {
+		if _, err = q.Exec(ctx, `INSERT INTO sys_crypto_aml_provisioning_identity(vault_namespace,database_name,enrolled_by) VALUES($1,current_database(),$2) ON CONFLICT DO NOTHING`, ids[3], *actor); err != nil {
 			return fmt.Errorf("cannot enroll provisioning database identity")
 		}
 	}
 	var databaseTenant id.ID
-	if err = pool.QueryRow(ctx, `SELECT vault_namespace FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database()`).Scan(&databaseTenant); err != nil || databaseTenant != ids[3] {
+	if err = q.QueryRow(ctx, `SELECT vault_namespace FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database()`).Scan(&databaseTenant); err != nil || databaseTenant != ids[3] {
 		return fmt.Errorf("database has no matching immutable Vault namespace binding")
 	}
 	client, err := vaultclient.New(vaultclient.Config{Addr: addr})
@@ -76,7 +76,6 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ctx = tenant.WithTxManager(ctx, postgres.NewTxManagerFromRawPool(pool))
 	walletID, err := cryptoapp.NewMerchantWalletProvisioningService(crypto_repo.NewAMLRepository(), provisioner).Run(ctx, request, "aml-control-"+id.New().String())
 	if err != nil {
 		return err

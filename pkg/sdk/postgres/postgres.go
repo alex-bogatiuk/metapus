@@ -16,6 +16,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
+var (
+	// ErrTenantDSNInvalid is returned when ConnectTenant cannot parse the DSN.
+	ErrTenantDSNInvalid = core.ErrTenantDSNInvalid
+	// ErrTenantDatabaseUnavailable is returned when ConnectTenant cannot connect to or verify the database.
+	ErrTenantDatabaseUnavailable = core.ErrTenantDatabaseUnavailable
+)
+
 type (
 	// BackoffStrategy computes the next retry delay based on the current retry count (0-indexed).
 	// Implementations must be stateless — the retry count is the only input.
@@ -72,6 +79,12 @@ type (
 	// reference.
 	UserCard = core.UserCard
 )
+
+// ConnectTenant binds a tenant database and its transaction manager to a child
+// of ctx. The caller closes the connection pool after its work completes.
+func ConnectTenant(ctx context.Context, dsn string, maxConns int32) (context.Context, func(), error) {
+	return core.ConnectTenant(ctx, dsn, maxConns)
+}
 
 // DefaultTxOptions returns production-safe defaults.
 func DefaultTxOptions() core.TxOptions { return core.DefaultTxOptions() }

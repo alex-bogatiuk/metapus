@@ -26,6 +26,9 @@ const (
 	PlatformSchemaVersion = version.ExpectedSchemaVersion
 )
 
+// RunAll applies tenant migrations and returns the runner's output.
+func RunAll(dsn string, opts ...Option) (string, error) { return core.RunAll(dsn, opts...) }
+
 // CompatiblePlatformSchema reports whether a tenant database at platform
 // schema version v is at PlatformSchemaVersion.
 func CompatiblePlatformSchema(v int) bool { return version.CompatibleSchema(v) }

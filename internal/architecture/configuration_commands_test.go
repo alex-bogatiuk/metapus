@@ -38,6 +38,7 @@ var configurationCommands = []string{
 	"crypto-worker",
 	"http-contracts",
 	"integration-config",
+	"integration-test",
 	"nile-tcp-relay",
 	"public-test-bootstrap",
 }
@@ -46,7 +47,6 @@ var configurationCommands = []string{
 // They must reach a configuration only through a platform extension point.
 var platformCommands = []string{
 	"healthcheck",
-	"integration-test",
 	"npm-connect-proxy",
 	"pdf-renderer",
 	"pdf-renderer-smoke",
@@ -59,16 +59,9 @@ var platformCommands = []string{
 	"worker",
 }
 
-// knownCommandConfigurationLeaks lists tolerated platform command →
-// configuration imports: commands that still pick the crypto configuration
-// themselves. Each edge goes away once the command receives its
-// configuration from a configuration's own main. Only remove entries: a new
-// edge fails the test.
-var knownCommandConfigurationLeaks = map[string][]string{
-	"github.com/alex-bogatiuk/metapus/cmd/integration-test": {
-		"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content",
-	},
-}
+// knownCommandConfigurationLeaks lists platform command imports of
+// configurations. Keep it empty.
+var knownCommandConfigurationLeaks = map[string][]string{}
 
 // knownCommandConfigurationTestLeaks lists platform commands whose tests
 // import configuration packages. It is empty: test a configuration's
@@ -81,6 +74,7 @@ var knownCommandConfigurationTableLeaks = map[string][]string{}
 
 func TestEveryCommandIsClassified(t *testing.T) {
 	t.Parallel()
+	require.Contains(t, configurationCommands, "integration-test")
 	repoRoot := repositoryRoot(t)
 	entries, err := os.ReadDir(filepath.Join(repoRoot, "cmd"))
 	require.NoError(t, err)
@@ -110,6 +104,7 @@ func TestEveryCommandIsClassified(t *testing.T) {
 
 func TestPlatformCommandsDoNotDependOnConfiguration(t *testing.T) {
 	t.Parallel()
+	require.Empty(t, knownCommandConfigurationLeaks)
 	compareKnownLeaks(t, commandConfigurationImports(t, false), knownCommandConfigurationLeaks,
 		"platform command %s imports configuration package %s; "+
 			"pass the configuration in through a platform interface or move the command to configurationCommands",
@@ -169,61 +164,9 @@ func isConfigurationCommandPackage(importPath string) bool {
 	return false
 }
 
-// knownConfigurationCommandPlatformImports lists the platform packages
-// outside pkg/sdk that configuration commands still import: utilities that
-// open pools, bind tenants and read secrets themselves, and the contracts
-// generator that walks every configuration of the repository. Each entry
-// goes away once the platform offers it through pkg/sdk (a tenant task
-// runner, a public contracts generator). Only remove entries: a new import
-// fails the test.
-var knownConfigurationCommandPlatformImports = map[string][]string{
-	"github.com/alex-bogatiuk/metapus/cmd/aml-pool-controller": {
-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/json",
-		"github.com/alex-bogatiuk/metapus/internal/core/tenant", "github.com/alex-bogatiuk/metapus/internal/core/types",
-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres", "github.com/alex-bogatiuk/metapus/internal/platform/secretfile",
-	},
-	"github.com/alex-bogatiuk/metapus/cmd/aml-testnet-bootstrap": {
-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/json",
-		"github.com/alex-bogatiuk/metapus/internal/core/tenant", "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres",
-		"github.com/alex-bogatiuk/metapus/internal/platform/secretfile",
-	},
-	"github.com/alex-bogatiuk/metapus/cmd/aml-testnet-config": {
-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/json",
-		"github.com/alex-bogatiuk/metapus/internal/core/tenant", "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres",
-		"github.com/alex-bogatiuk/metapus/internal/platform/secretfile",
-	},
-	"github.com/alex-bogatiuk/metapus/cmd/aml-wallet-provision": {
-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/tenant",
-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres",
-	},
-	"github.com/alex-bogatiuk/metapus/cmd/crypto-ingestion-monitor": {
-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/tenant",
-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres", "github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb",
-		"github.com/alex-bogatiuk/metapus/internal/platform/secretfile", "github.com/alex-bogatiuk/metapus/internal/platform/telemetry",
-		"github.com/alex-bogatiuk/metapus/pkg/logger",
-	},
-	"github.com/alex-bogatiuk/metapus/cmd/crypto-preflight": {
-		"github.com/alex-bogatiuk/metapus/internal/core/json", "github.com/alex-bogatiuk/metapus/internal/core/tenant",
-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres", "github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb",
-		"github.com/alex-bogatiuk/metapus/internal/platform/secretfile", "github.com/alex-bogatiuk/metapus/pkg/logger",
-	},
-	"github.com/alex-bogatiuk/metapus/cmd/crypto-record-wallet-funding": {
-		"github.com/alex-bogatiuk/metapus/internal/core/json", "github.com/alex-bogatiuk/metapus/internal/core/tenant",
-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres", "github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb",
-		"github.com/alex-bogatiuk/metapus/internal/platform/secretfile",
-	},
-	"github.com/alex-bogatiuk/metapus/cmd/http-contracts": {
-		"github.com/alex-bogatiuk/metapus/internal/configuration", "github.com/alex-bogatiuk/metapus/internal/configuration/none",
-	},
-	"github.com/alex-bogatiuk/metapus/cmd/integration-config": {
-		"github.com/alex-bogatiuk/metapus/internal/core/json", "github.com/alex-bogatiuk/metapus/internal/core/tenant",
-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres", "github.com/alex-bogatiuk/metapus/internal/platform/secretfile",
-	},
-	"github.com/alex-bogatiuk/metapus/cmd/public-test-bootstrap": {
-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/json",
-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres",
-	},
-}
+// knownConfigurationCommandPlatformImports lists platform packages
+// outside pkg/sdk imported by configuration commands. Keep it empty.
+var knownConfigurationCommandPlatformImports = map[string][]string{}
 
 // TestConfigurationCommandsUseThePublicLauncher keeps a configuration's
 // commands buildable from its own module: besides its configuration's
@@ -231,6 +174,7 @@ var knownConfigurationCommandPlatformImports = map[string][]string{
 // pkg/sdk, so cmd/<name>-server is launch.Server(…), not internal/bootstrap.
 func TestConfigurationCommandsUseThePublicLauncher(t *testing.T) {
 	t.Parallel()
+	require.Empty(t, knownConfigurationCommandPlatformImports)
 	allowed := func(value string) bool {
 		if !strings.HasPrefix(value, module) || value == module+"extensions" ||
 			value == module+"pkg/sdk" || strings.HasPrefix(value, module+"pkg/sdk/") {

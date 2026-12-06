@@ -13,13 +13,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto_worker"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/ingestionmonitor"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo"
-	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
-	"github.com/alex-bogatiuk/metapus/internal/platform/telemetry"
-	"github.com/alex-bogatiuk/metapus/pkg/logger"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/telemetry"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 var Version = "dev"
@@ -34,7 +33,8 @@ func main() {
 
 func run() error {
 	tenantID := os.Getenv("TENANT_ID")
-	if _, err := id.Parse(tenantID); err != nil {
+	tenantUUID, err := id.Parse(tenantID)
+	if err != nil {
 		return fmt.Errorf("valid TENANT_ID is required")
 	}
 	dsn, err := secretfile.Get("DATABASE_URL", "")
@@ -55,18 +55,11 @@ func run() error {
 		defer cancel()
 		_ = shutdown(shutdownCtx)
 	}()
-	poolCfg := postgres.DefaultPoolConfig(dsn)
-	poolCfg.MaxConns = 4
-	poolCfg.MinConns = 1
-	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	pool, err := postgres.NewPool(connectCtx, poolCfg)
-	cancel()
+	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
 	if err != nil {
 		return fmt.Errorf("initialize ingestion monitor database: %w", err)
 	}
-	defer pool.Close()
-	ctx = tenantdb.WithPool(ctx, pool.Unwrap())
-	ctx = tenant.WithTxManager(ctx, postgres.NewTxManager(pool))
+	defer closeDB()
 	interval, err := durationEnv("CRYPTO_INGESTION_MONITOR_INTERVAL", 30*time.Second, 5*time.Second, 5*time.Minute)
 	if err != nil {
 		return err
@@ -111,7 +104,13 @@ func run() error {
 	}
 	runtime := ingestionmonitor.Runtime{Observer: observer, History: history, Deliver: crypto_repo.DeliverIngestionAlert, Policy: policy, Interval: interval, SampleTimeout: sampleTimeout, Address: address, Metrics: crypto_worker.NewIngestionMonitorMetrics()}
 	logger.Info(ctx, "ingestion monitor started", "version", Version, "build_time", BuildTime, "interval_seconds", interval.Seconds())
-	return runtime.Run(ctx)
+	return runtime.Run(monitorContext(ctx, tenantUUID))
+}
+
+// monitorContext binds the tenant in the canonical UUID form the worker uses,
+// so RPC admission scopes get the same prefix whatever form TENANT_ID takes.
+func monitorContext(ctx context.Context, tenantID id.ID) context.Context {
+	return tenant.WithTenant(ctx, &tenant.Tenant{ID: tenantID.String()})
 }
 
 func durationEnv(name string, fallback, min, max time.Duration) (time.Duration, error) {

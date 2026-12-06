@@ -17,10 +17,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/cryptoschema"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/vaultclient"
-	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
 )
 
 func main() {
@@ -57,20 +56,20 @@ func run(ctx context.Context) error {
 	if dsn == "" || (addr == "" && *manifestPath == "" && *batchPath == "" && *retryJob == "" && *renewAuthorization == "") {
 		return fmt.Errorf("AML_CONTROL_DATABASE_URL and dedicated AML_CONTROL_VAULT_ADDR required")
 	}
-	pool, err := postgres.OpenPool(ctx, dsn)
+	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
 	if err != nil {
 		return fmt.Errorf("control-plane database unavailable")
 	}
-	defer pool.Close()
+	defer closeDB()
+	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var enrolled id.ID
 	var platformSchema, cryptoSchema int
-	if err = pool.QueryRow(ctx, `SELECT vault_namespace FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database()`).Scan(&enrolled); err != nil || enrolled != namespace {
+	if err = q.QueryRow(ctx, `SELECT vault_namespace FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database()`).Scan(&enrolled); err != nil || enrolled != namespace {
 		return fmt.Errorf("database has no matching immutable Vault namespace binding")
 	}
-	if err = pool.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil || !cryptoschema.Compatible(platformSchema, cryptoSchema) {
+	if err = q.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil || !cryptoschema.Compatible(platformSchema, cryptoSchema) {
 		return fmt.Errorf("control-plane schema version mismatch")
 	}
-	ctx = tenant.WithTxManager(ctx, postgres.NewTxManagerFromRawPool(pool))
 	repo := crypto_repo.NewAMLRepository()
 	if *renewAuthorization != "" {
 		authorization, err := id.Parse(*renewAuthorization)

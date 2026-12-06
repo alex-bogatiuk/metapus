@@ -14,11 +14,9 @@ import (
 	evmfunding "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/evm/funding"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/tron"
 	tronfunding "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/tron/funding"
-	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
 )
 
 func main() {
@@ -60,18 +58,13 @@ func run() error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	poolCfg := postgres.DefaultPoolConfig(dsn)
-	poolCfg.MaxConns = 2
-	poolCfg.MinConns = 1
-	pool, err := postgres.NewPool(ctx, poolCfg)
+	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 2)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	defer closeDB()
 
-	txm := postgres.NewTxManager(pool)
-	ctx = tenantdb.WithPool(ctx, pool.Unwrap())
-	ctx = tenant.WithTxManager(ctx, txm)
+	txm := postgres.MustGetTxManager(ctx)
 
 	var family string
 	var networkIdentifier string

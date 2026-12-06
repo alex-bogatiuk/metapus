@@ -4,19 +4,20 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"os"
 	"strings"
+
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 )
 
 // No RPC, signing, mutation or financial reconciliation is used by diagnostics.
-func runTransferEvidence(ctx context.Context, pool *postgres.Pool, hash string) error {
+func runTransferEvidence(ctx context.Context, hash string) error {
 	hash = strings.ToLower(strings.TrimPrefix(hash, "0x"))
 	if _, err := hex.DecodeString(hash); err != nil || len(hash) != 64 {
 		return fmt.Errorf("-tx requires a complete transaction hash")
 	}
-	rows, err := pool.Unwrap().Query(ctx, `SELECT jsonb_build_object(
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT jsonb_build_object(
  'paymentId',p.id,'network',n.code,'eventKind',p.event_kind,'eventIndex',p.event_index,
  'status',p.status,'posted',p.posted,'postedVersion',p.posted_version,'confirmations',p.confirmations,'requiredConfirmations',p.required_confs,
  'verificationId',p.verification_id,'cutoverHeight',c.start_height,'mode',c.mode,

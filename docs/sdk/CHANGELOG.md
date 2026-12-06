@@ -2,6 +2,22 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 4.1.0 — 2026-12-06
+
+- `postgres.ConnectTenant` подключает tenant-базу по DSN и привязывает её пул и менеджер транзакций к рабочему контексту.
+- `postgres.ErrTenantDSNInvalid` обозначает DSN, который не удалось разобрать.
+- `postgres.ErrTenantDatabaseUnavailable` обозначает неудачное подключение или проверку соединения.
+- `json.MarshalIndent` форматирует JSON с заданным отступом.
+- `telemetry.ConfigureMetrics` настраивает метрики OpenTelemetry.
+- `configuration.HTTPArtifact` описывает файл, сгенерированный из HTTP-контрактов.
+- `configuration.None` возвращает пустую конфигурацию платформы.
+- `configuration.MigrationOptions` собирает параметры миграции приложения.
+- `migration.RunAll` применяет миграции tenant-базы и возвращает вывод.
+- Команды `aml-*`, `integration-config` и `public-test-bootstrap configure-db` подключаются через `ConnectTenant` с настройками пула платформы, как сервер. Параметры DSN `pool_max_conns`, `pool_max_conn_lifetime`, `pool_max_conn_idle_time`, `pool_health_check_period` и `application_name` на них больше не действуют:
+  - лимит соединений: 4 у `aml-*` и `integration-config`, 2 у `configure-db`;
+  - соединение живёт час и закрывается после 30 минут простоя, проверка — раз в минуту;
+  - имя в `pg_stat_activity` — `metapus`.
+
 ## 4.0.0 — 2026-12-04
 
 ### Миграции и тестовый кластер

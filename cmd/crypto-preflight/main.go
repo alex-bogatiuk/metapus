@@ -11,12 +11,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
 	chainbootstrap "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/bootstrap"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto_worker"
-	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
-	"github.com/alex-bogatiuk/metapus/pkg/logger"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
 )
 
 func main() {
@@ -47,19 +45,17 @@ func run() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	poolCfg := postgres.DefaultPoolConfig(dsn)
-	poolCfg.MaxConns = 4
-	poolCfg.MinConns = 1
-	pool, err := postgres.NewPool(ctx, poolCfg)
+	// This command has only the DSN. Its RPC admission keys have no tenant
+	// prefix and remain distinct by their endpoint and pool UUIDs.
+	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	defer closeDB()
 	if *mode == "evidence" {
-		return runTransferEvidence(ctx, pool, *txHash)
+		return runTransferEvidence(ctx, *txHash)
 	}
 	if *mode == "aml" {
-		ctx = tenant.WithTxManager(ctx, postgres.NewTxManager(pool))
 		preflight, err := crypto_worker.NewAMLConfigurationPreflight(preflightSignerConfig())
 		if err != nil {
 			return err
@@ -81,10 +77,6 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load crypto chain runtime configuration: %w", err)
 	}
-
-	txm := postgres.NewTxManager(pool)
-	ctx = tenantdb.WithPool(ctx, pool.Unwrap())
-	ctx = tenant.WithTxManager(ctx, txm)
 
 	processorConfig := preflightProcessorConfig()
 	processorConfig.DriverRegistryBuilder = driverBuilder
@@ -139,7 +131,7 @@ func run() error {
 	if err := validatePreflightResult(result); err != nil {
 		return err
 	}
-	return validatePreflightIncidents(ctx, txm.GetQuerier(ctx), preflightNetwork)
+	return validatePreflightIncidents(ctx, postgres.MustGetTxManager(ctx).GetQuerier(ctx), preflightNetwork)
 }
 
 func validatePreflightResult(result crypto_worker.ReconciliationResult) error {

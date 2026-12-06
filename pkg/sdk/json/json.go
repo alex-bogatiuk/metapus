@@ -27,6 +27,11 @@ func Marshal(v any) ([]byte, error) { return core.Marshal(v) }
 // content-addressed protocols whose exact bytes must survive retries.
 func MarshalDeterministic(v any) ([]byte, error) { return core.MarshalDeterministic(v) }
 
+// MarshalIndent serializes v using project defaults and indents the result.
+func MarshalIndent(v any, prefix, indent string) ([]byte, error) {
+	return core.MarshalIndent(v, prefix, indent)
+}
+
 // MarshalLegacyV1NoHTMLEscape reproduces the historical iTRX HMAC body:
 // encoding/json v1 semantics, sorted object names, preserved number literals,
 // nil maps/slices as null, and Encoder.SetEscapeHTML(false). U+2028 and U+2029

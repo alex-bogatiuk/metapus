@@ -9,14 +9,18 @@ import (
 	dbassets "github.com/alex-bogatiuk/metapus/db"
 	"github.com/alex-bogatiuk/metapus/extensions"
 	core "github.com/alex-bogatiuk/metapus/internal/configuration"
+	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/migration"
 )
 
 type (
 	// Configuration is an industry configuration built on the platform.
 	Configuration = core.Configuration
+	// HTTPArtifact is a generated frontend wire file.
+	HTTPArtifact = core.HTTPArtifact
 	// AddOn is a configuration built on a base configuration (надстройка);
 	// Versioned is a base configuration with the version add-ons are built for.
 	AddOn     = core.AddOn
@@ -34,6 +38,9 @@ type (
 	Component    = core.Component
 	Cleanup      = core.Cleanup
 )
+
+// None returns the platform configuration without industry content.
+func None() Configuration { return none.New() }
 
 // EmbeddedMigrations returns the migrations of configuration name that the
 // platform embeds from db/configuration/<name>/, for a configuration kept in
@@ -57,8 +64,14 @@ func Compose(cfg core.Configuration, extensions ...func(*v1.FactoryRegistry)) *v
 // own, its files in frontend/configuration/<name>/, which import the
 // platform types they use instead of declaring them again. count is the
 // number of contracts generated.
-func HTTPArtifacts(cfg core.Configuration, extensions ...func(*v1.FactoryRegistry)) ([]core.HTTPArtifact, int, error) {
+func HTTPArtifacts(cfg core.Configuration, extensions ...func(*v1.FactoryRegistry)) ([]HTTPArtifact, int, error) {
 	return core.HTTPArtifacts(cfg, extensions...)
+}
+
+// MigrationOptions returns the options for migrating the assembled application,
+// syncing permissions and checking declarative registers.
+func MigrationOptions(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) []migration.Option {
+	return core.MigrationOptions(cfg, extensions...)
 }
 
 // HTTPContractBundles returns every wire contract of the assembled
