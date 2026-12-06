@@ -1,0 +1,7 @@
+-run ^TestNonNegativeRegister ./internal/infrastructure/storage/postgres/register_repo/
+-run ^TestRecorderInformationRegisterFollowsItsDocuments$ ./internal/infrastructure/storage/postgres/register_repo/
+-run ^(TestGoods|TestCustomerOrder|TestMonthClosingCostsSalesAtTheMonthsAverage) ./configurations/trade/content/
+-run ^TestCustomerOrder ./configurations/automotive/content/
+-run ^(TestAddOnMovements|TestAddOnPartExtension) ./cmd/scaffold/
+-run ^(TestCustodyLossV2IncompleteFinancialSet|TestMerchantCreditBelowThreshold) ./internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/
+-run ^TestProviderOpeningConcurrentReplay ./internal/configuration/crypto/infrastructure/crypto_worker/

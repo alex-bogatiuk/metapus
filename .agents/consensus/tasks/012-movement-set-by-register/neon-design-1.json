@@ -1,0 +1,96 @@
+{
+  "objections": [
+    {
+      "category": "tests",
+      "evidence": "internal/domain/registers/accumulation/addon_movements_test.go:41-65, internal/domain/registers/accumulation/accumulation_test.go:102-112, internal/domain/registers/accumulation/movements.go:100,126-129,169, pkg/sdk/registers/accumulation/accumulation.go:50-51, .agents/consensus/tasks/012-movement-set-by-register/spec.md:20,72,96,119",
+      "id": "N1",
+      "objection": "Удаление _collected и раннего выхода сломает существующий тест TestAddOnSourcesAreCollectedOnce: он вызывает visitor.CollectMovements дважды на одном MovementSet и требует order == [\"base\", \"first\", \"second\"] (однократный вызов генераторов). После удаления маркера генераторы вызовутся дважды и тест упадёт. Также устареет комментарий TestVisitorStampsTheDocumentsMovements (\"collects once however often it is installed\"), а само изменение контракта публичного pkg/sdk/registers/accumulation.Visitor и MovementSet.IsEmpty() не отражено в разделе 5.0.0 docs/sdk/CHANGELOG.md.",
+      "proposal": "Явно указать в спеке: (1) обновить TestAddOnSourcesAreCollectedOnce — однократность вызова при Engine.Post уже доказывают TestControlPlansAddOnMovements, TestRegisteredMovementSourceRunsOncePerPost и TestLowLevelRegisterInstallersSharePlanningVisitor, а прямой двойной вызов visitor.CollectMovements должен проверять порядок обоих проходов и отсутствие удвоения строк в регистрах базы и надстройки (включая два AddOnSource в один ключ); поправить комментарий TestVisitorStampsTheDocumentsMovements; (2) записать в docs/sdk/CHANGELOG.md 5.0.0 удаление служебного ключа \"accumulation.collected\", повторный вызов источников при повторном CollectMovements на том же наборе и новое поведение IsEmpty() == true при пустом сборе.",
+      "severity": "major",
+      "topic": "Слом TestAddOnSourcesAreCollectedOnce и смена контракта accumulation.Visitor"
+    },
+    {
+      "category": "domain",
+      "evidence": "configurations/trade/domain/documents/month_closing/model.go:103-256 (запросы на строках 119, 134, 146, 214, 218, 232, 236; комментарий 208-211), internal/domain/registers/accumulation/movements.go:166-168, internal/domain/posting/engine.go:246-254,269, internal/platform/extension.go:17, .agents/consensus/tasks/012-movement-set-by-register/spec.md:20,39; 1С:Предприятие — ОбработкаПроведения регламентного документа ЗакрытиеМесяца (УНФ/ERP)",
+      "id": "N2",
+      "objection": "Обоснование безопасности повторного вызова accumulation.Visitor в spec.md:20 («RegisterMovements — чистые функции») неверно для MonthClosing: его RegisterMovements выполняет 7 SQL-запросов к БД и в refuseClosedMonth опирается на вызов до reverseAllMovements. Кроме того, SetMovements перезаписывает только out.keys: если на втором вызове на том же наборе регистр перестал получать записи, старый ключ останется «висячим». Сейчас ни одна штатная установка не кладёт accumulation.Visitor в e.visitors (все три используют planningVisitor), но оба символа — accumulation.Visitor и Engine.AddVisitor — публичны в pkg/sdk. Если воркер, модуль или клиентское расширение добавит accumulation.Visitor{} через AddVisitor, без _collected документ прогонится дважды (до BeginControl и после reverseAllMovements): при read committed новые комбинации второго сбора не попадут ни в advisory-блокировки, ни в проверку NonNegative. В 1С:Предприятие аналогичные расчётные документы (ЗакрытиеМесяца) защищены тем, что платформа гарантирует ровно один вызов ОбработкаПроведения за транзакцию.",
+      "proposal": "Исправить обоснование в spec.md:20,39: однократность при проведении гарантирует Engine через единственный слот planningVisitor, а не чистота всех источников. Задокументировать в accumulation.Visitor (movements.go и pkg/sdk/registers/accumulation) и docs/systems/posting-engine.md, что (а) Visitor устанавливается только через v1.InstallRegisters / accumulation.Install / information.Install, а не через Engine.AddVisitor, (б) прямой повторный вызов CollectMovements на одном MovementSet идемпотентен по результату только для чистых источников и перезаписывает лишь ключи последнего сбора (не очищает отсутствующие). Опционально в Engine.AddVisitor (или отдельной задачей) запретить дубликат v.Name() с planningVisitor.Name().",
+      "severity": "major",
+      "topic": "Нечистый MonthClosing.RegisterMovements, висячие ключи и риск AddVisitor(Visitor{})"
+    },
+    {
+      "category": "architecture",
+      "evidence": ".agents/consensus/tasks/012-movement-set-by-register/spec.md:14-17,38,94,96, internal/domain/posting/engine.go:56-87, internal/domain/posting/engine_test.go:40, configurations/trade/domain/documents/goods_issue/model_test.go:80, configurations/trade/domain/documents/goods_receipt/model_test.go:60; 1С:Предприятие — коллекция ДокументОбъект.Движения; SAP S/4HANA — BAPI_ACC_DOCUMENT_CHECK; ERPNext — Preview Accounting Ledger",
+      "id": "N3",
+      "objection": "При неэкспортируемой карте byRegister и всего трёх методах (SetMovements, Movements, IsEmpty) критерий 4 (spec.md:96) требует от теста в пакете ./internal/domain/registers/accumulation (снаружи posting) доказать, что «других ключей в наборе нет». Через публичный API MovementSet это недоказуемо: Movements(\"accumulation.collected\") проверяет один угаданный ключ, а require.Equal(want, set) неявно лезет в неэкспортируемое поле через reflect.DeepEqual (как уже делают model_test.go в trade). В engine_test.go:40 замена сравнения карты set.Extensions на Movements + IsEmpty тоже теряет проверку отсутствия лишних ключей. В ERP (коллекция ДокументОбъект.Движения в 1С, симуляция в SAP BAPI_ACC_DOCUMENT_CHECK и ERPNext Preview Accounting Ledger) инспекция списка затронутых регистров нужна для доменных тестов конфигураций/надстроек («документ двинул ровно регистры A и B»), диагностики «осиротевших» ключей без recorder в ручной сборке воркера и кросс-регистровых хуков PrepareMovementsInTransaction.",
+      "proposal": "Оставить карту byRegister закрытой, но добавить на posting.MovementSet метод Registers() []string, возвращающий отсортированную защитную копию ключей (slices.Sorted(maps.Keys(m.byRegister)), nil при пустом наборе — соблюдает GLOBAL.md §1 п. 4 и TestSDKIsAFacade, новых типов в pkg/sdk нет). Использовать Registers() в критериях 1–4 для точной проверки состава ключей (а в goods_issue/goods_receipt model_test.go можно проверять и точный набор регистров без опоры на неэкспортируемое поле).",
+      "severity": "major",
+      "topic": "Отсутствие Registers() []string делает критерий 4 недоказуемым через публичный API"
+    },
+    {
+      "category": "tests",
+      "evidence": "internal/configuration/stack_test.go:113-127,212-239, pkg/sdk/sdk_test.go:14-25, .agents/consensus/tasks/012-movement-set-by-register/spec.md:26,82,98",
+      "id": "N4",
+      "objection": "Для internal/configuration/stack_test.go спека упоминает только таблицу в TestAnAddOnRunsOnlyOnACompatibleBase (строки 113–127) и пропускает второй тест — TestAddOnMovementSourcesAreRegisteredInEachStack (строки 212–239), где захардкожены shop.apiVersion = \"4.2.0\" (строка 216, ожидает NoError) и shop.apiVersion = \"4.3.0\" (строка 237, ожидает Error). При sdk.APIVersion = \"5.0.0\" строка 218 упадёт, а строка 238 начнёт проверять старую мажорную версию вместо следующей минорной. Кроме того, в описании pkg/sdk/sdk_test.go (spec.md:26,98) опущена проверка префикса \"v\" (\"v4.0.7\" на строке 15) и невалидного формата (\"4.0\", \"three\" на строках 23–24).",
+      "proposal": "Добавить TestAddOnMovementSourcesAreRegisteredInEachStack (stack_test.go:216,237) в разделы «Что входит», «Файлы» и критерий 6: обновить \"4.2.0\" → \"5.0.0\" (или sdk.APIVersion) и \"4.3.0\" → \"5.1.0\". В TestCompatible (pkg/sdk/sdk_test.go) сохранить кейсы с префиксом \"v\" (\"v5.0.7\") и невалидными строками (\"5.0\", \"five\").",
+      "severity": "major",
+      "topic": "Пропущен тест с версиями 4.2.0/4.3.0 в stack_test.go"
+    },
+    {
+      "category": "correctness",
+      "evidence": "internal/domain/posting/engine.go:67-87, internal/domain/posting/visitor.go:16, cmd/scaffold/added_part_integration_test.go:131-139, internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/custody_loss_recognition_integration_test.go:150-158, internal/configuration/crypto/domain/registers/cryptoposting/provider_balance.go:47-56, internal/configuration/crypto/domain/registers/cryptoposting/receipt_suspense.go:47-56, .agents/consensus/tasks/012-movement-set-by-register/spec.md:15-17,93",
+      "id": "N5",
+      "objection": "Не задан контракт SetMovements(register, movements) для nil и пустых срезов. Если просто писать m.byRegister[register] = movements, то SetMovements(\"a\", nil) или пустой срез ([]T{}) делают IsEmpty() == false при нуле движений. Такой вызов уже есть в cmd/scaffold/added_part_integration_test.go:137 (без проверки len(rows) > 0), а custody_loss_recognition_integration_test.go:152,156 вынужден класть пустой типизированный срез, чтобы очистить собранные движения регистра (причём CryptoProviderBalanceRecorder и CryptoReceiptSuspenseRecorder в cryptoposting вообще не проверяют len(movements) == 0 и передают пустой срез в RecordMovements). Также в visitor.go:16 комментарий говорит \"appends movements to the set\", хотя SetMovements заменяет запись по ключу.",
+      "proposal": "Определить в спеке, комментариях и критерии 1: (1) SetMovements(register, nil) удаляет ключ delete(m.byRegister, register), а при опустевшей карте обнуляет m.byRegister = nil (согласованно с нулевым значением MovementSet{}); (2) в doc-комментарии SetMovements указать, что visitor не должен вызывать его для пустого среза (проверка len(rows) > 0, как в cryptoposting и accumulation.Visitor); (3) в TestMovementSetKeepsMovementsByRegister проверить NewMovementSet(), независимость нескольких ключей и очистку через SetMovements(\"a\", nil) → (nil, false) и IsEmpty() == true; (4) в internal/domain/posting/visitor.go:16 уточнить комментарий (заменяет движения регистра, а не добавляет).",
+      "severity": "major",
+      "topic": "Не определён контракт SetMovements для nil и пустого среза"
+    },
+    {
+      "category": "tests",
+      "evidence": ".agents/consensus/tasks/012-movement-set-by-register/integration:1-5, .agents/consensus/tasks/012-movement-set-by-register/spec.md:8,32,55,95,97, internal/infrastructure/storage/postgres/register_repo/information_integration_test.go:151, configurations/trade/content/cost_integration_test.go:127, internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/merchant_credit_integration_test.go:80, internal/configuration/crypto/infrastructure/crypto_worker/provider_balance_workflow_integration_test.go:107, cmd/scaffold/addon_movements_integration_test.go:179",
+      "id": "N6",
+      "objection": "Критерии приёмки и файл integration не покрывают часть заявленных утверждений и изменённых файлов: (1) в spec.md:8,55 заявлено новое наблюдаемое поведение — предупреждение \"document generated no movements\" для документа на декларативных регистрах без движений, но ни один тест не проверяет его через Engine.Post (критерий 3 зовёт Visitor напрямую); (2) в критерии 3 не перечислены граничные комбинации Source × AddOnSource (документ без Source и с AddOnSource без записей; Source без записей + AddOnSource с записями; Source с записями + AddOnSource без записей; документ без обоих источников); (3) в cryptoposting/ нет ни одного unit-теста, а в integration включён только TestCustodyLossV2IncompleteFinancialSet (2 регистра из 6: balance и platform_cost); 4 изменённых файла (fee, merchant_balance, provider_balance, receipt_suspense) не выполняются вовсе — при разрешённом в spec.md:32 переименовании констант _crypto*ExtKey опечатка в значении ключа не будет поймана; (4) вне integration остались TestRecorderInformationRegisterFollowsItsDocuments (путь information.Install) и TestMonthClosingCostsSalesAtTheMonthsAverage.",
+      "proposal": "(1) Добавить table-driven матрицу всех 5 комбинаций в TestVisitorWithoutMovementsLeavesTheSetEmpty и проверку через Engine.Post с zaptest/observer (по образцу addon_movements_integration_test.go:179), подтверждающую IsEmpty() и запись лога; (2) дополнить файл integration тестами TestRecorderInformationRegisterFollowsItsDocuments (register_repo), TestMonthClosingCostsSalesAtTheMonthsAverage (trade/content), TestMerchantCreditBelowThresholdPostsAtOnce (crypto_repo — покрывает receipt_suspense, merchant_balance и fee) и TestProviderOpeningConcurrentReplayAndIndependentApproval (crypto_worker — покрывает provider_balance), либо добавить unit-тест в cryptoposting на все 6 visitor/recorder.",
+      "severity": "major",
+      "topic": "Пробелы в критериях 3, 5 и файле integration (лог движка, матрица пустого сбора, 4 крипто-регистра)"
+    },
+    {
+      "category": "docs",
+      "evidence": "internal/platform/extension.go:1-24, .agents/skills/metapus-architecture/references/patterns.md:137-138, docs/systems/posting-engine.md:10,18, .agents/consensus/tasks/012-movement-set-by-register/spec.md:27,83,84,87,108, git commit c6f9ffcf",
+      "id": "N7",
+      "objection": "В spec.md:27,83 указано изменить комментарий-пример в internal/platform/extension.go, но в этом файле (24 строки) нет ни MovementSet, ни Extensions, ни SetExtension/GetExtension. Одновременно пропущен .agents/skills/metapus-architecture/references/patterns.md:137-138, где прямо указаны set.SetExtension и set.GetExtension (его скрыло исключение .agents/**; в прецеденте SDK 4.0.0, коммит c6f9ffcf, скилл обновлялся вместе с кодом). Также spec.md:84 упоминает «нет маркера» для docs/systems/posting-engine.md, хотя маркер там и сейчас не упоминается.",
+      "proposal": "Убрать internal/platform/extension.go из spec.md:27,83, добавить .agents/skills/metapus-architecture/references/patterns.md:137-138 (замена на set.SetMovements и set.Movements) и уточнить описание правки docs/systems/posting-engine.md.",
+      "severity": "minor",
+      "topic": "Фантомный internal/platform/extension.go и устаревшие имена в references/patterns.md"
+    },
+    {
+      "category": "domain",
+      "evidence": "internal/domain/posting/engine.go:273-277, configurations/trade/domain/documents/customer_order/model.go:152-159, configurations/trade/domain/documents/month_closing/model.go:103-206, docs/systems/posting-engine.md:85,107, .agents/consensus/tasks/012-movement-set-by-register/spec.md:55; 1С УНФ/УТ ЗаказПокупателя (ОбработкаПроведения), ERPNext StockController.make_sl_entries",
+      "id": "N8",
+      "objection": "После удаления _collected logger.Warn(\"document generated no movements\") начнёт писаться на каждом штатном проведении без движений: CustomerOrder в статусе «Открыт» или с отменёнными строками, MonthClosing за пустой месяц (и уже пишется для CryptoNetworkOperation с нулевой комиссией). При пакетном проведении (batch-action-by-filter до 100 000 документов) это создаст массовый шум уровня WARN и ложные алерты. В 1С (УНФ/УТ ЗаказПокупателя в статусе «Не согласован») и ERPNext (StockController.make_sl_entries при пустом списке) проведение документа без движений — штатное событие без предупреждения.",
+      "proposal": "Понизить уровень лога в internal/domain/posting/engine.go:274 с logger.Warn до logger.Debug (или зафиксировать отдельной задачей, если warn временно нужен для диагностики, с оговоркой про batch-проведение в docs/systems/posting-engine.md).",
+      "severity": "minor",
+      "topic": "Шум WARN \"document generated no movements\" при пакетном проведении штатных документов"
+    },
+    {
+      "category": "tests",
+      "evidence": ".agents/consensus/tasks/012-movement-set-by-register/spec.md:87,99,106,108; в локальном окружении rg отсутствует (command not found: rg), git grep работает",
+      "id": "N9",
+      "objection": "Проверки в spec.md имеют три пробела: (1) паттерн MovementSet\\.Extensions не находит обращение к полю через переменную (set.Extensions, movements.Extensions, как в engine_test.go:40); (2) исключение .agents/** скрывает устаревшие имена в .agents/skills/ (см. N7), а утилита rg не установлена в базовой среде (в отличие от git grep); (3) golangci-lint run (spec.md:106) не включает ./cmd/scaffold/... и тег integration, хотя правятся added_part_integration_test.go и custody_loss_recognition_integration_test.go. (Кроме того, в spec.md:87 точки не экранированы.)",
+      "proposal": "Заменить rg на git grep -n -E 'SetExtension|GetExtension|MovementSet\\.Extensions|(set|movements)\\.Extensions|accumulation\\.collected' -- ':!docs/sdk/CHANGELOG.md' ':!.agents/consensus' (или при необходимости явно проверить доступность rg) и добавить прогон golangci-lint с --build-tags integration, включая ./cmd/scaffold/....",
+      "severity": "minor",
+      "topic": "Неполная регулярка поиска, отсутствие rg и пропуск integration-файлов в линтере"
+    },
+    {
+      "category": "scope",
+      "evidence": "internal/configuration/crypto/domain/registers/cryptoposting/balance.go:25-35,93,113, .agents/rules/GLOBAL.md §0, .agents/consensus/tasks/012-movement-set-by-register/spec.md:30,98",
+      "id": "N10",
+      "objection": "Попутная мелочь: (1) экспортируемая функция cryptoposting.CryptoBalanceMovements (balance.go:25-35) вызывает GetExtension и нигде в репозитории не используется (даже RecordFromSet/ValidateBeforePost в том же файле дублируют чтение напрямую) — по GLOBAL.md §0 мёртвый код лучше удалить или завести отдельную задачу; (2) в spec.md:98 надстройка названа «автозапчасти» вместо «Автобизнес» (automotive); (3) в spec.md:30 аргумент «без второго потребителя» для отказа от MovementsOf[T] неточен — в коде уже 12–13 рабочих точек чтения и 6 тестовых файлов (хотя вынос MovementsOf[T] за скобки 012 и его добавление позже в минорной 5.1.0 сами по себе разумны).",
+      "proposal": "Удалить неиспользуемую CryptoBalanceMovements (либо использовать в balance.go:93,113) и поправить две формулировки в spec.md:30,98.",
+      "severity": "nit",
+      "topic": "Мёртвая CryptoBalanceMovements и мелкие неточности формулировок spec.md"
+    }
+  ],
+  "summary": "Направление спецификации верное: закрытие карты MovementSet, переименование SetExtension/GetExtension → SetMovements/Movements, удаление служебного маркера _collected (ни один штатный путь не ставит accumulation.Visitor в e.visitors, на непустой IsEmpty() никто кроме logger.Warn не опирается) и мажорный выпуск SDK 5.0.0 без слоёв совместимости соответствуют правилам MVP и docs/sdk/README.md (trade.Version и automotive.BaseVersion остаются 2.0.0, все 3 конфигурации репозитория переходят на 5.0.0). Однако перед реализацией нужно закрыть 6 существенных пробелов: два существующих теста упадут без явных правок (TestAddOnSourcesAreCollectedOnce и TestAddOnMovementSourcesAreRegisteredInEachStack в stack_test.go), предпосылка о чистоте всех RegisterMovements неверна для MonthClosing (7 SQL-запросов), критерий 4 («других ключей нет») недоказуем без метода Registers() []string, не задан контракт SetMovements для nil/пустого среза, а критерии 3, 5 и integration не покрывают предупреждение движка, полную матрицу Source × AddOnSource, information.Install, MonthClosing и 4 из 6 крипто-регистров.",
+  "verdict": "agree_with_changes"
+}

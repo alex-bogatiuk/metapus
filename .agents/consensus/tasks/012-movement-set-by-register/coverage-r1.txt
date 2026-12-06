@@ -1,0 +1,9 @@
+Изменённых строк с операторами: 60, без покрытия: 3
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+internal/domain/posting/engine.go  InstallDefaultPlanningVisitor  не покрыто 2 из 4 изменённых строк: 175-176
+internal/domain/posting/engine.go  emptyMovements  не покрыто 1 из 5 изменённых строк: 92
+
+Нет в профилях покрытия (пакет не тестировался):
+  internal/domain/posting/recorder.go
+  internal/domain/posting/visitor.go

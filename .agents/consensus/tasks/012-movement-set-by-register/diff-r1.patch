@@ -1,0 +1,1186 @@
+diff --git a/cmd/scaffold/added_part_integration_test.go b/cmd/scaffold/added_part_integration_test.go
+index 1a7c1de5..4b0cedd1 100644
+--- a/cmd/scaffold/added_part_integration_test.go
++++ b/cmd/scaffold/added_part_integration_test.go
+@@ -134,12 +134,12 @@ func (r visitMovements) CollectMovements(_ context.Context, doc posting.Postable
+ 		for i, line := range order.Goods {
+ 			rows[i] = visitMovement{order.ID, line.Qty}
+ 		}
+-		set.SetExtension(r.Name(), rows)
++		set.SetMovements(r.Name(), rows)
+ 	}
+ 	return nil
+ }
+ func (r visitMovements) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
+-	rows, ok := set.GetExtension(r.Name())
++	rows, ok := set.Movements(r.Name())
+ 	if !ok {
+ 		return nil
+ 	}
+@@ -746,7 +746,7 @@ func TestAddOnPartExtension(t *testing.T) {
+ 		readCtx := readaccess.WithService(docContext, postgres.NewAuthorizedReadService(capture.registry, nil))
+ 		target := domain.MarkedObjectRef{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(item)}
+ 		order := domain.MarkedObjectRef{EntityName: "VisitOrder", EntityID: id.MustParse(doc["id"].(string))}
+-		refs, err := postgres.NewRefFinderRepo(capture.registry).FindReferences(readCtx, domain.FindReferencesRequest{EntityName: target.EntityName, EntityID: target.EntityID})
++		refs, err := postgres.NewRefFinderRepo(capture.registry).FindReferences(readCtx, domain.FindReferencesRequest(target))
+ 		require.NoError(t, err)
+ 		require.Len(t, refs, 1)
+ 		require.Equal(t, order.EntityID, refs[0].SourceID)
+diff --git a/cmd/scaffold/extension_integration_test.go b/cmd/scaffold/extension_integration_test.go
+index 6cf56ecc..c138d249 100644
+--- a/cmd/scaffold/extension_integration_test.go
++++ b/cmd/scaffold/extension_integration_test.go
+@@ -711,7 +711,7 @@ func TestExtensionReferences(t *testing.T) {
+ 	_, err = related.FindRelatedDocuments(readCtx, relatedRequest)
+ 	require.NoError(t, err)
+ 	target := domain.MarkedObjectRef{EntityName: extBrandDefinition.Name, EntityID: id.MustParse(brandID)}
+-	refs, err := postgres.NewRefFinderRepo(meta).FindReferences(readCtx, domain.FindReferencesRequest{EntityName: target.EntityName, EntityID: target.EntityID})
++	refs, err := postgres.NewRefFinderRepo(meta).FindReferences(readCtx, domain.FindReferencesRequest(target))
+ 	require.NoError(t, err)
+ 	wantSources := map[string]string{extProbeDefinition.Name: part["id"].(string), extOrderDefinition.Name: order["id"].(string), extBrandDefinition.Name: otherID}
+ 	require.Len(t, refs, len(wantSources))
+@@ -766,7 +766,7 @@ func TestExtensionReferences(t *testing.T) {
+ 	restored := request("PUT", orderPath, 200, map[string]any{"number": "O-1", "date": date, "version": unposted["version"], "brandId": brandID})
+ 	require.Equal(t, brandID, restored["brandId"])
+ 	mark(orderPath)
+-	selected = append(selected, domain.MarkedObjectRef{EntityName: relatedRequest.EntityName, EntityID: relatedRequest.EntityID})
++	selected = append(selected, domain.MarkedObjectRef(relatedRequest))
+ 	result, err = deleter.DeleteMarked(readCtx, selected)
+ 	require.NoError(t, err)
+ 	require.Equal(t, 4, result.Deleted, result.Items)
+diff --git a/configurations/automotive/content/configuration.go b/configurations/automotive/content/configuration.go
+index 00ba6aa6..74dbebba 100644
+--- a/configurations/automotive/content/configuration.go
++++ b/configurations/automotive/content/configuration.go
+@@ -38,7 +38,7 @@ type automotive struct{}
+ func (automotive) Name() string { return Name }
+ 
+ // APIVersion declares the platform SDK version used by Automotive.
+-func (automotive) APIVersion() string { return "4.2.0" }
++func (automotive) APIVersion() string { return "5.0.0" }
+ 
+ func (automotive) Base() configuration.Configuration { return trade.Trade() }
+ 
+diff --git a/configurations/automotive/content/configuration_test.go b/configurations/automotive/content/configuration_test.go
+index 123c11a8..7146ff5c 100644
+--- a/configurations/automotive/content/configuration_test.go
++++ b/configurations/automotive/content/configuration_test.go
+@@ -15,8 +15,8 @@ import (
+ func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Automotive()
+-	require.Equal(t, "4.2.0", cfg.APIVersion())
+-	require.Equal(t, "4.0.0", cfg.Base().APIVersion())
++	require.Equal(t, "5.0.0", cfg.APIVersion())
++	require.Equal(t, "5.0.0", cfg.Base().APIVersion())
+ 	require.Equal(t, "2.0.0", cfg.BaseVersion())
+ 	base, ok := cfg.Base().(configuration.Versioned)
+ 	require.True(t, ok)
+diff --git a/configurations/trade/content/configuration.go b/configurations/trade/content/configuration.go
+index 0a8e4d41..d99acfd0 100644
+--- a/configurations/trade/content/configuration.go
++++ b/configurations/trade/content/configuration.go
+@@ -41,7 +41,7 @@ func (trade) Name() string { return Name }
+ func (trade) Version() string { return Version }
+ 
+ // APIVersion declares the platform SDK version used by Trade.
+-func (trade) APIVersion() string { return "4.0.0" }
++func (trade) APIVersion() string { return "5.0.0" }
+ 
+ func (trade) Register(reg *registry.Registry) { register(reg) }
+ 
+diff --git a/configurations/trade/content/configuration_test.go b/configurations/trade/content/configuration_test.go
+index d0464187..7a374bba 100644
+--- a/configurations/trade/content/configuration_test.go
++++ b/configurations/trade/content/configuration_test.go
+@@ -12,6 +12,6 @@ import (
+ func TestTradeKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Trade()
+-	require.Equal(t, "4.0.0", cfg.APIVersion())
++	require.Equal(t, "5.0.0", cfg.APIVersion())
+ 	sdktest.Check(t, cfg)
+ }
+diff --git a/configurations/trade/domain/documents/goods_issue/model_test.go b/configurations/trade/domain/documents/goods_issue/model_test.go
+index 6c9b4c40..6f9e1486 100644
+--- a/configurations/trade/domain/documents/goods_issue/model_test.go
++++ b/configurations/trade/domain/documents/goods_issue/model_test.go
+@@ -64,7 +64,7 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
+ 	movements := &posting.MovementSet{}
+ 	err := (accumulation.Visitor{}).CollectMovements(t.Context(), doc, movements)
+ 	require.NoError(t, err)
+-	raw, found := movements.GetExtension(customer_settlements.Register.Key())
++	raw, found := movements.Movements(customer_settlements.Register.Key())
+ 	require.True(t, found)
+ 	want := []customer_settlements.Movement{{
+ 		MovementBase: entity.MovementBase{
+@@ -77,13 +77,19 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
+ 	repeated := &posting.MovementSet{}
+ 	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, repeated)
+ 	require.NoError(t, err)
+-	require.Equal(t, movements, repeated)
++	require.Equal(t, movements.Registers(), repeated.Registers())
++	for _, key := range movements.Registers() {
++		want, _ := movements.Movements(key)
++		got, found := repeated.Movements(key)
++		require.True(t, found)
++		require.Equal(t, want, got, key)
++	}
+ 
+ 	doc.Goods[0].Amount, doc.Goods[1].Amount = 0, 0
+ 	empty := &posting.MovementSet{}
+ 	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, empty)
+ 	require.NoError(t, err)
+-	_, found = empty.GetExtension(customer_settlements.Register.Key())
++	_, found = empty.Movements(customer_settlements.Register.Key())
+ 	require.False(t, found)
+ }
+ 
+diff --git a/configurations/trade/domain/documents/goods_receipt/model_test.go b/configurations/trade/domain/documents/goods_receipt/model_test.go
+index 822af79f..6363a5c7 100644
+--- a/configurations/trade/domain/documents/goods_receipt/model_test.go
++++ b/configurations/trade/domain/documents/goods_receipt/model_test.go
+@@ -44,7 +44,7 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
+ 	movements := &posting.MovementSet{}
+ 	err := (accumulation.Visitor{}).CollectMovements(t.Context(), doc, movements)
+ 	require.NoError(t, err)
+-	raw, found := movements.GetExtension(supplier_settlements.Register.Key())
++	raw, found := movements.Movements(supplier_settlements.Register.Key())
+ 	require.True(t, found)
+ 	want := []supplier_settlements.Movement{{
+ 		MovementBase: entity.MovementBase{
+@@ -57,13 +57,19 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
+ 	repeated := &posting.MovementSet{}
+ 	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, repeated)
+ 	require.NoError(t, err)
+-	require.Equal(t, movements, repeated)
++	require.Equal(t, movements.Registers(), repeated.Registers())
++	for _, key := range movements.Registers() {
++		want, _ := movements.Movements(key)
++		got, found := repeated.Movements(key)
++		require.True(t, found)
++		require.Equal(t, want, got, key)
++	}
+ 
+ 	doc.Goods[0].Amount, doc.Goods[1].Amount = 0, 0
+ 	empty := &posting.MovementSet{}
+ 	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, empty)
+ 	require.NoError(t, err)
+-	_, found = empty.GetExtension(supplier_settlements.Register.Key())
++	_, found = empty.Movements(supplier_settlements.Register.Key())
+ 	require.False(t, found)
+ }
+ 
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 87cb9df2..40a89ee9 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,6 +2,13 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
++## 5.0.0 — 2026-12-06
++
++- У `posting.MovementSet` методы `SetExtension` и `GetExtension` переименованы в `SetMovements` и `Movements`, поле `Extensions` закрыто. `Registers()` возвращает отсортированные ключи регистров с движениями. `SetMovements` с пустыми движениями удаляет ключ, а `IsEmpty()` возвращает `true`, если движений нет ни у одного регистра.
++- `Engine.AddVisitor` и установщики планирующего visitor вызывают панику при конфликте имён visitor. Движок запускает планирующий visitor один раз за проведение. Служебный ключ `accumulation.collected` удалён из набора. При прямом повторном вызове `accumulation.Visitor.CollectMovements` источники вызываются снова.
++
++Все конфигурации репозитория объявляют SDK 5.0.0. Изменения публичного API вошли сразу в мажорную версию по дорелизному правилу. [Версионирование SDK](README.md#версионирование)
++
+ ## 4.2.0 — 2026-12-06
+ 
+ - `registry.AddMovements[T]` объявляет источник движений надстройки к документу базы. `.Sources` связывает колонки конкретного регистра с политиками полей документа.
+diff --git a/docs/systems/posting-engine.md b/docs/systems/posting-engine.md
+index 56c79061..4c949adc 100644
+--- a/docs/systems/posting-engine.md
++++ b/docs/systems/posting-engine.md
+@@ -7,15 +7,15 @@
+ 
+ ## 1. Visitor и recorder
+ 
+-`posting.Postable` определяет ID, тип, версию проведения, проверки и переходы состояния. `RegisterVisitor.CollectMovements` извлекает движения у документов с поддерживаемым интерфейсом источника. Все регистры хранят собранные движения в `MovementSet.Extensions` под своими ключами.
++`posting.Postable` определяет ID, тип, версию проведения, проверки и переходы состояния. `RegisterVisitor.CollectMovements` извлекает движения у документов с поддерживаемым интерфейсом источника. Все регистры хранят собранные движения в `MovementSet` под ключом регистра. `SetMovements` заменяет движения, а `nil` или пустой срез, массив или карта удаляют ключ. `Movements` возвращает движения регистра, а `Registers` перечисляет ключи регистров с движениями в отсортированном порядке.
+ 
+-Действующие crypto sources: CryptoBalance, CryptoMerchantBalance, CryptoFee, CryptoPlatformCost, CryptoProviderBalance, CryptoReceiptSuspense. Новый регистр подключается через `AddVisitor` и `AddRecorder`. Регистры конфигурации собираются модулем `posting.Module` (криптоконфигурация: [`cryptoregisters`](../../internal/configuration/crypto/infrastructure/crypto/cryptoregisters/module.go)), который HTTP-сервер получает через `RouterConfig.PostingModules`, а воркер вызывает напрямую. PostgreSQL-репозитории криптовых регистров находятся в `storage/postgres/crypto_register_repo`.
++Действующие crypto sources: CryptoBalance, CryptoMerchantBalance, CryptoFee, CryptoPlatformCost, CryptoProviderBalance, CryptoReceiptSuspense. Регистр со своим visitor подключается через `AddVisitor` и `AddRecorder`. Имя visitor должно быть уникальным в движке. Повтор имени при установке дополнительного visitor или при конфликте с планирующим visitor вызывает панику при сборке движка. Регистры конфигурации собираются модулем `posting.Module` (криптоконфигурация: [`cryptoregisters`](../../internal/configuration/crypto/infrastructure/crypto/cryptoregisters/module.go)), который HTTP-сервер получает через `RouterConfig.PostingModules`, а воркер вызывает напрямую. PostgreSQL-репозитории криптовых регистров находятся в `storage/postgres/crypto_register_repo`.
+ 
+ ### Декларативные регистры
+ 
+ Регистр, которому хватает измерений, ресурсов и остатков, объявляется без visitor, recorder и репозитория ([`internal/domain/registers/accumulation`](../../internal/domain/registers/accumulation/schema.go)). Конфигурация описывает структуру движения: она встраивает `entity.MovementBase`, а поля помечены `register:"dimension"` (`id.ID` со ссылкой `meta:"ref:…"` или строка) и `register:"resource"` (`types.Quantity` или `types.MinorUnits` с `currency=<колонка валюты>`). `accumulation.New[M](Definition{Key, Label, Table, Kind})` проверяет описание при старте, `Registry.RegisterAccumulation` привязывает регистр к хранилищу PostgreSQL. Документ реализует `accumulation.Source`: `RegisterMovements(ctx, out)` вызывает `Receipt`, `Expense` или `Turnover` регистра.
+ 
+-- Один `accumulation.Visitor` собирает движения всех декларативных регистров документа и раскладывает их по ключам в `MovementSet.Extensions`. После модели документа тот же visitor вызывает источники надстройки и на каждой записи проверяет владельца регистра. Платформа заполняет регистратор, версию `PostedVersion+1` для движений накопления и период (дату документа, если движение не задало свой).
++- Один `accumulation.Visitor` собирает движения всех декларативных регистров документа и раскладывает их по ключам регистров в `MovementSet`. Установщики подключают его в планирующий слот движка, где он вызывается один раз за проведение. `AddVisitor` предназначен для отдельных регистров со своим visitor. После модели документа общий visitor вызывает источники надстройки и на каждой записи проверяет владельца регистра. Платформа заполняет регистратор, версию `PostedVersion+1` для движений накопления и период (дату документа, если движение не задало свой).
+ - Каждый регистр — свой `RegisterRecorder` и `MovementProvider`. Перепроведение удаляет движения прежних версий, остатки ведут общие statement-триггеры `sys_accumulation_balances` (платформенная миграция `00005`); UPDATE движений запрещён.
+ - Сервер подключает регистры собранного реестра через `InstallRegisters` (`routes_documents.go`). Та же функция доступна воркерам и тестам в `pkg/sdk/http/v1`. Для движка без реестра остаются `accumulation.Install` и `information.Install`, которые используют общий visitor.
+ - Миграция тенанта сверяет таблицы регистра с объявлением (`migration.CheckAccumulationRegisters`): колонки, типы, NOT NULL, первичный ключ остатков и триггеры. При расхождении она останавливается и показывает ожидаемый SQL (`migration.AccumulationDDL`).
+diff --git a/internal/configuration/crypto/content/configuration.go b/internal/configuration/crypto/content/configuration.go
+index d8f08276..fc3a2671 100644
+--- a/internal/configuration/crypto/content/configuration.go
++++ b/internal/configuration/crypto/content/configuration.go
+@@ -26,7 +26,7 @@ type cryptoConfiguration struct{ services Services }
+ func (cryptoConfiguration) Name() string { return CryptoName }
+ 
+ // APIVersion declares the platform SDK version used by the crypto configuration.
+-func (cryptoConfiguration) APIVersion() string { return "4.1.0" }
++func (cryptoConfiguration) APIVersion() string { return "5.0.0" }
+ 
+ func (c cryptoConfiguration) Register(reg *v1.FactoryRegistry) { register(reg, c.services) }
+ 
+diff --git a/internal/configuration/crypto/content/configuration_test.go b/internal/configuration/crypto/content/configuration_test.go
+index 290df55f..b752650f 100644
+--- a/internal/configuration/crypto/content/configuration_test.go
++++ b/internal/configuration/crypto/content/configuration_test.go
+@@ -12,6 +12,6 @@ import (
+ func TestCryptoKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Crypto(content.Services{})
+-	require.Equal(t, "4.1.0", cfg.APIVersion())
++	require.Equal(t, "5.0.0", cfg.APIVersion())
+ 	sdktest.Check(t, cfg)
+ }
+diff --git a/internal/configuration/crypto/domain/registers/cryptoposting/balance.go b/internal/configuration/crypto/domain/registers/cryptoposting/balance.go
+index 011fe3f5..54b2918f 100644
+--- a/internal/configuration/crypto/domain/registers/cryptoposting/balance.go
++++ b/internal/configuration/crypto/domain/registers/cryptoposting/balance.go
+@@ -22,18 +22,6 @@ type CryptoBalanceMovementSource interface {
+ 
+ const _cryptoBalanceExtKey = "crypto_balance"
+ 
+-func CryptoBalanceMovements(set *posting.MovementSet) ([]crypto_balance.CryptoBalanceMovement, error) {
+-	raw, ok := set.GetExtension(_cryptoBalanceExtKey)
+-	if !ok {
+-		return nil, nil
+-	}
+-	rows, ok := raw.([]crypto_balance.CryptoBalanceMovement)
+-	if !ok {
+-		return nil, fmt.Errorf("invalid crypto balance movement set")
+-	}
+-	return rows, nil
+-}
+-
+ // CryptoBalanceVisitor collects crypto balance movements from documents
+ // that implement CryptoBalanceMovementSource.
+ type CryptoBalanceVisitor struct{}
+@@ -54,7 +42,7 @@ func (v *CryptoBalanceVisitor) CollectMovements(ctx context.Context, doc posting
+ 	}
+ 
+ 	if len(movements) > 0 {
+-		set.SetExtension(_cryptoBalanceExtKey, movements)
++		set.SetMovements(_cryptoBalanceExtKey, movements)
+ 	}
+ 	return nil
+ }
+@@ -90,7 +78,7 @@ func (r *CryptoBalanceRecorder) LockReversalResources(ctx context.Context, recor
+ var _ posting.PostingResourceLocker = (*CryptoBalanceRecorder)(nil)
+ 
+ func (r *CryptoBalanceRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
+-	raw, ok := set.GetExtension(_cryptoBalanceExtKey)
++	raw, ok := set.Movements(_cryptoBalanceExtKey)
+ 	if !ok {
+ 		return nil
+ 	}
+@@ -110,7 +98,7 @@ func (r *CryptoBalanceRecorder) ReverseMovements(ctx context.Context, recorderID
+ // ValidateBeforePost implements posting.PostingValidator — checks crypto wallet balance
+ // availability for expense movements with pessimistic locking.
+ func (r *CryptoBalanceRecorder) ValidateBeforePost(ctx context.Context, set *posting.MovementSet) error {
+-	raw, ok := set.GetExtension(_cryptoBalanceExtKey)
++	raw, ok := set.Movements(_cryptoBalanceExtKey)
+ 	if !ok {
+ 		return nil
+ 	}
+diff --git a/internal/configuration/crypto/domain/registers/cryptoposting/fee.go b/internal/configuration/crypto/domain/registers/cryptoposting/fee.go
+index 9ec5eeb7..487781d7 100644
+--- a/internal/configuration/crypto/domain/registers/cryptoposting/fee.go
++++ b/internal/configuration/crypto/domain/registers/cryptoposting/fee.go
+@@ -42,7 +42,7 @@ func (v *CryptoFeeVisitor) CollectMovements(ctx context.Context, doc posting.Pos
+ 	}
+ 
+ 	if len(movements) > 0 {
+-		set.SetExtension(_cryptoFeeExtKey, movements)
++		set.SetMovements(_cryptoFeeExtKey, movements)
+ 	}
+ 	return nil
+ }
+@@ -60,7 +60,7 @@ func NewCryptoFeeRecorder(s *crypto_fee.Service) *CryptoFeeRecorder {
+ func (r *CryptoFeeRecorder) Name() string { return _cryptoFeeExtKey }
+ 
+ func (r *CryptoFeeRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
+-	raw, ok := set.GetExtension(_cryptoFeeExtKey)
++	raw, ok := set.Movements(_cryptoFeeExtKey)
+ 	if !ok {
+ 		return nil
+ 	}
+@@ -79,7 +79,7 @@ func (r *CryptoFeeRecorder) ReverseMovements(ctx context.Context, recorderID id.
+ 
+ // ValidateBeforePost checks platform fee balance availability for expense movements.
+ func (r *CryptoFeeRecorder) ValidateBeforePost(ctx context.Context, set *posting.MovementSet) error {
+-	raw, ok := set.GetExtension(_cryptoFeeExtKey)
++	raw, ok := set.Movements(_cryptoFeeExtKey)
+ 	if !ok {
+ 		return nil
+ 	}
+diff --git a/internal/configuration/crypto/domain/registers/cryptoposting/merchant_balance.go b/internal/configuration/crypto/domain/registers/cryptoposting/merchant_balance.go
+index bfc08cf1..ffe80cc8 100644
+--- a/internal/configuration/crypto/domain/registers/cryptoposting/merchant_balance.go
++++ b/internal/configuration/crypto/domain/registers/cryptoposting/merchant_balance.go
+@@ -43,7 +43,7 @@ func (v *CryptoMerchantBalanceVisitor) CollectMovements(ctx context.Context, doc
+ 	}
+ 
+ 	if len(movements) > 0 {
+-		set.SetExtension(_cryptoMerchantBalanceExtKey, movements)
++		set.SetMovements(_cryptoMerchantBalanceExtKey, movements)
+ 	}
+ 	return nil
+ }
+@@ -61,7 +61,7 @@ func NewCryptoMerchantBalanceRecorder(s *crypto_merchant_balance.Service) *Crypt
+ func (r *CryptoMerchantBalanceRecorder) Name() string { return _cryptoMerchantBalanceExtKey }
+ 
+ func (r *CryptoMerchantBalanceRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
+-	raw, ok := set.GetExtension(_cryptoMerchantBalanceExtKey)
++	raw, ok := set.Movements(_cryptoMerchantBalanceExtKey)
+ 	if !ok {
+ 		return nil
+ 	}
+@@ -81,7 +81,7 @@ func (r *CryptoMerchantBalanceRecorder) ReverseMovements(ctx context.Context, re
+ // ValidateBeforePost implements posting.PostingValidator — checks merchant balance availability
+ // for expense movements with pessimistic locking (FOR UPDATE + resource ordering).
+ func (r *CryptoMerchantBalanceRecorder) ValidateBeforePost(ctx context.Context, set *posting.MovementSet) error {
+-	raw, ok := set.GetExtension(_cryptoMerchantBalanceExtKey)
++	raw, ok := set.Movements(_cryptoMerchantBalanceExtKey)
+ 	if !ok {
+ 		return nil
+ 	}
+diff --git a/internal/configuration/crypto/domain/registers/cryptoposting/platform_cost.go b/internal/configuration/crypto/domain/registers/cryptoposting/platform_cost.go
+index 86ddc70f..576f671a 100644
+--- a/internal/configuration/crypto/domain/registers/cryptoposting/platform_cost.go
++++ b/internal/configuration/crypto/domain/registers/cryptoposting/platform_cost.go
+@@ -32,7 +32,7 @@ func (v *CryptoPlatformCostVisitor) CollectMovements(ctx context.Context, doc po
+ 		return fmt.Errorf("generate crypto platform cost movements: %w", err)
+ 	}
+ 	if len(movements) > 0 {
+-		set.SetExtension(_cryptoPlatformCostExtKey, movements)
++		set.SetMovements(_cryptoPlatformCostExtKey, movements)
+ 	}
+ 	return nil
+ }
+@@ -49,7 +49,7 @@ func NewCryptoPlatformCostRecorder(s *crypto_platform_cost.Service) *CryptoPlatf
+ func (r *CryptoPlatformCostRecorder) Name() string { return _cryptoPlatformCostExtKey }
+ 
+ func (r *CryptoPlatformCostRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
+-	raw, ok := set.GetExtension(_cryptoPlatformCostExtKey)
++	raw, ok := set.Movements(_cryptoPlatformCostExtKey)
+ 	if !ok {
+ 		return nil
+ 	}
+diff --git a/internal/configuration/crypto/domain/registers/cryptoposting/provider_balance.go b/internal/configuration/crypto/domain/registers/cryptoposting/provider_balance.go
+index 2369848f..4d23424b 100644
+--- a/internal/configuration/crypto/domain/registers/cryptoposting/provider_balance.go
++++ b/internal/configuration/crypto/domain/registers/cryptoposting/provider_balance.go
+@@ -29,7 +29,7 @@ func (*CryptoProviderBalanceVisitor) CollectMovements(ctx context.Context, doc p
+ 		return fmt.Errorf("generate crypto provider balance movements: %w", err)
+ 	}
+ 	if len(movements) > 0 {
+-		set.SetExtension(_cryptoProviderBalanceExtKey, movements)
++		set.SetMovements(_cryptoProviderBalanceExtKey, movements)
+ 	}
+ 	return nil
+ }
+@@ -45,7 +45,7 @@ func NewCryptoProviderBalanceRecorder(service *crypto_provider_balance.Service)
+ func (*CryptoProviderBalanceRecorder) Name() string { return _cryptoProviderBalanceExtKey }
+ 
+ func (r *CryptoProviderBalanceRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
+-	raw, ok := set.GetExtension(_cryptoProviderBalanceExtKey)
++	raw, ok := set.Movements(_cryptoProviderBalanceExtKey)
+ 	if !ok {
+ 		return nil
+ 	}
+diff --git a/internal/configuration/crypto/domain/registers/cryptoposting/receipt_suspense.go b/internal/configuration/crypto/domain/registers/cryptoposting/receipt_suspense.go
+index 3dd46f9f..284ac07c 100644
+--- a/internal/configuration/crypto/domain/registers/cryptoposting/receipt_suspense.go
++++ b/internal/configuration/crypto/domain/registers/cryptoposting/receipt_suspense.go
+@@ -29,7 +29,7 @@ func (*CryptoReceiptSuspenseVisitor) CollectMovements(ctx context.Context, doc p
+ 		return err
+ 	}
+ 	if len(movements) > 0 {
+-		set.SetExtension(cryptoReceiptSuspenseKey, movements)
++		set.SetMovements(cryptoReceiptSuspenseKey, movements)
+ 	}
+ 	return nil
+ }
+@@ -45,7 +45,7 @@ func NewCryptoReceiptSuspenseRecorder(service *crypto_receipt_suspense.Service)
+ func (*CryptoReceiptSuspenseRecorder) Name() string { return cryptoReceiptSuspenseKey }
+ 
+ func (r *CryptoReceiptSuspenseRecorder) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
+-	raw, ok := set.GetExtension(cryptoReceiptSuspenseKey)
++	raw, ok := set.Movements(cryptoReceiptSuspenseKey)
+ 	if !ok {
+ 		return nil
+ 	}
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/custody_loss_recognition_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/custody_loss_recognition_integration_test.go
+index 5da1e3af..a7a44f5e 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/custody_loss_recognition_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/custody_loss_recognition_integration_test.go
+@@ -149,11 +149,11 @@ func TestCustodyLossV2IncompleteFinancialSetRollsBack(t *testing.T) {
+ 			f := newCustodyLossFixture(t, "")
+ 			f.engine.PrepareMovementsInTransaction(func(ctx context.Context, _ posting.Postable, set *posting.MovementSet) error {
+ 				if component == "principal" {
+-					set.SetExtension("crypto_balance", []crypto_balance.CryptoBalanceMovement{})
++					set.SetMovements("crypto_balance", []crypto_balance.CryptoBalanceMovement{})
+ 					return nil
+ 				}
+ 				if component == "cost" {
+-					set.SetExtension("crypto_platform_cost", []crypto_platform_cost.CryptoPlatformCostMovement{})
++					set.SetMovements("crypto_platform_cost", []crypto_platform_cost.CryptoPlatformCostMovement{})
+ 					return nil
+ 				}
+ 				if component == "outbox" {
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/merchant_credit_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/merchant_credit_integration_test.go
+index 01ec22a4..9368a06d 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/merchant_credit_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/merchant_credit_integration_test.go
+@@ -87,8 +87,8 @@ func TestMerchantCreditBelowThresholdPostsAtOnce(t *testing.T) {
+ 	require.Equal(t, crypto_merchant_credit.StatusPosted, doc.Status)
+ 	require.False(t, doc.ApprovalRequired)
+ 	gross := f.request.Basis.Amount
+-	fee, net := crypto.EffectiveFee{FixedFee: types.MustRawAmount("1"), PercentBP: 100}.Calculate(gross), types.ZeroRawAmount()
+-	net = gross.Sub(fee)
++	fee := crypto.EffectiveFee{FixedFee: types.MustRawAmount("1"), PercentBP: 100}.Calculate(gross)
++	net := gross.Sub(fee)
+ 	suspense, merchant, charged := f.amounts(t)
+ 	require.Equal(t, []string{"0", net.String(), fee.String()}, []string{suspense, merchant, charged})
+ 	var custody int
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/native_funding_history_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/native_funding_history_integration_test.go
+deleted file mode 100644
+index 0a3e817f..00000000
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/native_funding_history_integration_test.go
++++ /dev/null
+@@ -1,11 +0,0 @@
+-//go:build integration
+-
+-package crypto_repo
+-
+-import (
+-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/application/cryptoapp"
+-)
+-
+-type unusedHistoricalFundingFees struct {
+-	cryptoapp.NativeFundingFeeSettlement
+-}
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/platform_funding_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/platform_funding_integration_test.go
+index 9b7bac10..f1665288 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/platform_funding_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/platform_funding_integration_test.go
+@@ -69,7 +69,7 @@ func TestPlatformFundingTakesTheRemainderOnlyAfterAnotherOperatorApproves(t *tes
+ 	require.ErrorContains(t, err, "awaits a decision", "a merchant credit cannot race a prepared platform funding")
+ 
+ 	_, err = f.approve(doc, preparer)
+-	requireAppCode(t, err, apperror.CodeForbidden)
++	_ = requireAppCode(t, err, apperror.CodeForbidden)
+ 	posted, err := f.approve(doc, id.New())
+ 	require.NoError(t, err)
+ 	require.Equal(t, crypto_platform_funding.StatusPosted, posted.Status)
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/worker_role_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/worker_role_integration_test.go
+index 53bd4786..d9bda5e3 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/worker_role_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/worker_role_integration_test.go
+@@ -55,14 +55,14 @@ func TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch(t *testing.T) {
+ 	require.NoError(t, err)
+ 	owner, err := pgx.Connect(ctx, address.String())
+ 	require.NoError(t, err)
+-	defer owner.Close(context.Background())
++	defer func() { _ = owner.Close(context.Background()) }()
+ 	_, err = owner.Exec(ctx, strings.ReplaceAll(string(script), "metapus_worker", role))
+ 	require.NoError(t, err)
+ 
+ 	address.User = url.UserPassword(role, "worker-test")
+ 	worker, err := pgx.Connect(ctx, address.String())
+ 	require.NoError(t, err)
+-	defer worker.Close(context.Background())
++	defer func() { _ = worker.Close(context.Background()) }()
+ 
+ 	denied := []string{
+ 		"SELECT count(*) FROM auth_users",
+diff --git a/internal/configuration/stack_test.go b/internal/configuration/stack_test.go
+index 1f566893..6f133242 100644
+--- a/internal/configuration/stack_test.go
++++ b/internal/configuration/stack_test.go
+@@ -117,12 +117,12 @@ func TestAnAddOnRunsOnlyOnACompatibleBase(t *testing.T) {
+ 		addOnAPI    string
+ 		wantError   string
+ 	}{
+-		{name: "both layers are compatible", baseVersion: "2.0.0", baseAPI: "4.0.0", addOnAPI: "4.0.0"},
+-		{name: "base on SDK 3", baseVersion: "2.0.0", baseAPI: "3.14.0", addOnAPI: "4.0.0",
+-			wantError: "configuration store: the platform serves API " + sdk.APIVersion + ", the configuration needs 3.14.0"},
+-		{name: "add-on on SDK 3", baseVersion: "2.0.0", baseAPI: "4.0.0", addOnAPI: "3.14.0",
+-			wantError: "configuration shop: the platform serves API " + sdk.APIVersion + ", the configuration needs 3.14.0"},
+-		{name: "add-on for base 2 on base 1", baseVersion: "1.4.0", baseAPI: "4.0.0", addOnAPI: "4.0.0",
++		{name: "both layers are compatible", baseVersion: "2.0.0", baseAPI: "5.0.0", addOnAPI: "5.0.0"},
++		{name: "base on SDK 4", baseVersion: "2.0.0", baseAPI: "4.2.0", addOnAPI: "5.0.0",
++			wantError: "configuration store: the platform serves API " + sdk.APIVersion + ", the configuration needs 4.2.0"},
++		{name: "add-on on SDK 4", baseVersion: "2.0.0", baseAPI: "5.0.0", addOnAPI: "4.2.0",
++			wantError: "configuration shop: the platform serves API " + sdk.APIVersion + ", the configuration needs 4.2.0"},
++		{name: "add-on for base 2 on base 1", baseVersion: "1.4.0", baseAPI: "5.0.0", addOnAPI: "5.0.0",
+ 			wantError: "version 1.4.0 cannot run what was built for 2.0.0"},
+ 	}
+ 	for _, tt := range tests {
+@@ -213,7 +213,7 @@ func TestAddOnMovementSourcesAreRegisteredInEachStack(t *testing.T) {
+ 	var log []string
+ 	base, shop := stack(&log)
+ 	shop.base = movementBase{base}
+-	shop.apiVersion = "4.2.0"
++	shop.apiVersion = sdk.APIVersion
+ 	app := movementAddOn{addOn: shop, movements: true}
+ 	require.NoError(t, configuration.CheckAPIVersion(app))
+ 	require.NotPanics(t, func() { configuration.Compose(app) })
+@@ -234,6 +234,6 @@ func TestAddOnMovementSourcesAreRegisteredInEachStack(t *testing.T) {
+ 		})
+ 	})
+ 
+-	shop.apiVersion = "4.3.0"
++	shop.apiVersion = "5.1.0"
+ 	require.Error(t, configuration.CheckAPIVersion(movementAddOn{addOn: shop}))
+ }
+diff --git a/internal/domain/posting/engine.go b/internal/domain/posting/engine.go
+index d0403420..c16f9fb8 100644
+--- a/internal/domain/posting/engine.go
++++ b/internal/domain/posting/engine.go
+@@ -5,6 +5,9 @@ package posting
+ import (
+ 	"context"
+ 	"fmt"
++	"maps"
++	"reflect"
++	"slices"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+@@ -52,11 +55,9 @@ type UnpostGuard interface {
+ 	CanUnpost(ctx context.Context) error
+ }
+ 
+-// MovementSet contains all register movements generated by a document.
++// MovementSet contains the movements generated by a document, keyed by register.
+ type MovementSet struct {
+-	// Extensions holds movements for every register, keyed by register name.
+-	// RegisterVisitor implementations write here and RegisterRecorder implementations read.
+-	Extensions map[string]any
++	byRegister map[string]any
+ }
+ 
+ // NewMovementSet creates an empty movement set.
+@@ -64,26 +65,48 @@ func NewMovementSet() *MovementSet {
+ 	return &MovementSet{}
+ }
+ 
+-// SetExtension stores a register's movements in the extension map.
+-func (m *MovementSet) SetExtension(name string, data any) {
+-	if m.Extensions == nil {
+-		m.Extensions = make(map[string]any)
++// SetMovements replaces the movements for register. Nil and empty slices,
++// arrays and maps remove the register from the set.
++func (m *MovementSet) SetMovements(register string, movements any) {
++	if emptyMovements(movements) {
++		delete(m.byRegister, register)
++		if m.IsEmpty() {
++			m.byRegister = nil
++		}
++		return
++	}
++	if m.byRegister == nil {
++		m.byRegister = make(map[string]any)
+ 	}
+-	m.Extensions[name] = data
++	m.byRegister[register] = movements
+ }
+ 
+-// GetExtension retrieves a register's movements by name.
+-func (m *MovementSet) GetExtension(name string) (any, bool) {
+-	if m.Extensions == nil {
+-		return nil, false
++func emptyMovements(movements any) bool {
++	value := reflect.ValueOf(movements)
++	switch value.Kind() {
++	case reflect.Invalid:
++		return true
++	case reflect.Slice, reflect.Array, reflect.Map:
++		return value.Len() == 0
++	default:
++		return false
+ 	}
+-	v, ok := m.Extensions[name]
+-	return v, ok
+ }
+ 
+-// IsEmpty returns true if no movements were generated.
++// Movements retrieves the movements for register by its key.
++func (m *MovementSet) Movements(register string) (any, bool) {
++	movements, ok := m.byRegister[register]
++	return movements, ok
++}
++
++// Registers returns the sorted keys of registers with movements, or nil if empty.
++func (m *MovementSet) Registers() []string {
++	return slices.Sorted(maps.Keys(m.byRegister))
++}
++
++// IsEmpty reports whether the set has no register movements.
+ func (m *MovementSet) IsEmpty() bool {
+-	return len(m.Extensions) == 0
++	return len(m.byRegister) == 0
+ }
+ 
+ // Engine orchestrates document posting operations.
+@@ -134,14 +157,24 @@ func NewEngine(docLocker DocumentLocker, recorders ...RegisterRecorder) *Engine
+ }
+ 
+ // AddVisitor registers an additional register visitor.
+-// Use this to extend the engine with new register types.
++// It panics if the engine already has a visitor with the same name.
+ func (e *Engine) AddVisitor(v RegisterVisitor) {
++	name := v.Name()
++	e.checkAdditionalVisitorName(name)
++	if e.planningVisitor != nil && e.planningVisitor.Name() == name {
++		panicDuplicateVisitor(name)
++	}
+ 	e.visitors = append(e.visitors, v)
+ }
+ 
+ // InstallDefaultPlanningVisitor lets the low-level register installers
+ // share a planning visitor. An already configured visitor takes precedence.
++// It panics if an additional visitor has the same name.
+ func InstallDefaultPlanningVisitor(e *Engine, visitor RegisterVisitor) {
++	if visitor == nil {
++		return
++	}
++	e.checkAdditionalVisitorName(visitor.Name())
+ 	if e.planningVisitor == nil {
+ 		e.planningVisitor = visitor
+ 	}
+@@ -149,7 +182,11 @@ func InstallDefaultPlanningVisitor(e *Engine, visitor RegisterVisitor) {
+ 
+ // InstallRegistryPlanningVisitor installs the registry's visitor in place
+ // of the default. A registry with no visitor still reserves the installation.
++// It panics if an additional visitor has the same name.
+ func InstallRegistryPlanningVisitor(e *Engine, visitor RegisterVisitor) {
++	if visitor != nil {
++		e.checkAdditionalVisitorName(visitor.Name())
++	}
+ 	if e.registryInstalled {
+ 		panic("posting registers are already installed from a registry")
+ 	}
+@@ -159,6 +196,18 @@ func InstallRegistryPlanningVisitor(e *Engine, visitor RegisterVisitor) {
+ 	}
+ }
+ 
++func (e *Engine) checkAdditionalVisitorName(name string) {
++	for _, visitor := range e.visitors {
++		if visitor.Name() == name {
++			panicDuplicateVisitor(name)
++		}
++	}
++}
++
++func panicDuplicateVisitor(name string) {
++	panic(fmt.Sprintf("posting visitor %q is already installed. Use AddVisitor for custom visitors and InstallRegisters, accumulation.Install, or information.Install for the shared register visitor", name))
++}
++
+ // AddRecorder registers an additional register recorder.
+ // Use this to extend the engine with new register types for recording/reversal.
+ func (e *Engine) AddRecorder(r RegisterRecorder) {
+@@ -271,7 +320,7 @@ func (e *Engine) doPost(ctx context.Context, doc Postable, updateDoc func(contex
+ 		}
+ 
+ 		if movements.IsEmpty() {
+-			logger.Warn(ctx, "document generated no movements",
++			logger.Debug(ctx, "document generated no movements",
+ 				"document_id", doc.GetID(),
+ 				"document_type", doc.GetDocumentType())
+ 		}
+diff --git a/internal/domain/posting/engine_test.go b/internal/domain/posting/engine_test.go
+index 2d4a1f35..34adda84 100644
+--- a/internal/domain/posting/engine_test.go
++++ b/internal/domain/posting/engine_test.go
+@@ -15,9 +15,11 @@ func TestNewEngineHasNoBuiltInRegisters(t *testing.T) {
+ 	tests := []struct {
+ 		name         string
+ 		giveRegister bool
++		giveEmpty    bool
+ 	}{
+ 		{name: "without registers"},
+ 		{name: "with an installed register", giveRegister: true},
++		{name: "with a register that has no movements", giveRegister: true, giveEmpty: true},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+@@ -27,7 +29,7 @@ func TestNewEngineHasNoBuiltInRegisters(t *testing.T) {
+ 			require.Empty(t, engine.visitors)
+ 			require.Empty(t, engine.recorders)
+ 
+-			register := &postingTestRegister{}
++			register := &postingTestRegister{name: "test_register", empty: tt.giveEmpty}
+ 			if tt.giveRegister {
+ 				engine.AddVisitor(register)
+ 				engine.AddRecorder(register)
+@@ -35,11 +37,17 @@ func TestNewEngineHasNoBuiltInRegisters(t *testing.T) {
+ 			var collectedVersions []int
+ 			engine.PrepareMovementsInTransaction(func(_ context.Context, doc Postable, set *MovementSet) error {
+ 				nextVersion := doc.GetPostedVersion() + 1
+-				if tt.giveRegister {
++				movements, ok := set.Movements(register.Name())
++				if tt.giveRegister && !tt.giveEmpty {
+ 					require.False(t, set.IsEmpty())
+-					require.Equal(t, map[string]any{register.Name(): []int{nextVersion}}, set.Extensions)
++					require.Equal(t, []string{register.Name()}, set.Registers())
++					require.True(t, ok)
++					require.Equal(t, []int{nextVersion}, movements)
+ 				} else {
+ 					require.True(t, set.IsEmpty())
++					require.Nil(t, set.Registers())
++					require.False(t, ok)
++					require.Nil(t, movements)
+ 				}
+ 				collectedVersions = append(collectedVersions, nextVersion)
+ 				return nil
+@@ -58,12 +66,17 @@ func TestNewEngineHasNoBuiltInRegisters(t *testing.T) {
+ 			require.Equal(t, []int{1, 2}, collectedVersions)
+ 
+ 			if tt.giveRegister {
+-				require.Equal(t, []registerCall{
++				want := []registerCall{
+ 					{operation: "record", movements: []int{1}},
+ 					{operation: "reverse", documentID: doc.GetID(), version: 2},
+ 					{operation: "record", movements: []int{2}},
+ 					{operation: "reverse", documentID: doc.GetID(), version: 3},
+-				}, register.calls)
++				}
++				if tt.giveEmpty {
++					want[0].movements = nil
++					want[2].movements = nil
++				}
++				require.Equal(t, want, register.calls)
+ 			} else {
+ 				require.Empty(t, register.calls)
+ 			}
+@@ -71,6 +84,82 @@ func TestNewEngineHasNoBuiltInRegisters(t *testing.T) {
+ 	}
+ }
+ 
++func TestMovementSetKeepsMovementsByRegister(t *testing.T) {
++	tests := []struct {
++		name string
++		give *MovementSet
++	}{
++		{name: "zero value", give: &MovementSet{}},
++		{name: "constructor", give: NewMovementSet()},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			set := tt.give
++			movements, ok := set.Movements("a")
++			require.False(t, ok)
++			require.Nil(t, movements)
++			require.True(t, set.IsEmpty())
++			require.Nil(t, set.Registers())
++
++			set.SetMovements("b", []int{1})
++			set.SetMovements("a", []string{"first"})
++			movements, ok = set.Movements("b")
++			require.True(t, ok)
++			require.Equal(t, []int{1}, movements)
++			movements, ok = set.Movements("a")
++			require.True(t, ok)
++			require.Equal(t, []string{"first"}, movements)
++			require.False(t, set.IsEmpty())
++			registers := set.Registers()
++			require.Equal(t, []string{"a", "b"}, registers)
++			registers[0] = "changed"
++			require.Equal(t, []string{"a", "b"}, set.Registers())
++
++			set.SetMovements("a", []string{"replacement"})
++			movements, ok = set.Movements("a")
++			require.True(t, ok)
++			require.Equal(t, []string{"replacement"}, movements)
++			for _, empty := range []any{nil, []int{}, []int(nil), [0]int{}, map[string]int{}, map[string]int(nil)} {
++				set.SetMovements("a", empty)
++				movements, ok = set.Movements("a")
++				require.False(t, ok, "clearing with %T", empty)
++				require.Nil(t, movements)
++				require.Equal(t, []string{"b"}, set.Registers())
++				set.SetMovements("a", []string{"replacement"})
++			}
++
++			set.SetMovements("a", nil)
++			set.SetMovements("b", nil)
++			require.True(t, set.IsEmpty())
++			require.Nil(t, set.Registers())
++		})
++	}
++}
++
++func TestEngineRefusesADuplicateVisitor(t *testing.T) {
++	tests := []struct {
++		name       string
++		giveFirst  func(*Engine, RegisterVisitor)
++		giveSecond func(*Engine, RegisterVisitor)
++	}{
++		{"two additional visitors", (*Engine).AddVisitor, (*Engine).AddVisitor},
++		{"additional after default", InstallDefaultPlanningVisitor, (*Engine).AddVisitor},
++		{"additional after registry", InstallRegistryPlanningVisitor, (*Engine).AddVisitor},
++		{"default after additional", (*Engine).AddVisitor, InstallDefaultPlanningVisitor},
++		{"registry after additional", (*Engine).AddVisitor, InstallRegistryPlanningVisitor},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			engine := NewEngine(nil)
++			tt.giveFirst(engine, &postingTestRegister{name: "stock"})
++			require.PanicsWithValue(t,
++				`posting visitor "stock" is already installed. Use AddVisitor for custom visitors and InstallRegisters, accumulation.Install, or information.Install for the shared register visitor`,
++				func() { tt.giveSecond(engine, &postingTestRegister{name: "stock"}) })
++			require.NotPanics(t, func() { tt.giveSecond(engine, &postingTestRegister{name: "prices"}) })
++		})
++	}
++}
++
+ type postingTestTxManager struct{}
+ 
+ func (postingTestTxManager) RunInTransaction(ctx context.Context, fn func(context.Context) error) error {
+@@ -89,18 +178,24 @@ type registerCall struct {
+ }
+ 
+ type postingTestRegister struct {
++	name  string
++	empty bool
+ 	calls []registerCall
+ }
+ 
+-func (*postingTestRegister) Name() string { return "test_register" }
++func (r *postingTestRegister) Name() string { return r.name }
+ 
+ func (r *postingTestRegister) CollectMovements(_ context.Context, doc Postable, set *MovementSet) error {
+-	set.SetExtension(r.Name(), []int{doc.GetPostedVersion() + 1})
++	var movements []int
++	if !r.empty {
++		movements = []int{doc.GetPostedVersion() + 1}
++	}
++	set.SetMovements(r.Name(), movements)
+ 	return nil
+ }
+ 
+ func (r *postingTestRegister) RecordFromSet(_ context.Context, set *MovementSet) error {
+-	movements, _ := set.GetExtension(r.Name())
++	movements, _ := set.Movements(r.Name())
+ 	r.calls = append(r.calls, registerCall{operation: "record", movements: movements})
+ 	return nil
+ }
+diff --git a/internal/domain/posting/recorder.go b/internal/domain/posting/recorder.go
+index d1d05de1..d461e239 100644
+--- a/internal/domain/posting/recorder.go
++++ b/internal/domain/posting/recorder.go
+@@ -11,8 +11,8 @@ import (
+ 
+ // RegisterRecorder handles recording and reversal of movements for one register type.
+ // Declarative registers supply their recorders when installed. For a custom
+-// register, a Module installs a visitor that writes to MovementSet.Extensions
+-// and a recorder that reads those movements and writes them to the register.
++// register, a Module installs a visitor that calls MovementSet.SetMovements
++// and a recorder that reads with MovementSet.Movements and writes to the register.
+ type RegisterRecorder interface {
+ 	// Name returns the register name for logging/debugging.
+ 	Name() string
+diff --git a/internal/domain/posting/visitor.go b/internal/domain/posting/visitor.go
+index a4402133..03fdcaf6 100644
+--- a/internal/domain/posting/visitor.go
++++ b/internal/domain/posting/visitor.go
+@@ -7,13 +7,14 @@ import "context"
+ // registers keep their visitors next to the register, outside this package.
+ //
+ // The Engine iterates all registered visitors during posting.
+-// Declarative registers supply their own visitors. A Module can install a
++// Declarative registers share a planning visitor. A Module can install a
+ // custom visitor with Engine.AddVisitor.
+ type RegisterVisitor interface {
+-	// Name returns the register name for logging/debugging.
++	// Name identifies the visitor uniquely within an engine.
+ 	Name() string
+ 
+-	// CollectMovements examines the document and appends movements to the set.
++	// CollectMovements examines the document and replaces movements for the
++	// registers it collects in the set.
+ 	// If the document doesn't implement the corresponding source interface,
+ 	// the visitor must return nil (skip silently).
+ 	CollectMovements(ctx context.Context, doc Postable, set *MovementSet) error
+diff --git a/internal/domain/registers/accumulation/accumulation_test.go b/internal/domain/registers/accumulation/accumulation_test.go
+index b8d86421..e48230df 100644
+--- a/internal/domain/registers/accumulation/accumulation_test.go
++++ b/internal/domain/registers/accumulation/accumulation_test.go
+@@ -100,8 +100,8 @@ func (r *receipt) RegisterMovements(_ context.Context, out *accumulation.Movemen
+ }
+ 
+ // The visitor fills each movement's recorder, the next posted version and
+-// the document's date, keeps a period the movement sets, and collects once
+-// however often it is installed.
++// the document's date, keeps a period the movement sets, and replaces the
++// register's movements when called again.
+ func TestVisitorStampsTheDocumentsMovements(t *testing.T) {
+ 	t.Parallel()
+ 	register := accumulation.New[stockMovement](stockDefinition)
+@@ -109,9 +109,10 @@ func TestVisitorStampsTheDocumentsMovements(t *testing.T) {
+ 	doc.Date = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+ 	set := posting.NewMovementSet()
+ 	require.NoError(t, accumulation.Visitor{}.CollectMovements(context.Background(), doc, set))
++	doc.quantity = 8
+ 	require.NoError(t, accumulation.Visitor{}.CollectMovements(context.Background(), doc, set))
+ 
+-	raw, ok := set.GetExtension("stock")
++	raw, ok := set.Movements("stock")
+ 	require.True(t, ok)
+ 	movements := raw.([]stockMovement)
+ 	require.Len(t, movements, 2)
+@@ -119,6 +120,7 @@ func TestVisitorStampsTheDocumentsMovements(t *testing.T) {
+ 	require.Equal(t, "Receipt", movements[0].RecorderType)
+ 	require.Equal(t, doc.PostedVersion+1, movements[0].RecorderVersion)
+ 	require.Equal(t, entity.RecordTypeReceipt, movements[0].RecordType)
++	require.Equal(t, types.Quantity(8), movements[0].Quantity)
+ 	require.Equal(t, doc.Date, movements[0].Period)
+ 	require.Equal(t, entity.RecordTypeExpense, movements[1].RecordType)
+ 	require.Equal(t, doc.ownPeriod, movements[1].Period)
+diff --git a/internal/domain/registers/accumulation/addon_movements_test.go b/internal/domain/registers/accumulation/addon_movements_test.go
+index 493e8484..62123657 100644
+--- a/internal/domain/registers/accumulation/addon_movements_test.go
++++ b/internal/domain/registers/accumulation/addon_movements_test.go
+@@ -40,6 +40,9 @@ func addOnRegister(key string) *Register[addOnMovement] {
+ 
+ func TestAddOnSourcesAreCollectedOnce(t *testing.T) {
+ 	base, addOn := addOnRegister("base_stock"), addOnRegister("shop_stock")
++	store := &controlTestStore{rows: make(map[string][]addOnMovement)}
++	base.Bind(store)
++	addOn.Bind(store)
+ 	doc := &addOnPostingDocument{Document: entity.NewDocument()}
+ 	doc.Date = time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+ 	doc.PostedVersion = 2
+@@ -59,10 +62,13 @@ func TestAddOnSourcesAreCollectedOnce(t *testing.T) {
+ 	visitor := NewVisitor(map[reflect.Type][]AddOnSource{
+ 		reflect.TypeOf(doc): {generate("first", time.Time{}), generate("second", specialPeriod)},
+ 	}, map[string]string{addOn.Key(): "shop"})
+-	set := posting.NewMovementSet()
+-	require.NoError(t, visitor.CollectMovements(t.Context(), doc, set))
+-	require.NoError(t, visitor.CollectMovements(t.Context(), doc, set))
++	engine := posting.NewEngine(nil)
++	Install(engine, base, addOn)
++	posting.InstallRegistryPlanningVisitor(engine, visitor)
++	ctx := tenant.WithTxManager(t.Context(), controlTestTx{})
++	require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
+ 	require.Equal(t, []string{"base", "first", "second"}, order)
++	require.Len(t, store.rows, 2)
+ 	for _, tt := range []struct {
+ 		key   string
+ 		codes []string
+@@ -71,9 +77,7 @@ func TestAddOnSourcesAreCollectedOnce(t *testing.T) {
+ 		{base.Key(), []string{"base"}, []time.Time{doc.Date}},
+ 		{addOn.Key(), []string{"first", "second"}, []time.Time{doc.Date, specialPeriod}},
+ 	} {
+-		raw, ok := set.GetExtension(tt.key)
+-		require.True(t, ok)
+-		rows := raw.([]addOnMovement)
++		rows := store.rows[tt.key]
+ 		require.Len(t, rows, len(tt.codes))
+ 		for i, row := range rows {
+ 			require.Equal(t, tt.codes[i], row.Code)
+@@ -85,6 +89,54 @@ func TestAddOnSourcesAreCollectedOnce(t *testing.T) {
+ 	}
+ }
+ 
++type documentWithoutSource struct{ entity.Document }
++
++func (*documentWithoutSource) GetDocumentType() string { return "FixtureWithoutSource" }
++
++func TestVisitorWithoutMovementsLeavesTheSetEmpty(t *testing.T) {
++	base, addOn := addOnRegister("base_stock"), addOnRegister("shop_stock")
++	noMovements := func(*Movements) {}
++	recordBase := func(out *Movements) {
++		base.Receipt(out, addOnMovement{Code: "base", Quantity: 1})
++	}
++	recordAddOn := func(out *Movements) {
++		addOn.Receipt(out, addOnMovement{Code: "shop", Quantity: 1})
++	}
++	tests := []struct {
++		name      string
++		giveBase  func(*Movements)
++		giveAddOn func(*Movements)
++		want      []string
++	}{
++		{name: "without sources"},
++		{name: "empty document source", giveBase: noMovements},
++		{name: "empty add-on source without document source", giveAddOn: noMovements},
++		{name: "empty document source with add-on movements", giveBase: noMovements, giveAddOn: recordAddOn, want: []string{addOn.Key()}},
++		{name: "document movements with empty add-on source", giveBase: recordBase, giveAddOn: noMovements, want: []string{base.Key()}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			var doc posting.Postable = &documentWithoutSource{entity.NewDocument()}
++			if tt.giveBase != nil {
++				doc = &addOnPostingDocument{Document: entity.NewDocument(), base: tt.giveBase}
++			}
++			var visitor Visitor
++			if tt.giveAddOn != nil {
++				visitor = NewVisitor(map[reflect.Type][]AddOnSource{
++					reflect.TypeOf(doc): {{Owner: "shop", Generate: func(_ context.Context, _ posting.Postable, out *Movements) error {
++						tt.giveAddOn(out)
++						return nil
++					}}},
++				}, map[string]string{addOn.Key(): "shop"})
++			}
++			set := posting.NewMovementSet()
++			require.NoError(t, visitor.CollectMovements(t.Context(), doc, set))
++			require.Equal(t, tt.want, set.Registers())
++			require.Equal(t, len(tt.want) == 0, set.IsEmpty())
++		})
++	}
++}
++
+ func TestAddOnWritesOnlyItsRegisters(t *testing.T) {
+ 	for _, tt := range []struct {
+ 		name       string
+diff --git a/internal/domain/registers/accumulation/control.go b/internal/domain/registers/accumulation/control.go
+index a401735e..4730b999 100644
+--- a/internal/domain/registers/accumulation/control.go
++++ b/internal/domain/registers/accumulation/control.go
+@@ -102,7 +102,7 @@ func (r *Register[M]) planControl(ctx context.Context, doc posting.Postable, set
+ 		}
+ 	}
+ 	if set != nil {
+-		collected, _ := set.GetExtension(r.schema.Key)
++		collected, _ := set.Movements(r.schema.Key)
+ 		movements, _ := collected.([]M)
+ 		for i := range movements {
+ 			v := reflect.ValueOf(&movements[i]).Elem()
+diff --git a/internal/domain/registers/accumulation/movements.go b/internal/domain/registers/accumulation/movements.go
+index b4db69cd..e8774744 100644
+--- a/internal/domain/registers/accumulation/movements.go
++++ b/internal/domain/registers/accumulation/movements.go
+@@ -96,11 +96,12 @@ type AddOnSource struct {
+ 	Generate func(context.Context, posting.Postable, *Movements) error
+ }
+ 
+-// _collected marks a set that already contains the declarative movements.
+-const _collected = "accumulation.collected"
+-
+ // Visitor collects a document's movements and those of its add-on sources into
+ // a single movement set. A zero Visitor collects only the document's own.
++// Install it through the register installers, which share the engine's planning
++// slot. When calling CollectMovements directly, the caller controls how often
++// it runs. A repeated call invokes the sources again and overwrites only the
++// register keys collected on that call.
+ type Visitor struct {
+ 	sources map[reflect.Type][]AddOnSource
+ 	owners  map[string]string
+@@ -124,9 +125,6 @@ func NewVisitor(sources map[reflect.Type][]AddOnSource, owners map[string]string
+ func (Visitor) Name() string { return "accumulation" }
+ 
+ func (v Visitor) CollectMovements(ctx context.Context, doc posting.Postable, set *posting.MovementSet) error {
+-	if _, done := set.GetExtension(_collected); done {
+-		return nil
+-	}
+ 	source, hasSource := doc.(Source)
+ 	sources := v.sources[reflect.TypeOf(doc)]
+ 	if !hasSource && len(sources) == 0 {
+@@ -164,9 +162,8 @@ func (v Visitor) CollectMovements(ctx context.Context, doc posting.Postable, set
+ 		}
+ 	}
+ 	for _, key := range out.keys {
+-		set.SetExtension(key, out.byKey[key])
++		set.SetMovements(key, out.byKey[key])
+ 	}
+-	set.SetExtension(_collected, true)
+ 	return nil
+ }
+ 
+diff --git a/internal/domain/registers/accumulation/register.go b/internal/domain/registers/accumulation/register.go
+index 22ea0f21..a3c1120d 100644
+--- a/internal/domain/registers/accumulation/register.go
++++ b/internal/domain/registers/accumulation/register.go
+@@ -143,7 +143,7 @@ func (r *Register[M]) Name() string { return r.schema.Key }
+ 
+ // RecordFromSet writes the movements a posting collected for the register.
+ func (r *Register[M]) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
+-	raw, ok := set.GetExtension(r.schema.Key)
++	raw, ok := set.Movements(r.schema.Key)
+ 	if !ok {
+ 		return nil
+ 	}
+diff --git a/internal/domain/registers/information/register.go b/internal/domain/registers/information/register.go
+index ecdf3802..d9bad27f 100644
+--- a/internal/domain/registers/information/register.go
++++ b/internal/domain/registers/information/register.go
+@@ -160,7 +160,7 @@ func (r *Register[R]) Name() string { return r.schema.Key }
+ 
+ // RecordFromSet writes the records a posting collected for the register.
+ func (r *Register[R]) RecordFromSet(ctx context.Context, set *posting.MovementSet) error {
+-	raw, ok := set.GetExtension(r.schema.Key)
++	raw, ok := set.Movements(r.schema.Key)
+ 	if !ok {
+ 		return nil
+ 	}
+diff --git a/pkg/sdk/posting/posting.go b/pkg/sdk/posting/posting.go
+index f31c3ec9..2bcef331 100644
+--- a/pkg/sdk/posting/posting.go
++++ b/pkg/sdk/posting/posting.go
+@@ -16,7 +16,7 @@ type (
+ 	// Postable is a document the engine posts.
+ 	Postable = core.Postable
+ 	// MovementSet holds the movements a posting collected; a register keeps
+-	// its own under its name (SetExtension, GetExtension).
++	// its own under its key (SetMovements, Movements). Registers lists the keys.
+ 	MovementSet = core.MovementSet
+ 	// RegisterVisitor collects a register's movements from a document.
+ 	RegisterVisitor = core.RegisterVisitor
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index a6bb91ca..eceee343 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "4.2.0"
++const APIVersion = "5.0.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index b15d7ece..7b7505d5 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -4,24 +4,20 @@ import "testing"
+ 
+ func TestCompatible(t *testing.T) {
+ 	t.Parallel()
+-	if APIVersion != "4.2.0" {
+-		t.Fatalf("APIVersion = %q, want 4.2.0", APIVersion)
++	if APIVersion != "5.0.0" {
++		t.Fatalf("APIVersion = %q, want 5.0.0", APIVersion)
+ 	}
+ 	tests := []struct {
+ 		give string
+ 		want bool
+ 	}{
+-		{"4.0.0", true},
+-		{"v4.0.7", true},
+-		{"3.14.0", false},
+-		{"4.1.0", true},
+-		{"4.1.7", true},
+-		{"4.2.0", true},
+-		{"4.2.7", true},
+-		{"4.3.0", false},
+-		{"5.0.0", false},
+-		{"4.0", false},
+-		{"three", false},
++		{"5.0.0", true},
++		{"v5.0.7", true},
++		{"4.2.0", false},
++		{"5.1.0", false},
++		{"6.0.0", false},
++		{"5.0", false},
++		{"five", false},
+ 	}
+ 	for _, tt := range tests {
+ 		if err := Compatible(tt.give); (err == nil) != tt.want {
