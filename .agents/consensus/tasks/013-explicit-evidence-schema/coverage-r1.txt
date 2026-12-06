@@ -1,0 +1,7 @@
+Изменённых строк с операторами: 170, без покрытия: 13
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+internal/configuration/crypto/infrastructure/crypto_worker/processor.go  CryptoProcessor.pollConfirmations  не покрыто 3 из 19 изменённых строк: 942-944
+internal/configuration/crypto/infrastructure/crypto_worker/receipt_intake.go  receiptIntake.record  не покрыто 2 из 5 изменённых строк: 121-122
+internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/block_ingestion.go  BlockIngestionRepo.ExpectedAccountingTransfer  не покрыто 4 из 26 изменённых строк: 331-332,342-343
+internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/worker_status.go  WorkerRuntimeRepo.ListFinalAMLInternalTransfers  не покрыто 4 из 4 изменённых строк: 67-70

@@ -1,0 +1,11 @@
+{
+ "id": "013-explicit-evidence-schema",
+ "plan_ref": ".agents/consensus/tasks/010-command-boundaries/spec.md#что-не-входит",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 1,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Require explicit transfer evidence schema",
+ "architect": "neon"
+}

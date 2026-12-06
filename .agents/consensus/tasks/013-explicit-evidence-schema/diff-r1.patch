@@ -1,0 +1,2732 @@
+diff --git a/db/configuration/crypto/00001_crypto_core.sql b/db/configuration/crypto/00001_crypto_core.sql
+index ae074a40..ea44caf1 100644
+--- a/db/configuration/crypto/00001_crypto_core.sql
++++ b/db/configuration/crypto/00001_crypto_core.sql
+@@ -1991,7 +1991,7 @@ CREATE TABLE reg_crypto_chain_observations (
+     network_id UUID NOT NULL REFERENCES cat_blockchain_networks(id),
+     source_stream TEXT NOT NULL,
+     tx_hash TEXT NOT NULL,
+-    event_kind TEXT NOT NULL,
++    event_kind TEXT NOT NULL CHECK (event_kind IN ('native_value','contract_log','internal_value')),
+     event_index BIGINT NOT NULL,
+     block_number BIGINT NOT NULL,
+     block_hash TEXT NOT NULL,
+diff --git a/docs/reference/crypto-canonical-contracts.md b/docs/reference/crypto-canonical-contracts.md
+index b19a17c1..65558fe4 100644
+--- a/docs/reference/crypto-canonical-contracts.md
++++ b/docs/reference/crypto-canonical-contracts.md
+@@ -24,12 +24,14 @@ Sweep признаёт principal каждой строки при final successf
+ | TRON block decoding | Единственный `assembleBlock` с нормализацией receipts | RPC configuration не выбирает реализацию декодера |
+ | TRON transfer evidence | `TRONTransferEvidenceSchema = 2` | Число 2 и policy string `tron-transfer-v2` входят в существующий hash contract |
+ | EVM transfer evidence | `TransferEvidenceSchemaV1 = 1` | Схема 1 остаётся действующим EVM-форматом |
+-| Исторические events | Отсутствующий `decoderVersion` интерпретируется как схема 1 | Чтение старых bytes не повышает полноту evidence |
++| Схема события | `decoderVersion` обязателен. EVM использует 1, TRON — 2, `internal_value` требует 2 | Захват наблюдения и блока, вход верификатора, проверка доказательства и чтение JSONB отклоняют события без схемы или вида |
+ | Подписываемый unsigned fingerprint | Schema 1, `CanonicalizeLegacyV1` | Семейство, версия и точные исторические bytes связаны хешем |
+ | iTRX HMAC | `MarshalLegacyV1NoHTMLEscape` | Vendor body codec изолирован от product JSON |
+ | AML signing readiness | `aml_signing.v1` и `money_movement_intent.v2` | Совпадение поддерживаемых схем проверяется независимо от custody readiness |
+ 
+-Новый TRON capture всегда задаёт схему 2 явно. Значения 0, 1 и неизвестные значения отклоняются до сохранения событий. Fresh DDL фиксирует `decoder_version = 2`. Verifier, watcher, funding CLI и bootstrap проверяют тот же контракт.
++Кодеки `*LegacyV1` воспроизводят байты `encoding/json` v1 для действующих внешних контрактов. Правило изоляции JSON v1 оставляет кодеки в платформенном фасаде. Подписываемый fingerprint проверяют `vault-sign-plugins/evm` и `vault-sign-plugins/tron`. Изменение формата требует отдельного синхронного обновления Metapus и обоих плагинов.
++
++Новый TRON capture всегда задаёт схему 2 явно. Значения 0, 1 и неизвестные значения отклоняются до сохранения событий. Fresh DDL фиксирует `decoder_version = 2`. Verifier, watcher, funding CLI и bootstrap проверяют тот же контракт. EVM watcher и funding явно задают схему 1. Опрос подтверждений и восстановление ожидаемого перевода определяют схему по семейству через `TransferEvidenceSchemaFor`. Для ожидаемого TRON `internal_value` без доказательства трасса берётся из inbox.
+ 
+ Идентификаторы сохраняемых схем не перенумеровываются при переименовании Go-символов. Для нового byte-протокола требуется отдельная версия, спецификация и общие golden vectors производителей/потребителей.
+ 
+diff --git a/docs/reference/json-contracts.md b/docs/reference/json-contracts.md
+index 3bf38de3..5033528f 100644
+--- a/docs/reference/json-contracts.md
++++ b/docs/reference/json-contracts.md
+@@ -37,8 +37,8 @@ modules и имеют локальный facade в `internal/json`.
+ | Закрытый HTTP request | Gin `jsoncodec` / `json.UnmarshalStrict` | v2 + reject unknown + ровно одно значение |
+ | Dynamic `any` | `json.UnmarshalPreserveNumbers` / `Decoder.UseNumber` | number literals не становятся `float64` |
+ | PostgreSQL JSON/JSONB | `postgres.ConfigurePool`, `postgres.OpenPool` | те же product v2 defaults |
+-| Unsigned fingerprint schema v1 | `json.CanonicalizeLegacyV1` | точные исторические bytes `encoding/json` v1 |
+-| iTRX HMAC body | `json.MarshalLegacyV1NoHTMLEscape` | исторический v1 encoder с `SetEscapeHTML(false)` |
++| Unsigned fingerprint schema v1 | `json.CanonicalizeLegacyV1` | байты `encoding/json` v1 для действующего контракта подписи |
++| iTRX HMAC body | `json.MarshalLegacyV1NoHTMLEscape` | байты `encoding/json` v1 с `SetEscapeHTML(false)` для действующего контракта с поставщиком |
+ | Vault signing plugins | module-local `internal/json` | полный `DefaultOptionsV1()` |
+ 
+ `Unmarshal` намеренно не отклоняет unknown fields вне HTTP: JSONB и ответы
+diff --git a/internal/configuration/crypto/application/cryptoapp/external_outflow_detection_service.go b/internal/configuration/crypto/application/cryptoapp/external_outflow_detection_service.go
+index 62876b6d..30c3b627 100644
+--- a/internal/configuration/crypto/application/cryptoapp/external_outflow_detection_service.go
++++ b/internal/configuration/crypto/application/cryptoapp/external_outflow_detection_service.go
+@@ -86,7 +86,6 @@ func (s *ExternalOutflowDetectionService) RecordExternalOutflow(ctx context.Cont
+ 	event.ToAddress = strings.TrimSpace(event.ToAddress)
+ 	event.TokenContract = strings.TrimSpace(event.TokenContract)
+ 	event.BlockHash = strings.TrimSpace(event.BlockHash)
+-	event.EventKind = event.EffectiveEventKind()
+ 	if id.IsNil(event.NetworkID) || event.TxHash == "" || !event.EventKind.Valid() || event.EventIndex < 0 ||
+ 		event.FromAddress == "" || event.ToAddress == "" || !event.Amount.IsPositive() || event.BlockNumber < 0 ||
+ 		event.Confirmations < 0 || event.RequiredConfs < 0 {
+diff --git a/internal/configuration/crypto/application/cryptoapp/external_outflow_detection_service_test.go b/internal/configuration/crypto/application/cryptoapp/external_outflow_detection_service_test.go
+index 16938d93..1a525381 100644
+--- a/internal/configuration/crypto/application/cryptoapp/external_outflow_detection_service_test.go
++++ b/internal/configuration/crypto/application/cryptoapp/external_outflow_detection_service_test.go
+@@ -72,7 +72,7 @@ func (s *detectionHoldRepoStub) ResolveOperationalHolds(context.Context, string,
+ 
+ func validExternalOutflowEvent() crypto.BlockchainEvent {
+ 	return crypto.BlockchainEvent{
+-		NetworkID: id.New(), TxHash: "tx-external-1", EventKind: crypto.EventKindContractLog,
++		NetworkID: id.New(), TxHash: "tx-external-1", EventKind: crypto.EventKindContractLog, DecoderVersion: crypto.TRONTransferEvidenceSchema,
+ 		EventIndex: 3, FromAddress: "TManaged", ToAddress: "TDestination",
+ 		TokenContract: "TContract", Amount: types.MustRawAmount("42"), BlockNumber: 10,
+ 		Confirmations: 1, RequiredConfs: 19, Direction: crypto.TransferDirectionOutgoing,
+diff --git a/internal/configuration/crypto/domain/crypto/accounting_effect.go b/internal/configuration/crypto/domain/crypto/accounting_effect.go
+index 86197d5e..d0ecbf57 100644
+--- a/internal/configuration/crypto/domain/crypto/accounting_effect.go
++++ b/internal/configuration/crypto/domain/crypto/accounting_effect.go
+@@ -70,7 +70,7 @@ func (a AccountingEffectIdentity) ValidateEvent(event BlockchainEvent) error {
+ 	}
+ 	switch a.Family {
+ 	case ChainFamilyTRON:
+-		if event.EffectiveEvidenceSchema() != TRONTransferEvidenceSchema {
++		if event.DecoderVersion != TRONTransferEvidenceSchema {
+ 			return apperror.NewConflict("accounting effect requires current TRON evidence")
+ 		}
+ 		if a.EventKind == EventKindInternalValue {
+@@ -82,7 +82,7 @@ func (a AccountingEffectIdentity) ValidateEvent(event BlockchainEvent) error {
+ 			return apperror.NewConflict("accounting effect does not match TRON ordinal")
+ 		}
+ 	case ChainFamilyEVM:
+-		if event.EffectiveEvidenceSchema() != TransferEvidenceSchemaV1 ||
++		if event.DecoderVersion != TransferEvidenceSchemaV1 ||
+ 			(a.EventKind == EventKindNativeValue && event.EventIndex != 0) ||
+ 			(a.EventKind == EventKindContractLog && event.EventIndex < a.Ordinal) {
+ 			return apperror.NewConflict("accounting effect does not match EVM evidence")
+diff --git a/internal/configuration/crypto/domain/crypto/accounting_effect_test.go b/internal/configuration/crypto/domain/crypto/accounting_effect_test.go
+index be4efbfd..afe2a972 100644
+--- a/internal/configuration/crypto/domain/crypto/accounting_effect_test.go
++++ b/internal/configuration/crypto/domain/crypto/accounting_effect_test.go
+@@ -15,7 +15,7 @@ import (
+ func accountingEvent() BlockchainEvent {
+ 	return BlockchainEvent{
+ 		NetworkID: id.MustParse("01900000-0000-7000-8000-000000000001"),
+-		TxHash:    "0x" + strings.Repeat("a", 64), EventKind: EventKindContractLog, EventIndex: 7,
++		TxHash:    "0x" + strings.Repeat("a", 64), EventKind: EventKindContractLog, EventIndex: 7, DecoderVersion: TransferEvidenceSchemaV1,
+ 		FromAddress: "0xABC", ToAddress: "0xDEF", TokenContract: "0x123",
+ 		Amount: types.MustRawAmount("12000000"), BlockNumber: 100,
+ 		BlockHash: "0x" + strings.Repeat("b", 64), Confirmations: 20,
+diff --git a/internal/configuration/crypto/domain/crypto/aml_coverage.go b/internal/configuration/crypto/domain/crypto/aml_coverage.go
+index ef46a8e9..43e2dc20 100644
+--- a/internal/configuration/crypto/domain/crypto/aml_coverage.go
++++ b/internal/configuration/crypto/domain/crypto/aml_coverage.go
+@@ -64,7 +64,7 @@ func NewAMLCoverageIndex(events []BlockchainEvent, sources []VerificationSource,
+ 
+ func (index AMLCoverageIndex) CoverageFor(expected BlockchainEvent) TransferCoverage {
+ 	status := index.nativeCoverage
+-	if expected.EffectiveEventKind() == EventKindContractLog {
++	if expected.EventKind == EventKindContractLog {
+ 		status = index.logCoverage
+ 	}
+ 	return TransferCoverage{status: status, observedEffects: index.counts[amlCoverageKey{expected.NetworkID, expected.TxHash, expected.ToAddress, expected.TokenContract}]}
+diff --git a/internal/configuration/crypto/domain/crypto/aml_coverage_test.go b/internal/configuration/crypto/domain/crypto/aml_coverage_test.go
+index b72138ae..632a3726 100644
+--- a/internal/configuration/crypto/domain/crypto/aml_coverage_test.go
++++ b/internal/configuration/crypto/domain/crypto/aml_coverage_test.go
+@@ -24,11 +24,11 @@ func TestAMLCoverageDistinguishesObservedEffectsFromCompleteEvidence(t *testing.
+ 		{"unknown schema logs", EventKindContractLog, 99, false, CoverageUnknown, 0},
+ 	} {
+ 		t.Run(tc.name, func(t *testing.T) {
+-			event := BlockchainEvent{TxHash: "tx", ToAddress: "receiver", EventKind: tc.kind}
+-			events := []BlockchainEvent{event, event, {TxHash: "other", ToAddress: "receiver", EventKind: tc.kind}}
++			event := BlockchainEvent{TxHash: "tx", ToAddress: "receiver", EventKind: tc.kind, DecoderVersion: tc.schema}
++			events := []BlockchainEvent{event, event, {TxHash: "other", ToAddress: "receiver", EventKind: tc.kind, DecoderVersion: tc.schema}}
+ 			var sources []VerificationSource
+ 			if tc.excluded {
+-				sources = []VerificationSource{{ExcludedTraces: []TraceExclusion{{Note: "metadata", Count: 1}}}}
++				sources = []VerificationSource{{DecoderVersion: tc.schema, ExcludedTraces: []TraceExclusion{{Note: "metadata", Count: 1}}}}
+ 			}
+ 			coverage := NewAMLCoverageIndex(events, sources, tc.schema).CoverageFor(event)
+ 			require.Equal(t, tc.status, coverage.Status())
+@@ -39,7 +39,7 @@ func TestAMLCoverageDistinguishesObservedEffectsFromCompleteEvidence(t *testing.
+ }
+ 
+ func TestAMLCoverageDistinguishesProvenAbsenceFromUnknown(t *testing.T) {
+-	event := BlockchainEvent{TxHash: "tx", ToAddress: "receiver", EventKind: EventKindNativeValue}
++	event := BlockchainEvent{TxHash: "tx", ToAddress: "receiver", EventKind: EventKindNativeValue, DecoderVersion: TRONTransferEvidenceSchema}
+ 	complete := NewAMLCoverageIndex(nil, nil, TRONTransferEvidenceSchema).CoverageFor(event)
+ 	require.Equal(t, CoverageComplete, complete.Status())
+ 	require.Zero(t, complete.MatchingEffects())
+diff --git a/internal/configuration/crypto/domain/crypto/block_ingestion.go b/internal/configuration/crypto/domain/crypto/block_ingestion.go
+index 66e094b2..90f8fff1 100644
+--- a/internal/configuration/crypto/domain/crypto/block_ingestion.go
++++ b/internal/configuration/crypto/domain/crypto/block_ingestion.go
+@@ -37,8 +37,8 @@ func ValidTransferEvidenceSchema(version int) bool {
+ 	return version == TransferEvidenceSchemaV1 || version == TRONTransferEvidenceSchema
+ }
+ 
+-// TransferEvidenceSchemaFor is the single family-to-schema mapping for
+-// expected transfers built outside a family adapter.
++// TransferEvidenceSchemaFor is the sole mapping from chain family to transfer
++// evidence schema.
+ func TransferEvidenceSchemaFor(family ChainFamily) (int, error) {
+ 	switch family {
+ 	case ChainFamilyTRON:
+@@ -50,13 +50,18 @@ func TransferEvidenceSchemaFor(family ChainFamily) (int, error) {
+ 	}
+ }
+ 
+-// EffectiveEvidenceSchema reads an omitted schema as schema 1: the EVM watcher
+-// does not set DecoderVersion. TRON adapters always set schema 2 explicitly.
+-func (e BlockchainEvent) EffectiveEvidenceSchema() int {
+-	if e.DecoderVersion == 0 {
+-		return TransferEvidenceSchemaV1
++// ValidateEvidenceForm requires an explicit transfer evidence schema and kind.
++func (e BlockchainEvent) ValidateEvidenceForm() error {
++	if !ValidTransferEvidenceSchema(e.DecoderVersion) {
++		return fmt.Errorf("%w: schema %d", ErrDecoderVersionConflict, e.DecoderVersion)
+ 	}
+-	return e.DecoderVersion
++	if e.EventKind == EventKindInternalValue && e.DecoderVersion != TRONTransferEvidenceSchema {
++		return fmt.Errorf("%w: %s requires schema %d", ErrDecoderVersionConflict, e.EventKind, TRONTransferEvidenceSchema)
++	}
++	if !e.EventKind.Valid() {
++		return fmt.Errorf("%w: %q", ErrInvalidEventKind, e.EventKind)
++	}
++	return nil
+ }
+ 
+ type TraceExclusion struct {
+@@ -77,7 +82,7 @@ type VerificationSource struct {
+ 	Digest           string           `json:"digest"`
+ 	HeadHeight       int64            `json:"headHeight"`
+ 	HeadHash         string           `json:"headHash"`
+-	DecoderVersion   int              `json:"decoderVersion,omitempty"`
++	DecoderVersion   int              `json:"decoderVersion,omitzero"`
+ 	SourceDigest     string           `json:"sourceDigest,omitempty"`
+ 	ExcludedTraces   []TraceExclusion `json:"excludedTraces,omitempty"`
+ }
+@@ -99,14 +104,20 @@ type TransferVerification struct {
+ 
+ func (v TransferVerification) Validate() error {
+ 	e := v.Event
+-	if v.DecoderVersion == TRONTransferEvidenceSchema && e.EffectiveEventKind() == EventKindInternalValue {
++	if err := e.ValidateEvidenceForm(); err != nil {
++		return err
++	}
++	if !ValidTransferEvidenceSchema(v.DecoderVersion) || e.DecoderVersion != v.DecoderVersion {
++		return fmt.Errorf("%w: proof schema %d, event schema %d", ErrDecoderVersionConflict, v.DecoderVersion, e.DecoderVersion)
++	}
++	if e.EventKind == EventKindInternalValue {
+ 		if raw, err := hex.DecodeString(e.TraceHash); err != nil || len(raw) != 32 || e.CallValueIndex == nil || *e.CallValueIndex < 0 {
+ 			return fmt.Errorf("invalid internal transfer identity")
+ 		}
+ 	}
+-	if v.MatchingEffects < 0 || id.IsNil(e.NetworkID) || e.TxHash == "" || !e.EventKind.Valid() || e.EventIndex < 0 ||
++	if v.MatchingEffects < 0 || id.IsNil(e.NetworkID) || e.TxHash == "" || e.EventIndex < 0 ||
+ 		e.BlockHash == "" || e.BlockNumber < 0 || !e.Amount.IsPositive() || e.FromAddress == "" || e.ToAddress == "" ||
+-		e.Finality != FinalitySolidified || (e.Canonicality != CanonicalityCanonical && (e.Canonicality != CanonicalityOrphaned || e.EventType != EventTypeReorg)) || !ValidTransferEvidenceSchema(v.DecoderVersion) || e.EffectiveEvidenceSchema() != v.DecoderVersion ||
++		e.Finality != FinalitySolidified || (e.Canonicality != CanonicalityCanonical && (e.Canonicality != CanonicalityOrphaned || e.EventType != EventTypeReorg)) ||
+ 		len(v.Sources) < 2 || v.VerifiedAt.IsZero() {
+ 		return fmt.Errorf("invalid transfer verification")
+ 	}
+@@ -119,12 +130,11 @@ func (v TransferVerification) Validate() error {
+ 	if e.Canonicality == CanonicalityOrphaned && v.Outcome != "absent" {
+ 		return fmt.Errorf("transfer absence not verified")
+ 	}
+-	for _, s := range v.Sources {
+-		version := s.DecoderVersion
+-		if version == 0 {
+-			version = TransferEvidenceSchemaV1
++	for i, s := range v.Sources {
++		if s.DecoderVersion != v.DecoderVersion {
++			return fmt.Errorf("%w: source %d schema %d, proof schema %d", ErrDecoderVersionConflict, i, s.DecoderVersion, v.DecoderVersion)
+ 		}
+-		if version != v.DecoderVersion || (version == TRONTransferEvidenceSchema && s.SourceDigest == "") {
++		if s.DecoderVersion == TRONTransferEvidenceSchema && s.SourceDigest == "" {
+ 			return ErrDecoderVersionConflict
+ 		}
+ 		if s.ProviderID == "" || s.LatestProviderID == "" || s.TrustGroup == "" || s.Digest == "" || s.HeadHash == "" || s.HeadHeight < e.BlockNumber ||
+@@ -150,7 +160,7 @@ func (v TransferVerification) Validate() error {
+ // EconomicsHash excludes mutable confirmation metadata and transport JSON.
+ // Different observations of the same transfer must bind identical economics.
+ func (e BlockchainEvent) EconomicsHash() string {
+-	if e.EffectiveEvidenceSchema() == TRONTransferEvidenceSchema && e.EffectiveEventKind() == EventKindInternalValue {
++	if e.DecoderVersion == TRONTransferEvidenceSchema && e.EventKind == EventKindInternalValue {
+ 		raw, _ := json.Marshal(struct {
+ 			Version                    int
+ 			Network                    id.ID
+@@ -159,7 +169,7 @@ func (e BlockchainEvent) EconomicsHash() string {
+ 			Kind                       EventKind
+ 			Index                      int64
+ 			From, To, Contract, Amount string
+-		}{TRONTransferEvidenceSchema, e.NetworkID, strings.ToLower(e.TxHash), strings.ToLower(e.TraceHash), e.CallValueIndex, e.EffectiveEventKind(), e.EventIndex, e.FromAddress, e.ToAddress, e.TokenContract, e.Amount.String()})
++		}{TRONTransferEvidenceSchema, e.NetworkID, strings.ToLower(e.TxHash), strings.ToLower(e.TraceHash), e.CallValueIndex, e.EventKind, e.EventIndex, e.FromAddress, e.ToAddress, e.TokenContract, e.Amount.String()})
+ 		hash := sha256.Sum256(raw)
+ 		return hex.EncodeToString(hash[:])
+ 	}
+@@ -169,7 +179,7 @@ func (e BlockchainEvent) EconomicsHash() string {
+ 		Kind                       EventKind
+ 		Index                      int64
+ 		From, To, Contract, Amount string
+-	}{e.NetworkID, strings.ToLower(e.TxHash), e.EffectiveEventKind(), e.EventIndex, e.FromAddress, e.ToAddress, e.TokenContract, e.Amount.String()})
++	}{e.NetworkID, strings.ToLower(e.TxHash), e.EventKind, e.EventIndex, e.FromAddress, e.ToAddress, e.TokenContract, e.Amount.String()})
+ 	hash := sha256.Sum256(raw)
+ 	return hex.EncodeToString(hash[:])
+ }
+diff --git a/internal/configuration/crypto/domain/crypto/blockchain_event.go b/internal/configuration/crypto/domain/crypto/blockchain_event.go
+index 45ace576..b7d07fd0 100644
+--- a/internal/configuration/crypto/domain/crypto/blockchain_event.go
++++ b/internal/configuration/crypto/domain/crypto/blockchain_event.go
+@@ -3,6 +3,7 @@
+ package crypto
+ 
+ import (
++	"errors"
+ 	"time"
+ 
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+@@ -39,6 +40,8 @@ const (
+ 	EventKindInternalValue EventKind = "internal_value"
+ )
+ 
++var ErrInvalidEventKind = errors.New("invalid blockchain event kind")
++
+ func (k EventKind) Valid() bool {
+ 	return k == EventKindNativeValue || k == EventKindContractLog || k == EventKindInternalValue
+ }
+@@ -59,10 +62,8 @@ type BlockchainEvent struct {
+ 	EventIndex int64 `json:"eventIndex"`
+ 
+ 	EventKind EventKind `json:"eventKind"`
+-	// DecoderVersion stores the evidence schema under its frozen JSON name.
+-	// TRON adapters set it explicitly; zero is the EVM watcher form and reads
+-	// as schema 1 (see EffectiveEvidenceSchema).
+-	DecoderVersion int `json:"decoderVersion,omitempty"`
++	// DecoderVersion is the required transfer evidence schema. See ValidateEvidenceForm.
++	DecoderVersion int `json:"decoderVersion"`
+ 	// Trace metadata is audit evidence, independent of the stable event index.
+ 	TraceHash      string `json:"traceHash,omitempty"`
+ 	TraceIndex     *int64 `json:"traceIndex,omitempty"`
+@@ -113,15 +114,3 @@ type BlockchainEvent struct {
+ 	// Timestamp of the blockchain event
+ 	Timestamp time.Time `json:"timestamp"`
+ }
+-
+-// EffectiveEventKind keeps old adapters and persisted replay payloads
+-// deterministic while new adapters set EventKind explicitly.
+-func (e BlockchainEvent) EffectiveEventKind() EventKind {
+-	if e.EventKind.Valid() {
+-		return e.EventKind
+-	}
+-	if e.TokenContract == "" {
+-		return EventKindNativeValue
+-	}
+-	return EventKindContractLog
+-}
+diff --git a/internal/configuration/crypto/domain/crypto/event_processor.go b/internal/configuration/crypto/domain/crypto/event_processor.go
+index 137eed90..e3700b76 100644
+--- a/internal/configuration/crypto/domain/crypto/event_processor.go
++++ b/internal/configuration/crypto/domain/crypto/event_processor.go
+@@ -252,7 +252,7 @@ func (p *EventProcessor) processEventInTx(ctx context.Context, event BlockchainE
+ 			return err
+ 		}
+ 	}
+-	eventKind := event.EffectiveEventKind()
++	eventKind := event.EventKind
+ 	existing, err := p.paymentRepo.FindByChainEvent(ctx, event.NetworkID, event.TxHash, string(eventKind), event.EventIndex)
+ 	if err != nil {
+ 		return fmt.Errorf("find payment by tx hash %s: %w", event.TxHash, err)
+diff --git a/internal/configuration/crypto/domain/crypto/event_processor_number_test.go b/internal/configuration/crypto/domain/crypto/event_processor_number_test.go
+index 04e22ad2..37b7440c 100644
+--- a/internal/configuration/crypto/domain/crypto/event_processor_number_test.go
++++ b/internal/configuration/crypto/domain/crypto/event_processor_number_test.go
+@@ -73,7 +73,7 @@ func TestTopUpInvoiceIsNotCreatedWithoutASeriesNumber(t *testing.T) {
+ 	tok.ID = id.New()
+ 	invoices := newMemInvoiceRepo()
+ 	p := &EventProcessor{invoiceSvc: invoices, numerator: failingNumbers(), nowFunc: time.Now}
+-	if _, err := p.createTopUpInvoice(context.Background(), w, BlockchainEvent{Amount: types.NewRawAmountFromInt64(100)}, tok); err == nil {
++	if _, err := p.createTopUpInvoice(context.Background(), w, BlockchainEvent{EventKind: EventKindNativeValue, DecoderVersion: TRONTransferEvidenceSchema, Amount: types.NewRawAmountFromInt64(100)}, tok); err == nil {
+ 		t.Fatal("a top-up invoice was created without a series number")
+ 	}
+ 	if len(invoices.invoices) != 0 {
+diff --git a/internal/configuration/crypto/domain/crypto/event_processor_test.go b/internal/configuration/crypto/domain/crypto/event_processor_test.go
+index 4d4a66bf..34bac144 100644
+--- a/internal/configuration/crypto/domain/crypto/event_processor_test.go
++++ b/internal/configuration/crypto/domain/crypto/event_processor_test.go
+@@ -25,7 +25,7 @@ func TestCreateTopUpInvoiceLeavesBusinessReferencesForMerchant(t *testing.T) {
+ 	tok.ID = id.New()
+ 	p := &EventProcessor{invoiceSvc: newMemInvoiceRepo(), numerator: seriesNumbers(), nowFunc: time.Now}
+ 	invoice, err := p.createTopUpInvoice(context.Background(), w, BlockchainEvent{
+-		TxHash: "chain-transaction", Amount: types.NewRawAmountFromInt64(100),
++		TxHash: "chain-transaction", EventKind: EventKindNativeValue, DecoderVersion: TRONTransferEvidenceSchema, Amount: types.NewRawAmountFromInt64(100),
+ 	}, tok)
+ 	if err != nil {
+ 		t.Fatal(err)
+@@ -362,8 +362,9 @@ func TestBlockchainEvent_Fields(t *testing.T) {
+ 	ts := time.Now().UTC()
+ 
+ 	event := BlockchainEvent{
+-		NetworkID:     netID,
+-		TxHash:        "abc123",
++		NetworkID: netID,
++		TxHash:    "abc123",
++		EventKind: EventKindContractLog, DecoderVersion: TRONTransferEvidenceSchema,
+ 		FromAddress:   "TSender",
+ 		ToAddress:     "TReceiver",
+ 		TokenContract: "TContractXYZ",
+diff --git a/internal/configuration/crypto/domain/crypto/expected_transfer_test.go b/internal/configuration/crypto/domain/crypto/expected_transfer_test.go
+index 9e4471dc..543087e0 100644
+--- a/internal/configuration/crypto/domain/crypto/expected_transfer_test.go
++++ b/internal/configuration/crypto/domain/crypto/expected_transfer_test.go
+@@ -31,18 +31,18 @@ func TestExpectedTransferRoutingPrecedesDirectionAndExternalMatching(t *testing.
+ 		router := &expectedRouterStub{handled: true}
+ 		outflow := &expectedOutflowStub{}
+ 		p := NewEventProcessor(EventProcessorConfig{TxManager: &noopTxManager{}, ExpectedTransfers: router, OutflowRecorder: outflow})
+-		require.NoError(t, p.ProcessEvent(t.Context(), BlockchainEvent{Direction: direction}))
++		require.NoError(t, p.ProcessEvent(t.Context(), BlockchainEvent{EventKind: EventKindNativeValue, DecoderVersion: TRONTransferEvidenceSchema, Direction: direction}))
+ 		require.Equal(t, 1, router.calls)
+ 		require.Zero(t, outflow.calls)
+ 	}
+ 	router := &expectedRouterStub{err: apperror.NewConflict("expected route conflict")}
+ 	outflow := &expectedOutflowStub{}
+ 	p := NewEventProcessor(EventProcessorConfig{TxManager: &noopTxManager{}, ExpectedTransfers: router, OutflowRecorder: outflow})
+-	require.Error(t, p.ProcessEvent(t.Context(), BlockchainEvent{Direction: TransferDirectionOutgoing}))
++	require.Error(t, p.ProcessEvent(t.Context(), BlockchainEvent{EventKind: EventKindNativeValue, DecoderVersion: TRONTransferEvidenceSchema, Direction: TransferDirectionOutgoing}))
+ 	require.Zero(t, outflow.calls)
+ 	router.err = nil
+-	require.NoError(t, p.ProcessEvent(t.Context(), BlockchainEvent{Direction: TransferDirectionOutgoing}))
++	require.NoError(t, p.ProcessEvent(t.Context(), BlockchainEvent{EventKind: EventKindNativeValue, DecoderVersion: TRONTransferEvidenceSchema, Direction: TransferDirectionOutgoing}))
+ 	require.Equal(t, 1, outflow.calls)
+-	require.NoError(t, p.ProcessEvent(t.Context(), BlockchainEvent{Direction: TransferDirectionIncoming, ObservationMode: "shadow"}))
++	require.NoError(t, p.ProcessEvent(t.Context(), BlockchainEvent{EventKind: EventKindNativeValue, DecoderVersion: TRONTransferEvidenceSchema, Direction: TransferDirectionIncoming, ObservationMode: "shadow"}))
+ 	require.Equal(t, 2, router.calls)
+ }
+diff --git a/internal/configuration/crypto/domain/crypto/payment_cycle_test.go b/internal/configuration/crypto/domain/crypto/payment_cycle_test.go
+index 15f595f9..11fb62cf 100644
+--- a/internal/configuration/crypto/domain/crypto/payment_cycle_test.go
++++ b/internal/configuration/crypto/domain/crypto/payment_cycle_test.go
+@@ -431,7 +431,8 @@ func setupTestFixture(t *testing.T, sweepThreshold int64) *testFixture {
+ 
+ func (f *testFixture) makeTransferEvent(amount int64) BlockchainEvent {
+ 	return BlockchainEvent{
+-		EventType:     EventTypeTransfer,
++		EventType: EventTypeTransfer,
++		EventKind: EventKindContractLog, DecoderVersion: TRONTransferEvidenceSchema,
+ 		NetworkID:     f.networkID,
+ 		TxHash:        "0xtesthash_" + id.Compact(id.New()),
+ 		ToAddress:     f.walletAddr,
+@@ -459,17 +460,18 @@ func (f *testFixture) makeConfirmationEvent(txHash string, confs int) Blockchain
+ 		finality = FinalitySolidified
+ 	}
+ 	return BlockchainEvent{
+-		EventType:     EventTypeConfirmation,
+-		NetworkID:     f.networkID,
+-		TxHash:        txHash,
+-		EventKind:     EventKindContractLog,
+-		ToAddress:     f.walletAddr,
+-		Amount:        amount,
+-		BlockNumber:   int64(100 + confs),
+-		Confirmations: confs,
+-		Finality:      finality,
+-		RequiredConfs: 19,
+-		Timestamp:     time.Now().UTC(),
++		EventType:      EventTypeConfirmation,
++		DecoderVersion: TRONTransferEvidenceSchema,
++		NetworkID:      f.networkID,
++		TxHash:         txHash,
++		EventKind:      EventKindContractLog,
++		ToAddress:      f.walletAddr,
++		Amount:         amount,
++		BlockNumber:    int64(100 + confs),
++		Confirmations:  confs,
++		Finality:       finality,
++		RequiredConfs:  19,
++		Timestamp:      time.Now().UTC(),
+ 	}
+ }
+ 
+diff --git a/internal/configuration/crypto/domain/crypto/single_payment_test.go b/internal/configuration/crypto/domain/crypto/single_payment_test.go
+index 7f5b5585..b041d15e 100644
+--- a/internal/configuration/crypto/domain/crypto/single_payment_test.go
++++ b/internal/configuration/crypto/domain/crypto/single_payment_test.go
+@@ -107,13 +107,13 @@ func TestSinglePayment_AdditionalTransferHeldAndPromotedAfterReorg(t *testing.T)
+ 	}
+ 	if err := f.processor.ProcessEvent(ctx, BlockchainEvent{
+ 		NetworkID: f.networkID, TxHash: second.TxHash, EventKind: EventKindContractLog,
+-		EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
++		DecoderVersion: TRONTransferEvidenceSchema, EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
+ 	}); err != nil {
+ 		t.Fatal(err)
+ 	}
+ 	if err := f.processor.ProcessEvent(ctx, BlockchainEvent{
+ 		NetworkID: f.networkID, TxHash: first.TxHash, EventKind: EventKindContractLog,
+-		EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
++		DecoderVersion: TRONTransferEvidenceSchema, EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
+ 	}); err != nil {
+ 		t.Fatal(err)
+ 	}
+@@ -191,7 +191,7 @@ func TestSinglePayment_PostFinalityReorgKeepsInvoiceClosed(t *testing.T) {
+ 	selected := f.invoiceRepo.invoices[f.invoiceID].SelectedPaymentID
+ 	if err := f.processor.ProcessEvent(ctx, BlockchainEvent{
+ 		NetworkID: f.networkID, TxHash: first.TxHash, EventKind: EventKindContractLog,
+-		EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
++		DecoderVersion: TRONTransferEvidenceSchema, EventType: EventTypeReorg, Canonicality: CanonicalityOrphaned,
+ 	}); err != nil {
+ 		t.Fatal(err)
+ 	}
+diff --git a/internal/configuration/crypto/domain/crypto/transfer_evidence_test.go b/internal/configuration/crypto/domain/crypto/transfer_evidence_test.go
+index 9e6bcc99..51cc1e65 100644
+--- a/internal/configuration/crypto/domain/crypto/transfer_evidence_test.go
++++ b/internal/configuration/crypto/domain/crypto/transfer_evidence_test.go
+@@ -3,21 +3,25 @@ package crypto
+ import (
+ 	"strings"
+ 	"testing"
+-
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
++	"time"
+ 
+ 	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+ )
+ 
+ func TestTransferEvidenceKeepsOrdinaryEconomicsAndBindsInternalTrace(t *testing.T) {
+-	event := BlockchainEvent{TxHash: strings.Repeat("a", 64), EventKind: EventKindNativeValue, FromAddress: "from", ToAddress: "to", Amount: types.NewRawAmountFromInt64(23)}
++	event := BlockchainEvent{TxHash: strings.Repeat("a", 64), EventKind: EventKindNativeValue, DecoderVersion: TransferEvidenceSchemaV1, FromAddress: "from", ToAddress: "to", Amount: types.NewRawAmountFromInt64(23)}
+ 	original := event.EconomicsHash()
+-	event.DecoderVersion = 2
++	event.DecoderVersion = TRONTransferEvidenceSchema
+ 	require.Equal(t, original, event.EconomicsHash())
+ 	event.EventKind = EventKindContractLog
+-	event.DecoderVersion = 0
++	event.DecoderVersion = TransferEvidenceSchemaV1
+ 	original = event.EconomicsHash()
+-	event.DecoderVersion = 2
++	event.DecoderVersion = TRONTransferEvidenceSchema
+ 	require.Equal(t, original, event.EconomicsHash())
+ 	event.EventKind = EventKindInternalValue
+ 	event.TraceHash = strings.Repeat("a", 64)
+@@ -43,3 +47,129 @@ func TestTransferEvidenceSchemaForFixesSchemaByFamily(t *testing.T) {
+ 		require.ErrorIs(t, err, ErrUnsupportedEvidenceFamily, family)
+ 	}
+ }
++
++func TestValidateEvidenceFormRequiresSchemaAndKind(t *testing.T) {
++	tests := []struct {
++		name       string
++		giveSchema int
++		giveKind   EventKind
++		want       error
++	}{
++		{"EVM native", TransferEvidenceSchemaV1, EventKindNativeValue, nil},
++		{"EVM log", TransferEvidenceSchemaV1, EventKindContractLog, nil},
++		{"TRON native", TRONTransferEvidenceSchema, EventKindNativeValue, nil},
++		{"TRON log", TRONTransferEvidenceSchema, EventKindContractLog, nil},
++		{"TRON internal", TRONTransferEvidenceSchema, EventKindInternalValue, nil},
++		{"missing schema", 0, EventKindNativeValue, ErrDecoderVersionConflict},
++		{"unknown schema", 3, EventKindNativeValue, ErrDecoderVersionConflict},
++		{"negative schema", -1, EventKindNativeValue, ErrDecoderVersionConflict},
++		{"schema 1 internal", TransferEvidenceSchemaV1, EventKindInternalValue, ErrDecoderVersionConflict},
++		{"missing kind", TransferEvidenceSchemaV1, "", ErrInvalidEventKind},
++		{"unknown kind", TransferEvidenceSchemaV1, "other", ErrInvalidEventKind},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			event := BlockchainEvent{DecoderVersion: tt.giveSchema, EventKind: tt.giveKind}
++			require.ErrorIs(t, event.ValidateEvidenceForm(), tt.want)
++		})
++	}
++}
++
++func TestTransferVerificationRejectsImplicitSchema(t *testing.T) {
++	tests := []struct {
++		name       string
++		giveSchema int
++		change     func(*TransferVerification)
++		want       error
++	}{
++		{"EVM explicit", TransferEvidenceSchemaV1, nil, nil},
++		{"TRON explicit", TRONTransferEvidenceSchema, nil, nil},
++		{"absence explicit", TransferEvidenceSchemaV1, func(v *TransferVerification) {
++			v.Event.Canonicality, v.Event.EventType = CanonicalityOrphaned, EventTypeReorg
++			v.Outcome, v.ExecutionStatus = "absent", ReceiptPending
++		}, nil},
++		{"omitted event schema", TransferEvidenceSchemaV1, func(v *TransferVerification) { v.Event.DecoderVersion = 0 }, ErrDecoderVersionConflict},
++		{"omitted second source schema", TransferEvidenceSchemaV1, func(v *TransferVerification) { v.Sources[1].DecoderVersion = 0 }, ErrDecoderVersionConflict},
++		{"TRON source in EVM proof", TransferEvidenceSchemaV1, func(v *TransferVerification) { v.Sources[1].DecoderVersion = TRONTransferEvidenceSchema }, ErrDecoderVersionConflict},
++		{"EVM source in TRON proof", TRONTransferEvidenceSchema, func(v *TransferVerification) { v.Sources[1].DecoderVersion = TransferEvidenceSchemaV1 }, ErrDecoderVersionConflict},
++		{"omitted proof schema", TransferEvidenceSchemaV1, func(v *TransferVerification) { v.DecoderVersion = 0 }, ErrDecoderVersionConflict},
++		{"mismatched proof schema", TransferEvidenceSchemaV1, func(v *TransferVerification) { v.DecoderVersion = TRONTransferEvidenceSchema }, ErrDecoderVersionConflict},
++		{"omitted event kind", TransferEvidenceSchemaV1, func(v *TransferVerification) { v.Event.EventKind = "" }, ErrInvalidEventKind},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			proof := TransferVerification{
++				DecoderVersion: tt.giveSchema, VerifiedAt: time.Unix(1750000000, 0), Outcome: "verified", ExecutionStatus: ReceiptSucceeded,
++				Event: BlockchainEvent{
++					NetworkID: id.New(), TxHash: "tx", EventKind: EventKindNativeValue, DecoderVersion: tt.giveSchema,
++					FromAddress: "sender", ToAddress: "receiver", Amount: types.MustRawAmount("23"),
++					BlockHash: "block", BlockNumber: 100, Confirmations: 20,
++					Finality: FinalitySolidified, Canonicality: CanonicalityCanonical, EventType: EventTypeTransfer,
++				},
++				Sources: []VerificationSource{
++					{ProviderID: "one", LatestProviderID: "one", TrustGroup: "one", Digest: "digest", SourceDigest: "source", HeadHash: "head", HeadHeight: 119, DecoderVersion: tt.giveSchema},
++					{ProviderID: "two", LatestProviderID: "two", TrustGroup: "two", Digest: "digest", SourceDigest: "source", HeadHash: "head", HeadHeight: 119, DecoderVersion: tt.giveSchema},
++				},
++			}
++			if tt.change != nil {
++				tt.change(&proof)
++			}
++			require.ErrorIs(t, proof.Validate(), tt.want)
++		})
++	}
++
++	t.Run("network fee sources may omit transfer schema", func(t *testing.T) {
++		proof := networkFeeGolden()
++		require.Len(t, proof.Sources, 2)
++		for _, source := range proof.Sources {
++			require.Zero(t, source.DecoderVersion)
++		}
++		require.NoError(t, proof.Validate())
++		payload, err := json.Marshal(VerificationSource{})
++		require.NoError(t, err)
++		require.NotContains(t, string(payload), "decoderVersion")
++	})
++}
++
++func TestRebuildBlockchainEventRequiresPayload(t *testing.T) {
++	row := InboundChainEvent{
++		TxHash: "tx", EventKind: EventKindInternalValue, Confirmations: 20, RequiredConfs: 19,
++		FinalityStatus: string(FinalitySolidified), Canonicality: string(CanonicalityCanonical),
++	}
++	tests := []struct {
++		name string
++		give string
++		want error
++	}{
++		{"empty payload", "", nil},
++		{"empty object", "{}", nil},
++		{"null", "null", nil},
++		{"missing transaction hash", `{"eventKind":"internal_value","decoderVersion":2}`, nil},
++		{"missing schema", `{"txHash":"tx","eventKind":"internal_value","decoderVersion":0}`, ErrDecoderVersionConflict},
++		{"missing kind", `{"txHash":"tx","decoderVersion":2}`, ErrInvalidEventKind},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			row.Payload = json.RawMessage(tt.give)
++			_, err := RebuildBlockchainEvent(row)
++			require.Error(t, err)
++			if tt.want != nil {
++				require.ErrorIs(t, err, tt.want)
++			}
++		})
++	}
++	traceIndex, callIndex := int64(4), int64(0)
++	original := BlockchainEvent{
++		TxHash: "tx", EventKind: EventKindInternalValue, DecoderVersion: TRONTransferEvidenceSchema,
++		TraceHash: strings.Repeat("a", 64), TraceIndex: &traceIndex, CallValueIndex: &callIndex,
++		Confirmations: 1, RequiredConfs: 4, Finality: FinalityProvisional, Canonicality: CanonicalityOrphaned,
++	}
++	payload, err := json.Marshal(original)
++	require.NoError(t, err)
++	row.Payload = payload
++	event, err := RebuildBlockchainEvent(row)
++	require.NoError(t, err)
++	original.Confirmations, original.RequiredConfs = 20, 19
++	original.Finality, original.Canonicality = FinalitySolidified, CanonicalityCanonical
++	require.Equal(t, original, event)
++}
+diff --git a/internal/configuration/crypto/domain/crypto/wallet_allocation.go b/internal/configuration/crypto/domain/crypto/wallet_allocation.go
+index 2d32f269..f414646c 100644
+--- a/internal/configuration/crypto/domain/crypto/wallet_allocation.go
++++ b/internal/configuration/crypto/domain/crypto/wallet_allocation.go
+@@ -213,40 +213,24 @@ type ChainEventInbox interface {
+ 	ListUnmatchedForReplay(ctx context.Context, reason string, limit int) ([]InboundChainEvent, error)
+ }
+ 
+-// RebuildBlockchainEvent restores the original watcher event from the inbox payload.
++// RebuildBlockchainEvent restores the required event payload and overlays the
++// current confirmation and canonicality state of the inbox row.
+ func RebuildBlockchainEvent(row InboundChainEvent) (BlockchainEvent, error) {
+-	if len(row.Payload) > 0 && string(row.Payload) != "{}" && string(row.Payload) != "null" {
+-		var event BlockchainEvent
+-		if err := json.Unmarshal(row.Payload, &event); err != nil {
+-			return BlockchainEvent{}, fmt.Errorf("decode inbound chain event payload: %w", err)
+-		}
+-		if event.TxHash != "" {
+-			event.Confirmations = row.Confirmations
+-			event.RequiredConfs = row.RequiredConfs
+-			event.Finality = FinalityStatus(row.FinalityStatus)
+-			event.Canonicality = CanonicalityStatus(row.Canonicality)
+-			return event, nil
+-		}
++	var event BlockchainEvent
++	if err := json.Unmarshal(row.Payload, &event); err != nil {
++		return BlockchainEvent{}, fmt.Errorf("decode inbound chain event payload: %w", err)
+ 	}
+-	return BlockchainEvent{
+-		NetworkID:     row.NetworkID,
+-		TxHash:        row.TxHash,
+-		EventIndex:    row.EventIndex,
+-		EventKind:     row.EventKind,
+-		FromAddress:   row.FromAddress,
+-		ToAddress:     row.ToAddress,
+-		TokenContract: row.TokenContract,
+-		Amount:        row.Amount,
+-		BlockNumber:   row.BlockNumber,
+-		BlockHash:     row.BlockHash,
+-		Finality:      FinalityStatus(row.FinalityStatus),
+-		Canonicality:  CanonicalityStatus(row.Canonicality),
+-		Confirmations: row.Confirmations,
+-		RequiredConfs: row.RequiredConfs,
+-		EventType:     EventTypeTransfer,
+-		Direction:     TransferDirection(row.Direction),
+-		Timestamp:     row.BlockTimestamp,
+-	}, nil
++	if event.TxHash == "" {
++		return BlockchainEvent{}, fmt.Errorf("inbound chain event payload requires transaction hash")
++	}
++	if err := event.ValidateEvidenceForm(); err != nil {
++		return BlockchainEvent{}, err
++	}
++	event.Confirmations = row.Confirmations
++	event.RequiredConfs = row.RequiredConfs
++	event.Finality = FinalityStatus(row.FinalityStatus)
++	event.Canonicality = CanonicalityStatus(row.Canonicality)
++	return event, nil
+ }
+ 
+ // NewInboundChainEvent builds an inbox row from a watcher transfer event.
+@@ -255,7 +239,7 @@ func NewInboundChainEvent(event BlockchainEvent, walletID *id.ID, tokenID *id.ID
+ 	if err != nil {
+ 		return InboundChainEvent{}, fmt.Errorf("marshal blockchain event: %w", err)
+ 	}
+-	kind := event.EffectiveEventKind()
++	kind := event.EventKind
+ 	return InboundChainEvent{
+ 		NetworkID:      event.NetworkID,
+ 		TxHash:         event.TxHash,
+diff --git a/internal/configuration/crypto/infrastructure/blockchain/evm/accounting_effect_test.go b/internal/configuration/crypto/infrastructure/blockchain/evm/accounting_effect_test.go
+index b21ffa47..9eaecee0 100644
+--- a/internal/configuration/crypto/infrastructure/blockchain/evm/accounting_effect_test.go
++++ b/internal/configuration/crypto/infrastructure/blockchain/evm/accounting_effect_test.go
+@@ -17,8 +17,9 @@ func accountingReceipt(t *testing.T, blockIndex uint) (crypto.BlockchainEvent, *
+ 	t.Helper()
+ 	from, to, contract := common.HexToAddress("0x1"), common.HexToAddress("0x2"), common.HexToAddress("0x3")
+ 	event := crypto.BlockchainEvent{
+-		NetworkID: id.MustParse("01900000-0000-7000-8000-000000000001"),
+-		TxHash:    "0x" + strings.Repeat("a", 64), BlockHash: "0x" + strings.Repeat("b", 64),
++		DecoderVersion: crypto.TransferEvidenceSchemaV1,
++		NetworkID:      id.MustParse("01900000-0000-7000-8000-000000000001"),
++		TxHash:         "0x" + strings.Repeat("a", 64), BlockHash: "0x" + strings.Repeat("b", 64),
+ 		EventKind: crypto.EventKindContractLog, EventIndex: int64(blockIndex + 2), BlockNumber: 100,
+ 		FromAddress: from.Hex(), ToAddress: to.Hex(), TokenContract: contract.Hex(), Amount: types.MustRawAmount("12"),
+ 	}
+diff --git a/internal/configuration/crypto/infrastructure/blockchain/evm/funding/record.go b/internal/configuration/crypto/infrastructure/blockchain/evm/funding/record.go
+index ef348e85..af2e2c67 100644
+--- a/internal/configuration/crypto/infrastructure/blockchain/evm/funding/record.go
++++ b/internal/configuration/crypto/infrastructure/blockchain/evm/funding/record.go
+@@ -80,7 +80,7 @@ func RecordConfirmedWalletFunding(
+ 		return chainfunding.Result{}, err
+ 	}
+ 	proof, err := verifier.VerifyTransfer(ctx, crypto.BlockchainEvent{
+-		NetworkID: target.NetworkID, TxHash: hash.Hex(), EventKind: crypto.EventKindNativeValue,
++		NetworkID: target.NetworkID, TxHash: hash.Hex(), EventKind: crypto.EventKindNativeValue, DecoderVersion: crypto.TransferEvidenceSchemaV1,
+ 		FromAddress: transfer.FromAddress, ToAddress: transfer.ToAddress, Amount: transfer.Amount,
+ 		BlockNumber: transfer.BlockNumber, BlockHash: transfer.BlockHash,
+ 	})
+diff --git a/internal/configuration/crypto/infrastructure/blockchain/evm/transfer_verifier.go b/internal/configuration/crypto/infrastructure/blockchain/evm/transfer_verifier.go
+index 7d3aae3c..60beb190 100644
+--- a/internal/configuration/crypto/infrastructure/blockchain/evm/transfer_verifier.go
++++ b/internal/configuration/crypto/infrastructure/blockchain/evm/transfer_verifier.go
+@@ -60,7 +60,13 @@ func (d *TransferVerifier) VerifyExpectedTransfer(ctx context.Context, expected
+ 
+ func (d *TransferVerifier) verifyTransfer(ctx context.Context, expected crypto.BlockchainEvent, locate bool) (crypto.TransferVerification, error) {
+ 	var proof crypto.TransferVerification
+-	if d.rpc == nil || expected.NetworkID != d.network.ID || expected.BlockNumber < 0 || !expected.Amount.IsPositive() || (expected.EffectiveEventKind() != crypto.EventKindNativeValue && expected.EffectiveEventKind() != crypto.EventKindContractLog) || len(expected.TxHash) != 66 || !common.IsHexAddress(expected.FromAddress) || !common.IsHexAddress(expected.ToAddress) {
++	if err := expected.ValidateEvidenceForm(); err != nil {
++		return proof, err
++	}
++	if expected.DecoderVersion != crypto.TransferEvidenceSchemaV1 {
++		return proof, crypto.ErrDecoderVersionConflict
++	}
++	if d.rpc == nil || expected.NetworkID != d.network.ID || expected.BlockNumber < 0 || !expected.Amount.IsPositive() || (expected.EventKind != crypto.EventKindNativeValue && expected.EventKind != crypto.EventKindContractLog) || len(expected.TxHash) != 66 || !common.IsHexAddress(expected.FromAddress) || !common.IsHexAddress(expected.ToAddress) {
+ 		return proof, crypto.ErrVerificationMismatch
+ 	}
+ 	hashBytes, err := hex.DecodeString(strings.TrimPrefix(expected.TxHash, "0x"))
+@@ -84,7 +90,7 @@ func (d *TransferVerifier) verifyTransfer(ctx context.Context, expected crypto.B
+ 	var first observation
+ 	failures := make([]error, 0, len(gen.endpoints))
+ 	requests := 5 // head, receipt, receipt block, transaction, block recheck
+-	if expected.EffectiveEventKind() == crypto.EventKindNativeValue {
++	if expected.EventKind == crypto.EventKindNativeValue {
+ 		requests++ // historical recipient code
+ 	}
+ 	for endpoint := range votingEndpoints(gen.readOrder(opReceipt)) {
+@@ -159,7 +165,6 @@ func (d *TransferVerifier) verifyTransfer(ctx context.Context, expected crypto.B
+ 				return out, err
+ 			}
+ 			event := expected
+-			event.EventKind = expected.EffectiveEventKind()
+ 			event.TxHash = tx.Hash().Hex()
+ 			event.FromAddress = common.HexToAddress(expected.FromAddress).Hex()
+ 			event.ToAddress = common.HexToAddress(expected.ToAddress).Hex()
+diff --git a/internal/configuration/crypto/infrastructure/blockchain/evm/transfer_verifier_test.go b/internal/configuration/crypto/infrastructure/blockchain/evm/transfer_verifier_test.go
+index c771809b..b86ec53a 100644
+--- a/internal/configuration/crypto/infrastructure/blockchain/evm/transfer_verifier_test.go
++++ b/internal/configuration/crypto/infrastructure/blockchain/evm/transfer_verifier_test.go
+@@ -2,21 +2,23 @@ package evm
+ 
+ import (
+ 	"errors"
+-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/chainconfig"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+-	"github.com/ethereum/go-ethereum/common"
+-	gethtypes "github.com/ethereum/go-ethereum/core/types"
+-	gethcrypto "github.com/ethereum/go-ethereum/crypto"
+-	"github.com/stretchr/testify/require"
+ 	"math/big"
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"sync/atomic"
+ 	"testing"
+ 	"time"
++
++	"github.com/ethereum/go-ethereum/common"
++	gethtypes "github.com/ethereum/go-ethereum/core/types"
++	gethcrypto "github.com/ethereum/go-ethereum/crypto"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/chainconfig"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+ )
+ 
+ func TestTransferVerificationRequiresIndependentExactFinalEVMQuorum(t *testing.T) {
+@@ -31,7 +33,7 @@ func TestTransferVerificationRequiresIndependentExactFinalEVMQuorum(t *testing.T
+ 			tx, err := gethtypes.SignTx(gethtypes.NewTx(&gethtypes.DynamicFeeTx{ChainID: chain, Nonce: 4, To: &to, Value: big.NewInt(12), Gas: 21000, GasFeeCap: big.NewInt(100), GasTipCap: big.NewInt(1)}), gethtypes.LatestSignerForChainID(chain), key)
+ 			require.NoError(t, err)
+ 			header := &gethtypes.Header{Number: big.NewInt(100), Difficulty: big.NewInt(0), GasLimit: 30000000, Time: uint64(time.Now().Unix()), BaseFee: big.NewInt(1)}
+-			event := crypto.BlockchainEvent{NetworkID: id.New(), TxHash: tx.Hash().Hex(), EventKind: crypto.EventKindNativeValue, FromAddress: from.Hex(), ToAddress: to.Hex(), Amount: types.MustRawAmount("12"), BlockNumber: 100, BlockHash: header.Hash().Hex(), Direction: crypto.TransferDirectionInternal}
++			event := crypto.BlockchainEvent{NetworkID: id.New(), TxHash: tx.Hash().Hex(), EventKind: crypto.EventKindNativeValue, DecoderVersion: crypto.TransferEvidenceSchemaV1, FromAddress: from.Hex(), ToAddress: to.Hex(), Amount: types.MustRawAmount("12"), BlockNumber: 100, BlockHash: header.Hash().Hex(), Direction: crypto.TransferDirectionInternal}
+ 			token := scenario == "erc20" || scenario == "duplicate_log" || scenario == "wrong_log"
+ 			if token {
+ 				event.EventKind = crypto.EventKindContractLog
+@@ -185,3 +187,30 @@ func TestTransferVerificationRequiresIndependentExactFinalEVMQuorum(t *testing.T
+ 		})
+ 	}
+ }
++
++func TestTransferVerifierRejectsImplicitSchema(t *testing.T) {
++	network := testSepoliaNetwork()
++	// A pool without a runtime makes any RPC access fail the test.
++	verifier := &TransferVerifier{network: network, rpc: &RPCPool{}}
++	tests := []struct {
++		name       string
++		giveSchema int
++		giveKind   crypto.EventKind
++		want       error
++	}{
++		{"missing schema", 0, crypto.EventKindNativeValue, crypto.ErrDecoderVersionConflict},
++		{"foreign schema", crypto.TRONTransferEvidenceSchema, crypto.EventKindNativeValue, crypto.ErrDecoderVersionConflict},
++		{"missing kind", crypto.TransferEvidenceSchemaV1, "", crypto.ErrInvalidEventKind},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			event := crypto.BlockchainEvent{
++				NetworkID: network.ID, TxHash: common.HexToHash("0x01").Hex(),
++				EventKind: tt.giveKind, DecoderVersion: tt.giveSchema, Amount: types.MustRawAmount("1"),
++				FromAddress: common.HexToAddress("0x01").Hex(), ToAddress: common.HexToAddress("0x02").Hex(), BlockNumber: 100,
++			}
++			_, err := verifier.VerifyTransfer(t.Context(), event)
++			require.ErrorIs(t, err, tt.want)
++		})
++	}
++}
+diff --git a/internal/configuration/crypto/infrastructure/blockchain/evm/watcher.go b/internal/configuration/crypto/infrastructure/blockchain/evm/watcher.go
+index 2915e1de..3bf98e0b 100644
+--- a/internal/configuration/crypto/infrastructure/blockchain/evm/watcher.go
++++ b/internal/configuration/crypto/infrastructure/blockchain/evm/watcher.go
+@@ -332,7 +332,7 @@ func (w *Watcher) processNativeBlock(ctx context.Context, state *crypto.WatcherS
+ 			return amountErr
+ 		}
+ 		event := crypto.BlockchainEvent{NetworkID: w.network.ID, TxHash: tx.Hash().Hex(), EventIndex: 0,
+-			EventKind: crypto.EventKindNativeValue, FromAddress: from.Hex(), ToAddress: to.Hex(), Amount: amount,
++			EventKind: crypto.EventKindNativeValue, DecoderVersion: crypto.TransferEvidenceSchemaV1, FromAddress: from.Hex(), ToAddress: to.Hex(), Amount: amount,
+ 			SourceAddress: from.Hex(), SourceNonce: evmNonce(tx.Nonce()),
+ 			BlockNumber: height, BlockHash: header.Hash().Hex(), Finality: finality, Confirmations: confirmations,
+ 			Canonicality:  crypto.CanonicalityCanonical,
+@@ -463,7 +463,7 @@ func (w *Watcher) processTokenBlock(ctx context.Context, state *crypto.WatcherSt
+ 			return fmt.Errorf("recover EVM token transaction sender: %w", err)
+ 		}
+ 		event := crypto.BlockchainEvent{NetworkID: w.network.ID, TxHash: log.TxHash.Hex(), EventIndex: int64(log.Index),
+-			EventKind: crypto.EventKindContractLog, FromAddress: from.Hex(), ToAddress: to.Hex(), TokenContract: contract.Hex(), Amount: amount,
++			EventKind: crypto.EventKindContractLog, DecoderVersion: crypto.TransferEvidenceSchemaV1, FromAddress: from.Hex(), ToAddress: to.Hex(), TokenContract: contract.Hex(), Amount: amount,
+ 			SourceAddress: source.Hex(), SourceNonce: evmNonce(transaction.Nonce()),
+ 			BlockNumber: height, BlockHash: header.Hash().Hex(), Finality: finality, Confirmations: confirmations,
+ 			Canonicality:  crypto.CanonicalityCanonical,
+diff --git a/internal/configuration/crypto/infrastructure/blockchain/evm/watcher_test.go b/internal/configuration/crypto/infrastructure/blockchain/evm/watcher_test.go
+index 3852d9f0..0895bf3f 100644
+--- a/internal/configuration/crypto/infrastructure/blockchain/evm/watcher_test.go
++++ b/internal/configuration/crypto/infrastructure/blockchain/evm/watcher_test.go
+@@ -57,16 +57,20 @@ func TestWatcherCheckpointWaitsForSuccessfulEventProcessing(t *testing.T) {
+ 	require.False(t, ready, "an unleased replica cannot attest address coverage")
+ 	state.LeaseOwner, state.FencingToken = "active-watcher", 7
+ 	watcher.ReplaceMonitoredAddresses([]string{monitored.Hex()})
+-	var event crypto.BlockchainEvent
++	var events []crypto.BlockchainEvent
+ 	err = watcher.poll(t.Context(), state, crypto.BlockchainEventSinkFunc(func(_ context.Context, candidate crypto.BlockchainEvent) error {
+-		event = candidate
++		events = append(events, candidate)
+ 		return nil
+ 	}))
+ 	require.NoError(t, err)
+ 	require.Equal(t, 1, stateRepo.saves)
+ 	require.Equal(t, 1, historyRepo.saves)
+ 	require.Equal(t, int64(1), state.LastBlock)
++	require.Len(t, events, 1)
++	event := events[0]
+ 	require.Equal(t, crypto.EventKindNativeValue, event.EventKind)
++	require.Equal(t, crypto.TransferEvidenceSchemaV1, event.DecoderVersion)
++	require.NoError(t, event.ValidateEvidenceForm())
+ 	require.Equal(t, "42", event.Amount.String())
+ 	require.Equal(t, 1, event.Confirmations)
+ 	require.Equal(t, crypto.CanonicalityCanonical, event.Canonicality)
+@@ -281,3 +285,49 @@ func TestWatcherSplitsConfirmedQueryLimitWithoutLosingCoverage(t *testing.T) {
+ 		require.Equal(t, category, rpcErrorCategory(err))
+ 	}
+ }
++
++func TestTokenWatcherEmitsContractLogWithSchemaV1(t *testing.T) {
++	network := testSepoliaNetwork()
++	monitored := common.HexToAddress("0x1111111111111111111111111111111111111111")
++	contract := common.HexToAddress("0xCaC524BcA292aaade2DF8A05cC58F0a65B1B3bB9")
++	key, err := gethcrypto.GenerateKey()
++	require.NoError(t, err)
++	chainID := big.NewInt(11155111)
++	tx, err := gethtypes.SignNewTx(key, gethtypes.LatestSignerForChainID(chainID), &gethtypes.DynamicFeeTx{
++		ChainID: chainID, GasTipCap: big.NewInt(1), GasFeeCap: big.NewInt(2), Gas: 60000, To: &contract,
++	})
++	require.NoError(t, err)
++	block := gethtypes.NewBlock(&gethtypes.Header{Number: big.NewInt(1), Time: uint64(time.Now().Unix()), GasLimit: 30_000_000},
++		&gethtypes.Body{Transactions: []*gethtypes.Transaction{tx}}, nil, trie.NewStackTrie(nil))
++	header := block.Header()
++	transfer := gethtypes.Log{Address: contract, Topics: []common.Hash{erc20ABI.Events["Transfer"].ID,
++		common.BytesToHash(gethcrypto.PubkeyToAddress(key.PublicKey).Bytes()), common.BytesToHash(monitored.Bytes())},
++		Data: common.LeftPadBytes(big.NewInt(42).Bytes(), 32), TxHash: tx.Hash(), BlockHash: header.Hash(), BlockNumber: 1}
++	rpc := &fakeWatcherRPC{
++		latest: header, finalized: &gethtypes.Header{Number: big.NewInt(0)}, headers: map[int64]*gethtypes.Header{1: header},
++		blocks: map[int64]*gethtypes.Block{1: block}, logs: []gethtypes.Log{transfer},
++		receipts: map[common.Hash]*gethtypes.Receipt{
++			tx.Hash(): {Status: gethtypes.ReceiptStatusSuccessful, TxHash: tx.Hash(), BlockHash: header.Hash(), BlockNumber: big.NewInt(1), Logs: []*gethtypes.Log{&transfer}},
++		},
++	}
++	stateRepo, historyRepo := &fakeWatcherStateRepo{}, &fakeWatcherHistoryRepo{}
++	asset := crypto.AssetRef{TokenID: id.New(), Standard: "ERC-20", ContractAddress: contract.Hex(), Decimals: 6}
++	watcher, err := NewWatcher(WatcherConfig{Network: network, RPC: rpc, StateRepository: stateRepo,
++		BlockCommitter: &fakeBlockCommitter{stateRepo: stateRepo, historyRepo: historyRepo}, BlockHistoryRepository: historyRepo,
++		NetworkHoldRecorder: &fakeNetworkHoldRepo{}, WatcherKey: "erc20:test", Asset: &asset,
++		Addresses: []string{monitored.Hex()}, PollInterval: time.Second, Lookback: 64})
++	require.NoError(t, err)
++	state := &crypto.WatcherState{NetworkID: network.ID, WatcherKey: "erc20:test"}
++	var events []crypto.BlockchainEvent
++	require.NoError(t, watcher.poll(t.Context(), state, crypto.BlockchainEventSinkFunc(func(_ context.Context, event crypto.BlockchainEvent) error {
++		events = append(events, event)
++		return nil
++	})))
++	require.Len(t, events, 1)
++	event := events[0]
++	require.Equal(t, tx.Hash().Hex(), event.TxHash)
++	require.Equal(t, "42", event.Amount.String())
++	require.Equal(t, crypto.EventKindContractLog, event.EventKind)
++	require.Equal(t, crypto.TransferEvidenceSchemaV1, event.DecoderVersion)
++	require.NoError(t, event.ValidateEvidenceForm())
++}
+diff --git a/internal/configuration/crypto/infrastructure/blockchain/funding/recognition_integration_test.go b/internal/configuration/crypto/infrastructure/blockchain/funding/recognition_integration_test.go
+index 3bcc41cd..f7eb4ff0 100644
+--- a/internal/configuration/crypto/infrastructure/blockchain/funding/recognition_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/blockchain/funding/recognition_integration_test.go
+@@ -97,8 +97,8 @@ func newFundingFixture(t *testing.T, native bool) fundingFixture {
+ 	identity, err := crypto.NewAccountingEffectIdentity(e, crypto.ChainFamilyEVM, ordinal)
+ 	require.NoError(t, err)
+ 	f.proof = crypto.TransferVerification{Event: e, AccountingIdentity: &identity, DecoderVersion: 1, VerifiedAt: time.Now().UTC(), Outcome: "verified", ExecutionStatus: crypto.ReceiptSucceeded,
+-		Sources: []crypto.VerificationSource{{ProviderID: "one", LatestProviderID: "one", TrustGroup: "one", Digest: "receipt", HeadHash: "head", HeadHeight: 119},
+-			{ProviderID: "two", LatestProviderID: "two", TrustGroup: "two", Digest: "receipt", HeadHash: "head", HeadHeight: 119}}}
++		Sources: []crypto.VerificationSource{{ProviderID: "one", DecoderVersion: crypto.TransferEvidenceSchemaV1, LatestProviderID: "one", TrustGroup: "one", Digest: "receipt", HeadHash: "head", HeadHeight: 119},
++			{ProviderID: "two", DecoderVersion: crypto.TransferEvidenceSchemaV1, LatestProviderID: "two", TrustGroup: "two", Digest: "receipt", HeadHash: "head", HeadHeight: 119}}}
+ 	if native {
+ 		f.proof.MatchingEffects = 1
+ 	}
+diff --git a/internal/configuration/crypto/infrastructure/blockchain/tron/receipt_normalizer.go b/internal/configuration/crypto/infrastructure/blockchain/tron/receipt_normalizer.go
+index d7e4ff2c..e181a688 100644
+--- a/internal/configuration/crypto/infrastructure/blockchain/tron/receipt_normalizer.go
++++ b/internal/configuration/crypto/infrastructure/blockchain/tron/receipt_normalizer.go
+@@ -118,7 +118,7 @@ func semanticReadFailure(err error) bool {
+ }
+ 
+ func internalTransferIdentityEqual(a, b crypto.BlockchainEvent) bool {
+-	if a.EffectiveEventKind() != crypto.EventKindInternalValue || b.EffectiveEventKind() != crypto.EventKindInternalValue {
++	if a.EventKind != crypto.EventKindInternalValue || b.EventKind != crypto.EventKindInternalValue {
+ 		return true
+ 	}
+ 	return a.TraceHash != "" && strings.EqualFold(a.TraceHash, b.TraceHash) && a.CallValueIndex != nil && b.CallValueIndex != nil && *a.CallValueIndex == *b.CallValueIndex
+diff --git a/internal/configuration/crypto/infrastructure/blockchain/tron/transfer_verifier.go b/internal/configuration/crypto/infrastructure/blockchain/tron/transfer_verifier.go
+index dcfa5043..b722d1d3 100644
+--- a/internal/configuration/crypto/infrastructure/blockchain/tron/transfer_verifier.go
++++ b/internal/configuration/crypto/infrastructure/blockchain/tron/transfer_verifier.go
+@@ -36,7 +36,13 @@ func (d *Driver) VerifyExpectedTransfer(ctx context.Context, expected crypto.Blo
+ }
+ 
+ func (d *Driver) verifyTransfer(ctx context.Context, expected crypto.BlockchainEvent) (crypto.TransferVerification, error) {
+-	if expected.NetworkID != d.network.ID || !validHash(expected.TxHash) || !expected.Amount.IsPositive() || !expected.EffectiveEventKind().Valid() {
++	if err := expected.ValidateEvidenceForm(); err != nil {
++		return crypto.TransferVerification{}, err
++	}
++	if expected.DecoderVersion != crypto.TRONTransferEvidenceSchema {
++		return crypto.TransferVerification{}, crypto.ErrDecoderVersionConflict
++	}
++	if expected.NetworkID != d.network.ID || !validHash(expected.TxHash) || !expected.Amount.IsPositive() {
+ 		return crypto.TransferVerification{}, crypto.ErrVerificationMismatch
+ 	}
+ 	expected.TxHash = strings.ToLower(expected.TxHash)
+@@ -56,9 +62,6 @@ func (d *Driver) verifyTransfer(ctx context.Context, expected crypto.BlockchainE
+ 	if err != nil {
+ 		return crypto.TransferVerification{}, err
+ 	}
+-	if expected.EffectiveEventKind() == crypto.EventKindInternalValue && expected.EffectiveEvidenceSchema() != crypto.TRONTransferEvidenceSchema {
+-		return crypto.TransferVerification{}, crypto.ErrDecoderVersionConflict
+-	}
+ 	proof, found, err := d.matchVerifiedTransfer(expected, data, sources)
+ 	if err != nil || found {
+ 		return proof, err
+@@ -79,8 +82,6 @@ func (d *Driver) verifyTransfer(ctx context.Context, expected crypto.BlockchainE
+ 	if expected.EventIndex < 0 {
+ 		return crypto.TransferVerification{}, crypto.ErrVerificationPending
+ 	}
+-	expected.EventKind = expected.EffectiveEventKind()
+-	expected.DecoderVersion = crypto.TRONTransferEvidenceSchema
+ 	expected.BlockNumber, expected.BlockHash = height, data.Block.BlockID
+ 	expected.Finality, expected.Canonicality = crypto.FinalitySolidified, crypto.CanonicalityOrphaned
+ 	expected.EventType = crypto.EventTypeReorg
+@@ -98,7 +99,7 @@ func (d *Driver) matchVerifiedTransfer(expected crypto.BlockchainEvent, data com
+ 	}
+ 	var matched *crypto.TransferVerification
+ 	for _, event := range events {
+-		if event.TxHash != expected.TxHash || event.EventKind != expected.EffectiveEventKind() || (expected.EventIndex >= 0 && event.EventIndex != expected.EventIndex) {
++		if event.TxHash != expected.TxHash || event.EventKind != expected.EventKind || (expected.EventIndex >= 0 && event.EventIndex != expected.EventIndex) {
+ 			continue
+ 		}
+ 		basis := expected
+diff --git a/internal/configuration/crypto/infrastructure/blockchain/tron/transfer_verifier_test.go b/internal/configuration/crypto/infrastructure/blockchain/tron/transfer_verifier_test.go
+index b02e5335..a476734c 100644
+--- a/internal/configuration/crypto/infrastructure/blockchain/tron/transfer_verifier_test.go
++++ b/internal/configuration/crypto/infrastructure/blockchain/tron/transfer_verifier_test.go
+@@ -3,11 +3,14 @@ package tron
+ import (
+ 	"fmt"
+ 	"strings"
++	"sync/atomic"
+ 	"testing"
+ 
++	"github.com/stretchr/testify/require"
++
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+-	"github.com/stretchr/testify/require"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+ )
+ 
+ func TestExpectedTransferLocatorRequiresUniqueEconomics(t *testing.T) {
+@@ -42,3 +45,59 @@ func TestExpectedTransferLocatorRequiresUniqueEconomics(t *testing.T) {
+ 		require.NoError(t, proof.Validate())
+ 	}
+ }
++
++func TestTRONVerifierRejectsImplicitSchema(t *testing.T) {
++	network := crypto.NetworkRef{ID: id.New(), Family: crypto.ChainFamilyTRON}
++	// The driver has no RPC pool, so reaching a block read panics.
++	driver := &Driver{network: network}
++	tests := []struct {
++		name       string
++		giveSchema int
++		giveKind   crypto.EventKind
++		want       error
++	}{
++		{"native missing schema", 0, crypto.EventKindNativeValue, crypto.ErrDecoderVersionConflict},
++		{"native foreign schema", crypto.TransferEvidenceSchemaV1, crypto.EventKindNativeValue, crypto.ErrDecoderVersionConflict},
++		{"log missing schema", 0, crypto.EventKindContractLog, crypto.ErrDecoderVersionConflict},
++		{"log foreign schema", crypto.TransferEvidenceSchemaV1, crypto.EventKindContractLog, crypto.ErrDecoderVersionConflict},
++		{"missing kind", crypto.TRONTransferEvidenceSchema, "", crypto.ErrInvalidEventKind},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			event := crypto.BlockchainEvent{
++				NetworkID: network.ID, TxHash: strings.Repeat("a", 64),
++				EventKind: tt.giveKind, DecoderVersion: tt.giveSchema, Amount: types.MustRawAmount("1"),
++				FromAddress: testFromHex, ToAddress: testToHex, BlockNumber: 10,
++			}
++			_, err := driver.VerifyTransfer(t.Context(), event)
++			require.ErrorIs(t, err, tt.want)
++		})
++	}
++
++	t.Run("complete internal trace", func(t *testing.T) {
++		block, receipts := blockFixture(t, 10, false)
++		receipts[0].InternalTransactions = []InternalTransaction{traceFixture(t, "call", "b", 23)}
++		data, err := assembleBlock(block, receipts)
++		require.NoError(t, err)
++		events, err := decodeTransfers(network, data, crypto.FinalitySolidified, 21)
++		require.NoError(t, err)
++		require.Len(t, events, 2)
++		expected := events[1]
++		require.Equal(t, crypto.EventKindInternalValue, expected.EventKind)
++		require.NotEmpty(t, expected.TraceHash)
++		require.NotNil(t, expected.TraceIndex)
++		require.NotNil(t, expected.CallValueIndex)
++
++		var receiptCalls atomic.Int32
++		first := rpcBlockServer(t, block, receipts, "", &receiptCalls)
++		defer first.Close()
++		second := rpcBlockServer(t, block, receipts, "", &receiptCalls)
++		defer second.Close()
++		urls := []string{first.URL, second.URL}
++		driver := &Driver{network: network, rpc: newTestRPCPool(t, urls, urls)}
++		proof, err := driver.VerifyTransfer(t.Context(), expected)
++		require.NoError(t, err)
++		require.Len(t, proof.Sources, 2)
++		require.Equal(t, expected.EconomicsHash(), proof.Event.EconomicsHash())
++	})
++}
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/chain_observation.go b/internal/configuration/crypto/infrastructure/crypto_worker/chain_observation.go
+index 8841afe2..9c134720 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/chain_observation.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/chain_observation.go
+@@ -26,7 +26,7 @@ func (p *CryptoProcessor) captureChainObservation(ctx context.Context, event cry
+ 	ctx, span := otel.Tracer("github.com/alex-bogatiuk/metapus/crypto/observation").Start(ctx, "chain.observation.capture",
+ 		oteltrace.WithSpanKind(oteltrace.SpanKindProducer), oteltrace.WithAttributes(
+ 			attribute.String("chain.network_id", event.NetworkID.String()),
+-			attribute.String("chain.event_kind", string(event.EffectiveEventKind())),
++			attribute.String("chain.event_kind", string(event.EventKind)),
+ 		))
+ 	defer span.End()
+ 	if err := crypto_repo.NewChainObservationRepo().Capture(ctx, event); err != nil {
+@@ -84,13 +84,16 @@ func (p *CryptoProcessor) processClaimedChainObservation(ctx context.Context, re
+ 	defer span.End()
+ 	var event crypto.BlockchainEvent
+ 	processErr := json.Unmarshal(observation.Payload, &event)
++	if processErr == nil {
++		processErr = event.ValidateEvidenceForm()
++	}
+ 	if processErr == nil && event.VerificationID == nil && (event.Finality == crypto.FinalitySolidified || event.EventType == crypto.EventTypeReorg) && p.drivers != nil {
+ 		driver, err := p.drivers.Resolve(event.NetworkID)
+ 		if err != nil {
+ 			processErr = err
+ 		} else if verifier, ok := driver.(crypto.TransferVerifier); ok && verifier.VerificationRequired() {
+ 			if !event.Amount.IsPositive() || event.FromAddress == "" || event.ToAddress == "" {
+-				payment, err := crypto_document_repo.NewCryptoPaymentRepo().FindByChainEvent(workCtx, event.NetworkID, event.TxHash, string(event.EffectiveEventKind()), event.EventIndex)
++				payment, err := crypto_document_repo.NewCryptoPaymentRepo().FindByChainEvent(workCtx, event.NetworkID, event.TxHash, string(event.EventKind), event.EventIndex)
+ 				if err != nil {
+ 					processErr = err
+ 				} else if payment != nil {
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/evidence_schema_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/evidence_schema_integration_test.go
+new file mode 100644
+index 00000000..066413a4
+--- /dev/null
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/evidence_schema_integration_test.go
+@@ -0,0 +1,51 @@
++//go:build integration
++
++package crypto_worker
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
++)
++
++func TestChainObservationRejectsImplicitPayload(t *testing.T) {
++	f := newPaymentE2EFixture(t)
++	event := f.transfer(100, e2eBlockHash("b"), crypto.FinalityProvisional)
++	repo := crypto_repo.NewChainObservationRepo()
++	event.DecoderVersion = 0
++	payload, err := json.Marshal(event)
++	require.NoError(t, err)
++	processor := &CryptoProcessor{
++		log: logger.Default(), workerID: "implicit-payload-test",
++		eventProcessor: crypto.NewEventProcessor(crypto.EventProcessorConfig{
++			TxManager: contextTxManager{},
++			ExpectedTransfers: captureExpectedTransfer(func(context.Context, crypto.BlockchainEvent) (bool, error) {
++				t.Fatal("invalid persisted event reached the event processor")
++				return true, nil
++			}),
++		}),
++	}
++	// Insert at the storage boundary to exercise replay of malformed JSONB.
++	var observationID id.ID
++	require.NoError(t, f.pool.QueryRow(f.ctx, `INSERT INTO reg_crypto_chain_observations
++		(network_id,source_stream,tx_hash,event_kind,event_index,block_number,block_hash,payload_hash,payload,status,attempts,lease_owner,lease_expires_at)
++		VALUES($1,'test',$2,$3,$4,$5,$6,'implicit-schema',$7::jsonb,'processing',1,$8,$9) RETURNING id`,
++		event.NetworkID, event.TxHash, event.EventKind, event.EventIndex, event.BlockNumber, event.BlockHash,
++		string(payload), processor.workerID, time.Now().Add(time.Minute)).Scan(&observationID))
++	var observation crypto_repo.ChainObservation
++	observation.ID, observation.NetworkID, observation.Attempts = observationID, f.network, 1
++	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT payload FROM reg_crypto_chain_observations WHERE id=$1`, observationID).Scan(&observation.Payload))
++	require.NoError(t, processor.processClaimedChainObservation(f.ctx, repo, observation))
++	var status, lastError string
++	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT status,last_error FROM reg_crypto_chain_observations WHERE id=$1`, observationID).Scan(&status, &lastError))
++	require.Equal(t, "pending", status)
++	require.Contains(t, lastError, crypto.ErrDecoderVersionConflict.Error())
++}
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/evidence_schema_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/evidence_schema_test.go
+new file mode 100644
+index 00000000..13d7fded
+--- /dev/null
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/evidence_schema_test.go
+@@ -0,0 +1,131 @@
++package crypto_worker
++
++import (
++	"context"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/documents/crypto_payment"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/tx"
++)
++
++func TestExpectedInboxTransferKeepsPayloadIdentity(t *testing.T) {
++	traceIndex, callIndex := int64(4), int64(0)
++	event := crypto.BlockchainEvent{
++		NetworkID: id.New(), TxHash: strings.Repeat("a", 64),
++		EventKind: crypto.EventKindInternalValue, DecoderVersion: crypto.TRONTransferEvidenceSchema,
++		TraceHash: strings.Repeat("b", 64), TraceIndex: &traceIndex, CallValueIndex: &callIndex,
++		Direction: crypto.TransferDirectionUnknown,
++	}
++	payload, err := json.Marshal(event)
++	require.NoError(t, err)
++	row := crypto.InboundChainEvent{Payload: payload, TxHash: event.TxHash, Confirmations: 20}
++	got, err := expectedInboxTransfer(row)
++	require.NoError(t, err)
++	event.Direction = crypto.TransferDirectionIncoming
++	event.Confirmations = 20
++	require.Equal(t, event, got)
++
++	row.Payload = nil
++	_, err = expectedInboxTransfer(row)
++	require.Error(t, err)
++}
++
++type confirmationPaymentRepo struct {
++	crypto_payment.Repository
++	payment *crypto_payment.CryptoPayment
++}
++
++func (r confirmationPaymentRepo) ClaimForConfirmation(context.Context, []crypto_payment.PaymentStatus, string, int, time.Duration) ([]*crypto_payment.CryptoPayment, error) {
++	return []*crypto_payment.CryptoPayment{r.payment}, nil
++}
++
++func (r confirmationPaymentRepo) ReleaseConfirmationClaim(context.Context, id.ID, string) error {
++	return nil
++}
++
++type confirmationReceiptDriver struct {
++	controllerNetworkDriver
++	receipt crypto.ChainReceipt
++}
++
++func (d confirmationReceiptDriver) Finality() crypto.FinalityReader { return d }
++func (d confirmationReceiptDriver) Receipt(context.Context, string) (crypto.ChainReceipt, error) {
++	return d.receipt, nil
++}
++func (d confirmationReceiptDriver) FinalizedBlock(context.Context) (int64, string, error) {
++	return 0, "", nil
++}
++func (d confirmationReceiptDriver) CanonicalBlock(context.Context, int64) (string, error) {
++	return "replacement", nil
++}
++
++type captureExpectedTransfer func(context.Context, crypto.BlockchainEvent) (bool, error)
++
++func (f captureExpectedTransfer) RouteExpectedTransfer(ctx context.Context, event crypto.BlockchainEvent) (bool, error) {
++	return f(ctx, event)
++}
++
++type inlineEvidenceTestTx struct{ tx.Manager }
++
++func (inlineEvidenceTestTx) RunInTransaction(ctx context.Context, run func(context.Context) error) error {
++	return run(ctx)
++}
++
++func TestPollConfirmationsWithoutVerifierEmitsFamilySchema(t *testing.T) {
++	tests := []struct {
++		name        string
++		giveFamily  crypto.ChainFamily
++		giveReceipt crypto.ReceiptStatus
++		wantType    crypto.EventType
++		wantSchema  int
++		wantBlock   string
++	}{
++		{"EVM confirmed", crypto.ChainFamilyEVM, crypto.ReceiptSucceeded, crypto.EventTypeConfirmation, crypto.TransferEvidenceSchemaV1, "original"},
++		{"EVM orphaned", crypto.ChainFamilyEVM, crypto.ReceiptPending, crypto.EventTypeReorg, crypto.TransferEvidenceSchemaV1, "replacement"},
++		{"TRON confirmed", crypto.ChainFamilyTRON, crypto.ReceiptSucceeded, crypto.EventTypeConfirmation, crypto.TRONTransferEvidenceSchema, "original"},
++		{"TRON orphaned", crypto.ChainFamilyTRON, crypto.ReceiptPending, crypto.EventTypeReorg, crypto.TRONTransferEvidenceSchema, "replacement"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			network := crypto.NetworkRef{ID: id.New(), NativeTokenID: id.New(), Code: "TEST", NetworkIdentifier: "test",
++				Family: tt.giveFamily, RequiredConfirmations: 12, FinalityMode: crypto.FinalityByConfirmations}
++			driver := confirmationReceiptDriver{
++				controllerNetworkDriver: controllerNetworkDriver{network: network, capabilities: crypto.ChainFamilyCapabilities{
++					Family: tt.giveFamily, WalletProvisioning: crypto.WalletProvisioningUnsupported,
++					RequiredRPCRoles: []string{"test"}, ExternalResourceMode: crypto.ExternalResourceNone,
++					SequenceModel: crypto.SequenceNone, CheckpointTimeUnit: crypto.CheckpointUnixMillis, TokenAccountModel: crypto.TokenAccountSameAddress,
++				}},
++				receipt: crypto.ChainReceipt{Status: tt.giveReceipt, BlockHeight: 100, BlockHash: "original", Canonicality: crypto.CanonicalityCanonical},
++			}
++			registry := crypto.NewChainDriverRegistry()
++			require.NoError(t, registry.Register(driver))
++			payment := &crypto_payment.CryptoPayment{NetworkID: network.ID, TxHash: "tx", EventKind: string(crypto.EventKindNativeValue), BlockNumber: 100, BlockHash: "original"}
++			var events []crypto.BlockchainEvent
++			processor := &CryptoProcessor{
++				log: logger.Default(), paymentRepo: confirmationPaymentRepo{payment: payment}, drivers: registry,
++				eventProcessor: crypto.NewEventProcessor(crypto.EventProcessorConfig{
++					TxManager: inlineEvidenceTestTx{},
++					ExpectedTransfers: captureExpectedTransfer(func(_ context.Context, event crypto.BlockchainEvent) (bool, error) {
++						events = append(events, event)
++						return true, nil
++					}),
++				}),
++			}
++			require.NoError(t, processor.pollConfirmations(t.Context()))
++			require.Len(t, events, 1)
++			event := events[0]
++			require.Equal(t, tt.wantSchema, event.DecoderVersion)
++			require.Equal(t, tt.wantType, event.EventType)
++			require.Equal(t, tt.wantBlock, event.BlockHash)
++			require.NoError(t, event.ValidateEvidenceForm())
++		})
++	}
++}
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/expected_transfer_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/expected_transfer_integration_test.go
+index 8dcec86c..7a165759 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/expected_transfer_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/expected_transfer_integration_test.go
+@@ -131,7 +131,7 @@ func TestExpectedOutboundHandoffPreservesWorkerLeasesAndMoney(t *testing.T) {
+ 					keyColumn = "line_id"
+ 				}
+ 				q := tm.GetQuerier(ctx)
+-				event := crypto.BlockchainEvent{NetworkID: c.network, EventType: crypto.EventTypeTransfer, Direction: crypto.TransferDirectionInternal}
++				event := crypto.BlockchainEvent{NetworkID: c.network, EventKind: crypto.EventKindNativeValue, DecoderVersion: crypto.TRONTransferEvidenceSchema, EventType: crypto.EventTypeTransfer, Direction: crypto.TransferDirectionInternal}
+ 				var expected id.ID
+ 				require.NoError(t, q.QueryRow(ctx, `SELECT x.id,x.tx_hash,x.event_kind,x.source_address_key,x.destination_address_key,x.contract_address_key,x.amount
+     FROM reg_crypto_expected_chain_effects x JOIN reg_crypto_signing_authorizations a ON a.id=x.signing_authorization_id WHERE a.basis_type=$1 AND a.basis_id=$2`, ownerType, owner).Scan(&expected, &event.TxHash, &event.EventKind, &event.FromAddress, &event.ToAddress, &event.TokenContract, &event.Amount))
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/external_outflow_busy_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/external_outflow_busy_integration_test.go
+index 60785eeb..6803835d 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/external_outflow_busy_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/external_outflow_busy_integration_test.go
+@@ -27,7 +27,7 @@ func TestExternalOutflowBusyDefersObservationWithoutExhaustingAttempts(t *testin
+ 		t.Cleanup(pool.Close)
+ 		var source, contract string
+ 		require.NoError(t, pool.QueryRow(ctx, `SELECT w.address,t.contract_address FROM cat_wallets w,cat_tokens t WHERE w.id=$1 AND t.id=$2`, f.wallet, f.token).Scan(&source, &contract))
+-		event := crypto.BlockchainEvent{NetworkID: f.network, TxHash: strings.Repeat("a", 64), EventKind: crypto.EventKindContractLog,
++		event := crypto.BlockchainEvent{NetworkID: f.network, TxHash: strings.Repeat("a", 64), EventKind: crypto.EventKindContractLog, DecoderVersion: crypto.TRONTransferEvidenceSchema,
+ 			FromAddress: source, ToAddress: "external-destination", TokenContract: contract, Amount: types.MustRawAmount("42"),
+ 			BlockNumber: 10, BlockHash: strings.Repeat("b", 64), Confirmations: 1, RequiredConfs: 19, Direction: crypto.TransferDirectionOutgoing}
+ 		repo := crypto_repo.NewChainObservationRepo()
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/financial_adjustment_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/financial_adjustment_integration_test.go
+index 6c75b73d..68b9b479 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/financial_adjustment_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/financial_adjustment_integration_test.go
+@@ -96,7 +96,7 @@ func TestFinancialAdjustmentPartialReversalBeforeReorg(t *testing.T) {
+ 		payment.FeeFixed = types.NewRawAmountFromInt64(5)
+ 		require.NoError(t, q.QueryRow(ctx, `SELECT receipt_id,event_kind FROM doc_crypto_payments WHERE id=$1`, paymentID).Scan(&payment.ReceiptID, &payment.EventKind))
+ 		reorg := crypto_repo.NewFinancialReorgRepo()
+-		require.NoError(t, reorg.RecordFinancialReorg(ctx, payment, crypto.BlockchainEvent{BlockNumber: 1, BlockHash: "orphaned"}))
++		require.NoError(t, reorg.RecordFinancialReorg(ctx, payment, crypto.BlockchainEvent{EventKind: crypto.EventKind(payment.EventKind), DecoderVersion: crypto.TransferEvidenceSchemaV1, BlockNumber: 1, BlockHash: "orphaned"}))
+ 		for _, item := range []struct {
+ 			table     string
+ 			source    id.ID
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/network_catalog_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/network_catalog_integration_test.go
+index 799414f4..8486052a 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/network_catalog_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/network_catalog_integration_test.go
+@@ -6,30 +6,24 @@ import (
+ 	"context"
+ 	"errors"
+ 	"fmt"
+-	"os"
+ 	"strings"
+ 	"testing"
+ 
+-	"github.com/jackc/pgx/v5/pgxpool"
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+ )
+ 
+ func withNetworkCatalog(t *testing.T, fn func(context.Context, *sdktest.TxManager)) {
+ 	t.Helper()
+-	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
+-	require.NotEmpty(t, dsn, "a disposable integration database is required")
+-	pool, err := pgxpool.New(context.Background(), dsn)
+-	require.NoError(t, err)
+-	t.Cleanup(pool.Close)
+-	txm := sdktest.NewTxManager(pool)
+-	ctx := tenant.WithTxManager(context.Background(), txm)
++	// Catalog discovery reads every active network in the database.
++	ctx, _ := custodyTestDatabase(t)
++	txm := postgres.MustGetTxManager(ctx)
+ 	rollback := errors.New("rollback network catalog fixture")
+-	err = txm.RunInTransaction(ctx, func(txCtx context.Context) error {
++	err := txm.RunInTransaction(ctx, func(txCtx context.Context) error {
+ 		fn(txCtx, txm)
+ 		return rollback
+ 	})
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/processor.go b/internal/configuration/crypto/infrastructure/crypto_worker/processor.go
+index d16ef8c8..0f459338 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/processor.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/processor.go
+@@ -937,6 +937,11 @@ func (p *CryptoProcessor) pollConfirmations(ctx context.Context) error {
+ 				}
+ 				return
+ 			}
++			schema, schemaErr := crypto.TransferEvidenceSchemaFor(driver.Network().Family)
++			if schemaErr != nil {
++				p.log.Warnw("payment transfer evidence schema unavailable", "payment_id", payment.ID, "error", schemaErr)
++				return
++			}
+ 			receipt, receiptErr := driver.Finality().Receipt(ctx, payment.TxHash)
+ 			if receiptErr != nil {
+ 				p.log.Warnw("payment finality read failed", "payment_id", payment.ID, "network_id", payment.NetworkID, "error", receiptErr)
+@@ -961,7 +966,7 @@ func (p *CryptoProcessor) pollConfirmations(ctx context.Context) error {
+ 								EventIndex: payment.EventIndex, EventKind: crypto.EventKind(payment.EventKind), Amount: payment.Amount,
+ 								BlockNumber: payment.BlockNumber, BlockHash: canonicalHash, Finality: crypto.FinalityProvisional,
+ 								Canonicality: crypto.CanonicalityOrphaned, Confirmations: 0, RequiredConfs: payment.RequiredConfs,
+-								EventType: crypto.EventTypeReorg}
++								EventType: crypto.EventTypeReorg, DecoderVersion: schema}
+ 							if processErr := p.eventProcessor.ProcessEvent(ctx, event); processErr != nil {
+ 								p.log.Errorw("failed to process orphaned payment", "payment_id", payment.ID,
+ 									"network_id", payment.NetworkID, "error", processErr)
+@@ -982,18 +987,19 @@ func (p *CryptoProcessor) pollConfirmations(ctx context.Context) error {
+ 				eventType = crypto.EventTypeReorg
+ 			}
+ 			event := crypto.BlockchainEvent{
+-				NetworkID:     payment.NetworkID,
+-				TxHash:        payment.TxHash,
+-				EventIndex:    payment.EventIndex,
+-				EventKind:     crypto.EventKind(payment.EventKind),
+-				Amount:        payment.Amount,
+-				BlockNumber:   receipt.BlockHeight,
+-				BlockHash:     receipt.BlockHash,
+-				Finality:      receipt.Finality,
+-				Canonicality:  receipt.Canonicality,
+-				Confirmations: receipt.Confirmations,
+-				RequiredConfs: payment.RequiredConfs,
+-				EventType:     eventType,
++				NetworkID:      payment.NetworkID,
++				TxHash:         payment.TxHash,
++				EventIndex:     payment.EventIndex,
++				EventKind:      crypto.EventKind(payment.EventKind),
++				Amount:         payment.Amount,
++				BlockNumber:    receipt.BlockHeight,
++				BlockHash:      receipt.BlockHash,
++				Finality:       receipt.Finality,
++				Canonicality:   receipt.Canonicality,
++				Confirmations:  receipt.Confirmations,
++				RequiredConfs:  payment.RequiredConfs,
++				EventType:      eventType,
++				DecoderVersion: schema,
+ 			}
+ 
+ 			if err := p.eventProcessor.ProcessEvent(ctx, event); err != nil {
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/processor_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/processor_integration_test.go
+index f6aef853..4919b867 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/processor_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/processor_integration_test.go
+@@ -4,35 +4,18 @@ package crypto_worker
+ 
+ import (
+ 	"context"
+-	"errors"
+-	"os"
+ 	"testing"
+ 
+-	"github.com/jackc/pgx/v5/pgxpool"
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+ )
+ 
+ func TestProcessorLoadsAllTokenContractsAndRefreshesNewWallets(t *testing.T) {
+-	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
+-	if dsn == "" {
+-		t.Fatal("METAPUS_TEST_DATABASE_DSN is required for integration tests")
+-	}
+-
+-	ctx := context.Background()
+-	pool, err := pgxpool.New(ctx, dsn)
+-	require.NoError(t, err)
+-	t.Cleanup(pool.Close)
+-	txm := sdktest.NewTxManager(pool)
+-	ctx = tenant.WithTxManager(ctx, txm)
+-
+-	errRollback := errors.New("rollback integration fixture")
+-	err = txm.RunInTransaction(ctx, func(txCtx context.Context) error {
++	withNetworkCatalog(t, func(txCtx context.Context, txm *sdktest.TxManager) {
+ 		q := txm.GetQuerier(txCtx)
+ 		networkID, nativeTokenID, tokenAID, tokenBID, walletID := id.New(), id.New(), id.New(), id.New(), id.New()
+ 		suffix := id.Compact(networkID)
+@@ -87,9 +70,7 @@ func TestProcessorLoadsAllTokenContractsAndRefreshesNewWallets(t *testing.T) {
+ 		require.NoError(t, processor.refreshWalletAddresses(txCtx))
+ 		require.True(t, watcherA.IsMonitoringAddress(walletAddress))
+ 		require.True(t, watcherB.IsMonitoringAddress(walletAddress))
+-		return errRollback
+ 	})
+-	require.ErrorIs(t, err, errRollback)
+ }
+ 
+ // A family-neutral watcher double verifies address delivery without coupling the
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/receipt_intake.go b/internal/configuration/crypto/infrastructure/crypto_worker/receipt_intake.go
+index 5c0db837..51dcb85f 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/receipt_intake.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/receipt_intake.go
+@@ -116,7 +116,11 @@ func (r *receiptIntake) record(ctx context.Context, drivers *crypto.ChainDriverR
+ 	if !ok || !verifier.VerificationRequired() {
+ 		return false, errors.New("network has no independent transfer proof")
+ 	}
+-	proof, err := verifier.VerifyTransfer(ctx, expectedInboxTransfer(row))
++	expected, err := expectedInboxTransfer(row)
++	if err != nil {
++		return false, err
++	}
++	proof, err := verifier.VerifyTransfer(ctx, expected)
+ 	if err != nil {
+ 		return false, err
+ 	}
+@@ -155,11 +159,11 @@ func (r *receiptIntake) record(ctx context.Context, drivers *crypto.ChainDriverR
+ 	return recorded, err
+ }
+ 
+-func expectedInboxTransfer(row crypto.InboundChainEvent) crypto.BlockchainEvent {
+-	return crypto.BlockchainEvent{
+-		NetworkID: row.NetworkID, TxHash: row.TxHash, EventKind: crypto.EventKind(row.EventKind), EventIndex: row.EventIndex,
+-		FromAddress: row.FromAddress, ToAddress: row.ToAddress, TokenContract: row.TokenContract, Amount: row.Amount,
+-		BlockNumber: row.BlockNumber, BlockHash: row.BlockHash, RequiredConfs: row.RequiredConfs,
+-		EventType: crypto.EventTypeTransfer, Direction: crypto.TransferDirectionIncoming,
++func expectedInboxTransfer(row crypto.InboundChainEvent) (crypto.BlockchainEvent, error) {
++	event, err := crypto.RebuildBlockchainEvent(row)
++	if err != nil {
++		return crypto.BlockchainEvent{}, err
+ 	}
++	event.Direction = crypto.TransferDirectionIncoming
++	return event, nil
+ }
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/receipt_intake_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/receipt_intake_integration_test.go
+index 964b8720..ba73eccc 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/receipt_intake_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/receipt_intake_integration_test.go
+@@ -33,7 +33,6 @@ type receiptProofDriver struct {
+ func (d receiptProofDriver) VerifyTransfer(ctx context.Context, event crypto.BlockchainEvent) (crypto.TransferVerification, error) {
+ 	*d.calls++
+ 	event.Finality, event.Canonicality, event.Confirmations = crypto.FinalitySolidified, crypto.CanonicalityCanonical, 20
+-	event.DecoderVersion = crypto.TRONTransferEvidenceSchema
+ 	return d.fundingReceiptDriver.VerifyTransfer(ctx, event)
+ }
+ 
+@@ -50,11 +49,14 @@ func seedUnmatchedTransfer(t *testing.T, ctx context.Context, txm *sdktest.TxMan
+ 	_, err = txm.GetQuerier(ctx).Exec(ctx, `
+ 		INSERT INTO reg_crypto_inbound_chain_events(id,network_id,tx_hash,event_kind,event_index,from_address,to_address,
+ 			token_contract,token_id,wallet_id,amount,block_number,block_hash,block_timestamp,confirmations,required_confs,
+-			finality_status,canonicality,event_type,direction,match_status,match_reason,created_at)
++			finality_status,canonicality,event_type,direction,match_status,match_reason,created_at,payload)
+ 		VALUES($1,$2,$3,'contract_log',0,$4,$5,$6,$7,$8,25,100,repeat('b',64),NOW(),20,1,'solidified','canonical',
+-			'transfer','incoming','unmatched',$9,NOW()-$10::interval)`,
++			'transfer','incoming','unmatched',$9,NOW()-$10::interval,
++			jsonb_build_object('networkId',$2::uuid,'txHash',$3::text,'eventKind','contract_log','eventIndex',0,
++				'decoderVersion',$11::integer,'fromAddress',$4::text,'toAddress',$5::text,'tokenContract',$6::text,
++				'amount','25','blockNumber',100,'blockHash',repeat('b',64),'eventType',1,'direction','incoming'))`,
+ 		rowID, f.network, hash, testTRONAddress(), f.walletAddress, contract, f.token, f.wallet, reason,
+-		(age + time.Second).String())
++		(age + time.Second).String(), crypto.TRONTransferEvidenceSchema)
+ 	require.NoError(t, err)
+ 	return rowID
+ }
+diff --git a/internal/configuration/crypto/infrastructure/crypto_worker/remediation_integration_test.go b/internal/configuration/crypto/infrastructure/crypto_worker/remediation_integration_test.go
+index 400a0e55..19d391eb 100644
+--- a/internal/configuration/crypto/infrastructure/crypto_worker/remediation_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/crypto_worker/remediation_integration_test.go
+@@ -141,7 +141,7 @@ func TestRemediationSecondFinancialReorgCompensatesNewGeneration(t *testing.T) {
+ 				require.NoError(t, err)
+ 			}
+ 			p.PostedVersion = version
+-			event := crypto.BlockchainEvent{BlockNumber: int64(version), BlockHash: "orphaned"}
++			event := crypto.BlockchainEvent{EventKind: crypto.EventKindNativeValue, DecoderVersion: crypto.TransferEvidenceSchemaV1, BlockNumber: int64(version), BlockHash: "orphaned"}
+ 			require.NoError(t, repo.RecordFinancialReorg(ctx, p, event))
+ 			require.NoError(t, repo.RecordFinancialReorg(ctx, p, event))
+ 		}
+@@ -238,10 +238,12 @@ func TestRemediationUnmatchedReplayDoesNotStarveNewEvent(t *testing.T) {
+ 	withRemediationFixture(t, func(ctx context.Context, txm *sdktest.TxManager, f remediationFixture) {
+ 		q := txm.GetQuerier(ctx)
+ 		_, err := q.Exec(ctx, `INSERT INTO reg_crypto_inbound_chain_events
+-			(id,network_id,tx_hash,event_kind,event_index,to_address,block_timestamp,match_status,match_reason)
++			(id,network_id,tx_hash,event_kind,event_index,to_address,block_timestamp,match_status,match_reason,payload)
+ 			SELECT gen_random_uuid_v7(),$1,'remediation-unmatched-'||$2||'-'||n,'native_value',0,$2,NOW(),
+-			       'unmatched','no_allocation'
+-			FROM generate_series(1,51) AS n`, f.network, f.code)
++			       'unmatched','no_allocation',
++			       jsonb_build_object('networkId',$1::uuid,'txHash','remediation-unmatched-'||$2||'-'||n,
++			           'eventKind','native_value','decoderVersion',$3::integer,'toAddress',$2::text)
++			FROM generate_series(1,51) AS n`, f.network, f.code, crypto.TransferEvidenceSchemaV1)
+ 		require.NoError(t, err)
+ 		inbox := crypto_repo.NewChainEventInboxRepo()
+ 		first, err := inbox.ListUnmatchedForReplay(ctx, crypto.MatchReasonNoAllocation, 50)
+@@ -273,7 +275,7 @@ func TestRemediationWatcherAcknowledgesDurableObservations(t *testing.T) {
+ 		}))
+ 		event := crypto.BlockchainEvent{
+ 			NetworkID: f.network, TxHash: "remediation-observation-" + f.code,
+-			EventKind: crypto.EventKindNativeValue, EventIndex: 0,
++			EventKind: crypto.EventKindNativeValue, EventIndex: 0, DecoderVersion: crypto.TransferEvidenceSchemaV1,
+ 			BlockNumber: 100, BlockHash: "canonical-a", Timestamp: time.Now().UTC(),
+ 		}
+ 		require.NoError(t, processor.Process(ctx, event))
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_catalog_repo/deposit_address_rotation_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_catalog_repo/deposit_address_rotation_integration_test.go
+index 900f29a5..762aecc0 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_catalog_repo/deposit_address_rotation_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_catalog_repo/deposit_address_rotation_integration_test.go
+@@ -250,7 +250,7 @@ func TestRetiredDepositIntakeNeverCreatesPaymentAndWaitsForReceipt(t *testing.T)
+ 		TokenResolver: crypto_catalog_repo.NewTokenRepo(), TxManager: txm, Inbox: inbox,
+ 	})
+ 	event := crypto.BlockchainEvent{NetworkID: f.network, TxHash: "late-retired-transfer", ToAddress: rotation.OldAddress, FromAddress: "external-payer",
+-		TokenContract: "rotation-contract", Amount: types.MustRawAmount("7000000"), EventKind: crypto.EventKindContractLog, EventType: crypto.EventTypeTransfer,
++		TokenContract: "rotation-contract", Amount: types.MustRawAmount("7000000"), EventKind: crypto.EventKindContractLog, DecoderVersion: crypto.TRONTransferEvidenceSchema, EventType: crypto.EventTypeTransfer,
+ 		Direction: crypto.TransferDirectionIncoming, Canonicality: crypto.CanonicalityCanonical, Finality: crypto.FinalityProvisional, RequiredConfs: 2, Confirmations: 1, Timestamp: time.Now().UTC()}
+ 	for range 2 {
+ 		require.NoError(t, processor.ProcessEvent(f.ctx, event))
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/accounting_effect_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/accounting_effect_integration_test.go
+index 3bd322ef..8810d7a3 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/accounting_effect_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/accounting_effect_integration_test.go
+@@ -39,8 +39,8 @@ func accountingProof(t *testing.T, ctx context.Context, pool *pgxpool.Pool) cryp
+ 		AccountingIdentity: &identity, Event: event, DecoderVersion: 1,
+ 		VerifiedAt: time.Now().UTC(), Outcome: "verified", ExecutionStatus: crypto.ReceiptSucceeded,
+ 		Sources: []crypto.VerificationSource{
+-			{ProviderID: "one", LatestProviderID: "one", TrustGroup: "one", Digest: "receipt", HeadHeight: 119, HeadHash: "head"},
+-			{ProviderID: "two", LatestProviderID: "two", TrustGroup: "two", Digest: "receipt", HeadHeight: 119, HeadHash: "head"},
++			{ProviderID: "one", DecoderVersion: crypto.TransferEvidenceSchemaV1, LatestProviderID: "one", TrustGroup: "one", Digest: "receipt", HeadHeight: 119, HeadHash: "head"},
++			{ProviderID: "two", DecoderVersion: crypto.TransferEvidenceSchemaV1, LatestProviderID: "two", TrustGroup: "two", Digest: "receipt", HeadHeight: 119, HeadHash: "head"},
+ 		},
+ 	}
+ }
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_inventory_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_inventory_integration_test.go
+index b5032872..e2f84309 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_inventory_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_inventory_integration_test.go
+@@ -75,7 +75,8 @@ func (f amlRoutingFixture) proveAllocatedSweep(t *testing.T, request aml.Interna
+ 	require.NoError(t, err)
+ 	proof := f.proof(auth.DestinationAddress, txHash, 1)
+ 	proof.Event.FromAddress, proof.Event.Amount, proof.Event.Direction = auth.SourceAddress, request.Amount, crypto.TransferDirectionInternal
+-	f.saveTRONAccountingProof(t, proof)
++	require.NoError(t, proof.BindTRONAccountingIdentity())
++	f.save(t, proof)
+ 	sweepID := id.New()
+ 	_, err = f.pool.Exec(f.ctx, `INSERT INTO doc_crypto_sweeps(id,token_id,hot_wallet_id,total_amount,posted,posted_version,status) VALUES($1,$2,$3,$4,TRUE,1,'broadcast')`, sweepID, request.TokenID, request.DestinationID, request.Amount)
+ 	require.NoError(t, err)
+@@ -417,24 +418,3 @@ func TestAMLInventoryFinalFeeWakeupCannotBeLostDuringCapture(t *testing.T) {
+ 	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT principal::text FROM reg_crypto_aml_inventory_positions WHERE wallet_id=$1`, f.input.WalletID).Scan(&principal))
+ 	require.Equal(t, "90", principal)
+ }
+-
+-// saveTRONAccountingProof stores a fixture transfer as decoder-v2 TRON evidence
+-// with a bound accounting identity. The paused reader registration exists only
+-// while the proof is saved, so later fixture payments keep the default schema.
+-func (f amlRoutingFixture) saveTRONAccountingProof(t *testing.T, proof crypto.TransferVerification) id.ID {
+-	t.Helper()
+-	_, err := f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version) VALUES($1,1,'checkpoint',1,'paused',2)`, proof.Event.NetworkID)
+-	require.NoError(t, err)
+-	proof.DecoderVersion, proof.Event.DecoderVersion = 2, 2
+-	for i := range proof.Sources {
+-		proof.Sources[i].DecoderVersion = 2
+-		proof.Sources[i].SourceDigest = "signed-sweep"
+-	}
+-	require.NoError(t, proof.BindTRONAccountingIdentity())
+-	proofID, _ := f.save(t, proof)
+-	_, err = f.pool.Exec(f.ctx, `ALTER TABLE sys_crypto_block_ingestion DISABLE TRIGGER USER;
+-		DELETE FROM sys_crypto_block_ingestion WHERE network_id='`+proof.Event.NetworkID.String()+`';
+-		ALTER TABLE sys_crypto_block_ingestion ENABLE TRIGGER USER`)
+-	require.NoError(t, err)
+-	return proofID
+-}
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_resources_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_resources_integration_test.go
+index 0041f213..c6be07e7 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_resources_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_resources_integration_test.go
+@@ -39,8 +39,6 @@ func nativeResourceFixture(t *testing.T) (amlRoutingFixture, id.ID, id.ID) {
+ 	require.NoError(t, err)
+ 	_, err = f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id,enabled,policy_version,provider_account_id,mapping_version)
+  VALUES($1,$2,$3,TRUE,'routing-v1',$4,'test-native-v1')`, f.input.Request.MerchantID, f.input.Request.NetworkID, native, f.input.ProviderAccountID)
+-	require.NoError(t, err)
+-	_, err = f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version) VALUES($1,1,'checkpoint',1,'paused',2)`, f.input.Request.NetworkID)
+ 	require.NoError(t, err)
+ 	f.input.WalletID, f.input.Request.TokenID, f.input.Request.Address = feeWallet, native, feeAddress
+ 	f.input.Request.ContractAddress, f.input.Request.EventKind, f.input.MappingVersion = "", "native_value", "test-native-v1"
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_routing.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_routing.go
+index 8decf0ba..ef63ae5b 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_routing.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_routing.go
+@@ -62,7 +62,7 @@ func (r *AMLRepository) ObserveVerification(ctx context.Context, proofID id.ID)
+ 	if event.Canonicality == crypto.CanonicalityOrphaned {
+ 		rows, err := q.Query(ctx, `UPDATE reg_crypto_aml_effect_chain_states cs SET canonicality='orphaned',verification_id=$6,updated_at=NOW()
+    FROM reg_crypto_aml_effects e WHERE e.id=cs.effect_id AND e.network_id=$1 AND e.tx_hash=$2 AND e.event_kind=$3 AND e.event_index=$4 AND e.economics_hash=$5
+-   AND cs.canonicality<>'orphaned' RETURNING e.wallet_id,e.token_id`, event.NetworkID, event.TxHash, event.EffectiveEventKind(), event.EventIndex, event.EconomicsHash(), proofID)
++   AND cs.canonicality<>'orphaned' RETURNING e.wallet_id,e.token_id`, event.NetworkID, event.TxHash, event.EventKind, event.EventIndex, event.EconomicsHash(), proofID)
+ 		if err != nil {
+ 			return err
+ 		}
+@@ -102,7 +102,7 @@ func (r *AMLRepository) ObserveVerification(ctx context.Context, proofID id.ID)
+  JOIN reg_crypto_signing_authorizations a ON a.id=x.signing_authorization_id AND a.signed_envelope IS NOT NULL
+  JOIN cat_wallets sw ON sw.network_id=x.network_id AND sw.address_key=x.source_address_key AND sw.custody_merchant_id=$8
+  WHERE x.network_id=$1 AND x.tx_hash=$2 AND x.event_kind=$3 AND x.destination_address_key=$4 AND x.source_address_key=$5
+- AND x.token_id=$6 AND x.amount=$7 AND a.merchant_id=$8`, event.NetworkID, event.TxHash, event.EffectiveEventKind(), canonicalAMLAddress(event.ToAddress, scope.Family), canonicalAMLAddress(event.FromAddress, scope.Family), scope.TokenID, event.Amount, scope.MerchantID)
++ AND x.token_id=$6 AND x.amount=$7 AND a.merchant_id=$8`, event.NetworkID, event.TxHash, event.EventKind, canonicalAMLAddress(event.ToAddress, scope.Family), canonicalAMLAddress(event.FromAddress, scope.Family), scope.TokenID, event.Amount, scope.MerchantID)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -127,10 +127,10 @@ func (r *AMLRepository) ObserveVerification(ctx context.Context, proofID id.ID)
+ 	var effectID id.ID
+ 	err = q.QueryRow(ctx, `INSERT INTO reg_crypto_aml_effects(wallet_id,merchant_id,network_id,token_id,verification_id,tx_hash,event_kind,event_index,block_number,block_hash,economics_hash,amount,source_wallet_id,expected_effect_id)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+- ON CONFLICT(network_id,tx_hash,event_kind,event_index,block_hash,economics_hash,wallet_id) DO NOTHING RETURNING id`, walletID, scope.MerchantID, scope.NetworkID, scope.TokenID, proofID, event.TxHash, event.EffectiveEventKind(), event.EventIndex, event.BlockNumber, event.BlockHash, event.EconomicsHash(), event.Amount, sourceID, expectedID).Scan(&effectID)
++ ON CONFLICT(network_id,tx_hash,event_kind,event_index,block_hash,economics_hash,wallet_id) DO NOTHING RETURNING id`, walletID, scope.MerchantID, scope.NetworkID, scope.TokenID, proofID, event.TxHash, event.EventKind, event.EventIndex, event.BlockNumber, event.BlockHash, event.EconomicsHash(), event.Amount, sourceID, expectedID).Scan(&effectID)
+ 	inserted := err == nil
+ 	if errors.Is(err, pgx.ErrNoRows) {
+-		if err = q.QueryRow(ctx, `SELECT id FROM reg_crypto_aml_effects WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4 AND block_hash=$5 AND economics_hash=$6 AND wallet_id=$7`, event.NetworkID, event.TxHash, event.EffectiveEventKind(), event.EventIndex, event.BlockHash, event.EconomicsHash(), walletID).Scan(&effectID); err != nil {
++		if err = q.QueryRow(ctx, `SELECT id FROM reg_crypto_aml_effects WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4 AND block_hash=$5 AND economics_hash=$6 AND wallet_id=$7`, event.NetworkID, event.TxHash, event.EventKind, event.EventIndex, event.BlockHash, event.EconomicsHash(), walletID).Scan(&effectID); err != nil {
+ 			return err
+ 		}
+ 	} else if err != nil {
+@@ -140,7 +140,7 @@ func (r *AMLRepository) ObserveVerification(ctx context.Context, proofID id.ID)
+  ON CONFLICT(effect_id) DO UPDATE SET canonicality='canonical',verification_id=EXCLUDED.verification_id,updated_at=NOW(),
+  coverage_complete=reg_crypto_aml_effect_chain_states.coverage_complete AND EXCLUDED.coverage_complete
+  WHERE reg_crypto_aml_effect_chain_states.canonicality<>'canonical' OR
+-       (reg_crypto_aml_effect_chain_states.coverage_complete AND NOT EXCLUDED.coverage_complete)`, effectID, proofID, proof.MatchingEffects == 1 && event.EffectiveEventKind() != crypto.EventKindInternalValue)
++       (reg_crypto_aml_effect_chain_states.coverage_complete AND NOT EXCLUDED.coverage_complete)`, effectID, proofID, proof.MatchingEffects == 1 && event.EventKind != crypto.EventKindInternalValue)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -149,7 +149,7 @@ func (r *AMLRepository) ObserveVerification(ctx context.Context, proofID id.ID)
+ 	}
+ 	if inserted && sourceID == nil {
+ 		jobID, err := r.EnqueueAMLCheck(ctx, EnqueueAMLInput{WalletID: walletID, ProviderAccountID: scope.AccountID, MappingVersion: scope.MappingVersion, DeadlineAt: time.Now().Add(time.Duration(scope.DeadlineSeconds) * time.Second),
+-			Request: aml.CheckRequest{MerchantID: scope.MerchantID, NetworkID: scope.NetworkID, TokenID: scope.TokenID, Kind: aml.TransferSubject, ContractAddress: event.TokenContract, Address: event.ToAddress, TxHash: event.TxHash, EventKind: string(event.EffectiveEventKind()), EventIndex: event.EventIndex, BlockHash: event.BlockHash, EconomicsHash: event.EconomicsHash(), MatchingEffects: proof.MatchingEffects}})
++			Request: aml.CheckRequest{MerchantID: scope.MerchantID, NetworkID: scope.NetworkID, TokenID: scope.TokenID, Kind: aml.TransferSubject, ContractAddress: event.TokenContract, Address: event.ToAddress, TxHash: event.TxHash, EventKind: string(event.EventKind), EventIndex: event.EventIndex, BlockHash: event.BlockHash, EconomicsHash: event.EconomicsHash(), MatchingEffects: proof.MatchingEffects}})
+ 		if err != nil {
+ 			return err
+ 		}
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_routing_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_routing_integration_test.go
+index e0cec571..f9c4a532 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_routing_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_routing_integration_test.go
+@@ -24,17 +24,24 @@ import (
+ )
+ 
+ type amlRoutingFixture struct {
+-	ctx   context.Context
+-	pool  *pgxpool.Pool
+-	input EnqueueAMLInput
+-	repo  *AMLRepository
++	ctx    context.Context
++	pool   *pgxpool.Pool
++	input  EnqueueAMLInput
++	repo   *AMLRepository
++	schema int
+ }
+ 
+ func newAMLRoutingFixture(t *testing.T, baseline bool, family ...crypto.ChainFamily) amlRoutingFixture {
+ 	t.Helper()
+ 	ctx, pool := amlTestDatabase(t)
+ 	input, unused := seedAMLJob(t, ctx, pool)
+-	if len(family) > 0 && family[0] == crypto.ChainFamilyEVM {
++	chainFamily := crypto.ChainFamilyTRON
++	if len(family) > 0 {
++		chainFamily = family[0]
++	}
++	schema, err := crypto.TransferEvidenceSchemaFor(chainFamily)
++	require.NoError(t, err)
++	if chainFamily == crypto.ChainFamilyEVM {
+ 		// Identity is selected before enabling any routing scope.
+ 		_, err := pool.Exec(ctx, `UPDATE cat_blockchain_networks SET chain_family='evm',network_identifier='987654321' WHERE id=$1`, input.Request.NetworkID)
+ 		require.NoError(t, err)
+@@ -43,8 +50,12 @@ func newAMLRoutingFixture(t *testing.T, baseline bool, family ...crypto.ChainFam
+ 		// Recompute the family-specific address key of the seeded wallet.
+ 		_, err = pool.Exec(ctx, `UPDATE cat_wallets SET address=address WHERE network_id=$1`, input.Request.NetworkID)
+ 		require.NoError(t, err)
++	} else {
++		_, err := pool.Exec(ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version)
++			VALUES($1,1,'checkpoint',1,'paused',$2)`, input.Request.NetworkID, schema)
++		require.NoError(t, err)
+ 	}
+-	_, err := pool.Exec(ctx, `UPDATE reg_crypto_aml_jobs SET status='needs_attention' WHERE id=$1`, unused)
++	_, err = pool.Exec(ctx, `UPDATE reg_crypto_aml_jobs SET status='needs_attention' WHERE id=$1`, unused)
+ 	require.NoError(t, err)
+ 	_, err = pool.Exec(ctx, `INSERT INTO sys_crypto_custody_policies(network_id,enforced) VALUES($1,TRUE)`, input.Request.NetworkID)
+ 	require.NoError(t, err)
+@@ -54,7 +65,7 @@ func newAMLRoutingFixture(t *testing.T, baseline bool, family ...crypto.ChainFam
+ 	_, err = pool.Exec(ctx, `INSERT INTO sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id,enabled,policy_version,provider_account_id,mapping_version)
+  VALUES($1,$2,$3,TRUE,'routing-v1',$4,'test-mapping-v1')`, input.Request.MerchantID, input.Request.NetworkID, input.Request.TokenID, input.ProviderAccountID)
+ 	require.NoError(t, err)
+-	f := amlRoutingFixture{ctx, pool, input, NewAMLRepository()}
++	f := amlRoutingFixture{ctx, pool, input, NewAMLRepository(), schema}
+ 	if baseline {
+ 		f.baseline(t, input.WalletID)
+ 	}
+@@ -81,9 +92,15 @@ func amlTxHash(tx string) string {
+ }
+ 
+ func (f amlRoutingFixture) proof(to, tx string, matching int) crypto.TransferVerification {
+-	event := crypto.BlockchainEvent{NetworkID: f.input.Request.NetworkID, TxHash: amlTxHash(tx), EventKind: crypto.EventKindContractLog, EventIndex: 0, FromAddress: "payer", ToAddress: to, TokenContract: "test-contract", Amount: types.MustRawAmount("100"), BlockNumber: 10, BlockHash: strings.Repeat("a", 64), Finality: crypto.FinalitySolidified, Canonicality: crypto.CanonicalityCanonical, Confirmations: 20, RequiredConfs: 1, EventType: crypto.EventTypeTransfer, Direction: crypto.TransferDirectionIncoming, Timestamp: time.Now().UTC()}
++	event := crypto.BlockchainEvent{NetworkID: f.input.Request.NetworkID, TxHash: amlTxHash(tx), EventKind: crypto.EventKindContractLog, EventIndex: 0, DecoderVersion: f.schema, FromAddress: "payer", ToAddress: to, TokenContract: "test-contract", Amount: types.MustRawAmount("100"), BlockNumber: 10, BlockHash: strings.Repeat("a", 64), Finality: crypto.FinalitySolidified, Canonicality: crypto.CanonicalityCanonical, Confirmations: 20, RequiredConfs: 1, EventType: crypto.EventTypeTransfer, Direction: crypto.TransferDirectionIncoming, Timestamp: time.Now().UTC()}
+ 	sources := []crypto.VerificationSource{{ProviderID: "one", LatestProviderID: "one", TrustGroup: "one", Digest: "same-digest", HeadHeight: 29, HeadHash: "same-head"}, {ProviderID: "two", LatestProviderID: "two", TrustGroup: "two", Digest: "same-digest", HeadHeight: 29, HeadHash: "same-head"}}
+-	return crypto.TransferVerification{Event: event, Sources: sources, DecoderVersion: crypto.TransferEvidenceSchemaV1, MatchingEffects: matching, VerifiedAt: time.Now().UTC(), Outcome: "verified", ExecutionStatus: crypto.ReceiptSucceeded}
++	for i := range sources {
++		sources[i].DecoderVersion = f.schema
++		if f.schema == crypto.TRONTransferEvidenceSchema {
++			sources[i].SourceDigest = "source"
++		}
++	}
++	return crypto.TransferVerification{Event: event, Sources: sources, DecoderVersion: f.schema, MatchingEffects: matching, VerifiedAt: time.Now().UTC(), Outcome: "verified", ExecutionStatus: crypto.ReceiptSucceeded}
+ }
+ func (f amlRoutingFixture) save(t *testing.T, proof crypto.TransferVerification) (id.ID, id.ID) {
+ 	t.Helper()
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_testnet_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_testnet_integration_test.go
+index 036b4b6c..e28ab7b6 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_testnet_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/aml_testnet_integration_test.go
+@@ -22,9 +22,11 @@ import (
+ func prepareTestnetEmulator(t *testing.T, family, identifier string) (amlRoutingFixture, aml.ConfigureTestnetRequest) {
+ 	t.Helper()
+ 	ctx, pool := amlTestDatabase(t)
+-	f := amlRoutingFixture{ctx: ctx, pool: pool, repo: NewAMLRepository()}
++	schema, err := crypto.TransferEvidenceSchemaFor(crypto.ChainFamily(family))
++	require.NoError(t, err)
++	f := amlRoutingFixture{ctx: ctx, pool: pool, repo: NewAMLRepository(), schema: schema}
+ 	request := aml.ConfigureTestnetRequest{AccountID: id.New(), MerchantID: id.New(), Config: aml.EmulatorConfig{Seed: "integration-seed", MaxDelaySeconds: 0, UnknownRateBP: 1000}, Actor: "integration-test"}
+-	_, err := pool.Exec(ctx, `INSERT INTO cat_merchants(id,code,name) VALUES($1,$1::uuid::text,'Testnet merchant')`, request.MerchantID)
++	_, err = pool.Exec(ctx, `INSERT INTO cat_merchants(id,code,name) VALUES($1,$1::uuid::text,'Testnet merchant')`, request.MerchantID)
+ 	require.NoError(t, err)
+ 	err = pool.QueryRow(ctx, `SELECT id FROM cat_blockchain_networks WHERE chain_family=$1 AND network_identifier=$2`, family, identifier).Scan(&request.NetworkID)
+ 	if errors.Is(err, pgx.ErrNoRows) {
+@@ -36,6 +38,9 @@ func prepareTestnetEmulator(t *testing.T, family, identifier string) (amlRouting
+ 	}
+ 	require.NoError(t, err)
+ 	if family == "tron" {
++		_, err = pool.Exec(ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version)
++			VALUES($1,0,'fixture',0,'shadow',$2) ON CONFLICT (network_id) DO NOTHING`, request.NetworkID, schema)
++		require.NoError(t, err)
+ 		token := id.New()
+ 		_, err = pool.Exec(ctx, `INSERT INTO cat_tokens(id,code,name,network_id,contract_address,symbol,decimal_places,token_standard,is_active) VALUES($1,$1::uuid::text,'Test contract',$2,'test-contract','TEST',6,'TRC-20',TRUE)`, token, request.NetworkID)
+ 		require.NoError(t, err)
+@@ -102,7 +107,6 @@ func TestAMLTestnetEmulationRunsWithoutCredentialsCreditsOrPaidCalls(t *testing.
+ 			f.input = EnqueueAMLInput{WalletID: wallet, ProviderAccountID: request.AccountID, MappingVersion: aml.TestnetContract, Request: aml.CheckRequest{MerchantID: request.MerchantID, NetworkID: request.NetworkID, TokenID: transferToken, Address: address, ContractAddress: transferContract}}
+ 			proof := f.proof(address, "emulated-incoming", 1)
+ 			proof.Event.TokenContract = transferContract
+-			proof.Event.DecoderVersion = crypto.TransferEvidenceSchemaV1
+ 			_, effect := f.save(t, proof)
+ 			claimed, err = service.RunOnce(f.ctx)
+ 			require.NoError(t, err)
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/block_ingestion.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/block_ingestion.go
+index 370b7402..7971f24f 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/block_ingestion.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/block_ingestion.go
+@@ -107,7 +107,10 @@ func (r *BlockIngestionRepo) CaptureBlock(ctx context.Context, capture crypto.Ca
+ 		}
+ 		coverage := crypto.NewAMLCoverageIndex(capture.Events, capture.Sources, version)
+ 		for _, event := range capture.Events {
+-			if event.EffectiveEvidenceSchema() != version {
++			if err := event.ValidateEvidenceForm(); err != nil {
++				return err
++			}
++			if event.DecoderVersion != version {
+ 				return crypto.ErrDecoderVersionConflict
+ 			}
+ 			if event.NetworkID != state.NetworkID || event.BlockNumber != capture.Commit.Block.BlockNumber || event.BlockHash != capture.Commit.Block.BlockHash {
+@@ -195,11 +198,20 @@ func (r *BlockIngestionRepo) saveVerification(ctx context.Context, proof crypto.
+ 	if err := lockVerificationRecipient(ctx, proof.Event); err != nil {
+ 		return id.ID{}, err
+ 	}
++	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+ 	var version int
+-	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT decoder_version FROM sys_crypto_block_ingestion WHERE network_id=$1 FOR SHARE`, proof.Event.NetworkID).Scan(&version)
++	err := q.QueryRow(ctx, `SELECT decoder_version FROM sys_crypto_block_ingestion WHERE network_id=$1 FOR SHARE`, proof.Event.NetworkID).Scan(&version)
+ 	if errors.Is(err, pgx.ErrNoRows) {
+-		version = crypto.TransferEvidenceSchemaV1
+-	} else if err != nil {
++		var family crypto.ChainFamily
++		if err := q.QueryRow(ctx, `SELECT chain_family FROM cat_blockchain_networks WHERE id=$1`, proof.Event.NetworkID).Scan(&family); err != nil {
++			return id.ID{}, fmt.Errorf("read evidence network family: %w", err)
++		}
++		if family == crypto.ChainFamilyTRON {
++			return id.ID{}, crypto.ErrDecoderVersionConflict
++		}
++		version, err = crypto.TransferEvidenceSchemaFor(family)
++	}
++	if err != nil {
+ 		return id.ID{}, err
+ 	}
+ 	if version != proof.DecoderVersion {
+@@ -216,7 +228,6 @@ func (r *BlockIngestionRepo) saveVerification(ctx context.Context, proof crypto.
+ 	if err != nil {
+ 		return id.ID{}, err
+ 	}
+-	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+ 	var result id.ID
+ 	err = q.QueryRow(ctx, `INSERT INTO reg_crypto_transfer_verifications(id,network_id,tx_hash,event_kind,event_index,block_number,block_hash,economics_hash,confirmations,evidence,verified_at,evidence_hash)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12) ON CONFLICT(network_id,tx_hash,event_kind,event_index,block_hash,economics_hash,confirmations,evidence_hash) DO NOTHING RETURNING id`,
+@@ -273,7 +284,8 @@ func accountingPaymentBasis(payment *crypto_payment.CryptoPayment) crypto.Accoun
+ 
+ func (r *BlockIngestionRepo) ExpectedAccountingTransfer(ctx context.Context, basis crypto.AccountingTransferBasis) (crypto.BlockchainEvent, error) {
+ 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+-	var to, contract, family string
++	var to, contract string
++	var family crypto.ChainFamily
+ 	if err := q.QueryRow(ctx, `SELECT w.address,t.contract_address,n.chain_family FROM cat_wallets w,cat_tokens t,cat_blockchain_networks n WHERE w.id=$1 AND t.id=$2 AND w.network_id=$3 AND t.network_id=$3 AND n.id=$3`, basis.WalletID, basis.TokenID, basis.NetworkID).Scan(&to, &contract, &family); err != nil {
+ 		return crypto.BlockchainEvent{}, err
+ 	}
+@@ -295,7 +307,7 @@ func (r *BlockIngestionRepo) ExpectedAccountingTransfer(ctx context.Context, bas
+ 		}
+ 		// Catalog display casing is not an EVM address identity. Preserve the
+ 		// original proof's byte contract after checking the same address/asset.
+-		if family == string(crypto.ChainFamilyEVM) {
++		if family == crypto.ChainFamilyEVM {
+ 			if strings.EqualFold(event.FromAddress, proof.Event.FromAddress) {
+ 				event.FromAddress = proof.Event.FromAddress
+ 			}
+@@ -311,6 +323,31 @@ func (r *BlockIngestionRepo) ExpectedAccountingTransfer(ctx context.Context, bas
+ 		event.TraceHash = proof.Event.TraceHash
+ 		event.TraceIndex = proof.Event.TraceIndex
+ 		event.CallValueIndex = proof.Event.CallValueIndex
++		return event, nil
++	}
++
++	version, err := crypto.TransferEvidenceSchemaFor(family)
++	if err != nil {
++		return crypto.BlockchainEvent{}, err
++	}
++	event.DecoderVersion = version
++	if event.EventKind == crypto.EventKindInternalValue {
++		var row crypto.InboundChainEvent
++		if err := q.QueryRow(ctx, `SELECT payload FROM reg_crypto_inbound_chain_events WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4 AND _deleted_at IS NULL`,
++			basis.NetworkID, basis.TxHash, basis.EventKind, basis.EventIndex).Scan(&row.Payload); err != nil {
++			return crypto.BlockchainEvent{}, fmt.Errorf("read expected internal transfer inbox payload: %w", err)
++		}
++		inboxEvent, err := crypto.RebuildBlockchainEvent(row)
++		if err != nil {
++			return crypto.BlockchainEvent{}, err
++		}
++		trace, err := hex.DecodeString(inboxEvent.TraceHash)
++		if err != nil || len(trace) != 32 || inboxEvent.CallValueIndex == nil || *inboxEvent.CallValueIndex < 0 {
++			return crypto.BlockchainEvent{}, fmt.Errorf("expected internal transfer inbox payload requires trace identity")
++		}
++		event.TraceHash = inboxEvent.TraceHash
++		event.TraceIndex = inboxEvent.TraceIndex
++		event.CallValueIndex = inboxEvent.CallValueIndex
+ 	}
+ 	return event, nil
+ }
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/block_ingestion_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/block_ingestion_integration_test.go
+index 3eb4b9b3..bd6829ce 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/block_ingestion_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/block_ingestion_integration_test.go
+@@ -5,7 +5,6 @@ package crypto_repo
+ import (
+ 	"context"
+ 	"fmt"
+-	"os"
+ 	"strings"
+ 	"testing"
+ 	"time"
+@@ -14,25 +13,17 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/documents/crypto_payment"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+ 
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+ 
+-	"github.com/jackc/pgx/v5/pgxpool"
+ 	"github.com/stretchr/testify/require"
+ )
+ 
+ func TestTRONBlockCaptureAtomicFenceProofAndTargetRegistration(t *testing.T) {
+ 	version := crypto.TRONTransferEvidenceSchema
+-	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
+-	require.NotEmpty(t, dsn)
+-	pool, err := pgxpool.New(t.Context(), dsn)
+-	require.NoError(t, err)
+-	defer pool.Close()
+-	ctx := tenant.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
++	ctx, pool := amlTestDatabase(t)
+ 	network, wallet, token := id.New(), id.New(), id.New()
+-	_, err = pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,network_identifier,native_token_symbol,native_decimals) VALUES($1,$2,'TRON test',$2,'TRX',6)`, network, "T"+id.Compact(network))
++	_, err := pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,network_identifier,native_token_symbol,native_decimals) VALUES($1,$2,'TRON test',$2,'TRX',6)`, network, "T"+id.Compact(network))
+ 	require.NoError(t, err)
+ 	_, err = pool.Exec(ctx, `INSERT INTO cat_tokens(id,code,name,network_id,symbol,decimal_places,token_standard) VALUES($1,$2,'TRX',$3,'TRX',6,'native')`, token, "T"+id.Compact(token), network)
+ 	require.NoError(t, err)
+@@ -76,15 +67,44 @@ func TestTRONBlockCaptureAtomicFenceProofAndTargetRegistration(t *testing.T) {
+ 	stale.Commit.Candidate.FencingToken++
+ 	require.ErrorIs(t, repo.CaptureBlock(ctx, stale), crypto.ErrWatcherLeaseLost)
+ 	var proofs, observations int
+-	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_transfer_verifications WHERE network_id=$1`, network).Scan(&proofs))
+-	require.Zero(t, proofs)
+-	bad := event
+-	bad.BlockHash = "different"
+-	capture.Events = append(capture.Events, bad)
+-	require.Error(t, repo.CaptureBlock(ctx, capture))
+-	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_transfer_verifications WHERE network_id=$1`, network).Scan(&proofs))
+-	require.Zero(t, proofs, "a later event failure must roll back earlier proof and observation")
+-	capture.Events = []crypto.BlockchainEvent{event}
++	assertNoCapture := func(t *testing.T) {
++		t.Helper()
++		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_transfer_verifications WHERE network_id=$1`, network).Scan(&proofs))
++		require.Zero(t, proofs)
++		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_chain_observations WHERE network_id=$1`, network).Scan(&observations))
++		require.Zero(t, observations)
++		current, err := NewWatcherStateRepo().Get(ctx, network, "tron:solidified")
++		require.NoError(t, err)
++		require.Equal(t, baseline.BlockNumber, current.LastBlock)
++	}
++	tests := []struct {
++		name   string
++		change func(*crypto.BlockchainEvent)
++		want   error
++	}{
++		{"missing kind", func(event *crypto.BlockchainEvent) { event.EventKind = "" }, crypto.ErrInvalidEventKind},
++		{"foreign schema on unmonitored transfer", func(event *crypto.BlockchainEvent) {
++			event.EventKind = crypto.EventKindNativeValue
++			event.DecoderVersion = crypto.TransferEvidenceSchemaV1
++			event.ToAddress = "unmonitored"
++		}, crypto.ErrDecoderVersionConflict},
++		{"wrong block hash", func(event *crypto.BlockchainEvent) { event.BlockHash = "different" }, nil},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			bad := event
++			tt.change(&bad)
++			attempt := capture
++			attempt.Events = []crypto.BlockchainEvent{event, bad}
++			err := repo.CaptureBlock(ctx, attempt)
++			if tt.want == nil {
++				require.ErrorContains(t, err, "captured event/block mismatch")
++			} else {
++				require.ErrorIs(t, err, tt.want)
++			}
++			assertNoCapture(t)
++		})
++	}
+ 	// Expiry/restart grants a new fencing token. The old worker cannot
+ 	// commit a block it prefetched before the lease changed ownership.
+ 	_, err = pool.Exec(ctx, `UPDATE sys_chain_watcher_state SET lease_expires_at=NOW()-interval '1 second' WHERE network_id=$1 AND watcher_key='tron:solidified'`, network)
+@@ -169,12 +189,9 @@ func TestTRONBlockCaptureAtomicFenceProofAndTargetRegistration(t *testing.T) {
+ }
+ 
+ func TestTRONShadowStoresAuditWithoutFinancialInboxOrEvidence(t *testing.T) {
+-	pool, err := pgxpool.New(t.Context(), os.Getenv("METAPUS_TEST_DATABASE_DSN"))
+-	require.NoError(t, err)
+-	defer pool.Close()
+-	ctx := tenant.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
++	ctx, pool := amlTestDatabase(t)
+ 	network, wallet := id.New(), id.New()
+-	_, err = pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,network_identifier,native_token_symbol,native_decimals) VALUES($1,$2,'Shadow test',$2,'TRX',6)`, network, "S"+id.Compact(network))
++	_, err := pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,network_identifier,native_token_symbol,native_decimals) VALUES($1,$2,'Shadow test',$2,'TRX',6)`, network, "S"+id.Compact(network))
+ 	require.NoError(t, err)
+ 	repo := NewBlockIngestionRepo()
+ 	baseline := crypto.WatcherBlockFingerprint{BlockNumber: 10, BlockHash: fmt.Sprintf("%064x", 10), Timestamp: 1750000000000}
+@@ -189,12 +206,24 @@ func TestTRONShadowStoresAuditWithoutFinancialInboxOrEvidence(t *testing.T) {
+ 	candidate := *state
+ 	candidate.LastBlock, candidate.LastTimestamp, candidate.Fingerprint = 11, event.Timestamp.UnixMilli(), event.BlockHash
+ 	capture := crypto.CapturedBlock{DecoderVersion: 2, Commit: crypto.WatcherBlockCommit{Candidate: candidate, ExpectedBlock: 10, ExpectedHash: baseline.BlockHash, Block: crypto.WatcherBlockFingerprint{BlockNumber: 11, BlockHash: event.BlockHash, Timestamp: candidate.LastTimestamp}}, ParentHash: baseline.BlockHash, Events: []crypto.BlockchainEvent{event}, Sources: []crypto.VerificationSource{{ProviderID: "untrusted-a"}, {ProviderID: "untrusted-b"}}, Shadow: true, Sequential: true}
++	invalid := capture
++	noSchema := event
++	noSchema.DecoderVersion = 0
++	invalid.Events = []crypto.BlockchainEvent{noSchema}
++	require.ErrorIs(t, repo.CaptureBlock(ctx, invalid), crypto.ErrDecoderVersionConflict)
++	var count int
++	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_chain_observations WHERE network_id=$1`, network).Scan(&count))
++	require.Zero(t, count)
+ 	require.NoError(t, repo.CaptureBlock(ctx, capture))
+ 	var status, mode string
++	var sources []crypto.VerificationSource
+ 	var proofs int
+-	require.NoError(t, pool.QueryRow(ctx, `SELECT status,payload->>'observationMode' FROM reg_crypto_chain_observations WHERE network_id=$1`, network).Scan(&status, &mode))
++	require.NoError(t, pool.QueryRow(ctx, `SELECT status,payload->>'observationMode',payload->'comparisonSources' FROM reg_crypto_chain_observations WHERE network_id=$1`, network).Scan(&status, &mode, &sources))
+ 	require.Equal(t, "processed", status)
+ 	require.Equal(t, "shadow", mode)
++	require.Equal(t, capture.Sources, sources)
++	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_inbound_chain_events WHERE network_id=$1`, network).Scan(&count))
++	require.Zero(t, count)
+ 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_transfer_verifications WHERE network_id=$1`, network).Scan(&proofs))
+ 	require.Zero(t, proofs)
+ }
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/chain_event_inbox.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/chain_event_inbox.go
+index 9c31df3a..09522d8d 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/chain_event_inbox.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/chain_event_inbox.go
+@@ -135,7 +135,7 @@ func (r *ChainEventInboxRepo) UpdateReviewChainState(ctx context.Context, event
+ 		WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4
+ 		  AND match_status='needs_review' AND match_reason IN ('additional_single_payment','retired_deposit_address')
+ 		  AND _deleted_at IS NULL
+-	`, event.NetworkID, event.TxHash, event.EffectiveEventKind(), event.EventIndex,
++	`, event.NetworkID, event.TxHash, event.EventKind, event.EventIndex,
+ 		event.Confirmations, string(event.Finality), canonicality)
+ 	if err != nil {
+ 		return fmt.Errorf("update held chain event: %w", err)
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/chain_observation.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/chain_observation.go
+index 8f2c4806..da0a9381 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/chain_observation.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/chain_observation.go
+@@ -46,12 +46,15 @@ func (r *ChainObservationRepo) capture(ctx context.Context, event crypto.Blockch
+ 	if id.IsNil(event.NetworkID) || strings.TrimSpace(event.TxHash) == "" {
+ 		return fmt.Errorf("chain observation requires network and transaction hash")
+ 	}
++	if err := event.ValidateEvidenceForm(); err != nil {
++		return err
++	}
+ 	payload, err := json.Marshal(event)
+ 	if err != nil {
+ 		return fmt.Errorf("encode chain observation: %w", err)
+ 	}
+ 	hash := sha256.Sum256(payload)
+-	stream := string(event.EffectiveEventKind()) + ":" + strings.ToLower(event.TokenContract)
++	stream := string(event.EventKind) + ":" + strings.ToLower(event.TokenContract)
+ 	status := "pending"
+ 	if shadow {
+ 		stream = "shadow:" + stream
+@@ -63,10 +66,10 @@ func (r *ChainObservationRepo) capture(ctx context.Context, event crypto.Blockch
+ 		    block_number,block_hash,payload_hash,payload,traceparent,correlation_id,causation_id,status,processed_at
+ 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,CASE WHEN $13='processed' THEN NOW() END)
+ 		ON CONFLICT (network_id,payload_hash) DO NOTHING
+-	`, event.NetworkID, stream, event.TxHash, event.EffectiveEventKind(), event.EventIndex,
++	`, event.NetworkID, stream, event.TxHash, event.EventKind, event.EventIndex,
+ 		event.BlockNumber, event.BlockHash, hex.EncodeToString(hash[:]), string(payload),
+ 		telemetry.Traceparent(ctx),
+-		fmt.Sprintf("%s:%s:%s:%d", event.NetworkID, event.TxHash, event.EffectiveEventKind(), event.EventIndex),
++		fmt.Sprintf("%s:%s:%s:%d", event.NetworkID, event.TxHash, event.EventKind, event.EventIndex),
+ 		event.BlockHash, status)
+ 	if err != nil {
+ 		return fmt.Errorf("capture chain observation: %w", err)
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/evidence_schema_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/evidence_schema_integration_test.go
+new file mode 100644
+index 00000000..2a9b3f0f
+--- /dev/null
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/evidence_schema_integration_test.go
+@@ -0,0 +1,255 @@
++//go:build integration
++
++package crypto_repo
++
++import (
++	"context"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/pgconn"
++	"github.com/jackc/pgx/v5/pgxpool"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/documents/crypto_payment"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
++)
++
++func seedEvidenceNetwork(t *testing.T, ctx context.Context, pool *pgxpool.Pool, family crypto.ChainFamily) id.ID {
++	t.Helper()
++	network := id.New()
++	_, err := pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,chain_family,network_identifier,native_token_symbol,native_decimals)
++		VALUES($1,$2,'Explicit evidence fixture',$3,$2,'NATIVE',6)`, network, id.Compact(network), family)
++	require.NoError(t, err)
++	return network
++}
++
++func schemaTestEvent(network id.ID, version int) crypto.BlockchainEvent {
++	return crypto.BlockchainEvent{
++		NetworkID: network, TxHash: strings.Repeat("a", 64),
++		EventKind: crypto.EventKindNativeValue, EventType: crypto.EventTypeTransfer, DecoderVersion: version,
++		FromAddress: "sender", ToAddress: "receiver", Amount: types.MustRawAmount("23"),
++		BlockNumber: 100, BlockHash: strings.Repeat("b", 64), Confirmations: 20, RequiredConfs: 19,
++		Finality: crypto.FinalitySolidified, Canonicality: crypto.CanonicalityCanonical, Timestamp: time.Unix(1750000000, 0).UTC(),
++	}
++}
++
++func schemaTestProof(event crypto.BlockchainEvent) crypto.TransferVerification {
++	return crypto.TransferVerification{
++		Event: event, DecoderVersion: event.DecoderVersion, VerifiedAt: time.Unix(1750000030, 0).UTC(),
++		Outcome: "verified", ExecutionStatus: crypto.ReceiptSucceeded,
++		Sources: []crypto.VerificationSource{
++			{ProviderID: "one", LatestProviderID: "one", TrustGroup: "one", Digest: "digest", SourceDigest: "source", HeadHash: "head", HeadHeight: 119, DecoderVersion: event.DecoderVersion},
++			{ProviderID: "two", LatestProviderID: "two", TrustGroup: "two", Digest: "digest", SourceDigest: "source", HeadHash: "head", HeadHeight: 119, DecoderVersion: event.DecoderVersion},
++		},
++	}
++}
++
++func TestEvidenceSchemaObservationCaptureRejectsImplicitForm(t *testing.T) {
++	ctx, pool := amlTestDatabase(t)
++	repo := NewChainObservationRepo()
++	tests := []struct {
++		name, wantStatus string
++		capture          func(context.Context, crypto.BlockchainEvent) error
++	}{
++		{"Capture", "pending", repo.Capture},
++		{"CaptureShadow", "processed", repo.CaptureShadow},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			network := seedEvidenceNetwork(t, ctx, pool, crypto.ChainFamilyEVM)
++			valid := schemaTestEvent(network, crypto.TransferEvidenceSchemaV1)
++			noSchema := valid
++			noSchema.DecoderVersion = 0
++			require.ErrorIs(t, tt.capture(ctx, noSchema), crypto.ErrDecoderVersionConflict)
++			noKind := valid
++			noKind.EventKind = ""
++			require.ErrorIs(t, tt.capture(ctx, noKind), crypto.ErrInvalidEventKind)
++			var count int
++			require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_chain_observations WHERE network_id=$1`, network).Scan(&count))
++			require.Zero(t, count)
++
++			require.NoError(t, tt.capture(ctx, valid))
++			var schema, status string
++			require.NoError(t, pool.QueryRow(ctx, `SELECT payload->>'decoderVersion',status FROM reg_crypto_chain_observations WHERE network_id=$1`, network).Scan(&schema, &status))
++			require.Equal(t, "1", schema)
++			require.Equal(t, tt.wantStatus, status)
++		})
++	}
++
++	network := seedEvidenceNetwork(t, ctx, pool, crypto.ChainFamilyEVM)
++	_, err := pool.Exec(ctx, `INSERT INTO reg_crypto_chain_observations(network_id,source_stream,tx_hash,event_kind,event_index,block_number,block_hash,payload_hash,payload)
++		VALUES($1,'test','tx','other',0,1,'block','payload','{}')`, network)
++	var pgErr *pgconn.PgError
++	require.ErrorAs(t, err, &pgErr)
++	require.Equal(t, "23514", pgErr.Code)
++	require.Equal(t, "reg_crypto_chain_observations_event_kind_check", pgErr.ConstraintName)
++}
++
++func TestEvidenceSchemaVerificationFollowsNetworkFamily(t *testing.T) {
++	ctx, pool := amlTestDatabase(t)
++	evm := seedEvidenceNetwork(t, ctx, pool, crypto.ChainFamilyEVM)
++	tron := seedEvidenceNetwork(t, ctx, pool, crypto.ChainFamilyTRON)
++	tronWithIngestion := seedEvidenceNetwork(t, ctx, pool, crypto.ChainFamilyTRON)
++	ton := seedEvidenceNetwork(t, ctx, pool, crypto.ChainFamilyTON)
++	_, err := pool.Exec(ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version)
++		VALUES($1,0,'fixture',0,'shadow',$2)`, tronWithIngestion, crypto.TRONTransferEvidenceSchema)
++	require.NoError(t, err)
++
++	tests := []struct {
++		name        string
++		giveNetwork id.ID
++		giveSchema  int
++		want        error
++	}{
++		{"EVM schema 1", evm, crypto.TransferEvidenceSchemaV1, nil},
++		{"EVM schema 2", evm, crypto.TRONTransferEvidenceSchema, crypto.ErrDecoderVersionConflict},
++		{"TRON without ingestion schema 1", tron, crypto.TransferEvidenceSchemaV1, crypto.ErrDecoderVersionConflict},
++		{"TRON without ingestion schema 2", tron, crypto.TRONTransferEvidenceSchema, crypto.ErrDecoderVersionConflict},
++		{"TRON with ingestion schema 2", tronWithIngestion, crypto.TRONTransferEvidenceSchema, nil},
++		{"TRON with ingestion schema 1", tronWithIngestion, crypto.TransferEvidenceSchemaV1, crypto.ErrDecoderVersionConflict},
++		{"unsupported TON", ton, crypto.TransferEvidenceSchemaV1, crypto.ErrUnsupportedEvidenceFamily},
++		{"network missing", id.New(), crypto.TransferEvidenceSchemaV1, pgx.ErrNoRows},
++	}
++	repo := NewBlockIngestionRepo()
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			event := schemaTestEvent(tt.giveNetwork, tt.giveSchema)
++			// A rejected proof must not deduplicate against an earlier valid proof.
++			event.TxHash = id.Compact(id.New())
++			proof := schemaTestProof(event)
++			require.NoError(t, proof.Validate())
++			proofID, err := repo.SaveVerification(ctx, proof)
++			require.ErrorIs(t, err, tt.want)
++			if tt.want != nil {
++				require.True(t, id.IsNil(proofID))
++				var count int
++				require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM reg_crypto_transfer_verifications WHERE network_id=$1 AND tx_hash=$2`,
++					tt.giveNetwork, event.TxHash).Scan(&count))
++				require.Zero(t, count)
++				return
++			}
++			var stored int
++			require.NoError(t, pool.QueryRow(ctx, `SELECT (evidence->>'decoderVersion')::int FROM reg_crypto_transfer_verifications WHERE id=$1`, proofID).Scan(&stored))
++			require.Equal(t, tt.giveSchema, stored)
++		})
++	}
++}
++
++func TestEvidenceSchemaExpectedTransferCarriesFamilySchema(t *testing.T) {
++	ctx, pool := amlTestDatabase(t)
++	repo := NewBlockIngestionRepo()
++	tests := []struct {
++		name       string
++		giveFamily crypto.ChainFamily
++		giveKind   crypto.EventKind
++		standard   string
++		contract   string
++		wantSchema int
++	}{
++		{"EVM native", crypto.ChainFamilyEVM, crypto.EventKindNativeValue, "native", "", crypto.TransferEvidenceSchemaV1},
++		{"TRON log", crypto.ChainFamilyTRON, crypto.EventKindContractLog, "trc20", "contract", crypto.TRONTransferEvidenceSchema},
++		{"TRON internal", crypto.ChainFamilyTRON, crypto.EventKindInternalValue, "native", "", crypto.TRONTransferEvidenceSchema},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			network := seedEvidenceNetwork(t, ctx, pool, tt.giveFamily)
++			wallet, token := id.New(), id.New()
++			event := schemaTestEvent(network, tt.wantSchema)
++			event.EventKind, event.TokenContract = tt.giveKind, tt.contract
++			_, err := pool.Exec(ctx, `INSERT INTO cat_tokens(id,code,name,network_id,symbol,decimal_places,token_standard,contract_address)
++				VALUES($1,$2,'Evidence token',$3,'TOKEN',6,$4,$5)`, token, id.Compact(token), network, tt.standard, tt.contract)
++			require.NoError(t, err)
++			_, err = pool.Exec(ctx, `INSERT INTO cat_wallets(id,code,name,network_id,address,vault_key_id)
++				VALUES($1,$2,'Evidence wallet',$3,$4,'fixture')`, wallet, id.Compact(wallet), network, event.ToAddress)
++			require.NoError(t, err)
++			payment := &crypto_payment.CryptoPayment{
++				NetworkID: network, WalletID: wallet, TokenID: token, TxHash: event.TxHash, EventKind: string(event.EventKind),
++				EventIndex: event.EventIndex, FromAddress: event.FromAddress, Amount: event.Amount,
++				BlockNumber: event.BlockNumber, BlockHash: event.BlockHash, RequiredConfs: event.RequiredConfs,
++			}
++			expected := func() (crypto.BlockchainEvent, error) {
++				return repo.ExpectedAccountingTransfer(ctx, accountingPaymentBasis(payment))
++			}
++			if tt.giveKind != crypto.EventKindInternalValue {
++				got, err := expected()
++				require.NoError(t, err)
++				require.Equal(t, tt.wantSchema, got.DecoderVersion)
++				if tt.giveFamily == crypto.ChainFamilyEVM {
++					// An explicit ingestion schema lets the test distinguish the
++					// stored proof version from the EVM family default.
++					_, err = pool.Exec(ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version)
++						VALUES($1,0,'fixture',0,'shadow',$2)`, network, crypto.TRONTransferEvidenceSchema)
++					require.NoError(t, err)
++					event.DecoderVersion = crypto.TRONTransferEvidenceSchema
++					proofID, err := repo.SaveVerification(ctx, schemaTestProof(event))
++					require.NoError(t, err)
++					payment.VerificationID = &proofID
++					got, err = expected()
++					require.NoError(t, err)
++					require.Equal(t, event.DecoderVersion, got.DecoderVersion)
++				}
++				return
++			}
++
++			_, err = expected()
++			require.ErrorIs(t, err, pgx.ErrNoRows)
++			row, err := crypto.NewInboundChainEvent(event, &wallet, &token)
++			require.NoError(t, err)
++			stored, inserted, err := NewChainEventInboxRepo().Upsert(ctx, row)
++			require.NoError(t, err)
++			require.True(t, inserted)
++			_, err = expected()
++			require.ErrorContains(t, err, "trace identity")
++
++			traceIndex, callIndex := int64(4), int64(0)
++			event.TraceHash, event.TraceIndex, event.CallValueIndex = strings.Repeat("c", 64), &traceIndex, &callIndex
++			payload, err := json.Marshal(event)
++			require.NoError(t, err)
++			_, err = pool.Exec(ctx, `UPDATE reg_crypto_inbound_chain_events SET payload=$2::jsonb WHERE id=$1`, stored.ID, string(payload))
++			require.NoError(t, err)
++			got, err := expected()
++			require.NoError(t, err)
++			require.Equal(t, tt.wantSchema, got.DecoderVersion)
++			require.Equal(t, event.TraceHash, got.TraceHash)
++			require.Equal(t, event.TraceIndex, got.TraceIndex)
++			require.Equal(t, event.CallValueIndex, got.CallValueIndex)
++			require.Equal(t, event.EconomicsHash(), got.EconomicsHash())
++
++			_, err = pool.Exec(ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version)
++				VALUES($1,0,'fixture',0,'shadow',$2)`, network, tt.wantSchema)
++			require.NoError(t, err)
++			proof := schemaTestProof(event)
++			proof.Event.TraceHash = strings.Repeat("d", 64)
++			proofID, err := repo.SaveVerification(ctx, proof)
++			require.NoError(t, err)
++			payment.VerificationID = &proofID
++			got, err = expected()
++			require.NoError(t, err)
++			require.Equal(t, proof.DecoderVersion, got.DecoderVersion)
++			require.Equal(t, proof.Event.TraceHash, got.TraceHash)
++			require.Equal(t, proof.Event.TraceIndex, got.TraceIndex)
++			require.Equal(t, proof.Event.CallValueIndex, got.CallValueIndex)
++		})
++	}
++}
++
++func TestRouteExpectedTransferRejectsInvalidEventKind(t *testing.T) {
++	ctx, _ := amlTestDatabase(t)
++	event := schemaTestEvent(id.New(), crypto.TransferEvidenceSchemaV1)
++	for _, kind := range []crypto.EventKind{"", "other"} {
++		event.EventKind = kind
++		require.NoError(t, postgres.MustGetTxManager(ctx).RunInTransaction(ctx, func(txCtx context.Context) error {
++			matched, err := NewExpectedTransferRepo().RouteExpectedTransfer(txCtx, event)
++			require.False(t, matched)
++			require.ErrorIs(t, err, crypto.ErrInvalidEventKind)
++			return nil
++		}))
++	}
++}
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/expected_transfer.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/expected_transfer.go
+index 6ec5a7b0..583d19be 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/expected_transfer.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/expected_transfer.go
+@@ -26,6 +26,9 @@ type expectedTransferCandidate struct {
+ // RouteExpectedTransfer records handoff intent without taking wallet, balance,
+ // effect or business-document locks. Financial ownership stays with settlement.
+ func (*ExpectedTransferRepo) RouteExpectedTransfer(ctx context.Context, event crypto.BlockchainEvent) (bool, error) {
++	if !event.EventKind.Valid() {
++		return false, fmt.Errorf("%w: %q", crypto.ErrInvalidEventKind, event.EventKind)
++	}
+ 	tm := postgres.MustGetTxManager(ctx)
+ 	if tm.GetTx(ctx) == nil {
+ 		return false, apperror.NewValidation("expected transfer routing requires a transaction")
+@@ -33,7 +36,6 @@ func (*ExpectedTransferRepo) RouteExpectedTransfer(ctx context.Context, event cr
+ 	if id.IsNil(event.NetworkID) || event.TxHash == "" || event.FromAddress == "" || event.ToAddress == "" || !event.Amount.IsPositive() {
+ 		return false, nil
+ 	}
+-	event.EventKind = event.EffectiveEventKind()
+ 	q := tm.GetQuerier(ctx)
+ 	rows, err := q.Query(ctx, `SELECT expected_id,owner_type,owner_id,intent_valid FROM fn_crypto_expected_transfer_candidates($1,$2,$3,$4,$5,$6,$7) ORDER BY expected_id`, event.NetworkID, event.TxHash, event.EventKind, event.FromAddress, event.ToAddress, event.TokenContract, event.Amount)
+ 	if err != nil {
+@@ -131,7 +133,7 @@ func sameExpectedObservation(a, b crypto.BlockchainEvent, family crypto.ChainFam
+ 		}
+ 		return s
+ 	}
+-	return a.NetworkID == b.NetworkID && hash(a.TxHash) == hash(b.TxHash) && a.EffectiveEventKind() == b.EffectiveEventKind() && a.EventIndex == b.EventIndex && a.BlockNumber == b.BlockNumber && hash(a.BlockHash) == hash(b.BlockHash) && a.Amount.Equal(b.Amount) && address(a.FromAddress) == address(b.FromAddress) && address(a.ToAddress) == address(b.ToAddress) && address(a.TokenContract) == address(b.TokenContract) && a.Canonicality == b.Canonicality
++	return a.NetworkID == b.NetworkID && hash(a.TxHash) == hash(b.TxHash) && a.EventKind == b.EventKind && a.EventIndex == b.EventIndex && a.BlockNumber == b.BlockNumber && hash(a.BlockHash) == hash(b.BlockHash) && a.Amount.Equal(b.Amount) && address(a.FromAddress) == address(b.FromAddress) && address(a.ToAddress) == address(b.ToAddress) && address(a.TokenContract) == address(b.TokenContract) && a.Canonicality == b.Canonicality
+ }
+ 
+ var _ crypto.ExpectedTransferRouter = (*ExpectedTransferRepo)(nil)
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow.go
+index 77901eb0..d7721e9c 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow.go
+@@ -24,7 +24,7 @@ func NewObservedExternalOutflowRepo() *ObservedExternalOutflowRepo {
+ 
+ func (r *ObservedExternalOutflowRepo) UpsertExternalOutflow(ctx context.Context, event crypto.BlockchainEvent) (cryptoapp.DetectedExternalOutflow, error) {
+ 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+-	eventKind := event.EffectiveEventKind()
++	eventKind := event.EventKind
+ 	finalityStatus := externalOutflowFinality(event)
+ 
+ 	var chainFamily string
+@@ -158,7 +158,7 @@ func (r *ExternalOutflowIncidentRepo) UpsertExternalOutflowIncident(ctx context.
+ 	}
+ 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+ 	delta := types.ZeroRawAmount().Difference(event.Amount)
+-	eventKind := event.EffectiveEventKind()
++	eventKind := event.EventKind
+ 	var incidentID id.ID
+ 	if detected.Status == crypto.ExternalOutflowResolved {
+ 		err := q.QueryRow(ctx, `
+@@ -217,7 +217,7 @@ func (r *ExternalOutflowObservationRepo) AppendExternalOutflowObservations(ctx c
+ 	}
+ 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+ 	delta := types.ZeroRawAmount().Difference(event.Amount)
+-	eventKind := event.EffectiveEventKind()
++	eventKind := event.EventKind
+ 	if _, err := q.Exec(ctx, `
+ 		INSERT INTO reg_crypto_reconciliation_observations (
+ 			run_id,incident_id,network_id,wallet_id,token_id,kind,
+@@ -251,7 +251,7 @@ func (r *ExternalOutflowActionRepo) AppendExternalOutflowDetected(ctx context.Co
+ 		) VALUES ($1,'worker','chain-watcher','detected','','pending_review','unknown managed-wallet outflow',
+ 		          jsonb_build_object('incidentId',$2::text,'txHash',$3::text,'eventKind',$4::text,
+ 		                             'eventIndex',$5::bigint,'blockHash',$6::text))
+-	`, detected.OutflowID, incidentID, event.TxHash, event.EffectiveEventKind(), event.EventIndex, event.BlockHash)
++	`, detected.OutflowID, incidentID, event.TxHash, event.EventKind, event.EventIndex, event.BlockHash)
+ 	if err != nil {
+ 		return fmt.Errorf("record external outflow detection action: %w", err)
+ 	}
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_basis.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_basis.go
+index db016726..d90a1e82 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_basis.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_basis.go
+@@ -57,7 +57,7 @@ func validateExternalOutflowSource(ctx context.Context, run id.ID, detected cryp
+  AND o.source_address_key=CASE WHEN n.chain_family='evm' THEN lower($11) ELSE $11 END
+  AND o.destination_address_key=CASE WHEN n.chain_family='evm' THEN lower($12) ELSE $12 END
+  AND o.contract_address_key=CASE WHEN n.chain_family='evm' THEN lower($13) ELSE $13 END)`,
+-		run, detected.OutflowID, detected.NetworkID, detected.WalletID, detected.TokenID, event.TxHash, event.EffectiveEventKind(), event.EventIndex, event.Amount,
++		run, detected.OutflowID, detected.NetworkID, detected.WalletID, detected.TokenID, event.TxHash, event.EventKind, event.EventIndex, event.Amount,
+ 		detected.Status, event.FromAddress, event.ToAddress, event.TokenContract).Scan(&valid)
+ 	if err != nil {
+ 		return err
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_basis_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_basis_integration_test.go
+index acefd4eb..751d17d5 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_basis_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_basis_integration_test.go
+@@ -32,11 +32,13 @@ func newOutflowFixture110(t *testing.T, family string) outflowFixture110 {
+ 	if family == "evm" {
+ 		standard = "ERC-20"
+ 	}
+-	f.event = crypto.BlockchainEvent{NetworkID: f.network, TxHash: strings.Repeat("c", 64), EventKind: crypto.EventKindContractLog,
++	schema, err := crypto.TransferEvidenceSchemaFor(crypto.ChainFamily(family))
++	require.NoError(t, err)
++	f.event = crypto.BlockchainEvent{NetworkID: f.network, TxHash: strings.Repeat("c", 64), EventKind: crypto.EventKindContractLog, DecoderVersion: schema,
+ 		FromAddress: "source-" + f.wallet.String(), ToAddress: "external-destination", TokenContract: "asset-" + f.asset.String(),
+ 		Amount: types.MustRawAmount("42"), BlockNumber: 100, BlockHash: strings.Repeat("a", 64), Confirmations: 1, RequiredConfs: 19,
+ 		Direction: crypto.TransferDirectionOutgoing}
+-	_, err := pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,chain_family,network_identifier,native_token_symbol,native_decimals,is_active)
++	_, err = pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,chain_family,network_identifier,native_token_symbol,native_decimals,is_active)
+  VALUES($1,$1::uuid::text,'Outflow history',$2,$1::uuid::text,'N',6,FALSE)`, f.network, family)
+ 	require.NoError(t, err)
+ 	_, err = pool.Exec(ctx, `INSERT INTO cat_tokens(id,code,name,network_id,contract_address,symbol,decimal_places,token_standard)
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_integration_test.go
+index ac8a4fd6..1550b884 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_integration_test.go
+@@ -70,16 +70,18 @@ func TestExternalOutflowCreatesOneIncidentAndFailClosedHolds(t *testing.T) {
+ 		}
+ 
+ 		event := crypto.BlockchainEvent{
+-			NetworkID:     networkID,
+-			TxHash:        "outflow-tx-" + suffix,
+-			FromAddress:   fromAddress,
+-			ToAddress:     "TExternalDestination" + suffix,
+-			TokenContract: contractAddress,
+-			Amount:        types.MustRawAmount("42000000"),
+-			BlockNumber:   100,
+-			Confirmations: 1,
+-			RequiredConfs: 19,
+-			Direction:     crypto.TransferDirectionOutgoing,
++			NetworkID:      networkID,
++			TxHash:         "outflow-tx-" + suffix,
++			FromAddress:    fromAddress,
++			ToAddress:      "TExternalDestination" + suffix,
++			TokenContract:  contractAddress,
++			EventKind:      crypto.EventKindContractLog,
++			DecoderVersion: crypto.TRONTransferEvidenceSchema,
++			Amount:         types.MustRawAmount("42000000"),
++			BlockNumber:    100,
++			Confirmations:  1,
++			RequiredConfs:  19,
++			Direction:      crypto.TransferDirectionOutgoing,
+ 		}
+ 		recorder := newIntegrationExternalOutflowRecorder(txm)
+ 		if err := recorder.RecordExternalOutflow(txCtx, event); err != nil {
+@@ -161,7 +163,7 @@ func TestConcurrentExternalOutflowWorkflowCreatesOneAdjustmentAndSelectiveResolu
+ 			}
+ 			event := crypto.BlockchainEvent{
+ 				NetworkID: networkID, TxHash: id.Compact(networkID) + id.Compact(networkID),
+-				EventKind: crypto.EventKindContractLog, EventIndex: 7,
++				EventKind: crypto.EventKindContractLog, EventIndex: 7, DecoderVersion: crypto.TRONTransferEvidenceSchema,
+ 				FromAddress: fromAddress, ToAddress: "TConcurrentOutflowDestination" + suffix,
+ 				TokenContract: contractAddress, Amount: types.MustRawAmount("42000000"),
+ 				BlockNumber: 100, BlockHash: strings.Repeat("b", 64),
+@@ -169,7 +171,7 @@ func TestConcurrentExternalOutflowWorkflowCreatesOneAdjustmentAndSelectiveResolu
+ 				Direction: crypto.TransferDirectionOutgoing,
+ 			}
+ 			if internalV2 {
+-				event.EventKind, event.DecoderVersion, event.TraceHash = crypto.EventKindInternalValue, 2, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
++				event.EventKind, event.TraceHash = crypto.EventKindInternalValue, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ 				index, rawIndex := int64(0), int64(9)
+ 				event.CallValueIndex, event.TraceIndex = &index, &rawIndex
+ 			}
+@@ -211,7 +213,6 @@ func TestConcurrentExternalOutflowWorkflowCreatesOneAdjustmentAndSelectiveResolu
+ 				{ProviderID: "one", TrustGroup: "one", LatestProviderID: "one", Digest: "canonical", SourceDigest: "fixture", DecoderVersion: 2, HeadHeight: 119, HeadHash: strings.Repeat("c", 64)},
+ 				{ProviderID: "two", TrustGroup: "two", LatestProviderID: "two", Digest: "canonical", SourceDigest: "fixture", DecoderVersion: 2, HeadHeight: 119, HeadHash: strings.Repeat("c", 64)},
+ 			}}
+-			proof.Event.DecoderVersion = 2
+ 			proof.Event.Canonicality = crypto.CanonicalityCanonical
+ 			proof.Event.Finality = crypto.FinalitySolidified
+ 			require.NoError(t, proof.BindTRONAccountingIdentity())
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/inbox_wallet_funding_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/inbox_wallet_funding_integration_test.go
+index 91c75abd..87d25c04 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/inbox_wallet_funding_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/inbox_wallet_funding_integration_test.go
+@@ -29,8 +29,10 @@ func TestReceiptCandidatesRetireTransfersRecognizedAsWalletFunding(t *testing.T)
+ 		funded, plain := "0xFUNDED"+id.Compact(id.New()), "0xplain"+id.Compact(id.New())
+ 		insert := func(tx string) id.ID {
+ 			var row id.ID
+-			require.NoError(t, q.QueryRow(ctx, `INSERT INTO reg_crypto_inbound_chain_events(network_id,tx_hash,event_kind,event_index,to_address,amount,block_timestamp,wallet_id,token_id,match_status,match_reason,created_at)
+- VALUES($1,$2,'native_value',0,'hot',500,NOW(),$3,$4,'unmatched','no_allocation',NOW()-interval '1 hour') RETURNING id`, f.Network, tx, f.Hot, f.Native).Scan(&row))
++			require.NoError(t, q.QueryRow(ctx, `INSERT INTO reg_crypto_inbound_chain_events(network_id,tx_hash,event_kind,event_index,to_address,amount,block_timestamp,wallet_id,token_id,match_status,match_reason,created_at,payload)
++ VALUES($1,$2,'native_value',0,'hot',500,NOW(),$3,$4,'unmatched','no_allocation',NOW()-interval '1 hour',
++  jsonb_build_object('networkId',$1::uuid,'txHash',$2::text,'eventKind','native_value','decoderVersion',$5::integer,'toAddress','hot','amount','500'))
++ RETURNING id`, f.Network, tx, f.Hot, f.Native, crypto.TRONTransferEvidenceSchema).Scan(&row))
+ 			return row
+ 		}
+ 		fundedRow, plainRow := insert(funded), insert(plain)
+@@ -70,8 +72,10 @@ func TestInFlightInboundCountsOnlyUnrecognizedTransfers(t *testing.T) {
+ 			if receipt {
+ 				receiptID = id.New()
+ 			}
+-			_, err := q.Exec(ctx, `INSERT INTO reg_crypto_inbound_chain_events(network_id,tx_hash,event_kind,event_index,to_address,amount,block_timestamp,wallet_id,token_id,match_status,canonicality,receipt_id)
+- VALUES($1,$2,'native_value',0,'hot',$3,NOW(),$4,$5,$6,$7,$8)`, f.Network, "tx"+id.Compact(id.New()), amount, f.Hot, f.Native, status, canonicality, receiptID)
++			_, err := q.Exec(ctx, `INSERT INTO reg_crypto_inbound_chain_events(network_id,tx_hash,event_kind,event_index,to_address,amount,block_timestamp,wallet_id,token_id,match_status,canonicality,receipt_id,payload)
++ VALUES($1,$2,'native_value',0,'hot',$3,NOW(),$4,$5,$6,$7,$8,
++  jsonb_build_object('networkId',$1::uuid,'txHash',$2::text,'eventKind','native_value','decoderVersion',$9::integer,'toAddress','hot','amount',$3::numeric::text))`,
++				f.Network, "tx"+id.Compact(id.New()), amount, f.Hot, f.Native, status, canonicality, receiptID, crypto.TRONTransferEvidenceSchema)
+ 			require.NoError(t, err)
+ 		}
+ 		insert(100, "unmatched", "canonical", false) // awaiting receipt
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/incoming_accounting_locks.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/incoming_accounting_locks.go
+index bbfb9b44..6ad0ab4d 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/incoming_accounting_locks.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/incoming_accounting_locks.go
+@@ -97,7 +97,7 @@ func (*BlockIngestionRepo) LockIncomingEvent(ctx context.Context, event crypto.B
+ 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+ 	var payment, wallet, asset id.ID
+ 	err := q.QueryRow(ctx, `SELECT id,wallet_id,token_id FROM doc_crypto_payments
+-		WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4`, event.NetworkID, event.TxHash, event.EffectiveEventKind(), event.EventIndex).
++		WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4`, event.NetworkID, event.TxHash, event.EventKind, event.EventIndex).
+ 		Scan(&payment, &wallet, &asset)
+ 	if err == nil {
+ 		if err := postgres.NewDocLocker().LockDocument(ctx, "CryptoPayment", payment); err != nil {
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/receipttest/receipttest.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/receipttest/receipttest.go
+index 4644bd76..1f288628 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/receipttest/receipttest.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/receipttest/receipttest.go
+@@ -94,9 +94,10 @@ func Record(t testing.TB, ctx context.Context, deps Deps, transfer Transfer) (re
+ 		{ProviderID: "one", LatestProviderID: "one", TrustGroup: "one", Digest: "receipt", HeadHeight: event.BlockNumber + 119, HeadHash: "head"},
+ 		{ProviderID: "two", LatestProviderID: "two", TrustGroup: "two", Digest: "receipt", HeadHeight: event.BlockNumber + 119, HeadHash: "head"},
+ 	}
+-	if decoder == crypto.TRONTransferEvidenceSchema {
+-		for i := range sources {
+-			sources[i].DecoderVersion, sources[i].SourceDigest = decoder, "receipt"
++	for i := range sources {
++		sources[i].DecoderVersion = decoder
++		if decoder == crypto.TRONTransferEvidenceSchema {
++			sources[i].SourceDigest = "receipt"
+ 		}
+ 	}
+ 	proofID, err = deps.Proofs.SaveVerification(ctx, crypto.TransferVerification{
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/sweep_aml_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/sweep_aml_integration_test.go
+index 26d80fde..050d00d6 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/sweep_aml_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/sweep_aml_integration_test.go
+@@ -46,8 +46,6 @@ func TestSweepV2AMLUsesExactLineReceiptBeforeWholeBatchFinishes(t *testing.T) {
+ 	_, err = f.pool.Exec(f.ctx, `INSERT INTO reg_crypto_fee_reservations(network_id,payer_wallet_id,native_token_id,operation_token_id,reserved_principal_minor,basis_type,basis_id,purpose,attempt,strategy,max_fee_minor,tx_hash,status)
+ 		VALUES($1,$2,$3,$4,0,'CryptoSweepAttempt',$5,'sweep',1,'native_burn',1,$6,'broadcast')`, request.NetworkID, request.SourceWalletID, native, request.TokenID, request.SweepAttemptID, hash)
+ 	require.NoError(t, err)
+-	_, err = f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version) VALUES($1,1,'checkpoint',1,'paused',2)`, request.NetworkID)
+-	require.NoError(t, err)
+ 	proof := f.proof(auth.DestinationAddress, hash, 1)
+ 	proof.Event.FromAddress, proof.Event.Amount, proof.Event.Direction = auth.SourceAddress, request.Amount, crypto.TransferDirectionInternal
+ 	proof.DecoderVersion, proof.Event.DecoderVersion = 2, 2
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/withdrawal_aml_recognition_integration_test.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/withdrawal_aml_recognition_integration_test.go
+index 6fdb1725..92b62b33 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/withdrawal_aml_recognition_integration_test.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/withdrawal_aml_recognition_integration_test.go
+@@ -123,8 +123,6 @@ func TestWithdrawalV2AMLPartialSuccessAndRevertPreserveExactPrincipal(t *testing
+ 	native := id.New()
+ 	_, err = f.pool.Exec(f.ctx, `INSERT INTO cat_tokens(id,code,name,network_id,symbol,decimal_places,token_standard) VALUES($1,$1::uuid::text,'Native',$2,'TRX',6,'native')`, native, f.input.Request.NetworkID)
+ 	require.NoError(t, err)
+-	_, err = f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version) VALUES($1,0,'checkpoint',0,'paused',2)`, f.input.Request.NetworkID)
+-	require.NoError(t, err)
+ 	settleRiskLineV2(t, f, intent, intent.SourceLines[0], native, true, func() {
+ 		// A later risk change stops new dispatch, but cannot erase an already
+ 		// accepted signed transfer whose final proof is now available.
+@@ -156,8 +154,6 @@ func TestWithdrawalV2AMLCancellationPreservesCompletedPrincipal(t *testing.T) {
+ 	native := id.New()
+ 	_, err = f.pool.Exec(f.ctx, `INSERT INTO cat_tokens(id,code,name,network_id,symbol,decimal_places,token_standard) VALUES($1,$1::uuid::text,'Native',$2,'TRX',6,'native')`, native, f.input.Request.NetworkID)
+ 	require.NoError(t, err)
+-	_, err = f.pool.Exec(f.ctx, `INSERT INTO sys_crypto_block_ingestion(network_id,start_height,start_hash,start_timestamp,mode,decoder_version) VALUES($1,0,'checkpoint',0,'paused',2)`, f.input.Request.NetworkID)
+-	require.NoError(t, err)
+ 	settleRiskLineV2(t, f, intent, intent.SourceLines[0], native, true, nil)
+ 	var refunded types.RawAmount
+ 	err = postgres.MustGetTxManager(f.ctx).RunInTransaction(f.ctx, func(ctx context.Context) error {
+diff --git a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/worker_status.go b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/worker_status.go
+index 82750056..6cffb27c 100644
+--- a/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/worker_status.go
++++ b/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/worker_status.go
+@@ -64,6 +64,10 @@ func (r *WorkerRuntimeRepo) ListFinalAMLInternalTransfers(ctx context.Context) (
+ 			rows.Close()
+ 			return nil, err
+ 		}
++		if err := event.ValidateEvidenceForm(); err != nil {
++			rows.Close()
++			return nil, err
++		}
+ 		events = append(events, event)
+ 	}
+ 	err = rows.Err()
+diff --git a/internal/core/json/compat_v1.go b/internal/core/json/compat_v1.go
+index aef6b712..47a0052b 100644
+--- a/internal/core/json/compat_v1.go
++++ b/internal/core/json/compat_v1.go
+@@ -9,7 +9,7 @@ import (
+ 	jsonv1 "encoding/json"
+ )
+ 
+-// CanonicalizeLegacyV1 reproduces encoding/json v1's historical canonical
++// CanonicalizeLegacyV1 reproduces the encoding/json v1 canonical
+ // representation used by schema-version-1 unsigned transaction fingerprints.
+ // It intentionally accepts duplicate names and invalid UTF-8 exactly as v1
+ // did. Do not use it to define a new protocol.
+@@ -32,7 +32,7 @@ func CanonicalizeLegacyV1(in []byte) ([]byte, error) {
+ 	return out, nil
+ }
+ 
+-// MarshalLegacyV1NoHTMLEscape reproduces the historical iTRX HMAC body:
++// MarshalLegacyV1NoHTMLEscape reproduces the external provider request body used for HMAC. It uses
+ // encoding/json v1 semantics, sorted object names, preserved number literals,
+ // nil maps/slices as null, and Encoder.SetEscapeHTML(false). U+2028 and U+2029
+ // remain escaped, as required by the v1 encoder contract.
+diff --git a/internal/core/json/json_test.go b/internal/core/json/json_test.go
+index 81b7e0f7..fd2afb3f 100644
+--- a/internal/core/json/json_test.go
++++ b/internal/core/json/json_test.go
+@@ -163,7 +163,7 @@ func TestDecoderUseNumberAndDisallowUnknown(t *testing.T) {
+ 	require.Error(t, strict.Decode(&decoded))
+ }
+ 
+-func TestMarshalLegacyV1NoHTMLEscapeMatchesHistoricalITRXBody(t *testing.T) {
++func TestMarshalLegacyV1NoHTMLEscapeMatchesExternalProviderHMACBody(t *testing.T) {
+ 	t.Parallel()
+ 	type body struct {
+ 		Energy int    `json:"energy_amount"`
+diff --git a/pkg/sdk/json/json.go b/pkg/sdk/json/json.go
+index d62e8bcc..bc3b0b7f 100644
+--- a/pkg/sdk/json/json.go
++++ b/pkg/sdk/json/json.go
+@@ -14,7 +14,7 @@ type (
+ 	RawMessage = core.RawMessage
+ )
+ 
+-// CanonicalizeLegacyV1 reproduces encoding/json v1's historical canonical
++// CanonicalizeLegacyV1 reproduces the encoding/json v1 canonical
+ // representation used by schema-version-1 unsigned transaction fingerprints.
+ // It intentionally accepts duplicate names and invalid UTF-8 exactly as v1
+ // did. Do not use it to define a new protocol.
+@@ -32,7 +32,7 @@ func MarshalIndent(v any, prefix, indent string) ([]byte, error) {
+ 	return core.MarshalIndent(v, prefix, indent)
+ }
+ 
+-// MarshalLegacyV1NoHTMLEscape reproduces the historical iTRX HMAC body:
++// MarshalLegacyV1NoHTMLEscape reproduces the external provider request body used for HMAC. It uses
+ // encoding/json v1 semantics, sorted object names, preserved number literals,
+ // nil maps/slices as null, and Encoder.SetEscapeHTML(false). U+2028 and U+2029
+ // remain escaped, as required by the v1 encoder contract.

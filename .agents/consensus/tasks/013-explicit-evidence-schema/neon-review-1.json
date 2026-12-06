@@ -1,0 +1,63 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "10",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/worker_status.go:67-70",
+      "fix": "Добавить интеграционный тест (в evidence_schema_integration_test.go или отдельном тесте AML worker repo), проверяющий отклонение наблюдения с decoderVersion=0 (ErrDecoderVersionConflict) и чтение валидной записи в ListFinalAMLInternalTransfers.",
+      "id": "N1",
+      "remark": "Все 4 изменённые строки в WorkerRuntimeRepo.ListFinalAMLInternalTransfers не покрыты тестами (coverage-r1.txt): у метода вообще нет тестов в репозитории. Спецификация (§3) потребовала ValidateEvidenceForm() после json.Unmarshal, но критерий 10 назвал тесты только для RebuildBlockchainEvent и chain_observation.go.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "7",
+      "category": "correctness",
+      "cause": "spec_gap",
+      "file": "internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo/block_ingestion.go:329-352",
+      "fix": "После event.DecoderVersion = version вызвать event.ValidateEvidenceForm(), а после RebuildBlockchainEvent(row) сверить inboxEvent.DecoderVersion == version && inboxEvent.EventKind == event.EventKind; в TestEvidenceSchemaExpectedTransferCarriesFamilySchema добавить подслучай с битым inbox payload (decoderVersion=0), покрыв строки 342-343.",
+      "id": "N2",
+      "remark": "В ветке ExpectedAccountingTransfer без VerificationID после присвоения event.DecoderVersion = version не вызывается event.ValidateEvidenceForm(), а у inboxEvent не сверяются DecoderVersion и EventKind с version и event.EventKind. В штатных путях это прикрыто CHECK на event_kind и проверкой на входе верификаторов, но authorizeOutcomeWithRecovery вызывает expected.EconomicsHash() напрямую без верификатора; при повреждённом базисе (evm, internal_value) метод сделает лишний запрос в inbox и вернёт pgx.ErrNoRows вместо ErrDecoderVersionConflict (по аналогии с SAP CHECK_DOCUMENT / 1С ОбработкаПроверкиЗаполнения инвариант формы стоит проверять до вторичного чтения регистра).",
+      "severity": "minor"
+    },
+    {
+      "category": "correctness",
+      "cause": "pre_existing",
+      "file": "internal/configuration/crypto/infrastructure/crypto_worker/chain_observation.go:159",
+      "fix": "Завести отдельную задачу: синхронизировать chain_observation.go:159 и CHECK в db/configuration/crypto/00001_crypto_core.sql:1756 (добавить 'chain_observation_needs_review' во владеющую миграцию до релиза) и добавить тест эскалации на 8-й попытке.",
+      "id": "N3",
+      "remark": "Подтверждён предсуществующий дефект из отступления Sol: на 8-й неудачной попытке processClaimedChainObservation переводит наблюдение в needs_review и в той же транзакции вызывает holds.Acquire с Reason: \"chain_observation_needs_review\", что нарушает CHECK в reg_crypto_network_holds (db/configuration/crypto/00001_crypto_core.sql:1756: допускаются только deep_reorg, posted_payment_reorg, nonce_divergence, external_outflow, manual). Транзакция откатывается вместе со статусом needs_review, и повреждённое наблюдение (включая payload со схемой 0) бесконечно повторяется после истечения lease вместо постановки в dead-letter с hold сети (ср. очередь заданий БСП / SAP SMQ2 qRFC). Вне рамок 013.",
+      "severity": "minor"
+    },
+    {
+      "category": "performance",
+      "cause": "executor_error",
+      "file": "internal/configuration/crypto/infrastructure/crypto_worker/network_catalog_integration_test.go:20-31",
+      "fix": "Создавать одну изолированную БД custodyTestDatabase(t) на уровне TestProcessorNetworkCatalogLoadsEveryAsset (до вложенных циклов), сохранив откатываемую транзакцию внутри каждого подтеста.",
+      "id": "N4",
+      "remark": "Перевод withNetworkCatalog на custodyTestDatabase(t) корректно устраняет утечку между пакетами (ранее block_ingestion_integration_test.go оставлял TRON-сеть без native token в общей БД) без ослабления проверок. Но TestProcessorNetworkCatalogLoadsEveryAsset (:83-92) вызывает withNetworkCatalog внутри 8 подтестов, каждый раз создавая, мигрируя и удаляя отдельную БД (7.08s в integration-r1.log), хотя каждый подтест и так выполняется в откатываемой транзакции.",
+      "severity": "minor"
+    },
+    {
+      "category": "tests",
+      "cause": "tooling_gap",
+      "file": ".agents/consensus/tasks/013-explicit-evidence-schema/integration",
+      "fix": "В шаблоне спецификации или раннере gates при изменении файлов db/** автоматически включать пакет ./internal/infrastructure/storage/postgres/migration в прогон integration.",
+      "id": "N5",
+      "remark": "Задача правит db/configuration/crypto/00001_crypto_core.sql (CHECK на reg_crypto_chain_observations.event_kind), и §6 спецификации требует проверку Up → Down → Up на свежей базе, но в файле integration указаны только пакеты крипто — в gates-r1.log и integration-r1.log нет TestRunAllFreshCryptoLifecycleSchema (Sol запускал его отдельно; Down-миграция делает DROP TABLE reg_crypto_chain_observations на строке 2821, риск регрессии минимален).",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "1",
+      "category": "docs",
+      "cause": "executor_error",
+      "file": ".agents/consensus/tasks/013-explicit-evidence-schema/sol-r1.md:54-55",
+      "fix": "В следующих отчётах прикладывать фактический вывод требуемых команд; при следующем редактировании transfer_evidence_test.go убрать пустую строку между импортами pkg/sdk/json и pkg/sdk/types (GLOBAL.md §2).",
+      "id": "N6",
+      "remark": "Критерий 1 (spec.md:135) и таблица outbox (spec.md:103) просили приложить вывод команд git grep в отчёт; в sol-r1.md дана только сводка («0 совпадений», «17 вызовов»). Обе проверки перепроверены независимо — чисто. Попутно: в internal/configuration/crypto/domain/crypto/transfer_evidence_test.go:12 лишняя пустая строка внутри 3-й группы импортов.",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Одобрено (approve): блокеры и major-замечания отсутствуют. Все 13 критериев приёмки проверены по исходным тестам и логам gates-r1.log / integration-r1.log — вакуумных проверок нет. Production-пути без явных DecoderVersion и EventKind закрыты (EffectiveEvidenceSchema/EffectiveEventKind удалены, 0 вхождений по git grep; все 17 вызовов Publish/EnqueueOutbox не сериализуют BlockchainEvent; буфер Scan в custody_loss_recognition.go:50 не попадает в верификаторы/EconomicsHash/ValidateEvent). ExpectedAccountingTransfer корректно восстанавливает схему через TransferEvidenceSchemaFor и все три поля трассы TRON internal_value из inbox; expectedInboxTransfer через RebuildBlockchainEvent сохраняет трассу и схему (из receiptProofDriver даже удалён старый обходной override). saveVerification оставляет первый запрос FOR SHARE неизменным и только при pgx.ErrNoRows читает chain_family обычным MVCC SELECT без новых блокировок, точно обрабатывая evm/tron/ton/отсутствующую сеть. Перевод фикстур AML (удалён saveTRONAccountingProof с отключением триггеров) и изоляция block_ingestion / network_catalog / processor тестов не ослабляют сценарии. Документация и платформенные комментарии JSON (без iTRX) соответствуют спецификации. Зафиксированы 5 minor (покрытие ListFinalAMLInternalTransfers, defensive ValidateEvidenceForm в ExpectedAccountingTransfer, предсуществующий дефект CHECK для chain_observation_needs_review, 8 БД подряд в TestProcessorNetworkCatalogLoadsEveryAsset, отсутствие migration-теста в файле integration) и 1 nit.",
+  "verdict": "approve"
+}
