@@ -1,0 +1,235 @@
+diff --git a/cmd/crypto-ingestion-monitor/main.go b/cmd/crypto-ingestion-monitor/main.go
+index 87756ff8..d4e16ad0 100644
+--- a/cmd/crypto-ingestion-monitor/main.go
++++ b/cmd/crypto-ingestion-monitor/main.go
+@@ -33,7 +33,8 @@ func main() {
+ 
+ func run() error {
+ 	tenantID := os.Getenv("TENANT_ID")
+-	if _, err := id.Parse(tenantID); err != nil {
++	tenantUUID, err := id.Parse(tenantID)
++	if err != nil {
+ 		return fmt.Errorf("valid TENANT_ID is required")
+ 	}
+ 	dsn, err := secretfile.Get("DATABASE_URL", "")
+@@ -103,11 +104,13 @@ func run() error {
+ 	}
+ 	runtime := ingestionmonitor.Runtime{Observer: observer, History: history, Deliver: crypto_repo.DeliverIngestionAlert, Policy: policy, Interval: interval, SampleTimeout: sampleTimeout, Address: address, Metrics: crypto_worker.NewIngestionMonitorMetrics()}
+ 	logger.Info(ctx, "ingestion monitor started", "version", Version, "build_time", BuildTime, "interval_seconds", interval.Seconds())
+-	return runtime.Run(monitorContext(ctx, tenantID))
++	return runtime.Run(monitorContext(ctx, tenantUUID))
+ }
+ 
+-func monitorContext(ctx context.Context, tenantID string) context.Context {
+-	return tenant.WithTenant(ctx, &tenant.Tenant{ID: tenantID})
++// monitorContext binds the tenant in the canonical UUID form the worker uses,
++// so RPC admission scopes get the same prefix whatever form TENANT_ID takes.
++func monitorContext(ctx context.Context, tenantID id.ID) context.Context {
++	return tenant.WithTenant(ctx, &tenant.Tenant{ID: tenantID.String()})
+ }
+ 
+ func durationEnv(name string, fallback, min, max time.Duration) (time.Duration, error) {
+diff --git a/cmd/crypto-ingestion-monitor/main_test.go b/cmd/crypto-ingestion-monitor/main_test.go
+index 5806de6d..14a544a6 100644
+--- a/cmd/crypto-ingestion-monitor/main_test.go
++++ b/cmd/crypto-ingestion-monitor/main_test.go
+@@ -1,18 +1,29 @@
+ package main
+ 
+ import (
+-	"os"
++	"strings"
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/require"
+ 
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+ )
+ 
++// The worker binds tenant IDs in canonical form; RPC admission scopes start
++// with the bound ID, so the monitor must bind the same form whatever form
++// TENANT_ID takes.
+ func TestMonitorContextCarriesTenantID(t *testing.T) {
+-	const tenantID = "7df823db-78c7-4a57-9179-83176b676649"
+-	t.Setenv("TENANT_ID", tenantID)
+-
+-	ctx := monitorContext(t.Context(), os.Getenv("TENANT_ID"))
+-	require.Equal(t, tenantID, tenant.GetTenantID(ctx))
++	const canonical = "7df823db-78c7-4a57-9179-83176b676649"
++	for _, given := range []string{
++		canonical,
++		strings.ToUpper(canonical),
++		strings.ReplaceAll(canonical, "-", ""),
++	} {
++		t.Run(given, func(t *testing.T) {
++			parsed, err := id.Parse(given)
++			require.NoError(t, err)
++			require.Equal(t, canonical, tenant.GetTenantID(monitorContext(t.Context(), parsed)))
++		})
++	}
+ }
+diff --git a/cmd/public-test-bootstrap/db.go b/cmd/public-test-bootstrap/db.go
+index 821f1af7..8515163c 100644
+--- a/cmd/public-test-bootstrap/db.go
++++ b/cmd/public-test-bootstrap/db.go
+@@ -61,9 +61,11 @@ func runConfigureDB(args []string) error {
+ 	defer closeDB()
+ 
+ 	// Wallet watch registration requires read committed for its per-network
+-	// advisory locks. Keep the session's statement timeout.
++	// advisory locks. Keep the session's statement timeout and access mode:
++	// a read-only session refuses the writes.
+ 	options := postgres.DefaultTxOptions()
+ 	options.IsolationLevel = pgx.ReadCommitted
++	options.AccessMode = ""
+ 	options.StatementTimeout = 0
+ 	txm := postgres.MustGetTxManager(ctx)
+ 	keepOtherFamilies := len(walletSets) > 1
+diff --git a/cmd/public-test-bootstrap/db_integration_test.go b/cmd/public-test-bootstrap/db_integration_test.go
+index bcbf991c..2d2baa5e 100644
+--- a/cmd/public-test-bootstrap/db_integration_test.go
++++ b/cmd/public-test-bootstrap/db_integration_test.go
+@@ -10,6 +10,7 @@ import (
+ 	"testing"
+ 
+ 	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/pgconn"
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content"
+@@ -65,7 +66,8 @@ func TestConfigureDBWritesAllNetworksAtomically(t *testing.T) {
+ 	params.Set("statement_timeout", "7s")
+ 	params.Set("default_transaction_isolation", "serializable")
+ 	dsn.RawQuery = params.Encode()
+-	require.NoError(t, os.WriteFile(filepath.Join(stateDir, secretDirName, "tenant_database_url"), []byte(dsn.String()), 0600))
++	dsnFile := filepath.Join(stateDir, secretDirName, "tenant_database_url")
++	require.NoError(t, os.WriteFile(dsnFile, []byte(dsn.String()), 0600))
+ 	tenantID := id.New().String()
+ 	for _, tt := range []struct {
+ 		file    string
+@@ -113,6 +115,23 @@ func TestConfigureDBWritesAllNetworksAtomically(t *testing.T) {
+ 	}
+ 
+ 	args := []string{"--state-dir", stateDir}
++	t.Run("read-only session refuses the writes", func(t *testing.T) {
++		before := state(t, "TRON-NILE", "USDT-TRC20")
++		readOnly := *dsn
++		readOnlyParams := readOnly.Query()
++		readOnlyParams.Set("default_transaction_read_only", "on")
++		readOnly.RawQuery = readOnlyParams.Encode()
++		require.NoError(t, os.WriteFile(dsnFile, []byte(readOnly.String()), 0600))
++		t.Cleanup(func() { require.NoError(t, os.WriteFile(dsnFile, []byte(dsn.String()), 0600)) })
++		err := runConfigureDB(args)
++		var pgErr *pgconn.PgError
++		require.ErrorAs(t, err, &pgErr)
++		require.Equal(t, "25006", pgErr.Code)
++		require.Equal(t, before, state(t, "TRON-NILE", "USDT-TRC20"))
++		var writes int
++		require.NoError(t, db.QueryRow(ctx, "SELECT count(*) FROM test_sweep_updates").Scan(&writes))
++		require.Zero(t, writes)
++	})
+ 	t.Run("rollback when Sepolia catalog lookup fails", func(t *testing.T) {
+ 		before := state(t, "TRON-NILE", "USDT-TRC20")
+ 		_, err := db.Exec(ctx, "UPDATE cat_tokens SET is_active = FALSE WHERE code = 'PYUSD-SEPOLIA'")
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 34ec8817..2a35bb0d 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -13,7 +13,10 @@
+ - `configuration.None` возвращает пустую конфигурацию платформы.
+ - `configuration.MigrationOptions` собирает параметры миграции приложения.
+ - `migration.RunAll` применяет миграции tenant-базы и возвращает вывод.
+-- `aml-*` и `integration-config` задают лимит пула в 4 соединения. Этот лимит имеет приоритет над `pool_max_conns` в DSN.
++- Команды `aml-*`, `integration-config` и `public-test-bootstrap configure-db` подключаются через `ConnectTenant` с настройками пула платформы, как сервер. Параметры DSN `pool_max_conns`, `pool_max_conn_lifetime`, `pool_max_conn_idle_time`, `pool_health_check_period` и `application_name` на них больше не действуют:
++  - лимит соединений: 4 у `aml-*` и `integration-config`, 2 у `configure-db`;
++  - соединение живёт час и закрывается после 30 минут простоя, проверка — раз в минуту;
++  - имя в `pg_stat_activity` — `metapus`.
+ 
+ ## 4.0.0 — 2026-12-04
+ 
+diff --git a/internal/infrastructure/storage/postgres/connect_tenant.go b/internal/infrastructure/storage/postgres/connect_tenant.go
+index 6a2685db..cefcc2c7 100644
+--- a/internal/infrastructure/storage/postgres/connect_tenant.go
++++ b/internal/infrastructure/storage/postgres/connect_tenant.go
+@@ -23,6 +23,11 @@ const _tenantConnectTimeout = 10 * time.Second
+ // ConnectTenant opens a tenant database by DSN and binds its pool and transaction
+ // manager to a child of ctx. Call close when the command finishes.
+ func ConnectTenant(ctx context.Context, dsn string, maxConns int32) (context.Context, func(), error) {
++	return connectTenant(ctx, dsn, maxConns, _tenantConnectTimeout)
++}
++
++// connectTenant is ConnectTenant with its connection budget as a parameter.
++func connectTenant(ctx context.Context, dsn string, maxConns int32, connectTimeout time.Duration) (context.Context, func(), error) {
+ 	if maxConns < 1 {
+ 		return nil, nil, errors.New("tenant database pool requires at least one connection")
+ 	}
+@@ -36,7 +41,7 @@ func ConnectTenant(ctx context.Context, dsn string, maxConns int32) (context.Con
+ 	cfg := DefaultPoolConfig(dsn)
+ 	cfg.MaxConns = maxConns
+ 	cfg.MinConns = 0
+-	connectCtx, cancel := context.WithTimeout(ctx, _tenantConnectTimeout)
++	connectCtx, cancel := context.WithTimeout(ctx, connectTimeout)
+ 	defer cancel()
+ 	pool, err := NewPool(connectCtx, cfg)
+ 	if err != nil {
+diff --git a/internal/infrastructure/storage/postgres/connect_tenant_export_test.go b/internal/infrastructure/storage/postgres/connect_tenant_export_test.go
+new file mode 100644
+index 00000000..58ed7b82
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/connect_tenant_export_test.go
+@@ -0,0 +1,4 @@
++package postgres
++
++// ConnectTenantWithin lets tests shorten the connection budget.
++var ConnectTenantWithin = connectTenant
+diff --git a/internal/infrastructure/storage/postgres/connect_tenant_integration_test.go b/internal/infrastructure/storage/postgres/connect_tenant_integration_test.go
+index 7128b81b..4c1fee84 100644
+--- a/internal/infrastructure/storage/postgres/connect_tenant_integration_test.go
++++ b/internal/infrastructure/storage/postgres/connect_tenant_integration_test.go
+@@ -202,3 +202,45 @@ func TestConnectTenantRejectsBadInput(t *testing.T) {
+ 		}))
+ 	})
+ }
++
++// A server that accepts the connection and never answers is given up on when
++// the connection budget ends, not when the caller's context does, and the
++// accepted connection is closed.
++func TestConnectTenantGivesUpWithinItsBudget(t *testing.T) {
++	listener, err := net.Listen("tcp4", "127.0.0.1:0")
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = listener.Close() })
++	released := make(chan error, 1)
++	go func() {
++		conn, err := listener.Accept()
++		if err != nil {
++			released <- err
++			return
++		}
++		defer func() { _ = conn.Close() }()
++		buf := make([]byte, 1024)
++		for {
++			if _, err := conn.Read(buf); err != nil {
++				released <- err
++				return
++			}
++		}
++	}()
++
++	parent, cancel := context.WithTimeout(t.Context(), time.Minute)
++	defer cancel()
++	dsn := "postgres://silent_user:silent_password@" + listener.Addr().String() + "/silent_database?sslmode=disable"
++	started := time.Now()
++	bound, closeDB, err := postgres.ConnectTenantWithin(parent, dsn, 2, 300*time.Millisecond)
++	require.ErrorIs(t, err, postgres.ErrTenantDatabaseUnavailable)
++	require.Nil(t, bound)
++	require.Nil(t, closeDB)
++	require.Less(t, time.Since(started), 10*time.Second)
++	require.NoError(t, parent.Err())
++	select {
++	case err := <-released:
++		require.Error(t, err)
++	case <-time.After(10 * time.Second):
++		t.Fatal("the accepted connection was not closed")
++	}
++}

@@ -1,0 +1,47 @@
+{
+  "verdict": "rework",
+  "summary": "Матрица Sol подтверждает критерии 1, 4–7, привязку и отмену рабочего контекста по критерию 2, а также классификацию ошибок без утечки DSN по критерию 3. Все три интеграционных прогона есть в журнале. Из проектных замечаний частично открыты N3, N4 и N10. Главная регрессия — `configure-db` может записать данные при сессионном `default_transaction_read_only=on`. Выводы получены чтением кода, исходников pgx и журналов. Новых прогонов я не запускал.",
+  "remarks": [
+    {
+      "id": "N1",
+      "severity": "major",
+      "category": "correctness",
+      "cause": "spec_gap",
+      "file": "cmd/public-test-bootstrap/db.go:65",
+      "remark": "До изменения `BeginTx` задавал только `ReadCommitted` и наследовал режим доступа сессии. Теперь `DefaultTxOptions()` добавляет явный `READ WRITE`. На обычном primary с `default_transaction_read_only=on` и правами записи команда может изменить кошельки и политики. Тест двух сетей доказывает общий коммит, откат, изоляцию и таймаут, но пропускает режим доступа.",
+      "fix": "Оставить `AccessMode` пустым для `configure-db`. Добавить в `TestConfigureDBWritesAllNetworksAtomically` запуск с `default_transaction_read_only=on` и проверить ошибку PostgreSQL `25006` и сохранение исходного состояния сетей.",
+      "acceptance_criterion": "9 и 10 — прежняя семантика транзакции `configure-db`."
+    },
+    {
+      "id": "N2",
+      "severity": "major",
+      "category": "correctness",
+      "cause": "spec_gap",
+      "file": "cmd/crypto-ingestion-monitor/main.go:106",
+      "remark": "`id.Parse` принимает UUID в верхнем регистре и без дефисов, но `run` отбрасывает результат разбора. Исходная строка доходит через `Runtime.sample`, `IngestionObserver.Read` и `Builder.Build` до `LoadRPCNetwork`, где дословно входит в `AdmissionScope`. Для одного UUID монитор и воркер из метабазы получают разные префиксы. Тест использует только каноническую строку.",
+      "fix": "Передать в `monitorContext` разобранный UUID и использовать его `String()` для привязки. В DB-режиме проверить на неканонической записи UUID оба ключа — отдельного эндпоинта и интеграционного пула. Для этого исправления достаточно поменять идентичность в RPC-контексте, сохранив формат ключа существующей истории монитора.",
+      "acceptance_criterion": "8 и проектное N4 — префикс `AdmissionScope` монитора совпадает с префиксом воркера."
+    },
+    {
+      "id": "N3",
+      "severity": "minor",
+      "category": "correctness",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/storage/postgres/connect_tenant.go:36",
+      "remark": "Для `aml-*`, `integration-config` и `configure-db` изменился приоритет ещё нескольких настроек DSN. Раньше эти команды сохраняли `pool_max_conn_lifetime`, `pool_max_conn_idle_time`, `pool_health_check_period` и `application_name`. Теперь `NewPool` заменяет их платформенными значениями. Это существенно для долгоживущего `aml-pool-controller`: меняются частота ротации соединений и имя процесса в `pg_stat_activity`. CHANGELOG сообщает только о лимите в четыре соединения.",
+      "fix": "Зафиксировать решение по этим четырём настройкам. Если платформенные значения обязательны, перечислить затронутые команды и параметры в CHANGELOG. Если нужен прежний контракт, сохранить явно заданные значения в платформенном конструкторе и проверить их через конфигурацию пула и `SHOW application_name`.",
+      "acceptance_criterion": "10 и проектное N10 — изменения настроек подключения команд должны быть явными."
+    },
+    {
+      "id": "N4",
+      "severity": "minor",
+      "category": "tests",
+      "cause": "tooling_gap",
+      "file": "internal/infrastructure/storage/postgres/connect_tenant_integration_test.go:35",
+      "remark": "Бюджет 10 секунд и `pool.Close()` после ошибки `Ping` видны в коде. Текущие тесты останутся зелёными при удалении любого из них: успешное подключение проверяет срок рабочего контекста, а закрытый TCP-порт сразу возвращает отказ. Нулевой `closeDB` доказывает только контракт возврата.",
+      "fix": "Добавить случай с локальным слушателем, который принимает соединение и задерживает ответ PostgreSQL. При длинном сроке родителя проверить завершение по бюджету подключения, `ErrTenantDatabaseUnavailable` и закрытие принятого соединения. Для быстрого теста можно сократить бюджет во внутренней функции.",
+      "acceptance_criterion": "2 и 3 — отдельный бюджет подключения и освобождение ресурсов на пути ошибки."
+    }
+  ],
+  "responses_to_lead": []
+}

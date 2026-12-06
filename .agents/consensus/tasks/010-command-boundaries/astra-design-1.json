@@ -1,0 +1,97 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "В матрице «критерий → тест» главный пробел у критериев 2 и 8: предложенные проверки подключения пройдут даже при немедленной остановке монитора и изменении таймаута `configure-db`. В перечне SDK пропущен `json.MarshalIndent`, без которого `public-test-bootstrap` не соберётся. Переклассификация `integration-test` обоснована: раннер сам выбирает крипто, проверяет наличие её тестов и снимает финансовый снимок. Минорная версия 4.1.0 соответствует добавлению API. Выводы получены чтением кода, тесты не запускались.",
+  "objections": [
+    {
+      "id": "N1",
+      "severity": "blocker",
+      "category": "correctness",
+      "topic": "Недостающий символ SDK",
+      "objection": "`public-test-bootstrap` дважды вызывает `json.MarshalIndent` для `chains.json`. В `pkg/sdk/json` такой функции нет. Остальные используемые символы из списка исключений покрываются существующим фасадом и перечисленными в черновике добавлениями.",
+      "proposal": "Добавить в `pkg/sdk/json` обёртку над `core.MarshalIndent(v, prefix, indent)` с той же сигнатурой. Включить её в перечень API 4.1.0 и CHANGELOG.",
+      "evidence": "cmd/public-test-bootstrap/main.go:217, cmd/public-test-bootstrap/main.go:553, internal/core/json/json.go:98, pkg/sdk/json/json.go:28"
+    },
+    {
+      "id": "N2",
+      "severity": "blocker",
+      "category": "correctness",
+      "topic": "Десять секунд на подключение монитора",
+      "objection": "Монитор отменяет `connectCtx` сразу после открытия пула, а `runtime.Run` получает долгоживущий сигнальный контекст. Если `ConnectTenant(connectCtx, …)` вернёт производный контекст, он будет отменён до первого опроса. Передача одного сигнального контекста уберёт ограничение времени подключения.",
+      "proposal": "Дать платформенной функции рабочий контекст и отдельный бюджет подключения. Выполнить `NewPool` с ограниченным контекстом, а пул и менеджер привязать к рабочему. `NewPool` уже выполняет `Ping` и закрывает пул при его ошибке. Проверить, что после окончания бюджета подключения запрос проходит, а отмена рабочего контекста доходит до монитора.",
+      "evidence": "cmd/crypto-ingestion-monitor/main.go:61, cmd/crypto-ingestion-monitor/main.go:114, internal/infrastructure/storage/postgres/pool.go:78"
+    },
+    {
+      "id": "N3",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Таймаут и атомарность configure-db",
+      "objection": "Сейчас обе сети настраиваются в одной `ReadCommitted`-транзакции с общим бюджетом команды 45 с и сессионным `statement_timeout`. `RunInTransaction` устанавливает локальный лимит 30 с. Он может прервать допустимое ожидание advisory-блокировки или ослабить более строгий лимит, заданный для сессии.",
+      "proposal": "Использовать существующие `DefaultTxOptions()` и `RunInTransactionWithOptions` с `StatementTimeout = 0`: на входе во внешнюю транзакцию это сохраняет значение сессии. Получить `GetQuerier(txCtx)` внутри callback и передать его всему циклу сетей. В интеграционном тесте проверить `SHOW transaction_isolation`, наследование отличимого сессионного таймаута и откат изменений первой сети при ошибке второй. Для этого не нужно ждать 30 секунд.",
+      "evidence": "cmd/public-test-bootstrap/db.go:53, cmd/public-test-bootstrap/db.go:71, cmd/public-test-bootstrap/db.go:79, internal/infrastructure/storage/postgres/tx_manager.go:136, pkg/sdk/postgres/postgres.go:86"
+    },
+    {
+      "id": "N4",
+      "severity": "major",
+      "category": "architecture",
+      "topic": "Привязка базы и идентичность тенанта",
+      "objection": "`BindTenant` и воркер кладут в контекст также `tenant.WithTenant`. Для AML-провижининга достаточно менеджера транзакций и явно проверенного Vault namespace, реестр метаданных этому пути не требуется. Но у монитора и preflight есть путь через `LoadRPCNetwork`: в режиме `database` он читает `tenant.GetTenantID(ctx)` для ключа лимитирования RPC. Передача ID в `CryptoProcessorConfig` этот ключ не заполняет. Пустой префикс возможен уже сейчас.",
+      "proposal": "Описать `ConnectTenant` как привязку базы по DSN. Идентичность передавать на уровне команды там, где известен доверенный ID и вызываемый код его использует. Для DB-режима проверить префикс `AdmissionScope` у endpoint и пула. Сохранить существующую проверку соответствия базы и Vault namespace в AML.",
+      "evidence": "internal/infrastructure/http/v1/middleware/tenant.go:33, internal/bootstrap/worker/worker.go:329, internal/configuration/crypto/infrastructure/crypto/merchant_provisioning/vault.go:29, internal/configuration/crypto/infrastructure/blockchain/bootstrap/builder.go:67, internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo/rpc.go:63. Аналог явного выбора тенанта для команды — [Frappe bench execute](https://docs.frappe.io/framework/user/en/bench/reference/execute)."
+    },
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Повторная привязка внутри активной транзакции",
+      "objection": "Новая публичная функция принимает произвольный `context.Context`. Если вызвать её для базы B внутри транзакции базы A, новый менеджер унаследует `txKey` из родителя. `GetQuerier` вернёт транзакцию A, хотя `tenantdb.GetPool` уже указывает на B. Предложенный тест с чистым контекстом этого не обнаружит.",
+      "proposal": "Зафиксировать контракт подключения команды на входе: отклонять контекст с уже привязанной базой или менеджером до открытия нового пула. Проверить вызов из callback активной транзакции и сохранение исходной привязки после отказа.",
+      "evidence": "internal/infrastructure/storage/postgres/tx_manager.go:117, internal/infrastructure/storage/postgres/tx_manager.go:315, internal/infrastructure/storage/postgres/tx_manager.go:333, internal/infrastructure/tenantdb/context.go:17"
+    },
+    {
+      "id": "N6",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Диагностика подключения и проверка очистки",
+      "objection": "`integration-config` различает некорректную конфигурацию и недоступную БД. Единая обезличенная ошибка подключения лишает команду этого различия. У AML есть обратная тонкость: `OpenPool` ленивый, поэтому сетевой отказ мог проявиться на первой проверке схемы или namespace. Критерий 3 проверяет отсутствие пароля, но пропускает сам DSN без пароля и не доказывает закрытие пула.",
+      "proposal": "Определить безопасные категории ошибок разбора и подключения, доступные через `errors.Is`, и сопоставить их сообщениям CLI. Зафиксировать ожидаемую диагностику AML при раннем `Ping`. В тестах различать ошибку синтаксиса и недоступный адрес, проверять маркеры DSN и пароля и значения `maxConns` 0 и −1. Закрытие после неудачного `Ping` привязать к ветке `NewPool`, которая владеет ресурсом. В успешной ветке проверить также `MinConns == 0` и запись JSONB с продуктовой семантикой через открытое соединение.",
+      "evidence": "cmd/integration-config/main.go:40, cmd/aml-testnet-bootstrap/main.go:51, internal/infrastructure/storage/postgres/json_codec.go:46, internal/infrastructure/storage/postgres/pool.go:49, internal/infrastructure/storage/postgres/pool.go:78, internal/infrastructure/storage/postgres/json_codec_test.go:13"
+    },
+    {
+      "id": "N7",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Что доказывают архитектурные тесты",
+      "objection": "Причина — `tooling_gap`. Критерий 1 остаётся зелёным при одновременном добавлении импорта и исключения: `compareKnownLeaks` проверяет совпадение списков. Проверка команд конфигураций обходит только production-файлы. В критерии 4 `TestSDKIsAFacade` указан под неверным пакетом и проверяет только объявления типов, оставляя тела функций без проверки.",
+      "proposal": "Явно проверять пустоту обеих карт. Уточнить область критерия 1 до production-файлов: у `http-contracts` есть отдельный тест сборки HTTP-сервера с внутренними импортами. В критерии 4 указать `./internal/architecture` и разделить доказательства: алиасы проверяет существующий тест, прямое делегирование новых функций проверяется по их телам.",
+      "evidence": "internal/architecture/configuration_storage_test.go:196, internal/architecture/configuration_storage_test.go:221, internal/architecture/configuration_commands_test.go:248, internal/architecture/sdk_boundary_test.go:67, cmd/http-contracts/served_metadata_test.go:14"
+    },
+    {
+      "id": "N8",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Проверка результата миграций раннера",
+      "objection": "Единственная строка `integration` запускает `^TestConnectTenant`. Тест соединения, записи и отката может пройти и на пустой PostgreSQL-базе, и на базе только с платформой. Потеря крипто в `MigrationOptions` останется незамеченной по критерию 6.",
+      "proposal": "Добавить отдельную строку в файл `integration`, которая проверяет в `METAPUS_TEST_DATABASE_DSN` обе истории миграций и их ожидаемые версии до каких-либо миграций самого теста. Это проверит результат именно `cmd/integration-test` и сохранит платформенный тест `ConnectTenant` независимым от крипто.",
+      "evidence": ".agents/consensus/tasks/010-command-boundaries/integration:1, .agents/consensus/bin/gates:69, cmd/integration-test/main.go:135, internal/configuration/migrations.go:20"
+    },
+    {
+      "id": "N9",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Проверки версии 4.1.0 за пределами крипто",
+      "objection": "`TestCompatible` фиксирует SDK 4.0.0 и отклоняет 4.1.0. Пустая конфигурация возвращает `sdk.APIVersion`, но её тест ожидает 4.0.0. Ещё два тестовых случая сборки стека ожидают текст ошибки с версией платформы 4.0.0. Предложенная команда `go test -short` пропускает последние два пакета.",
+      "proposal": "Включить `./internal/configuration` и `./internal/configuration/none` в проверки. У `none` сравнивать версию с `sdk.APIVersion`, в тесте стека использовать текущую версию в тексте ошибки. В `TestCompatible` проверить принятие 4.0.x и 4.1.x, отказ для 4.2.0 и чужого major. У крипто сохранить точную проверку объявленной 4.1.0.",
+      "evidence": "pkg/sdk/sdk_test.go:7, internal/configuration/none/none.go:25, internal/configuration/none/none_test.go:20, internal/configuration/stack_test.go:119"
+    },
+    {
+      "id": "N10",
+      "severity": "minor",
+      "category": "docs",
+      "topic": "Новый лимит соединений для пяти команд",
+      "objection": "Фраза «число соединений сохраняется» верна только для явно настроенных пулов. Четыре AML-команды и `integration-config` сейчас позволяют `pgxpool.ParseConfig` учесть `pool_max_conns` из DSN. Фиксированное значение 4 переопределит эту настройку.",
+      "proposal": "Записать 4 как осознанный новый лимит для этих пяти команд, включая его приоритет над DSN. Для `crypto-preflight`, монитора, записи пополнения и `configure-db` перечислить сохраняемые лимиты 4, 4, 2 и 2 соответственно.",
+      "evidence": "cmd/aml-pool-controller/main.go:60, cmd/integration-config/main.go:40, internal/infrastructure/storage/postgres/json_codec.go:46, internal/infrastructure/storage/postgres/pool.go:55"
+    }
+  ],
+  "responses_to_lead": []
+}

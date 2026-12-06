@@ -1,0 +1,3 @@
+-run ^TestConnectTenant ./internal/infrastructure/storage/postgres/
+-run ^TestIntegrationDatabaseCarriesPlatformAndCrypto$ ./internal/configuration/crypto/content/
+-run ^TestConfigureDBWritesAllNetworksAtomically$ ./cmd/public-test-bootstrap/

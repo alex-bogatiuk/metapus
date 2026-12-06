@@ -1,0 +1,23 @@
+Изменённых строк с операторами: 153, без покрытия: 71
+Профили: cover-unit-r2.out, cover-int-r2.out
+
+cmd/aml-pool-controller/main.go  run  не покрыто 5 из 5 изменённых строк: 59,63-64,67,70
+cmd/aml-testnet-bootstrap/main.go  run  не покрыто 6 из 6 изменённых строк: 50,54-55,58,61,98
+cmd/aml-testnet-config/main.go  run  не покрыто 6 из 6 изменённых строк: 57,61-62,65,68,72
+cmd/aml-wallet-provision/main.go  run  не покрыто 5 из 5 изменённых строк: 56,60-61,63,68
+cmd/crypto-ingestion-monitor/main.go  run  не покрыто 5 из 5 изменённых строк: 36-37,58,62,107
+cmd/crypto-preflight/evidence.go  runTransferEvidence  не покрыто 1 из 1 изменённых строк: 20
+cmd/crypto-preflight/main.go  run  не покрыто 5 из 5 изменённых строк: 48,50,54,56,134
+cmd/crypto-record-wallet-funding/main.go  run  не покрыто 3 из 3 изменённых строк: 61,65,67
+cmd/integration-config/main.go  run  не покрыто 6 из 6 изменённых строк: 37,39-41,44-45
+cmd/public-test-bootstrap/db.go  configureTenantDatabase  не покрыто 1 из 14 изменённых строк: 241
+cmd/public-test-bootstrap/db.go  configureWalletPool  не покрыто 3 из 12 изменённых строк: 447,457,466
+cmd/public-test-bootstrap/db.go  retireUnconfiguredPoolPlaceholders  не покрыто 4 из 5 изменённых строк: 649,656,668,678
+cmd/public-test-bootstrap/db.go  runConfigureDB  не покрыто 5 из 24 изменённых строк: 56-58,85-86
+cmd/public-test-bootstrap/db.go  upsertFreshWallet  не покрыто 7 из 12 изменённых строк: 715,745,753,775,785,815,827
+cmd/public-test-bootstrap/db.go  walletHasHistory  не покрыто 1 из 1 изменённых строк: 910
+pkg/sdk/configuration/configuration.go  MigrationOptions  не покрыто 2 из 2 изменённых строк: 74-75
+pkg/sdk/configuration/configuration.go  None  не покрыто 1 из 1 изменённых строк: 43
+pkg/sdk/json/json.go  MarshalIndent  не покрыто 2 из 2 изменённых строк: 32-33
+pkg/sdk/migration/migration.go  RunAll  не покрыто 1 из 1 изменённых строк: 30
+pkg/sdk/telemetry/telemetry.go  ConfigureMetrics  не покрыто 2 из 2 изменённых строк: 16-17

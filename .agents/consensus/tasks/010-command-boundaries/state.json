@@ -1,0 +1,12 @@
+{
+ "id": "010-command-boundaries",
+ "plan_ref": "анализ устаревшего кода, группа 5",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 1,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Take configuration commands through pkg/sdk only",
+ "architect": "astra",
+ "note": "approved after review cycle 1; lead fixed astra r1 N1-N4 with failing-first tests; gates r2 green"
+}

@@ -1,0 +1,1930 @@
+diff --git a/cmd/aml-pool-controller/main.go b/cmd/aml-pool-controller/main.go
+index fbcab5ac..28c11b70 100644
+--- a/cmd/aml-pool-controller/main.go
++++ b/cmd/aml-pool-controller/main.go
+@@ -17,10 +17,9 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/cryptoschema"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/vaultclient"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
+ )
+ 
+ func main() {
+@@ -57,20 +56,20 @@ func run(ctx context.Context) error {
+ 	if dsn == "" || (addr == "" && *manifestPath == "" && *batchPath == "" && *retryJob == "" && *renewAuthorization == "") {
+ 		return fmt.Errorf("AML_CONTROL_DATABASE_URL and dedicated AML_CONTROL_VAULT_ADDR required")
+ 	}
+-	pool, err := postgres.OpenPool(ctx, dsn)
++	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
+ 	if err != nil {
+ 		return fmt.Errorf("control-plane database unavailable")
+ 	}
+-	defer pool.Close()
++	defer closeDB()
++	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+ 	var enrolled id.ID
+ 	var platformSchema, cryptoSchema int
+-	if err = pool.QueryRow(ctx, `SELECT vault_namespace FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database()`).Scan(&enrolled); err != nil || enrolled != namespace {
++	if err = q.QueryRow(ctx, `SELECT vault_namespace FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database()`).Scan(&enrolled); err != nil || enrolled != namespace {
+ 		return fmt.Errorf("database has no matching immutable Vault namespace binding")
+ 	}
+-	if err = pool.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil || !cryptoschema.Compatible(platformSchema, cryptoSchema) {
++	if err = q.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil || !cryptoschema.Compatible(platformSchema, cryptoSchema) {
+ 		return fmt.Errorf("control-plane schema version mismatch")
+ 	}
+-	ctx = tenant.WithTxManager(ctx, postgres.NewTxManagerFromRawPool(pool))
+ 	repo := crypto_repo.NewAMLRepository()
+ 	if *renewAuthorization != "" {
+ 		authorization, err := id.Parse(*renewAuthorization)
+diff --git a/cmd/aml-pool-controller/policy.go b/cmd/aml-pool-controller/policy.go
+index 6633d6f9..17da6054 100644
+--- a/cmd/aml-pool-controller/policy.go
++++ b/cmd/aml-pool-controller/policy.go
+@@ -7,9 +7,9 @@ import (
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/aml"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
+-	"github.com/alex-bogatiuk/metapus/internal/core/types"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+ )
+ 
+ // This is a local control-plane manifest, not a merchant-facing API payload.
+diff --git a/cmd/aml-testnet-bootstrap/main.go b/cmd/aml-testnet-bootstrap/main.go
+index 06ad84f2..874fea26 100644
+--- a/cmd/aml-testnet-bootstrap/main.go
++++ b/cmd/aml-testnet-bootstrap/main.go
+@@ -11,11 +11,10 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/aml"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/cryptoschema"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
+-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
+ )
+ 
+ func main() {
+@@ -48,20 +47,20 @@ func run() error {
+ 	}
+ 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+ 	defer cancel()
+-	pool, err := postgres.OpenPool(ctx, dsn)
++	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
+ 	if err != nil {
+ 		return fmt.Errorf("control-plane database unavailable")
+ 	}
+-	defer pool.Close()
++	defer closeDB()
++	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+ 	var platformSchema, cryptoSchema int
+ 	var enrolled bool
+-	if err = pool.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil || !cryptoschema.Compatible(platformSchema, cryptoSchema) {
++	if err = q.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil || !cryptoschema.Compatible(platformSchema, cryptoSchema) {
+ 		return fmt.Errorf("control-plane schema version mismatch")
+ 	}
+-	if err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database() AND vault_namespace=$1)`, namespace).Scan(&enrolled); err != nil || !enrolled {
++	if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database() AND vault_namespace=$1)`, namespace).Scan(&enrolled); err != nil || !enrolled {
+ 		return fmt.Errorf("matching database/Vault namespace enrollment required")
+ 	}
+-	ctx = tenant.WithTxManager(ctx, postgres.NewTxManagerFromRawPool(pool))
+ 	repo := crypto_repo.NewAMLRepository()
+ 	if *manifest != "" {
+ 		info, err := os.Stat(*manifest)
+@@ -96,7 +95,7 @@ func run() error {
+ 		return fmt.Errorf("valid-days must be between 1 and 365")
+ 	}
+ 	var network id.ID
+-	if err = pool.QueryRow(ctx, `SELECT id FROM cat_blockchain_networks WHERE code=$1`, *networkCode).Scan(&network); err != nil {
++	if err = q.QueryRow(ctx, `SELECT id FROM cat_blockchain_networks WHERE code=$1`, *networkCode).Scan(&network); err != nil {
+ 		return fmt.Errorf("network not found")
+ 	}
+ 	plan, err := repo.PlanAMLTestnetBootstrap(ctx, aml.TestnetBootstrap{Schema: "aml-testnet-bootstrap.v1", ID: requestID, MerchantID: merchant, NetworkID: network, BlockNumber: *height, BlockHash: *hash, Actor: *actor, ExpiresAt: time.Now().UTC().Add(time.Duration(*ttl) * 24 * time.Hour)})
+diff --git a/cmd/aml-testnet-config/main.go b/cmd/aml-testnet-config/main.go
+index eae5cfec..d2342468 100644
+--- a/cmd/aml-testnet-config/main.go
++++ b/cmd/aml-testnet-config/main.go
+@@ -11,11 +11,10 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/aml"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/cryptoschema"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
+-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
+ )
+ 
+ func main() {
+@@ -55,24 +54,24 @@ func run() error {
+ 	}
+ 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+ 	defer cancel()
+-	pool, err := postgres.OpenPool(ctx, dsn)
++	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
+ 	if err != nil {
+ 		return fmt.Errorf("control-plane database unavailable")
+ 	}
+-	defer pool.Close()
++	defer closeDB()
++	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+ 	var platformSchema, cryptoSchema int
+ 	var enrolled bool
+-	if err = pool.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil || !cryptoschema.Compatible(platformSchema, cryptoSchema) {
++	if err = q.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil || !cryptoschema.Compatible(platformSchema, cryptoSchema) {
+ 		return fmt.Errorf("control-plane schema version mismatch")
+ 	}
+-	if err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database() AND vault_namespace=$1)`, namespace).Scan(&enrolled); err != nil || !enrolled {
++	if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database() AND vault_namespace=$1)`, namespace).Scan(&enrolled); err != nil || !enrolled {
+ 		return fmt.Errorf("database has no matching immutable Vault namespace binding")
+ 	}
+ 	var network id.ID
+-	if err = pool.QueryRow(ctx, `SELECT id FROM cat_blockchain_networks WHERE code=$1`, *networkCode).Scan(&network); err != nil {
++	if err = q.QueryRow(ctx, `SELECT id FROM cat_blockchain_networks WHERE code=$1`, *networkCode).Scan(&network); err != nil {
+ 		return fmt.Errorf("network not found")
+ 	}
+-	ctx = tenant.WithTxManager(ctx, postgres.NewTxManagerFromRawPool(pool))
+ 	config, err := crypto_repo.NewAMLRepository().ConfigureAMLTestnet(ctx, aml.ConfigureTestnetRequest{AccountID: account, MerchantID: merchant, NetworkID: network, Config: aml.EmulatorConfig{Seed: *seed, MaxDelaySeconds: *delay, UnknownRateBP: *unknown}, Actor: *actor})
+ 	if err != nil {
+ 		return err
+diff --git a/cmd/aml-wallet-provision/main.go b/cmd/aml-wallet-provision/main.go
+index c5aa0712..6d6f70f7 100644
+--- a/cmd/aml-wallet-provision/main.go
++++ b/cmd/aml-wallet-provision/main.go
+@@ -14,9 +14,8 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto/merchant_provisioning"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/vaultclient"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+ )
+ 
+ func main() {
+@@ -54,18 +53,19 @@ func run(ctx context.Context) error {
+ 	if dsn == "" || addr == "" {
+ 		return fmt.Errorf("AML_CONTROL_DATABASE_URL and dedicated AML_CONTROL_VAULT_ADDR are required")
+ 	}
+-	pool, err := postgres.OpenPool(ctx, dsn)
++	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
+ 	if err != nil {
+ 		return fmt.Errorf("control-plane database unavailable")
+ 	}
+-	defer pool.Close()
++	defer closeDB()
++	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+ 	if *enrollDatabase {
+-		if _, err = pool.Exec(ctx, `INSERT INTO sys_crypto_aml_provisioning_identity(vault_namespace,database_name,enrolled_by) VALUES($1,current_database(),$2) ON CONFLICT DO NOTHING`, ids[3], *actor); err != nil {
++		if _, err = q.Exec(ctx, `INSERT INTO sys_crypto_aml_provisioning_identity(vault_namespace,database_name,enrolled_by) VALUES($1,current_database(),$2) ON CONFLICT DO NOTHING`, ids[3], *actor); err != nil {
+ 			return fmt.Errorf("cannot enroll provisioning database identity")
+ 		}
+ 	}
+ 	var databaseTenant id.ID
+-	if err = pool.QueryRow(ctx, `SELECT vault_namespace FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database()`).Scan(&databaseTenant); err != nil || databaseTenant != ids[3] {
++	if err = q.QueryRow(ctx, `SELECT vault_namespace FROM sys_crypto_aml_provisioning_identity WHERE id AND database_name=current_database()`).Scan(&databaseTenant); err != nil || databaseTenant != ids[3] {
+ 		return fmt.Errorf("database has no matching immutable Vault namespace binding")
+ 	}
+ 	client, err := vaultclient.New(vaultclient.Config{Addr: addr})
+@@ -76,7 +76,6 @@ func run(ctx context.Context) error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	ctx = tenant.WithTxManager(ctx, postgres.NewTxManagerFromRawPool(pool))
+ 	walletID, err := cryptoapp.NewMerchantWalletProvisioningService(crypto_repo.NewAMLRepository(), provisioner).Run(ctx, request, "aml-control-"+id.New().String())
+ 	if err != nil {
+ 		return err
+diff --git a/cmd/crypto-ingestion-monitor/main.go b/cmd/crypto-ingestion-monitor/main.go
+index 51168427..87756ff8 100644
+--- a/cmd/crypto-ingestion-monitor/main.go
++++ b/cmd/crypto-ingestion-monitor/main.go
+@@ -13,13 +13,12 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto_worker"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/ingestionmonitor"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_repo"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
+-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
+-	"github.com/alex-bogatiuk/metapus/internal/platform/telemetry"
+-	"github.com/alex-bogatiuk/metapus/pkg/logger"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/telemetry"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+ )
+ 
+ var Version = "dev"
+@@ -55,18 +54,11 @@ func run() error {
+ 		defer cancel()
+ 		_ = shutdown(shutdownCtx)
+ 	}()
+-	poolCfg := postgres.DefaultPoolConfig(dsn)
+-	poolCfg.MaxConns = 4
+-	poolCfg.MinConns = 1
+-	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+-	pool, err := postgres.NewPool(connectCtx, poolCfg)
+-	cancel()
++	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
+ 	if err != nil {
+ 		return fmt.Errorf("initialize ingestion monitor database: %w", err)
+ 	}
+-	defer pool.Close()
+-	ctx = tenantdb.WithPool(ctx, pool.Unwrap())
+-	ctx = tenant.WithTxManager(ctx, postgres.NewTxManager(pool))
++	defer closeDB()
+ 	interval, err := durationEnv("CRYPTO_INGESTION_MONITOR_INTERVAL", 30*time.Second, 5*time.Second, 5*time.Minute)
+ 	if err != nil {
+ 		return err
+@@ -111,7 +103,11 @@ func run() error {
+ 	}
+ 	runtime := ingestionmonitor.Runtime{Observer: observer, History: history, Deliver: crypto_repo.DeliverIngestionAlert, Policy: policy, Interval: interval, SampleTimeout: sampleTimeout, Address: address, Metrics: crypto_worker.NewIngestionMonitorMetrics()}
+ 	logger.Info(ctx, "ingestion monitor started", "version", Version, "build_time", BuildTime, "interval_seconds", interval.Seconds())
+-	return runtime.Run(ctx)
++	return runtime.Run(monitorContext(ctx, tenantID))
++}
++
++func monitorContext(ctx context.Context, tenantID string) context.Context {
++	return tenant.WithTenant(ctx, &tenant.Tenant{ID: tenantID})
+ }
+ 
+ func durationEnv(name string, fallback, min, max time.Duration) (time.Duration, error) {
+diff --git a/cmd/crypto-ingestion-monitor/main_test.go b/cmd/crypto-ingestion-monitor/main_test.go
+new file mode 100644
+index 00000000..5806de6d
+--- /dev/null
++++ b/cmd/crypto-ingestion-monitor/main_test.go
+@@ -0,0 +1,18 @@
++package main
++
++import (
++	"os"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
++)
++
++func TestMonitorContextCarriesTenantID(t *testing.T) {
++	const tenantID = "7df823db-78c7-4a57-9179-83176b676649"
++	t.Setenv("TENANT_ID", tenantID)
++
++	ctx := monitorContext(t.Context(), os.Getenv("TENANT_ID"))
++	require.Equal(t, tenantID, tenant.GetTenantID(ctx))
++}
+diff --git a/cmd/crypto-preflight/evidence.go b/cmd/crypto-preflight/evidence.go
+index 4da77b5c..3b570ca4 100644
+--- a/cmd/crypto-preflight/evidence.go
++++ b/cmd/crypto-preflight/evidence.go
+@@ -4,19 +4,20 @@ import (
+ 	"context"
+ 	"encoding/hex"
+ 	"fmt"
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"os"
+ 	"strings"
++
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+ )
+ 
+ // No RPC, signing, mutation or financial reconciliation is used by diagnostics.
+-func runTransferEvidence(ctx context.Context, pool *postgres.Pool, hash string) error {
++func runTransferEvidence(ctx context.Context, hash string) error {
+ 	hash = strings.ToLower(strings.TrimPrefix(hash, "0x"))
+ 	if _, err := hex.DecodeString(hash); err != nil || len(hash) != 64 {
+ 		return fmt.Errorf("-tx requires a complete transaction hash")
+ 	}
+-	rows, err := pool.Unwrap().Query(ctx, `SELECT jsonb_build_object(
++	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT jsonb_build_object(
+  'paymentId',p.id,'network',n.code,'eventKind',p.event_kind,'eventIndex',p.event_index,
+  'status',p.status,'posted',p.posted,'postedVersion',p.posted_version,'confirmations',p.confirmations,'requiredConfirmations',p.required_confs,
+  'verificationId',p.verification_id,'cutoverHeight',c.start_height,'mode',c.mode,
+diff --git a/cmd/crypto-preflight/main.go b/cmd/crypto-preflight/main.go
+index 2528ee7f..689105e3 100644
+--- a/cmd/crypto-preflight/main.go
++++ b/cmd/crypto-preflight/main.go
+@@ -11,12 +11,10 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+ 	chainbootstrap "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/bootstrap"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto_worker"
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
+-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
+-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
+-	"github.com/alex-bogatiuk/metapus/pkg/logger"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
+ )
+ 
+ func main() {
+@@ -47,19 +45,17 @@ func run() error {
+ 	}
+ 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+ 	defer cancel()
+-	poolCfg := postgres.DefaultPoolConfig(dsn)
+-	poolCfg.MaxConns = 4
+-	poolCfg.MinConns = 1
+-	pool, err := postgres.NewPool(ctx, poolCfg)
++	// This command has only the DSN. Its RPC admission keys have no tenant
++	// prefix and remain distinct by their endpoint and pool UUIDs.
++	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
+ 	if err != nil {
+ 		return err
+ 	}
+-	defer pool.Close()
++	defer closeDB()
+ 	if *mode == "evidence" {
+-		return runTransferEvidence(ctx, pool, *txHash)
++		return runTransferEvidence(ctx, *txHash)
+ 	}
+ 	if *mode == "aml" {
+-		ctx = tenant.WithTxManager(ctx, postgres.NewTxManager(pool))
+ 		preflight, err := crypto_worker.NewAMLConfigurationPreflight(preflightSignerConfig())
+ 		if err != nil {
+ 			return err
+@@ -82,10 +78,6 @@ func run() error {
+ 		return fmt.Errorf("load crypto chain runtime configuration: %w", err)
+ 	}
+ 
+-	txm := postgres.NewTxManager(pool)
+-	ctx = tenantdb.WithPool(ctx, pool.Unwrap())
+-	ctx = tenant.WithTxManager(ctx, txm)
+-
+ 	processorConfig := preflightProcessorConfig()
+ 	processorConfig.DriverRegistryBuilder = driverBuilder
+ 	processor := crypto_worker.NewCryptoProcessor(processorConfig, logger.Default())
+@@ -139,7 +131,7 @@ func run() error {
+ 	if err := validatePreflightResult(result); err != nil {
+ 		return err
+ 	}
+-	return validatePreflightIncidents(ctx, txm.GetQuerier(ctx), preflightNetwork)
++	return validatePreflightIncidents(ctx, postgres.MustGetTxManager(ctx).GetQuerier(ctx), preflightNetwork)
+ }
+ 
+ func validatePreflightResult(result crypto_worker.ReconciliationResult) error {
+diff --git a/cmd/crypto-record-wallet-funding/main.go b/cmd/crypto-record-wallet-funding/main.go
+index a7c7360f..dba4a9fc 100644
+--- a/cmd/crypto-record-wallet-funding/main.go
++++ b/cmd/crypto-record-wallet-funding/main.go
+@@ -14,11 +14,9 @@ import (
+ 	evmfunding "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/evm/funding"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/tron"
+ 	tronfunding "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/tron/funding"
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
+-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
+-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
+ )
+ 
+ func main() {
+@@ -60,18 +58,13 @@ func run() error {
+ 
+ 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+ 	defer cancel()
+-	poolCfg := postgres.DefaultPoolConfig(dsn)
+-	poolCfg.MaxConns = 2
+-	poolCfg.MinConns = 1
+-	pool, err := postgres.NewPool(ctx, poolCfg)
++	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 2)
+ 	if err != nil {
+ 		return err
+ 	}
+-	defer pool.Close()
++	defer closeDB()
+ 
+-	txm := postgres.NewTxManager(pool)
+-	ctx = tenantdb.WithPool(ctx, pool.Unwrap())
+-	ctx = tenant.WithTxManager(ctx, txm)
++	txm := postgres.MustGetTxManager(ctx)
+ 
+ 	var family string
+ 	var networkIdentifier string
+diff --git a/cmd/http-contracts/main.go b/cmd/http-contracts/main.go
+index af2a8206..8f010de3 100644
+--- a/cmd/http-contracts/main.go
++++ b/cmd/http-contracts/main.go
+@@ -15,15 +15,14 @@ import (
+ 	automotive "github.com/alex-bogatiuk/metapus/configurations/automotive/content"
+ 	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
+ 	"github.com/alex-bogatiuk/metapus/extensions"
+-	"github.com/alex-bogatiuk/metapus/internal/configuration"
+ 	crypto "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content"
+-	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
+ )
+ 
+ // configurations are the repository's configurations whose frontend files
+ // the command generates.
+ func configurations() []configuration.Configuration {
+-	return []configuration.Configuration{none.New(), crypto.Crypto(crypto.Services{}), trade.Trade(), automotive.Automotive()}
++	return []configuration.Configuration{configuration.None(), crypto.Crypto(crypto.Services{}), trade.Trade(), automotive.Automotive()}
+ }
+ 
+ func main() {
+diff --git a/cmd/integration-config/main.go b/cmd/integration-config/main.go
+index ad147b06..361848d1 100644
+--- a/cmd/integration-config/main.go
++++ b/cmd/integration-config/main.go
+@@ -12,14 +12,11 @@ import (
+ 	"os"
+ 	"time"
+ 
+-	"github.com/jackc/pgx/v5/pgxpool"
+-
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/chainconfig"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/crypto_integration_repo"
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
+-	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+-	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretfile"
+ )
+ 
+ var errDryRun = errors.New("dry run rollback")
+@@ -37,16 +34,15 @@ func run() error {
+ 	}
+ 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+ 	defer cancel()
+-	pool, err := pgxpool.New(ctx, dsn)
++	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 4)
+ 	if err != nil {
+-		return errors.New("invalid tenant database configuration")
+-	}
+-	defer pool.Close()
+-	if err = pool.Ping(ctx); err != nil {
++		if errors.Is(err, postgres.ErrTenantDSNInvalid) {
++			return errors.New("invalid tenant database configuration")
++		}
+ 		return errors.New("tenant database unavailable")
+ 	}
+-	tm := postgres.NewTxManagerFromRawPool(pool)
+-	ctx = tenant.WithTxManager(ctx, tm)
++	defer closeDB()
++	tm := postgres.MustGetTxManager(ctx)
+ 	var cfg *chainconfig.File
+ 	if *chains != "" {
+ 		cfg, err = chainconfig.Load(*chains)
+diff --git a/cmd/integration-test/main.go b/cmd/integration-test/main.go
+index c1db8d79..8d6a0d1d 100644
+--- a/cmd/integration-test/main.go
++++ b/cmd/integration-test/main.go
+@@ -21,12 +21,13 @@ import (
+ 	"strings"
+ 	"time"
+ 
++	"github.com/jackc/pgx/v5"
++
+ 	"github.com/alex-bogatiuk/metapus/extensions"
+-	"github.com/alex-bogatiuk/metapus/internal/configuration"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
+-	"github.com/jackc/pgx/v5"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/migration"
+ )
+ 
+ func main() {
+diff --git a/cmd/public-test-bootstrap/db.go b/cmd/public-test-bootstrap/db.go
+index 4f5bc666..821f1af7 100644
+--- a/cmd/public-test-bootstrap/db.go
++++ b/cmd/public-test-bootstrap/db.go
+@@ -12,12 +12,11 @@ import (
+ 	"time"
+ 
+ 	"github.com/jackc/pgx/v5"
+-	"github.com/jackc/pgx/v5/pgxpool"
+ 
+ 	walletcatalog "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/catalogs/wallet"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/cryptoschema"
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+ )
+ 
+ const (
+@@ -52,37 +51,38 @@ func runConfigureDB(args []string) error {
+ 
+ 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+ 	defer cancel()
+-	config, err := pgxpool.ParseConfig(dsn)
++	ctx, closeDB, err := postgres.ConnectTenant(ctx, dsn, 2)
+ 	if err != nil {
+-		return fmt.Errorf("parse tenant database URL: %w", err)
+-	}
+-	config.MaxConns = 2
+-	config.MinConns = 0
+-	postgres.ConfigurePool(config)
+-	pool, err := pgxpool.NewWithConfig(ctx, config)
+-	if err != nil {
+-		return fmt.Errorf("connect tenant database: %w", err)
+-	}
+-	defer pool.Close()
+-	if err := pool.Ping(ctx); err != nil {
++		if errors.Is(err, postgres.ErrTenantDSNInvalid) {
++			return fmt.Errorf("parse tenant database URL: %w", err)
++		}
+ 		return fmt.Errorf("ping tenant database: %w", err)
+ 	}
++	defer closeDB()
+ 
+-	// Wallet watch registration takes per-network advisory locks and requires
+-	// read committed; configure-db runs before any application writer starts.
+-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+-	if err != nil {
+-		return err
+-	}
+-	defer func() { _ = tx.Rollback(ctx) }()
++	// Wallet watch registration requires read committed for its per-network
++	// advisory locks. Keep the session's statement timeout.
++	options := postgres.DefaultTxOptions()
++	options.IsolationLevel = pgx.ReadCommitted
++	options.StatementTimeout = 0
++	txm := postgres.MustGetTxManager(ctx)
+ 	keepOtherFamilies := len(walletSets) > 1
+-	for _, walletSet := range walletSets {
+-		if err := configureTenantDatabase(ctx, tx, absState, walletSet, keepOtherFamilies); err != nil {
+-			return err
++	readyToCommit := false
++	err = txm.RunInTransactionWithOptions(ctx, options, func(txCtx context.Context) error {
++		q := txm.GetQuerier(txCtx)
++		for _, walletSet := range walletSets {
++			if err := configureTenantDatabase(txCtx, q, absState, walletSet, keepOtherFamilies); err != nil {
++				return err
++			}
+ 		}
+-	}
+-	if err := tx.Commit(ctx); err != nil {
+-		return fmt.Errorf("commit tenant crypto configuration: %w", err)
++		readyToCommit = true
++		return nil
++	})
++	if err != nil {
++		if readyToCommit {
++			return fmt.Errorf("commit tenant crypto configuration: %w", err)
++		}
++		return err
+ 	}
+ 	networks := make([]string, 0, len(walletSets))
+ 	for _, walletSet := range walletSets {
+@@ -186,9 +186,9 @@ func validateDerivedWalletSet(walletSet derivedWalletSet) error {
+ 	return nil
+ }
+ 
+-func configureTenantDatabase(ctx context.Context, tx pgx.Tx, stateDir string, walletSet derivedWalletSet, keepOtherFamilies bool) error {
++func configureTenantDatabase(ctx context.Context, q postgres.Querier, stateDir string, walletSet derivedWalletSet, keepOtherFamilies bool) error {
+ 	var platformSchema, cryptoSchema int
+-	if err := tx.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil {
++	if err := q.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformSchema, &cryptoSchema); err != nil {
+ 		return fmt.Errorf("verify schema version: %w", err)
+ 	}
+ 	if !cryptoschema.Compatible(platformSchema, cryptoSchema) {
+@@ -201,7 +201,7 @@ func configureTenantDatabase(ctx context.Context, tx pgx.Tx, stateDir string, wa
+ 	}
+ 	var networkID, contract string
+ 	var decimals int
+-	if err := tx.QueryRow(ctx, `
++	if err := q.QueryRow(ctx, `
+ 		SELECT n.id::text, t.contract_address, t.decimal_places
+ 		FROM cat_blockchain_networks n
+ 		JOIN cat_tokens t ON t.network_id = n.id
+@@ -218,7 +218,7 @@ func configureTenantDatabase(ctx context.Context, tx pgx.Tx, stateDir string, wa
+ 		return fmt.Errorf("unexpected %s identity: contract=%s decimals=%d", tokenCode, contract, decimals)
+ 	}
+ 	var nativeTokenCount int
+-	if err := tx.QueryRow(ctx, `
++	if err := q.QueryRow(ctx, `
+ 		SELECT COUNT(*)
+ 		FROM cat_tokens
+ 		WHERE network_id = $1
+@@ -231,52 +231,52 @@ func configureTenantDatabase(ctx context.Context, tx pgx.Tx, stateDir string, wa
+ 	if nativeTokenCount != 1 {
+ 		return fmt.Errorf("expected exactly one active %s native token, got %d", networkCode, nativeTokenCount)
+ 	}
+-	if _, err := tx.Exec(ctx, `UPDATE cat_blockchain_networks SET is_active=TRUE,updated_at=NOW(),version=version+1 WHERE id=$1 AND is_active=FALSE`, networkID); err != nil {
++	if _, err := q.Exec(ctx, `UPDATE cat_blockchain_networks SET is_active=TRUE,updated_at=NOW(),version=version+1 WHERE id=$1 AND is_active=FALSE`, networkID); err != nil {
+ 		return fmt.Errorf("activate %s catalog: %w", networkCode, err)
+ 	}
+ 	if walletSet.Network == "ethereum_sepolia" {
+ 		if !keepOtherFamilies {
+-			if _, err := tx.Exec(ctx, `UPDATE cat_blockchain_networks SET is_active=FALSE,updated_at=NOW(),version=version+1 WHERE code='TRON-NILE' AND is_active=TRUE`); err != nil {
++			if _, err := q.Exec(ctx, `UPDATE cat_blockchain_networks SET is_active=FALSE,updated_at=NOW(),version=version+1 WHERE code='TRON-NILE' AND is_active=TRUE`); err != nil {
+ 				return fmt.Errorf("deactivate TRON catalog in Sepolia-only stand: %w", err)
+ 			}
+ 		}
+-		if _, err := tx.Exec(ctx, `UPDATE cat_tokens SET sweep_threshold=1000000,sweep_max_age_hours=1,sweep_retain_amount=0,updated_at=NOW(),version=version+1 WHERE network_id=$1 AND code='PYUSD-SEPOLIA'`, networkID); err != nil {
++		if _, err := q.Exec(ctx, `UPDATE cat_tokens SET sweep_threshold=1000000,sweep_max_age_hours=1,sweep_retain_amount=0,updated_at=NOW(),version=version+1 WHERE network_id=$1 AND code='PYUSD-SEPOLIA'`, networkID); err != nil {
+ 			return fmt.Errorf("configure Sepolia PYUSD sweep threshold: %w", err)
+ 		}
+ 	}
+ 	if walletSet.Network == "tron_nile" {
+-		if _, err := tx.Exec(ctx, `UPDATE cat_tokens SET sweep_threshold=1000000,sweep_max_age_hours=1,sweep_retain_amount=1,updated_at=NOW(),version=version+1 WHERE network_id=$1 AND code='USDT-TRC20'`, networkID); err != nil {
++		if _, err := q.Exec(ctx, `UPDATE cat_tokens SET sweep_threshold=1000000,sweep_max_age_hours=1,sweep_retain_amount=1,updated_at=NOW(),version=version+1 WHERE network_id=$1 AND code='USDT-TRC20'`, networkID); err != nil {
+ 			return fmt.Errorf("configure Nile USDT sweep threshold: %w", err)
+ 		}
+ 	}
+ 
+-	if err := retireUnconfiguredPoolPlaceholders(ctx, tx, networkID); err != nil {
++	if err := retireUnconfiguredPoolPlaceholders(ctx, q, networkID); err != nil {
+ 		return err
+ 	}
+ 	for _, wallet := range walletSet.Wallets {
+-		if err := upsertFreshWallet(ctx, tx, networkID, networkCode, wallet); err != nil {
++		if err := upsertFreshWallet(ctx, q, networkID, networkCode, wallet); err != nil {
+ 			return err
+ 		}
+ 	}
+ 	if walletSet.Network == "ethereum_sepolia" {
+-		if err := repairDerivedWalletActivationArtifacts(ctx, tx, networkID); err != nil {
++		if err := repairDerivedWalletActivationArtifacts(ctx, q, networkID); err != nil {
+ 			return err
+ 		}
+ 	}
+-	if err := configureWalletPool(ctx, tx, networkID, walletSet); err != nil {
++	if err := configureWalletPool(ctx, q, networkID, walletSet); err != nil {
+ 		return err
+ 	}
+ 	if walletSet.Network == "ethereum_sepolia" {
+-		if err := configureSepoliaNetworkPolicy(ctx, tx, networkID); err != nil {
++		if err := configureSepoliaNetworkPolicy(ctx, q, networkID); err != nil {
+ 			return err
+ 		}
+ 	}
+ 	if walletSet.Network == "tron_nile" {
+-		if err := configureNileNetworkPolicy(ctx, tx, networkID); err != nil {
++		if err := configureNileNetworkPolicy(ctx, q, networkID); err != nil {
+ 			return err
+ 		}
+ 	}
+-	commandTag, err := tx.Exec(ctx, `
++	commandTag, err := q.Exec(ctx, `
+ 		INSERT INTO sys_merchant_users (user_id, merchant_id, role)
+ 		SELECT u.id, m.id, 1
+ 		FROM auth_users u
+@@ -299,7 +299,7 @@ func configureTenantDatabase(ctx context.Context, tx pgx.Tx, stateDir string, wa
+ 
+ func configureWalletPool(
+ 	ctx context.Context,
+-	tx pgx.Tx,
++	q postgres.Querier,
+ 	networkID string,
+ 	walletSet derivedWalletSet,
+ ) error {
+@@ -332,7 +332,7 @@ func configureWalletPool(
+ 	}
+ 
+ 	var fundingRecorded bool
+-	if err := tx.QueryRow(ctx, `
++	if err := q.QueryRow(ctx, `
+ 		SELECT EXISTS (
+ 		    SELECT 1
+ 		    FROM reg_crypto_wallet_fundings f
+@@ -346,7 +346,7 @@ func configureWalletPool(
+ 		return fmt.Errorf("check Nile hot-wallet funding ledger: %w", err)
+ 	}
+ 
+-	if _, err := tx.Exec(ctx, `
++	if _, err := q.Exec(ctx, `
+ 		INSERT INTO sys_crypto_wallet_derivations (
+ 		    network_id, derivation_path, wallet_id, source
+ 		)
+@@ -363,7 +363,7 @@ func configureWalletPool(
+ 		return fmt.Errorf("publish Nile wallet derivations: %w", err)
+ 	}
+ 	var derivationIdentityConflicts int
+-	if err := tx.QueryRow(ctx, `
++	if err := q.QueryRow(ctx, `
+ 		SELECT COUNT(*)
+ 		FROM sys_crypto_wallet_derivations d
+ 		JOIN cat_wallets w
+@@ -379,7 +379,7 @@ func configureWalletPool(
+ 	}
+ 
+ 	var maxPublishedIndex int64
+-	if err := tx.QueryRow(ctx, `
++	if err := q.QueryRow(ctx, `
+ 		SELECT COALESCE(
+ 		    MAX(substring(d.derivation_path FROM '/([0-9]+)$')::BIGINT),
+ 		    -1
+@@ -397,7 +397,7 @@ func configureWalletPool(
+ 	}
+ 
+ 	var conflictingActiveWallets, conflictingJobs int
+-	if err := tx.QueryRow(ctx, `
++	if err := q.QueryRow(ctx, `
+ 		SELECT
+ 		    COUNT(*) FILTER (
+ 		        WHERE w.id IS NOT NULL
+@@ -421,7 +421,7 @@ func configureWalletPool(
+ 
+ 	var existingNamespace string
+ 	var existingNextIndex int64
+-	err := tx.QueryRow(ctx, `
++	err := q.QueryRow(ctx, `
+ 		SELECT derivation_namespace, next_index
+ 		FROM sys_crypto_wallet_derivation_cursors
+ 		WHERE network_id = $1
+@@ -429,7 +429,7 @@ func configureWalletPool(
+ 	`, networkID).Scan(&existingNamespace, &existingNextIndex)
+ 	switch {
+ 	case errors.Is(err, pgx.ErrNoRows):
+-		if _, err = tx.Exec(ctx, `
++		if _, err = q.Exec(ctx, `
+ 				INSERT INTO sys_crypto_wallet_derivation_cursors (
+ 			    network_id, derivation_namespace, next_index, needs_review
+ 			) VALUES ($1, $2, $3, $4)
+@@ -442,7 +442,7 @@ func configureWalletPool(
+ 		if existingNextIndex > nextIndex {
+ 			nextIndex = existingNextIndex
+ 		}
+-		if _, err = tx.Exec(ctx, `
++		if _, err = q.Exec(ctx, `
+ 				UPDATE sys_crypto_wallet_derivation_cursors
+ 				SET next_index = $2, needs_review = $3, version = version + 1
+ 			WHERE network_id = $1
+@@ -452,7 +452,7 @@ func configureWalletPool(
+ 	case canAdoptNamespace:
+ 		// The former namespace only belonged to retired, history-free seed
+ 		// placeholders. Switching generations cannot reuse any published path.
+-		if _, err = tx.Exec(ctx, `
++		if _, err = q.Exec(ctx, `
+ 				UPDATE sys_crypto_wallet_derivation_cursors
+ 				SET derivation_namespace = $2, next_index = $3,
+ 				    needs_review = FALSE, version = version + 1
+@@ -461,7 +461,7 @@ func configureWalletPool(
+ 			return fmt.Errorf("adopt Nile derivation namespace: %w", err)
+ 		}
+ 	default:
+-		if _, err = tx.Exec(ctx, `
++		if _, err = q.Exec(ctx, `
+ 				UPDATE sys_crypto_wallet_derivation_cursors
+ 				SET needs_review = TRUE, version = version + 1
+ 			WHERE network_id = $1
+@@ -472,7 +472,7 @@ func configureWalletPool(
+ 
+ 	var storedNamespace string
+ 	var needsReview bool
+-	if err := tx.QueryRow(ctx, `
++	if err := q.QueryRow(ctx, `
+ 		SELECT derivation_namespace, needs_review
+ 		FROM sys_crypto_wallet_derivation_cursors
+ 		WHERE network_id = $1
+@@ -489,7 +489,7 @@ func configureWalletPool(
+ 		lastErrorMessage = "Derivation namespace изменился и требует проверки."
+ 	}
+ 	activation := walletPoolActivationParamsFor(walletSet.Network)
+-	if _, err := tx.Exec(ctx, `
++	if _, err := q.Exec(ctx, `
+ 		INSERT INTO sys_crypto_wallet_pool_policies (
+ 		    network_id, enabled, low_watermark, target_ready, max_total_wallets,
+ 		    max_provision_batch, max_concurrent_activations,
+@@ -550,8 +550,8 @@ func walletPoolActivationParamsFor(network string) [4]any {
+ 	return [4]any{}
+ }
+ 
+-func configureNileNetworkPolicy(ctx context.Context, tx pgx.Tx, networkID string) error {
+-	if _, err := tx.Exec(ctx, `
++func configureNileNetworkPolicy(ctx context.Context, q postgres.Querier, networkID string) error {
++	if _, err := q.Exec(ctx, `
+ 		UPDATE sys_crypto_network_policies
+ 		SET enabled=FALSE,
+ 		    per_transaction_max_fee_minor='15000000',
+@@ -572,7 +572,7 @@ func configureNileNetworkPolicy(ctx context.Context, tx pgx.Tx, networkID string
+ 	`, networkID); err != nil {
+ 		return fmt.Errorf("configure Nile network policy: %w", err)
+ 	}
+-	if _, err := tx.Exec(ctx, `
++	if _, err := q.Exec(ctx, `
+ 		INSERT INTO sys_crypto_external_resource_policies (
+ 		    network_id, resource_strategy, provider_account_ids, provider_failure_threshold, provider_open_seconds
+ 		) VALUES ($1, 'burn_only', ARRAY[]::uuid[], 3, 60)
+@@ -583,8 +583,8 @@ func configureNileNetworkPolicy(ctx context.Context, tx pgx.Tx, networkID string
+ 	return nil
+ }
+ 
+-func configureSepoliaNetworkPolicy(ctx context.Context, tx pgx.Tx, networkID string) error {
+-	if _, err := tx.Exec(ctx, `
++func configureSepoliaNetworkPolicy(ctx context.Context, q postgres.Querier, networkID string) error {
++	if _, err := q.Exec(ctx, `
+ 		UPDATE sys_crypto_network_policies
+ 		SET enabled=FALSE,
+ 		    per_transaction_max_fee_minor='3000000000000000',
+@@ -605,14 +605,14 @@ func configureSepoliaNetworkPolicy(ctx context.Context, tx pgx.Tx, networkID str
+ 	`, networkID); err != nil {
+ 		return fmt.Errorf("configure Sepolia network policy: %w", err)
+ 	}
+-	if _, err := tx.Exec(ctx, `DELETE FROM sys_crypto_external_resource_policies WHERE network_id=$1`, networkID); err != nil {
++	if _, err := q.Exec(ctx, `DELETE FROM sys_crypto_external_resource_policies WHERE network_id=$1`, networkID); err != nil {
+ 		return fmt.Errorf("remove incompatible Sepolia resource policy: %w", err)
+ 	}
+ 	return nil
+ }
+ 
+-func retireUnconfiguredPoolPlaceholders(ctx context.Context, tx pgx.Tx, networkID string) error {
+-	rows, err := tx.Query(ctx, `
++func retireUnconfiguredPoolPlaceholders(ctx context.Context, q postgres.Querier, networkID string) error {
++	rows, err := q.Query(ctx, `
+ 		SELECT id::text, code, deletion_mark
+ 		FROM cat_wallets
+ 		WHERE network_id = $1
+@@ -644,14 +644,14 @@ func retireUnconfiguredPoolPlaceholders(ctx context.Context, tx pgx.Tx, networkI
+ 	rows.Close()
+ 
+ 	for _, item := range placeholders {
+-		hasHistory, err := walletHasHistory(ctx, tx, item.id)
++		hasHistory, err := walletHasHistory(ctx, q, item.id)
+ 		if err != nil {
+ 			return err
+ 		}
+ 		if hasHistory {
+ 			return fmt.Errorf("unconfigured pool placeholder %s has financial history and cannot be retired", item.code)
+ 		}
+-		if _, err := tx.Exec(ctx, `
++		if _, err := q.Exec(ctx, `
+ 			UPDATE reg_crypto_reconciliation_items
+ 			SET status = 'resolved',
+ 			    resolved_at = NOW(),
+@@ -663,7 +663,7 @@ func retireUnconfiguredPoolPlaceholders(ctx context.Context, tx pgx.Tx, networkI
+ 			return fmt.Errorf("resolve placeholder incident %s: %w", item.code, err)
+ 		}
+ 		if !item.deleted {
+-			if _, err := tx.Exec(ctx, `
++			if _, err := q.Exec(ctx, `
+ 				UPDATE cat_wallets
+ 				SET is_active = FALSE,
+ 				    deletion_mark = TRUE,
+@@ -673,7 +673,7 @@ func retireUnconfiguredPoolPlaceholders(ctx context.Context, tx pgx.Tx, networkI
+ 			`, item.id); err != nil {
+ 				return fmt.Errorf("retire unconfigured pool placeholder %s: %w", item.code, err)
+ 			}
+-		} else if _, err := tx.Exec(ctx, `
++		} else if _, err := q.Exec(ctx, `
+ 			UPDATE cat_wallets
+ 			SET address = 'retired:' || id::text,
+ 			    version = version + 1
+@@ -686,11 +686,11 @@ func retireUnconfiguredPoolPlaceholders(ctx context.Context, tx pgx.Tx, networkI
+ 	return nil
+ }
+ 
+-func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode string, wallet derivedWallet) error {
++func upsertFreshWallet(ctx context.Context, q postgres.Querier, networkID, networkCode string, wallet derivedWallet) error {
+ 	networkLabel := strings.ReplaceAll(networkCode, "-", " ")
+ 	poolActivationStatus := poolActivationStatusFor(networkCode)
+ 	var existingID, existingNetworkID, existingAddress, existingPath, existingVaultKeyID string
+-	err := tx.QueryRow(ctx, `
++	err := q.QueryRow(ctx, `
+ 		SELECT id::text, network_id::text, address, derivation_path, vault_key_id
+ 		FROM cat_wallets
+ 		WHERE code = $1 AND deletion_mark = FALSE
+@@ -710,7 +710,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
+ 			existingPath != wallet.DerivationPath ||
+ 			existingVaultKeyID != wallet.VaultKeyID
+ 		if identityChanged {
+-			hasHistory, historyErr := walletHasHistory(ctx, tx, existingID)
++			hasHistory, historyErr := walletHasHistory(ctx, q, existingID)
+ 			if historyErr != nil {
+ 				return historyErr
+ 			}
+@@ -728,7 +728,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
+ 	switch wallet.Role {
+ 	case walletcatalog.WalletRoleLiquidityHot:
+ 		if existingID == "" {
+-			_, err = tx.Exec(ctx, `
++			_, err = q.Exec(ctx, `
+ 				INSERT INTO cat_wallets (
+ 					code, name, network_id, address, derivation_path, vault_key_id,
+ 					tier, wallet_role, status, allocation_mode, is_active,
+@@ -740,7 +740,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
+ 				)
+ 			`, wallet.Code, networkID, wallet.Address, wallet.DerivationPath, wallet.VaultKeyID, networkLabel+" Hot Wallet")
+ 		} else if !identityChanged {
+-			_, err = tx.Exec(ctx, `
++			_, err = q.Exec(ctx, `
+ 				UPDATE cat_wallets
+ 				SET name = $2,
+ 				    tier = 'hot', wallet_role = 'liquidity_hot',
+@@ -748,7 +748,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
+ 				WHERE id = $1
+ 			`, existingID, networkLabel+" Hot Wallet")
+ 		} else {
+-			_, err = tx.Exec(ctx, `
++			_, err = q.Exec(ctx, `
+ 				UPDATE cat_wallets
+ 				SET network_id = $2, address = $3, derivation_path = $4, vault_key_id = $5,
+ 				    tier = 'hot', wallet_role = 'liquidity_hot', status = 'free', is_active = TRUE,
+@@ -758,7 +758,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
+ 		}
+ 	case walletcatalog.WalletRoleNetworkFee:
+ 		if existingID == "" {
+-			_, err = tx.Exec(ctx, `
++			_, err = q.Exec(ctx, `
+ 				INSERT INTO cat_wallets (
+ 					code, name, network_id, address, derivation_path, vault_key_id,
+ 					tier, wallet_role, status, allocation_mode, is_active,
+@@ -770,7 +770,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
+ 				)
+ 			`, wallet.Code, networkID, wallet.Address, wallet.DerivationPath, wallet.VaultKeyID, networkLabel+" Network Fee Wallet")
+ 		} else if !identityChanged {
+-			_, err = tx.Exec(ctx, `
++			_, err = q.Exec(ctx, `
+ 				UPDATE cat_wallets
+ 				SET name = $2,
+ 				    tier = 'hot', wallet_role = 'network_fee',
+@@ -780,7 +780,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
+ 				WHERE id = $1
+ 			`, existingID, networkLabel+" Network Fee Wallet")
+ 		} else {
+-			_, err = tx.Exec(ctx, `
++			_, err = q.Exec(ctx, `
+ 				UPDATE cat_wallets
+ 				SET network_id = $2, address = $3, derivation_path = $4, vault_key_id = $5,
+ 				    name = $6,
+@@ -797,7 +797,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
+ 		}
+ 		poolHoldDetails = holdDetails
+ 		if existingID == "" {
+-			err = tx.QueryRow(ctx, `
++			err = q.QueryRow(ctx, `
+ 				INSERT INTO cat_wallets (
+ 					code, name, network_id, address, derivation_path, vault_key_id,
+ 					tier, wallet_role, status, allocation_mode, is_active,
+@@ -810,7 +810,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
+ 				RETURNING id
+ 			`, wallet.Code, networkLabel+" Pool "+wallet.Code, networkID, wallet.Address, wallet.DerivationPath, wallet.VaultKeyID, poolActivationStatus).Scan(&existingID)
+ 		} else if !identityChanged {
+-			_, err = tx.Exec(ctx, `
++			_, err = q.Exec(ctx, `
+ 				UPDATE cat_wallets
+ 				SET name = $2,
+ 				    tier = 'pool', wallet_role = 'merchant_pool',
+@@ -822,7 +822,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
+ 				WHERE id = $1
+ 			`, existingID, networkLabel+" Pool "+wallet.Code, poolActivationStatus)
+ 		} else {
+-			_, err = tx.Exec(ctx, `
++			_, err = q.Exec(ctx, `
+ 				UPDATE cat_wallets
+ 				SET network_id = $2, address = $3, derivation_path = $4, vault_key_id = $5,
+ 				    tier = 'pool', wallet_role = 'merchant_pool', status = 'free', allocation_mode = 'transient',
+@@ -843,7 +843,7 @@ func upsertFreshWallet(ctx context.Context, tx pgx.Tx, networkID, networkCode st
+ 		return fmt.Errorf("bind wallet %s: %w", wallet.Code, err)
+ 	}
+ 	if wallet.Role == walletcatalog.WalletRoleMerchantPool {
+-		if _, err := tx.Exec(ctx, `
++		if _, err := q.Exec(ctx, `
+ 			INSERT INTO reg_crypto_wallet_allocation_holds (
+ 				wallet_id,reason,owner_type,owner_id,details,held_by
+ 			) VALUES ($1::uuid,'chain_balance_check_pending','wallet_reconciliation',$1::uuid::text,$2::jsonb,'public-test-bootstrap')
+@@ -863,8 +863,8 @@ func poolActivationStatusFor(networkCode string) walletcatalog.ChainActivationSt
+ 	return walletcatalog.ChainActivationUnknown
+ }
+ 
+-func repairDerivedWalletActivationArtifacts(ctx context.Context, tx pgx.Tx, networkID string) error {
+-	if _, err := tx.Exec(ctx, `
++func repairDerivedWalletActivationArtifacts(ctx context.Context, q postgres.Querier, networkID string) error {
++	if _, err := q.Exec(ctx, `
+ 		UPDATE reg_crypto_account_activations a
+ 		SET status = 'active',
+ 		    error_message = '',
+@@ -903,9 +903,9 @@ func repairDerivedWalletActivationArtifacts(ctx context.Context, tx pgx.Tx, netw
+ 	return nil
+ }
+ 
+-func walletHasHistory(ctx context.Context, tx pgx.Tx, walletID string) (bool, error) {
++func walletHasHistory(ctx context.Context, q postgres.Querier, walletID string) (bool, error) {
+ 	var exists bool
+-	err := tx.QueryRow(ctx, `
++	err := q.QueryRow(ctx, `
+ 		SELECT
+ 			EXISTS (SELECT 1 FROM reg_crypto_balance_movements WHERE wallet_id = $1) OR
+ 			EXISTS (SELECT 1 FROM reg_crypto_balance_balances WHERE wallet_id = $1 AND amount <> 0) OR
+diff --git a/cmd/public-test-bootstrap/db_integration_test.go b/cmd/public-test-bootstrap/db_integration_test.go
+new file mode 100644
+index 00000000..bcbf991c
+--- /dev/null
++++ b/cmd/public-test-bootstrap/db_integration_test.go
+@@ -0,0 +1,149 @@
++//go:build integration
++
++package main
++
++import (
++	"fmt"
++	"net/url"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
++)
++
++func TestConfigureDBWritesAllNetworksAtomically(t *testing.T) {
++	ctx := t.Context()
++	db := sdktest.NewTenant(t, content.Crypto(content.Services{})).Pool
++	_, err := db.Exec(ctx, `
++		INSERT INTO cat_blockchain_networks
++			(code, name, chain_family, network_identifier, native_token_symbol, native_decimals, is_active)
++		VALUES ('TRON-NILE', 'TRON Nile', 'tron', 'nile', 'TRX', 6, FALSE);
++		INSERT INTO cat_tokens
++			(code, name, network_id, contract_address, symbol, decimal_places, token_standard)
++		SELECT token.code, token.name, n.id, token.contract, token.symbol, 6, token.standard
++		FROM cat_blockchain_networks n
++		CROSS JOIN (VALUES
++			('TRX-NILE', 'Nile TRX', '', 'TRX', 'native'),
++			('USDT-TRC20', 'Nile USDT', 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', 'USDT', 'TRC-20')
++		) token(code, name, contract, symbol, standard)
++		WHERE n.code = 'TRON-NILE';
++		INSERT INTO sys_crypto_network_policies (network_id)
++		SELECT id FROM cat_blockchain_networks WHERE code IN ('TRON-NILE', 'ETHEREUM-SEPOLIA')
++		ON CONFLICT (network_id) DO NOTHING;
++		INSERT INTO auth_users (email, password_hash) VALUES ('admin@metapus.io', 'test');
++		INSERT INTO cat_merchants (code, name) VALUES ('MERCHANT-001', 'Test Merchant');
++
++		CREATE TABLE test_sweep_updates (
++			token_code text PRIMARY KEY,
++			transaction_id bigint NOT NULL DEFAULT txid_current(),
++			isolation text NOT NULL DEFAULT current_setting('transaction_isolation'),
++			statement_timeout text NOT NULL DEFAULT current_setting('statement_timeout')
++		);
++		CREATE FUNCTION test_record_sweep_update() RETURNS trigger LANGUAGE plpgsql AS $$
++		BEGIN
++			INSERT INTO test_sweep_updates (token_code) VALUES (NEW.code);
++			RETURN NEW;
++		END;
++		$$;
++		CREATE TRIGGER test_sweep_update AFTER UPDATE OF sweep_threshold ON cat_tokens
++			FOR EACH ROW EXECUTE FUNCTION test_record_sweep_update();
++	`)
++	require.NoError(t, err)
++
++	stateDir := t.TempDir()
++	require.NoError(t, os.Mkdir(filepath.Join(stateDir, secretDirName), 0700))
++	dsn, err := url.Parse(db.Config().ConnConfig.ConnString())
++	require.NoError(t, err)
++	params := dsn.Query()
++	params.Set("statement_timeout", "7s")
++	params.Set("default_transaction_isolation", "serializable")
++	dsn.RawQuery = params.Encode()
++	require.NoError(t, os.WriteFile(filepath.Join(stateDir, secretDirName, "tenant_database_url"), []byte(dsn.String()), 0600))
++	tenantID := id.New().String()
++	for _, tt := range []struct {
++		file    string
++		network string
++		wallets []derivedWallet
++	}{
++		{file: "wallets-tron.json", network: "tron_nile", wallets: initialNileWalletSpecs(321)},
++		{file: "wallets-evm.json", network: "ethereum_sepolia", wallets: initialSepoliaWalletSpecs(321)},
++	} {
++		for i := range tt.wallets {
++			tt.wallets[i].Address = fmt.Sprintf("0x%040x", i+1)
++			if tt.network == "tron_nile" {
++				tt.wallets[i].Address = fmt.Sprintf("T%033d", i+1)
++			}
++			tt.wallets[i].VaultKeyID = "test:" + tt.wallets[i].Code
++		}
++		set, err := json.Marshal(derivedWalletSet{
++			TenantID: tenantID, Network: tt.network, AuthorizationKID: "test", Wallets: tt.wallets,
++		})
++		require.NoError(t, err)
++		require.NoError(t, os.WriteFile(filepath.Join(stateDir, tt.file), set, 0600))
++	}
++
++	type networkState struct {
++		active  bool
++		sweep   int64
++		wallets int
++		pool    bool
++		feeMode string
++	}
++	state := func(t *testing.T, network, token string) networkState {
++		t.Helper()
++		var got networkState
++		require.NoError(t, db.QueryRow(ctx, `
++			SELECT n.is_active, t.sweep_threshold,
++			       (SELECT count(*) FROM cat_wallets w WHERE w.network_id = n.id AND w.is_active AND NOT w.deletion_mark),
++			       EXISTS (SELECT 1 FROM sys_crypto_wallet_pool_policies p WHERE p.network_id = n.id),
++			       p.fee_funding_mode
++			FROM cat_blockchain_networks n
++			JOIN cat_tokens t ON t.network_id = n.id AND t.code = $2
++			JOIN sys_crypto_network_policies p ON p.network_id = n.id
++			WHERE n.code = $1
++		`, network, token).Scan(&got.active, &got.sweep, &got.wallets, &got.pool, &got.feeMode))
++		return got
++	}
++
++	args := []string{"--state-dir", stateDir}
++	t.Run("rollback when Sepolia catalog lookup fails", func(t *testing.T) {
++		before := state(t, "TRON-NILE", "USDT-TRC20")
++		_, err := db.Exec(ctx, "UPDATE cat_tokens SET is_active = FALSE WHERE code = 'PYUSD-SEPOLIA'")
++		require.NoError(t, err)
++		err = runConfigureDB(args)
++		require.ErrorIs(t, err, pgx.ErrNoRows)
++		require.ErrorContains(t, err, "verify ETHEREUM-SEPOLIA catalog")
++		require.Equal(t, before, state(t, "TRON-NILE", "USDT-TRC20"))
++		var writes int
++		require.NoError(t, db.QueryRow(ctx, "SELECT count(*) FROM test_sweep_updates").Scan(&writes))
++		require.Zero(t, writes)
++		_, err = db.Exec(ctx, "UPDATE cat_tokens SET is_active = TRUE WHERE code = 'PYUSD-SEPOLIA'")
++		require.NoError(t, err)
++	})
++	t.Run("both networks commit with the same transaction settings", func(t *testing.T) {
++		require.NoError(t, runConfigureDB(args))
++		want := networkState{active: true, sweep: 1_000_000, wallets: 4, pool: true, feeMode: "jit"}
++		require.Equal(t, want, state(t, "TRON-NILE", "USDT-TRC20"))
++		require.Equal(t, want, state(t, "ETHEREUM-SEPOLIA", "PYUSD-SEPOLIA"))
++
++		var writes, transactions int
++		var isolations, timeouts, tokens []string
++		require.NoError(t, db.QueryRow(ctx, `
++			SELECT count(*), count(DISTINCT transaction_id),
++			       array_agg(DISTINCT isolation), array_agg(DISTINCT statement_timeout), array_agg(token_code)
++			FROM test_sweep_updates
++		`).Scan(&writes, &transactions, &isolations, &timeouts, &tokens))
++		require.Equal(t, 2, writes)
++		require.Equal(t, 1, transactions)
++		require.Equal(t, []string{"read committed"}, isolations)
++		require.Equal(t, []string{"7s"}, timeouts)
++		require.ElementsMatch(t, []string{"USDT-TRC20", "PYUSD-SEPOLIA"}, tokens)
++	})
++}
+diff --git a/cmd/public-test-bootstrap/main.go b/cmd/public-test-bootstrap/main.go
+index 57b9a1f6..0353fb0e 100644
+--- a/cmd/public-test-bootstrap/main.go
++++ b/cmd/public-test-bootstrap/main.go
+@@ -28,8 +28,8 @@ import (
+ 	bip39 "github.com/fbsobreira/go-bip39"
+ 
+ 	domaincrypto "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+ )
+ 
+ const (
+diff --git a/cmd/public-test-bootstrap/vault.go b/cmd/public-test-bootstrap/vault.go
+index 5bccb3d3..57ee7257 100644
+--- a/cmd/public-test-bootstrap/vault.go
++++ b/cmd/public-test-bootstrap/vault.go
+@@ -19,8 +19,8 @@ import (
+ 	"time"
+ 
+ 	walletcatalog "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/catalogs/wallet"
+-	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+ )
+ 
+ type vaultClient struct {
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index e837d296..34ec8817 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,6 +2,19 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
++## 4.1.0 — 2026-12-06
++
++- `postgres.ConnectTenant` подключает tenant-базу по DSN и привязывает её пул и менеджер транзакций к рабочему контексту.
++- `postgres.ErrTenantDSNInvalid` обозначает DSN, который не удалось разобрать.
++- `postgres.ErrTenantDatabaseUnavailable` обозначает неудачное подключение или проверку соединения.
++- `json.MarshalIndent` форматирует JSON с заданным отступом.
++- `telemetry.ConfigureMetrics` настраивает метрики OpenTelemetry.
++- `configuration.HTTPArtifact` описывает файл, сгенерированный из HTTP-контрактов.
++- `configuration.None` возвращает пустую конфигурацию платформы.
++- `configuration.MigrationOptions` собирает параметры миграции приложения.
++- `migration.RunAll` применяет миграции tenant-базы и возвращает вывод.
++- `aml-*` и `integration-config` задают лимит пула в 4 соединения. Этот лимит имеет приоритет над `pool_max_conns` в DSN.
++
+ ## 4.0.0 — 2026-12-04
+ 
+ ### Миграции и тестовый кластер
+diff --git a/docs/sdk/README.md b/docs/sdk/README.md
+index f4649afe..f76d1e0b 100644
+--- a/docs/sdk/README.md
++++ b/docs/sdk/README.md
+@@ -86,7 +86,7 @@
+    - свой `go.mod` с `require` платформы;
+    - код на `pkg/sdk`;
+    - миграции, встроенные своим `embed`: `Migrations()` возвращает их, `sdktest.Check` проверяет формат и версии;
+-   - свои `cmd/<имя>-server|worker|tenant|seed` — однострочные вызовы `pkg/sdk/launch`, например `launch.Server(launch.Build{Version: Version, BuildTime: BuildTime}, content.Autoparts(), launch.WithExtensions(extensions.Register))`. Каждая функция проверяет `APIVersion`, читает окружение платформы и завершает процесс при ошибке. Новые параметры запуска добавляются опциями, без смены сигнатур. Команды конфигураций в этом репозитории тоже идут через `launch`: `TestConfigurationCommandsUseThePublicLauncher` разрешает им из платформы только `pkg/sdk` и `extensions`. Служебные утилиты крипто (`crypto-preflight`, `aml-*` и другие) пока открывают пулы и секреты сами и записаны в список исключений; для них нужен запуск разовой задачи над тенантом в `pkg/sdk`.
++   - свои `cmd/<имя>-server|worker|tenant|seed` — однострочные вызовы `pkg/sdk/launch`, например `launch.Server(launch.Build{Version: Version, BuildTime: BuildTime}, content.Autoparts(), launch.WithExtensions(extensions.Register))`. Каждая функция проверяет `APIVersion`, читает окружение платформы и завершает процесс при ошибке. Новые параметры запуска добавляются опциями, без смены сигнатур. `TestConfigurationCommandsUseThePublicLauncher` разрешает командам конфигураций в этом репозитории брать из платформы только `pkg/sdk` и `extensions`. Служебные команды конфигураций подключаются к tenant-базе через `postgres.ConnectTenant`. Функция привязывает базу по DSN без загрузки записи тенанта. Архитектурный тест проверяет, что список исключений пуст.
+ 3. **Обновление платформы:** поднять версию в `go.mod` → собрать (несовместимый `APIVersion` остановит запуск) → `tenant migrate`: сначала миграции платформы, затем конфигурации, у каждой своя история → перегенерировать контракты.
+ 4. **Фронтенд — самая трудная часть.**
+    - Платформенный UI (`components`, `lib`, `hooks`, `stores`, `types`) нужно выпустить npm-пакетом, а `app/` и `configuration/<имя>` останутся у конфигурации.
+diff --git a/docs/systems/extension-api.md b/docs/systems/extension-api.md
+index ac575ea3..4d4d8d19 100644
+--- a/docs/systems/extension-api.md
++++ b/docs/systems/extension-api.md
+@@ -186,7 +186,7 @@ myExtension.Register(factoryReg)
+ 
+ - `configuration_boundary_test.go`: платформенный пакет не импортирует пакет конфигурации. Пакеты конфигурации — это всё под её корнем (`configurationPackages` — по одной строке на конфигурацию). Список исключений пуст и должен таким остаться;
+ - `configuration_storage_test.go`: строковые литералы платформенного кода и платформенные миграции не называют таблицы из миграций конфигурации (`db/configuration/*`), а тесты платформы не импортируют конфигурацию; оба списка исключений пусты. Проверки собранного приложения (все HTTP-контракты, актуальность сгенерированных файлов, наборы отчётов конфигурации) лежат в `internal/configuration/crypto/content`, проверки поведения конфигурации — в её пакетах;
+-- `configuration_commands_test.go`: каждая команда `cmd/` отнесена к платформе или к конфигурации; платформенные команды и их тесты не импортируют конфигурацию и не называют её таблицы. `cmd/http-contracts` отнесён к командам конфигураций: он перечисляет все конфигурации репозитория. Оставшаяся связь `cmd/integration-test`, который готовит общую базу интеграционного прогона с крипто, лежит в замороженном списке; список таблиц конфигурации в командах пуст.
++- `configuration_commands_test.go`: каждая команда `cmd/` отнесена к платформе или к конфигурации; платформенные команды и их тесты не импортируют конфигурацию и не называют её таблицы. `cmd/http-contracts` отнесён к командам конфигураций: он перечисляет все конфигурации репозитория. `cmd/integration-test` — команда конфигурации крипто, которая готовит базу интеграционного прогона. Оба списка исключений для импортов команд пусты.
+ 
+ Во фронтенде код конфигурации лежит в `frontend/configuration/<имя>/` (`components`, `lib`, `hooks`, `types`, `stores` с той же структурой, что у платформы), платформенный — в `frontend/components`, `lib`, `hooks`, `stores`, `types`. Страницы и layout конфигурации лежат в `frontend/configuration/<имя>/pages/` по структуре `app/`, вместе с группами маршрутов: `pages/(portal)/layout.tsx` становится `app/(portal)/layout.tsx`.
+ 
+diff --git a/internal/architecture/configuration_commands_test.go b/internal/architecture/configuration_commands_test.go
+index 6d9a815c..cd0b429d 100644
+--- a/internal/architecture/configuration_commands_test.go
++++ b/internal/architecture/configuration_commands_test.go
+@@ -38,6 +38,7 @@ var configurationCommands = []string{
+ 	"crypto-worker",
+ 	"http-contracts",
+ 	"integration-config",
++	"integration-test",
+ 	"nile-tcp-relay",
+ 	"public-test-bootstrap",
+ }
+@@ -46,7 +47,6 @@ var configurationCommands = []string{
+ // They must reach a configuration only through a platform extension point.
+ var platformCommands = []string{
+ 	"healthcheck",
+-	"integration-test",
+ 	"npm-connect-proxy",
+ 	"pdf-renderer",
+ 	"pdf-renderer-smoke",
+@@ -59,16 +59,9 @@ var platformCommands = []string{
+ 	"worker",
+ }
+ 
+-// knownCommandConfigurationLeaks lists tolerated platform command →
+-// configuration imports: commands that still pick the crypto configuration
+-// themselves. Each edge goes away once the command receives its
+-// configuration from a configuration's own main. Only remove entries: a new
+-// edge fails the test.
+-var knownCommandConfigurationLeaks = map[string][]string{
+-	"github.com/alex-bogatiuk/metapus/cmd/integration-test": {
+-		"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content",
+-	},
+-}
++// knownCommandConfigurationLeaks lists platform command imports of
++// configurations. Keep it empty.
++var knownCommandConfigurationLeaks = map[string][]string{}
+ 
+ // knownCommandConfigurationTestLeaks lists platform commands whose tests
+ // import configuration packages. It is empty: test a configuration's
+@@ -81,6 +74,7 @@ var knownCommandConfigurationTableLeaks = map[string][]string{}
+ 
+ func TestEveryCommandIsClassified(t *testing.T) {
+ 	t.Parallel()
++	require.Contains(t, configurationCommands, "integration-test")
+ 	repoRoot := repositoryRoot(t)
+ 	entries, err := os.ReadDir(filepath.Join(repoRoot, "cmd"))
+ 	require.NoError(t, err)
+@@ -110,6 +104,7 @@ func TestEveryCommandIsClassified(t *testing.T) {
+ 
+ func TestPlatformCommandsDoNotDependOnConfiguration(t *testing.T) {
+ 	t.Parallel()
++	require.Empty(t, knownCommandConfigurationLeaks)
+ 	compareKnownLeaks(t, commandConfigurationImports(t, false), knownCommandConfigurationLeaks,
+ 		"platform command %s imports configuration package %s; "+
+ 			"pass the configuration in through a platform interface or move the command to configurationCommands",
+@@ -169,61 +164,9 @@ func isConfigurationCommandPackage(importPath string) bool {
+ 	return false
+ }
+ 
+-// knownConfigurationCommandPlatformImports lists the platform packages
+-// outside pkg/sdk that configuration commands still import: utilities that
+-// open pools, bind tenants and read secrets themselves, and the contracts
+-// generator that walks every configuration of the repository. Each entry
+-// goes away once the platform offers it through pkg/sdk (a tenant task
+-// runner, a public contracts generator). Only remove entries: a new import
+-// fails the test.
+-var knownConfigurationCommandPlatformImports = map[string][]string{
+-	"github.com/alex-bogatiuk/metapus/cmd/aml-pool-controller": {
+-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/json",
+-		"github.com/alex-bogatiuk/metapus/internal/core/tenant", "github.com/alex-bogatiuk/metapus/internal/core/types",
+-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres", "github.com/alex-bogatiuk/metapus/internal/platform/secretfile",
+-	},
+-	"github.com/alex-bogatiuk/metapus/cmd/aml-testnet-bootstrap": {
+-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/json",
+-		"github.com/alex-bogatiuk/metapus/internal/core/tenant", "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres",
+-		"github.com/alex-bogatiuk/metapus/internal/platform/secretfile",
+-	},
+-	"github.com/alex-bogatiuk/metapus/cmd/aml-testnet-config": {
+-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/json",
+-		"github.com/alex-bogatiuk/metapus/internal/core/tenant", "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres",
+-		"github.com/alex-bogatiuk/metapus/internal/platform/secretfile",
+-	},
+-	"github.com/alex-bogatiuk/metapus/cmd/aml-wallet-provision": {
+-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/tenant",
+-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres",
+-	},
+-	"github.com/alex-bogatiuk/metapus/cmd/crypto-ingestion-monitor": {
+-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/tenant",
+-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres", "github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb",
+-		"github.com/alex-bogatiuk/metapus/internal/platform/secretfile", "github.com/alex-bogatiuk/metapus/internal/platform/telemetry",
+-		"github.com/alex-bogatiuk/metapus/pkg/logger",
+-	},
+-	"github.com/alex-bogatiuk/metapus/cmd/crypto-preflight": {
+-		"github.com/alex-bogatiuk/metapus/internal/core/json", "github.com/alex-bogatiuk/metapus/internal/core/tenant",
+-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres", "github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb",
+-		"github.com/alex-bogatiuk/metapus/internal/platform/secretfile", "github.com/alex-bogatiuk/metapus/pkg/logger",
+-	},
+-	"github.com/alex-bogatiuk/metapus/cmd/crypto-record-wallet-funding": {
+-		"github.com/alex-bogatiuk/metapus/internal/core/json", "github.com/alex-bogatiuk/metapus/internal/core/tenant",
+-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres", "github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb",
+-		"github.com/alex-bogatiuk/metapus/internal/platform/secretfile",
+-	},
+-	"github.com/alex-bogatiuk/metapus/cmd/http-contracts": {
+-		"github.com/alex-bogatiuk/metapus/internal/configuration", "github.com/alex-bogatiuk/metapus/internal/configuration/none",
+-	},
+-	"github.com/alex-bogatiuk/metapus/cmd/integration-config": {
+-		"github.com/alex-bogatiuk/metapus/internal/core/json", "github.com/alex-bogatiuk/metapus/internal/core/tenant",
+-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres", "github.com/alex-bogatiuk/metapus/internal/platform/secretfile",
+-	},
+-	"github.com/alex-bogatiuk/metapus/cmd/public-test-bootstrap": {
+-		"github.com/alex-bogatiuk/metapus/internal/core/id", "github.com/alex-bogatiuk/metapus/internal/core/json",
+-		"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres",
+-	},
+-}
++// knownConfigurationCommandPlatformImports lists platform packages
++// outside pkg/sdk imported by configuration commands. Keep it empty.
++var knownConfigurationCommandPlatformImports = map[string][]string{}
+ 
+ // TestConfigurationCommandsUseThePublicLauncher keeps a configuration's
+ // commands buildable from its own module: besides its configuration's
+@@ -231,6 +174,7 @@ var knownConfigurationCommandPlatformImports = map[string][]string{
+ // pkg/sdk, so cmd/<name>-server is launch.Server(…), not internal/bootstrap.
+ func TestConfigurationCommandsUseThePublicLauncher(t *testing.T) {
+ 	t.Parallel()
++	require.Empty(t, knownConfigurationCommandPlatformImports)
+ 	allowed := func(value string) bool {
+ 		if !strings.HasPrefix(value, module) || value == module+"extensions" ||
+ 			value == module+"pkg/sdk" || strings.HasPrefix(value, module+"pkg/sdk/") {
+diff --git a/internal/configuration/crypto/content/configuration.go b/internal/configuration/crypto/content/configuration.go
+index 6ceee4e2..d8f08276 100644
+--- a/internal/configuration/crypto/content/configuration.go
++++ b/internal/configuration/crypto/content/configuration.go
+@@ -26,7 +26,7 @@ type cryptoConfiguration struct{ services Services }
+ func (cryptoConfiguration) Name() string { return CryptoName }
+ 
+ // APIVersion declares the platform SDK version used by the crypto configuration.
+-func (cryptoConfiguration) APIVersion() string { return "4.0.0" }
++func (cryptoConfiguration) APIVersion() string { return "4.1.0" }
+ 
+ func (c cryptoConfiguration) Register(reg *v1.FactoryRegistry) { register(reg, c.services) }
+ 
+diff --git a/internal/configuration/crypto/content/configuration_test.go b/internal/configuration/crypto/content/configuration_test.go
+index 327aca6d..290df55f 100644
+--- a/internal/configuration/crypto/content/configuration_test.go
++++ b/internal/configuration/crypto/content/configuration_test.go
+@@ -12,6 +12,6 @@ import (
+ func TestCryptoKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Crypto(content.Services{})
+-	require.Equal(t, "4.0.0", cfg.APIVersion())
++	require.Equal(t, "4.1.0", cfg.APIVersion())
+ 	sdktest.Check(t, cfg)
+ }
+diff --git a/internal/configuration/crypto/content/integration_database_test.go b/internal/configuration/crypto/content/integration_database_test.go
+new file mode 100644
+index 00000000..992d564c
+--- /dev/null
++++ b/internal/configuration/crypto/content/integration_database_test.go
+@@ -0,0 +1,28 @@
++//go:build integration
++
++package content_test
++
++import (
++	"os"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/cryptoschema"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/migration"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++)
++
++func TestIntegrationDatabaseCarriesPlatformAndCrypto(t *testing.T) {
++	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
++	require.NotEmpty(t, dsn)
++	ctx, closeDB, err := postgres.ConnectTenant(t.Context(), dsn, 1)
++	require.NoError(t, err)
++	t.Cleanup(closeDB)
++
++	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
++	var platformVersion, cryptoVersion int
++	require.NoError(t, q.QueryRow(ctx, cryptoschema.VersionQuery).Scan(&platformVersion, &cryptoVersion))
++	require.Equal(t, migration.PlatformSchemaVersion, platformVersion)
++	require.Equal(t, cryptoschema.ExpectedVersion, cryptoVersion)
++}
+diff --git a/internal/configuration/none/none_test.go b/internal/configuration/none/none_test.go
+index 826eeece..4208af70 100644
+--- a/internal/configuration/none/none_test.go
++++ b/internal/configuration/none/none_test.go
+@@ -12,12 +12,13 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
+ 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+ 	"github.com/alex-bogatiuk/metapus/internal/platformcontent"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk"
+ )
+ 
+ func TestKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := none.New()
+-	require.Equal(t, "4.0.0", cfg.APIVersion())
++	require.Equal(t, sdk.APIVersion, cfg.APIVersion())
+ 	configurationtest.Check(t, cfg)
+ }
+ 
+diff --git a/internal/configuration/stack_test.go b/internal/configuration/stack_test.go
+index 5fb32b16..4568f2bd 100644
+--- a/internal/configuration/stack_test.go
++++ b/internal/configuration/stack_test.go
+@@ -116,9 +116,9 @@ func TestAnAddOnRunsOnlyOnACompatibleBase(t *testing.T) {
+ 	}{
+ 		{name: "both layers are compatible", baseVersion: "2.0.0", baseAPI: "4.0.0", addOnAPI: "4.0.0"},
+ 		{name: "base on SDK 3", baseVersion: "2.0.0", baseAPI: "3.14.0", addOnAPI: "4.0.0",
+-			wantError: "configuration store: the platform serves API 4.0.0, the configuration needs 3.14.0"},
++			wantError: "configuration store: the platform serves API " + sdk.APIVersion + ", the configuration needs 3.14.0"},
+ 		{name: "add-on on SDK 3", baseVersion: "2.0.0", baseAPI: "4.0.0", addOnAPI: "3.14.0",
+-			wantError: "configuration shop: the platform serves API 4.0.0, the configuration needs 3.14.0"},
++			wantError: "configuration shop: the platform serves API " + sdk.APIVersion + ", the configuration needs 3.14.0"},
+ 		{name: "add-on for base 2 on base 1", baseVersion: "1.4.0", baseAPI: "4.0.0", addOnAPI: "4.0.0",
+ 			wantError: "version 1.4.0 cannot run what was built for 2.0.0"},
+ 	}
+diff --git a/internal/infrastructure/storage/postgres/connect_tenant.go b/internal/infrastructure/storage/postgres/connect_tenant.go
+new file mode 100644
+index 00000000..6a2685db
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/connect_tenant.go
+@@ -0,0 +1,53 @@
++package postgres
++
++import (
++	"context"
++	"errors"
++	"time"
++
++	"github.com/jackc/pgx/v5/pgconn"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
++)
++
++var (
++	// ErrTenantDSNInvalid means the tenant database DSN could not be parsed.
++	ErrTenantDSNInvalid = errors.New("invalid tenant database DSN")
++	// ErrTenantDatabaseUnavailable means the tenant database connection could not be established or verified.
++	ErrTenantDatabaseUnavailable = errors.New("tenant database unavailable")
++)
++
++const _tenantConnectTimeout = 10 * time.Second
++
++// ConnectTenant opens a tenant database by DSN and binds its pool and transaction
++// manager to a child of ctx. Call close when the command finishes.
++func ConnectTenant(ctx context.Context, dsn string, maxConns int32) (context.Context, func(), error) {
++	if maxConns < 1 {
++		return nil, nil, errors.New("tenant database pool requires at least one connection")
++	}
++	txm, _ := tenant.GetTxManager(ctx)
++	boundPool, _ := tenantdb.GetPool(ctx)
++	activeTx, _ := ctx.Value(txKey{}).(*Tx)
++	if txm != nil || boundPool != nil || activeTx != nil {
++		return nil, nil, errors.New("context already bound to a tenant database")
++	}
++
++	cfg := DefaultPoolConfig(dsn)
++	cfg.MaxConns = maxConns
++	cfg.MinConns = 0
++	connectCtx, cancel := context.WithTimeout(ctx, _tenantConnectTimeout)
++	defer cancel()
++	pool, err := NewPool(connectCtx, cfg)
++	if err != nil {
++		// The driver error may contain credentials, host, or database names.
++		var parseErr *pgconn.ParseConfigError
++		if errors.As(err, &parseErr) {
++			return nil, nil, ErrTenantDSNInvalid
++		}
++		return nil, nil, ErrTenantDatabaseUnavailable
++	}
++
++	bound := tenantdb.WithPool(ctx, pool.Unwrap())
++	return tenant.WithTxManager(bound, NewTxManager(pool)), pool.Close, nil
++}
+diff --git a/internal/infrastructure/storage/postgres/connect_tenant_integration_test.go b/internal/infrastructure/storage/postgres/connect_tenant_integration_test.go
+new file mode 100644
+index 00000000..7128b81b
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/connect_tenant_integration_test.go
+@@ -0,0 +1,204 @@
++//go:build integration
++
++package postgres_test
++
++import (
++	"context"
++	"errors"
++	"net"
++	"net/url"
++	"os"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
++)
++
++func TestConnectTenantBindsTheTenantDatabase(t *testing.T) {
++	dsn, err := url.Parse(testsupport.ExchangeRateDSN(t))
++	require.NoError(t, err)
++	params := dsn.Query()
++	params.Set("pool_max_conns", "7")
++	params.Set("pool_min_conns", "1")
++	params.Set("statement_timeout", "7s")
++	params.Set("default_transaction_isolation", "serializable")
++	dsn.RawQuery = params.Encode()
++
++	parent, cancel := context.WithTimeout(t.Context(), time.Minute)
++	defer cancel()
++	ctx, closeDB, err := postgres.ConnectTenant(parent, dsn.String(), 2)
++	require.NoError(t, err)
++	t.Cleanup(closeDB)
++	deadline, ok := ctx.Deadline()
++	require.True(t, ok)
++	wantDeadline, _ := parent.Deadline()
++	require.Equal(t, wantDeadline, deadline)
++	require.NoError(t, ctx.Err())
++	require.Nil(t, tenant.GetTenant(ctx))
++
++	pool, err := tenantdb.GetPool(ctx)
++	require.NoError(t, err)
++	require.EqualValues(t, 2, pool.Config().MaxConns)
++	require.Zero(t, pool.Config().MinConns)
++	txm := postgres.MustGetTxManager(ctx)
++	bound, err := tenant.GetTxManager(ctx)
++	require.NoError(t, err)
++	require.Same(t, txm, bound)
++	q := txm.GetQuerier(ctx)
++	_, err = q.Exec(ctx, "CREATE TABLE connection_test (id int PRIMARY KEY, payload jsonb)")
++	require.NoError(t, err)
++
++	type payload struct {
++		Wait  time.Duration `json:"wait"`
++		Items []string      `json:"items"`
++	}
++	value := payload{Wait: 2 * time.Second}
++	require.NoError(t, txm.RunInTransaction(ctx, func(txCtx context.Context) error {
++		_, err := txm.GetQuerier(txCtx).Exec(txCtx, "INSERT INTO connection_test VALUES (1, $1)", value)
++		return err
++	}))
++	var decoded payload
++	var raw string
++	require.NoError(t, q.QueryRow(ctx, "SELECT payload, payload::text FROM connection_test WHERE id=1").Scan(&decoded, &raw))
++	require.JSONEq(t, `{"wait":2000000000,"items":[]}`, raw)
++	require.Equal(t, payload{Wait: value.Wait, Items: []string{}}, decoded)
++
++	abort := errors.New("abort the transaction")
++	require.ErrorIs(t, txm.RunInTransaction(ctx, func(txCtx context.Context) error {
++		if _, err := txm.GetQuerier(txCtx).Exec(txCtx, "DELETE FROM connection_test WHERE id=1"); err != nil {
++			return err
++		}
++		return abort
++	}), abort)
++	var count int
++	require.NoError(t, q.QueryRow(ctx, "SELECT count(*) FROM connection_test WHERE id=1").Scan(&count))
++	require.Equal(t, 1, count)
++
++	opts := postgres.DefaultTxOptions()
++	opts.IsolationLevel = pgx.ReadCommitted
++	opts.StatementTimeout = 0
++	var isolation, statementTimeout string
++	require.NoError(t, txm.RunInTransactionWithOptions(ctx, opts, func(txCtx context.Context) error {
++		q := txm.GetQuerier(txCtx)
++		if err := q.QueryRow(txCtx, "SHOW transaction_isolation").Scan(&isolation); err != nil {
++			return err
++		}
++		return q.QueryRow(txCtx, "SHOW statement_timeout").Scan(&statementTimeout)
++	}))
++	require.Equal(t, "read committed", isolation)
++	require.Equal(t, "7s", statementTimeout)
++
++	const waitingQuery = "SELECT pg_sleep(60)"
++	queryDone := make(chan error, 1)
++	go func() {
++		_, err := q.Exec(ctx, waitingQuery)
++		queryDone <- err
++	}()
++	require.Eventually(t, func() bool {
++		var active bool
++		err := q.QueryRow(parent, `
++			SELECT EXISTS (SELECT 1 FROM pg_stat_activity
++				WHERE datname = current_database() AND state = 'active' AND query = $1)
++		`, waitingQuery).Scan(&active)
++		return err == nil && active
++	}, 5*time.Second, 20*time.Millisecond, "wait for the query to reach PostgreSQL")
++	cancel()
++	select {
++	case err := <-queryDone:
++		require.ErrorIs(t, err, context.Canceled)
++	case <-time.After(5 * time.Second):
++		t.Fatal("cancelling the parent did not stop the query")
++	}
++	closeDB()
++	openCtx := context.WithoutCancel(ctx)
++	_, err = q.Exec(openCtx, "SELECT 1")
++	require.Error(t, err)
++}
++
++func TestConnectTenantRejectsBadInput(t *testing.T) {
++	parent := t.Context()
++	listener, err := net.Listen("tcp4", "127.0.0.1:0")
++	require.NoError(t, err)
++	host := listener.Addr().String()
++	require.NoError(t, listener.Close())
++	unreachable := "postgres://unreachable_ds_user:unreachable_ds_password@" + host + "/unreachable_ds_database?sslmode=disable"
++	const invalid = "postgres://invalid_ds_user:invalid_ds_password@invalid-ds-host.example/invalid_ds_database?sslmode=broken"
++	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
++	otherDSN := os.Getenv("METAPUS_TEST_MIGRATION_DSN")
++	require.NotEmpty(t, dsn)
++	require.NotEmpty(t, otherDSN)
++	require.NotEqual(t, dsn, otherDSN)
++	ctx, closeDB, err := postgres.ConnectTenant(parent, dsn, 2)
++	require.NoError(t, err)
++	t.Cleanup(closeDB)
++	pool := tenantdb.MustGetPool(ctx)
++	txm := postgres.MustGetTxManager(ctx)
++
++	assertRejected := func(t *testing.T, ctx context.Context, dsn string, maxConns int32) error {
++		t.Helper()
++		bound, closeDB, err := postgres.ConnectTenant(ctx, dsn, maxConns)
++		if closeDB != nil {
++			t.Cleanup(closeDB)
++		}
++		require.Nil(t, bound)
++		require.Nil(t, closeDB)
++		require.Error(t, err)
++		for _, marker := range []string{
++			invalid, "invalid_ds_user", "invalid_ds_password", "invalid-ds-host.example", "invalid_ds_database",
++			unreachable, "unreachable_ds_user", "unreachable_ds_password", "127.0.0.1", "unreachable_ds_database",
++		} {
++			require.NotContains(t, err.Error(), marker)
++		}
++		return err
++	}
++	tests := []struct {
++		name        string
++		giveCtx     context.Context
++		giveDSN     string
++		giveMax     int32
++		wantErr     error
++		wantMessage string
++	}{
++		{name: "invalid DSN", giveCtx: parent, giveDSN: invalid, giveMax: 2, wantErr: postgres.ErrTenantDSNInvalid},
++		{name: "unreachable database", giveCtx: parent, giveDSN: unreachable, giveMax: 2, wantErr: postgres.ErrTenantDatabaseUnavailable},
++		{name: "zero capacity", giveCtx: parent, giveDSN: invalid, giveMax: 0, wantMessage: "at least one connection"},
++		{name: "negative capacity", giveCtx: parent, giveDSN: invalid, giveMax: -1, wantMessage: "at least one connection"},
++		{name: "manager only", giveCtx: tenant.WithTxManager(parent, txm), giveDSN: invalid, giveMax: 2, wantMessage: "already bound"},
++		{name: "pool only", giveCtx: tenantdb.WithPool(parent, pool), giveDSN: invalid, giveMax: 2, wantMessage: "already bound"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			err := assertRejected(t, tt.giveCtx, tt.giveDSN, tt.giveMax)
++			if tt.wantErr != nil {
++				require.ErrorIs(t, err, tt.wantErr)
++			} else {
++				require.ErrorContains(t, err, tt.wantMessage)
++			}
++		})
++	}
++
++	t.Run("transaction on another database", func(t *testing.T) {
++		require.NoError(t, txm.RunInTransaction(ctx, func(txCtx context.Context) error {
++			tx := txm.GetTx(txCtx)
++			require.NotNil(t, tx)
++			require.ErrorContains(t, assertRejected(t, txCtx, otherDSN, 2), "already bound")
++			require.Same(t, pool, tenantdb.MustGetPool(txCtx))
++			require.Same(t, txm, postgres.MustGetTxManager(txCtx))
++			require.Same(t, tx, txm.GetTx(txCtx))
++			_, err := txm.GetQuerier(txCtx).Exec(txCtx, "SELECT 1")
++			return err
++		}))
++	})
++	t.Run("transaction without a tenant binding", func(t *testing.T) {
++		require.NoError(t, txm.RunInTransaction(t.Context(), func(txCtx context.Context) error {
++			require.ErrorContains(t, assertRejected(t, txCtx, otherDSN, 2), "already bound")
++			return nil
++		}))
++	})
++}
+diff --git a/pkg/sdk/configuration/configuration.go b/pkg/sdk/configuration/configuration.go
+index 3ba92d0a..aae6303d 100644
+--- a/pkg/sdk/configuration/configuration.go
++++ b/pkg/sdk/configuration/configuration.go
+@@ -9,14 +9,18 @@ import (
+ 	dbassets "github.com/alex-bogatiuk/metapus/db"
+ 	"github.com/alex-bogatiuk/metapus/extensions"
+ 	core "github.com/alex-bogatiuk/metapus/internal/configuration"
++	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/migration"
+ )
+ 
+ type (
+ 	// Configuration is an industry configuration built on the platform.
+ 	Configuration = core.Configuration
++	// HTTPArtifact is a generated frontend wire file.
++	HTTPArtifact = core.HTTPArtifact
+ 	// AddOn is a configuration built on a base configuration (надстройка);
+ 	// Versioned is a base configuration with the version add-ons are built for.
+ 	AddOn     = core.AddOn
+@@ -35,6 +39,9 @@ type (
+ 	Cleanup      = core.Cleanup
+ )
+ 
++// None returns the platform configuration without industry content.
++func None() Configuration { return none.New() }
++
+ // EmbeddedMigrations returns the migrations of configuration name that the
+ // platform embeds from db/configuration/<name>/, for a configuration kept in
+ // the platform's repository. One kept in its own repository embeds its own.
+@@ -57,10 +64,16 @@ func Compose(cfg core.Configuration, extensions ...func(*v1.FactoryRegistry)) *v
+ // own, its files in frontend/configuration/<name>/, which import the
+ // platform types they use instead of declaring them again. count is the
+ // number of contracts generated.
+-func HTTPArtifacts(cfg core.Configuration, extensions ...func(*v1.FactoryRegistry)) ([]core.HTTPArtifact, int, error) {
++func HTTPArtifacts(cfg core.Configuration, extensions ...func(*v1.FactoryRegistry)) ([]HTTPArtifact, int, error) {
+ 	return core.HTTPArtifacts(cfg, extensions...)
+ }
+ 
++// MigrationOptions returns the options for migrating the assembled application,
++// syncing permissions and checking declarative registers.
++func MigrationOptions(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) []migration.Option {
++	return core.MigrationOptions(cfg, extensions...)
++}
++
+ // HTTPContractBundles returns every wire contract of the assembled
+ // application: the platform's with client extensions, then the
+ // configuration's. Route checks of the assembled server use it.
+diff --git a/pkg/sdk/json/json.go b/pkg/sdk/json/json.go
+index 0f92267c..d62e8bcc 100644
+--- a/pkg/sdk/json/json.go
++++ b/pkg/sdk/json/json.go
+@@ -27,6 +27,11 @@ func Marshal(v any) ([]byte, error) { return core.Marshal(v) }
+ // content-addressed protocols whose exact bytes must survive retries.
+ func MarshalDeterministic(v any) ([]byte, error) { return core.MarshalDeterministic(v) }
+ 
++// MarshalIndent serializes v using project defaults and indents the result.
++func MarshalIndent(v any, prefix, indent string) ([]byte, error) {
++	return core.MarshalIndent(v, prefix, indent)
++}
++
+ // MarshalLegacyV1NoHTMLEscape reproduces the historical iTRX HMAC body:
+ // encoding/json v1 semantics, sorted object names, preserved number literals,
+ // nil maps/slices as null, and Encoder.SetEscapeHTML(false). U+2028 and U+2029
+diff --git a/pkg/sdk/migration/migration.go b/pkg/sdk/migration/migration.go
+index 87f208b1..674bcd41 100644
+--- a/pkg/sdk/migration/migration.go
++++ b/pkg/sdk/migration/migration.go
+@@ -26,6 +26,9 @@ const (
+ 	PlatformSchemaVersion = version.ExpectedSchemaVersion
+ )
+ 
++// RunAll applies tenant migrations and returns the runner's output.
++func RunAll(dsn string, opts ...Option) (string, error) { return core.RunAll(dsn, opts...) }
++
+ // CompatiblePlatformSchema reports whether a tenant database at platform
+ // schema version v is at PlatformSchemaVersion.
+ func CompatiblePlatformSchema(v int) bool { return version.CompatibleSchema(v) }
+diff --git a/pkg/sdk/postgres/postgres.go b/pkg/sdk/postgres/postgres.go
+index 7abf1eae..5f606103 100644
+--- a/pkg/sdk/postgres/postgres.go
++++ b/pkg/sdk/postgres/postgres.go
+@@ -16,6 +16,13 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ )
+ 
++var (
++	// ErrTenantDSNInvalid is returned when ConnectTenant cannot parse the DSN.
++	ErrTenantDSNInvalid = core.ErrTenantDSNInvalid
++	// ErrTenantDatabaseUnavailable is returned when ConnectTenant cannot connect to or verify the database.
++	ErrTenantDatabaseUnavailable = core.ErrTenantDatabaseUnavailable
++)
++
+ type (
+ 	// BackoffStrategy computes the next retry delay based on the current retry count (0-indexed).
+ 	// Implementations must be stateless — the retry count is the only input.
+@@ -73,6 +80,12 @@ type (
+ 	UserCard = core.UserCard
+ )
+ 
++// ConnectTenant binds a tenant database and its transaction manager to a child
++// of ctx. The caller closes the connection pool after its work completes.
++func ConnectTenant(ctx context.Context, dsn string, maxConns int32) (context.Context, func(), error) {
++	return core.ConnectTenant(ctx, dsn, maxConns)
++}
++
+ // DefaultTxOptions returns production-safe defaults.
+ func DefaultTxOptions() core.TxOptions { return core.DefaultTxOptions() }
+ 
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index bf3719fd..f093b7b3 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "4.0.0"
++const APIVersion = "4.1.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index dc5cdea0..1cde01d1 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -4,8 +4,8 @@ import "testing"
+ 
+ func TestCompatible(t *testing.T) {
+ 	t.Parallel()
+-	if APIVersion != "4.0.0" {
+-		t.Fatalf("APIVersion = %q, want 4.0.0", APIVersion)
++	if APIVersion != "4.1.0" {
++		t.Fatalf("APIVersion = %q, want 4.1.0", APIVersion)
+ 	}
+ 	tests := []struct {
+ 		give string
+@@ -14,7 +14,9 @@ func TestCompatible(t *testing.T) {
+ 		{"4.0.0", true},
+ 		{"v4.0.7", true},
+ 		{"3.14.0", false},
+-		{"4.1.0", false},
++		{"4.1.0", true},
++		{"4.1.7", true},
++		{"4.2.0", false},
+ 		{"5.0.0", false},
+ 		{"4.0", false},
+ 		{"three", false},
+diff --git a/pkg/sdk/telemetry/telemetry.go b/pkg/sdk/telemetry/telemetry.go
+index 713aaa2e..a7eaab1f 100644
+--- a/pkg/sdk/telemetry/telemetry.go
++++ b/pkg/sdk/telemetry/telemetry.go
+@@ -11,6 +11,11 @@ func BusinessIDs(ctx context.Context, fallback string) core.BusinessContext {
+ 	return core.BusinessIDs(ctx, fallback)
+ }
+ 
++// ConfigureMetrics installs the platform's OpenTelemetry metrics provider from environment settings.
++func ConfigureMetrics(ctx context.Context, serviceName, serviceVersion string, getenv func(string) string) (func(context.Context) error, error) {
++	return core.ConfigureMetrics(ctx, serviceName, serviceVersion, getenv)
++}
++
+ // ConfigureTracing installs W3C trace propagation even when exporting is
+ // disabled. OTLP exporter settings come from standard OpenTelemetry env vars.
+ func ConfigureTracing(ctx context.Context, serviceName string, serviceVersion string, getenv func(string) string) (func(context.Context) error, error) {
