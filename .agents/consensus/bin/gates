@@ -3,7 +3,8 @@
 #
 #   gates <task-dir> <round>
 #
-# Лог — <task-dir>/gates-r<round>.log, интеграционные — integration-r<round>.log,
+# Лог — <task-dir>/gates-r<round>.log, интеграционные — integration-r<round>.log
+# (строки <task-dir>/integration), браузерные сценарии — строки <task-dir>/e2e,
 # изменённые строки без покрытия — coverage-r<round>.txt (подсказка, не проверка).
 # Код выхода: 0 — всё зелёное; 1 — красные проверки (вернуть Sol);
 # 75 — окружение (нет Postgres): исправить и повторить, Sol не возвращать.
@@ -138,6 +139,17 @@ if printf '%s\n' "$changed" | grep -q '^frontend/'; then
   step typecheck bash -c 'cd frontend && npx tsc --noEmit'
   step lint-fe   bash -c 'cd frontend && npm run lint'
   step unit-fe   bash -c 'cd frontend && npm run test:unit'
+fi
+# Браузерные сценарии из <task-dir>/e2e (пути от frontend/, по одному на
+# строку): тесты, чьи фикстуры описывают тот же контракт, что меняет срез.
+# Свой порт, чтобы не взять чужой dev-сервер; после прогона фронтенд собирается
+# обратно в ту конфигурацию, что была (playwright.config собирает crypto).
+if [[ -s $task_dir/e2e ]]; then
+  e2e_files=$(grep -v '^#' "$task_dir/e2e" | paste -sd' ' -)
+  step e2e bash -c 'cd frontend
+    prev=$(sed -n "s/^# configuration: //p" app/.gitignore 2>/dev/null)
+    E2E_FRONTEND_PORT=3199 npx playwright test --reporter=list '"$e2e_files"'; c=$?
+    npm run configure -- "${prev:-none}" >/dev/null; exit $c'
 fi
 if [[ -n $go_pkgs ]]; then
   cov="$task_dir/coverage-r$round.txt"

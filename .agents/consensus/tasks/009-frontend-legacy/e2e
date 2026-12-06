@@ -1,0 +1,3 @@
+tests/report-money.spec.ts
+tests/integrations.spec.ts
+tests/document-capabilities.spec.ts

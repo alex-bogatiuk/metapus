@@ -1,0 +1,112 @@
+diff --git a/frontend/components/shared/auto-form.tsx b/frontend/components/shared/auto-form.tsx
+index 7a8e64fa..7df19c6e 100644
+--- a/frontend/components/shared/auto-form.tsx
++++ b/frontend/components/shared/auto-form.tsx
+@@ -392,7 +392,10 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+     const isNew = !id || id === "new"
+     const isDocument = entityType === "document"
+     const hasCachedMeta = useHasTabCache(tabStateKeys["autoFormMeta"])
+-    const hasCachedFormData = useHasTabCache(AUTO_FORM_STATE_KEY)
++    const hasCachedDraft = useHasTabCache(AUTO_FORM_STATE_KEY)
++    // A cached draft counts only once a read filled it: a tab left while the
++    // first read was in flight keeps an empty draft that must be read again.
++    const [hasCachedFormData] = useState(() => hasCachedDraft && useTabStateStore.getState().get(pathname, AUTO_FORM_STATE_KEY)?.serverSnapshot != null)
+     const hasCachedContent = hasCachedMeta && ((isNew && !copyFromId && !hasBasis) || hasCachedFormData)
+     const [cachedMeta, setMeta] = useTabState(tabStateKeys["autoFormMeta"], null)
+     const metaRef = useRef<EntityMetadata | null>(null)
+@@ -637,7 +640,9 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+         const ticket = startSave()
+         setSaving(true)
+         try {
+-            if (canRepost) {
++            // The form's body goes out only when the form itself may be written;
++            // a read-only draft is posted as stored.
++            if (canRepost && !formReadOnly) {
+                 const target = `${basePath}/${id}/repost`
+                 checkRequiredCells(meta.tableParts ?? [], ticket.draft, tablePartFields)
+                 const payload = projectFormRequest("PUT", target, ticket.draft)
+diff --git a/frontend/tests/document-capabilities.spec.ts b/frontend/tests/document-capabilities.spec.ts
+index 882f9d29..0d1d5874 100644
+--- a/frontend/tests/document-capabilities.spec.ts
++++ b/frontend/tests/document-capabilities.spec.ts
+@@ -359,6 +359,43 @@ for (const copy of [false, true]) {
+   })
+ }
+ 
++test("a copy left before its source arrives reads the source again on return", async ({ page }) => {
++  await installSession(page)
++  const meta = { ...invoiceMeta, capabilities: { ...readOnlyCapabilities, create: true, copy: true } }
++  const sourcePath = `${invoicePath}/${invoice.id}`
++  const firstRead = holdSummary()
++  let sourceReads = 0
++  await page.route("**/api/v1/**", async route => {
++    const request = route.request()
++    const path = new URL(request.url()).pathname
++    if (path === "/api/v1/meta/entities") return json(route, [meta])
++    if (path === "/api/v1/meta/CryptoInvoice") return json(route, meta)
++    if (path === sourcePath && request.method() === "GET") {
++      if (++sourceReads === 1) await firstRead.pending
++      return json(route, invoice)
++    }
++    if (path === invoicePath) return json(route, { ...windowed, items: [invoice] })
++    return json(route, commonAPIResponse(path) ?? [])
++  })
++
++  await page.goto(invoiceRoute)
++  await page.getByRole("cell", { name: invoice.number, exact: true }).click({ button: "right" })
++  await page.getByRole("menuitem", { name: "Создать копию" }).click()
++  const copyURL = `${invoiceRoute}/new?copyFrom=${invoice.id}`
++  await expect(page).toHaveURL(copyURL)
++  await expect.poll(() => sourceReads).toBe(1)
++  try {
++    await page.locator(`[data-tab-id="${invoiceRoute}"]`).click()
++    await expect(page).toHaveURL(invoiceRoute)
++  } finally {
++    firstRead.release()
++  }
++  await page.locator(`[data-tab-id="${invoiceRoute}/new"]`).click()
++  await expect(page).toHaveURL(copyURL)
++  await expect(page.locator('[data-field="description"] input')).toHaveValue(invoice.description!)
++  expect(sourceReads).toBeGreaterThanOrEqual(2)
++})
++
+ for (const [update, repost] of [[true, false], [false, true], [true, true]]) {
+   test(`posted document save with update=${update} and repost=${repost}`, async ({ page }) => {
+     await installSession(page)
+@@ -402,6 +439,36 @@ for (const [update, repost] of [[true, false], [false, true], [true, true]]) {
+   })
+ }
+ 
++test("posting a read-only draft sends no form body", async ({ page }) => {
++  await installSession(page)
++  const meta = { ...invoiceMeta, capabilities: { ...readOnlyCapabilities, update: false, post: true, repost: true } }
++  const sourcePath = `${invoicePath}/${invoice.id}`
++  const writes: string[] = []
++  let posted = false
++  await page.route("**/api/v1/**", route => {
++    const request = route.request()
++    const path = new URL(request.url()).pathname
++    if (path === "/api/v1/meta/entities") return json(route, [meta])
++    if (path === "/api/v1/meta/CryptoInvoice") return json(route, meta)
++    if (path.startsWith(sourcePath) && request.method() !== "GET") {
++      writes.push(`${request.method()} ${path}`)
++      if (path === `${sourcePath}/post`) posted = true
++      return json(route, { ...invoice, posted })
++    }
++    if (path === sourcePath) return json(route, { ...invoice, posted })
++    if (path === invoicePath) return json(route, { ...windowed, items: [invoice] })
++    return json(route, commonAPIResponse(path) ?? [])
++  })
++
++  await page.goto(`${invoiceRoute}/${invoice.id}`)
++  const description = page.locator('[data-field="description"] input')
++  await expect(description).toHaveValue(invoice.description!)
++  await expect(description).not.toBeEditable()
++  await page.getByRole("button", { name: "Провести", exact: true }).click()
++  await expect.poll(() => writes).toEqual([`POST ${sourcePath}/post`])
++  await expect(page.getByText("Проведено", { exact: true })).toBeVisible()
++})
++
+ for (const scenario of [
+   { pagePath: "movements", apiPath: "movements", capability: "movements", denied: "Движения документа недоступны." },
+   { pagePath: "related", apiPath: "related-documents", capability: "relatedDocuments", denied: "Связанные документы недоступны." },

@@ -1,0 +1,97 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "В матрице приёмки критерий 6 пропускает действующего потребителя `validate`, критерии 2–3 покрывают только часть интерфейсов документа, а критерий 7 может пройти на старой реализации. Серверный JSON стоит сохранить как объявленный ответ API, а фронтенд перевести на строгий SSE. Это проектный раунд: выводы основаны на чтении кода, тесты не запускались.",
+  "objections": [
+    {
+      "id": "N1",
+      "severity": "blocker",
+      "category": "correctness",
+      "topic": "Критерий 6 — ключи интеграционного аккаунта",
+      "objection": "`account-form.tsx` одновременно передаёт `fieldRules` и `validate`. Удаление опции ломает типизацию, а простое удаление вызова снимает проверку ключей при создании и замене. Этот вызов также показывает ошибку у конкретного ключа и переводит туда фокус.",
+      "proposal": "Включить форму аккаунта в срез. Строить submit-правила для строк ключей из существующего `prepareKeys`, сохранив секреты в локальном состоянии компонента. Проверить создание, замену невалидным ключом, сохранение прежних ключей и явное удаление. При ошибке запросов записи должно быть ноль, фокус должен попасть на проблемный ввод.",
+      "evidence": "frontend/components/integrations/account-form.tsx:74, frontend/components/integrations/account-form.tsx:101, frontend/tests/integrations.spec.ts:341"
+    },
+    {
+      "id": "N2",
+      "severity": "major",
+      "category": "scope",
+      "topic": "Критерии 2–3 — остальные потребители capabilities",
+      "objection": "`AutoForm` разрешает операции при отсутствующем флаге и пропускает прямой переход на `/new`. Та же проверка открывает создание казначейского вывода и разрешает отправить запрос пометки документа из «Помеченных объектов». Исправление списка оставит три действующих обхода правила интерфейса.",
+      "proposal": "Применить явную проверку `=== true` также в форме, казначействе и выборе маршрута пометки. Проверить прямой вход на создание, открытие существующего документа для чтения и отсутствие запроса пометки. Для справочника без capabilities сохранить собственные создание и пометку.",
+      "evidence": "frontend/components/shared/auto-form.tsx:500, frontend/components/shared/auto-form.tsx:799, frontend/configuration/crypto/hooks/useTreasuryWithdrawals.ts:60, frontend/app/(main)/admin/marked-objects/page.tsx:208"
+    },
+    {
+      "id": "N3",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерии 2–3 — загрузка метаданных и реальные команды",
+      "objection": "`{}` не соответствует wire-типу `DocumentCapabilities`. Реальное промежуточное состояние возникает, когда поля уже пришли через `getEntity`, а сводка в store ещё отсутствует. Если в этот момент убрать `documentMode`, список включит меню и клавишу Delete справочника. Проверка одного предиката этого не обнаружит.",
+      "proposal": "Оставлять тип сущности известным во время загрузки. Проверить список с готовыми полями и задержанной сводкой, затем с ошибкой и после успешной загрузки. Проверять меню, Insert/Delete и отсутствие HTTP-вызовов. Положительные тесты массовых команд должны задавать сочетание флага операции и флага соответствующего маршрута для выбранных ID и для фильтра.",
+      "evidence": "frontend/components/shared/auto-list.tsx:175, frontend/components/shared/auto-list.tsx:233, frontend/components/shared/catalog-list-page.tsx:329, frontend/hooks/useDocumentBatchActions.ts:116, frontend/types/generated/http-contracts.ts:1429"
+    },
+    {
+      "id": "N4",
+      "severity": "major",
+      "category": "architecture",
+      "topic": "Критерии 1 и 4 — реестр и место проверки стеков",
+      "objection": "`BuildReadRegistry` регистрирует стандартные и custom-документы через `InspectReadMetadata` без capabilities. Этим реестром пользуется worker. Кроме того, предложенный тест в пакете `compiler` не может импортировать четыре конфигурации без нарушения архитектурной проверки.",
+      "proposal": "Ограничить инвариант метаданными, которые HTTP отдаёт интерфейсу. На стороне сборки стеков сверять имена из `Documents()` и `CustomDocuments()` с `/meta/entities` и детальным ответом по каждому документу. Там же обойти зарегистрированные датасеты либо разместить проверки у владельцев конфигураций. В `compiler` оставить синтетические случаи и включить фактические пакеты тестов в команды приёмки.",
+      "evidence": "internal/infrastructure/http/v1/read_metadata.go:95, internal/bootstrap/worker/worker.go:493, internal/infrastructure/http/v1/routes_documents.go:100, internal/infrastructure/http/v1/handlers/metadata.go:42, internal/architecture/configuration_storage_test.go:104, cmd/http-contracts/main.go:25"
+    },
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "domain",
+      "topic": "Критерии 4–5 — допустимость пустого дерева",
+      "objection": "`RegisterDataset` принимает датасет с одними `FilterOnly`, а `BuildFieldTree` пропускает каждое такое поле и возвращает пустой массив. Обход сегодняшних конфигураций не устанавливает запрет для следующей. Проверка одного наличия JSON-ключа также пропустит `null`.",
+      "proposal": "Зафиксировать обязательный массив: пустое дерево сериализуется как `[]`, пропуск и `null` отклоняются. Для `[]` скрывать пустой выбор полей, а загрузку и ошибку определять по состоянию `meta`. Проверить это на `DatasetToMeta` с одними `FilterOnly`. Если для интерактивного отчёта требуется хотя бы одно выбираемое поле, ввести явную проверку при регистрации такого отчёта и тест отказа.",
+      "evidence": "internal/infrastructure/http/v1/factory_registry.go:195, internal/infrastructure/reporting/compiler/discovery.go:31, internal/infrastructure/reporting/compiler/meta_builder.go:16, frontend/components/shared/report-page.tsx:87"
+    },
+    {
+      "id": "N6",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерий 5 — существующий сценарий отчёта",
+      "objection": "`report-money.spec.ts` отдаёт метаданные без `availableFields`. После ужесточения схемы страница покажет ошибку загрузки до проверки денежных сумм, группировки и экспорта. `npm run test:unit` этот файл не запускает.",
+      "proposal": "Добавить соответствующее колонкам дерево в общую фикстуру и включить `report-money.spec.ts` в целевой прогон Playwright. В сценарии формирования проверить выбранные по умолчанию пути в реальном POST-запросе. Причина пропуска — tooling_gap: матрица учитывает схему, но пропускает браузерные фикстуры того же контракта.",
+      "evidence": "frontend/tests/report-money.spec.ts:7, frontend/tests/report-money.spec.ts:25, frontend/hooks/useReportPage.ts:373, frontend/playwright.unit.config.ts:5"
+    },
+    {
+      "id": "N7",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерий 6 — видимая ошибка и восстановление формы",
+      "objection": "Страницы контрагента и автоматизации передают дочерним формам только `value` и `onChange`. После переноса в `fieldRules` сохранение может остановиться без видимого объяснения. У пула сбой реестра требует повторной загрузки, а поле провайдера в этом состоянии отключено.",
+      "proposal": "Включить дочерние формы в список файлов, передать `fieldErrors` и `fieldProps`, привязать ошибки также к составу пула и списку подписчиков. Для сбоя реестра сохранить сообщение, повторную загрузку и блокировку записи. Проверить через UI ошибку на blur, остановку submit, исправление и успешную запись после восстановления реестра.",
+      "evidence": "frontend/app/(main)/catalogs/counterparties/new/page.tsx:47, frontend/app/(main)/admin/automation-rules/new/page.tsx:51, frontend/components/integrations/pool-form.tsx:64, frontend/hooks/useFormValidation.ts:141"
+    },
+    {
+      "id": "N8",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерий 7 — тест, который действительно выявляет JSON-ветку",
+      "objection": "Старый `fetchSSE` уже отклоняет обычный `BatchActionResponse`: он пытается разобрать его как событие и получает ошибку схемы. Такой тест пройдёт до удаления ветки. Ответ `text/plain` без событий, напротив, сейчас завершается без ошибки.",
+      "proposal": "Вернуть HTTP 200 и валидное событие `completed` с `Content-Type: application/json`. Требовать ошибку формата и ноль вызовов `onEvent`. Повторить для отсутствующего заголовка и `text/plain`. Положительный случай должен принимать `text/event-stream` с параметром `charset`. Через `executeFilterBatch` проверить сообщение об ошибке и снятие `batchBusy`.",
+      "evidence": "frontend/lib/sse-fetch.ts:35, frontend/lib/schemas/events.ts:14, frontend/hooks/useDocumentBatchActions.ts:285, frontend/tests/unit/boundary-contracts.spec.ts:119"
+    },
+    {
+      "id": "N9",
+      "severity": "minor",
+      "category": "docs",
+      "topic": "Критерий 9 — точная семантика Accept",
+      "objection": "JSON закреплён в контракте маршрута. При этом обработчик выбирает SSE точным сравнением всей строки `Accept`. Список типов с предпочтениями также попадёт в JSON, хотя термин «согласование по Accept» допускает более широкое прочтение.",
+      "proposal": "Описать фактическое условие выбора SSE. Проверить три запроса: без `Accept`, с `application/json` и с точным `text/event-stream`. Для одного набора документов сверить итоговые счётчики JSON и терминального SSE-события.",
+      "evidence": "internal/infrastructure/http/contracts/spec/entity.go:136, internal/infrastructure/http/v1/handlers/document.go:874, docs/systems/posting-engine.md:85. [Семантика Accept в RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1)"
+    },
+    {
+      "id": "N10",
+      "severity": "minor",
+      "category": "docs",
+      "topic": "Обоснование влияния на SDK",
+      "objection": "В таблице ошибочно сказано, что SDK не выставляет `DocumentCapabilities`. В `pkg/sdk/metadata` есть публичный алиас, и тип входит в сигнатуру регистрации маршрутов.",
+      "proposal": "Исправить обоснование: срез меняет трактовку capabilities на фронтенде и сохраняет публичную форму Go-типа. Поиск только по `ReportMeta` не проверяет второй символ.",
+      "evidence": "pkg/sdk/metadata/metadata.go:13, pkg/sdk/http/v1/v1.go:130, .agents/consensus/tasks/009-frontend-legacy/spec.md:54"
+    }
+  ],
+  "responses_to_lead": []
+}

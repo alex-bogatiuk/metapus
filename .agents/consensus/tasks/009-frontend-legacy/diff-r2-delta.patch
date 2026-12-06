@@ -1,0 +1,1197 @@
+diff --git a/docs/systems/posting-engine.md b/docs/systems/posting-engine.md
+index cdeee79d..f01d170a 100644
+--- a/docs/systems/posting-engine.md
++++ b/docs/systems/posting-engine.md
+@@ -82,7 +82,7 @@ CryptoWithdrawal: на broadcast не создаёт physical principal или f
+ 
+ ## 4. Batch operations
+ 
+-Generic handler поддерживает batch-action и batch-action-by-filter только при соответствующих capabilities. Выбранные ID ограничены 500, virtual selection — 100000. Каждый документ выполняется отдельно; ошибка одного не откатывает остальные. `batchConcurrency` читается из tenant settings и ограничивается размером pool. Интерфейс запрашивает SSE с заголовком `Accept: text/event-stream`. Сервер передаёт прогресс через SSE только при точном совпадении значения заголовка. События отправляет один writer. Во всех остальных случаях маршрут возвращает JSON `BatchActionResponse`.
++Generic handler поддерживает batch-action и batch-action-by-filter только при соответствующих capabilities. Выбранные ID ограничены 500, virtual selection — 100000. Каждый документ выполняется отдельно; ошибка одного не откатывает остальные. `batchConcurrency` читается из tenant settings и ограничивается размером pool. Маршрут `batch-action` по выбранным ID всегда возвращает JSON `BatchActionResponse`. Для `batch-action-by-filter` интерфейс запрашивает SSE с заголовком `Accept: text/event-stream`. При точном совпадении значения заголовка один writer отправляет события прогресса. При любом другом значении и при отсутствии заголовка этот маршрут возвращает JSON `BatchActionResponse`.
+ 
+ ## 5. Debit-first и исходящие операции
+ 
+diff --git a/frontend/app/(main)/admin/marked-objects/page.tsx b/frontend/app/(main)/admin/marked-objects/page.tsx
+index 45d9f41b..fe6b5ded 100644
+--- a/frontend/app/(main)/admin/marked-objects/page.tsx
++++ b/frontend/app/(main)/admin/marked-objects/page.tsx
+@@ -82,8 +82,7 @@ const toneClass = {
+ function MarkedObjectsPageContent() {
+     const router = useRouter()
+     const openTab = useTabsStore((s) => s.openTab)
+-    const getEntityByName = useMetadataStore((s) => s.getEntityByName)
+-    const getLabel = useMetadataStore((s) => s.getLabel)
++    const entitiesByName = useMetadataStore((s) => s.byName)
+     const requests = useLatestRequest()
+ 
+     const [plan, setPlan] = useState<DeletionPlan | null>(null)
+@@ -98,11 +97,8 @@ function MarkedObjectsPageContent() {
+     const replanTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+ 
+     const entityLabel = useCallback(
+-        (entityName: string) => {
+-            const meta = getEntityByName(entityName)
+-            return meta ? getLabel(meta.key, "singular") : entityName
+-        },
+-        [getEntityByName, getLabel],
++        (entityName: string) => entitiesByName[entityName]?.presentation.singular ?? entityName,
++        [entitiesByName],
+     )
+ 
+     // ── Loading ──────────────────────────────────────────────────────
+@@ -181,13 +177,13 @@ function MarkedObjectsPageContent() {
+     // ── Navigation ───────────────────────────────────────────────────
+     const openEntity = useCallback(
+         (entityName: string, entityId: string) => {
+-            const meta = getEntityByName(entityName)
++            const meta = entitiesByName[entityName]
+             if (!meta?.routePrefix || (meta.type !== "catalog" && meta.type !== "document")) return
+             const url = buildEntityUrlByRoute(meta.routePrefix, meta.type, entityId)
+             openTab({ id: url, title: resolveTitleFromUrl(url), url })
+             router.push(url)
+         },
+-        [getEntityByName, openTab, router],
++        [entitiesByName, openTab, router],
+     )
+ 
+     const openFindReferences = useCallback(
+@@ -203,13 +199,13 @@ function MarkedObjectsPageContent() {
+     // ── Referencing objects ──────────────────────────────────────────
+     const deletionMarkPath = useCallback(
+         (entityName: string): string | null => {
+-            const meta = getEntityByName(entityName)
++            const meta = entitiesByName[entityName]
+             if (!meta?.routePrefix) return null
+             if (meta.type === "catalog") return `/catalog/${meta.routePrefix}`
+             if (meta.type === "document" && hasDocumentCapability(meta.capabilities, "setDeletionMark")) return `/document/${meta.routePrefix}`
+             return null
+         },
+-        [getEntityByName],
++        [entitiesByName],
+     )
+ 
+     const setMark = useCallback(
+diff --git a/frontend/app/(main)/documents/[routePrefix]/[id]/movements/page.tsx b/frontend/app/(main)/documents/[routePrefix]/[id]/movements/page.tsx
+index c5c04798..b792a614 100644
+--- a/frontend/app/(main)/documents/[routePrefix]/[id]/movements/page.tsx
++++ b/frontend/app/(main)/documents/[routePrefix]/[id]/movements/page.tsx
+@@ -10,9 +10,12 @@
+  * and GET /document/{routePrefix}/{id} for the document number.
+  */
+ 
++import { useCallback } from "react"
+ import { useParams } from "next/navigation"
+ import { DocumentMovementsPage } from "@/components/shared/document-movements-page"
+ import { apiFetch } from "@/lib/api"
++import { hasDocumentCapability } from "@/lib/document-capabilities"
++import { buildEntityUrlByRoute } from "@/lib/entity-url"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
+ import type { DocumentMovementsResponse } from "@/types/common"
+ 
+@@ -20,25 +23,27 @@ export default function DocumentCatchAllMovementsRoute() {
+     const params = useParams<{ routePrefix: string; id: string }>()
+     const { routePrefix, id } = params
+ 
+-    // Resolve singular label from metadata (try byRoute first)
+-    const entity = useMetadataStore((s) => s.getEntityByRoute(routePrefix))
+-    const label = entity?.presentation?.singular ?? routePrefix
++    const entity = useMetadataStore(s => s.byRoute[routePrefix])
++    const loading = useMetadataStore(s => s.loading)
++    const canonicalPrefix = entity?.routePrefix
++    const basePath = `/document/${canonicalPrefix}`
++    const fetchMovements = useCallback((docId: string) =>
++        apiFetch<DocumentMovementsResponse>(`${basePath}/${docId}/movements`), [basePath])
++    const fetchNumber = useCallback((docId: string) =>
++        apiFetch<{ number: string }>(`${basePath}/${docId}`), [basePath])
+ 
+-    // API base path uses singular route prefix from metadata
+-    const apiRoutePrefix = entity?.routePrefix ?? routePrefix
+-    const basePath = `/document/${apiRoutePrefix}`
++    if (loading) return <p role="status" className="p-6 text-sm text-muted-foreground">Загрузка метаданных документа…</p>
++    if (!canonicalPrefix || entity?.type !== "document" || !hasDocumentCapability(entity.capabilities, "movements")) {
++        return <p className="p-6 text-sm text-muted-foreground">Движения документа недоступны.</p>
++    }
+ 
+     return (
+         <DocumentMovementsPage
+             documentId={id}
+-            backHref={`/documents/${routePrefix}/${id}`}
+-            documentLabel={label}
+-            numberFetcher={(docId) =>
+-                apiFetch<{ number: string }>(`${basePath}/${docId}`)
+-            }
+-            fetcher={(docId) =>
+-                apiFetch<DocumentMovementsResponse>(`${basePath}/${docId}/movements`)
+-            }
++            backHref={buildEntityUrlByRoute(canonicalPrefix, "document", id)}
++            documentLabel={entity.presentation.singular}
++            numberFetcher={fetchNumber}
++            fetcher={fetchMovements}
+         />
+     )
+ }
+diff --git a/frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx b/frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx
+index 37055112..089365d8 100644
+--- a/frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx
++++ b/frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx
+@@ -10,9 +10,11 @@
+  * Document config (apiBasePath, routePrefix, entityTypeLabel) is derived from metadata.
+  */
+ 
++import { useCallback } from "react"
+ import { useParams } from "next/navigation"
+ import { RelatedDocumentsPage } from "@/components/shared/related-documents-page"
+ import { apiFetch } from "@/lib/api"
++import { hasDocumentCapability } from "@/lib/document-capabilities"
+ import { buildEntityUrlByRoute } from "@/lib/entity-url"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
+ import type { RelatedDocumentsResponse } from "@/types/common"
+@@ -21,25 +23,29 @@ export default function DocumentCatchAllRelatedRoute() {
+     const params = useParams<{ routePrefix: string; id: string }>()
+     const { routePrefix, id } = params
+ 
+-    // Resolve label + API path from metadata
+-    const entity = useMetadataStore((s) => s.getEntityByRoute(routePrefix))
+-    const label = entity?.presentation?.singular ?? routePrefix
+-    const apiRoutePrefix = entity?.routePrefix ?? routePrefix
+-    const basePath = `/document/${apiRoutePrefix}`
++    const entity = useMetadataStore(s => s.byRoute[routePrefix])
++    const loading = useMetadataStore(s => s.loading)
++    const canonicalPrefix = entity?.routePrefix
++    const basePath = `/document/${canonicalPrefix}`
++    const fetchRelated = useCallback((docId: string) =>
++        apiFetch<RelatedDocumentsResponse>(`${basePath}/${docId}/related-documents`), [basePath])
++
++    if (loading) return <p role="status" className="p-6 text-sm text-muted-foreground">Загрузка метаданных документа…</p>
++    if (!canonicalPrefix || entity?.type !== "document" || !hasDocumentCapability(entity.capabilities, "relatedDocuments")) {
++        return <p className="p-6 text-sm text-muted-foreground">Связанные документы недоступны.</p>
++    }
+ 
+     return (
+         <RelatedDocumentsPage
+             documentId={id}
+-            backHref={buildEntityUrlByRoute(apiRoutePrefix, "document", id)}
+-            entityTypeLabel={label}
+-            fetcher={(docId) =>
+-                apiFetch<RelatedDocumentsResponse>(`${basePath}/${docId}/related-documents`)
+-            }
++            backHref={buildEntityUrlByRoute(canonicalPrefix, "document", id)}
++            entityTypeLabel={entity.presentation.singular}
++            fetcher={fetchRelated}
+             documentConfig={{
+                 apiBasePath: basePath,
+-                routePrefix: apiRoutePrefix,
+-                entityTypeLabel: label,
+-                capabilities: entity?.capabilities,
++                routePrefix: canonicalPrefix,
++                entityTypeLabel: entity.presentation.singular,
++                capabilities: entity.capabilities,
+             }}
+         />
+     )
+diff --git a/frontend/components/integrations/account-form.tsx b/frontend/components/integrations/account-form.tsx
+index 88bf1e96..8962f571 100644
+--- a/frontend/components/integrations/account-form.tsx
++++ b/frontend/components/integrations/account-form.tsx
+@@ -71,7 +71,23 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
+   const canWrite = has(`catalog:integration_account:${id && id !== "new" ? "update" : "create"}`)
+   const resetSecrets = () => { setSecretDraft({ provider: "", keys: [] }); setKeyAction("keep"); setNormalized({}) }
+   const credentials = (provider: string): Wire.IntegrationsCredentialsInput | undefined => keyAction === "delete" ? { keys: [] } : keyAction === "replace" ? { keys: prepareKeys(provider, secretDraft.provider === provider ? secretDraft.keys : emptyKeys(provider)).keys } : undefined
+-  const fields = (s: State): Wire.CreateIntegrationAccountRequest => ({ code: s.code, name: s.name, provider: s.provider, externalAccountRef: s.externalAccountRef, isActive: s.isActive, resetDay: Number(s.resetDay), resetTimezone: s.resetTimezone, credentials: credentials(s.provider), credentialsExpiresAt: registry.providers.find(p => p.id === s.provider)?.quotaPolicy === "manual" ? (keyAction === "replace" || !id || id === "new" ? expiryRequestValue(s.credentialsExpiryInput) : s.credentialsExpiresAt || null) : null })
++  const quotaPolicy = (provider: string) => registry.providers.find(p => p.id === provider)?.quotaPolicy
++  const fields = (s: State): Wire.CreateIntegrationAccountRequest => {
++    const policy = quotaPolicy(s.provider)
++    return {
++      code: s.code,
++      name: s.name,
++      provider: s.provider,
++      externalAccountRef: s.externalAccountRef,
++      isActive: s.isActive,
++      resetDay: Number(policy === "monthly" ? s.resetDay : initialState.resetDay),
++      resetTimezone: s.resetTimezone,
++      credentials: credentials(s.provider),
++      credentialsExpiresAt: policy === "manual"
++        ? (keyAction === "replace" || !id || id === "new" ? expiryRequestValue(s.credentialsExpiryInput) : s.credentialsExpiresAt || null)
++        : null,
++    }
++  }
+   const safeApi = { ...integrationAccounts,
+     create: async (request: Wire.CreateIntegrationAccountRequest) => { const result = await integrationAccounts.create(request); resetSecrets(); return result },
+     update: async (uid: string, request: Wire.UpdateIntegrationAccountRequest) => {
+@@ -86,7 +102,7 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
+     getVersion: r => r.version, getDeletionMark: r => r.deletionMark, titleField: s => s.name,
+     fieldRules: [
+       { field: "credentialsExpiryInput", validate: s => {
+-        if (registry.providers.find(p => p.id === s.provider)?.quotaPolicy !== "manual" || keyAction === "delete" || (id && id !== "new" && keyAction !== "replace")) return null
++        if (quotaPolicy(s.provider) !== "manual" || keyAction === "delete" || (id && id !== "new" && keyAction !== "replace")) return null
+         const value = expiryRequestValue(s.credentialsExpiryInput)
+         if (!value || Date.parse(value) <= Date.now()) return "Укажите новую дату окончания в будущем (UTC)."
+         return s.credentialsExpiresAt && Date.parse(value) === Date.parse(s.credentialsExpiresAt) ? "Для продления укажите новую дату окончания." : null
+@@ -94,7 +110,11 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
+       { field: "kind", validate: s => !id && !s.kind && !s.provider ? "Выберите назначение интеграции." : null },
+       { field: "provider", validate: s => registry.providers.some(p => p.id === s.provider && (id || p.canCreate) && (id || p.kinds.includes(s.kind || p.kinds[0] || ""))) ? null : "Выберите провайдера выбранного назначения." },
+       { field: "name", validate: s => s.name.trim() ? null : "Укажите наименование аккаунта." },
+-      { field: "resetDay", validate: s => Number.isInteger(Number(s.resetDay)) && Number(s.resetDay) >= 1 && Number(s.resetDay) <= 31 ? null : "Укажите целое число от 1 до 31." },
++      { field: "resetDay", validate: s => {
++        if (quotaPolicy(s.provider) !== "monthly") return null
++        const day = Number(s.resetDay)
++        return Number.isInteger(day) && day >= 1 && day <= 31 ? null : "Укажите целое число от 1 до 31."
++      } },
+       { field: "resetTimezone", validate: s => validQuotaTimezone(s.resetTimezone) ? null : "Выберите часовой пояс из списка." },
+       ...integrationCredentialFieldRules<State>({
+         providers: registry.providers, isNew: !id || id === "new", replacing: keyAction === "replace", secretDraft,
+diff --git a/frontend/components/shared/auto-form.tsx b/frontend/components/shared/auto-form.tsx
+index 11acb9ea..7a8e64fa 100644
+--- a/frontend/components/shared/auto-form.tsx
++++ b/frontend/components/shared/auto-form.tsx
+@@ -375,6 +375,10 @@ function fieldToInput(
+     }
+ }
+ 
++function allowsDocumentCreation(capabilities: DocumentCapabilities | undefined, copying: boolean): boolean {
++    return hasDocumentCapability(capabilities, "create") && (!copying || hasDocumentCapability(capabilities, "copy"))
++}
++
+ export default function AutoForm({ entityName, id, entityType, routePrefix, appendContent, hiddenFields = [], readOnly = false, renderField }: AutoFormProps) {
+     const router = useRouter()
+     const pathname = usePathname()
+@@ -383,19 +387,22 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+     // A document filled from another one (ввод на основании): the source's key and id.
+     const basisType = searchParams?.get("basisType")
+     const basisId = searchParams?.get("basisId")
+-    const basisSource = basisType && basisId ? { type: basisType, id: basisId } : null
++    const hasBasis = !!basisType && !!basisId
+     const { closeOne, closeAndShowInList } = useCloseTab()
+     const isNew = !id || id === "new"
++    const isDocument = entityType === "document"
+     const hasCachedMeta = useHasTabCache(tabStateKeys["autoFormMeta"])
+     const hasCachedFormData = useHasTabCache(AUTO_FORM_STATE_KEY)
+-    const hasCachedContent = hasCachedMeta && ((isNew && !copyFromId && !basisSource) || hasCachedFormData)
++    const hasCachedContent = hasCachedMeta && ((isNew && !copyFromId && !hasBasis) || hasCachedFormData)
+     const [cachedMeta, setMeta] = useTabState(tabStateKeys["autoFormMeta"], null)
+     const metaRef = useRef<EntityMetadata | null>(null)
+     if (cachedMeta) {
+         metaRef.current = cachedMeta
+     }
+     const meta = cachedMeta ?? metaRef.current
+-    const { state: formState, edit: editDraft, startRead, finishRead, startSave, finishSave, current: currentDraft } = useAutoFormDraft()
++    const supportsCreate = !isDocument || allowsDocumentCreation(meta?.capabilities, !!copyFromId)
++    const restoreDraft = !isNew || supportsCreate
++    const { state: formState, edit: editDraft, startRead, finishRead, startSave, finishSave, current: currentDraft } = useAutoFormDraft(restoreDraft)
+     const formData = formState.draft
+     // The document's currency: its money reads and is typed in major units.
+     const currency = useDocumentCurrency(meta?.fields, formData)
+@@ -421,7 +428,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+     // Load metadata + entity data
+     useEffect(() => {
+         let cancelled = false
+-        const ticket = startRead()
++        const existingRead = !isNew && id ? startRead() : null
+         async function load() {
+             if (hasCachedContent) {
+                 setLoading(false)
+@@ -436,15 +443,18 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+                 if (cancelled) return
+                 setMeta(metaData)
+ 
+-                if (!isNew && id) {
++                if (isNew && isDocument && !allowsDocumentCreation(metaData.capabilities, !!copyFromId)) return
++
++                if (existingRead && id) {
+                     const entity = await apiFetch<JsonObject>(`${basePath}/${id}`)
+                     if (cancelled) return
+-                    finishRead(parseEntityValues(metaData, entity), ticket)
+-                } else if (isNew && (copyFromId || basisSource) && !hasCachedFormData) {
++                    finishRead(parseEntityValues(metaData, entity), existingRead)
++                } else if (isNew && (copyFromId || (basisType && basisId)) && !hasCachedFormData) {
++                    const ticket = startRead()
+                     // A copy reads the source; a document on a basis asks the
+                     // server for the draft it fills from the source.
+-                    const sourceEntity = basisSource
+-                        ? await apiFetch<JsonObject>(`${basePath}/based-on/${encodeURIComponent(basisSource.type)}/${encodeURIComponent(basisSource.id)}`)
++                    const sourceEntity = basisType && basisId
++                        ? await apiFetch<JsonObject>(`${basePath}/based-on/${encodeURIComponent(basisType)}/${encodeURIComponent(basisId)}`)
+                         : await apiFetch<JsonObject>(`${basePath}/${copyFromId}`)
+                     if (cancelled) return
+                     const parsed = parseEntityValues(metaData, sourceEntity)
+@@ -481,7 +491,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+         }
+         load()
+         return () => { cancelled = true }
+-    }, [entityName, id, isNew, copyFromId, basisSource?.type, basisSource?.id, basePath, hasCachedContent, hasCachedFormData, setMeta, startRead, finishRead])
++    }, [entityName, id, isNew, isDocument, copyFromId, basisType, basisId, basePath, hasCachedContent, hasCachedFormData, setMeta, startRead, finishRead])
+ 
+     // Update tab title when entity data loads (e.g. "CP-001 (Крипто-платежи)")
+     // entityName may be PascalCase (from registry) or snake_case (from metadata key) —
+@@ -494,30 +504,25 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+     const displayNumber = (typeof formData.number === "string" && formData.number) || (typeof formData.name === "string" ? formData.name : undefined)
+     const tabTitle = useTabTitle(displayNumber, entityLabel, !isNew ? "edit" : copyFromId ? "copy" : "create")
+ 
+-    const isDocument = entityType === "document"
+-
+     const documentCapabilities = isDocument ? meta?.capabilities : undefined
+     const hasDocCapability = useCallback(
+         (key: keyof DocumentCapabilities) => hasDocumentCapability(documentCapabilities, key),
+         [documentCapabilities],
+     )
+-    const supportsCreate = !isDocument || hasDocCapability("create")
+-    const supportsUpdate = !isDocument || hasDocCapability("update")
+     const supportsPost = isDocument && !isNew && hasDocCapability("post")
+     const supportsUnpost = isDocument && !isNew && hasDocCapability("unpost")
+-    const supportsRepost = isDocument && !isNew && hasDocCapability("repost")
+     const supportsSetDeletionMark = isDocument && !isNew && hasDocCapability("setDeletionMark")
+-    const canCreate = supportsCreate
+-    const canUpdate = supportsUpdate
+     const canPost = supportsPost
+     const canUnpost = supportsUnpost
+-    const canRepost = supportsRepost
++    const canRepost = isDocument && !isNew && hasDocCapability("repost")
+     const canSetDeletionMark = supportsSetDeletionMark
+     const canShowMovements = isDocument && !isNew && hasDocCapability("movements")
+     const canShowRelatedDocuments = isDocument && !isNew && hasDocCapability("relatedDocuments")
+     // Print forms are opt-in: an absent flag must not render a menu that 404s.
+     const canPrint = isDocument && !isNew && !!id && hasDocCapability("printForms")
+-    const formReadOnly = readOnly || (!isNew && isDocument && !canUpdate)
++    const supportsExistingSave = !isDocument || (hasDocCapability("update") && (!formData.posted || canRepost))
++    const supportsSaveCurrent = isNew ? supportsCreate : supportsExistingSave
++    const formReadOnly = readOnly || !supportsSaveCurrent
+ 
+     // Table-part line fields come from the form's own request contract: create
+     // for a new document, update (repost takes the same request) otherwise.
+@@ -571,20 +576,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+     const actionAvailability = actionAvailabilityResult.success ? actionAvailabilityResult.data : undefined
+ 
+     const handleSave = async (andClose: boolean = false) => {
+-        if (readOnly || !meta) return
+-        if (isNew && !canCreate) {
+-            toast.error("Создание этого документа недоступно")
+-            return
+-        }
+-        if (!isNew && isDocument && formData.posted && !canRepost) {
+-            toast.error("Сохранение проведенного документа недоступно")
+-            return
+-        }
+-        if (!isNew && !canUpdate) {
+-            toast.error("Изменение этого документа недоступно")
+-            return
+-        }
+-        if (saving) return
++        if (formReadOnly || !meta || saving) return
+         const ticket = startSave()
+         const snapshot = currentDraft()
+         setSaving(true)
+@@ -598,7 +590,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+             checkRequiredCells(meta.tableParts ?? [], data, tablePartFields)
+             setPartError(null)
+             const requisites = entityType === "catalog" ? buildCatalogFormPayload(meta.fields, data, isNew, hiddenFields) : data
+-            const repost = !isNew && isDocument && ticket.draft.posted && canRepost
++            const repost = !isNew && isDocument && ticket.draft.posted
+             const target = isNew ? basePath : `${basePath}/${id}${repost ? "/repost" : ""}`
+             const payload = projectFormRequest(isNew ? "POST" : "PUT", target, requisites)
+             parseEntityValues(meta, payload, "request")
+@@ -797,13 +789,13 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+         return <FormSkeleton variant={entityType} />
+     }
+ 
+-    if (isNew && isDocument && !canCreate) {
++    if (isNew && !supportsCreate) {
+         return (
+             <div className="flex h-full items-center justify-center p-6">
+                 <div className="max-w-md rounded-md border bg-card p-6 text-center shadow-sm">
+                     <h1 className="text-sm font-semibold text-foreground">Создание недоступно</h1>
+                     <p className="mt-2 text-sm text-muted-foreground">
+-                        Этот документ создается другим workflow и не поддерживает стандартное создание в ERP.
++                        {copyFromId ? "Копирование этого документа недоступно." : "Создание этого документа недоступно."}
+                     </p>
+                     <Button className="mt-4" variant="outline" onClick={() => router.push(listPath)}>
+                         Вернуться к списку
+@@ -953,16 +945,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+         .filter((action) => !action.requiresSystemAdmin || systemAdmin)
+ 
+     // ── Build toolbar props based on entity type and capabilities ───────
+-    const canSaveCurrent = !readOnly && (isNew
+-        ? canCreate
+-        : isDocument
+-            ? canUpdate && (!formData.posted || canRepost)
+-            : canUpdate)
+-    const supportsSaveCurrent = isNew
+-        ? supportsCreate
+-        : isDocument
+-            ? supportsUpdate && (!formData.posted || supportsRepost)
+-            : supportsUpdate
++    const canSaveCurrent = !formReadOnly
+     const canPostCurrent = canPost && !formData.posted
+     const canUnpostCurrent = canUnpost && !!formData.posted
+     const supportsPostCurrent = supportsPost && !formData.posted
+diff --git a/frontend/hooks/useAutoFormDraft.ts b/frontend/hooks/useAutoFormDraft.ts
+index a5f9ff00..73f8f88e 100644
+--- a/frontend/hooks/useAutoFormDraft.ts
++++ b/frontend/hooks/useAutoFormDraft.ts
+@@ -1,6 +1,5 @@
+ import { useCallback } from "react"
+ import { usePathname } from "next/navigation"
+-import { useTabState } from "@/hooks/useTabState"
+ import { useTabStateStore, createTabStateKey } from "@/stores/useTabStateStore"
+ import { useTabsStore } from "@/stores/useTabsStore"
+ import { assertCurrentSession, getSessionGeneration } from "@/lib/auth-scope"
+@@ -8,26 +7,28 @@ import { beginRead, editForm, emptyForm, receiveRead, receiveSave, saveTicket, t
+ import type { JsonObject, JsonValue } from "@/lib/json-value"
+ 
+ export const AUTO_FORM_STATE_KEY = createTabStateKey<FormDraft>("autoFormState")
+-export function useAutoFormDraft() {
++const EMPTY_FORM = emptyForm()
++
++export function useAutoFormDraft(restoreDraft: boolean) {
+   const pathname = usePathname()
+   const generation = getSessionGeneration()
+-  const [state, setState] = useTabState<FormDraft>(AUTO_FORM_STATE_KEY, emptyForm())
++  const state = useTabStateStore(store => restoreDraft ? store.get(pathname, AUTO_FORM_STATE_KEY) : undefined) ?? EMPTY_FORM
+   const current = useCallback(() => {
+     assertCurrentSession(generation)
+     return useTabStateStore.getState().get(pathname, AUTO_FORM_STATE_KEY) ?? emptyForm()
+   }, [pathname, generation])
+   const apply = useCallback((next: FormDraft) => {
+     assertCurrentSession(generation)
+-    setState(next)
++    useTabStateStore.getState().set(pathname, AUTO_FORM_STATE_KEY, next)
+     useTabsStore.getState().setTabDirty(pathname, next.dirty)
+     return next
+-  }, [generation, pathname, setState])
++  }, [generation, pathname])
+   const edit = useCallback((name: string, value: JsonValue) => apply(editForm(current(), name, value)), [apply, current])
+   const startRead = useCallback(() => {
+     const [next, ticket] = beginRead(current())
+-    setState(next)
++    useTabStateStore.getState().set(pathname, AUTO_FORM_STATE_KEY, next)
+     return ticket
+-  }, [current, setState])
++  }, [current, pathname])
+   const finishRead = useCallback((data: JsonObject, ticket: ReadTicket, discard = false) => apply(receiveRead(current(), data, ticket, discard)), [apply, current])
+   const startSave = useCallback(() => saveTicket(current()), [current])
+   const finishSave = useCallback((data: JsonObject, ticket: SaveTicket) => apply(receiveSave(current(), data, ticket)), [apply, current])
+diff --git a/frontend/tests/document-capabilities.spec.ts b/frontend/tests/document-capabilities.spec.ts
+index b355db65..882f9d29 100644
+--- a/frontend/tests/document-capabilities.spec.ts
++++ b/frontend/tests/document-capabilities.spec.ts
+@@ -26,78 +26,96 @@ const invoice: CryptoInvoiceResponse = {
+   expiresAt: day, description: "Данные карточки", version: 1, deletionMark: false, createdAt: day, updatedAt: day,
+ }
+ 
+-test("document list has no operations before the summary arrives or after it fails", async ({ page }) => {
+-  await installSession(page)
+-  const listRoute = "/documents/withdrawal-requests"
+-  const listPath = "/api/v1/document/withdrawal-request"
+-  const meta = {
+-    key: "withdrawal_request", name: "WithdrawalRequest", type: "document", routePrefix: "withdrawal-request",
+-    presentation: { singular: "Заявка на вывод", plural: "Заявки на вывод" },
+-    fields: [{ name: "number", label: "Номер", type: "string" }],
+-  }
+-  const row = {
+-    id: ids.outflow, number: "WD-001", date: day, status: "pending_approval", merchantId: ids.merchant,
+-    merchantName: "Мерчант", tokenId: ids.token, symbol: "TOKEN", network: "Network", amount: "100",
+-    decimalPlaces: 2, destAddress: "destination", riskAccepted: false, createdAt: day, posted: false, deletionMark: false,
+-  }
+-  let summaryReady = false
+-  let releaseSummary!: () => void
+-  const pending = new Promise<void>(resolve => { releaseSummary = resolve })
+-  const writes: string[] = []
+-  await page.route("**/api/v1/**", async route => {
+-    const path = new URL(route.request().url()).pathname
+-    if (path === "/api/v1/meta/entities") {
+-      if (summaryReady) return json(route, [{ ...meta, capabilities: { ...readOnlyCapabilities, exportList: true } }])
+-      await pending
+-      return json(route, { code: "INTERNAL_ERROR", message: "Unavailable" }, 500)
++function holdSummary() {
++  let release!: () => void
++  const pending = new Promise<void>(resolve => { release = resolve })
++  return { pending, release }
++}
++
++for (const failed of [false, true]) {
++  test(failed
++    ? "document list keeps operations unavailable after a metadata error"
++    : "open document list enables only the declared export when metadata arrives", async ({ page }) => {
++    await installSession(page)
++    const listRoute = "/documents/withdrawal-requests"
++    const listPath = "/api/v1/document/withdrawal-request"
++    const meta = {
++      key: "withdrawal_request", name: "WithdrawalRequest", type: "document", routePrefix: "withdrawal-request",
++      presentation: { singular: "Заявка на вывод", plural: "Заявки на вывод" },
++      fields: [{ name: "number", label: "Номер", type: "string" }],
+     }
+-    if (path === "/api/v1/meta/WithdrawalRequest") return json(route, meta)
+-    if (path.startsWith("/api/v1/meta/")) return json(route, [])
+-    if (path.startsWith(listPath) && route.request().method() !== "GET") {
+-      writes.push(path)
+-      return route.fulfill({ contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+-        headers: { "Content-Disposition": 'attachment; filename="withdrawals.xlsx"' }, body: "download" })
++    const row = {
++      id: ids.outflow, number: "WD-001", date: day, status: "pending_approval", merchantId: ids.merchant,
++      merchantName: "Мерчант", tokenId: ids.token, symbol: "TOKEN", network: "Network", amount: "100",
++      decimalPlaces: 2, destAddress: "destination", riskAccepted: false, createdAt: day, posted: false, deletionMark: false,
++    }
++    const summary = holdSummary()
++    const writes: string[] = []
++    await page.route("**/api/v1/**", async route => {
++      const path = new URL(route.request().url()).pathname
++      if (path === "/api/v1/meta/entities") {
++        await summary.pending
++        return failed
++          ? json(route, { code: "INTERNAL_ERROR", message: "Unavailable" }, 500)
++          : json(route, [{ ...meta, capabilities: { ...readOnlyCapabilities, exportList: true } }])
++      }
++      if (path === "/api/v1/meta/WithdrawalRequest") return json(route, meta)
++      if (path.startsWith("/api/v1/meta/")) return json(route, [])
++      if (path.startsWith(listPath) && route.request().method() !== "GET") {
++        writes.push(path)
++        return route.fulfill({ contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
++          headers: { "Content-Disposition": 'attachment; filename="withdrawals.xlsx"' }, body: "download" })
++      }
++      if (path === listPath) return json(route, { ...windowed, total: 1, items: [row] })
++      return json(route, commonAPIResponse(path) ?? [])
++    })
++    const summaryResponse = page.waitForResponse(response => response.url().endsWith("/meta/entities") && response.status() === (failed ? 500 : 200))
++    const documentRequests: string[] = []
++    page.on("request", request => {
++      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
++        documentRequests.push(new URL(request.url()).pathname)
++      }
++    })
++    await page.goto(listRoute, { waitUntil: "domcontentloaded" })
++    const cell = page.getByRole("cell", { name: row.number, exact: true })
++    const checkNoMutationCommands = async () => {
++      await expect(cell).toBeVisible()
++      await expect(page.getByRole("link", { name: "Создать", exact: true })).toHaveCount(0)
++      await cell.click({ button: "right" })
++      await expect(page.getByRole("menu")).toHaveCount(0)
++      await cell.click()
++      await page.keyboard.press("Insert")
++      await page.keyboard.press("Delete")
++      await expect(page).toHaveURL(listRoute)
++      expect(writes).toEqual([])
++    }
++    const more = page.getByRole("button", { name: "Еще", exact: true })
++    const exportList = page.getByRole("menuitem", { name: "Экспорт в Excel" })
++    try {
++      await checkNoMutationCommands()
++      await more.click()
++      await expect(exportList).toBeDisabled()
++      await page.keyboard.press("Escape")
++    } finally {
++      summary.release()
+     }
+-    if (path === listPath) return json(route, { ...windowed, total: 1, items: [row] })
+-    return json(route, commonAPIResponse(path) ?? [])
+-  })
+-  const summaryFailed = page.waitForResponse(response => response.url().endsWith("/meta/entities") && response.status() === 500)
+-  await page.goto(listRoute, { waitUntil: "domcontentloaded" })
+-  const cell = page.getByRole("cell", { name: row.number, exact: true })
+-  const checkNoOperations = async () => {
+-    await expect(cell).toBeVisible()
+-    await expect(page.getByRole("link", { name: "Создать", exact: true })).toHaveCount(0)
+-    await cell.click({ button: "right" })
+-    await expect(page.getByRole("menu")).toHaveCount(0)
+-    await cell.click()
+-    await page.keyboard.press("Insert")
+-    await page.keyboard.press("Delete")
+-    await expect(page).toHaveURL(listRoute)
+-    expect(writes).toEqual([])
+-    await page.getByRole("button", { name: "Еще", exact: true }).click()
+-    await expect(page.getByRole("menuitem", { name: "Экспорт в Excel" })).toBeDisabled()
+-    await page.keyboard.press("Escape")
+-  }
+-  try {
+-    await checkNoOperations()
+-  } finally {
+-    releaseSummary()
+-  }
+-  await summaryFailed
+-  await checkNoOperations()
+ 
+-  summaryReady = true
+-  await page.reload()
+-  await expect(cell).toBeVisible()
+-  await expect(page.getByRole("link", { name: "Создать", exact: true })).toHaveCount(0)
+-  await cell.click({ button: "right" })
+-  await expect(page.getByRole("menu")).toHaveCount(0)
+-  await page.getByRole("button", { name: "Еще", exact: true }).click()
+-  const download = page.waitForEvent("download")
+-  await page.getByRole("menuitem", { name: "Экспорт в Excel" }).click()
+-  await download
+-  expect(writes).toEqual([`${listPath}/export-list`])
+-})
++    await summaryResponse
++    await checkNoMutationCommands()
++    await more.click()
++    if (failed) {
++      await expect(exportList).toBeDisabled()
++    } else {
++      await expect(exportList).toBeEnabled()
++      const download = page.waitForEvent("download")
++      await exportList.click()
++      await download
++      expect(writes).toEqual([`${listPath}/export-list`])
++    }
++    await expect(page).toHaveURL(listRoute)
++    expect(documentRequests).toEqual([listRoute])
++  })
++}
+ 
+ test("direct document creation is denied and an existing form is read-only without capabilities", async ({ page }) => {
+   await installSession(page)
+@@ -151,72 +169,94 @@ test("treasury withdrawals without create have no create action", async ({ page
+   await expect(page.getByRole("button", { name: "Создать вывод", exact: true })).toHaveCount(0)
+ })
+ 
+-test("marked objects offer deletion marking to catalogs without capabilities and omit it for documents", async ({ page }) => {
+-  await installSession(page)
+-  const catalogMeta = {
+-    key: "counterparty", name: "Counterparty", type: "catalog", routePrefix: "counterparties",
+-    presentation: { singular: "Контрагент", plural: "Контрагенты" },
+-    fields: [{ name: "name", label: "Наименование", type: "string" }],
+-  }
+-  const catalogPath = "/api/v1/catalog/counterparties"
+-  const counterparty = {
+-    id: ids.merchant, code: "CAT-1", version: 1, deletionMark: false, isFolder: false,
+-    name: "Связанный контрагент", type: "supplier", legalForm: "company", fullName: null, inn: null,
+-  }
+-  const docRef = {
+-    sourceEntityName: invoiceMeta.name, sourceEntityType: "document", sourceId: invoice.id, sourceField: "counterpartyId",
+-    presentation: invoice.number, sourceMarked: false, sourcePosted: false, count: 1,
+-  }
+-  const catRef = { ...docRef, sourceEntityName: catalogMeta.name, sourceEntityType: "catalog", sourceId: counterparty.id, presentation: counterparty.name }
+-  const plan = {
+-    items: [{
+-      entityName: catalogMeta.name, entityType: "catalog", entityId: ids.wallet, presentation: "Помеченный контрагент",
+-      status: "blocked", reason: "liveReference", blockedBy: docRef, refCount: 2, liveRefCount: 2,
+-      references: [docRef, catRef], referencesTruncated: false,
+-    }],
+-    total: 1, selected: 1, deletable: 0, blocked: 1, truncated: false,
+-  }
+-  const marks: { path: string; body: object }[] = []
+-  const created: object[] = []
+-  await page.route("**/api/v1/**", route => {
+-    const request = route.request()
+-    const path = new URL(request.url()).pathname
+-    if (path === "/api/v1/auth/me/permissions") return json(route, { items: ["system:admin"] })
+-    if (path === "/api/v1/meta/entities") return json(route, [invoiceMeta, catalogMeta])
+-    if (path === "/api/v1/meta/Counterparty") return json(route, catalogMeta)
+-    if (path === catalogPath) {
+-      if (request.method() === "POST") {
+-        const body = request.postDataJSON()
+-        created.push(body)
+-        return json(route, { ...counterparty, name: body.name, id: ids.adjustment })
++for (const delayed of [false, true]) {
++  test(delayed
++    ? "expanded references update their marking action when document metadata arrives"
++    : "marked objects allow catalog marking and creation without document capabilities", async ({ page }) => {
++    await installSession(page)
++    const catalogMeta = {
++      key: "counterparty", name: "Counterparty", type: "catalog", routePrefix: "counterparties",
++      presentation: { singular: "Контрагент", plural: "Контрагенты" },
++      fields: [{ name: "name", label: "Наименование", type: "string" }],
++    }
++    const catalogPath = "/api/v1/catalog/counterparties"
++    const counterparty = {
++      id: ids.merchant, code: "CAT-1", version: 1, deletionMark: false, isFolder: false,
++      name: "Связанный контрагент", type: "supplier", legalForm: "company", fullName: null, inn: null,
++    }
++    const docRef = {
++      sourceEntityName: invoiceMeta.name, sourceEntityType: "document", sourceId: invoice.id, sourceField: "counterpartyId",
++      presentation: invoice.number, sourceMarked: false, sourcePosted: false, count: 1,
++    }
++    const catRef = { ...docRef, sourceEntityName: catalogMeta.name, sourceEntityType: "catalog", sourceId: counterparty.id, presentation: counterparty.name }
++    const plan = {
++      items: [{
++        entityName: catalogMeta.name, entityType: "catalog", entityId: ids.wallet, presentation: "Помеченный контрагент",
++        status: "blocked", reason: "liveReference", blockedBy: docRef, refCount: 2, liveRefCount: 2,
++        references: [docRef, catRef], referencesTruncated: false,
++      }],
++      total: 1, selected: 1, deletable: 0, blocked: 1, truncated: false,
++    }
++    const marks: { path: string; body: object }[] = []
++    const created: object[] = []
++    const summary = holdSummary()
++    await page.route("**/api/v1/**", async route => {
++      const request = route.request()
++      const path = new URL(request.url()).pathname
++      if (path === "/api/v1/auth/me/permissions") return json(route, { items: ["system:admin"] })
++      if (path === "/api/v1/meta/entities") {
++        if (!delayed) return json(route, [invoiceMeta, catalogMeta])
++        await summary.pending
++        return json(route, [{ ...invoiceMeta, capabilities: { ...readOnlyCapabilities, setDeletionMark: true } }, catalogMeta])
++      }
++      if (path === "/api/v1/meta/Counterparty") return json(route, catalogMeta)
++      if (path === catalogPath) {
++        if (request.method() === "POST") {
++          const body = request.postDataJSON()
++          created.push(body)
++          return json(route, { ...counterparty, name: body.name, id: ids.adjustment })
++        }
++        return json(route, { ...windowed, items: [counterparty] })
+       }
+-      return json(route, { ...windowed, items: [counterparty] })
++      if (path.startsWith("/api/v1/system/marked-objects")) return json(route, plan)
++      if (path.endsWith("/deletion-mark")) {
++        marks.push({ path, body: request.postDataJSON() })
++        return json(route, path.startsWith(invoicePath) ? { ...invoice, deletionMark: true } : { success: true })
++      }
++      return json(route, commonAPIResponse(path) ?? [])
++    })
++    await page.goto("/admin/marked-objects", { waitUntil: "domcontentloaded" })
++    const doc = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: invoice.number, exact: true }) })
++    const markDocument = doc.getByRole("button", { name: "Пометить на удаление", exact: true })
++    try {
++      await page.getByRole("button", { name: "Показать ссылки" }).click()
++      await expect(doc).toContainText("Этот объект нельзя пометить на удаление")
++      await expect(markDocument).toHaveCount(0)
++      expect(marks).toEqual([])
++    } finally {
++      summary.release()
+     }
+-    if (path.startsWith("/api/v1/system/marked-objects")) return json(route, plan)
+-    if (path.endsWith("/deletion-mark")) {
+-      marks.push({ path, body: request.postDataJSON() })
+-      return json(route, { success: true })
++    if (delayed) {
++      await expect(markDocument).toBeVisible()
++      await markDocument.click()
++      await expect(page.getByText(`«${invoice.number}» помечен на удаление`, { exact: true })).toBeVisible()
++      expect(marks).toEqual([{ path: `${invoicePath}/${invoice.id}/deletion-mark`, body: { marked: true } }])
++      return
+     }
+-    return json(route, commonAPIResponse(path) ?? [])
+-  })
+-  await page.goto("/admin/marked-objects")
+-  await page.getByRole("button", { name: "Показать ссылки" }).click()
+-  const doc = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: invoice.number, exact: true }) })
+-  await expect(doc).toContainText("Этот объект нельзя пометить на удаление")
+-  await expect(doc.getByRole("button", { name: "Пометить на удаление" })).toHaveCount(0)
+-  const catalog = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: catRef.presentation, exact: true }) })
+-  await catalog.getByRole("button", { name: "Пометить на удаление", exact: true }).click()
+-  await expect(page.getByText(`«${catRef.presentation}» помечен на удаление`, { exact: true })).toBeVisible()
+-  expect(marks).toEqual([{ path: `${catalogPath}/${counterparty.id}/deletion-mark`, body: { marked: true } }])
++    const catalog = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: catRef.presentation, exact: true }) })
++    await catalog.getByRole("button", { name: "Пометить на удаление", exact: true }).click()
++    await expect(page.getByText(`«${catRef.presentation}» помечен на удаление`, { exact: true })).toBeVisible()
++    expect(marks).toEqual([{ path: `${catalogPath}/${counterparty.id}/deletion-mark`, body: { marked: true } }])
+ 
+-  await page.goto("/catalogs/counterparties")
+-  await page.getByRole("link", { name: "Создать", exact: true }).click()
+-  await expect(page).toHaveURL("/catalogs/counterparties/new")
+-  await page.getByRole("textbox", { name: /Наименование \*/ }).fill("Новый контрагент")
+-  await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
+-  await expect.poll(() => created).toMatchObject([{ name: "Новый контрагент" }])
+-  await expect(page).toHaveURL(url => url.pathname === "/catalogs/counterparties")
+-})
++    await page.goto("/catalogs/counterparties")
++    await page.getByRole("link", { name: "Создать", exact: true }).click()
++    await expect(page).toHaveURL("/catalogs/counterparties/new")
++    await page.getByRole("textbox", { name: /Наименование \*/ }).fill("Новый контрагент")
++    await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
++    await expect.poll(() => created).toMatchObject([{ name: "Новый контрагент" }])
++    await expect(page).toHaveURL(url => url.pathname === "/catalogs/counterparties")
++  })
++}
+ 
+ async function selectAllInvoices(page: Page) {
+   await page.getByRole("checkbox", { name: "Выбрать все строки" }).click()
+@@ -270,3 +310,143 @@ test("filter batch reports a format error and releases the operation for retry",
+   await expect(page.getByText("Проведено: 2", { exact: true })).toBeVisible()
+   expect(requests).toEqual(["text/event-stream", "text/event-stream"])
+ })
++
++for (const copy of [false, true]) {
++  test(copy
++    ? "direct document copy reads the source and creates a new document when allowed"
++    : "direct document copy requires copy permission even with create", async ({ page }) => {
++    await installSession(page)
++    const meta = { ...invoiceMeta, capabilities: { ...readOnlyCapabilities, create: true, copy } }
++    const sourcePath = `${invoicePath}/${invoice.id}`
++    let sourceReads = 0
++    const writes: object[] = []
++    await page.route("**/api/v1/**", route => {
++      const request = route.request()
++      const path = new URL(request.url()).pathname
++      if (path === "/api/v1/meta/entities") return json(route, [meta])
++      if (path === "/api/v1/meta/CryptoInvoice") return json(route, meta)
++      if (path === sourcePath && request.method() === "GET") {
++        sourceReads++
++        return json(route, { ...invoice, posted: true })
++      }
++      if (path === invoicePath && request.method() === "POST") {
++        const body = request.postDataJSON()
++        writes.push(body)
++        return json(route, { ...invoice, ...body, id: ids.adjustment, number: "INV-002" })
++      }
++      if (path === invoicePath) return json(route, { ...windowed, items: [invoice] })
++      return json(route, commonAPIResponse(path) ?? [])
++    })
++
++    await page.goto(`${invoiceRoute}/new?copyFrom=${invoice.id}`)
++    const description = page.locator('[data-field="description"] input')
++    if (!copy) {
++      await expect(page.getByRole("heading", { name: "Создание недоступно" })).toBeVisible()
++      await expect(description).toHaveCount(0)
++      expect(sourceReads).toBe(0)
++      expect(writes).toEqual([])
++      return
++    }
++
++    await expect(description).toHaveValue(invoice.description!)
++    expect(sourceReads).toBe(1)
++    await description.fill("Копия инвойса")
++    await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
++    await expect(page.getByText("Записано", { exact: true })).toBeVisible()
++    expect(writes).toMatchObject([{ description: "Копия инвойса", merchantId: invoice.merchantId }])
++    expect(writes[0]).not.toHaveProperty("id")
++    expect(writes[0]).not.toHaveProperty("number")
++  })
++}
++
++for (const [update, repost] of [[true, false], [false, true], [true, true]]) {
++  test(`posted document save with update=${update} and repost=${repost}`, async ({ page }) => {
++    await installSession(page)
++    const meta = { ...invoiceMeta, capabilities: { ...readOnlyCapabilities, update, repost } }
++    const sourcePath = `${invoicePath}/${invoice.id}`
++    const writes: { path: string; body: object }[] = []
++    const posted = { ...invoice, posted: true }
++    await page.route("**/api/v1/**", route => {
++      const request = route.request()
++      const path = new URL(request.url()).pathname
++      if (path === "/api/v1/meta/entities") return json(route, [meta])
++      if (path === "/api/v1/meta/CryptoInvoice") return json(route, meta)
++      if (path === sourcePath && request.method() === "GET") return json(route, posted)
++      if (path.startsWith(sourcePath) && request.method() === "PUT") {
++        const body = request.postDataJSON()
++        writes.push({ path, body })
++        return json(route, { ...posted, description: body.description, version: 2 })
++      }
++      if (path === invoicePath) return json(route, { ...windowed, items: [posted] })
++      return json(route, commonAPIResponse(path) ?? [])
++    })
++
++    await page.goto(`${invoiceRoute}/${invoice.id}`)
++    const description = page.locator('[data-field="description"] input')
++    const save = page.getByRole("button", { name: /^Записать/ })
++    await expect(description).toHaveValue(invoice.description!)
++    if (!update || !repost) {
++      await expect(description).not.toBeEditable()
++      await expect(save).toHaveCount(0)
++      expect(writes).toEqual([])
++      return
++    }
++
++    await expect(description).toBeEditable()
++    await description.fill("Изменённый проведённый инвойс")
++    await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
++    await expect(page.getByText("Записано и перепроведено", { exact: true })).toBeVisible()
++    expect(writes).toMatchObject([{
++      path: `${sourcePath}/repost`, body: { description: "Изменённый проведённый инвойс", version: 1 },
++    }])
++  })
++}
++
++for (const scenario of [
++  { pagePath: "movements", apiPath: "movements", capability: "movements", denied: "Движения документа недоступны." },
++  { pagePath: "related", apiPath: "related-documents", capability: "relatedDocuments", denied: "Связанные документы недоступны." },
++] as const) {
++  for (const allowed of [false, true]) {
++    test(`${scenario.pagePath} wait for metadata and use the canonical route only if allowed (${allowed})`, async ({ page }) => {
++      await installSession(page)
++      const capabilities = scenario.capability === "movements"
++        ? { ...readOnlyCapabilities, movements: allowed, relatedDocuments: true }
++        : { ...readOnlyCapabilities, relatedDocuments: allowed, movements: true }
++      const summary = holdSummary()
++      const requests: string[] = []
++      const expectedPath = `${invoicePath}/${invoice.id}/${scenario.apiPath}`
++      await page.route("**/api/v1/**", async route => {
++        const request = route.request()
++        const path = new URL(request.url()).pathname
++        if (path === "/api/v1/meta/entities") {
++          await summary.pending
++          return json(route, [{ ...invoiceMeta, capabilities }])
++        }
++        if (path.startsWith("/api/v1/document/")) requests.push(`${request.method()} ${path}`)
++        if (path === expectedPath) return json(route, scenario.capability === "movements"
++          ? { movements: [], count: 0 }
++          : { total: 0 })
++        if (path === `${invoicePath}/${invoice.id}`) return json(route, invoice)
++        return json(route, commonAPIResponse(path) ?? [])
++      })
++
++      await page.goto(`${invoiceRoute}/${invoice.id}/${scenario.pagePath}`, { waitUntil: "domcontentloaded" })
++      try {
++        await expect(page.getByText("Загрузка метаданных документа…", { exact: true })).toBeVisible()
++        expect(requests).toEqual([])
++      } finally {
++        summary.release()
++      }
++      if (!allowed) {
++        await expect(page.getByText(scenario.denied, { exact: true })).toBeVisible()
++        expect(requests).toEqual([])
++        return
++      }
++
++      const expected = [`GET ${expectedPath}`]
++      if (scenario.capability === "movements") expected.push(`GET ${invoicePath}/${invoice.id}`)
++      // React dev mode runs mount effects twice; the claim is which paths are read, not how often.
++      await expect.poll(() => [...new Set(requests)].sort()).toEqual(expected.sort())
++    })
++  }
++}
+diff --git a/frontend/tests/integrations.spec.ts b/frontend/tests/integrations.spec.ts
+index 16d9b327..da1ef7ee 100644
+--- a/frontend/tests/integrations.spec.ts
++++ b/frontend/tests/integrations.spec.ts
+@@ -664,3 +664,57 @@ test("automation validation focuses the name and the subscriber list before allo
+   expect(writes[0]).toMatchObject({ name: "Новое правило", subscribers: [{ subscriberType: "channel", channelId: ids.wallet }] })
+   await expect(page).toHaveURL(url => url.pathname === "/admin/automation-rules")
+ })
++
++test("returning to an account draft restores its name and leaves the key empty", async ({ page }) => {
++  const writes = await setup(page)
++  const listPath = "/catalogs/integration-accounts"
++  const newPath = `${listPath}/new`
++  await page.goto(listPath)
++  await page.getByRole("link", { name: "Создать", exact: true }).click()
++  await expect(page).toHaveURL(newPath)
++  await chooseProvider(page, "Alchemy")
++
++  const name = page.getByLabel("Наименование", { exact: true })
++  const key = page.getByLabel("Ключ API Alchemy", { exact: true })
++  const secret = `tab-draft-test-${crypto.randomUUID()}`
++  await name.fill("Аккаунт из черновика")
++  await key.fill(secret)
++  await expect(key).toHaveValue(secret)
++
++  await page.locator(`[data-tab-id="${listPath}"]`).click()
++  await expect(page).toHaveURL(listPath)
++  await page.locator(`[data-tab-id="${newPath}"]`).click()
++  await expect(page).toHaveURL(newPath)
++  await expect(name).toHaveValue("Аккаунт из черновика")
++  await expect(key).toHaveValue("")
++  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(secret)
++  expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toContain(secret)
++  expect(writes).toEqual([])
++})
++
++test("switching from a monthly provider clears the hidden reset-day validation", async ({ page }) => {
++  const writes = await setup(page)
++  await page.goto("/catalogs/integration-accounts/new")
++  await chooseProvider(page, "Alchemy")
++  await page.getByLabel("Наименование", { exact: true }).fill("Резервный RPC")
++  const day = page.getByLabel("День обновления квоты", { exact: true })
++  const save = page.getByRole("button", { name: "Записать", exact: true })
++  await day.fill("")
++  await day.press("Tab")
++  await expect(day).toHaveAccessibleDescription("Укажите целое число от 1 до 31.")
++  await save.click()
++  expect(writes).toEqual([])
++
++  await page.getByLabel("Провайдер", { exact: true }).click()
++  await page.getByRole("option", { name: "dRPC", exact: true }).click()
++  await expect(day).toHaveCount(0)
++  await page.getByLabel("Ключ dRPC", { exact: true }).fill("valid-manual-quota-test-key")
++  await page.getByLabel("Действует до (UTC)", { exact: true }).fill("2099-12-15T00:00")
++  await save.click()
++
++  await expect.poll(() => writes.length).toBe(1)
++  expect(writes[0]).toMatchObject({
++    provider: "drpc", name: "Резервный RPC", resetDay: 1, credentialsExpiresAt: "2099-12-15T00:00:00.000Z",
++  })
++  await expect(page).toHaveURL(`/catalogs/integration-accounts/${accountA.id}`)
++})
+diff --git a/frontend/tests/report-money.spec.ts b/frontend/tests/report-money.spec.ts
+index 17e0cbfe..54ecd119 100644
+--- a/frontend/tests/report-money.spec.ts
++++ b/frontend/tests/report-money.spec.ts
+@@ -159,17 +159,7 @@ test("AutoForm rejects a malformed monetary response without replacing its snaps
+   await expect(sweepThreshold).toHaveValue("9007199254740993")
+ })
+ 
+-test("an empty tree hides the field chooser and the report still runs", async ({ page }) => {
+-  let query: JsonObject | undefined
+-  await setup(page, (route, url) => {
+-    if (url.pathname === reportPath && route.request().method() === "POST") {
+-      query = jsonObjectSchema.parse(route.request().postDataJSON())
+-    }
+-    return json(route, { items: [], totalItems: 0, truncated: false })
+-  }, { ...metadata, columns: [], availableFields: [] })
++test("an empty tree hides the field chooser", async ({ page }) => {
++  await setup(page, route => json(route, []), { ...metadata, columns: [], availableFields: [] })
+   await expect(page.getByRole("button", { name: /^Поля/ })).toHaveCount(0)
+-  await page.getByRole("button", { name: "Сформировать", exact: true }).click()
+-  await expect.poll(() => query?.dataset).toBe("document-journal")
+-  expect(query).not.toHaveProperty("select")
+-  await expect(page.getByText("Нет данных. Измените параметры фильтра.", { exact: true })).toBeVisible()
+ })
+diff --git a/internal/infrastructure/http/v1/handlers/document_batch_test.go b/internal/infrastructure/http/v1/handlers/document_batch_test.go
+index c32e27ee..a4ac24d5 100644
+--- a/internal/infrastructure/http/v1/handlers/document_batch_test.go
++++ b/internal/infrastructure/http/v1/handlers/document_batch_test.go
+@@ -1,6 +1,7 @@
+ package handlers
+ 
+ import (
++	"bytes"
+ 	"context"
+ 	"net/http"
+ 	"net/http/httptest"
+@@ -70,9 +71,10 @@ func (s negotiatingDocuments) Post(_ context.Context, docID id.ID) error {
+ 
+ func TestBatchActionByFilterNegotiatesByAccept(t *testing.T) {
+ 	service := negotiatingDocuments{ids: []id.ID{id.New(), id.New(), id.New()}}
+-	handler := &BaseDocumentHandler[batchTestDocument, struct{}, struct{}]{service: service}
++	handler := &BaseDocumentHandler[batchTestDocument, struct{}, struct{}]{BaseHandler: NewBaseHandler(), service: service}
+ 	router := gin.New()
+ 	router.POST("/docs/batch-action-by-filter", handler.BatchActionByFilter)
++	router.POST("/docs/batch-action", handler.BatchAction)
+ 
+ 	tests := []struct {
+ 		name string
+@@ -129,4 +131,24 @@ func TestBatchActionByFilterNegotiatesByAccept(t *testing.T) {
+ 			}, events[len(events)-1])
+ 		})
+ 	}
++	t.Run("selected IDs always return JSON", func(t *testing.T) {
++		docIDs := make([]string, 0, len(service.ids))
++		for _, docID := range service.ids {
++			docIDs = append(docIDs, docID.String())
++		}
++		body, err := json.Marshal(dto.BatchActionRequest{IDs: docIDs, Action: "post"})
++		require.NoError(t, err)
++		req := httptest.NewRequest(http.MethodPost, "/docs/batch-action", bytes.NewReader(body))
++		req.Header.Set("Accept", "text/event-stream")
++		response := httptest.NewRecorder()
++		router.ServeHTTP(response, req)
++		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
++		contentType, _, _ := strings.Cut(response.Header().Get("Content-Type"), ";")
++		require.Equal(t, "application/json", contentType)
++
++		var got dto.BatchActionResponse
++		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
++		require.Equal(t, baseline, got)
++	})
++
+ }
+diff --git a/internal/infrastructure/reporting/compiler/aggregation.go b/internal/infrastructure/reporting/compiler/aggregation.go
+index 7ad4fe85..c262ca61 100644
+--- a/internal/infrastructure/reporting/compiler/aggregation.go
++++ b/internal/infrastructure/reporting/compiler/aggregation.go
+@@ -2,9 +2,10 @@ package compiler
+ 
+ import (
+ 	"fmt"
++	"strings"
++
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+-	"strings"
+ )
+ 
+ type queryGrouping struct {
+@@ -55,6 +56,11 @@ func (g *queryGrouping) add(expr string) {
+ }
+ 
+ func (g *queryGrouping) expression(path string, selectAlias bool) (string, error) {
++	if root, _, nested := strings.Cut(path, "."); selectAlias && nested {
++		if field := g.resolver.dataset.FindField(root); field != nil && field.FilterOnly {
++			return "", fmt.Errorf("filter parameter is not selectable")
++		}
++	}
+ 	expr, alias, err := g.resolver.resolvePath(path, true)
+ 	if err != nil {
+ 		return "", err
+diff --git a/internal/infrastructure/reporting/compiler/compiler.go b/internal/infrastructure/reporting/compiler/compiler.go
+index 56481ce5..56d0e6c9 100644
+--- a/internal/infrastructure/reporting/compiler/compiler.go
++++ b/internal/infrastructure/reporting/compiler/compiler.go
+@@ -257,6 +257,10 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
+ 		selectExprs = append(selectExprs, expr)
+ 	}
+ 
++	if len(selectExprs) == 0 {
++		return squirrel.SelectBuilder{}, apperror.NewValidation("report has no selectable fields")
++	}
++
+ 	// 3. Build the base query
+ 	var qb squirrel.SelectBuilder
+ 
+diff --git a/internal/infrastructure/reporting/compiler/projection_test.go b/internal/infrastructure/reporting/compiler/projection_test.go
+new file mode 100644
+index 00000000..3c3ddfac
+--- /dev/null
++++ b/internal/infrastructure/reporting/compiler/projection_test.go
+@@ -0,0 +1,71 @@
++package compiler_test
++
++import (
++	"net/http"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++)
++
++func TestReportProjectionRequiresSelectableFields(t *testing.T) {
++	registry, dataset := securityFixture()
++	filterOnly := schema.Field{Name: "filter_parameter", Type: schema.TypeString, FilterOnly: true}
++	selectable := dataset.Fields[0]
++	filterReference := *dataset.FindField("currency_id")
++	filterReference.FilterOnly, filterReference.Type, filterReference.RefEntity = true, schema.TypeRef, "currency"
++	ctx := fixturePrincipal(dataset.Key)
++
++	tests := []struct {
++		name       string
++		giveFields []schema.Field
++		giveSelect []string
++		wantError  string
++	}{
++		{
++			name: "filter-only dataset with an empty selection", giveFields: []schema.Field{filterOnly},
++			wantError: "report has no selectable fields",
++		},
++		{
++			name: "explicit selection of a filter parameter", giveFields: []schema.Field{filterOnly, selectable},
++			giveSelect: []string{filterOnly.Name}, wantError: "invalid report field",
++		},
++		{
++			name: "explicit selection through a filter-only reference", giveFields: []schema.Field{filterReference, selectable},
++			giveSelect: []string{"currency_id.code"}, wantError: "invalid report field",
++		},
++		{
++			name: "default selection excludes the filter parameter", giveFields: []schema.Field{filterOnly, selectable},
++		},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			ds := dataset
++			ds.Fields = tt.giveFields
++			c := compiler.NewCompiler(registry, []*schema.Dataset{&ds}, postgres.NewAuthorizedReadService(registry, nil),
++				map[string]readpolicy.DatasetExecutor{ds.ExecutorKey: securityUnionExecutor{}})
++			req := compiler.QueryRequest{Dataset: ds.Key, Select: tt.giveSelect}
++			if tt.wantError != "" {
++				_, err := c.Execute(ctx, req)
++				var appErr *apperror.AppError
++				require.ErrorAs(t, err, &appErr)
++				require.Equal(t, apperror.CodeValidation, appErr.Code)
++				require.Equal(t, tt.wantError, appErr.Message)
++				require.Equal(t, http.StatusBadRequest, apperror.GetHTTPStatus(err))
++				return
++			}
++
++			query, err := c.BuildQuery(ctx, req)
++			require.NoError(t, err)
++			sql, _, err := query.ToSql()
++			require.NoError(t, err)
++			require.Contains(t, sql, `SELECT base.number AS "number" FROM base`)
++			require.NotContains(t, sql, filterOnly.Name)
++		})
++	}
++}

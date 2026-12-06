@@ -1,0 +1,12 @@
+{
+ "id": "009-frontend-legacy",
+ "plan_ref": "анализ устаревшего кода, группа 4",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 2,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Drop frontend legacy branches: capabilities, field tree, validate, JSON batch",
+ "architect": "astra",
+ "note": "approved after review cycle 2; lead fixed astra r2 N1/N2 with failing-first e2e; gates r3 green"
+}
