@@ -4,7 +4,7 @@
 package main
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/content"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/launch"
 )
 

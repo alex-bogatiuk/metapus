@@ -28,7 +28,7 @@ Metapus — open-source ERP-платформа для построения ко�
 | Конфигурация | Что это | Код | Документация |
 |---|---|---|---|
 | `none` | Платформа без отраслевой конфигурации, плюс клиентские расширения | [`internal/configuration/none`](internal/configuration/none), `cmd/server` | — |
-| `crypto` | Криптопроцессинг: приём платежей, учёт, свипы, вывод, AML, подписание через Vault | [`internal/configuration/crypto`](internal/configuration/crypto), `cmd/crypto-*` | [docs/crypto](docs/crypto), [обзор подсистемы](docs/systems/crypto-processing.md) |
+| `crypto` | Криптопроцессинг: приём платежей, учёт, свипы, вывод, AML, подписание через Vault | [`configurations/crypto`](configurations/crypto), `cmd/crypto-*` | [docs/crypto](docs/crypto), [обзор подсистемы](docs/systems/crypto-processing.md) |
 | `trade` | Базовая конфигурация «Торговля и сервис»: номенклатура, склады, заказы с резервами, накладные, цены, себестоимость, закрытие месяца | [`configurations/trade`](configurations/trade), `cmd/trade-*` | [docs/trade](docs/trade/README.md) |
 | `automotive` | Надстройка «Автобизнес» над `trade` | [`configurations/automotive`](configurations/automotive), `cmd/automotive-*` | [docs/automotive](docs/automotive/README.md) |
 
@@ -138,9 +138,9 @@ metapus/
 │   ├── platform/           # Контракты платформы для конфигураций
 │   ├── metadata/           # Реестр и инспектор метаданных
 │   ├── bootstrap/          # Сборка server, worker и tenant-команд
-│   ├── configuration/      # Контракт конфигураций, none и crypto
+│   ├── configuration/      # Контракт конфигураций, none и configurationtest
 │   └── architecture/       # Тесты архитектурных границ
-├── configurations/         # Базовые конфигурации и надстройки, которые могут импортировать другие репозитории: trade, automotive
+├── configurations/         # Базовые конфигурации (trade, crypto) и надстройки (automotive)
 ├── pkg/
 │   ├── sdk/                # Публичный API платформы для конфигураций и расширений
 │   └── logger/

@@ -13,8 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	walletcatalog "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/catalogs/wallet"
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/storage/postgres/cryptoschema"
+	walletcatalog "github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/wallet"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/cryptoschema"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 )

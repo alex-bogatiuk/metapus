@@ -10,10 +10,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
+	cryptocontent "github.com/alex-bogatiuk/metapus/configurations/crypto/content"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/extensions"
 	"github.com/alex-bogatiuk/metapus/internal/configuration"
-	cryptocontent "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content"
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"

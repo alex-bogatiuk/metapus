@@ -7,7 +7,7 @@ trigger: always_on
 Ты работаешь над **Metapus** — мультитенантной ERP-платформой.
 **Стек:** Go 1.27 (Clean Architecture, pgx, squirrel, Gin) + Next.js 16 (App Router, TypeScript, shadcn/ui, Zustand, Zod).
 
-**Архитектура бэкенда** — слои, граница «платформа / конфигурация / расширение», `pkg/sdk`, тенанты, транзакции, проведение, хуки, миграции, ошибки, деньги и паттерны проектирования — в скилле `metapus-architecture` (`.agents/skills/metapus-architecture/`). Загрузи его перед любой работой с Go-кодом в `internal/`, `pkg/`, `extensions/`, `cmd/`. Ниже — только то, чего в скилле нет.
+**Архитектура бэкенда** — слои, граница «платформа / конфигурация / расширение», `pkg/sdk`, тенанты, транзакции, проведение, хуки, миграции, ошибки, деньги и паттерны проектирования — в скилле `metapus-architecture` (`.agents/skills/metapus-architecture/`). Загрузи его перед любой работой с Go-кодом в `internal/`, `pkg/`, `configurations/`, `extensions/`, `cmd/`. Ниже — только то, чего в скилле нет.
 
 ---
 

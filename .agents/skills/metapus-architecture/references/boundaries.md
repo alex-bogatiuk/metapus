@@ -15,7 +15,7 @@
 
 ## 1. Слои
 
-**Правило.** `core` ← `domain` ← `application` ← `infrastructure`. Стрелка — «может импортировать». `metadata` не импортирует infrastructure. Внутри корня конфигурации (`configurations/<имя>/`, `internal/configuration/crypto/`) те же слои; домен конфигурации не импортирует ни платформенные, ни свои `application/` и `infrastructure/`. Домен надстройки не импортирует и `application/`/`infrastructure/` своей базы. Тест берёт корни из `repositoryConfigurations`.
+**Правило.** `core` ← `domain` ← `application` ← `infrastructure`. Стрелка — «может импортировать». `metadata` не импортирует infrastructure. Внутри корня конфигурации (`configurations/<имя>/`) те же слои; домен конфигурации не импортирует ни платформенные, ни свои `application/` и `infrastructure/`. Домен надстройки не импортирует и `application/`/`infrastructure/` своей базы. Тест берёт корни из `repositoryConfigurations`.
 
 **Сквозь фасад.** `sdkFronts` строит карту «пакет `pkg/sdk` → какие `internal/` пакеты он фронтирует (транзитивно)». Поэтому:
 
@@ -37,17 +37,18 @@
 
 ## 2. Платформа, базовая конфигурация, надстройка
 
-**Слои приложения** (`docs/systems/configuration-layers.md`). Платформа → базовая конфигурация (самодостаточная: `configurations/trade`, `internal/configuration/crypto`) → не больше одной надстройки над конкретной базой (`configurations/automotive` над `trade`). Все конфигурации репозитория — в списке `repositoryConfigurations` (`internal/architecture/configurations_test.go`): имя, каталог, база. Новая конфигурация начинается с записи туда.
+**Слои приложения** (`docs/systems/configuration-layers.md`). Платформа → базовая конфигурация (самодостаточная: `configurations/trade`, `configurations/crypto`) → не больше одной надстройки над конкретной базой (`configurations/automotive` над `trade`). Все конфигурации репозитория — в списке `repositoryConfigurations` (`internal/architecture/configurations_test.go`): имя, каталог, база. Новая конфигурация начинается с записи туда.
 
-**Что такое платформа.** Всё в `internal/` и `pkg/`, кроме корней конфигураций из `repositoryConfigurations`. Сюда же относятся `internal/configuration` (контракт и стек: `stack.go`), `internal/configuration/none`, `internal/configuration/configurationtest`, `internal/platformcontent`.
+**Что такое платформа.** Всё в `internal/` и `pkg/`. Сюда же относятся `internal/configuration` (контракт и стек: `stack.go`), `internal/configuration/none`, `internal/configuration/configurationtest`, `internal/platformcontent`.
 
 **Правила.**
 - `TestPlatformDoesNotDependOnConfiguration` — платформа не импортирует конфигурацию. `knownConfigurationLeaks` пуст (было 105 рёбер).
 - `TestConfigurationsDoNotDependOnEachOther` — конфигурации не импортируют друг друга, включая тесты; единственное разрешение — надстройка импортирует свою базу. База не импортирует свою надстройку, соседи не видят друг друга.
 - `TestRepositoryConfigurationsAreBasesAndAddOns` — база надстройки в списке не является надстройкой.
+- `TestEveryConfigurationIsClassified` — каталог каждой записи `repositoryConfigurations` — `configurations/<имя>`, подкаталоги `configurations/` совпадают со списком, в `internal/configuration/` — только `none` и `configurationtest`. Неучтённый каталог конфигурации иначе обошёл бы все граничные тесты.
 - `TestPlatformTestsDoNotImportConfiguration` — тест платформы тоже не берёт конфигурацию. Проверка собранного приложения (все контракты, сгенерированные файлы) живёт в `content/` конфигурации, проверка служебных маршрутов платформы — в `internal/configuration/none`.
 
-**Контракт стека.** Надстройка реализует `configuration.AddOn` (`Base()`, `BaseVersion()`), база — `configuration.Versioned` (`Version()`). Каждый процесс собирает стек (`configuration.Assemble`) и проверяет (`CheckStack`): надстройка не на надстройке, версия базы той же мажорной и не младше минорной `BaseVersion`, `APIVersion` обоих слоёв обслуживается. Регистрация, сервер, воркер и сид идут сначала у базы. Пакеты базы, которые импортирует надстройка, — публичный API базы: добавления — минорная версия, поломки — мажорная. Поэтому база, на которой строят надстройки, живёт вне `internal/`.
+**Контракт стека.** Надстройка реализует `configuration.AddOn` (`Base()`, `BaseVersion()`), база — `configuration.Versioned` (`Version()`). Каждый процесс собирает стек (`configuration.Assemble`) и проверяет (`CheckStack`): надстройка не на надстройке, версия базы той же мажорной и не младше минорной `BaseVersion`, `APIVersion` обоих слоёв обслуживается. Регистрация, сервер, воркер и сид идут сначала у базы. Пакеты базы, которые импортирует надстройка, — публичный API базы: добавления — минорная версия, поломки — мажорная. Все базовые конфигурации и надстройки живут в `configurations/`.
 
 **Как надстройка меняет базу.** Только добавлением (свои объекты; реквизиты к справочникам и шапкам документов базы и платформы — `registry.Extend`, в своих таблицах `<таблица>__<надстройка>`; позже — реквизиты к строкам документов и движения к её документам) и в точках замены, которые база объявила. Подмена произвольного поведения базы, `ALTER` её таблиц, импорт её `infrastructure/` из домена — нет. Нужна новая точка — добавь её в базу (и подними минорную версию базы).
 
@@ -64,7 +65,7 @@
 ## 3. Публичный API `pkg/sdk`
 
 **Правила.**
-- `TestSDKConfigurationsUseOnlyThePublicAPI` — конфигурации из `sdkConfigurations` (`automotive`, `crypto`, `trade`) импортируют из `metapus/...` только свой корень и `github.com/alex-bogatiuk/metapus/pkg/sdk/...`; надстройка — ещё корень своей базы. Тесты тоже.
+- `TestSDKConfigurationsUseOnlyThePublicAPI` — все конфигурации из `repositoryConfigurations` импортируют из `metapus/...` только свой корень и `github.com/alex-bogatiuk/metapus/pkg/sdk/...`; надстройка — ещё корень своей базы. Тесты тоже.
 - `TestSDKIsAFacade` — в `pkg/sdk` только `type X = internal.X`, обёртки-функции и ограничения дженериков. Свой тип — только `sdktest.Tenant` (список `sdkOwnTypes`).
 - `TestSDKTestStaysInTests` — `pkg/sdk/sdktest` (фикстуры строят `TxManager` над сырым пулом и вручную привязывают тенанта) нельзя импортировать в рабочем коде конфигурации, кроме пакетов с именем `*test`.
 

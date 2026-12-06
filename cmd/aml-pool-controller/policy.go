@@ -5,8 +5,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto/aml"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto/aml"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"

@@ -62,6 +62,7 @@ func TestInternalLayerDependenciesPointInward(t *testing.T) {
 			if _, err := os.Stat(dir); os.IsNotExist(err) {
 				return // a configuration without the layer
 			}
+			files := 0
 			err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
 				if walkErr != nil {
 					return walkErr
@@ -69,6 +70,7 @@ func TestInternalLayerDependenciesPointInward(t *testing.T) {
 				if entry.IsDir() || filepath.Ext(path) != ".go" {
 					return nil
 				}
+				files++
 				file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 				if err != nil {
 					return err
@@ -94,6 +96,7 @@ func TestInternalLayerDependenciesPointInward(t *testing.T) {
 				return nil
 			})
 			require.NoError(t, err)
+			require.NotZero(t, files, "%s contains no Go files", rule.directory)
 		})
 	}
 }
@@ -154,24 +157,25 @@ func sdkFronts(t *testing.T, repoRoot string) map[string][]string {
 // Shared contracts must not smuggle framework dependencies into inner packages.
 // Inspect the complete local import closure, not just the first import edge.
 func TestInnerPackagesDoNotTransitivelyDependOnAdapters(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	root := filepath.Dir(filepath.Dir(file))
-	graph := map[string][]string{}
+	repoRoot := repositoryRoot(t)
 	// The graph covers pkg/sdk too: a configuration reaches the platform's
 	// packages through its facade.
-	for start, deps := range sdkFronts(t, filepath.Dir(root)) {
-		graph[start] = deps
+	graph := sdkFronts(t, repoRoot)
+	roots := make([]string, 0, 1+len(repositoryConfigurations))
+	roots = append(roots, "internal")
+	for _, c := range repositoryConfigurations {
+		roots = append(roots, c.dir)
 	}
-	repoRoot := filepath.Dir(root)
-	for _, top := range []string{"internal", "configurations"} {
-		err := filepath.WalkDir(filepath.Join(repoRoot, top), func(path string, entry fs.DirEntry, walkErr error) error {
+	for _, top := range roots {
+		files := 0
+		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(top)), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
 			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
+			files++
 			parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 			if err != nil {
 				return err
@@ -181,6 +185,9 @@ func TestInnerPackagesDoNotTransitivelyDependOnAdapters(t *testing.T) {
 				return err
 			}
 			key := module + filepath.ToSlash(rel)
+			if _, exists := graph[key]; !exists {
+				graph[key] = nil
+			}
 			for _, imp := range parsed.Imports {
 				value, err := strconv.Unquote(imp.Path.Value)
 				if err != nil {
@@ -191,15 +198,31 @@ func TestInnerPackagesDoNotTransitivelyDependOnAdapters(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
+		require.NotZero(t, files, "%s contains no production Go files", top)
 	}
-	inner := []string{module + "internal/core", module + "internal/domain", module + "internal/application"}
+	configurationInner := make([]string, 0, 2*len(repositoryConfigurations))
 	for _, c := range repositoryConfigurations {
-		inner = append(inner, c.pkg()+"/domain", c.pkg()+"/application")
+		for _, layer := range []string{"domain", "application"} {
+			dir := filepath.Join(repoRoot, filepath.FromSlash(c.dir), layer)
+			info, err := os.Stat(dir)
+			if os.IsNotExist(err) {
+				continue
+			}
+			require.NoError(t, err)
+			require.True(t, info.IsDir(), "%s is not a directory", dir)
+			configurationInner = append(configurationInner, c.pkg()+"/"+layer)
+		}
 	}
+	inner := append([]string{module + "internal/core", module + "internal/domain", module + "internal/application"}, configurationInner...)
+	visited := make(map[string]int, len(inner))
 	for start := range graph {
 		isInner := false
 		for _, prefix := range inner {
-			isInner = isInner || start == prefix || strings.HasPrefix(start, prefix+"/")
+			if start == prefix || strings.HasPrefix(start, prefix+"/") {
+				visited[prefix]++
+				isInner = true
+				break
+			}
 		}
 		if !isInner {
 			continue
@@ -221,6 +244,9 @@ func TestInnerPackagesDoNotTransitivelyDependOnAdapters(t *testing.T) {
 			}
 		}
 		visit(start, nil)
+	}
+	for _, prefix := range configurationInner {
+		require.NotZero(t, visited[prefix], "%s has no packages in the dependency graph", prefix)
 	}
 }
 

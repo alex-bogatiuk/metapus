@@ -10,8 +10,8 @@
 //   - sdktest — the checks every configuration runs in its tests.
 //
 // The platform's infrastructure (HTTP handlers, repositories, the worker)
-// stays in internal/. An architecture test keeps the reference configuration
-// (configurations/trade, configurations/autoparts) on these packages alone.
+// stays in internal/. An architecture test keeps the reference configurations
+// (configurations/trade, configurations/automotive, configurations/crypto) on this public API.
 //
 // Versioning: APIVersion follows semver. A major bump changes or removes
 // something here; a minor bump only adds. A configuration names the version

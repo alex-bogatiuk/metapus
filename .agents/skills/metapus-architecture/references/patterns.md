@@ -60,7 +60,7 @@ reg.RegisterCatalog(registry.Catalog[warehouse.Warehouse](registry.Presentation{
 
 **Как.** `v1.CatalogRegistrationFor[Model, Create, Update, Read]` с `Build` — типизированные DTO и свой сервис, но тот же реестр, права и контракты. Промежуточный вариант — обернуть автоматическую регистрацию и добавить интерфейс: `goodsReceiptRegistration` в `automotive/content/register.go` встраивает `*registry.AutoDocument` и реализует `MovementSourceProvider`.
 
-**Где.** `internal/configuration/crypto/content/catalog_registrations.go`, `integration_registrations.go`.
+**Где.** `configurations/crypto/content/catalog_registrations.go`, `integration_registrations.go`.
 
 **Ловушка.** Переходить на явную регистрацию из-за одного поля, которое решается тегом (`meta:"readOnly:true"`, `meta:"calc:…"`, `binding`). Сначала проверь теги в `docs/systems/extension-api.md`, раздел 2.
 
@@ -70,7 +70,7 @@ reg.RegisterCatalog(registry.Catalog[warehouse.Warehouse](registry.Presentation{
 
 **Как.** Порт — интерфейс рядом с потребителем (`domain/<контекст>/service.go`: `type Repository interface { … }`; сценарии — в `application/`). Адаптер — в `infrastructure/` (`storage/postgres/<…>_repo`, HTTP-клиенты провайдеров). Склейка — в `content/` или `internal/bootstrap`. Домен формулирует, что ему нужно, в своих терминах; адаптер переводит в SQL или HTTP.
 
-**Где.** `internal/configuration/crypto/domain/catalogs/merchant/service.go` (порты `Repository`, `APIKeyRepository`), `crypto/application/outboundapp` + `crypto/infrastructure/storage/postgres/outbound_repo` (сценарии исполнения и их SQL-реализации), `crypto/infrastructure/crypto_worker` (воркер без SQL — закреплено тестом).
+**Где.** `configurations/crypto/domain/catalogs/merchant/service.go` (порты `Repository`, `APIKeyRepository`), `crypto/application/outboundapp` + `crypto/infrastructure/storage/postgres/outbound_repo` (сценарии исполнения и их SQL-реализации), `crypto/infrastructure/crypto_worker` (воркер без SQL — закреплено тестом).
 
 **Ловушка.** Порт, повторяющий таблицу один к одному (`GetByID`, `Update`, `List`) — это не порт, а DAO, и он тащит модель хранения в домен. Порт описывает операцию предметной области: «зарезервировать адрес», «найти активный ключ».
 
@@ -209,7 +209,7 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 
 Надстройка — тоже одно значение: `configuration.AddOn` с `Base()` (значение базы) и `BaseVersion()`; база с надстройками объявляет `Version()` (`configuration.Versioned`). `cmd/<надстройка>-server` передаёт в `launch.Server` надстройку, платформа сама собирает её с базой (`configuration.Assemble`): база регистрируется, обслуживается и засевается первой.
 
-**Где.** `configurations/trade/content/configuration.go` (база), `configurations/automotive/content/configuration.go` (надстройка), `internal/configuration/crypto/content` (полная), `internal/configuration/none`, `internal/configuration/stack.go` (сборка стека).
+**Где.** `configurations/trade/content/configuration.go` (база), `configurations/automotive/content/configuration.go` (надстройка), `configurations/crypto/content` (полная), `internal/configuration/none`, `internal/configuration/stack.go` (сборка стека).
 
 **Ловушка.** Глобальные синглтоны и `init()` с регистрацией; чтение переменных окружения в глубине доменного пакета; сборка зависимостей в `cmd/`.
 

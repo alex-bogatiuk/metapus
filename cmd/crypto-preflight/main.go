@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
-	chainbootstrap "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/blockchain/bootstrap"
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto_worker"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
+	chainbootstrap "github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/blockchain/bootstrap"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/crypto_worker"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"

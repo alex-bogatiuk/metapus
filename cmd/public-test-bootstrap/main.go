@@ -27,7 +27,7 @@ import (
 
 	bip39 "github.com/fbsobreira/go-bip39"
 
-	domaincrypto "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+	domaincrypto "github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 )

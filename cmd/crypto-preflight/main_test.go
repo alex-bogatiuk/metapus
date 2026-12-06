@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/alex-bogatiuk/metapus/internal/configuration/crypto/infrastructure/crypto_worker"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/crypto_worker"
 )
 
 func TestValidatePreflightResult(t *testing.T) {

@@ -19,18 +19,19 @@ import (
 // (github.com/alex-bogatiuk/metapus/pkg/sdk) alone, as a configuration in its own repository has to
 // be: their code and tests import no other platform package. An add-on
 // imports its base's packages too.
-var sdkConfigurations = []string{"automotive", "crypto", "trade"}
+var sdkConfigurations = repositoryConfigurations
 
 func TestSDKConfigurationsUseOnlyThePublicAPI(t *testing.T) {
 	t.Parallel()
 	repoRoot := repositoryRoot(t)
-	for _, name := range sdkConfigurations {
-		c := configurationNamed(name)
+	for _, c := range sdkConfigurations {
 		own := c.pkg()
-		err := filepath.WalkDir(configurationDir(repoRoot, name), func(path string, entry fs.DirEntry, walkErr error) error {
+		files := 0
+		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(c.dir)), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() || filepath.Ext(path) != ".go" {
 				return walkErr
 			}
+			files++
 			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 			if err != nil {
 				return err
@@ -53,6 +54,7 @@ func TestSDKConfigurationsUseOnlyThePublicAPI(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
+		require.NotZero(t, files, "%s contains no Go files", c.dir)
 	}
 }
 
@@ -127,11 +129,13 @@ func TestSDKTestStaysInTests(t *testing.T) {
 	t.Parallel()
 	const sdkTestPkg = "github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	repoRoot := repositoryRoot(t)
-	for _, name := range sdkConfigurations {
-		err := filepath.WalkDir(configurationDir(repoRoot, name), func(path string, entry fs.DirEntry, walkErr error) error {
+	for _, c := range sdkConfigurations {
+		files := 0
+		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(c.dir)), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
 				return walkErr
 			}
+			files++
 			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 			if err != nil {
 				return err
@@ -148,6 +152,7 @@ func TestSDKTestStaysInTests(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
+		require.NotZero(t, files, "%s contains no production Go files", c.dir)
 	}
 }
 
@@ -159,11 +164,13 @@ func TestSDKTestStaysInTests(t *testing.T) {
 func TestConfigurationsDoNotHoldTheEncryptionKey(t *testing.T) {
 	t.Parallel()
 	repoRoot := repositoryRoot(t)
-	for _, name := range sdkConfigurations {
-		err := filepath.WalkDir(configurationDir(repoRoot, name), func(path string, entry fs.DirEntry, walkErr error) error {
+	for _, c := range sdkConfigurations {
+		files := 0
+		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(c.dir)), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
 				return walkErr
 			}
+			files++
 			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 			if err != nil {
 				return err
@@ -179,6 +186,7 @@ func TestConfigurationsDoNotHoldTheEncryptionKey(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
+		require.NotZero(t, files, "%s contains no production Go files", c.dir)
 	}
 }
 
@@ -257,11 +265,13 @@ func requireConfigurationsDoNotName(t *testing.T, tablePattern, hint string) {
 	}
 	require.NotEmpty(t, tables, "platform migrations create no table matching %s", tablePattern)
 	named := regexp.MustCompile(`\b(` + strings.Join(tables, "|") + `)\b`)
-	for _, name := range sdkConfigurations {
-		err := filepath.WalkDir(configurationDir(repoRoot, name), func(path string, entry fs.DirEntry, walkErr error) error {
+	for _, c := range sdkConfigurations {
+		files := 0
+		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(c.dir)), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
 				return walkErr
 			}
+			files++
 			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 			if err != nil {
 				return err
@@ -277,10 +287,6 @@ func requireConfigurationsDoNotName(t *testing.T, tablePattern, hint string) {
 			return nil
 		})
 		require.NoError(t, err)
+		require.NotZero(t, files, "%s contains no production Go files", c.dir)
 	}
-}
-
-// configurationDir is the directory of the repository's configuration name.
-func configurationDir(repoRoot, name string) string {
-	return filepath.Join(repoRoot, filepath.FromSlash(configurationNamed(name).dir))
 }

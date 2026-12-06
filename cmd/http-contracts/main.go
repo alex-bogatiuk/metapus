@@ -13,9 +13,9 @@ import (
 	"path/filepath"
 
 	automotive "github.com/alex-bogatiuk/metapus/configurations/automotive/content"
+	crypto "github.com/alex-bogatiuk/metapus/configurations/crypto/content"
 	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/extensions"
-	crypto "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/content"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 )
 

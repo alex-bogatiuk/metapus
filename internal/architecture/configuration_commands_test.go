@@ -180,8 +180,8 @@ func TestConfigurationCommandsUseThePublicLauncher(t *testing.T) {
 			value == module+"pkg/sdk" || strings.HasPrefix(value, module+"pkg/sdk/") {
 			return true
 		}
-		for _, name := range sdkConfigurations {
-			if configurationNamed(name).owns(value) {
+		for _, c := range sdkConfigurations {
+			if c.owns(value) {
 				return true
 			}
 		}

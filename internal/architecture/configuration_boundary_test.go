@@ -121,10 +121,12 @@ func TestConfigurationsDoNotDependOnEachOther(t *testing.T) {
 	require.True(t, ok)
 	repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(currentFile)))
 	for _, c := range repositoryConfigurations {
+		files := 0
 		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(c.dir)), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() || filepath.Ext(path) != ".go" {
 				return walkErr
 			}
+			files++
 			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 			if err != nil {
 				return err
@@ -144,6 +146,7 @@ func TestConfigurationsDoNotDependOnEachOther(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
+		require.NotZero(t, files, "%s contains no Go files", c.dir)
 	}
 }
 

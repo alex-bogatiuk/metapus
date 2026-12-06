@@ -1,7 +1,7 @@
 # Добавление провайдера внешней аренды ресурсов
 
 > **TL;DR:** Новый вендор Energy/Bandwidth (TronSave, TronZap, …) — это адаптер
-> в `internal/configuration/crypto/infrastructure/crypto/resources/<code>/` с файлами `client.go`,
+> в `configurations/crypto/infrastructure/crypto/resources/<code>/` с файлами `client.go`,
 > `adapter.go`, `adapter_test.go`. Оркестрация аренды в `crypto_worker` не
 > импортирует пакет вендора. Failover действует только на **новый** заказ.
 
@@ -20,7 +20,7 @@
 | `domain/crypto.ExternalResourceProvider` | Place / Query / Reclaim / Quote |
 | `crypto_worker.SharedResourcePreparer` | FSM, capacity, ledger, router |
 | `crypto/resources/<vendor>` | HTTP и маппинг статусов вендора |
-| `internal/configuration/crypto/content/worker.go` | сборка адаптера из секретов |
+| `configurations/crypto/content/worker.go` | сборка адаптера из секретов |
 
 In-flight заказ (`ordering` / `held` / `reclaiming`) закрывает только свой
 `rental.Provider`. Ambiguous Place не создаёт заказ у следующего вендора.
@@ -28,7 +28,7 @@ In-flight заказ (`ordering` / `held` / `reclaiming`) закрывает т�
 ## Шаблон пакета
 
 ```text
-internal/configuration/crypto/infrastructure/crypto/resources/tronsave/
+configurations/crypto/infrastructure/crypto/resources/tronsave/
 ├── client.go         — HTTP, подпись, errno вендора
 ├── adapter.go        — crypto.ExternalResourceProvider
 └── adapter_test.go   — HMAC/JSON, sentinel errors, идемпотентный Place
@@ -45,7 +45,7 @@ internal/configuration/crypto/infrastructure/crypto/resources/tronsave/
 
 ## Сборка
 
-В `internal/configuration/crypto/content/worker.go` добавьте новый код провайдера в `accountProviderFactory`.
+В `configurations/crypto/content/worker.go` добавьте новый код провайдера в `accountProviderFactory`.
 Фабрика получает credentials из зашифрованной записи аккаунта.
 `crypto_worker` не импортирует `crypto/resources/*` — это ловит `architecture_test.go`.
 
@@ -62,5 +62,5 @@ Base URL и callback URL входят в credentials аккаунта.
 ## Проверки
 
 ```bash
-go test ./internal/configuration/crypto/domain/crypto/ ./internal/configuration/crypto/infrastructure/crypto/resources/... ./internal/configuration/crypto/infrastructure/crypto_worker/ -count=1
+go test ./configurations/crypto/domain/crypto/ ./configurations/crypto/infrastructure/crypto/resources/... ./configurations/crypto/infrastructure/crypto_worker/ -count=1
 ```

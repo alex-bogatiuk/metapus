@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	walletcatalog "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/catalogs/wallet"
+	walletcatalog "github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/wallet"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 )

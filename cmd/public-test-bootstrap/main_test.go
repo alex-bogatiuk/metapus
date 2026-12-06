@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	walletcatalog "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/catalogs/wallet"
-	domaincrypto "github.com/alex-bogatiuk/metapus/internal/configuration/crypto/domain/crypto"
+	walletcatalog "github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/wallet"
+	domaincrypto "github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
