@@ -282,6 +282,9 @@ in_flight, admission_wait, response_bytes. Watcher: lag_blocks, committed_blocks
 prefetch_bytes, checkpoint_rewinds. `created_at` history для текущего checkpoint
 отделяет progress от Acquire/heartbeat. Для durable inbox проверяйте также
 `reg_crypto_chain_observations`: pending/processing age и needs_review.
+Observation переходит в needs_review после восьмой неудачной попытки и в той же
+транзакции открывает network hold `chain_observation_needs_review`
+(owner `chain_observation`), поэтому битый payload не повторяется бесконечно.
 
 Независимый `crypto-ingestion-monitor` читает активные сети, свежий head с
 full-block coverage, expected streams/checkpoints/leases и durable inbox каждые

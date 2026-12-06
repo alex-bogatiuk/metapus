@@ -1753,7 +1753,7 @@ CREATE TABLE reg_evm_nonce_lease_events (
 CREATE TABLE reg_crypto_network_holds (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
     network_id  UUID NOT NULL REFERENCES cat_blockchain_networks(id),
-    reason      TEXT NOT NULL CHECK (reason IN ('deep_reorg','posted_payment_reorg','nonce_divergence','external_outflow','manual')),
+    reason      TEXT NOT NULL CHECK (reason IN ('deep_reorg','posted_payment_reorg','nonce_divergence','external_outflow','chain_observation_needs_review','manual')),
     owner_type  TEXT NOT NULL CHECK (BTRIM(owner_type) <> ''),
     owner_id    TEXT NOT NULL CHECK (BTRIM(owner_id) <> ''),
     details     JSONB NOT NULL DEFAULT '{}'::jsonb,
