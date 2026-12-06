@@ -1,0 +1,980 @@
+diff --git a/docs/automotive/README.md b/docs/automotive/README.md
+index 97476fe5..5bd3f9e0 100644
+--- a/docs/automotive/README.md
++++ b/docs/automotive/README.md
+@@ -12,9 +12,9 @@
+ Есть и **реквизиты к заказу покупателя базы** (`customer_order`): VIN и пробег автомобиля, для которого заказаны запчасти ([`domain/documents/customer_order_automotive`](../../configurations/automotive/domain/documents/customer_order_automotive)).
+ - Они лежат в таблице надстройки `doc_customer_orders__automotive` один к одному с шапкой заказа и записываются вместе с ней: при записи, проведении при записи и перепроведении. Форма, список и фильтры заказов базы показывают их в группе «Автобизнес».
+ - VIN хранится в верхнем регистре без пробелов и `-` и проверяется: 17 латинских букв и цифр без I, O и Q. Поиск списка заказов находит заказ по началу VIN: `xta 21074` находит `XTA210740Y1234567`.
+-- VIN пока строка, справочник автомобилей появится со ссылками в расширениях ([решение](architecture.md#86-автомобиль-в-заказе-покупателя--пока-vin-строкой)). Движения заказа остаются движениями базы.
++- VIN пока строка, справочник автомобилей появится со ссылками в расширениях ([решение](architecture.md#86-автомобиль-в-заказе-покупателя--пока-vin-строкой)). По VIN и строкам рекомендаций проведённого заказа в работе или выполненного заказа надстройка формирует записи в регистре `car_recommendations`.
+ 
+-Остальные объекты автобизнеса появятся со следующими механизмами этапа B: ссылками в реквизитах, реквизитами к строкам документов базы, движениями к её документам, объявленными точками замены поведения.
++Следующий механизм этапа B для «Автобизнеса» — объявленные точки замены поведения базы.
+ 
+ - База — `trade` версии 2.0 (`BaseVersion`). Платформа не запустит надстройку на базе другой мажорной версии или младшей минорной.
+ - Надстройка импортирует только `pkg/sdk` и пакеты своей базы; база о надстройке не знает. Это проверяет `internal/architecture`.
+diff --git a/docs/automotive/architecture.md b/docs/automotive/architecture.md
+index 5bc55a0c..98f0b425 100644
+--- a/docs/automotive/architecture.md
++++ b/docs/automotive/architecture.md
+@@ -261,4 +261,4 @@ configurations/automotive/
+ - VIN хранится нормализованным: верхний регистр, без пробелов и `-`. Непустой VIN — 17 латинских букв и цифр без I, O и Q (ISO 3779). Поиск списка заказов находит заказ по началу VIN, на колонке индекс.
+ - Пробег — целое число километров, не отрицательное. Это пробег на момент заказа, история пробегов автомобиля появится вместе со справочником и движениями надстройки.
+ - Когда появится справочник автомобилей, рядом с VIN встанет `vehicle_id`, а миграция надстройки заведёт автомобили по VIN. До релиза это правка той же миграции `00002`, которая владеет таблицей.
+-- Реквизиты описывают заказ и ничего не двигают: движения заказа — движения базы.
++- По VIN и строкам рекомендаций проведённого заказа в работе или выполненного заказа надстройка формирует записи в регистре `car_recommendations`.
+diff --git a/docs/systems/configuration-layers.md b/docs/systems/configuration-layers.md
+index d5de9f85..ed3d978f 100644
+--- a/docs/systems/configuration-layers.md
++++ b/docs/systems/configuration-layers.md
+@@ -152,7 +152,7 @@ reg.RegisterExtension(registry.AddMovements[customer_order.CustomerOrder](Name,
+ 
+ - Реестр помечает регистры и источники слоем регистрации. Источник можно зарегистрировать только из слоя одноимённой надстройки. Он пишет в её регистры накопления и регистры сведений `Recorder`. Реестр проверяет владельца регистра в `.Sources` при регистрации и установке движка. Движок проверяет владельца каждой записи при сборе. В журнал отказа попадают надстройка, регистр и документ, пользователю возвращается общее сообщение. Архитектурный тест `TestAddOnsDoNotWriteBaseRegisters` проверяет вызовы изменяющих методов регистров базы.
+ - Движок сначала собирает движения модели, затем вызывает источники надстройки в порядке регистрации. Источники одного регистра дополняют друг друга. Контроль остатков получает тот же набор, который запишут recorder, и сортирует вместе ключи блокировок базы и надстройки. Перепроведение заменяет записи обоих слоёв. Отмена проведения и пометка удаления проведённого документа удаляют их в транзакции документа.
+-- «Движения документа» показывают оба слоя. При политике чтения документа зависимости проверяются по регистру и колонке. Для регистра надстройки действуют пути из `.Sources`, для регистра базы — `MovementSources` документа. Политика скрывает колонки надстройки без объявленного источника и колонки, чьи исходные поля закрыты.
++- «Движения документа» показывают оба слоя. При политике чтения документа зависимости проверяются по регистру и колонке. `MovementSources` документа действует на регистры базы и на регистры той же надстройки. Для её собственных документов `.Sources` дополняет объявленные зависимости. Для документов других слоёв `.Sources` задаёт все зависимости регистра надстройки. Политика скрывает колонки без объявленных зависимостей и колонки, чьи исходные поля закрыты.
+ - Сервер ставит регистры из собранного реестра. Движок воркера или теста может вызвать `v1.InstallRegisters` из `pkg/sdk/http/v1`. При сохранении и проведении через сервис отсутствующие слоты шапки, расширений строк и добавленных частей восстанавливаются из БД. Прямой вызов `engine.Post` с моделью из базового репозитория не загружает данные надстройки. Для движений, которые зависят от этих данных, проводите документ через его сервис. У документов, проведённых до установки надстройки, её движения появятся при перепроведении.
+ - Таблица регистра надстройки создаётся в её истории миграций. Внешние ключи на шапку и строки регистратора запрещены: при записи с проведением платформа пишет движения до вставки документа и его строк.
+ - `PostingModules` пока остаётся отдельной точкой установки. Проверка слоя для собственных visitor и recorder модуля относится к следующей доработке.
+diff --git a/internal/architecture/addon_registers_test.go b/internal/architecture/addon_registers_test.go
+index 1f635e71..4050a108 100644
+--- a/internal/architecture/addon_registers_test.go
++++ b/internal/architecture/addon_registers_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"go/ast"
+ 	"go/parser"
+ 	"go/token"
++	"go/types"
+ 	"io/fs"
+ 	"path"
+ 	"path/filepath"
+@@ -23,21 +24,27 @@ func TestAddOnsDoNotWriteBaseRegisters(t *testing.T) {
+ 			continue
+ 		}
+ 		baseRegisters := configurationNamed(addOn.base).pkg() + "/domain/registers"
+-		files := token.NewFileSet()
++		positions := token.NewFileSet()
++		type packageKey struct{ dir, name string }
++		packages := make(map[packageKey][]*ast.File)
+ 		err := filepath.WalkDir(filepath.Join(root, addOn.dir), func(filename string, entry fs.DirEntry, walkErr error) error {
+ 			if walkErr != nil || entry.IsDir() || !strings.HasSuffix(filename, ".go") || strings.HasSuffix(filename, "_test.go") {
+ 				return walkErr
+ 			}
+-			file, err := parser.ParseFile(files, filename, nil, 0)
++			file, err := parser.ParseFile(positions, filename, nil, parser.SkipObjectResolution)
+ 			if err != nil {
+ 				return err
+ 			}
+-			for _, selector := range baseRegisterWrites(file, baseRegisters) {
+-				t.Errorf("%s: add-on %s uses base register mutator %s", files.Position(selector.Pos()), addOn.name, selector.Sel.Name)
+-			}
++			key := packageKey{filepath.Dir(filename), file.Name.Name}
++			packages[key] = append(packages[key], file)
+ 			return nil
+ 		})
+ 		require.NoError(t, err)
++		for _, files := range packages {
++			for _, selector := range baseRegisterWrites(positions, files, baseRegisters) {
++				t.Errorf("%s: add-on %s uses base register mutator %s", positions.Position(selector.Pos()), addOn.name, selector.Sel.Name)
++			}
++		}
+ 	}
+ 
+ 	t.Run("synthetic add-on", func(t *testing.T) {
+@@ -62,73 +69,170 @@ func post() {
+ 	stock.Register.Balances()
+ 	ledger.Register.RecordsOf()
+ 	own.Register.Receipt()
+-}`
+-		file, err := parser.ParseFile(token.NewFileSet(), "shop.go", fixture, 0)
+-		require.NoError(t, err)
++
++	forwardRegistry.Expense()
++	packageRegistry.Record()
++
++	mutable := own.Register
++	mutable = stock.Register
++	mutable.Set()
++	packageMutable = stock.Register
++	packageMutable.Bind()
++
++	first, second := own.Register, own.Register
++	first = second
++	second = first
++	first.Delete()
++
++	shadow := own.Register
++	{
++		shadow := stock.Register
++		shadow.Receipt()
++	}
++	shadow.Receipt()
++}
++
++var forwardRegistry = stock.Register
++`
++		const otherFile = `package shop
++import supplier "example.com/base/domain/registers/ledger"
++import stock "example.com/shop/domain/registers/ledger"
++var packageRegistry = indirectlyDeclared
++var indirectlyDeclared = supplier.Register
++var packageMutable = stock.Register
++func reads() { packageRegistry.Records() }
++func writes() { packageMutable.Delete() }
++`
++		const dotFile = `package shop
++import . "example.com/base/domain/registers/prices"
++import own "example.com/shop/domain/registers/ledger"
++func dotted(doc own.Document) {
++	alias := Register
++	alias.Record()
++	{
++		Register := own.Register
++		Register.Record()
++	}
++}
++`
++		positions := token.NewFileSet()
++		files := make([]*ast.File, 0, 3)
++		for _, tt := range []struct{ name, source string }{
++			{"shop.go", fixture},
++			{"registers.go", otherFile},
++			{"dot.go", dotFile},
++		} {
++			file, err := parser.ParseFile(positions, tt.name, tt.source, parser.SkipObjectResolution)
++			require.NoError(t, err)
++			files = append(files, file)
++		}
+ 		var methods []string
+-		for _, selector := range baseRegisterWrites(file, "example.com/base/domain/registers") {
++		for _, selector := range baseRegisterWrites(positions, files, "example.com/base/domain/registers") {
+ 			methods = append(methods, selector.Sel.Name)
+ 		}
+ 		require.Equal(t, []string{
+ 			"Receipt", "Expense", "Turnover", "Record", "Set", "Delete", "Bind", "BindNames", "RecordFromSet", "ReverseMovements", "Receipt",
++			"Expense", "Record", "Set", "Bind", "Receipt", "Delete", "Record",
+ 		}, methods)
+ 	})
+ }
+ 
+-func baseRegisterWrites(file *ast.File, baseRegisters string) []*ast.SelectorExpr {
++// registerScopeImporter provides package names for lexical resolution
++// without loading dependencies. The checker tolerates unresolved exports.
++type registerScopeImporter struct{}
++
++func (registerScopeImporter) Import(importPath string) (*types.Package, error) {
++	pkg := types.NewPackage(importPath, path.Base(importPath))
++	pkg.MarkComplete()
++	return pkg, nil
++}
++
++func baseRegisterWrites(positions *token.FileSet, files []*ast.File, baseRegisters string) []*ast.SelectorExpr {
+ 	writes := []string{"Receipt", "Expense", "Turnover", "Record", "Set", "Delete", "Bind", "BindNames", "RecordFromSet", "ReverseMovements"}
+-	imports := make(map[string]bool)
+-	for _, imported := range file.Imports {
+-		pkg, _ := strconv.Unquote(imported.Path.Value)
+-		if pkg != baseRegisters && !strings.HasPrefix(pkg, baseRegisters+"/") {
+-			continue
+-		}
+-		name := path.Base(pkg)
+-		if imported.Name != nil {
+-			name = imported.Name.Name
++	info := types.Info{Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object)}
++	config := types.Config{Importer: registerScopeImporter{}, Error: func(error) {}}
++	_, _ = config.Check(files[0].Name.Name, positions, files, &info)
++
++	assignments := make(map[*types.Var][]ast.Expr)
++	record := func(ident *ast.Ident, expr ast.Expr) {
++		if variable, ok := info.ObjectOf(ident).(*types.Var); ok {
++			assignments[variable] = append(assignments[variable], expr)
+ 		}
+-		imports[name] = true
++	}
++	isBaseRegister := func(importPath string) bool {
++		return importPath == baseRegisters || strings.HasPrefix(importPath, baseRegisters+"/")
++	}
++
++	var candidates []*ast.SelectorExpr
++	roots := make(map[ast.Expr]bool)
++	for _, file := range files {
++		dotImport := slices.ContainsFunc(file.Imports, func(spec *ast.ImportSpec) bool {
++			importPath, _ := strconv.Unquote(spec.Path.Value)
++			return spec.Name != nil && spec.Name.Name == "." && isBaseRegister(importPath)
++		})
++		ast.Inspect(file, func(node ast.Node) bool {
++			switch n := node.(type) {
++			case *ast.ValueSpec:
++				if len(n.Names) == len(n.Values) {
++					for i, name := range n.Names {
++						record(name, n.Values[i])
++					}
++				}
++			case *ast.AssignStmt:
++				if (n.Tok == token.ASSIGN || n.Tok == token.DEFINE) && len(n.Lhs) == len(n.Rhs) {
++					for i, lhs := range n.Lhs {
++						if name, ok := ast.Unparen(lhs).(*ast.Ident); ok && name.Name != "_" {
++							record(name, n.Rhs[i])
++						}
++					}
++				}
++			case *ast.Ident:
++				// Unknown bare names may come from a dot-imported register.
++				if dotImport && info.ObjectOf(n) == nil {
++					roots[n] = true
++				}
++			case *ast.SelectorExpr:
++				if ident, ok := n.X.(*ast.Ident); ok {
++					if pkg, ok := info.Uses[ident].(*types.PkgName); ok && isBaseRegister(pkg.Imported().Path()) {
++						roots[n] = true
++					}
++				}
++				if slices.Contains(writes, n.Sel.Name) {
++					candidates = append(candidates, n)
++				}
++			}
++			return true
++		})
+ 	}
+ 
+ 	var result []*ast.SelectorExpr
+-	ast.Inspect(file, func(node ast.Node) bool {
+-		selector, ok := node.(*ast.SelectorExpr)
+-		if ok && slices.Contains(writes, selector.Sel.Name) && baseRegisterValue(selector.X, imports) {
+-			result = append(result, selector)
++	for _, candidate := range candidates {
++		if baseRegisterValue(candidate.X, &info, assignments, roots, make(map[*types.Var]bool)) {
++			result = append(result, candidate)
+ 		}
+-		return true
+-	})
++	}
+ 	return result
+ }
+ 
+-// baseRegisterValue follows selectors and aliases declared in this file.
+-// Go's parser links local identifiers to their declarations.
+-func baseRegisterValue(expr ast.Expr, imports map[string]bool) bool {
+-	switch value := ast.Unparen(expr).(type) {
+-	case *ast.SelectorExpr:
+-		pkg, ok := value.X.(*ast.Ident)
+-		return ok && pkg.Obj == nil && imports[pkg.Name]
+-	case *ast.Ident:
+-		if value.Obj == nil {
+-			return imports["."]
+-		}
+-		var names, values []ast.Expr
+-		switch decl := value.Obj.Decl.(type) {
+-		case *ast.AssignStmt:
+-			names, values = decl.Lhs, decl.Rhs
+-		case *ast.ValueSpec:
+-			names = make([]ast.Expr, len(decl.Names))
+-			for i, name := range decl.Names {
+-				names[i] = name
+-			}
+-			values = decl.Values
+-		}
+-		if len(names) == len(values) {
+-			for i, name := range names {
+-				if named, ok := name.(*ast.Ident); ok && named.Name == value.Name && values[i].Pos() < value.Pos() {
+-					return baseRegisterValue(values[i], imports)
+-				}
+-			}
++// Follow declarations and assignments conservatively across the package.
++// Track the variables already visited to stop cycles through reassignments.
++func baseRegisterValue(expr ast.Expr, info *types.Info, assignments map[*types.Var][]ast.Expr, roots map[ast.Expr]bool, visited map[*types.Var]bool) bool {
++	expr = ast.Unparen(expr)
++	if roots[expr] {
++		return true
++	}
++	ident, ok := expr.(*ast.Ident)
++	if !ok {
++		return false
++	}
++	variable, ok := info.ObjectOf(ident).(*types.Var)
++	if !ok || visited[variable] {
++		return false
++	}
++	visited[variable] = true
++	for _, assigned := range assignments[variable] {
++		if baseRegisterValue(assigned, info, assignments, roots, visited) {
++			return true
+ 		}
+ 	}
+ 	return false
+diff --git a/internal/domain/posting/engine.go b/internal/domain/posting/engine.go
+index 302ce021..d0403420 100644
+--- a/internal/domain/posting/engine.go
++++ b/internal/domain/posting/engine.go
+@@ -92,10 +92,11 @@ func (m *MovementSet) IsEmpty() bool {
+ // Movement recording/reversal is delegated to RegisterRecorder instances.
+ // In Database-per-Tenant architecture, TxManager is obtained from context.
+ type Engine struct {
+-	recorders       []RegisterRecorder
+-	docLocker       DocumentLocker // optional; nil = no advisory lock
+-	visitors        []RegisterVisitor
+-	planningVisitor RegisterVisitor
++	recorders         []RegisterRecorder
++	docLocker         DocumentLocker // optional; nil = no advisory lock
++	visitors          []RegisterVisitor
++	planningVisitor   RegisterVisitor
++	registryInstalled bool
+ 
+ 	// Hooks for extensibility
+ 	beforePost            []PostHook
+@@ -138,14 +139,26 @@ func (e *Engine) AddVisitor(v RegisterVisitor) {
+ 	e.visitors = append(e.visitors, v)
+ }
+ 
+-// InstallPlanningVisitor installs the shared visitor whose movements are
+-// needed to plan balance locks. The low-level register installers share it.
+-func InstallPlanningVisitor(e *Engine, visitor RegisterVisitor) {
++// InstallDefaultPlanningVisitor lets the low-level register installers
++// share a planning visitor. An already configured visitor takes precedence.
++func InstallDefaultPlanningVisitor(e *Engine, visitor RegisterVisitor) {
+ 	if e.planningVisitor == nil {
+ 		e.planningVisitor = visitor
+ 	}
+ }
+ 
++// InstallRegistryPlanningVisitor installs the registry's visitor in place
++// of the default. A registry with no visitor still reserves the installation.
++func InstallRegistryPlanningVisitor(e *Engine, visitor RegisterVisitor) {
++	if e.registryInstalled {
++		panic("posting registers are already installed from a registry")
++	}
++	e.registryInstalled = true
++	if visitor != nil {
++		e.planningVisitor = visitor
++	}
++}
++
+ // AddRecorder registers an additional register recorder.
+ // Use this to extend the engine with new register types for recording/reversal.
+ func (e *Engine) AddRecorder(r RegisterRecorder) {
+diff --git a/internal/domain/registers/accumulation/addon_movements_test.go b/internal/domain/registers/accumulation/addon_movements_test.go
+index bd88effb..493e8484 100644
+--- a/internal/domain/registers/accumulation/addon_movements_test.go
++++ b/internal/domain/registers/accumulation/addon_movements_test.go
+@@ -172,7 +172,7 @@ func TestControlPlansAddOnMovements(t *testing.T) {
+ 	} else {
+ 		InstallRecorders(engine, base, addOn)
+ 	}
+-	posting.InstallPlanningVisitor(engine, visitor)
++	posting.InstallDefaultPlanningVisitor(engine, visitor)
+ 	ctx := tenant.WithTxManager(t.Context(), controlTestTx{})
+ 	require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
+ 	require.Equal(t, 1, baseCalls)
+@@ -181,3 +181,29 @@ func TestControlPlansAddOnMovements(t *testing.T) {
+ 	require.Equal(t, doc.Date, store.rows[base.Key()][0].Period)
+ 	require.Equal(t, doc.Date, store.rows[addOn.Key()][0].Period)
+ }
++
++func TestNewVisitorRejectsInvalidAddOnSources(t *testing.T) {
++	generate := func(context.Context, posting.Postable, *Movements) error { return nil }
++	model := reflect.TypeFor[*addOnPostingDocument]()
++	for _, tt := range []struct {
++		name string
++		give AddOnSource
++	}{
++		{"empty owner", AddOnSource{Generate: generate}},
++		{"nil generator", AddOnSource{Owner: "shop"}},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			require.Panics(t, func() {
++				NewVisitor(map[reflect.Type][]AddOnSource{model: {tt.give}}, nil)
++			})
++		})
++	}
++
++	t.Run("restricted collection rejects an empty owner", func(t *testing.T) {
++		out := NewMovements(id.New(), "Fixture", 1, time.Time{})
++		out.restricted = true
++		Collect(out, "unknown", "row")
++		require.ErrorAs(t, out.Err(), new(registerOwnershipViolation))
++		require.Empty(t, out.byKey)
++	})
++}
+diff --git a/internal/domain/registers/accumulation/movements.go b/internal/domain/registers/accumulation/movements.go
+index 1c78247b..b4db69cd 100644
+--- a/internal/domain/registers/accumulation/movements.go
++++ b/internal/domain/registers/accumulation/movements.go
+@@ -42,6 +42,7 @@ type Movements struct {
+ 	byKey           map[string]any
+ 	keys            []string
+ 	errs            []error
++	restricted      bool
+ 	addOn           string
+ 	owners          map[string]string
+ }
+@@ -69,7 +70,7 @@ func (m *Movements) Fail(err error) { m.fail(err) }
+ // registers) their records, so one Source fills all of a document's
+ // registers. Every item under a key has the same type.
+ func Collect[T any](m *Movements, key string, item T) {
+-	if m.addOn != "" && m.owners[key] != m.addOn {
++	if m.restricted && (m.addOn == "" || m.owners[key] != m.addOn) {
+ 		m.fail(registerOwnershipViolation{register: key})
+ 		return
+ 	}
+@@ -110,6 +111,11 @@ type Visitor struct {
+ func NewVisitor(sources map[reflect.Type][]AddOnSource, owners map[string]string) Visitor {
+ 	snapshot := make(map[reflect.Type][]AddOnSource, len(sources))
+ 	for model, list := range sources {
++		for _, source := range list {
++			if source.Owner == "" || source.Generate == nil {
++				panic(fmt.Sprintf("invalid add-on movement source for %v: owner and generator are required", model))
++			}
++		}
+ 		snapshot[model] = slices.Clone(list)
+ 	}
+ 	return Visitor{sources: snapshot, owners: maps.Clone(owners)}
+@@ -141,6 +147,7 @@ func (v Visitor) CollectMovements(ctx context.Context, doc posting.Postable, set
+ 		}
+ 	}
+ 	for _, source := range sources {
++		out.restricted = true
+ 		out.addOn = source.Owner
+ 		err := source.Generate(ctx, doc, out)
+ 		if collected := out.Err(); collected != nil {
+@@ -168,7 +175,7 @@ func Install(engine *posting.Engine, registers ...Declared) []entity.MovementPro
+ 	if len(registers) == 0 {
+ 		return nil
+ 	}
+-	posting.InstallPlanningVisitor(engine, Visitor{})
++	posting.InstallDefaultPlanningVisitor(engine, Visitor{})
+ 	return InstallRecorders(engine, registers...)
+ }
+ 
+diff --git a/internal/domain/registers/information/register.go b/internal/domain/registers/information/register.go
+index 013fa6bc..ecdf3802 100644
+--- a/internal/domain/registers/information/register.go
++++ b/internal/domain/registers/information/register.go
+@@ -302,7 +302,7 @@ func Install(engine *posting.Engine, registers ...Declared) []entity.MovementPro
+ 	if len(providers) == 0 {
+ 		return nil
+ 	}
+-	posting.InstallPlanningVisitor(engine, accumulation.Visitor{})
++	posting.InstallDefaultPlanningVisitor(engine, accumulation.Visitor{})
+ 	return providers
+ }
+ 
+diff --git a/internal/infrastructure/http/v1/auto_extension.go b/internal/infrastructure/http/v1/auto_extension.go
+index 38bf40d3..59ca0bf9 100644
+--- a/internal/infrastructure/http/v1/auto_extension.go
++++ b/internal/infrastructure/http/v1/auto_extension.go
+@@ -584,9 +584,9 @@ func maskExtensions[PT any](ctx context.Context, entityName string, specs []*ext
+ }
+ 
+ // RegisterExtension adds an add-on's entity extension or movement source.
+-// The entity may be registered before or after it (the platform's entities
+-// come first, the base's next, the add-on's last); the server refuses to
+-// start when it is missing or is not declared (Catalog, Document).
++// Extend, ExtendPart and AddPart may precede their entity registration.
++// AddMovements requires the target Document and the registers named in
++// Sources to be registered before the source.
+ func (r *FactoryRegistry) RegisterExtension(ext ExtensionRegistration) {
+ 	if source, ok := ext.(movementDeclaration); ok {
+ 		r.addMovementSource(source)
+diff --git a/internal/infrastructure/http/v1/auto_movements.go b/internal/infrastructure/http/v1/auto_movements.go
+index dd3d8aae..09688054 100644
+--- a/internal/infrastructure/http/v1/auto_movements.go
++++ b/internal/infrastructure/http/v1/auto_movements.go
+@@ -3,6 +3,7 @@ package v1
+ import (
+ 	"context"
+ 	"fmt"
++	"maps"
+ 	"reflect"
+ 	"slices"
+ 
+@@ -27,17 +28,22 @@ func AddMovements[T entity.DefinitionProvider, PT documentModel[T]](addOn string
+ 	return &AddedMovements[T, PT]{owner: addOn, fn: fn}
+ }
+ 
+-// Sources declares the document field paths that disclose a register's
+-// columns when reading posted movements.
++// Sources adds document field paths that disclose a register's columns
++// when reading posted movements. Repeated calls accumulate dependencies.
++// Use the JSON name of a table part (lowerCamelCase) before the dot, as in
++// TableParts[part.Field]. The register must be registered before the source.
+ func (m *AddedMovements[T, PT]) Sources(registerKey string, columns map[string][]string) *AddedMovements[T, PT] {
+ 	if m.columns == nil {
+ 		m.columns = make(map[string]map[string][]string)
+ 	}
+-	byColumn := make(map[string][]string, len(columns))
++	byColumn := m.columns[registerKey]
++	if byColumn == nil {
++		byColumn = make(map[string][]string, len(columns))
++		m.columns[registerKey] = byColumn
++	}
+ 	for column, paths := range columns {
+-		byColumn[column] = slices.Clone(paths)
++		byColumn[column] = append(byColumn[column], paths...)
+ 	}
+-	m.columns[registerKey] = byColumn
+ 	return m
+ }
+ 
+@@ -108,42 +114,54 @@ func (r *FactoryRegistry) validateMovementSource(source registeredMovementSource
+ // InstallRegisters installs a registry's declarative register recorders,
+ // shared movement visitor and balance controller. Its providers serve the
+ // document movements view. Post through the extended document service so
+-// the generators receive the document's add-on data.
++// the generators receive the document's add-on data. Install once per engine.
+ func InstallRegisters(engine *posting.Engine, reg *FactoryRegistry) []entity.MovementProvider {
+ 	sources := make(map[reflect.Type][]accumulation.AddOnSource)
+ 	for _, source := range reg.movementSources {
+ 		s := reg.validateMovementSource(source)
+ 		sources[s.model] = append(sources[s.model], accumulation.AddOnSource{Owner: s.owner, Generate: s.generate})
+ 	}
+-	acc := accumulation.InstallRecorders(engine, reg.accumulation...)
+-	info := information.InstallRecorders(engine, reg.information...)
+-	if len(acc) != 0 || len(info) != 0 || len(sources) != 0 {
++	var visitor posting.RegisterVisitor
++	hasInformationRecorder := slices.ContainsFunc(reg.information, func(register information.Declared) bool {
++		return register.Schema().Mode == information.Recorder
++	})
++	if len(reg.accumulation) != 0 || hasInformationRecorder || len(sources) != 0 {
+ 		owners := make(map[string]string, len(reg.registerOwners))
+ 		for key, layer := range reg.registerOwners {
+ 			if layer.Kind == LayerAddOn {
+ 				owners[key] = layer.Name
+ 			}
+ 		}
+-		posting.InstallPlanningVisitor(engine, accumulation.NewVisitor(sources, owners))
++		visitor = accumulation.NewVisitor(sources, owners)
+ 	}
+-	return append(acc, info...)
++	posting.InstallRegistryPlanningVisitor(engine, visitor)
++	acc := accumulation.InstallRecorders(engine, reg.accumulation...)
++	return append(acc, information.InstallRecorders(engine, reg.information...)...)
+ }
+ 
+-func (r *FactoryRegistry) addOnMovementColumns(target string) map[string]map[string][]string {
++func (r *FactoryRegistry) addOnMovementColumns(target string, documentSources map[string][]string) map[string]map[string][]string {
+ 	columns := make(map[string]map[string][]string)
+ 	for key, layer := range r.registerOwners {
+-		if layer.Kind == LayerAddOn {
++		if layer.Kind == LayerAddOn && r.documentOwners[target] != layer {
+ 			columns[key] = make(map[string][]string)
+ 		}
+ 	}
+ 	for _, source := range r.movementSources {
+-		s := source.declaration.movementSpec()
++		s := r.validateMovementSource(source)
+ 		if s.target != target {
+ 			continue
+ 		}
+ 		for key, byColumn := range s.columns {
++			dependencies := columns[key]
++			if dependencies == nil {
++				// For its own register, keep the document's declared column
++				// dependencies and add the explicit source's dependencies.
++				dependencies = make(map[string][]string, len(documentSources)+len(byColumn))
++				maps.Copy(dependencies, documentSources)
++				columns[key] = dependencies
++			}
+ 			for column, paths := range byColumn {
+-				columns[key][column] = append(columns[key][column], paths...)
++				dependencies[column] = slices.Concat(dependencies[column], paths)
+ 			}
+ 		}
+ 	}
+diff --git a/internal/infrastructure/http/v1/auto_movements_test.go b/internal/infrastructure/http/v1/auto_movements_test.go
+index d7c06561..9a09cf5b 100644
+--- a/internal/infrastructure/http/v1/auto_movements_test.go
++++ b/internal/infrastructure/http/v1/auto_movements_test.go
+@@ -6,13 +6,16 @@ import (
+ 
+ 	"github.com/stretchr/testify/require"
+ 
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ )
+ 
+@@ -126,6 +129,8 @@ func TestAddMovementsRegistration(t *testing.T) {
+ 		require.NotPanics(t, func() { InstallRegisters(posting.NewEngine(nil), reg) })
+ 		source.Sources("missing", nil)
+ 		require.Panics(t, func() { InstallRegisters(posting.NewEngine(nil), reg) })
++		require.PanicsWithValue(t, `movement source "shop" for "part_order": register "missing" must be owned by this add-on`,
++			func() { BuildReadRegistry(reg) })
+ 	})
+ }
+ 
+@@ -209,3 +214,241 @@ func TestMovementGettersLeaveDocumentSlotsUntouched(t *testing.T) {
+ 	require.Equal(t, "stored", (*part.Of(doc))[0].Note)
+ 	require.Len(t, doc.Extensions, 3)
+ }
++
++func newRegistrationInformation(key string) *information.Register[movementRegistrationRecord] {
++	return information.New[movementRegistrationRecord](information.Definition{
++		Key: key, Table: "reg_" + key, Label: key, Mode: information.Recorder, Periodicity: information.NonPeriodic,
++	})
++}
++
++func newRegistrationTurnovers(key string) *accumulation.Register[movementRegistrationRow] {
++	return accumulation.New[movementRegistrationRow](accumulation.Definition{
++		Key: key, Table: "reg_" + key, Label: key, Kind: accumulation.Turnovers,
++	})
++}
++
++func TestRegistryPlanningVisitorTakesPrecedence(t *testing.T) {
++	tests := []struct {
++		name    string
++		install func(*posting.Engine) []entity.MovementProvider
++	}{
++		{"accumulation", func(engine *posting.Engine) []entity.MovementProvider {
++			return accumulation.Install(engine, newRegistrationTurnovers("manual_acc"))
++		}},
++		{"information", func(engine *posting.Engine) []entity.MovementProvider {
++			return information.Install(engine, newRegistrationInformation("manual_info"))
++		}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			for _, order := range []struct {
++				name   string
++				before bool
++			}{
++				{"before registry", true}, {"after registry", false},
++			} {
++				t.Run(order.name, func(t *testing.T) {
++					engine := posting.NewEngine(nil)
++					if order.before {
++						require.Len(t, tt.install(engine), 1)
++					}
++					calls := 0
++					reg := NewFactoryRegistry()
++					reg.RegisterDocument(Document[partOrder](metadata.Presentation{}))
++					RegisterInLayer(reg, RegistrationLayer{Kind: LayerAddOn, Name: "shop"}, func(r *FactoryRegistry) {
++						r.RegisterExtension(AddMovements[partOrder]("shop", func(context.Context, *partOrder, *accumulation.Movements) error {
++							calls++
++							return nil
++						}))
++					})
++					require.Empty(t, InstallRegisters(engine, reg))
++					if !order.before {
++						require.Len(t, tt.install(engine), 1)
++					}
++					require.PanicsWithValue(t, "posting registers are already installed from a registry", func() {
++						InstallRegisters(engine, reg)
++					})
++					ctx := tenant.WithTxManager(t.Context(), movementsTestTx{})
++					doc := &partOrder{Document: entity.NewDocument()}
++					require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
++					require.Equal(t, 1, calls)
++				})
++			}
++		})
++	}
++	t.Run("empty registry also installs once", func(t *testing.T) {
++		engine := posting.NewEngine(nil)
++		reg := NewFactoryRegistry()
++		require.Empty(t, InstallRegisters(engine, reg))
++		require.PanicsWithValue(t, "posting registers are already installed from a registry", func() {
++			InstallRegisters(engine, reg)
++		})
++	})
++}
++
++type movementsSourceProbe struct {
++	partOrder
++	generate func(*accumulation.Movements)
++}
++
++func (p *movementsSourceProbe) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
++	p.generate(out)
++	return nil
++}
++
++type accumulationWriteProbe struct {
++	accumulation.Store
++	rows []accumulation.Movement
++}
++
++func (p *accumulationWriteProbe) CreateMovements(_ context.Context, _ *accumulation.Schema, rows []accumulation.Movement) error {
++	p.rows = append(p.rows, rows...)
++	return nil
++}
++
++type informationWriteProbe struct {
++	information.Store
++	rows []information.Record
++}
++
++func (p *informationWriteProbe) InsertRecords(_ context.Context, _ *information.Schema, rows []information.Record) error {
++	p.rows = append(p.rows, rows...)
++	return nil
++}
++
++func TestLowLevelRegisterInstallersSharePlanningVisitor(t *testing.T) {
++	for _, order := range []struct {
++		name      string
++		infoFirst bool
++	}{
++		{"accumulation first", false}, {"information first", true},
++	} {
++		t.Run(order.name, func(t *testing.T) {
++			acc := newRegistrationTurnovers("manual_acc")
++			info := newRegistrationInformation("manual_info")
++			accStore, infoStore := &accumulationWriteProbe{}, &informationWriteProbe{}
++			acc.Bind(accStore)
++			info.Bind(infoStore)
++			engine := posting.NewEngine(nil)
++			installAcc := func() { require.Equal(t, []entity.MovementProvider{acc}, accumulation.Install(engine, acc)) }
++			installInfo := func() { require.Equal(t, []entity.MovementProvider{info}, information.Install(engine, info)) }
++			if order.infoFirst {
++				installInfo()
++				installAcc()
++			} else {
++				installAcc()
++				installInfo()
++			}
++			calls := 0
++			doc := &movementsSourceProbe{partOrder: partOrder{Document: entity.NewDocument()}}
++			doc.generate = func(out *accumulation.Movements) {
++				calls++
++				acc.Turnover(out, movementRegistrationRow{Code: "turnover", Qty: 1})
++				info.Record(out, movementRegistrationRecord{Code: "record", Note: "posted"})
++			}
++			ctx := tenant.WithTxManager(t.Context(), movementsTestTx{})
++			require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
++			require.Equal(t, 1, calls)
++			require.Len(t, accStore.rows, 1)
++			require.Equal(t, doc.GetID(), accStore.rows[0].Header().RecorderID)
++			require.Len(t, infoStore.rows, 1)
++			require.Equal(t, doc.GetID(), infoStore.rows[0].Header().RecorderID)
++		})
++	}
++}
++
++type movementPolicyDocument struct {
++	*AutoDocument[partOrder, *partOrder]
++}
++
++func (movementPolicyDocument) MovementSources() map[string][]string {
++	return map[string][]string{"code": {"number"}, "merged": {"date"}}
++}
++
++type movementRows []entity.DocumentMovement
++
++func (movementRows) RegisterName() string { return "shop_info" }
++func (rows movementRows) GetDocumentMovements(context.Context, id.ID) ([]entity.DocumentMovement, error) {
++	return rows, nil
++}
++
++func TestAddOnRegisterMovementPoliciesFollowDocumentOwnership(t *testing.T) {
++	shop := RegistrationLayer{Kind: LayerAddOn, Name: "shop"}
++	tests := []struct {
++		name       string
++		giveLayer  RegistrationLayer
++		giveSource bool
++		hide       string
++		want       map[string]any
++	}{
++		{"own register", shop, false, "-description", map[string]any{"code": "C", "merged": "M"}},
++		{"own register with explicit sources", shop, true, "", map[string]any{"code": "C", "merged": "M", "note": "N"}},
++		{"own register with additional dependencies denied", shop, true, "-description", map[string]any{"code": "C"}},
++		{"own register with original dependency denied", shop, true, "-date", map[string]any{"code": "C", "note": "N"}},
++		{"base document without explicit sources", RegistrationLayer{Kind: LayerBase}, false, "", nil},
++		{"platform document without explicit sources", RegistrationLayer{Kind: LayerPlatform}, false, "", nil},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			reg := NewFactoryRegistry()
++			doc := movementPolicyDocument{Document[partOrder](metadata.Presentation{})}
++			RegisterInLayer(reg, tt.giveLayer, func(r *FactoryRegistry) { r.RegisterDocument(doc) })
++			const key = "shop_info"
++			RegisterInLayer(reg, shop, func(r *FactoryRegistry) {
++				r.RegisterInformation(newRegistrationInformation(key))
++				if tt.giveSource {
++					r.RegisterExtension(AddMovements[partOrder]("shop", func(context.Context, *partOrder, *accumulation.Movements) error { return nil }).
++						Sources(key, map[string][]string{"merged": {"description"}, "note": {"description"}}))
++				}
++			})
++			// A stub provider returns the same row for every scenario, including
++			// documents whose layer has no declaration for this register.
++			providers := []entity.MovementProvider{movementRows{{
++				PolicyEntity: key,
++				Columns:      []entity.MovementColumnDef{{Key: "code"}, {Key: "merged"}, {Key: "note"}},
++				Data:         map[string]any{"code": "C", "merged": "M", "note": "N"},
++			}}}
++			server := metadata.NewRegistry()
++			registerDocumentMetadata(doc, reg, server, nil, doc.DocumentCapabilities())
++			for _, meta := range []*metadata.Registry{BuildReadRegistry(reg), server} {
++				service := postgres.NewAuthorizedReadService(meta, nil)
++				docKey := doc.EntityDefinition().Key
++				ctx := appctx.WithUser(t.Context(), &appctx.UserContext{IsAdmin: true})
++				fields := []string{"*"}
++				if tt.hide != "" {
++					fields = append(fields, tt.hide)
++				}
++				ctx = security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{docKey + ":read": {AllowedFields: fields}})
++				snapshot := func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
++				rows, err := service.ReadMovements(ctx, docKey, id.New(), snapshot, func(context.Context, id.ID) error { return nil }, providers, nil)
++				require.NoError(t, err)
++				if tt.want == nil {
++					require.Empty(t, rows)
++					continue
++				}
++				require.Len(t, rows, 1)
++				require.Equal(t, tt.want, rows[0].Data)
++				require.Len(t, rows[0].Columns, len(tt.want))
++				for _, column := range rows[0].Columns {
++					require.Contains(t, tt.want, column.Key)
++				}
++			}
++		})
++	}
++}
++
++func TestRepeatedSourcesMergeColumnDependencies(t *testing.T) {
++	const key = "shop_stock"
++	reg := NewFactoryRegistry()
++	doc := partOrder{}.EntityDefinition().Key
++	reg.RegisterDocument(Document[partOrder](metadata.Presentation{}))
++	paths := []string{"items.code"}
++	RegisterInLayer(reg, RegistrationLayer{Kind: LayerAddOn, Name: "shop"}, func(r *FactoryRegistry) {
++		r.RegisterAccumulation(newRegistrationAccumulation(key))
++		r.RegisterExtension(AddMovements[partOrder]("shop", func(context.Context, *partOrder, *accumulation.Movements) error { return nil }).
++			Sources(key, map[string][]string{"code": paths}).
++			Sources(key, map[string][]string{"code": {"description"}, "qty": {"items.qty"}}))
++	})
++	paths[0] = "changed"
++	require.Equal(t, map[string]map[string][]string{key: {"code": {"items.code", "description"}, "qty": {"items.qty"}}}, reg.addOnMovementColumns(doc, nil))
++}
+diff --git a/internal/infrastructure/http/v1/factory_registry.go b/internal/infrastructure/http/v1/factory_registry.go
+index 06c0726f..8f172036 100644
+--- a/internal/infrastructure/http/v1/factory_registry.go
++++ b/internal/infrastructure/http/v1/factory_registry.go
+@@ -53,6 +53,7 @@ type FactoryRegistry struct {
+ 	extensions       []ExtensionRegistration
+ 	layer            RegistrationLayer
+ 	registerOwners   map[string]RegistrationLayer
++	documentOwners   map[string]RegistrationLayer
+ 	movementSources  []registeredMovementSource
+ }
+ 
+@@ -98,6 +99,7 @@ func (r *FactoryRegistry) RegisterDocument(reg DocumentRegistration) {
+ 	r.validateEntity(reg, entity.DocumentKind)
+ 	r.bind(reg)
+ 	r.documents = append(r.documents, reg)
++	r.rememberDocumentOwner(reg)
+ }
+ 
+ // RegisterCustomDocument adds a document-scoped workflow that does not expose
+@@ -105,6 +107,14 @@ func (r *FactoryRegistry) RegisterDocument(reg DocumentRegistration) {
+ func (r *FactoryRegistry) RegisterCustomDocument(reg CustomDocumentRegistration) {
+ 	r.validateEntity(reg, entity.DocumentKind)
+ 	r.customDocuments = append(r.customDocuments, reg)
++	r.rememberDocumentOwner(reg)
++}
++
++func (r *FactoryRegistry) rememberDocumentOwner(reg entity.DefinitionProvider) {
++	if r.documentOwners == nil {
++		r.documentOwners = make(map[string]RegistrationLayer)
++	}
++	r.documentOwners[reg.EntityDefinition().Key] = r.layer
+ }
+ 
+ // bind lets a declared registration look up other registrations at Build.
+diff --git a/internal/infrastructure/http/v1/read_metadata.go b/internal/infrastructure/http/v1/read_metadata.go
+index 4426cf4a..44a26895 100644
+--- a/internal/infrastructure/http/v1/read_metadata.go
++++ b/internal/infrastructure/http/v1/read_metadata.go
+@@ -99,7 +99,7 @@ func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
+ 	register := func(factory ReadMetadataRegistration, kind metadata.EntityType) {
+ 		def := InspectReadMetadata(factory, kind)
+ 		if kind == metadata.TypeDocument {
+-			def.AddOnMovementSources = factories.addOnMovementColumns(def.Key)
++			def.AddOnMovementSources = factories.addOnMovementColumns(def.Key, def.MovementSources)
+ 		}
+ 		registry.Register(def)
+ 		if refs, ok := factory.(platform.ReferenceProvider); ok {
+diff --git a/internal/infrastructure/http/v1/routes_documents.go b/internal/infrastructure/http/v1/routes_documents.go
+index 6629c660..a0ad344a 100644
+--- a/internal/infrastructure/http/v1/routes_documents.go
++++ b/internal/infrastructure/http/v1/routes_documents.go
+@@ -34,12 +34,13 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
+ 	// reads anything.
+ 	postingEngine.AddRecorder(postgres.NewSequenceLocker())
+ 
+-	// Configuration registers extend the engine and expose their movements.
++	// Install the registry visitor before modules can install a default.
++	registryProviders := InstallRegisters(postingEngine, factoryReg)
+ 	var movementProviders []entity.MovementProvider
+ 	for _, module := range cfg.PostingModules {
+ 		movementProviders = append(movementProviders, module.InstallPosting(postingEngine)...)
+ 	}
+-	movementProviders = append(movementProviders, InstallRegisters(postingEngine, factoryReg)...)
++	movementProviders = append(movementProviders, registryProviders...)
+ 	// Shortage messages name warehouses and items as the user may read them.
+ 	for _, register := range factoryReg.AccumulationRegisters() {
+ 		register.BindNames(postgres.NewRefResolverRepo(reg))
+@@ -160,7 +161,7 @@ func registerDocumentMetadata(factory documentMetadataRegistration, factories *F
+ 	def.Actions = documentActions(factory)
+ 	def.TableName = identity.Table
+ 	bindMovementSources(&def, factory)
+-	def.AddOnMovementSources = factories.addOnMovementColumns(def.Key)
++	def.AddOnMovementSources = factories.addOnMovementColumns(def.Key, def.MovementSources)
+ 	metadata.MustBindParts(&def, identity)
+ 	appendExtensionMetadata(&def, factory)
+ 	def.RestoresSequence = identity.Sequence.Restores
+diff --git a/internal/infrastructure/http/v1/routes_documents_test.go b/internal/infrastructure/http/v1/routes_documents_test.go
+index 1d9d1c37..609f1372 100644
+--- a/internal/infrastructure/http/v1/routes_documents_test.go
++++ b/internal/infrastructure/http/v1/routes_documents_test.go
+@@ -52,6 +52,25 @@ func TestDocumentRoutesBuildTheDefaultEngine(t *testing.T) {
+ 	}
+ }
+ 
++func TestDocumentRoutesInstallRegistryBeforePostingModules(t *testing.T) {
++	reg := NewFactoryRegistry()
++	registration := &documentDepsProbe{definitionDocument: definitionDocument{entity.Definition{
++		Kind: entity.DocumentKind, Key: "posting_probe", Name: "PostingProbe", Route: "posting-probes", Table: "doc_posting_probes",
++	}}}
++	reg.RegisterDocument(registration)
++	info := newRegistrationInformation("route_info")
++	reg.RegisterInformation(info)
++	moduleProvider := &movementProviderProbe{name: "module"}
++	cfg := RouterConfig{PostingModules: []posting.Module{documentPostingModule(func(engine *posting.Engine) []entity.MovementProvider {
++		require.PanicsWithValue(t, "posting registers are already installed from a registry", func() {
++			InstallRegisters(engine, NewFactoryRegistry())
++		})
++		return []entity.MovementProvider{moduleProvider}
++	})}}
++	registerDocumentRoutes(gin.New().Group("/"), cfg, reg, metadata.NewRegistry(), nil)
++	require.Equal(t, []entity.MovementProvider{moduleProvider, info}, registration.deps.MovementProviders)
++}
++
+ type documentDepsProbe struct {
+ 	definitionDocument
+ 	deps DocumentDeps
+diff --git a/pkg/sdk/registry/registry.go b/pkg/sdk/registry/registry.go
+index bc7a0abe..07b55954 100644
+--- a/pkg/sdk/registry/registry.go
++++ b/pkg/sdk/registry/registry.go
+@@ -103,10 +103,10 @@ type (
+ // beside the entity's fields: in its HTTP bodies, list, filters and search,
+ // in its form in the group named group, in a catalog's file import and under
+ // its field policies. A document's extension is saved with the header by
+-// every save, posting and repost; its movements stay the base's. Compute the
+-// extension's read-only fields in OnWrite; make the list search find items
+-// or documents by a column with Search. Add it with
+-// Registry.RegisterExtension.
++// every save, posting and repost. AddMovements can read these fields when
++// recording to the add-on's own registers. Compute read-only fields in
++// OnWrite and configure list search by a column with Search. Add the
++// extension with Registry.RegisterExtension.
+ func Extend[T core.DefinitionProvider, E any, PT ExtensibleModel[T]](addOn, group string) *Extension[T, E, PT] {
+ 	return v1.Extend[T, E, PT](addOn, group)
+ }

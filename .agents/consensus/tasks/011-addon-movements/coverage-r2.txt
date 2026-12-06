@@ -1,0 +1,23 @@
+Изменённых строк с операторами: 348, без покрытия: 41
+Профили: cover-unit-r2.out, cover-int-r2.out
+
+internal/configuration/http_contracts.go  OwnHTTPContractBundles  не покрыто 2 из 6 изменённых строк: 44-45
+internal/configuration/http_contracts.go  PlatformHTTPContractBundles  не покрыто 2 из 2 изменённых строк: 26,28
+internal/domain/posting/engine.go  Engine.collectMovements  не покрыто 1 из 2 изменённых строк: 408
+internal/domain/posting/engine.go  InstallDefaultPlanningVisitor  не покрыто 3 из 3 изменённых строк: 145-147
+internal/domain/posting/engine.go  InstallRegistryPlanningVisitor  не покрыто 1 из 6 изменённых строк: 154
+internal/domain/registers/accumulation/movements.go  Install  не покрыто 2 из 2 изменённых строк: 178-179
+internal/domain/registers/accumulation/movements.go  InstallRecorders  не покрыто 2 из 4 изменённых строк: 186-187
+internal/domain/registers/accumulation/movements.go  Visitor.CollectMovements  не покрыто 3 из 28 изменённых строк: 143-144,160
+internal/domain/registers/accumulation/movements.go  registerOwnershipViolation.Error  не покрыто 2 из 2 изменённых строк: 87-88
+internal/domain/registers/information/register.go  Install  не покрыто 6 из 6 изменённых строк: 301-306
+internal/infrastructure/http/v1/auto_movements.go  AddedMovements.HTTPContracts  не покрыто 1 из 1 изменённых строк: 52
+internal/infrastructure/http/v1/auto_movements.go  AddedMovements.extension  не покрыто 1 из 1 изменённых строк: 50
+internal/infrastructure/http/v1/auto_movements.go  FactoryRegistry.validateMovementSource  не покрыто 1 из 20 изменённых строк: 99
+internal/infrastructure/http/v1/factory_registry.go  AddOnHTTPContracts  не покрыто 9 из 9 изменённых строк: 285-293
+internal/infrastructure/http/v1/routes_documents.go  registerDocumentRoutes  не покрыто 1 из 4 изменённых строк: 110
+internal/infrastructure/storage/postgres/document_repo/extended_parts.go  ExtendedParts.RestoreMissingParts  не покрыто 3 из 8 изменённых строк: 34-36
+
+Нет в профилях покрытия (пакет не тестировался):
+  configurations/automotive/domain/registers/car_recommendations/record.go
+  internal/domain/posting/recorder.go

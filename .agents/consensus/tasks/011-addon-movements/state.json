@@ -1,0 +1,11 @@
+{
+ "id": "011-addon-movements",
+ "plan_ref": "docs/automotive/architecture.md#7-этапы",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 2,
+ "gates_failures": 1,
+ "status": "approved",
+ "commit": "Let add-ons record movements for base documents",
+ "architect": "neon"
+}

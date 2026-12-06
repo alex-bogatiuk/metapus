@@ -1,0 +1,2 @@
+-run ^TestAddOnMovements ./cmd/scaffold/
+-run ^TestCustomerOrderRecommendationsAreRecorded$ ./configurations/automotive/content/
