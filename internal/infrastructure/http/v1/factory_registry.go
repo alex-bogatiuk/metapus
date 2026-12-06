@@ -51,6 +51,35 @@ type FactoryRegistry struct {
 	basis            []BasisRule
 	datasets         []*schema.Dataset
 	extensions       []ExtensionRegistration
+	layer            RegistrationLayer
+	registerOwners   map[string]RegistrationLayer
+	documentOwners   map[string]RegistrationLayer
+	movementSources  []registeredMovementSource
+}
+
+// LayerKind identifies which application layer contributes a registration.
+type LayerKind int
+
+const (
+	LayerPlatform LayerKind = iota + 1
+	LayerBase
+	LayerAddOn
+	LayerExtensions
+)
+
+// RegistrationLayer names the layer currently contributing registrations.
+type RegistrationLayer struct {
+	Kind LayerKind
+	Name string
+}
+
+// RegisterInLayer labels registrations made by fn. It is an assembly
+// function and is deliberately absent from the SDK registry API.
+func RegisterInLayer(reg *FactoryRegistry, layer RegistrationLayer, fn func(*FactoryRegistry)) {
+	previous := reg.layer
+	reg.layer = layer
+	defer func() { reg.layer = previous }()
+	fn(reg)
 }
 
 // NewFactoryRegistry creates an empty registry.
@@ -70,6 +99,7 @@ func (r *FactoryRegistry) RegisterDocument(reg DocumentRegistration) {
 	r.validateEntity(reg, entity.DocumentKind)
 	r.bind(reg)
 	r.documents = append(r.documents, reg)
+	r.rememberDocumentOwner(reg)
 }
 
 // RegisterCustomDocument adds a document-scoped workflow that does not expose
@@ -77,6 +107,14 @@ func (r *FactoryRegistry) RegisterDocument(reg DocumentRegistration) {
 func (r *FactoryRegistry) RegisterCustomDocument(reg CustomDocumentRegistration) {
 	r.validateEntity(reg, entity.DocumentKind)
 	r.customDocuments = append(r.customDocuments, reg)
+	r.rememberDocumentOwner(reg)
+}
+
+func (r *FactoryRegistry) rememberDocumentOwner(reg entity.DefinitionProvider) {
+	if r.documentOwners == nil {
+		r.documentOwners = make(map[string]RegistrationLayer)
+	}
+	r.documentOwners[reg.EntityDefinition().Key] = r.layer
 }
 
 // bind lets a declared registration look up other registrations at Build.
@@ -138,6 +176,10 @@ func (r *FactoryRegistry) RegisterAccumulation(reg accumulation.Declared) {
 			panic("duplicate accumulation register: " + schema.Key)
 		}
 	}
+	for _, existing := range r.information {
+		checkRegisterCollision(schema, existing.Schema())
+	}
+	r.rememberRegisterOwner(schema.Key)
 	reg.Bind(register_repo.NewAccumulationStore())
 	r.accumulation = append(r.accumulation, reg)
 }
@@ -153,22 +195,34 @@ func (r *FactoryRegistry) RegisterInformation(reg information.Declared) {
 		}
 	}
 	for _, existing := range r.accumulation {
-		if existing.Schema().Key == schema.Key {
-			panic("an information register takes the key of an accumulation register: " + schema.Key)
-		}
+		checkRegisterCollision(existing.Schema(), schema)
 	}
+	r.rememberRegisterOwner(schema.Key)
 	reg.Bind(register_repo.NewInformationStore())
 	r.information = append(r.information, reg)
 }
 
+func (r *FactoryRegistry) rememberRegisterOwner(key string) {
+	if r.registerOwners == nil {
+		r.registerOwners = make(map[string]RegistrationLayer)
+	}
+	r.registerOwners[key] = r.layer
+}
+
+func checkRegisterCollision(acc *accumulation.Schema, info *information.Schema) {
+	if acc.Key == info.Key || info.Table == acc.Table || info.Table == acc.MovementsTable() || info.Table == acc.BalancesTable() {
+		panic(fmt.Sprintf("accumulation register %q conflicts with information register %q", acc.Key, info.Key))
+	}
+}
+
 // InformationRegisters returns the declarative information registers.
 func (r *FactoryRegistry) InformationRegisters() []information.Declared {
-	return r.information
+	return slices.Clone(r.information)
 }
 
 // AccumulationRegisters returns the declarative accumulation registers.
 func (r *FactoryRegistry) AccumulationRegisters() []accumulation.Declared {
-	return r.accumulation
+	return slices.Clone(r.accumulation)
 }
 
 // Catalogs returns all registered catalog factories.
@@ -224,8 +278,21 @@ func (r *FactoryRegistry) HTTPContracts() spec.Bundle {
 	return r.HTTPContractsWithBase(nil)
 }
 
-// HTTPContractsWithBase supplies lower-layer routes when generating the
-// add-on's route extensions in isolation.
+// AddOnHTTPContracts registers an add-on on the already assembled lower
+// layers and emits only the add-on's contracts. Its declarations can still
+// resolve the real base documents they target.
+func AddOnHTTPContracts(reg *FactoryRegistry, layer RegistrationLayer, register func(*FactoryRegistry)) spec.Bundle {
+	baseRoutes := reg.HTTPContracts().Routes
+	catalogs, docs, custom, extensions := len(reg.catalogs), len(reg.documents), len(reg.customDocuments), len(reg.extensions)
+	RegisterInLayer(reg, layer, register)
+	own := FactoryRegistry{
+		catalogs: reg.catalogs[catalogs:], documents: reg.documents[docs:],
+		customDocuments: reg.customDocuments[custom:], extensions: reg.extensions[extensions:],
+	}
+	return own.HTTPContractsWithBase(baseRoutes)
+}
+
+// HTTPContractsWithBase supplies lower-layer routes to contract generation.
 func (r *FactoryRegistry) HTTPContractsWithBase(baseRoutes []spec.RouteContract) spec.Bundle {
 	var result spec.Bundle
 	add := func(provider spec.Provider) {
@@ -242,7 +309,7 @@ func (r *FactoryRegistry) HTTPContractsWithBase(baseRoutes []spec.RouteContract)
 	for _, registration := range r.CustomDocuments() {
 		add(registration)
 	}
-	extensions := groupedExtensionContracts(r.Extensions(), slices.Concat(baseRoutes, result.Routes))
+	extensions := groupedExtensionContracts(r.extensions, slices.Concat(baseRoutes, result.Routes))
 	result.Contracts = append(result.Contracts, extensions.Contracts...)
 	result.Routes = append(result.Routes, extensions.Routes...)
 	return result

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
@@ -71,7 +70,7 @@ type controlPlan struct {
 // planControl notes the combinations the document's current movements and
 // the posting's new ones move. A Turnovers register, or a register the
 // document does not move, has no plan.
-func (r *Register[M]) planControl(ctx context.Context, doc posting.Postable, unposting bool) (*controlPlan, error) {
+func (r *Register[M]) planControl(ctx context.Context, doc posting.Postable, set *posting.MovementSet) (*controlPlan, error) {
 	if r.schema.Kind != Balances {
 		return nil, nil
 	}
@@ -102,15 +101,9 @@ func (r *Register[M]) planControl(ctx context.Context, doc posting.Postable, unp
 			c.old[j] += value
 		}
 	}
-	if source, ok := doc.(Source); ok && !unposting {
-		out := NewMovements(doc.GetID(), doc.GetDocumentType(), doc.GetPostedVersion()+1, time.Time{})
-		if err := source.RegisterMovements(ctx, out); err != nil {
-			return nil, fmt.Errorf("generate register movements: %w", err)
-		}
-		if err := out.Err(); err != nil {
-			return nil, fmt.Errorf("generate register movements: %w", err)
-		}
-		movements, _ := out.byKey[r.schema.Key].([]M)
+	if set != nil {
+		collected, _ := set.GetExtension(r.schema.Key)
+		movements, _ := collected.([]M)
 		for i := range movements {
 			v := reflect.ValueOf(&movements[i]).Elem()
 			sign := int64(1)
@@ -190,11 +183,11 @@ func (controller) ReverseMovements(context.Context, id.ID, int) error { return n
 // in a circle; then the balance triggers write rows no other posting holds.
 // The check it returns refuses the posting when a NonNegative register's
 // resource ends below zero in a combination the posting lowered.
-func (c controller) BeginControl(ctx context.Context, doc posting.Postable, unposting bool) (posting.PostingCheck, error) {
+func (c controller) BeginControl(ctx context.Context, doc posting.Postable, set *posting.MovementSet) (posting.PostingCheck, error) {
 	var plans []*controlPlan
 	var keys []int64
 	for _, r := range c.registers {
-		plan, err := r.planControl(ctx, doc, unposting)
+		plan, err := r.planControl(ctx, doc, set)
 		if err != nil {
 			return nil, err
 		}

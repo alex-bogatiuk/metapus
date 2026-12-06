@@ -8,8 +8,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
-	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
-	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/variants"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
@@ -36,13 +34,13 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 	// reads anything.
 	postingEngine.AddRecorder(postgres.NewSequenceLocker())
 
-	// Configuration registers extend the engine and expose their movements.
+	// Install the registry visitor before modules can install a default.
+	registryProviders := InstallRegisters(postingEngine, factoryReg)
 	var movementProviders []entity.MovementProvider
 	for _, module := range cfg.PostingModules {
 		movementProviders = append(movementProviders, module.InstallPosting(postingEngine)...)
 	}
-	movementProviders = append(movementProviders, accumulation.Install(postingEngine, factoryReg.AccumulationRegisters()...)...)
-	movementProviders = append(movementProviders, information.Install(postingEngine, factoryReg.InformationRegisters()...)...)
+	movementProviders = append(movementProviders, registryProviders...)
 	// Shortage messages name warehouses and items as the user may read them.
 	for _, register := range factoryReg.AccumulationRegisters() {
 		register.BindNames(postgres.NewRefResolverRepo(reg))
@@ -97,7 +95,7 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 		handler := factory.Build(deps)
 		caps := documentCapabilitiesForStandardRegistration(factory, handler)
 		RegisterDocumentRoutes(docsGroup.Group("/"+factory.RoutePrefix()), handler, factory.Permission(), caps)
-		registerDocumentMetadata(factory, reg, refEndpoints, caps)
+		registerDocumentMetadata(factory, factoryReg, reg, refEndpoints, caps)
 		if basedOn := factoryReg.basedOnMetadata(factory.EntityDefinition().Key); len(basedOn) > 0 {
 			if def, ok := reg.Get(factory.EntityName()); ok {
 				def.CreateBasedOn = basedOn
@@ -109,7 +107,7 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 	for _, factory := range factoryReg.CustomDocuments() {
 		factory.RegisterRoutes(docsGroup.Group("/"+factory.RoutePrefix()), deps)
 		caps := documentCapabilitiesForCustomRegistration(factory)
-		registerDocumentMetadata(factory, reg, refEndpoints, caps)
+		registerDocumentMetadata(factory, factoryReg, reg, refEndpoints, caps)
 	}
 }
 
@@ -144,7 +142,7 @@ func documentActions(factory documentMetadataRegistration) []metadata.EntityActi
 	return nil
 }
 
-func registerDocumentMetadata(factory documentMetadataRegistration, reg *metadata.Registry, refEndpoints map[string]string, caps metadata.DocumentCapabilities) {
+func registerDocumentMetadata(factory documentMetadataRegistration, factories *FactoryRegistry, reg *metadata.Registry, refEndpoints map[string]string, caps metadata.DocumentCapabilities) {
 	// Auto-register metadata (optional: Inspectable, Presentable)
 	var def metadata.EntityDef
 	if insp, ok := factory.(platform.Inspectable); ok {
@@ -162,6 +160,8 @@ func registerDocumentMetadata(factory documentMetadataRegistration, reg *metadat
 	def.Capabilities = &caps
 	def.Actions = documentActions(factory)
 	def.TableName = identity.Table
+	bindMovementSources(&def, factory)
+	def.AddOnMovementSources = factories.addOnMovementColumns(def.Key, def.MovementSources)
 	metadata.MustBindParts(&def, identity)
 	appendExtensionMetadata(&def, factory)
 	def.RestoresSequence = identity.Sequence.Restores

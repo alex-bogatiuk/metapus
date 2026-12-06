@@ -1,10 +1,14 @@
 package content
 
 import (
+	"context"
+
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/item_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/customer_order_automotive"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/registers/car_recommendations"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
@@ -35,4 +39,19 @@ func register(reg *registry.Registry) {
 	reg.RegisterExtension(CustomerOrderExtension)
 	reg.RegisterExtension(CustomerOrderGoodsExtension)
 	reg.RegisterExtension(CustomerOrderRecommendations)
+	reg.RegisterInformation(car_recommendations.Register)
+	reg.RegisterExtension(registry.AddMovements[customer_order.CustomerOrder](Name, registerCustomerOrderMovements).
+		Sources(car_recommendations.Register.Key(), map[string][]string{
+			"vin":                    {"vin"},
+			"recommendation_line_id": {"recommendations.line_id"},
+			"item_id":                {"recommendations.item_id"},
+			"description":            {"recommendations.description"},
+			"quantity":               {"recommendations.quantity"},
+			"urgent":                 {"recommendations.urgent"},
+		}))
+}
+
+func registerCustomerOrderMovements(_ context.Context, doc *customer_order.CustomerOrder, out *accumulation.Movements) error {
+	customer_order_automotive.RecordRecommendations(doc, CustomerOrderExtension.Read(doc), CustomerOrderRecommendations.Read(doc), out)
+	return nil
 }

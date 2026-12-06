@@ -11,6 +11,7 @@ import (
 	core "github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/internal/platform"
@@ -102,10 +103,10 @@ type (
 // beside the entity's fields: in its HTTP bodies, list, filters and search,
 // in its form in the group named group, in a catalog's file import and under
 // its field policies. A document's extension is saved with the header by
-// every save, posting and repost; its movements stay the base's. Compute the
-// extension's read-only fields in OnWrite; make the list search find items
-// or documents by a column with Search. Add it with
-// Registry.RegisterExtension.
+// every save, posting and repost. AddMovements can read these fields when
+// recording to the add-on's own registers. Compute read-only fields in
+// OnWrite and configure list search by a column with Search. Add the
+// extension with Registry.RegisterExtension.
 func Extend[T core.DefinitionProvider, E any, PT ExtensibleModel[T]](addOn, group string) *Extension[T, E, PT] {
 	return v1.Extend[T, E, PT](addOn, group)
 }
@@ -127,4 +128,14 @@ type AddedPart[T core.DefinitionProvider, L any, PT ExtensibleModel[T]] = v1.Add
 // Add it with Registry.RegisterExtension.
 func AddPart[T core.DefinitionProvider, L any, PT ExtensibleModel[T]](addOn, key, label string) *AddedPart[T, L, PT] {
 	return v1.AddPart[T, L, PT](addOn, key, label)
+}
+
+// AddedMovements is an add-on's source of register movements for a document.
+type AddedMovements[T core.DefinitionProvider, PT DocumentModel[T]] = v1.AddedMovements[T, PT]
+
+// AddMovements declares a pure source for the add-on's own registers.
+// Register it with Registry.RegisterExtension. Read extension values with
+// Read and ReadLine, which leave the document's extension slots intact.
+func AddMovements[T core.DefinitionProvider, PT DocumentModel[T]](addOn string, fn func(context.Context, PT, *accumulation.Movements) error) *AddedMovements[T, PT] {
+	return v1.AddMovements[T, PT](addOn, fn)
 }

@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"reflect"
+	"slices"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
 // Source is implemented by a document that moves declarative registers.
@@ -37,6 +42,9 @@ type Movements struct {
 	byKey           map[string]any
 	keys            []string
 	errs            []error
+	restricted      bool
+	addOn           string
+	owners          map[string]string
 }
 
 // NewMovements starts the movements of the posting of recorderType
@@ -62,6 +70,10 @@ func (m *Movements) Fail(err error) { m.fail(err) }
 // registers) their records, so one Source fills all of a document's
 // registers. Every item under a key has the same type.
 func Collect[T any](m *Movements, key string, item T) {
+	if m.restricted && (m.addOn == "" || m.owners[key] != m.addOn) {
+		m.fail(registerOwnershipViolation{register: key})
+		return
+	}
 	list, _ := m.byKey[key].([]T)
 	if list == nil {
 		m.keys = append(m.keys, key)
@@ -69,25 +81,55 @@ func Collect[T any](m *Movements, key string, item T) {
 	m.byKey[key] = append(list, item)
 }
 
-// Err is the first mistake made while adding movements.
+type registerOwnershipViolation struct{ register string }
+
+func (e registerOwnershipViolation) Error() string {
+	return fmt.Sprintf("register %q is not owned by the movement source", e.register)
+}
+
+// Err reports mistakes made while adding movements.
 func (m *Movements) Err() error { return errors.Join(m.errs...) }
 
-// collected marks a movement set whose declarative movements are in.
-const collected = "accumulation.collected"
+// AddOnSource adds an add-on owner's movements for one declared document type.
+type AddOnSource struct {
+	Owner    string
+	Generate func(context.Context, posting.Postable, *Movements) error
+}
 
-// Visitor collects the movements of a document that implements Source into
-// the posting's movement set, each register's under its key. Installing it
-// twice collects them once.
-type Visitor struct{}
+// _collected marks a set that already contains the declarative movements.
+const _collected = "accumulation.collected"
+
+// Visitor collects a document's movements and those of its add-on sources into
+// a single movement set. A zero Visitor collects only the document's own.
+type Visitor struct {
+	sources map[reflect.Type][]AddOnSource
+	owners  map[string]string
+}
+
+// NewVisitor takes the sources by document pointer type and the add-on owners
+// of register keys. Keys of registers outside an add-on have no add-on owner.
+func NewVisitor(sources map[reflect.Type][]AddOnSource, owners map[string]string) Visitor {
+	snapshot := make(map[reflect.Type][]AddOnSource, len(sources))
+	for model, list := range sources {
+		for _, source := range list {
+			if source.Owner == "" || source.Generate == nil {
+				panic(fmt.Sprintf("invalid add-on movement source for %v: owner and generator are required", model))
+			}
+		}
+		snapshot[model] = slices.Clone(list)
+	}
+	return Visitor{sources: snapshot, owners: maps.Clone(owners)}
+}
 
 func (Visitor) Name() string { return "accumulation" }
 
-func (Visitor) CollectMovements(ctx context.Context, doc posting.Postable, set *posting.MovementSet) error {
-	source, ok := doc.(Source)
-	if !ok {
+func (v Visitor) CollectMovements(ctx context.Context, doc posting.Postable, set *posting.MovementSet) error {
+	if _, done := set.GetExtension(_collected); done {
 		return nil
 	}
-	if _, done := set.GetExtension(collected); done {
+	source, hasSource := doc.(Source)
+	sources := v.sources[reflect.TypeOf(doc)]
+	if !hasSource && len(sources) == 0 {
 		return nil
 	}
 	var period time.Time
@@ -95,35 +137,60 @@ func (Visitor) CollectMovements(ctx context.Context, doc posting.Postable, set *
 		period = dated.GetDate()
 	}
 	out := NewMovements(doc.GetID(), doc.GetDocumentType(), doc.GetPostedVersion()+1, period)
-	if err := source.RegisterMovements(ctx, out); err != nil {
-		return fmt.Errorf("generate register movements: %w", err)
+	out.owners = v.owners
+	if hasSource {
+		if err := source.RegisterMovements(ctx, out); err != nil {
+			return fmt.Errorf("generate register movements: %w", err)
+		}
+		if err := out.Err(); err != nil {
+			return fmt.Errorf("generate register movements: %w", err)
+		}
 	}
-	if err := out.Err(); err != nil {
-		return fmt.Errorf("generate register movements: %w", err)
+	for _, source := range sources {
+		out.restricted = true
+		out.addOn = source.Owner
+		err := source.Generate(ctx, doc, out)
+		if collected := out.Err(); collected != nil {
+			if violation, ok := errors.AsType[registerOwnershipViolation](collected); ok {
+				logger.Error(ctx, "add-on register ownership violation",
+					"addon", source.Owner, "register", violation.register,
+					"document_type", doc.GetDocumentType(), "document_id", doc.GetID())
+				return apperror.NewInternal(nil)
+			}
+			return fmt.Errorf("generate register movements: %w", collected)
+		}
+		if err != nil {
+			return fmt.Errorf("generate %s register movements: %w", source.Owner, err)
+		}
 	}
 	for _, key := range out.keys {
 		set.SetExtension(key, out.byKey[key])
 	}
-	set.SetExtension(collected, true)
+	set.SetExtension(_collected, true)
 	return nil
 }
 
-// Install adds registers to engine: the visitor that collects their
-// movements, a recorder per register, and the control that locks the
-// combinations a posting moves and keeps NonNegative registers at or above
-// zero. It returns the registers as the providers of the document movements
-// view.
+// Install attaches accumulation registers to an engine without a registry.
 func Install(engine *posting.Engine, registers ...Declared) []entity.MovementProvider {
 	if len(registers) == 0 {
 		return nil
 	}
-	engine.AddVisitor(Visitor{})
+	posting.InstallDefaultPlanningVisitor(engine, Visitor{})
+	return InstallRecorders(engine, registers...)
+}
+
+// InstallRecorders adds the recorders and one control for the supplied
+// registers. The engine must use the shared declarative planning visitor.
+func InstallRecorders(engine *posting.Engine, registers ...Declared) []entity.MovementProvider {
+	if len(registers) == 0 {
+		return nil
+	}
 	providers := make([]entity.MovementProvider, 0, len(registers))
 	for _, r := range registers {
 		engine.AddRecorder(r)
 		providers = append(providers, r)
 	}
-	engine.AddRecorder(controller{registers: registers})
+	engine.AddRecorder(controller{registers: slices.Clone(registers)})
 	return providers
 }
 

@@ -162,6 +162,16 @@ func (x *AddedPart[T, L, PT]) Of(doc PT) *[]L {
 	return entity.AddedPartLines(doc, x.spec.model, true).Addr().Interface().(*[]L)
 }
 
+// Read returns a copy of the lines without adding a slot. A missing slot
+// returns nil.
+func (x *AddedPart[T, L, PT]) Read(doc PT) []L {
+	lines := entity.AddedPartLines(doc, x.spec.model, false)
+	if lines.IsValid() {
+		return security.ProjectForRead(lines.Interface().([]L), nil)
+	}
+	return nil
+}
+
 // OnWrite runs after validation and before the document's parts are stored.
 func (x *AddedPart[T, L, PT]) OnWrite(fn func(context.Context, PT, []L) error) *AddedPart[T, L, PT] {
 	x.onWrite = append(x.onWrite, fn)

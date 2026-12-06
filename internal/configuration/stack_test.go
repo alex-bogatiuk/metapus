@@ -10,8 +10,11 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/configuration"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk"
 )
 
@@ -174,4 +177,63 @@ func TestTheTenantSchemaHoldsTheBaseAndTheAddOn(t *testing.T) {
 	require.Empty(t, alone.AddOn)
 	require.Zero(t, alone.AddOnVersion)
 	require.Len(t, configuration.MigrationOptions(shop), len(configuration.MigrationOptions(base))+1, "the add-on's migrations have a history of their own")
+}
+
+type movementBase struct{ layer }
+
+func (b movementBase) Register(reg *v1.FactoryRegistry) {
+	reg.RegisterDocument(v1.Document[movementContractDocument](metadata.Presentation{}))
+}
+
+type movementContractDocument struct{ entity.Document }
+
+func (movementContractDocument) EntityDefinition() entity.Definition {
+	return entity.Definition{Kind: entity.DocumentKind, Key: "movement_fixture", Name: "MovementFixture", Route: "movement-fixture", Table: "doc_movement_fixture"}
+}
+
+func (*movementContractDocument) GetDocumentType() string { return "MovementFixture" }
+
+type movementAddOn struct {
+	addOn
+	movements bool
+}
+
+func (a movementAddOn) Register(reg *v1.FactoryRegistry) {
+	if a.movements {
+		reg.RegisterExtension(v1.AddMovements[movementContractDocument](a.Name(),
+			func(context.Context, *movementContractDocument, *accumulation.Movements) error { return nil }))
+	}
+}
+
+func (a movementAddOn) Server(context.Context, configuration.ServerEnv) (configuration.Server, error) {
+	return configuration.Server{Register: a.Register}, nil
+}
+
+func TestAddOnMovementSourcesAreRegisteredInEachStack(t *testing.T) {
+	var log []string
+	base, shop := stack(&log)
+	shop.base = movementBase{base}
+	shop.apiVersion = "4.2.0"
+	app := movementAddOn{addOn: shop, movements: true}
+	require.NoError(t, configuration.CheckAPIVersion(app))
+	require.NotPanics(t, func() { configuration.Compose(app) })
+
+	server, err := configuration.MustAssemble(app).Server(t.Context(), configuration.ServerEnv{})
+	require.NoError(t, err)
+	require.NotPanics(t, func() {
+		reg := configuration.Compose(configuration.WithRegister(configuration.MustAssemble(app), server.Register))
+		v1.InstallRegisters(posting.NewEngine(nil), reg)
+	})
+
+	before := configuration.OwnHTTPContractBundles(movementAddOn{addOn: shop})
+	require.Equal(t, before, configuration.OwnHTTPContractBundles(app))
+	require.Panics(t, func() {
+		configuration.Compose(base, func(reg *v1.FactoryRegistry) {
+			movementBase{base}.Register(reg)
+			app.Register(reg)
+		})
+	})
+
+	shop.apiVersion = "4.3.0"
+	require.Error(t, configuration.CheckAPIVersion(movementAddOn{addOn: shop}))
 }

@@ -190,6 +190,9 @@ type EntityDef struct {
 	// MovementSources maps movement column keys to the source document fields
 	// that disclose them. Populated via platform.MovementSourceProvider.
 	MovementSources map[string][]string `json:"-"`
+	// AddOnMovementSources selects column dependencies by register key. An
+	// empty entry hides all columns of that register under a document policy.
+	AddOnMovementSources map[string]map[string][]string `json:"-"`
 
 	// SearchColumns configures which DB columns are searchable in global search.
 	// If nil, defaults are used: catalogs → name+code, documents → number.

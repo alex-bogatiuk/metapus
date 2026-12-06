@@ -112,12 +112,28 @@ func IntegrationCatalog(cfg Configuration) *integrations.Catalog {
 func Compose(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) *v1.FactoryRegistry {
 	cfg = assembled(cfg)
 	reg := v1.NewFactoryRegistry()
-	platformcontent.Register(reg, platformcontent.Integrations{Catalog: IntegrationCatalog(cfg), PoolConsumers: cfg.PoolConsumers()})
-	cfg.Register(reg)
+	registerPlatform(cfg, reg)
+	if len(Stack(cfg)) == 1 {
+		registerBase(cfg, reg)
+	} else {
+		// The stacked registration (including the server's runtime overrides)
+		// assigns the layers to its two contributions.
+		cfg.Register(reg)
+	}
 	for _, register := range extensions {
-		register(reg)
+		v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerExtensions}, register)
 	}
 	return reg
+}
+
+func registerPlatform(cfg Configuration, reg *v1.FactoryRegistry) {
+	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerPlatform}, func(reg *v1.FactoryRegistry) {
+		platformcontent.Register(reg, platformcontent.Integrations{Catalog: IntegrationCatalog(cfg), PoolConsumers: cfg.PoolConsumers()})
+	})
+}
+
+func registerBase(cfg Configuration, reg *v1.FactoryRegistry) {
+	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerBase, Name: cfg.Name()}, cfg.Register)
 }
 
 // Permissions returns every permission the assembled application's entities

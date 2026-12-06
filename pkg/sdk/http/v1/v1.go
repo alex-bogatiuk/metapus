@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	core "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
@@ -92,6 +93,13 @@ type (
 	// RouterConfig holds router configuration for multi-tenant architecture.
 	RouterConfig = core.RouterConfig
 )
+
+// InstallRegisters installs a registry's declarative register recorders,
+// movement sources and balance control. Post through the extended document
+// service so the movement sources receive the document's add-on data.
+func InstallRegisters(engine *posting.Engine, reg *registry.Registry) []entity.MovementProvider {
+	return core.InstallRegisters(engine, reg)
+}
 
 func BuildReadRegistry(factories *core.FactoryRegistry) *metadata.Registry {
 	return core.BuildReadRegistry(factories)

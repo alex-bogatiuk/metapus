@@ -124,6 +124,18 @@ func (x *PartExtension[T, L, E, PT]) OfLine(doc PT, lineID id.ID) *E {
 	return x.spec.lineValue(x.spec.lineValues(doc, true), lineID, true).Addr().Interface().(*E)
 }
 
+// ReadLine returns the extension's value or its zero value without adding a slot.
+func (x *PartExtension[T, L, E, PT]) ReadLine(doc PT, lineID id.ID) E {
+	if !id.IsNil(lineID) {
+		value := x.spec.lineValue(x.spec.lineValues(doc, false), lineID, false)
+		if value.IsValid() {
+			return security.ProjectForRead(value.Interface().(E), nil)
+		}
+	}
+	var zero E
+	return zero
+}
+
 // Table is the extension's table, <part table>__<add-on>.
 func (x *PartExtension[T, L, E, PT]) Table() string { return x.spec.table() }
 

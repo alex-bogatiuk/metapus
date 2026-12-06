@@ -46,10 +46,9 @@ import (
 // them by their json and column names, so a form, a filter or a file column
 // treats them as the entity's fields. An update that omits an extension
 // field keeps its stored value. A document's extension is header fields: it
-// is written with the header by every save, posting and repost, and the
-// document's movements stay the base's. A json name or a column already used
-// by the entity fails the registration, so a base that later adds a field of
-// the same name breaks its add-on at its first start, not silently.
+// is written with the header by every save, posting and repost. A json name
+// or a column already used by the entity fails the registration, so a base
+// that later adds a field of the same name rejects its add-on at startup.
 
 // extensionOwner is an add-on name: it names the extension table.
 var extensionOwner = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
@@ -367,7 +366,7 @@ func (s *extensionSpec) HTTPContracts() spec.Bundle {
 	return bundle
 }
 
-// ExtensionRegistration is an extension declared with Extend; add it with
+// ExtensionRegistration is an add-on declaration accepted by
 // FactoryRegistry.RegisterExtension.
 type ExtensionRegistration interface {
 	spec.Provider
@@ -441,6 +440,16 @@ func (x *Extension[T, E, PT]) Of(item PT) *E {
 	return x.spec.valueOf(any(item), true).Addr().Interface().(*E)
 }
 
+// Read returns the extension's value or its zero value without adding a slot.
+func (x *Extension[T, E, PT]) Read(item PT) E {
+	value := x.spec.valueOf(item, false)
+	if value.IsValid() {
+		return security.ProjectForRead(value.Interface().(E), nil)
+	}
+	var zero E
+	return zero
+}
+
 // Table is the extension's table, <entity table>__<add-on>.
 func (x *Extension[T, E, PT]) Table() string { return x.spec.table() }
 
@@ -482,7 +491,13 @@ func (x *Extension[T, E, PT]) installHooks(hooks *domain.HookRegistry[PT], table
 }
 
 func (x *Extension[T, E, PT]) beforeWrite(ctx context.Context, entityName string, item PT, stored reflect.Value) error {
-	value := x.spec.valueOf(any(item), true)
+	value := x.spec.valueOf(item, false)
+	if !value.IsValid() {
+		value = x.spec.valueOf(item, true)
+		if stored.IsValid() {
+			value.Set(stored)
+		}
+	}
 	if err := checkExtensionWrite(ctx, entityName, x.spec, value, stored); err != nil {
 		return err
 	}
@@ -568,11 +583,15 @@ func maskExtensions[PT any](ctx context.Context, entityName string, specs []*ext
 	}
 }
 
-// RegisterExtension adds an add-on's extension of a catalog or a document.
-// The entity may be registered before or after it (the platform's entities
-// come first, the base's next, the add-on's last); the server refuses to
-// start when it is missing or is not declared (Catalog, Document).
+// RegisterExtension adds an add-on's entity extension or movement source.
+// Extend, ExtendPart and AddPart may precede their entity registration.
+// AddMovements requires the target Document and the registers named in
+// Sources to be registered before the source.
 func (r *FactoryRegistry) RegisterExtension(ext ExtensionRegistration) {
+	if source, ok := ext.(movementDeclaration); ok {
+		r.addMovementSource(source)
+		return
+	}
 	s := ext.extension()
 	for _, existing := range r.extensions {
 		other := existing.extension()
@@ -621,7 +640,7 @@ func (r *FactoryRegistry) RegisterExtension(ext ExtensionRegistration) {
 }
 
 // Extensions returns the registered extensions.
-func (r *FactoryRegistry) Extensions() []ExtensionRegistration { return r.extensions }
+func (r *FactoryRegistry) Extensions() []ExtensionRegistration { return slices.Clone(r.extensions) }
 
 // extensionsOf are the extensions of the entity key.
 func (r *FactoryRegistry) extensionsOf(key string) []ExtensionRegistration {

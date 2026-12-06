@@ -49,10 +49,14 @@ func InspectReadMetadata(factory ReadMetadataRegistration, kind metadata.EntityT
 	if inspector, ok := factory.(platform.Inspectable); ok && len(def.RLSDimensions) > 0 {
 		mustValidateRLSDimensions(factory.EntityName(), inspector.EntityStruct(), def.RLSDimensions)
 	}
+	bindMovementSources(&def, factory)
+	return def
+}
+
+func bindMovementSources(def *metadata.EntityDef, factory ReadMetadataRegistration) {
 	if sources, ok := factory.(platform.MovementSourceProvider); ok {
 		def.MovementSources = sources.MovementSources()
 	}
-	return def
 }
 
 // mustValidateRLSDimensions verifies at registration time that every RLS DB
@@ -93,7 +97,11 @@ func collectStructDBColumns(t reflect.Type, out map[string]bool) {
 func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
 	registry := metadata.NewRegistry()
 	register := func(factory ReadMetadataRegistration, kind metadata.EntityType) {
-		registry.Register(InspectReadMetadata(factory, kind))
+		def := InspectReadMetadata(factory, kind)
+		if kind == metadata.TypeDocument {
+			def.AddOnMovementSources = factories.addOnMovementColumns(def.Key, def.MovementSources)
+		}
+		registry.Register(def)
 		if refs, ok := factory.(platform.ReferenceProvider); ok {
 			for _, ref := range refs.ReferenceTypes() {
 				registry.RegisterReferenceMapping(ref, factory.EntityName())

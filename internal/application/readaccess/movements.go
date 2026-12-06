@@ -81,6 +81,9 @@ func projectMovement(ctx context.Context, source Definition, row entity.Document
 		}
 	}
 	dependencies := source.MovementSources
+	if columns, addOn := source.AddOnMovementSources[row.PolicyEntity]; addOn {
+		dependencies = columns
+	}
 	// Presence of a movement would disclose the posting state itself.
 	if sourcePolicy != nil && !sourcePolicy.IsFieldAllowed("posted") {
 		return entity.DocumentMovement{}, false

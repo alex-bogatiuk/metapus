@@ -92,9 +92,11 @@ func (m *MovementSet) IsEmpty() bool {
 // Movement recording/reversal is delegated to RegisterRecorder instances.
 // In Database-per-Tenant architecture, TxManager is obtained from context.
 type Engine struct {
-	recorders []RegisterRecorder
-	docLocker DocumentLocker // optional; nil = no advisory lock
-	visitors  []RegisterVisitor
+	recorders         []RegisterRecorder
+	docLocker         DocumentLocker // optional; nil = no advisory lock
+	visitors          []RegisterVisitor
+	planningVisitor   RegisterVisitor
+	registryInstalled bool
 
 	// Hooks for extensibility
 	beforePost            []PostHook
@@ -135,6 +137,26 @@ func NewEngine(docLocker DocumentLocker, recorders ...RegisterRecorder) *Engine 
 // Use this to extend the engine with new register types.
 func (e *Engine) AddVisitor(v RegisterVisitor) {
 	e.visitors = append(e.visitors, v)
+}
+
+// InstallDefaultPlanningVisitor lets the low-level register installers
+// share a planning visitor. An already configured visitor takes precedence.
+func InstallDefaultPlanningVisitor(e *Engine, visitor RegisterVisitor) {
+	if e.planningVisitor == nil {
+		e.planningVisitor = visitor
+	}
+}
+
+// InstallRegistryPlanningVisitor installs the registry's visitor in place
+// of the default. A registry with no visitor still reserves the installation.
+func InstallRegistryPlanningVisitor(e *Engine, visitor RegisterVisitor) {
+	if e.registryInstalled {
+		panic("posting registers are already installed from a registry")
+	}
+	e.registryInstalled = true
+	if visitor != nil {
+		e.planningVisitor = visitor
+	}
 }
 
 // AddRecorder registers an additional register recorder.
@@ -220,7 +242,13 @@ func (e *Engine) doPost(ctx context.Context, doc Postable, updateDoc func(contex
 				}
 			}
 		}
-		checks, err := e.beginControls(ctx, doc, false)
+		movements := NewMovementSet()
+		if e.planningVisitor != nil {
+			if err := e.planningVisitor.CollectMovements(ctx, doc, movements); err != nil {
+				return fmt.Errorf("visitor %s: %w", e.planningVisitor.Name(), err)
+			}
+		}
+		checks, err := e.beginControls(ctx, doc, movements)
 		if err != nil {
 			return err
 		}
@@ -238,8 +266,7 @@ func (e *Engine) doPost(ctx context.Context, doc Postable, updateDoc func(contex
 		}
 
 		// Collect movements via registered visitors (Visitor pattern)
-		movements, err := e.collectMovements(ctx, doc)
-		if err != nil {
+		if err := e.collectMovements(ctx, doc, movements); err != nil {
 			return fmt.Errorf("collect movements: %w", err)
 		}
 
@@ -343,7 +370,7 @@ func (e *Engine) Unpost(ctx context.Context, doc Postable, updateDoc func(contex
 				}
 			}
 		}
-		checks, err := e.beginControls(ctx, doc, true)
+		checks, err := e.beginControls(ctx, doc, nil)
 		if err != nil {
 			return err
 		}
@@ -375,26 +402,25 @@ func (e *Engine) Unpost(ctx context.Context, doc Postable, updateDoc func(contex
 }
 
 // collectMovements iterates all registered visitors to collect register movements.
-func (e *Engine) collectMovements(ctx context.Context, doc Postable) (*MovementSet, error) {
-	set := NewMovementSet()
+func (e *Engine) collectMovements(ctx context.Context, doc Postable, set *MovementSet) error {
 	for _, v := range e.visitors {
 		if err := v.CollectMovements(ctx, doc, set); err != nil {
-			return nil, fmt.Errorf("visitor %s: %w", v.Name(), err)
+			return fmt.Errorf("visitor %s: %w", v.Name(), err)
 		}
 	}
-	return set, nil
+	return nil
 }
 
 // beginControls starts the controls of the recorders that check a posting's
 // outcome (PostingController), before any movement changes.
-func (e *Engine) beginControls(ctx context.Context, doc Postable, unposting bool) ([]PostingCheck, error) {
+func (e *Engine) beginControls(ctx context.Context, doc Postable, movements *MovementSet) ([]PostingCheck, error) {
 	var checks []PostingCheck
 	for _, rec := range e.recorders {
 		controller, ok := rec.(PostingController)
 		if !ok {
 			continue
 		}
-		check, err := controller.BeginControl(ctx, doc, unposting)
+		check, err := controller.BeginControl(ctx, doc, movements)
 		if err != nil {
 			return nil, fmt.Errorf("begin %s control: %w", rec.Name(), err)
 		}

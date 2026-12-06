@@ -298,13 +298,21 @@ func (r *Register[R]) GetDocumentMovements(ctx context.Context, recorderID id.ID
 // registers) and a recorder per register. It returns them as providers of
 // the document movements view.
 func Install(engine *posting.Engine, registers ...Declared) []entity.MovementProvider {
-	var providers []entity.MovementProvider
+	providers := InstallRecorders(engine, registers...)
+	if len(providers) == 0 {
+		return nil
+	}
+	posting.InstallDefaultPlanningVisitor(engine, accumulation.Visitor{})
+	return providers
+}
+
+// InstallRecorders adds the Recorder registers. The engine must use the
+// shared declarative planning visitor.
+func InstallRecorders(engine *posting.Engine, registers ...Declared) []entity.MovementProvider {
+	providers := make([]entity.MovementProvider, 0, len(registers))
 	for _, r := range registers {
 		if r.Schema().Mode != Recorder {
 			continue
-		}
-		if providers == nil {
-			engine.AddVisitor(accumulation.Visitor{})
 		}
 		engine.AddRecorder(r)
 		providers = append(providers, r)

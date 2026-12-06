@@ -24,14 +24,10 @@ import (
 	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/information"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
@@ -225,7 +221,7 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
 
 // serveTradeDocuments mounts the customer orders of the assembled
 // application (platform, base and add-on) on a router that reads as an
-// administrator of db; the engine posts the base's registers as the server
+// administrator of db; the engine posts the stack's registers as the server
 // does.
 func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, body string) (int, map[string]any) {
 	t.Helper()
@@ -234,34 +230,14 @@ func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, bo
 	require.NoError(t, err)
 	reg := configuration.Compose(stack)
 	engine := posting.NewEngine()
-	for _, register := range reg.AccumulationRegisters() {
-		register.Bind(registers.NewAccumulationStore())
-	}
-	accumulation.Install(engine, reg.AccumulationRegisters()...)
-	for _, register := range reg.InformationRegisters() {
-		register.Bind(registers.NewInformationStore())
-	}
-	information.Install(engine, reg.InformationRegisters()...)
+	providers := v1.InstallRegisters(engine, reg)
 	server, err := stack.Server(db.AdminContext(), configuration.ServerEnv{})
 	require.NoError(t, err)
 	require.NotEmpty(t, server.PostingModules, "the stack includes the base posting checks")
 	for _, module := range server.PostingModules {
-		module.InstallPosting(engine)
+		providers = append(providers, module.InstallPosting(engine)...)
 	}
-	metaReg := metadata.NewRegistry()
-	for _, catalog := range reg.Catalogs() {
-		model, ok := catalog.(interface{ EntityStruct() any })
-		if !ok {
-			continue
-		}
-		def := metadata.Inspect(model.EntityStruct(), catalog.EntityName(), metadata.TypeCatalog)
-		identity := catalog.EntityDefinition()
-		def.Key, def.TableName, def.ReadPermission = identity.Key, identity.Table, identity.Permission()+":read"
-		metaReg.Register(def)
-	}
-	def := metadata.Inspect(customer_order.CustomerOrder{}, customer_order.Definition.Name, metadata.TypeDocument)
-	def.Key, def.TableName, def.ReadPermission = customer_order.Definition.Key, customer_order.Definition.Table, customer_order.Definition.Permission()+":read"
-	metaReg.Register(def)
+	metaReg := v1.BuildReadRegistry(reg)
 	policies, err := security.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(policies.Stop)
@@ -276,7 +252,7 @@ func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, bo
 	for _, document := range reg.Documents() {
 		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key {
 			v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
-				document.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: engine}),
+				document.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: postgres.NewRefResolverRepo(metaReg)}),
 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 		}
 	}

@@ -47,10 +47,10 @@ type PostingResourceLocker interface {
 // movement is reversed, the engine calls BeginControl; it may lock what it
 // will check and note the state before. The check it returns runs once every
 // register is written, still in the transaction, and its error fails the
-// operation. unposting is true when the document's movements go away and
-// none come.
+// operation. movements contains the new movements from the planning visitor
+// and is nil when unposting.
 type PostingController interface {
-	BeginControl(ctx context.Context, doc Postable, unposting bool) (PostingCheck, error)
+	BeginControl(ctx context.Context, doc Postable, movements *MovementSet) (PostingCheck, error)
 }
 
 // PostingCheck checks the outcome of a posting; a nil check checks nothing.

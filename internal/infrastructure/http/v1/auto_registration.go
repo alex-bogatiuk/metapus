@@ -191,6 +191,8 @@ func Document[T entity.DefinitionProvider, PT documentModel[T]](presentation met
 	return r
 }
 
+func (*AutoDocument[T, PT]) documentModelType() reflect.Type { return reflect.TypeFor[PT]() }
+
 // Configure adds hooks or settings to the document service when it is built.
 func (r *AutoDocument[T, PT]) Configure(fn func(*domain.BaseHeaderDocumentService[PT])) *AutoDocument[T, PT] {
 	r.configure = append(r.configure, fn)

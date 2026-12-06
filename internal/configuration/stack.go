@@ -179,8 +179,12 @@ func (s stacked) Name() string       { return s.addOn.Name() }
 func (s stacked) APIVersion() string { return s.addOn.APIVersion() }
 
 func (s stacked) Register(reg *v1.FactoryRegistry) {
-	s.base.Register(reg)
-	s.addOn.Register(reg)
+	s.registerLayers(reg, s.base.Register, s.addOn.Register)
+}
+
+func (s stacked) registerLayers(reg *v1.FactoryRegistry, base, addOn func(*v1.FactoryRegistry)) {
+	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerBase, Name: s.base.Name()}, base)
+	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerAddOn, Name: s.addOn.Name()}, addOn)
 }
 
 func (s stacked) RouteContracts() []spec.Bundle {
@@ -226,8 +230,7 @@ func (s stacked) Server(ctx context.Context, env ServerEnv) (Server, error) {
 	}
 	merged := Server{
 		Register: func(reg *v1.FactoryRegistry) {
-			baseRegister(reg)
-			addOnRegister(reg)
+			s.registerLayers(reg, baseRegister, addOnRegister)
 		},
 		AccessScopes:               base.AccessScopes,
 		PostingModules:             append(append(base.PostingModules[:0:0], base.PostingModules...), addOn.PostingModules...),

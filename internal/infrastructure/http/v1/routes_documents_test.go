@@ -52,6 +52,25 @@ func TestDocumentRoutesBuildTheDefaultEngine(t *testing.T) {
 	}
 }
 
+func TestDocumentRoutesInstallRegistryBeforePostingModules(t *testing.T) {
+	reg := NewFactoryRegistry()
+	registration := &documentDepsProbe{definitionDocument: definitionDocument{entity.Definition{
+		Kind: entity.DocumentKind, Key: "posting_probe", Name: "PostingProbe", Route: "posting-probes", Table: "doc_posting_probes",
+	}}}
+	reg.RegisterDocument(registration)
+	info := newRegistrationInformation("route_info")
+	reg.RegisterInformation(info)
+	moduleProvider := &movementProviderProbe{name: "module"}
+	cfg := RouterConfig{PostingModules: []posting.Module{documentPostingModule(func(engine *posting.Engine) []entity.MovementProvider {
+		require.PanicsWithValue(t, "posting registers are already installed from a registry", func() {
+			InstallRegisters(engine, NewFactoryRegistry())
+		})
+		return []entity.MovementProvider{moduleProvider}
+	})}}
+	registerDocumentRoutes(gin.New().Group("/"), cfg, reg, metadata.NewRegistry(), nil)
+	require.Equal(t, []entity.MovementProvider{moduleProvider, info}, registration.deps.MovementProviders)
+}
+
 type documentDepsProbe struct {
 	definitionDocument
 	deps DocumentDeps

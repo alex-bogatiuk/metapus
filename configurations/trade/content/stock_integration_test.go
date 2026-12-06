@@ -27,11 +27,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/document_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/information"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
@@ -81,14 +81,7 @@ func newStockFixture(t *testing.T) *stockFixture {
 
 func installTradePosting(t *testing.T, ctx context.Context, reg *registry.Registry, engine *posting.Engine) []entity.MovementProvider {
 	t.Helper()
-	for _, r := range reg.AccumulationRegisters() {
-		r.Bind(registers.NewAccumulationStore())
-	}
-	for _, r := range reg.InformationRegisters() {
-		r.Bind(registers.NewInformationStore())
-	}
-	providers := accumulation.Install(engine, reg.AccumulationRegisters()...)
-	providers = append(providers, information.Install(engine, reg.InformationRegisters()...)...)
+	providers := v1.InstallRegisters(engine, reg)
 	server, err := content.Trade().Server(ctx, configuration.ServerEnv{})
 	require.NoError(t, err)
 	for _, module := range server.PostingModules {

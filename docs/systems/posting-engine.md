@@ -15,9 +15,9 @@
 
 Регистр, которому хватает измерений, ресурсов и остатков, объявляется без visitor, recorder и репозитория ([`internal/domain/registers/accumulation`](../../internal/domain/registers/accumulation/schema.go)). Конфигурация описывает структуру движения: она встраивает `entity.MovementBase`, а поля помечены `register:"dimension"` (`id.ID` со ссылкой `meta:"ref:…"` или строка) и `register:"resource"` (`types.Quantity` или `types.MinorUnits` с `currency=<колонка валюты>`). `accumulation.New[M](Definition{Key, Label, Table, Kind})` проверяет описание при старте, `Registry.RegisterAccumulation` привязывает регистр к хранилищу PostgreSQL. Документ реализует `accumulation.Source`: `RegisterMovements(ctx, out)` вызывает `Receipt`, `Expense` или `Turnover` регистра.
 
-- Один `accumulation.Visitor` собирает движения всех декларативных регистров документа и раскладывает их по ключам в `MovementSet.Extensions`. Регистратор, версию `PostedVersion+1` и период (дату документа, если движение не задало свой) заполняет платформа.
+- Один `accumulation.Visitor` собирает движения всех декларативных регистров документа и раскладывает их по ключам в `MovementSet.Extensions`. После модели документа тот же visitor вызывает источники надстройки и на каждой записи проверяет владельца регистра. Платформа заполняет регистратор, версию `PostedVersion+1` для движений накопления и период (дату документа, если движение не задало свой).
 - Каждый регистр — свой `RegisterRecorder` и `MovementProvider`. Перепроведение удаляет движения прежних версий, остатки ведут общие statement-триггеры `sys_accumulation_balances` (платформенная миграция `00005`); UPDATE движений запрещён.
-- Сервер подключает зарегистрированные регистры к своему движку сам (`routes_documents.go`). Движок воркера или теста подключает их через `accumulation.Install`.
+- Сервер подключает регистры собранного реестра через `InstallRegisters` (`routes_documents.go`). Та же функция доступна воркерам и тестам в `pkg/sdk/http/v1`. Для движка без реестра остаются `accumulation.Install` и `information.Install`, которые используют общий visitor.
 - Миграция тенанта сверяет таблицы регистра с объявлением (`migration.CheckAccumulationRegisters`): колонки, типы, NOT NULL, первичный ключ остатков и триггеры. При расхождении она останавливается и показывает ожидаемый SQL (`migration.AccumulationDDL`).
 - Запросы: `Balances` (текущие из таблицы остатков), `BalancesAt` (сумма движений до момента), `Turnovers` (изменение за полуинтервал периода), фильтр — по колонкам измерений.
 
@@ -25,8 +25,8 @@
 
 `Definition.NonNegative: true` запрещает проведению, перепроведению и отмене проведения уводить ресурс регистра остатков ниже нуля ([`control.go`](../../internal/domain/registers/accumulation/control.go)).
 
-- `accumulation.Install` добавляет в движок один контролёр всех декларативных регистров — `RegisterRecorder`, который реализует `posting.PostingController`. Движок вызывает `BeginControl` в транзакции после блокировок ресурсов и до сторно, а возвращённую проверку — после записи всех регистров (при отмене проведения — после удаления движений).
-- `BeginControl` находит комбинации измерений, которые документ двигал (суммы его текущих движений) и будет двигать (повторный вызов чистого `RegisterMovements`), и берёт на каждую `pg_advisory_xact_lock`. Ключи всех регистров сортируются вместе, поэтому два проведения не ждут друг друга по кругу. Блокируются комбинации всех регистров остатков, а не только контролируемых: строки остатков потом пишут триггеры, и порядок их блокировок тоже должен быть общим.
+- Установка регистров добавляет в движок один контролёр декларативных регистров накопления — `RegisterRecorder`, который реализует `posting.PostingController`. Движок вызывает `BeginControl` в транзакции после блокировок ресурсов и до сторно, а возвращённую проверку — после записи всех регистров (при отмене проведения — после удаления движений).
+- `BeginControl` находит комбинации измерений, которые документ двигал (суммы его текущих движений) и будет двигать (тот же набор, который затем записывают recorder), и берёт на каждую `pg_advisory_xact_lock`. Ключи всех регистров сортируются вместе, поэтому два проведения не ждут друг друга по кругу. Блокируются комбинации всех регистров остатков, а не только контролируемых: строки остатков потом пишут триггеры, и порядок их блокировок тоже должен быть общим.
 - Проверка читает остатки этих комбинаций и отказывает, если ресурс ниже нуля **и** документ его уменьшил (новое движение меньше прежнего). Приход в уже отрицательный остаток проходит.
 - Ошибка — `apperror` с кодом `INSUFFICIENT_BALANCE` (422), сообщением «Недостаточно остатка: «Запасы на складах», Склад «Основной», Номенклатура «Масло 5W-30»: Количество — в наличии 3, требуется 5, не хватает 2» и деталью `shortages` (`[]accumulation.Shortage`). Ссылки называет `RefResolver` платформы с правами пользователя (`Register.BindNames`, сервер привязывает его сам); без него в сообщении ID. Суммы показываются в единицах валюты, если валюта — измерение регистра.
 - Количества в сообщении — то, что пользователю нужно, чтобы исправить документ, поэтому правило «без балансов в ответе клиенту» здесь сознательно не применяется. Регистр с остатками, которые пользователю видеть нельзя, не должен быть `NonNegative` с этим сообщением.
@@ -47,7 +47,7 @@
 | Запросы | `SliceLast(at, filter)` — срез последних на момент, `Records(filter, from, to)`, `RecordsOf(recorder)` |
 | Таблица | одна, `Table`: период, регистратор (для `Recorder`), измерения, ресурсы, первичный ключ — период и измерения. SQL печатает `migration.InformationDDL`, миграция тенанта сверяет таблицу с объявлением (`CheckInformationRegisters`) |
 
-Записи `Recorder`-регистров собирает тот же visitor, что и движения регистров накопления (`accumulation.Collect`), поэтому один `RegisterMovements` документа заполняет регистры обоих видов. Сервер подключает их сам, движок воркера или теста — через `information.Install`.
+Записи `Recorder`-регистров собирает тот же visitor, что и движения регистров накопления (`accumulation.Collect`). Источники документа и надстройки заполняют регистры обоих видов за один сбор.
 
 Пока нет: экранов списка и правки записей независимого регистра (его пишет код), ресурсов-дат и чисел без единиц.
 
@@ -55,8 +55,8 @@
 
 1. `CanPost` и before-post hooks выполняются перед локальным `RunInTransaction`; вызывающий service уже может держать внешнюю транзакцию. В before hooks нельзя помещать внешние side effects, которые невозможно откатить.
 2. Engine получает `tx.Manager` из context, открывает/переиспользует транзакцию и берёт document advisory lock.
-3. `PostingResourceLocker` recorders выполняется до evidence validators и reversal. CryptoBalanceRecorder через storage port блокирует объединение исходных и новых wallets; PostgreSQL adapter берёт все owner/network AML scopes по merchant/network/token, затем catalog wallets по ID. Source generators вызываются для планирования ресурсов без записи и должны быть чистыми. После этого `ValidateInTransaction` проверяет durable evidence.
-4. При repost вызываются `ReverseMovements` всех recorders; visitors собирают новый набор.
+3. `PostingResourceLocker` recorders выполняется до evidence validators и reversal. CryptoBalanceRecorder через storage port блокирует объединение исходных и новых wallets; PostgreSQL adapter берёт все owner/network AML scopes по merchant/network/token, затем catalog wallets по ID. Source generators вызываются для планирования ресурсов без записи и должны быть чистыми. Декларативный visitor собирает движения с датой документа, контролёр по этому набору блокирует комбинации остатков. После этого `ValidateInTransaction` проверяет durable evidence.
+4. При repost вызываются `ReverseMovements` всех recorders. Остальные visitors дополняют собранный декларативный набор.
 5. `PrepareMovementsInTransaction` получает собранный `MovementSet` до проверки и записи recorders. CryptoPayment recognition выделяет physical line ID в общем slice, связывает его с registry и сохраняет snapshot/outbox в этой же транзакции. Ошибка откатывает также предшествующее сторно.
 6. `PostingValidator.ValidateBeforePost` проверяет balance constraints. Crypto register repositories сортируют ключи и берут resource locks; crypto balance — wallet/token, merchant balance — merchant/token.
 7. Recorders сохраняют движения; `MarkPosted` увеличивает posted version, callback repository сохраняет документ. Ошибка откатывает всю операцию.

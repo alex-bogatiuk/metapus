@@ -4,7 +4,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
-	"github.com/alex-bogatiuk/metapus/internal/platformcontent"
 )
 
 // HTTPContractBundles returns every wire contract of the assembled
@@ -24,9 +23,9 @@ func HTTPContractBundles(cfg Configuration, extensions ...func(*v1.FactoryRegist
 func PlatformHTTPContractBundles(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) []spec.Bundle {
 	cfg = assembled(cfg)
 	reg := v1.NewFactoryRegistry()
-	platformcontent.Register(reg, platformcontent.Integrations{Catalog: IntegrationCatalog(cfg), PoolConsumers: cfg.PoolConsumers()})
+	registerPlatform(cfg, reg)
 	for _, register := range extensions {
-		register(reg)
+		v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerExtensions}, register)
 	}
 	return []spec.Bundle{reg.HTTPContracts()}
 }
@@ -36,14 +35,14 @@ func PlatformHTTPContractBundles(cfg Configuration, extensions ...func(*v1.Facto
 // configuration's frontend files.
 func OwnHTTPContractBundles(cfg Configuration) []spec.Bundle {
 	reg := v1.NewFactoryRegistry()
-	cfg.Register(reg)
-	var baseRoutes []spec.RouteContract
 	if addOn, ok := cfg.(AddOn); ok {
-		base := v1.NewFactoryRegistry()
-		addOn.Base().Register(base)
-		baseRoutes = base.HTTPContracts().Routes
+		registerPlatform(cfg, reg)
+		registerBase(addOn.Base(), reg)
+		own := v1.AddOnHTTPContracts(reg, v1.RegistrationLayer{Kind: v1.LayerAddOn, Name: cfg.Name()}, cfg.Register)
+		return append([]spec.Bundle{own}, cfg.RouteContracts()...)
 	}
-	return append([]spec.Bundle{reg.HTTPContractsWithBase(baseRoutes)}, cfg.RouteContracts()...)
+	registerBase(cfg, reg)
+	return append([]spec.Bundle{reg.HTTPContracts()}, cfg.RouteContracts()...)
 }
 
 // HTTPArtifact is one generated frontend file, by its repository path.

@@ -50,7 +50,7 @@ type Declared interface {
 	BindNames(names domain.RefResolver)
 	posting.RegisterRecorder
 	entity.MovementProvider
-	planControl(ctx context.Context, doc posting.Postable, unposting bool) (*controlPlan, error)
+	planControl(ctx context.Context, doc posting.Postable, set *posting.MovementSet) (*controlPlan, error)
 }
 
 // Register is an accumulation register whose movements have type M.

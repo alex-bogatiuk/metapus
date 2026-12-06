@@ -4,7 +4,6 @@
 // parts by the VIN and finds the customer's orders by it.
 //
 // The VIN is stored as a string until the vehicle catalog is introduced.
-// The order's movements stay the base's.
 package customer_order_automotive
 
 import (

@@ -26,6 +26,9 @@ type Definition struct {
 	// MovementSources maps movement column keys to the source document
 	// fields that disclose them (see platform.MovementSourceProvider).
 	MovementSources map[string][]string
+	// AddOnMovementSources selects column dependencies by register key. An
+	// empty entry hides all columns of that register under a document policy.
+	AddOnMovementSources map[string]map[string][]string
 }
 type Registry interface {
 	Definition(string) (Definition, bool)

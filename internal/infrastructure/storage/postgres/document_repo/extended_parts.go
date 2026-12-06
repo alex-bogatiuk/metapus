@@ -26,6 +26,22 @@ func (p *ExtendedParts[T]) LoadParts(ctx context.Context, doc T) error {
 	if err := p.inner.LoadParts(ctx, doc); err != nil {
 		return err
 	}
+	return p.loadLineExtensions(ctx, doc)
+}
+
+func (p *ExtendedParts[T]) RestoreMissingParts(ctx context.Context, doc T) error {
+	if restorer, ok := p.inner.(domain.DocumentPartsRestorer[T]); ok {
+		if err := restorer.RestoreMissingParts(ctx, doc); err != nil {
+			return err
+		}
+	}
+	if !entity.LineExtensionValues(any(doc).(entity.Extensible), p.model, false).IsNil() {
+		return nil
+	}
+	return p.loadLineExtensions(ctx, doc)
+}
+
+func (p *ExtendedParts[T]) loadLineExtensions(ctx context.Context, doc T) error {
 	rows, err := p.table.Load(ctx, doc.GetID())
 	if err != nil {
 		return err
