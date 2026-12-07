@@ -1,0 +1,2 @@
+-run ^(TestLinePricePoint.*|TestOrderLinesTakeThePriceList|TestContractPriceTypeFillsANewOrder)$ ./configurations/trade/content/
+-run ^(TestAnAutomotiveTenantHoldsItsBase)$ ./configurations/automotive/content/

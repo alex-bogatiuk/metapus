@@ -1,0 +1,96 @@
+{
+  "objections": [
+    {
+      "category": "correctness",
+      "evidence": "spec.md:79; internal/infrastructure/http/v1/auto_part_extension.go:128-137 (ReadLine принимает doc PT); internal/infrastructure/http/v1/auto_extension.go:444-451 (Read принимает item PT); internal/domain/header_document_service.go:199,218,221,304; internal/infrastructure/http/v1/auto_registration.go:258-263; docs/automotive/architecture.md:98-103,131",
+      "id": "N1",
+      "objection": "spec.md:79 утверждает, что по LineID надстройка сможет читать реквизиты строки через ReadLine, хотя документ в Query не передаётся. Это невозможно: PartExtension.ReadLine(doc, lineID) и Extension.Read(doc) требуют сам экземпляр документа PT (читают in-memory слот entity.Extensible), а в БД строк расширений на момент FillPrices ещё нет (RunBeforeCreate/RunBeforeUpdate идут до Repo.Create/Update и saveParts; при PUT в БД лежит старая версия). Кроме того, в AutoDocument.Build хуки базы (r.configure) выполняются раньше installExtensions и installPartExtensions — даже при наличии doc к моменту FillPrices ещё не восстановлены скрытые FLS-поля расширений, не выполнена их Validate и не посчитаны OnWrite/OnWriteLine (например, normalized_article, vin). В automotive реквизиты надстройки понадобятся для «Стоимости нормо-часа» (вид ремонта, цех, класс авторабот в шапке заказ-наряда) и для источника обеспечения/предложения поставщика в строке.",
+      "proposal": "Выбрать один из двух честных вариантов: (A, минимум для среза 018) убрать обещание про ReadLine из spec.md:79 и явно зафиксировать, что LineID — только ключ сопоставления строк (в т.ч. при дублях ItemID), а реквизиты расширений документа в LinePricer пока недоступны; либо (B, системно) добавить в Query поле Document entity.Extensible (read-only по контракту, без импорта моделей документов в domain/pricing) и выровнять/задокументировать порядок хуков так, чтобы FLS-восстановление, Validate и OnWrite/OnWriteLine расширений выполнялись до FillPrices.",
+      "severity": "blocker",
+      "topic": "Невозможность вызвать ReadLine без документа в Query и порядок хуков расширений"
+    },
+    {
+      "category": "correctness",
+      "evidence": "spec.md:46-47,78; internal/configuration/configurationtest/check.go:35-39,76; internal/configuration/configuration.go:112-127; internal/infrastructure/http/v1/auto_registration.go:258; internal/infrastructure/http/v1/routes_documents.go:95; Go stdlib sync.Once.Do (помечает Once выполненным при панике)",
+      "id": "N2",
+      "objection": "Противоречие с обещанием fail-fast при сборке (spec.md:47): sdktest.Check вызывает только Compose (без Build), а сервер в Configure ставит ленивый адаптер pointPricer{prices}, вызывающий Get() на каждом запросе. Поэтому wrap, вернувший nil или паникующий при сборке, пройдёт sdktest.Check и старт сервера и уронит первый продакшн-POST заказа. Дополнительно: (1) если wrap паникует внутри sync.Once.Do, Go помечает Once завершённым — первый Get() запаникует с ключом точки (Gin recovery вернёт 500), а второй и последующие молча вернут nil-интерфейс и упадут с голым nil pointer dereference без ключа; (2) проверка any(v) == nil пропускает typed nil-указатель (*myPricer)(nil) в интерфейсе I; (3) аргумент в spec.md:78 «Configure вызывается до ReplacePoint» неверен: .Configure(fn) лишь запоминает колбэк, а исполняется он в AutoDocument.Build (routes_documents.go:95) уже после Compose.",
+      "proposal": "Резолвить wrap(base) жадно при завершении сборки: добавить reg.ResolvePoints() (заодно запечатывающий реестр от поздних ReplacePoint) и вызывать его в конце configuration.Compose и перед Build в v1.NewRouter. Проверять nil с учётом typed nil (ptr/func/map/slice/chan через reflect). В Get() проверять resolved == nil вне sync.Once.Do (или хранить под mutex), чтобы повторный вызов после паники не возвращал голый nil. В customer_order можно вызывать prices.Get() прямо внутри колбэка Configure (в Build) без pointPricer.",
+      "severity": "major",
+      "topic": "Ленивый Get() нарушает fail-fast на старте, отравление sync.Once и typed nil"
+    },
+    {
+      "category": "domain",
+      "evidence": "spec.md:56-68,76; configurations/trade/domain/documents/customer_order/model.go:57-61; configurations/trade/domain/documents/goods_issue/model.go:42-46; docs/automotive/architecture.md:131,228-237 (§8.2); docs/trade/README.md:22 (purchases по warehouse_id); SAP SD KOMK/KOMP (BUKRS/VKORG, WERKS, KUNNR, KUNRG, PLTYP) и KZGRU (V/06); ERPNext Pricing Rule (company, warehouse, customer, optional price_list, mixed_conditions); 1С:УТ 11/ERP ЦенообразованиеСервер и СкидкиНаценкиСервер",
+      "id": "N3",
+      "objection": "В pricing.Query не попали поля, которые уже есть в CustomerOrder и GoodsIssue, и без которых порт придётся менять под ближайшие сценарии: (1) OrganizationID *id.ID — измерение регистра «Стоимость нормо-часа» (architecture.md:131); (2) WarehouseID id.ID — измерение регистра purchases (закупочная цена последнего поступления по складу/филиалу, региональная наценка); (3) PayerID *id.ID — по §8.2 договор принадлежит плательщику (EffectivePayerID(): страховая, лизинг, гарантия), передавать CustomerID + ContractID без PayerID значит отрывать договор от его контрагента; (4) PriceTypeID id.ID вместо *id.ID и пропуск вызова порта при nil не дают надстройке считать цену по договору/покупателю без вида цен (как ERPNext Pricing Rule без Price List и SAP SD без PLTYP), а смена типа поля позже сломает порт; (5) отбрасывание строк с уже заданной ценой до построения Query.Lines лишает порт общего количества по заказу — скидка по количеству («от 10 шт. по документу», SAP KZGRU / 1С «За объём продаж») не сработает, если в заказе 8 шт. уже оценены, а 4 шт. добавлены без цены.",
+      "proposal": "Добавить в Query поля OrganizationID *id.ID, WarehouseID id.ID, PayerID *id.ID (все уже есть в CustomerOrder) и сменить PriceTypeID на *id.ID, перенеся проверку nil в RegisterPrices (базовое поведение сохранится). Для объёмных скидок либо передавать в Query все строки с признаком Price types.MinorUnits / NeedsPrice bool (FillPrices по-прежнему применяет ответ только к строкам с нулевой ценой), либо явно зафиксировать в «Что не входит», что скидки на объём по всему документу потребуют передачи всех строк.",
+      "severity": "major",
+      "topic": "Неполнота pricing.Query для матрицы наценок, плательщика, нормо-часа и объёмных скидок"
+    },
+    {
+      "category": "domain",
+      "evidence": "spec.md:70-72; docs/automotive/architecture.md:154; SAP SD PRCD_ELEMENTS/KONV (rate, base, condition type); 1С:УТ/УНФ ЦенообразованиеСервер (структура Цена/Скидка/ВидЦены/ЦенаВключаетНДС); ERPNext get_item_details (price_list_rate, discount_percentage, pricing_rules, rate)",
+      "id": "N4",
+      "objection": "Вход порта сделан расширяемыми структурами (Query, Line), а выход — скалярной картой map[id.ID]types.MinorUnits. Первое же развитие ценообразования (автоматическая скидка по строке, базовая/закупочная цена для контроля маржи, признак «цена включает НДС», идентификатор сработавшей строки матрицы/правила для аудита) сломает сигнатуру интерфейса LinePricer и потребует мажорного обновления trade и переписывания всех надстроек.",
+      "proposal": "Заменить значение карты на структуру type LinePrice struct { Price types.MinorUnits } — map[id.ID]LinePrice (или struct Result). В срезе 018 в ней одно поле Price, а дальнейшие атрибуты расчёта станут минорными добавлениями без ломки интерфейса.",
+      "severity": "major",
+      "topic": "Скалярный возврат map[id.ID]types.MinorUnits ломает расширяемость LinePricer"
+    },
+    {
+      "category": "correctness",
+      "evidence": "spec.md:43-45; internal/infrastructure/http/v1/auto_added_part.go:23 (_addedPartKey); SAP Enhancement Framework SE18/SE19 (привязка реализации к определению BAdI, а не произвольной строке)",
+      "id": "N5",
+      "objection": "Спека требует уникальность строкового key в реестре, но не проверяет идентичность самого дескриптора *Point[I] в ReplacePoint (а также reg == nil и point == nil). Если надстройка создаст другую переменную NewPoint[OtherIface](\"line_prices\", \"...\"), поиск только по ключу даст либо нечитаемую панику type assertion без ключа точки, либо (при структурно совпадающем интерфейсе в Go) подмену точки без импорта переменной базы. Также не уточнён формат snake_case (допускаются ли двойные/краевые подчёркивания).",
+      "proposal": "Хранить в записи реестра сам указатель point any: в DeclarePoint запрещать дубликат point.key, а в ReplacePoint требовать entry.point == any(point) (иначе паника с point.key). Проверять reg != nil и point != nil. Для ключа переиспользовать строгое правило без двойных/краевых подчёркиваний (^[a-z][a-z0-9]*(_[a-z0-9]+)*$, как _addedPartKey в auto_added_part.go:23).",
+      "severity": "major",
+      "topic": "Отсутствие проверки идентичности *Point[I] и nil-аргументов в ReplacePoint/DeclarePoint"
+    },
+    {
+      "category": "security",
+      "evidence": "spec.md:91,100; docs/automotive/architecture.md:157; docs/systems/transactions.md:39; internal/infrastructure/storage/postgres/register_repo/information.go:86-98; configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go:37,52; configurations/trade/infrastructure/storage/postgres/settlement_parties_repo/parties.go:26,43,60; internal/domain/header_document_service.go:195,211,287,310; 1С:УТ/ERP ЦенообразованиеСервер + УстановитьПривилегированныйРежим(Истина)",
+      "id": "N6",
+      "objection": "Две опасные неточности в таблице сквозных механизмов и будущем контракте LinePricer: (1) Права (spec.md:91): «надстройка работает с правами текущего пользователя через контекст» — фактически information.Register.SliceLast и SQL через tx.Manager.GetQuerier(ctx) не проверяют права ролей и FLS. Более того, по architecture.md:157 продавцу скрывают закупочные цены, но он обязан получать расчётную розничную цену при записи заказа: буквальная проверка прав через readaccess сломает запись заказа с 403, а возврат AppError с закупочной ценой/наценкой создаст утечку (CWE-209). (2) Блокировки (spec.md:100): «не должна брать блокировки справочников вне порядка transactions.md» — к моменту FillPrices (state.go:35) транзакция уже держит строковые FOR SHARE на cat_organizations, cat_contracts (settlement_parties_repo) и cat_price_types (price_type_repo), поэтому любой вызов LockCatalog/LockCatalogShared внутри LinePricer гарантированно нарушает порядок transactions.md:39 (справочники → ключи хуков → строки) и грозит deadlock.",
+      "proposal": "Уточнить spec.md:91,100, configuration-layers.md и doc comment LinePricer: (1) расчёт цены — серверная операция (внутри БД тенанта допустимо читать скрытые от продавца закупочные цены/матрицу без readaccess, аналог привилегированного режима 1С), но возвращаемые AppError не должны содержать закупочных цен, маржи и формул (CWE-209); отметить, что checkCELPolicy видит уже заполненные цены и что при read-only FLS на goods.price строка с хранимым 0 будет дозаполнена при повторном PUT; (2) LinePricer обязан быть строго read-only без записей в БД, без внешних вызовов и без любых блокировок справочников (LockCatalog/LockCatalogShared) и FOR SHARE/FOR UPDATE, т.к. строковые FOR SHARE уже взяты до него.",
+      "severity": "major",
+      "topic": "Неточный контракт прав (CWE-209 / скрытие закупки) и блокировок (deadlock после FOR SHARE)"
+    },
+    {
+      "category": "correctness",
+      "evidence": "spec.md:76-77; configurations/trade/domain/documents/customer_order/state.go:144; configurations/trade/domain/documents/goods_issue/model.go:145; internal/core/types/decimal.go:231 (CheckedMinorUnitsFromDecimal); docs/systems/extension-api.md:84",
+      "id": "N7",
+      "objection": "spec.md:76 сохраняет формулу state.go:144 `types.MinorUnits(int64(price) * int64(line.Quantity) / types.QuantityScale)`. Во-первых, она усекает дробные копейки к нулю (для разливных масел 1.5 л × 101 коп = 151 вместо 152), расходясь с правилом платформы «половиной от нуля» (extension-api.md:84, CheckedMinorUnitsFromDecimal). Во-вторых, при больших значениях price от надстройки и масштабе QuantityScale = 10_000 умножение int64 тихо переполняется (например, 10^10 × 10^5 = 10^19 > MaxInt64) с получением отрицательной или искажённой суммы, хотя spec.md:77 специально проверяет price < 0.",
+      "proposal": "Вычислять line.Amount в FillPrices в точной десятичной арифметике (decimal / CheckedMinorUnitsFromDecimal или math/bits.Mul64) с округлением половиной от нуля и проверкой переполнения (при переполнении — apperror.NewInternal без сумм наружу).",
+      "severity": "minor",
+      "topic": "Усечение вместо округления и тихое переполнение int64 в расчёте суммы строки"
+    },
+    {
+      "category": "architecture",
+      "evidence": "spec.md:31,43; .agents/rules/GLOBAL.md §0 (запрет параметров, которые принимаются и игнорируются); SAP SE18/SE19 (реестр определений и активных реализаций BAdI)",
+      "id": "N8",
+      "objection": "NewPoint(key, label) принимает параметр label, но нигде в спецификации label не валидируется, не читается и не возвращается. Это нарушает GLOBAL.md §0 (принимаемый и игнорируемый параметр) и лишает платформенный механизм интроспекции — на внедрении и при старте сервера важно видеть, какие точки объявила база и какие из них заменены надстройкой.",
+      "proposal": "Добавить в FactoryRegistry read-only метод Points() []PointInfo (Key, Label, DeclaredBy, ReplacedBy, отсортировано по Key) и проверять непустой label в NewPoint; либо, если интроспекция не нужна в этом срезе, убрать неиспользуемый параметр label.",
+      "severity": "minor",
+      "topic": "Неиспользуемый параметр label и отсутствие интроспекции точек в FactoryRegistry"
+    },
+    {
+      "category": "tests",
+      "evidence": "spec.md:77,96,112,121-134; configurations/trade/content/stock_integration_test.go:473-518; internal/configuration/stack_test.go:212 (TestAddOnMovementSourcesAreRegisteredInEachStack)",
+      "id": "N9",
+      "objection": "Матрица критериев не покрывает ряд заявленных свойств и пограничных случаев: (1) Критерий 2: нет нулевого RegistrationLayer{}, подмены другим *Point с тем же key, двух разных *Point с одним key при DeclarePoint, nil reg/point, typed nil, повторного Get() после паники wrap; нет теста в internal/configuration/stack_test.go на Compose, Server.Register и OwnHTTPContractBundles (как в срезе 6). (2) Критерий 5: заявляет фильтрацию «в валюте запроса», но в TestOrderLinesTakeThePriceList только RUB; нет проверки двух строк с одним ItemID (обе получают цену по своему LineID, дедупликация items в SliceLast) и пустого q.Lines в RegisterPrices (частый случай, когда обёртка оценила все строки и вызвала next). (3) Критерий 6: нет двух строк с одним ItemID и разными ценами по LineID, nil pricer и проверки поведения при Quantity <= 0 (BeforeSave идёт до Validate). (4) Критерий 8: проверяет только POST черновика — нет postImmediately: true, PUT /:id (новая строка без цены), PUT /:id/repost, POST /:id/post (не вызывает точку), отката и отсутствия сумм в HTTP 500 при невалидном ответе порта (CWE-209), а также переноса цены надстройки при вводе goods_issue на основании. (5) pricing_test.go указан в таблице файлов (spec.md:112), но не привязан ни к одному критерию.",
+      "proposal": "Дополнить критерии 2, 5, 6, 8 указанными кейсами, добавить тест стека в internal/configuration/stack_test.go (Compose, stacked.Server с Server.Register, OwnHTTPContractBundles, и fail-fast при wrap -> nil) и явно связать pricing_test.go с критерием.",
+      "severity": "minor",
+      "topic": "Пробелы в матрице «критерий → тест» и непривязанный pricing_test.go"
+    },
+    {
+      "category": "docs",
+      "evidence": "spec.md:96,104-119,156; configurations/trade/content/configuration_test.go:16-17; configurations/automotive/content/configuration_test.go:19-20,23; docs/trade/README.md:51,94; configurations/trade/domain/documents/customer_order/model.go:167-181; configurations/trade/domain/documents/goods_issue/basis.go:53",
+      "id": "N10",
+      "objection": "Пропуски и неточности в §Файлы, §Документация и таблице сквозных механизмов: (1) в §Файлы не включены configurations/trade/content/configuration_test.go и configurations/automotive/content/configuration_test.go, где захардкожены версии \"5.3.0\" и \"4.0.0\" (оба теста упадут); (2) в §Документация указан поиск `grep -rn FillPrices docs`, но он даёт 0 совпадений — описание заполнения цен заказа и версии trade 4.0.0 находится в docs/trade/README.md:51,94; (3) в spec.md:96 неточно сказано «движения заказа берут цену строки» — CustomerOrder.RegisterMovements пишет только Quantity (выручку и расчёты пишет GoodsIssue из basis.go:53); в таблице отсутствуют строки «Ввод на основании», «Простое проведение POST /:id/post» и «Сборка контрактов и воркера (http-contracts, cmd/*-worker)».",
+      "proposal": "Добавить оба configuration_test.go и docs/trade/README.md в §Файлы и §Документация; исправить формулировку про движения заказа и добавить в таблицу сквозных механизмов ввод на основании, простое проведение и сборку контрактов/воркера.",
+      "severity": "minor",
+      "topic": "Пропущенные configuration_test.go, docs/trade/README.md и строки таблицы сквозных механизмов"
+    }
+  ],
+  "summary": "Выбранная архитектура верна: платформенный механизм точек в FactoryRegistry (с фасадом pkg/sdk/registry), одна обёртка func(next I) I, проверки слоёв, паника на сборке, подъём версий (trade 5.0.0, SDK 5.4.0, automotive.BaseVersion 5.0.0, automotive SDK 5.0.0) и тестовая надстройка без миграций в configurations/trade/content (migration/runner.go:133,263 поддерживает nil fs.FS без импорта automotive) хорошо ложатся на слои Metapus. Своей функции регистрации в базе недостаточно: она ушла бы в глобальную переменную (ломая параллельные тесты и два реестра в одном процессе), не имела бы доступа к неэкспортируемому RegistrationLayer для контроля LayerBase/LayerAddOn и дублировалась бы на каждой новой точке. Однако перед реализацией нужно устранить фактическое противоречие с ReadLine без документа в Query (N1), перевести wrap(base) с ленивого sync.Once на жадный резолв при сборке (N2), добавить в Query уже существующие OrganizationID/WarehouseID/PayerID и *id.ID для PriceTypeID (N3), завернуть результат карты в структуру LinePrice (N4), проверять идентичность *Point[I] (N5) и исправить контракт прав/блокировок (N6).",
+  "verdict": "agree_with_changes"
+}

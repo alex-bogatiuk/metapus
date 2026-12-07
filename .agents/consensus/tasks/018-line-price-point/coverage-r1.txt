@@ -1,0 +1,10 @@
+Изменённых строк с операторами: 154, без покрытия: 6
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+configurations/trade/domain/pricing/pricing.go  s.LinePrices  не покрыто 3 из 30 изменённых строк: 79-81
+internal/configuration/http_contracts.go  OwnHTTPContractBundles  не покрыто 1 из 2 изменённых строк: 46
+internal/infrastructure/http/v1/points.go  Point.checkRegistration  не покрыто 1 из 11 изменённых строк: 92
+internal/infrastructure/http/v1/router.go  NewRouter  не покрыто 1 из 5 изменённых строк: 135
+
+Нет в профилях покрытия (пакет не тестировался):
+  configurations/trade/content/points.go

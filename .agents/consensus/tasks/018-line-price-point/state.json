@@ -1,0 +1,11 @@
+{
+ "id": "018-line-price-point",
+ "plan_ref": "docs/automotive/architecture.md#7-этапы",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 2,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Let add-ons replace the order line price",
+ "architect": "neon"
+}

@@ -1,0 +1,71 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "5 (совпадение RegisterPrices с прежним поведением FillPrices и обработка ошибок БД)",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "configurations/trade/domain/pricing/pricing.go:78-81",
+      "fix": "Заменить logger.Warn + apperror.NewInternal(nil) на `return nil, apperror.NewInternal(fmt.Errorf(\"line_prices: read item price register: %w\", err))`, удалить импорт `pkg/sdk/logger` и добавить в `TestOrderLinesTakeThePriceList` подтест с отменённым контекстом (`errors.Is(err, context.Canceled)` и `apperror.CodeInternal`). Опыт для Lead: `go test -tags integration -run '^TestOrderLinesTakeThePriceList$' ./configurations/trade/content/`.",
+      "id": "N1",
+      "remark": "`RegisterPrices.LinePrices` логирует ошибку `item_prices.Register.SliceLast` через `logger.Warn` и возвращает `apperror.NewInternal(nil)`, теряя исходную причину (`Unwrap() == nil`). Это меняет прежнее поведение `FillPrices` (`return err`), расходится с `order_state_history.Register.SliceLast` (`configurations/trade/domain/documents/customer_order/state.go:97-99`), `price_type_repo/repo.go:43,58` и самой `FillPrices` в этом же срезе (`state.go:150-160`: `apperror.NewInternal(fmt.Errorf(...: %w, err))`). Последствия: (1) `errors.Is`/`errors.As` теряют `context.Canceled`, `context.DeadlineExceeded` и SQLSTATE (`postgres.IsConcurrencyAbort`: `40P01`/`40001`/`55P03`/`57014`, `internal/infrastructure/storage/postgres/lock_timeout.go:27-37`); (2) `middleware.ErrorHandler` (`internal/infrastructure/http/v1/middleware/error.go:35-40`) не вызывает `logger.Error` при `appErr.Err == nil`, понижая сбой БД или `statement_timeout` с `ERROR` (со stacktrace и `code: INTERNAL_ERROR`) до `WARN`; (3) это единственный в рабочем коде `trade` и `automotive` импорт `pkg/sdk/logger`; (4) строки 79–81 не покрыты тестами (`coverage-r1.txt:4`). Ошибка чтения `SliceLast` не содержит цен, наценок или формул (в фильтре только `price_type_id`, `item_id`, `period`), а `AppError.Err` имеет тег `json:\"-\"` (`internal/core/apperror/error.go:73`) и клиенту в JSON не отдаётся.",
+      "severity": "major"
+    },
+    {
+      "category": "architecture",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/http/v1/points.go:108",
+      "fix": "Заменить метод `(*FactoryRegistry).ResolvePoints()` на пакетную функцию `func ResolvePoints(reg *FactoryRegistry)` в `internal/infrastructure/http/v1/points.go` и обновить 4 внутренних вызова (`internal/configuration/configuration.go:126`, `internal/configuration/http_contracts.go:42,46`, `internal/infrastructure/http/v1/router.go:137`) и `points_test.go`. Проверить `go test -short ./internal/infrastructure/http/v1 ./internal/configuration ./internal/architecture`.",
+      "id": "N2",
+      "remark": "`ResolvePoints` объявлен экспортируемым методом `(*FactoryRegistry).ResolvePoints()`, а не пакетной функцией `v1.ResolvePoints(reg)` — в отличие от остальных сборочных функций (`RegisterInLayer`, `AddOnHTTPContracts` в `internal/infrastructure/http/v1/factory_registry.go:78-80,286`), которые намеренно вынесены за пределы набора методов `*FactoryRegistry`. Поскольку `pkg/sdk/registry.Registry` (`pkg/sdk/registry/registry.go:23`) и `pkg/sdk/http/v1.FactoryRegistry` (`pkg/sdk/http/v1/v1.go:84`) — type alias на `v1.FactoryRegistry`, метод `ResolvePoints()` автоматически попал в публичный SDK 5.4.0 без записи в `docs/sdk/CHANGELOG.md` и `docs/sdk/README.md`. Базовая конфигурация может вызвать `reg.ResolvePoints()` внутри своего `Register`, преждевременно закрыв реестр для `ReplacePoint` надстройки; после первого production-релиза удалить утекший метод можно будет только мажорной версией SDK. (Повторная оговорка: `spec.md:49` прямо задавал сигнатуру `(*FactoryRegistry).ResolvePoints()`, а `TestSDKIsAFacade` не отслеживает экспортируемые методы, унаследованные через type alias.)",
+      "severity": "minor"
+    },
+    {
+      "category": "correctness",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/http/v1/points.go:108-116",
+      "fix": "Обходить точки в отсортированном порядке ключей (`slices.Sorted(maps.Keys(r.points))`), переводить `d.resolved = true` вторым проходом после успешного вызова всех `wrap` (чтобы ни одна обёртка не могла прочитать соседнюю точку во время разрешения) и разделять `pointsClosed` (защита от реентрантных `DeclarePoint`/`ReplacePoint`) и `pointsResolved` (идемпотентность только после успешного разрешения; при повторном вызове после паники — явная паника с ключом).",
+      "id": "N3",
+      "remark": "В `ResolvePoints` две граничные слабости, которые проявятся при ≥2 точках (следующий срез 019 добавляет точку поиска номенклатуры): (1) `for _, entry := range r.points` обходит Go-map в случайном порядке — при ошибке в двух обёртках сообщение на старте недетерминировано, а если обёртка по ошибке вызовет `Get()` другой точки, сборка будет случайно проходить или падать в зависимости от seed хеша (в SAP Enhancement Framework SE18/SE19 детерминированный порядок активации исключает подобные плавающие падения); (2) `r.pointsClosed = true` ставится до цикла, поэтому после перехваченной паники `wrap` повторный вызов `ResolvePoints()` молча возвращает управление, оставляя неисправную и необходённые точки неразрешёнными (`Get()` при этом безопасно паникует, `nil` не возвращает).",
+      "severity": "minor"
+    },
+    {
+      "category": "correctness",
+      "cause": "spec_gap",
+      "file": "configurations/trade/domain/documents/customer_order/state.go:127-135",
+      "fix": "Перед `byID[line.LineID] = line` проверять `if _, dup := byID[line.LineID]; dup { return apperror.NewInternal(fmt.Errorf(\"line_prices: duplicate line %s\", line.LineID)) }` и добавить подтест в `TestFillPricesAsksThePricer`.",
+      "id": "N4",
+      "remark": "`FillPrices` не проверяет уникальность ненулевого `line.LineID` в `order.Goods`. Через HTTP дубликаты исключены (`autoPart.apply` в `internal/infrastructure/http/v1/auto_dto.go:476-483` удаляет использованный `candidate` из `known`), но при прямом вызове из Go (тесты, сервисы надстройки, копирование `GoodsLine` без обнуления `LineID`) `byID[line.LineID] = line` тихо перезаписывает раннюю строку: в `query.Lines` уходят две строки с одним `LineID`, первая неоценённая строка остаётся с ценой 0 либо маскируется оценённой.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "4, 7 (проверка ответа до применения, разрешение в NewRouter и серверной сборке)",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "configurations/trade/domain/documents/customer_order/state_test.go:115-137",
+      "fix": "В ошибочных подтестах `TestFillPricesAsksThePricer` добавить вторую неоценённую строку и вернуть для неё валидную цену вместе с ошибочной записью; в `internal/infrastructure/http/v1/points_test.go` добавить проверку нулевого дескриптора `&Point[fmt.Stringer]{}` и тест на разрешение точек в `v1.NewRouter` без `Compose`; в `internal/configuration/stack_test.go` (`TestStackResolvesReplacementPoints`) добавить сборку с `WithRegister(..., server.Register)` и вызов `OwnHTTPContractBundles(base)`.",
+      "id": "N5",
+      "remark": "Буквальные условия критериев 1–10 доказаны, но остаются четыре небольших пробела в тестах: (1) в ошибочных подтестах `TestFillPricesAsksThePricer` (`state_test.go:119-121`) порт возвращает карту из одного элемента — удаление буфера `calculated` (`state.go:145-166`) и запись в `order.Goods` в первом цикле не сломают ни один тест, атомарность применения не доказана; (2) нет теста, что `v1.NewRouter` (`router.go:137`) действительно вызывает `ResolvePoints` для реестра, собранного без `Compose` (`spec.md:49`); (3) `TestStackResolvesReplacementPoints` (`internal/configuration/stack_test.go:101-125`) не проверяет путь старта сервера с `Server.Register` (`Compose(WithRegister(MustAssemble(shop), server.Register))`, как в `internal/bootstrap/server/server.go:214-215` и `stack_test.go:256-261`) и ветку `OwnHTTPContractBundles(base)` (`internal/configuration/http_contracts.go:46`, `coverage-r1.txt:5`); (4) в `points_test.go` не покрыт нулевой дескриптор `&Point[fmt.Stringer]{}` (`internal/infrastructure/http/v1/points.go:92`, `coverage-r1.txt:6`).",
+      "severity": "minor"
+    },
+    {
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "configurations/automotive/content/configuration.go:45",
+      "fix": "Обновить комментарий на строке 45 до `5.0` (или `5.0.0`).",
+      "id": "N6",
+      "remark": "Прямо над изменённой строкой 46 (`func (automotive) BaseVersion() string { return \"5.0.0\" }`) остался устаревший комментарий `// BaseVersion: the add-on is built for «Торговля и сервис» 4.0.`.",
+      "severity": "nit"
+    },
+    {
+      "category": "docs",
+      "cause": "spec_gap",
+      "file": "docs/automotive/README.md:17",
+      "fix": "Обновить `docs/automotive/README.md:17,19` (отразить появление механизма точек замены и версию `trade` `5.0.0`) и уточнить в `docs/systems/configuration-layers.md:173`, что реализация не включает цены, наценки и формулы в возвращаемые ошибки.",
+      "id": "N7",
+      "remark": "В `docs/automotive/README.md` (не был указан в `spec.md` §Документация) устарели две строки: строка 17 («Следующий механизм этапа B для «Автобизнеса» — объявленные точки замены поведения базы») и строка 19 («База — `trade` версии 4.0.0 (`BaseVersion`)»). Кроме того, в `docs/systems/configuration-layers.md:173` фраза «Цены, наценки и формулы в возвращаемых ошибках скрыты» звучит так, будто их фильтрует платформа, хотя `FillPrices` (`state.go:138`) возвращает ошибку порта как есть и обязанность не помещать чувствительные значения в `AppError.Message`/`Details` лежит на реализации точки.",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Реализация среза 018 чистая, соблюдает слои Metapus и закрывает все 10 критериев приёмки (`TestReplacementPointWrapsTheBase`, `TestReplacementPointRejectsMisuse`, `TestStackResolvesReplacementPoints`, `TestOrderLinesTakeThePriceList`, `TestFillPricesAsksThePricer`, `TestLineAmount`, `TestLinePricePointReplacedByAddOn`, `TestAnAutomotiveTenantHoldsItsBase`, `configuration_test.go`, `sdk_test.go`). Все пути сборки, вызывающие `Build` (`server`, `worker`, `tenant create/migrate`, `http-contracts`, `sdktest.Check`, `sdktest.NewRouter`), разрешают точки до обращения к `Get()` (`seed` реестр не собирает). Математика `LineAmount` (`decimal.DivRound(QuantityScale, 0)` + `BigInt().IsInt64()`), защитное копирование `*id.ID` в `FillPrices`, проверка типизированного `nil` и двухпроходное применение ответа корректны; отсутствие `configurations/trade/content/points.go` в `coverage-r1.txt` ожидаемо (в файле только объявление `var`). Вердикт `rework` из-за одного `major`-замечания N1: `RegisterPrices.LinePrices` глотает ошибку БД через `apperror.NewInternal(nil)` (теряет `context.Canceled`/`IsConcurrencyAbort`, понижает сбой БД в `ErrorHandler` с `ERROR` до `WARN`, добавляет единственный в рабочем коде `trade` импорт `pkg/sdk/logger` и не покрыт тестом). Дополнительно отмечены 4 `minor` (N2 — утечка метода `ResolvePoints` в `pkg/sdk/registry.Registry`; N3 — случайный порядок обхода `map` и молчаливый повтор после паники; N4 — перезапись `byID` при дубле `LineID` в Go-вызове; N5 — тест атомарности, `NewRouter` без `Compose`, `Server.Register`, непокрытые ветки `coverage-r1.txt`) и 2 `nit` по документации (N6, N7).",
+  "verdict": "rework"
+}

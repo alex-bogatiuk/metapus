@@ -1,0 +1,6 @@
+2026-12-07T13:24:18.682786Z ERROR codex_core::tools::router: error=apply_patch verification failed: Failed to find expected lines in /Users/alexandrbogatiuk/GolandProjects/metapus/internal/configuration/stack_test.go:
+	"log"
+2026-12-07T13:28:14.045860Z ERROR codex_core::tools::router: error=apply_patch verification failed: Failed to find expected lines in /Users/alexandrbogatiuk/GolandProjects/metapus/docs/sdk/CHANGELOG.md:
+Каждый изменение
+.agents/consensus/tasks/018-line-price-point/sol-r1.md
+exit 0

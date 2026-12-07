@@ -1,0 +1,612 @@
+diff --git a/configurations/automotive/content/configuration.go b/configurations/automotive/content/configuration.go
+index baafc64a..4c25d9f9 100644
+--- a/configurations/automotive/content/configuration.go
++++ b/configurations/automotive/content/configuration.go
+@@ -42,7 +42,7 @@ func (automotive) APIVersion() string { return "5.0.0" }
+ 
+ func (automotive) Base() configuration.Configuration { return trade.Trade() }
+ 
+-// BaseVersion: the add-on is built for «Торговля и сервис» 4.0.
++// BaseVersion: the add-on is built for «Торговля и сервис» 5.0.
+ func (automotive) BaseVersion() string { return "5.0.0" }
+ 
+ func (automotive) Register(reg *registry.Registry) { register(reg) }
+diff --git a/configurations/trade/content/stock_integration_test.go b/configurations/trade/content/stock_integration_test.go
+index 4d368f56..613565f2 100644
+--- a/configurations/trade/content/stock_integration_test.go
++++ b/configurations/trade/content/stock_integration_test.go
+@@ -542,6 +542,19 @@ func TestOrderLinesTakeThePriceList(t *testing.T) {
+ 		require.NoError(t, err)
+ 		require.Empty(t, result)
+ 	})
++	t.Run("canceled register read keeps the cause", func(t *testing.T) {
++		ctx, cancel := context.WithCancel(f.ctx)
++		cancel()
++		result, err := pricer.LinePrices(ctx, pricing.Query{
++			Date: orderDate, PriceTypeID: &wholesale, CurrencyID: f.currency,
++			Lines: []pricing.Line{{LineID: id.New(), ItemID: f.oil, Quantity: pieces(1)}},
++		})
++		require.ErrorIs(t, err, context.Canceled)
++		var internal *apperror.AppError
++		require.ErrorAs(t, err, &internal)
++		require.Equal(t, apperror.CodeInternal, internal.Code)
++		require.Empty(t, result)
++	})
+ 
+ 	wholesaleSetting.Prices[0].Price = 97000
+ 	require.NoError(t, f.post(wholesaleSetting))
+diff --git a/configurations/trade/domain/documents/customer_order/state.go b/configurations/trade/domain/documents/customer_order/state.go
+index af4883d9..0ecadf96 100644
+--- a/configurations/trade/domain/documents/customer_order/state.go
++++ b/configurations/trade/domain/documents/customer_order/state.go
+@@ -127,11 +127,18 @@ func FillPrices(ctx context.Context, pricer pricing.LinePricer, order *CustomerO
+ 	byID := make(map[id.ID]*GoodsLine, len(order.Goods))
+ 	for i := range order.Goods {
+ 		line := &order.Goods[i]
+-		if id.IsNil(line.LineID) {
+-			line.LineID = id.New()
++		lineID := line.LineID
++		if id.IsNil(lineID) {
++			lineID = id.New()
+ 		}
+-		query.Lines[i] = pricing.Line{LineID: line.LineID, ItemID: line.ItemID, Quantity: line.Quantity, Price: line.Price}
+-		byID[line.LineID] = line
++		if _, exists := byID[lineID]; exists {
++			return apperror.NewInternal(fmt.Errorf("line_prices: duplicate line %s", lineID))
++		}
++		query.Lines[i] = pricing.Line{LineID: lineID, ItemID: line.ItemID, Quantity: line.Quantity, Price: line.Price}
++		byID[lineID] = line
++	}
++	for i, line := range query.Lines {
++		order.Goods[i].LineID = line.LineID
+ 	}
+ 	prices, err := pricer.LinePrices(ctx, query)
+ 	if err != nil {
+diff --git a/configurations/trade/domain/documents/customer_order/state_test.go b/configurations/trade/domain/documents/customer_order/state_test.go
+index ea814460..6e0b9544 100644
+--- a/configurations/trade/domain/documents/customer_order/state_test.go
++++ b/configurations/trade/domain/documents/customer_order/state_test.go
+@@ -5,6 +5,7 @@ import (
+ 	"errors"
+ 	"math"
+ 	"net/http"
++	"slices"
+ 	"testing"
+ 	"time"
+ 
+@@ -98,7 +99,28 @@ func TestFillPricesAsksThePricer(t *testing.T) {
+ 		require.Zero(t, order.Goods[0].Price)
+ 	})
+ 
+-	foreign := id.New()
++	t.Run("duplicate line ID", func(t *testing.T) {
++		want := []customer_order.GoodsLine{
++			{ItemID: item, Quantity: types.Quantity(types.QuantityScale)},
++			{LineID: first, ItemID: item, Quantity: types.Quantity(types.QuantityScale)},
++			{LineID: first, ItemID: item, Price: 99, Amount: 99},
++		}
++		order := &customer_order.CustomerOrder{Goods: slices.Clone(want)}
++		calls := 0
++		pricer := linePricerFunc(func(context.Context, pricing.Query) (map[id.ID]pricing.LinePrice, error) {
++			calls++
++			return nil, nil
++		})
++		err := customer_order.FillPrices(t.Context(), pricer, order)
++		var internal *apperror.AppError
++		require.ErrorAs(t, err, &internal)
++		require.Equal(t, apperror.CodeInternal, internal.Code)
++		require.ErrorContains(t, err, "line_prices: duplicate line "+first.String())
++		require.Zero(t, calls)
++		require.Equal(t, want, order.Goods)
++	})
++
++	foreign, other := id.New(), id.New()
+ 	const manualPrice types.MinorUnits = 6512321
+ 	for _, tt := range []struct {
+ 		name      string
+@@ -115,14 +137,22 @@ func TestFillPricesAsksThePricer(t *testing.T) {
+ 		t.Run(tt.name, func(t *testing.T) {
+ 			manualLine := customer_order.GoodsLine{LineID: manual, ItemID: item, Price: manualPrice, Amount: 6512321}
+ 			unpricedLine := customer_order.GoodsLine{LineID: first, ItemID: item, Quantity: types.Quantity(2 * types.QuantityScale), Amount: 7}
+-			order := &customer_order.CustomerOrder{Goods: []customer_order.GoodsLine{unpricedLine, manualLine}}
++			otherUnpricedLine := customer_order.GoodsLine{LineID: other, ItemID: item, Quantity: types.Quantity(3 * types.QuantityScale)}
++			original := []customer_order.GoodsLine{unpricedLine, otherUnpricedLine, manualLine}
++			order := &customer_order.CustomerOrder{Goods: slices.Clone(original)}
+ 			pricer := linePricerFunc(func(context.Context, pricing.Query) (map[id.ID]pricing.LinePrice, error) {
+-				return map[id.ID]pricing.LinePrice{tt.lineID: {Price: tt.give}}, nil
++				return map[id.ID]pricing.LinePrice{other: {Price: 85}, tt.lineID: {Price: tt.give}}, nil
+ 			})
+-			err := customer_order.FillPrices(t.Context(), pricer, order)
+ 			if tt.wantError == "" {
+-				require.NoError(t, err)
+-			} else {
++				require.NoError(t, customer_order.FillPrices(t.Context(), pricer, order))
++				otherUnpricedLine.Price, otherUnpricedLine.Amount = 85, 255
++				require.Equal(t, []customer_order.GoodsLine{unpricedLine, otherUnpricedLine, manualLine}, order.Goods)
++				return
++			}
++			// Exercise varying map iteration orders so an early error cannot
++			// mask the application of a valid price before full validation.
++			for range 64 {
++				err := customer_order.FillPrices(t.Context(), pricer, order)
+ 				var internal *apperror.AppError
+ 				require.ErrorAs(t, err, &internal)
+ 				require.Equal(t, apperror.CodeInternal, internal.Code)
+@@ -132,8 +162,8 @@ func TestFillPricesAsksThePricer(t *testing.T) {
+ 				require.ErrorContains(t, err, tt.wantError)
+ 				require.NotContains(t, err.Error(), tt.give.ToDecimal(0).String())
+ 				require.NotContains(t, err.Error(), manualPrice.ToDecimal(0).String())
++				require.Equal(t, original, order.Goods)
+ 			}
+-			require.Equal(t, []customer_order.GoodsLine{unpricedLine, manualLine}, order.Goods)
+ 		})
+ 	}
+ }
+diff --git a/configurations/trade/domain/pricing/pricing.go b/configurations/trade/domain/pricing/pricing.go
+index 922a3329..e73ca9e1 100644
+--- a/configurations/trade/domain/pricing/pricing.go
++++ b/configurations/trade/domain/pricing/pricing.go
+@@ -4,6 +4,7 @@ package pricing
+ import (
+ 	"context"
+ 	"errors"
++	"fmt"
+ 	"time"
+ 
+ 	"github.com/shopspring/decimal"
+@@ -11,7 +12,6 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/information"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+ )
+@@ -48,8 +48,9 @@ type LinePrice struct {
+ // Implementations read tenant data through the document's write transaction,
+ // independently of the user's readaccess permissions. They must stay read-only,
+ // without external calls, catalog locks or SELECT FOR SHARE / FOR UPDATE.
+-// Return generic errors without prices, markups or formulas. Log details with
+-// logger.Warn. The query contains only base fields of the document and its lines.
++// Return a generic internal error with the cause wrapped using %w. Keep
++// prices, markups and formulas out of the error text. The platform logs the
++// cause. The query contains only base fields of the document and its lines.
+ type LinePricer interface {
+ 	LinePrices(ctx context.Context, q Query) (map[id.ID]LinePrice, error)
+ }
+@@ -76,8 +77,7 @@ func (RegisterPrices) LinePrices(ctx context.Context, q Query) (map[id.ID]LinePr
+ 		"item_id":       items,
+ 	})
+ 	if err != nil {
+-		logger.Warn(ctx, "line_prices: read item price register", "error", err)
+-		return nil, apperror.NewInternal(nil)
++		return nil, apperror.NewInternal(fmt.Errorf("line_prices: read item price register: %w", err))
+ 	}
+ 	byItem := make(map[id.ID]LinePrice, len(prices))
+ 	for _, price := range prices {
+diff --git a/docs/automotive/README.md b/docs/automotive/README.md
+index 54dac235..86617e78 100644
+--- a/docs/automotive/README.md
++++ b/docs/automotive/README.md
+@@ -14,9 +14,9 @@
+ - VIN хранится в верхнем регистре без пробелов и `-` и проверяется: 17 латинских букв и цифр без I, O и Q. Поиск списка заказов находит заказ по началу VIN: `xta 21074` находит `XTA210740Y1234567`.
+ - VIN пока строка, справочник автомобилей появится со ссылками в расширениях ([решение](architecture.md#86-автомобиль-в-заказе-покупателя--пока-vin-строкой)). По VIN и строкам рекомендаций проведённого заказа в работе или выполненного заказа надстройка формирует записи в регистре `car_recommendations`.
+ 
+-Следующий механизм этапа B для «Автобизнеса» — объявленные точки замены поведения базы.
++База объявляет точки замены поведения ([механизм](../systems/configuration-layers.md)); первая — расчёт цены строки заказа покупателя `trade.LinePrices`. Следующий механизм этапа B для «Автобизнеса» — остальные точки этапа 1 ([план](architecture.md#7-этапы)).
+ 
+-- База — `trade` версии 4.0.0 (`BaseVersion`). Платформа не запустит надстройку на базе другой мажорной версии или младшей минорной.
++- База — `trade` версии 5.0.0 (`BaseVersion`). Платформа не запустит надстройку на базе другой мажорной версии или младшей минорной.
+ - Надстройка импортирует только `pkg/sdk` и пакеты своей базы; база о надстройке не знает. Это проверяет `internal/architecture`.
+ - Миграции надстройки — свои, со своей историей `goose_db_version_automotive` ([`db/configuration/automotive`](../../db/configuration/automotive)).
+ 
+diff --git a/docs/systems/configuration-layers.md b/docs/systems/configuration-layers.md
+index 0a31af83..192f90ca 100644
+--- a/docs/systems/configuration-layers.md
++++ b/docs/systems/configuration-layers.md
+@@ -168,9 +168,9 @@ prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.Reg
+ 
+ Надстройка передаёт тот же дескриптор в `registry.ReplacePoint(reg, trade.LinePrices, wrap)` в своём `Register`. Функция `wrap(next pricing.LinePricer) pricing.LinePricer` получает реализацию базы. Она может вызвать `next` для получения цены из регистра или рассчитать собственную цену.
+ 
+-- Состояние точки принадлежит реестру. В конце сборки реестр один раз вызывает обёртку и закрывает регистрацию точек. Сервис базы получает готовую реализацию через `prices.Get()` в `Configure`, при построении сервиса.
++- Состояние точки принадлежит реестру. В конце сборки платформа закрывает регистрацию, затем один раз вызывает обёртки в порядке ключей. После успешного разрешения всех точек сервис базы получает готовую реализацию через `prices.Get()` в `Configure`, при построении сервиса.
+ - Реестр проверяет интерфейс и ключ в snake_case, слой объявления и замены, идентичность дескриптора, уникальность ключа и замены, порядок вызовов и наличие реализаций. Нарушение вызывает панику с ключом точки при сборке.
+-- Точка расчёта цены читает данные тенанта в транзакции записи заказа до проверки CEL. Серверный расчёт выполняется без пользовательских проверок `readaccess`. Реализация выполняет только чтение из БД, без внешних вызовов и без блокировок (`LockCatalog`, `LockCatalogShared`, `FOR SHARE`, `FOR UPDATE`). Цены, наценки и формулы в возвращаемых ошибках скрыты. Подробности пишутся в журнал через `logger.Warn`.
++- Точка расчёта цены читает данные тенанта в транзакции записи заказа до проверки CEL. Серверный расчёт выполняется без пользовательских проверок `readaccess`. Реализация выполняет только чтение из БД, без внешних вызовов и без блокировок (`LockCatalog`, `LockCatalogShared`, `FOR SHARE`, `FOR UPDATE`). Платформа ошибки реализации не фильтрует: реализация сама не кладёт цены, наценки и формулы в текст ошибки. Сбой чтения она возвращает как `apperror.NewInternal(fmt.Errorf("line_prices: …: %w", err))` — клиент получает общее сообщение, причина с `errors.Is` (отмена контекста, SQLSTATE) остаётся в цепочке и попадает в журнал платформы.
+ - Запрос содержит базовые реквизиты шапки и все строки. `LineID` связывает ответ со строкой. Ответ содержит цены только для строк с нулевой ценой. Реквизиты надстройки на документе недоступны точке, поскольку проверяются и заполняются более поздними хуками. Данные надстройки на номенклатуре можно прочитать по `ItemID`.
+ 
+ ## Файловая карта
+diff --git a/internal/configuration/configuration.go b/internal/configuration/configuration.go
+index 60df52a0..822da503 100644
+--- a/internal/configuration/configuration.go
++++ b/internal/configuration/configuration.go
+@@ -123,7 +123,7 @@ func Compose(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) *v1.Fac
+ 	for _, register := range extensions {
+ 		v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerExtensions}, register)
+ 	}
+-	reg.ResolvePoints()
++	v1.ResolvePoints(reg)
+ 	return reg
+ }
+ 
+diff --git a/internal/configuration/http_contracts.go b/internal/configuration/http_contracts.go
+index 19a69c79..8bf45a98 100644
+--- a/internal/configuration/http_contracts.go
++++ b/internal/configuration/http_contracts.go
+@@ -39,11 +39,11 @@ func OwnHTTPContractBundles(cfg Configuration) []spec.Bundle {
+ 		registerPlatform(cfg, reg)
+ 		registerBase(addOn.Base(), reg)
+ 		own := v1.AddOnHTTPContracts(reg, v1.RegistrationLayer{Kind: v1.LayerAddOn, Name: cfg.Name()}, cfg.Register)
+-		reg.ResolvePoints()
++		v1.ResolvePoints(reg)
+ 		return append([]spec.Bundle{own}, cfg.RouteContracts()...)
+ 	}
+ 	registerBase(cfg, reg)
+-	reg.ResolvePoints()
++	v1.ResolvePoints(reg)
+ 	return append([]spec.Bundle{reg.HTTPContracts()}, cfg.RouteContracts()...)
+ }
+ 
+diff --git a/internal/configuration/stack_test.go b/internal/configuration/stack_test.go
+index e6d06979..fd11d38d 100644
+--- a/internal/configuration/stack_test.go
++++ b/internal/configuration/stack_test.go
+@@ -23,13 +23,14 @@ import (
+ // own name, migrations, version and registration log.
+ type layer struct {
+ 	configuration.Configuration
+-	name       string
+-	version    string
+-	apiVersion string
+-	migrations fs.FS
+-	log        *[]string
+-	modules    []posting.Module
+-	register   func(*v1.FactoryRegistry)
++	name           string
++	version        string
++	apiVersion     string
++	migrations     fs.FS
++	log            *[]string
++	modules        []posting.Module
++	register       func(*v1.FactoryRegistry)
++	serverRegister func(*v1.FactoryRegistry)
+ }
+ 
+ func (l layer) Name() string       { return l.name }
+@@ -43,7 +44,7 @@ func (l layer) Register(reg *v1.FactoryRegistry) {
+ 	}
+ }
+ func (l layer) Server(context.Context, configuration.ServerEnv) (configuration.Server, error) {
+-	return configuration.Server{PostingModules: l.modules}, nil
++	return configuration.Server{PostingModules: l.modules, Register: l.serverRegister}, nil
+ }
+ func (l layer) Seed(context.Context, configuration.SeedEnv) error {
+ 	*l.log = append(*l.log, "seed "+l.name)
+@@ -116,6 +117,18 @@ func TestStackResolvesReplacementPoints(t *testing.T) {
+ 	configuration.Compose(shop)
+ 	require.Equal(t, "base and add-on", declared.Get().String())
+ 
++	shop.serverRegister = func(reg *v1.FactoryRegistry) {
++		v1.ReplacePoint(reg, point, func(next fmt.Stringer) fmt.Stringer { return pointAnswer(next.String() + " at server start") })
++	}
++	app := configuration.MustAssemble(shop)
++	server, err := app.Server(t.Context(), configuration.ServerEnv{})
++	require.NoError(t, err)
++	configuration.Compose(configuration.WithRegister(app, server.Register))
++	require.Equal(t, "base at server start", declared.Get().String())
++
++	configuration.OwnHTTPContractBundles(base)
++	require.Equal(t, "base", declared.Get().String())
++
+ 	shop.register = func(reg *v1.FactoryRegistry) {
+ 		v1.ReplacePoint(reg, point, func(fmt.Stringer) fmt.Stringer { return nil })
+ 	}
+diff --git a/internal/infrastructure/http/v1/factory_registry.go b/internal/infrastructure/http/v1/factory_registry.go
+index fcf2bbcc..f07d58c1 100644
+--- a/internal/infrastructure/http/v1/factory_registry.go
++++ b/internal/infrastructure/http/v1/factory_registry.go
+@@ -57,6 +57,7 @@ type FactoryRegistry struct {
+ 	movementSources  []registeredMovementSource
+ 	points           map[string]pointRegistration
+ 	pointsClosed     bool
++	pointsResolved   bool
+ }
+ 
+ // LayerKind identifies which application layer contributes a registration.
+diff --git a/internal/infrastructure/http/v1/points.go b/internal/infrastructure/http/v1/points.go
+index fad02afa..026742e3 100644
+--- a/internal/infrastructure/http/v1/points.go
++++ b/internal/infrastructure/http/v1/points.go
+@@ -2,8 +2,10 @@ package v1
+ 
+ import (
+ 	"fmt"
++	"maps"
+ 	"reflect"
+ 	"regexp"
++	"slices"
+ )
+ 
+ var _pointKey = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
+@@ -25,7 +27,8 @@ func NewPoint[I any](key string) *Point[I] {
+ 
+ type pointRegistration interface {
+ 	descriptor() any
+-	resolve()
++	buildImplementation()
++	markResolved()
+ }
+ 
+ // DeclaredPoint holds a point's implementation in a particular registry.
+@@ -41,7 +44,7 @@ func (d *DeclaredPoint[I]) descriptor() any { return d.point }
+ // Get returns the implementation after the registry resolves its points.
+ func (d *DeclaredPoint[I]) Get() I {
+ 	if !d.resolved {
+-		panic(fmt.Sprintf("point %q: Get called before ResolvePoints", d.point.key))
++		panic(fmt.Sprintf("point %q: Get called before points were resolved", d.point.key))
+ 	}
+ 	return d.implementation
+ }
+@@ -104,18 +107,26 @@ func (p *Point[I]) checkRegistration(reg *FactoryRegistry, layer LayerKind) stri
+ }
+ 
+ // ResolvePoints closes point registration and builds the implementations once
+-// during assembly, before the registry is used to configure services.
+-func (r *FactoryRegistry) ResolvePoints() {
+-	if r.pointsClosed {
++// during platform assembly. Get becomes available after all wrappers succeed.
++func ResolvePoints(reg *FactoryRegistry) {
++	if reg.pointsResolved {
+ 		return
+ 	}
+-	r.pointsClosed = true
+-	for _, entry := range r.points {
+-		entry.resolve()
++	if reg.pointsClosed {
++		panic("points: resolution did not complete")
++	}
++	reg.pointsClosed = true
++	keys := slices.Sorted(maps.Keys(reg.points))
++	for _, key := range keys {
++		reg.points[key].buildImplementation()
+ 	}
++	for _, key := range keys {
++		reg.points[key].markResolved()
++	}
++	reg.pointsResolved = true
+ }
+ 
+-func (d *DeclaredPoint[I]) resolve() {
++func (d *DeclaredPoint[I]) buildImplementation() {
+ 	if d.wrap != nil {
+ 		implementation := d.wrap(d.implementation)
+ 		if isNilImplementation(implementation) {
+@@ -123,9 +134,10 @@ func (d *DeclaredPoint[I]) resolve() {
+ 		}
+ 		d.implementation = implementation
+ 	}
+-	d.resolved = true
+ }
+ 
++func (d *DeclaredPoint[I]) markResolved() { d.resolved = true }
++
+ func isNilImplementation[I any](value I) bool {
+ 	v := reflect.ValueOf(value)
+ 	switch v.Kind() {
+diff --git a/internal/infrastructure/http/v1/points_router_test.go b/internal/infrastructure/http/v1/points_router_test.go
+new file mode 100644
+index 00000000..4fb867f2
+--- /dev/null
++++ b/internal/infrastructure/http/v1/points_router_test.go
+@@ -0,0 +1,26 @@
++package v1_test
++
++import (
++	"errors"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
++)
++
++func TestNewRouterResolvesReplacementPoints(t *testing.T) {
++	reg := v1.NewFactoryRegistry()
++	point := v1.NewPoint[error]("router_point")
++	var declared *v1.DeclaredPoint[error]
++	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerBase}, func(reg *v1.FactoryRegistry) {
++		declared = v1.DeclarePoint(reg, point, errors.New("base"))
++	})
++	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerAddOn}, func(reg *v1.FactoryRegistry) {
++		v1.ReplacePoint(reg, point, func(next error) error { return errors.New(next.Error() + " wrapped") })
++	})
++
++	v1.NewRouter(v1test.RouterConfig(reg))
++	require.EqualError(t, declared.Get(), "base wrapped")
++}
+diff --git a/internal/infrastructure/http/v1/points_test.go b/internal/infrastructure/http/v1/points_test.go
+index 4c59f77f..01a80d11 100644
+--- a/internal/infrastructure/http/v1/points_test.go
++++ b/internal/infrastructure/http/v1/points_test.go
+@@ -35,16 +35,79 @@ func TestReplacementPointWrapsTheBase(t *testing.T) {
+ 	})
+ 	require.Zero(t, calls)
+ 
+-	stacked.ResolvePoints()
++	ResolvePoints(stacked)
+ 	require.Equal(t, 1, calls, "the wrapper runs during resolution")
+-	alone.ResolvePoints()
++	ResolvePoints(alone)
+ 	require.Same(t, base, alonePoint.Get())
+ 	require.Equal(t, "base wrapped", stackedPoint.Get().String())
+-	stacked.ResolvePoints()
++	ResolvePoints(stacked)
+ 	require.Equal(t, "base wrapped", stackedPoint.Get().String())
+ 	require.Equal(t, 1, calls)
+ }
+ 
++func TestReplacementPointGetWaitsForAllWrappers(t *testing.T) {
++	t.Parallel()
++	for _, tt := range []struct {
++		name         string
++		reader, read string
++	}{
++		{"reads earlier point", "second", "first"},
++		{"reads later point", "first", "second"},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			reg := NewFactoryRegistry()
++			first := NewPoint[fmt.Stringer]("first")
++			second := NewPoint[fmt.Stringer]("second")
++			var firstDeclared, secondDeclared *DeclaredPoint[fmt.Stringer]
++			var base fmt.Stringer = new(pointString("base"))
++			RegisterInLayer(reg, RegistrationLayer{Kind: LayerBase}, func(reg *FactoryRegistry) {
++				firstDeclared = DeclarePoint(reg, first, base)
++				secondDeclared = DeclarePoint(reg, second, base)
++			})
++			RegisterInLayer(reg, RegistrationLayer{Kind: LayerAddOn}, func(reg *FactoryRegistry) {
++				ReplacePoint(reg, first, func(next fmt.Stringer) fmt.Stringer {
++					if tt.reader == "first" {
++						return secondDeclared.Get()
++					}
++					return next
++				})
++				ReplacePoint(reg, second, func(next fmt.Stringer) fmt.Stringer {
++					if tt.reader == "second" {
++						return firstDeclared.Get()
++					}
++					return next
++				})
++			})
++
++			require.PanicsWithValue(t, fmt.Sprintf("point %q: Get called before points were resolved", tt.read), func() {
++				ResolvePoints(reg)
++			})
++			require.PanicsWithValue(t, `point "first": Get called before points were resolved`, func() { firstDeclared.Get() })
++			require.PanicsWithValue(t, `point "second": Get called before points were resolved`, func() { secondDeclared.Get() })
++			require.PanicsWithValue(t, "points: resolution did not complete", func() { ResolvePoints(reg) })
++		})
++	}
++}
++
++func TestReplacementPointResolutionUsesSortedKeys(t *testing.T) {
++	t.Parallel()
++	first, second := NewPoint[fmt.Stringer]("first"), NewPoint[fmt.Stringer]("second")
++	var base fmt.Stringer = new(pointString("base"))
++	fail := func(fmt.Stringer) fmt.Stringer { return nil }
++	for range 32 {
++		reg := NewFactoryRegistry()
++		RegisterInLayer(reg, RegistrationLayer{Kind: LayerBase}, func(reg *FactoryRegistry) {
++			DeclarePoint(reg, second, base)
++			DeclarePoint(reg, first, base)
++		})
++		RegisterInLayer(reg, RegistrationLayer{Kind: LayerAddOn}, func(reg *FactoryRegistry) {
++			ReplacePoint(reg, second, fail)
++			ReplacePoint(reg, first, fail)
++		})
++		require.PanicsWithValue(t, `point "first": wrapper returned a nil implementation`, func() { ResolvePoints(reg) })
++	}
++}
++
+ type pointFunc func()
+ type pointMap map[int]int
+ type pointSlice []int
+@@ -125,16 +188,32 @@ func TestReplacementPointRejectsMisuse(t *testing.T) {
+ 			replace(reg, identity)
+ 			replace(reg, identity)
+ 		}, "already replaced"},
++		{"declare during resolve", func(reg *FactoryRegistry) {
++			declare(reg)
++			replace(reg, func(next fmt.Stringer) fmt.Stringer {
++				declare(reg)
++				return next
++			})
++			ResolvePoints(reg)
++		}, "registry is closed for point registrations"},
++		{"replace during resolve", func(reg *FactoryRegistry) {
++			declare(reg)
++			replace(reg, func(next fmt.Stringer) fmt.Stringer {
++				replace(reg, identity)
++				return next
++			})
++			ResolvePoints(reg)
++		}, "registry is closed for point registrations"},
+ 		{"declare after resolve", func(reg *FactoryRegistry) {
+-			reg.ResolvePoints()
++			ResolvePoints(reg)
+ 			declare(reg)
+ 		}, "registry is closed for point registrations"},
+ 		{"replace after resolve", func(reg *FactoryRegistry) {
+ 			declare(reg)
+-			reg.ResolvePoints()
++			ResolvePoints(reg)
+ 			replace(reg, identity)
+ 		}, "registry is closed for point registrations"},
+-		{"get before resolve", func(reg *FactoryRegistry) { declare(reg).Get() }, "Get called before ResolvePoints"},
++		{"get before resolve", func(reg *FactoryRegistry) { declare(reg).Get() }, "Get called before points were resolved"},
+ 		{"declare without registry", func(*FactoryRegistry) { DeclarePoint(nil, point, base) }, "nil registry"},
+ 		{"replace without registry", func(*FactoryRegistry) { ReplacePoint(nil, point, identity) }, "nil registry"},
+ 		{"nil wrapper", func(reg *FactoryRegistry) {
+@@ -158,6 +237,18 @@ func TestReplacementPointRejectsMisuse(t *testing.T) {
+ 		})
+ 	})
+ 
++	t.Run("zero descriptor", func(t *testing.T) {
++		reg := NewFactoryRegistry()
++		zero := &Point[fmt.Stringer]{}
++		const want = `point "": use NewPoint to create a descriptor`
++		RegisterInLayer(reg, baseLayer, func(reg *FactoryRegistry) {
++			require.PanicsWithValue(t, want, func() { DeclarePoint(reg, zero, base) })
++		})
++		RegisterInLayer(reg, addOnLayer, func(reg *FactoryRegistry) {
++			require.PanicsWithValue(t, want, func() { ReplacePoint(reg, zero, identity) })
++		})
++	})
++
+ 	for _, tt := range []struct {
+ 		name string
+ 		give fmt.Stringer
+@@ -176,7 +267,7 @@ func TestReplacementPointRejectsMisuse(t *testing.T) {
+ 			})
+ 			declare(reg)
+ 			replace(reg, func(fmt.Stringer) fmt.Stringer { return tt.give })
+-			require.PanicsWithValue(t, `point "test_price": wrapper returned a nil implementation`, reg.ResolvePoints)
++			require.PanicsWithValue(t, `point "test_price": wrapper returned a nil implementation`, func() { ResolvePoints(reg) })
+ 		})
+ 	}
+ 	t.Run("non-interface type", func(t *testing.T) {
+diff --git a/internal/infrastructure/http/v1/router.go b/internal/infrastructure/http/v1/router.go
+index f2fc9a52..a73e5f58 100644
+--- a/internal/infrastructure/http/v1/router.go
++++ b/internal/infrastructure/http/v1/router.go
+@@ -134,7 +134,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
+ 	if factoryReg == nil {
+ 		panic("v1.NewRouter: cfg.Registry must not be nil — build it with configuration.Compose in main.go")
+ 	}
+-	factoryReg.ResolvePoints()
++	ResolvePoints(factoryReg)
+ 
+ 	// Set Gin mode based on environment
+ 	gin.SetMode(gin.ReleaseMode)
+diff --git a/pkg/sdk/registry/registry_test.go b/pkg/sdk/registry/registry_test.go
+new file mode 100644
+index 00000000..b40e0979
+--- /dev/null
++++ b/pkg/sdk/registry/registry_test.go
+@@ -0,0 +1,15 @@
++package registry_test
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
++)
++
++func TestRegistryDoesNotExposePointResolution(t *testing.T) {
++	t.Parallel()
++	_, exposed := any(new(registry.Registry)).(interface{ ResolvePoints() })
++	require.False(t, exposed, "point resolution belongs to platform assembly")
++}
