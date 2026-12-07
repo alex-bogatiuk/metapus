@@ -1,0 +1,16 @@
+Изменённых строк с операторами: 154, без покрытия: 36
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+configurations/trade/domain/catalogs/contract_trade/model.go  BeforeWrite  не покрыто 2 из 3 изменённых строк: 50-51
+internal/domain/catalogs/currency/service.go  Service.prepareForCreate  не покрыто 3 из 5 изменённых строк: 49-50,59
+internal/domain/catalogs/currency/service.go  Service.prepareForUpdate  не покрыто 3 из 5 изменённых строк: 75-76,79
+internal/domain/catalogs/currency/service.go  Service.validateISOCodeUnique  не покрыто 5 из 10 изменённых строк: 108,115,118-120
+internal/infrastructure/http/v1/auto_import.go  importer.importRow  не покрыто 3 из 7 изменённых строк: 332,354,368
+internal/infrastructure/http/v1/auto_import.go  importer.run  не покрыто 5 из 18 изменённых строк: 228,232-233,236-237
+internal/infrastructure/storage/postgres/catalog_repo/lock.go  LockCatalogWithTimeout  не покрыто 9 из 28 изменённых строк: 49-50,56-57,62-63,70,74-75
+internal/infrastructure/storage/postgres/catalog_repo/lock.go  catalogLockTransaction  не покрыто 4 из 23 изменённых строк: 90-91,99-100
+internal/infrastructure/storage/postgres/command_repository.go  CommandRepository.Acquire  не покрыто 1 из 1 изменённых строк: 32
+internal/infrastructure/storage/postgres/command_repository.go  restoreCommandLockTimeout  не покрыто 1 из 1 изменённых строк: 94
+
+Нет в профилях покрытия (пакет не тестировался):
+  internal/domain/catalogs/currency/repo.go

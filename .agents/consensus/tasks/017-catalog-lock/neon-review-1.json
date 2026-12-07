@@ -1,0 +1,82 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "9",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "internal/domain/catalogs/currency/service.go:106-122",
+      "fix": "Добавить service_test.go в internal/domain/catalogs/currency с фейковым Repository: проверить порядок LockWrites → FindByISOCode → ClearBase в prepareForCreate/prepareForUpdate, остановку при ошибке LockWrites, проброс не-NotFound ошибки из FindByISOCode (включая SQLSTATE 55P03/57014) и 409 при совпадении ISO-кода у другой валюты.",
+      "id": "N1",
+      "remark": "Рефакторинг checkISOCodeExists → validateISOCodeUnique меняет поведение (ошибки БД больше не глотаются), но в пакете currency нет ни одного unit-теста Service: по coverage-r1.txt не покрыты ветка возврата ошибки БД (строка 115), конфликт ISO-кода (118–120), пустой isoCode (108), а также ранние выходы по ошибкам LockWrites и validateISOCodeUnique в prepareForCreate (49–50, 59) и prepareForUpdate (75–76, 79). По коду регресса нет (CurrencyRepo.FindByISOCode возвращает apperror.NewNotFound при pgxscan.NotFound), но новое поведение проброса таймаутов не доказано тестом.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "4",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "cmd/scaffold/import_lock_integration_test.go:222-248",
+      "fix": "Либо добавить короткий тест внутри пакета v1, который уменьшает importLockTimeout (при lock_timeout=0 в сессии) и проверяет 409 IMPORT_IN_PROGRESS, либо превратить importLockTimeout в константу _importLockTimeout = 10 * time.Second, если уменьшение переменной не используется. В auto_import.go:225 логировать также фактическое время ожидания elapsed (time.Since), а поле переименовать в max_timeout, чтобы при строгом lock_timeout сессии WARN не вводил в заблуждение.",
+      "id": "N2",
+      "remark": "Спецификация одновременно потребовала тест busy в cmd/scaffold и неэкспортируемую переменную importLockTimeout в пакете v1 (auto_import.go:188). Из-за этого cmd/scaffold подменил lock_timeout пула на 200ms (отмечено в sol-r1.md:82), что оставляет три хвоста: (1) busy проходит только ветку changed=false в LockCatalogWithTimeout (200ms < 10s) и не проверяет, что auto_import.go ограничивает ожидание при дефолтном lock_timeout=0 (репозиторный слой это покрывает в TestLockCatalogWithTimeout, но связка с 10s в auto_import.go не проверена); (2) var importLockTimeout остаётся мутабельной глобальной переменной без писателей; (3) WARN-лог в auto_import.go:225 пишет \"timeout\": 10 (integration-r1.log:81), хотя сработал сессионный lock_timeout 200ms (в отличие от технологического журнала 1С TLOCK, где фиксируется фактическая длительность ожидания).",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "9",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "cmd/scaffold/import_lock_integration_test.go:89-93",
+      "fix": "Добавить AND l.mode = 'ExclusiveLock' в подзапрос pg_locks внутри scaffoldImportWait (или возвращать mode и проверять require.Equal(t, \"ExclusiveLock\", mode)). В TestCurrencyWritesLockTheCatalog добавить в файл загрузки строку для второй валюты (RUB/EUR) и при необходимости проверку POST (prepareForCreate) при удерживаемом LockCatalog.",
+      "id": "N3",
+      "remark": "scaffoldImportWait проверяет наличие неполученной advisory-блокировки по classid/objid/objsubid, но не проверяет l.mode = 'ExclusiveLock' (в отличие от waitForPriceTypeBlocker в configurations/trade/content/price_type_import_queue_integration_test.go:65-69). В TestCurrencyWritesLockTheCatalog (282–325) оба держателя берут ExclusiveLock, поэтому ошибочный вызов LockCatalogShared вместо LockCatalog в CurrencyRepo.LockWrites прошёл бы оба ожидания. Кроме того, второй сценарий (строка 309) загружает одну строку USD (уже базовую) и не трогает RUB, то есть не создаёт реального двухстрочного конфликта переноса базовой валюты (хотя ожидание advisory+ExclusiveLock саму сериализацию доказывает).",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "4",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/auto_import.go:231-237",
+      "fix": "Допокрыть: (1) отмену ctx в середине цикла строк auto_import (остановка до следующей строки и откат); (2) кейс lockReadsErr в contract_trade/model_test.go (Get не вызывается); (3) кейс отсутствующей таблицы (42P01) в TestLockCatalogWithTimeout; (4) при изменении command_repository.go прогонять TestConcurrentCommandExecutorRunsOneCallbackAndRollbackLeavesNoPendingOwner.",
+      "id": "N4",
+      "remark": "Остальные значимые непокрытые ветки из coverage-r1.txt: (1) оба выхода по ctx.Err() != nil в importer.run (auto_import.go:231-237, явное требование spec.md:20); (2) возврат ошибки LockReads в contract_trade/model.go:50-51 (в model_test.go:24-27 стаб всегда возвращает nil, в отличие от price_type/model_test.go:97-103); (3) не-55P03 ошибка lockCatalog в catalog_repo/lock.go:70 (подтверждение, что она не превращается в ErrCatalogBusy и не маскируется 25P02 от restore); (4) command_repository.go:32,94 не выполнялись в интеграционном прогоне (integration-r1.log), хотя SQL в SetLocalLockTimeout побайтно совпадает с прежним.",
+      "severity": "minor"
+    },
+    {
+      "category": "correctness",
+      "cause": "pre_existing",
+      "file": "internal/infrastructure/http/v1/auto_import.go:385-388",
+      "fix": "Вынести общий хелпер postgres.IsLockOrStatementTimeout (или включить 40P01 отдельным решением: прерывать цикл загрузки и отдавать 500 при deadlock) в internal/infrastructure/storage/postgres/lock_timeout.go, убрать прямой импорт pgconn из auto_import.go и переиспользовать хелпер в command_repository.go:127-130.",
+      "id": "N5",
+      "remark": "Два замечания к isImportStatementTimeout: (1) собственный overlay-опыт Sol (sol-r1.md:53-54) подтвердил, что SQLSTATE 40P01 внутри savepoint строки сейчас не прерывает загрузку: строка записывается как «строка не записана», цикл идёт дальше, клиент получает HTTP 200 applied: false без записи ERROR в лог (тогда как spec.md:6 описывал 40P01 как ответ 500) — это важно для оставшихся вне среза циклов (lockMarked, sys_sequences) и будущих хуков расширений; (2) функция дословно дублирует isCommandLockTimeout в internal/infrastructure/storage/postgres/command_repository.go:127-130 и добавляет прямой импорт pgconn в пакет http/v1.",
+      "severity": "minor"
+    },
+    {
+      "category": "performance",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/storage/postgres/catalog_repo/lock.go:97-103",
+      "fix": "Кешировать признак подтверждённого READ COMMITTED на *postgres.Tx после первой проверки (или совместить current_setting('transaction_isolation') и pg_advisory_xact_lock[_shared] в одном SQL-запросе), чтобы сократить число round-trip вдвое на больших загрузках.",
+      "id": "N6",
+      "remark": "Каждый вызов LockCatalog и LockCatalogShared делает два отдельных SQL round-trip: SHOW transaction_isolation и SELECT pg_advisory_xact_lock[_shared]. При загрузке до 10 000 договоров (docs/systems/data-import.md:16) contract_trade.BeforeWrite вызывает LockReads на каждой строке — это ~20 000 лишних обращений к БД на один файл, хотя в PostgreSQL уровень изоляции транзакции неизменен после первого запроса (SET TRANSACTION запрещён после создания снимка). Аналогично в 1С:Предприятие БлокировкаДанных.Заблокировать() выполняется до цикла записи без повторной проверки уровня изоляции на строку.",
+      "severity": "minor"
+    },
+    {
+      "category": "correctness",
+      "cause": "spec_gap",
+      "file": "configurations/trade/domain/catalogs/contract_trade/model.go:49-51",
+      "fix": "Зафиксировать ограничение в docs/systems/transactions.md (или при росте нагрузки на договоры вынести захват разделяемой блокировки целевого справочника в начало загрузки до первой строки). При желании подтвердить поведение 3-сессионным psql-опытом: Tx1 (UPDATE C1) → Tx2 (S(pt), UPDATE C1) → Tx3 (X(pt) с lock_timeout='300ms') → Tx1 (S(pt)).",
+      "id": "N7",
+      "remark": "Из-за отложенного захвата LockReads в хуке строки (когда ext.PriceTypeID != nil) остаётся редкое 3-сессионное пересечение с мягким ребром (не жёсткий 40P01): Tx1 (загрузка договоров) на строке 1 обновляет C1 без priceTypeId (держит FOR NO KEY UPDATE на C1, S(price_type) ещё не взята); Tx2 (PUT C1 с priceTypeId) берёт S(price_type) и ждёт C1 у Tx1; Tx3 (PUT/загрузка price_type) встаёт в очередь на X(price_type) за Tx2; Tx1 на строке 2 (C2 с priceTypeId) запрашивает S(price_type) и в FIFO-очереди PostgreSQL (src/backend/storage/lmgr/lock.c, proc.c) ждёт за Tx3 (soft edge Tx1 → Tx3). При дефолтном importLockTimeout=10s > deadlock_timeout (1s) deadlock.c переставляет Tx1 перед Tx3 примерно через 1 с без ошибки, но при сессионном lock_timeout < deadlock_timeout возникает ложный 55P03 или 409 IMPORT_IN_PROGRESS.",
+      "severity": "minor"
+    },
+    {
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "cmd/scaffold/import_lock_integration_test.go:41-48",
+      "fix": "Обернуть фоновые вызовы в sync.WaitGroup (как в startPriceTypeRequests в price_type_import_queue_integration_test.go:79-101) и дожидаться их завершения в t.Cleanup после отката gate.",
+      "id": "N8",
+      "remark": "startImportRequest запускает горутины без sync.WaitGroup в t.Cleanup (serveDeclared также использует context.Background()). При штатном прогоне их дожидается waitImportResult, но при раннем падении scaffoldImportWait родительский cleanup может закрыть db.Pool до выхода разблокированных горутин, создавая шумные вторичные ошибки.",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Реализация среза 017 соответствует согласованной спецификации и правилам архитектуры Metapus; блокеров и major-замечаний нет, рекомендую approve. Матрица критериев 1–11 проверена по исходному коду тестов и логам (gates-r1.log, integration-r1.log): AC 1 (TestLockCatalog — совместимость, повторный вход, savepoint rollback, проверки, общий ключ 0x4d485952 с LockHierarchy), AC 2 (TestLockCatalogWithTimeout — сохранение 0/2s/100ms, 55P03 → ErrCatalogBusy без маскировки 25P02, приоритет меньшего lock_timeout), AC 3 (opposite_row_order + overlay с воспроизведённым 40P01), AC 5 (BeforeSave/BeforeWrite), AC 6 (TestPriceTypeMainsSwapCurrencies), AC 7 (5 подтестов TestPriceTypeImportsQueue в обоих направлениях с pg_blocking_pids, wait_event='advisory' и проверкой режима ExclusiveLock/ShareLock), AC 8 (currency_update на advisory + overlay без LockReads, deletion_mark на transactionid от FOR SHARE до INSERT шапки/расширения), AC 10 (SDK 5.3.0, trade 4.0.0/5.3.0, automotive BaseVersion 4.0.0/API 5.0.0, фасад без LockCatalogWithTimeout/ErrCatalogBusy) и AC 11 подтверждены полностью. Документация (transactions.md с таблицей двухключевых классов, data-import.md, trade/README.md, automotive/README.md, sdk/README.md, sdk/CHANGELOG.md) полна и точна, якорные ссылки валидны, слои совместимости удалены (LockMain, Currency, lockMains). Оставленные замечания N1–N8 — уровня minor/nit: unit-покрытие currency.Service и ветки validateISOCodeUnique (N1), отступление AC 4 с приватной v1.importLockTimeout и значением timeout=10 в WARN-логе (N2), отсутствие проверки l.mode='ExclusiveLock' в scaffoldImportWait для AC 9 (N3), непокрытые ранние возвраты ctx.Err()/LockReads/не-55P03 и непрогнанный тест command_repository (N4), дубль isImportStatementTimeout и проглатывание 40P01 в savepoint (N5), 2 round-trip на строку из-за SHOW transaction_isolation (N6), редкий 3-сессионный soft-edge (~deadlock_timeout) при отложенном LockReads в загрузке договоров (N7) и WaitGroup в cleanup startImportRequest (N8).",
+  "verdict": "approve"
+}

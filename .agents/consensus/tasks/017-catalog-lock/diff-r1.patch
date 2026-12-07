@@ -1,0 +1,2293 @@
+diff --git a/cmd/scaffold/import_lock_integration_test.go b/cmd/scaffold/import_lock_integration_test.go
+new file mode 100644
+index 00000000..7201ddcf
+--- /dev/null
++++ b/cmd/scaffold/import_lock_integration_test.go
+@@ -0,0 +1,329 @@
++//go:build integration
++
++package main
++
++import (
++	"context"
++	"database/sql"
++	"encoding/base64"
++	"io"
++	"net/http"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/jackc/pgx/v5/pgxpool"
++	"github.com/pressly/goose/v3"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/currency"
++	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++	"github.com/alex-bogatiuk/metapus/internal/platformcontent"
++)
++
++type importHTTPResult struct {
++	status int
++	body   map[string]any
++}
++
++func startImportRequest(call func(string, string, string) (int, map[string]any), method, path, body string) <-chan importHTTPResult {
++	done := make(chan importHTTPResult, 1)
++	go func() {
++		status, response := call(method, path, body)
++		done <- importHTTPResult{status, response}
++	}()
++	return done
++}
++
++func waitImportResult(t *testing.T, done <-chan importHTTPResult) importHTTPResult {
++	t.Helper()
++	select {
++	case out := <-done:
++		return out
++	case <-time.After(12 * time.Second):
++		t.Fatal("request did not complete")
++		return importHTTPResult{}
++	}
++}
++
++func scaffoldImportBody(t *testing.T, contents string, mapping map[string]string, matchByCode, dryRun bool) string {
++	t.Helper()
++	raw, err := json.Marshal(map[string]any{
++		"fileName": "import.csv", "content": base64.StdEncoding.EncodeToString([]byte(contents)),
++		"mapping": mapping, "matchByCode": matchByCode, "dryRun": dryRun,
++	})
++	require.NoError(t, err)
++	return string(raw)
++}
++
++func scaffoldImportGate(t *testing.T, db *testsupport.SecurityTenant, key string) (release func(), pid int) {
++	t.Helper()
++	ctx := t.Context()
++	gate, err := db.Pool.Begin(ctx)
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = gate.Rollback(context.Background()) })
++	require.NoError(t, gate.QueryRow(ctx, `
++		SELECT pg_backend_pid() FROM pg_advisory_xact_lock(hashtext($1))
++	`, key).Scan(&pid))
++	return func() { require.NoError(t, gate.Commit(ctx)) }, pid
++}
++
++// Observe the actual blocker, including tuple/transaction locks when the
++// catalog lock is disabled during the deadlock experiment.
++func scaffoldImportWait(t *testing.T, db *testsupport.SecurityTenant, blocker int, table string) (pid int, event string, catalogLock bool) {
++	t.Helper()
++	require.EventuallyWithT(t, func(c *assert.CollectT) {
++		err := db.Pool.QueryRow(t.Context(), `
++			SELECT a.pid, a.wait_event, EXISTS (
++				SELECT 1 FROM pg_locks l
++				WHERE l.pid = a.pid AND l.locktype = 'advisory' AND NOT l.granted
++				  AND l.classid = 1296587090 AND l.objid = $2::regclass AND l.objsubid = 2
++			)
++			FROM pg_stat_activity a
++			WHERE a.datname = current_database() AND a.wait_event_type = 'Lock'
++			  AND $1 = ANY(pg_blocking_pids(a.pid))
++		`, blocker, table).Scan(&pid, &event, &catalogLock)
++		require.NoError(c, err, "waiting for request blocked by PID %d on %s", blocker, table)
++	}, 4*time.Second, 15*time.Millisecond)
++	return pid, event, catalogLock
++}
++
++func TestImportsOfOneCatalogQueue(t *testing.T) {
++	gin.SetMode(gin.TestMode)
++	db := testsupport.NewSecurityTenants(t)[0]
++	ctx := t.Context()
++	conn, err := sql.Open("pgx", db.Pool.Config().ConnConfig.ConnString())
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = conn.Close() })
++	root := t.TempDir()
++	require.NoError(t, run([]string{"--name", "import_unit"}, root, io.Discard))
++	provider, err := goose.NewProvider(goose.DialectPostgres, conn, os.DirFS(filepath.Join(root, "db", "extensions", "import_unit")),
++		goose.WithTableName(migration.ExtensionsVersionTable))
++	require.NoError(t, err)
++	_, err = provider.Up(ctx)
++	require.NoError(t, err)
++
++	reg := v1.NewFactoryRegistry()
++	reg.RegisterCatalog(v1.Catalog[importUnit](metadata.Presentation{Singular: "Единица", Plural: "Единицы"}).
++		Configure(func(s *domain.CatalogService[*importUnit]) {
++			s.Hooks().OnBeforeUpdate(func(ctx context.Context, item *importUnit) error {
++				_, err := db.Tx.GetQuerier(ctx).Exec(ctx, "SELECT set_config('metapus_test.import_name', $1, true)", item.Name)
++				return err
++			})
++		}))
++	models := []declaredModel{{importUnit{}, importUnitDefinition}}
++	call := serveDeclared(t, db, reg, models)
++	_, err = db.Pool.Exec(ctx, `
++		INSERT INTO cat_import_units (id, code, name) VALUES (gen_random_uuid(), 'A', 'original A'), (gen_random_uuid(), 'B', 'original B');
++		CREATE SEQUENCE test_import_attempts;
++		CREATE FUNCTION test_import_statement() RETURNS trigger LANGUAGE plpgsql AS $$
++		BEGIN
++			PERFORM nextval('test_import_attempts');
++			IF TG_OP = 'UPDATE' THEN
++				CASE current_setting('metapus_test.import_name', true)
++				WHEN 'gate B' THEN
++					PERFORM pg_advisory_xact_lock(hashtext('test_import_gate'));
++				WHEN 'invalid A' THEN
++					RAISE SQLSTATE '23514' USING MESSAGE = 'first row rejected in its savepoint';
++				WHEN 'lock timeout A' THEN
++					RAISE SQLSTATE '55P03';
++				WHEN 'statement timeout A' THEN
++					RAISE SQLSTATE '57014';
++				ELSE
++					NULL;
++				END CASE;
++			END IF;
++			RETURN NULL;
++		END;
++		$$;
++		CREATE TRIGGER test_import_statement BEFORE INSERT OR UPDATE ON cat_import_units
++			FOR EACH STATEMENT EXECUTE FUNCTION test_import_statement();
++	`)
++	require.NoError(t, err)
++
++	const path = "/catalog/import-units/import"
++	mapping := map[string]string{"Code": "code", "Name": "name"}
++	versions := func(t *testing.T) []int {
++		t.Helper()
++		var result []int
++		require.NoError(t, db.Pool.QueryRow(ctx, "SELECT array_agg(version ORDER BY code) FROM cat_import_units").Scan(&result))
++		return result
++	}
++	tests := []struct {
++		name      string
++		firstName string
++		dryRun    bool
++		wantApply bool
++	}{
++		{"opposite_row_order", "first A", false, true},
++		{"failed_row_keeps_lock", "invalid A", false, false},
++		{"dry_run", "first A", true, false},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			before := versions(t)
++			release, gatePID := scaffoldImportGate(t, db, "test_import_gate")
++			firstFile := scaffoldImportBody(t, "Code;Name\nA;"+tt.firstName+"\nB;gate B\n", mapping, true, tt.dryRun)
++			first := startImportRequest(call, http.MethodPost, path, firstFile)
++			firstPID, event, _ := scaffoldImportWait(t, db, gatePID, importUnitDefinition.Table)
++			require.Equal(t, "advisory", event)
++			secondFile := scaffoldImportBody(t, "Code;Name\nB;second B\nA;second A\n", mapping, true, false)
++			second := startImportRequest(call, http.MethodPost, path, secondFile)
++			_, event, catalogLock := scaffoldImportWait(t, db, firstPID, importUnitDefinition.Table)
++			assert.Equal(t, "advisory", event)
++			assert.True(t, catalogLock, "the second import waits on the catalog OID")
++			release()
++			firstResult, secondResult := waitImportResult(t, first), waitImportResult(t, second)
++			assert.Equal(t, 200, firstResult.status, firstResult.body)
++			assert.Equal(t, tt.wantApply, firstResult.body["applied"], firstResult.body)
++			assert.Equal(t, tt.dryRun, firstResult.body["dryRun"])
++			if tt.firstName == "invalid A" {
++				require.Equal(t, float64(1), firstResult.body["updated"])
++				require.Len(t, firstResult.body["errors"], 1)
++				require.Equal(t, float64(2), firstResult.body["errors"].([]any)[0].(map[string]any)["line"])
++			} else {
++				assert.Empty(t, firstResult.body["errors"])
++				assert.Equal(t, float64(2), firstResult.body["updated"])
++			}
++			assert.Equal(t, 200, secondResult.status, secondResult.body)
++			assert.Equal(t, true, secondResult.body["applied"], secondResult.body)
++			assert.Empty(t, secondResult.body["errors"])
++			var names []string
++			require.NoError(t, db.Pool.QueryRow(ctx, "SELECT array_agg(name ORDER BY code) FROM cat_import_units").Scan(&names))
++			require.Equal(t, []string{"second A", "second B"}, names)
++			increment := 1
++			if tt.wantApply {
++				increment++
++			}
++			require.Equal(t, []int{before[0] + increment, before[1] + increment}, versions(t))
++		})
++	}
++
++	stats := func(t *testing.T) (rows int, attempts int64) {
++		t.Helper()
++		require.NoError(t, db.Pool.QueryRow(ctx, `
++			SELECT (SELECT count(*) FROM cat_import_units), CASE WHEN is_called THEN last_value ELSE 0 END
++			FROM test_import_attempts
++		`).Scan(&rows, &attempts))
++		return rows, attempts
++	}
++	t.Run("busy", func(t *testing.T) {
++		// Use a shorter transaction setting through a separate request pool.
++		config := db.Pool.Config()
++		config.ConnConfig.RuntimeParams["lock_timeout"] = "200ms"
++		pool, err := pgxpool.NewWithConfig(ctx, config)
++		require.NoError(t, err)
++		t.Cleanup(pool.Close)
++		shortDB := &testsupport.SecurityTenant{ID: db.ID, Pool: pool, Tx: postgres.NewTxManagerFromRawPool(pool)}
++		shortCall := serveDeclared(t, shortDB, reg, models)
++		body := scaffoldImportBody(t, "Code;Name\nC;new C\n", mapping, false, false)
++		beforeRows, beforeAttempts := stats(t)
++		require.NoError(t, db.Tx.RunInTransaction(db.Context(appctx.UserContext{IsAdmin: true}), func(ctx context.Context) error {
++			require.NoError(t, catalog_repo.LockCatalog(ctx, importUnitDefinition))
++			start := time.Now()
++			status, out := shortCall(http.MethodPost, path, body)
++			elapsed := time.Since(start)
++			require.GreaterOrEqual(t, elapsed, 200*time.Millisecond)
++			require.Less(t, elapsed, 2*time.Second)
++			require.Equal(t, 409, status, out)
++			require.Equal(t, apperror.CodeImportInProgress, out["code"])
++			require.Equal(t, "Справочник сейчас занят другой операцией. Повторите загрузку позже", out["message"])
++			afterRows, afterAttempts := stats(t)
++			require.Equal(t, beforeRows, afterRows)
++			require.Equal(t, beforeAttempts, afterAttempts, "the row loop never issued a write")
++			return nil
++		}))
++	})
++
++	for _, failure := range []string{"lock timeout A", "statement timeout A"} {
++		t.Run(failure, func(t *testing.T) {
++			var storedName string
++			require.NoError(t, db.Pool.QueryRow(ctx, "SELECT name FROM cat_import_units WHERE code = 'B'").Scan(&storedName))
++			_, before := stats(t)
++			body := scaffoldImportBody(t, "Code;Name\nB;temporary B\nA;"+failure+"\nB;must not run\n", mapping, true, false)
++			status, out := call(http.MethodPost, path, body)
++			require.Equal(t, 500, status, out)
++			require.NotContains(t, out, "errors")
++			_, after := stats(t)
++			require.Equal(t, before+2, after, "the row after the timeout must not run")
++			var name string
++			require.NoError(t, db.Pool.QueryRow(ctx, "SELECT name FROM cat_import_units WHERE code = 'B'").Scan(&name))
++			require.Equal(t, storedName, name, "the earlier update rolls back")
++		})
++	}
++}
++
++func TestCurrencyWritesLockTheCatalog(t *testing.T) {
++	gin.SetMode(gin.TestMode)
++	db := testsupport.NewSecurityTenants(t)[0]
++	ctx := t.Context()
++	reg := v1.NewFactoryRegistry()
++	platformcontent.Register(reg, platformcontent.Integrations{})
++	call := serveDeclared(t, db, reg, []declaredModel{{currency.Currency{}, currency.Definition}})
++	const path = "/catalog/currencies"
++	status, rub := call(http.MethodPost, path, `{"code":"RUB","name":"Ruble","isoCode":"RUB","symbol":"R","decimalPlaces":2,"isBase":true}`)
++	require.Equal(t, 201, status, rub)
++	status, usd := call(http.MethodPost, path, `{"code":"USD","name":"Dollar","isoCode":"USD","symbol":"$","decimalPlaces":2}`)
++	require.Equal(t, 201, status, usd)
++	putUSD := `{"code":"USD","name":"Dollar","isoCode":"USD","symbol":"$","decimalPlaces":2,"isBase":true,"version":1}`
++	var put <-chan importHTTPResult
++	require.NoError(t, db.Tx.RunInTransaction(db.Context(appctx.UserContext{IsAdmin: true}), func(ctx context.Context) error {
++		require.NoError(t, catalog_repo.LockCatalog(ctx, currency.Definition))
++		var holderPID int
++		require.NoError(t, db.Tx.GetQuerier(ctx).QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holderPID))
++		put = startImportRequest(call, http.MethodPut, path+"/"+usd["id"].(string), putUSD)
++		_, event, catalogLock := scaffoldImportWait(t, db, holderPID, currency.Definition.Table)
++		require.Equal(t, "advisory", event)
++		require.True(t, catalogLock)
++		return nil
++	}))
++	out := waitImportResult(t, put)
++	require.Equal(t, 200, out.status, out.body)
++	require.Equal(t, true, out.body["isBase"])
++
++	_, err := db.Pool.Exec(ctx, `
++		CREATE FUNCTION test_pause_currency_import() RETURNS trigger LANGUAGE plpgsql AS $$
++		BEGIN
++			PERFORM pg_advisory_xact_lock(hashtext('test_currency_gate'));
++			RETURN NEW;
++		END;
++		$$;
++		CREATE TRIGGER test_pause_currency_import BEFORE UPDATE ON cat_currencies
++			FOR EACH ROW WHEN (NEW.name = 'Dollar imported')
++			EXECUTE FUNCTION test_pause_currency_import();
++	`)
++	require.NoError(t, err)
++	release, gatePID := scaffoldImportGate(t, db, "test_currency_gate")
++	file := scaffoldImportBody(t, "Code;Name;Base\nUSD;Dollar imported;да\n",
++		map[string]string{"Code": "code", "Name": "name", "Base": "isBase"}, true, false)
++	imported := startImportRequest(call, http.MethodPost, path+"/import", file)
++	importPID, event, _ := scaffoldImportWait(t, db, gatePID, currency.Definition.Table)
++	require.Equal(t, "advisory", event)
++	put = startImportRequest(call, http.MethodPut, path+"/"+rub["id"].(string),
++		`{"code":"RUB","name":"Ruble","isoCode":"RUB","symbol":"R","decimalPlaces":2,"isBase":true,"version":1}`)
++	_, event, catalogLock := scaffoldImportWait(t, db, importPID, currency.Definition.Table)
++	require.Equal(t, "advisory", event)
++	require.True(t, catalogLock)
++	release()
++	out = waitImportResult(t, imported)
++	require.Equal(t, 200, out.status, out.body)
++	require.Equal(t, true, out.body["applied"], out.body)
++	out = waitImportResult(t, put)
++	require.Equal(t, 200, out.status, out.body)
++
++	var bases []string
++	require.NoError(t, db.Pool.QueryRow(ctx, "SELECT array_agg(code ORDER BY code) FROM cat_currencies WHERE is_base").Scan(&bases))
++	require.Equal(t, []string{"RUB"}, bases)
++}
+diff --git a/configurations/automotive/content/configuration.go b/configurations/automotive/content/configuration.go
+index 99f02f5e..fe55c5a3 100644
+--- a/configurations/automotive/content/configuration.go
++++ b/configurations/automotive/content/configuration.go
+@@ -42,8 +42,8 @@ func (automotive) APIVersion() string { return "5.0.0" }
+ 
+ func (automotive) Base() configuration.Configuration { return trade.Trade() }
+ 
+-// BaseVersion: the add-on is built for «Торговля и сервис» 3.0.
+-func (automotive) BaseVersion() string { return "3.0.0" }
++// BaseVersion: the add-on is built for «Торговля и сервис» 4.0.
++func (automotive) BaseVersion() string { return "4.0.0" }
+ 
+ func (automotive) Register(reg *registry.Registry) { register(reg) }
+ 
+diff --git a/configurations/automotive/content/configuration_test.go b/configurations/automotive/content/configuration_test.go
+index 53b2669a..fdb212f1 100644
+--- a/configurations/automotive/content/configuration_test.go
++++ b/configurations/automotive/content/configuration_test.go
+@@ -16,11 +16,11 @@ func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Automotive()
+ 	require.Equal(t, "5.0.0", cfg.APIVersion())
+-	require.Equal(t, "5.2.0", cfg.Base().APIVersion())
+-	require.Equal(t, "3.0.0", cfg.BaseVersion())
++	require.Equal(t, "5.3.0", cfg.Base().APIVersion())
++	require.Equal(t, "4.0.0", cfg.BaseVersion())
+ 	base, ok := cfg.Base().(configuration.Versioned)
+ 	require.True(t, ok)
+-	require.Equal(t, "3.1.0", base.Version())
++	require.Equal(t, "4.0.0", base.Version())
+ 	_, err := configuration.Assemble(cfg)
+ 	require.NoError(t, err)
+ 	sdktest.Check(t, cfg)
+diff --git a/configurations/trade/content/configuration.go b/configurations/trade/content/configuration.go
+index 78874a51..25858f3a 100644
+--- a/configurations/trade/content/configuration.go
++++ b/configurations/trade/content/configuration.go
+@@ -28,7 +28,7 @@ import (
+ const Name = "trade"
+ 
+ // Version is the version of the configuration add-ons are built for.
+-const Version = "3.1.0"
++const Version = "4.0.0"
+ 
+ // Trade returns the base configuration «Торговля и сервис».
+ func Trade() configuration.Configuration { return trade{} }
+@@ -41,7 +41,7 @@ func (trade) Name() string { return Name }
+ func (trade) Version() string { return Version }
+ 
+ // APIVersion declares the platform SDK version used by Trade.
+-func (trade) APIVersion() string { return "5.2.0" }
++func (trade) APIVersion() string { return "5.3.0" }
+ 
+ func (trade) Register(reg *registry.Registry) { register(reg) }
+ 
+diff --git a/configurations/trade/content/configuration_test.go b/configurations/trade/content/configuration_test.go
+index 52dd1cfd..b59240e6 100644
+--- a/configurations/trade/content/configuration_test.go
++++ b/configurations/trade/content/configuration_test.go
+@@ -13,7 +13,7 @@ import (
+ func TestTradeKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Trade()
+-	require.Equal(t, "5.2.0", cfg.APIVersion())
+-	require.Equal(t, "3.1.0", cfg.(configuration.Versioned).Version())
++	require.Equal(t, "5.3.0", cfg.APIVersion())
++	require.Equal(t, "4.0.0", cfg.(configuration.Versioned).Version())
+ 	sdktest.Check(t, cfg)
+ }
+diff --git a/configurations/trade/content/contract_price_type_integration_test.go b/configurations/trade/content/contract_price_type_integration_test.go
+index a4a69b26..c65f88fa 100644
+--- a/configurations/trade/content/contract_price_type_integration_test.go
++++ b/configurations/trade/content/contract_price_type_integration_test.go
+@@ -3,16 +3,12 @@
+ package content_test
+ 
+ import (
+-	"bytes"
+ 	"context"
+ 	"encoding/base64"
+ 	"errors"
+ 	"net/http"
+-	"net/http/httptest"
+ 	"net/url"
+-	"sync"
+ 	"testing"
+-	"time"
+ 
+ 	"github.com/gin-gonic/gin"
+ 	"github.com/stretchr/testify/assert"
+@@ -350,91 +346,56 @@ func TestContractPriceTypeLocksCurrency(t *testing.T) {
+ 	out = callDocument(t, router, f.ctx, http.MethodPut, pricePath, change, 200)
+ 	require.Equal(t, usd.String(), out["currencyId"])
+ 
+-	t.Run("currency_update_waits_for_contract_commit", func(t *testing.T) {
+-		price := f.createPriceType(t, router, "Договорная", f.currency, false)
+-		body := f.contractBody("CONCURRENT", contract.TypeSale)
+-		body["priceTypeId"] = price
+-
+-		// Configure runs before the extension hooks are installed. Pause at the
+-		// header INSERT, after all BeforeCreate hooks and before the FK can lock
+-		// the price type. Check for the extension row inside the writer's transaction.
+-		f.exec(t, `
+-			CREATE FUNCTION test_pause_contract_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+-			BEGIN
+-				IF EXISTS (SELECT 1 FROM cat_contracts__trade WHERE id = NEW.id) THEN
+-					RAISE EXCEPTION 'contract extension row already exists before header insert';
+-				END IF;
+-				PERFORM pg_advisory_xact_lock(hashtext('test_pause_contract_insert'));
+-				RETURN NEW;
+-			END;
+-			$$;
+-			CREATE TRIGGER test_pause_contract_insert BEFORE INSERT ON cat_contracts
+-				FOR EACH ROW WHEN (NEW.code = 'CONCURRENT')
+-				EXECUTE FUNCTION test_pause_contract_insert();
+-		`)
+-		ctx, cancel := context.WithTimeout(f.ctx, 15*time.Second)
+-		var requests sync.WaitGroup
+-		defer func() {
+-			cancel()
+-			requests.Wait()
+-		}()
+-		gate, err := f.db.Pool.Begin(ctx)
+-		require.NoError(t, err)
+-		defer func() { _ = gate.Rollback(ctx) }()
+-		var gatePID int
+-		require.NoError(t, gate.QueryRow(ctx, `
+-			SELECT pg_backend_pid() FROM pg_advisory_xact_lock(hashtext('test_pause_contract_insert'))
+-		`).Scan(&gatePID))
+-
+-		startRequest := func(method, path string, body map[string]any) *httptest.ResponseRecorder {
+-			t.Helper()
+-			raw, err := json.Marshal(body)
+-			require.NoError(t, err)
+-			req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
+-			req.Header.Set("Content-Type", "application/json")
+-			rec := httptest.NewRecorder()
+-			requests.Go(func() { router.ServeHTTP(rec, req) })
+-			return rec
+-		}
+-		created := startRequest(http.MethodPost, _contractsPath, body)
+-		var writerPID int
+-		require.EventuallyWithT(t, func(c *assert.CollectT) {
+-			require.NoError(c, f.db.Pool.QueryRow(ctx, `
+-				SELECT COALESCE((
+-					SELECT pid FROM pg_stat_activity
+-					WHERE datname = current_database() AND wait_event = 'advisory'
+-					  AND $1 = ANY(pg_blocking_pids(pid))
+-				), 0)
+-			`, gatePID).Scan(&writerPID))
+-			require.NotZero(c, writerPID, "contract POST must reach the before-insert trigger")
+-		}, 5*time.Second, 20*time.Millisecond)
+-		updated := startRequest(http.MethodPut, _priceTypesPath+"/"+price.String(), map[string]any{
+-			"name": "Договорная", "version": 1, "currencyId": usd,
++	f.installPriceTypeGates(t)
++	for _, tt := range []struct {
++		name      string
++		code      string
++		mark      bool
++		wantEvent string
++		wantMode  string
++	}{
++		{"currency_update_waits_for_contract_commit", "GATE", false, "advisory", "ExclusiveLock"},
++		{"deletion_mark_waits_for_contract_commit", "GATE-MARK", true, "transactionid", ""},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			price := f.createPriceType(t, router, "Договорная", f.currency, false)
++			body := f.contractBody(tt.code, contract.TypeSale)
++			body["priceTypeId"] = price
++			start := startPriceTypeRequests(t, f.ctx, router)
++			release, gatePID := f.holdPriceTypeGate(t, f.ctx)
++			// The contract hook has read the price type. The gate stops the
++			// POST at the header INSERT, before writing the extension row.
++			created := start(http.MethodPost, _contractsPath, body)
++			writer := f.waitForPriceTypeBlocker(t, f.ctx, gatePID)
++			require.Equal(t, "advisory", writer.event)
++			method, path := http.MethodPut, _priceTypesPath+"/"+price.String()
++			change := map[string]any{"name": "Договорная", "version": 1, "currencyId": usd}
++			if tt.mark {
++				method, path = http.MethodPost, path+"/deletion-mark"
++				change = map[string]any{"marked": true}
++			}
++			updated := start(method, path, change)
++			wait := f.waitForPriceTypeBlocker(t, f.ctx, writer.pid)
++			assert.Equal(t, tt.wantEvent, wait.event, "wait query: %s", wait.query)
++			assert.Equal(t, tt.wantMode, wait.catalogMode, "advisory lock must use the price type catalog OID")
++			if tt.mark {
++				require.Contains(t, wait.query, "UPDATE cat_price_types")
++			}
++			release()
++			saved := priceTypeResponse(t, created, 201)
++			require.Equal(t, price.String(), saved["priceTypeId"])
++			require.Equal(t, &price, f.storedContractPriceType(t, saved["id"].(string)))
++			if tt.mark {
++				priceTypeResponse(t, updated, 200)
++				var marked bool
++				require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT deletion_mark FROM cat_price_types WHERE id = $1", price).Scan(&marked))
++				require.True(t, marked)
++			} else {
++				out := priceTypeResponse(t, updated, 422)
++				require.Equal(t, price_type.CodeCurrencyLocked, out["code"])
++			}
+ 		})
+-		require.EventuallyWithT(t, func(c *assert.CollectT) {
+-			var waiting bool
+-			require.NoError(c, f.db.Pool.QueryRow(ctx, `
+-				SELECT EXISTS (
+-					SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+-					  AND query LIKE '%FROM cat_price_types WHERE id = $1 FOR UPDATE%'
+-					  AND $1 = ANY(pg_blocking_pids(pid))
+-				)
+-			`, writerPID).Scan(&waiting))
+-			require.True(c, waiting, "currency PUT must wait for contract POST before the extension row is inserted")
+-		}, 5*time.Second, 20*time.Millisecond)
+-		require.NoError(t, gate.Commit(ctx))
+-		requests.Wait()
+-		require.Equal(t, 201, created.Code, created.Body.String())
+-		var saved map[string]any
+-		require.NoError(t, json.Unmarshal(created.Body.Bytes(), &saved))
+-		require.Equal(t, price.String(), saved["priceTypeId"])
+-		require.Equal(t, &price, f.storedContractPriceType(t, saved["id"].(string)))
+-
+-		require.Equal(t, 422, updated.Code, updated.Body.String())
+-		var response map[string]any
+-		require.NoError(t, json.Unmarshal(updated.Body.Bytes(), &response))
+-		require.Equal(t, price_type.CodeCurrencyLocked, response["code"])
+-	})
++	}
+ }
+ 
+ func TestContractPriceTypeBlocksDeletion(t *testing.T) {
+diff --git a/configurations/trade/content/price_type_import_queue_integration_test.go b/configurations/trade/content/price_type_import_queue_integration_test.go
+new file mode 100644
+index 00000000..1dae19c7
+--- /dev/null
++++ b/configurations/trade/content/price_type_import_queue_integration_test.go
+@@ -0,0 +1,289 @@
++//go:build integration
++
++package content_test
++
++import (
++	"bytes"
++	"context"
++	"encoding/base64"
++	"net/http"
++	"net/http/httptest"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++)
++
++func (f *stockFixture) installPriceTypeGates(t *testing.T) {
++	t.Helper()
++	f.exec(t, `
++		CREATE FUNCTION test_pause_price_type_queue() RETURNS trigger LANGUAGE plpgsql AS $$
++		BEGIN
++			PERFORM pg_advisory_xact_lock(hashtext('test_price_type_queue'));
++			RETURN NEW;
++		END;
++		$$;
++		CREATE TRIGGER test_pause_price_type_queue BEFORE UPDATE ON cat_price_types
++			FOR EACH ROW WHEN (NEW.name = 'gate price' AND OLD.name <> NEW.name)
++			EXECUTE FUNCTION test_pause_price_type_queue();
++		CREATE TRIGGER test_pause_contract_queue BEFORE INSERT ON cat_contracts
++			FOR EACH ROW WHEN (NEW.code IN ('GATE', 'GATE-MARK'))
++			EXECUTE FUNCTION test_pause_price_type_queue();
++	`)
++}
++
++func (f *stockFixture) holdPriceTypeGate(t *testing.T, ctx context.Context) (release func(), pid int) {
++	t.Helper()
++	gate, err := f.db.Pool.Begin(ctx)
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = gate.Rollback(context.Background()) })
++	require.NoError(t, gate.QueryRow(ctx, `
++		SELECT pg_backend_pid() FROM pg_advisory_xact_lock(hashtext('test_price_type_queue'))
++	`).Scan(&pid))
++	return func() { require.NoError(t, gate.Commit(ctx)) }, pid
++}
++
++type priceTypeWait struct {
++	pid         int
++	event       string
++	query       string
++	catalogMode string
++}
++
++func (f *stockFixture) waitForPriceTypeBlocker(t *testing.T, ctx context.Context, blocker int) priceTypeWait {
++	t.Helper()
++	var wait priceTypeWait
++	require.EventuallyWithT(t, func(c *assert.CollectT) {
++		err := f.db.Pool.QueryRow(ctx, `
++			SELECT a.pid, a.wait_event, a.query, COALESCE((
++				SELECT l.mode FROM pg_locks l
++				WHERE l.pid = a.pid AND l.locktype = 'advisory'
++					AND l.classid = 1296587090 AND l.objid = 'cat_price_types'::regclass
++					AND l.objsubid = 2 AND NOT l.granted
++			), '')
++			FROM pg_stat_activity a
++			WHERE a.datname = current_database() AND a.wait_event_type = 'Lock'
++				AND $1 = ANY(pg_blocking_pids(a.pid))
++		`, blocker).Scan(&wait.pid, &wait.event, &wait.query, &wait.catalogMode)
++		require.NoError(c, err, "waiting for request blocked by PID %d", blocker)
++	}, 4*time.Second, 15*time.Millisecond)
++	return wait
++}
++
++func startPriceTypeRequests(t *testing.T, ctx context.Context, router *gin.Engine) func(string, string, map[string]any) <-chan *httptest.ResponseRecorder {
++	t.Helper()
++	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
++	var requests sync.WaitGroup
++	t.Cleanup(func() {
++		cancel()
++		requests.Wait()
++	})
++	return func(method, path string, body map[string]any) <-chan *httptest.ResponseRecorder {
++		t.Helper()
++		raw, err := json.Marshal(body)
++		require.NoError(t, err)
++		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
++		req.Header.Set("Content-Type", "application/json")
++		done := make(chan *httptest.ResponseRecorder, 1)
++		requests.Go(func() {
++			rec := httptest.NewRecorder()
++			router.ServeHTTP(rec, req)
++			done <- rec
++		})
++		return done
++	}
++}
++
++func priceTypeResponse(t *testing.T, done <-chan *httptest.ResponseRecorder, status int) map[string]any {
++	t.Helper()
++	select {
++	case rec := <-done:
++		require.Equal(t, status, rec.Code, rec.Body.String())
++		var body map[string]any
++		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
++		return body
++	case <-time.After(12 * time.Second):
++		t.Fatal("request did not complete")
++		return nil
++	}
++}
++
++func tradeImportBody(contents string, mapping map[string]string) map[string]any {
++	return map[string]any{
++		"fileName": "import.csv", "content": base64.StdEncoding.EncodeToString([]byte(contents)),
++		"mapping": mapping, "matchByCode": true,
++	}
++}
++
++func requireTradeImportApplied(t *testing.T, done <-chan *httptest.ResponseRecorder, created, updated int) {
++	t.Helper()
++	body := priceTypeResponse(t, done, 200)
++	require.Equal(t, true, body["applied"], body)
++	require.Empty(t, body["errors"])
++	require.Equal(t, float64(created), body["created"])
++	require.Equal(t, float64(updated), body["updated"])
++}
++
++func TestPriceTypeImportsQueue(t *testing.T) {
++	const priceImport = _priceTypesPath + "/import"
++	const contractImport = _contractsPath + "/import"
++	priceFile := func(rows string) map[string]any {
++		return tradeImportBody("Code;Name;Currency;Main\n"+rows,
++			map[string]string{"Code": "code", "Name": "name", "Currency": "currencyId", "Main": "isMain"})
++	}
++	setup := func(t *testing.T, main bool) (*stockFixture, *gin.Engine, id.ID, map[string]any, map[string]any) {
++		t.Helper()
++		f := newStockFixture(t)
++		router, _ := f.contractPriceRouter(t)
++		usd := f.addCurrency(t)
++		a := callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath, map[string]any{
++			"code": "A", "name": "A", "currencyId": f.currency, "isMain": main,
++		}, 201)
++		b := callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath, map[string]any{
++			"code": "B", "name": "B", "currencyId": usd, "isMain": main,
++		}, 201)
++		f.installPriceTypeGates(t)
++		return f, router, usd, a, b
++	}
++	mains := func(t *testing.T, f *stockFixture, want []string) {
++		t.Helper()
++		var actual []string
++		require.NoError(t, f.db.Pool.QueryRow(f.ctx, `
++			SELECT array_agg(code ORDER BY code) FROM cat_price_types WHERE is_main AND NOT deletion_mark
++		`).Scan(&actual))
++		require.Equal(t, want, actual)
++	}
++
++	t.Run("two_price_type_imports", func(t *testing.T) {
++		f, router, _, _, _ := setup(t, true)
++		start := startPriceTypeRequests(t, f.ctx, router)
++		release, gatePID := f.holdPriceTypeGate(t, f.ctx)
++		first := start(http.MethodPost, priceImport, priceFile("A;first A;RUB;да\nB;gate price;USD;да\n"))
++		writer := f.waitForPriceTypeBlocker(t, f.ctx, gatePID)
++		require.Equal(t, "advisory", writer.event)
++		second := start(http.MethodPost, priceImport, priceFile("B;second B;USD;да\nA;second A;RUB;да\n"))
++		wait := f.waitForPriceTypeBlocker(t, f.ctx, writer.pid)
++		require.Equal(t, "advisory", wait.event)
++		require.Equal(t, "ExclusiveLock", wait.catalogMode)
++		release()
++		requireTradeImportApplied(t, first, 0, 2)
++		requireTradeImportApplied(t, second, 0, 2)
++		mains(t, f, []string{"A", "B"})
++		var names []string
++		require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT array_agg(name ORDER BY code) FROM cat_price_types").Scan(&names))
++		require.Equal(t, []string{"second A", "second B"}, names)
++	})
++
++	for _, tt := range []struct {
++		name      string
++		formFirst bool
++	}{
++		{"form_before_price_type_import", true},
++		{"price_type_import_before_form", false},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			f, router, usd, a, _ := setup(t, true)
++			start := startPriceTypeRequests(t, f.ctx, router)
++			release, gatePID := f.holdPriceTypeGate(t, f.ctx)
++			put := func(name string) <-chan *httptest.ResponseRecorder {
++				return start(http.MethodPut, _priceTypesPath+"/"+a["id"].(string), map[string]any{
++					"name": name, "currencyId": usd, "isMain": true, "version": a["version"],
++				})
++			}
++			var form, imported <-chan *httptest.ResponseRecorder
++			if tt.formFirst {
++				form = put("gate price")
++			} else {
++				imported = start(http.MethodPost, priceImport, priceFile("C;new RUB main;RUB;да\nB;gate price;USD;да\n"))
++			}
++			writer := f.waitForPriceTypeBlocker(t, f.ctx, gatePID)
++			require.Equal(t, "advisory", writer.event)
++			if tt.formFirst {
++				imported = start(http.MethodPost, priceImport, priceFile("C;new RUB main;RUB;да\nB;new USD main;USD;да\n"))
++			} else {
++				form = put("form A")
++			}
++			wait := f.waitForPriceTypeBlocker(t, f.ctx, writer.pid)
++			require.Equal(t, "advisory", wait.event)
++			require.Equal(t, "ExclusiveLock", wait.catalogMode)
++			release()
++			requireTradeImportApplied(t, imported, 1, 1)
++			wantCurrency := usd
++			if tt.formFirst {
++				priceTypeResponse(t, form, 200)
++			} else {
++				body := priceTypeResponse(t, form, 409)
++				require.Equal(t, "CONCURRENT_MODIFICATION", body["code"])
++				wantCurrency = f.currency
++			}
++			mains(t, f, []string{"B", "C"})
++			var currency id.ID
++			require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT currency_id FROM cat_price_types WHERE code = 'A'").Scan(&currency))
++			require.Equal(t, wantCurrency, currency)
++		})
++	}
++
++	for _, tt := range []struct {
++		name          string
++		contractFirst bool
++	}{
++		{"contract_import_before_price_type_import", true},
++		{"price_type_import_before_contract_import", false},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			f, router, usd, _, _ := setup(t, false)
++			start := startPriceTypeRequests(t, f.ctx, router)
++			release, gatePID := f.holdPriceTypeGate(t, f.ctx)
++			contractFile := tradeImportBody("Code;Name;Kind;Counterparty;Currency;Price\n"+
++				"C1;First contract;sale;SUP-1;RUB;A\nGATE;Second contract;sale;SUP-1;USD;B\n",
++				map[string]string{"Code": "code", "Name": "name", "Kind": "type", "Counterparty": "counterpartyId",
++					"Currency": "currencyId", "Price": "priceTypeId"})
++			priceTypes := priceFile("A;update A;USD;нет\nB;gate price;RUB;нет\n")
++			firstPath, firstFile := priceImport, priceTypes
++			secondPath, secondFile := contractImport, contractFile
++			mode := "ShareLock"
++			if tt.contractFirst {
++				firstPath, firstFile, secondPath, secondFile = secondPath, secondFile, firstPath, firstFile
++				mode = "ExclusiveLock"
++			}
++			first := start(http.MethodPost, firstPath, firstFile)
++			writer := f.waitForPriceTypeBlocker(t, f.ctx, gatePID)
++			require.Equal(t, "advisory", writer.event)
++			second := start(http.MethodPost, secondPath, secondFile)
++			wait := f.waitForPriceTypeBlocker(t, f.ctx, writer.pid)
++			require.Equal(t, "advisory", wait.event)
++			require.Equal(t, mode, wait.catalogMode)
++			release()
++
++			wantMessage := "Валюта вида цен не совпадает с валютой договора"
++			wantContractCount := 0
++			wantCurrency := usd
++			if tt.contractFirst {
++				requireTradeImportApplied(t, first, 2, 0)
++				wantMessage = "Валюту вида цен нельзя изменить: по нему уже есть цены, заказы или договоры. Заведите новый вид цен"
++				wantContractCount = 2
++				wantCurrency = f.currency
++			} else {
++				requireTradeImportApplied(t, first, 0, 2)
++			}
++			body := priceTypeResponse(t, second, 200)
++			require.Equal(t, false, body["applied"], body)
++			require.Equal(t, []any{
++				map[string]any{"line": float64(2), "column": "", "message": wantMessage},
++				map[string]any{"line": float64(3), "column": "", "message": wantMessage},
++			}, body["errors"])
++			var count int
++			require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT count(*) FROM cat_contracts__trade WHERE price_type_id IS NOT NULL`).Scan(&count))
++			require.Equal(t, wantContractCount, count)
++			var currency id.ID
++			require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT currency_id FROM cat_price_types WHERE code = 'A'").Scan(&currency))
++			require.Equal(t, wantCurrency, currency)
++		})
++	}
++}
+diff --git a/configurations/trade/content/price_type_integration_test.go b/configurations/trade/content/price_type_integration_test.go
+index 76b1e395..38b8accf 100644
+--- a/configurations/trade/content/price_type_integration_test.go
++++ b/configurations/trade/content/price_type_integration_test.go
+@@ -257,14 +257,21 @@ func TestPriceTypeMainPerCurrency(t *testing.T) {
+ // pausingPriceTypes stops a writer of a price type right after it locks the
+ // row, until the test resumes it.
+ type pausingPriceTypes struct {
+-	price_type_repo.Reader
+-	locked chan<- struct{}
++	price_type_repo.Writer
++	locked chan<- int
+ 	resume <-chan struct{}
+ }
+ 
+ func (r pausingPriceTypes) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
+-	currency, found, err := r.Reader.Lock(ctx, priceTypeID)
+-	r.locked <- struct{}{}
++	currency, found, err := r.Writer.Lock(ctx, priceTypeID)
++	if err != nil {
++		return currency, found, err
++	}
++	var pid int
++	if err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
++		return currency, found, err
++	}
++	r.locked <- pid
+ 	select {
+ 	case <-r.resume:
+ 		return currency, found, err
+@@ -273,9 +280,8 @@ func (r pausingPriceTypes) Lock(ctx context.Context, priceTypeID id.ID) (id.ID,
+ 	}
+ }
+ 
+-// Two mains that swap currencies lock both currencies in one order, so the
+-// second writer waits before it locks its row instead of deadlocking in
+-// ClearMain on the row the first one holds.
++// The catalog lock orders the two writers before they take their rows.
++// Each writer would otherwise need the other's row in ClearMain.
+ func TestPriceTypeMainsSwapCurrencies(t *testing.T) {
+ 	f := newStockFixture(t)
+ 	router := f.priceTypeRouter(t)
+@@ -286,13 +292,14 @@ func TestPriceTypeMainsSwapCurrencies(t *testing.T) {
+ 	defer cancel()
+ 
+ 	type writer struct {
+-		locked, resume chan struct{}
+-		done           chan error
++		locked chan int
++		resume chan struct{}
++		done   chan error
+ 	}
+ 	// write runs the catalog's hook and stores the new currency and main mark,
+ 	// as the price type's update does.
+ 	write := func(priceType id.ID, currency id.ID) *writer {
+-		w := &writer{locked: make(chan struct{}, 1), resume: make(chan struct{}), done: make(chan error, 1)}
++		w := &writer{locked: make(chan int, 1), resume: make(chan struct{}), done: make(chan error, 1)}
+ 		save := price_type.BeforeSave(pausingPriceTypes{locked: w.locked, resume: w.resume})
+ 		go func() {
+ 			w.done <- f.db.RunInTransaction(ctx, func(ctx context.Context) error {
+@@ -308,32 +315,19 @@ func TestPriceTypeMainsSwapCurrencies(t *testing.T) {
+ 		}()
+ 		return w
+ 	}
+-	wait := func(ch <-chan struct{}) {
+-		t.Helper()
+-		select {
+-		case <-ch:
+-		case <-ctx.Done():
+-			t.Fatal(ctx.Err())
+-		}
+-	}
+-
+ 	first := write(a, usd)
+-	wait(first.locked)
+-	second := write(c, f.currency)
+-	// The second writer either locks its row too (the deadlock order) or
+-	// waits for the first one's currency lock.
+-	for blocked := false; !blocked; {
+-		select {
+-		case <-second.locked:
+-			blocked = true
+-		case <-ctx.Done():
+-			t.Fatal(ctx.Err())
+-		case <-time.After(20 * time.Millisecond):
+-			require.NoError(t, f.db.Pool.QueryRow(ctx, `
+-				SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+-				WHERE datname = current_database() AND wait_event = 'advisory')`).Scan(&blocked))
+-		}
++	var firstPID int
++	select {
++	case firstPID = <-first.locked:
++	case err := <-first.done:
++		t.Fatalf("first writer stopped before locking the row: %v", err)
++	case <-ctx.Done():
++		t.Fatal(ctx.Err())
+ 	}
++	second := write(c, f.currency)
++	wait := f.waitForPriceTypeBlocker(t, ctx, firstPID)
++	require.Equal(t, "advisory", wait.event)
++	require.Equal(t, "ExclusiveLock", wait.catalogMode)
+ 	close(first.resume)
+ 	close(second.resume)
+ 	require.NoError(t, <-first.done)
+diff --git a/configurations/trade/content/register.go b/configurations/trade/content/register.go
+index c7dc73d7..819c3ff8 100644
+--- a/configurations/trade/content/register.go
++++ b/configurations/trade/content/register.go
+@@ -58,7 +58,7 @@ func register(reg *registry.Registry) {
+ 	reg.RegisterCatalog(registry.Catalog[price_type.PriceType](registry.Presentation{
+ 		Singular: "Вид цен", Plural: "Виды цен", NewLabel: "Новый вид цен", Genitive: "вид цен",
+ 	}).Configure(func(s *domain.CatalogService[*price_type.PriceType]) {
+-		hook := price_type.BeforeSave(priceTypes)
++		hook := price_type.BeforeSave(price_type_repo.Writer{})
+ 		s.Hooks().OnBeforeCreate(hook)
+ 		s.Hooks().OnBeforeUpdate(hook)
+ 	}))
+diff --git a/configurations/trade/domain/catalogs/contract_trade/model.go b/configurations/trade/domain/catalogs/contract_trade/model.go
+index 6df32a01..14a95bea 100644
+--- a/configurations/trade/domain/catalogs/contract_trade/model.go
++++ b/configurations/trade/domain/catalogs/contract_trade/model.go
+@@ -36,8 +36,8 @@ type Reader interface {
+ // BeforeWrite is the extension's write hook: only a sales or other contract
+ // takes a price type, which must exist, be unmarked unless the contract
+ // already had it, and be in the contract's currency if the contract has one.
+-// Get holds a shared lock on the price type until the contract commits, so
+-// its currency cannot change in between.
++// Take the shared catalog lock before Get holds the row, so a batch of
++// contracts can read multiple price types while their writers wait.
+ func BeforeWrite(priceTypes price_type.Reader, contracts Reader) func(context.Context, *contract.Contract, *ContractTrade) error {
+ 	return func(ctx context.Context, item *contract.Contract, ext *ContractTrade) error {
+ 		if ext.PriceTypeID == nil {
+@@ -46,6 +46,9 @@ func BeforeWrite(priceTypes price_type.Reader, contracts Reader) func(context.Co
+ 		if item.Type == contract.TypeSupply {
+ 			return apperror.NewBusinessRule(CodePriceTypeForSupply, "Вид цен продажи нельзя указать в договоре с поставщиком")
+ 		}
++		if err := priceTypes.LockReads(ctx); err != nil {
++			return err
++		}
+ 		info, err := priceTypes.Get(ctx, *ext.PriceTypeID)
+ 		if err != nil {
+ 			return err
+diff --git a/configurations/trade/domain/catalogs/contract_trade/model_test.go b/configurations/trade/domain/catalogs/contract_trade/model_test.go
+index 3ce7b626..e6d60716 100644
+--- a/configurations/trade/domain/catalogs/contract_trade/model_test.go
++++ b/configurations/trade/domain/catalogs/contract_trade/model_test.go
+@@ -15,12 +15,19 @@ import (
+ 
+ type priceTypesStub struct {
+ 	price_type.Reader
+-	info price_type.Info
+-	err  error
+-	ids  []id.ID
++	info  price_type.Info
++	err   error
++	ids   []id.ID
++	calls []string
++}
++
++func (s *priceTypesStub) LockReads(context.Context) error {
++	s.calls = append(s.calls, "LockReads")
++	return nil
+ }
+ 
+ func (s *priceTypesStub) Get(_ context.Context, priceTypeID id.ID) (price_type.Info, error) {
++	s.calls = append(s.calls, "Get")
+ 	s.ids = append(s.ids, priceTypeID)
+ 	return s.info, s.err
+ }
+@@ -88,6 +95,11 @@ func TestBeforeWrite(t *testing.T) {
+ 				require.ErrorIs(t, err, tt.wantErr)
+ 			}
+ 			require.Equal(t, tt.wantPriceReads, prices.ids)
++			if len(tt.wantPriceReads) == 0 {
++				require.Empty(t, prices.calls)
++			} else {
++				require.Equal(t, []string{"LockReads", "Get"}, prices.calls)
++			}
+ 			require.Equal(t, tt.wantContractReads, contracts.ids)
+ 		})
+ 	}
+diff --git a/configurations/trade/domain/catalogs/price_type/model.go b/configurations/trade/domain/catalogs/price_type/model.go
+index 5fd2f91c..91a38473 100644
+--- a/configurations/trade/domain/catalogs/price_type/model.go
++++ b/configurations/trade/domain/catalogs/price_type/model.go
+@@ -5,9 +5,7 @@
+ package price_type
+ 
+ import (
+-	"bytes"
+ 	"context"
+-	"slices"
+ 
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+@@ -60,49 +58,33 @@ type Info struct {
+ type Reader interface {
+ 	Get(ctx context.Context, priceTypeID id.ID) (Info, error)
+ 	Main(ctx context.Context, currencyID id.ID) (Info, bool, error)
+-	// Currency reads the stored currency without a lock.
+-	Currency(ctx context.Context, priceTypeID id.ID) (currencyID id.ID, found bool, err error)
++	LockReads(ctx context.Context) error
++}
++
++// Writer serializes catalog writes and enforces the price type invariants.
++type Writer interface {
++	LockWrites(ctx context.Context) error
+ 	Lock(ctx context.Context, priceTypeID id.ID) (currencyID id.ID, found bool, err error)
+ 	Referenced(ctx context.Context, priceTypeID id.ID) (bool, error)
+-	LockMain(ctx context.Context, currencyID id.ID) error
+ 	ClearMain(ctx context.Context, currencyID, except id.ID) error
+ }
+ 
+-// BeforeSave is the catalog's before-create and before-update hook: a marked
+-// price type is not main, the currency of a used one cannot change, and a
+-// main one clears the main mark of the others in its currency.
+-//
+-// A main one locks its currencies before its row, so writers of the mains of
+-// one currency queue up. When it moves to another currency it locks the old
+-// one too, in sorted order: two mains that swap currencies would otherwise
+-// each hold its own row and wait for the other's in ClearMain.
+-func BeforeSave(reader Reader) func(context.Context, *PriceType) error {
++// BeforeSave is the before-create and before-update hook. Every write locks
++// the catalog before its row because clearing the main flag can lock other rows.
++func BeforeSave(writer Writer) func(context.Context, *PriceType) error {
+ 	return func(ctx context.Context, priceType *PriceType) error {
++		if err := writer.LockWrites(ctx); err != nil {
++			return err
++		}
+ 		if priceType.DeletionMark {
+ 			priceType.IsMain = false
+ 		}
+-		var read id.ID
+-		var readFound bool
+-		if priceType.IsMain {
+-			var err error
+-			if read, readFound, err = reader.Currency(ctx, priceType.ID); err != nil {
+-				return err
+-			}
+-			if err := lockMains(ctx, reader, priceType.CurrencyID, read); err != nil {
+-				return err
+-			}
+-		}
+-		currency, found, err := reader.Lock(ctx, priceType.ID)
++		currency, found, err := writer.Lock(ctx, priceType.ID)
+ 		if err != nil {
+ 			return err
+ 		}
+-		// The currency changed between the read and the row lock: the old
+-		// currency may be unlocked, so the writer starts over.
+-		if priceType.IsMain && (found != readFound || currency != read) {
+-			return apperror.NewConcurrentModification(Definition.Name, priceType.ID)
+-		}
+ 		if found && currency != priceType.CurrencyID {
+-			used, err := reader.Referenced(ctx, priceType.ID)
++			used, err := writer.Referenced(ctx, priceType.ID)
+ 			if err != nil {
+ 				return err
+ 			}
+@@ -111,20 +93,8 @@ func BeforeSave(reader Reader) func(context.Context, *PriceType) error {
+ 			}
+ 		}
+ 		if priceType.IsMain {
+-			return reader.ClearMain(ctx, priceType.CurrencyID, priceType.ID)
++			return writer.ClearMain(ctx, priceType.CurrencyID, priceType.ID)
+ 		}
+ 		return nil
+ 	}
+ }
+-
+-// lockMains locks the main price type of each currency in a fixed order.
+-func lockMains(ctx context.Context, reader Reader, currencies ...id.ID) error {
+-	currencies = slices.DeleteFunc(currencies, id.IsNil)
+-	slices.SortFunc(currencies, func(a, b id.ID) int { return bytes.Compare(a[:], b[:]) })
+-	for _, currency := range slices.Compact(currencies) {
+-		if err := reader.LockMain(ctx, currency); err != nil {
+-			return err
+-		}
+-	}
+-	return nil
+-}
+diff --git a/configurations/trade/domain/catalogs/price_type/model_test.go b/configurations/trade/domain/catalogs/price_type/model_test.go
+index ca3ce84e..7006b2b3 100644
+--- a/configurations/trade/domain/catalogs/price_type/model_test.go
++++ b/configurations/trade/domain/catalogs/price_type/model_test.go
+@@ -1,8 +1,8 @@
+ package price_type
+ 
+ import (
+-	"bytes"
+ 	"context"
++	"errors"
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/require"
+@@ -12,47 +12,34 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ )
+ 
+-type saveReader struct {
+-	Reader
++type saveWriter struct {
+ 	calls       []string
+ 	currency    id.ID
+ 	found, used bool
+-	// read is what Currency returns when it differs from the locked row.
+-	read      *id.ID
+-	locked    id.ID
+-	main      []id.ID
+-	cleared   [2]id.ID
+-	reference id.ID
++	lockErr     error
++	locked      id.ID
++	cleared     [2]id.ID
++	reference   id.ID
+ }
+ 
+-func (r *saveReader) Currency(_ context.Context, priceType id.ID) (id.ID, bool, error) {
+-	r.calls = append(r.calls, "Currency")
+-	r.locked = priceType
+-	if r.read != nil {
+-		return *r.read, !id.IsNil(*r.read), nil
+-	}
+-	return r.currency, r.found, nil
+-}
+-
+-func (r *saveReader) LockMain(_ context.Context, currency id.ID) error {
+-	r.calls = append(r.calls, "LockMain")
+-	r.main = append(r.main, currency)
+-	return nil
++func (r *saveWriter) LockWrites(context.Context) error {
++	r.calls = append(r.calls, "LockWrites")
++	return r.lockErr
+ }
+ 
+-func (r *saveReader) Lock(_ context.Context, priceType id.ID) (id.ID, bool, error) {
++func (r *saveWriter) Lock(_ context.Context, priceType id.ID) (id.ID, bool, error) {
+ 	r.calls = append(r.calls, "Lock")
+ 	r.locked = priceType
+ 	return r.currency, r.found, nil
+ }
+ 
+-func (r *saveReader) Referenced(_ context.Context, priceType id.ID) (bool, error) {
++func (r *saveWriter) Referenced(_ context.Context, priceType id.ID) (bool, error) {
+ 	r.calls = append(r.calls, "Referenced")
+ 	r.reference = priceType
+ 	return r.used, nil
+ }
+ 
+-func (r *saveReader) ClearMain(_ context.Context, currency, except id.ID) error {
++func (r *saveWriter) ClearMain(_ context.Context, currency, except id.ID) error {
+ 	r.calls = append(r.calls, "ClearMain")
+ 	r.cleared = [2]id.ID{currency, except}
+ 	return nil
+@@ -69,22 +56,22 @@ func TestBeforeSave(t *testing.T) {
+ 		wantMain             bool
+ 		wantCode             string
+ 	}{
+-		{name: "main_locks_currency_first", giveMain: true, want: []string{"Currency", "LockMain", "Lock", "ClearMain"}, wantMain: true},
++		{name: "new_main_locks_catalog_first", giveMain: true, want: []string{"LockWrites", "Lock", "ClearMain"}, wantMain: true},
+ 		{name: "main_keeps_currency", giveStored: currency, giveMain: true,
+-			want: []string{"Currency", "LockMain", "Lock", "ClearMain"}, wantMain: true},
++			want: []string{"LockWrites", "Lock", "ClearMain"}, wantMain: true},
+ 		{name: "used_currency_locked", giveStored: other, giveMain: true, giveUsed: true,
+-			want: []string{"Currency", "LockMain", "LockMain", "Lock", "Referenced"}, wantMain: true, wantCode: CodeCurrencyLocked},
++			want: []string{"LockWrites", "Lock", "Referenced"}, wantMain: true, wantCode: CodeCurrencyLocked},
+ 		{name: "main_moves_currency", giveStored: other, giveMain: true,
+-			want: []string{"Currency", "LockMain", "LockMain", "Lock", "Referenced", "ClearMain"}, wantMain: true},
+-		{name: "unused_currency_can_change", giveStored: other, want: []string{"Lock", "Referenced"}},
+-		{name: "non_main_leaves_main_unchanged", giveStored: currency, want: []string{"Lock"}},
+-		{name: "marked_cannot_be_main", giveStored: currency, giveMain: true, giveMarked: true, want: []string{"Lock"}},
++			want: []string{"LockWrites", "Lock", "Referenced", "ClearMain"}, wantMain: true},
++		{name: "unused_currency_can_change", giveStored: other, want: []string{"LockWrites", "Lock", "Referenced"}},
++		{name: "non_main_leaves_main_unchanged", giveStored: currency, want: []string{"LockWrites", "Lock"}},
++		{name: "marked_cannot_be_main", giveStored: currency, giveMain: true, giveMarked: true, want: []string{"LockWrites", "Lock"}},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+ 			e := &PriceType{Catalog: entity.NewCatalog("PT", "Розничная"), CurrencyID: currency, IsMain: tt.giveMain}
+ 			e.DeletionMark = tt.giveMarked
+-			r := &saveReader{currency: tt.giveStored, found: !id.IsNil(tt.giveStored), used: tt.giveUsed}
++			r := &saveWriter{currency: tt.giveStored, found: !id.IsNil(tt.giveStored), used: tt.giveUsed}
+ 			err := BeforeSave(r)(t.Context(), e)
+ 			if tt.wantCode == "" {
+ 				require.NoError(t, err)
+@@ -97,48 +84,22 @@ func TestBeforeSave(t *testing.T) {
+ 			require.Equal(t, tt.want, r.calls)
+ 			require.Equal(t, tt.wantMain, e.IsMain)
+ 			require.Equal(t, e.ID, r.locked)
+-			if tt.wantMain {
+-				// Both currencies of a move, in byte order, so two mains that
+-				// swap currencies lock them alike.
+-				want := []id.ID{currency}
+-				if r.found && tt.giveStored != currency {
+-					want = append(want, tt.giveStored)
+-					if bytes.Compare(tt.giveStored[:], currency[:]) < 0 {
+-						want = []id.ID{tt.giveStored, currency}
+-					}
+-				}
+-				require.Equal(t, want, r.main)
+-			} else {
+-				require.Empty(t, r.main)
+-			}
+ 			if tt.wantMain && tt.wantCode == "" {
+ 				require.Equal(t, [2]id.ID{currency, e.ID}, r.cleared)
++			} else {
++				require.Zero(t, r.cleared)
+ 			}
+ 			if r.found && tt.giveStored != currency {
+ 				require.Equal(t, e.ID, r.reference)
+ 			}
+ 		})
+ 	}
+-	t.Run("swapping_mains_lock_currencies_alike", func(t *testing.T) {
+-		low, high := id.New(), id.New()
+-		if bytes.Compare(low[:], high[:]) > 0 {
+-			low, high = high, low
+-		}
+-		var order [][]id.ID
+-		for _, move := range [][2]id.ID{{low, high}, {high, low}} {
+-			e := &PriceType{Catalog: entity.NewCatalog("PT", "Основная"), CurrencyID: move[1], IsMain: true}
+-			r := &saveReader{currency: move[0], found: true}
+-			require.NoError(t, BeforeSave(r)(t.Context(), e))
+-			order = append(order, r.main)
+-		}
+-		require.Equal(t, [][]id.ID{{low, high}, {low, high}}, order)
+-	})
+-	t.Run("currency_changed_before_row_lock", func(t *testing.T) {
++	t.Run("catalog_lock_failure_stops_the_write", func(t *testing.T) {
++		lockErr := errors.New("catalog lock failed")
++		r := &saveWriter{lockErr: lockErr}
+ 		e := &PriceType{Catalog: entity.NewCatalog("PT", "Основная"), CurrencyID: currency, IsMain: true}
+-		r := &saveReader{currency: other, found: true, read: &currency}
+-		err := BeforeSave(r)(t.Context(), e)
+-		require.Equal(t, 409, apperror.GetHTTPStatus(err))
+-		require.Equal(t, []string{"Currency", "LockMain", "Lock"}, r.calls)
++		require.ErrorIs(t, BeforeSave(r)(t.Context(), e), lockErr)
++		require.Equal(t, []string{"LockWrites"}, r.calls)
+ 	})
+ 	t.Run("zero_currency", func(t *testing.T) {
+ 		e := PriceType{Catalog: entity.NewCatalog("PT", "Розничная"), CurrencyID: id.Nil()}
+diff --git a/configurations/trade/domain/documents/customer_order/model_test.go b/configurations/trade/domain/documents/customer_order/model_test.go
+index 820becd6..14285fad 100644
+--- a/configurations/trade/domain/documents/customer_order/model_test.go
++++ b/configurations/trade/domain/documents/customer_order/model_test.go
+@@ -96,7 +96,6 @@ func TestApplyContractPriceType(t *testing.T) {
+ }
+ 
+ type orderPriceTypes struct {
+-	price_type.Reader
+ 	main       price_type.Info
+ 	mainFound  bool
+ 	info       price_type.Info
+@@ -105,6 +104,10 @@ type orderPriceTypes struct {
+ 	selected   []id.ID
+ }
+ 
++func (*orderPriceTypes) LockReads(context.Context) error {
++	panic("document reads must not lock the price type catalog")
++}
++
+ func (r *orderPriceTypes) Main(_ context.Context, currency id.ID) (price_type.Info, bool, error) {
+ 	r.currencies = append(r.currencies, currency)
+ 	return r.main, r.mainFound, nil
+diff --git a/configurations/trade/domain/documents/price_setting/model_test.go b/configurations/trade/domain/documents/price_setting/model_test.go
+index e90d5fd6..6f8fbe5c 100644
+--- a/configurations/trade/domain/documents/price_setting/model_test.go
++++ b/configurations/trade/domain/documents/price_setting/model_test.go
+@@ -22,6 +22,10 @@ type settingPriceTypes struct {
+ 	got  id.ID
+ }
+ 
++func (*settingPriceTypes) LockReads(context.Context) error {
++	panic("document reads must not lock the price type catalog")
++}
++
+ func (r *settingPriceTypes) Get(_ context.Context, priceType id.ID) (price_type.Info, error) {
+ 	r.got = priceType
+ 	return r.info, r.err
+diff --git a/configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go b/configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go
+index d21127bf..b056c987 100644
+--- a/configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go
++++ b/configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go
+@@ -12,9 +12,19 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/catalog_repo"
+ )
+ 
+ type Reader struct{}
++type Writer struct{}
++
++func (Reader) LockReads(ctx context.Context) error {
++	return catalog_repo.LockCatalogShared(ctx, price_type.Definition)
++}
++
++func (Writer) LockWrites(ctx context.Context) error {
++	return catalog_repo.LockCatalog(ctx, price_type.Definition)
++}
+ 
+ func (Reader) Get(ctx context.Context, priceTypeID id.ID) (price_type.Info, error) {
+ 	var info price_type.Info
+@@ -34,7 +44,7 @@ func (Reader) Main(ctx context.Context, currencyID id.ID) (price_type.Info, bool
+ 	var info price_type.Info
+ 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
+ 		SELECT id, name, currency_id, deletion_mark FROM cat_price_types
+-		WHERE currency_id = $1 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL`, currencyID).
++		WHERE currency_id = $1 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL FOR SHARE`, currencyID).
+ 		Scan(&info.ID, &info.Name, &info.CurrencyID, &info.DeletionMark)
+ 	if errors.Is(err, pgx.ErrNoRows) {
+ 		return info, false, nil
+@@ -45,20 +55,7 @@ func (Reader) Main(ctx context.Context, currencyID id.ID) (price_type.Info, bool
+ 	return info, true, nil
+ }
+ 
+-func (Reader) Currency(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
+-	var currencyID id.ID
+-	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
+-		SELECT currency_id FROM cat_price_types WHERE id = $1`, priceTypeID).Scan(&currencyID)
+-	if errors.Is(err, pgx.ErrNoRows) {
+-		return currencyID, false, nil
+-	}
+-	if err != nil {
+-		return currencyID, false, fmt.Errorf("read price type currency: %w", err)
+-	}
+-	return currencyID, true, nil
+-}
+-
+-func (Reader) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
++func (Writer) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
+ 	var currencyID id.ID
+ 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
+ 		SELECT currency_id FROM cat_price_types WHERE id = $1 FOR UPDATE`, priceTypeID).Scan(&currencyID)
+@@ -71,7 +68,7 @@ func (Reader) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error)
+ 	return currencyID, true, nil
+ }
+ 
+-func (Reader) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {
++func (Writer) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {
+ 	var used bool
+ 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
+ 		SELECT EXISTS (SELECT 1 FROM doc_price_settings WHERE price_type_id = $1)
+@@ -84,16 +81,7 @@ func (Reader) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {
+ 	return used, nil
+ }
+ 
+-func (Reader) LockMain(ctx context.Context, currencyID id.ID) error {
+-	_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
+-		SELECT pg_advisory_xact_lock(hashtext('trade_main_price_type:' || $1::uuid::text))`, currencyID)
+-	if err != nil {
+-		return fmt.Errorf("lock main price type: %w", err)
+-	}
+-	return nil
+-}
+-
+-func (Reader) ClearMain(ctx context.Context, currencyID, except id.ID) error {
++func (Writer) ClearMain(ctx context.Context, currencyID, except id.ID) error {
+ 	_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
+ 		UPDATE cat_price_types SET is_main = FALSE, version = version + 1
+ 		WHERE currency_id = $1 AND id <> $2 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL`, currencyID, except)
+@@ -104,3 +92,4 @@ func (Reader) ClearMain(ctx context.Context, currencyID, except id.ID) error {
+ }
+ 
+ var _ price_type.Reader = Reader{}
++var _ price_type.Writer = Writer{}
+diff --git a/docs/automotive/README.md b/docs/automotive/README.md
+index 11d29949..54dac235 100644
+--- a/docs/automotive/README.md
++++ b/docs/automotive/README.md
+@@ -16,7 +16,7 @@
+ 
+ Следующий механизм этапа B для «Автобизнеса» — объявленные точки замены поведения базы.
+ 
+-- База — `trade` версии 3.0 (`BaseVersion`). Платформа не запустит надстройку на базе другой мажорной версии или младшей минорной.
++- База — `trade` версии 4.0.0 (`BaseVersion`). Платформа не запустит надстройку на базе другой мажорной версии или младшей минорной.
+ - Надстройка импортирует только `pkg/sdk` и пакеты своей базы; база о надстройке не знает. Это проверяет `internal/architecture`.
+ - Миграции надстройки — свои, со своей историей `goose_db_version_automotive` ([`db/configuration/automotive`](../../db/configuration/automotive)).
+ 
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index f7388949..be6e593c 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,6 +2,11 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
++## 5.3.0 — 2026-12-07
++
++- `postgres/catalog_repo` предоставляет `LockCatalog` и `LockCatalogShared`. Иерархия и импорт используют тот же ключ таблицы.
++- `trade` объявляет SDK 5.3.0 и версию базы 4.0.0. Порт `price_type.Reader` разделён на `Reader` и `Writer`. Из порта удалены `Currency` и `LockMain`. Надстройка `automotive` требует базу 4.0.0.
++
+ ## 5.2.0 — 2026-12-07
+ 
+ - `catalogs/contract` предоставляет модель `Contract`, тип `ContractType` и значения `TypeSupply`, `TypeSale`, `TypeOther` для расширения договоров платформы. `trade` объявляет SDK 5.2.0.
+diff --git a/docs/sdk/README.md b/docs/sdk/README.md
+index 1fca3817..be24c2a0 100644
+--- a/docs/sdk/README.md
++++ b/docs/sdk/README.md
+@@ -36,7 +36,7 @@
+ | Интеграции | `integrations`, `integrations/transport`, `integrations/profiles`, `integrations/providerpolicy`, `integrations/integrationapp`, `urlsafe` | аккаунты, пулы и провайдеры, транспорт, профили, допуск вызовов, проверка публичных URL |
+ | HTTP | `http/v1`, `http/handlers`, `http/middleware`, `http/dto`, `http/httpvalue`, `http/jsoncodec`, `contracts` | регистрация маршрутов, базовые обработчики, middleware прав, step-up и идемпотентности, контракты |
+ | Демо-данные | `demoseed` | `infrastructure/demoseed` — валюты, привязки к источникам курсов, уведомление в демо-чат Telegram |
+-| Хранилище | `postgres`, `postgres/catalog_repo`, `postgres/document_repo`, `postgres/integration_repo`, `postgres/filter`, `postgres/keyset`, `postgres/numerator`, `registers`, `migration` | менеджер транзакций, базовые репозитории, блокировки документов, outbox, миграции и версии схемы |
++| Хранилище | `postgres`, `postgres/catalog_repo`, `postgres/document_repo`, `postgres/integration_repo`, `postgres/filter`, `postgres/keyset`, `postgres/numerator`, `registers`, `migration` | менеджер транзакций, базовые репозитории, блокировки документов и справочников, outbox, миграции и версии схемы |
+ | Метаданные и процесс | `metadata`, `telemetry`, `envconfig`, `secretfile` | описание сущностей для UI, трассировка, окружение, секреты из файлов |
+ | Запуск | `launch` | `bootstrap/{server,worker,tenant,seed}` — `main` команд конфигурации: `launch.Server`, `launch.Worker`, `launch.Tenant`, `launch.Seed`, опция `WithExtensions` |
+ 
+@@ -48,6 +48,7 @@
+ - **Тестовые фикстуры.** Для своей базы в тесте доступны `sdktest.Migrate`, `sdktest.OpenPool`, `sdktest.NewTxManager` и `sdktest.WithPool`. `TestSDKTestStaysInTests` разрешает импорт `sdktest` и его подпакетов в файлах тестов и в пакетах тестовой поддержки с именем `*test`.
+ - **Проверки платформы — в платформе.** Сверка служебных маршрутов платформы (автоматизация, аутентификация, списки) с контрактами живёт в `internal/configuration/none`, конфигурация проверяет только свои.
+ 
++- **Блокировки справочников.** С SDK 5.3.0 `catalog_repo.LockCatalog` берётся при записи, которая затрагивает другие строки того же справочника. `LockCatalogShared` берётся перед пакетным чтением строк другого справочника с `FOR SHARE`. Обе функции требуют транзакцию READ COMMITTED. [Порядок блокировок](../systems/transactions.md#resource-ordering)
+ - **Ключ шифрования — у платформы.** Ключ учётных данных (`AUTOMATION_ENCRYPTION_KEY`) читает только `secretbox`. Конфигурация шифрует учётные данные своих провайдеров `secretbox.Seal`/`Open` и проверяет готовность ключа `secretbox.Ready`. Расшифрованные учётные данные аккаунта интеграции она получает `catalog_repo.AccountCredentials(ctx, id)`, а имена ключей для проверок пула — `PoolAccountKeys(ctx, poolID)`, `AccountKeyNames(ctx, ids)` и `AccountKeysOf(account)`. Ни ключа, ни шифротекста учётных данных интеграций в фасаде нет. Рабочий код конфигурации не называет секрет ключа (`TestConfigurationsDoNotHoldTheEncryptionKey`). Блокировка `LockIntegrationConfiguration` остаётся в фасаде: это общий контракт всех потребителей пулов (`integrations.PoolConsumer`).
+ - **Таблицы интеграций — у платформы.** Рабочий код конфигурации не называет `cat_integration_*` и `sys_integration_*` (`TestConfigurationsDoNotQueryIntegrationTables`). Что ей нужно о пулах и аккаунтах, она спрашивает у `catalog_repo`: провайдер пула (`PoolProvider`), пулы аккаунта и пулы с общими аккаунтами (`AccountPoolIDs`, `PoolsSharingAccounts`), провайдер аккаунта и аккаунты провайдера (`AccountProvider`, `ProviderAccountIDs`, `UsableAccountIDs`), годность аккаунта с блокировкой строки или без (`LockUsableAccount`, `RequireUsableAccount`), аккаунт без ключей для провайдера, которого она обслуживает сама (`CreateKeylessAccount`). Свои таблицы она соединяет с полученными ID (`= ANY($n)`). Миграции конфигурации по-прежнему ссылаются на эти таблицы (внешние ключи, свои CHECK и триггеры), тесты — заполняют их фикстурами.
+ - **Демо-данные платформы — у платформы.** Сид конфигурации заводит валюты `demoseed.EnsureCurrency`, привязывает их к источнику курсов `demoseed.MapRate`, а уведомление о своём событии в демо-чат Telegram отдаёт `demoseed.TelegramNotification` (правило: событие, сущности, условие CEL, шаблон). Токен бота, чат и ключ шифрования читает платформа; без них уведомление не заводится. Рабочий код конфигурации не называет `sys_automation_*` и `reg_rate_source_mappings` (`TestConfigurationSeedsUseThePlatformDemoSeed`).
+diff --git a/docs/systems/data-import.md b/docs/systems/data-import.md
+index 0fc48d1c..e343de35 100644
+--- a/docs/systems/data-import.md
++++ b/docs/systems/data-import.md
+@@ -19,6 +19,8 @@
+ - Строка проходит тот же путь, что запись из формы: правила `binding`, `Validate`, нумерация пустого кода, хуки и журнал событий сервиса.
+ - Все строки выполняются в одной транзакции, каждая в своей точке сохранения, поэтому ошибка строки не мешает проверить остальные. Транзакция фиксируется, только если ни одна строка не упала и это не `dryRun`. Ответ: `created`, `updated`, `errors` (строка, колонка, причина), `applied`.
+ 
++- Загрузки одного справочника идут по очереди, включая `dryRun`. Блокировка действует с начала транзакции до её завершения. Ожидание ограничено 10 секундами или более коротким `lock_timeout` транзакции. Если справочник остался занят, API возвращает HTTP 409 `IMPORT_IN_PROGRESS` до обработки строк. Отмена запроса или таймаут команды БД во время обработки прерывает загрузку и откатывает транзакцию.
++
+ Во фронтенде пункт «Загрузить из файла…» в меню списка справочника появляется, когда у справочника есть маршрут загрузки ([`catalog-import-dialog.tsx`](../../frontend/components/shared/catalog-import-dialog.tsx)).
+ 
+ ## Строки документов
+@@ -35,5 +37,6 @@
+ internal/infrastructure/importing/table.go
+ internal/infrastructure/http/v1/auto_import.go
+ internal/infrastructure/http/v1/dto/import.go
++internal/infrastructure/storage/postgres/catalog_repo/lock.go
+ frontend/components/shared/catalog-import-dialog.tsx
+ ```
+diff --git a/docs/systems/transactions.md b/docs/systems/transactions.md
+index 4695b7aa..a274e6a4 100644
+--- a/docs/systems/transactions.md
++++ b/docs/systems/transactions.md
+@@ -1,6 +1,6 @@
+ # Управление транзакциями
+ 
+-> **TL;DR:** Все транзакции управляются через `TxManager`, который инжектируется через `context.Context`. Система поддерживает оптимистичные блокировки по умолчанию, пессимистичные (FOR UPDATE) для остатков и вложенные транзакции (savepoints).
++> **TL;DR:** Все транзакции управляются через `TxManager`, который инжектируется через `context.Context`. Система поддерживает оптимистичные блокировки по умолчанию, пессимистичные для остатков и справочников и вложенные транзакции (savepoints).
+ 
+ > **Тип:** Concept
+ > **Аудитория:** Developer
+@@ -32,11 +32,23 @@ type Manager interface {
+ 
+ ## 3. Pessimistic Locking (Пессимистичные блокировки)
+ 
+-Используются **только для конкурентных вычислений**, где конфликты очень вероятны. Главный пример — контроль остатков при проведении документа.
++Crypto recorder блокирует ресурсы остатков через advisory locks и проверяет и записывает движения в той же транзакции. Workflow-репозитории используют `SELECT … FOR UPDATE` для сериализации переходов состояния. Блокировки удерживаются до COMMIT или ROLLBACK. Откат точки сохранения освобождает блокировки, впервые взятые внутри неё.
+ 
+-1. Crypto recorder блокирует ресурсы остатков через advisory locks и затем проверяет/записывает движения в той же транзакции. Workflow-репозитории также используют `SELECT ... FOR UPDATE` для сериализации переходов состояния.
+-2. Блокировки удерживаются до COMMIT/ROLLBACK.
+-3. **Resource Ordering:** recorder сортирует ключи блокировок; порядок задаёт конкретная реализация. В текущей базе нет склада и товарных движений.
++### Resource Ordering
++
++Порядок захвата — блокировки справочников → ключи хуков в отсортированном порядке → блокировки строк.
++
++- Загрузка из файла берёт исключительную блокировку своего справочника до точек сохранения строк. Запись, хук которой блокирует другие строки своего справочника, также сначала берёт `LockCatalog`. Иерархия использует тот же ключ таблицы. После ожидания запросы должны видеть фиксацию предыдущего владельца, поэтому требуется READ COMMITTED.
++- Хук пакетной записи, который удерживает строки другого справочника, берёт `LockCatalogShared` целевого справочника до `FOR SHARE`. Используйте её только для малых, редко меняемых справочников. Одиночному документу, который удерживает одну строку чужого справочника, достаточно `FOR SHARE`. Иначе частые записи документов выстраиваются в очередь за ожидающим писателем справочника.
++- Межсправочные ссылки с блокировками сейчас односторонние. Если появится пара со взаимными ссылками, захватывайте блокировки обоих справочников в порядке `def.Table` до блокировок строк.
++- Если транзакция может писать в справочник, она берёт его исключительную блокировку перед разделяемой. Повышение уже взятой разделяемой блокировки ждёт других читателей, а два одновременных повышения могут взаимоблокироваться.
++
++Классы двухключевых рекомендательных блокировок в базе тенанта
++
++| Первый ключ | Механизм |
++|---|---|
++| `0x4d485952` | Справочник и иерархия, второй ключ — OID таблицы |
++| `crc32(docType)` | `DocLocker` |
+ 
+ ## 4. Вложенные транзакции (Nested Transactions)
+ 
+diff --git a/docs/trade/README.md b/docs/trade/README.md
+index d0597023..317025a4 100644
+--- a/docs/trade/README.md
++++ b/docs/trade/README.md
+@@ -50,6 +50,7 @@
+ - В договорах продажи и прочих договорах поле «Вид цен продажи» задаёт прайс покупателя. Поле хранится в расширении `cat_contracts__trade`. Если у договора задана валюта, она должна совпадать с валютой вида цен.
+ - При создании заказа с пустым полем «Вид цен» подставляется вид цен договора. Если у договора своего вида цен нет или договор не указан, подставляется основной в валюте заказа, если он задан. Помеченный вид цен договора или несовпадение с валютой заказа останавливает создание. Пользователь может выбрать действующий вид цен в заказе или исправить договор. При изменении заказа поле можно очистить. Строки без цены получают цену выбранного вида на дату заказа и сумму по ней. Смена состояния записывается в «Историю состояний заказов» с автором.
+ - В каждой валюте может быть один активный основной вид цен. Назначение нового основного снимает признак с прежнего, а пометка вида цен на удаление снимает его собственный признак. Пока на вид цен ссылаются договор, заказ, установка цен или запись регистра, валюту вида цен изменить нельзя. В установке цен пользователь указывает вид цен и его валюту.
++- Запись и загрузка видов цен берут исключительную блокировку справочника до блокировок строк. Запись договора с видом цен берёт разделяемую блокировку справочника до чтения строки вида цен. Заказ и установка цен используют `FOR SHARE` строки вида цен. [Порядок блокировок](../systems/transactions.md#resource-ordering)
+ - Ввод на основании заказа ([`goods_issue/basis.go`](../../configurations/trade/domain/documents/goods_issue/basis.go), [`goods_receipt/basis.go`](../../configurations/trade/domain/documents/goods_receipt/basis.go)):
+   - **Расходная накладная** — покупатель, склад, валюта, организация, плательщик и договор заказа. В строках то, что заказ ещё ждёт к отгрузке («Заказы покупателей»), «Из резерва» — сколько из этого зарезервировано («Запасы»), сумма — пропорционально количеству. Полностью отгруженный или не проведённый заказ накладную не даёт.
+   - **Приходная накладная под заказ** — склад, валюта и организация заказа. В строках то, что заказ ждёт сверх резерва, каждая строка под заказом, поэтому приход сразу встаёт в резерв. Поставщика, его договор и закупочные цены заполняет пользователь.
+@@ -90,7 +91,7 @@
+ 
+ Миграции лежат в [`db/configuration/trade/`](../../db/configuration/trade), их история — `goose_db_version_trade`. Свои страницы фронтенду не нужны: справочники и документы показываются универсальными списками и формами платформы. `frontend/configuration/trade` регистрирует только контракты и навигацию.
+ 
+-Версия конфигурации для надстроек — `content.Version` (сейчас 3.1.0). В 3.1.0 добавились `contract_trade` и `customer_order.ApplyContractPriceType`. В 3.0.0 изменились сигнатура `customer_order.BeforeSave` и ключ регистра `item_prices`, а вид цен стал обязательным полем установки цен. Пакеты `configurations/trade/domain` — её публичный API для надстроек. Добавления поднимают минорную версию, несовместимые изменения — мажорную.
++Версия конфигурации для надстроек — `content.Version` (сейчас 4.0.0). В 4.0.0 порт видов цен разделён на `price_type.Reader` и `price_type.Writer`. В 3.1.0 добавились `contract_trade` и `customer_order.ApplyContractPriceType`. В 3.0.0 изменились сигнатура `customer_order.BeforeSave` и ключ регистра `item_prices`, а вид цен стал обязательным полем установки цен. Пакеты `configurations/trade/domain` — её публичный API для надстроек. Добавления поднимают минорную версию, несовместимые изменения — мажорную.
+ 
+ Интеграционные тесты [`stock_integration_test.go`](../../configurations/trade/content/stock_integration_test.go) создают тенанта с миграциями конфигурации и проверяют проведение, перепроведение и отмену, контроль остатков при продаже, сценарий заказа с резервом и приходом под заказ, заполнение документов на основании заказа, а также что в базе нет крипто-таблиц.
+ 
+diff --git a/internal/core/apperror/error.go b/internal/core/apperror/error.go
+index ef36c960..baf0d0a3 100644
+--- a/internal/core/apperror/error.go
++++ b/internal/core/apperror/error.go
+@@ -44,9 +44,10 @@ const (
+ 	CodeNotFound = "NOT_FOUND"
+ 
+ 	// Conflict (409)
+-	CodeConflict    = "CONFLICT"
+-	CodeDuplicate   = "DUPLICATE_ENTRY"
+-	CodeIdempotency = "IDEMPOTENCY_CONFLICT"
++	CodeConflict         = "CONFLICT"
++	CodeDuplicate        = "DUPLICATE_ENTRY"
++	CodeIdempotency      = "IDEMPOTENCY_CONFLICT"
++	CodeImportInProgress = "IMPORT_IN_PROGRESS"
+ 
+ 	// Method Not Allowed (405)
+ 	CodeMethodNotAllowed = "METHOD_NOT_ALLOWED"
+@@ -308,6 +309,15 @@ func NewPeriodClosed(period string) *AppError {
+ 	}
+ }
+ 
++// NewImportInProgress reports that an import could not acquire the catalog lock.
++func NewImportInProgress() *AppError {
++	return &AppError{
++		Code:       CodeImportInProgress,
++		Message:    "Справочник сейчас занят другой операцией. Повторите загрузку позже",
++		HTTPStatus: http.StatusConflict,
++	}
++}
++
+ // NewConflict creates a conflict error (409)
+ func NewConflict(message string) *AppError {
+ 	return &AppError{
+diff --git a/internal/domain/catalogs/currency/repo.go b/internal/domain/catalogs/currency/repo.go
+index 73420a47..135421d9 100644
+--- a/internal/domain/catalogs/currency/repo.go
++++ b/internal/domain/catalogs/currency/repo.go
+@@ -2,6 +2,7 @@ package currency
+ 
+ import (
+ 	"context"
++
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ )
+ 
+@@ -12,6 +13,9 @@ type Repository interface {
+ 	// FindByISOCode retrieves currency by ISO code (unique within tenant).
+ 	FindByISOCode(ctx context.Context, isoCode string) (*Currency, error)
+ 
++	// LockWrites serializes writes that may change the base currency.
++	LockWrites(ctx context.Context) error
++
+ 	// ClearBase clears the base flag on all currencies (before setting new base).
+ 	ClearBase(ctx context.Context) error
+ 
+diff --git a/internal/domain/catalogs/currency/service.go b/internal/domain/catalogs/currency/service.go
+index b1b8da68..a6faff93 100644
+--- a/internal/domain/catalogs/currency/service.go
++++ b/internal/domain/catalogs/currency/service.go
+@@ -45,15 +45,18 @@ func NewService(
+ 
+ // prepareForCreate handles code generation and uniqueness checks.
+ func (s *Service) prepareForCreate(ctx context.Context, curr *Currency) error {
++	if err := s.repo.LockWrites(ctx); err != nil {
++		return err
++	}
++
+ 	// Use ISO code as code if not provided
+ 	if curr.Code == "" && curr.ISOCode != nil {
+ 		curr.Code = *curr.ISOCode
+ 	}
+ 
+ 	// Check ISO code uniqueness
+-	if exists, _ := s.checkISOCodeExists(ctx, curr.ISOCode, curr.ID); exists {
+-		return apperror.NewConflict("currency with this ISO code already exists").
+-			WithDetail("isoCode", curr.ISOCode)
++	if err := s.validateISOCodeUnique(ctx, curr.ISOCode, curr.ID); err != nil {
++		return err
+ 	}
+ 
+ 	// If setting as base, clear other base currencies
+@@ -68,9 +71,12 @@ func (s *Service) prepareForCreate(ctx context.Context, curr *Currency) error {
+ 
+ // prepareForUpdate handles uniqueness checks.
+ func (s *Service) prepareForUpdate(ctx context.Context, curr *Currency) error {
+-	if exists, _ := s.checkISOCodeExists(ctx, curr.ISOCode, curr.ID); exists {
+-		return apperror.NewConflict("currency with this ISO code already exists").
+-			WithDetail("isoCode", curr.ISOCode)
++	if err := s.repo.LockWrites(ctx); err != nil {
++		return err
++	}
++
++	if err := s.validateISOCodeUnique(ctx, curr.ISOCode, curr.ID); err != nil {
++		return err
+ 	}
+ 
+ 	if curr.IsBase {
+@@ -97,15 +103,22 @@ func (s *Service) FindByISOCode(ctx context.Context, isoCode string) (*Currency,
+ 	return s.repo.FindByISOCode(ctx, isoCode)
+ }
+ 
+-func (s *Service) checkISOCodeExists(ctx context.Context, isoCode *string, excludeID id.ID) (bool, error) {
++func (s *Service) validateISOCodeUnique(ctx context.Context, isoCode *string, excludeID id.ID) error {
+ 	if isoCode == nil || *isoCode == "" {
+-		return false, nil
++		return nil
+ 	}
+ 	existing, err := s.repo.FindByISOCode(ctx, *isoCode)
++	if apperror.IsNotFound(err) {
++		return nil
++	}
+ 	if err != nil {
+-		return false, nil
++		return err
+ 	}
+-	return existing.ID != excludeID, nil
++	if existing.ID != excludeID {
++		return apperror.NewConflict("currency with this ISO code already exists").
++			WithDetail("isoCode", isoCode)
++	}
++	return nil
+ }
+ 
+ func (s *Service) clearBase(ctx context.Context) error {
+diff --git a/internal/infrastructure/http/v1/auto_import.go b/internal/infrastructure/http/v1/auto_import.go
+index 9d931ef4..5ab50ad4 100644
+--- a/internal/infrastructure/http/v1/auto_import.go
++++ b/internal/infrastructure/http/v1/auto_import.go
+@@ -16,6 +16,7 @@ import (
+ 	"github.com/gin-gonic/gin/binding"
+ 	"github.com/go-playground/validator/v10"
+ 	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/pgconn"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+@@ -31,6 +32,8 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
++	"github.com/alex-bogatiuk/metapus/pkg/logger"
+ )
+ 
+ // CatalogImportHandler is a catalog handler that loads items from a file
+@@ -182,6 +185,8 @@ func (im *importer[T, PT]) preview(c *gin.Context) {
+ // errRollback ends an import that is not to be stored.
+ var errRollback = errors.New("import rolled back")
+ 
++var importLockTimeout = 10 * time.Second
++
+ // run loads the file. Every row runs in a savepoint of one transaction, so
+ // a failed row leaves the others to be checked; the transaction commits only
+ // when no row failed and the run is not a dry run.
+@@ -214,10 +219,27 @@ func (im *importer[T, PT]) run(c *gin.Context) {
+ 	resp := dto.ImportCatalogResponse{DryRun: req.DryRun, Errors: []dto.ImportRowError{}}
+ 	refs := map[string]id.ID{}
+ 	err = txm.RunInTransaction(ctx, func(ctx context.Context) error {
++		// The catalog lock belongs to the whole import, outside the row savepoints.
++		if err := catalog_repo.LockCatalogWithTimeout(ctx, im.def, importLockTimeout); err != nil {
++			if errors.Is(err, catalog_repo.ErrCatalogBusy) {
++				logger.Warn(ctx, "catalog import lock timed out", "catalog", im.def.Key, "timeout", importLockTimeout)
++				return apperror.NewImportInProgress()
++			}
++			return err
++		}
+ 		for _, row := range table.Rows {
+-			created, failure := im.importRow(ctx, row, columns, req.MatchByCode, refs)
+-			if failure != nil {
+-				resp.Errors = append(resp.Errors, *failure)
++			if err := ctx.Err(); err != nil {
++				return err
++			}
++			created, err := im.importRow(ctx, row, columns, req.MatchByCode, refs)
++			if err := ctx.Err(); err != nil {
++				return err
++			}
++			if err != nil {
++				if isImportStatementTimeout(err) {
++					return err
++				}
++				resp.Errors = append(resp.Errors, importRowFailure(row.Line, columns, err))
+ 				continue
+ 			}
+ 			if created {
+@@ -293,24 +315,21 @@ func (im *importer[T, PT]) columns(header []string, mapping map[string]string, r
+ 
+ // importRow creates the row's item or, with matchByCode, updates the item
+ // with its code. It reports whether it created one, or what is wrong.
+-func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, columns []importColumn, matchByCode bool, refs map[string]id.ID) (bool, *dto.ImportRowError) {
++func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, columns []importColumn, matchByCode bool, refs map[string]id.ID) (bool, error) {
+ 	values := map[string]reflect.Value{}
+ 	for _, col := range columns {
+ 		value, err := im.convert(ctx, col.field, row.Cells[col.index], refs)
+ 		if err != nil {
+-			return false, &dto.ImportRowError{Line: row.Line, Column: col.header, Message: err.Error()}
++			return false, &importCellError{column: col.header, err: err}
+ 		}
+ 		values[col.field.field.Name] = value
+ 	}
+-	fail := func(err error) (bool, *dto.ImportRowError) {
+-		return false, &dto.ImportRowError{Line: row.Line, Column: columnOf(err, columns), Message: rowMessage(err)}
+-	}
+ 
+ 	var existingID *id.ID
+ 	if code, ok := values["Code"]; ok && matchByCode && code.String() != "" {
+ 		found, err := lookupByCode(ctx, im.def, code.String())
+ 		if err != nil {
+-			return fail(err)
++			return false, err
+ 		}
+ 		existingID = found
+ 	}
+@@ -320,19 +339,19 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
+ 			req.FieldByName(name).Set(value)
+ 		}
+ 		if err := binding.Validator.ValidateStruct(req.Addr().Interface()); err != nil {
+-			return fail(err)
++			return false, err
+ 		}
+ 		model := PT(newAutoModel[T](req, entity.CatalogKind))
+ 		im.shape.applyAutoRequest(req, model)
+ 		if err := im.service.Create(ctx, model); err != nil {
+-			return fail(err)
++			return false, err
+ 		}
+ 		return true, nil
+ 	}
+ 
+ 	existing, err := im.service.GetByID(ctx, *existingID)
+ 	if err != nil {
+-		return fail(err)
++		return false, err
+ 	}
+ 	stored := reflect.ValueOf(existing).Elem()
+ 	req := reflect.New(im.shape.update).Elem()
+@@ -346,15 +365,36 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
+ 		req.FieldByName(name).Set(value)
+ 	}
+ 	if err := binding.Validator.ValidateStruct(req.Addr().Interface()); err != nil {
+-		return fail(err)
++		return false, err
+ 	}
+ 	im.shape.applyAutoRequest(req, existing)
+ 	if err := im.service.Update(ctx, existing); err != nil {
+-		return fail(err)
++		return false, err
+ 	}
+ 	return false, nil
+ }
+ 
++type importCellError struct {
++	column string
++	err    error
++}
++
++func (e *importCellError) Error() string { return e.err.Error() }
++func (e *importCellError) Unwrap() error { return e.err }
++
++func isImportStatementTimeout(err error) bool {
++	var pgErr *pgconn.PgError
++	return errors.As(err, &pgErr) && (pgErr.Code == "55P03" || pgErr.Code == "57014")
++}
++
++func importRowFailure(line int, columns []importColumn, err error) dto.ImportRowError {
++	var cell *importCellError
++	if errors.As(err, &cell) {
++		return dto.ImportRowError{Line: line, Column: cell.column, Message: cell.Error()}
++	}
++	return dto.ImportRowError{Line: line, Column: columnOf(err, columns), Message: rowMessage(err)}
++}
++
+ // convert reads a cell as the field's type; a reference is the code or name
+ // of an item of the referenced catalog.
+ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text string, refs map[string]id.ID) (reflect.Value, error) {
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/currency.go b/internal/infrastructure/storage/postgres/catalog_repo/currency.go
+index 09a4816a..62f7cfdf 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/currency.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/currency.go
+@@ -77,6 +77,10 @@ func (r *CurrencyRepo) UpdateExchangeRate(ctx context.Context, currencyID id.ID,
+ 	return nil
+ }
+ 
++func (r *CurrencyRepo) LockWrites(ctx context.Context) error {
++	return LockCatalog(ctx, currency.Definition)
++}
++
+ func (r *CurrencyRepo) ClearBase(ctx context.Context) error {
+ 	q := r.Builder().
+ 		Update(currency.Definition.Table).
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/hierarchy.go b/internal/infrastructure/storage/postgres/catalog_repo/hierarchy.go
+index 5f8519cc..b6906e08 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/hierarchy.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/hierarchy.go
+@@ -5,32 +5,17 @@ import (
+ 	"fmt"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+-	"github.com/jackc/pgx/v5"
+ )
+ 
+-// Advisory locks are scoped to the current tenant database and table OID.
+-// A separate namespace prevents collisions with other advisory-lock protocols.
++// LockHierarchy serializes hierarchy writes on the same key as catalog imports.
+ func (r *BaseCatalogRepo[T]) LockHierarchy(ctx context.Context) error {
+ 	if !r.hierarchical {
+ 		return nil
+ 	}
+-	txm := r.GetTxManager(ctx)
+-	transaction := txm.GetTx(ctx)
+-	if transaction == nil {
+-		return fmt.Errorf("hierarchy lock requires a transaction")
+-	}
+-	// A snapshot established before waiting could miss a committed competing move.
+-	var isolation string
+-	if err := transaction.QueryRow(ctx, "SHOW transaction_isolation").Scan(&isolation); err != nil {
+-		return err
+-	}
+-	if isolation != string(pgx.ReadCommitted) {
+-		return apperror.NewValidation("hierarchy writes require read committed isolation")
+-	}
+-	_, err := transaction.Exec(ctx, "SELECT pg_advisory_xact_lock($1, $2::regclass::oid::int)", int32(0x4d485952), r.tableName)
+-	return err
++	return LockCatalog(ctx, entity.Definition{Kind: entity.CatalogKind, Table: r.tableName})
+ }
+ 
+ // Repository-level enforcement also covers imports and batch callers that do
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/lock.go b/internal/infrastructure/storage/postgres/catalog_repo/lock.go
+new file mode 100644
+index 00000000..7d79d67b
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/catalog_repo/lock.go
+@@ -0,0 +1,110 @@
++package catalog_repo
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"strconv"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/pgconn"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++)
++
++// _catalogLockClass is shared by catalog and hierarchy writes.
++const _catalogLockClass int32 = 0x4d485952
++
++// ErrCatalogBusy means the catalog lock could not be acquired within lock_timeout.
++var ErrCatalogBusy = errors.New("catalog lock timed out")
++
++// LockCatalog takes an exclusive catalog lock in the current transaction.
++func LockCatalog(ctx context.Context, def entity.Definition) error {
++	tx, err := catalogLockTransaction(ctx, def)
++	if err != nil {
++		return err
++	}
++	return lockCatalog(ctx, tx, def.Table)
++}
++
++// LockCatalogShared takes a shared catalog lock in the current transaction.
++func LockCatalogShared(ctx context.Context, def entity.Definition) error {
++	tx, err := catalogLockTransaction(ctx, def)
++	if err != nil {
++		return err
++	}
++	_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1, $2::regclass::oid::int)", _catalogLockClass, def.Table)
++	return err
++}
++
++// LockCatalogWithTimeout bounds the exclusive lock wait without extending an
++// existing lock_timeout. On a database error the caller must roll back.
++func LockCatalogWithTimeout(ctx context.Context, def entity.Definition, timeout time.Duration) error {
++	tx, err := catalogLockTransaction(ctx, def)
++	if err != nil {
++		return err
++	}
++	var previous string
++	var previousMS int64
++	if err := tx.QueryRow(ctx, `
++		SELECT current_setting('lock_timeout'), setting::bigint FROM pg_settings WHERE name = 'lock_timeout'
++	`).Scan(&previous, &previousMS); err != nil {
++		return fmt.Errorf("read catalog lock timeout: %w", err)
++	}
++	timeoutMS := max(1, timeout.Milliseconds())
++	changed := previousMS == 0 || timeoutMS < previousMS
++	if changed {
++		if err := postgres.SetLocalLockTimeout(ctx, tx, strconv.FormatInt(timeoutMS, 10)+"ms"); err != nil {
++			return fmt.Errorf("set catalog lock timeout: %w", err)
++		}
++	}
++	if err := lockCatalog(ctx, tx, def.Table); err != nil {
++		var pgErr *pgconn.PgError
++		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
++			return ErrCatalogBusy
++		}
++		return err
++	}
++	if changed {
++		if err := postgres.SetLocalLockTimeout(ctx, tx, previous); err != nil {
++			return fmt.Errorf("restore catalog lock timeout: %w", err)
++		}
++	}
++	return nil
++}
++
++func catalogLockTransaction(ctx context.Context, def entity.Definition) (*postgres.Tx, error) {
++	if def.Kind != entity.CatalogKind || def.Table == "" {
++		return nil, fmt.Errorf("catalog lock requires a catalog definition with a table")
++	}
++	manager, err := tenant.GetTxManager(ctx)
++	if err != nil {
++		return nil, fmt.Errorf("catalog lock requires a transaction: %w", err)
++	}
++	txm, ok := manager.(*postgres.TxManager)
++	if !ok || txm == nil {
++		return nil, fmt.Errorf("catalog lock requires a PostgreSQL transaction manager")
++	}
++	tx := txm.GetTx(ctx)
++	if tx == nil {
++		return nil, fmt.Errorf("catalog lock requires a transaction")
++	}
++	// A snapshot established before waiting must see the previous writer's commit.
++	var isolation string
++	if err := tx.QueryRow(ctx, "SHOW transaction_isolation").Scan(&isolation); err != nil {
++		return nil, err
++	}
++	if isolation != string(pgx.ReadCommitted) {
++		return nil, apperror.NewValidation("catalog locks require read committed isolation")
++	}
++	return tx, nil
++}
++
++func lockCatalog(ctx context.Context, tx *postgres.Tx, table string) error {
++	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, $2::regclass::oid::int)", _catalogLockClass, table)
++	return err
++}
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/lock_integration_test.go b/internal/infrastructure/storage/postgres/catalog_repo/lock_integration_test.go
+new file mode 100644
+index 00000000..29060a29
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/catalog_repo/lock_integration_test.go
+@@ -0,0 +1,185 @@
++//go:build integration
++
++package catalog_repo_test
++
++import (
++	"context"
++	"fmt"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/pgconn"
++	"github.com/stretchr/testify/require"
++
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/counterparty"
++	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/currency"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++)
++
++const _catalogClass = 0x4d485952
++
++func TestLockCatalog(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	ctx, cancel := context.WithTimeout(db.Context(appctx.UserContext{IsAdmin: true}), 30*time.Second)
++	defer cancel()
++	def := counterparty.Definition
++	exclusive := func(ctx context.Context) error { return catalog_repo.LockCatalog(ctx, def) }
++	shared := func(ctx context.Context) error { return catalog_repo.LockCatalogShared(ctx, def) }
++	hierarchy := catalog_repo.NewCounterpartyRepo().LockHierarchy
++
++	t.Run("compatible_and_reentrant", func(t *testing.T) {
++		require.NoError(t, db.Tx.RunInTransaction(ctx, func(holder context.Context) error {
++			require.NoError(t, shared(holder))
++			require.NoError(t, db.Tx.RunInTransaction(ctx, func(reader context.Context) error {
++				require.NoError(t, postgres.SetLocalLockTimeout(reader, db.Tx.GetQuerier(reader), "100ms"))
++				return shared(reader)
++			}))
++			require.NoError(t, exclusive(holder)) // The other reader has committed.
++			require.NoError(t, postgres.SetLocalLockTimeout(holder, db.Tx.GetQuerier(holder), "100ms"))
++			require.NoError(t, exclusive(holder))
++			require.NoError(t, shared(holder))
++			require.NoError(t, hierarchy(holder))
++			return db.Tx.RunInTransaction(ctx, func(other context.Context) error {
++				require.NoError(t, postgres.SetLocalLockTimeout(other, db.Tx.GetQuerier(other), "100ms"))
++				return catalog_repo.LockCatalog(other, currency.Definition)
++			})
++		}))
++	})
++
++	tests := []struct {
++		name string
++		give func(context.Context) error
++		wait func(context.Context) error
++	}{
++		{"exclusive_waits_for_shared", shared, exclusive},
++		{"exclusive_waits_for_exclusive", exclusive, exclusive},
++		{"shared_waits_for_exclusive", exclusive, shared},
++		{"catalog_waits_for_hierarchy", hierarchy, exclusive},
++		{"hierarchy_waits_for_catalog", exclusive, hierarchy},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			done := make(chan error, 1)
++			require.NoError(t, db.Tx.RunInTransaction(ctx, func(holder context.Context) error {
++				require.NoError(t, tt.give(holder))
++				var holderPID int
++				require.NoError(t, db.Tx.GetQuerier(holder).QueryRow(holder, "SELECT pg_backend_pid()").Scan(&holderPID))
++				go func() { done <- db.Tx.RunInTransaction(ctx, tt.wait) }()
++				require.Eventually(t, func() bool {
++					var waiting bool
++					err := db.Pool.QueryRow(ctx, `
++						SELECT EXISTS (
++							SELECT 1 FROM pg_locks
++							WHERE locktype = 'advisory' AND classid = $1 AND objid = $2::regclass
++							  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
++							  AND objsubid = 2 AND NOT granted AND $3 = ANY(pg_blocking_pids(pid))
++						)`, _catalogClass, def.Table, holderPID).Scan(&waiting)
++					return err == nil && waiting
++				}, 3*time.Second, 10*time.Millisecond)
++				return nil
++			}))
++			require.NoError(t, <-done)
++		})
++	}
++
++	t.Run("savepoint_rollback", func(t *testing.T) {
++		require.NoError(t, db.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
++			require.NoError(t, exclusive(ctx))
++			q := db.Tx.GetQuerier(ctx)
++			held := func(table string) bool {
++				t.Helper()
++				var held bool
++				require.NoError(t, q.QueryRow(ctx, `
++					SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
++						AND pid = pg_backend_pid() AND classid = $1 AND objid = $2::regclass
++						AND objsubid = 2 AND granted)`, _catalogClass, table).Scan(&held))
++				return held
++			}
++			_, err := q.Exec(ctx, "SAVEPOINT row_write")
++			require.NoError(t, err)
++			require.NoError(t, exclusive(ctx))
++			require.NoError(t, catalog_repo.LockCatalog(ctx, currency.Definition))
++			require.True(t, held(def.Table))
++			require.True(t, held(currency.Definition.Table))
++			_, err = q.Exec(ctx, "ROLLBACK TO SAVEPOINT row_write")
++			require.NoError(t, err)
++			require.True(t, held(def.Table), "the first lock predates the savepoint")
++			require.False(t, held(currency.Definition.Table), "the savepoint acquired this lock")
++			return nil
++		}))
++	})
++
++	t.Run("invalid_context_and_definition", func(t *testing.T) {
++		require.ErrorContains(t, exclusive(t.Context()), "requires a transaction")
++		require.ErrorContains(t, exclusive(ctx), "requires a transaction")
++		require.ErrorContains(t, db.Tx.RunInTransactionWithOptions(ctx,
++			postgres.TxOptions{IsolationLevel: pgx.RepeatableRead}, shared), "require read committed")
++		err := db.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
++			require.ErrorContains(t, catalog_repo.LockCatalog(ctx, entity.Definition{Kind: entity.DocumentKind, Table: def.Table}), "requires a catalog")
++			require.ErrorContains(t, catalog_repo.LockCatalogShared(ctx, entity.Definition{Kind: entity.CatalogKind}), "with a table")
++			err := catalog_repo.LockCatalog(ctx, entity.Definition{Kind: entity.CatalogKind, Table: "cat_missing"})
++			var pgErr *pgconn.PgError
++			require.ErrorAs(t, err, &pgErr)
++			require.Equal(t, "42P01", pgErr.Code)
++			return err
++		})
++		require.Error(t, err)
++	})
++}
++
++func TestLockCatalogWithTimeout(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	ctx, cancel := context.WithTimeout(db.Context(appctx.UserContext{IsAdmin: true}), 10*time.Second)
++	defer cancel()
++	def := currency.Definition
++	for _, setting := range []string{"0", "2s", "100ms"} {
++		t.Run("restores_"+setting, func(t *testing.T) {
++			require.NoError(t, db.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
++				q := db.Tx.GetQuerier(ctx)
++				require.NoError(t, postgres.SetLocalLockTimeout(ctx, q, setting))
++				require.NoError(t, catalog_repo.LockCatalogWithTimeout(ctx, def, 500*time.Millisecond))
++				var after string
++				require.NoError(t, q.QueryRow(ctx, "SHOW lock_timeout").Scan(&after))
++				require.Equal(t, setting, after)
++				return nil
++			}))
++		})
++	}
++	tests := []struct {
++		giveSetting string
++		giveTimeout time.Duration
++		wantWait    time.Duration
++	}{
++		{"0", 200 * time.Millisecond, 200 * time.Millisecond},
++		{"100ms", 10 * time.Second, 100 * time.Millisecond},
++	}
++	for _, tt := range tests {
++		t.Run(fmt.Sprintf("%s_with_%s", tt.giveSetting, tt.giveTimeout), func(t *testing.T) {
++			require.NoError(t, db.Tx.RunInTransaction(ctx, func(holder context.Context) error {
++				require.NoError(t, catalog_repo.LockCatalog(holder, def))
++				err := db.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
++					q := db.Tx.GetQuerier(ctx)
++					require.NoError(t, postgres.SetLocalLockTimeout(ctx, q, tt.giveSetting))
++					start := time.Now()
++					err := catalog_repo.LockCatalogWithTimeout(ctx, def, tt.giveTimeout)
++					elapsed := time.Since(start)
++					require.ErrorIs(t, err, catalog_repo.ErrCatalogBusy)
++					require.GreaterOrEqual(t, elapsed, tt.wantWait)
++					require.Less(t, elapsed, tt.wantWait+500*time.Millisecond)
++					_, probeErr := q.Exec(ctx, "SELECT 1")
++					var pgErr *pgconn.PgError
++					require.ErrorAs(t, probeErr, &pgErr)
++					require.Equal(t, "25P02", pgErr.Code)
++					return err
++				})
++				require.ErrorIs(t, err, catalog_repo.ErrCatalogBusy)
++				return nil
++			}))
++		})
++	}
++}
+diff --git a/internal/infrastructure/storage/postgres/command_repository.go b/internal/infrastructure/storage/postgres/command_repository.go
+index c4fe9e97..4682d973 100644
+--- a/internal/infrastructure/storage/postgres/command_repository.go
++++ b/internal/infrastructure/storage/postgres/command_repository.go
+@@ -29,7 +29,7 @@ func (r *CommandRepository) Acquire(ctx context.Context, metadata command.Metada
+ 	if err := querier.QueryRow(ctx, "SELECT current_setting('lock_timeout')").Scan(&previousLockTimeout); err != nil {
+ 		return command.AcquireResult{}, fmt.Errorf("read command lock timeout: %w", err)
+ 	}
+-	if _, err := querier.Exec(ctx, "SELECT set_config('lock_timeout',$1,true)", fmt.Sprintf("%dms", r.lockTimeoutMilliseconds)); err != nil {
++	if err := SetLocalLockTimeout(ctx, querier, fmt.Sprintf("%dms", r.lockTimeoutMilliseconds)); err != nil {
+ 		return command.AcquireResult{}, fmt.Errorf("set command lock timeout: %w", err)
+ 	}
+ 
+@@ -91,7 +91,7 @@ func (r *CommandRepository) Acquire(ctx context.Context, metadata command.Metada
+ }
+ 
+ func restoreCommandLockTimeout(ctx context.Context, querier Querier, value string) error {
+-	if _, err := querier.Exec(ctx, "SELECT set_config('lock_timeout',$1,true)", value); err != nil {
++	if err := SetLocalLockTimeout(ctx, querier, value); err != nil {
+ 		return fmt.Errorf("restore command lock timeout: %w", err)
+ 	}
+ 	return nil
+diff --git a/internal/infrastructure/storage/postgres/lock_timeout.go b/internal/infrastructure/storage/postgres/lock_timeout.go
+new file mode 100644
+index 00000000..a7c31ae5
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/lock_timeout.go
+@@ -0,0 +1,9 @@
++package postgres
++
++import "context"
++
++// SetLocalLockTimeout sets lock_timeout for the current transaction.
++func SetLocalLockTimeout(ctx context.Context, querier Querier, value string) error {
++	_, err := querier.Exec(ctx, "SELECT set_config('lock_timeout',$1,true)", value)
++	return err
++}
+diff --git a/pkg/sdk/postgres/catalog_repo/catalog_repo.go b/pkg/sdk/postgres/catalog_repo/catalog_repo.go
+index 06b88da6..7a3ec3a9 100644
+--- a/pkg/sdk/postgres/catalog_repo/catalog_repo.go
++++ b/pkg/sdk/postgres/catalog_repo/catalog_repo.go
+@@ -46,6 +46,16 @@ func RenameAccountKey(ctx context.Context, accountID id.ID, from, to string) (bo
+ 	return core.RenameAccountKey(ctx, accountID, from, to)
+ }
+ 
++// LockCatalog takes an exclusive catalog lock before acquiring row locks.
++func LockCatalog(ctx context.Context, def entity.Definition) error {
++	return core.LockCatalog(ctx, def)
++}
++
++// LockCatalogShared takes a shared catalog lock before batch reads that hold row locks.
++func LockCatalogShared(ctx context.Context, def entity.Definition) error {
++	return core.LockCatalogShared(ctx, def)
++}
++
+ // Catalog mutations share a short tenant-local lock to validate cross-catalog profiles.
+ // Runtime selection uses its own pool-local row locks and never holds this lock over HTTP.
+ func LockIntegrationConfiguration(ctx context.Context) error {
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index 5756b9b1..1718fb0a 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "5.2.0"
++const APIVersion = "5.3.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index 3e322c21..daf00079 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -4,8 +4,8 @@ import "testing"
+ 
+ func TestCompatible(t *testing.T) {
+ 	t.Parallel()
+-	if APIVersion != "5.2.0" {
+-		t.Fatalf("APIVersion = %q, want 5.2.0", APIVersion)
++	if APIVersion != "5.3.0" {
++		t.Fatalf("APIVersion = %q, want 5.3.0", APIVersion)
+ 	}
+ 	tests := []struct {
+ 		give string
+@@ -16,7 +16,8 @@ func TestCompatible(t *testing.T) {
+ 		{"v5.1.7", true},
+ 		{"4.2.0", false},
+ 		{"5.2.0", true},
+-		{"5.3.0", false},
++		{"5.3.0", true},
++		{"5.4.0", false},
+ 		{"6.0.0", false},
+ 		{"5.0", false},
+ 		{"five", false},

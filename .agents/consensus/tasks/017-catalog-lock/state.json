@@ -1,0 +1,12 @@
+{
+ "id": "017-catalog-lock",
+ "plan_ref": "remarks.jsonl: 015 review N1 (deadlock), follow-up of 016",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 1,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Lock catalogs so file imports cannot deadlock",
+ "architect": "neon",
+ "note": "approved in cycle 1"
+}

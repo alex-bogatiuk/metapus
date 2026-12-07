@@ -1,0 +1,3 @@
+-run ^(TestLockCatalog|TestLockCatalogWithTimeout|TestHierarchyWritersSerializeMovesAndRejectExistingCycles)$ ./internal/infrastructure/storage/postgres/catalog_repo/
+-run ^(TestImportsOfOneCatalogQueue|TestDeclaredCatalogLoadsItemsFromAFile|TestCurrencyWritesLockTheCatalog)$ ./cmd/scaffold/
+-run ^(TestContractPriceType.*|TestPriceType.*|TestOrderLinesTakeThePriceList)$ ./configurations/trade/content/
