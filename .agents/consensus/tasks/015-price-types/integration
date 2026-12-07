@@ -1,0 +1,1 @@
+-run ^(TestOrderLinesTakeThePriceList|TestPriceType.*|TestPriceSetting.*|TestSeedMakes.*)$ ./configurations/trade/content/

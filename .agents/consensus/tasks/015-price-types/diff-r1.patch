@@ -1,0 +1,2082 @@
+diff --git a/configurations/automotive/content/configuration.go b/configurations/automotive/content/configuration.go
+index 74dbebba..c9dfeac9 100644
+--- a/configurations/automotive/content/configuration.go
++++ b/configurations/automotive/content/configuration.go
+@@ -43,7 +43,7 @@ func (automotive) APIVersion() string { return "5.0.0" }
+ func (automotive) Base() configuration.Configuration { return trade.Trade() }
+ 
+ // BaseVersion: the add-on is built for «Торговля и сервис» 2.0.
+-func (automotive) BaseVersion() string { return "2.0.0" }
++func (automotive) BaseVersion() string { return "3.0.0" }
+ 
+ func (automotive) Register(reg *registry.Registry) { register(reg) }
+ 
+diff --git a/configurations/automotive/content/configuration_test.go b/configurations/automotive/content/configuration_test.go
+index 7146ff5c..23ebc6f7 100644
+--- a/configurations/automotive/content/configuration_test.go
++++ b/configurations/automotive/content/configuration_test.go
+@@ -17,10 +17,12 @@ func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
+ 	cfg := content.Automotive()
+ 	require.Equal(t, "5.0.0", cfg.APIVersion())
+ 	require.Equal(t, "5.0.0", cfg.Base().APIVersion())
+-	require.Equal(t, "2.0.0", cfg.BaseVersion())
++	require.Equal(t, "3.0.0", cfg.BaseVersion())
+ 	base, ok := cfg.Base().(configuration.Versioned)
+ 	require.True(t, ok)
+-	require.Equal(t, "2.0.0", base.Version())
++	require.Equal(t, "3.0.0", base.Version())
++	_, err := configuration.Assemble(cfg)
++	require.NoError(t, err)
+ 	sdktest.Check(t, cfg)
+ }
+ 
+diff --git a/configurations/trade/content/configuration.go b/configurations/trade/content/configuration.go
+index d99acfd0..5a6cf03c 100644
+--- a/configurations/trade/content/configuration.go
++++ b/configurations/trade/content/configuration.go
+@@ -28,7 +28,7 @@ import (
+ const Name = "trade"
+ 
+ // Version is the version of the configuration add-ons are built for.
+-const Version = "2.0.0"
++const Version = "3.0.0"
+ 
+ // Trade returns the base configuration «Торговля и сервис».
+ func Trade() configuration.Configuration { return trade{} }
+diff --git a/configurations/trade/content/price_type_integration_test.go b/configurations/trade/content/price_type_integration_test.go
+new file mode 100644
+index 00000000..be34fdb9
+--- /dev/null
++++ b/configurations/trade/content/price_type_integration_test.go
+@@ -0,0 +1,404 @@
++//go:build integration
++
++package content_test
++
++import (
++	"context"
++	"encoding/base64"
++	"errors"
++	"net/http"
++	"testing"
++	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++	"github.com/xuri/excelize/v2"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
++)
++
++const _priceTypesPath = "/catalog/price-types"
++
++func (f *stockFixture) priceTypeRouter(t *testing.T) *gin.Engine {
++	t.Helper()
++	router := f.settlementRouter(t)
++	deps, _ := f.documentDeps(t)
++	for _, catalog := range f.reg.Catalogs() {
++		if catalog.EntityDefinition().Key == price_type.Definition.Key {
++			v1.RegisterCatalogRoutes(router.Group(_priceTypesPath), catalog.Build(v1.CatalogDeps{
++				BaseHandler: deps.BaseHandler, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
++			}), catalog.Permission())
++		}
++	}
++	return router
++}
++
++func (f *stockFixture) createPriceType(t *testing.T, router *gin.Engine, name string, currency id.ID, main bool) id.ID {
++	t.Helper()
++	out := callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath,
++		map[string]any{"code": "TEST-" + id.Compact(id.New()), "name": name, "currencyId": currency, "isMain": main}, 201)
++	return id.MustParse(out["id"].(string))
++}
++
++func (f *stockFixture) priceSetting(priceType id.ID, at time.Time, price types.MinorUnits) *price_setting.PriceSetting {
++	doc := &price_setting.PriceSetting{Document: entity.NewDocument(), PriceTypeID: priceType, CurrencyID: f.currency,
++		Prices: []price_setting.PriceLine{{LineID: id.New(), LineNo: 1, ItemID: f.oil, Price: price}}}
++	doc.Date = at
++	return doc
++}
++
++func (f *stockFixture) priceSettingBody(priceType id.ID) map[string]any {
++	return map[string]any{
++		"number": "УЦ-TEST", "date": "2026-11-25T09:00:00Z", "priceTypeId": priceType, "currencyId": f.currency,
++		"prices": []map[string]any{{"itemId": f.oil, "price": "120"}},
++	}
++}
++
++func TestPriceTypeMainFillsANewOrder(t *testing.T) {
++	f := newStockFixture(t)
++	router := f.priceTypeRouter(t)
++	path := documentPath(customer_order.Definition)
++	orderBody := func(number string) map[string]any {
++		body := f.documentBody(customer_order.Definition, number)
++		body["goods"] = []map[string]any{{"itemId": f.oil, "quantity": 2}}
++		return body
++	}
++	checkStored := func(out map[string]any, wantType *id.ID, wantPrice, wantAmount types.MinorUnits) {
++		t.Helper()
++		var storedType *id.ID
++		var price, amount types.MinorUnits
++		require.NoError(t, f.db.Pool.QueryRow(f.ctx, `
++			SELECT d.price_type_id, g.price, g.amount FROM doc_customer_orders d
++			JOIN doc_customer_orders__goods g ON g.document_id = d.id WHERE d.id = $1`, out["id"]).Scan(&storedType, &price, &amount))
++		require.Equal(t, wantType, storedType)
++		require.Equal(t, wantPrice, price)
++		require.Equal(t, wantAmount, amount)
++	}
++
++	// Keep an untouched version-1 draft from before a main price type exists.
++	draft := callDocument(t, router, f.ctx, http.MethodPost, path, orderBody("draft"), 201)
++	require.Equal(t, float64(1), draft["version"])
++	checkStored(draft, nil, 0, 0)
++	main := f.createPriceType(t, router, "Розничная", f.currency, true)
++	settingBody := f.priceSettingBody(main)
++	settingBody["postImmediately"] = true
++	callDocument(t, router, f.ctx, http.MethodPost, documentPath(price_setting.Definition), settingBody, 201)
++
++	tests := []struct {
++		name          string
++		giveNull      bool
++		giveImmediate bool
++	}{
++		{name: "omitted"},
++		{name: "null", giveNull: true},
++		{name: "post_immediately", giveImmediate: true},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			body := orderBody(tt.name)
++			if tt.giveNull {
++				body["priceTypeId"] = nil
++			}
++			body["postImmediately"] = tt.giveImmediate
++			out := callDocument(t, router, f.ctx, http.MethodPost, path, body, 201)
++			require.Equal(t, main.String(), out["priceTypeId"])
++			require.Equal(t, tt.giveImmediate, out["posted"])
++			checkStored(out, &main, 120, 240)
++			if !tt.giveImmediate {
++				body["priceTypeId"], body["version"], body["organizationId"] = nil, out["version"], f.organization
++				delete(body, "postImmediately")
++				out = callDocument(t, router, f.ctx, http.MethodPut, path+"/"+out["id"].(string), body, 200)
++				require.Nil(t, out["priceTypeId"])
++				checkStored(out, nil, 0, 0)
++			}
++		})
++	}
++
++	body := orderBody("zero")
++	body["priceTypeId"] = id.Nil()
++	out := callDocument(t, router, f.ctx, http.MethodPost, path, body, 400)
++	require.Equal(t, apperror.CodeValidation, out["code"])
++
++	t.Run("stored_draft_before_create", func(t *testing.T) {
++		// The HTTP create body cannot address a stored ID. Observe the actual
++		// PostAndSave hook chain before the version-1 INSERT would run.
++		stop := errors.New("observed price type after BeforeCreate")
++		var service *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]
++		deps, _ := f.documentDeps(t)
++		for _, document := range f.reg.Documents() {
++			if document.EntityDefinition().Key == customer_order.Definition.Key {
++				document.(interface {
++					Configure(func(*domain.BaseHeaderDocumentService[*customer_order.CustomerOrder])) *registry.AutoDocument[customer_order.CustomerOrder, *customer_order.CustomerOrder]
++				}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
++					service = s
++					s.GetHooks().OnBeforeCreate(func(_ context.Context, doc *customer_order.CustomerOrder) error {
++						require.Nil(t, doc.PriceTypeID)
++						require.Zero(t, doc.Goods[0].Price)
++						return stop
++					})
++				})
++				document.Build(deps)
++				break
++			}
++		}
++		require.NotNil(t, service)
++		stored, err := service.GetByID(f.ctx, id.MustParse(draft["id"].(string)))
++		require.NoError(t, err)
++		require.Equal(t, 1, stored.GetVersion())
++		require.ErrorIs(t, service.PostAndSave(f.ctx, stored), stop)
++	})
++
++	out = callDocument(t, router, f.ctx, http.MethodPost, path+"/"+draft["id"].(string)+"/post", nil, 200)
++	require.True(t, out["posted"].(bool))
++	require.Nil(t, out["priceTypeId"])
++	checkStored(out, nil, 0, 0)
++}
++
++func TestPriceTypeMainPerCurrency(t *testing.T) {
++	f := newStockFixture(t)
++	router := f.priceTypeRouter(t)
++	usd := f.addCurrency(t)
++	a := f.createPriceType(t, router, "A", f.currency, true)
++	c := f.createPriceType(t, router, "C", usd, true)
++	state := func(uid id.ID, wantMain, wantMarked bool) int {
++		t.Helper()
++		var main, marked bool
++		var version int
++		require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT is_main, deletion_mark, version FROM cat_price_types WHERE id = $1`, uid).
++			Scan(&main, &marked, &version))
++		require.Equal(t, wantMain, main)
++		require.Equal(t, wantMarked, marked)
++		return version
++	}
++	versionA := state(a, true, false)
++	state(c, true, false)
++	b := f.createPriceType(t, router, "B", f.currency, true)
++	require.Equal(t, versionA+1, state(a, false, false))
++	state(b, true, false)
++	state(c, true, false)
++
++	path := _priceTypesPath + "/" + b.String() + "/deletion-mark"
++	callDocument(t, router, f.ctx, http.MethodPost, path, map[string]any{"marked": true}, 200)
++	state(b, false, true)
++	callDocument(t, router, f.ctx, http.MethodPost, path, map[string]any{"marked": false}, 200)
++	versionB := state(b, false, false)
++
++	var service *domain.CatalogService[*price_type.PriceType]
++	deps, _ := f.documentDeps(t)
++	for _, catalog := range f.reg.Catalogs() {
++		if registration, ok := catalog.(*registry.AutoCatalog[price_type.PriceType, *price_type.PriceType]); ok {
++			registration.Configure(func(s *domain.CatalogService[*price_type.PriceType]) { service = s })
++			registration.Build(v1.CatalogDeps{BaseHandler: deps.BaseHandler, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine})
++			break
++		}
++	}
++	require.NotNil(t, service)
++	docA, err := service.GetByID(f.ctx, a)
++	require.NoError(t, err)
++	docB, err := service.GetByID(f.ctx, b)
++	require.NoError(t, err)
++	require.Equal(t, versionB, docB.Version)
++	docA.IsMain, docB.IsMain = true, true
++
++	// Both transactions are open before either one tries to become main.
++	ready := make(chan struct{}, 2)
++	start := make(chan struct{})
++	done := make(chan error, 2)
++	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
++	defer cancel()
++	for _, doc := range []*price_type.PriceType{docA, docB} {
++		go func() {
++			done <- f.db.RunInTransaction(ctx, func(ctx context.Context) error {
++				ready <- struct{}{}
++				select {
++				case <-start:
++					return service.Update(ctx, doc)
++				case <-ctx.Done():
++					return ctx.Err()
++				}
++			})
++		}()
++	}
++	for range 2 {
++		select {
++		case <-ready:
++		case <-ctx.Done():
++			t.Fatal(ctx.Err())
++		}
++	}
++	close(start)
++	first, second := <-done, <-done
++	require.NoError(t, first)
++	require.NoError(t, second)
++	var main id.ID
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT id FROM cat_price_types WHERE currency_id = $1 AND is_main`, f.currency).Scan(&main))
++	require.Contains(t, []id.ID{a, b}, main)
++	var count int
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT count(*) FROM cat_price_types WHERE currency_id = $1 AND is_main`, f.currency).Scan(&count))
++	require.Equal(t, 1, count)
++	state(c, true, false)
++}
++
++func TestPriceTypeCurrencyIsLockedOnceUsed(t *testing.T) {
++	f := newStockFixture(t)
++	router := f.priceTypeRouter(t)
++	usd := f.addCurrency(t)
++	priceType := f.createPriceType(t, router, "Розничная", usd, false)
++	catalogPath := _priceTypesPath + "/" + priceType.String()
++	body := map[string]any{"version": 1, "name": "Розничная", "currencyId": f.currency}
++	out := callDocument(t, router, f.ctx, http.MethodPut, catalogPath, body, 200)
++	require.Equal(t, f.currency.String(), out["currencyId"])
++
++	path := documentPath(price_setting.Definition)
++	setting := callDocument(t, router, f.ctx, http.MethodPost, path, f.priceSettingBody(priceType), 201)
++	require.Equal(t, false, setting["posted"])
++	body["version"], body["currencyId"] = out["version"], usd
++	out = callDocument(t, router, f.ctx, http.MethodPut, catalogPath, body, 422)
++	require.Equal(t, price_type.CodeCurrencyLocked, out["code"])
++
++	out = callDocument(t, router, f.ctx, http.MethodPost, path+"/"+setting["id"].(string)+"/post", nil, 200)
++	require.Equal(t, true, out["posted"])
++	records, err := item_prices.Register.RecordsOf(f.ctx, id.MustParse(out["id"].(string)))
++	require.NoError(t, err)
++	require.Len(t, records, 1)
++	var storedCurrency id.ID
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT currency_id FROM cat_price_types WHERE id = $1`, priceType).Scan(&storedCurrency))
++	require.Equal(t, f.currency, storedCurrency)
++	require.Equal(t, storedCurrency, records[0].CurrencyID)
++	require.Equal(t, priceType, records[0].PriceTypeID)
++}
++
++func TestPriceTypeReferencedIsNotDeleted(t *testing.T) {
++	f := newStockFixture(t)
++	router := f.priceTypeRouter(t)
++	settingType := f.createPriceType(t, router, "Установка", f.currency, false)
++	orderType := f.createPriceType(t, router, "Заказ", f.currency, false)
++	registerType := f.createPriceType(t, router, "Регистр", f.currency, false)
++	unusedType := f.createPriceType(t, router, "Без ссылок", f.currency, false)
++	setting := callDocument(t, router, f.ctx, http.MethodPost, documentPath(price_setting.Definition), f.priceSettingBody(settingType), 201)
++	require.Equal(t, false, setting["posted"])
++	order := f.documentBody(customer_order.Definition, "marked-price-type")
++	order["priceTypeId"] = orderType
++	callDocument(t, router, f.ctx, http.MethodPost, documentPath(customer_order.Definition), order, 201)
++	require.NoError(t, f.post(f.priceSetting(registerType, time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC), 500)))
++
++	refs := make([]domain.MarkedObjectRef, 0, 4)
++	for _, uid := range []id.ID{settingType, orderType, registerType, unusedType} {
++		callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath+"/"+uid.String()+"/deletion-mark", map[string]any{"marked": true}, 200)
++		refs = append(refs, domain.MarkedObjectRef{EntityName: price_type.Definition.Name, EntityID: uid})
++	}
++	meta := v1.BuildReadRegistry(f.reg)
++	ctx := readaccess.WithService(f.ctx, postgres.NewAuthorizedReadService(meta, nil))
++	repo := postgres.NewMarkedObjectsRepo(meta, postgres.NewEventLogRepo())
++	plan, err := repo.PlanDeletion(ctx, refs)
++	require.NoError(t, err)
++	statuses := make(map[id.ID]string, len(plan.Items))
++	for _, item := range plan.Items {
++		statuses[item.EntityID] = string(item.Status)
++	}
++	for _, blocked := range []id.ID{settingType, orderType, registerType} {
++		require.Equal(t, string(domain.DeletionBlocked), statuses[blocked])
++	}
++	require.Equal(t, string(domain.DeletionReady), statuses[unusedType])
++
++	result, err := repo.DeleteMarked(ctx, refs)
++	require.NoError(t, err)
++	require.Equal(t, 3, result.Skipped)
++	require.Equal(t, 1, result.Deleted)
++	for _, ref := range refs {
++		var exists bool
++		require.NoError(t, f.db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cat_price_types WHERE id = $1)`, ref.EntityID).Scan(&exists))
++		require.Equal(t, ref.EntityID != unusedType, exists)
++	}
++}
++
++func TestPriceSettingMovementsFollowFieldPolicy(t *testing.T) {
++	f := newStockFixture(t)
++	router := f.priceTypeRouter(t)
++	priceType := f.createPriceType(t, router, "Розничная", f.currency, true)
++	body := f.priceSettingBody(priceType)
++	body["postImmediately"] = true
++	path := documentPath(price_setting.Definition)
++	posted := callDocument(t, router, f.ctx, http.MethodPost, path, body, 201)
++	path += "/" + posted["id"].(string) + "/movements"
++	user := f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: []string{
++		price_setting.Definition.Permission() + ":read", "catalog:price_type:read", "catalog:item:read", "catalog:currency:read",
++	}})
++
++	for _, hidden := range []string{"description", "price_type_id"} {
++		t.Run(hidden, func(t *testing.T) {
++			policy := &security.FieldPolicy{AllowedFields: []string{"*", "-" + hidden}}
++			ctx := withSecurityProfile(user, nil, map[string]*security.FieldPolicy{price_setting.Definition.Key + ":read": policy})
++			out := callDocument(t, router, ctx, http.MethodGet, path, nil, 200)
++			movements := out["movements"].([]any)
++			require.Len(t, movements, 1)
++			movement := movements[0].(map[string]any)
++			require.Equal(t, "Цены номенклатуры", movement["registerName"])
++			columns := map[string]map[string]any{}
++			for _, value := range movement["columns"].([]any) {
++				column := value.(map[string]any)
++				columns[column["key"].(string)] = column
++			}
++			data := movement["data"].(map[string]any)
++			for key, uid := range map[string]id.ID{"price_type_id": priceType, "item_id": f.oil, "currency_id": f.currency} {
++				if key == hidden {
++					require.NotContains(t, columns, key)
++					require.NotContains(t, data, key)
++					continue
++				}
++				require.Contains(t, columns, key)
++				require.Equal(t, uid.String(), data[key].(map[string]any)["id"])
++			}
++			require.Equal(t, "currency_id", columns["price"]["currencyRef"])
++			require.Equal(t, "120", data["price"])
++		})
++	}
++}
++
++func TestPriceTypeImportTwoMains(t *testing.T) {
++	f := newStockFixture(t)
++	router := f.priceTypeRouter(t)
++	book := excelize.NewFile()
++	t.Cleanup(func() { require.NoError(t, book.Close()) })
++	for i, row := range [][]any{
++		{"Код", "Наименование", "Валюта", "Основной"},
++		{"PT-R", "Розничная", "RUB", "Да"},
++		{"PT-W", "Оптовая", "RUB", "Да"},
++	} {
++		cell, err := excelize.CoordinatesToCellName(1, i+1)
++		require.NoError(t, err)
++		require.NoError(t, book.SetSheetRow("Sheet1", cell, &row))
++	}
++	buf, err := book.WriteToBuffer()
++	require.NoError(t, err)
++	out := callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath+"/import", map[string]any{
++		"fileName": "Виды цен.xlsx", "content": base64.StdEncoding.EncodeToString(buf.Bytes()),
++		"mapping": map[string]string{"Код": "code", "Наименование": "name", "Валюта": "currencyId", "Основной": "isMain"},
++	}, 200)
++	require.Equal(t, true, out["applied"], "%v", out)
++	require.Equal(t, float64(2), out["created"])
++	require.Empty(t, out["errors"])
++	var count int
++	var code string
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT count(*), max(code) FILTER (WHERE is_main)
++		FROM cat_price_types WHERE currency_id = $1`, f.currency).Scan(&count, &code))
++	require.Equal(t, 2, count)
++	require.Equal(t, "PT-W", code)
++	var retailMain bool
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT is_main FROM cat_price_types WHERE code = 'PT-R'`).Scan(&retailMain))
++	require.False(t, retailMain)
++}
+diff --git a/configurations/trade/content/register.go b/configurations/trade/content/register.go
+index f60d9fad..c5d87df6 100644
+--- a/configurations/trade/content/register.go
++++ b/configurations/trade/content/register.go
+@@ -1,8 +1,11 @@
+ package content
+ 
+ import (
++	"context"
++
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/warehouse"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+@@ -20,8 +23,11 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+ )
+@@ -41,6 +47,14 @@ func register(reg *registry.Registry) {
+ 	reg.RegisterCatalog(registry.Catalog[order_state.State](registry.Presentation{
+ 		Singular: "Состояние заказа", Plural: "Состояния заказов покупателей", NewLabel: "Новое состояние", Genitive: "состояние заказа",
+ 	}))
++	priceTypes := price_type_repo.Reader{}
++	reg.RegisterCatalog(registry.Catalog[price_type.PriceType](registry.Presentation{
++		Singular: "Вид цен", Plural: "Виды цен", NewLabel: "Новый вид цен", Genitive: "вид цен",
++	}).Configure(func(s *domain.CatalogService[*price_type.PriceType]) {
++		hook := price_type.BeforeSave(priceTypes)
++		s.Hooks().OnBeforeCreate(hook)
++		s.Hooks().OnBeforeUpdate(hook)
++	}))
+ 	reg.RegisterAccumulation(warehouse_stock.Register)
+ 	reg.RegisterAccumulation(stock.Register)
+ 	reg.RegisterAccumulation(supplier_settlements.Register)
+@@ -55,11 +69,13 @@ func register(reg *registry.Registry) {
+ 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
+ 	}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
+ 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
+-		// The state decides the order's movements: its status, and what a
+-		// closed order cancels and releases, are set before every save.
+-		hook := customer_order.BeforeSave(order_state_repo.New())
+-		s.GetHooks().OnBeforeCreate(hook)
+-		s.GetHooks().OnBeforeUpdate(hook)
++		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes)
++		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *customer_order.CustomerOrder) error {
++			if stored == nil {
++				return hook(ctx, doc, true, nil)
++			}
++			return hook(ctx, doc, false, stored.PriceTypeID)
++		})
+ 	})})
+ 	reg.RegisterDocument(goodsReceiptRegistration{registry.Document[goods_receipt.GoodsReceipt](registry.Presentation{
+ 		Singular: "Приходная накладная", Plural: "Приходные накладные", NewLabel: "Новая приходная накладная", Genitive: "приходную накладную",
+@@ -71,9 +87,18 @@ func register(reg *registry.Registry) {
+ 	}).Configure(func(s *domain.BaseHeaderDocumentService[*goods_issue.GoodsIssue]) {
+ 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
+ 	})})
+-	reg.RegisterDocument(registry.Document[price_setting.PriceSetting](registry.Presentation{
++	reg.RegisterDocument(priceSettingRegistration{registry.Document[price_setting.PriceSetting](registry.Presentation{
+ 		Singular: "Установка цен", Plural: "Установки цен номенклатуры", NewLabel: "Новая установка цен", Genitive: "установку цен",
+-	}))
++	}).Configure(func(s *domain.BaseHeaderDocumentService[*price_setting.PriceSetting]) {
++		hook := price_setting.BeforeSave(priceTypes)
++		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *price_setting.PriceSetting) error {
++			previous := id.Nil()
++			if stored != nil {
++				previous = stored.PriceTypeID
++			}
++			return hook(ctx, doc, previous)
++		})
++	})})
+ 	reg.RegisterDocument(registry.Document[month_closing.MonthClosing](registry.Presentation{
+ 		Singular: "Закрытие месяца", Plural: "Закрытия месяца", NewLabel: "Новое закрытие месяца", Genitive: "закрытие месяца",
+ 	}))
+@@ -81,6 +106,40 @@ func register(reg *registry.Registry) {
+ 	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder))
+ }
+ 
++func configurePriceTypeHooks[T any, PT registry.DocumentModel[T]](s *domain.BaseHeaderDocumentService[PT], hook func(context.Context, PT, PT) error) {
++	s.GetHooks().OnBeforeCreate(func(ctx context.Context, doc PT) error {
++		// PostAndSave also runs BeforeCreate, including for a draft at version 1.
++		stored, err := s.Repo.GetByID(ctx, doc.GetID())
++		if doc.GetVersion() <= 1 && apperror.IsNotFound(err) {
++			return hook(ctx, doc, nil)
++		}
++		if err != nil {
++			return err
++		}
++		return hook(ctx, doc, stored)
++	})
++	s.GetHooks().OnBeforeUpdate(func(ctx context.Context, doc PT) error {
++		stored, err := s.Repo.GetByID(ctx, doc.GetID())
++		if err != nil {
++			return err
++		}
++		return hook(ctx, doc, stored)
++	})
++}
++
++type priceSettingRegistration struct {
++	*registry.AutoDocument[price_setting.PriceSetting, *price_setting.PriceSetting]
++}
++
++func (priceSettingRegistration) MovementSources() map[string][]string {
++	return map[string][]string{
++		"price_type_id": {"price_type_id"}, "item_id": {"prices.item_id"},
++		"price": {"prices.price"}, "currency_id": {"currency_id"},
++	}
++}
++
++var _ registry.MovementSourceProvider = priceSettingRegistration{}
++
+ // goodsReceiptRegistration declares the fields behind the goods receipt's
+ // stock movements, so a field policy on the document hides them alike.
+ type goodsReceiptRegistration struct {
+diff --git a/configurations/trade/content/seed.go b/configurations/trade/content/seed.go
+index 0a33ce71..95ea6252 100644
+--- a/configurations/trade/content/seed.go
++++ b/configurations/trade/content/seed.go
+@@ -8,7 +8,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ )
+ 
+-// Seed sets a default organization and adds demo warehouses and items in demo mode.
++// Seed sets a default organization and adds demo warehouses, items and a price type in demo mode.
+ func (trade) Seed(ctx context.Context, env configuration.SeedEnv) error {
+ 	if !env.Demo {
+ 		return nil
+@@ -58,5 +58,20 @@ func (trade) Seed(ctx context.Context, env configuration.SeedEnv) error {
+ 		}
+ 	}
+ 	env.Logger.Info("trade demo data seeded: 3 warehouses, 3 items")
++	rub, ok := env.Currencies["RUB"]
++	if !ok {
++		env.Logger.Info("trade demo price type skipped: RUB is unavailable")
++		return nil
++	}
++	if _, err := env.Pool.Exec(ctx, `
++		INSERT INTO cat_price_types (id, code, name, currency_id, is_main)
++		SELECT $1, 'PT-000001', 'Розничная', $2, NOT EXISTS (
++			SELECT 1 FROM cat_price_types
++			WHERE currency_id = $2 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL
++		)
++		ON CONFLICT DO NOTHING
++	`, id.New(), rub); err != nil {
++		return fmt.Errorf("seed demo price type: %w", err)
++	}
+ 	return nil
+ }
+diff --git a/configurations/trade/content/seed_integration_test.go b/configurations/trade/content/seed_integration_test.go
+index 8bb4bab4..32a10da0 100644
+--- a/configurations/trade/content/seed_integration_test.go
++++ b/configurations/trade/content/seed_integration_test.go
+@@ -98,3 +98,59 @@ func requireDefaultOrganization(t *testing.T, db *sdktest.Tenant, code string, a
+ 	require.Equal(t, code, actual)
+ 	return organization
+ }
++
++func TestSeedMakesAMainPriceType(t *testing.T) {
++	tests := []struct {
++		name      string
++		giveDemo  bool
++		giveRUB   bool
++		giveMain  bool
++		wantCount int
++		wantMain  bool
++	}{
++		{name: "repeated_demo", giveDemo: true, giveRUB: true, wantCount: 1, wantMain: true},
++		{name: "existing_main", giveDemo: true, giveRUB: true, giveMain: true, wantCount: 2},
++		{name: "without_rub", giveDemo: true},
++		{name: "without_demo", giveRUB: true},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			db := sdktest.NewTenant(t, content.Trade())
++			ctx := t.Context()
++			env := configuration.SeedEnv{Demo: tt.giveDemo, Pool: &postgres.Pool{Pool: db.Pool}, Logger: logger.Default()}
++			rub := id.New()
++			if tt.giveRUB {
++				_, err := db.Pool.Exec(ctx, `INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier)
++					VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2, 100)`, rub)
++				require.NoError(t, err)
++				env.Currencies = map[string]id.ID{"RUB": rub}
++			}
++			if tt.giveMain {
++				_, err := db.Pool.Exec(ctx, `INSERT INTO cat_price_types (code, name, currency_id, is_main)
++					VALUES ('PT-EXISTING', 'Существующий основной', $1, TRUE)`, rub)
++				require.NoError(t, err)
++			}
++			for range 2 {
++				require.NoError(t, content.Trade().Seed(ctx, env))
++			}
++			var count int
++			require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM cat_price_types`).Scan(&count))
++			require.Equal(t, tt.wantCount, count)
++			if tt.wantCount == 0 {
++				return
++			}
++			var currency id.ID
++			var name string
++			var isMain bool
++			require.NoError(t, db.Pool.QueryRow(ctx, `SELECT currency_id, name, is_main FROM cat_price_types WHERE code = 'PT-000001'`).
++				Scan(&currency, &name, &isMain))
++			require.Equal(t, rub, currency)
++			require.Equal(t, "Розничная", name)
++			require.Equal(t, tt.wantMain, isMain)
++			if tt.giveMain {
++				require.NoError(t, db.Pool.QueryRow(ctx, `SELECT is_main FROM cat_price_types WHERE code = 'PT-EXISTING'`).Scan(&isMain))
++				require.True(t, isMain)
++			}
++		})
++	}
++}
+diff --git a/configurations/trade/content/stock_integration_test.go b/configurations/trade/content/stock_integration_test.go
+index 41e6fd76..895ca9c2 100644
+--- a/configurations/trade/content/stock_integration_test.go
++++ b/configurations/trade/content/stock_integration_test.go
+@@ -470,42 +470,50 @@ func TestCustomerOrderStateDecidesItsMovements(t *testing.T) {
+ 	require.ErrorContains(t, customer_order.ApplyState(f.ctx, order_state_repo.New(), order), "the order state is not found")
+ }
+ 
+-// A price setting records item prices from its date; an order line without
+-// a price takes the price valid on the order's date.
+ func TestOrderLinesTakeThePriceList(t *testing.T) {
+ 	f := newStockFixture(t)
+-	setting := &price_setting.PriceSetting{Document: entity.NewDocument(), CurrencyID: f.currency,
+-		Prices: []price_setting.PriceLine{{LineID: id.New(), LineNo: 1, ItemID: f.oil, Price: 95000}, {LineID: id.New(), LineNo: 2, ItemID: f.pads, Price: 410000}}}
+-	setting.Date = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+-	require.NoError(t, f.post(setting))
+-	raise := &price_setting.PriceSetting{Document: entity.NewDocument(), CurrencyID: f.currency,
+-		Prices: []price_setting.PriceLine{{LineID: id.New(), LineNo: 1, ItemID: f.oil, Price: 99000}}}
+-	raise.Date = time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
+-	require.NoError(t, f.post(raise))
+-
+-	order := f.order(
+-		customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(2)},
+-		customer_order.GoodsLine{ItemID: f.pads, Quantity: pieces(1), Price: 380000, Amount: 380000},
+-	)
+-	order.Date = time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+-	require.NoError(t, customer_order.FillPrices(f.ctx, order))
+-	require.Equal(t, types.MinorUnits(95000), order.Goods[0].Price, "the price valid on the order's date, not the later one")
+-	require.Equal(t, types.MinorUnits(190000), order.Goods[0].Amount)
+-	require.Equal(t, types.MinorUnits(380000), order.Goods[1].Price, "a line's own price stays")
+-
+-	// Reposting the setting replaces its prices; unposting removes them.
+-	setting.Prices = setting.Prices[:1]
+-	setting.Prices[0].Price = 97000
+-	require.NoError(t, f.post(setting))
+-	later := f.order(customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(1)}, customer_order.GoodsLine{ItemID: f.pads, Quantity: pieces(1)})
+-	later.Date = order.Date
+-	require.NoError(t, customer_order.FillPrices(f.ctx, later))
+-	require.Equal(t, types.MinorUnits(97000), later.Goods[0].Price)
+-	require.Zero(t, later.Goods[1].Price, "the pads have no price any more")
+-
+-	duplicate := &price_setting.PriceSetting{Document: entity.NewDocument(), CurrencyID: f.currency,
+-		Prices: []price_setting.PriceLine{{LineNo: 1, ItemID: f.oil, Price: 1}, {LineNo: 2, ItemID: f.oil, Price: 2}}}
+-	duplicate.Date = setting.Date
++	router := f.priceTypeRouter(t)
++	retail := f.createPriceType(t, router, "Розничная", f.currency, true)
++	wholesale := f.createPriceType(t, router, "Оптовая", f.currency, false)
++	morning := time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)
++	retailSetting := f.priceSetting(retail, morning, 110000)
++	wholesaleSetting := f.priceSetting(wholesale, morning, 95000)
++	laterSetting := f.priceSetting(wholesale, morning.Add(2*time.Hour), 99000)
++	wholesaleSetting.Prices = append(wholesaleSetting.Prices, price_setting.PriceLine{LineID: id.New(), LineNo: 2, ItemID: f.pads, Price: 410000})
++	for _, setting := range []*price_setting.PriceSetting{retailSetting, wholesaleSetting, laterSetting} {
++		require.NoError(t, f.post(setting))
++	}
++
++	fill := func(priceType *id.ID, date time.Time, want types.MinorUnits) {
++		t.Helper()
++		order := f.order(
++			customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(2)},
++			customer_order.GoodsLine{ItemID: f.pads, Quantity: pieces(1), Price: 380000, Amount: 380000},
++		)
++		order.Date, order.PriceTypeID = date, priceType
++		require.NoError(t, customer_order.FillPrices(f.ctx, order))
++		require.Equal(t, want, order.Goods[0].Price)
++		require.Equal(t, want*2, order.Goods[0].Amount)
++		require.Equal(t, types.MinorUnits(380000), order.Goods[1].Price)
++		require.Equal(t, types.MinorUnits(380000), order.Goods[1].Amount)
++	}
++	orderDate := morning.Add(time.Hour)
++	fill(&wholesale, orderDate, 95000)
++	fill(&wholesale, laterSetting.Date, 99000)
++	fill(&retail, orderDate, 110000)
++	fill(nil, orderDate, 0)
++
++	wholesaleSetting.Prices[0].Price = 97000
++	require.NoError(t, f.post(wholesaleSetting))
++	fill(&wholesale, orderDate, 97000)
++	require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
++		return f.engine.Unpost(ctx, wholesaleSetting, noUpdate)
++	}))
++	fill(&wholesale, orderDate, 0)
++	fill(&wholesale, laterSetting.Date, 99000)
++
++	duplicate := f.priceSetting(wholesale, morning, 1)
++	duplicate.Prices = append(duplicate.Prices, price_setting.PriceLine{LineNo: 2, ItemID: f.oil, Price: 2})
+ 	require.ErrorContains(t, f.post(duplicate), "already has a price in line 1")
+ }
+ 
+diff --git a/configurations/trade/domain/catalogs/price_type/model.go b/configurations/trade/domain/catalogs/price_type/model.go
+new file mode 100644
+index 00000000..9a179443
+--- /dev/null
++++ b/configurations/trade/domain/catalogs/price_type/model.go
+@@ -0,0 +1,89 @@
++// Package price_type defines the catalog of item price lists.
++package price_type
++
++import (
++	"context"
++
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++)
++
++var Definition = entity.Definition{
++	Key: "price_type", Name: "PriceType", Route: "price-types", Table: "cat_price_types",
++	Kind: entity.CatalogKind,
++	Code: entity.CodeRule{Prefix: "PT"},
++}
++
++const (
++	CodeUnknown          = "TRADE_UNKNOWN_PRICE_TYPE"
++	CodeInvalid          = "TRADE_INVALID_PRICE_TYPE"
++	CodeCurrencyMismatch = "TRADE_PRICE_TYPE_CURRENCY_MISMATCH"
++	CodeCurrencyLocked   = "TRADE_PRICE_TYPE_CURRENCY_LOCKED"
++)
++
++type PriceType struct {
++	entity.Catalog
++	CurrencyID id.ID `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
++	IsMain     bool  `db:"is_main" json:"isMain" meta:"label:Основной вид цен в своей валюте"`
++}
++
++func (PriceType) EntityDefinition() entity.Definition { return Definition }
++
++func (e *PriceType) Validate(ctx context.Context) error {
++	if err := e.Catalog.Validate(ctx); err != nil {
++		return err
++	}
++	if id.IsNil(e.CurrencyID) {
++		return apperror.NewValidation("Укажите валюту вида цен").WithDetail("field", "currency_id")
++	}
++	return nil
++}
++
++type Info struct {
++	ID           id.ID
++	Name         string
++	CurrencyID   id.ID
++	DeletionMark bool
++}
++
++// Reader checks price types in the transaction of the current write.
++type Reader interface {
++	Get(ctx context.Context, priceTypeID id.ID) (Info, error)
++	Main(ctx context.Context, currencyID id.ID) (Info, bool, error)
++	Lock(ctx context.Context, priceTypeID id.ID) (currencyID id.ID, found bool, err error)
++	Referenced(ctx context.Context, priceTypeID id.ID) (bool, error)
++	LockMain(ctx context.Context, currencyID id.ID) error
++	ClearMain(ctx context.Context, currencyID, except id.ID) error
++}
++
++func BeforeSave(reader Reader) func(context.Context, *PriceType) error {
++	return func(ctx context.Context, priceType *PriceType) error {
++		if priceType.DeletionMark {
++			priceType.IsMain = false
++		}
++		// Serialize main changes before locking a row another main may clear.
++		if priceType.IsMain {
++			if err := reader.LockMain(ctx, priceType.CurrencyID); err != nil {
++				return err
++			}
++		}
++		currency, found, err := reader.Lock(ctx, priceType.ID)
++		if err != nil {
++			return err
++		}
++		if found && currency != priceType.CurrencyID {
++			used, err := reader.Referenced(ctx, priceType.ID)
++			if err != nil {
++				return err
++			}
++			if used {
++				return apperror.NewBusinessRule(CodeCurrencyLocked, "Валюту вида цен нельзя изменить: по нему уже есть цены или заказы. Заведите новый вид цен")
++			}
++		}
++		if priceType.IsMain {
++			return reader.ClearMain(ctx, priceType.CurrencyID, priceType.ID)
++		}
++		return nil
++	}
++}
+diff --git a/configurations/trade/domain/catalogs/price_type/model_test.go b/configurations/trade/domain/catalogs/price_type/model_test.go
+new file mode 100644
+index 00000000..3f27a4f9
+--- /dev/null
++++ b/configurations/trade/domain/catalogs/price_type/model_test.go
+@@ -0,0 +1,99 @@
++package price_type
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++)
++
++type saveReader struct {
++	Reader
++	calls       []string
++	currency    id.ID
++	found, used bool
++	locked      id.ID
++	main        id.ID
++	cleared     [2]id.ID
++	reference   id.ID
++}
++
++func (r *saveReader) LockMain(_ context.Context, currency id.ID) error {
++	r.calls = append(r.calls, "LockMain")
++	r.main = currency
++	return nil
++}
++
++func (r *saveReader) Lock(_ context.Context, priceType id.ID) (id.ID, bool, error) {
++	r.calls = append(r.calls, "Lock")
++	r.locked = priceType
++	return r.currency, r.found, nil
++}
++
++func (r *saveReader) Referenced(_ context.Context, priceType id.ID) (bool, error) {
++	r.calls = append(r.calls, "Referenced")
++	r.reference = priceType
++	return r.used, nil
++}
++
++func (r *saveReader) ClearMain(_ context.Context, currency, except id.ID) error {
++	r.calls = append(r.calls, "ClearMain")
++	r.cleared = [2]id.ID{currency, except}
++	return nil
++}
++
++func TestBeforeSave(t *testing.T) {
++	currency, other := id.New(), id.New()
++	tests := []struct {
++		name                 string
++		giveStored           id.ID
++		giveMain, giveMarked bool
++		giveUsed             bool
++		want                 []string
++		wantMain             bool
++		wantCode             string
++	}{
++		{name: "main_locks_currency_first", giveMain: true, want: []string{"LockMain", "Lock", "ClearMain"}, wantMain: true},
++		{name: "used_currency_locked", giveStored: other, giveMain: true, giveUsed: true,
++			want: []string{"LockMain", "Lock", "Referenced"}, wantMain: true, wantCode: CodeCurrencyLocked},
++		{name: "unused_currency_can_change", giveStored: other, want: []string{"Lock", "Referenced"}},
++		{name: "non_main_leaves_main_unchanged", giveStored: currency, want: []string{"Lock"}},
++		{name: "marked_cannot_be_main", giveStored: currency, giveMain: true, giveMarked: true, want: []string{"Lock"}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			e := &PriceType{Catalog: entity.NewCatalog("PT", "Розничная"), CurrencyID: currency, IsMain: tt.giveMain}
++			e.DeletionMark = tt.giveMarked
++			r := &saveReader{currency: tt.giveStored, found: !id.IsNil(tt.giveStored), used: tt.giveUsed}
++			err := BeforeSave(r)(t.Context(), e)
++			if tt.wantCode == "" {
++				require.NoError(t, err)
++			} else {
++				appErr, ok := apperror.AsAppError(err)
++				require.True(t, ok)
++				require.Equal(t, tt.wantCode, appErr.Code)
++				require.Equal(t, 422, apperror.GetHTTPStatus(err))
++			}
++			require.Equal(t, tt.want, r.calls)
++			require.Equal(t, tt.wantMain, e.IsMain)
++			require.Equal(t, e.ID, r.locked)
++			if tt.wantMain {
++				require.Equal(t, currency, r.main)
++			}
++			if tt.wantMain && tt.wantCode == "" {
++				require.Equal(t, [2]id.ID{currency, e.ID}, r.cleared)
++			}
++			if r.found && tt.giveStored != currency {
++				require.Equal(t, e.ID, r.reference)
++			}
++		})
++	}
++	t.Run("zero_currency", func(t *testing.T) {
++		e := PriceType{Catalog: entity.NewCatalog("PT", "Розничная"), CurrencyID: id.Nil()}
++		require.Equal(t, 400, apperror.GetHTTPStatus(e.Validate(t.Context())))
++	})
++}
+diff --git a/configurations/trade/domain/documents/customer_order/model.go b/configurations/trade/domain/documents/customer_order/model.go
+index a2199962..5747551b 100644
+--- a/configurations/trade/domain/documents/customer_order/model.go
++++ b/configurations/trade/domain/documents/customer_order/model.go
+@@ -60,6 +60,7 @@ type CustomerOrder struct {
+ 	CustomerID     id.ID  `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" binding:"required"`
+ 	WarehouseID    id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
+ 	CurrencyID     id.ID  `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
++	PriceTypeID    *id.ID `db:"price_type_id" json:"priceTypeId,omitempty" meta:"label:Вид цен,ref:price_type"`
+ 	// StateID is the order's state; an order without one is new.
+ 	StateID *id.ID `db:"state_id" json:"stateId,omitempty" meta:"label:Состояние,ref:customer_order_state"`
+ 	// Status is the status of the state when the order was last saved.
+@@ -120,6 +121,9 @@ func (e *CustomerOrder) Validate(ctx context.Context) error {
+ 	if err := settlement_parties.ValidateReferences(e.OrganizationID, e.PayerID, e.ContractID); err != nil {
+ 		return err
+ 	}
++	if err := e.validatePriceType(); err != nil {
++		return err
++	}
+ 	for _, line := range e.Goods {
+ 		if !line.Quantity.IsPositive() {
+ 			return apperror.NewValidation(fmt.Sprintf("line %d: the quantity must be positive", line.LineNo))
+@@ -134,6 +138,13 @@ func (e *CustomerOrder) Validate(ctx context.Context) error {
+ 	return nil
+ }
+ 
++func (e *CustomerOrder) validatePriceType() error {
++	if e.PriceTypeID != nil && id.IsNil(*e.PriceTypeID) {
++		return apperror.NewValidation("Выберите вид цен или оставьте поле пустым").WithDetail("field", "price_type_id")
++	}
++	return nil
++}
++
+ // CanPost checks the document before posting; whether the free stock holds
+ // the reserve is the stock register's check.
+ func (e *CustomerOrder) CanPost(ctx context.Context) error {
+diff --git a/configurations/trade/domain/documents/customer_order/model_test.go b/configurations/trade/domain/documents/customer_order/model_test.go
+index 02a6928f..16b7ab57 100644
+--- a/configurations/trade/domain/documents/customer_order/model_test.go
++++ b/configurations/trade/domain/documents/customer_order/model_test.go
+@@ -1,10 +1,12 @@
+ package customer_order
+ 
+ import (
++	"context"
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/require"
+ 
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+@@ -50,3 +52,93 @@ func TestEffectivePayerID(t *testing.T) {
+ 		})
+ 	}
+ }
++
++type orderPriceTypes struct {
++	price_type.Reader
++	main       price_type.Info
++	mainFound  bool
++	info       price_type.Info
++	getError   error
++	currencies []id.ID
++	selected   []id.ID
++}
++
++func (r *orderPriceTypes) Main(_ context.Context, currency id.ID) (price_type.Info, bool, error) {
++	r.currencies = append(r.currencies, currency)
++	return r.main, r.mainFound, nil
++}
++
++func (r *orderPriceTypes) Get(_ context.Context, priceType id.ID) (price_type.Info, error) {
++	r.selected = append(r.selected, priceType)
++	return r.info, r.getError
++}
++
++func TestApplyPriceType(t *testing.T) {
++	currency, main, explicit := id.New(), id.New(), id.New()
++	tests := []struct {
++		name                 string
++		give, givePrevious   *id.ID
++		giveCreating         bool
++		giveMain, giveMarked bool
++		giveWrongCurrency    bool
++		giveError            error
++		want                 *id.ID
++		wantMainLookup       bool
++		wantCode             string
++	}{
++		{name: "main_on_create", giveCreating: true, giveMain: true, want: &main, wantMainLookup: true},
++		{name: "no_main", giveCreating: true, wantMainLookup: true},
++		{name: "explicit_on_create", give: &explicit, giveCreating: true, giveMain: true, want: &explicit},
++		{name: "empty_on_update", giveMain: true},
++		{name: "unknown", give: &explicit, want: &explicit,
++			giveError: apperror.NewBusinessRule(price_type.CodeUnknown, "Вид цен не найден"), wantCode: price_type.CodeUnknown},
++		{name: "currency_mismatch", give: &explicit, giveWrongCurrency: true, want: &explicit, wantCode: price_type.CodeCurrencyMismatch},
++		{name: "marked_new", give: &explicit, giveCreating: true, giveMarked: true, want: &explicit, wantCode: price_type.CodeInvalid},
++		{name: "marked_changed", give: &explicit, givePrevious: &main, giveMarked: true, want: &explicit, wantCode: price_type.CodeInvalid},
++		{name: "marked_unchanged", give: &explicit, givePrevious: &explicit, giveMarked: true, want: &explicit},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			order := &CustomerOrder{CurrencyID: currency, PriceTypeID: tt.give}
++			r := &orderPriceTypes{
++				main: price_type.Info{ID: main, CurrencyID: currency}, mainFound: tt.giveMain,
++				info: price_type.Info{CurrencyID: currency, DeletionMark: tt.giveMarked}, getError: tt.giveError,
++			}
++			if tt.giveWrongCurrency {
++				r.info.CurrencyID = id.New()
++			}
++			err := ApplyPriceType(t.Context(), r, order, tt.giveCreating, tt.givePrevious)
++			if tt.wantCode == "" {
++				require.NoError(t, err)
++			} else {
++				appErr, ok := apperror.AsAppError(err)
++				require.True(t, ok)
++				require.Equal(t, tt.wantCode, appErr.Code)
++				require.Equal(t, 422, apperror.GetHTTPStatus(err))
++			}
++			require.Equal(t, tt.want, order.PriceTypeID)
++			if tt.wantMainLookup {
++				require.Equal(t, []id.ID{currency}, r.currencies)
++			} else {
++				require.Empty(t, r.currencies)
++			}
++			if tt.want == nil {
++				require.Empty(t, r.selected)
++			} else {
++				require.Equal(t, []id.ID{*tt.want}, r.selected)
++			}
++		})
++	}
++}
++
++func TestValidateRejectsNilPriceType(t *testing.T) {
++	order := &CustomerOrder{Document: entity.NewDocument(), OrganizationID: new(id.New()), PriceTypeID: new(id.Nil())}
++	for _, err := range []error{
++		order.Validate(t.Context()), ApplyPriceType(t.Context(), nil, order, true, nil),
++	} {
++		require.Equal(t, 400, apperror.GetHTTPStatus(err))
++		appErr, ok := apperror.AsAppError(err)
++		require.True(t, ok)
++		require.Equal(t, "price_type_id", appErr.Details["field"])
++	}
++}
+diff --git a/configurations/trade/domain/documents/customer_order/state.go b/configurations/trade/domain/documents/customer_order/state.go
+index bb157c9e..b0508244 100644
+--- a/configurations/trade/domain/documents/customer_order/state.go
++++ b/configurations/trade/domain/documents/customer_order/state.go
+@@ -5,11 +5,13 @@ import (
+ 	"time"
+ 
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/order_state_history"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
+@@ -21,8 +23,11 @@ import (
+ // lines without a price take the item's price (FillPrices), the state sets
+ // the status and what a closed order gives up (ApplyState), and a changed
+ // state is written to the order state history (RecordState).
+-func BeforeSave(statuses order_state.Statuses) func(context.Context, *CustomerOrder) error {
+-	return func(ctx context.Context, order *CustomerOrder) error {
++func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader) func(context.Context, *CustomerOrder, bool, *id.ID) error {
++	return func(ctx context.Context, order *CustomerOrder, creating bool, previousPriceType *id.ID) error {
++		if err := ApplyPriceType(ctx, priceTypes, order, creating, previousPriceType); err != nil {
++			return err
++		}
+ 		if err := FillPrices(ctx, order); err != nil {
+ 			return err
+ 		}
+@@ -33,6 +38,37 @@ func BeforeSave(statuses order_state.Statuses) func(context.Context, *CustomerOr
+ 	}
+ }
+ 
++// ApplyPriceType defaults a new order and checks its selected price type.
++// An existing order can keep a marked price type it already references.
++func ApplyPriceType(ctx context.Context, priceTypes price_type.Reader, order *CustomerOrder, creating bool, previousPriceType *id.ID) error {
++	if err := order.validatePriceType(); err != nil {
++		return err
++	}
++	if creating && order.PriceTypeID == nil {
++		main, found, err := priceTypes.Main(ctx, order.CurrencyID)
++		if err != nil {
++			return err
++		}
++		if found {
++			order.PriceTypeID = &main.ID
++		}
++	}
++	if order.PriceTypeID == nil {
++		return nil
++	}
++	info, err := priceTypes.Get(ctx, *order.PriceTypeID)
++	if err != nil {
++		return err
++	}
++	if info.DeletionMark && (creating || previousPriceType == nil || *previousPriceType != *order.PriceTypeID) {
++		return apperror.NewBusinessRule(price_type.CodeInvalid, "Выберите действующий вид цен")
++	}
++	if info.CurrencyID != order.CurrencyID {
++		return apperror.NewBusinessRule(price_type.CodeCurrencyMismatch, "Валюта вида цен не совпадает с валютой заказа")
++	}
++	return nil
++}
++
+ // RecordState writes the order's state to the history at the moment at,
+ // unless the history already has it as the order's latest state.
+ func RecordState(ctx context.Context, order *CustomerOrder, at time.Time) error {
+@@ -56,11 +92,13 @@ func RecordState(ctx context.Context, order *CustomerOrder, at time.Time) error
+ 	})
+ }
+ 
+-// FillPrices gives each line without a price the item's price on the
+-// order's date, if it is set in the order's currency, and the line's amount
+-// at that price.
++// FillPrices gives each line without a price the price from the order's
++// price type on its date, and calculates the line's amount.
+ func FillPrices(ctx context.Context, order *CustomerOrder) error {
+-	var items []id.ID
++	if order.PriceTypeID == nil {
++		return nil
++	}
++	items := make([]id.ID, 0, len(order.Goods))
+ 	for _, line := range order.Goods {
+ 		if line.Price.IsZero() {
+ 			items = append(items, line.ItemID)
+@@ -69,11 +107,14 @@ func FillPrices(ctx context.Context, order *CustomerOrder) error {
+ 	if len(items) == 0 {
+ 		return nil
+ 	}
+-	prices, err := item_prices.Register.SliceLast(ctx, order.Date, information.Filter{"item_id": items})
++	prices, err := item_prices.Register.SliceLast(ctx, order.Date, information.Filter{
++		"price_type_id": *order.PriceTypeID,
++		"item_id":       items,
++	})
+ 	if err != nil {
+ 		return err
+ 	}
+-	byItem := map[id.ID]types.MinorUnits{}
++	byItem := make(map[id.ID]types.MinorUnits, len(prices))
+ 	for _, p := range prices {
+ 		if p.CurrencyID == order.CurrencyID {
+ 			byItem[p.ItemID] = p.Price
+diff --git a/configurations/trade/domain/documents/price_setting/model.go b/configurations/trade/domain/documents/price_setting/model.go
+index 40b7fa21..fbdfee00 100644
+--- a/configurations/trade/domain/documents/price_setting/model.go
++++ b/configurations/trade/domain/documents/price_setting/model.go
+@@ -8,6 +8,7 @@ import (
+ 	"context"
+ 	"fmt"
+ 
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+@@ -25,11 +26,12 @@ var Definition = entity.Definition{
+ 	Parts:  []entity.Part{{Key: "prices", Field: "prices"}},
+ }
+ 
+-// PriceSetting sets item prices in one currency.
++// PriceSetting sets item prices for one price type in its currency.
+ type PriceSetting struct {
+ 	entity.Document
+-	CurrencyID id.ID       `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
+-	Prices     []PriceLine `db:"-" json:"prices" meta:"label:Цены"`
++	PriceTypeID id.ID       `db:"price_type_id" json:"priceTypeId" meta:"label:Вид цен,ref:price_type" binding:"required"`
++	CurrencyID  id.ID       `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
++	Prices      []PriceLine `db:"-" json:"prices" meta:"label:Цены"`
+ }
+ 
+ // PriceLine is a row of the prices table part (doc_price_settings__prices).
+@@ -48,7 +50,10 @@ func (e *PriceSetting) Validate(ctx context.Context) error {
+ 	if err := e.Document.Validate(ctx); err != nil {
+ 		return err
+ 	}
+-	seen := map[id.ID]int{}
++	if err := e.validateReferences(); err != nil {
++		return err
++	}
++	seen := make(map[id.ID]int, len(e.Prices))
+ 	for _, line := range e.Prices {
+ 		if !line.Price.IsPositive() {
+ 			return apperror.NewValidation(fmt.Sprintf("line %d: the price must be positive", line.LineNo))
+@@ -61,6 +66,36 @@ func (e *PriceSetting) Validate(ctx context.Context) error {
+ 	return nil
+ }
+ 
++func (e *PriceSetting) validateReferences() error {
++	if id.IsNil(e.PriceTypeID) {
++		return apperror.NewValidation("Укажите вид цен").WithDetail("field", "price_type_id")
++	}
++	if id.IsNil(e.CurrencyID) {
++		return apperror.NewValidation("Укажите валюту документа").WithDetail("field", "currency_id")
++	}
++	return nil
++}
++
++// BeforeSave checks the selected price type. A zero previous ID denotes a new document.
++func BeforeSave(reader price_type.Reader) func(context.Context, *PriceSetting, id.ID) error {
++	return func(ctx context.Context, doc *PriceSetting, previousPriceType id.ID) error {
++		if err := doc.validateReferences(); err != nil {
++			return err
++		}
++		info, err := reader.Get(ctx, doc.PriceTypeID)
++		if err != nil {
++			return err
++		}
++		if info.DeletionMark && previousPriceType != doc.PriceTypeID {
++			return apperror.NewBusinessRule(price_type.CodeInvalid, "Выберите действующий вид цен")
++		}
++		if info.CurrencyID != doc.CurrencyID {
++			return apperror.NewBusinessRule(price_type.CodeCurrencyMismatch, "Валюта документа не совпадает с валютой вида цен")
++		}
++		return nil
++	}
++}
++
+ // CanPost checks the document before posting.
+ func (e *PriceSetting) CanPost(ctx context.Context) error {
+ 	if err := e.Document.CanPost(ctx); err != nil {
+@@ -75,7 +110,9 @@ func (e *PriceSetting) CanPost(ctx context.Context) error {
+ // RegisterMovements records every line's price from the document's date.
+ func (e *PriceSetting) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
+ 	for _, line := range e.Prices {
+-		item_prices.Register.Record(out, item_prices.Record{ItemID: line.ItemID, Price: line.Price, CurrencyID: e.CurrencyID})
++		item_prices.Register.Record(out, item_prices.Record{
++			PriceTypeID: e.PriceTypeID, ItemID: line.ItemID, Price: line.Price, CurrencyID: e.CurrencyID,
++		})
+ 	}
+ 	return nil
+ }
+diff --git a/configurations/trade/domain/documents/price_setting/model_test.go b/configurations/trade/domain/documents/price_setting/model_test.go
+new file mode 100644
+index 00000000..e90d5fd6
+--- /dev/null
++++ b/configurations/trade/domain/documents/price_setting/model_test.go
+@@ -0,0 +1,103 @@
++package price_setting
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
++)
++
++type settingPriceTypes struct {
++	price_type.Reader
++	info price_type.Info
++	err  error
++	got  id.ID
++}
++
++func (r *settingPriceTypes) Get(_ context.Context, priceType id.ID) (price_type.Info, error) {
++	r.got = priceType
++	return r.info, r.err
++}
++
++func TestBeforeSave(t *testing.T) {
++	selected, currency := id.New(), id.New()
++	tests := []struct {
++		name         string
++		giveCurrency id.ID
++		givePrevious id.ID
++		giveMarked   bool
++		giveError    error
++		want         string
++	}{
++		{name: "unknown", giveError: apperror.NewBusinessRule(price_type.CodeUnknown, "Вид цен не найден"), want: price_type.CodeUnknown},
++		{name: "marked_new", giveCurrency: currency, giveMarked: true, want: price_type.CodeInvalid},
++		{name: "marked_changed", giveCurrency: currency, givePrevious: id.New(), giveMarked: true, want: price_type.CodeInvalid},
++		{name: "marked_unchanged", giveCurrency: currency, givePrevious: selected, giveMarked: true},
++		{name: "currency_mismatch", giveCurrency: id.New(), want: price_type.CodeCurrencyMismatch},
++		{name: "matching_currency", giveCurrency: currency},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			doc := &PriceSetting{PriceTypeID: selected, CurrencyID: currency}
++			r := &settingPriceTypes{info: price_type.Info{CurrencyID: tt.giveCurrency, DeletionMark: tt.giveMarked}, err: tt.giveError}
++			err := BeforeSave(r)(t.Context(), doc, tt.givePrevious)
++			require.Equal(t, selected, r.got)
++			if tt.want == "" {
++				require.NoError(t, err)
++				return
++			}
++			appErr, ok := apperror.AsAppError(err)
++			require.True(t, ok)
++			require.Equal(t, tt.want, appErr.Code)
++			require.Equal(t, 422, apperror.GetHTTPStatus(err))
++		})
++	}
++}
++
++func TestValidateRejectsNilReferences(t *testing.T) {
++	tests := []struct {
++		givePriceType id.ID
++		giveCurrency  id.ID
++		want          string
++	}{
++		{givePriceType: id.Nil(), giveCurrency: id.New(), want: "price_type_id"},
++		{givePriceType: id.New(), giveCurrency: id.Nil(), want: "currency_id"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.want, func(t *testing.T) {
++			doc := &PriceSetting{Document: entity.NewDocument(), PriceTypeID: tt.givePriceType, CurrencyID: tt.giveCurrency,
++				Prices: []PriceLine{{ItemID: id.New(), Price: 100}}}
++			for _, err := range []error{doc.Validate(t.Context()), doc.CanPost(t.Context()), BeforeSave(nil)(t.Context(), doc, id.Nil())} {
++				require.Equal(t, 400, apperror.GetHTTPStatus(err))
++				appErr, ok := apperror.AsAppError(err)
++				require.True(t, ok)
++				require.Equal(t, tt.want, appErr.Details["field"])
++			}
++		})
++	}
++}
++
++func TestRegisterMovementsRecordThePriceType(t *testing.T) {
++	doc := &PriceSetting{Document: entity.NewDocument(), PriceTypeID: id.New(), CurrencyID: id.New(),
++		Prices: []PriceLine{{ItemID: id.New(), Price: 100}, {ItemID: id.New(), Price: 200}}}
++	var movements posting.MovementSet
++	require.NoError(t, (accumulation.Visitor{}).CollectMovements(t.Context(), doc, &movements))
++	value, ok := movements.Movements(item_prices.Register.Key())
++	require.True(t, ok)
++	records := value.([]item_prices.Record)
++	require.Len(t, records, len(doc.Prices))
++	for i, line := range doc.Prices {
++		require.Equal(t, doc.PriceTypeID, records[i].PriceTypeID)
++		require.Equal(t, doc.CurrencyID, records[i].CurrencyID)
++		require.Equal(t, line.ItemID, records[i].ItemID)
++		require.Equal(t, line.Price, records[i].Price)
++	}
++}
+diff --git a/configurations/trade/domain/registers/item_prices/record.go b/configurations/trade/domain/registers/item_prices/record.go
+index 99de0e8f..01d4652a 100644
+--- a/configurations/trade/domain/registers/item_prices/record.go
++++ b/configurations/trade/domain/registers/item_prices/record.go
+@@ -1,5 +1,5 @@
+ // Package item_prices is the information register of item selling prices
+-// (ЦеныНоменклатуры): the price of an item from a day on, set by the price
++// (ЦеныНоменклатуры): the price of an item for a price type from a moment on, set by the price
+ // setting document. An order takes a line's price from it when the line has
+ // none.
+ package item_prices
+@@ -14,13 +14,14 @@ import (
+ type Record struct {
+ 	information.RecordBase
+ 
+-	ItemID     id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+-	Price      types.MinorUnits `db:"price" json:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
+-	CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"resource"`
++	PriceTypeID id.ID            `db:"price_type_id" json:"priceTypeId" meta:"label:Вид цен,ref:price_type" register:"dimension"`
++	ItemID      id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
++	Price       types.MinorUnits `db:"price" json:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
++	CurrencyID  id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"resource"`
+ }
+ 
+ // Register is the item prices register (reg_item_prices).
+ var Register = information.New[Record](information.Definition{
+ 	Key: "item_prices", Label: "Цены номенклатуры", Table: "reg_item_prices",
+-	Periodicity: information.Day, Mode: information.Recorder,
++	Periodicity: information.Second, Mode: information.Recorder,
+ })
+diff --git a/configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go b/configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go
+new file mode 100644
+index 00000000..0d41de2e
+--- /dev/null
++++ b/configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go
+@@ -0,0 +1,92 @@
++// Package price_type_repo implements trade's price type checks in PostgreSQL.
++package price_type_repo
++
++import (
++	"context"
++	"errors"
++	"fmt"
++
++	"github.com/jackc/pgx/v5"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++)
++
++type Reader struct{}
++
++func (Reader) Get(ctx context.Context, priceTypeID id.ID) (price_type.Info, error) {
++	var info price_type.Info
++	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
++		SELECT id, name, currency_id, deletion_mark FROM cat_price_types WHERE id = $1 FOR SHARE`, priceTypeID).
++		Scan(&info.ID, &info.Name, &info.CurrencyID, &info.DeletionMark)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return info, apperror.NewBusinessRule(price_type.CodeUnknown, "Вид цен не найден")
++	}
++	if err != nil {
++		return info, fmt.Errorf("read price type: %w", err)
++	}
++	return info, nil
++}
++
++func (Reader) Main(ctx context.Context, currencyID id.ID) (price_type.Info, bool, error) {
++	var info price_type.Info
++	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
++		SELECT id, name, currency_id, deletion_mark FROM cat_price_types
++		WHERE currency_id = $1 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL`, currencyID).
++		Scan(&info.ID, &info.Name, &info.CurrencyID, &info.DeletionMark)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return info, false, nil
++	}
++	if err != nil {
++		return info, false, fmt.Errorf("read main price type: %w", err)
++	}
++	return info, true, nil
++}
++
++func (Reader) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
++	var currencyID id.ID
++	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
++		SELECT currency_id FROM cat_price_types WHERE id = $1 FOR UPDATE`, priceTypeID).Scan(&currencyID)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return currencyID, false, nil
++	}
++	if err != nil {
++		return currencyID, false, fmt.Errorf("lock price type: %w", err)
++	}
++	return currencyID, true, nil
++}
++
++func (Reader) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {
++	var used bool
++	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
++		SELECT EXISTS (SELECT 1 FROM doc_price_settings WHERE price_type_id = $1)
++		    OR EXISTS (SELECT 1 FROM doc_customer_orders WHERE price_type_id = $1)
++		    OR EXISTS (SELECT 1 FROM reg_item_prices WHERE price_type_id = $1)`, priceTypeID).Scan(&used)
++	if err != nil {
++		return false, fmt.Errorf("check price type references: %w", err)
++	}
++	return used, nil
++}
++
++func (Reader) LockMain(ctx context.Context, currencyID id.ID) error {
++	_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
++		SELECT pg_advisory_xact_lock(hashtext('trade_main_price_type:' || $1::uuid::text))`, currencyID)
++	if err != nil {
++		return fmt.Errorf("lock main price type: %w", err)
++	}
++	return nil
++}
++
++func (Reader) ClearMain(ctx context.Context, currencyID, except id.ID) error {
++	_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
++		UPDATE cat_price_types SET is_main = FALSE, version = version + 1
++		WHERE currency_id = $1 AND id <> $2 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL`, currencyID, except)
++	if err != nil {
++		return fmt.Errorf("clear previous main price type: %w", err)
++	}
++	return nil
++}
++
++var _ price_type.Reader = Reader{}
+diff --git a/db/configuration/trade/00001_trade_catalogs.sql b/db/configuration/trade/00001_trade_catalogs.sql
+index 07191ca7..81033495 100644
+--- a/db/configuration/trade/00001_trade_catalogs.sql
++++ b/db/configuration/trade/00001_trade_catalogs.sql
+@@ -87,15 +87,54 @@ INSERT INTO cat_customer_order_states (id, code, name, status) VALUES
+  ('01960000-0000-7000-8000-000000000004', 'READY', 'Готов к выдаче', 'in_progress'),
+  ('01960000-0000-7000-8000-000000000005', 'DONE', 'Выполнен', 'completed'),
+  ('01960000-0000-7000-8000-000000000006', 'CANCEL', 'Отменён', 'cancelled');
++
++CREATE TABLE cat_price_types (
++ id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
++ code TEXT NOT NULL DEFAULT '',
++ name TEXT NOT NULL,
++ parent_id UUID REFERENCES cat_price_types(id),
++ is_folder BOOLEAN NOT NULL DEFAULT FALSE,
++ currency_id UUID NOT NULL REFERENCES cat_currencies(id),
++ is_main BOOLEAN NOT NULL DEFAULT FALSE,
++ deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
++ version INT NOT NULL DEFAULT 1,
++ attributes JSONB NOT NULL DEFAULT '{}',
++ _deleted_at TIMESTAMPTZ,
++ _txid BIGINT NOT NULL DEFAULT txid_current(),
++ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
++ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
++);
++COMMENT ON TABLE cat_price_types IS 'Виды цен: не больше одного основного в каждой валюте';
++CREATE UNIQUE INDEX idx_cat_price_types_code ON cat_price_types (code)
++ WHERE _deleted_at IS NULL AND code != '';
++CREATE INDEX idx_cat_price_types_keyset ON cat_price_types (name,id) WHERE _deleted_at IS NULL;
++CREATE INDEX idx_cat_price_types_txid ON cat_price_types (_txid) WHERE _deleted_at IS NULL;
++CREATE INDEX idx_cat_price_types_currency ON cat_price_types (currency_id);
++CREATE UNIQUE INDEX idx_cat_price_types_main ON cat_price_types (currency_id)
++ WHERE is_main AND NOT deletion_mark AND _deleted_at IS NULL;
++
++CREATE FUNCTION trade_price_type_clear_main_on_mark() RETURNS trigger AS $$
++BEGIN
++ NEW.is_main := FALSE;
++ RETURN NEW;
++END;
++$$ LANGUAGE plpgsql;
++CREATE TRIGGER trg_cat_price_types_clear_main BEFORE UPDATE OF deletion_mark ON cat_price_types
++ FOR EACH ROW WHEN (NEW.deletion_mark AND NOT OLD.deletion_mark)
++ EXECUTE FUNCTION trade_price_type_clear_main_on_mark();
++CREATE TRIGGER trg_cat_price_types_txid BEFORE UPDATE ON cat_price_types FOR EACH ROW EXECUTE FUNCTION update_txid_column();
++CREATE TRIGGER trg_cat_price_types_soft_delete BEFORE UPDATE OF deletion_mark ON cat_price_types FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
++CREATE TRIGGER trg_cat_price_types_updated_at BEFORE UPDATE ON cat_price_types FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+ -- +goose StatementEnd
+ 
+--- Permissions (catalog:item:<action>, catalog:warehouse:<action>) are not
+--- declared here: the tenant migration command derives them from the
+--- registered entities and grants them to the admin role.
++-- Tenant migration derives catalog permissions from the registered entities
++-- and grants them to the admin role.
+ 
+ -- +goose Down
+ -- +goose StatementBegin
+ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
++DROP TABLE cat_price_types;
++DROP FUNCTION trade_price_type_clear_main_on_mark();
+ DROP TABLE cat_customer_order_states;
+ DROP TABLE cat_warehouses;
+ DROP TABLE cat_items;
+diff --git a/db/configuration/trade/00002_trade_stock.sql b/db/configuration/trade/00002_trade_stock.sql
+index b0e1d613..7a00d280 100644
+--- a/db/configuration/trade/00002_trade_stock.sql
++++ b/db/configuration/trade/00002_trade_stock.sql
+@@ -25,6 +25,7 @@ CREATE TABLE doc_customer_orders (
+  contract_id   UUID REFERENCES cat_contracts(id),
+  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
+  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
++ price_type_id UUID REFERENCES cat_price_types(id),
+  state_id UUID REFERENCES cat_customer_order_states(id),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'completed', 'cancelled')),
+  created_by UUID,
+@@ -45,6 +46,7 @@ CREATE INDEX idx_doc_customer_orders_txid ON doc_customer_orders (_txid) WHERE _
+ CREATE INDEX idx_doc_customer_orders_organization ON doc_customer_orders (organization_id);
+ CREATE INDEX idx_doc_customer_orders_payer ON doc_customer_orders (payer_id) WHERE payer_id IS NOT NULL;
+ CREATE INDEX idx_doc_customer_orders_contract ON doc_customer_orders (contract_id) WHERE contract_id IS NOT NULL;
++CREATE INDEX idx_doc_customer_orders_price_type ON doc_customer_orders (price_type_id) WHERE price_type_id IS NOT NULL;
+ CREATE TRIGGER trg_doc_customer_orders_txid BEFORE UPDATE ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION update_txid_column();
+ CREATE TRIGGER trg_doc_customer_orders_soft_delete BEFORE UPDATE OF deletion_mark ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
+ CREATE TRIGGER trg_doc_customer_orders_updated_at BEFORE UPDATE ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+diff --git a/db/configuration/trade/00004_trade_prices.sql b/db/configuration/trade/00004_trade_prices.sql
+index a643951a..60a92660 100644
+--- a/db/configuration/trade/00004_trade_prices.sql
++++ b/db/configuration/trade/00004_trade_prices.sql
+@@ -1,6 +1,6 @@
+ -- Item selling prices: the price setting document (Установка цен
+ -- номенклатуры) and the information register it records (ЦеныНоменклатуры),
+--- a price per item from a day on.
++-- a price per price type and item from the document's timestamp.
+ 
+ -- +goose Up
+ -- +goose StatementBegin
+@@ -15,6 +15,7 @@ CREATE TABLE doc_price_settings (
+  basis_type TEXT NOT NULL DEFAULT '',
+  basis_id UUID,
+  description TEXT NOT NULL DEFAULT '',
++ price_type_id UUID NOT NULL REFERENCES cat_price_types(id),
+  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
+  created_by UUID,
+  updated_by UUID,
+@@ -31,6 +32,7 @@ CREATE UNIQUE INDEX idx_doc_price_settings_number ON doc_price_settings (number)
+  WHERE _deleted_at IS NULL AND number != '';
+ CREATE INDEX idx_doc_price_settings_keyset ON doc_price_settings (date,id) WHERE _deleted_at IS NULL;
+ CREATE INDEX idx_doc_price_settings_txid ON doc_price_settings (_txid) WHERE _deleted_at IS NULL;
++CREATE INDEX idx_doc_price_settings_price_type ON doc_price_settings (price_type_id);
+ CREATE TRIGGER trg_doc_price_settings_txid BEFORE UPDATE ON doc_price_settings FOR EACH ROW EXECUTE FUNCTION update_txid_column();
+ CREATE TRIGGER trg_doc_price_settings_soft_delete BEFORE UPDATE OF deletion_mark ON doc_price_settings FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
+ CREATE TRIGGER trg_doc_price_settings_updated_at BEFORE UPDATE ON doc_price_settings FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+@@ -50,14 +52,15 @@ CREATE TABLE reg_item_prices (
+  period        TIMESTAMPTZ NOT NULL,
+  recorder_id   UUID        NOT NULL,
+  recorder_type TEXT        NOT NULL,
++ price_type_id UUID        NOT NULL REFERENCES cat_price_types(id),
+  item_id       UUID        NOT NULL REFERENCES cat_items(id),
+  price         BIGINT      NOT NULL CHECK (price > 0),
+  currency_id   UUID        NOT NULL REFERENCES cat_currencies(id),
+- PRIMARY KEY (period, item_id)
++ PRIMARY KEY (period, price_type_id, item_id)
+ );
+-COMMENT ON TABLE reg_item_prices IS 'Цены номенклатуры: цена продажи с дня, записывает установка цен';
++COMMENT ON TABLE reg_item_prices IS 'Цены номенклатуры по видам цен с точностью до секунды';
+ CREATE INDEX idx_reg_item_prices_recorder ON reg_item_prices (recorder_id);
+-CREATE INDEX idx_reg_item_prices_item ON reg_item_prices (item_id, period);
++CREATE INDEX idx_reg_item_prices_price_type_item ON reg_item_prices (price_type_id, item_id, period DESC);
+ -- +goose StatementEnd
+ 
+ -- +goose Down
+diff --git a/docs/automotive/architecture.md b/docs/automotive/architecture.md
+index 994915b3..f5bb0db8 100644
+--- a/docs/automotive/architecture.md
++++ b/docs/automotive/architecture.md
+@@ -58,7 +58,7 @@ configurations/automotive/
+ |---|---|---|
+ | `Номенклатура` (товар / услуга / работа, `НормаВремени`, `Артикул`) | `item`: товар, артикул, производитель (строка), единица | Тип номенклатуры (товар, услуга, работа), норма времени по умолчанию |
+ | `Контрагенты`, `ДоговорыКонтрагентов`, `Организации` | Есть в платформе (`platformcontent`) | Сегменты и роли контрагентов — в базе. Надстройке нужно расширять и платформенные справочники (раздел 6) |
+-| `ВидыЦен`, `ЦеновыеГруппы`, `УстановкаЦенНоменклатуры` | Установка цен и регистр цен без видов цен | Виды цен, ценовые группы, **точка замены «расчёт цены строки»** |
++| `ВидыЦен`, `ЦеновыеГруппы`, `УстановкаЦенНоменклатуры` | Виды цен, установка цен и регистр цен по видам | Вид цен по договору, ценовые группы, **точка замены «расчёт цены строки»** |
+ | `Ячейки`, измерение `Ячейка` в запасах, `ПеремещениеПоЯчейкам` | Нет | Ячейки под функциональной опцией, измерение ячейки в запасах |
+ | `ЗаказПоставщику`, `РН.РазмещениеЗаказов`, `РН.ПотребностьВЗапасах`, `РН.ЗаказыПоставщикам` | Нет (есть приход под заказ покупателя) | Заказ поставщику с размещением потребности |
+ | `ЗаказПокупателя` с видом операции `ЗаказНаряд`: работы, материалы, исполнители с КТУ; `ВидыЗаказНарядов`, `СостоянияЗаказНарядов` | Есть заказ покупателя на товары | Отдельный документ «Заказ-наряд» с работами, материалами и исполнителями, своей статусной моделью и состояниями |
+@@ -191,7 +191,7 @@ configurations/automotive/
+    - Затем функциональные опции, подчинённые справочники, массовая загрузка регистров сведений.
+ 2. **База `trade` — MVP «Торговли и сервиса»:**
+    - тип номенклатуры и норма времени;
+-   - виды цен;
++   - виды цен — сделано (срез 015). Вид цен по договору — следующий срез;
+    - ячейки под опцией;
+    - заказ поставщику и размещение потребности;
+    - взаиморасчёты по накладным — сделано (срез 004). Банк, касса и оплаты — следующий срез;
+diff --git a/docs/trade/README.md b/docs/trade/README.md
+index da9ecfcc..ba37af58 100644
+--- a/docs/trade/README.md
++++ b/docs/trade/README.md
+@@ -9,13 +9,14 @@
+ | Справочник «Номенклатура» (иерархический: папки — товарные категории) | `item` | `cat_items` | [`domain/catalogs/item`](../../configurations/trade/domain/catalogs/item/model.go) |
+ | Справочник «Склады» | `warehouse` | `cat_warehouses` | [`domain/catalogs/warehouse`](../../configurations/trade/domain/catalogs/warehouse/model.go) |
+ | Справочник «Состояния заказов покупателей» (название магазина и статус: открыт, в работе, выполнен, отменён) | `customer_order_state` | `cat_customer_order_states` | [`domain/catalogs/order_state`](../../configurations/trade/domain/catalogs/order_state/model.go) |
++| Справочник «Виды цен» (например, розничные или оптовые) | `price_type` | `cat_price_types` | [`domain/catalogs/price_type`](../../configurations/trade/domain/catalogs/price_type/model.go) |
+ | Документ «Приходная накладная» с табличной частью «Товары» | `goods_receipt` | `doc_goods_receipts`, `doc_goods_receipts__goods` | [`domain/documents/goods_receipt`](../../configurations/trade/domain/documents/goods_receipt/model.go) |
+ | Документ «Заказ покупателя» с табличной частью «Товары» (количество и резерв) | `customer_order` | `doc_customer_orders`, `doc_customer_orders__goods` | [`domain/documents/customer_order`](../../configurations/trade/domain/documents/customer_order/model.go) |
+ | Документ «Расходная накладная» с табличной частью «Товары» | `goods_issue` | `doc_goods_issues`, `doc_goods_issues__goods` | [`domain/documents/goods_issue`](../../configurations/trade/domain/documents/goods_issue/model.go) |
+ | Регистр накопления «Запасы на складах» (количество по складу и номенклатуре) | `warehouse_stock` | `reg_warehouse_stock_movements`, `reg_warehouse_stock_balances` | [`domain/registers/warehouse_stock`](../../configurations/trade/domain/registers/warehouse_stock) |
+ | Регистр накопления «Запасы» (по складу, номенклатуре и заказу: свободный остаток и резервы) | `stock` | `reg_stock_movements`, `reg_stock_balances` | [`domain/registers/stock`](../../configurations/trade/domain/registers/stock) |
+ | Документ «Установка цен номенклатуры» с табличной частью «Цены» | `price_setting` | `doc_price_settings`, `doc_price_settings__prices` | [`domain/documents/price_setting`](../../configurations/trade/domain/documents/price_setting/model.go) |
+-| Регистр сведений «Цены номенклатуры» (цена с дня, пишет установка цен) | `item_prices` | `reg_item_prices` | [`domain/registers/item_prices`](../../configurations/trade/domain/registers/item_prices/record.go) |
++| Регистр сведений «Цены номенклатуры» (цена по виду цен и номенклатуре на момент с точностью до секунды) | `item_prices` | `reg_item_prices` | [`domain/registers/item_prices`](../../configurations/trade/domain/registers/item_prices/record.go) |
+ | Регистр сведений «История состояний заказов» (с какого момента заказ в каком состоянии, кто поставил) | `order_state_history` | `reg_order_state_history` | [`domain/registers/order_state_history`](../../configurations/trade/domain/registers/order_state_history/record.go) |
+ | Регистр накопления «Заказы покупателей» (что заказ ещё ждёт к отгрузке) | `customer_orders` | `reg_customer_orders_movements`, `reg_customer_orders_balances` | [`domain/registers/customer_orders`](../../configurations/trade/domain/registers/customer_orders) |
+ | Регистр накопления «Закупки» (обороты: количество и сумма по складу, номенклатуре, поставщику, валюте) | `purchases` | `reg_purchases_movements` | [`domain/registers/purchases`](../../configurations/trade/domain/registers/purchases) |
+@@ -46,7 +47,8 @@
+   Смены статуса ограничены [статусной моделью](../systems/document-statuses.md) заказа: открытый заказ уходит в работу и обратно, открытый или рабочий выполняется или отменяется, а возобновить закрытый может только владелец права «Заказы покупателей: возобновление закрытого заказа» (`document:customer_order:reopen`). Каждая смена статуса попадает в историю статусов документа.
+ 
+   Перед каждой записью заказа обработчик `ApplyState` (статус состояния читает порт `order_state.Statuses`, его реализация — [`order_state_repo`](../../configurations/trade/infrastructure/storage/postgres/order_state_repo/statuses.go)) берёт статус состояния и для закрытого заказа считает «Отменено» и «Снято с резерва» по регистрам, так чтобы после проведения заказ ничего не ждал и ничего не держал в резерве. Проведение остаётся функцией документа. Повторное открытие обнуляет оба поля и возвращает резерв, если свободного остатка хватает. Отгрузить по закрытому заказу или отменить проведение отгруженного нельзя: это не даст контроль «Заказов покупателей».
+-- Перед каждой записью заказа (`customer_order.BeforeSave`) строки без цены берут цену номенклатуры на дату заказа в его валюте из «Цен номенклатуры» и сумму по ней, а смена состояния записывается в «Историю состояний заказов» с автором. Повторная запись того же состояния истории не добавляет.
++- При создании заказа с пустым полем «Вид цен» подставляется основной вид цен в валюте заказа, если он задан. При изменении заказа поле можно очистить. Строки без цены получают цену выбранного вида на дату заказа и сумму по ней. Смена состояния записывается в «Историю состояний заказов» с автором.
++- В каждой валюте может быть один активный основной вид цен. Назначение нового основного снимает признак с прежнего, а пометка вида цен на удаление снимает его собственный признак. Пока на вид цен ссылаются заказ, установка цен или запись регистра, валюту вида цен изменить нельзя. В установке цен пользователь указывает вид цен и его валюту.
+ - Ввод на основании заказа ([`goods_issue/basis.go`](../../configurations/trade/domain/documents/goods_issue/basis.go), [`goods_receipt/basis.go`](../../configurations/trade/domain/documents/goods_receipt/basis.go)):
+   - **Расходная накладная** — покупатель, склад, валюта, организация, плательщик и договор заказа. В строках то, что заказ ещё ждёт к отгрузке («Заказы покупателей»), «Из резерва» — сколько из этого зарезервировано («Запасы»), сумма — пропорционально количеству. Полностью отгруженный или не проведённый заказ накладную не даёт.
+   - **Приходная накладная под заказ** — склад, валюта и организация заказа. В строках то, что заказ ждёт сверх резерва, каждая строка под заказом, поэтому приход сразу встаёт в резерв. Поставщика, его договор и закупочные цены заполняет пользователь.
+@@ -54,7 +56,7 @@
+ - Запасы не уходят в минус: расходная накладная на большее количество, чем есть на складе, не проводится, как и перепроведение или отмена приходной, из которой уже продали. Сообщение называет склад, номенклатуру, остаток, требуемое и недостающее количество.
+ - Себестоимость продаж считает документ «Закрытие месяца» по средней за месяц в валюте учёта: стоимость остатка на начало месяца плюс закупки месяца, делённые на их количество ([закрытие месяца](../systems/document-sequences.md#закрытие-месяца-в-автозапчастях)). Приходные и расходные накладные входят в последовательность себестоимости: изменение накладной в закрытом месяце требует перепровести закрытия с этого месяца по порядку, форма закрытия об этом предупреждает.
+ - Характеристики, серии и ячейки в каркас не входят.
+-- Номенклатура, склады и состояния заказов загружаются из XLSX или CSV пунктом «Загрузить из файла…» в меню списка ([загрузка данных](../systems/data-import.md)); строки накладных и установки цен вставляются из Excel в табличную часть.
++- Номенклатура, склады, состояния заказов и виды цен загружаются из XLSX или CSV пунктом «Загрузить из файла…» в меню списка. Строки накладных и установки цен вставляются из Excel в табличную часть. [Загрузка данных](../systems/data-import.md)
+ - Конфигурация не импортирует ни крипто, ни свою надстройку: это проверяет `internal/architecture`.
+ - Код и тесты конфигурации импортируют из платформы только публичный API `pkg/sdk` ([описание](../sdk/README.md)): так её можно вынести в отдельный репозиторий. Это тоже закреплено тестом.
+ 
+@@ -87,7 +89,7 @@
+ 
+ Миграции лежат в [`db/configuration/trade/`](../../db/configuration/trade), их история — `goose_db_version_trade`. Свои страницы фронтенду не нужны: справочники и документы показываются универсальными списками и формами платформы. `frontend/configuration/trade` регистрирует только контракты и навигацию.
+ 
+-Версия конфигурации для надстроек — `content.Version` (сейчас 2.0.0). Пакеты `configurations/trade/domain` — её публичный API для надстроек. Добавления поднимают минорную версию, несовместимые изменения — мажорную.
++Версия конфигурации для надстроек — `content.Version` (сейчас 3.0.0). В 3.0.0 изменились сигнатура `customer_order.BeforeSave` и ключ регистра `item_prices`, а вид цен стал обязательным полем установки цен. Пакеты `configurations/trade/domain` — её публичный API для надстроек. Добавления поднимают минорную версию, несовместимые изменения — мажорную.
+ 
+ Интеграционные тесты [`stock_integration_test.go`](../../configurations/trade/content/stock_integration_test.go) создают тенанта с миграциями конфигурации и проверяют проведение, перепроведение и отмену, контроль остатков при продаже, сценарий заказа с резервом и приходом под заказ, заполнение документов на основании заказа, а также что в базе нет крипто-таблиц.
+ 
+@@ -124,4 +126,4 @@ var Register = accumulation.New[Movement](accumulation.Definition{
+ 
+ Ручной код регистра (сервис, visitor, recorder, репозиторий, две plpgsql-функции, модуль проведения) удалён. Новый регистр — это структура движения, переменная, строка регистрации и миграция таблиц.
+ 
+-Что ещё не входит: виды цен (сейчас одна цена продажи), экран истории состояний на форме заказа, запрет переходов между состояниями (любое состояние можно выбрать из любого), «Потребность в запасах» и заказы поставщикам, суммовой учёт и себестоимость в «Запасах», регистры сведений, отчёт по остаткам. Регистр, который проводит воркер, а не сервер, пока подключается к движку воркера вручную (`accumulation.Install`).
++Что ещё не входит: вид цен по договору (срез 016), расчётные виды цен, пересчёт цен по курсу, экран истории состояний на форме заказа, запрет переходов между состояниями (любое состояние можно выбрать из любого), «Потребность в запасах» и заказы поставщикам, суммовой учёт и себестоимость в «Запасах», отчёт по остаткам. Регистр, который проводит воркер, пока подключается к движку воркера вручную (`accumulation.Install`).
+diff --git a/frontend/configuration/trade/lib/generated/http-contract-routes.ts b/frontend/configuration/trade/lib/generated/http-contract-routes.ts
+index 231df538..0f36a8f2 100644
+--- a/frontend/configuration/trade/lib/generated/http-contract-routes.ts
++++ b/frontend/configuration/trade/lib/generated/http-contract-routes.ts
+@@ -34,16 +34,26 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/catalog/customer-order-states/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/customer-order-states/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/customer-order-states/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
++  { scope: "api", method: "GET", path: "/catalog/price-types/tree", request: null, requestFields: null, response: Wire.PriceTypeTreeResponseSchema, optionalRequest: false },
++  { scope: "api", method: "GET", path: "/catalog/price-types", request: null, requestFields: null, response: Wire.PriceTypeCursorResponseSchema, optionalRequest: false },
++  { scope: "api", method: "GET", path: "/catalog/price-types/:id", request: null, requestFields: null, response: Wire.PriceTypeResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/price-types", request: Wire.CreatePriceTypeRequestSchema, requestFields: ["code", "name", "attributes", "currencyId", "isMain"], response: Wire.PriceTypeResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/catalog/price-types/:id", request: Wire.UpdatePriceTypeRequestSchema, requestFields: ["code", "name", "attributes", "currencyId", "isMain", "version"], response: Wire.PriceTypeResponseSchema, optionalRequest: false },
++  { scope: "api", method: "DELETE", path: "/catalog/price-types/:id", request: null, requestFields: null, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/price-types/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/price-types/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/price-types/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/catalog/price-types/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/customer-order", request: null, requestFields: null, response: Wire.CustomerOrderCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/customer-order/:id", request: null, requestFields: null, responseParts: ["goods"], response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/customer-order", request: Wire.CreateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "stateId", "goods", "postImmediately"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "PUT", path: "/document/customer-order/:id", request: Wire.UpdateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "stateId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/customer-order", request: Wire.CreateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "priceTypeId", "stateId", "goods", "postImmediately"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/document/customer-order/:id", request: Wire.UpdateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "priceTypeId", "stateId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/customer-order/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], responseParts: ["goods"], response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/:id/post", request: null, requestFields: null, responseParts: ["goods"], response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/:id/unpost", request: null, requestFields: null, responseParts: ["goods"], response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "PUT", path: "/document/customer-order/:id/repost", request: Wire.UpdateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "stateId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/document/customer-order/:id/repost", request: Wire.UpdateCustomerOrderRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "organizationId", "payerId", "contractId", "customerId", "warehouseId", "currencyId", "priceTypeId", "stateId", "goods", "version"], responseParts: ["goods"], requestParts: { "goods": ["lineId", "itemId", "quantity", "reserve", "price", "amount"] }, response: Wire.CustomerOrderResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/customer-order/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/customer-order/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], requestParts: { "filter": ["field", "fieldType", "operator", "value"] }, response: Platform.BatchActionResponseSchema, optionalRequest: false },
+@@ -78,14 +88,14 @@ export const httpRoutes = [
+   { scope: "api", method: "GET", path: "/document/goods-issue/based-on/customer_order/:id", request: null, requestFields: null, responseParts: ["goods"], response: Wire.GoodsIssueResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/price-setting", request: null, requestFields: null, response: Wire.PriceSettingCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/price-setting/:id", request: null, requestFields: null, responseParts: ["prices"], response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "POST", path: "/document/price-setting", request: Wire.CreatePriceSettingRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "currencyId", "prices", "postImmediately"], responseParts: ["prices"], requestParts: { "prices": ["lineId", "itemId", "price"] }, response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "PUT", path: "/document/price-setting/:id", request: Wire.UpdatePriceSettingRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "currencyId", "prices", "version"], responseParts: ["prices"], requestParts: { "prices": ["lineId", "itemId", "price"] }, response: Wire.PriceSettingResponseSchema, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/document/price-setting", request: Wire.CreatePriceSettingRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "priceTypeId", "currencyId", "prices", "postImmediately"], responseParts: ["prices"], requestParts: { "prices": ["lineId", "itemId", "price"] }, response: Wire.PriceSettingResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/document/price-setting/:id", request: Wire.UpdatePriceSettingRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "priceTypeId", "currencyId", "prices", "version"], responseParts: ["prices"], requestParts: { "prices": ["lineId", "itemId", "price"] }, response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/document/price-setting/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/price-setting/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], responseParts: ["prices"], response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/price-setting/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/price-setting/:id/post", request: null, requestFields: null, responseParts: ["prices"], response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/price-setting/:id/unpost", request: null, requestFields: null, responseParts: ["prices"], response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "PUT", path: "/document/price-setting/:id/repost", request: Wire.UpdatePriceSettingRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "currencyId", "prices", "version"], responseParts: ["prices"], requestParts: { "prices": ["lineId", "itemId", "price"] }, response: Wire.PriceSettingResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/document/price-setting/:id/repost", request: Wire.UpdatePriceSettingRequestSchema, requestFields: ["number", "date", "description", "basisType", "basisId", "attributes", "priceTypeId", "currencyId", "prices", "version"], responseParts: ["prices"], requestParts: { "prices": ["lineId", "itemId", "price"] }, response: Wire.PriceSettingResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/price-setting/:id/movements", request: null, requestFields: null, response: Platform.DocumentMovementsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/price-setting/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/price-setting/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], requestParts: { "filter": ["field", "fieldType", "operator", "value"] }, response: Platform.BatchActionResponseSchema, optionalRequest: false },
+diff --git a/frontend/configuration/trade/lib/generated/http-contract-schemas.ts b/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
+index 8453316b..0fbed97c 100644
+--- a/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
++++ b/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
+@@ -20,6 +20,7 @@ export const CreateCustomerOrderRequestSchema: z.ZodType<Wire.CreateCustomerOrde
+   "customerId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
++  "priceTypeId": z.string().nullable().optional(),
+   "stateId": z.string().nullable().optional(),
+   "goods": z.array(CustomerOrderGoodsLineRequestSchema).optional(),
+   "postImmediately": z.boolean().optional(),
+@@ -95,11 +96,20 @@ export const CreatePriceSettingRequestSchema: z.ZodType<Wire.CreatePriceSettingR
+   "basisType": z.string().optional(),
+   "basisId": z.string().nullable().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "priceTypeId": z.string(),
+   "currencyId": z.string(),
+   "prices": z.array(PriceSettingPricesLineRequestSchema).optional(),
+   "postImmediately": z.boolean().optional(),
+ }))
+ 
++export const CreatePriceTypeRequestSchema: z.ZodType<Wire.CreatePriceTypeRequest> = z.lazy(() => z.strictObject({
++  "code": z.string().optional(),
++  "name": z.string(),
++  "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "currencyId": z.string(),
++  "isMain": z.boolean().optional(),
++}))
++
+ export const CreateWarehouseRequestSchema: z.ZodType<Wire.CreateWarehouseRequest> = z.lazy(() => z.strictObject({
+   "code": z.string().optional(),
+   "name": z.string(),
+@@ -157,6 +167,7 @@ export const CustomerOrderResponseSchema: z.ZodType<Wire.CustomerOrderResponse>
+   "customerId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
++  "priceTypeId": z.string().optional(),
+   "stateId": z.string().optional(),
+   "status": z.string(),
+   "organization": Platform.PostgresRefDisplaySchema.optional(),
+@@ -165,6 +176,7 @@ export const CustomerOrderResponseSchema: z.ZodType<Wire.CustomerOrderResponse>
+   "customer": Platform.PostgresRefDisplaySchema.optional(),
+   "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+   "currency": Platform.PostgresRefDisplaySchema.optional(),
++  "priceType": Platform.PostgresRefDisplaySchema.optional(),
+   "state": Platform.PostgresRefDisplaySchema.optional(),
+   "goods": z.array(CustomerOrderGoodsLineResponseSchema).optional(),
+ }))
+@@ -394,11 +406,37 @@ export const PriceSettingResponseSchema: z.ZodType<Wire.PriceSettingResponse> =
+   "basisType": z.string().optional(),
+   "basisId": z.string().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "priceTypeId": z.string(),
+   "currencyId": z.string(),
++  "priceType": Platform.PostgresRefDisplaySchema.optional(),
+   "currency": Platform.PostgresRefDisplaySchema.optional(),
+   "prices": z.array(PriceSettingPricesLineResponseSchema).optional(),
+ }))
+ 
++export const PriceTypeCursorResponseSchema: z.ZodType<Wire.PriceTypeCursorResponse> = z.lazy(() => z.object({
++  "items": z.array(PriceTypeResponseSchema),
++  "nextCursor": z.string().optional(),
++  "prevCursor": z.string().optional(),
++  "hasMore": z.boolean(),
++  "hasPrev": z.boolean(),
++  "targetIndex": z.number().int().optional(),
++  "totalCount": z.number().int().nullable(),
++}))
++
++export const PriceTypeResponseSchema: z.ZodType<Wire.PriceTypeResponse> = z.lazy(() => z.object({
++  "id": z.string(),
++  "version": z.number().int(),
++  "deletionMark": z.boolean(),
++  "code": z.string(),
++  "name": z.string(),
++  "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "currencyId": z.string(),
++  "isMain": z.boolean(),
++  "currency": Platform.PostgresRefDisplaySchema.optional(),
++}))
++
++export const PriceTypeTreeResponseSchema: z.ZodType<Wire.PriceTypeTreeResponse> = z.lazy(() => z.array(PriceTypeResponseSchema))
++
+ export const UpdateCustomerOrderRequestSchema: z.ZodType<Wire.UpdateCustomerOrderRequest> = z.lazy(() => z.strictObject({
+   "number": z.string().optional(),
+   "date": z.string(),
+@@ -412,6 +450,7 @@ export const UpdateCustomerOrderRequestSchema: z.ZodType<Wire.UpdateCustomerOrde
+   "customerId": z.string(),
+   "warehouseId": z.string(),
+   "currencyId": z.string(),
++  "priceTypeId": z.string().nullable().optional(),
+   "stateId": z.string().nullable().optional(),
+   "goods": z.array(CustomerOrderGoodsLineRequestSchema).optional(),
+   "version": z.number().int(),
+@@ -489,11 +528,21 @@ export const UpdatePriceSettingRequestSchema: z.ZodType<Wire.UpdatePriceSettingR
+   "basisType": z.string().optional(),
+   "basisId": z.string().nullable().optional(),
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "priceTypeId": z.string(),
+   "currencyId": z.string(),
+   "prices": z.array(PriceSettingPricesLineRequestSchema).optional(),
+   "version": z.number().int(),
+ }))
+ 
++export const UpdatePriceTypeRequestSchema: z.ZodType<Wire.UpdatePriceTypeRequest> = z.lazy(() => z.strictObject({
++  "code": z.string().optional(),
++  "name": z.string(),
++  "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "currencyId": z.string(),
++  "isMain": z.boolean().optional(),
++  "version": z.number().int(),
++}))
++
+ export const UpdateWarehouseRequestSchema: z.ZodType<Wire.UpdateWarehouseRequest> = z.lazy(() => z.strictObject({
+   "code": z.string().optional(),
+   "name": z.string(),
+diff --git a/frontend/configuration/trade/lib/navigation.ts b/frontend/configuration/trade/lib/navigation.ts
+index 79daab6f..9f896d3c 100644
+--- a/frontend/configuration/trade/lib/navigation.ts
++++ b/frontend/configuration/trade/lib/navigation.ts
+@@ -3,16 +3,16 @@
+  * the sidebar and the command palette, and the route icons, labels and
+  * entity keys the tabs need before metadata loads.
+  */
+-import { CalendarCheck, ClipboardList, ListChecks, PackageCheck, PackageOpen, Plus, Tags, Warehouse, Wrench } from "lucide-react"
++import { CalendarCheck, ClipboardList, ListChecks, PackageCheck, PackageOpen, Plus, Tag, Tags, Warehouse, Wrench } from "lucide-react"
+ import { registerIcons } from "@/lib/entity-icon"
+ import { registerRouteEntities } from "@/lib/entity-url"
+ import { registerNavigation } from "@/lib/navigation"
+ import { registerRouteLabels } from "@/lib/tab-utils"
+ 
+ export function registerTradeNavigation(): void {
+-  registerIcons({ entities: { item: Wrench, warehouse: Warehouse, goods_receipt: PackageOpen, goods_issue: PackageCheck, customer_order: ClipboardList, customer_order_state: ListChecks, price_setting: Tags, month_closing: CalendarCheck } })
++  registerIcons({ entities: { item: Wrench, warehouse: Warehouse, goods_receipt: PackageOpen, goods_issue: PackageCheck, customer_order: ClipboardList, customer_order_state: ListChecks, price_type: Tag, price_setting: Tags, month_closing: CalendarCheck } })
+ 
+-  registerRouteEntities({ items: "item", warehouses: "warehouse", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "customer-orders": "customer_order", "customer-order-states": "customer_order_state", "price-settings": "price_setting", "month-closings": "month_closing" })
++  registerRouteEntities({ items: "item", warehouses: "warehouse", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "customer-orders": "customer_order", "customer-order-states": "customer_order_state", "price-types": "price_type", "price-settings": "price_setting", "month-closings": "month_closing" })
+ 
+   registerRouteLabels({
+     entities: {
+@@ -27,6 +27,7 @@ export function registerTradeNavigation(): void {
+       "customer-orders": "Заказы покупателей",
+       "customer-order": "Заказы покупателей",
+       "customer-order-states": "Состояния заказов покупателей",
++      "price-types": "Виды цен",
+       "price-settings": "Установки цен номенклатуры",
+       "price-setting": "Установки цен номенклатуры",
+       "month-closings": "Закрытия месяца",
+@@ -67,6 +68,7 @@ export function registerTradeNavigation(): void {
+               { entityKey: "item", fallback: "Номенклатура" },
+               { entityKey: "warehouse", fallback: "Склады" },
+               { entityKey: "customer_order_state", fallback: "Состояния заказов покупателей" },
++              { entityKey: "price_type", fallback: "Виды цен" },
+             ],
+           },
+         ],
+@@ -76,6 +78,7 @@ export function registerTradeNavigation(): void {
+       { id: "nav:items", label: "Номенклатура", url: "/catalogs/items", keywords: "номенклатура запчасти артикул товары items", section: "navigate" },
+       { id: "nav:warehouses", label: "Склады", url: "/catalogs/warehouses", keywords: "склады склад warehouses", section: "navigate" },
+       { id: "nav:customer-order-states", label: "Состояния заказов покупателей", url: "/catalogs/customer-order-states", keywords: "состояния статусы заказов покупателей order states", section: "navigate" },
++      { id: "nav:price-types", label: "Виды цен", url: "/catalogs/price-types", keywords: "виды цен прайс розница опт price types", section: "navigate" },
+       { id: "nav:goods-receipts", label: "Приходные накладные", url: "/documents/goods-receipts", keywords: "приходная накладная поступление поставщик goods receipt", section: "navigate" },
+       { id: "nav:customer-orders", label: "Заказы покупателей", url: "/documents/customer-orders", keywords: "заказ покупателя резерв под заказ клиент customer order", section: "navigate" },
+       { id: "create:customer-order", label: "Создать заказ покупателя", url: "/documents/customer-orders/new", icon: Plus, keywords: "создать заказ покупателя резерв", section: "create" },
+diff --git a/frontend/configuration/trade/types/generated/http-contracts.ts b/frontend/configuration/trade/types/generated/http-contracts.ts
+index c5e3ba23..81514a59 100644
+--- a/frontend/configuration/trade/types/generated/http-contracts.ts
++++ b/frontend/configuration/trade/types/generated/http-contracts.ts
+@@ -17,6 +17,7 @@ export type CreateCustomerOrderRequest = {
+   "customerId": string
+   "warehouseId": string
+   "currencyId": string
++  "priceTypeId"?: string | null
+   "stateId"?: string | null
+   "goods"?: Array<CustomerOrderGoodsLineRequest>
+   "postImmediately"?: boolean
+@@ -92,11 +93,20 @@ export type CreatePriceSettingRequest = {
+   "basisType"?: string
+   "basisId"?: string | null
+   "attributes"?: Record<string, JsonValue>
++  "priceTypeId": string
+   "currencyId": string
+   "prices"?: Array<PriceSettingPricesLineRequest>
+   "postImmediately"?: boolean
+ }
+ 
++export type CreatePriceTypeRequest = {
++  "code"?: string
++  "name": string
++  "attributes"?: Record<string, JsonValue>
++  "currencyId": string
++  "isMain"?: boolean
++}
++
+ export type CreateWarehouseRequest = {
+   "code"?: string
+   "name": string
+@@ -154,6 +164,7 @@ export type CustomerOrderResponse = {
+   "customerId": string
+   "warehouseId": string
+   "currencyId": string
++  "priceTypeId"?: string
+   "stateId"?: string
+   "status": string
+   "organization"?: Platform.PostgresRefDisplay
+@@ -162,6 +173,7 @@ export type CustomerOrderResponse = {
+   "customer"?: Platform.PostgresRefDisplay
+   "warehouse"?: Platform.PostgresRefDisplay
+   "currency"?: Platform.PostgresRefDisplay
++  "priceType"?: Platform.PostgresRefDisplay
+   "state"?: Platform.PostgresRefDisplay
+   "goods"?: Array<CustomerOrderGoodsLineResponse>
+ }
+@@ -391,11 +403,37 @@ export type PriceSettingResponse = {
+   "basisType"?: string
+   "basisId"?: string
+   "attributes"?: Record<string, JsonValue>
++  "priceTypeId": string
+   "currencyId": string
++  "priceType"?: Platform.PostgresRefDisplay
+   "currency"?: Platform.PostgresRefDisplay
+   "prices"?: Array<PriceSettingPricesLineResponse>
+ }
+ 
++export type PriceTypeCursorResponse = {
++  "items": Array<PriceTypeResponse>
++  "nextCursor"?: string
++  "prevCursor"?: string
++  "hasMore": boolean
++  "hasPrev": boolean
++  "targetIndex"?: number
++  "totalCount": number | null
++}
++
++export type PriceTypeResponse = {
++  "id": string
++  "version": number
++  "deletionMark": boolean
++  "code": string
++  "name": string
++  "attributes"?: Record<string, JsonValue>
++  "currencyId": string
++  "isMain": boolean
++  "currency"?: Platform.PostgresRefDisplay
++}
++
++export type PriceTypeTreeResponse = Array<PriceTypeResponse>
++
+ export type UpdateCustomerOrderRequest = {
+   "number"?: string
+   "date": string
+@@ -409,6 +447,7 @@ export type UpdateCustomerOrderRequest = {
+   "customerId": string
+   "warehouseId": string
+   "currencyId": string
++  "priceTypeId"?: string | null
+   "stateId"?: string | null
+   "goods"?: Array<CustomerOrderGoodsLineRequest>
+   "version": number
+@@ -486,11 +525,21 @@ export type UpdatePriceSettingRequest = {
+   "basisType"?: string
+   "basisId"?: string | null
+   "attributes"?: Record<string, JsonValue>
++  "priceTypeId": string
+   "currencyId": string
+   "prices"?: Array<PriceSettingPricesLineRequest>
+   "version": number
+ }
+ 
++export type UpdatePriceTypeRequest = {
++  "code"?: string
++  "name": string
++  "attributes"?: Record<string, JsonValue>
++  "currencyId": string
++  "isMain"?: boolean
++  "version": number
++}
++
+ export type UpdateWarehouseRequest = {
+   "code"?: string
+   "name": string

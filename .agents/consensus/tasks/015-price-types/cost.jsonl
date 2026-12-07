@@ -1,0 +1,3 @@
+{"ts": "2026-12-07T07:57:40+00:00", "agent": "neon", "call": "neon-design-1", "status": "ok", "seconds": 829, "turns": 1, "input_tokens": 342304, "output_tokens": 50781, "thinking_tokens": 37035, "cache_read_tokens": 7132816, "total_tokens": 393085}
+{"ts": "2026-12-07T08:16:54+00:00", "agent": "sol", "call": "r1", "status": "ok", "seconds": 947, "input_tokens": 9061020, "cached_input_tokens": 8880256, "cache_write_input_tokens": 0, "output_tokens": 37737, "reasoning_output_tokens": 9254}
+{"ts": "2026-12-07T08:34:57+00:00", "agent": "neon", "call": "neon-review-1", "status": "ok", "seconds": 975, "turns": 1, "input_tokens": 436720, "output_tokens": 58953, "thinking_tokens": 50216, "cache_read_tokens": 8841259, "total_tokens": 495673}

@@ -1,0 +1,18 @@
+Изменённых строк с операторами: 219, без покрытия: 32
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+configurations/trade/content/register.go  configurePriceTypeHooks  не покрыто 4 из 15 изменённых строк: 117-118,124-125
+configurations/trade/content/register.go  register  не покрыто 2 из 23 изменённых строк: 97-98
+configurations/trade/content/seed.go  e.Seed  не покрыто 2 из 15 изменённых строк: 74-75
+configurations/trade/domain/catalogs/price_type/model.go  BeforeSave  не покрыто 6 из 24 изменённых строк: 68-69,73-74,78-79
+configurations/trade/domain/catalogs/price_type/model.go  PriceType.Validate  не покрыто 2 из 7 изменённых строк: 35-36
+configurations/trade/domain/documents/customer_order/state.go  ApplyPriceType  не покрыто 2 из 25 изменённых строк: 50-51
+configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go  r.ClearMain  не покрыто 2 из 7 изменённых строк: 87-88
+configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go  r.Get  не покрыто 4 из 11 изменённых строк: 25-26,28-29
+configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go  r.Lock  не покрыто 2 из 10 изменённых строк: 56-57
+configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go  r.LockMain  не покрыто 2 из 6 изменённых строк: 77-78
+configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go  r.Main  не покрыто 2 из 12 изменённых строк: 43-44
+configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go  r.Referenced  не покрыто 2 из 9 изменённых строк: 68-69
+
+Нет в профилях покрытия (пакет не тестировался):
+  configurations/trade/domain/registers/item_prices/record.go

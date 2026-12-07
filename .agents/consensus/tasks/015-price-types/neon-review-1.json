@@ -1,0 +1,65 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "7",
+      "category": "correctness",
+      "cause": "spec_gap",
+      "file": "configurations/trade/domain/catalogs/price_type/model.go:66-86",
+      "fix": "При смене валюты у элемента с IsMain = true брать LockMain по паре {старая валюта, новая валюта} в отсортированном порядке UUID до Lock(id) (перечитывая сохранённую валюту после Lock и при изменении возвращая конфликт/повторяя), по аналогии с resource ordering в metapus-architecture §4. Для конкурентного многовалютного XLSX-импорта (auto_import.go, одна транзакция на весь файл) при необходимости позже отсортировать блокировки валют заранее.",
+      "id": "N1",
+      "remark": "При одновременном встречном переносе валюты двух активных неиспользуемых основных видов цен (Tx1: A из RUB в USD с IsMain=true; Tx2: C из USD в RUB с IsMain=true) возможен deadlock (PostgreSQL 40P01 → HTTP 500): Tx1 держит LockMain(USD) и строку A (FOR UPDATE) и в ClearMain(USD, A) ждёт строку C, а Tx2 держит LockMain(RUB) и строку C и в ClearMain(RUB, C) ждёт строку A. Исполнитель точно реализовал п. 2.2 спецификации (блокировка только новой валюты), и окно узкое (оба вида цен должны быть основными и ещё без единой ссылки), поэтому тяжесть minor. Аналогичный порядок захвата без сортировки возникает и при двух параллельных XLSX-импортах с разным порядком валют в файле (в 1С та же проблема решается детерминированной сортировкой ключей в БлокировкаДанных).",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "3, 4, 7",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go:25-26",
+      "fix": "Добавить в price_type_integration_test.go HTTP-проверки: (1) создание документа с несуществующим priceTypeId → 422 TRADE_UNKNOWN_PRICE_TYPE; (2) PUT /document/price-setting/:id для документа с уже помеченным видом цен (200) и со сменой на другой помеченный (422 TRADE_INVALID_PRICE_TYPE); (3) в TestPriceTypeMainPerCurrency назначить другой основной в RUB до снятия пометки с b.",
+      "id": "N2",
+      "remark": "По coverage-r1.txt остались непокрытыми две единственные бизнес-ветки (помимо ошибок БД): (1) преобразование pgx.ErrNoRows → 422 TRADE_UNKNOWN_PRICE_TYPE в Reader.Get (repo.go:25-26) — в unit-тестах AC 3/4 ошибку возвращает заглушка; (2) присваивание previous = stored.PriceTypeID в configurations/trade/content/register.go:97-98 — ни один интеграционный тест не вызывает PUT /document/price-setting/:id. Кроме того, в TestPriceTypeMainPerCurrency (price_type_integration_test.go:195-198) снятие пометки с b происходит при отсутствии другого активного основного в RUB (сам сброс is_main триггером доказан на строке 196, но отсутствие конфликта по idx_cat_price_types_main напрямую не проверяется). В спецификации эти кейсы были отнесены к unit-тестам.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "9, 12",
+      "category": "performance",
+      "cause": "spec_gap",
+      "file": "db/configuration/trade/00004_trade_prices.sql:63",
+      "fix": "Добавить индекс CREATE INDEX idx_reg_item_prices_item ON reg_item_prices (item_id); (в том же файле миграции до релиза или при росте объёма прайсов).",
+      "id": "N3",
+      "remark": "Индекс idx_reg_item_prices_price_type_item (price_type_id, item_id, period DESC) точно соответствует SliceLast в FillPrices и п. 10 спецификации, но после удаления прежнего (item_id, period) внешний ключ reg_item_prices.item_id REFERENCES cat_items(id) остался без индекса с ведущим item_id (PK начинается с period). На большом прайсе с историей (сотни тысяч позиций × несколько видов цен) поиск ссылок в MarkedObjectsRepo и проверка FK PostgreSQL при удалении помеченной номенклатуры будут делать Seq Scan по reg_item_prices (типичная проблема БСП «Удаление помеченных объектов» без индекса по измерению Номенклатура в ЦеныНоменклатуры).",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "14",
+      "category": "tests",
+      "cause": "tooling_gap",
+      "file": ".agents/consensus/tasks/015-price-types/gates-r1.log:90-102",
+      "fix": "Добавить в автоматические gates шаг make check-configurations (или SKIP_FRONTEND_BUILD=1 bash scripts/ci/check-configurations.sh trade automotive) для задач, затрагивающих configurations/ или frontend/configuration/.",
+      "id": "N4",
+      "remark": "Критерий 14 требует make check-configurations (сборка Go-команд и фронтенда для none, crypto, trade, automotive). В gates-r1.log выполнены только npx tsc --noEmit (покрывает **/*.ts) и npm run lint под конфигурацией crypto; прогон make check-configurations подтверждён только в текстовом отчёте sol-r1.md:33.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "14",
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "configurations/automotive/content/configuration.go:45",
+      "fix": "Обновить комментарий в configuration.go:45 и строку в docs/automotive/README.md:19 на 3.0.0; в docs/trade/README.md:86 и seed.go:60 упомянуть демо-вид цен «Розничная» (при наличии RUB).",
+      "id": "N5",
+      "remark": "После подъёма версии до 3.0.0 в комментарии прямо над BaseVersion() осталось «2.0». Попутно остались устаревшие упоминания: docs/automotive/README.md:19 («trade версии 2.0», файл не был назван в спецификации), а также описание/лог демо-сида без вида цен в docs/trade/README.md:86 и configurations/trade/content/seed.go:60.",
+      "severity": "nit"
+    },
+    {
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "configurations/trade/domain/documents/customer_order/state.go:22-25",
+      "fix": "Дополнить doc-комментарий BeforeSave упоминанием ApplyPriceType и семантики параметров creating и previousPriceType.",
+      "id": "N6",
+      "remark": "Doc-комментарий BeforeSave перечисляет только FillPrices, ApplyState и RecordState и не описывает новый шаг ApplyPriceType и аргументы creating, previousPriceType (пакет configurations/trade/domain — публичный API базы для надстроек).",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Реализация среза 015 «Виды цен в „Торговле и сервисе“» корректна и соответствует согласованной спецификации: 0 blocker, 0 major, 4 minor, 2 nit. Все 14 критериев приёмки проверены по исходникам тестов и доказывают заявленные утверждения. Порядок блокировок LockMain → Lock → ClearMain, FOR SHARE в документах, триггер trg_cat_price_types_clear_main, частичный уникальный индекс, неизменность валюты используемого вида цен (включая помеченные документы, проведение черновика с оптимистической версией и XLSX-импорт), подстановка основного только при создании, FLS-проекция движений установки цен, миграции (Second, PK, FK-индексы, Down) и архитектурные границы (pkg/sdk only, чистый домен, SQL в инфраструктуре, версия 3.0.0) выполнены верно. Оба отступления в sol-r1.md обоснованы и допустимы: передача previousPriceType в ApplyPriceType и BeforeSave сохраняет домен чистым без дополнительного порта репозитория; проверка PostAndSave для черновика версии 1 через trailing OnBeforeCreate-хук (FIFO-порядок подтверждён в internal/domain/repository.go:203-213) плюс HTTP POST /:id/post корректно обходит особенность BaseHeaderDocumentService.PostAndSave (header_document_service.go:498), где version == 1 вызывает Repo.Create. Замечания N1–N6 (deadlock при редком встречном обмене валют двух неиспользуемых основных, две непокрытые в интеграции ветки из coverage-r1.txt, отсутствие индекса по item_id в reg_item_prices, отсутствие make check-configurations в gates-r1.log и мелкие неточности комментариев/доков) не блокируют приёмку.",
+  "verdict": "approve"
+}
