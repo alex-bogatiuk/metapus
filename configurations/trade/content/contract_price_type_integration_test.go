@@ -3,16 +3,12 @@
 package content_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -350,91 +346,56 @@ func TestContractPriceTypeLocksCurrency(t *testing.T) {
 	out = callDocument(t, router, f.ctx, http.MethodPut, pricePath, change, 200)
 	require.Equal(t, usd.String(), out["currencyId"])
 
-	t.Run("currency_update_waits_for_contract_commit", func(t *testing.T) {
-		price := f.createPriceType(t, router, "Договорная", f.currency, false)
-		body := f.contractBody("CONCURRENT", contract.TypeSale)
-		body["priceTypeId"] = price
-
-		// Configure runs before the extension hooks are installed. Pause at the
-		// header INSERT, after all BeforeCreate hooks and before the FK can lock
-		// the price type. Check for the extension row inside the writer's transaction.
-		f.exec(t, `
-			CREATE FUNCTION test_pause_contract_insert() RETURNS trigger LANGUAGE plpgsql AS $$
-			BEGIN
-				IF EXISTS (SELECT 1 FROM cat_contracts__trade WHERE id = NEW.id) THEN
-					RAISE EXCEPTION 'contract extension row already exists before header insert';
-				END IF;
-				PERFORM pg_advisory_xact_lock(hashtext('test_pause_contract_insert'));
-				RETURN NEW;
-			END;
-			$$;
-			CREATE TRIGGER test_pause_contract_insert BEFORE INSERT ON cat_contracts
-				FOR EACH ROW WHEN (NEW.code = 'CONCURRENT')
-				EXECUTE FUNCTION test_pause_contract_insert();
-		`)
-		ctx, cancel := context.WithTimeout(f.ctx, 15*time.Second)
-		var requests sync.WaitGroup
-		defer func() {
-			cancel()
-			requests.Wait()
-		}()
-		gate, err := f.db.Pool.Begin(ctx)
-		require.NoError(t, err)
-		defer func() { _ = gate.Rollback(ctx) }()
-		var gatePID int
-		require.NoError(t, gate.QueryRow(ctx, `
-			SELECT pg_backend_pid() FROM pg_advisory_xact_lock(hashtext('test_pause_contract_insert'))
-		`).Scan(&gatePID))
-
-		startRequest := func(method, path string, body map[string]any) *httptest.ResponseRecorder {
-			t.Helper()
-			raw, err := json.Marshal(body)
-			require.NoError(t, err)
-			req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
-			req.Header.Set("Content-Type", "application/json")
-			rec := httptest.NewRecorder()
-			requests.Go(func() { router.ServeHTTP(rec, req) })
-			return rec
-		}
-		created := startRequest(http.MethodPost, _contractsPath, body)
-		var writerPID int
-		require.EventuallyWithT(t, func(c *assert.CollectT) {
-			require.NoError(c, f.db.Pool.QueryRow(ctx, `
-				SELECT COALESCE((
-					SELECT pid FROM pg_stat_activity
-					WHERE datname = current_database() AND wait_event = 'advisory'
-					  AND $1 = ANY(pg_blocking_pids(pid))
-				), 0)
-			`, gatePID).Scan(&writerPID))
-			require.NotZero(c, writerPID, "contract POST must reach the before-insert trigger")
-		}, 5*time.Second, 20*time.Millisecond)
-		updated := startRequest(http.MethodPut, _priceTypesPath+"/"+price.String(), map[string]any{
-			"name": "Договорная", "version": 1, "currencyId": usd,
+	f.installPriceTypeGates(t)
+	for _, tt := range []struct {
+		name      string
+		code      string
+		mark      bool
+		wantEvent string
+		wantMode  string
+	}{
+		{"currency_update_waits_for_contract_commit", "GATE", false, "advisory", "ExclusiveLock"},
+		{"deletion_mark_waits_for_contract_commit", "GATE-MARK", true, "transactionid", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			price := f.createPriceType(t, router, "Договорная", f.currency, false)
+			body := f.contractBody(tt.code, contract.TypeSale)
+			body["priceTypeId"] = price
+			start := startPriceTypeRequests(t, f.ctx, router)
+			release, gatePID := f.holdPriceTypeGate(t, f.ctx)
+			// The contract hook has read the price type. The gate stops the
+			// POST at the header INSERT, before writing the extension row.
+			created := start(http.MethodPost, _contractsPath, body)
+			writer := f.waitForPriceTypeBlocker(t, f.ctx, gatePID)
+			require.Equal(t, "advisory", writer.event)
+			method, path := http.MethodPut, _priceTypesPath+"/"+price.String()
+			change := map[string]any{"name": "Договорная", "version": 1, "currencyId": usd}
+			if tt.mark {
+				method, path = http.MethodPost, path+"/deletion-mark"
+				change = map[string]any{"marked": true}
+			}
+			updated := start(method, path, change)
+			wait := f.waitForPriceTypeBlocker(t, f.ctx, writer.pid)
+			assert.Equal(t, tt.wantEvent, wait.event, "wait query: %s", wait.query)
+			assert.Equal(t, tt.wantMode, wait.catalogMode, "advisory lock must use the price type catalog OID")
+			if tt.mark {
+				require.Contains(t, wait.query, "UPDATE cat_price_types")
+			}
+			release()
+			saved := priceTypeResponse(t, created, 201)
+			require.Equal(t, price.String(), saved["priceTypeId"])
+			require.Equal(t, &price, f.storedContractPriceType(t, saved["id"].(string)))
+			if tt.mark {
+				priceTypeResponse(t, updated, 200)
+				var marked bool
+				require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT deletion_mark FROM cat_price_types WHERE id = $1", price).Scan(&marked))
+				require.True(t, marked)
+			} else {
+				out := priceTypeResponse(t, updated, 422)
+				require.Equal(t, price_type.CodeCurrencyLocked, out["code"])
+			}
 		})
-		require.EventuallyWithT(t, func(c *assert.CollectT) {
-			var waiting bool
-			require.NoError(c, f.db.Pool.QueryRow(ctx, `
-				SELECT EXISTS (
-					SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-					  AND query LIKE '%FROM cat_price_types WHERE id = $1 FOR UPDATE%'
-					  AND $1 = ANY(pg_blocking_pids(pid))
-				)
-			`, writerPID).Scan(&waiting))
-			require.True(c, waiting, "currency PUT must wait for contract POST before the extension row is inserted")
-		}, 5*time.Second, 20*time.Millisecond)
-		require.NoError(t, gate.Commit(ctx))
-		requests.Wait()
-		require.Equal(t, 201, created.Code, created.Body.String())
-		var saved map[string]any
-		require.NoError(t, json.Unmarshal(created.Body.Bytes(), &saved))
-		require.Equal(t, price.String(), saved["priceTypeId"])
-		require.Equal(t, &price, f.storedContractPriceType(t, saved["id"].(string)))
-
-		require.Equal(t, 422, updated.Code, updated.Body.String())
-		var response map[string]any
-		require.NoError(t, json.Unmarshal(updated.Body.Bytes(), &response))
-		require.Equal(t, price_type.CodeCurrencyLocked, response["code"])
-	})
+	}
 }
 
 func TestContractPriceTypeBlocksDeletion(t *testing.T) {

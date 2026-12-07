@@ -31,6 +31,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
+	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
 // CatalogImportHandler is a catalog handler that loads items from a file
@@ -182,6 +184,10 @@ func (im *importer[T, PT]) preview(c *gin.Context) {
 // errRollback ends an import that is not to be stored.
 var errRollback = errors.New("import rolled back")
 
+// _importLockTimeout bounds the wait for another import of the catalog; a
+// stricter lock_timeout of the transaction wins.
+const _importLockTimeout = 10 * time.Second
+
 // run loads the file. Every row runs in a savepoint of one transaction, so
 // a failed row leaves the others to be checked; the transaction commits only
 // when no row failed and the run is not a dry run.
@@ -214,10 +220,29 @@ func (im *importer[T, PT]) run(c *gin.Context) {
 	resp := dto.ImportCatalogResponse{DryRun: req.DryRun, Errors: []dto.ImportRowError{}}
 	refs := map[string]id.ID{}
 	err = txm.RunInTransaction(ctx, func(ctx context.Context) error {
+		// The catalog lock belongs to the whole import, outside the row savepoints.
+		started := time.Now()
+		if err := catalog_repo.LockCatalogWithTimeout(ctx, im.def, _importLockTimeout); err != nil {
+			if errors.Is(err, catalog_repo.ErrCatalogBusy) {
+				logger.Warn(ctx, "catalog import lock timed out", "catalog", im.def.Key,
+					"waited", time.Since(started), "max_wait", _importLockTimeout)
+				return apperror.NewImportInProgress()
+			}
+			return err
+		}
 		for _, row := range table.Rows {
-			created, failure := im.importRow(ctx, row, columns, req.MatchByCode, refs)
-			if failure != nil {
-				resp.Errors = append(resp.Errors, *failure)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			created, err := im.importRow(ctx, row, columns, req.MatchByCode, refs)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err != nil {
+				if postgres.IsLockOrStatementTimeout(err) {
+					return err
+				}
+				resp.Errors = append(resp.Errors, importRowFailure(row.Line, columns, err))
 				continue
 			}
 			if created {
@@ -293,24 +318,21 @@ func (im *importer[T, PT]) columns(header []string, mapping map[string]string, r
 
 // importRow creates the row's item or, with matchByCode, updates the item
 // with its code. It reports whether it created one, or what is wrong.
-func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, columns []importColumn, matchByCode bool, refs map[string]id.ID) (bool, *dto.ImportRowError) {
+func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, columns []importColumn, matchByCode bool, refs map[string]id.ID) (bool, error) {
 	values := map[string]reflect.Value{}
 	for _, col := range columns {
 		value, err := im.convert(ctx, col.field, row.Cells[col.index], refs)
 		if err != nil {
-			return false, &dto.ImportRowError{Line: row.Line, Column: col.header, Message: err.Error()}
+			return false, &importCellError{column: col.header, err: err}
 		}
 		values[col.field.field.Name] = value
-	}
-	fail := func(err error) (bool, *dto.ImportRowError) {
-		return false, &dto.ImportRowError{Line: row.Line, Column: columnOf(err, columns), Message: rowMessage(err)}
 	}
 
 	var existingID *id.ID
 	if code, ok := values["Code"]; ok && matchByCode && code.String() != "" {
 		found, err := lookupByCode(ctx, im.def, code.String())
 		if err != nil {
-			return fail(err)
+			return false, err
 		}
 		existingID = found
 	}
@@ -320,19 +342,19 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
 			req.FieldByName(name).Set(value)
 		}
 		if err := binding.Validator.ValidateStruct(req.Addr().Interface()); err != nil {
-			return fail(err)
+			return false, err
 		}
 		model := PT(newAutoModel[T](req, entity.CatalogKind))
 		im.shape.applyAutoRequest(req, model)
 		if err := im.service.Create(ctx, model); err != nil {
-			return fail(err)
+			return false, err
 		}
 		return true, nil
 	}
 
 	existing, err := im.service.GetByID(ctx, *existingID)
 	if err != nil {
-		return fail(err)
+		return false, err
 	}
 	stored := reflect.ValueOf(existing).Elem()
 	req := reflect.New(im.shape.update).Elem()
@@ -346,13 +368,29 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
 		req.FieldByName(name).Set(value)
 	}
 	if err := binding.Validator.ValidateStruct(req.Addr().Interface()); err != nil {
-		return fail(err)
+		return false, err
 	}
 	im.shape.applyAutoRequest(req, existing)
 	if err := im.service.Update(ctx, existing); err != nil {
-		return fail(err)
+		return false, err
 	}
 	return false, nil
+}
+
+type importCellError struct {
+	column string
+	err    error
+}
+
+func (e *importCellError) Error() string { return e.err.Error() }
+func (e *importCellError) Unwrap() error { return e.err }
+
+func importRowFailure(line int, columns []importColumn, err error) dto.ImportRowError {
+	var cell *importCellError
+	if errors.As(err, &cell) {
+		return dto.ImportRowError{Line: line, Column: cell.column, Message: cell.Error()}
+	}
+	return dto.ImportRowError{Line: line, Column: columnOf(err, columns), Message: rowMessage(err)}
 }
 
 // convert reads a cell as the field's type; a reference is the code or name

@@ -5,32 +5,17 @@ import (
 	"fmt"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
-	"github.com/jackc/pgx/v5"
 )
 
-// Advisory locks are scoped to the current tenant database and table OID.
-// A separate namespace prevents collisions with other advisory-lock protocols.
+// LockHierarchy serializes hierarchy writes on the same key as catalog imports.
 func (r *BaseCatalogRepo[T]) LockHierarchy(ctx context.Context) error {
 	if !r.hierarchical {
 		return nil
 	}
-	txm := r.GetTxManager(ctx)
-	transaction := txm.GetTx(ctx)
-	if transaction == nil {
-		return fmt.Errorf("hierarchy lock requires a transaction")
-	}
-	// A snapshot established before waiting could miss a committed competing move.
-	var isolation string
-	if err := transaction.QueryRow(ctx, "SHOW transaction_isolation").Scan(&isolation); err != nil {
-		return err
-	}
-	if isolation != string(pgx.ReadCommitted) {
-		return apperror.NewValidation("hierarchy writes require read committed isolation")
-	}
-	_, err := transaction.Exec(ctx, "SELECT pg_advisory_xact_lock($1, $2::regclass::oid::int)", int32(0x4d485952), r.tableName)
-	return err
+	return LockCatalog(ctx, entity.Definition{Kind: entity.CatalogKind, Table: r.tableName})
 }
 
 // Repository-level enforcement also covers imports and batch callers that do

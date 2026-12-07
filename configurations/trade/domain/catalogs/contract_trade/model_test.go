@@ -15,12 +15,19 @@ import (
 
 type priceTypesStub struct {
 	price_type.Reader
-	info price_type.Info
-	err  error
-	ids  []id.ID
+	info  price_type.Info
+	err   error
+	ids   []id.ID
+	calls []string
+}
+
+func (s *priceTypesStub) LockReads(context.Context) error {
+	s.calls = append(s.calls, "LockReads")
+	return nil
 }
 
 func (s *priceTypesStub) Get(_ context.Context, priceTypeID id.ID) (price_type.Info, error) {
+	s.calls = append(s.calls, "Get")
 	s.ids = append(s.ids, priceTypeID)
 	return s.info, s.err
 }
@@ -88,6 +95,11 @@ func TestBeforeWrite(t *testing.T) {
 				require.ErrorIs(t, err, tt.wantErr)
 			}
 			require.Equal(t, tt.wantPriceReads, prices.ids)
+			if len(tt.wantPriceReads) == 0 {
+				require.Empty(t, prices.calls)
+			} else {
+				require.Equal(t, []string{"LockReads", "Get"}, prices.calls)
+			}
 			require.Equal(t, tt.wantContractReads, contracts.ids)
 		})
 	}

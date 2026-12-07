@@ -12,9 +12,24 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/catalog_repo"
 )
 
+// Reader implements price_type.Reader: reads hold the row FOR SHARE.
 type Reader struct{}
+
+// Writer implements price_type.Writer for the catalog's write hook.
+type Writer struct{}
+
+// LockReads takes the shared catalog lock of price types for a batch reader.
+func (Reader) LockReads(ctx context.Context) error {
+	return catalog_repo.LockCatalogShared(ctx, price_type.Definition)
+}
+
+// LockWrites takes the exclusive catalog lock of price types.
+func (Writer) LockWrites(ctx context.Context) error {
+	return catalog_repo.LockCatalog(ctx, price_type.Definition)
+}
 
 func (Reader) Get(ctx context.Context, priceTypeID id.ID) (price_type.Info, error) {
 	var info price_type.Info
@@ -34,7 +49,7 @@ func (Reader) Main(ctx context.Context, currencyID id.ID) (price_type.Info, bool
 	var info price_type.Info
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
 		SELECT id, name, currency_id, deletion_mark FROM cat_price_types
-		WHERE currency_id = $1 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL`, currencyID).
+		WHERE currency_id = $1 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL FOR SHARE`, currencyID).
 		Scan(&info.ID, &info.Name, &info.CurrencyID, &info.DeletionMark)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return info, false, nil
@@ -45,20 +60,7 @@ func (Reader) Main(ctx context.Context, currencyID id.ID) (price_type.Info, bool
 	return info, true, nil
 }
 
-func (Reader) Currency(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
-	var currencyID id.ID
-	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
-		SELECT currency_id FROM cat_price_types WHERE id = $1`, priceTypeID).Scan(&currencyID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return currencyID, false, nil
-	}
-	if err != nil {
-		return currencyID, false, fmt.Errorf("read price type currency: %w", err)
-	}
-	return currencyID, true, nil
-}
-
-func (Reader) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
+func (Writer) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
 	var currencyID id.ID
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
 		SELECT currency_id FROM cat_price_types WHERE id = $1 FOR UPDATE`, priceTypeID).Scan(&currencyID)
@@ -71,7 +73,7 @@ func (Reader) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) 
 	return currencyID, true, nil
 }
 
-func (Reader) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {
+func (Writer) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {
 	var used bool
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM doc_price_settings WHERE price_type_id = $1)
@@ -84,16 +86,7 @@ func (Reader) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {
 	return used, nil
 }
 
-func (Reader) LockMain(ctx context.Context, currencyID id.ID) error {
-	_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
-		SELECT pg_advisory_xact_lock(hashtext('trade_main_price_type:' || $1::uuid::text))`, currencyID)
-	if err != nil {
-		return fmt.Errorf("lock main price type: %w", err)
-	}
-	return nil
-}
-
-func (Reader) ClearMain(ctx context.Context, currencyID, except id.ID) error {
+func (Writer) ClearMain(ctx context.Context, currencyID, except id.ID) error {
 	_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
 		UPDATE cat_price_types SET is_main = FALSE, version = version + 1
 		WHERE currency_id = $1 AND id <> $2 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL`, currencyID, except)
@@ -104,3 +97,4 @@ func (Reader) ClearMain(ctx context.Context, currencyID, except id.ID) error {
 }
 
 var _ price_type.Reader = Reader{}
+var _ price_type.Writer = Writer{}

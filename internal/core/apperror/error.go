@@ -44,9 +44,10 @@ const (
 	CodeNotFound = "NOT_FOUND"
 
 	// Conflict (409)
-	CodeConflict    = "CONFLICT"
-	CodeDuplicate   = "DUPLICATE_ENTRY"
-	CodeIdempotency = "IDEMPOTENCY_CONFLICT"
+	CodeConflict         = "CONFLICT"
+	CodeDuplicate        = "DUPLICATE_ENTRY"
+	CodeIdempotency      = "IDEMPOTENCY_CONFLICT"
+	CodeImportInProgress = "IMPORT_IN_PROGRESS"
 
 	// Method Not Allowed (405)
 	CodeMethodNotAllowed = "METHOD_NOT_ALLOWED"
@@ -305,6 +306,15 @@ func NewPeriodClosed(period string) *AppError {
 		Message:    fmt.Sprintf("Период %s закрыт. Изменение данных запрещено.", period),
 		HTTPStatus: http.StatusUnprocessableEntity,
 		Details:    map[string]any{"period": period},
+	}
+}
+
+// NewImportInProgress reports that an import could not acquire the catalog lock.
+func NewImportInProgress() *AppError {
+	return &AppError{
+		Code:       CodeImportInProgress,
+		Message:    "Справочник сейчас занят другой операцией. Повторите загрузку позже",
+		HTTPStatus: http.StatusConflict,
 	}
 }
 

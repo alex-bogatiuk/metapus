@@ -257,14 +257,21 @@ func TestPriceTypeMainPerCurrency(t *testing.T) {
 // pausingPriceTypes stops a writer of a price type right after it locks the
 // row, until the test resumes it.
 type pausingPriceTypes struct {
-	price_type_repo.Reader
-	locked chan<- struct{}
+	price_type_repo.Writer
+	locked chan<- int
 	resume <-chan struct{}
 }
 
 func (r pausingPriceTypes) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
-	currency, found, err := r.Reader.Lock(ctx, priceTypeID)
-	r.locked <- struct{}{}
+	currency, found, err := r.Writer.Lock(ctx, priceTypeID)
+	if err != nil {
+		return currency, found, err
+	}
+	var pid int
+	if err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		return currency, found, err
+	}
+	r.locked <- pid
 	select {
 	case <-r.resume:
 		return currency, found, err
@@ -273,9 +280,8 @@ func (r pausingPriceTypes) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, 
 	}
 }
 
-// Two mains that swap currencies lock both currencies in one order, so the
-// second writer waits before it locks its row instead of deadlocking in
-// ClearMain on the row the first one holds.
+// The catalog lock orders the two writers before they take their rows.
+// Each writer would otherwise need the other's row in ClearMain.
 func TestPriceTypeMainsSwapCurrencies(t *testing.T) {
 	f := newStockFixture(t)
 	router := f.priceTypeRouter(t)
@@ -286,13 +292,14 @@ func TestPriceTypeMainsSwapCurrencies(t *testing.T) {
 	defer cancel()
 
 	type writer struct {
-		locked, resume chan struct{}
-		done           chan error
+		locked chan int
+		resume chan struct{}
+		done   chan error
 	}
 	// write runs the catalog's hook and stores the new currency and main mark,
 	// as the price type's update does.
 	write := func(priceType id.ID, currency id.ID) *writer {
-		w := &writer{locked: make(chan struct{}, 1), resume: make(chan struct{}), done: make(chan error, 1)}
+		w := &writer{locked: make(chan int, 1), resume: make(chan struct{}), done: make(chan error, 1)}
 		save := price_type.BeforeSave(pausingPriceTypes{locked: w.locked, resume: w.resume})
 		go func() {
 			w.done <- f.db.RunInTransaction(ctx, func(ctx context.Context) error {
@@ -308,32 +315,19 @@ func TestPriceTypeMainsSwapCurrencies(t *testing.T) {
 		}()
 		return w
 	}
-	wait := func(ch <-chan struct{}) {
-		t.Helper()
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-	}
-
 	first := write(a, usd)
-	wait(first.locked)
-	second := write(c, f.currency)
-	// The second writer either locks its row too (the deadlock order) or
-	// waits for the first one's currency lock.
-	for blocked := false; !blocked; {
-		select {
-		case <-second.locked:
-			blocked = true
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-			require.NoError(t, f.db.Pool.QueryRow(ctx, `
-				SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-				WHERE datname = current_database() AND wait_event = 'advisory')`).Scan(&blocked))
-		}
+	var firstPID int
+	select {
+	case firstPID = <-first.locked:
+	case err := <-first.done:
+		t.Fatalf("first writer stopped before locking the row: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
+	second := write(c, f.currency)
+	wait := f.waitForPriceTypeBlocker(t, ctx, firstPID)
+	require.Equal(t, "advisory", wait.event)
+	require.Equal(t, "ExclusiveLock", wait.catalogMode)
 	close(first.resume)
 	close(second.resume)
 	require.NoError(t, <-first.done)

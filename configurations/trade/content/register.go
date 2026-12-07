@@ -58,7 +58,7 @@ func register(reg *registry.Registry) {
 	reg.RegisterCatalog(registry.Catalog[price_type.PriceType](registry.Presentation{
 		Singular: "Вид цен", Plural: "Виды цен", NewLabel: "Новый вид цен", Genitive: "вид цен",
 	}).Configure(func(s *domain.CatalogService[*price_type.PriceType]) {
-		hook := price_type.BeforeSave(priceTypes)
+		hook := price_type.BeforeSave(price_type_repo.Writer{})
 		s.Hooks().OnBeforeCreate(hook)
 		s.Hooks().OnBeforeUpdate(hook)
 	}))

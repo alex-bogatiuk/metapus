@@ -45,15 +45,18 @@ func NewService(
 
 // prepareForCreate handles code generation and uniqueness checks.
 func (s *Service) prepareForCreate(ctx context.Context, curr *Currency) error {
+	if err := s.repo.LockWrites(ctx); err != nil {
+		return err
+	}
+
 	// Use ISO code as code if not provided
 	if curr.Code == "" && curr.ISOCode != nil {
 		curr.Code = *curr.ISOCode
 	}
 
 	// Check ISO code uniqueness
-	if exists, _ := s.checkISOCodeExists(ctx, curr.ISOCode, curr.ID); exists {
-		return apperror.NewConflict("currency with this ISO code already exists").
-			WithDetail("isoCode", curr.ISOCode)
+	if err := s.validateISOCodeUnique(ctx, curr.ISOCode, curr.ID); err != nil {
+		return err
 	}
 
 	// If setting as base, clear other base currencies
@@ -68,9 +71,12 @@ func (s *Service) prepareForCreate(ctx context.Context, curr *Currency) error {
 
 // prepareForUpdate handles uniqueness checks.
 func (s *Service) prepareForUpdate(ctx context.Context, curr *Currency) error {
-	if exists, _ := s.checkISOCodeExists(ctx, curr.ISOCode, curr.ID); exists {
-		return apperror.NewConflict("currency with this ISO code already exists").
-			WithDetail("isoCode", curr.ISOCode)
+	if err := s.repo.LockWrites(ctx); err != nil {
+		return err
+	}
+
+	if err := s.validateISOCodeUnique(ctx, curr.ISOCode, curr.ID); err != nil {
+		return err
 	}
 
 	if curr.IsBase {
@@ -97,15 +103,22 @@ func (s *Service) FindByISOCode(ctx context.Context, isoCode string) (*Currency,
 	return s.repo.FindByISOCode(ctx, isoCode)
 }
 
-func (s *Service) checkISOCodeExists(ctx context.Context, isoCode *string, excludeID id.ID) (bool, error) {
+func (s *Service) validateISOCodeUnique(ctx context.Context, isoCode *string, excludeID id.ID) error {
 	if isoCode == nil || *isoCode == "" {
-		return false, nil
+		return nil
 	}
 	existing, err := s.repo.FindByISOCode(ctx, *isoCode)
-	if err != nil {
-		return false, nil
+	if apperror.IsNotFound(err) {
+		return nil
 	}
-	return existing.ID != excludeID, nil
+	if err != nil {
+		return err
+	}
+	if existing.ID != excludeID {
+		return apperror.NewConflict("currency with this ISO code already exists").
+			WithDetail("isoCode", isoCode)
+	}
+	return nil
 }
 
 func (s *Service) clearBase(ctx context.Context) error {

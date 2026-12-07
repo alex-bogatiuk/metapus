@@ -2,6 +2,11 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 5.3.0 — 2026-12-07
+
+- `postgres/catalog_repo` предоставляет `LockCatalog` и `LockCatalogShared`. Иерархия и импорт используют тот же ключ таблицы.
+- `trade` объявляет SDK 5.3.0 и версию базы 4.0.0. Порт `price_type.Reader` разделён на `Reader` и `Writer`. Из порта удалены `Currency` и `LockMain`. Надстройка `automotive` требует базу 4.0.0.
+
 ## 5.2.0 — 2026-12-07
 
 - `catalogs/contract` предоставляет модель `Contract`, тип `ContractType` и значения `TypeSupply`, `TypeSale`, `TypeOther` для расширения договоров платформы. `trade` объявляет SDK 5.2.0.

@@ -36,8 +36,8 @@ type Reader interface {
 // BeforeWrite is the extension's write hook: only a sales or other contract
 // takes a price type, which must exist, be unmarked unless the contract
 // already had it, and be in the contract's currency if the contract has one.
-// Get holds a shared lock on the price type until the contract commits, so
-// its currency cannot change in between.
+// Take the shared catalog lock before Get holds the row, so a batch of
+// contracts can read multiple price types while their writers wait.
 func BeforeWrite(priceTypes price_type.Reader, contracts Reader) func(context.Context, *contract.Contract, *ContractTrade) error {
 	return func(ctx context.Context, item *contract.Contract, ext *ContractTrade) error {
 		if ext.PriceTypeID == nil {
@@ -45,6 +45,9 @@ func BeforeWrite(priceTypes price_type.Reader, contracts Reader) func(context.Co
 		}
 		if item.Type == contract.TypeSupply {
 			return apperror.NewBusinessRule(CodePriceTypeForSupply, "Вид цен продажи нельзя указать в договоре с поставщиком")
+		}
+		if err := priceTypes.LockReads(ctx); err != nil {
+			return err
 		}
 		info, err := priceTypes.Get(ctx, *ext.PriceTypeID)
 		if err != nil {

@@ -96,13 +96,16 @@ func TestApplyContractPriceType(t *testing.T) {
 }
 
 type orderPriceTypes struct {
-	price_type.Reader
 	main       price_type.Info
 	mainFound  bool
 	info       price_type.Info
 	getError   error
 	currencies []id.ID
 	selected   []id.ID
+}
+
+func (*orderPriceTypes) LockReads(context.Context) error {
+	panic("document reads must not lock the price type catalog")
 }
 
 func (r *orderPriceTypes) Main(_ context.Context, currency id.ID) (price_type.Info, bool, error) {

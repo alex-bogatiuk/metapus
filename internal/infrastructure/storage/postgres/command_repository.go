@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/command"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
@@ -29,7 +28,7 @@ func (r *CommandRepository) Acquire(ctx context.Context, metadata command.Metada
 	if err := querier.QueryRow(ctx, "SELECT current_setting('lock_timeout')").Scan(&previousLockTimeout); err != nil {
 		return command.AcquireResult{}, fmt.Errorf("read command lock timeout: %w", err)
 	}
-	if _, err := querier.Exec(ctx, "SELECT set_config('lock_timeout',$1,true)", fmt.Sprintf("%dms", r.lockTimeoutMilliseconds)); err != nil {
+	if err := SetLocalLockTimeout(ctx, querier, fmt.Sprintf("%dms", r.lockTimeoutMilliseconds)); err != nil {
 		return command.AcquireResult{}, fmt.Errorf("set command lock timeout: %w", err)
 	}
 
@@ -91,7 +90,7 @@ func (r *CommandRepository) Acquire(ctx context.Context, metadata command.Metada
 }
 
 func restoreCommandLockTimeout(ctx context.Context, querier Querier, value string) error {
-	if _, err := querier.Exec(ctx, "SELECT set_config('lock_timeout',$1,true)", value); err != nil {
+	if err := SetLocalLockTimeout(ctx, querier, value); err != nil {
 		return fmt.Errorf("restore command lock timeout: %w", err)
 	}
 	return nil
@@ -125,8 +124,7 @@ func (r *CommandRepository) Complete(ctx context.Context, metadata command.Metad
 }
 
 func isCommandLockTimeout(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && (pgErr.Code == "55P03" || pgErr.Code == "57014")
+	return IsLockOrStatementTimeout(err)
 }
 
 var _ command.Repository = (*CommandRepository)(nil)

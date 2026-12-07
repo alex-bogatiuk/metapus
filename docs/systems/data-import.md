@@ -19,6 +19,8 @@
 - Строка проходит тот же путь, что запись из формы: правила `binding`, `Validate`, нумерация пустого кода, хуки и журнал событий сервиса.
 - Все строки выполняются в одной транзакции, каждая в своей точке сохранения, поэтому ошибка строки не мешает проверить остальные. Транзакция фиксируется, только если ни одна строка не упала и это не `dryRun`. Ответ: `created`, `updated`, `errors` (строка, колонка, причина), `applied`.
 
+- Загрузки одного справочника идут по очереди, включая `dryRun`. Блокировка действует с начала транзакции до её завершения. Ожидание ограничено 10 секундами или более коротким `lock_timeout` транзакции. Если справочник остался занят, API возвращает HTTP 409 `IMPORT_IN_PROGRESS` до обработки строк. Отмена запроса или таймаут команды БД во время обработки прерывает загрузку и откатывает транзакцию.
+
 Во фронтенде пункт «Загрузить из файла…» в меню списка справочника появляется, когда у справочника есть маршрут загрузки ([`catalog-import-dialog.tsx`](../../frontend/components/shared/catalog-import-dialog.tsx)).
 
 ## Строки документов
@@ -35,5 +37,6 @@
 internal/infrastructure/importing/table.go
 internal/infrastructure/http/v1/auto_import.go
 internal/infrastructure/http/v1/dto/import.go
+internal/infrastructure/storage/postgres/catalog_repo/lock.go
 frontend/components/shared/catalog-import-dialog.tsx
 ```

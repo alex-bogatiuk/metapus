@@ -77,6 +77,10 @@ func (r *CurrencyRepo) UpdateExchangeRate(ctx context.Context, currencyID id.ID,
 	return nil
 }
 
+func (r *CurrencyRepo) LockWrites(ctx context.Context) error {
+	return LockCatalog(ctx, currency.Definition)
+}
+
 func (r *CurrencyRepo) ClearBase(ctx context.Context) error {
 	q := r.Builder().
 		Update(currency.Definition.Table).

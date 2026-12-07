@@ -22,6 +22,10 @@ type settingPriceTypes struct {
 	got  id.ID
 }
 
+func (*settingPriceTypes) LockReads(context.Context) error {
+	panic("document reads must not lock the price type catalog")
+}
+
 func (r *settingPriceTypes) Get(_ context.Context, priceType id.ID) (price_type.Info, error) {
 	r.got = priceType
 	return r.info, r.err

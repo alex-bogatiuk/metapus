@@ -5,9 +5,7 @@
 package price_type
 
 import (
-	"bytes"
 	"context"
-	"slices"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -60,49 +58,33 @@ type Info struct {
 type Reader interface {
 	Get(ctx context.Context, priceTypeID id.ID) (Info, error)
 	Main(ctx context.Context, currencyID id.ID) (Info, bool, error)
-	// Currency reads the stored currency without a lock.
-	Currency(ctx context.Context, priceTypeID id.ID) (currencyID id.ID, found bool, err error)
+	LockReads(ctx context.Context) error
+}
+
+// Writer serializes catalog writes and enforces the price type invariants.
+type Writer interface {
+	LockWrites(ctx context.Context) error
 	Lock(ctx context.Context, priceTypeID id.ID) (currencyID id.ID, found bool, err error)
 	Referenced(ctx context.Context, priceTypeID id.ID) (bool, error)
-	LockMain(ctx context.Context, currencyID id.ID) error
 	ClearMain(ctx context.Context, currencyID, except id.ID) error
 }
 
-// BeforeSave is the catalog's before-create and before-update hook: a marked
-// price type is not main, the currency of a used one cannot change, and a
-// main one clears the main mark of the others in its currency.
-//
-// A main one locks its currencies before its row, so writers of the mains of
-// one currency queue up. When it moves to another currency it locks the old
-// one too, in sorted order: two mains that swap currencies would otherwise
-// each hold its own row and wait for the other's in ClearMain.
-func BeforeSave(reader Reader) func(context.Context, *PriceType) error {
+// BeforeSave is the before-create and before-update hook. Every write locks
+// the catalog before its row because clearing the main flag can lock other rows.
+func BeforeSave(writer Writer) func(context.Context, *PriceType) error {
 	return func(ctx context.Context, priceType *PriceType) error {
+		if err := writer.LockWrites(ctx); err != nil {
+			return err
+		}
 		if priceType.DeletionMark {
 			priceType.IsMain = false
 		}
-		var read id.ID
-		var readFound bool
-		if priceType.IsMain {
-			var err error
-			if read, readFound, err = reader.Currency(ctx, priceType.ID); err != nil {
-				return err
-			}
-			if err := lockMains(ctx, reader, priceType.CurrencyID, read); err != nil {
-				return err
-			}
-		}
-		currency, found, err := reader.Lock(ctx, priceType.ID)
+		currency, found, err := writer.Lock(ctx, priceType.ID)
 		if err != nil {
 			return err
 		}
-		// The currency changed between the read and the row lock: the old
-		// currency may be unlocked, so the writer starts over.
-		if priceType.IsMain && (found != readFound || currency != read) {
-			return apperror.NewConcurrentModification(Definition.Name, priceType.ID)
-		}
 		if found && currency != priceType.CurrencyID {
-			used, err := reader.Referenced(ctx, priceType.ID)
+			used, err := writer.Referenced(ctx, priceType.ID)
 			if err != nil {
 				return err
 			}
@@ -111,20 +93,8 @@ func BeforeSave(reader Reader) func(context.Context, *PriceType) error {
 			}
 		}
 		if priceType.IsMain {
-			return reader.ClearMain(ctx, priceType.CurrencyID, priceType.ID)
+			return writer.ClearMain(ctx, priceType.CurrencyID, priceType.ID)
 		}
 		return nil
 	}
-}
-
-// lockMains locks the main price type of each currency in a fixed order.
-func lockMains(ctx context.Context, reader Reader, currencies ...id.ID) error {
-	currencies = slices.DeleteFunc(currencies, id.IsNil)
-	slices.SortFunc(currencies, func(a, b id.ID) int { return bytes.Compare(a[:], b[:]) })
-	for _, currency := range slices.Compact(currencies) {
-		if err := reader.LockMain(ctx, currency); err != nil {
-			return err
-		}
-	}
-	return nil
 }

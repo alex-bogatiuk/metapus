@@ -46,6 +46,16 @@ func RenameAccountKey(ctx context.Context, accountID id.ID, from, to string) (bo
 	return core.RenameAccountKey(ctx, accountID, from, to)
 }
 
+// LockCatalog takes an exclusive catalog lock before acquiring row locks.
+func LockCatalog(ctx context.Context, def entity.Definition) error {
+	return core.LockCatalog(ctx, def)
+}
+
+// LockCatalogShared takes a shared catalog lock before batch reads that hold row locks.
+func LockCatalogShared(ctx context.Context, def entity.Definition) error {
+	return core.LockCatalogShared(ctx, def)
+}
+
 // Catalog mutations share a short tenant-local lock to validate cross-catalog profiles.
 // Runtime selection uses its own pool-local row locks and never holds this lock over HTTP.
 func LockIntegrationConfiguration(ctx context.Context) error {
