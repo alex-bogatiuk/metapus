@@ -2,6 +2,11 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 5.4.0 — 2026-12-07
+
+- `registry` предоставляет `Point`, `DeclaredPoint`, `NewPoint`, `DeclarePoint` и `ReplacePoint` для точек замены поведения базы надстройкой.
+- `trade` объявляет SDK 5.4.0 и версию базы 5.0.0. `customer_order.FillPrices` и `BeforeSave` принимают `pricing.LinePricer`. Надстройка `automotive` требует базу 5.0.0 и объявляет SDK 5.0.0.
+
 ## 5.3.0 — 2026-12-07
 
 - `postgres/catalog_repo` предоставляет `LockCatalog` и `LockCatalogShared`. Иерархия и импорт используют тот же ключ таблицы.

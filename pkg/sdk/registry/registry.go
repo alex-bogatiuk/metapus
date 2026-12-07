@@ -139,3 +139,26 @@ type AddedMovements[T core.DefinitionProvider, PT DocumentModel[T]] = v1.AddedMo
 func AddMovements[T core.DefinitionProvider, PT DocumentModel[T]](addOn string, fn func(context.Context, PT, *accumulation.Movements) error) *AddedMovements[T, PT] {
 	return v1.AddMovements[T, PT](addOn, fn)
 }
+
+// Point names a base configuration's replacement point for interface I.
+type Point[I any] = v1.Point[I]
+
+// DeclaredPoint is a point bound to a registry. Use Get when configuring a
+// service after assembly.
+type DeclaredPoint[I any] = v1.DeclaredPoint[I]
+
+// NewPoint creates a descriptor for an interface and a snake_case key.
+func NewPoint[I any](key string) *Point[I] {
+	return v1.NewPoint[I](key)
+}
+
+// DeclarePoint binds a point to its default implementation in the base's Register.
+func DeclarePoint[I any](reg *Registry, point *Point[I], base I) *DeclaredPoint[I] {
+	return v1.DeclarePoint(reg, point, base)
+}
+
+// ReplacePoint registers a wrapper around the base implementation in the
+// add-on's Register. Assembly calls wrap once.
+func ReplacePoint[I any](reg *Registry, point *Point[I], wrap func(next I) I) {
+	v1.ReplacePoint(reg, point, wrap)
+}

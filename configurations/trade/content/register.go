@@ -13,6 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/month_closing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
@@ -73,13 +74,14 @@ func register(reg *registry.Registry) {
 	reg.RegisterAccumulation(inventory_cost.Register)
 	reg.RegisterInformation(order_state_history.Register)
 	reg.RegisterInformation(item_prices.Register)
+	prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.RegisterPrices{})
 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
 	}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
 		// Settlement validation locks the contract before ApplyContractPriceType
 		// reads its extension. BeforeSave then checks the price type and fills lines.
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
-		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes)
+		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes, prices.Get())
 		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *customer_order.CustomerOrder) error {
 			if err := customer_order.ApplyContractPriceType(ctx, contract_trade_repo.Reader{}, doc, stored == nil); err != nil {
 				return err

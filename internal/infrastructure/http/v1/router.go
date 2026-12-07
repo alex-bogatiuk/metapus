@@ -129,6 +129,13 @@ type RouterConfig struct {
 
 // NewRouter creates and configures the Gin router for multi-tenant architecture.
 func NewRouter(cfg RouterConfig) *gin.Engine {
+	// Test routers can supply a registry assembled without configuration.Compose.
+	factoryReg := cfg.Registry
+	if factoryReg == nil {
+		panic("v1.NewRouter: cfg.Registry must not be nil — build it with configuration.Compose in main.go")
+	}
+	ResolvePoints(factoryReg)
+
 	// Set Gin mode based on environment
 	gin.SetMode(gin.ReleaseMode)
 
@@ -168,12 +175,6 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		})
 		health.GET("/info", healthHandler.Info)
 		// NOTE: /tenants moved to admin group (prevents unauthenticated tenant enumeration)
-	}
-
-	// Use provided factory registry — composition root must configure this
-	factoryReg := cfg.Registry
-	if factoryReg == nil {
-		panic("v1.NewRouter: cfg.Registry must not be nil — build it with configuration.Compose in main.go")
 	}
 
 	// Build metadata registry from factories (auto-registration)

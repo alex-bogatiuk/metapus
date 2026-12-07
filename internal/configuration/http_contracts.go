@@ -39,9 +39,11 @@ func OwnHTTPContractBundles(cfg Configuration) []spec.Bundle {
 		registerPlatform(cfg, reg)
 		registerBase(addOn.Base(), reg)
 		own := v1.AddOnHTTPContracts(reg, v1.RegistrationLayer{Kind: v1.LayerAddOn, Name: cfg.Name()}, cfg.Register)
+		v1.ResolvePoints(reg)
 		return append([]spec.Bundle{own}, cfg.RouteContracts()...)
 	}
 	registerBase(cfg, reg)
+	v1.ResolvePoints(reg)
 	return append([]spec.Bundle{reg.HTTPContracts()}, cfg.RouteContracts()...)
 }
 

@@ -55,6 +55,9 @@ type FactoryRegistry struct {
 	registerOwners   map[string]RegistrationLayer
 	documentOwners   map[string]RegistrationLayer
 	movementSources  []registeredMovementSource
+	points           map[string]pointRegistration
+	pointsClosed     bool
+	pointsResolved   bool
 }
 
 // LayerKind identifies which application layer contributes a registration.

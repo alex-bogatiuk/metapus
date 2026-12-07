@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/order_state_history"
@@ -56,10 +57,15 @@ type stockFixture struct {
 // as the server does.
 func newStockFixture(t *testing.T) *stockFixture {
 	t.Helper()
-	db := sdktest.NewTenant(t, content.Trade())
+	return newStockFixtureFor(t, content.Trade())
+}
+
+func newStockFixtureFor(t *testing.T, cfg configuration.Configuration) *stockFixture {
+	t.Helper()
+	db := sdktest.NewTenant(t, cfg)
 	f := &stockFixture{
 		ctx: db.AdminContext(), db: db,
-		engine: posting.NewEngine(), reg: configuration.Compose(content.Trade()),
+		engine: posting.NewEngine(), reg: configuration.Compose(cfg),
 		supplier: id.New(), currency: id.New(), warehouse: id.New(), oil: id.New(), pads: id.New(), organization: id.New(),
 	}
 	f.movements = installTradePosting(t, f.ctx, f.reg, f.engine)
@@ -479,6 +485,7 @@ func TestOrderLinesTakeThePriceList(t *testing.T) {
 	retailSetting := f.priceSetting(retail, morning, 110000)
 	wholesaleSetting := f.priceSetting(wholesale, morning, 95000)
 	laterSetting := f.priceSetting(wholesale, morning.Add(2*time.Hour), 99000)
+	pricer := pricing.RegisterPrices{}
 	wholesaleSetting.Prices = append(wholesaleSetting.Prices, price_setting.PriceLine{LineID: id.New(), LineNo: 2, ItemID: f.pads, Price: 410000})
 	for _, setting := range []*price_setting.PriceSetting{retailSetting, wholesaleSetting, laterSetting} {
 		require.NoError(t, f.post(setting))
@@ -488,20 +495,66 @@ func TestOrderLinesTakeThePriceList(t *testing.T) {
 		t.Helper()
 		order := f.order(
 			customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(2)},
+			customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(3)},
 			customer_order.GoodsLine{ItemID: f.pads, Quantity: pieces(1), Price: 380000, Amount: 380000},
 		)
 		order.Date, order.PriceTypeID = date, priceType
-		require.NoError(t, customer_order.FillPrices(f.ctx, order))
+		require.NoError(t, customer_order.FillPrices(f.ctx, pricer, order))
 		require.Equal(t, want, order.Goods[0].Price)
 		require.Equal(t, want*2, order.Goods[0].Amount)
-		require.Equal(t, types.MinorUnits(380000), order.Goods[1].Price)
-		require.Equal(t, types.MinorUnits(380000), order.Goods[1].Amount)
+		require.Equal(t, want, order.Goods[1].Price)
+		require.Equal(t, want*3, order.Goods[1].Amount)
+		require.Equal(t, types.MinorUnits(380000), order.Goods[2].Price)
+		require.Equal(t, types.MinorUnits(380000), order.Goods[2].Amount)
 	}
 	orderDate := morning.Add(time.Hour)
 	fill(&wholesale, orderDate, 95000)
 	fill(&wholesale, laterSetting.Date, 99000)
 	fill(&retail, orderDate, 110000)
 	fill(nil, orderDate, 0)
+
+	t.Run("only lines with a price available", func(t *testing.T) {
+		priced := id.New()
+		result, err := pricer.LinePrices(f.ctx, pricing.Query{
+			Date: orderDate, PriceTypeID: &retail, CurrencyID: f.currency,
+			Lines: []pricing.Line{
+				{LineID: priced, ItemID: f.oil, Quantity: pieces(1)},
+				{LineID: id.New(), ItemID: f.pads, Quantity: pieces(1)},
+				{LineID: id.New(), ItemID: f.oil, Quantity: pieces(1), Price: 380000},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, map[id.ID]pricing.LinePrice{priced: {Price: 110000}}, result)
+	})
+	t.Run("no record in the order currency", func(t *testing.T) {
+		order := f.order(customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(2)})
+		order.Date, order.PriceTypeID, order.CurrencyID = orderDate, &wholesale, f.addCurrency(t)
+		require.NoError(t, customer_order.FillPrices(f.ctx, pricer, order))
+		require.Zero(t, order.Goods[0].Price)
+		require.Zero(t, order.Goods[0].Amount)
+	})
+	t.Run("all lines are priced", func(t *testing.T) {
+		// Without a tenant context, any register read would fail.
+		result, err := pricer.LinePrices(t.Context(), pricing.Query{
+			Date: orderDate, PriceTypeID: &wholesale, CurrencyID: f.currency,
+			Lines: []pricing.Line{{LineID: id.New(), ItemID: f.oil, Quantity: pieces(1), Price: 380000}},
+		})
+		require.NoError(t, err)
+		require.Empty(t, result)
+	})
+	t.Run("canceled register read keeps the cause", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(f.ctx)
+		cancel()
+		result, err := pricer.LinePrices(ctx, pricing.Query{
+			Date: orderDate, PriceTypeID: &wholesale, CurrencyID: f.currency,
+			Lines: []pricing.Line{{LineID: id.New(), ItemID: f.oil, Quantity: pieces(1)}},
+		})
+		require.ErrorIs(t, err, context.Canceled)
+		var internal *apperror.AppError
+		require.ErrorAs(t, err, &internal)
+		require.Equal(t, apperror.CodeInternal, internal.Code)
+		require.Empty(t, result)
+	})
 
 	wholesaleSetting.Prices[0].Price = 97000
 	require.NoError(t, f.post(wholesaleSetting))

@@ -2,6 +2,7 @@ package configuration_test
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"testing"
 	"testing/fstest"
@@ -22,23 +23,28 @@ import (
 // own name, migrations, version and registration log.
 type layer struct {
 	configuration.Configuration
-	name       string
-	version    string
-	apiVersion string
-	migrations fs.FS
-	log        *[]string
-	modules    []posting.Module
+	name           string
+	version        string
+	apiVersion     string
+	migrations     fs.FS
+	log            *[]string
+	modules        []posting.Module
+	register       func(*v1.FactoryRegistry)
+	serverRegister func(*v1.FactoryRegistry)
 }
 
 func (l layer) Name() string       { return l.name }
 func (l layer) Version() string    { return l.version }
 func (l layer) APIVersion() string { return l.apiVersion }
 func (l layer) Migrations() fs.FS  { return l.migrations }
-func (l layer) Register(*v1.FactoryRegistry) {
+func (l layer) Register(reg *v1.FactoryRegistry) {
 	*l.log = append(*l.log, l.name)
+	if l.register != nil {
+		l.register(reg)
+	}
 }
 func (l layer) Server(context.Context, configuration.ServerEnv) (configuration.Server, error) {
-	return configuration.Server{PostingModules: l.modules}, nil
+	return configuration.Server{PostingModules: l.modules, Register: l.serverRegister}, nil
 }
 func (l layer) Seed(context.Context, configuration.SeedEnv) error {
 	*l.log = append(*l.log, "seed "+l.name)
@@ -87,6 +93,48 @@ func TestAnAddOnIsAssembledOnItsBase(t *testing.T) {
 	log = nil
 	require.NoError(t, app.Seed(context.Background(), configuration.SeedEnv{}))
 	require.Equal(t, []string{"seed store", "seed shop"}, log, "the base seeds first")
+}
+
+type pointAnswer string
+
+func (a pointAnswer) String() string { return string(a) }
+
+func TestStackResolvesReplacementPoints(t *testing.T) {
+	t.Parallel()
+	var log []string
+	base, shop := stack(&log)
+	point := v1.NewPoint[fmt.Stringer]("stack_point")
+	var declared *v1.DeclaredPoint[fmt.Stringer]
+	base.register = func(reg *v1.FactoryRegistry) {
+		declared = v1.DeclarePoint[fmt.Stringer](reg, point, pointAnswer("base"))
+	}
+	shop.base = base
+	shop.register = func(reg *v1.FactoryRegistry) {
+		v1.ReplacePoint(reg, point, func(next fmt.Stringer) fmt.Stringer { return pointAnswer(next.String() + " and add-on") })
+	}
+	configuration.Compose(base)
+	require.Equal(t, "base", declared.Get().String())
+	configuration.Compose(shop)
+	require.Equal(t, "base and add-on", declared.Get().String())
+
+	shop.serverRegister = func(reg *v1.FactoryRegistry) {
+		v1.ReplacePoint(reg, point, func(next fmt.Stringer) fmt.Stringer { return pointAnswer(next.String() + " at server start") })
+	}
+	app := configuration.MustAssemble(shop)
+	server, err := app.Server(t.Context(), configuration.ServerEnv{})
+	require.NoError(t, err)
+	configuration.Compose(configuration.WithRegister(app, server.Register))
+	require.Equal(t, "base at server start", declared.Get().String())
+
+	configuration.OwnHTTPContractBundles(base)
+	require.Equal(t, "base", declared.Get().String())
+
+	shop.register = func(reg *v1.FactoryRegistry) {
+		v1.ReplacePoint(reg, point, func(fmt.Stringer) fmt.Stringer { return nil })
+	}
+	const want = `point "stack_point": wrapper returned a nil implementation`
+	require.PanicsWithValue(t, want, func() { configuration.Compose(shop) })
+	require.PanicsWithValue(t, want, func() { configuration.OwnHTTPContractBundles(shop) })
 }
 
 func TestAnAddOnRunsOnlyOnACompatibleBase(t *testing.T) {

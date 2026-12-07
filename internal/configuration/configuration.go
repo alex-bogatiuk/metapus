@@ -123,6 +123,7 @@ func Compose(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) *v1.Fac
 	for _, register := range extensions {
 		v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerExtensions}, register)
 	}
+	v1.ResolvePoints(reg)
 	return reg
 }
 

@@ -2,13 +2,15 @@ package customer_order
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/contract_trade"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/order_state_history"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
@@ -24,15 +26,15 @@ import (
 // a new order without a price type takes the main one of its currency and a
 // selected price type is checked (ApplyPriceType; creating tells a new order
 // from a stored one, previousPriceType is the stored order's price type),
-// lines without a price take the price of the order's price type (FillPrices), the state sets
+// lines without a price use the line pricer (FillPrices), the state sets
 // the status and what a closed order gives up (ApplyState), and a changed
 // state is written to the order state history (RecordState).
-func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader) func(context.Context, *CustomerOrder, bool, *id.ID) error {
+func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader, pricer pricing.LinePricer) func(context.Context, *CustomerOrder, bool, *id.ID) error {
 	return func(ctx context.Context, order *CustomerOrder, creating bool, previousPriceType *id.ID) error {
 		if err := ApplyPriceType(ctx, priceTypes, order, creating, previousPriceType); err != nil {
 			return err
 		}
-		if err := FillPrices(ctx, order); err != nil {
+		if err := FillPrices(ctx, pricer, order); err != nil {
 			return err
 		}
 		if err := ApplyState(ctx, statuses, order); err != nil {
@@ -109,42 +111,74 @@ func RecordState(ctx context.Context, order *CustomerOrder, at time.Time) error 
 	})
 }
 
-// FillPrices gives each line without a price the price from the order's
-// price type on its date, and calculates the line's amount.
-func FillPrices(ctx context.Context, order *CustomerOrder) error {
-	if order.PriceTypeID == nil {
+// FillPrices prices lines with a zero price through the configured pricer
+// and calculates the corresponding line amounts.
+func FillPrices(ctx context.Context, pricer pricing.LinePricer, order *CustomerOrder) error {
+	if !slices.ContainsFunc(order.Goods, func(line GoodsLine) bool { return line.Price.IsZero() }) {
 		return nil
 	}
-	items := make([]id.ID, 0, len(order.Goods))
-	for _, line := range order.Goods {
-		if line.Price.IsZero() {
-			items = append(items, line.ItemID)
+
+	query := pricing.Query{
+		Date: order.Date, CurrencyID: order.CurrencyID, WarehouseID: order.WarehouseID, CustomerID: order.CustomerID,
+		PriceTypeID: copyID(order.PriceTypeID), OrganizationID: copyID(order.OrganizationID),
+		PayerID: copyID(order.PayerID), ContractID: copyID(order.ContractID),
+		Lines: make([]pricing.Line, len(order.Goods)),
+	}
+	byID := make(map[id.ID]*GoodsLine, len(order.Goods))
+	for i := range order.Goods {
+		line := &order.Goods[i]
+		lineID := line.LineID
+		if id.IsNil(lineID) {
+			lineID = id.New()
 		}
+		if _, exists := byID[lineID]; exists {
+			return apperror.NewInternal(fmt.Errorf("line_prices: duplicate line %s", lineID))
+		}
+		query.Lines[i] = pricing.Line{LineID: lineID, ItemID: line.ItemID, Quantity: line.Quantity, Price: line.Price}
+		byID[lineID] = line
 	}
-	if len(items) == 0 {
-		return nil
+	for i, line := range query.Lines {
+		order.Goods[i].LineID = line.LineID
 	}
-	prices, err := item_prices.Register.SliceLast(ctx, order.Date, information.Filter{
-		"price_type_id": *order.PriceTypeID,
-		"item_id":       items,
-	})
+	prices, err := pricer.LinePrices(ctx, query)
 	if err != nil {
 		return err
 	}
-	byItem := make(map[id.ID]types.MinorUnits, len(prices))
-	for _, p := range prices {
-		if p.CurrencyID == order.CurrencyID {
-			byItem[p.ItemID] = p.Price
-		}
+	type pricedLine struct {
+		line   *GoodsLine
+		price  types.MinorUnits
+		amount types.MinorUnits
 	}
-	for i := range order.Goods {
-		line := &order.Goods[i]
-		if price, ok := byItem[line.ItemID]; ok && line.Price.IsZero() {
-			line.Price = price
-			line.Amount = types.MinorUnits(int64(price) * int64(line.Quantity) / types.QuantityScale)
+	calculated := make([]pricedLine, 0, len(prices))
+	for lineID, result := range prices {
+		line, ok := byID[lineID]
+		switch {
+		case !ok:
+			return apperror.NewInternal(fmt.Errorf("line_prices: unknown line %s", lineID))
+		case !line.Price.IsZero():
+			return apperror.NewInternal(fmt.Errorf("line_prices: line %s is already priced", lineID))
+		case result.Price.IsNegative():
+			return apperror.NewInternal(fmt.Errorf("line_prices: negative price for line %s", lineID))
+		case result.Price.IsZero():
+			continue
 		}
+		amount, err := pricing.LineAmount(result.Price, line.Quantity)
+		if err != nil {
+			return apperror.NewInternal(fmt.Errorf("line_prices: line %s: %w", lineID, err))
+		}
+		calculated = append(calculated, pricedLine{line: line, price: result.Price, amount: amount})
+	}
+	for _, result := range calculated {
+		result.line.Price, result.line.Amount = result.price, result.amount
 	}
 	return nil
+}
+
+func copyID(value *id.ID) *id.ID {
+	if value == nil {
+		return nil
+	}
+	return new(*value)
 }
 
 // ApplyState runs before the order is saved, in its transaction: it gives a
