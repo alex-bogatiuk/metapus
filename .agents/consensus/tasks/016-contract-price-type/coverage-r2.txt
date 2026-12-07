@@ -1,0 +1,9 @@
+Изменённых строк с операторами: 63, без покрытия: 6
+Профили: cover-unit-r2.out, cover-int-r2.out
+
+configurations/trade/content/register.go  register  не покрыто 2 из 4 изменённых строк: 85-86
+configurations/trade/infrastructure/storage/postgres/contract_trade_repo/repo.go  r.ContractPriceType  не покрыто 2 из 10 изменённых строк: 29-30
+internal/infrastructure/storage/postgres/document_repo/extension.go  ExtendedRepository.RegisterExtensionTable  не покрыто 2 из 2 изменённых строк: 57-58
+
+Нет в профилях покрытия (пакет не тестировался):
+  pkg/sdk/catalogs/contract/contract.go

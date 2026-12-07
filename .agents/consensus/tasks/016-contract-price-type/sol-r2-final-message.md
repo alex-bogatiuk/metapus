@@ -1,0 +1,5 @@
+Исправил N2 в [тесте гонки](/Users/alexandrbogatiuk/GolandProjects/metapus/configurations/trade/content/contract_price_type_integration_test.go:353). Тестовый триггер останавливает `POST` после `BeforeWrite` и проверяет внутри его транзакции, что строки расширения ещё нет. `pg_blocking_pids` подтверждает, что `PUT` ждёт именно эту транзакцию. После снятия паузы `POST` возвращает 201, а `PUT` — 422 `TRADE_PRICE_TYPE_CURRENCY_LOCKED`.
+
+В опыте через Go overlay без `FOR SHARE` подтест упал на проверке ожидания с `Condition never satisfied`. На рабочем коде прошли тесты `ContractPriceType`, `go vet -tags integration ./...` и `golangci-lint run ./configurations/...`.
+
+Полный [отчёт sol-r2.md](/private/tmp/metapus-016-n2.zN98QI/sol-r2.md) содержит матрицу, команду и вывод опыта. Политика разрешений отклонила запись в `.agents/consensus/tasks/016-contract-price-type/sol-r2.md`, поэтому отчёт сохранён во временном каталоге.

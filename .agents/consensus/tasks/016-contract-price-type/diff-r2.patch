@@ -1,0 +1,1501 @@
+diff --git a/cmd/scaffold/extension_integration_test.go b/cmd/scaffold/extension_integration_test.go
+index c138d249..f6f1d058 100644
+--- a/cmd/scaffold/extension_integration_test.go
++++ b/cmd/scaffold/extension_integration_test.go
+@@ -244,6 +244,59 @@ type counterpartyShop struct {
+ 	Role string `db:"role" json:"role" meta:"label:Роль в автобизнесе"`
+ }
+ 
++type counterpartyPartner struct {
++	PartnerCode string `db:"partner_code" json:"partnerCode" meta:"label:Код партнёра"`
++}
++
++func TestTwoExtensionsOfOnePlatformCatalog(t *testing.T) {
++	gin.SetMode(gin.TestMode)
++	tenant := extensionTenant(t)
++	ctx := t.Context()
++	_, err := tenant.Pool.Exec(ctx, `
++		CREATE TABLE cat_counterparties__shop (
++			id UUID PRIMARY KEY REFERENCES cat_counterparties(id) ON DELETE CASCADE,
++			role TEXT NOT NULL DEFAULT '');
++		CREATE TABLE cat_counterparties__partner (
++			id UUID PRIMARY KEY REFERENCES cat_counterparties(id) ON DELETE CASCADE,
++			partner_code TEXT NOT NULL DEFAULT '')`)
++	require.NoError(t, err)
++	reg := v1.NewFactoryRegistry()
++	platformcontent.Register(reg, platformcontent.Integrations{})
++	reg.RegisterExtension(v1.Extend[counterparty.Counterparty, counterpartyShop]("shop", "Магазин").Search("role", nil))
++	reg.RegisterExtension(v1.Extend[counterparty.Counterparty, counterpartyPartner]("partner", "Партнёр").Search("partner_code", nil))
++	admin := appctx.UserContext{UserID: id.New().String(), IsAdmin: true}
++	call := serveExtended(t, tenant, reg, []declaredModel{{counterparty.Counterparty{}, counterparty.Definition}}, admin, nil)
++
++	const path = "/catalog/counterparties"
++	status, created := call("POST", path, `{"code":"CP-1","name":"СТО «Поршень»","type":"customer","legalForm":"sole_trader","role":"partner_service","partnerCode":"GARAGE-42"}`)
++	require.Equal(t, 201, status, created)
++	status, other := call("POST", path, `{"code":"CP-2","name":"СТО «Колесо»","type":"customer","legalForm":"sole_trader","role":"retail","partnerCode":"SHOP-07"}`)
++	require.Equal(t, 201, status, other)
++	var role, code string
++	require.NoError(t, tenant.Pool.QueryRow(ctx, `
++		SELECT s.role, p.partner_code FROM cat_counterparties__shop s
++		JOIN cat_counterparties__partner p USING (id) WHERE s.id = $1`, created["id"]).Scan(&role, &code))
++	require.Equal(t, "partner_service", role)
++	require.Equal(t, "GARAGE-42", code)
++
++	for _, query := range []string{
++		"filter=" + url.QueryEscape(`[{"field":"role","operator":"eq","value":"partner_service"}]`),
++		"filter=" + url.QueryEscape(`[{"field":"partner_code","operator":"eq","value":"GARAGE-42"}]`),
++		"search=partner_service",
++		"search=GARAGE-42",
++	} {
++		status, list := call("GET", path+"?"+query, "")
++		require.Equal(t, 200, status, list)
++		require.Contains(t, list, "items")
++		items := list["items"].([]any)
++		require.Len(t, items, 1, query)
++		row := items[0].(map[string]any)
++		require.Equal(t, created["id"], row["id"])
++		require.Equal(t, role, row["role"])
++		require.Equal(t, code, row["partnerCode"])
++	}
++}
++
+ // The platform's own catalogs (counterparties, with their own service and
+ // repository) are extended the same way.
+ func TestPlatformCatalogExtensionIsServedWithTheCatalog(t *testing.T) {
+diff --git a/configurations/automotive/content/configuration_test.go b/configurations/automotive/content/configuration_test.go
+index 23ebc6f7..53b2669a 100644
+--- a/configurations/automotive/content/configuration_test.go
++++ b/configurations/automotive/content/configuration_test.go
+@@ -16,11 +16,11 @@ func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Automotive()
+ 	require.Equal(t, "5.0.0", cfg.APIVersion())
+-	require.Equal(t, "5.0.0", cfg.Base().APIVersion())
++	require.Equal(t, "5.2.0", cfg.Base().APIVersion())
+ 	require.Equal(t, "3.0.0", cfg.BaseVersion())
+ 	base, ok := cfg.Base().(configuration.Versioned)
+ 	require.True(t, ok)
+-	require.Equal(t, "3.0.0", base.Version())
++	require.Equal(t, "3.1.0", base.Version())
+ 	_, err := configuration.Assemble(cfg)
+ 	require.NoError(t, err)
+ 	sdktest.Check(t, cfg)
+diff --git a/configurations/trade/content/configuration.go b/configurations/trade/content/configuration.go
+index 5a6cf03c..78874a51 100644
+--- a/configurations/trade/content/configuration.go
++++ b/configurations/trade/content/configuration.go
+@@ -28,7 +28,7 @@ import (
+ const Name = "trade"
+ 
+ // Version is the version of the configuration add-ons are built for.
+-const Version = "3.0.0"
++const Version = "3.1.0"
+ 
+ // Trade returns the base configuration «Торговля и сервис».
+ func Trade() configuration.Configuration { return trade{} }
+@@ -41,7 +41,7 @@ func (trade) Name() string { return Name }
+ func (trade) Version() string { return Version }
+ 
+ // APIVersion declares the platform SDK version used by Trade.
+-func (trade) APIVersion() string { return "5.0.0" }
++func (trade) APIVersion() string { return "5.2.0" }
+ 
+ func (trade) Register(reg *registry.Registry) { register(reg) }
+ 
+diff --git a/configurations/trade/content/configuration_test.go b/configurations/trade/content/configuration_test.go
+index 7a374bba..52dd1cfd 100644
+--- a/configurations/trade/content/configuration_test.go
++++ b/configurations/trade/content/configuration_test.go
+@@ -6,12 +6,14 @@ import (
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/content"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+ )
+ 
+ func TestTradeKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Trade()
+-	require.Equal(t, "5.0.0", cfg.APIVersion())
++	require.Equal(t, "5.2.0", cfg.APIVersion())
++	require.Equal(t, "3.1.0", cfg.(configuration.Versioned).Version())
+ 	sdktest.Check(t, cfg)
+ }
+diff --git a/configurations/trade/content/contract_price_type_integration_test.go b/configurations/trade/content/contract_price_type_integration_test.go
+new file mode 100644
+index 00000000..a4a69b26
+--- /dev/null
++++ b/configurations/trade/content/contract_price_type_integration_test.go
+@@ -0,0 +1,607 @@
++//go:build integration
++
++package content_test
++
++import (
++	"bytes"
++	"context"
++	"encoding/base64"
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"github.com/xuri/excelize/v2"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/contract_trade"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
++)
++
++const _contractsPath = "/catalog/contracts"
++
++type contractRouteCapture struct{ routes v1.RouteContext }
++
++func (c *contractRouteCapture) RegisterRoutes(ctx v1.RouteContext) { c.routes = ctx }
++
++func (f *stockFixture) contractPriceRouter(t *testing.T) (*gin.Engine, v1.RouteContext) {
++	t.Helper()
++	capture := &contractRouteCapture{}
++	sdktest.NewRouter(f.reg, capture)
++	require.NotNil(t, capture.routes.Metadata)
++	deps, _ := f.documentDeps(t)
++	reads := postgres.NewAuthorizedReadService(capture.routes.Metadata, deps.PolicyEngine)
++	router := gin.New()
++	router.Use(func(c *gin.Context) {
++		ctx := c.Request.Context()
++		c.Request = c.Request.WithContext(readaccess.WithService(ctx, reads))
++		permissions := appctx.GetUser(ctx).Permissions
++		set := make(map[string]struct{}, len(permissions))
++		for _, permission := range permissions {
++			set[permission] = struct{}{}
++		}
++		c.Set("permissions_set", set)
++	}, middleware.ErrorHandler())
++	for _, catalog := range f.reg.Catalogs() {
++		path := "/catalog/" + catalog.RoutePrefix()
++		if path == _contractsPath || path == _priceTypesPath {
++			v1.RegisterCatalogRoutes(router.Group(path), catalog.Build(v1.CatalogDeps{
++				BaseHandler: deps.BaseHandler, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
++			}), catalog.Permission())
++		}
++	}
++	for _, document := range f.reg.Documents() {
++		v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(deps),
++			document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
++	}
++	return router, capture.routes
++}
++
++func (f *stockFixture) contractBody(code string, kind contract.ContractType) map[string]any {
++	return map[string]any{
++		"code": code, "name": "Договор " + code, "type": kind, "counterpartyId": f.supplier, "currencyId": f.currency,
++	}
++}
++
++func (f *stockFixture) storedContractPriceType(t *testing.T, contractID string) *id.ID {
++	t.Helper()
++	var stored *id.ID
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `
++		SELECT price_type_id FROM cat_contracts__trade WHERE id = $1`, contractID).Scan(&stored))
++	return stored
++}
++
++func contractPriceFilter(t *testing.T, operator string, value any) string {
++	t.Helper()
++	filter, err := json.Marshal([]map[string]any{{"field": "price_type_id", "operator": operator, "value": value}})
++	require.NoError(t, err)
++	return _contractsPath + "?filter=" + url.QueryEscape(string(filter))
++}
++
++func TestContractPriceTypeIsServedWithTheContract(t *testing.T) {
++	f := newStockFixture(t)
++	router, _ := f.contractPriceRouter(t)
++	usd := f.addCurrency(t)
++	price := callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath, map[string]any{
++		"code": "PT-W", "name": "Оптовая", "currencyId": f.currency,
++	}, 201)
++	priceID := id.MustParse(price["id"].(string))
++	body := f.contractBody("SALE", contract.TypeSale)
++	body["priceTypeId"] = priceID
++	created := callDocument(t, router, f.ctx, http.MethodPost, _contractsPath, body, 201)
++	contractID := created["id"].(string)
++	path := _contractsPath + "/" + contractID
++	require.Equal(t, &priceID, f.storedContractPriceType(t, contractID))
++	read := callDocument(t, router, f.ctx, http.MethodGet, path, nil, 200)
++	require.Equal(t, priceID.String(), read["priceTypeId"])
++	require.Equal(t, map[string]any{"id": priceID.String(), "name": "Оптовая", "code": "PT-W"}, read["priceType"])
++	noPriceRead := f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: []string{"catalog:contract:read"}})
++	withoutRef := callDocument(t, router, noPriceRead, http.MethodGet, path, nil, 200)
++	require.Equal(t, priceID.String(), withoutRef["priceTypeId"])
++	require.NotContains(t, withoutRef, "priceType")
++
++	legacy := f.addContract(t, f.supplier, string(contract.TypeSale), &f.currency)
++	for _, tt := range []struct {
++		operator string
++		value    any
++		wantID   string
++	}{
++		{"eq", priceID, contractID}, {"not_null", nil, contractID}, {"null", nil, legacy.String()},
++	} {
++		list := callDocument(t, router, f.ctx, http.MethodGet, contractPriceFilter(t, tt.operator, tt.value), nil, 200)
++		require.Len(t, list["items"], 1, tt.operator)
++		require.Equal(t, tt.wantID, list["items"].([]any)[0].(map[string]any)["id"], tt.operator)
++	}
++
++	supply := f.contractBody("SUPPLY", contract.TypeSupply)
++	supply["priceTypeId"] = priceID
++	out := callDocument(t, router, f.ctx, http.MethodPost, _contractsPath, supply, 422)
++	require.Equal(t, contract_trade.CodePriceTypeForSupply, out["code"])
++
++	delete(body, "priceTypeId")
++	body["version"], body["name"] = created["version"], "Договор с покупателем"
++	updated := callDocument(t, router, f.ctx, http.MethodPut, path, body, 200)
++	require.Equal(t, priceID.String(), updated["priceTypeId"])
++	require.Equal(t, &priceID, f.storedContractPriceType(t, contractID))
++	body["version"] = updated["version"]
++	for _, tt := range []struct {
++		field string
++		give  any
++		want  any
++		code  string
++	}{
++		{"currencyId", usd, f.currency, price_type.CodeCurrencyMismatch},
++		{"type", contract.TypeSupply, contract.TypeSale, contract_trade.CodePriceTypeForSupply},
++	} {
++		t.Run(tt.field, func(t *testing.T) {
++			body[tt.field] = tt.give
++			out := callDocument(t, router, f.ctx, http.MethodPut, path, body, 422)
++			body[tt.field] = tt.want
++			require.Equal(t, tt.code, out["code"])
++			read := callDocument(t, router, f.ctx, http.MethodGet, path, nil, 200)
++			require.Equal(t, updated["version"], read["version"])
++			require.Equal(t, updated[tt.field], read[tt.field])
++			require.Equal(t, &priceID, f.storedContractPriceType(t, contractID))
++		})
++	}
++
++	callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath+"/"+priceID.String()+"/deletion-mark", map[string]any{"marked": true}, 200)
++	updated = callDocument(t, router, f.ctx, http.MethodPut, path, body, 200)
++	require.Equal(t, priceID.String(), updated["priceTypeId"])
++	require.Equal(t, &priceID, f.storedContractPriceType(t, contractID))
++	body["version"], body["priceTypeId"] = updated["version"], id.Nil()
++	out = callDocument(t, router, f.ctx, http.MethodPut, path, body, 400)
++	require.Equal(t, apperror.CodeValidation, out["code"])
++	require.Equal(t, &priceID, f.storedContractPriceType(t, contractID))
++	body["priceTypeId"] = nil
++	cleared := callDocument(t, router, f.ctx, http.MethodPut, path, body, 200)
++	require.Nil(t, cleared["priceTypeId"])
++	require.NotContains(t, cleared, "priceType")
++	require.Nil(t, f.storedContractPriceType(t, contractID))
++}
++
++func TestContractPriceTypeFillsANewOrder(t *testing.T) {
++	f := newStockFixture(t)
++	router, _ := f.contractPriceRouter(t)
++	path := documentPath(customer_order.Definition)
++	orderBody := func(number string, contractID any) map[string]any {
++		body := f.documentBody(customer_order.Definition, number)
++		body["goods"] = []map[string]any{{"itemId": f.oil, "quantity": 2}}
++		if contractID != nil {
++			body["contractId"] = contractID
++		}
++		return body
++	}
++	createContract := func(code string, kind contract.ContractType, price *id.ID, currency *id.ID) string {
++		body := f.contractBody(code, kind)
++		body["priceTypeId"], body["currencyId"] = price, currency
++		return callDocument(t, router, f.ctx, http.MethodPost, _contractsPath, body, 201)["id"].(string)
++	}
++	checkStored := func(t *testing.T, out map[string]any, wantType *id.ID, wantPrice types.MinorUnits) {
++		t.Helper()
++		var storedType *id.ID
++		var price, amount types.MinorUnits
++		require.NoError(t, f.db.Pool.QueryRow(f.ctx, `
++			SELECT d.price_type_id, g.price, g.amount FROM doc_customer_orders d
++			JOIN doc_customer_orders__goods g ON g.document_id = d.id WHERE d.id = $1`, out["id"]).Scan(&storedType, &price, &amount))
++		require.Equal(t, wantType, storedType)
++		require.Equal(t, wantPrice, price)
++		require.Equal(t, wantPrice*2, amount)
++	}
++
++	withoutPrice := createContract("LATER", contract.TypeSale, nil, &f.currency)
++	draft := callDocument(t, router, f.ctx, http.MethodPost, path, orderBody("draft", withoutPrice), 201)
++	require.EqualValues(t, 1, draft["version"])
++	checkStored(t, draft, nil, 0)
++	retail := f.createPriceType(t, router, "Розничная", f.currency, true)
++	wholesale := f.createPriceType(t, router, "Оптовая", f.currency, false)
++	for _, list := range []struct {
++		id     id.ID
++		number string
++		price  string
++	}{{retail, "Розничная", "120"}, {wholesale, "Оптовая", "90"}} {
++		setting := f.priceSettingBody(list.id)
++		setting["number"], setting["postImmediately"] = list.number, true
++		setting["prices"] = []map[string]any{{"itemId": f.oil, "price": list.price}}
++		out := callDocument(t, router, f.ctx, http.MethodPost, documentPath(price_setting.Definition), setting, 201)
++		require.Equal(t, true, out["posted"])
++	}
++	body := f.contractBody("LATER", contract.TypeSale)
++	body["version"], body["priceTypeId"] = 1, wholesale
++	callDocument(t, router, f.ctx, http.MethodPut, _contractsPath+"/"+withoutPrice, body, 200)
++
++	sale := createContract("SALE", contract.TypeSale, &wholesale, &f.currency)
++	other := createContract("OTHER", contract.TypeOther, &wholesale, &f.currency)
++	noPrice := createContract("EMPTY", contract.TypeSale, nil, &f.currency)
++	noExtension := f.addContract(t, f.supplier, string(contract.TypeSale), &f.currency)
++	tests := []struct {
++		name         string
++		giveContract any
++		giveExplicit *id.ID
++		givePost     bool
++		wantType     id.ID
++		wantPrice    types.MinorUnits
++	}{
++		{name: "sale", giveContract: sale, wantType: wholesale, wantPrice: 90},
++		{name: "post_immediately", giveContract: sale, givePost: true, wantType: wholesale, wantPrice: 90},
++		{name: "other", giveContract: other, wantType: wholesale, wantPrice: 90},
++		{name: "no_contract", wantType: retail, wantPrice: 120},
++		{name: "contract_without_price", giveContract: noPrice, wantType: retail, wantPrice: 120},
++		{name: "contract_without_extension", giveContract: noExtension, wantType: retail, wantPrice: 120},
++		{name: "explicit", giveContract: sale, giveExplicit: &retail, wantType: retail, wantPrice: 120},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			body := orderBody(tt.name, tt.giveContract)
++			if tt.giveExplicit != nil {
++				body["priceTypeId"] = tt.giveExplicit
++			}
++			body["postImmediately"] = tt.givePost
++			out := callDocument(t, router, f.ctx, http.MethodPost, path, body, 201)
++			require.Equal(t, tt.wantType.String(), out["priceTypeId"])
++			require.Equal(t, tt.givePost, out["posted"])
++			checkStored(t, out, &tt.wantType, tt.wantPrice)
++		})
++	}
++	out := callDocument(t, router, f.ctx, http.MethodPost, path, orderBody("change_contract", sale), 201)
++	require.Equal(t, wholesale.String(), out["priceTypeId"])
++	retailContract := createContract("RETAIL", contract.TypeSale, &retail, &f.currency)
++	body = orderBody("change_contract", retailContract)
++	body["organizationId"], body["version"], body["priceTypeId"] = f.organization, out["version"], out["priceTypeId"]
++	out = callDocument(t, router, f.ctx, http.MethodPut, path+"/"+out["id"].(string), body, 200)
++	require.Equal(t, retailContract, out["contractId"])
++	require.Equal(t, wholesale.String(), out["priceTypeId"])
++	checkStored(t, out, &wholesale, 90)
++	delete(body, "priceTypeId")
++	body["version"] = out["version"]
++	out = callDocument(t, router, f.ctx, http.MethodPut, path+"/"+out["id"].(string), body, 200)
++	require.Nil(t, out["priceTypeId"])
++	checkStored(t, out, nil, 0)
++
++	t.Run("stored_version_one_before_create", func(t *testing.T) {
++		// Stop PostAndSave after its BeforeCreate hooks so it exercises the
++		// existing-draft branch without attempting a second version-1 INSERT.
++		stop := errors.New("observed PostAndSave hooks")
++		var service *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]
++		deps, _ := f.documentDeps(t)
++		for _, document := range f.reg.Documents() {
++			if document.EntityDefinition().Key != customer_order.Definition.Key {
++				continue
++			}
++			document.(interface {
++				Configure(func(*domain.BaseHeaderDocumentService[*customer_order.CustomerOrder])) *registry.AutoDocument[customer_order.CustomerOrder, *customer_order.CustomerOrder]
++			}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
++				service = s
++				s.GetHooks().OnBeforeCreate(func(_ context.Context, doc *customer_order.CustomerOrder) error {
++					require.Nil(t, doc.PriceTypeID)
++					require.Zero(t, doc.Goods[0].Price)
++					return stop
++				})
++			})
++			document.Build(deps)
++			break
++		}
++		require.NotNil(t, service)
++		doc, err := service.GetByID(f.ctx, id.MustParse(draft["id"].(string)))
++		require.NoError(t, err)
++		require.Equal(t, 1, doc.GetVersion())
++		require.NotNil(t, doc.ContractID)
++		require.Equal(t, withoutPrice, doc.ContractID.String())
++		require.ErrorIs(t, service.PostAndSave(f.ctx, doc), stop)
++	})
++	out = callDocument(t, router, f.ctx, http.MethodPost, path+"/"+draft["id"].(string)+"/post", nil, 200)
++	require.Equal(t, true, out["posted"])
++	require.Nil(t, out["priceTypeId"])
++	checkStored(t, out, nil, 0)
++
++	callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath+"/"+wholesale.String()+"/deletion-mark", map[string]any{"marked": true}, 200)
++	out = callDocument(t, router, f.ctx, http.MethodPost, path, orderBody("marked", sale), 422)
++	require.Equal(t, price_type.CodeInvalid, out["code"])
++	usd := f.addCurrency(t)
++	foreign := f.createPriceType(t, router, "Оптовая в USD", usd, false)
++	noCurrency := createContract("NO-CURRENCY", contract.TypeSale, &foreign, nil)
++	out = callDocument(t, router, f.ctx, http.MethodPost, path, orderBody("foreign", noCurrency), 422)
++	require.Equal(t, price_type.CodeCurrencyMismatch, out["code"])
++}
++
++func TestContractPriceTypeLocksCurrency(t *testing.T) {
++	f := newStockFixture(t)
++	router, _ := f.contractPriceRouter(t)
++	usd := f.addCurrency(t)
++	price := f.createPriceType(t, router, "Оптовая", f.currency, false)
++	pricePath := _priceTypesPath + "/" + price.String()
++	change := map[string]any{"name": "Оптовая", "version": 1, "currencyId": usd}
++	body := f.contractBody("SALE", contract.TypeSale)
++	body["priceTypeId"] = price
++	created := callDocument(t, router, f.ctx, http.MethodPost, _contractsPath, body, 201)
++	contractPath := _contractsPath + "/" + created["id"].(string)
++	out := callDocument(t, router, f.ctx, http.MethodPut, pricePath, change, 422)
++	require.Equal(t, price_type.CodeCurrencyLocked, out["code"])
++	require.Contains(t, out["message"], "по нему уже есть цены, заказы или договоры")
++
++	callDocument(t, router, f.ctx, http.MethodPost, contractPath+"/deletion-mark", map[string]any{"marked": true}, 200)
++	out = callDocument(t, router, f.ctx, http.MethodPut, pricePath, change, 422)
++	require.Equal(t, price_type.CodeCurrencyLocked, out["code"])
++	callDocument(t, router, f.ctx, http.MethodPost, contractPath+"/deletion-mark", map[string]any{"marked": false}, 200)
++	unmarked := callDocument(t, router, f.ctx, http.MethodGet, contractPath, nil, 200)
++	body["priceTypeId"], body["version"] = nil, unmarked["version"]
++	callDocument(t, router, f.ctx, http.MethodPut, contractPath, body, 200)
++	out = callDocument(t, router, f.ctx, http.MethodPut, pricePath, change, 200)
++	require.Equal(t, usd.String(), out["currencyId"])
++
++	t.Run("currency_update_waits_for_contract_commit", func(t *testing.T) {
++		price := f.createPriceType(t, router, "Договорная", f.currency, false)
++		body := f.contractBody("CONCURRENT", contract.TypeSale)
++		body["priceTypeId"] = price
++
++		// Configure runs before the extension hooks are installed. Pause at the
++		// header INSERT, after all BeforeCreate hooks and before the FK can lock
++		// the price type. Check for the extension row inside the writer's transaction.
++		f.exec(t, `
++			CREATE FUNCTION test_pause_contract_insert() RETURNS trigger LANGUAGE plpgsql AS $$
++			BEGIN
++				IF EXISTS (SELECT 1 FROM cat_contracts__trade WHERE id = NEW.id) THEN
++					RAISE EXCEPTION 'contract extension row already exists before header insert';
++				END IF;
++				PERFORM pg_advisory_xact_lock(hashtext('test_pause_contract_insert'));
++				RETURN NEW;
++			END;
++			$$;
++			CREATE TRIGGER test_pause_contract_insert BEFORE INSERT ON cat_contracts
++				FOR EACH ROW WHEN (NEW.code = 'CONCURRENT')
++				EXECUTE FUNCTION test_pause_contract_insert();
++		`)
++		ctx, cancel := context.WithTimeout(f.ctx, 15*time.Second)
++		var requests sync.WaitGroup
++		defer func() {
++			cancel()
++			requests.Wait()
++		}()
++		gate, err := f.db.Pool.Begin(ctx)
++		require.NoError(t, err)
++		defer func() { _ = gate.Rollback(ctx) }()
++		var gatePID int
++		require.NoError(t, gate.QueryRow(ctx, `
++			SELECT pg_backend_pid() FROM pg_advisory_xact_lock(hashtext('test_pause_contract_insert'))
++		`).Scan(&gatePID))
++
++		startRequest := func(method, path string, body map[string]any) *httptest.ResponseRecorder {
++			t.Helper()
++			raw, err := json.Marshal(body)
++			require.NoError(t, err)
++			req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
++			req.Header.Set("Content-Type", "application/json")
++			rec := httptest.NewRecorder()
++			requests.Go(func() { router.ServeHTTP(rec, req) })
++			return rec
++		}
++		created := startRequest(http.MethodPost, _contractsPath, body)
++		var writerPID int
++		require.EventuallyWithT(t, func(c *assert.CollectT) {
++			require.NoError(c, f.db.Pool.QueryRow(ctx, `
++				SELECT COALESCE((
++					SELECT pid FROM pg_stat_activity
++					WHERE datname = current_database() AND wait_event = 'advisory'
++					  AND $1 = ANY(pg_blocking_pids(pid))
++				), 0)
++			`, gatePID).Scan(&writerPID))
++			require.NotZero(c, writerPID, "contract POST must reach the before-insert trigger")
++		}, 5*time.Second, 20*time.Millisecond)
++		updated := startRequest(http.MethodPut, _priceTypesPath+"/"+price.String(), map[string]any{
++			"name": "Договорная", "version": 1, "currencyId": usd,
++		})
++		require.EventuallyWithT(t, func(c *assert.CollectT) {
++			var waiting bool
++			require.NoError(c, f.db.Pool.QueryRow(ctx, `
++				SELECT EXISTS (
++					SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
++					  AND query LIKE '%FROM cat_price_types WHERE id = $1 FOR UPDATE%'
++					  AND $1 = ANY(pg_blocking_pids(pid))
++				)
++			`, writerPID).Scan(&waiting))
++			require.True(c, waiting, "currency PUT must wait for contract POST before the extension row is inserted")
++		}, 5*time.Second, 20*time.Millisecond)
++		require.NoError(t, gate.Commit(ctx))
++		requests.Wait()
++		require.Equal(t, 201, created.Code, created.Body.String())
++		var saved map[string]any
++		require.NoError(t, json.Unmarshal(created.Body.Bytes(), &saved))
++		require.Equal(t, price.String(), saved["priceTypeId"])
++		require.Equal(t, &price, f.storedContractPriceType(t, saved["id"].(string)))
++
++		require.Equal(t, 422, updated.Code, updated.Body.String())
++		var response map[string]any
++		require.NoError(t, json.Unmarshal(updated.Body.Bytes(), &response))
++		require.Equal(t, price_type.CodeCurrencyLocked, response["code"])
++	})
++}
++
++func TestContractPriceTypeBlocksDeletion(t *testing.T) {
++	f := newStockFixture(t)
++	router, routes := f.contractPriceRouter(t)
++	meta := routes.Metadata
++	price := f.createPriceType(t, router, "Оптовая", f.currency, false)
++	body := f.contractBody("SALE", contract.TypeSale)
++	body["priceTypeId"] = price
++	created := callDocument(t, router, f.ctx, http.MethodPost, _contractsPath, body, 201)
++	contractID := id.MustParse(created["id"].(string))
++	marked := map[string]any{"marked": true}
++	callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath+"/"+price.String()+"/deletion-mark", marked, 200)
++	deleter := postgres.NewMarkedObjectsRepo(meta, nil)
++	ctx := readaccess.WithService(f.ctx, postgres.NewAuthorizedReadService(meta, nil))
++	target := domain.MarkedObjectRef{EntityName: price_type.Definition.Name, EntityID: price}
++	plan, err := deleter.PlanDeletion(ctx, []domain.MarkedObjectRef{target})
++	require.NoError(t, err)
++	require.Len(t, plan.Items, 1)
++	item := plan.Items[0]
++	require.Equal(t, domain.DeletionBlocked, item.Status)
++	require.Equal(t, domain.BlockLiveReference, item.Reason)
++	require.Len(t, item.References, 1)
++	ref := item.References[0]
++	contractName := contract.Contract{}.EntityDefinition().Name
++	require.Equal(t, contractName, ref.SourceEntityName)
++	require.Equal(t, contractID, ref.SourceID)
++	require.Equal(t, "priceTypeId", ref.SourceField)
++	source, found := meta.Get(ref.SourceEntityName)
++	require.True(t, found)
++	require.Equal(t, "Договор", source.Presentation.Singular)
++
++	callDocument(t, router, f.ctx, http.MethodPost, _contractsPath+"/"+contractID.String()+"/deletion-mark", marked, 200)
++	result, err := deleter.DeleteMarked(ctx, []domain.MarkedObjectRef{
++		{EntityName: contractName, EntityID: contractID}, target,
++	})
++	require.NoError(t, err)
++	require.Equal(t, 2, result.Deleted, result.Items)
++	var contractExists, extensionExists, priceExists bool
++	require.NoError(t, f.db.Pool.QueryRow(ctx, `
++		SELECT EXISTS (SELECT 1 FROM cat_contracts WHERE id = $1),
++		       EXISTS (SELECT 1 FROM cat_contracts__trade WHERE id = $1),
++		       EXISTS (SELECT 1 FROM cat_price_types WHERE id = $2)`, contractID, price).
++		Scan(&contractExists, &extensionExists, &priceExists))
++	require.False(t, contractExists)
++	require.False(t, extensionExists)
++	require.False(t, priceExists)
++}
++
++func TestContractPriceTypeFollowsFieldPolicy(t *testing.T) {
++	f := newStockFixture(t)
++	router, _ := f.contractPriceRouter(t)
++	price := f.createPriceType(t, router, "Оптовая", f.currency, false)
++	other := f.createPriceType(t, router, "Вторая оптовая", f.currency, false)
++	body := f.contractBody("SALE", contract.TypeSale)
++	body["priceTypeId"] = price
++	created := callDocument(t, router, f.ctx, http.MethodPost, _contractsPath, body, 201)
++	contractID := created["id"].(string)
++	path := _contractsPath + "/" + contractID
++	clerk := f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: []string{
++		"catalog:contract:read", "catalog:contract:create", "catalog:contract:update", "catalog:price_type:read",
++	}})
++	denied := &security.FieldPolicy{AllowedFields: []string{"*", "-price_type_id"}}
++	hidden := security.WithFieldPolicies(clerk, map[string]*security.FieldPolicy{
++		"contract:read": denied, "contract:write": denied,
++	})
++	masked := callDocument(t, router, hidden, http.MethodGet, path, nil, 200)
++	require.NotContains(t, masked, "priceTypeId")
++	require.NotContains(t, masked, "priceType")
++	forbidden := f.contractBody("FORBIDDEN", contract.TypeSale)
++	forbidden["priceTypeId"] = price
++	out := callDocument(t, router, hidden, http.MethodPost, _contractsPath, forbidden, 403)
++	require.Equal(t, "price_type_id", out["details"].(map[string]any)["field"])
++	callDocument(t, router, hidden, http.MethodGet, contractPriceFilter(t, "eq", price), nil, 403)
++
++	delete(body, "priceTypeId")
++	body["version"], body["name"] = masked["version"], "Новое имя"
++	saved := callDocument(t, router, hidden, http.MethodPut, path, body, 200)
++	require.Equal(t, body["name"], saved["name"])
++	require.Equal(t, &price, f.storedContractPriceType(t, contractID))
++	body["version"], body["priceTypeId"] = saved["version"], nil
++	saved = callDocument(t, router, hidden, http.MethodPut, path, body, 200)
++	require.Equal(t, &price, f.storedContractPriceType(t, contractID))
++
++	readOnly := security.WithFieldPolicies(clerk, map[string]*security.FieldPolicy{"contract:write": denied})
++	read := callDocument(t, router, readOnly, http.MethodGet, path, nil, 200)
++	require.Equal(t, price.String(), read["priceTypeId"])
++	require.Equal(t, price.String(), read["priceType"].(map[string]any)["id"])
++	body["version"], body["priceTypeId"] = saved["version"], other
++	out = callDocument(t, router, readOnly, http.MethodPut, path, body, 403)
++	require.Equal(t, "price_type_id", out["details"].(map[string]any)["field"])
++	require.Equal(t, &price, f.storedContractPriceType(t, contractID))
++}
++
++func TestContractPriceTypeImport(t *testing.T) {
++	f := newStockFixture(t)
++	router, _ := f.contractPriceRouter(t)
++	price := callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath,
++		map[string]any{"code": "PT-W", "name": "Оптовая", "currencyId": f.currency}, 201)
++	priceID := id.MustParse(price["id"].(string))
++	file := func(rows ...[]any) map[string]any {
++		t.Helper()
++		book := excelize.NewFile()
++		defer func() { require.NoError(t, book.Close()) }()
++		for i, row := range rows {
++			cell, err := excelize.CoordinatesToCellName(1, i+1)
++			require.NoError(t, err)
++			require.NoError(t, book.SetSheetRow("Sheet1", cell, &row))
++		}
++		buf, err := book.WriteToBuffer()
++		require.NoError(t, err)
++		return map[string]any{"fileName": "Договоры.xlsx", "content": base64.StdEncoding.EncodeToString(buf.Bytes())}
++	}
++	headers := []any{"Код", "Наименование", "Контрагент", "Тип", "Валюта", "Вид цен продажи"}
++	mapping := map[string]string{
++		"Код": "code", "Наименование": "name", "Контрагент": "counterpartyId",
++		"Тип": "type", "Валюта": "currencyId", "Вид цен продажи": "priceTypeId",
++	}
++	find := func(code string) (string, string, id.ID) {
++		t.Helper()
++		var contractID, name string
++		var stored id.ID
++		require.NoError(t, f.db.Pool.QueryRow(f.ctx, `
++			SELECT c.id, c.name, ext.price_type_id FROM cat_contracts c
++			JOIN cat_contracts__trade ext USING (id) WHERE c.code = $1`, code).Scan(&contractID, &name, &stored))
++		return contractID, name, stored
++	}
++	book := file(headers, []any{"SALE", "Договор", "SUP-1", "sale", "RUB", "PT-W"})
++	preview := callDocument(t, router, f.ctx, http.MethodPost, _contractsPath+"/import/preview", book, 200)
++	require.Contains(t, preview["columns"], map[string]any{"header": "Вид цен продажи", "field": "priceTypeId"})
++	book["mapping"] = mapping
++	loaded := callDocument(t, router, f.ctx, http.MethodPost, _contractsPath+"/import", book, 200)
++	require.Equal(t, true, loaded["applied"], loaded)
++	require.EqualValues(t, 1, loaded["created"])
++	require.Empty(t, loaded["errors"])
++	contractID, _, stored := find("SALE")
++	require.Equal(t, priceID, stored)
++
++	failed := file(headers,
++		[]any{"SALE", "Это имя откатится", "SUP-1", "sale", "RUB", "PT-W"},
++		[]any{"ANOTHER", "Этот договор откатится", "SUP-1", "sale", "RUB", "PT-W"},
++		[]any{"SUPPLY", "Договор поставки", "SUP-1", "supply", "RUB", "PT-W"},
++	)
++	failed["mapping"], failed["matchByCode"] = mapping, true
++	out := callDocument(t, router, f.ctx, http.MethodPost, _contractsPath+"/import", failed, 200)
++	require.Equal(t, false, out["applied"], out)
++	require.Len(t, out["errors"], 1)
++	rowError := out["errors"].([]any)[0].(map[string]any)
++	require.EqualValues(t, 4, rowError["line"])
++	require.Contains(t, rowError["message"], "Вид цен продажи нельзя указать в договоре с поставщиком")
++	var count int
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `
++		SELECT count(*) FROM cat_contracts WHERE code IN ('ANOTHER', 'SUPPLY')`).Scan(&count))
++	require.Zero(t, count)
++	sameID, name, stored := find("SALE")
++	require.Equal(t, contractID, sameID)
++	require.Equal(t, "Договор", name)
++	require.Equal(t, priceID, stored)
++
++	renamed := file([]any{"Код", "Наименование"}, []any{"SALE", "Переименованный договор"})
++	renamed["mapping"] = map[string]string{"Код": "code", "Наименование": "name"}
++	renamed["matchByCode"] = true
++	loaded = callDocument(t, router, f.ctx, http.MethodPost, _contractsPath+"/import", renamed, 200)
++	require.Equal(t, true, loaded["applied"], loaded)
++	require.EqualValues(t, 1, loaded["updated"])
++	sameID, name, stored = find("SALE")
++	require.Equal(t, contractID, sameID)
++	require.Equal(t, "Переименованный договор", name)
++	require.Equal(t, priceID, stored)
++}
+diff --git a/configurations/trade/content/register.go b/configurations/trade/content/register.go
+index c5d87df6..c7dc73d7 100644
+--- a/configurations/trade/content/register.go
++++ b/configurations/trade/content/register.go
+@@ -3,6 +3,7 @@ package content
+ import (
+ 	"context"
+ 
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/contract_trade"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+@@ -22,16 +23,22 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
++	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/contract_trade_repo"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+ )
+ 
++// ContractExtension adds sales pricing to the platform's contracts.
++var ContractExtension = registry.Extend[contract.Contract, contract_trade.ContractTrade](Name, "Продажи").
++	OnWrite(contract_trade.BeforeWrite(price_type_repo.Reader{}, contract_trade_repo.Reader{}))
++
+ func register(reg *registry.Registry) {
+ 	reg.RegisterCatalog(registry.Catalog[item.Item](registry.Presentation{
+ 		Singular: "Номенклатура", Plural: "Номенклатура", NewLabel: "Новая позиция", Genitive: "позицию номенклатуры",
+@@ -55,6 +62,7 @@ func register(reg *registry.Registry) {
+ 		s.Hooks().OnBeforeCreate(hook)
+ 		s.Hooks().OnBeforeUpdate(hook)
+ 	}))
++	reg.RegisterExtension(ContractExtension)
+ 	reg.RegisterAccumulation(warehouse_stock.Register)
+ 	reg.RegisterAccumulation(stock.Register)
+ 	reg.RegisterAccumulation(supplier_settlements.Register)
+@@ -68,9 +76,14 @@ func register(reg *registry.Registry) {
+ 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
+ 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
+ 	}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
++		// Settlement validation locks the contract before ApplyContractPriceType
++		// reads its extension. BeforeSave then checks the price type and fills lines.
+ 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
+ 		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes)
+ 		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *customer_order.CustomerOrder) error {
++			if err := customer_order.ApplyContractPriceType(ctx, contract_trade_repo.Reader{}, doc, stored == nil); err != nil {
++				return err
++			}
+ 			if stored == nil {
+ 				return hook(ctx, doc, true, nil)
+ 			}
+diff --git a/configurations/trade/domain/catalogs/contract_trade/model.go b/configurations/trade/domain/catalogs/contract_trade/model.go
+new file mode 100644
+index 00000000..6df32a01
+--- /dev/null
++++ b/configurations/trade/domain/catalogs/contract_trade/model.go
+@@ -0,0 +1,67 @@
++// Package contract_trade is the trade base's extension of the platform's
++// contracts (cat_contracts__trade): the sales price type that a new customer
++// order under the contract takes before the main price type.
++package contract_trade
++
++import (
++	"context"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++)
++
++// CodePriceTypeForSupply: a supplier contract has no sales price type.
++const CodePriceTypeForSupply = "TRADE_CONTRACT_PRICE_TYPE_FOR_SUPPLY"
++
++// ContractTrade is the base's fields of a contract.
++type ContractTrade struct {
++	PriceTypeID *id.ID `db:"price_type_id" json:"priceTypeId,omitempty" meta:"label:Вид цен продажи,ref:price_type"`
++}
++
++// Validate rejects a zero price type ID; an empty field is allowed.
++func (e *ContractTrade) Validate(_ context.Context) error {
++	if e.PriceTypeID != nil && id.IsNil(*e.PriceTypeID) {
++		return apperror.NewValidation("Выберите вид цен продажи или оставьте поле пустым").WithDetail("field", "price_type_id")
++	}
++	return nil
++}
++
++// Reader reads the saved sales price type of a contract, if any.
++type Reader interface {
++	ContractPriceType(ctx context.Context, contractID id.ID) (*id.ID, error)
++}
++
++// BeforeWrite is the extension's write hook: only a sales or other contract
++// takes a price type, which must exist, be unmarked unless the contract
++// already had it, and be in the contract's currency if the contract has one.
++// Get holds a shared lock on the price type until the contract commits, so
++// its currency cannot change in between.
++func BeforeWrite(priceTypes price_type.Reader, contracts Reader) func(context.Context, *contract.Contract, *ContractTrade) error {
++	return func(ctx context.Context, item *contract.Contract, ext *ContractTrade) error {
++		if ext.PriceTypeID == nil {
++			return nil
++		}
++		if item.Type == contract.TypeSupply {
++			return apperror.NewBusinessRule(CodePriceTypeForSupply, "Вид цен продажи нельзя указать в договоре с поставщиком")
++		}
++		info, err := priceTypes.Get(ctx, *ext.PriceTypeID)
++		if err != nil {
++			return err
++		}
++		if info.DeletionMark {
++			stored, err := contracts.ContractPriceType(ctx, item.ID)
++			if err != nil {
++				return err
++			}
++			if stored == nil || *stored != *ext.PriceTypeID {
++				return apperror.NewBusinessRule(price_type.CodeInvalid, "Выберите действующий вид цен")
++			}
++		}
++		if item.CurrencyID != nil && *item.CurrencyID != info.CurrencyID {
++			return apperror.NewBusinessRule(price_type.CodeCurrencyMismatch, "Валюта вида цен не совпадает с валютой договора")
++		}
++		return nil
++	}
++}
+diff --git a/configurations/trade/domain/catalogs/contract_trade/model_test.go b/configurations/trade/domain/catalogs/contract_trade/model_test.go
+new file mode 100644
+index 00000000..3ce7b626
+--- /dev/null
++++ b/configurations/trade/domain/catalogs/contract_trade/model_test.go
+@@ -0,0 +1,104 @@
++package contract_trade
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++)
++
++type priceTypesStub struct {
++	price_type.Reader
++	info price_type.Info
++	err  error
++	ids  []id.ID
++}
++
++func (s *priceTypesStub) Get(_ context.Context, priceTypeID id.ID) (price_type.Info, error) {
++	s.ids = append(s.ids, priceTypeID)
++	return s.info, s.err
++}
++
++type contractsStub struct {
++	stored *id.ID
++	err    error
++	ids    []id.ID
++}
++
++func (s *contractsStub) ContractPriceType(_ context.Context, contractID id.ID) (*id.ID, error) {
++	s.ids = append(s.ids, contractID)
++	return s.stored, s.err
++}
++
++func TestBeforeWrite(t *testing.T) {
++	priceID, currencyID, contractID := id.New(), id.New(), id.New()
++	priceLookup := []id.ID{priceID}
++	contractLookup := []id.ID{contractID}
++	readErr := errors.New("read contract price type")
++	tests := []struct {
++		name                string
++		giveType            contract.ContractType
++		givePrice, giveCurr *id.ID
++		giveMarked          bool
++		giveStored          *id.ID
++		givePriceErr        error
++		giveContractErr     error
++		wantPriceReads      []id.ID
++		wantContractReads   []id.ID
++		wantCode            string
++		wantErr             error
++	}{
++		{name: "empty", giveType: contract.TypeSupply},
++		{name: "supply", giveType: contract.TypeSupply, givePrice: &priceID, wantCode: CodePriceTypeForSupply},
++		{name: "sale", giveType: contract.TypeSale, givePrice: &priceID, giveCurr: &currencyID, wantPriceReads: priceLookup},
++		{name: "other", giveType: contract.TypeOther, givePrice: &priceID, giveCurr: &currencyID, wantPriceReads: priceLookup},
++		{name: "unknown", giveType: contract.TypeSale, givePrice: &priceID, wantPriceReads: priceLookup,
++			givePriceErr: apperror.NewBusinessRule(price_type.CodeUnknown, "Вид цен не найден"), wantCode: price_type.CodeUnknown},
++		{name: "marked_new", giveType: contract.TypeSale, givePrice: &priceID, giveMarked: true,
++			wantPriceReads: priceLookup, wantContractReads: contractLookup, wantCode: price_type.CodeInvalid},
++		{name: "marked_changed", giveType: contract.TypeSale, givePrice: &priceID, giveMarked: true, giveStored: new(id.New()),
++			wantPriceReads: priceLookup, wantContractReads: contractLookup, wantCode: price_type.CodeInvalid},
++		{name: "marked_unchanged", giveType: contract.TypeSale, givePrice: &priceID, giveMarked: true, giveStored: &priceID,
++			wantPriceReads: priceLookup, wantContractReads: contractLookup},
++		{name: "stored_read_error", giveType: contract.TypeSale, givePrice: &priceID, giveMarked: true, giveContractErr: readErr,
++			wantPriceReads: priceLookup, wantContractReads: contractLookup, wantErr: readErr},
++		{name: "currency_mismatch", giveType: contract.TypeSale, givePrice: &priceID, giveCurr: new(id.New()),
++			wantPriceReads: priceLookup, wantCode: price_type.CodeCurrencyMismatch},
++		{name: "no_contract_currency", giveType: contract.TypeSale, givePrice: &priceID, wantPriceReads: priceLookup},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			item := &contract.Contract{Type: tt.giveType, CurrencyID: tt.giveCurr}
++			item.ID = contractID
++			prices := &priceTypesStub{info: price_type.Info{ID: priceID, CurrencyID: currencyID, DeletionMark: tt.giveMarked}, err: tt.givePriceErr}
++			contracts := &contractsStub{stored: tt.giveStored, err: tt.giveContractErr}
++			err := BeforeWrite(prices, contracts)(t.Context(), item, &ContractTrade{PriceTypeID: tt.givePrice})
++			if tt.wantCode != "" {
++				appErr, ok := apperror.AsAppError(err)
++				require.True(t, ok)
++				require.Equal(t, tt.wantCode, appErr.Code)
++				require.Equal(t, 422, appErr.HTTPStatus)
++			} else {
++				require.ErrorIs(t, err, tt.wantErr)
++			}
++			require.Equal(t, tt.wantPriceReads, prices.ids)
++			require.Equal(t, tt.wantContractReads, contracts.ids)
++		})
++	}
++}
++
++func TestValidate(t *testing.T) {
++	require.NoError(t, (&ContractTrade{}).Validate(t.Context()))
++	require.NoError(t, (&ContractTrade{PriceTypeID: new(id.New())}).Validate(t.Context()))
++	err := (&ContractTrade{PriceTypeID: new(id.Nil())}).Validate(t.Context())
++	appErr, ok := apperror.AsAppError(err)
++	require.True(t, ok)
++	require.Equal(t, 400, appErr.HTTPStatus)
++	require.Equal(t, "price_type_id", appErr.Details["field"])
++}
+diff --git a/configurations/trade/domain/catalogs/price_type/model.go b/configurations/trade/domain/catalogs/price_type/model.go
+index 73847cd2..c1724523 100644
+--- a/configurations/trade/domain/catalogs/price_type/model.go
++++ b/configurations/trade/domain/catalogs/price_type/model.go
+@@ -1,7 +1,7 @@
+ // Package price_type is the catalog of price types (Виды цен): retail,
+ // wholesale and other price lists, each in one currency. One active price
+ // type per currency is the main one that a new customer order takes. The
+-// currency of a price type that prices or orders already use cannot change.
++// currency of a price type that prices, orders or contracts use cannot change.
+ package price_type
+ 
+ import (
+@@ -89,7 +89,7 @@ func BeforeSave(reader Reader) func(context.Context, *PriceType) error {
+ 				return err
+ 			}
+ 			if used {
+-				return apperror.NewBusinessRule(CodeCurrencyLocked, "Валюту вида цен нельзя изменить: по нему уже есть цены или заказы. Заведите новый вид цен")
++				return apperror.NewBusinessRule(CodeCurrencyLocked, "Валюту вида цен нельзя изменить: по нему уже есть цены, заказы или договоры. Заведите новый вид цен")
+ 			}
+ 		}
+ 		if priceType.IsMain {
+diff --git a/configurations/trade/domain/documents/customer_order/model_test.go b/configurations/trade/domain/documents/customer_order/model_test.go
+index 16b7ab57..820becd6 100644
+--- a/configurations/trade/domain/documents/customer_order/model_test.go
++++ b/configurations/trade/domain/documents/customer_order/model_test.go
+@@ -2,6 +2,7 @@ package customer_order
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/require"
+@@ -53,6 +54,47 @@ func TestEffectivePayerID(t *testing.T) {
+ 	}
+ }
+ 
++type orderContractPrices struct {
++	priceType *id.ID
++	err       error
++	ids       []id.ID
++}
++
++func (r *orderContractPrices) ContractPriceType(_ context.Context, contractID id.ID) (*id.ID, error) {
++	r.ids = append(r.ids, contractID)
++	return r.priceType, r.err
++}
++
++func TestApplyContractPriceType(t *testing.T) {
++	contractID, assigned, explicit := id.New(), id.New(), id.New()
++	readErr := errors.New("read contract price type")
++	lookup := []id.ID{contractID}
++	tests := []struct {
++		name                            string
++		giveContract, givePrice, stored *id.ID
++		giveCreating                    bool
++		giveErr                         error
++		want                            *id.ID
++		wantReads                       []id.ID
++	}{
++		{name: "from_contract", giveCreating: true, giveContract: &contractID, stored: &assigned, want: &assigned, wantReads: lookup},
++		{name: "contract_without_price", giveCreating: true, giveContract: &contractID, wantReads: lookup},
++		{name: "no_contract", giveCreating: true},
++		{name: "explicit", giveCreating: true, giveContract: &contractID, givePrice: &explicit, stored: &assigned, want: &explicit},
++		{name: "update", giveContract: &contractID, stored: &assigned},
++		{name: "port_error", giveCreating: true, giveContract: &contractID, giveErr: readErr, wantReads: lookup},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			order := &CustomerOrder{ContractID: tt.giveContract, PriceTypeID: tt.givePrice}
++			reader := &orderContractPrices{priceType: tt.stored, err: tt.giveErr}
++			require.ErrorIs(t, ApplyContractPriceType(t.Context(), reader, order, tt.giveCreating), tt.giveErr)
++			require.Equal(t, tt.want, order.PriceTypeID)
++			require.Equal(t, tt.wantReads, reader.ids)
++		})
++	}
++}
++
+ type orderPriceTypes struct {
+ 	price_type.Reader
+ 	main       price_type.Info
+diff --git a/configurations/trade/domain/documents/customer_order/state.go b/configurations/trade/domain/documents/customer_order/state.go
+index 7e7f9d7e..e322c0b9 100644
+--- a/configurations/trade/domain/documents/customer_order/state.go
++++ b/configurations/trade/domain/documents/customer_order/state.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"time"
+ 
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/contract_trade"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
+@@ -41,6 +42,19 @@ func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader) fun
+ 	}
+ }
+ 
++// ApplyContractPriceType fills the price type of a new order from its contract.
++func ApplyContractPriceType(ctx context.Context, contracts contract_trade.Reader, order *CustomerOrder, creating bool) error {
++	if !creating || order.PriceTypeID != nil || order.ContractID == nil {
++		return nil
++	}
++	priceTypeID, err := contracts.ContractPriceType(ctx, *order.ContractID)
++	if err != nil {
++		return err
++	}
++	order.PriceTypeID = priceTypeID
++	return nil
++}
++
+ // ApplyPriceType defaults a new order and checks its selected price type.
+ // An existing order can keep a marked price type it already references.
+ func ApplyPriceType(ctx context.Context, priceTypes price_type.Reader, order *CustomerOrder, creating bool, previousPriceType *id.ID) error {
+diff --git a/configurations/trade/infrastructure/storage/postgres/contract_trade_repo/repo.go b/configurations/trade/infrastructure/storage/postgres/contract_trade_repo/repo.go
+new file mode 100644
+index 00000000..ea37c3f6
+--- /dev/null
++++ b/configurations/trade/infrastructure/storage/postgres/contract_trade_repo/repo.go
+@@ -0,0 +1,32 @@
++// Package contract_trade_repo reads the trade extension of platform contracts.
++package contract_trade_repo
++
++import (
++	"context"
++	"errors"
++	"fmt"
++
++	"github.com/jackc/pgx/v5"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/contract_trade"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++)
++
++// Reader implements contract_trade.Reader over cat_contracts__trade.
++type Reader struct{}
++
++var _ contract_trade.Reader = Reader{}
++
++func (Reader) ContractPriceType(ctx context.Context, contractID id.ID) (*id.ID, error) {
++	var priceTypeID *id.ID
++	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
++		SELECT price_type_id FROM cat_contracts__trade WHERE id = $1`, contractID).Scan(&priceTypeID)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return nil, nil
++	}
++	if err != nil {
++		return nil, fmt.Errorf("read contract price type: %w", err)
++	}
++	return priceTypeID, nil
++}
+diff --git a/configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go b/configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go
+index 0d41de2e..bb45791d 100644
+--- a/configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go
++++ b/configurations/trade/infrastructure/storage/postgres/price_type_repo/repo.go
+@@ -63,6 +63,7 @@ func (Reader) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {
+ 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
+ 		SELECT EXISTS (SELECT 1 FROM doc_price_settings WHERE price_type_id = $1)
+ 		    OR EXISTS (SELECT 1 FROM doc_customer_orders WHERE price_type_id = $1)
++		    OR EXISTS (SELECT 1 FROM cat_contracts__trade WHERE price_type_id = $1)
+ 		    OR EXISTS (SELECT 1 FROM reg_item_prices WHERE price_type_id = $1)`, priceTypeID).Scan(&used)
+ 	if err != nil {
+ 		return false, fmt.Errorf("check price type references: %w", err)
+diff --git a/db/configuration/trade/00001_trade_catalogs.sql b/db/configuration/trade/00001_trade_catalogs.sql
+index 81033495..a46b38f6 100644
+--- a/db/configuration/trade/00001_trade_catalogs.sql
++++ b/db/configuration/trade/00001_trade_catalogs.sql
+@@ -125,6 +125,13 @@ CREATE TRIGGER trg_cat_price_types_clear_main BEFORE UPDATE OF deletion_mark ON
+ CREATE TRIGGER trg_cat_price_types_txid BEFORE UPDATE ON cat_price_types FOR EACH ROW EXECUTE FUNCTION update_txid_column();
+ CREATE TRIGGER trg_cat_price_types_soft_delete BEFORE UPDATE OF deletion_mark ON cat_price_types FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
+ CREATE TRIGGER trg_cat_price_types_updated_at BEFORE UPDATE ON cat_price_types FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
++
++CREATE TABLE cat_contracts__trade (
++ id UUID PRIMARY KEY REFERENCES cat_contracts(id) ON DELETE CASCADE,
++ price_type_id UUID REFERENCES cat_price_types(id)
++);
++CREATE INDEX idx_cat_contracts__trade_price_type ON cat_contracts__trade (price_type_id)
++ WHERE price_type_id IS NOT NULL;
+ -- +goose StatementEnd
+ 
+ -- Tenant migration derives catalog permissions from the registered entities
+@@ -133,6 +140,7 @@ CREATE TRIGGER trg_cat_price_types_updated_at BEFORE UPDATE ON cat_price_types F
+ -- +goose Down
+ -- +goose StatementBegin
+ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
++DROP TABLE cat_contracts__trade;
+ DROP TABLE cat_price_types;
+ DROP FUNCTION trade_price_type_clear_main_on_mark();
+ DROP TABLE cat_customer_order_states;
+diff --git a/docs/automotive/architecture.md b/docs/automotive/architecture.md
+index f5bb0db8..dbd2a135 100644
+--- a/docs/automotive/architecture.md
++++ b/docs/automotive/architecture.md
+@@ -58,7 +58,7 @@ configurations/automotive/
+ |---|---|---|
+ | `Номенклатура` (товар / услуга / работа, `НормаВремени`, `Артикул`) | `item`: товар, артикул, производитель (строка), единица | Тип номенклатуры (товар, услуга, работа), норма времени по умолчанию |
+ | `Контрагенты`, `ДоговорыКонтрагентов`, `Организации` | Есть в платформе (`platformcontent`) | Сегменты и роли контрагентов — в базе. Надстройке нужно расширять и платформенные справочники (раздел 6) |
+-| `ВидыЦен`, `ЦеновыеГруппы`, `УстановкаЦенНоменклатуры` | Виды цен, установка цен и регистр цен по видам | Вид цен по договору, ценовые группы, **точка замены «расчёт цены строки»** |
++| `ВидыЦен`, `ЦеновыеГруппы`, `УстановкаЦенНоменклатуры` | Виды цен, установка цен и регистр цен по видам, вид цен по договору | Ценовые группы, **точка замены «расчёт цены строки»** |
+ | `Ячейки`, измерение `Ячейка` в запасах, `ПеремещениеПоЯчейкам` | Нет | Ячейки под функциональной опцией, измерение ячейки в запасах |
+ | `ЗаказПоставщику`, `РН.РазмещениеЗаказов`, `РН.ПотребностьВЗапасах`, `РН.ЗаказыПоставщикам` | Нет (есть приход под заказ покупателя) | Заказ поставщику с размещением потребности |
+ | `ЗаказПокупателя` с видом операции `ЗаказНаряд`: работы, материалы, исполнители с КТУ; `ВидыЗаказНарядов`, `СостоянияЗаказНарядов` | Есть заказ покупателя на товары | Отдельный документ «Заказ-наряд» с работами, материалами и исполнителями, своей статусной моделью и состояниями |
+@@ -191,7 +191,7 @@ configurations/automotive/
+    - Затем функциональные опции, подчинённые справочники, массовая загрузка регистров сведений.
+ 2. **База `trade` — MVP «Торговли и сервиса»:**
+    - тип номенклатуры и норма времени;
+-   - виды цен — сделано (срез 015). Вид цен по договору — следующий срез;
++   - виды цен — сделано (срез 015). Вид цен по договору — сделано (срез 016);
+    - ячейки под опцией;
+    - заказ поставщику и размещение потребности;
+    - взаиморасчёты по накладным — сделано (срез 004). Банк, касса и оплаты — следующий срез;
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index f9e70614..fc7202eb 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
++## 5.2.0 — 2026-12-07
++
++- `catalogs/contract` предоставляет модель `Contract`, тип `ContractType` и значения `TypeSupply`, `TypeSale`, `TypeOther` для расширения договоров платформы. `trade` объявляет SDK 5.2.0.
++- `sdktest.NewRouter` (только для тестов, тег `integration`) собирает роутер платформы с тестовыми заглушками и передаёт `RouteContext` модулям маршрутов. Тест конфигурации получает из него реестр метаданных с полями расширений, например для «Найти ссылки» и удаления помеченных.
++- Хранилище поддерживает несколько расширений одного справочника или шапки документа. Фильтры и поиск списка учитывают колонки всех зарегистрированных расширений.
++
+ ## 5.1.0 — 2026-12-06
+ 
+ - `types.PaletteChoice` и `types.PaletteChoices()` — палитра интерфейса в порядке выбора. Функция возвращает копию: конфигурация сверяет с ней свои CHECK-ограничения цвета, не меняя палитру платформы.
+diff --git a/docs/sdk/README.md b/docs/sdk/README.md
+index f76d1e0b..c2bb4a24 100644
+--- a/docs/sdk/README.md
++++ b/docs/sdk/README.md
+@@ -20,7 +20,7 @@
+ | `pkg/sdk/registers` | хранение движений в PostgreSQL: `AccumulationStore` декларативных регистров, `BaseAccumulationRepo` для написанных вручную |
+ | `pkg/sdk/configuration` | контракт `Configuration` и части процессов: `Server`, `Worker`, `SeedEnv`, маршруты outbox, компоненты, очистки |
+ | `pkg/sdk/integrations`, `contracts` | каталог интеграций, потребители пулов, HTTP-контракты собственных маршрутов |
+-| `pkg/sdk/sdktest` | только для тестов. `Check` — контрактная проверка конфигурации; фикстуры своей базы: `Migrate`, `OpenPool`, `NewTxManager`, `WithPool`; с тегом `integration`: `NewTenant` — свежий тенант с её миграциями, `NewTenantWithMigrations` — то же для тестов внутри пакетов конфигурации, `NewExchangeRateDatabase` — пустая база в тестовом кластере (`METAPUS_TEST_ADMIN_DSN`) |
++| `pkg/sdk/sdktest` | только для тестов. `Check` — контрактная проверка конфигурации; фикстуры своей базы: `Migrate`, `OpenPool`, `NewTxManager`, `WithPool`; с тегом `integration`: `NewTenant` — свежий тенант с её миграциями, `NewTenantWithMigrations` — то же для тестов внутри пакетов конфигурации, `NewExchangeRateDatabase` — пустая база в тестовом кластере (`METAPUS_TEST_ADMIN_DSN`), `NewRouter` — роутер платформы с тестовыми заглушками, через `RouteModule` отдаёт реестр метаданных с полями расширений |
+ 
+ ### Расширенный слой
+ 
+@@ -31,6 +31,7 @@
+ | Ядро запроса | `appctx`, `tenant`, `tx`, `tenantdb`, `json`, `logger`, `secretbox`, `numerator`, `workerjob` | `core/context`, `core/tenant`, `core/tx`, `infrastructure/tenantdb`, `core/json`, `pkg/logger`, `infrastructure/secretbox`, `core/numerator`, `core/workerjob` |
+ | Безопасность | `security`, `security_profile`, `readaccess`, `readpolicy` | политики RLS, CEL и полей, авторизованное чтение |
+ | Сервисы | `domain`, `audit`, `cursor`, `filter`, `eventlog`, `notifications`, `settings`, `command` | базовые сервисы справочников и документов, хуки, удаление, ссылки, события, outbox, идемпотентные команды |
++| Справочники | `catalogs/contract` | модель и типы договоров контрагентов (`domain/catalogs/contract`) |
+ | Регистры и отчёты | `registers/exchange_rate`, `reports/schema`, `reports/contract`, `reports/compiler`, `printing`, `printing/render` | регистр курсов, наборы данных отчётов, печатные формы |
+ | Интеграции | `integrations`, `integrations/transport`, `integrations/profiles`, `integrations/providerpolicy`, `integrations/integrationapp`, `urlsafe` | аккаунты, пулы и провайдеры, транспорт, профили, допуск вызовов, проверка публичных URL |
+ | HTTP | `http/v1`, `http/handlers`, `http/middleware`, `http/dto`, `http/httpvalue`, `http/jsoncodec`, `contracts` | регистрация маршрутов, базовые обработчики, middleware прав, step-up и идемпотентности, контракты |
+diff --git a/docs/systems/configuration-layers.md b/docs/systems/configuration-layers.md
+index 6cac3761..bfb5c287 100644
+--- a/docs/systems/configuration-layers.md
++++ b/docs/systems/configuration-layers.md
+@@ -93,7 +93,7 @@ func (automotive) Register(reg *registry.Registry) { reg.RegisterExtension(ItemE
+ - Вычисляемые реквизиты (`meta:"readOnly:true"`) заполняет хук `OnWrite` надстройки — в транзакции записи, после `Validate` расширения.
+ - HTTP-контракты: `<Справочник><Надстройка>Request` и `Response` лежат во фронтенд-файлах надстройки, её таблица маршрутов помечает их `extends: true`. `registerHTTPRoutes` вливает их в маршруты базы, и форма базы отправляет и проверяет поля надстройки.
+ 
+-Справочники платформы расширяются тем же механизмом. Контрагенты тоже объявлены `Catalog`, но со своим сервисом; расширение оборачивает репозиторий сервиса (`CatalogService.WrapRepository`). Это проверяет интеграционный тест [`cmd/scaffold/extension_integration_test.go`](../../cmd/scaffold/extension_integration_test.go).
++Базовая конфигурация может добавлять реквизиты к справочникам платформы. Например, `trade` хранит вид цен продажи договора в `cat_contracts__trade`. Один справочник может иметь несколько расширений разных слоёв со своими таблицами и непересекающимися именами полей. Для контрагентов, которые используют свой сервис, расширение оборачивает его репозиторий (`CatalogService.WrapRepository`). Интеграционные тесты проверяют регистрацию, хранение и фильтрацию [на примере контрагентов](../../cmd/scaffold/extension_integration_test.go).
+ 
+ **Реквизиты шапки документа (срез 2).** Объявление то же — `registry.Extend` к модели документа, объявленного `registry.Document`:
+ 
+diff --git a/docs/trade/README.md b/docs/trade/README.md
+index 31896d59..d0597023 100644
+--- a/docs/trade/README.md
++++ b/docs/trade/README.md
+@@ -47,8 +47,9 @@
+   Смены статуса ограничены [статусной моделью](../systems/document-statuses.md) заказа: открытый заказ уходит в работу и обратно, открытый или рабочий выполняется или отменяется, а возобновить закрытый может только владелец права «Заказы покупателей: возобновление закрытого заказа» (`document:customer_order:reopen`). Каждая смена статуса попадает в историю статусов документа.
+ 
+   Перед каждой записью заказа обработчик `ApplyState` (статус состояния читает порт `order_state.Statuses`, его реализация — [`order_state_repo`](../../configurations/trade/infrastructure/storage/postgres/order_state_repo/statuses.go)) берёт статус состояния и для закрытого заказа считает «Отменено» и «Снято с резерва» по регистрам, так чтобы после проведения заказ ничего не ждал и ничего не держал в резерве. Проведение остаётся функцией документа. Повторное открытие обнуляет оба поля и возвращает резерв, если свободного остатка хватает. Отгрузить по закрытому заказу или отменить проведение отгруженного нельзя: это не даст контроль «Заказов покупателей».
+-- При создании заказа с пустым полем «Вид цен» подставляется основной вид цен в валюте заказа, если он задан. При изменении заказа поле можно очистить. Строки без цены получают цену выбранного вида на дату заказа и сумму по ней. Смена состояния записывается в «Историю состояний заказов» с автором.
+-- В каждой валюте может быть один активный основной вид цен. Назначение нового основного снимает признак с прежнего, а пометка вида цен на удаление снимает его собственный признак. Пока на вид цен ссылаются заказ, установка цен или запись регистра, валюту вида цен изменить нельзя. В установке цен пользователь указывает вид цен и его валюту.
++- В договорах продажи и прочих договорах поле «Вид цен продажи» задаёт прайс покупателя. Поле хранится в расширении `cat_contracts__trade`. Если у договора задана валюта, она должна совпадать с валютой вида цен.
++- При создании заказа с пустым полем «Вид цен» подставляется вид цен договора. Если у договора своего вида цен нет или договор не указан, подставляется основной в валюте заказа, если он задан. Помеченный вид цен договора или несовпадение с валютой заказа останавливает создание. Пользователь может выбрать действующий вид цен в заказе или исправить договор. При изменении заказа поле можно очистить. Строки без цены получают цену выбранного вида на дату заказа и сумму по ней. Смена состояния записывается в «Историю состояний заказов» с автором.
++- В каждой валюте может быть один активный основной вид цен. Назначение нового основного снимает признак с прежнего, а пометка вида цен на удаление снимает его собственный признак. Пока на вид цен ссылаются договор, заказ, установка цен или запись регистра, валюту вида цен изменить нельзя. В установке цен пользователь указывает вид цен и его валюту.
+ - Ввод на основании заказа ([`goods_issue/basis.go`](../../configurations/trade/domain/documents/goods_issue/basis.go), [`goods_receipt/basis.go`](../../configurations/trade/domain/documents/goods_receipt/basis.go)):
+   - **Расходная накладная** — покупатель, склад, валюта, организация, плательщик и договор заказа. В строках то, что заказ ещё ждёт к отгрузке («Заказы покупателей»), «Из резерва» — сколько из этого зарезервировано («Запасы»), сумма — пропорционально количеству. Полностью отгруженный или не проведённый заказ накладную не даёт.
+   - **Приходная накладная под заказ** — склад, валюта и организация заказа. В строках то, что заказ ждёт сверх резерва, каждая строка под заказом, поэтому приход сразу встаёт в резерв. Поставщика, его договор и закупочные цены заполняет пользователь.
+@@ -89,7 +90,7 @@
+ 
+ Миграции лежат в [`db/configuration/trade/`](../../db/configuration/trade), их история — `goose_db_version_trade`. Свои страницы фронтенду не нужны: справочники и документы показываются универсальными списками и формами платформы. `frontend/configuration/trade` регистрирует только контракты и навигацию.
+ 
+-Версия конфигурации для надстроек — `content.Version` (сейчас 3.0.0). В 3.0.0 изменились сигнатура `customer_order.BeforeSave` и ключ регистра `item_prices`, а вид цен стал обязательным полем установки цен. Пакеты `configurations/trade/domain` — её публичный API для надстроек. Добавления поднимают минорную версию, несовместимые изменения — мажорную.
++Версия конфигурации для надстроек — `content.Version` (сейчас 3.1.0). В 3.1.0 добавились `contract_trade` и `customer_order.ApplyContractPriceType`. В 3.0.0 изменились сигнатура `customer_order.BeforeSave` и ключ регистра `item_prices`, а вид цен стал обязательным полем установки цен. Пакеты `configurations/trade/domain` — её публичный API для надстроек. Добавления поднимают минорную версию, несовместимые изменения — мажорную.
+ 
+ Интеграционные тесты [`stock_integration_test.go`](../../configurations/trade/content/stock_integration_test.go) создают тенанта с миграциями конфигурации и проверяют проведение, перепроведение и отмену, контроль остатков при продаже, сценарий заказа с резервом и приходом под заказ, заполнение документов на основании заказа, а также что в базе нет крипто-таблиц.
+ 
+@@ -126,4 +127,4 @@ var Register = accumulation.New[Movement](accumulation.Definition{
+ 
+ Ручной код регистра (сервис, visitor, recorder, репозиторий, две plpgsql-функции, модуль проведения) удалён. Новый регистр — это структура движения, переменная, строка регистрации и миграция таблиц.
+ 
+-Что ещё не входит: вид цен по договору (срез 016), расчётные виды цен, пересчёт цен по курсу, экран истории состояний на форме заказа, запрет переходов между состояниями (любое состояние можно выбрать из любого), «Потребность в запасах» и заказы поставщикам, суммовой учёт и себестоимость в «Запасах», отчёт по остаткам. Регистр, который проводит воркер, пока подключается к движку воркера вручную (`accumulation.Install`).
++Что ещё не входит: расчётные виды цен, пересчёт цен по курсу, экран истории состояний на форме заказа, запрет переходов между состояниями (любое состояние можно выбрать из любого), «Потребность в запасах» и заказы поставщикам, суммовой учёт и себестоимость в «Запасах», отчёт по остаткам. Регистр, который проводит воркер, пока подключается к движку воркера вручную (`accumulation.Install`).
+diff --git a/frontend/configuration/trade/lib/generated/http-contract-routes.ts b/frontend/configuration/trade/lib/generated/http-contract-routes.ts
+index 0f36a8f2..613bdebf 100644
+--- a/frontend/configuration/trade/lib/generated/http-contract-routes.ts
++++ b/frontend/configuration/trade/lib/generated/http-contract-routes.ts
+@@ -113,4 +113,7 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/document/month-closing/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/document/month-closing/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], requestParts: { "filter": ["field", "fieldType", "operator", "value"] }, response: Platform.BatchActionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/document/month-closing/:id/sequence", request: null, requestFields: null, response: Platform.SequenceStateResponseSchema, optionalRequest: false },
++  { scope: "api", method: "GET", path: "/catalog/contracts/:id", request: null, requestFields: null, response: Wire.ContractTradeResponseSchema, optionalRequest: false, extends: true },
++  { scope: "api", method: "POST", path: "/catalog/contracts", request: Wire.ContractTradeRequestSchema, requestFields: ["priceTypeId"], response: Wire.ContractTradeResponseSchema, optionalRequest: false, extends: true },
++  { scope: "api", method: "PUT", path: "/catalog/contracts/:id", request: Wire.ContractTradeRequestSchema, requestFields: ["priceTypeId"], response: Wire.ContractTradeResponseSchema, optionalRequest: false, extends: true },
+ ] as const satisfies readonly HTTPRouteContract[]
+diff --git a/frontend/configuration/trade/lib/generated/http-contract-schemas.ts b/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
+index 0fbed97c..94fbd1cd 100644
+--- a/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
++++ b/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
+@@ -7,6 +7,15 @@ import { quantityInputSchema } from "@/lib/quantity"
+ import type * as Wire from "@/configuration/trade/types/generated/http-contracts"
+ import * as Platform from "@/lib/generated/http-contract-schemas"
+ 
++export const ContractTradeRequestSchema: z.ZodType<Wire.ContractTradeRequest> = z.lazy(() => z.strictObject({
++  "priceTypeId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
++}))
++
++export const ContractTradeResponseSchema: z.ZodType<Wire.ContractTradeResponse> = z.lazy(() => z.object({
++  "priceType": Platform.PostgresRefDisplaySchema.optional(),
++  "priceTypeId": z.string().optional(),
++}))
++
+ export const CreateCustomerOrderRequestSchema: z.ZodType<Wire.CreateCustomerOrderRequest> = z.lazy(() => z.strictObject({
+   "number": z.string().optional(),
+   "date": z.string(),
+diff --git a/frontend/configuration/trade/types/generated/http-contracts.ts b/frontend/configuration/trade/types/generated/http-contracts.ts
+index 81514a59..a057e2cf 100644
+--- a/frontend/configuration/trade/types/generated/http-contracts.ts
++++ b/frontend/configuration/trade/types/generated/http-contracts.ts
+@@ -4,6 +4,15 @@ import type { JsonValue } from "@/lib/json-value"
+ import type { MinorUnits } from "@/lib/money"
+ import type * as Platform from "@/types/generated/http-contracts"
+ 
++export type ContractTradeRequest = {
++  "priceTypeId"?: string | null
++}
++
++export type ContractTradeResponse = {
++  "priceType"?: Platform.PostgresRefDisplay
++  "priceTypeId"?: string
++}
++
+ export type CreateCustomerOrderRequest = {
+   "number"?: string
+   "date": string
+diff --git a/frontend/tests/unit/route-extensions.spec.ts b/frontend/tests/unit/route-extensions.spec.ts
+index 93d8d193..4eafdbf1 100644
+--- a/frontend/tests/unit/route-extensions.spec.ts
++++ b/frontend/tests/unit/route-extensions.spec.ts
+@@ -38,6 +38,27 @@ test("the response carries the add-on's fields", () => {
+   expect(() => read.response!.parse(item)).toThrow()
+ })
+ 
++test("trade adds the sales price type to the platform's contract routes", () => {
++  registerHTTPRoutes(tradeRoutes)
++  const uuid = "0196ccfb-e149-7be6-90f3-b3f50e5c97d0"
++  const path = "/catalog/contracts"
++  const draft = { name: "Договор", counterpartyId: uuid, type: "sale" }
++  for (const [method, target, request] of [
++    ["POST", path, draft],
++    ["PUT", path + "/" + uuid, { ...draft, version: 1 }],
++  ] as const) {
++    const contract = findHTTPContract("api", method, target)!
++    expect(projectFormRequest(method, target, request)).not.toHaveProperty("priceTypeId")
++    expect(() => validateHTTPBody(contract, JSON.stringify(request))).not.toThrow()
++    for (const priceTypeId of [null, uuid]) {
++      const body = { ...request, priceTypeId }
++      expect(projectFormRequest(method, target, body)).toMatchObject({ priceTypeId })
++      expect(() => validateHTTPBody(contract, JSON.stringify(body))).not.toThrow()
++    }
++    expect(() => validateHTTPBody(contract, JSON.stringify({ ...request, priceTypeId: "invalid" }))).toThrow()
++  }
++})
++
+ test("the merged request preserves omission and null for an add-on's reference", () => {
+   registerHTTPRoutes([{
+     scope: "api", method: "PUT", path: "/catalog/items/:id", requestFields: ["brandId"],
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/extension.go b/internal/infrastructure/storage/postgres/catalog_repo/extension.go
+index f83e154f..def40dd6 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/extension.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/extension.go
+@@ -27,7 +27,7 @@ func (r *BaseCatalogRepo[T]) searchCondition(ctx context.Context, query string)
+ }
+ 
+ // extensionRegistrar is a catalog repository whose filters reach extension
+-// tables: BaseCatalogRepo and the repositories that embed it.
++// tables: BaseCatalogRepo and repositories that embed or wrap it.
+ type extensionRegistrar interface {
+ 	RegisterExtensionTable(*extension_repo.Table)
+ }
+@@ -53,6 +53,11 @@ func NewExtendedRepository[T entity.CatalogEntity](inner domain.CatalogRepositor
+ 
+ var _ domain.CatalogRepository[*entity.Catalog] = (*ExtendedRepository[*entity.Catalog])(nil)
+ 
++// RegisterExtensionTable forwards an additional extension to the base repository.
++func (r *ExtendedRepository[T]) RegisterExtensionTable(table *extension_repo.Table) {
++	r.inner.(extensionRegistrar).RegisterExtensionTable(table)
++}
++
+ func (r *ExtendedRepository[T]) attach(ctx context.Context, items ...T) error {
+ 	values := make([]any, len(items))
+ 	for i, item := range items {
+diff --git a/internal/infrastructure/storage/postgres/document_repo/extension.go b/internal/infrastructure/storage/postgres/document_repo/extension.go
+index ae9568fc..b7e7a93d 100644
+--- a/internal/infrastructure/storage/postgres/document_repo/extension.go
++++ b/internal/infrastructure/storage/postgres/document_repo/extension.go
+@@ -26,7 +26,7 @@ func (r *BaseDocumentRepo[T]) searchCondition(ctx context.Context, query string)
+ }
+ 
+ // extensionRegistrar is a document repository whose filters reach extension
+-// tables: BaseDocumentRepo and the repositories that embed it.
++// tables: BaseDocumentRepo and repositories that embed or wrap it.
+ type extensionRegistrar interface {
+ 	RegisterExtensionTable(*extension_repo.Table)
+ }
+@@ -52,6 +52,11 @@ func NewExtendedRepository[T interface{ GetID() id.ID }](inner domain.HeaderDocu
+ 	return &ExtendedRepository[T]{inner: inner, table: table}
+ }
+ 
++// RegisterExtensionTable forwards an additional extension to the base repository.
++func (r *ExtendedRepository[T]) RegisterExtensionTable(table *extension_repo.Table) {
++	r.inner.(extensionRegistrar).RegisterExtensionTable(table)
++}
++
+ func (r *ExtendedRepository[T]) attach(ctx context.Context, docs ...T) error {
+ 	values := make([]any, len(docs))
+ 	for i, doc := range docs {
+diff --git a/pkg/sdk/catalogs/contract/contract.go b/pkg/sdk/catalogs/contract/contract.go
+new file mode 100644
+index 00000000..48ff0206
+--- /dev/null
++++ b/pkg/sdk/catalogs/contract/contract.go
+@@ -0,0 +1,18 @@
++// Package contract exposes the platform's counterparty contracts.
++package contract
++
++import core "github.com/alex-bogatiuk/metapus/internal/domain/catalogs/contract"
++
++// Contract is the platform's contract with a counterparty; ContractType is
++// its kind.
++type (
++	Contract     = core.Contract
++	ContractType = core.ContractType
++)
++
++// Contract kinds.
++const (
++	TypeSupply = core.TypeSupply
++	TypeSale   = core.TypeSale
++	TypeOther  = core.TypeOther
++)
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index e5e4b7dc..5756b9b1 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "5.1.0"
++const APIVersion = "5.2.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index 4c24965a..3e322c21 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -4,8 +4,8 @@ import "testing"
+ 
+ func TestCompatible(t *testing.T) {
+ 	t.Parallel()
+-	if APIVersion != "5.1.0" {
+-		t.Fatalf("APIVersion = %q, want 5.1.0", APIVersion)
++	if APIVersion != "5.2.0" {
++		t.Fatalf("APIVersion = %q, want 5.2.0", APIVersion)
+ 	}
+ 	tests := []struct {
+ 		give string
+@@ -15,7 +15,8 @@ func TestCompatible(t *testing.T) {
+ 		{"5.1.0", true},
+ 		{"v5.1.7", true},
+ 		{"4.2.0", false},
+-		{"5.2.0", false},
++		{"5.2.0", true},
++		{"5.3.0", false},
+ 		{"6.0.0", false},
+ 		{"5.0", false},
+ 		{"five", false},
+diff --git a/pkg/sdk/sdktest/router.go b/pkg/sdk/sdktest/router.go
+new file mode 100644
+index 00000000..38813e30
+--- /dev/null
++++ b/pkg/sdk/sdktest/router.go
+@@ -0,0 +1,27 @@
++//go:build integration
++
++package sdktest
++
++import (
++	"time"
++
++	"github.com/gin-gonic/gin"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
++	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
++	"github.com/alex-bogatiuk/metapus/pkg/logger"
++)
++
++// NewRouter builds the platform router for integration tests that capture
++// metadata or routes through a RouteModule. The tenant manager has no pools
++// and the profile provider no repository, so the router serves no protected
++// request: tests take the RouteContext and build what they call from it.
++func NewRouter(reg *v1.FactoryRegistry, modules ...v1.RouteModule) *gin.Engine {
++	return v1.NewRouter(v1.RouterConfig{
++		Registry: reg, RouteModules: modules, Logger: logger.Default(), Numerator: numerator.Noop(),
++		TenantManager:   &tenantdb.Manager{},
++		ProfileProvider: security_profile.NewCachedProfileProvider(nil, time.Minute, 10),
++	})
++}

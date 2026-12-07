@@ -1,0 +1,37 @@
+{
+  "remarks": [],
+  "responses_to_lead": [
+    {
+      "argument": "sdktest.NewRouter (только для тестов, тег integration) точно записана в docs/sdk/CHANGELOG.md:8 (невыпущенная 5.2.0) и в таблицу ядра docs/sdk/README.md:23 вместе со всеми остальными экспортируемыми функциями pkg/sdk/sdktest. Понижение важности до minor до выпуска тега sdk/v5.2.0 обосновано.",
+      "id": "N1",
+      "position": "accept"
+    },
+    {
+      "argument": "Подтест TestContractPriceTypeLocksCurrency/currency_update_waits_for_contract_commit переписан с остановкой в триггере BEFORE INSERT ON cat_contracts (после BeforeWrite и до INSERT INTO cat_contracts__trade). Единственная конфликтующая блокировка на cat_price_types в этот момент — FOR SHARE из price_type_repo.Reader.Get; подтверждено отрицательным опытом go test -overlay без FOR SHARE (падение за 5.03s).",
+      "id": "N2",
+      "position": "accept"
+    },
+    {
+      "argument": "Новых доводов нет: document_repo/extension.go:57-58 — однострочное делегирование, симметричное проверенному catalog_repo/extension.go:57-59.",
+      "id": "N3",
+      "position": "accept"
+    },
+    {
+      "argument": "Комментарий pkg/sdk/sdktest/router.go:17-20 точно описывает отсутствие пулов у TenantManager и nil-репозиторий у ProfileProvider (защищённые запросы не обслуживаются, тест забирает RouteContext). Вынос платформенного хелпера и снятие тега integration вне среза 016 — новых доводов нет.",
+      "id": "N4",
+      "position": "accept"
+    },
+    {
+      "argument": "Текст 400 в contract_trade/model.go:26 заменён на «Выберите вид цен продажи или оставьте поле пустым» (согласовано с customer_order/model.go:143); старая формулировка в репозитории не встречается.",
+      "id": "N5",
+      "position": "accept"
+    },
+    {
+      "argument": "Doc-комментарии в contract_trade/model.go:1-41, contract_trade_repo/repo.go:16 и pkg/sdk/catalogs/contract/contract.go:6-14 добавлены, точны и соответствуют конвенциям соседних пакетов (price_type_repo/repo.go).",
+      "id": "L3",
+      "position": "accept"
+    }
+  ],
+  "summary": "Срез 016 одобрен (approve). Матрица критериев 1–11: все критерии доказаны зелёными тестами (gates-r2.log, integration-r2.log; путь документа в критерии 1 зафиксирован как wontfix N3). 1) N2 закрыт: в TestContractPriceTypeLocksCurrency/currency_update_waits_for_contract_commit (configurations/trade/content/contract_price_type_integration_test.go:353-437) POST /catalog/contracts выполняет BeforeCreate → contract_trade.BeforeWrite → price_type_repo.Reader.Get (SELECT ... FOR SHARE, price_type_repo/repo.go:22) до ExtendedRepository.Create (catalog_repo/extension.go:70-75), где r.inner.Create (INSERT INTO cat_contracts) идёт раньше r.table.WriteOf (INSERT INTO cat_contracts__trade). Тестовый триггер BEFORE INSERT ON cat_contracts (WHEN NEW.code = 'CONCURRENT') проверяет отсутствие строки cat_contracts__trade внутри транзакции писателя и останавливает её на pg_advisory_xact_lock, удерживаемом транзакцией gate. У cat_contracts нет FK на cat_price_types (db/migrations/00003_catalogs.sql:194-196), других BeforeCreate-хуков у contract нет (internal/platformcontent/catalogs.go:102-116, internal/domain/catalogs/contract/service.go), а FK cat_contracts__trade ещё не сработал. Пока gate открыт, ожидание PUT (SELECT currency_id FROM cat_price_types WHERE id = $1 FOR UPDATE, price_type_repo/repo.go:51) на writerPID может быть вызвано только FOR SHARE из Reader.Get. Опыт исполнителя через go test -overlay без FOR SHARE (sol-r2.md:24-44) подтверждает падение проверки ожидания за 5.03s; на рабочем коде после gate.Commit(ctx) POST завершается 201 с сохранённым priceTypeId, а PUT в новом снимке READ COMMITTED (Reader.Referenced) возвращает 422 TRADE_PRICE_TYPE_CURRENCY_LOCKED (0.06s). Довод про Configure корректен: AutoCatalog.Build (internal/infrastructure/http/v1/auto_registration.go:136-139) запускает r.configure до r.installExtensions (auto_extension.go:901-910), поэтому хук, зарегистрированный внутри Configure, выполнился бы раньше BeforeWrite (уточнение: захват service в Configure с вызовом service.Hooks().OnBeforeCreate уже после catalog.Build сработал бы, так как Hooks() возвращает живой *HookRegistry в internal/domain/service.go:97, но триггер BEFORE INSERT чище — не требует пересборки роутера и не мутирует f.reg). Тест не зависает и изолирован: пик соединений из f.db.Pool — 4 (gate, POST, PUT, опрос pg_stat_activity), что укладывается в pgxpool defaultMaxConns = 4 (max(4, runtime.NumCPU())); общий таймаут ctx 15s, по 5s на каждый EventuallyWithT (используется c, не t); LIFO-defer сперва вызывает gate.Rollback(ctx) (при истечении 15s pgx закрывает соединение через tx.conn.die() и освобождает слот пула и backend-блокировку), затем cancel() и requests.Wait(); гонок данных нет (раздельные ResponseRecorder читаются после requests.Wait(), JSON маршалится до requests.Go); newStockFixture создаёт отдельную БД на тест (testsupport/security.go:45-54), триггер и advisory lock ограничены current_database(), подтест последний в функции. 2) Правки Lead по N1 (docs/sdk/CHANGELOG.md:8, docs/sdk/README.md:23), N4 (pkg/sdk/sdktest/router.go:17-20), N5 (contract_trade/model.go:26) и L3 (doc-комментарии в contract_trade/model.go, contract_trade_repo/repo.go, pkg/sdk/catalogs/contract/contract.go) точны и полны. 3) Новых дефектов в diff-r2-delta.patch нет. Покрытие (coverage-r2.txt): те же 6 непокрытых строк (ветки ошибок БД register.go:85-86, contract_trade_repo/repo.go:29-30 и wontfix N3 document_repo/extension.go:57-58; чистые алиасы pkg/sdk/catalogs/contract/contract.go). Примечание вне патча: в рабочем дереве есть локальное изменение frontend/next-env.d.ts от tooling Next.js (в diff-r2.patch не входит).",
+  "verdict": "approve"
+}

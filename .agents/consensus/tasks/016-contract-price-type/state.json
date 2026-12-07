@@ -1,0 +1,12 @@
+{
+ "id": "016-contract-price-type",
+ "plan_ref": "docs/automotive/architecture.md#7-этапы",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 2,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Add the sales price type to trade contracts",
+ "architect": "neon",
+ "note": "approved in cycle 2"
+}

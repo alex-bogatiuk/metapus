@@ -1,0 +1,54 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "10",
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "docs/sdk/CHANGELOG.md:5",
+      "fix": "Добавить в раздел 5.2.0 файла docs/sdk/CHANGELOG.md пункт про sdktest.NewRouter (только для тестов, с указанием тега сборки, если он остаётся) и перечислить NewRouter в строке pkg/sdk/sdktest таблицы ядра в docs/sdk/README.md:23.",
+      "id": "N1",
+      "remark": "Отступление pkg/sdk/sdktest/router.go:19 добавляет экспортируемую функцию sdktest.NewRouter в публичный API pkg/sdk (допустимо архитектурно: TestSDKIsAFacade и TestSDKTestStaysInTests выполнены, функция не открывает v1.NewRouter и NewCachedProfileProvider в рабочем SDK, а версия 5.2.0 ещё не выпущена тегом). Однако sdktest.NewRouter не записана ни в docs/sdk/CHANGELOG.md:5-8 (при правиле «Каждое изменение pkg/sdk записывается здесь», как ранее в 3.0.0 и 3.1.0 для всех функций sdktest), ни в перечне функций pkg/sdk/sdktest в docs/sdk/README.md:23.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "6",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "configurations/trade/content/contract_price_type_integration_test.go:365",
+      "fix": "Захватить *domain.CatalogService[*contract.Contract] через AutoCatalog.Configure на локальном экземпляре реестра, после catalog.Build повесить замыкающий service.Hooks().OnBeforeCreate (он выполнится после BeforeWrite расширения и до s.repo.Create в internal/domain/service.go:174-183), приостановить POST в этом хуке (при отсутствии строки в cat_contracts__trade), дождаться блокировки PUT на FOR UPDATE в pg_stat_activity, отпустить POST до коммита и проверить 422 TRADE_PRICE_TYPE_CURRENCY_LOCKED.",
+      "id": "N2",
+      "remark": "Подтест TestContractPriceTypeLocksCurrency/currency_update_waits_for_contract_commit не доказывает удержание FOR SHARE из BeforeWrite. Конкурирующий PUT /catalog/price-types/:id (SELECT ... FOR UPDATE в price_type_repo/repo.go:51) запускается на строке 370 уже после завершения callDocument(POST /catalog/contracts) на строке 365, когда INSERT INTO cat_contracts__trade уже выполнился и FK REFERENCES cat_price_types(id) (db/configuration/trade/00001_trade_catalogs.sql:131) взял FOR KEY SHARE на строке cat_price_types. По матрице конфликтов строчных блокировок PostgreSQL (Table 13.3, https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS) FOR UPDATE конфликтует с FOR KEY SHARE. Рабочий код корректен (FOR SHARE есть в price_type_repo/repo.go:22), но тест останется зелёным даже при удалении FOR SHARE — окно гонки между проверкой валюты в BeforeWrite и вставкой в cat_contracts__trade не проверено. Опыт для проверки: временно убрать FOR SHARE из price_type_repo/repo.go:22 и перезапустить TestContractPriceTypeLocksCurrency.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "1",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/storage/postgres/document_repo/extension.go:56",
+      "fix": "Добавить проверку двух расширений шапки одного документа: интеграционный TestTwoExtensionsOfOneDocument в cmd/scaffold/extension_integration_test.go (Build, POST, фильтры и поиск по обоим расширениям) либо быстрый unit-тест в document_repo, дважды оборачивающий BaseDocumentRepo через NewExtendedRepository.",
+      "id": "N3",
+      "remark": "ExtendedRepository.RegisterExtensionTable для документов не имеет ни одного теста: 2 из 2 изменённых строк без покрытия (coverage-r1.txt:6), хотя п. 1 спецификации (spec.md:11) и docs/sdk/CHANGELOG.md:8 объявляют поддержку нескольких расширений и для справочников, и для шапок документов. Критерий 1 в spec.md:97 требовал только тест справочника. По коду делегирование симметрично catalog_repo/extension.go:57-59 и корректно, двойная регистрация невозможна (Tables.Add паникует на повторе колонки, RegisterExtension — на повторе owner/model).",
+      "severity": "minor"
+    },
+    {
+      "category": "architecture",
+      "cause": "spec_gap",
+      "file": "pkg/sdk/sdktest/router.go:1",
+      "fix": "Снять //go:build integration, вынести сборку RouterConfig с тестовыми заглушками в платформенный helper (чтобы sdktest.NewRouter стал однострочной обёрткой и убрал дублирование в cmd/scaffold и cmd/http-contracts) и дописать в doc-комментарии, что ProfileProvider имеет nil-репозиторий и защищённые маршруты не обслуживают запросы.",
+      "id": "N4",
+      "remark": "Необходимость sdktest.NewRouter вызвана пробелом спецификации (spec.md:65,103 требовали реестр из v1.NewRouter, не вынесенного в pkg/sdk/http/v1). В самой реализации: (1) тег //go:build integration не нужен — ни один импорт его не требует (в отличие от tenant.go с testsupport), а тег мешает проверять метаданные расширений в быстрых unit-тестах конфигураций; (2) сборка v1.RouterConfig сделана прямо в pkg/sdk и повторяет заготовку из cmd/scaffold/{extension,addon_movements,line_extension}_integration_test.go и cmd/http-contracts/served_metadata_test.go:41; (3) комментарий на строке 18 предупреждает только о пустом TenantManager, но не о nil-репозитории в NewCachedProfileProvider(nil, ...).",
+      "severity": "minor"
+    },
+    {
+      "category": "domain",
+      "cause": "spec_gap",
+      "file": "configurations/trade/domain/catalogs/contract_trade/model.go:21",
+      "fix": "Заменить текст на «Выберите вид цен продажи или оставьте поле пустым» (по аналогии с customer_order/model.go:143).",
+      "id": "N5",
+      "remark": "При передаче нулевого UUID необязательного поля price_type_id метод Validate возвращает «Укажите вид цен продажи» — формулировка читается так, будто поле обязательно. Соседние проверки необязательных ссылок в trade формулируются иначе: customer_order/model.go:143 («Выберите вид цен или оставьте поле пустым») и settlement_parties/parties.go:93 («Укажите договор или очистите поле»).",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Рабочий код среза 016 корректен, слои и границы pkg/sdk соблюдены, версионирование (SDK 5.2.0, trade 3.1.0 / APIVersion 5.2.0, automotive 5.0.0 / BaseVersion 3.0.0), порядок хуков заказа (configureSettlementHooks → ApplyContractPriceType → BeforeSave, отказ 422 без подмены основным, только при создании, сохранённый черновик v1 не тронут), все ветки contract_trade.BeforeWrite (100% unit-покрытие, чтение ContractPriceType только при DeletionMark, запуск при пропуске поля и импорте), проверка cat_contracts__trade в price_type_repo.Referenced и миграция 00001_trade_catalogs.sql (с Down до cat_price_types) соответствуют спецификации. Двойной регистрации таблиц в RegisterExtensionTable нет, фильтры и поиск видят все расширения. Критерии 2–5 и 7–11 доказаны тестами (запуск route-extensions.spec.ts через Playwright/npm run test:unit корректен). Прочие непокрытые строки в coverage-r1.txt безобидны (ветки ошибок БД register.go:85-86, contract_trade_repo/repo.go:28-29; чистые алиасы pkg/sdk/catalogs/contract/contract.go). Возврат на доработку по двум major: не задокументирована новая функция sdktest.NewRouter в CHANGELOG/README (N1) и тест гонки критерия 6 не отличает FOR SHARE в BeforeWrite от FK FOR KEY SHARE после INSERT (N2). Дополнительно: 0% покрытия document_repo.ExtendedRepository.RegisterExtensionTable (N3, minor), мелкие шероховатости sdktest/router.go (N4, minor) и текст ошибки Validate (N5, nit).",
+  "verdict": "rework"
+}

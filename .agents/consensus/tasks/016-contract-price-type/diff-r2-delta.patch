@@ -1,0 +1,257 @@
+diff --git a/configurations/trade/content/contract_price_type_integration_test.go b/configurations/trade/content/contract_price_type_integration_test.go
+index abbabbd7..a4a69b26 100644
+--- a/configurations/trade/content/contract_price_type_integration_test.go
++++ b/configurations/trade/content/contract_price_type_integration_test.go
+@@ -10,6 +10,7 @@ import (
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"net/url"
++	"sync"
+ 	"testing"
+ 	"time"
+ 
+@@ -353,49 +354,86 @@ func TestContractPriceTypeLocksCurrency(t *testing.T) {
+ 		price := f.createPriceType(t, router, "Договорная", f.currency, false)
+ 		body := f.contractBody("CONCURRENT", contract.TypeSale)
+ 		body["priceTypeId"] = price
+-		ctx, cancel := context.WithTimeout(f.ctx, 12*time.Second)
+-		defer cancel()
+-		raw, err := json.Marshal(map[string]any{"name": "Договорная", "version": 1, "currencyId": usd})
+-		require.NoError(t, err)
+-		req := httptest.NewRequestWithContext(ctx, http.MethodPut, _priceTypesPath+"/"+price.String(), bytes.NewReader(raw))
+-		req.Header.Set("Content-Type", "application/json")
+-		replied := make(chan *httptest.ResponseRecorder, 1)
+-
+-		err = f.db.RunInTransaction(ctx, func(txCtx context.Context) error {
+-			created := callDocument(t, router, txCtx, http.MethodPost, _contractsPath, body, 201)
+-			require.Equal(t, price.String(), created["priceTypeId"])
+-			var writerPID int
+-			require.NoError(t, postgres.MustGetTxManager(txCtx).GetQuerier(txCtx).
+-				QueryRow(txCtx, `SELECT pg_backend_pid()`).Scan(&writerPID))
+-			go func() {
+-				rec := httptest.NewRecorder()
+-				router.ServeHTTP(rec, req)
+-				replied <- rec
+-			}()
+-			// Confirm that PostgreSQL sees the currency writer blocked by the
+-			// contract transaction before committing its extension row.
+-			require.EventuallyWithT(t, func(c *assert.CollectT) {
+-				var waiting bool
+-				require.NoError(c, f.db.Pool.QueryRow(ctx, `
+-					SELECT EXISTS (
+-						SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+-						  AND query LIKE '%FROM cat_price_types WHERE id = $1 FOR UPDATE%'
+-						  AND $1 = ANY(pg_blocking_pids(pid))
+-					)`, writerPID).Scan(&waiting))
+-				require.True(c, waiting)
+-			}, 5*time.Second, 20*time.Millisecond)
+-			return nil
+-		})
++
++		// Configure runs before the extension hooks are installed. Pause at the
++		// header INSERT, after all BeforeCreate hooks and before the FK can lock
++		// the price type. Check for the extension row inside the writer's transaction.
++		f.exec(t, `
++			CREATE FUNCTION test_pause_contract_insert() RETURNS trigger LANGUAGE plpgsql AS $$
++			BEGIN
++				IF EXISTS (SELECT 1 FROM cat_contracts__trade WHERE id = NEW.id) THEN
++					RAISE EXCEPTION 'contract extension row already exists before header insert';
++				END IF;
++				PERFORM pg_advisory_xact_lock(hashtext('test_pause_contract_insert'));
++				RETURN NEW;
++			END;
++			$$;
++			CREATE TRIGGER test_pause_contract_insert BEFORE INSERT ON cat_contracts
++				FOR EACH ROW WHEN (NEW.code = 'CONCURRENT')
++				EXECUTE FUNCTION test_pause_contract_insert();
++		`)
++		ctx, cancel := context.WithTimeout(f.ctx, 15*time.Second)
++		var requests sync.WaitGroup
++		defer func() {
++			cancel()
++			requests.Wait()
++		}()
++		gate, err := f.db.Pool.Begin(ctx)
+ 		require.NoError(t, err)
+-		select {
+-		case result := <-replied:
+-			require.Equal(t, 422, result.Code, result.Body.String())
+-			var response map[string]any
+-			require.NoError(t, json.Unmarshal(result.Body.Bytes(), &response))
+-			require.Equal(t, price_type.CodeCurrencyLocked, response["code"])
+-		case <-ctx.Done():
+-			t.Fatal("currency update did not finish after contract committed")
++		defer func() { _ = gate.Rollback(ctx) }()
++		var gatePID int
++		require.NoError(t, gate.QueryRow(ctx, `
++			SELECT pg_backend_pid() FROM pg_advisory_xact_lock(hashtext('test_pause_contract_insert'))
++		`).Scan(&gatePID))
++
++		startRequest := func(method, path string, body map[string]any) *httptest.ResponseRecorder {
++			t.Helper()
++			raw, err := json.Marshal(body)
++			require.NoError(t, err)
++			req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
++			req.Header.Set("Content-Type", "application/json")
++			rec := httptest.NewRecorder()
++			requests.Go(func() { router.ServeHTTP(rec, req) })
++			return rec
+ 		}
++		created := startRequest(http.MethodPost, _contractsPath, body)
++		var writerPID int
++		require.EventuallyWithT(t, func(c *assert.CollectT) {
++			require.NoError(c, f.db.Pool.QueryRow(ctx, `
++				SELECT COALESCE((
++					SELECT pid FROM pg_stat_activity
++					WHERE datname = current_database() AND wait_event = 'advisory'
++					  AND $1 = ANY(pg_blocking_pids(pid))
++				), 0)
++			`, gatePID).Scan(&writerPID))
++			require.NotZero(c, writerPID, "contract POST must reach the before-insert trigger")
++		}, 5*time.Second, 20*time.Millisecond)
++		updated := startRequest(http.MethodPut, _priceTypesPath+"/"+price.String(), map[string]any{
++			"name": "Договорная", "version": 1, "currencyId": usd,
++		})
++		require.EventuallyWithT(t, func(c *assert.CollectT) {
++			var waiting bool
++			require.NoError(c, f.db.Pool.QueryRow(ctx, `
++				SELECT EXISTS (
++					SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
++					  AND query LIKE '%FROM cat_price_types WHERE id = $1 FOR UPDATE%'
++					  AND $1 = ANY(pg_blocking_pids(pid))
++				)
++			`, writerPID).Scan(&waiting))
++			require.True(c, waiting, "currency PUT must wait for contract POST before the extension row is inserted")
++		}, 5*time.Second, 20*time.Millisecond)
++		require.NoError(t, gate.Commit(ctx))
++		requests.Wait()
++		require.Equal(t, 201, created.Code, created.Body.String())
++		var saved map[string]any
++		require.NoError(t, json.Unmarshal(created.Body.Bytes(), &saved))
++		require.Equal(t, price.String(), saved["priceTypeId"])
++		require.Equal(t, &price, f.storedContractPriceType(t, saved["id"].(string)))
++
++		require.Equal(t, 422, updated.Code, updated.Body.String())
++		var response map[string]any
++		require.NoError(t, json.Unmarshal(updated.Body.Bytes(), &response))
++		require.Equal(t, price_type.CodeCurrencyLocked, response["code"])
+ 	})
+ }
+ 
+diff --git a/configurations/trade/domain/catalogs/contract_trade/model.go b/configurations/trade/domain/catalogs/contract_trade/model.go
+index bbfff903..6df32a01 100644
+--- a/configurations/trade/domain/catalogs/contract_trade/model.go
++++ b/configurations/trade/domain/catalogs/contract_trade/model.go
+@@ -1,4 +1,6 @@
+-// Package contract_trade adds sales pricing to platform contracts.
++// Package contract_trade is the trade base's extension of the platform's
++// contracts (cat_contracts__trade): the sales price type that a new customer
++// order under the contract takes before the main price type.
+ package contract_trade
+ 
+ import (
+@@ -10,15 +12,18 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ )
+ 
++// CodePriceTypeForSupply: a supplier contract has no sales price type.
+ const CodePriceTypeForSupply = "TRADE_CONTRACT_PRICE_TYPE_FOR_SUPPLY"
+ 
++// ContractTrade is the base's fields of a contract.
+ type ContractTrade struct {
+ 	PriceTypeID *id.ID `db:"price_type_id" json:"priceTypeId,omitempty" meta:"label:Вид цен продажи,ref:price_type"`
+ }
+ 
++// Validate rejects a zero price type ID; an empty field is allowed.
+ func (e *ContractTrade) Validate(_ context.Context) error {
+ 	if e.PriceTypeID != nil && id.IsNil(*e.PriceTypeID) {
+-		return apperror.NewValidation("Укажите вид цен продажи").WithDetail("field", "price_type_id")
++		return apperror.NewValidation("Выберите вид цен продажи или оставьте поле пустым").WithDetail("field", "price_type_id")
+ 	}
+ 	return nil
+ }
+@@ -28,8 +33,11 @@ type Reader interface {
+ 	ContractPriceType(ctx context.Context, contractID id.ID) (*id.ID, error)
+ }
+ 
+-// BeforeWrite checks the selection while the contract transaction holds
+-// a shared lock on the price type.
++// BeforeWrite is the extension's write hook: only a sales or other contract
++// takes a price type, which must exist, be unmarked unless the contract
++// already had it, and be in the contract's currency if the contract has one.
++// Get holds a shared lock on the price type until the contract commits, so
++// its currency cannot change in between.
+ func BeforeWrite(priceTypes price_type.Reader, contracts Reader) func(context.Context, *contract.Contract, *ContractTrade) error {
+ 	return func(ctx context.Context, item *contract.Contract, ext *ContractTrade) error {
+ 		if ext.PriceTypeID == nil {
+diff --git a/configurations/trade/infrastructure/storage/postgres/contract_trade_repo/repo.go b/configurations/trade/infrastructure/storage/postgres/contract_trade_repo/repo.go
+index 01ac8d5c..ea37c3f6 100644
+--- a/configurations/trade/infrastructure/storage/postgres/contract_trade_repo/repo.go
++++ b/configurations/trade/infrastructure/storage/postgres/contract_trade_repo/repo.go
+@@ -13,6 +13,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+ )
+ 
++// Reader implements contract_trade.Reader over cat_contracts__trade.
+ type Reader struct{}
+ 
+ var _ contract_trade.Reader = Reader{}
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 008ffa32..fc7202eb 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -5,6 +5,7 @@
+ ## 5.2.0 — 2026-12-07
+ 
+ - `catalogs/contract` предоставляет модель `Contract`, тип `ContractType` и значения `TypeSupply`, `TypeSale`, `TypeOther` для расширения договоров платформы. `trade` объявляет SDK 5.2.0.
++- `sdktest.NewRouter` (только для тестов, тег `integration`) собирает роутер платформы с тестовыми заглушками и передаёт `RouteContext` модулям маршрутов. Тест конфигурации получает из него реестр метаданных с полями расширений, например для «Найти ссылки» и удаления помеченных.
+ - Хранилище поддерживает несколько расширений одного справочника или шапки документа. Фильтры и поиск списка учитывают колонки всех зарегистрированных расширений.
+ 
+ ## 5.1.0 — 2026-12-06
+diff --git a/docs/sdk/README.md b/docs/sdk/README.md
+index 71593067..c2bb4a24 100644
+--- a/docs/sdk/README.md
++++ b/docs/sdk/README.md
+@@ -20,7 +20,7 @@
+ | `pkg/sdk/registers` | хранение движений в PostgreSQL: `AccumulationStore` декларативных регистров, `BaseAccumulationRepo` для написанных вручную |
+ | `pkg/sdk/configuration` | контракт `Configuration` и части процессов: `Server`, `Worker`, `SeedEnv`, маршруты outbox, компоненты, очистки |
+ | `pkg/sdk/integrations`, `contracts` | каталог интеграций, потребители пулов, HTTP-контракты собственных маршрутов |
+-| `pkg/sdk/sdktest` | только для тестов. `Check` — контрактная проверка конфигурации; фикстуры своей базы: `Migrate`, `OpenPool`, `NewTxManager`, `WithPool`; с тегом `integration`: `NewTenant` — свежий тенант с её миграциями, `NewTenantWithMigrations` — то же для тестов внутри пакетов конфигурации, `NewExchangeRateDatabase` — пустая база в тестовом кластере (`METAPUS_TEST_ADMIN_DSN`) |
++| `pkg/sdk/sdktest` | только для тестов. `Check` — контрактная проверка конфигурации; фикстуры своей базы: `Migrate`, `OpenPool`, `NewTxManager`, `WithPool`; с тегом `integration`: `NewTenant` — свежий тенант с её миграциями, `NewTenantWithMigrations` — то же для тестов внутри пакетов конфигурации, `NewExchangeRateDatabase` — пустая база в тестовом кластере (`METAPUS_TEST_ADMIN_DSN`), `NewRouter` — роутер платформы с тестовыми заглушками, через `RouteModule` отдаёт реестр метаданных с полями расширений |
+ 
+ ### Расширенный слой
+ 
+diff --git a/pkg/sdk/catalogs/contract/contract.go b/pkg/sdk/catalogs/contract/contract.go
+index d3e3e8fe..48ff0206 100644
+--- a/pkg/sdk/catalogs/contract/contract.go
++++ b/pkg/sdk/catalogs/contract/contract.go
+@@ -3,11 +3,14 @@ package contract
+ 
+ import core "github.com/alex-bogatiuk/metapus/internal/domain/catalogs/contract"
+ 
++// Contract is the platform's contract with a counterparty; ContractType is
++// its kind.
+ type (
+ 	Contract     = core.Contract
+ 	ContractType = core.ContractType
+ )
+ 
++// Contract kinds.
+ const (
+ 	TypeSupply = core.TypeSupply
+ 	TypeSale   = core.TypeSale
+diff --git a/pkg/sdk/sdktest/router.go b/pkg/sdk/sdktest/router.go
+index 6e3e59cc..38813e30 100644
+--- a/pkg/sdk/sdktest/router.go
++++ b/pkg/sdk/sdktest/router.go
+@@ -15,7 +15,9 @@ import (
+ )
+ 
+ // NewRouter builds the platform router for integration tests that capture
+-// metadata or routes through a RouteModule. The tenant manager has no pools.
++// metadata or routes through a RouteModule. The tenant manager has no pools
++// and the profile provider no repository, so the router serves no protected
++// request: tests take the RouteContext and build what they call from it.
+ func NewRouter(reg *v1.FactoryRegistry, modules ...v1.RouteModule) *gin.Engine {
+ 	return v1.NewRouter(v1.RouterConfig{
+ 		Registry: reg, RouteModules: modules, Logger: logger.Default(), Numerator: numerator.Noop(),

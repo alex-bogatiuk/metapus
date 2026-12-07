@@ -1,0 +1,2 @@
+-run ^(TestContractPriceType.*|TestPriceType.*|TestOrderLinesTakeThePriceList)$ ./configurations/trade/content/
+-run ^(TestTwoExtensionsOfOnePlatformCatalog|TestPlatformCatalogExtensionIsServedWithTheCatalog)$ ./cmd/scaffold/
