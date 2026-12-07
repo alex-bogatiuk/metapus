@@ -24,6 +24,11 @@ cd "$root"
 changed=$( { git diff --name-only HEAD -- . "${consensus_excludes[@]}"
              git ls-files --others --exclude-standard -- . "${consensus_excludes[@]}"; } | sort -u)
 go_pkgs=$(printf '%s\n' "$changed" | grep '\.go$' | xargs -n1 dirname 2>/dev/null | sort -u | sed 's|^|./|' | while read -r d; do [[ -d $d ]] && echo "$d"; done)
+# Миграции проверяет контракт формата и версии схемы: при изменении
+# db/**/*.sql их пакеты тестируются, даже если .go не менялся.
+if grep -q '^db/.*\.sql$' <<<"$changed"; then
+  go_pkgs=$(printf '%s\n' "$go_pkgs" ./internal/infrastructure/storage/postgres/migration ./internal/core/version | grep . | sort -u)
+fi
 # Пакеты, у которых без тегов сборки есть файлы: пакет только с тегом
 # integration (testsupport) go test -short отвергает («build constraints
 # exclude all Go files»); его проверяют vet-integ и интеграционные тесты.

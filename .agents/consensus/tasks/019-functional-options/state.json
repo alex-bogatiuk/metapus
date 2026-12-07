@@ -1,0 +1,11 @@
+{
+ "id": "019-functional-options",
+ "plan_ref": "docs/automotive/architecture.md#7-этапы",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 1,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Add functional options that gate creating objects",
+ "architect": "neon"
+}

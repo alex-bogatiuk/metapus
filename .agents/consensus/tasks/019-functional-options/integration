@@ -1,0 +1,2 @@
+-run ^(TestFunctionalOption.*)$ ./cmd/scaffold/
+-run ^(TestOptionWritesSerialize)$ ./internal/infrastructure/storage/postgres/

@@ -1,0 +1,15 @@
+ok    build
+ok    vet
+ok    vet-integ
+ok    arch
+ok    tests
+ok    lint
+ok    contracts
+ok    integration
+ok    typecheck
+ok    lint-fe
+ok    unit-fe
+ok    configurations
+info  coverage: Изменённых строк с операторами: 371, без покрытия: 33
+log: /Users/alexandrbogatiuk/GolandProjects/metapus/.agents/consensus/tasks/019-functional-options/gates-r2.log
+exit 0

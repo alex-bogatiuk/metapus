@@ -1,0 +1,21 @@
+Изменённых строк с операторами: 364, без покрытия: 37
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+internal/domain/options/service.go  Service.Enabled  не покрыто 4 из 8 изменённых строк: 52-53,56-57
+internal/domain/options/service.go  Service.List  не покрыто 2 из 8 изменённых строк: 45-46
+internal/domain/options/service.go  Service.Set  не покрыто 6 из 48 изменённых строк: 70-71,82-83,98-99
+internal/infrastructure/http/v1/auto_import.go  importRowFailure  не покрыто 3 из 7 изменённых строк: 403-405
+internal/infrastructure/http/v1/handlers/options.go  OptionsHandler.update  не покрыто 3 из 11 изменённых строк: 40-42
+internal/infrastructure/http/v1/options.go  optionGate.check  не покрыто 4 из 11 изменённых строк: 122-123,126-127
+internal/infrastructure/storage/postgres/options_repo.go  OptionsRepo.Set  не покрыто 2 из 14 изменённых строк: 74-75
+internal/infrastructure/storage/postgres/options_repo.go  OptionsRepo.Stored  не покрыто 6 из 19 изменённых строк: 25-26,34-35,39-40
+internal/infrastructure/storage/postgres/options_repo.go  OptionsRepo.WithWriteLock  не покрыто 2 из 13 изменённых строк: 53-54
+pkg/sdk/registry/registry.go  DeclareOption  не покрыто 1 из 1 изменённых строк: 53
+pkg/sdk/registry/registry.go  NewOption  не покрыто 2 из 2 изменённых строк: 43-44
+pkg/sdk/registry/registry.go  OptionDependsOn  не покрыто 1 из 1 изменённых строк: 50
+pkg/sdk/registry/registry.go  OptionEnabledByDefault  не покрыто 1 из 1 изменённых строк: 47
+
+Нет в профилях покрытия (пакет не тестировался):
+  internal/infrastructure/http/v1/dto/import.go
+  internal/infrastructure/http/v1/dto/metadata.go
+  internal/infrastructure/http/v1/dto/options.go

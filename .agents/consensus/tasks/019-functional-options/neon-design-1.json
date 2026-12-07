@@ -1,0 +1,123 @@
+{
+  "objections": [
+    {
+      "category": "architecture",
+      "evidence": "internal/infrastructure/http/v1/router.go:28; internal/infrastructure/http/v1/auto_registration.go:12; .agents/skills/metapus-architecture/SKILL.md:178; docs/automotive/architecture.md:44; spec.md:72,112,116; 1C ПолучитьФункциональнуюОпцию() в общих серверных модулях",
+      "id": "N1",
+      "objection": "Спецификация кладёт declaredOption и effectiveOptions в internal/infrastructure/http/v1/options.go, а GET/PUT — в internal/infrastructure/http/v1/handlers/options.go. Пакет v1 уже импортирует v1/handlers, поэтому обратный импорт даст цикл компиляции. Кроме того, оркестрация транзакции, проверка зависимостей и запись в журнал событий прямо в HTTP-хендлере нарушают правило тонкого адаптера (SKILL.md:178), а чистая логика опций оказывается запертой в http/v1 вопреки будущему доменному чтению (spec.md:72; правило закрытия заказ-наряда под workshop_stock).",
+      "proposal": "Вынести чистые типы (Declared, Layer, State), функцию Effective(declared, stored), интерфейс Repository и Service (чтение + транзакционный Set с проверкой зависимостей и вызовом eventlog.Writer) в internal/domain/options по образцу internal/domain/settings и internal/domain/listview. В v1/options.go оставить только декларативную регистрацию (Option, NewOption, DeclareOption, .Option()), а в v1/handlers/options.go — тонкий OptionsHandler поверх options.Service. Позже Go-API (opt.Enabled(ctx)) для доменов trade/automotive откроет узкий reader-порт из domain/options без переноса кода.",
+      "severity": "major",
+      "topic": "Цикл импортов v1 ↔ v1/handlers и слой бизнес-логики опций"
+    },
+    {
+      "category": "correctness",
+      "evidence": "internal/domain/header_document_service.go:446-516 (строка 471 RunBeforeCreate, строка 507 Repo.Update); internal/infrastructure/http/v1/auto_extension.go:474-477; internal/infrastructure/http/v1/auto_added_part.go:392-394; configurations/trade/content/register.go:124-135; internal/infrastructure/http/v1/auto_registration.go:129-138; internal/domain/repository.go:175-182",
+      "id": "N2",
+      "objection": "BaseHeaderDocumentService.PostAndSave безусловно вызывает s.hooks.RunBeforeCreate(ctx, doc) даже для уже сохранённого документа (doc.GetVersion() > 1, где на строке 507 выполняется Repo.Update). Безусловный хук OnBeforeCreate заблокирует PostAndSave существующего документа с 422 OPTION_DISABLED вопреки правилу spec.md:23 (проведение и изменение существующих разрешены). Кроме того, обычный OnBeforeCreate ставится с приоритетом 0: он выполнится ПОСЛЕ хуков, предзарегистрированных внутри AutoCatalog.Service(deps) (auto_registration.go:129-138), и после хуков Configure с отрицательным приоритетом (OnWithPriority), нарушая spec.md:100.",
+      "proposal": "Регистрировать хук опции через OnWithPriority(domain.BeforeCreate, math.MinInt, \"functional_option\", ...). Для документов пропускать проверку при doc.GetVersion() > 1 (аналогично auto_extension.go:475 и auto_added_part.go:393). Добавить в критерии тест на успешный PostAndSave существующего документа (version > 1) при выключенной опции и на то, что хук из Configure/Service не вызывается при отказе OPTION_DISABLED.",
+      "severity": "blocker",
+      "topic": "PostAndSave для version > 1 и приоритет хука OnBeforeCreate"
+    },
+    {
+      "category": "correctness",
+      "evidence": "spec.md:33,47-53; db/migrations/00001_core.sql:259 (sys_event_log.message NOT NULL); internal/infrastructure/storage/postgres/eventlog_repo.go:43-47; 1C Константы + ФункциональныеОпции при смене зависимостей между релизами",
+      "id": "N3",
+      "objection": "Неопределена машина состояний PUT /options/:key при устаревшей строке stored[b] = true под выключенным родителем a (сценарий, ради которого введена effectiveOptions, spec.md:33). 1) При PUT /options/b {enabled:false} сравнение с effective[b] (false == false) вернёт 200 no-op и не даст администратору сбросить устаревшую строку stored[b] = true. 2) При последующем PUT /options/a {enabled:true} опция b молча станет effective = true без запроса администратора и без события system.option_changed (то же для аудита, если в v2 добавлена default-on опция b под default-on a, которую тенант ранее выключил). 3) При PUT /options/b {enabled:true} проверка no-op по stored раньше проверки зависимостей ошибочно вернёт 200 при effective[b] = false. 4) Не зафиксировано, что no-op не пишет system.option_changed, а EventLogRepo.Write при реальном изменении выполняется внутри той же транзакции с непустым Message (NOT NULL).",
+      "proposal": "Зафиксировать точный порядок в транзакции PUT: (1) проверить зависимости по effective (enabled=true → все зависимости включены; enabled=false → нет включённых зависимых) ДО проверки no-op; (2) считать запрос no-op (без Set и без system.option_changed) только когда effective[key] == req.Enabled и в stored нет противоположного значения (устаревшую строку stored[b]=true при enabled=false перезаписывать на false); (3) при включении родителя a либо сбрасывать в false устаревшие строки stored[child]=true, у которых до операции effective[child] было false (предпочтительно — включение auto_service не должно внезапно активировать tire_storage), либо писать system.option_changed для каждой опции, чьё effective изменилось; (4) выполнять EventLogRepo.Write внутри той же транзакции (CategorySystem, SeverityInfo, Source \"api\", непустой Message).",
+      "severity": "major",
+      "topic": "Устаревшие строки stored=true, семантика no-op и атомарный аудит"
+    },
+    {
+      "category": "correctness",
+      "evidence": "spec.md:98,133; internal/infrastructure/http/v1/dto/import.go:48-52; internal/infrastructure/http/v1/auto_import.go:222-262,392-398,623-635",
+      "id": "N4",
+      "objection": "Критерий #4 (spec.md:133) и таблица сквозных механизмов (spec.md:98) требуют ошибку строки импорта с кодом OPTION_DISABLED, но у dto.ImportRowError нет поля code — только line, column и message. Функция rowMessage (auto_import.go:631-633) возвращает appErr.Message («Опция «...» выключена...»), не содержащий подстроку OPTION_DISABLED. Кроме того, при matchByCode: false (все строки — создание) цикл auto_import.go:233 для файла на 10 000 строк прогонит 10 000 savepoint и 10 000 SELECT к sys_functional_options вместо мгновенного отказа.",
+      "proposal": "Добавить в dto.ImportRowError поле Code string `json:\"code,omitempty\"` (заполнять из appErr.Code в importRowFailure для не-внутренних AppError, перегенерировать http-contracts), чтобы при matchByCode: true новые строки отдавали code: \"OPTION_DISABLED\", а обновление существующих работало. При !req.MatchByCode и выключенной опции справочника отказывать сразу 422 OPTION_DISABLED до LockCatalogWithTimeout (оставив /import/preview рабочим ради сценария matchByCode: true). Добавить в критерий #4 проверку успешного обновления существующей строки через matchByCode: true при выключенной опции.",
+      "severity": "major",
+      "topic": "У ImportRowError нет поля code и цикл savepoint при импорте"
+    },
+    {
+      "category": "correctness",
+      "evidence": "internal/core/version/version.go:11 (ExpectedSchemaVersion = 9); internal/core/version/version_test.go:9-23; pkg/sdk/migration/migration.go:26; internal/infrastructure/storage/postgres/migration/migration_contract_test.go:16-25; db/migrations/00006_period_lock.sql:8-26; db/migrations/README.md:28,58,80; .agents/skills/metapus-architecture/SKILL.md:120; spec.md:91,108-124,145",
+      "id": "N5",
+      "objection": "Добавление db/migrations/00010_functional_options.sql без подъёма version.ExpectedSchemaVersion (9 → 10) ломает TestExpectedSchemaVersionMatchesPlatformMigrations и сверку схемы тенанта. Файл internal/core/version/version.go отсутствует в таблице «Файлы», а пакеты ./internal/core/version/... и ./internal/infrastructure/storage/postgres/migration/... не включены в go test -short (spec.md:145). Также обоснование в spec.md:91 «Платформенные миграции не правятся, поэтому файл новый» противоречит правилу MVP (db/migrations/README.md:28, SKILL.md:120): новый файл 00010 корректен потому, что sys_functional_options — отдельный домен (как 00006_period_lock.sql), а не из-за заморозки миграций до релиза.",
+      "proposal": "Добавить internal/core/version/version.go (ExpectedSchemaVersion = 10) в «Файлы», зафиксировать формат 00010 (-- +goose StatementBegin/End и SELECT pg_advisory_xact_lock(hashtext('metapus_migrations')) в Up и Down, DROP TABLE sys_functional_options в Down), добавить ./internal/core/version/... ./internal/infrastructure/storage/postgres/migration/... в «Проверки» и поправить формулировку в spec.md:91.",
+      "severity": "major",
+      "topic": "Не поднят ExpectedSchemaVersion и неполный список проверок миграции"
+    },
+    {
+      "category": "architecture",
+      "evidence": "spec.md:36-37,103; internal/infrastructure/storage/postgres/catalog_repo/lock.go:85-122; internal/infrastructure/storage/postgres/catalog_repo/integration.go:245; internal/infrastructure/storage/postgres/list_view_repo.go:233; internal/infrastructure/storage/postgres/sequence_boundaries.go:24-26; internal/infrastructure/storage/postgres/doc_locker.go:27; docs/systems/transactions.md:41-54",
+      "id": "N6",
+      "objection": "В репозитории нигде не используется LOCK TABLE — вся сериализация построена на pg_advisory_xact_lock. LOCK TABLE ... IN SHARE ROW EXCLUSIVE MODE конфликтует с SHARE UPDATE EXCLUSIVE (autovacuum VACUUM, ANALYZE, CREATE INDEX CONCURRENTLY). Но важнее пробел корректности: под REPEATABLE READ или SERIALIZABLE, если снимок транзакции B был взят до ожидания в LockForWrite, последующий SELECT Stored(ctx) не увидит коммит транзакции A и может записать противоречивую пару (a=false, b=true). В catalog_repo/lock.go:104-122 от этого защищает обязательная проверка current_setting('transaction_isolation') = 'read committed' и наличия активной транзакции. Также раздельные публичные LockForWrite и Set позволяют вызывающему забыть блокировку.",
+      "proposal": "Использовать pg_advisory_xact_lock с проверкой активной транзакции и current_setting('transaction_isolation') = 'read committed' (зарегистрировав ключ в docs/systems/transactions.md:49-54), либо — если LOCK TABLE сохраняется ради защиты от случайного прямого DML — всё равно добавить проверку READ COMMITTED и явно описать конфликт с VACUUM/ANALYZE. Инкапсулировать захват блокировки в сервисе/методе WithWriteLock. В TestOptionWritesSerialize дополнительно проверить отказ вне транзакции/READ COMMITTED и реальную гонку (A включает b, B выключает a — пара a=false, b=true невозможна).",
+      "severity": "major",
+      "topic": "LOCK TABLE против pg_advisory_xact_lock и отсутствие проверки READ COMMITTED"
+    },
+    {
+      "category": "correctness",
+      "evidence": "spec.md:39-50,108-124,136; internal/infrastructure/http/contracts/generator.go:319; internal/infrastructure/http/contracts/system.go:9-75; internal/configuration/http_contracts.go:36-48; internal/configuration/none/service_routes_test.go:20-39; internal/infrastructure/http/v1/routes_catalogs.go:80-87; internal/infrastructure/http/v1/routes_documents.go:156-160; internal/infrastructure/http/v1/handlers/settings.go:88-95",
+      "id": "N7",
+      "objection": "Четыре пробела HTTP-контракта и маршрутизации, которые сломают срез 020 или сборку контрактов: (1) http-contracts генерирует z.array(...) без .nullable() (generator.go:319) — nil-слайс в dependsOn (корневые опции вроде work_orders) или в ответе GET /options (при нуле опций у none/crypto/trade) сериализуется в JSON null и уронит Zod в apiFetch; (2) для каскада из 3 уровней (work_orders → auto_service → tire_storage) не указано, возвращает ли Details.dependsOn / Details.dependents только прямых соседей или транзитивное замыкание и в каком порядке; (3) не зафиксирован порядок middleware на PUT /options/:key — если SensitiveActionGuard окажется раньше RequirePermissionOrSystemAdmin, обычный пользователь без step-up получит 403 STEP_UP_REQUIRED вместо 403 FORBIDDEN; (4) критерий #7 ссылается на OwnHTTPContractBundles (это контракты конфигурации, http_contracts.go:36), тогда как платформенные маршруты регистрируются в contracts/system.go (systemContracts/systemRoutes) и проверяются в none/service_routes_test.go. В таблице «Файлы» также пропущены dto/options.go, contracts/system.go, routes_catalogs.go и routes_documents.go (где реально заполняется metadata.EntityDef).",
+      "proposal": "Явно гарантировать ненулевые JSON-массивы [] для dependsOn и списка опций; задать семантику Details.dependsOn и Details.dependents (рекомендуется прямые зависимости/зависимые в порядке объявления, как в поле dependsOn ответа GET, с проверкой на 3-уровневой цепочке a → b → c); зафиксировать порядок middleware на PUT: RequirePermissionOrSystemAdmin(system:admin), затем SensitiveActionGuard(..., \"system.options.update\", ...); прописать dto/options.go, contracts/system.go, routes_catalogs.go, routes_documents.go и добавить OptionsHandler в TestPlatformServiceRoutesHaveWireContracts вместо неточной ссылки на OwnHTTPContractBundles.",
+      "severity": "major",
+      "topic": "Nullability массивов, 422 details, порядок middleware и contracts/system.go"
+    },
+    {
+      "category": "tests",
+      "evidence": "spec.md:118,133-135; cmd/scaffold/main_integration_test.go:214-271; db/migrations/00002_auth.sql:257-265; internal/infrastructure/http/v1/middleware/admin_security.go:192-199; configurations/trade/content/register.go:194; internal/infrastructure/storage/postgres/settings_repo.go",
+      "id": "N8",
+      "objection": "1) Текущий serveDeclared/serveDeclaredAs в cmd/scaffold (main_integration_test.go:214-271) не монтирует /options, не передаёт MFARepo и EventLogRepo, задаёт пустой SessionID (SensitiveActionGuard вернёт 401 invalid session вместо 403 STEP_UP_REQUIRED), не создаёт строку auth_sessions (FK из auth_step_up_confirmations.session_id, 00002_auth.sql:259), декодирует ответ в map[string]any (молча теряет JSON-массив GET/PUT /options) и регистрирует сущности без v1.RegisterInLayer (нулевого слоя, на котором DeclareOption паникует). 2) В критерии #4 не покрыты обещанные в spec.md:97-99 PUT /:id/repost (перепроведение с правкой), DELETE/удаление, импорт matchByCode: true существующей строки и ввод на основании при выключенной опции ИСТОЧНИКА и включённой опции ЦЕЛИ (например, расходная накладная по старому заказ-наряду). А TestEntitiesSummaryCarriesOption только на handlers.NewMetadataHandler не докажет проброс option в routes_catalogs.go/routes_documents.go (включая обёртки со встроенным *AutoDocument, как customerOrderRegistration в trade). 3) Нет теста мультитенантной изоляции (включение опции у тенанта A не включает её у тенанта B на том же FactoryRegistry). 4) TestOptionWritesSerialize указан в пакете ./internal/infrastructure/storage/postgres, а репозиторий — в подпакете options_repo/.",
+      "proposal": "Описать расширение хелпера в cmd/scaffold: вызов с декодированием JSON-массива, подключение боевой функции регистрации маршрутов опций (тот же порядок middleware), EventLogRepo, auth_repo.NewMFARepo(), сид auth_sessions + auth_step_up_confirmations с непустым SessionID, регистрация через v1.RegisterInLayer. Добавить в критерии: изоляцию двух тенантов (testsupport.NewSecurityTenants), PUT /:id/repost, GET /based-on/ из документа выключенной опции в документ включённой, проверку проброса option в EntityDef через обёртку над *AutoDocument. Для репозитория выбрать одно место: файл internal/infrastructure/storage/postgres/options_repo.go (как settings_repo.go и list_view_repo.go) либо перенести TestOptionWritesSerialize в ./internal/infrastructure/storage/postgres/options_repo.",
+      "severity": "major",
+      "topic": "Реалистичность тестов cmd/scaffold, пробелы покрытия и пакет options_repo"
+    },
+    {
+      "category": "domain",
+      "evidence": "docs/automotive/architecture.md:49; internal/infrastructure/search/service.go:64-158; spec.md:89-106; 1C полнотекстовый поиск и видимость объектов с ФО",
+      "id": "N9",
+      "objection": "В таблице «Сквозные механизмы» пропущен глобальный поиск (GET /api/v1/search), хотя docs/automotive/architecture.md:49 прямо относит его к зоне действия опций («навигация, поиск, видимость полей и вкладок»). Сейчас search.Service.Search (search/service.go:133-156) на каждый запрос Ctrl+K последовательно опрашивает таблицу каждой сущности из metadata.Registry. Когда каскад «Автобизнеса» добавит 10–15 справочников и документов под опциями, магазин автозапчастей с выключенным СТО будет гонять 10–15 лишних SQL-запросов по пустым таблицам на каждый ввод в поиске; кроме того, для отключённой после использования опции нужно осознанное правило (скрывать из Ctrl+K или оставлять исторические записи доступными).",
+      "proposal": "Добавить строку «Глобальный поиск (GET /api/v1/search)» в «Сквозные механизмы» с явным решением: либо отложить фильтрацию в search.Service до следующего среза (зафиксировав политику для архивных записей и обновив architecture.md:49), либо сразу передать reader из domain/options (N1) в search.Service (один SELECT на запрос поиска для пропуска сущностей выключенных опций).",
+      "severity": "minor",
+      "topic": "Пропущен глобальный поиск (GET /api/v1/search) в сквозных механизмах"
+    },
+    {
+      "category": "domain",
+      "evidence": "docs/automotive/architecture.md:44-45,115,118,137-138 (workshop_stock, tire_storage, workshop_return, tire_storage_out); 1C УТ/УНФ Константа.ПередЗаписью (контроль остатков перед отключением ФО ордерного склада/ячеек); SAP Switch Framework SFW5 (reversible vs irreversible Business Functions); Odoo res.config.settings (group_*)",
+      "id": "N10",
+      "objection": "В отличие от 1С (где ФО в первую очередь скрывает интерфейс, а отключение проверяет нулевые остатки в ПередЗаписью константы) и SAP SFW5 (где функции с учётным состоянием необратимы), Metapus жёстко запрещает service.Create для всех документов выключенной опции. Для «Автобизнеса» это создаст ловушку при отключении tire_storage или workshop_stock с незакрытыми остатками: запрет создания tire_storage_out и workshop_return не даст выдать клиенту хранящиеся шины или вернуть материалы из цеха без повторного включения всей опции. Также на экране настроек среза 020 для таких опций не хватит короткого описания последствий (в 1С/Odoo `help=` объясняет, что именно включает и ограничивает переключатель).",
+      "proposal": "Ломать API среза 019 не нужно — variadic OptionSetting и JSON-объект GET /options расширяются обратно совместимо. Зафиксировать в «Что не входит» и docs/systems/configuration-layers.md планируемые настройки к появлению workshop_stock и tire_storage: OptionDescription(text) (необязательное description в GET /options) и хук проверки перед выключением OptionCanDisable(fn) (контроль нулевых остатков регистров / открытых документов с отказом 422), либо явную оговорку для «закрывающих» документов.",
+      "severity": "minor",
+      "topic": "Отключение опций с открытыми остатками и закрывающими документами"
+    },
+    {
+      "category": "architecture",
+      "evidence": "internal/metadata/registry.go:125-130; internal/infrastructure/http/v1/basis.go:142-154,230-241; frontend/components/shared/auto-form.tsx:1000-1008; spec.md:24,55,68",
+      "id": "N11",
+      "objection": "В AutoForm меню «Создать на основании» строится напрямую из meta.createBasedOn (GET /meta/:name), куда basis.go:150 уже денормализует routePrefix и permission целевого документа. Без поля option в metadata.CreateBasedOnDef фронтенду в срезе 020 придётся делать вторичный поиск цели в useMetadataStore (и в auto-form.tsx, и в related-documents-page.tsx). Кроме того, в basis.go:230-241 не задан порядок проверки опции: если проверять её после readBasis/rule.fill, отключённая опция всё равно будет читать исходный документ и регистры.",
+      "proposal": "Добавить Option string `json:\"option,omitempty\"` в metadata.CreateBasedOnDef (заполняется в basedOnMetadata по уже полному factoryReg.Documents() на routes_documents.go:99). В basisRoutes проверять опцию целевого документа сразу после парсинга sourceID (до readBasis и rule.fill).",
+      "severity": "minor",
+      "topic": "Поле option в CreateBasedOnDef и порядок проверки в basisRoutes"
+    },
+    {
+      "category": "correctness",
+      "evidence": "spec.md:13-20,130-131; internal/infrastructure/http/v1/points.go:90-107; .agents/rules/GLOBAL.md §1 инвариант #4; db/migrations/00004_platform.sql:96",
+      "id": "N12",
+      "objection": "Не зафиксированы краевые случаи дескриптора и регистрации: (1) label из одних пробелов, nil OptionSetting в NewOption, нулевой &Option{} в DeclareOption, Option(nil) у сущности; (2) дубль зависимости в OptionDependsOn(a, a) или повторных OptionDependsOn(a) — даст дубли ключей в GET /options и Details.dependsOn; (3) вызов .Option(opt) ПОСЛЕ RegisterCatalog/RegisterDocument обойдёт проверку объявления; (4) вызов DeclareOption после завершения сборки (нет флага закрытия реестра по образцу pointsClosed в points.go:100); (5) defensive copy слайса dependsOn (GLOBAL.md §1 #4) и верхняя граница длины ключа (в 00004_platform.sql:96 — 64 символа).",
+      "proposal": "Ограничить длину ключа (≤ 64 символа в Go и CHECK БД), проверять strings.TrimSpace(label) == \"\", запретить паникой nil-настройки, нулевой дескриптор, дубли зависимостей, Option(nil), вызов .Option() при r.registry != nil и DeclareOption после закрытия реестра (вместе с ResolvePoints), копировать dependsOn через slices.Clone. Добавить эти кейсы в TestOptionDeclarationRejectsMisuse и TestEntityOptionMustBeDeclared.",
+      "severity": "minor",
+      "topic": "Краевые случаи NewOption, DeclareOption и .Option()"
+    },
+    {
+      "category": "docs",
+      "evidence": "docs/systems/configuration-layers.md:134-139; pkg/sdk/apperror/apperror.go:23-33; pkg/sdk/sdk_test.go:5-31; spec.md:61,138,161",
+      "id": "N13",
+      "objection": "Мелкие неточности ссылок в спеке: в docs/systems/configuration-layers.md:134-139 («Пока не сделано») нет пункта про механизм опций, который spec.md:161 предлагает убрать; в pkg/sdk/apperror/apperror.go:23-33 коды уже выставляются (оговорка «если фасад выставляет коды» в spec.md:61 лишняя); тест версии SDK называется TestCompatible (pkg/sdk/sdk_test.go:5), а не TestSDKVersion (spec.md:138).",
+      "proposal": "Убрать условность в spec.md:61 (явно указать добавление CodeOptionDisabled в pkg/sdk/apperror), заменить TestSDKVersion на TestCompatible и в spec.md:161 указать добавление невыполненных частей опций в «Пока не сделано» без удаления несуществующей строки.",
+      "severity": "nit",
+      "topic": "Уточнение ссылок в спеке (configuration-layers, sdk/apperror, TestCompatible)"
+    }
+  ],
+  "summary": "Базовая модель среза выбрана удачно: разрежённая таблица sys_functional_options без строк по умолчанию, неизменяемые дескрипторы по образцу точек замены, запрет только создания с сохранением работы со старыми данными (как в 1С), отказ вместо каскадного выключения и откладывание опций полей/регистров до первого потребителя хорошо ложатся на слои Metapus и каскад «Автобизнеса». Решение отложить точку замены «поиск номенклатуры» до кроссов также оправдано: у trade пока нет собственного сервиса поиска, нормализованный артикул уже покрыт ItemExtension.Search, а подбор по кроссам на миллионы строк — задача отдельного АРМ «Подбор» (аналогично 1С:УНФ / Альфа-Авто). Перед реализацией нужно устранить блокер с вызовом OnBeforeCreate из PostAndSave для уже сохранённых документов (version > 1) и приоритетом хука (N2), развязать цикл импортов v1 ↔ v1/handlers выносом чистой логики в internal/domain/options (N1) и закрыть пробелы в обработке устаревших строк stored=true (N3), dto.ImportRowError (N4), ExpectedSchemaVersion (N5), проверке READ COMMITTED для блокировки записи (N6), HTTP-контрактах (N7) и тестовой обвязке cmd/scaffold (N8).",
+  "verdict": "agree_with_changes"
+}

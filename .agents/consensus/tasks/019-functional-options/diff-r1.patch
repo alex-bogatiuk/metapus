@@ -1,0 +1,2689 @@
+diff --git a/cmd/scaffold/main_integration_test.go b/cmd/scaffold/main_integration_test.go
+index 6c1b410b..fa3e1b7f 100644
+--- a/cmd/scaffold/main_integration_test.go
++++ b/cmd/scaffold/main_integration_test.go
+@@ -219,6 +219,23 @@ func serveDeclared(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.Fac
+ // serveDeclaredAs is serveDeclared for the user principal, who holds the
+ // permissions of principal.Permissions.
+ func serveDeclaredAs(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext) func(method, path, body string) (int, map[string]any) {
++	t.Helper()
++	router := newDeclaredRouter(t, tenant, reg, models, principal)
++	return func(method, path, body string) (int, map[string]any) {
++		t.Helper()
++		rec := httptest.NewRecorder()
++		req := httptest.NewRequest(method, path, strings.NewReader(body))
++		req.Header.Set("Content-Type", "application/json")
++		router.ServeHTTP(rec, req)
++		var out map[string]any
++		if rec.Body.Len() > 0 {
++			_ = json.Unmarshal(rec.Body.Bytes(), &out)
++		}
++		return rec.Code, out
++	}
++}
++
++func newDeclaredRouter(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext) *gin.Engine {
+ 	t.Helper()
+ 	ctx := context.Background()
+ 	metaReg := metadata.NewRegistry()
+@@ -256,18 +273,7 @@ func serveDeclaredAs(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.F
+ 		v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(v1.DocumentDeps{BaseHandler: base, Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil)}),
+ 			document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
+ 	}
+-	return func(method, path, body string) (int, map[string]any) {
+-		t.Helper()
+-		rec := httptest.NewRecorder()
+-		req := httptest.NewRequest(method, path, strings.NewReader(body))
+-		req.Header.Set("Content-Type", "application/json")
+-		router.ServeHTTP(rec, req)
+-		var out map[string]any
+-		if rec.Body.Len() > 0 {
+-			_ = json.Unmarshal(rec.Body.Bytes(), &out)
+-		}
+-		return rec.Code, out
+-	}
++	return router
+ }
+ 
+ // A goods receipt with two table parts, scaffolded with --parts and grown
+diff --git a/cmd/scaffold/options_integration_test.go b/cmd/scaffold/options_integration_test.go
+new file mode 100644
+index 00000000..cc49eecd
+--- /dev/null
++++ b/cmd/scaffold/options_integration_test.go
+@@ -0,0 +1,407 @@
++//go:build integration
++
++package main
++
++import (
++	"context"
++	"database/sql"
++	"fmt"
++	"io"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/pressly/goose/v3"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
++	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++const _optionAction = "system.options.update"
++
++type optionWaybillRegistration struct {
++	*v1.AutoDocument[declaredWaybill, *declaredWaybill]
++}
++
++type optionSource struct{ entity.Document }
++
++var _optionSourceDef = entity.Definition{
++	Kind: entity.DocumentKind, Key: "option_source", Name: "OptionSource", Route: "option-source", Table: "doc_option_sources",
++}
++
++func (optionSource) EntityDefinition() entity.Definition { return _optionSourceDef }
++func (*optionSource) GetDocumentType() string            { return _optionSourceDef.Name }
++
++func migrateOptionModels(t *testing.T, db *testsupport.SecurityTenant) {
++	t.Helper()
++	conn, err := sql.Open("pgx", db.Pool.Config().ConnConfig.ConnString())
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = conn.Close() })
++	root := t.TempDir()
++	for _, model := range []struct{ name, kind string }{{"import_unit", "catalog"}, {"fleet_waybill", "document"}, {"option_source", "document"}} {
++		require.NoError(t, run([]string{"--name", model.name, "--type", model.kind}, root, io.Discard))
++		provider, err := goose.NewProvider(goose.DialectPostgres, conn, os.DirFS(filepath.Join(root, "db", "extensions", model.name)),
++			goose.WithTableName(migration.ExtensionsVersionTable), goose.WithAllowOutofOrder(true))
++		require.NoError(t, err)
++		_, err = provider.Up(t.Context())
++		require.NoError(t, err)
++	}
++	_, err = db.Pool.Exec(t.Context(), `ALTER TABLE doc_fleet_waybills ADD COLUMN distance INT NOT NULL DEFAULT 0`)
++	require.NoError(t, err)
++}
++
++func optionTenantContext(db *testsupport.SecurityTenant, principal appctx.UserContext) context.Context {
++	return tenant.WithTenant(db.Context(principal), &tenant.Tenant{ID: db.ID.String()})
++}
++
++func insertOptionSession(t *testing.T, db *testsupport.SecurityTenant, principal appctx.UserContext, mfa *auth_repo.MFARepo, fresh bool) {
++	t.Helper()
++	ctx := optionTenantContext(db, principal)
++	_, err := db.Pool.Exec(ctx, `
++		INSERT INTO auth_sessions (id, user_id, user_auth_version, policy_version, expires_at)
++		VALUES ($1, $2, 1, 1, now() + interval '1 hour')
++	`, principal.SessionID, principal.UserID)
++	require.NoError(t, err)
++	if fresh {
++		userID, err := id.Parse(principal.UserID)
++		require.NoError(t, err)
++		sessionID, err := id.Parse(principal.SessionID)
++		require.NoError(t, err)
++		require.NoError(t, mfa.CreateStepUpConfirmation(ctx, sessionID, userID, db.ID.String(), _optionAction, time.Now().Add(time.Hour)))
++	}
++}
++
++func optionRequest(router *gin.Engine, ctx context.Context, method, path, body string) *httptest.ResponseRecorder {
++	rec := httptest.NewRecorder()
++	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
++	req.Header.Set("Content-Type", "application/json")
++	router.ServeHTTP(rec, req)
++	return rec
++}
++
++func optionResponse[T any](t *testing.T, rec *httptest.ResponseRecorder, status int) T {
++	t.Helper()
++	require.Equal(t, status, rec.Code, rec.Body.String())
++	var body T
++	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
++	return body
++}
++
++func optionFailure(t *testing.T, rec *httptest.ResponseRecorder, status int, code string) map[string]any {
++	t.Helper()
++	body := optionResponse[map[string]any](t, rec, status)
++	require.Equal(t, code, body["code"], body)
++	return body
++}
++
++func TestFunctionalOptionGatesCreation(t *testing.T) {
++	gin.SetMode(gin.TestMode)
++	db := testsupport.NewSecurityTenants(t)[0]
++	migrateOptionModels(t, db)
++
++	optional := options.NewOption("fleet", "Автопарк")
++	alwaysOn := options.NewOption("dispatch", "Диспетчеризация", options.EnabledByDefault())
++	presentation := metadata.Presentation{Singular: "Путевой лист", Plural: "Путевые листы"}
++	reg := v1.NewFactoryRegistry()
++	var catalogHooks, documentHooks, basisFills int
++	var waybills *domain.BaseHeaderDocumentService[*declaredWaybill]
++	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerBase}, func(reg *v1.FactoryRegistry) {
++		v1.DeclareOption(reg, optional)
++		v1.DeclareOption(reg, alwaysOn)
++		reg.RegisterCatalog(v1.Catalog[importUnit](metadata.Presentation{Singular: "Единица", Plural: "Единицы"}).
++			Option(optional).Configure(func(s *domain.CatalogService[*importUnit]) {
++			s.Hooks().OnBeforeCreate(func(context.Context, *importUnit) error { catalogHooks++; return nil })
++		}))
++		reg.RegisterDocument(optionWaybillRegistration{v1.Document[declaredWaybill](presentation).Option(optional).
++			Configure(func(s *domain.BaseHeaderDocumentService[*declaredWaybill]) {
++				waybills = s
++				s.GetHooks().OnBeforeCreate(func(context.Context, *declaredWaybill) error { documentHooks++; return nil })
++			})})
++		reg.RegisterDocument(v1.Document[optionSource](metadata.Presentation{Singular: "Заявка", Plural: "Заявки"}).Option(alwaysOn))
++		reg.RegisterBasis(v1.Basis("Путевой лист", func(_ context.Context, _ *optionSource, doc *declaredWaybill) error {
++			basisFills++
++			doc.Distance = 25
++			return nil
++		}))
++		reg.RegisterBasis(v1.Basis("Заявка", func(_ context.Context, doc *declaredWaybill, target *optionSource) error {
++			target.Description = fmt.Sprintf("Расстояние %d", doc.Distance)
++			return nil
++		}))
++	})
++	v1.ResolvePoints(reg)
++
++	principal := appctx.UserContext{UserID: id.New().String(), SessionID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
++	models := []declaredModel{{importUnit{}, importUnitDefinition}, {declaredWaybill{}, declaredDocumentDefinition}, {optionSource{}, _optionSourceDef}}
++	router := newDeclaredRouter(t, db, reg, models, principal)
++	mfa := auth_repo.NewMFARepo()
++	insertOptionSession(t, db, principal, mfa, true)
++	ctx := optionTenantContext(db, principal)
++	group := router.Group("/api/v1", func(c *gin.Context) {
++		c.Request = c.Request.WithContext(tenant.WithTenant(c.Request.Context(), tenant.GetTenant(ctx)))
++	})
++	v1.RegisterOptionsRoutes(group, v1.RouterConfig{EventLogRepo: postgres.NewEventLogRepo(), MFARepo: mfa}, reg)
++	call := func(method, path, body string) *httptest.ResponseRecorder {
++		return optionRequest(router, ctx, method, path, body)
++	}
++	object := func(method, path, body string, status int) map[string]any {
++		return optionResponse[map[string]any](t, call(method, path, body), status)
++	}
++	requireOff := func(rec *httptest.ResponseRecorder) {
++		t.Helper()
++		body := optionFailure(t, rec, 422, apperror.CodeOptionDisabled)
++		require.Equal(t, map[string]any{"option": optional.Key()}, body["details"])
++	}
++
++	const catalog = "/catalog/import-units"
++	const document = "/document/fleet-waybill"
++	const source = "/document/option-source"
++	const vehicle = `{"code":"U1","name":"До импорта"}`
++	const draft = `{"number":"W1","date":"2026-11-16T10:00:00Z","distance":15}`
++	const immediate = `{"number":"W2","date":"2026-11-16T10:00:00Z","distance":20,"postImmediately":true}`
++
++	requireOff(call("POST", catalog, vehicle))
++	requireOff(call("POST", document, draft))
++	requireOff(call("POST", document, immediate))
++	require.Zero(t, catalogHooks)
++	require.Zero(t, documentHooks)
++	for _, table := range []string{importUnitDefinition.Table, declaredDocumentDefinition.Table} {
++		var count int
++		require.NoError(t, db.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count))
++		require.Zero(t, count)
++	}
++
++	mapping := map[string]string{"Code": "code", "Name": "name"}
++	file := scaffoldImportBody(t, "Code;Name\nU1;Из файла\n", mapping, false, false)
++	require.NoError(t, db.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
++		require.NoError(t, catalog_repo.LockCatalog(ctx, importUnitDefinition))
++		// The catalog is locked by this transaction on a different connection.
++		// A refused import must return without waiting for that lock.
++		requests := newImportRequests(t, func(method, path, body string) (int, map[string]any) {
++			rec := call(method, path, body)
++			var out map[string]any
++			_ = json.Unmarshal(rec.Body.Bytes(), &out)
++			return rec.Code, out
++		})
++		select {
++		case result := <-requests.start("POST", catalog+"/import", file):
++			require.Equal(t, 422, result.status, result.body)
++			require.Equal(t, apperror.CodeOptionDisabled, result.body["code"])
++			require.Equal(t, map[string]any{"option": optional.Key()}, result.body["details"])
++		case <-time.After(4 * time.Second):
++			t.Fatal("disabled import waited for the catalog lock")
++		}
++		return nil
++	}))
++	preview := object("POST", catalog+"/import/preview", `{"fileName":"import.csv","content":"Q29kZTtOYW1lClUxO05hbWUK"}`, 200)
++	require.EqualValues(t, 1, preview["total"])
++
++	sourceDoc := object("POST", source, `{"number":"S1","date":"2026-11-16T10:00:00Z"}`, 201)
++	basisPath := document + "/based-on/option_source/"
++	requireOff(call("GET", basisPath+sourceDoc["id"].(string), ""))
++	requireOff(call("GET", basisPath+id.New().String(), "")) // Would be 404 if the source were read first.
++	require.Zero(t, basisFills)
++
++	setOption := func(enabled bool) {
++		t.Helper()
++		states := optionResponse[[]dto.OptionResponse](t, call("PUT", "/api/v1/options/fleet", fmt.Sprintf(`{"enabled":%t}`, enabled)), 200)
++		require.Len(t, states, 2)
++		require.Equal(t, enabled, states[0].Enabled)
++		require.True(t, states[1].Enabled)
++	}
++	setOption(true)
++	item := object("POST", catalog, vehicle, 201)
++	waybill := object("POST", document, draft, 201)
++	posted := object("POST", document, immediate, 201)
++	require.Equal(t, false, waybill["posted"])
++	require.Equal(t, true, posted["posted"])
++	require.Equal(t, 1, catalogHooks)
++	require.Equal(t, 2, documentHooks)
++	createdBasis := object("GET", basisPath+sourceDoc["id"].(string), "", 200)
++	require.EqualValues(t, 25, createdBasis["distance"])
++	require.Equal(t, 1, basisFills)
++
++	setOption(false)
++	itemPath := catalog + "/" + item["id"].(string)
++	docPath := document + "/" + waybill["id"].(string)
++	postedPath := document + "/" + posted["id"].(string)
++	require.Len(t, object("GET", catalog, "", 200)["items"], 1)
++	require.Len(t, object("GET", document, "", 200)["items"], 2)
++	require.Equal(t, item["id"], object("GET", itemPath, "", 200)["id"])
++	require.Equal(t, false, object("GET", docPath, "", 200)["posted"])
++	require.Equal(t, true, object("GET", postedPath, "", 200)["posted"])
++	require.Equal(t, "После PUT", object("PUT", itemPath, `{"version":1,"name":"После PUT"}`, 200)["name"])
++	changed := object("PUT", docPath, `{"version":1,"number":"W1","date":"2026-11-16T10:00:00Z","distance":30}`, 200)
++	require.EqualValues(t, 30, changed["distance"])
++
++	docID, err := id.Parse(waybill["id"].(string))
++	require.NoError(t, err)
++	existing, err := waybills.GetByID(ctx, docID)
++	require.NoError(t, err)
++	require.Greater(t, existing.GetVersion(), 1)
++	existing.Distance = 35
++	require.NoError(t, waybills.PostAndSave(ctx, existing))
++	saved := object("GET", docPath, "", 200)
++	require.Equal(t, true, saved["posted"])
++	require.EqualValues(t, 35, saved["distance"])
++	reposted := object("PUT", docPath+"/repost", fmt.Sprintf(`{"version":%v,"number":"W1","date":"2026-11-16T10:00:00Z","distance":45}`, saved["version"]), 200)
++	require.Equal(t, true, reposted["posted"])
++	require.EqualValues(t, 45, reposted["distance"])
++	require.Equal(t, false, object("POST", docPath+"/unpost", "", 200)["posted"])
++	require.Equal(t, true, object("POST", docPath+"/post", "", 200)["posted"])
++	basedOn := object("GET", source+"/based-on/fleet_waybill/"+docID.String(), "", 200)
++	require.Equal(t, docID.String(), basedOn["basisId"])
++	require.Equal(t, "Расстояние 45", basedOn["description"])
++	object("POST", docPath+"/deletion-mark", `{"marked":true}`, 200)
++	require.Equal(t, true, object("GET", docPath, "", 200)["deletionMark"])
++
++	updatedFile := scaffoldImportBody(t, "Code;Name\nU1;Из файла\n", mapping, true, false)
++	imported := optionResponse[dto.ImportCatalogResponse](t, call("POST", catalog+"/import", updatedFile), 200)
++	require.True(t, imported.Applied)
++	require.Equal(t, 1, imported.Updated)
++	require.Empty(t, imported.Errors)
++	mixedFile := scaffoldImportBody(t, "Code;Name\nU1;Откатится\nU2;Новая строка\n", mapping, true, false)
++	rejected := optionResponse[dto.ImportCatalogResponse](t, call("POST", catalog+"/import", mixedFile), 200)
++	require.False(t, rejected.Applied)
++	require.Len(t, rejected.Errors, 1)
++	require.Equal(t, 3, rejected.Errors[0].Line)
++	require.Equal(t, apperror.CodeOptionDisabled, rejected.Errors[0].Code)
++	require.Equal(t, "Из файла", object("GET", itemPath, "", 200)["name"])
++	require.Len(t, object("GET", catalog, "", 200)["items"], 1)
++	object("POST", itemPath+"/deletion-mark", `{"marked":true}`, 200)
++	require.Equal(t, true, object("GET", itemPath, "", 200)["deletionMark"])
++	requireOff(call("POST", catalog, vehicle))
++	requireOff(call("POST", document, draft))
++	requireOff(call("POST", document, immediate))
++}
++
++func TestFunctionalOptionAPI(t *testing.T) {
++	gin.SetMode(gin.TestMode)
++	tenants := testsupport.NewSecurityTenants(t)
++	admin := appctx.UserContext{UserID: id.New().String(), SessionID: id.New().String(), Roles: []string{"admin"}, IsAdmin: true}
++	unconfirmed := appctx.UserContext{UserID: admin.UserID, SessionID: id.New().String(), Roles: admin.Roles, IsAdmin: true}
++	reader := appctx.UserContext{UserID: id.New().String(), SessionID: id.New().String()}
++	mfa := auth_repo.NewMFARepo()
++	cfg := v1.RouterConfig{EventLogRepo: postgres.NewEventLogRepo(), MFARepo: mfa}
++	for _, db := range tenants {
++		for _, principal := range []appctx.UserContext{admin, reader} {
++			_, err := db.Pool.Exec(t.Context(), `INSERT INTO auth_users(id,email,password_hash) VALUES ($1,$2,'fixture')`,
++				principal.UserID, principal.UserID+"@options.test")
++			require.NoError(t, err)
++			insertOptionSession(t, db, principal, mfa, principal.IsAdmin)
++		}
++		insertOptionSession(t, db, unconfirmed, mfa, false)
++	}
++
++	a := options.NewOption("a", "Основа")
++	defaultOn := options.NewOption("default_on", "По умолчанию", options.EnabledByDefault())
++	b := options.NewOption("b", "Надстройка", options.DependsOn(a))
++	reg := v1.NewFactoryRegistry()
++	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerBase}, func(reg *v1.FactoryRegistry) {
++		v1.DeclareOption(reg, a)
++		v1.DeclareOption(reg, defaultOn)
++	})
++	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerAddOn}, func(reg *v1.FactoryRegistry) { v1.DeclareOption(reg, b) })
++	v1.ResolvePoints(reg)
++	router := gin.New()
++	router.Use(middleware.ErrorHandler())
++	const route = "/api/v1/options"
++	v1.RegisterOptionsRoutes(router.Group("/api/v1"), cfg, reg)
++	v1.RegisterOptionsRoutes(router.Group("/empty"), cfg, v1.NewFactoryRegistry())
++
++	ctx := optionTenantContext(tenants[0], admin)
++	call := func(method, path, body string) *httptest.ResponseRecorder {
++		return optionRequest(router, ctx, method, path, body)
++	}
++	get := func(ctx context.Context, path string) []dto.OptionResponse {
++		return optionResponse[[]dto.OptionResponse](t, optionRequest(router, ctx, "GET", path, ""), 200)
++	}
++	enabled := func(key string, value bool) []dto.OptionResponse {
++		return optionResponse[[]dto.OptionResponse](t, call("PUT", route+"/"+key, fmt.Sprintf(`{"enabled":%t}`, value)), 200)
++	}
++	initial := []dto.OptionResponse{
++		{Key: "a", Label: "Основа", Layer: options.LayerBase, DependsOn: []string{}},
++		{Key: "default_on", Label: "По умолчанию", Layer: options.LayerBase, Enabled: true, EnabledByDefault: true, DependsOn: []string{}},
++		{Key: "b", Label: "Надстройка", Layer: options.LayerAddOn, DependsOn: []string{"a"}},
++	}
++	require.Equal(t, initial, get(ctx, route))
++	require.Equal(t, []dto.OptionResponse{}, get(ctx, "/empty/options"))
++	other := optionTenantContext(tenants[1], admin)
++	readCtx := optionTenantContext(tenants[0], reader)
++	require.Equal(t, initial, get(readCtx, route))
++	optionFailure(t, optionRequest(router, readCtx, "PUT", route+"/a", `{"enabled":true}`), 403, apperror.CodeForbidden)
++	stepUp := optionFailure(t, optionRequest(router, optionTenantContext(tenants[0], unconfirmed), "PUT", route+"/a", `{"enabled":true}`),
++		403, apperror.CodeStepUpRequired)
++	require.Equal(t, _optionAction, stepUp["details"].(map[string]any)["actionCode"])
++
++	dependency := optionFailure(t, call("PUT", route+"/b", `{"enabled":true}`), 422, apperror.CodeOptionDependencyDisabled)
++	require.Equal(t, []any{"a"}, dependency["details"].(map[string]any)["dependsOn"])
++	optionFailure(t, call("PUT", route+"/missing", `{"enabled":false}`), 404, apperror.CodeOptionNotFound)
++	for _, body := range []string{`{}`, `{"enabled":null}`} {
++		optionFailure(t, call("PUT", route+"/a", body), 400, apperror.CodeValidation)
++	}
++	want := append([]dto.OptionResponse(nil), initial...)
++	want[0].Enabled = true
++	require.Equal(t, want, enabled("a", true))
++	require.Equal(t, initial, get(other, route))
++	var at, after time.Time
++	var updatedBy string
++	require.NoError(t, tenants[0].Pool.QueryRow(ctx, "SELECT updated_at, updated_by::text FROM sys_functional_options WHERE key = 'a'").Scan(&at, &updatedBy))
++	require.Equal(t, admin.UserID, updatedBy)
++	require.Equal(t, want, enabled("a", true))
++	require.NoError(t, tenants[0].Pool.QueryRow(ctx, "SELECT updated_at FROM sys_functional_options WHERE key = 'a'").Scan(&after))
++	require.Equal(t, at, after)
++
++	var details []byte
++	var category, severity, source, message, userID string
++	require.NoError(t, tenants[0].Pool.QueryRow(ctx, `
++		SELECT details, category, severity, source, message, user_id::text FROM sys_event_log
++		WHERE event_type = $1`, eventlog.EventSystemOptionChanged).Scan(&details, &category, &severity, &source, &message, &userID))
++	require.JSONEq(t, `{"key":"a","from":false,"to":true}`, string(details))
++	require.Equal(t, "system", category)
++	require.Equal(t, "info", severity)
++	require.Equal(t, "api", source)
++	require.Equal(t, "Опция «Основа»: включена", message)
++	require.Equal(t, admin.UserID, userID)
++	var events int
++	require.NoError(t, tenants[0].Pool.QueryRow(ctx, "SELECT count(*) FROM sys_event_log WHERE event_type = $1", eventlog.EventSystemOptionChanged).Scan(&events))
++	require.Equal(t, 1, events)
++
++	want[2].Enabled = true
++	require.Equal(t, want, enabled("b", true))
++	dependents := optionFailure(t, call("PUT", route+"/a", `{"enabled":false}`), 422, apperror.CodeOptionDependentsEnabled)
++	require.Equal(t, []any{"b"}, dependents["details"].(map[string]any)["dependents"])
++	require.Equal(t, want, get(ctx, route))
++
++	// A storage failure in the audit must roll back the option change.
++	_, err := tenants[0].Pool.Exec(ctx, `
++		ALTER TABLE sys_event_log ADD CONSTRAINT test_reject_default_option_event
++		CHECK (event_type <> 'system.option_changed' OR details->>'key' <> 'default_on')
++	`)
++	require.NoError(t, err)
++	optionFailure(t, call("PUT", route+"/default_on", `{"enabled":false}`), 500, apperror.CodeInternal)
++	require.Equal(t, want, get(ctx, route))
++	var stored bool
++	require.NoError(t, tenants[0].Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM sys_functional_options WHERE key = 'default_on')").Scan(&stored))
++	require.False(t, stored)
++}
+diff --git a/db/migrations/00010_functional_options.sql b/db/migrations/00010_functional_options.sql
+new file mode 100644
+index 00000000..06fd8b75
+--- /dev/null
++++ b/db/migrations/00010_functional_options.sql
+@@ -0,0 +1,21 @@
++-- +goose Up
++-- +goose StatementBegin
++SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
++CREATE TABLE sys_functional_options (
++    key        TEXT        PRIMARY KEY CHECK (key ~ '^[a-z][a-z0-9]*(_[a-z0-9]+)*$' AND length(key) <= 64),
++    enabled    BOOLEAN     NOT NULL,
++    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
++    updated_by UUID
++);
++COMMENT ON TABLE sys_functional_options IS 'Функциональные опции тенанта. При отсутствии строки действует значение по умолчанию из конфигурации';
++COMMENT ON COLUMN sys_functional_options.key IS 'Ключ опции, объявленный конфигурацией';
++COMMENT ON COLUMN sys_functional_options.enabled IS 'Значение, сохранённое тенантом, до учёта зависимостей';
++COMMENT ON COLUMN sys_functional_options.updated_at IS 'Время последнего изменения сохранённого значения';
++COMMENT ON COLUMN sys_functional_options.updated_by IS 'Пользователь, изменивший значение';
++-- +goose StatementEnd
++
++-- +goose Down
++-- +goose StatementBegin
++SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
++DROP TABLE sys_functional_options;
++-- +goose StatementEnd
+diff --git a/db/migrations/README.md b/db/migrations/README.md
+index d1fac922..76bdfeb0 100644
+--- a/db/migrations/README.md
++++ b/db/migrations/README.md
+@@ -45,6 +45,7 @@
+ | `00007_document_status_history.sql` | `sys_document_status_history`: история статусов документов со статусной моделью |
+ | `00008_sequence_boundaries.sql` | `sys_sequence_boundaries`: границы последовательностей документов (перепроведение закрытий периода) |
+ | `00009_idempotency_archive_index.sql` | Частичный индекс для архивации завершённых команд в `sys_idempotency` |
++| `00010_functional_options.sql` | Значения функциональных опций тенанта в `sys_functional_options` |
+ | `configuration/crypto/00001_crypto_core.sql` | Сети, токены, кошельки, инвойсы, платежи, payment links, watcher, наблюдения, funding, wallet pool, вебхуки мерчантов, финансовые регистры; права и FLS криптосущностей; провайдеры интеграций конфигурации |
+ | `configuration/crypto/00002_crypto_outbound.sql` | Выводы, sweep, treasury, signing, approvals и signing jobs, native funding, аренда ресурсов, сверка и инциденты |
+ | `configuration/crypto/00003_crypto_aml.sql` | AML |
+diff --git a/docs/automotive/architecture.md b/docs/automotive/architecture.md
+index 51efb008..976d93be 100644
+--- a/docs/automotive/architecture.md
++++ b/docs/automotive/architecture.md
+@@ -46,7 +46,7 @@ configurations/automotive/
+ | `container_opening` («Разливные маркированные товары») | надстройка | Вскрытие тары | — |
+ 
+ Три правила для опций:
+-- **Схема базы данных у всех тенантов надстройки полная.** Миграции создают все таблицы независимо от опций: пустые таблицы ничего не стоят, сверка регистров и проверки схемы одинаковы у всех, а включение опции не требует миграции. Опция управляет метаданными интерфейса (навигация, поиск, видимость полей и вкладок), вводом на основании и проверкой в сервисе при создании документа.
++- **Схема базы данных у всех тенантов надстройки полная.** Миграции создают все таблицы независимо от опций: пустые таблицы ничего не стоят, сверка регистров и проверки схемы одинаковы у всех, а включение опции не требует миграции. Срез 019 проверяет возможность создания объекта и ввода на основании. Навигация, глобальный поиск и видимость элементов относятся к интерфейсу опций.
+ - **`domain/vehicles` не прячется под `auto_service`.** Автомобили, марки, модели, комплектации и применяемость нужны и магазину без СТО: подбор деталей по VIN клиента и привязка автомобиля к заказу покупателя.
+ - **Опции крупного СТО выключены по умолчанию** даже при включённом `auto_service`.
+ 
+@@ -167,8 +167,8 @@ configurations/automotive/
+ | Реквизиты надстройки к строкам документов базы | Есть (этап B, срез 4), `registry.ExtendPart` | Запрошенный артикул и применимость в заказе покупателя |
+ | Собственные табличные части надстройки у документов базы | Есть (этап B, срез 5), `registry.AddPart` | Рекомендации в заказе покупателя |
+ | Движения надстройки к документам базы | Есть (срез 6) | Рекомендации из заказа покупателя. Механизм также подходит для материалов в цехе и пробегов |
+-| Точки замены поведения базы | Есть механизм и точка «расчёт цены строки» (срез 018) | Матрица наценок, поиск номенклатуры, заполнение на основании, обеспечение строки |
+-| Функциональные опции с зависимостями между ними | Нет | Ячейки, характеристики, серии, сервисные работы, претензионная работа в базе; каскад опций автосервиса в надстройке (раздел 2). Опция управляет интерфейсом, вводом на основании и проверками сервиса, но не схемой базы данных |
++| Точки замены поведения базы | Есть механизм и точка «расчёт цены строки» (срез 018) | Матрица наценок, заполнение на основании, обеспечение строки. Поиск номенклатуры отложен до кроссов |
++| Функциональные опции с зависимостями между ними | Есть механизм (срез 019): объявление, зависимости, запрет создания. Фронтенд и опции реквизитов — дальше | Ячейки, характеристики, серии, сервисные работы, претензионная работа в базе; каскад опций автосервиса в надстройке (раздел 2). Опция управляет интерфейсом, вводом на основании и проверками сервиса, но не схемой базы данных |
+ | Подчинённые справочники (владелец) | Нет | Марка → модель → комплектация; синонимы бренда |
+ | Массовая загрузка регистров сведений | Есть загрузка справочников до 10 000 строк | Кроссы и прайсы на миллионы строк: фоновое задание, `COPY`, прогресс, журнал |
+ | Индексы регистров по ресурсам | Нет | Поиск кроссов и предложений по нормализованному артикулу |
+@@ -187,8 +187,9 @@ configurations/automotive/
+    - Реквизиты надстройки к строкам документов базы — сделано (срез 4).
+    - Собственные табличные части надстройки у документов базы — сделано (срез 5).
+    - Движения надстройки к документам базы — сделано (срез 6).
+-   - Первые точки замены: расчёт цены — сделано (срез 018), поиск номенклатуры — следующий срез.
+-   - Затем функциональные опции, подчинённые справочники, массовая загрузка регистров сведений.
++   - Расчёт цены — сделано (срез 018). Поиск номенклатуры отложен до кроссов. У базы нет своего поиска, поле выбора ищет списком, надстройка добавила поиск по нормализованному артикулу.
++   - Функциональные опции — сделано (срез 019). Фронтенд — следующий срез.
++   - Затем подчинённые справочники и массовая загрузка регистров сведений.
+ 2. **База `trade` — MVP «Торговли и сервиса»:**
+    - тип номенклатуры и норма времени;
+    - виды цен — сделано (срез 015). Вид цен по договору — сделано (срез 016);
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 0e63490a..3dc9ac8e 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
++## 5.5.0 — 2026-12-07
++
++- `registry.Option` и `OptionSetting`, `NewOption`, `OptionEnabledByDefault`, `OptionDependsOn` и `DeclareOption` для функциональных опций базы и надстройки. `AutoCatalog.Option` и `AutoDocument.Option` привязывают создание к опции.
++- `apperror` экспортирует `CodeOptionDisabled`, `CodeOptionNotFound`, `CodeOptionDependencyDisabled` и `CodeOptionDependentsEnabled`.
++- Платформенная миграция `00010_functional_options.sql` добавляет `sys_functional_options`. Версия схемы платформы 10.
++
+ ## 5.4.0 — 2026-12-07
+ 
+ - `registry` предоставляет `Point`, `DeclaredPoint`, `NewPoint`, `DeclarePoint` и `ReplacePoint` для точек замены поведения базы надстройкой.
+diff --git a/docs/sdk/README.md b/docs/sdk/README.md
+index 5186e90e..ca84d04f 100644
+--- a/docs/sdk/README.md
++++ b/docs/sdk/README.md
+@@ -13,7 +13,7 @@
+ | `pkg/sdk` | `APIVersion` и `Compatible` — версия API и проверка совместимости |
+ | `pkg/sdk/entity` | модель: `Catalog`, `Document`, `Definition`, `Part`, правила кодов и номеров, иерархия; движения регистров (`MovementBase`, `MovementProvider`, `DocumentMovement`, колонки) |
+ | `pkg/sdk/id`, `types`, `apperror` | UUIDv7, `Quantity` (4 знака) и `MinorUnits` (деньги в минимальных единицах валюты документа), ошибки 400/403/404/409 |
+-| `pkg/sdk/registry` | объявление справочников и документов (`Catalog`, `Document`, `Presentation`, `MovementSourceProvider`), ввод на основании (`Basis`, `Registry.RegisterBasis`), [точки замены](../systems/configuration-layers.md#точки-замены-срез-7) (`Point`, `DeclaredPoint`, `NewPoint`, `DeclarePoint`, `ReplacePoint`) |
++| `pkg/sdk/registry` | объявление справочников и документов (`Catalog`, `Document`, `Presentation`, `MovementSourceProvider`), ввод на основании (`Basis`, `Registry.RegisterBasis`), [точки замены](../systems/configuration-layers.md#точки-замены-срез-7) (`Point`, `DeclaredPoint`, `NewPoint`, `DeclarePoint`, `ReplacePoint`), [функциональные опции](../systems/configuration-layers.md#функциональные-опции-срез-019) (с 5.5.0, `NewOption`, `OptionEnabledByDefault`, `OptionDependsOn`, `DeclareOption`, `.Option(opt)`) |
+ | `pkg/sdk/posting` | регистры в проведении: `Module`, `RegisterVisitor`, `RegisterRecorder`, `PostingValidator`, `MovementSet` |
+ | `pkg/sdk/registers/accumulation` | декларативные регистры накопления: `New[M]` по структуре движения, `Source` документа, контроль отрицательных остатков (`NonNegative`, `Shortage`), запросы `Balances`, `BalancesAt`, `Turnovers` |
+ | `pkg/sdk/registers/information` | регистры сведений: `New[R]` по структуре записи, периодичность, независимые (`Set`, `Delete`) и подчинённые документу (`Record`), срез последних `SliceLast` |
+diff --git a/docs/systems/configuration-layers.md b/docs/systems/configuration-layers.md
+index 192f90ca..0230fa9b 100644
+--- a/docs/systems/configuration-layers.md
++++ b/docs/systems/configuration-layers.md
+@@ -135,7 +135,9 @@ var CustomerOrderExtension = registry.Extend[customer_order.CustomerOrder, custo
+ - ссылки расширений на документы и формулы в добавленных реквизитах шапки и строк базы;
+ - сортировка списка по колонке расширения, поля расширения в отчётах и глобальном поиске;
+ - расширение справочника или документа с явной регистрацией (не `Catalog`/`Document`) — регистрация падает с понятной ошибкой;
+-- точки замены для поиска номенклатуры, себестоимости, заполнения на основании, статусов и нумерации;
++- точки замены для себестоимости, заполнения на основании, статусов и нумерации;
++- точка поиска номенклатуры отложена до кроссов. Поле выбора ищет через список справочника, а надстройка добавляет поиск по нормализованному артикулу через `Extension.Search`;
++- экран опций, скрытие действий и фильтрация глобального поиска, опции у реквизитов, частей, регистров, отчётов и маршрутов, чтение состояния из кода конфигураций, описание опции и проверки перед выключением;
+ - доступ точки замены к реквизитам надстройки на документе.
+ 
+ ### Движения надстройки (срез 6)
+@@ -173,6 +175,20 @@ prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.Reg
+ - Точка расчёта цены читает данные тенанта в транзакции записи заказа до проверки CEL. Серверный расчёт выполняется без пользовательских проверок `readaccess`. Реализация выполняет только чтение из БД, без внешних вызовов и без блокировок (`LockCatalog`, `LockCatalogShared`, `FOR SHARE`, `FOR UPDATE`). Платформа ошибки реализации не фильтрует: реализация сама не кладёт цены, наценки и формулы в текст ошибки. Сбой чтения она возвращает как `apperror.NewInternal(fmt.Errorf("line_prices: …: %w", err))` — клиент получает общее сообщение, причина с `errors.Is` (отмена контекста, SQLSTATE) остаётся в цепочке и попадает в журнал платформы.
+ - Запрос содержит базовые реквизиты шапки и все строки. `LineID` связывает ответ со строкой. Ответ содержит цены только для строк с нулевой ценой. Реквизиты надстройки на документе недоступны точке, поскольку проверяются и заполняются более поздними хуками. Данные надстройки на номенклатуре можно прочитать по `ItemID`.
+ 
++## Функциональные опции (срез 019)
++
++База и надстройка создают дескриптор через `registry.NewOption(key, label, settings...)` и объявляют его в `Register` через `registry.DeclareOption(reg, opt)`. У ключа формат snake_case и предел 64 символа. `registry.OptionEnabledByDefault()` задаёт начальное значение, `registry.OptionDependsOn(parent...)` перечисляет прямые зависимости. Зависимости регистрируют раньше зависимой опции и передают те же дескрипторы. Надстройка может зависеть от опции базы. Для опции, включённой по умолчанию, все её зависимости тоже должны быть включены по умолчанию. Регистрация опций закрывается при разрешении точек замены.
++
++Сохранённое значение лежит в `sys_functional_options` в БД тенанта. Без строки действует значение из дескриптора. Опция действует, если её значение включено и действуют все прямые зависимости. Проверка идёт в порядке объявления. Строки по неизвестным ключам игнорируются.
++
++При изменении сервер под блокировкой записи читает сохранённые значения и вычисляет действующее состояние. Включение требует всех прямых зависимостей, выключение требует сначала выключить действующих прямых потомков. Ответ 422 перечисляет блокирующие ключи в порядке объявления. Повтор действующего значения сохраняет прежнюю дату изменения. Если сохранённое значение ему противоречит, сервер исправляет строку. Включение родителя явно сохраняет `false` у опций, которые иначе включились бы вслед за ним. За каждую записанную строку в той же транзакции появляется событие `system.option_changed` с ключом, пользователем и действующими значениями `from` и `to`.
++
++Справочник или документ привязывает дескриптор через `.Option(opt)` до регистрации. У выключенной опции создание элемента, черновика или документа с проведением возвращает 422 `OPTION_DISABLED`. Сервер проверяет опцию в начале `BeforeCreate`. Существующие объекты доступны для чтения, изменения, проведения, перепроведения, отмены проведения и пометки на удаление. При вводе на основании проверяется опция цели до чтения источника. Документ выключенной опции может быть источником для документа действующей опции. Импорт справочника без `matchByCode` отклоняется до блокировки. С `matchByCode` доступны обновления, а ошибка новой строки откатывает весь файл. Предпросмотр файла доступен в обоих состояниях.
++
++`GET /api/v1/options` возвращает массив опций в порядке объявления любому аутентифицированному пользователю тенанта. `PUT /api/v1/options/:key` принимает обязательный boolean `enabled`, проверяет `system:admin` и свежий step-up `system.options.update`, затем возвращает обновлённый список. `/meta/entities`, `/meta/:name` и элементы `createBasedOn` сообщают ключ `option`, когда есть привязка. Действующее состояние приходит из `/options`.
++
++Срез 020 добавит интерфейс опций, скрытие действий и фильтрацию глобального поиска. Опции реквизитов, частей, регистров, отчётов и `RouteModule`, а также чтение из доменов конфигураций появятся с первыми потребителями. `OptionDescription` и `OptionCanDisable` относятся к срезам `workshop_stock` и `tire_storage`, где потребуются описание и проверка остатков перед выключением. Ключи `work_orders`, `auto_service` и другие прикладные опции появятся вместе с объектами. Объявление доступно базе и надстройке.
++
+ ## Файловая карта
+ 
+ ```path
+diff --git a/docs/systems/data-import.md b/docs/systems/data-import.md
+index fdcf0f17..1aec9bca 100644
+--- a/docs/systems/data-import.md
++++ b/docs/systems/data-import.md
+@@ -17,10 +17,12 @@
+ - XLSX — первый лист книги. CSV — как сохраняет Excel: UTF-8 с BOM или без, Windows-1251, разделитель `;`, `,` или табуляция определяется по первой строке. Первая непустая строка — заголовки; пустые строки пропускаются, номер строки в ошибке — номер в файле.
+ - Значения читаются по типу поля: строки, числа, «да»/«нет», `types.Quantity` (запятая или точка), `types.MinorUnits` (целое число минимальных единиц), даты `ДД.ММ.ГГГГ`. Ссылка на справочник — его код или наименование (без учёта регистра, только элементы, не группы); «Группа» иерархического справочника — код или наименование группы. Ссылки на документы из файла не загружаются.
+ - Строка проходит тот же путь, что запись из формы: правила `binding`, `Validate`, нумерация пустого кода, хуки и журнал событий сервиса.
+-- Все строки выполняются в одной транзакции, каждая в своей точке сохранения, поэтому ошибка строки не мешает проверить остальные. Транзакция фиксируется, только если ни одна строка не упала и это не `dryRun`. Ответ: `created`, `updated`, `errors` (строка, колонка, причина), `applied`.
++- Все строки выполняются в одной транзакции, каждая в своей точке сохранения, поэтому ошибка строки не мешает проверить остальные. Транзакция фиксируется, только если ни одна строка не упала и это не `dryRun`. Ответ: `created`, `updated`, `errors` (строка, колонка, причина, `code` для публичного `AppError`), `applied`.
+ 
+ - Загрузки одного справочника идут по очереди, включая `dryRun`. Блокировка действует с начала транзакции до её завершения. Ожидание ограничено 10 секундами или более коротким `lock_timeout` транзакции. Если справочник остался занят, API возвращает HTTP 409 `IMPORT_IN_PROGRESS` до обработки строк. Отмена запроса прерывает загрузку и откатывает транзакцию. Если PostgreSQL прервал команду строки из-за параллельной операции — взаимоблокировка (`40P01`), конфликт сериализации (`40001`), `lock_timeout` или `statement_timeout`, — загрузка останавливается целиком: следующие строки не обрабатываются, ничего не сохраняется, API возвращает HTTP 409 `IMPORT_INTERRUPTED`. Такую ошибку не показывают как ошибку строки: файл верен, его нужно загрузить ещё раз.
+ 
++Для справочника выключенной функциональной опции загрузка без `matchByCode` сразу возвращает 422 `OPTION_DISABLED`, до блокировки справочника. С `matchByCode` существующие элементы можно обновлять. Новая строка получает `code: "OPTION_DISABLED"`, и весь файл откатывается. Предпросмотр доступен при любом состоянии опции.
++
+ Во фронтенде пункт «Загрузить из файла…» в меню списка справочника появляется, когда у справочника есть маршрут загрузки ([`catalog-import-dialog.tsx`](../../frontend/components/shared/catalog-import-dialog.tsx)).
+ 
+ ## Строки документов
+diff --git a/docs/systems/extension-api.md b/docs/systems/extension-api.md
+index f93040a5..c23f775c 100644
+--- a/docs/systems/extension-api.md
++++ b/docs/systems/extension-api.md
+@@ -181,6 +181,9 @@ myExtension.Register(factoryReg)
+ | `platform.MovementSourceProvider` | для документа с движениями: какие его поля раскрывают каждую колонку движения. При FLS-политике на документ колонка видна, только если объявлена и все перечисленные поля читаемы; пустой список — колонка-константа | `content/movement_sources.go` |
+ | `db/configuration/<имя>/` | миграции конфигурации: её таблицы, права и FLS её сущностей, ограничения её правил на таблицах платформы. Они применяются после платформенных `db/migrations/`, у них своя история goose `goose_db_version_<имя>` и своя нумерация (`dbassets.ConfigurationMigrations`) | `db/configuration/crypto/` |
+ | `registry.Extend` + `Registry.RegisterExtension` | реквизиты надстройки к справочнику или шапке документа базы или платформы (объявленных `Catalog`/`Document`): таблица надстройки `<таблица>__<надстройка>` один к одному, поля плоско рядом с полями сущности в HTTP, форме, списке, фильтрах, поиске, загрузке справочника и политиках полей; документ пишет их с шапкой при записи, проведении при записи и перепроведении; хук `OnWrite` для вычисляемых, `Search` для поиска списка ([этап B](configuration-layers.md#этап-b-реквизиты-надстройки)) | `configurations/automotive/content/register.go` |
++| `registry.NewOption` | неизменяемый дескриптор с подписью, значением по умолчанию и зависимостями | [Функциональные опции](configuration-layers.md#функциональные-опции-срез-019) |
++| `registry.DeclareOption` | объявление в `Register` базы или надстройки после зависимостей | `registry.DeclareOption(reg, opt)` |
++| `.Option(opt)` | привязка объявленного `Catalog` или `Document` к опции, которая разрешает создание новых объектов | `registry.Document[Order](presentation).Option(opt)` |
+ | `spec.Bundle` | контракты HTTP конфигурации; генератор пишет их в её собственные файлы `frontend/configuration/<имя>/{types,lib}/generated/`, а типы платформы импортирует из платформенных файлов (`contracts.GenerateOn`, `contracts.GenerateRoutesOn`) | `configuration.OwnHTTPContractBundles`, `configuration.HTTPArtifacts` |
+ 
+ Граница проверяется тестами в `internal/architecture`:
+diff --git a/docs/systems/settings-system.md b/docs/systems/settings-system.md
+index ee4952e4..13200806 100644
+--- a/docs/systems/settings-system.md
++++ b/docs/systems/settings-system.md
+@@ -12,6 +12,8 @@
+ 
+ `exchangeRates` в JSON содержит только `sourceId`. Настройки источников и интеграционных ключей находятся в отдельных справочниках.
+ 
++Функциональные опции хранятся отдельно в `sys_functional_options`. Значения по умолчанию объявляет конфигурация. `GET /api/v1/options` доступен любому аутентифицированному пользователю тенанта. `PUT /api/v1/options/:key` требует `system:admin` и свежий step-up `system.options.update`. Каждая сохранённая строка сопровождается событием `system.option_changed` в той же транзакции. [Функциональные опции](configuration-layers.md#функциональные-опции-срез-019)
++
+ ## Дата запрета изменения
+ 
+ Секция `periodLock` (`{"date": "YYYY-MM-DD"}`, пустая строка — запрета нет) закрывает период. Дата хранится не в `sys_settings`, а строкой без организации в `sys_period_locks` (платформенная миграция `00006`; таблица готова к датам по организациям); запись секции увеличивает общую версию настроек, как и остальные. Правило: документ с датой не позже этого дня в часовом поясе клиента (`general.timezone`) нельзя создать, изменить, провести, отменить проведение или пометить на удаление. Нельзя и перенести документ в закрытый период или вынести из него: проверяются новая и сохранённая даты.
+diff --git a/docs/systems/transactions.md b/docs/systems/transactions.md
+index 5c644404..1699a0f4 100644
+--- a/docs/systems/transactions.md
++++ b/docs/systems/transactions.md
+@@ -51,8 +51,11 @@ Crypto recorder блокирует ресурсы остатков через ad
+ | Первый ключ | Механизм |
+ |---|---|
+ | `0x4d485952` | Справочник и иерархия, второй ключ — OID таблицы |
++| `0x4d484f50` | Запись функциональных опций, второй ключ — 0 |
+ | `crc32(docType)` | `DocLocker` |
+ 
++`OptionsRepo.WithWriteLock` сериализует изменение опций тенанта и его журналирование. Условие READ COMMITTED проверяется в запросе захвата. При другом уровне изоляции запрос возвращает ошибку без захвата, а при ожидании в READ COMMITTED следующий запрос видит изменения предыдущего писателя. При создании объектов проверка опции выполняется обычным чтением.
++
+ ## 4. Вложенные транзакции (Nested Transactions)
+ 
+ Что если мы вызываем `RunInTransaction` внутри уже открытой транзакции?
+diff --git a/frontend/lib/generated/http-contract-routes.ts b/frontend/lib/generated/http-contract-routes.ts
+index e3f4a5ec..0320a1f3 100644
+--- a/frontend/lib/generated/http-contract-routes.ts
++++ b/frontend/lib/generated/http-contract-routes.ts
+@@ -34,6 +34,8 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/system/automation-history/batch-replay", request: null, requestFields: null, response: Wire.AutomationBatchReplayResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/system/automation-meta", request: null, requestFields: null, response: Wire.AutomationMetadataResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/system/automation-meta/datasets", request: null, requestFields: null, response: Wire.AutomationDatasetsResponseSchema, optionalRequest: false },
++  { scope: "api", method: "GET", path: "/options", request: null, requestFields: null, response: Wire.OptionListResponseSchema, optionalRequest: false },
++  { scope: "api", method: "PUT", path: "/options/:key", request: Wire.UpdateOptionRequestSchema, requestFields: ["enabled"], response: Wire.OptionListResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/settings", request: null, requestFields: null, response: Wire.SystemSettingsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PATCH", path: "/settings/general", request: Wire.UpdateGeneralSettingsRequestSchema, requestFields: ["data", "version"], response: Wire.SystemSettingsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PATCH", path: "/settings/performance", request: Wire.UpdatePerformanceSettingsRequestSchema, requestFields: ["data", "version"], response: Wire.SystemSettingsResponseSchema, optionalRequest: false },
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index cc742cb8..cd043ec7 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -817,6 +817,15 @@ export const DtoFieldPolicyInputInputSchema: z.ZodType<Wire.DtoFieldPolicyInputI
+   "tableParts": z.record(z.string(), z.array(z.string())).optional(),
+ }))
+ 
++export const DtoOptionResponseSchema: z.ZodType<Wire.DtoOptionResponse> = z.lazy(() => z.object({
++  "key": z.string(),
++  "label": z.string(),
++  "layer": z.string(),
++  "enabled": z.boolean(),
++  "enabledByDefault": z.boolean(),
++  "dependsOn": z.array(z.string()),
++}))
++
+ export const EffectiveAccessResponseSchema: z.ZodType<Wire.EffectiveAccessResponse> = z.lazy(() => z.object({
+   "user": UserResponseSchema.nullable(),
+   "permissions": z.array(z.string()),
+@@ -850,6 +859,7 @@ export const EntityDocumentMovementSchema: z.ZodType<Wire.EntityDocumentMovement
+ export const EntityMetadataListResponseSchema: z.ZodType<Wire.EntityMetadataListResponse> = z.lazy(() => z.array(EntityMetadataResponseSchema))
+ 
+ export const EntityMetadataResponseSchema: z.ZodType<Wire.EntityMetadataResponse> = z.lazy(() => z.object({
++  "option": z.string().optional(),
+   "name": z.string(),
+   "key": z.string(),
+   "type": z.string(),
+@@ -878,6 +888,7 @@ export const EntityMovementColumnDefSchema: z.ZodType<Wire.EntityMovementColumnD
+ export const EntitySummaryListResponseSchema: z.ZodType<Wire.EntitySummaryListResponse> = z.lazy(() => z.array(EntitySummaryResponseSchema))
+ 
+ export const EntitySummaryResponseSchema: z.ZodType<Wire.EntitySummaryResponse> = z.lazy(() => z.object({
++  "option": z.string().optional(),
+   "key": z.string(),
+   "name": z.string(),
+   "type": z.string(),
+@@ -1159,6 +1170,7 @@ export const ImportPreviewResponseSchema: z.ZodType<Wire.ImportPreviewResponse>
+ }))
+ 
+ export const ImportRowErrorSchema: z.ZodType<Wire.ImportRowError> = z.lazy(() => z.object({
++  "code": z.string().optional(),
+   "line": z.number().int(),
+   "column": z.string(),
+   "message": z.string(),
+@@ -1424,6 +1436,7 @@ export const MetadataCodeAssignmentSchema: z.ZodType<Wire.MetadataCodeAssignment
+ }))
+ 
+ export const MetadataCreateBasedOnDefSchema: z.ZodType<Wire.MetadataCreateBasedOnDef> = z.lazy(() => z.object({
++  "option": z.string().optional(),
+   "target": z.string(),
+   "label": z.string(),
+   "routePrefix": z.string(),
+@@ -1561,6 +1574,8 @@ export const NotificationsNotificationSchema: z.ZodType<Wire.NotificationsNotifi
+   "updatedAt": z.string(),
+ }))
+ 
++export const OptionListResponseSchema: z.ZodType<Wire.OptionListResponse> = z.lazy(() => z.array(DtoOptionResponseSchema))
++
+ export const OrganizationCursorResponseSchema: z.ZodType<Wire.OrganizationCursorResponse> = z.lazy(() => z.object({
+   "items": z.array(OrganizationResponseSchema),
+   "nextCursor": z.string().optional(),
+@@ -2157,6 +2172,10 @@ export const UpdateListViewRequestSchema: z.ZodType<Wire.UpdateListViewRequest>
+   "version": z.number().int(),
+ }))
+ 
++export const UpdateOptionRequestSchema: z.ZodType<Wire.UpdateOptionRequest> = z.lazy(() => z.strictObject({
++  "enabled": z.boolean(),
++}))
++
+ export const UpdateOrganizationRequestSchema: z.ZodType<Wire.UpdateOrganizationRequest> = z.lazy(() => z.strictObject({
+   "code": z.string().optional(),
+   "name": z.string(),
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index ed2d99dc..2e67a63d 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -813,6 +813,15 @@ export type DtoFieldPolicyInputInput = {
+   "tableParts"?: Record<string, Array<string>>
+ }
+ 
++export type DtoOptionResponse = {
++  "key": string
++  "label": string
++  "layer": string
++  "enabled": boolean
++  "enabledByDefault": boolean
++  "dependsOn": Array<string>
++}
++
+ export type EffectiveAccessResponse = {
+   "user": UserResponse | null
+   "permissions": Array<string>
+@@ -846,6 +855,7 @@ export type EntityDocumentMovement = {
+ export type EntityMetadataListResponse = Array<EntityMetadataResponse>
+ 
+ export type EntityMetadataResponse = {
++  "option"?: string
+   "name": string
+   "key": string
+   "type": string
+@@ -874,6 +884,7 @@ export type EntityMovementColumnDef = {
+ export type EntitySummaryListResponse = Array<EntitySummaryResponse>
+ 
+ export type EntitySummaryResponse = {
++  "option"?: string
+   "key": string
+   "name": string
+   "type": string
+@@ -1155,6 +1166,7 @@ export type ImportPreviewResponse = {
+ }
+ 
+ export type ImportRowError = {
++  "code"?: string
+   "line": number
+   "column": string
+   "message": string
+@@ -1420,6 +1432,7 @@ export type MetadataCodeAssignment = {
+ }
+ 
+ export type MetadataCreateBasedOnDef = {
++  "option"?: string
+   "target": string
+   "label": string
+   "routePrefix": string
+@@ -1557,6 +1570,8 @@ export type NotificationsNotification = {
+   "updatedAt": string
+ }
+ 
++export type OptionListResponse = Array<DtoOptionResponse>
++
+ export type OrganizationCursorResponse = {
+   "items": Array<OrganizationResponse>
+   "nextCursor"?: string
+@@ -2153,6 +2168,10 @@ export type UpdateListViewRequest = {
+   "version": number
+ }
+ 
++export type UpdateOptionRequest = {
++  "enabled": boolean
++}
++
+ export type UpdateOrganizationRequest = {
+   "code"?: string
+   "name": string
+diff --git a/internal/configuration/none/service_routes_test.go b/internal/configuration/none/service_routes_test.go
+index 21fefd56..814085be 100644
+--- a/internal/configuration/none/service_routes_test.go
++++ b/internal/configuration/none/service_routes_test.go
+@@ -10,6 +10,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
++	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+ )
+ 
+@@ -27,6 +28,7 @@ func TestPlatformServiceRoutesHaveWireContracts(t *testing.T) {
+ 	handlers.NewAutomationMetaHandler(nil, nil).RegisterRoutes(system)
+ 	new(handlers.AuthHandler).RegisterRoutes(router.Group("/auth"), router.Group("/auth"), nil)
+ 	handlers.RegisterListViewRoutes(router.Group(""), nil)
++	v1.RegisterOptionsRoutes(router.Group(""), v1.RouterConfig{}, v1.NewFactoryRegistry())
+ 	registry := map[string]bool{}
+ 	for _, route := range contracts.Routes(configuration.HTTPContractBundles(none.New(), extensions.Register)...) {
+ 		if route.Scope == "api" {
+diff --git a/internal/configuration/stack_test.go b/internal/configuration/stack_test.go
+index fd11d38d..dbd5725c 100644
+--- a/internal/configuration/stack_test.go
++++ b/internal/configuration/stack_test.go
+@@ -12,11 +12,13 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
+ 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+ )
+ 
+ // layer is a configuration of a stack under test: none's behaviour with its
+@@ -285,3 +287,22 @@ func TestAddOnMovementSourcesAreRegisteredInEachStack(t *testing.T) {
+ 	shop.apiVersion = "99.0.0"
+ 	require.Error(t, configuration.CheckAPIVersion(movementAddOn{addOn: shop}))
+ }
++
++func TestStackDeclaresOptions(t *testing.T) {
++	t.Parallel()
++	var log []string
++	base, shop := stack(&log)
++	a := registry.NewOption("a", "A", registry.OptionEnabledByDefault())
++	b := registry.NewOption("b", "B", registry.OptionDependsOn(a))
++	base.register = func(reg *v1.FactoryRegistry) { registry.DeclareOption(reg, a) }
++	shop.base = base
++	shop.register = func(reg *v1.FactoryRegistry) { registry.DeclareOption(reg, b) }
++
++	reg := configuration.Compose(shop)
++	require.Equal(t, []options.Declared{{Option: a, Layer: options.LayerBase}, {Option: b, Layer: options.LayerAddOn}}, reg.DeclaredOptions())
++	base.register = nil
++	shop.base = base
++	require.PanicsWithValue(t, `option "b": dependency "a" must be declared in an eligible layer with the same descriptor`, func() {
++		configuration.Compose(shop)
++	})
++}
+diff --git a/internal/core/apperror/error.go b/internal/core/apperror/error.go
+index 5f1c91c4..2380aeb3 100644
+--- a/internal/core/apperror/error.go
++++ b/internal/core/apperror/error.go
+@@ -20,11 +20,14 @@ const (
+ 	CodeInvalidInput = "INVALID_INPUT"
+ 
+ 	// Business rule violations (422)
+-	CodeBusinessRule           = "BUSINESS_RULE_VIOLATION"
+-	CodeDocumentPosted         = "DOCUMENT_ALREADY_POSTED"
+-	CodeDocumentDeletionMarked = "DOCUMENT_DELETION_MARKED"
+-	CodePeriodClosed           = "PERIOD_CLOSED"
+-	CodeConcurrentModification = "CONCURRENT_MODIFICATION"
++	CodeOptionDisabled           = "OPTION_DISABLED"
++	CodeOptionDependencyDisabled = "OPTION_DEPENDENCY_DISABLED"
++	CodeOptionDependentsEnabled  = "OPTION_DEPENDENTS_ENABLED"
++	CodeBusinessRule             = "BUSINESS_RULE_VIOLATION"
++	CodeDocumentPosted           = "DOCUMENT_ALREADY_POSTED"
++	CodeDocumentDeletionMarked   = "DOCUMENT_DELETION_MARKED"
++	CodePeriodClosed             = "PERIOD_CLOSED"
++	CodeConcurrentModification   = "CONCURRENT_MODIFICATION"
+ 
+ 	// Authorization errors (401, 403)
+ 	CodeUnauthorized          = "UNAUTHORIZED"
+@@ -41,7 +44,8 @@ const (
+ 	ReasonMFANotEnrolled = "MFA_NOT_ENROLLED"
+ 
+ 	// Not found (404)
+-	CodeNotFound = "NOT_FOUND"
++	CodeNotFound       = "NOT_FOUND"
++	CodeOptionNotFound = "OPTION_NOT_FOUND"
+ 
+ 	// Conflict (409)
+ 	CodeConflict          = "CONFLICT"
+@@ -143,6 +147,26 @@ func NewBusinessRule(code, message string) *AppError {
+ 	}
+ }
+ 
++func NewOptionDisabled(key, label, singular string) *AppError {
++	return NewBusinessRule(CodeOptionDisabled, fmt.Sprintf("Опция «%s» выключена. Включите её в настройках, чтобы создавать «%s».", label, singular)).
++		WithDetail("option", key)
++}
++
++func NewOptionNotFound(key string) *AppError {
++	return &AppError{Code: CodeOptionNotFound, HTTPStatus: http.StatusNotFound, Message: "Функциональная опция не найдена.",
++		Details: map[string]any{"option": key}}
++}
++
++func NewOptionDependencyDisabled(keys []string) *AppError {
++	return NewBusinessRule(CodeOptionDependencyDisabled, "Сначала включите опции, от которых зависит эта опция.").
++		WithDetail("dependsOn", keys)
++}
++
++func NewOptionDependentsEnabled(keys []string) *AppError {
++	return NewBusinessRule(CodeOptionDependentsEnabled, "Сначала выключите зависимые опции.").
++		WithDetail("dependents", keys)
++}
++
+ // NewMethodNotAllowed creates a method not allowed error (405)
+ func NewMethodNotAllowed(message string) *AppError {
+ 	return &AppError{
+diff --git a/internal/core/version/version.go b/internal/core/version/version.go
+index 7a899d00..fe9e6eab 100644
+--- a/internal/core/version/version.go
++++ b/internal/core/version/version.go
+@@ -8,7 +8,7 @@ package version
+ // migration (db/migrations). A configuration's migrations (db/configuration/
+ // <name>) and the extension modules' have version histories of their own and
+ // do not move it; version_test.go guards drift.
+-const ExpectedSchemaVersion = 9
++const ExpectedSchemaVersion = 10
+ 
+ // CompatibleSchema returns true when the tenant's platform schema is at the
+ // expected version. Compatibility requires an exact match.
+diff --git a/internal/domain/eventlog/types.go b/internal/domain/eventlog/types.go
+index 3d8d7b58..bc8afc0e 100644
+--- a/internal/domain/eventlog/types.go
++++ b/internal/domain/eventlog/types.go
+@@ -108,10 +108,11 @@ const (
+ 
+ // System events
+ const (
+-	EventSystemMigration EventType = "system.migration"
+-	EventSystemPanic     EventType = "system.panic"
+-	EventSystemStartup   EventType = "system.startup"
+-	EventSystemShutdown  EventType = "system.shutdown"
++	EventSystemOptionChanged EventType = "system.option_changed"
++	EventSystemMigration     EventType = "system.migration"
++	EventSystemPanic         EventType = "system.panic"
++	EventSystemStartup       EventType = "system.startup"
++	EventSystemShutdown      EventType = "system.shutdown"
+ )
+ 
+ // ---------------------------------------------------------------------------
+diff --git a/internal/domain/options/option.go b/internal/domain/options/option.go
+new file mode 100644
+index 00000000..7473bbab
+--- /dev/null
++++ b/internal/domain/options/option.go
+@@ -0,0 +1,96 @@
++// Package options defines the functional options declared by a configuration.
++package options
++
++import (
++	"fmt"
++	"regexp"
++	"slices"
++	"strings"
++)
++
++var _optionKey = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
++
++// Option is an immutable descriptor. Tenant state is stored separately.
++type Option struct {
++	label    string
++	settings optionSettings
++}
++
++type optionSettings struct {
++	key              string
++	enabledByDefault bool
++	dependsOn        []*Option
++}
++
++// Setting configures an option descriptor at construction time.
++type Setting func(*optionSettings)
++
++func NewOption(key, label string, settings ...Setting) *Option {
++	if len(key) > 64 || !_optionKey.MatchString(key) {
++		panic(fmt.Sprintf("option %q: invalid key", key))
++	}
++	if strings.TrimSpace(label) == "" {
++		panic(fmt.Sprintf("option %q: empty label", key))
++	}
++	opt := &Option{label: label, settings: optionSettings{key: key}}
++	for _, setting := range settings {
++		if setting == nil {
++			panic(fmt.Sprintf("option %q: nil setting", key))
++		}
++		setting(&opt.settings)
++	}
++	return opt
++}
++
++func EnabledByDefault() Setting {
++	return func(s *optionSettings) { s.enabledByDefault = true }
++}
++
++func DependsOn(opts ...*Option) Setting {
++	deps := slices.Clone(opts)
++	return func(s *optionSettings) {
++		for _, dep := range deps {
++			if dep == nil {
++				panic(fmt.Sprintf("option %q: nil dependency", s.key))
++			}
++			if slices.Contains(s.dependsOn, dep) {
++				panic(fmt.Sprintf("option %q: duplicate dependency %q", s.key, dep.Key()))
++			}
++			s.dependsOn = append(s.dependsOn, dep)
++		}
++	}
++}
++
++func (o *Option) Key() string            { return o.settings.key }
++func (o *Option) Label() string          { return o.label }
++func (o *Option) EnabledByDefault() bool { return o.settings.enabledByDefault }
++func (o *Option) DependsOn() []*Option   { return slices.Clone(o.settings.dependsOn) }
++
++type Layer string
++
++const (
++	LayerBase  Layer = "base"
++	LayerAddOn Layer = "addon"
++)
++
++type Declared struct {
++	Option *Option
++	Layer  Layer
++}
++
++// Effective evaluates options in declaration order, with dependencies first.
++func Effective(declared []Declared, stored map[string]bool) map[string]bool {
++	effective := make(map[string]bool, len(declared))
++	for _, decl := range declared {
++		opt := decl.Option
++		enabled, ok := stored[opt.Key()]
++		if !ok {
++			enabled = opt.EnabledByDefault()
++		}
++		for _, dep := range opt.settings.dependsOn {
++			enabled = enabled && effective[dep.Key()]
++		}
++		effective[opt.Key()] = enabled
++	}
++	return effective
++}
+diff --git a/internal/domain/options/option_test.go b/internal/domain/options/option_test.go
+new file mode 100644
+index 00000000..5e2dfd8c
+--- /dev/null
++++ b/internal/domain/options/option_test.go
+@@ -0,0 +1,71 @@
++package options
++
++import (
++	"fmt"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++)
++
++func TestNewOptionRejectsMisuse(t *testing.T) {
++	dep := NewOption("parent", "Родитель")
++	for _, key := range []string{"Upper", "1first", "two__words", "trailing_", strings.Repeat("a", 65)} {
++		t.Run(key, func(t *testing.T) {
++			require.PanicsWithValue(t, fmt.Sprintf("option %q: invalid key", key), func() {
++				NewOption(key, "Опция")
++			})
++		})
++	}
++	tests := []struct {
++		name  string
++		label string
++		give  []Setting
++		want  string
++	}{
++		{"empty label", "", nil, "empty label"},
++		{"blank label", " \t\n", nil, "empty label"},
++		{"nil setting", "Опция", []Setting{nil}, "nil setting"},
++		{"nil dependency", "Опция", []Setting{DependsOn(nil)}, "nil dependency"},
++		{"duplicate in one call", "Опция", []Setting{DependsOn(dep, dep)}, `duplicate dependency "parent"`},
++		{"duplicate across calls", "Опция", []Setting{DependsOn(dep), DependsOn(dep)}, `duplicate dependency "parent"`},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			require.PanicsWithValue(t, `option "child": `+tt.want, func() {
++				NewOption("child", tt.label, tt.give...)
++			})
++		})
++	}
++	t.Run("dependency slices are independent", func(t *testing.T) {
++		deps := []*Option{dep}
++		setting := DependsOn(deps...)
++		opt := NewOption("child", "Опция", setting)
++		deps[0] = nil
++		opt.DependsOn()[0] = nil
++		require.Equal(t, []*Option{dep}, opt.DependsOn())
++		require.Equal(t, []*Option{dep}, NewOption("another", "Ещё", setting).DependsOn())
++	})
++}
++
++func TestEffective(t *testing.T) {
++	a := NewOption("a", "A", EnabledByDefault())
++	b := NewOption("b", "B", EnabledByDefault(), DependsOn(a))
++	c := NewOption("c", "C", DependsOn(b))
++	declared := []Declared{{a, LayerBase}, {b, LayerAddOn}, {c, LayerAddOn}}
++	tests := []struct {
++		name string
++		give map[string]bool
++		want map[string]bool
++	}{
++		{"defaults", nil, map[string]bool{"a": true, "b": true, "c": false}},
++		{"stored override and unknown key", map[string]bool{"c": true, "unknown": true}, map[string]bool{"a": true, "b": true, "c": true}},
++		{"disabled parent propagates through chain", map[string]bool{"a": false, "b": true, "c": true}, map[string]bool{"a": false, "b": false, "c": false}},
++		{"disabled middle of chain", map[string]bool{"b": false, "c": true}, map[string]bool{"a": true, "b": false, "c": false}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			require.Equal(t, tt.want, Effective(declared, tt.give))
++		})
++	}
++}
+diff --git a/internal/domain/options/service.go b/internal/domain/options/service.go
+new file mode 100644
+index 00000000..32be1639
+--- /dev/null
++++ b/internal/domain/options/service.go
+@@ -0,0 +1,181 @@
++package options
++
++import (
++	"context"
++	"fmt"
++	"maps"
++	"slices"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
++)
++
++type Repository interface {
++	Stored(ctx context.Context) (map[string]bool, error)
++	WithWriteLock(ctx context.Context, fn func(context.Context) error) error
++	Set(ctx context.Context, key string, enabled bool, userID *id.ID) error
++}
++
++type State struct {
++	Key              string
++	Label            string
++	Layer            Layer
++	Enabled          bool
++	EnabledByDefault bool
++	DependsOn        []string
++}
++
++type Service struct {
++	declared []Declared
++	repo     Repository
++	events   eventlog.Writer
++}
++
++func NewService(declared []Declared, repo Repository, events eventlog.Writer) *Service {
++	return &Service{declared: slices.Clone(declared), repo: repo, events: events}
++}
++
++func (s *Service) List(ctx context.Context) ([]State, error) {
++	if len(s.declared) == 0 {
++		return []State{}, nil
++	}
++	stored, err := s.repo.Stored(ctx)
++	if err != nil {
++		return nil, err
++	}
++	return s.states(Effective(s.declared, stored)), nil
++}
++
++func (s *Service) Enabled(ctx context.Context, key string) (bool, error) {
++	if s.find(key) == nil {
++		return false, apperror.NewOptionNotFound(key)
++	}
++	stored, err := s.repo.Stored(ctx)
++	if err != nil {
++		return false, err
++	}
++	return Effective(s.declared, stored)[key], nil
++}
++
++func (s *Service) Set(ctx context.Context, key string, enabled bool, user *id.ID) ([]State, error) {
++	var result []State
++	err := s.repo.WithWriteLock(ctx, func(ctx context.Context) error {
++		opt := s.find(key)
++		if opt == nil {
++			return apperror.NewOptionNotFound(key)
++		}
++		stored, err := s.repo.Stored(ctx)
++		if err != nil {
++			return err
++		}
++		before := Effective(s.declared, stored)
++		if err := s.checkChange(opt, enabled, before); err != nil {
++			return err
++		}
++		if value, ok := stored[key]; before[key] == enabled && (!ok || value == enabled) {
++			result = s.states(before)
++			return nil
++		}
++
++		if err := s.repo.Set(ctx, key, enabled, user); err != nil {
++			return err
++		}
++		next := make(map[string]bool, len(stored)+1)
++		maps.Copy(next, stored)
++		next[key] = enabled
++		changed := []*Option{opt}
++		if enabled {
++			// Compare against the whole tentative state before suppressing any
++			// implicit activation, including those further down a chain.
++			tentative := Effective(s.declared, next)
++			for _, decl := range s.declared {
++				child := decl.Option.Key()
++				if child == key || before[child] || !tentative[child] {
++					continue
++				}
++				if err := s.repo.Set(ctx, child, false, user); err != nil {
++					return err
++				}
++				next[child] = false
++				changed = append(changed, decl.Option)
++			}
++		}
++
++		after := Effective(s.declared, next)
++		for _, changedOption := range changed {
++			k := changedOption.Key()
++			if err := s.writeEvent(ctx, changedOption, before[k], after[k], user); err != nil {
++				return err
++			}
++		}
++		result = s.states(after)
++		return nil
++	})
++	if err != nil {
++		return nil, err
++	}
++	return result, nil
++}
++
++func (s *Service) find(key string) *Option {
++	for _, decl := range s.declared {
++		if decl.Option.Key() == key {
++			return decl.Option
++		}
++	}
++	return nil
++}
++
++func (s *Service) states(effective map[string]bool) []State {
++	result := make([]State, 0, len(s.declared))
++	for _, decl := range s.declared {
++		opt := decl.Option
++		deps := make([]string, 0, len(opt.settings.dependsOn))
++		for _, dep := range opt.settings.dependsOn {
++			deps = append(deps, dep.Key())
++		}
++		result = append(result, State{
++			Key: opt.Key(), Label: opt.Label(), Layer: decl.Layer,
++			Enabled: effective[opt.Key()], EnabledByDefault: opt.EnabledByDefault(), DependsOn: deps,
++		})
++	}
++	return result
++}
++
++func (s *Service) checkChange(opt *Option, enabled bool, before map[string]bool) error {
++	var blocked []string
++	for _, decl := range s.declared {
++		other := decl.Option
++		if enabled && !before[other.Key()] && slices.Contains(opt.settings.dependsOn, other) {
++			blocked = append(blocked, other.Key())
++		}
++		if !enabled && before[other.Key()] && slices.Contains(other.settings.dependsOn, opt) {
++			blocked = append(blocked, other.Key())
++		}
++	}
++	if len(blocked) == 0 {
++		return nil
++	}
++	if enabled {
++		return apperror.NewOptionDependencyDisabled(blocked)
++	}
++	return apperror.NewOptionDependentsEnabled(blocked)
++}
++
++func (s *Service) writeEvent(ctx context.Context, opt *Option, from, to bool, user *id.ID) error {
++	status := "выключена"
++	if to {
++		status = "включена"
++	}
++	event := eventlog.Event{
++		Category: eventlog.CategorySystem, Severity: eventlog.SeverityInfo,
++		EventType: eventlog.EventSystemOptionChanged, Source: "api",
++		Message: fmt.Sprintf("Опция «%s»: %s", opt.Label(), status),
++		Details: map[string]any{"key": opt.Key(), "from": from, "to": to},
++	}
++	if user != nil {
++		event.UserID = user.String()
++	}
++	return s.events.Write(ctx, event)
++}
+diff --git a/internal/domain/options/service_test.go b/internal/domain/options/service_test.go
+new file mode 100644
+index 00000000..144d84f4
+--- /dev/null
++++ b/internal/domain/options/service_test.go
+@@ -0,0 +1,144 @@
++package options
++
++import (
++	"context"
++	"maps"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
++)
++
++type optionWrite struct {
++	key     string
++	enabled bool
++}
++
++type optionMemory struct {
++	t      *testing.T
++	stored map[string]bool
++	writes []optionWrite
++	events []eventlog.Event
++	user   id.ID
++	locked bool
++}
++
++type memoryWriteLock struct{}
++
++func (r *optionMemory) Stored(ctx context.Context) (map[string]bool, error) {
++	if r.locked {
++		require.Equal(r.t, r, ctx.Value(memoryWriteLock{}))
++	}
++	if len(r.stored) == 0 {
++		return nil, nil
++	}
++	return maps.Clone(r.stored), nil
++}
++
++func (r *optionMemory) WithWriteLock(ctx context.Context, fn func(context.Context) error) error {
++	require.False(r.t, r.locked)
++	r.locked = true
++	defer func() { r.locked = false }()
++	return fn(context.WithValue(ctx, memoryWriteLock{}, r))
++}
++
++func (r *optionMemory) Set(ctx context.Context, key string, enabled bool, user *id.ID) error {
++	require.True(r.t, r.locked)
++	require.Equal(r.t, r, ctx.Value(memoryWriteLock{}))
++	require.Equal(r.t, &r.user, user)
++	r.writes = append(r.writes, optionWrite{key, enabled})
++	r.stored[key] = enabled
++	return nil
++}
++
++func (r *optionMemory) Write(ctx context.Context, event eventlog.Event) error {
++	require.True(r.t, r.locked)
++	require.Equal(r.t, r, ctx.Value(memoryWriteLock{}))
++	r.events = append(r.events, event)
++	return nil
++}
++
++func (r *optionMemory) WriteBatch(ctx context.Context, events []eventlog.Event) error {
++	for _, event := range events {
++		if err := r.Write(ctx, event); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++func TestServiceSet(t *testing.T) {
++	a := NewOption("a", "A")
++	b := NewOption("b", "B", DependsOn(a))
++	c := NewOption("c", "C", DependsOn(b))
++	d := NewOption("d", "D", DependsOn(c, a))
++	declared := []Declared{{a, LayerBase}, {b, LayerAddOn}, {c, LayerAddOn}, {d, LayerAddOn}}
++	tests := []struct {
++		name       string
++		give       map[string]bool
++		key        string
++		enabled    bool
++		wantCode   string
++		detail     string
++		neighbors  []string
++		wantWrites []optionWrite
++		wantEvents []map[string]any
++	}{
++		{name: "disabled parent", key: "b", enabled: true, wantCode: apperror.CodeOptionDependencyDisabled, detail: "dependsOn", neighbors: []string{"a"}},
++		{name: "enabled child", give: map[string]bool{"a": true, "b": true, "c": true}, key: "a", wantCode: apperror.CodeOptionDependentsEnabled, detail: "dependents", neighbors: []string{"b"}},
++		{name: "parents in declaration order", key: "d", enabled: true, wantCode: apperror.CodeOptionDependencyDisabled, detail: "dependsOn", neighbors: []string{"a", "c"}},
++		{name: "children in declaration order", give: map[string]bool{"a": true, "b": true, "c": true, "d": true}, key: "a", wantCode: apperror.CodeOptionDependentsEnabled, detail: "dependents", neighbors: []string{"b", "d"}},
++		{name: "default unchanged", key: "a"},
++		{name: "enable from default", key: "a", enabled: true,
++			wantWrites: []optionWrite{{"a", true}},
++			wantEvents: []map[string]any{{"key": "a", "from": false, "to": true}}},
++		{name: "stored unchanged", give: map[string]bool{"a": true}, key: "a", enabled: true},
++		{name: "unknown", key: "unknown", wantCode: apperror.CodeOptionNotFound},
++		{name: "clear hidden value", give: map[string]bool{"b": true}, key: "b",
++			wantWrites: []optionWrite{{"b", false}},
++			wantEvents: []map[string]any{{"key": "b", "from": false, "to": false}}},
++		{name: "suppress implicitly enabled children", give: map[string]bool{"b": true, "c": true}, key: "a", enabled: true,
++			wantWrites: []optionWrite{{"a", true}, {"b", false}, {"c", false}},
++			wantEvents: []map[string]any{{"key": "a", "from": false, "to": true}, {"key": "b", "from": false, "to": false}, {"key": "c", "from": false, "to": false}}},
++		{name: "disable enabled option", give: map[string]bool{"a": true, "b": true}, key: "b",
++			wantWrites: []optionWrite{{"b", false}},
++			wantEvents: []map[string]any{{"key": "b", "from": true, "to": false}}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			mem := &optionMemory{t: t, stored: make(map[string]bool), user: id.New()}
++			maps.Copy(mem.stored, tt.give)
++			service := NewService(declared, mem, mem)
++			states, err := service.Set(t.Context(), tt.key, tt.enabled, &mem.user)
++			if tt.wantCode != "" {
++				appErr, ok := apperror.AsAppError(err)
++				require.True(t, ok, "%v", err)
++				require.Equal(t, tt.wantCode, appErr.Code)
++				if tt.detail != "" {
++					require.Equal(t, tt.neighbors, appErr.Details[tt.detail])
++				}
++				require.Nil(t, states)
++			} else {
++				require.NoError(t, err)
++				list, err := service.List(t.Context())
++				require.NoError(t, err)
++				require.Equal(t, list, states)
++			}
++			require.Equal(t, tt.wantWrites, mem.writes)
++			require.Len(t, mem.events, len(tt.wantEvents))
++			for i, want := range tt.wantEvents {
++				event := mem.events[i]
++				require.Equal(t, want, event.Details)
++				require.Equal(t, mem.user.String(), event.UserID)
++				require.Equal(t, eventlog.EventSystemOptionChanged, event.EventType)
++				require.Equal(t, eventlog.CategorySystem, event.Category)
++				require.Equal(t, eventlog.SeverityInfo, event.Severity)
++				require.Equal(t, "api", event.Source)
++				require.NotEmpty(t, event.Message)
++			}
++		})
++	}
++}
+diff --git a/internal/infrastructure/http/contracts/system.go b/internal/infrastructure/http/contracts/system.go
+index df9ae727..e35f9264 100644
+--- a/internal/infrastructure/http/contracts/system.go
++++ b/internal/infrastructure/http/contracts/system.go
+@@ -12,6 +12,8 @@ func systemContracts() []Contract {
+ 		Response[dto.PoolStatsResponse]("PoolStatsResponse"),
+ 		Response[dto.TenantPoolStatsResponse]("TenantPoolStatsResponse"),
+ 		Response[[]dto.PolicyRuleResponse]("PolicyRuleListResponse"),
++		Response[[]dto.OptionResponse]("OptionListResponse"),
++		Request[dto.UpdateOptionRequest]("UpdateOptionRequest"),
+ 		Response[settings.Settings]("SystemSettingsResponse"),
+ 		Request[dto.UpdateSettingsSectionRequest]("UpdateSettingsSectionRequest"),
+ 		Request[dto.SettingsSectionRequest[settings.GeneralSettings]]("UpdateGeneralSettingsRequest"),
+@@ -37,6 +39,8 @@ func systemRoutes() []RouteContract {
+ 	add := func(method, path, request, response string) {
+ 		routes = append(routes, RouteContract{Scope: "api", Method: method, Path: path, Request: request, Response: response})
+ 	}
++	add("GET", "/options", "", "OptionListResponse")
++	add("PUT", "/options/:key", "UpdateOptionRequest", "OptionListResponse")
+ 	add("GET", "/settings", "", "SystemSettingsResponse")
+ 	for _, section := range []struct{ path, name string }{
+ 		{"general", "General"}, {"performance", "Performance"}, {"exchangeRates", "ExchangeRates"}, {"periodLock", "PeriodLock"},
+diff --git a/internal/infrastructure/http/v1/auto_import.go b/internal/infrastructure/http/v1/auto_import.go
+index ff952e82..74536250 100644
+--- a/internal/infrastructure/http/v1/auto_import.go
++++ b/internal/infrastructure/http/v1/auto_import.go
+@@ -66,13 +66,14 @@ type importField struct {
+ // importer loads rows of a file into a declared catalog through its service,
+ // as its create and update routes would.
+ type importer[T entity.DefinitionProvider, PT catalogModel[T]] struct {
++	gate    optionGate
+ 	def     entity.Definition
+ 	shape   *autoShape
+ 	service *domain.CatalogService[PT]
+ 	fields  []importField
+ }
+ 
+-func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Definition, shape *autoShape, service *domain.CatalogService[PT], known map[string]entity.Definition) *importer[T, PT] {
++func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Definition, shape *autoShape, service *domain.CatalogService[PT], known map[string]entity.Definition, gate optionGate) *importer[T, PT] {
+ 	model := reflect.TypeFor[T]()
+ 	extensionFields := map[string]extensionField{}
+ 	for _, ext := range shape.extensions {
+@@ -80,7 +81,7 @@ func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Def
+ 			extensionFields[ext.wire(f.name)] = f
+ 		}
+ 	}
+-	im := &importer[T, PT]{def: def, shape: shape, service: service}
++	im := &importer[T, PT]{gate: gate, def: def, shape: shape, service: service}
+ 	for i := range shape.create.NumField() {
+ 		f := shape.create.Field(i)
+ 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+@@ -198,6 +199,12 @@ func (im *importer[T, PT]) run(c *gin.Context) {
+ 		_ = c.Error(apperror.NewInvalidRequest(err))
+ 		return
+ 	}
++	if !req.MatchByCode {
++		if err := im.gate.check(ctx); err != nil {
++			_ = c.Error(err)
++			return
++		}
++	}
+ 	table, err := readFile(req.FileName, req.Content)
+ 	if err != nil {
+ 		_ = c.Error(err)
+@@ -390,11 +397,16 @@ func (e *importCellError) Error() string { return e.err.Error() }
+ func (e *importCellError) Unwrap() error { return e.err }
+ 
+ func importRowFailure(line int, columns []importColumn, err error) dto.ImportRowError {
++	failure := dto.ImportRowError{Line: line, Column: columnOf(err, columns), Message: rowMessage(err)}
+ 	var cell *importCellError
+ 	if errors.As(err, &cell) {
+-		return dto.ImportRowError{Line: line, Column: cell.column, Message: cell.Error()}
++		failure.Column = cell.column
++		failure.Message = cell.Error()
++	}
++	if appErr, ok := apperror.AsAppError(err); ok && appErr.HTTPStatus < http.StatusInternalServerError {
++		failure.Code = appErr.Code
+ 	}
+-	return dto.ImportRowError{Line: line, Column: columnOf(err, columns), Message: rowMessage(err)}
++	return failure
+ }
+ 
+ // convert reads a cell as the field's type; a reference is the code or name
+diff --git a/internal/infrastructure/http/v1/auto_registration.go b/internal/infrastructure/http/v1/auto_registration.go
+index 7d92c338..b30709f4 100644
+--- a/internal/infrastructure/http/v1/auto_registration.go
++++ b/internal/infrastructure/http/v1/auto_registration.go
+@@ -8,6 +8,7 @@ import (
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+@@ -72,6 +73,12 @@ func (r *AutoCatalog[T, PT]) Configure(fn func(*domain.CatalogService[PT])) *Aut
+ 	return r
+ }
+ 
++// Option requires opt when creating a catalog item.
++func (r *AutoCatalog[T, PT]) Option(opt *options.Option) *AutoCatalog[T, PT] {
++	r.setOption(r.EntityDefinition().Key, opt)
++	return r
++}
++
+ // Service builds the catalog on the entity's own domain service (its
+ // repository, hooks and business rules) instead of the generic one; the
+ // registration still derives DTOs, routes, contracts, event log and policies.
+@@ -133,6 +140,8 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
+ 		repo := catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[T](), func() PT { return new(T) })
+ 		service = domain.NewCatalogService(domain.CatalogServiceConfig[PT]{Definition: &def, Repo: repo, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine})
+ 	}
++	gate := r.optionGate(r.presentation.Singular, deps.EventWriter)
++	installOptionHook(service.Hooks(), gate)
+ 	for _, fn := range r.configure {
+ 		fn(service)
+ 	}
+@@ -160,7 +169,7 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
+ 		NewCreateDTO: func() AutoCreate[T] { return AutoCreate[T]{shape: shape} },
+ 		NewUpdateDTO: func() AutoUpdate[T] { return AutoUpdate[T]{shape: shape} },
+ 	})
+-	im := newImporter[T, PT](def, shape, service, r.knownReferences())
++	im := newImporter[T, PT](def, shape, service, r.knownReferences(), gate)
+ 	return importCatalogHandler[PT, AutoCreate[T], AutoUpdate[T]]{CatalogHandler: handler, preview: im.preview, run: im.run}
+ }
+ 
+@@ -199,6 +208,12 @@ func (r *AutoDocument[T, PT]) Configure(fn func(*domain.BaseHeaderDocumentServic
+ 	return r
+ }
+ 
++// Option requires opt when creating a document.
++func (r *AutoDocument[T, PT]) Option(opt *options.Option) *AutoDocument[T, PT] {
++	r.setOption(r.EntityDefinition().Key, opt)
++	return r
++}
++
+ func (r *AutoDocument[T, PT]) EntityPresentation() metadata.Presentation { return r.presentation }
+ func (r *AutoDocument[T, PT]) DocumentCapabilities() metadata.DocumentCapabilities {
+ 	return autoDocumentCapabilities
+@@ -255,6 +270,8 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
+ 		Parts:      autoDocumentParts(def, repo),
+ 		PartNames:  partNames,
+ 	})
++	gate := r.optionGate(r.presentation.Singular, deps.EventWriter)
++	installOptionHook(service.GetHooks(), gate)
+ 	for _, fn := range r.configure {
+ 		fn(service)
+ 	}
+@@ -295,7 +312,7 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
+ 		MovementRefResolver: deps.MovementRefResolver,
+ 		SettingsRepo:        deps.SettingsRepo,
+ 	})
+-	wrapped := autoDocumentHandler[PT, AutoCreate[T], AutoUpdate[T]]{BaseDocumentHandler: handler, routes: r.basisRoutes(handler, shape)}
++	wrapped := autoDocumentHandler[PT, AutoCreate[T], AutoUpdate[T]]{BaseDocumentHandler: handler, routes: r.basisRoutes(handler, shape, gate)}
+ 	if def.Statuses.Declared() {
+ 		wrapped.statusHistory = statusHistoryHandler(def, service.GetByID)
+ 	}
+@@ -321,7 +338,10 @@ func autoDocumentParts[T any, PT documentModel[T]](def entity.Definition, repo *
+ 
+ // autoRegistry gives a declared registration the registry it was added to, so
+ // Build can find the tables of the entities its references point to.
+-type autoRegistry struct{ registry *FactoryRegistry }
++type autoRegistry struct {
++	registry         *FactoryRegistry
++	functionalOption *options.Option
++}
+ 
+ func (a *autoRegistry) bindRegistry(r *FactoryRegistry) { a.registry = r }
+ 
+diff --git a/internal/infrastructure/http/v1/basis.go b/internal/infrastructure/http/v1/basis.go
+index f1fc34fb..743d837b 100644
+--- a/internal/infrastructure/http/v1/basis.go
++++ b/internal/infrastructure/http/v1/basis.go
+@@ -146,8 +146,15 @@ func (r *FactoryRegistry) basedOnMetadata(source string) []metadata.CreateBasedO
+ 			continue
+ 		}
+ 		target := rule.target()
++		var option string
++		for _, doc := range r.documents {
++			if doc.EntityDefinition().Key == target.Key {
++				option = entityOptionKey(doc)
++				break
++			}
++		}
+ 		result = append(result, metadata.CreateBasedOnDef{
+-			Target: target.Key, Label: rule.Label(), RoutePrefix: target.Route, Permission: target.Permission() + ":create",
++			Target: target.Key, Label: rule.Label(), RoutePrefix: target.Route, Permission: target.Permission() + ":create", Option: option,
+ 		})
+ 	}
+ 	return result
+@@ -217,7 +224,7 @@ func (r *AutoDocument[T, PT]) storeBasisReader(get func(context.Context, id.ID)
+ // basisRoutes are the draft routes of the rules whose target is this
+ // document. Each reads the source, fills a new draft and answers it as the
+ // document's GET would, without storing it.
+-func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, AutoCreate[T], AutoUpdate[T]], shape *autoShape) []BasisRoute {
++func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, AutoCreate[T], AutoUpdate[T]], shape *autoShape, gate optionGate) []BasisRoute {
+ 	if r.registry == nil {
+ 		return nil
+ 	}
+@@ -234,6 +241,10 @@ func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, Au
+ 					h.Error(c, apperror.NewValidation("invalid id format"))
+ 					return
+ 				}
++				if err := gate.check(ctx); err != nil {
++					h.Error(c, err)
++					return
++				}
+ 				doc, err := r.registry.readBasis(ctx, source.Key, sourceID)
+ 				if err != nil {
+ 					h.Error(c, err)
+diff --git a/internal/infrastructure/http/v1/dto/import.go b/internal/infrastructure/http/v1/dto/import.go
+index 73526e4c..87e99933 100644
+--- a/internal/infrastructure/http/v1/dto/import.go
++++ b/internal/infrastructure/http/v1/dto/import.go
+@@ -46,6 +46,7 @@ type ImportCatalogRequest struct {
+ // ImportRowError is a row that cannot be loaded: its line in the file, the
+ // column at fault ("" for the row) and why.
+ type ImportRowError struct {
++	Code    string `json:"code,omitempty"`
+ 	Line    int    `json:"line"`
+ 	Column  string `json:"column"`
+ 	Message string `json:"message"`
+diff --git a/internal/infrastructure/http/v1/dto/metadata.go b/internal/infrastructure/http/v1/dto/metadata.go
+index 17c78a77..d70ff674 100644
+--- a/internal/infrastructure/http/v1/dto/metadata.go
++++ b/internal/infrastructure/http/v1/dto/metadata.go
+@@ -4,6 +4,7 @@ import "github.com/alex-bogatiuk/metapus/internal/metadata"
+ 
+ // EntitySummaryResponse is the lightweight metadata contract used by navigation.
+ type EntitySummaryResponse struct {
++	Option       string                         `json:"option,omitempty"`
+ 	Key          string                         `json:"key"`
+ 	Name         string                         `json:"name"`
+ 	Type         metadata.EntityType            `json:"type"`
+diff --git a/internal/infrastructure/http/v1/dto/options.go b/internal/infrastructure/http/v1/dto/options.go
+new file mode 100644
+index 00000000..7aa94dbe
+--- /dev/null
++++ b/internal/infrastructure/http/v1/dto/options.go
+@@ -0,0 +1,16 @@
++package dto
++
++import "github.com/alex-bogatiuk/metapus/internal/domain/options"
++
++type OptionResponse struct {
++	Key              string        `json:"key"`
++	Label            string        `json:"label"`
++	Layer            options.Layer `json:"layer"`
++	Enabled          bool          `json:"enabled"`
++	EnabledByDefault bool          `json:"enabledByDefault"`
++	DependsOn        []string      `json:"dependsOn"`
++}
++
++type UpdateOptionRequest struct {
++	Enabled *bool `json:"enabled" binding:"required"`
++}
+diff --git a/internal/infrastructure/http/v1/factory_registry.go b/internal/infrastructure/http/v1/factory_registry.go
+index f07d58c1..bfd9a401 100644
+--- a/internal/infrastructure/http/v1/factory_registry.go
++++ b/internal/infrastructure/http/v1/factory_registry.go
+@@ -11,6 +11,7 @@ import (
+ 	"github.com/gin-gonic/gin"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+@@ -41,23 +42,24 @@ type RouteRegistration interface {
+ //	    // ...
+ //	})
+ type FactoryRegistry struct {
+-	datasetExecutors map[string]readpolicy.DatasetExecutor
+-	catalogs         []CatalogRegistration
+-	documents        []DocumentRegistration
+-	customDocuments  []CustomDocumentRegistration
+-	registers        []RouteRegistration
+-	accumulation     []accumulation.Declared
+-	information      []information.Declared
+-	basis            []BasisRule
+-	datasets         []*schema.Dataset
+-	extensions       []ExtensionRegistration
+-	layer            RegistrationLayer
+-	registerOwners   map[string]RegistrationLayer
+-	documentOwners   map[string]RegistrationLayer
+-	movementSources  []registeredMovementSource
+-	points           map[string]pointRegistration
+-	pointsClosed     bool
+-	pointsResolved   bool
++	datasetExecutors   map[string]readpolicy.DatasetExecutor
++	catalogs           []CatalogRegistration
++	documents          []DocumentRegistration
++	customDocuments    []CustomDocumentRegistration
++	registers          []RouteRegistration
++	accumulation       []accumulation.Declared
++	information        []information.Declared
++	basis              []BasisRule
++	datasets           []*schema.Dataset
++	extensions         []ExtensionRegistration
++	layer              RegistrationLayer
++	registerOwners     map[string]RegistrationLayer
++	documentOwners     map[string]RegistrationLayer
++	movementSources    []registeredMovementSource
++	points             map[string]pointRegistration
++	options            []options.Declared
++	declarationsClosed bool
++	pointsResolved     bool
+ }
+ 
+ // LayerKind identifies which application layer contributes a registration.
+@@ -93,6 +95,7 @@ func NewFactoryRegistry() *FactoryRegistry {
+ // RegisterCatalog adds a catalog factory to the registry.
+ func (r *FactoryRegistry) RegisterCatalog(reg CatalogRegistration) {
+ 	r.validateEntity(reg, entity.CatalogKind)
++	r.checkEntityOption(reg)
+ 	r.bind(reg)
+ 	r.catalogs = append(r.catalogs, reg)
+ }
+@@ -100,6 +103,7 @@ func (r *FactoryRegistry) RegisterCatalog(reg CatalogRegistration) {
+ // RegisterDocument adds a document factory to the registry.
+ func (r *FactoryRegistry) RegisterDocument(reg DocumentRegistration) {
+ 	r.validateEntity(reg, entity.DocumentKind)
++	r.checkEntityOption(reg)
+ 	r.bind(reg)
+ 	r.documents = append(r.documents, reg)
+ 	r.rememberDocumentOwner(reg)
+diff --git a/internal/infrastructure/http/v1/handlers/metadata.go b/internal/infrastructure/http/v1/handlers/metadata.go
+index a0001cc0..bf220cc3 100644
+--- a/internal/infrastructure/http/v1/handlers/metadata.go
++++ b/internal/infrastructure/http/v1/handlers/metadata.go
+@@ -40,6 +40,7 @@ func (h *MetadataHandler) ListEntitiesSummary(c *gin.Context) {
+ 			Presentation:   e.Presentation,
+ 			RoutePrefix:    e.RoutePrefix,
+ 			Capabilities:   e.Capabilities,
++			Option:         e.Option,
+ 			Actions:        e.Actions,
+ 			Code:           e.Code,
+ 			ReadPermission: e.ReadPermission,
+diff --git a/internal/infrastructure/http/v1/handlers/metadata_test.go b/internal/infrastructure/http/v1/handlers/metadata_test.go
+index 1d4eceee..5dbde903 100644
+--- a/internal/infrastructure/http/v1/handlers/metadata_test.go
++++ b/internal/infrastructure/http/v1/handlers/metadata_test.go
+@@ -6,6 +6,7 @@ import (
+ 	"testing"
+ 
+ 	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+@@ -69,3 +70,43 @@ func TestListEntitiesSummaryIncludesDocumentCapabilitiesAndActions(t *testing.T)
+ 		t.Fatalf("navigation needs the read permission, got %q", summaries[0].ReadPermission)
+ 	}
+ }
++
++func TestEntitiesSummaryCarriesOption(t *testing.T) {
++	gin.SetMode(gin.TestMode)
++	reg := metadata.NewRegistry()
++	reg.Register(metadata.EntityDef{Key: "with_option", Name: "WithOption", Type: metadata.TypeCatalog, Option: "optional"})
++	reg.Register(metadata.EntityDef{Key: "plain", Name: "Plain", Type: metadata.TypeDocument})
++	h := NewMetadataHandler(reg)
++	router := gin.New()
++	router.GET("/meta/entities", h.ListEntitiesSummary)
++	router.GET("/meta/:name", h.GetEntity)
++
++	read := func(path string) []byte {
++		rec := httptest.NewRecorder()
++		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
++		require.Equal(t, http.StatusOK, rec.Code)
++		return rec.Body.Bytes()
++	}
++	check := func(item map[string]any) {
++		t.Helper()
++		if item["key"] == "with_option" {
++			require.Equal(t, "optional", item["option"])
++		} else {
++			require.Equal(t, "plain", item["key"])
++			require.NotContains(t, item, "option")
++		}
++	}
++	var summaries []map[string]any
++	require.NoError(t, json.Unmarshal(read("/meta/entities"), &summaries))
++	require.Len(t, summaries, 2)
++	require.NotEqual(t, summaries[0]["key"], summaries[1]["key"])
++	for _, summary := range summaries {
++		check(summary)
++	}
++	for name, key := range map[string]string{"WithOption": "with_option", "Plain": "plain"} {
++		var item map[string]any
++		require.NoError(t, json.Unmarshal(read("/meta/"+name), &item))
++		require.Equal(t, key, item["key"])
++		check(item)
++	}
++}
+diff --git a/internal/infrastructure/http/v1/handlers/options.go b/internal/infrastructure/http/v1/handlers/options.go
+new file mode 100644
+index 00000000..a8597af0
+--- /dev/null
++++ b/internal/infrastructure/http/v1/handlers/options.go
+@@ -0,0 +1,57 @@
++package handlers
++
++import (
++	"github.com/gin-gonic/gin"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++)
++
++type OptionsHandler struct {
++	*BaseHandler
++	service *options.Service
++}
++
++func NewOptionsHandler(base *BaseHandler, service *options.Service) *OptionsHandler {
++	return &OptionsHandler{BaseHandler: base, service: service}
++}
++
++func (h *OptionsHandler) RegisterRoutes(rg *gin.RouterGroup, updateGuard gin.HandlerFunc) {
++	rg.GET("/options", h.list)
++	rg.PUT("/options/:key", middleware.RequirePermissionOrSystemAdmin(auth.PermissionSystemAdmin), updateGuard, h.update)
++}
++
++func (h *OptionsHandler) list(c *gin.Context) {
++	states, err := h.service.List(c.Request.Context())
++	h.respond(c, states, err)
++}
++
++func (h *OptionsHandler) update(c *gin.Context) {
++	var req dto.UpdateOptionRequest
++	if !h.BindJSON(c, &req) {
++		return
++	}
++	user, err := id.Parse(h.GetUserID(c))
++	if err != nil {
++		h.Error(c, apperror.NewInternal(err))
++		return
++	}
++	states, err := h.service.Set(c.Request.Context(), c.Param("key"), *req.Enabled, &user)
++	h.respond(c, states, err)
++}
++
++func (h *OptionsHandler) respond(c *gin.Context, states []options.State, err error) {
++	if err != nil {
++		h.Error(c, err)
++		return
++	}
++	response := make([]dto.OptionResponse, 0, len(states))
++	for _, state := range states {
++		response = append(response, dto.OptionResponse(state))
++	}
++	h.OK(c, response)
++}
+diff --git a/internal/infrastructure/http/v1/options.go b/internal/infrastructure/http/v1/options.go
+new file mode 100644
+index 00000000..b15c6085
+--- /dev/null
++++ b/internal/infrastructure/http/v1/options.go
+@@ -0,0 +1,144 @@
++package v1
++
++import (
++	"context"
++	"fmt"
++	"math"
++	"slices"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++)
++
++// DeclareOption adds an option during registration of a base or add-on.
++func DeclareOption(reg *FactoryRegistry, opt *options.Option) {
++	if opt == nil {
++		panic("option <nil>: nil descriptor")
++	}
++	key := opt.Key()
++	if key == "" {
++		panic("option \"\": use NewOption to create a descriptor")
++	}
++	if reg == nil {
++		panic(fmt.Sprintf("option %q: nil registry", key))
++	}
++	if reg.declarationsClosed {
++		panic(fmt.Sprintf("option %q: registry is closed for option declarations", key))
++	}
++	var layer options.Layer
++	switch reg.layer.Kind {
++	case LayerBase:
++		layer = options.LayerBase
++	case LayerAddOn:
++		layer = options.LayerAddOn
++	default:
++		panic(fmt.Sprintf("option %q: invalid registration layer %d", key, reg.layer.Kind))
++	}
++	if reg.declaredOption(key).Option != nil {
++		panic(fmt.Sprintf("option %q: duplicate declaration", key))
++	}
++	for _, dep := range opt.DependsOn() {
++		declared := reg.declaredOption(dep.Key())
++		if declared.Option != dep || (layer == options.LayerBase && declared.Layer != options.LayerBase) {
++			panic(fmt.Sprintf("option %q: dependency %q must be declared in an eligible layer with the same descriptor", key, dep.Key()))
++		}
++		if opt.EnabledByDefault() && !dep.EnabledByDefault() {
++			panic(fmt.Sprintf("option %q: dependency %q is disabled by default", key, dep.Key()))
++		}
++	}
++	reg.options = append(reg.options, options.Declared{Option: opt, Layer: layer})
++}
++
++// DeclaredOptions returns a copy in registration order.
++func (r *FactoryRegistry) DeclaredOptions() []options.Declared {
++	return slices.Clone(r.options)
++}
++
++func (r *FactoryRegistry) declaredOption(key string) options.Declared {
++	for _, declared := range r.options {
++		if declared.Option.Key() == key {
++			return declared
++		}
++	}
++	return options.Declared{}
++}
++
++func (a *autoRegistry) setOption(key string, opt *options.Option) {
++	switch {
++	case opt == nil:
++		panic(fmt.Sprintf("entity %q: option <nil>", key))
++	case a.registry != nil:
++		panic(fmt.Sprintf("entity %q: cannot set option %q after registration", key, opt.Key()))
++	case a.functionalOption != nil:
++		panic(fmt.Sprintf("entity %q: option %q is already set; cannot set %q", key, a.functionalOption.Key(), opt.Key()))
++	}
++	a.functionalOption = opt
++}
++
++func (a *autoRegistry) optionDescriptor() *options.Option { return a.functionalOption }
++
++func entityOption(reg any) *options.Option {
++	if provider, ok := reg.(interface{ optionDescriptor() *options.Option }); ok {
++		return provider.optionDescriptor()
++	}
++	return nil
++}
++
++func entityOptionKey(reg any) string {
++	if opt := entityOption(reg); opt != nil {
++		return opt.Key()
++	}
++	return ""
++}
++
++func (r *FactoryRegistry) checkEntityOption(reg entity.DefinitionProvider) {
++	if opt := entityOption(reg); opt != nil && r.declaredOption(opt.Key()).Option != opt {
++		panic(fmt.Sprintf("entity %q: option %q must be declared with the same descriptor", reg.EntityDefinition().Key, opt.Key()))
++	}
++}
++
++type optionGate struct {
++	opt      *options.Option
++	service  *options.Service
++	singular string
++}
++
++func (a *autoRegistry) optionGate(singular string, events eventlog.Writer) optionGate {
++	if a.functionalOption == nil {
++		return optionGate{}
++	}
++	return optionGate{
++		opt: a.functionalOption, singular: singular,
++		service: options.NewService(a.registry.options, postgres.NewOptionsRepo(), events),
++	}
++}
++
++func (g optionGate) check(ctx context.Context) error {
++	if g.opt == nil {
++		return nil
++	}
++	enabled, err := g.service.Enabled(ctx, g.opt.Key())
++	if err != nil {
++		return err
++	}
++	if !enabled {
++		return apperror.NewOptionDisabled(g.opt.Key(), g.opt.Label(), g.singular)
++	}
++	return nil
++}
++
++func installOptionHook[T any](hooks *domain.HookRegistry[T], gate optionGate) {
++	if gate.opt == nil {
++		return
++	}
++	hooks.OnWithPriority(domain.BeforeCreate, math.MinInt, "functional_option", func(ctx context.Context, model T) error {
++		if versioned, ok := any(model).(interface{ GetVersion() int }); ok && versioned.GetVersion() > 1 {
++			return nil
++		}
++		return gate.check(ctx)
++	})
++}
+diff --git a/internal/infrastructure/http/v1/options_test.go b/internal/infrastructure/http/v1/options_test.go
+new file mode 100644
+index 00000000..5533197d
+--- /dev/null
++++ b/internal/infrastructure/http/v1/options_test.go
+@@ -0,0 +1,123 @@
++package v1
++
++import (
++	"context"
++	"fmt"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++func TestOptionDeclarationRejectsMisuse(t *testing.T) {
++	a := options.NewOption("a", "A")
++	b := options.NewOption("b", "B", options.DependsOn(a))
++	register := func(r *FactoryRegistry, opt *options.Option) {
++		RegisterInLayer(r, RegistrationLayer{Kind: LayerBase}, func(r *FactoryRegistry) { DeclareOption(r, opt) })
++	}
++	for _, layer := range []LayerKind{0, LayerPlatform, LayerExtensions} {
++		t.Run(fmt.Sprint(layer), func(t *testing.T) {
++			require.PanicsWithValue(t, fmt.Sprintf(`option "a": invalid registration layer %d`, layer), func() {
++				RegisterInLayer(NewFactoryRegistry(), RegistrationLayer{Kind: layer}, func(r *FactoryRegistry) {
++					DeclareOption(r, a)
++				})
++			})
++		})
++	}
++	require.PanicsWithValue(t, `option "a": nil registry`, func() { DeclareOption(nil, a) })
++	require.PanicsWithValue(t, "option <nil>: nil descriptor", func() { register(NewFactoryRegistry(), nil) })
++	require.PanicsWithValue(t, `option "": use NewOption to create a descriptor`, func() { register(NewFactoryRegistry(), &options.Option{}) })
++
++	reg := NewFactoryRegistry()
++	const dependencyError = `option "b": dependency "a" must be declared in an eligible layer with the same descriptor`
++	require.PanicsWithValue(t, dependencyError, func() { register(reg, b) })
++	register(reg, a)
++	otherA := options.NewOption("a", "Другая A")
++	for _, opt := range []*options.Option{a, otherA} {
++		require.PanicsWithValue(t, `option "a": duplicate declaration`, func() { register(reg, opt) })
++	}
++	require.PanicsWithValue(t, dependencyError, func() { register(reg, options.NewOption("b", "B", options.DependsOn(otherA))) })
++	require.PanicsWithValue(t, `option "b": dependency "a" is disabled by default`, func() {
++		register(reg, options.NewOption("b", "B", options.DependsOn(a), options.EnabledByDefault()))
++	})
++
++	RegisterInLayer(reg, RegistrationLayer{Kind: LayerAddOn}, func(r *FactoryRegistry) { DeclareOption(r, b) })
++	require.PanicsWithValue(t, `option "c": dependency "b" must be declared in an eligible layer with the same descriptor`, func() {
++		register(reg, options.NewOption("c", "C", options.DependsOn(b)))
++	})
++	declared := reg.DeclaredOptions()
++	require.Equal(t, []options.Declared{{Option: a, Layer: options.LayerBase}, {Option: b, Layer: options.LayerAddOn}}, declared)
++	declared[0] = options.Declared{}
++	require.Same(t, a, reg.DeclaredOptions()[0].Option)
++	ResolvePoints(reg)
++	require.PanicsWithValue(t, `option "c": registry is closed for option declarations`, func() {
++		register(reg, options.NewOption("c", "C"))
++	})
++}
++
++type optionDocumentWrapper struct {
++	*AutoDocument[autoWaybill, *autoWaybill]
++}
++
++func TestEntityOptionMustBeDeclared(t *testing.T) {
++	reg := NewFactoryRegistry()
++	opt := options.NewOption("optional", "Опция")
++	other := options.NewOption(opt.Key(), "Другая опция")
++	presentation := metadata.Presentation{Singular: "Объект"}
++	catalog := Catalog[autoProbe](presentation)
++	document := optionDocumentWrapper{Document[autoWaybill](presentation)}
++	require.PanicsWithValue(t, `entity "auto_probe": option <nil>`, func() { catalog.Option(nil) })
++	require.PanicsWithValue(t, `entity "auto_waybill": option <nil>`, func() { document.Option(nil) })
++	catalog.Option(opt)
++	document.Option(opt)
++	require.PanicsWithValue(t, `entity "auto_probe": option "optional" is already set; cannot set "optional"`, func() { catalog.Option(other) })
++	require.PanicsWithValue(t, `entity "auto_waybill": option "optional" is already set; cannot set "optional"`, func() { document.Option(other) })
++
++	for _, fixture := range []struct {
++		key      string
++		register func()
++	}{
++		{"auto_probe", func() { reg.RegisterCatalog(catalog) }},
++		{"auto_waybill", func() { reg.RegisterDocument(document) }},
++	} {
++		require.PanicsWithValue(t, fmt.Sprintf(`entity %q: option "optional" must be declared with the same descriptor`, fixture.key), fixture.register)
++	}
++	RegisterInLayer(reg, RegistrationLayer{Kind: LayerBase}, func(r *FactoryRegistry) { DeclareOption(r, opt) })
++	require.PanicsWithValue(t, `entity "auto_probe": option "optional" must be declared with the same descriptor`, func() {
++		reg.RegisterCatalog(Catalog[autoProbe](presentation).Option(other))
++	})
++	require.PanicsWithValue(t, `entity "auto_waybill": option "optional" must be declared with the same descriptor`, func() {
++		reg.RegisterDocument(optionDocumentWrapper{Document[autoWaybill](presentation).Option(other)})
++	})
++
++	reg.RegisterCatalog(catalog)
++	reg.RegisterDocument(document)
++	reg.RegisterDocument(Document[autoReceipt](presentation))
++	reg.RegisterBasis(Basis("Путевой лист", func(context.Context, *autoReceipt, *autoWaybill) error { return nil }))
++	require.PanicsWithValue(t, `entity "auto_probe": cannot set option "optional" after registration`, func() { catalog.Option(opt) })
++	require.PanicsWithValue(t, `entity "auto_waybill": cannot set option "optional" after registration`, func() { document.Option(opt) })
++	plain := NewFactoryRegistry()
++	unboundOption := Document[autoWaybill](presentation)
++	plain.RegisterDocument(unboundOption)
++	require.PanicsWithValue(t, `entity "auto_waybill": cannot set option "optional" after registration`, func() { unboundOption.Option(opt) })
++
++	group := gin.New().Group("/api/v1")
++	meta := metadata.NewRegistry()
++	registerCatalogRoutes(group, RouterConfig{}, reg, meta, nil, nil)
++	registerDocumentRoutes(group, RouterConfig{}, reg, meta, nil)
++	catalogMeta, ok := meta.Get(catalog.EntityName())
++	require.True(t, ok)
++	docMeta, ok := meta.Get(document.EntityName())
++	require.True(t, ok)
++	require.Equal(t, opt.Key(), catalogMeta.Option)
++	require.Equal(t, opt.Key(), docMeta.Option)
++	sourceMeta, ok := meta.Get(autoReceipt{}.EntityDefinition().Name)
++	require.True(t, ok)
++	basis := sourceMeta.CreateBasedOn
++	require.Len(t, basis, 1)
++	require.Equal(t, opt.Key(), basis[0].Option)
++	require.Equal(t, document.EntityDefinition().Key, basis[0].Target)
++}
+diff --git a/internal/infrastructure/http/v1/points.go b/internal/infrastructure/http/v1/points.go
+index 026742e3..bf40391e 100644
+--- a/internal/infrastructure/http/v1/points.go
++++ b/internal/infrastructure/http/v1/points.go
+@@ -97,7 +97,7 @@ func (p *Point[I]) checkRegistration(reg *FactoryRegistry, layer LayerKind) stri
+ 	if reg == nil {
+ 		panic(fmt.Sprintf("point %q: nil registry", p.key))
+ 	}
+-	if reg.pointsClosed {
++	if reg.declarationsClosed {
+ 		panic(fmt.Sprintf("point %q: registry is closed for point registrations", p.key))
+ 	}
+ 	if reg.layer.Kind != layer {
+@@ -106,16 +106,16 @@ func (p *Point[I]) checkRegistration(reg *FactoryRegistry, layer LayerKind) stri
+ 	return p.key
+ }
+ 
+-// ResolvePoints closes point registration and builds the implementations once
++// ResolvePoints closes point and option registration and builds the implementations once
+ // during platform assembly. Get becomes available after all wrappers succeed.
+ func ResolvePoints(reg *FactoryRegistry) {
+ 	if reg.pointsResolved {
+ 		return
+ 	}
+-	if reg.pointsClosed {
++	if reg.declarationsClosed {
+ 		panic("points: resolution did not complete")
+ 	}
+-	reg.pointsClosed = true
++	reg.declarationsClosed = true
+ 	keys := slices.Sorted(maps.Keys(reg.points))
+ 	for _, key := range keys {
+ 		reg.points[key].buildImplementation()
+diff --git a/internal/infrastructure/http/v1/router.go b/internal/infrastructure/http/v1/router.go
+index a73e5f58..f91581b2 100644
+--- a/internal/infrastructure/http/v1/router.go
++++ b/internal/infrastructure/http/v1/router.go
+@@ -234,6 +234,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
+ 		registerUserPrefsRoutes(protected)
+ 		registerListViewRoutes(protected)
+ 		registerSettingsRoutes(protected, cfg)
++		RegisterOptionsRoutes(protected, cfg, factoryReg)
+ 		registerSecurityRoutes(protected, cfg)
+ 
+ 		// WebSocket group — TenantDB only, no JWT (ticket-based auth in handler).
+diff --git a/internal/infrastructure/http/v1/routes_catalogs.go b/internal/infrastructure/http/v1/routes_catalogs.go
+index 629ce4f9..bb786269 100644
+--- a/internal/infrastructure/http/v1/routes_catalogs.go
++++ b/internal/infrastructure/http/v1/routes_catalogs.go
+@@ -82,6 +82,7 @@ func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fa
+ 		metadata.MustBindParts(&def, identity)
+ 		metadata.BindCode(&def, identity)
+ 		def.Key = identity.Key
++		def.Option = entityOptionKey(factory)
+ 		def.ReadPermission = identity.Permission() + ":read"
+ 		def.RoutePrefix = identity.Route
+ 
+diff --git a/internal/infrastructure/http/v1/routes_documents.go b/internal/infrastructure/http/v1/routes_documents.go
+index a0ad344a..139b9fc0 100644
+--- a/internal/infrastructure/http/v1/routes_documents.go
++++ b/internal/infrastructure/http/v1/routes_documents.go
+@@ -155,6 +155,7 @@ func registerDocumentMetadata(factory documentMetadataRegistration, factories *F
+ 	}
+ 	identity := factory.EntityDefinition()
+ 	def.Key = identity.Key
++	def.Option = entityOptionKey(factory)
+ 	def.ReadPermission = identity.Permission() + ":read"
+ 	def.RoutePrefix = identity.Route
+ 	def.Capabilities = &caps
+diff --git a/internal/infrastructure/http/v1/routes_system.go b/internal/infrastructure/http/v1/routes_system.go
+index af895b86..cf1cf7e1 100644
+--- a/internal/infrastructure/http/v1/routes_system.go
++++ b/internal/infrastructure/http/v1/routes_system.go
+@@ -12,6 +12,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/listview"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
+@@ -220,6 +221,13 @@ func registerSettingsRoutes(rg *gin.RouterGroup, cfg RouterConfig) {
+ }
+ 
+ // registerAdminTenantRoutes registers read-only tenant monitoring endpoints.
++// RegisterOptionsRoutes mounts functional options on the authenticated tenant group.
++func RegisterOptionsRoutes(rg *gin.RouterGroup, cfg RouterConfig, registry *FactoryRegistry) {
++	service := options.NewService(registry.DeclaredOptions(), postgres.NewOptionsRepo(), cfg.EventLogRepo)
++	handler := handlers.NewOptionsHandler(handlers.NewBaseHandler(), service)
++	handler.RegisterRoutes(rg, middleware.SensitiveActionGuard(cfg.MFARepo, "system.options.update", cfg.EventLogRepo))
++}
++
+ func registerAdminTenantRoutes(rg *gin.RouterGroup, cfg RouterConfig, healthHandler *handlers.MultiTenantHealthHandler) {
+ 	base := handlers.NewBaseHandler()
+ 	registry := cfg.TenantManager.GetRegistry()
+diff --git a/internal/infrastructure/storage/postgres/options_repo.go b/internal/infrastructure/storage/postgres/options_repo.go
+new file mode 100644
+index 00000000..6aa97f67
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/options_repo.go
+@@ -0,0 +1,77 @@
++package postgres
++
++import (
++	"context"
++	"fmt"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
++)
++
++const _optionLockClass int32 = 0x4d484f50
++
++type optionWriteLockKey struct{}
++
++type OptionsRepo struct{}
++
++var _ options.Repository = (*OptionsRepo)(nil)
++
++func NewOptionsRepo() *OptionsRepo { return &OptionsRepo{} }
++
++func (*OptionsRepo) Stored(ctx context.Context) (map[string]bool, error) {
++	q := MustGetTxManager(ctx).GetQuerier(ctx)
++	rows, err := q.Query(ctx, `SELECT key, enabled FROM sys_functional_options`)
++	if err != nil {
++		return nil, fmt.Errorf("read functional options: %w", err)
++	}
++	defer rows.Close()
++
++	result := make(map[string]bool)
++	for rows.Next() {
++		var key string
++		var enabled bool
++		if err := rows.Scan(&key, &enabled); err != nil {
++			return nil, fmt.Errorf("scan functional option: %w", err)
++		}
++		result[key] = enabled
++	}
++	if err := rows.Err(); err != nil {
++		return nil, fmt.Errorf("read functional options: %w", err)
++	}
++	return result, nil
++}
++
++func (*OptionsRepo) WithWriteLock(ctx context.Context, fn func(context.Context) error) error {
++	txm := MustGetTxManager(ctx)
++	return txm.RunInTransaction(ctx, func(ctx context.Context) error {
++		tx := txm.GetTx(ctx)
++		// A snapshot from before the lock wait must not hide the preceding
++		// writer's commit. Check isolation in the lock statement itself.
++		tag, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, 0)
++			WHERE current_setting('transaction_isolation') = 'read committed'`, _optionLockClass)
++		if err != nil {
++			return fmt.Errorf("lock functional options: %w", err)
++		}
++		if tag.RowsAffected() != 1 {
++			return fmt.Errorf("functional option writes require read committed isolation")
++		}
++		return fn(context.WithValue(ctx, optionWriteLockKey{}, tx))
++	})
++}
++
++func (*OptionsRepo) Set(ctx context.Context, key string, enabled bool, userID *id.ID) error {
++	lockedTx, _ := ctx.Value(optionWriteLockKey{}).(*Tx)
++	if lockedTx == nil || MustGetTxManager(ctx).GetTx(ctx) != lockedTx {
++		return fmt.Errorf("functional option writes require WithWriteLock")
++	}
++	_, err := lockedTx.Exec(ctx, `
++		INSERT INTO sys_functional_options (key, enabled, updated_by)
++		VALUES ($1, $2, $3)
++		ON CONFLICT (key) DO UPDATE SET enabled = EXCLUDED.enabled,
++			updated_at = now(), updated_by = EXCLUDED.updated_by
++	`, key, enabled, userID)
++	if err != nil {
++		return fmt.Errorf("write functional option: %w", err)
++	}
++	return nil
++}
+diff --git a/internal/infrastructure/storage/postgres/options_repo_integration_test.go b/internal/infrastructure/storage/postgres/options_repo_integration_test.go
+new file mode 100644
+index 00000000..1154f877
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/options_repo_integration_test.go
+@@ -0,0 +1,165 @@
++//go:build integration
++
++package postgres_test
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++)
++
++const _functionalOptionLockClass = 0x4d484f50
++
++func TestOptionWritesSerialize(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	repo := postgres.NewOptionsRepo()
++
++	// The outer transaction holds A's lock while the test observes B in
++	// PostgreSQL's wait queue. Rolling back A also releases B on failure.
++	runQueuedWrite := func(t *testing.T, writeA, writeB func(context.Context) error) error {
++		t.Helper()
++		ctx, cancel := context.WithTimeout(db.Context(appctx.UserContext{}), 10*time.Second)
++		defer cancel()
++		done := make(chan error, 1)
++		require.NoError(t, repo.WithWriteLock(ctx, func(ctx context.Context) error {
++			var blocker int
++			require.NoError(t, db.Tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&blocker))
++			workerCtx, stop := context.WithTimeout(db.Context(appctx.UserContext{}), 10*time.Second)
++			t.Cleanup(func() {
++				stop()
++				// Wait for cleanup even when a fatal assertion exits early.
++				for range done {
++				}
++			})
++			go func() {
++				defer close(done)
++				done <- writeB(workerCtx)
++			}()
++			require.Eventually(t, func() bool {
++				var waiting bool
++				err := db.Pool.QueryRow(ctx, `
++					SELECT EXISTS (
++						SELECT 1 FROM pg_locks
++						WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
++						  AND classid = $1 AND objid = 0 AND objsubid = 2 AND NOT granted
++						  AND $2 = ANY(pg_blocking_pids(pid))
++					)`, _functionalOptionLockClass, blocker).Scan(&waiting)
++				return err == nil && waiting
++			}, 4*time.Second, 15*time.Millisecond, "writer B did not wait for writer A")
++			return writeA(ctx)
++		}))
++		select {
++		case err := <-done:
++			return err
++		case <-ctx.Done():
++			t.Fatal("writer B did not complete after writer A committed")
++			return ctx.Err()
++		}
++	}
++
++	t.Run("reader after wait sees the committed writer", func(t *testing.T) {
++		var stored map[string]bool
++		require.NoError(t, runQueuedWrite(t, func(ctx context.Context) error {
++			return repo.Set(ctx, "snapshot", true, nil)
++		}, func(ctx context.Context) error {
++			return repo.WithWriteLock(ctx, func(ctx context.Context) error {
++				var err error
++				stored, err = repo.Stored(ctx)
++				return err
++			})
++		}))
++		require.Contains(t, stored, "snapshot")
++		require.True(t, stored["snapshot"])
++	})
++
++	t.Run("reject writes without the option lock", func(t *testing.T) {
++		ctx := db.Context(appctx.UserContext{})
++		require.ErrorContains(t, repo.Set(ctx, "outside", true, nil), "require WithWriteLock")
++		require.NoError(t, db.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
++			require.ErrorContains(t, repo.Set(ctx, "outside", true, nil), "require WithWriteLock")
++			return nil
++		}))
++		stored, err := repo.Stored(ctx)
++		require.NoError(t, err)
++		require.NotContains(t, stored, "outside")
++	})
++
++	t.Run("repeatable read is refused without a lock", func(t *testing.T) {
++		opts := postgres.DefaultTxOptions()
++		opts.IsolationLevel = pgx.RepeatableRead
++		require.NoError(t, db.Tx.RunInTransactionWithOptions(db.Context(appctx.UserContext{}), opts, func(ctx context.Context) error {
++			called := false
++			err := repo.WithWriteLock(ctx, func(context.Context) error {
++				called = true
++				return nil
++			})
++			require.ErrorContains(t, err, "require read committed")
++			require.False(t, called)
++			var locked bool
++			require.NoError(t, db.Tx.QueryRow(ctx, `
++				SELECT EXISTS (SELECT 1 FROM pg_locks
++				  WHERE pid = pg_backend_pid() AND locktype = 'advisory'
++				    AND classid = $1 AND objid = 0 AND objsubid = 2)
++			`, _functionalOptionLockClass).Scan(&locked))
++			require.False(t, locked)
++			return nil
++		}))
++	})
++
++	t.Run("enabling a child races with disabling its parent", func(t *testing.T) {
++		a := options.NewOption("a", "A", options.EnabledByDefault())
++		b := options.NewOption("b", "B", options.DependsOn(a))
++		svc := options.NewService([]options.Declared{
++			{Option: a, Layer: options.LayerBase}, {Option: b, Layer: options.LayerAddOn},
++		}, repo, postgres.NewEventLogRepo())
++		ctx := db.Context(appctx.UserContext{})
++		enableChild := func(ctx context.Context) error {
++			_, err := svc.Set(ctx, "b", true, nil)
++			return err
++		}
++		disableParent := func(ctx context.Context) error {
++			_, err := svc.Set(ctx, "a", false, nil)
++			return err
++		}
++		tests := []struct {
++			name       string
++			first      func(context.Context) error
++			second     func(context.Context) error
++			wantCode   string
++			wantActive bool
++		}{
++			{"child wins", enableChild, disableParent, apperror.CodeOptionDependentsEnabled, true},
++			{"parent wins", disableParent, enableChild, apperror.CodeOptionDependencyDisabled, false},
++		}
++		for _, tt := range tests {
++			t.Run(tt.name, func(t *testing.T) {
++				require.NoError(t, repo.WithWriteLock(ctx, func(ctx context.Context) error {
++					if err := repo.Set(ctx, "a", true, nil); err != nil {
++						return err
++					}
++					return repo.Set(ctx, "b", false, nil)
++				}))
++
++				err := runQueuedWrite(t, tt.first, tt.second)
++				appErr, ok := apperror.AsAppError(err)
++				require.True(t, ok, "%v", err)
++				require.Equal(t, tt.wantCode, appErr.Code)
++				stored, err := repo.Stored(ctx)
++				require.NoError(t, err)
++				require.Contains(t, stored, "a")
++				require.Contains(t, stored, "b")
++				require.Equal(t, tt.wantActive, stored["a"])
++				require.Equal(t, tt.wantActive, stored["b"])
++			})
++		}
++	})
++}
+diff --git a/internal/metadata/registry.go b/internal/metadata/registry.go
+index 39accdb3..c7721561 100644
+--- a/internal/metadata/registry.go
++++ b/internal/metadata/registry.go
+@@ -123,6 +123,7 @@ type EntityActionDef struct {
+ // the action's label, its route and the permission creating it needs. The
+ // draft is GET /document/<routePrefix>/based-on/<this key>/:id.
+ type CreateBasedOnDef struct {
++	Option      string `json:"option,omitempty"`
+ 	Target      string `json:"target"`
+ 	Label       string `json:"label"`
+ 	RoutePrefix string `json:"routePrefix"`
+@@ -141,6 +142,7 @@ type PreviewFieldDef struct {
+ 
+ // EntityDef describes a business entity.
+ type EntityDef struct {
++	Option         string         `json:"option,omitempty"`
+ 	Name           string         `json:"name"`
+ 	Key            string         `json:"key"` // snake_case identifier, e.g. "counterparty", "crypto_invoice"
+ 	Type           EntityType     `json:"type"`
+diff --git a/pkg/sdk/apperror/apperror.go b/pkg/sdk/apperror/apperror.go
+index 5d486d5a..bbeca971 100644
+--- a/pkg/sdk/apperror/apperror.go
++++ b/pkg/sdk/apperror/apperror.go
+@@ -21,6 +21,11 @@ func NewConflict(message string) *AppError { return core.NewConflict(message) }
+ func NewForbidden(message string) *AppError { return core.NewForbidden(message) }
+ 
+ const (
++	// Functional option errors.
++	CodeOptionDisabled           = core.CodeOptionDisabled
++	CodeOptionNotFound           = core.CodeOptionNotFound
++	CodeOptionDependencyDisabled = core.CodeOptionDependencyDisabled
++	CodeOptionDependentsEnabled  = core.CodeOptionDependentsEnabled
+ 	// Conflict (409)
+ 	CodeConflict  = core.CodeConflict
+ 	CodeForbidden = core.CodeForbidden
+diff --git a/pkg/sdk/registry/registry.go b/pkg/sdk/registry/registry.go
+index 7ec30a19..623ee1b0 100644
+--- a/pkg/sdk/registry/registry.go
++++ b/pkg/sdk/registry/registry.go
+@@ -11,6 +11,7 @@ import (
+ 	core "github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
+ 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+@@ -31,6 +32,26 @@ type (
+ 	BasisRule = v1.BasisRule
+ )
+ 
++// Option is a configuration's functional option descriptor.
++type Option = options.Option
++
++// OptionSetting sets defaults or dependencies at construction.
++type OptionSetting = options.Setting
++
++// NewOption constructs a functional option descriptor.
++func NewOption(key, label string, settings ...OptionSetting) *Option {
++	return options.NewOption(key, label, settings...)
++}
++
++// OptionEnabledByDefault enables an option when the tenant has no stored value.
++func OptionEnabledByDefault() OptionSetting { return options.EnabledByDefault() }
++
++// OptionDependsOn requires the given options to be enabled first.
++func OptionDependsOn(opts ...*Option) OptionSetting { return options.DependsOn(opts...) }
++
++// DeclareOption registers the option in the current base or add-on.
++func DeclareOption(reg *Registry, opt *Option) { v1.DeclareOption(reg, opt) }
++
+ // CatalogModel is satisfied by *T for a catalog model T.
+ type CatalogModel[T any] interface {
+ 	*T
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index 84ad241b..092991a5 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "5.4.0"
++const APIVersion = "5.5.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index dfbcc9a4..c278f8ce 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -4,8 +4,8 @@ import "testing"
+ 
+ func TestCompatible(t *testing.T) {
+ 	t.Parallel()
+-	if APIVersion != "5.4.0" {
+-		t.Fatalf("APIVersion = %q, want 5.4.0", APIVersion)
++	if APIVersion != "5.5.0" {
++		t.Fatalf("APIVersion = %q, want 5.5.0", APIVersion)
+ 	}
+ 	tests := []struct {
+ 		give string
+@@ -18,7 +18,8 @@ func TestCompatible(t *testing.T) {
+ 		{"5.2.0", true},
+ 		{"5.3.0", true},
+ 		{"5.4.0", true},
+-		{"5.5.0", false},
++		{"5.5.0", true},
++		{"5.6.0", false},
+ 		{"6.0.0", false},
+ 		{"5.0", false},
+ 		{"five", false},

@@ -1,0 +1,83 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "5",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "cmd/scaffold/options_integration_test.go:132-140",
+      "fix": "Регистрировать тестовые хуки в Configure с отрицательным приоритетом (например, OnWithPriority(domain.BeforeCreate, -100, \"test_early\", ...)) и проверить каталог с хуком из AutoCatalog.Service(...) (в интеграционном тесте или отдельным unit-тестом в v1/options_test.go), чтобы доказать приоритет math.MinInt.",
+      "id": "N1",
+      "remark": "TestFunctionalOptionGatesCreation проверяет, что хуки Configure не вызываются при отказе OPTION_DISABLED, но регистрирует их через OnBeforeCreate (приоритет 0), которые и так добавляются после installOptionHook (auto_registration.go:144-147, 274-277). Замена OnWithPriority(..., math.MinInt, ...) на обычный OnBeforeCreate не уронит тест: не проверены ни хук с отрицательным приоритетом, ни хук, заранее установленный внутри AutoCatalog.Service(...) до installOptionHook (auto_registration.go:136-144). В рабочем коде приоритет math.MinInt выставлен корректно (v1/options.go:138), а в критерии 5 спецификации требование к приоритету тестового хука не было явно прописано.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "4",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/domain/options/service_test.go:90",
+      "fix": "Добавить в TestServiceSet кейс {give: map[string]bool{\"b\": true}, key: \"b\", enabled: true, wantCode: apperror.CodeOptionDependencyDisabled, detail: \"dependsOn\", neighbors: []string{\"a\"}}, кейс с дочерней опцией EnabledByDefault() без строки при включении ранее выключенного родителя и проверку service.Enabled(ctx, \"unknown\") → OPTION_NOT_FOUND.",
+      "id": "N2",
+      "remark": "В TestServiceSet не хватает трёх регрессионных проверок (при корректном рабочем коде): (1) кейс \"disabled parent\" идёт с пустым stored, без устаревшей строки stored[b]=true при выключенном родителе a — именно он доказывает, что проверка зависимостей по before (service.go:73) выполняется до проверки no-op (service.go:76), а не сравнивается со stored[key]; (2) не проверено подавление новой дочерней опции с EnabledByDefault() без строки в БД при включении ранее выключенного родителя (типовой сценарий обновления конфигурации, аналог добавления новой константы-ФО БСП с «Истина» по умолчанию); (3) Service.Enabled с неизвестным ключом не покрыт тестом (service.go:52-53 в coverage-r1.txt).",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "9",
+      "category": "naming",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/contracts/system.go:15",
+      "fix": "Добавить Response[dto.OptionResponse](\"OptionResponse\") в systemContracts() рядом с OptionListResponse и перегенерировать контракты (go run ./cmd/http-contracts).",
+      "id": "N3",
+      "remark": "Зарегистрирован только срез Response[[]dto.OptionResponse](\"OptionListResponse\") без отдельной регистрации элементного типа dto.OptionResponse. Из-за этого генератор контрактов выпустил имя с утечкой Go-пакета: DtoOptionResponse (frontend/types/generated/http-contracts.ts:816) и DtoOptionResponseSchema (frontend/lib/generated/http-contract-schemas.ts:821), тогда как остальные списочные ответы (PolicyRuleListResponse, ListViewListResponse, VariantListResponse) регистрируют чистые имена элементов (contracts/registry.go:102, 113, 142). Лучше выровнять сейчас, до того как срез 020 начнёт импортировать тип на фронтенде.",
+      "severity": "minor"
+    },
+    {
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/auto_import.go:406",
+      "fix": "Вынести общий предикат isPublicRowAppError(appErr) (HTTPStatus >= 400 && HTTPStatus < 500 && Code != CodeInternal && Code != CodeDatabase) для importRowFailure и rowMessage и добавить unit-тест для importRowFailure (публичный AppError, importCellError, apperror.NewInternal).",
+      "id": "N4",
+      "remark": "importRowFailure фильтрует внутренние ошибки условием appErr.HTTPStatus < http.StatusInternalServerError (строка 406), а rowMessage — условием appErr.Code != CodeInternal && appErr.Code != CodeDatabase (строка 643). Если AppError создан с нулевым HTTPStatus и кодом CodeInternal/CodeDatabase, importRowFailure вернёт code: \"INTERNAL_ERROR\" при скрытом тексте «строка не записана» (сейчас все конструкторы apperror задают HTTPStatus >= 400, поэтому баг не активен). Кроме того, отрицательная ветка (внутренний AppError оставляет Code пустым) и ветка importCellError (строки 403-405 в coverage-r1.txt) не проверены тестом.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "10",
+      "category": "tests",
+      "cause": "tooling_gap",
+      "file": "db/migrations/00010_functional_options.sql:1",
+      "fix": "В скрипте gates при изменении db/**/*.sql автоматически добавлять ./internal/infrastructure/storage/postgres/migration в go test -short (а для полной проверки MVP-правила boundaries.md §5 — Up → Down → Up на одноразовой БД); при расчёте покрытия учитывать -coverpkg для тонких фасадов pkg/sdk.",
+      "id": "N5",
+      "remark": "В gates-r1.log:66 список пакетов go test -short собран только по изменённым .go-файлам и не включает ./internal/infrastructure/storage/postgres/migration, несмотря на новую миграцию 00010_functional_options.sql. По коду миграция строго соответствует CheckMigrationFormat (db/assets.go:159) и запрету transitional DDL, а исполнитель прогнал пакет вручную (sol-r1.md:26), но в общем gate-логе доказательства этого пункта критерия 10 нет (и откат Down для 00010 не отражён в integration-r1.log). Аналогично из-за отсутствия -coverpkg в coverage-r1.txt:13-16 показаны 0% у обёрток pkg/sdk/registry/registry.go:43-53, хотя TestStackDeclaresOptions (stack_test.go:295-299) их реально вызывает.",
+      "severity": "minor"
+    },
+    {
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/routes_system.go:223",
+      "fix": "Перенести комментарий // registerAdminTenantRoutes ... непосредственно над func registerAdminTenantRoutes (строка 231).",
+      "id": "N6",
+      "remark": "Функция RegisterOptionsRoutes вставлена между doc-комментарием // registerAdminTenantRoutes registers read-only tenant monitoring endpoints. (строка 223) и самой func registerAdminTenantRoutes (строка 231), из-за чего комментарий оказался привязан к RegisterOptionsRoutes.",
+      "severity": "nit"
+    },
+    {
+      "category": "architecture",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/options.go:110",
+      "fix": "Убрать неиспользуемый параметр events из optionGate (передавать nil) и добавить явную проверку if a.registry == nil с паникой, содержащей ключ опции.",
+      "id": "N7",
+      "remark": "(*autoRegistry).optionGate принимает events eventlog.Writer из auto_registration.go:143, 273, но вызывает только service.Enabled (чтение) — параметр не используется. Также при ошибочном вызове Build до RegisterCatalog/RegisterDocument для сущности с .Option(opt) строка 116 упадёт сырым nil-dereference a.registry.options вместо паники с ключом опции.",
+      "severity": "nit"
+    },
+    {
+      "acceptance_criterion": "6",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "cmd/scaffold/options_integration_test.go:369",
+      "fix": "Перед повторным enabled(\"a\", true) (строка 371) сдвинуть updated_at на час назад (UPDATE sys_functional_options SET updated_at = updated_at - interval '1 hour' WHERE key = 'a') и проверить after.Equal(at).",
+      "id": "N8",
+      "remark": "Проверка неизменности updated_at при повторном PUT сравнивает timestamps двух соседних транзакций без сдвига исходного updated_at в прошлое. Хотя счётчик events == 1 (строка 388) уже доказывает no-op, откат updated_at в прошлое делает проверку самого столбца строго независимой от гранулярности/сдвига системных часов.",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Реализация среза 019 соответствует согласованной спецификации и закрывает все 13 проектных замечаний (N1–N13) без нарушений слоёв Metapus: чистый домен internal/domain/options без gin/pgx, декларативная регистрация и .Option() в v1 с закрытием через declarationsClosed в ResolvePoints, тонкий обработчик handlers/options.go, разрежённая таблица sys_functional_options (миграция 00010, ExpectedSchemaVersion = 10) с рекомендательной блокировкой (0x4d484f50, 0) и проверкой READ COMMITTED в одном SELECT, атомарный аудит system.option_changed (проверен откатом при ошибке INSERT в sys_event_log), запрет создания в BeforeCreate с math.MinInt до нумерации и присвоения кода (без «дыр» в нумерации, в отличие от классической проблемы 1С) и без блокировки существующих документов (включая PostAndSave при version > 1, repost, ввод на основании из выключенной опции во включённую и обновление по matchByCode). Матрица «критерий → тест» (1–10) подтверждена чтением всех тестовых файлов: тесты детерминированы (синхронизация через pg_locks/pg_blocking_pids, корректный rollback в defer до cleanup-ожидания горутин), без зависаний. Отступление с экспортом всех четырёх констант CodeOption* в pkg/sdk/apperror обосновано §8 спецификации и отражено в CHANGELOG SDK 5.5.0. Блокеров и major-замечаний нет; вердикт approve с 5 minor (включая 1 tooling_gap по gates) и 3 nit улучшениями (приоритетный тестовый хук, пара регрессионных кейсов в TestServiceSet, чистое имя OptionResponse вместо DtoOptionResponse до среза 020, согласование предиката в importRowFailure, автозапуск migration-тестов при правке SQL и мелкие правки).",
+  "verdict": "approve"
+}

@@ -1,0 +1,2 @@
+.agents/consensus/tasks/019-functional-options/sol-r1.md
+exit 0
