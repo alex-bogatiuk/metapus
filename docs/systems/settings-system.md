@@ -34,6 +34,14 @@
 
 Preferences имеют собственный API и модель; раскладка dashboard хранится в `sys_user_preferences.dashboard_layout`. Wallet pool — отдельная pseudo-section настроек со специализированным API.
 
+## Функциональные опции
+
+В группе «Общие» администратор видит «Функциональные опции», если `GET /api/v1/options` вернул опции. При ошибке раздел предлагает повторить загрузку. Успешный пустой ответ скрывает раздел. Адрес `/settings?section=functional-options` выбирает его после загрузки. На узком экране он также доступен через селектор разделов.
+
+Опции сгруппированы по слоям «Конфигурация» и «Отраслевое решение» с сохранением порядка объявления внутри слоя. Строка показывает прямые зависимости. Включение доступно после включения всех зависимостей. Выключение доступно после выключения действующих прямых зависимых опций.
+
+Переключатели блокируются на время одного запроса, включая подтверждение действия. После ответа серверный список обновляет настройки, навигацию и формы. При ответе 422 сообщение сервера появляется в уведомлении, а список перечитывается для актуализации блокировок.
+
 ## Файловая карта
 
 ```path
@@ -42,6 +50,8 @@ internal/infrastructure/http/v1/handlers/settings.go
 internal/infrastructure/storage/postgres/settings_repo.go
 frontend/lib/settings-registry.ts
 frontend/components/settings/settings-section-renderer.tsx
+frontend/components/settings/functional-options-section.tsx
+frontend/stores/useOptionsStore.ts
 internal/domain/settings/period_lock.go
 db/migrations/00004_platform.sql
 db/migrations/00006_period_lock.sql

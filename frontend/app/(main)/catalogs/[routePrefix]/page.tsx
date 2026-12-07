@@ -17,6 +17,7 @@ import { Suspense, use, useEffect } from "react"
 import { notFound } from "next/navigation"
 import { entityRegistry } from "@/lib/entity-registry"
 import { registerFromMetadata } from "@/lib/entity-registry-defaults"
+import { MetadataLoadError } from "@/components/shared/load-error"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { DataTableSkeleton } from "@/components/shared/data-table-skeleton"
 import AutoList from "@/components/shared/auto-list"
@@ -39,13 +40,14 @@ export default function CatalogCatchAllPage({ params }: PageProps) {
     const getEntityByRoute = useMetadataStore((s) => s.getEntityByRoute)
     const metadataLoaded = useMetadataStore((s) => s.loaded)
     const metadataLoading = useMetadataStore((s) => s.loading)
+    const metadataFailed = useMetadataStore((s) => s.loadFailed)
     const fetchMetadata = useMetadataStore((s) => s.fetch)
 
     useEffect(() => {
-        if (!metadataLoaded && !metadataLoading) {
+        if (!metadataLoaded && !metadataLoading && !metadataFailed) {
             fetchMetadata()
         }
-    }, [metadataLoaded, metadataLoading, fetchMetadata])
+    }, [metadataLoaded, metadataLoading, metadataFailed, fetchMetadata])
 
     if (metadataLoaded) {
         registerFromMetadata()
@@ -65,13 +67,10 @@ export default function CatalogCatchAllPage({ params }: PageProps) {
 
     const entity = getEntityByRoute(routePrefix)
 
-    if (!metadataLoaded && !registration && !entity) {
-        return <LoadingFallback />
-    }
-
-    // 404 if routePrefix is not registered in either registry or metadata
     if (!registration && !entity) {
-        notFound()
+        if (metadataFailed) return <MetadataLoadError />
+        if (metadataLoaded) notFound()
+        return <LoadingFallback />
     }
 
     const entityName = registration?.entityName ?? entity?.key ?? routePrefix

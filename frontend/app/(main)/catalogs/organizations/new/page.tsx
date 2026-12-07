@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { useRouter, usePathname } from "next/navigation"
+import { OptionCreateGate } from "@/components/shared/option-create-gate"
 import { FormToolbar } from "@/components/shared/form-toolbar"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useTabDirty } from "@/hooks/useTabDirty"
@@ -18,6 +19,10 @@ const formKey = createFormDraftKey<OrganizationFormState>("frontend/app/(main)/c
 
 
 export default function NewOrganizationPage() {
+  return <OptionCreateGate entity="organization"><NewOrganizationForm /></OptionCreateGate>
+}
+
+function NewOrganizationForm() {
   const router = useRouter()
   const pathname = usePathname()
   const { markDirty, markClean } = useTabDirty()

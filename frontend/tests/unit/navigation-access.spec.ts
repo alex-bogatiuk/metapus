@@ -14,18 +14,24 @@ const probe = {
 
 const open = { ...probe, key: "nav_open", routePrefix: "nav-opens", readPermission: undefined } as EntityMeta
 
-test("palette entries that open an entity need its permissions", () => {
+test("palette entries inherit permissions from the entity or the exact registered path", () => {
   const items = withEntityPermissions([
     { url: "/catalogs/nav-probes" },
     { url: "/catalogs/nav-probes/new" },
     { url: "/catalogs/nav-probes", permission: "custom:explicit" },
     { url: "/catalogs/nav-opens" },
     { url: "/settings" },
+    { url: "/settings/?section=functional-options" },
+    { url: "/settings/another-page" },
+    { url: "/catalogs/nav-probes/existing-id" },
   ], [probe, open])
   expect(items.map(i => i.permission)).toEqual([
     "catalog:nav_probe:read",
     "catalog:nav_probe:create",
     "custom:explicit",
+    undefined,
+    "system:admin",
+    "system:admin",
     undefined,
     undefined,
   ])

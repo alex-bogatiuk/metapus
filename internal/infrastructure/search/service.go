@@ -11,7 +11,6 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
-
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -26,6 +25,7 @@ type SearchableEntity struct {
 	EntityType    string            // "catalog" / "document"
 	EntityName    string            // "Counterparty"
 	EntityKey     string            // "counterparty"
+	Option        string            // empty for an unconditionally searchable entity
 	TableName     string            // "cat_counterparties"
 	SearchCols    []string          // ["name", "code"] or ["number"]
 	TitleCol      string            // column for display title
@@ -54,16 +54,23 @@ type SearchResponse struct {
 
 // Service performs global search across registered entities.
 type Service struct {
-	entities []SearchableEntity
-	registry *metadata.Registry
-	reads    *readaccess.Service
+	entities   []SearchableEntity
+	registry   *metadata.Registry
+	reads      *readaccess.Service
+	options    OptionReader
+	hasOptions bool
+}
+
+type OptionReader interface {
+	EnabledKeys(context.Context) (map[string]bool, error)
 }
 
 // NewService creates a search service from the metadata registry.
 // Searchable entities are resolved once at startup (immutable metadata).
-func NewService(reg *metadata.Registry, reads *readaccess.Service) *Service {
+func NewService(reg *metadata.Registry, reads *readaccess.Service, options OptionReader) *Service {
 	defs := reg.List()
 	entities := make([]SearchableEntity, 0, len(defs))
+	hasOptions := false
 
 	for _, def := range defs {
 		if def.TableName == "" {
@@ -74,6 +81,7 @@ func NewService(reg *metadata.Registry, reads *readaccess.Service) *Service {
 			EntityType:    string(def.Type),
 			EntityName:    def.Name,
 			EntityKey:     def.Key,
+			Option:        def.Option,
 			TableName:     def.TableName,
 			RoutePrefix:   def.RoutePrefix,
 			RLSDimensions: def.RLSDimensions,
@@ -101,9 +109,14 @@ func NewService(reg *metadata.Registry, reads *readaccess.Service) *Service {
 		}
 
 		entities = append(entities, se)
+		hasOptions = hasOptions || se.Option != ""
 	}
 
-	return &Service{entities: entities, registry: reg, reads: reads}
+	if hasOptions && options == nil {
+		panic("search: searchable entities bound to functional options require an option reader")
+	}
+
+	return &Service{entities: entities, registry: reg, reads: reads, options: options, hasOptions: hasOptions}
 }
 
 // searchRow mirrors the SELECT columns of each UNION ALL sub-select.
@@ -129,8 +142,20 @@ func (s *Service) Search(ctx context.Context, query string, limitPerEntity int) 
 		limitPerEntity = 5
 	}
 
+	var enabled map[string]bool
+	if s.hasOptions {
+		var err error
+		enabled, err = s.options.EnabledKeys(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("read functional options for search: %w", err)
+		}
+	}
+
 	results := make([]SearchResult, 0)
 	for _, entity := range s.entities {
+		if entity.Option != "" && !enabled[entity.Option] {
+			continue
+		}
 		if _, err := s.reads.Require(ctx, entity.EntityKey); err != nil {
 			if apperror.GetHTTPStatus(err) == http.StatusForbidden {
 				continue

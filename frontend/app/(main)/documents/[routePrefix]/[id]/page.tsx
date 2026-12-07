@@ -17,6 +17,8 @@ import { notFound } from "next/navigation"
 import { entityRegistry } from "@/lib/entity-registry"
 import { registerFromMetadata } from "@/lib/entity-registry-defaults"
 import { useMetadataStore } from "@/stores/useMetadataStore"
+import { MetadataLoadError } from "@/components/shared/load-error"
+import { OptionCreateGate } from "@/components/shared/option-create-gate"
 import AutoForm from "@/components/shared/auto-form"
 
 // Auto-discover entities from backend metadata
@@ -38,59 +40,47 @@ export default function DocumentCatchAllFormPage({ params }: PageProps) {
     const getEntityByRoute = useMetadataStore((s) => s.getEntityByRoute)
     const metadataLoaded = useMetadataStore((s) => s.loaded)
     const metadataLoading = useMetadataStore((s) => s.loading)
+    const metadataFailed = useMetadataStore((s) => s.loadFailed)
     const fetchMetadata = useMetadataStore((s) => s.fetch)
 
     useEffect(() => {
-        if (!metadataLoaded && !metadataLoading) {
+        if (!metadataLoaded && !metadataLoading && !metadataFailed) {
             fetchMetadata()
         }
-    }, [metadataLoaded, metadataLoading, fetchMetadata])
+    }, [metadataLoaded, metadataLoading, metadataFailed, fetchMetadata])
 
     if (metadataLoaded) {
         registerFromMetadata()
     }
 
-    // Check UIRegistry for custom form component
     const registration = entityRegistry.getByRoute(routePrefix)
-
-    if (registration?.formComponent) {
-        const CustomForm = registration.formComponent
-        return (
-            <Suspense fallback={<LoadingFallback />}>
-                <CustomForm
-                    id={id === "new" ? undefined : id}
-                    entityName={registration.entityName}
-                />
-            </Suspense>
-        )
-    }
-
     const entity = getEntityByRoute(routePrefix)
 
-    if (!metadataLoaded && !registration && !entity) {
-        return <LoadingFallback />
-    }
-
-    // 404 if routePrefix is not registered in either registry or metadata
     if (!registration && !entity) {
-        notFound()
+        if (metadataFailed) return <MetadataLoadError />
+        if (metadataLoaded) notFound()
+        if (id !== "new") return <LoadingFallback />
     }
 
-    const entityName = registration?.entityName ?? entity?.key ?? routePrefix
-    const canonicalPrefix = entity?.routePrefix ?? registration?.routePrefix ?? routePrefix
-    // A configuration adds panels under the form of an existing record.
+    const CustomForm = registration?.formComponent
     const DetailContent = registration?.detailContent
+    const existingId = id === "new" ? undefined : id
+    const form = CustomForm ? (
+        <CustomForm id={existingId} entityName={registration.entityName} />
+    ) : (
+        <AutoForm
+            entityName={registration?.entityName ?? entity?.key ?? routePrefix}
+            entityType="document"
+            routePrefix={entity?.routePrefix ?? registration?.routePrefix ?? routePrefix}
+            id={existingId}
+            appendContent={DetailContent && existingId ? <DetailContent id={existingId} /> : undefined}
+            renderField={registration?.renderField}
+        />
+    )
 
     return (
         <Suspense fallback={<LoadingFallback />}>
-            <AutoForm
-                entityName={entityName}
-                entityType="document"
-                routePrefix={canonicalPrefix}
-                id={id === "new" ? undefined : id}
-                appendContent={DetailContent && id !== "new" ? <DetailContent id={id} /> : undefined}
-                renderField={registration?.renderField}
-            />
+            {existingId ? form : <OptionCreateGate entity={routePrefix}>{form}</OptionCreateGate>}
         </Suspense>
     )
 }

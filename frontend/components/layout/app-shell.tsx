@@ -3,6 +3,7 @@
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { useShortcut } from "@/hooks/useShortcut"
 import { resolveTitleFromUrl } from "@/lib/tab-utils"
+import { useOptionsStore } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 import dynamic from "next/dynamic"
@@ -68,7 +69,11 @@ function RouteSync() {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const fetchMeta = useMetadataStore((s) => s.fetch)
-  useEffect(() => { fetchMeta() }, [fetchMeta])
+  const fetchOptions = useOptionsStore((s) => s.fetch)
+  useEffect(() => {
+    void fetchMeta()
+    void fetchOptions()
+  }, [fetchMeta, fetchOptions])
 
   // Rehydrate persisted tabs (must happen client-side to avoid hydration mismatch)
   useEffect(() => { useTabsStore.persist.rehydrate() }, [])

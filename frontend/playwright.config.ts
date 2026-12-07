@@ -1,11 +1,14 @@
 import { defineConfig, devices } from '@playwright/test'
 
+const configuration = process.env.E2E_CONFIGURATION === 'trade' ? 'trade' : 'crypto'
+const tradeBasisSpec = '**/functional-options-basis.spec.ts'
 const port = process.env.E2E_FRONTEND_PORT ?? '3000'
 const baseURL = `http://localhost:${port}`
 
 export default defineConfig({
   testDir: './tests',
-  testIgnore: '**/unit/**',
+  testMatch: configuration === 'trade' ? tradeBasisSpec : undefined,
+  testIgnore: configuration === 'crypto' ? ['**/unit/**', tradeBasisSpec] : '**/unit/**',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
@@ -28,8 +31,9 @@ export default defineConfig({
   ],
   // Start local server before tests if not already running
   webServer: {
-    // The end-to-end specs exercise the crypto configuration's UI.
-    command: `npm run configure -- crypto && npm run dev -- --port ${port}`,
+    // The basis scenario uses the generated trade contract. Other specs use crypto.
+    command: `npm run configure -- ${configuration} && npm run dev -- --port ${port}`,
+    env: { METAPUS_CONFIGURATION: configuration },
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 120 * 1000,

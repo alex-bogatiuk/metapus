@@ -37,25 +37,34 @@ func NewService(declared []Declared, repo Repository, events eventlog.Writer) *S
 }
 
 func (s *Service) List(ctx context.Context) ([]State, error) {
+	effective, err := s.EnabledKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.states(effective), nil
+}
+
+// EnabledKeys reads the effective state of all declared options in one lookup.
+func (s *Service) EnabledKeys(ctx context.Context) (map[string]bool, error) {
 	if len(s.declared) == 0 {
-		return []State{}, nil
+		return map[string]bool{}, nil
 	}
 	stored, err := s.repo.Stored(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return s.states(Effective(s.declared, stored)), nil
+	return Effective(s.declared, stored), nil
 }
 
 func (s *Service) Enabled(ctx context.Context, key string) (bool, error) {
 	if s.find(key) == nil {
 		return false, apperror.NewOptionNotFound(key)
 	}
-	stored, err := s.repo.Stored(ctx)
+	effective, err := s.EnabledKeys(ctx)
 	if err != nil {
 		return false, err
 	}
-	return Effective(s.declared, stored)[key], nil
+	return effective[key], nil
 }
 
 func (s *Service) Set(ctx context.Context, key string, enabled bool, user *id.ID) ([]State, error) {

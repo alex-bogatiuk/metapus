@@ -216,20 +216,22 @@ export function SectionPanel({
  * The state lives in this component: the drawer unmounts its content when it closes,
  * so the next time it opens on the main menu.
  */
-export function MobileSectionDrill({ children, currentPath, onItemClick }: {
-  children: (openSection: (section: ResolvedNavSection) => void) => ReactNode
+export function MobileSectionDrill({ children, currentPath, onItemClick, sections }: {
+  children: (openSection: (title: string) => void) => ReactNode
+  sections: ResolvedNavSection[]
   currentPath: string
   onItemClick: ItemClick
 }) {
-  const [section, setSection] = useState<ResolvedNavSection | null>(null)
-  if (!section) return <>{children(setSection)}</>
+  const [title, setTitle] = useState<string | null>(null)
+  const section = sections.find((item) => item.title === title)
+  if (!section) return <>{children(setTitle)}</>
   const Icon = section.icon
   return (
     <SidebarContent className="gap-0">
       <div className="flex items-center gap-1 px-2 pt-1">
         <button
           type="button"
-          onClick={() => setSection(null)}
+          onClick={() => setTitle(null)}
           className="-ml-1 flex min-h-11 items-center gap-1 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25"
         >
           <ChevronLeft className="size-4" />

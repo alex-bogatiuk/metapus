@@ -13,7 +13,9 @@
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import { getRouteIcon } from "@/lib/entity-icon"
 import { getNavigation, type CommandNavItem } from "@/lib/navigation"
-import { entityReadPermission } from "@/lib/navigation-access"
+import { withEntityOptions } from "@/lib/option-access"
+import type { OptionAccessState } from "@/stores/useOptionsStore"
+import { entityReadPermission, withEntityPermissions } from "@/lib/navigation-access"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import type { EntityMeta } from "@/types/metadata"
 
@@ -58,6 +60,17 @@ export function getDynamicNavItems(entities: EntityMeta[] = useMetadataStore.get
   }
 
   return result
+}
+
+export function getCommandNavItems(
+  metadata: Pick<ReturnType<typeof useMetadataStore.getState>, "byKey" | "byRoute" | "entities" | "loaded">,
+  options: OptionAccessState,
+): CommandNavItem[] {
+  return withEntityOptions(
+    withEntityPermissions([...getStaticNavItems(), ...getDynamicNavItems(metadata.entities)], metadata.entities),
+    metadata,
+    options,
+  )
 }
 
 // ── Section display labels ──────────────────────────────────────────────

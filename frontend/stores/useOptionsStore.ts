@@ -1,0 +1,84 @@
+import { create } from "zustand"
+import { useShallow } from "zustand/react/shallow"
+import { toast } from "sonner"
+import { apiFetch, ApiError } from "@/lib/api"
+import { getSessionGeneration, isCurrentSession, registerScopedStore } from "@/lib/auth-scope"
+import type { OptionListResponse, OptionResponse, UpdateOptionRequest } from "@/types/generated/http-contracts"
+
+interface OptionsState {
+  status: "idle" | "loading" | "loaded" | "error"
+  options: OptionResponse[]
+  byKey: ReadonlyMap<string, OptionResponse>
+  error: string | null
+  pendingKey: string | null
+  fetch: () => Promise<void>
+  setEnabled: (key: string, enabled: boolean) => Promise<boolean>
+}
+
+const loadError = "Не удалось загрузить функциональные опции."
+
+export const useOptionsStore = create<OptionsState>()((set, get) => {
+  const replaceOptions = (options: OptionListResponse) => set({
+    options,
+    byKey: new Map(options.map((option) => [option.key, option])),
+    status: "loaded",
+    error: null,
+  })
+
+  const readOptions = async (generation: number) => {
+    try {
+      const options = await apiFetch<OptionListResponse>("/options")
+      if (isCurrentSession(generation)) replaceOptions(options)
+    } catch {
+      if (isCurrentSession(generation)) set({ status: "error", error: loadError })
+    }
+  }
+
+  return {
+    status: "idle",
+    options: [],
+    byKey: new Map(),
+    error: null,
+    pendingKey: null,
+    fetch: async () => {
+      const { status, pendingKey } = get()
+      if (status === "loaded" || status === "loading" || pendingKey !== null) return
+      const generation = getSessionGeneration()
+      set({ status: "loading", error: null })
+      await readOptions(generation)
+    },
+    setEnabled: async (key, enabled) => {
+      const { status, pendingKey } = get()
+      if (status !== "loaded" || pendingKey !== null) return false
+      const generation = getSessionGeneration()
+      set({ pendingKey: key })
+      try {
+        const body: UpdateOptionRequest = { enabled }
+        const options = await apiFetch<OptionListResponse>(`/options/${encodeURIComponent(key)}`, {
+          method: "PUT",
+          body: JSON.stringify(body),
+        })
+        if (!isCurrentSession(generation)) return false
+        replaceOptions(options)
+        return true
+      } catch (error) {
+        if (!isCurrentSession(generation)) return false
+        toast.error(error instanceof ApiError
+          ? error.parsedBody?.message ?? "Не удалось изменить функциональную опцию."
+          : "Не удалось изменить функциональную опцию.")
+        if (error instanceof ApiError && error.status === 422) await readOptions(generation)
+        return false
+      } finally {
+        if (isCurrentSession(generation)) set({ pendingKey: null })
+      }
+    },
+  }
+})
+
+registerScopedStore(useOptionsStore)
+
+export type OptionAccessState = Pick<OptionsState, "status" | "byKey">
+
+export function useOptionAccess(): OptionAccessState {
+  return useOptionsStore(useShallow((state) => ({ status: state.status, byKey: state.byKey })))
+}

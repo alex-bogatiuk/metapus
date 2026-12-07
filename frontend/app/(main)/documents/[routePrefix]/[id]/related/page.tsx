@@ -41,6 +41,7 @@ export default function DocumentCatchAllRelatedRoute() {
             backHref={buildEntityUrlByRoute(canonicalPrefix, "document", id)}
             entityTypeLabel={entity.presentation.singular}
             fetcher={fetchRelated}
+            sourceEntityKey={entity.key}
             documentConfig={{
                 apiBasePath: basePath,
                 routePrefix: canonicalPrefix,

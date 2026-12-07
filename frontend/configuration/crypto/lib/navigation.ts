@@ -226,6 +226,8 @@ export function registerCryptoNavigation(): void {
       { id: "nav:wallets", label: "Кошельки", url: "/catalogs/wallets", keywords: "кошельки wallet адрес address", section: "navigate" },
       { id: "nav:crypto-providers", label: "Крипто-провайдеры", url: "/catalogs/crypto-provider-accounts", keywords: "крипто провайдеры аккаунты provider accounts itrx", section: "navigate" },
 
+      { id: "nav:crypto-adjustments", label: "Криптокорректировки", url: "/documents/crypto-adjustments", keywords: "крипто корректировки reconciliation", section: "navigate", permission: "crypto_reconciliation:read" },
+
       // Create (quick actions)
       { id: "create:crypto-invoice", label: "Создать крипто-инвойс", url: "/documents/crypto-invoice/new", icon: Plus, keywords: "создать новый крипто инвойс invoice", section: "create" },
       { id: "create:crypto-withdrawal", label: "Создать крипто-вывод", url: "/documents/crypto-withdrawal/new", icon: Plus, keywords: "создать новый крипто вывод withdrawal", section: "create" },

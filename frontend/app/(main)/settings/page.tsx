@@ -1,9 +1,13 @@
 "use client"
 
-import { useEffect } from "react"
-import { ChevronRight } from "lucide-react"
+import { Suspense, useEffect } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
+import { ChevronRight, SlidersHorizontal } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { FunctionalOptionsSection } from "@/components/settings/functional-options-section"
+import { functionalOptionsSection } from "@/components/shared/option-create-gate"
+import { useOptionsStore } from "@/stores/useOptionsStore"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useSettingsStore } from "@/stores/useSettingsStore"
 import type { SettingsSection } from "@/stores/useSettingsStore"
@@ -27,6 +31,13 @@ type ActiveSection = SettingsSection | (string & {})
 
 const DEFAULT_SECTION = "performance"
 
+const optionsPage = {
+  id: functionalOptionsSection,
+  icon: SlidersHorizontal,
+  title: "Функциональные опции",
+  description: "Доступность функций",
+}
+
 const generalSections = settingsSections.filter((s) => s.category === "general")
 const moduleSections = settingsSections.filter((s) => s.category === "module")
 
@@ -38,8 +49,27 @@ function settingsPageGroups() {
 }
 
 function SettingsPageContent() {
-  const [activeSection, setActiveSection] =
+  const [rememberedSection, setRememberedSection] =
     useTabState(tabStateKeys["activeSection"], DEFAULT_SECTION)
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const requestedSection = searchParams.get("section")
+  const status = useOptionsStore((s) => s.status)
+  const showOptions = useOptionsStore((s) => s.status === "error" || (s.status === "loaded" && s.options.length > 0))
+
+  const sections = showOptions ? [...generalSections, optionsPage] : generalSections
+  const activeSection = showOptions && requestedSection === optionsPage.id ? optionsPage.id : rememberedSection
+  const activeOptions = showOptions && activeSection === optionsPage.id
+
+  const setActiveSection = (section: ActiveSection) => {
+    setRememberedSection(section)
+    const query = new URLSearchParams(searchParams)
+    if (section === optionsPage.id) query.set("section", section)
+    else query.delete("section")
+    if (query.toString() !== searchParams.toString()) {
+      router.replace(query.size ? `/settings?${query}` : "/settings")
+    }
+  }
 
   const fetchSettings = useSettingsStore((s) => s.fetchSettings)
 
@@ -52,10 +82,12 @@ function SettingsPageContent() {
   const activePage = getSettingsPages().find((p) => p.id === activeSection)
   // A remembered section that no longer exists (the former profile among
   // them) opens the first one.
-  const sectionExists = !!activeDef || !!activePage
+  const sectionExists = !!activeDef || !!activePage || activeOptions
+  const awaitingOptions = (status === "idle" || status === "loading")
+    && (requestedSection === optionsPage.id || rememberedSection === optionsPage.id)
   useEffect(() => {
-    if (!sectionExists) setActiveSection(DEFAULT_SECTION)
-  }, [sectionExists, setActiveSection])
+    if (!sectionExists && !awaitingOptions) setRememberedSection(DEFAULT_SECTION)
+  }, [sectionExists, awaitingOptions, setRememberedSection])
 
   return (
     <div className="flex h-full flex-col md:flex-row">
@@ -70,7 +102,7 @@ function SettingsPageContent() {
 
         {/* General sections */}
         <nav aria-label="Общие настройки" className="flex flex-col gap-0.5 px-2">
-          {generalSections.map((section) => (
+          {sections.map((section) => (
             <SidebarItem
               key={section.id}
               section={section}
@@ -126,12 +158,13 @@ function SettingsPageContent() {
       {/* Mobile section selector */}
       <div className="block w-full border-b bg-muted/30 px-4 py-2 md:hidden">
         <select
+          aria-label="Раздел настроек"
           value={sectionExists ? activeSection : DEFAULT_SECTION}
           onChange={(e) => setActiveSection(e.target.value as ActiveSection)}
           className="w-full rounded-md border bg-workspace-surface px-3 py-2 text-sm"
         >
           <optgroup label="Общие">
-            {generalSections.map((s) => (
+            {sections.map((s) => (
               <option key={s.id} value={s.id}>{s.title}</option>
             ))}
           </optgroup>
@@ -155,7 +188,12 @@ function SettingsPageContent() {
       {/* Right content area */}
       <ScrollArea data-material="workspace" className="min-h-0 w-full flex-1">
         <div className="mx-auto max-w-4xl px-6 py-6">
-          {activePage ? (
+          {activeOptions ? (
+            <>
+              <h2 className="mb-6 text-lg font-semibold text-foreground">{optionsPage.title}</h2>
+              <FunctionalOptionsSection />
+            </>
+          ) : activePage ? (
             <>
               <div className="mb-6">
                 <h2 className="text-lg font-semibold text-foreground">{activePage.title}</h2>
@@ -185,7 +223,9 @@ function SettingsPageContent() {
 export default function SettingsPage() {
   return (
     <PermissionGate permission={SYSTEM_ADMIN} subject="системным настройкам">
-      <SettingsPageContent />
+      <Suspense>
+        <SettingsPageContent />
+      </Suspense>
     </PermissionGate>
   )
 }

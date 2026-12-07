@@ -16,6 +16,7 @@
  * Mounted once in AppShell — available from any screen.
  */
 
+import { useShallow } from "zustand/react/shallow"
 import { usePermissions } from "@/hooks/use-permissions"
 import { allowed, withEntityPermissions } from "@/lib/navigation-access"
 import {
@@ -56,8 +57,7 @@ import {
 } from "@/lib/command-intent"
 import {
   COMMAND_SECTION_LABELS,
-  getDynamicNavItems,
-  getStaticNavItems,
+  getCommandNavItems,
   type CommandNavItem,
 } from "@/lib/command-nav-items"
 import { getEntityIcon } from "@/lib/entity-icon"
@@ -66,6 +66,8 @@ import { resolveTitleFromUrl } from "@/lib/tab-utils"
 import { cn } from "@/lib/utils"
 import { useCommandPaletteStore } from "@/stores/useCommandPaletteStore"
 import { useFavoritesStore } from "@/stores/useFavoritesStore"
+import { withEntityOptions } from "@/lib/option-access"
+import { useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useRecentStore } from "@/stores/useRecentStore"
 import { useTabsStore } from "@/stores/useTabsStore"
@@ -156,7 +158,15 @@ export function CommandPalette() {
 
   const contextActions = useCommandPaletteStore.getState().getAllActions()
   const favoriteItems = useFavoritesStore((s) => s.items)
-  const recentItems = useRecentStore((s) => s.items)
+  const recent = useRecentStore((s) => s.items)
+  const metadata = useMetadataStore(useShallow((state) => ({ entities: state.entities, byKey: state.byKey, byRoute: state.byRoute, loaded: state.loaded })))
+  const options = useOptionAccess()
+  const permissions = usePermissions()
+  const recentItems = React.useMemo(() => withEntityOptions(
+    withEntityPermissions(recent, metadata.entities).filter((item) => allowed(item.permission, permissions.has)),
+    metadata,
+    options,
+  ), [recent, metadata, options, permissions])
 
   // ── Search input state (controlled) ─────────────────────────────────
 
@@ -274,12 +284,10 @@ export function CommandPalette() {
   }, [calcResult, setOpen])
 
   // Build nav items (memoized since metadata rarely changes)
-  const permissions = usePermissions()
-  const navEntities = useMetadataStore((s) => s.entities)
   const navItems = React.useMemo<CommandNavItem[]>(() => {
-    return withEntityPermissions([...getStaticNavItems(), ...getDynamicNavItems(navEntities)], navEntities)
+    return getCommandNavItems(metadata, options)
       .filter(item => allowed(item.permission, permissions.has))
-  }, [navEntities, permissions])
+  }, [metadata, options, permissions])
   // Recalculate when palette opens (metadata might have loaded since last open)
 
   // ── Navigation handler ──────────────────────────────────────────────

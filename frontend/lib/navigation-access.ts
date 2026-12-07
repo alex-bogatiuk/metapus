@@ -10,7 +10,7 @@
  */
 
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
-import type { CommandNavItem } from "@/lib/navigation"
+import { getNavigation, type CommandNavItem } from "@/lib/navigation"
 import type { EntityMeta } from "@/types/metadata"
 
 /** The permission that opens the entity, if the backend declares one. */
@@ -36,12 +36,22 @@ function entityListUrls(entity: EntityMeta): string[] {
   return [...new Set([buildEntityUrlByRoute(prefix, entity.type), `/${section}/${prefix}`])]
 }
 
+/** List and creation URLs are entry points. Record URLs keep their direct access. */
+export function entityEntryRoute(url: string): string | undefined {
+  return entryPath(url).match(/^\/(?:catalogs|documents)\/([^/]+)(?:\/new)?$/)?.[1]
+}
+
+function entryPath(url: string): string {
+  return url.split(/[?#]/, 1)[0].replace(/\/$/, "")
+}
+
 /**
  * Gives palette entries without a permission the one of the entity they
  * open: its list needs read, its "/new" form needs create. Entries with an
- * explicit permission and entries that open no entity are kept as they are.
+ * explicit permission keep it. A registered command applies its permission to
+ * entries with the same normalized path.
  */
-export function withEntityPermissions<T extends Pick<CommandNavItem, "url" | "permission">>(items: T[], entities: EntityMeta[]): T[] {
+export function withEntityPermissions<T extends Pick<CommandNavItem, "url" | "permission">>(items: T[], entities: EntityMeta[]): (T & Pick<CommandNavItem, "permission">)[] {
   const byUrl = new Map<string, string | undefined>()
   for (const entity of entities) {
     for (const url of entityListUrls(entity)) {
@@ -49,9 +59,14 @@ export function withEntityPermissions<T extends Pick<CommandNavItem, "url" | "pe
       byUrl.set(url + "/new", entityCreatePermission(entity))
     }
   }
+  for (const command of getNavigation().commands) {
+    if (command.permission) {
+      byUrl.set(entryPath(command.url), command.permission)
+    }
+  }
   return items.map((item) => {
     if (item.permission) return item
-    const permission = byUrl.get(item.url)
+    const permission = byUrl.get(entryPath(item.url))
     return permission ? { ...item, permission } : item
   })
 }

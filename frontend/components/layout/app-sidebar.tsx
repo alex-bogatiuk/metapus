@@ -1,6 +1,7 @@
 // frontend/components/layout/app-sidebar.tsx
 "use client"
 
+import { useShallow } from "zustand/react/shallow"
 import type { LucideIcon } from "lucide-react"
 import {
   Bell,
@@ -52,10 +53,11 @@ import {
 import { usePermissions } from "@/hooks/use-permissions"
 import { api } from "@/lib/api"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
-import { allowed, entityReadPermission } from "@/lib/navigation-access"
+import { allowed, entityEntryRoute, entityReadPermission } from "@/lib/navigation-access"
 import { useAuthStore } from "@/stores/useAuthStore"
+import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
+import { useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
-import type { EntityMeta } from "@/types/metadata"
 import { useNotificationStore } from "@/stores/useNotificationStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 import {
@@ -92,11 +94,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const navBottom = navigation.systemLinks.filter((item) => !item.permission || permissions.has(item.permission))
   const user = useAuthStore((s) => s.user)
   const logout = useAuthStore((s) => s.logout)
-  const entities = useMetadataStore((s) => s.entities)
-  const entitiesByKey = useMetadataStore((s) => s.byKey)
-  const metaLoaded = useMetadataStore((s) => s.loaded)
+  const metadata = useMetadataStore(useShallow((state) => ({ entities: state.entities, byKey: state.byKey, byRoute: state.byRoute, loaded: state.loaded })))
+  const { entities, byKey: entitiesByKey } = metadata
+  const options = useOptionAccess()
   const [prefsOpen, setPrefsOpen] = useState(false)
-  const [activeSection, setActiveSection] = useState<ResolvedNavSection | null>(null)
+  const [activeSectionTitle, setActiveSectionTitle] = useState<string | null>(null)
   const { isMobile, setOpenMobile } = useSidebar()
   const unreadCount = useNotificationStore((s) => s.unreadCount)
   const setPanelOpen = useNotificationStore((s) => s.setPanelOpen)
@@ -112,17 +114,18 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         groups: section.groups
           .map((group) => {
             const resolvedItems = group.items.flatMap((item) => {
+              const entity = entitiesByKey[item.entityKey]
+              const entry = item.url && entityEntryRoute(item.url)
+              if ((entity || entry) && !optionAllowsEntry(entityOptionState(
+                entity?.key ?? (entry || item.entityKey), metadata, options,
+              ))) return []
+              if (!allowed(item.permission ?? entityReadPermission(entity), permissions.has)) return []
               if (item.url) {
-                if (!allowed(item.permission, permissions.has)) return []
                 return [{ title: item.fallback, url: item.url, description: item.description, icon: getEntityIcon(item.entityKey) }]
               }
-              const entity: EntityMeta | undefined = entitiesByKey[item.entityKey]
-              if (!allowed(item.permission ?? entityReadPermission(entity), permissions.has)) return []
-              const title = entity?.presentation.plural ?? item.fallback
-              const routePrefix = entity?.routePrefix ?? item.entityKey
-              const entityType = entity?.type ?? "catalog"
-              if (entityType === "register") return []
-              const url = buildEntityUrlByRoute(routePrefix, entityType)
+              if (!entity || entity.type === "register") return []
+              const title = entity.presentation.plural
+              const url = buildEntityUrlByRoute(entity.routePrefix ?? entity.key, entity.type)
               return [{ title, url, description: item.description, icon: getEntityIcon(item.entityKey) }]
             })
             return { label: group.label, items: resolvedItems }
@@ -130,14 +133,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           .filter((group) => group.items.length > 0),
       }))
       .filter((section) => section.groups.length > 0)
-  }, [navigation, entitiesByKey, permissions])
+  }, [navigation, entitiesByKey, metadata, options, permissions])
+  const activeSection = resolvedSections.find((section) => section.title === activeSectionTitle) ?? null
 
   // ── Dynamic extension items from metadata ─────────────────────────────
   // Entities not covered by the registered navigation appear here
   // automatically, for users with their read permission.
   const extensionItems = useMemo(() => {
-    if (!metaLoaded) return []
-
     // Collect all entity keys already in the registered navigation
     const coveredKeys = new Set<string>()
     for (const section of navigation.sections) {
@@ -149,7 +151,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     }
 
     return entities
-      .filter((e) => !coveredKeys.has(e.key) && allowed(entityReadPermission(e), permissions.has))
+      .filter((e) => !coveredKeys.has(e.key) && allowed(entityReadPermission(e), permissions.has)
+        && optionAllowsEntry(entityOptionState(e.key, metadata, options)))
       .flatMap((e) => {
         if (e.type !== "catalog" && e.type !== "document") return []
         const prefix = e.routePrefix ?? e.key
@@ -157,7 +160,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         const url = buildEntityUrlByRoute(prefix, e.type)
         return [{ title, url }]
       })
-  }, [navigation, metaLoaded, entities, permissions])
+  }, [navigation, entities, metadata, options, permissions])
 
   const isActive = (url: string) =>
     url === "/" ? pathname === "/" : pathname.startsWith(url)
@@ -224,7 +227,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           </SidebarMenu>
         </SidebarHeader>
 
-        <MobileSectionDrill currentPath={pathname} onItemClick={handleNavClick}>{(openSection) => (
+        <MobileSectionDrill sections={resolvedSections} currentPath={pathname} onItemClick={handleNavClick}>{(openSection) => (
         <SidebarContent>
 
           {/* ── Top flat items (Главное) ── */}
@@ -258,9 +261,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       isActive={isSectionActive(section) || activeSection?.title === section.title}
                       onClick={() =>
                         isMobile
-                          ? openSection(section)
-                          : setActiveSection((prev) =>
-                            prev?.title === section.title ? null : section
+                          ? openSection(section.title)
+                          : setActiveSectionTitle((prev) =>
+                            prev === section.title ? null : section.title
                           )
                       }
                     >
@@ -411,7 +414,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       <SectionPanel
         section={activeSection}
         open={!!activeSection && !isMobile}
-        onClose={() => setActiveSection(null)}
+        onClose={() => setActiveSectionTitle(null)}
         onItemClick={handleNavClick}
         currentPath={pathname}
       />

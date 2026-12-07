@@ -40,6 +40,7 @@ interface CatalogImportDialogProps {
     title: string
     /** Called after a load that stored items. */
     onImported: () => void
+    disabledOptionLabel?: string
 }
 
 /** The file's content in base64, as the import routes take it. */
@@ -61,11 +62,13 @@ function errorMessage(err: Error): string {
     return err.message || "Не удалось обработать файл"
 }
 
-export function CatalogImportDialog({ open, onOpenChange, basePath, title, onImported }: CatalogImportDialogProps) {
+export function CatalogImportDialog({ open, onOpenChange, basePath, title, onImported, disabledOptionLabel }: CatalogImportDialogProps) {
     const [file, setFile] = useState<{ name: string; content: string } | null>(null)
     const [preview, setPreview] = useState<Preview | null>(null)
     const [mapping, setMapping] = useState<Record<string, string>>({})
     const [matchByCode, setMatchByCode] = useState(true)
+    const updateOnly = !!disabledOptionLabel
+    const effectiveMatchByCode = updateOnly || matchByCode
     const [result, setResult] = useState<Result | null>(null)
     const [busy, setBusy] = useState(false)
 
@@ -108,7 +111,7 @@ export function CatalogImportDialog({ open, onOpenChange, basePath, title, onImp
             const chosen = Object.fromEntries(Object.entries(mapping).filter(([, field]) => field))
             const answer = await apiFetch<Result>(`${basePath}/import`, {
                 method: "POST",
-                body: JSON.stringify({ fileName: file.name, content: file.content, mapping: chosen, matchByCode, dryRun }),
+                body: JSON.stringify({ fileName: file.name, content: file.content, mapping: chosen, matchByCode: effectiveMatchByCode, dryRun }),
             })
             setResult(answer)
             if (answer.applied) {
@@ -189,19 +192,32 @@ export function CatalogImportDialog({ open, onOpenChange, basePath, title, onImp
 
                     {preview && (
                         <div className="flex items-center gap-2">
-                            <Checkbox id="import-match-code" checked={matchByCode} onCheckedChange={(v) => setMatchByCode(v === true)} />
+                            <Checkbox
+                                id="import-match-code"
+                                checked={effectiveMatchByCode}
+                                disabled={updateOnly}
+                                aria-describedby={updateOnly ? "import-option-disabled" : undefined}
+                                onCheckedChange={(v) => setMatchByCode(v === true)}
+                            />
                             <Label htmlFor="import-match-code" className="text-sm font-normal">
                                 Обновлять элементы с тем же кодом
                             </Label>
                         </div>
                     )}
 
+                    {updateOnly && (
+                        <p id="import-option-disabled" className="text-sm text-muted-foreground">
+                            Опция «{disabledOptionLabel}» выключена: загрузка только обновляет существующие объекты по коду
+                        </p>
+                    )}
+
                     {result && (
                         <div className="space-y-2 rounded-md border p-3 text-sm">
+                            {result.errors.length > 0 && <p>Файл не загружен</p>}
                             <p>
                                 {result.dryRun && result.errors.length === 0 ? "Проверка прошла: " : ""}
                                 будет создано {result.created}, обновлено {result.updated}
-                                {result.errors.length > 0 && `, строк с ошибками: ${result.errors.length} — файл не загружен`}
+                                {result.errors.length > 0 && `, строк с ошибками: ${result.errors.length}`}
                             </p>
                             {result.errors.length > 0 && (
                                 <ScrollArea className="max-h-40">

@@ -23,13 +23,17 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/search"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
@@ -161,7 +165,8 @@ func TestFunctionalOptionGatesCreation(t *testing.T) {
 	group := router.Group("/api/v1", func(c *gin.Context) {
 		c.Request = c.Request.WithContext(tenant.WithTenant(c.Request.Context(), tenant.GetTenant(ctx)))
 	})
-	v1.RegisterOptionsRoutes(group, v1.RouterConfig{EventLogRepo: postgres.NewEventLogRepo(), MFARepo: mfa}, reg)
+	v1.RegisterOptionsRoutes(group, v1.RouterConfig{EventLogRepo: postgres.NewEventLogRepo(), MFARepo: mfa},
+		options.NewService(reg.DeclaredOptions(), postgres.NewOptionsRepo(), postgres.NewEventLogRepo()))
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		return optionRequest(router, ctx, method, path, body)
 	}
@@ -327,8 +332,8 @@ func TestFunctionalOptionAPI(t *testing.T) {
 	router := gin.New()
 	router.Use(middleware.ErrorHandler())
 	const route = "/api/v1/options"
-	v1.RegisterOptionsRoutes(router.Group("/api/v1"), cfg, reg)
-	v1.RegisterOptionsRoutes(router.Group("/empty"), cfg, v1.NewFactoryRegistry())
+	v1.RegisterOptionsRoutes(router.Group("/api/v1"), cfg, options.NewService(reg.DeclaredOptions(), postgres.NewOptionsRepo(), cfg.EventLogRepo))
+	v1.RegisterOptionsRoutes(router.Group("/empty"), cfg, options.NewService(nil, postgres.NewOptionsRepo(), cfg.EventLogRepo))
 
 	ctx := optionTenantContext(tenants[0], admin)
 	call := func(method, path, body string) *httptest.ResponseRecorder {
@@ -407,4 +412,67 @@ func TestFunctionalOptionAPI(t *testing.T) {
 	var stored bool
 	require.NoError(t, tenants[0].Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM sys_functional_options WHERE key = 'default_on')").Scan(&stored))
 	require.False(t, stored)
+}
+
+func TestFunctionalOptionHidesSearch(t *testing.T) {
+	db := testsupport.NewSecurityTenants(t)[0]
+	migrateOptionModels(t, db)
+
+	fleet := options.NewOption("fleet", "Автопарк", options.EnabledByDefault())
+	reg := v1.NewFactoryRegistry()
+	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerBase}, func(reg *v1.FactoryRegistry) {
+		v1.DeclareOption(reg, fleet)
+		reg.RegisterCatalog(v1.Catalog[importUnit](metadata.Presentation{Singular: "Единица", Plural: "Единицы"}).Option(fleet))
+	})
+
+	// Use the metadata assembled by the production router for the declaration.
+	capture := &captureExtensionMetadata{}
+	v1test.NewRouter(reg, capture)
+	def, ok := capture.registry.Get(importUnitDefinition.Key)
+	require.True(t, ok)
+	require.Equal(t, fleet.Key(), def.Option)
+
+	admin := appctx.UserContext{UserID: id.New().String(), SessionID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
+	ctx := optionTenantContext(db, admin)
+	crud := newDeclaredRouter(t, db, reg, []declaredModel{{importUnit{}, importUnitDefinition}}, admin)
+	created := optionResponse[struct {
+		ID string `json:"id"`
+	}](t, optionRequest(crud, ctx, "POST", "/catalog/import-units", `{"code":"FLEET-SEARCH","name":"Fleet search probe"}`), 201)
+	objectID := created.ID
+	require.NotEmpty(t, objectID)
+
+	mfa := auth_repo.NewMFARepo()
+	insertOptionSession(t, db, admin, mfa, true)
+	events := postgres.NewEventLogRepo()
+	optionService := options.NewService(reg.DeclaredOptions(), postgres.NewOptionsRepo(), events)
+	policies, err := security.NewPolicyEngine()
+	require.NoError(t, err)
+	t.Cleanup(policies.Stop)
+	searchService := search.NewService(capture.registry, postgres.NewAuthorizedReadService(capture.registry, policies), optionService)
+	router := gin.New()
+	router.Use(middleware.ErrorHandler())
+	group := router.Group("/api/v1")
+	v1.RegisterOptionsRoutes(group, v1.RouterConfig{EventLogRepo: events, MFARepo: mfa}, optionService)
+	group.GET("/search", handlers.NewGlobalSearchHandler(searchService).Search)
+	group.GET("/search/preview", handlers.NewEntityPreviewHandler(searchService).Preview)
+
+	lookup := "/api/v1/search?q=FLEET-SEARCH"
+	preview := "/api/v1/search/preview?entityType=catalog&entityKey=import_unit&id=" + objectID
+	denied := optionTenantContext(db, appctx.UserContext{UserID: id.New().String()})
+	for _, enabled := range []bool{false, true} {
+		states := optionResponse[[]dto.OptionResponse](t, optionRequest(router, ctx, "PUT", "/api/v1/options/fleet", fmt.Sprintf(`{"enabled":%t}`, enabled)), 200)
+		require.Len(t, states, 1)
+		require.Equal(t, enabled, states[0].Enabled)
+		results := optionResponse[search.SearchResponse](t, optionRequest(router, ctx, "GET", lookup, ""), 200)
+		if enabled {
+			require.Len(t, results.Results, 1)
+			require.Equal(t, objectID, results.Results[0].EntityID)
+		} else {
+			require.Empty(t, results.Results)
+		}
+		card := optionResponse[search.PreviewResponse](t, optionRequest(router, ctx, "GET", preview, ""), 200)
+		require.Equal(t, "/catalogs/import-units/"+objectID, card.URL)
+		require.Equal(t, "Fleet search probe", card.Title)
+		optionFailure(t, optionRequest(router, denied, "GET", preview, ""), 403, apperror.CodeForbidden)
+	}
 }

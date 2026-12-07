@@ -21,6 +21,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/domain/documents"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
@@ -234,7 +235,8 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		registerUserPrefsRoutes(protected)
 		registerListViewRoutes(protected)
 		registerSettingsRoutes(protected, cfg)
-		RegisterOptionsRoutes(protected, cfg, factoryReg)
+		optionService := options.NewService(factoryReg.DeclaredOptions(), postgres.NewOptionsRepo(), eventLogRepo)
+		RegisterOptionsRoutes(protected, cfg, optionService)
 		registerSecurityRoutes(protected, cfg)
 
 		// WebSocket group — TenantDB only, no JWT (ticket-based auth in handler).
@@ -252,7 +254,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 
 		// Global data search (Ctrl+K) — available to all authenticated users.
 		// Must be registered after entity routes so metadata.Registry is populated.
-		searchSvc := search.NewService(reg, reads)
+		searchSvc := search.NewService(reg, reads, optionService)
 		searchHandler := handlers.NewGlobalSearchHandler(searchSvc)
 		protected.GET("/search", searchHandler.Search)
 

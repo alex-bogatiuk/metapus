@@ -27,6 +27,7 @@ interface MetadataState {
     byRoute: Record<string, EntityMeta>
     loaded: boolean
     loading: boolean
+    loadFailed: boolean
 }
 
 interface MetadataActions {
@@ -51,12 +52,13 @@ export const useMetadataStore = create<MetadataState & MetadataActions>()((set, 
     byRoute: {},
     loaded: false,
     loading: false,
+    loadFailed: false,
 
     fetch: async () => {
-            const generation = getSessionGeneration()
+        const generation = getSessionGeneration()
         const state = get()
         if (state.loaded || state.loading) return
-        set({ loading: true })
+        set({ loading: true, loadFailed: false })
         try {
             const entities = await api.meta.listEntities()
             if (!isCurrentSession(generation)) return
@@ -82,7 +84,7 @@ export const useMetadataStore = create<MetadataState & MetadataActions>()((set, 
             set({ entities, byKey, byName, byRoute, loaded: true, loading: false })
         } catch {
             if (!isCurrentSession(generation)) return
-            set({ loading: false })
+            set({ loading: false, loadFailed: true })
         }
     },
 

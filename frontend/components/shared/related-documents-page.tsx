@@ -16,6 +16,10 @@
  */
 
 import { useEffect, useState, useCallback } from "react"
+import { usePermissions } from "@/hooks/use-permissions"
+import { availableBasisTargets } from "@/lib/option-access"
+import { useOptionAccess } from "@/stores/useOptionsStore"
+import type { MetadataCreateBasedOnDef } from "@/types/generated/http-contracts"
 import { useTabTitle } from "@/hooks/useTabTitle"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -55,7 +59,7 @@ import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useCurrencyScale } from "@/hooks/useCurrencyScale"
 import { fmtDate, formatMinorUnits } from "@/lib/format"
-import { apiFetch } from "@/lib/api"
+import { api, apiFetch } from "@/lib/api"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import type {
@@ -163,18 +167,13 @@ function FlatConnector({ isLast }: { isLast: boolean }) {
 
 // Document action helpers
 
-interface CreateBasedOnOption {
-    label: string
-    routePrefix: string
-    basisType: string
-}
-
 interface DocumentActionConfig {
     apiBasePath: string
     routePrefix: string
     entityTypeLabel: string
     capabilities?: DocumentCapabilities
-    createBasedOn?: CreateBasedOnOption[]
+    createBasedOn?: MetadataCreateBasedOnDef[]
+    basisType?: string
 }
 
 // Props
@@ -185,8 +184,7 @@ interface RelatedDocumentsPageProps {
     entityTypeLabel: string
     fetcher: (id: string) => Promise<RelatedDocumentsResponse>
     documentConfig: DocumentActionConfig
-    /** Mapping from entityName to action config for related document types */
-    relatedConfigs?: Record<string, DocumentActionConfig>
+    sourceEntityKey: string
 }
 
 export function RelatedDocumentsPage({
@@ -195,7 +193,7 @@ export function RelatedDocumentsPage({
     entityTypeLabel,
     fetcher,
     documentConfig,
-    relatedConfigs,
+    sourceEntityKey,
 }: RelatedDocumentsPageProps) {
     const router = useRouter()
     const [data, setData] = useState<RelatedDocumentsResponse | null>(null)
@@ -204,6 +202,9 @@ export function RelatedDocumentsPage({
     const [actionLoading, setActionLoading] = useState(false)
     const metadataByName = useMetadataStore((state) => state.byName)
     const metadataByRoute = useMetadataStore((state) => state.byRoute)
+    const options = useOptionAccess()
+    const permissions = usePermissions()
+    const [basisTargets, setBasisTargets] = useState<Record<string, MetadataCreateBasedOnDef[]>>({})
 
     const doFetch = useCallback(() => {
         setLoading(true)
@@ -217,6 +218,32 @@ export function RelatedDocumentsPage({
     useEffect(() => {
         doFetch()
     }, [doFetch])
+
+    useEffect(() => {
+        if (!data) return
+        const names = new Set([sourceEntityKey])
+        const addSource = (name: string, route: string) => {
+            const entity = metadataByName[name] ?? metadataByRoute[route]
+            if (entity?.type === "document") names.add(entity.key)
+        }
+        const addNode = (node: RelatedDocTreeNode) => {
+            if (node.entityType === "document") addSource(node.entityName, node.routePrefix)
+            node.children?.forEach(addNode)
+        }
+        if (data.tree) addNode(data.tree)
+        data.flatGroups?.forEach((group) => {
+            if (group.entityType === "document") addSource(group.entityName, group.routePrefix)
+        })
+        let current = true
+        for (const key of names) {
+            void api.meta.getEntity(key).then((meta) => {
+                if (current) setBasisTargets((prev) => ({ ...prev, [key]: meta.createBasedOn ?? [] }))
+            }).catch(() => {
+                if (current) setBasisTargets((prev) => ({ ...prev, [key]: [] }))
+            })
+        }
+        return () => { current = false }
+    }, [data, sourceEntityKey, metadataByName, metadataByRoute])
 
     const tree = data?.tree
     const flatGroups = data?.flatGroups ?? []
@@ -275,54 +302,23 @@ export function RelatedDocumentsPage({
             currentlyMarked ? "Пометка удаления снята" : "Документ помечен на удаление",
         )
 
-    const withMetadataCapabilities = (
-        config: DocumentActionConfig,
-        entityName?: string,
-        routePrefix?: string,
-    ): DocumentActionConfig => ({
-        ...config,
-        capabilities: config.capabilities
-            ?? (entityName ? metadataByName[entityName]?.capabilities : undefined)
-            ?? (routePrefix ? metadataByRoute[routePrefix]?.capabilities : undefined),
-    })
-
-    const getConfigForEntity = (entityName: string): DocumentActionConfig | undefined => {
-        const explicit = relatedConfigs?.[entityName]
-        if (explicit) return withMetadataCapabilities(explicit, entityName, explicit.routePrefix)
-
-        const entity = metadataByName[entityName]
+    const getConfigForEntity = (entityName: string, routePrefix?: string): DocumentActionConfig | undefined => {
+        const entity = metadataByName[entityName] ?? (routePrefix ? metadataByRoute[routePrefix] : undefined)
         if (!entity?.routePrefix || entity.type !== "document") return undefined
-        return withMetadataCapabilities({
+        const config = entity.key === sourceEntityKey ? documentConfig : {
             apiBasePath: `/document/${entity.routePrefix}`,
             routePrefix: entity.routePrefix,
             entityTypeLabel: entity.presentation.singular,
-        }, entityName, entity.routePrefix)
+            capabilities: entity.capabilities,
+        }
+        return {
+            ...config,
+            basisType: entity.key,
+            createBasedOn: availableBasisTargets(basisTargets[entity.key], options, permissions.has),
+        }
     }
 
-    // Resolve config from tree node
-    const getConfigForNode = (node: RelatedDocTreeNode): DocumentActionConfig | undefined => {
-        // Try direct entityName match first
-        const config = relatedConfigs?.[node.entityName]
-        if (config) return withMetadataCapabilities(config, node.entityName, node.routePrefix)
-
-        // Check if it's the current document type
-        if (node.routePrefix === documentConfig.routePrefix) {
-            return withMetadataCapabilities(documentConfig, node.entityName, node.routePrefix)
-        }
-
-        // Fallback: build a minimal config from the node data
-        const entity = metadataByName[node.entityName] ?? metadataByRoute[node.routePrefix]
-        if (node.routePrefix && entity?.type === "document") {
-            return withMetadataCapabilities({
-                apiBasePath: `/document/${node.routePrefix}`,
-                routePrefix: node.routePrefix,
-                entityTypeLabel: entity.presentation.singular,
-                createBasedOn: relatedConfigs?.[node.entityName]?.createBasedOn,
-            }, node.entityName, node.routePrefix)
-        }
-
-        return undefined
-    }
+    const getConfigForNode = (node: RelatedDocTreeNode) => getConfigForEntity(node.entityName, node.routePrefix)
 
     return (
         <div className="flex h-full flex-col">
@@ -417,7 +413,7 @@ export function RelatedDocumentsPage({
                                     <FlatGroup
                                         key={group.entityName}
                                         group={group}
-                                        config={getConfigForEntity(group.entityName)}
+                                        config={getConfigForEntity(group.entityName, group.routePrefix)}
                                         onPost={(apiPath, id) => handlePost(apiPath, id)}
                                         onUnpost={(apiPath, id) => handleUnpost(apiPath, id)}
                                         onToggleDeletionMark={(apiPath, id, marked) =>
@@ -471,66 +467,68 @@ function TreeNodeComponent({
         <div>
             <ContextMenu>
                 <ContextMenuTrigger asChild>
-                    <HoverCard openDelay={400} closeDelay={100}>
-                        <HoverCardTrigger asChild>
-                            <div
-                                className={cn(
-                                    "flex items-center gap-2 px-3 py-2 rounded-md transition-colors cursor-default group",
-                                    node.isCurrent
-                                        ? "bg-primary/5 border border-primary/20 hover:bg-primary/10"
-                                        : "hover:bg-muted/30",
-                                )}
-                                style={{ marginLeft: depth * 24 }}
-                            >
-                                {/* Expand/collapse button */}
-                                {hasChildren ? (
-                                    <button
-                                        onClick={() => setCollapsed(!collapsed)}
-                                        className="shrink-0 p-0.5 rounded hover:bg-muted/50 transition-colors"
-                                    >
-                                        {collapsed ? (
-                                            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-                                        ) : (
-                                            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                                        )}
-                                    </button>
-                                ) : (
-                                    <span className="w-5 shrink-0" />
-                                )}
+                    <div className="contents">
+                        <HoverCard openDelay={400} closeDelay={100}>
+                            <HoverCardTrigger asChild>
+                                <div
+                                    className={cn(
+                                        "flex items-center gap-2 px-3 py-2 rounded-md transition-colors cursor-default group",
+                                        node.isCurrent
+                                            ? "bg-primary/5 border border-primary/20 hover:bg-primary/10"
+                                            : "hover:bg-muted/30",
+                                    )}
+                                    style={{ marginLeft: depth * 24 }}
+                                >
+                                    {/* Expand/collapse button */}
+                                    {hasChildren ? (
+                                        <button
+                                            onClick={() => setCollapsed(!collapsed)}
+                                            className="shrink-0 p-0.5 rounded hover:bg-muted/50 transition-colors"
+                                        >
+                                            {collapsed ? (
+                                                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+                                            ) : (
+                                                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                                            )}
+                                        </button>
+                                    ) : (
+                                        <span className="w-5 shrink-0" />
+                                    )}
 
-                                {/* Tree connector */}
-                                {depth > 0 && (
-                                    <TreeConnector hasChildren={hasChildren} />
-                                )}
+                                    {/* Tree connector */}
+                                    {depth > 0 && (
+                                        <TreeConnector hasChildren={hasChildren} />
+                                    )}
 
-                                <StatusIcon item={node} />
+                                    <StatusIcon item={node} />
 
-                                {url ? (
-                                    <Link
-                                        href={url}
-                                        className="text-[13px] hover:underline underline-offset-4 truncate text-foreground decoration-muted-foreground/40"
-                                    >
-                                        {node.presentation || `${node.entityName} ${node.number}`}
-                                    </Link>
-                                ) : (
-                                    <span className="text-[13px] truncate text-foreground">
-                                        {node.presentation || `${node.entityName} ${node.number}`}
+                                    {url ? (
+                                        <Link
+                                            href={url}
+                                            className="text-[13px] hover:underline underline-offset-4 truncate text-foreground decoration-muted-foreground/40"
+                                        >
+                                            {node.presentation || `${node.entityName} ${node.number}`}
+                                        </Link>
+                                    ) : (
+                                        <span className="text-[13px] truncate text-foreground">
+                                            {node.presentation || `${node.entityName} ${node.number}`}
+                                        </span>
+                                    )}
+
+                                    <span className="ml-auto text-right font-mono text-[13px] tabular-nums text-muted-foreground shrink-0">
+                                        {node.amount ? (
+                                            <FormattedAmount minor={node.amount} currencyId={node.currencyId} />
+                                        ) : null}
                                     </span>
-                                )}
 
-                                <span className="ml-auto text-right font-mono text-[13px] tabular-nums text-muted-foreground shrink-0">
-                                    {node.amount ? (
-                                        <FormattedAmount minor={node.amount} currencyId={node.currencyId} />
-                                    ) : null}
-                                </span>
-
-                                <StatusBadge item={node} />
-                            </div>
-                        </HoverCardTrigger>
-                        <HoverCardContent className="w-80" side="right" align="start">
-                            <DocumentPreviewCard item={node} entityTypeLabel={node.entityName} />
-                        </HoverCardContent>
-                    </HoverCard>
+                                    <StatusBadge item={node} />
+                                </div>
+                            </HoverCardTrigger>
+                            <HoverCardContent className="w-80" side="right" align="start">
+                                <DocumentPreviewCard item={node} entityTypeLabel={node.entityName} />
+                            </HoverCardContent>
+                        </HoverCard>
+                    </div>
                 </ContextMenuTrigger>
                 <DocumentContextMenu
                     onOpen={url ? () => router.push(url) : undefined}
@@ -551,6 +549,7 @@ function TreeNodeComponent({
                     }
                     isDeletionMarked={node.deletionMark}
                     createBasedOn={config?.createBasedOn}
+                    basisType={config?.basisType}
                     onCreateBasedOn={
                         config?.createBasedOn
                             ? (routePrefix, basisType) =>
@@ -627,33 +626,32 @@ function FlatGroup({
                         return (
                             <ContextMenu key={item.id}>
                                 <ContextMenuTrigger asChild>
-                                    <HoverCard openDelay={400} closeDelay={100}>
-                                        <HoverCardTrigger asChild>
-                                            <div className="flex items-center gap-2 pl-4 pr-3 py-2 hover:bg-muted/30 transition-colors cursor-default group">
-                                                <FlatConnector isLast={isLast} />
-                                                <StatusIcon item={item} />
-										{url ? (
-											<Link
-												href={url}
-												className="text-[13px] text-foreground hover:underline underline-offset-4 decoration-muted-foreground/40 truncate"
-											>
-												{item.presentation}
-											</Link>
-										) : (
-											<span className="text-[13px] text-foreground truncate">{item.presentation}</span>
-										)}
-                                                <span className="ml-auto text-right font-mono text-[13px] tabular-nums text-muted-foreground shrink-0">
-                                                    {item.amount ? (
-                                                        <FormattedAmount minor={item.amount} currencyId={item.currencyId} />
-                                                    ) : null}
-                                                </span>
-                                                <StatusBadge item={item} />
-                                            </div>
-                                        </HoverCardTrigger>
-                                        <HoverCardContent className="w-80" side="right" align="start">
-                                            <DocumentPreviewCard item={item} entityTypeLabel={group.presentation} />
-                                        </HoverCardContent>
-                                    </HoverCard>
+                                    <div className="contents">
+                                        <HoverCard openDelay={400} closeDelay={100}>
+                                            <HoverCardTrigger asChild>
+                                                <div className="flex items-center gap-2 pl-4 pr-3 py-2 hover:bg-muted/30 transition-colors cursor-default group">
+                                                    <FlatConnector isLast={isLast} />
+                                                    <StatusIcon item={item} />
+                                                    {url ? (
+                                                        <Link href={url} className="text-[13px] text-foreground hover:underline underline-offset-4 decoration-muted-foreground/40 truncate">
+                                                            {item.presentation}
+                                                        </Link>
+                                                    ) : (
+                                                        <span className="text-[13px] text-foreground truncate">{item.presentation}</span>
+                                                    )}
+                                                    <span className="ml-auto text-right font-mono text-[13px] tabular-nums text-muted-foreground shrink-0">
+                                                        {item.amount ? (
+                                                            <FormattedAmount minor={item.amount} currencyId={item.currencyId} />
+                                                        ) : null}
+                                                    </span>
+                                                    <StatusBadge item={item} />
+                                                </div>
+                                            </HoverCardTrigger>
+                                            <HoverCardContent className="w-80" side="right" align="start">
+                                                <DocumentPreviewCard item={item} entityTypeLabel={group.presentation} />
+                                            </HoverCardContent>
+                                        </HoverCard>
+                                    </div>
                                 </ContextMenuTrigger>
                                 <DocumentContextMenu
 									onOpen={url ? () => router.push(url) : undefined}
@@ -674,6 +672,7 @@ function FlatGroup({
                                     }
                                     isDeletionMarked={item.deletionMark}
                                     createBasedOn={config?.createBasedOn}
+                                    basisType={config?.basisType}
                                     onCreateBasedOn={
                                         config?.createBasedOn
                                             ? (routePrefix, basisType) =>
@@ -707,6 +706,7 @@ function DocumentContextMenu({
     onToggleDeletionMark,
     isDeletionMarked,
     createBasedOn,
+    basisType,
     onCreateBasedOn,
 }: {
 	onOpen?: () => void
@@ -714,7 +714,8 @@ function DocumentContextMenu({
     onUnpost?: () => void
     onToggleDeletionMark?: () => void
     isDeletionMarked: boolean
-    createBasedOn?: CreateBasedOnOption[]
+    createBasedOn?: MetadataCreateBasedOnDef[]
+    basisType?: string
     onCreateBasedOn?: (routePrefix: string, basisType: string) => void
 }) {
     return (
@@ -764,13 +765,13 @@ function DocumentContextMenu({
                 </>
             )}
 
-            {createBasedOn && createBasedOn.length > 0 && onCreateBasedOn && (
+            {basisType && createBasedOn && createBasedOn.length > 0 && onCreateBasedOn && (
                 <>
                     <ContextMenuSeparator />
                     {createBasedOn.map((opt) => (
                         <ContextMenuItem
-                            key={opt.basisType}
-                            onClick={() => onCreateBasedOn(opt.routePrefix, opt.basisType)}
+                            key={opt.target}
+                            onClick={() => onCreateBasedOn(opt.routePrefix, basisType)}
                         >
                             <PlusCircle className="mr-2 h-3.5 w-3.5" />
                             {opt.label}

@@ -221,8 +221,7 @@ func registerSettingsRoutes(rg *gin.RouterGroup, cfg RouterConfig) {
 }
 
 // RegisterOptionsRoutes mounts functional options on the authenticated tenant group.
-func RegisterOptionsRoutes(rg *gin.RouterGroup, cfg RouterConfig, registry *FactoryRegistry) {
-	service := options.NewService(registry.DeclaredOptions(), postgres.NewOptionsRepo(), cfg.EventLogRepo)
+func RegisterOptionsRoutes(rg *gin.RouterGroup, cfg RouterConfig, service *options.Service) {
 	handler := handlers.NewOptionsHandler(handlers.NewBaseHandler(), service)
 	handler.RegisterRoutes(rg, middleware.SensitiveActionGuard(cfg.MFARepo, "system.options.update", cfg.EventLogRepo))
 }

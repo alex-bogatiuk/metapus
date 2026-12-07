@@ -1,11 +1,17 @@
 "use client"
 
+import { useShallow } from "zustand/react/shallow"
 import React, { useMemo, useCallback, useRef, useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { Plus, Copy, Pencil, Trash2, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { usePermissions } from "@/hooks/use-permissions"
+import { allowed, entityCreatePermission, entityEntryRoute } from "@/lib/navigation-access"
+import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
+import { useOptionAccess } from "@/stores/useOptionsStore"
 import { DataToolbar } from "@/components/shared/data-toolbar"
 import { CatalogImportDialog } from "@/components/shared/catalog-import-dialog"
 import { allowsDocumentBatchAction, hasDocumentCapability } from "@/lib/document-capabilities"
@@ -180,7 +186,18 @@ export function CatalogListPage<T extends { id: string }>({
     (key: keyof DocumentCapabilities) => hasDocumentCapability(documentCapabilities, key),
     [documentCapabilities],
   )
-  const createHref = !isDocumentMode || hasDocCapability("create") ? config.createHref : undefined
+  const metadata = useMetadataStore(useShallow((state) => ({ byKey: state.byKey, byRoute: state.byRoute, loaded: state.loaded })))
+  const options = useOptionAccess()
+  const permissions = usePermissions()
+  const route = config.createHref && entityEntryRoute(config.createHref)
+  const entity = metadata.byKey[config.entityKey] ?? (route ? metadata.byRoute[route] : undefined)
+  const optionState = entityOptionState(entity?.key ?? config.entityKey, metadata, options)
+  const optionAllowed = !entity && !route ? true : optionAllowsEntry(optionState)
+  const canCreate = optionAllowed && allowed(entityCreatePermission(entity), permissions.has)
+  const disabledOptionLabel = optionState === "disabled" && entity?.option
+    ? options.byKey.get(entity.option)?.label ?? entity.option
+    : undefined
+  const createHref = canCreate && (!isDocumentMode || hasDocCapability("create")) ? config.createHref : undefined
   const canDocCopy = isDocumentMode && hasDocCapability("copy") && !!createHref
   const canDocUpdate = isDocumentMode && hasDocCapability("update")
   const batchRoute = selectAllByFilter ? "batchActionByFilter" : "batchAction"
@@ -242,7 +259,7 @@ export function CatalogListPage<T extends { id: string }>({
   // ── Universal Copy handler (both document & catalog) ─────────────
   const canCopy = isDocumentMode
     ? canDocCopy
-    : !!config.createHref && !!config.editHref
+    : !!createHref && !!config.editHref
 
   const handleCopy = useCallback(() => {
     if (!canCopy) return
@@ -317,7 +334,7 @@ export function CatalogListPage<T extends { id: string }>({
   }, [isDocumentMode, config.basePath, selectedIds, items, focusedId, handleToggleCatalogDeletionMark])
 
   // ── Keyboard shortcuts ─────────────────────────────────────────────
-  useShortcut("list.copy", "f9", "Создать копию", "list", canCopy ? handleCopy : () => {})
+  useShortcut("list.copy", "f9", "Создать копию", "list", handleCopy, { enabled: canCopy })
   useShortcut(
     "list.delete",
     "delete",
@@ -332,7 +349,8 @@ export function CatalogListPage<T extends { id: string }>({
     "insert",
     "Создать",
     "list",
-    createHref ? () => router.push(createHref) : () => {}
+    () => { if (createHref) router.push(createHref) },
+    { enabled: !!createHref }
   )
 
   // Handled by DataTable while focus is in the list; listed here for the help dialog.
@@ -415,13 +433,12 @@ export function CatalogListPage<T extends { id: string }>({
     const markableTargets = targets.filter((d) => !(d as { deletionMark?: boolean }).deletionMark)
     const unmarkableTargets = targets.filter((d) => (d as { deletionMark?: boolean }).deletionMark)
     const canDelete = !!config.basePath
-    const canCreate = !!config.createHref
     const canCopyItem = !isBatch && canCopy
 
     return (
       <>
-        {canCreate && (
-          <ContextMenuItem onClick={() => config.createHref && router.push(config.createHref)}>
+        {createHref && (
+          <ContextMenuItem onClick={() => router.push(createHref)}>
             <Plus className="mr-2 h-4 w-4" />
             Создать
             <ContextMenuShortcut>Ins</ContextMenuShortcut>
@@ -458,14 +475,14 @@ export function CatalogListPage<T extends { id: string }>({
         )}
       </>
     )
-  }, [isDocumentMode, config, router, canCopy, copyFromItem, handleToggleCatalogDeletionMark])
+  }, [isDocumentMode, config, router, createHref, canCopy, copyFromItem, handleToggleCatalogDeletionMark])
 
   // ── Resolve effective handlers (document mode auto-generated vs catalog mode vs custom override) ──
   const hasDocContextMenu = !!createHref || canDocCopy || canDocUpdate || canDocSetDeletionMark || canDocPost || canDocUnpost
-  const effectiveRenderContextMenu = config.renderContextMenu ?? (
+  const effectiveRenderContextMenu = (canCreate ? config.renderContextMenu : undefined) ?? (
     isDocumentMode ? (hasDocContextMenu ? renderDocContextMenu : undefined) : renderCatalogContextMenu
   )
-  const effectiveCopyClick = config.onCopyClick !== undefined
+  const effectiveCopyClick = !canCreate ? undefined : config.onCopyClick !== undefined
     ? config.onCopyClick
     : canCopy
       ? (focusedId || selectedIds.length === 1 ? handleCopy : null)
@@ -644,6 +661,11 @@ export function CatalogListPage<T extends { id: string }>({
         onExportClick={config.basePath && canExportList ? handleExport : undefined}
         exporting={exporting}
       />
+      {disabledOptionLabel && (
+        <Alert>
+          <AlertDescription>Опция «{disabledOptionLabel}» выключена. Новые объекты создать нельзя.</AlertDescription>
+        </Alert>
+      )}
       {canImport && (
         <CatalogImportDialog
           open={importOpen}
@@ -651,6 +673,7 @@ export function CatalogListPage<T extends { id: string }>({
           basePath={config.basePath ?? ""}
           title={title}
           onImported={refresh}
+          disabledOptionLabel={disabledOptionLabel}
         />
       )}
 

@@ -265,7 +265,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
             config={{
                 rowsState,
                 title,
-                entityKey,
+                entityKey: entityMetaByKey?.key ?? entityMetaByRoute?.key ?? entityKey,
                 createHref: canCreate ? buildEntityUrlByRoute(routePrefix, entityType, undefined, "new") : undefined,
                 editHref: (item) => buildEntityUrlByRoute(routePrefix, entityType, item.id),
                 columns,

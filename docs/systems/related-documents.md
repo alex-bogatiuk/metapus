@@ -25,7 +25,7 @@ Preview fields объявляются инспектором metadata. Ссыл�
 
 Generic маршрут `frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx` подключает `RelatedDocumentsPage`. Компонент сам вызывает `fetcher(documentId)`, хранит loading/error/data и повторяет загрузку после команды. Отдельного `useRelatedDocuments` с lazy sidebar/AbortController в проекте нет.
 
-HoverCard показывает реквизиты карточки; context menu использует `DocumentActionConfig`, metadata capabilities и состояние документа. API paths строятся из routePrefix. Explicit `relatedConfigs` необязателен для обычного document routing: fallback берёт регистрацию из metadata. `createBasedOn` задаётся отдельно при наличии такого сценария.
+HoverCard показывает реквизиты карточки; context menu использует `DocumentActionConfig`, metadata capabilities и состояние документа. API paths строятся из routePrefix. Сводные метаданные определяют маршруты и возможности типов. Команды `createBasedOn` загружаются из полных метаданных каждого типа источника через общий кеш. В меню узлов и строк показываются цели с доступной опцией и правом создания.
 
 Команды Post/Unpost/Deletion mark доступны только когда их допускают capability и состояние. Backend остаётся окончательной границей прав и lifecycle; наличие связанного узла не разрешает провести системный факт.
 

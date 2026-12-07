@@ -50,7 +50,7 @@ func TestAuthorizedSupplementalReadMatrixAcrossTenants(t *testing.T) {
 	require.NoError(t, err)
 	defer engine.Stop()
 	reads := postgres.NewAuthorizedReadService(reg, engine)
-	svc := search.NewService(reg, reads)
+	svc := search.NewService(reg, reads, nil)
 	resolver := postgres.NewRefResolverRepo(reg)
 	visible, denied, nullOrg, hidden, missing := id.New(), id.New(), id.New(), id.New(), id.New()
 	orgA, orgB := id.New(), id.New()
@@ -201,7 +201,7 @@ func TestAuthorizedSupplementalReadMatrixAcrossTenants(t *testing.T) {
 		documentDef.Key, documentDef.TableName, documentDef.RoutePrefix, documentDef.ReadPermission = "crypto_invoice", "test_search_docs", "crypto-invoices", "crypto_invoice:read"
 		moneyRegistry.Register(documentDef)
 		moneyReads := postgres.NewAuthorizedReadService(moneyRegistry, engine)
-		moneySearch := search.NewService(moneyRegistry, moneyReads)
+		moneySearch := search.NewService(moneyRegistry, moneyReads, nil)
 		moneyRefs := postgres.NewRefResolverRepo(moneyRegistry)
 		user := appctx.UserContext{UserID: reader.UserID, Permissions: []string{"crypto_invoice:read", "currency:read"}}
 		ctx := readaccess.WithService(tenants[0].Context(user), moneyReads)

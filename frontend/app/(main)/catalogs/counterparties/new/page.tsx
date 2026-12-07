@@ -1,6 +1,7 @@
 "use client"
 
 import { useRouter } from "next/navigation"
+import { OptionCreateGate } from "@/components/shared/option-create-gate"
 import { FormToolbar } from "@/components/shared/form-toolbar"
 import { CounterpartyForm } from "@/components/catalogs/counterparty-form"
 import { useCatalogForm } from "@/hooks/useCatalogForm"
@@ -11,6 +12,10 @@ import { INITIAL_COUNTERPARTY_STATE, counterpartyFieldRules, mapCounterpartyToCr
 const formKey = createFormDraftKey<typeof INITIAL_COUNTERPARTY_STATE>("frontend/app/(main)/catalogs/counterparties/new/page.tsx")
 
 export default function NewCounterpartyPage() {
+  return <OptionCreateGate entity="counterparty"><NewCounterpartyForm /></OptionCreateGate>
+}
+
+function NewCounterpartyForm() {
   const router = useRouter()
   const { f, update, handleChange, handleSave, saving, error, fieldErrors, fieldProps, entityLabel } = useCatalogForm({
     draftKey: formKey,

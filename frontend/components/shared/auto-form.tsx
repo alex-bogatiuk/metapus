@@ -50,6 +50,9 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { UserPicker } from "@/components/shared/user-picker"
 import { DateTimePicker } from "@/components/ui/date-time-picker"
+import { usePermissions } from "@/hooks/use-permissions"
+import { availableBasisTargets } from "@/lib/option-access"
+import { useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { codePlaceholder } from "@/lib/catalog-code"
 import { Save, ArrowLeft, ArrowRightLeft, ChevronRight, History, Network } from "lucide-react"
@@ -383,6 +386,8 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
     const router = useRouter()
     const pathname = usePathname()
     const searchParams = useSearchParams()
+    const options = useOptionAccess()
+    const permissions = usePermissions()
     const copyFromId = searchParams?.get("copyFrom")
     // A document filled from another one (ввод на основании): the source's key and id.
     const basisType = searchParams?.get("basisType")
@@ -998,7 +1003,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
 
     // «Создать на основании»: documents this one fills, opened as new forms.
     const basedOnMenuItems = isDocument && !isNew && id
-        ? (meta.createBasedOn ?? []).map((option) => ({
+        ? availableBasisTargets(meta.createBasedOn, options, permissions.has).map((option) => ({
             label: `Создать на основании: ${option.label}`,
             onClick: () => router.push(
                 `${buildEntityUrlByRoute(option.routePrefix, "document", undefined, "new")}?basisType=${encodeURIComponent(meta.key)}&basisId=${encodeURIComponent(id)}`,
