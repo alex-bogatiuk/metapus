@@ -140,6 +140,15 @@ if grep -q '^frontend/' <<<"$changed"; then
   step lint-fe   bash -c 'cd frontend && npm run lint'
   step unit-fe   bash -c 'cd frontend && npm run test:unit'
 fi
+# Сборка каждой конфигурации так, как собираются её образы (команды Go и
+# фронтенд под неё, без next build): срез на границе платформа / база /
+# надстройка или во фронтенде. Скрипт оставляет фронтенд собранным под
+# последнюю конфигурацию — возвращаем ту, что была.
+if grep -qE '^(pkg/sdk|internal/configuration|internal/platformcontent|configurations|cmd|frontend)/' <<<"$changed"; then
+  step configurations bash -c 'prev=$(sed -n "s/^# configuration: //p" frontend/app/.gitignore 2>/dev/null)
+    SKIP_FRONTEND_BUILD=1 bash scripts/ci/check-configurations.sh; c=$?
+    (cd frontend && npm run --silent configure -- "${prev:-none}" >/dev/null); exit $c'
+fi
 # Браузерные сценарии из <task-dir>/e2e (пути от frontend/, по одному на
 # строку): тесты, чьи фикстуры описывают тот же контракт, что меняет срез.
 # Свой порт, чтобы не взять чужой dev-сервер; после прогона фронтенд собирается
