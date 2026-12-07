@@ -11,6 +11,7 @@ import (
 	core "github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
@@ -30,6 +31,26 @@ type (
 	// it with Registry.RegisterBasis.
 	BasisRule = v1.BasisRule
 )
+
+// Option is a configuration's functional option descriptor.
+type Option = options.Option
+
+// OptionSetting sets defaults or dependencies at construction.
+type OptionSetting = options.Setting
+
+// NewOption constructs a functional option descriptor.
+func NewOption(key, label string, settings ...OptionSetting) *Option {
+	return options.NewOption(key, label, settings...)
+}
+
+// OptionEnabledByDefault enables an option when the tenant has no stored value.
+func OptionEnabledByDefault() OptionSetting { return options.EnabledByDefault() }
+
+// OptionDependsOn requires the given options to be enabled first.
+func OptionDependsOn(opts ...*Option) OptionSetting { return options.DependsOn(opts...) }
+
+// DeclareOption registers the option in the current base or add-on.
+func DeclareOption(reg *Registry, opt *Option) { v1.DeclareOption(reg, opt) }
 
 // CatalogModel is satisfied by *T for a catalog model T.
 type CatalogModel[T any] interface {

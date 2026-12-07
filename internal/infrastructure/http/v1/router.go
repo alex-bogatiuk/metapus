@@ -234,6 +234,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		registerUserPrefsRoutes(protected)
 		registerListViewRoutes(protected)
 		registerSettingsRoutes(protected, cfg)
+		RegisterOptionsRoutes(protected, cfg, factoryReg)
 		registerSecurityRoutes(protected, cfg)
 
 		// WebSocket group — TenantDB only, no JWT (ticket-based auth in handler).

@@ -146,8 +146,15 @@ func (r *FactoryRegistry) basedOnMetadata(source string) []metadata.CreateBasedO
 			continue
 		}
 		target := rule.target()
+		var option string
+		for _, doc := range r.documents {
+			if doc.EntityDefinition().Key == target.Key {
+				option = entityOptionKey(doc)
+				break
+			}
+		}
 		result = append(result, metadata.CreateBasedOnDef{
-			Target: target.Key, Label: rule.Label(), RoutePrefix: target.Route, Permission: target.Permission() + ":create",
+			Target: target.Key, Label: rule.Label(), RoutePrefix: target.Route, Permission: target.Permission() + ":create", Option: option,
 		})
 	}
 	return result
@@ -217,7 +224,7 @@ func (r *AutoDocument[T, PT]) storeBasisReader(get func(context.Context, id.ID) 
 // basisRoutes are the draft routes of the rules whose target is this
 // document. Each reads the source, fills a new draft and answers it as the
 // document's GET would, without storing it.
-func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, AutoCreate[T], AutoUpdate[T]], shape *autoShape) []BasisRoute {
+func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, AutoCreate[T], AutoUpdate[T]], shape *autoShape, gate optionGate) []BasisRoute {
 	if r.registry == nil {
 		return nil
 	}
@@ -232,6 +239,10 @@ func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, Au
 				sourceID, err := id.Parse(c.Param("id"))
 				if err != nil {
 					h.Error(c, apperror.NewValidation("invalid id format"))
+					return
+				}
+				if err := gate.check(ctx); err != nil {
+					h.Error(c, err)
 					return
 				}
 				doc, err := r.registry.readBasis(ctx, source.Key, sourceID)

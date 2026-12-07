@@ -45,6 +45,7 @@
 | `00007_document_status_history.sql` | `sys_document_status_history`: история статусов документов со статусной моделью |
 | `00008_sequence_boundaries.sql` | `sys_sequence_boundaries`: границы последовательностей документов (перепроведение закрытий периода) |
 | `00009_idempotency_archive_index.sql` | Частичный индекс для архивации завершённых команд в `sys_idempotency` |
+| `00010_functional_options.sql` | Значения функциональных опций тенанта в `sys_functional_options` |
 | `configuration/crypto/00001_crypto_core.sql` | Сети, токены, кошельки, инвойсы, платежи, payment links, watcher, наблюдения, funding, wallet pool, вебхуки мерчантов, финансовые регистры; права и FLS криптосущностей; провайдеры интеграций конфигурации |
 | `configuration/crypto/00002_crypto_outbound.sql` | Выводы, sweep, treasury, signing, approvals и signing jobs, native funding, аренда ресурсов, сверка и инциденты |
 | `configuration/crypto/00003_crypto_aml.sql` | AML |

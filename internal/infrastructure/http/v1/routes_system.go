@@ -12,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/listview"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
@@ -217,6 +218,13 @@ func registerSettingsRoutes(rg *gin.RouterGroup, cfg RouterConfig) {
 	repo := postgres.NewSettingsRepo()
 	handler := handlers.NewSettingsHandler(baseHandler, repo)
 	handler.RegisterRoutes(rg, middleware.SensitiveActionGuard(cfg.MFARepo, "system.settings.update", cfg.EventLogRepo))
+}
+
+// RegisterOptionsRoutes mounts functional options on the authenticated tenant group.
+func RegisterOptionsRoutes(rg *gin.RouterGroup, cfg RouterConfig, registry *FactoryRegistry) {
+	service := options.NewService(registry.DeclaredOptions(), postgres.NewOptionsRepo(), cfg.EventLogRepo)
+	handler := handlers.NewOptionsHandler(handlers.NewBaseHandler(), service)
+	handler.RegisterRoutes(rg, middleware.SensitiveActionGuard(cfg.MFARepo, "system.options.update", cfg.EventLogRepo))
 }
 
 // registerAdminTenantRoutes registers read-only tenant monitoring endpoints.

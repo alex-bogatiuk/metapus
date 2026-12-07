@@ -46,6 +46,7 @@ type ImportCatalogRequest struct {
 // ImportRowError is a row that cannot be loaded: its line in the file, the
 // column at fault ("" for the row) and why.
 type ImportRowError struct {
+	Code    string `json:"code,omitempty"`
 	Line    int    `json:"line"`
 	Column  string `json:"column"`
 	Message string `json:"message"`

@@ -123,6 +123,7 @@ type EntityActionDef struct {
 // the action's label, its route and the permission creating it needs. The
 // draft is GET /document/<routePrefix>/based-on/<this key>/:id.
 type CreateBasedOnDef struct {
+	Option      string `json:"option,omitempty"`
 	Target      string `json:"target"`
 	Label       string `json:"label"`
 	RoutePrefix string `json:"routePrefix"`
@@ -141,6 +142,7 @@ type PreviewFieldDef struct {
 
 // EntityDef describes a business entity.
 type EntityDef struct {
+	Option         string         `json:"option,omitempty"`
 	Name           string         `json:"name"`
 	Key            string         `json:"key"` // snake_case identifier, e.g. "counterparty", "crypto_invoice"
 	Type           EntityType     `json:"type"`

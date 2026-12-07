@@ -21,6 +21,11 @@ func NewConflict(message string) *AppError { return core.NewConflict(message) }
 func NewForbidden(message string) *AppError { return core.NewForbidden(message) }
 
 const (
+	// Functional option errors.
+	CodeOptionDisabled           = core.CodeOptionDisabled
+	CodeOptionNotFound           = core.CodeOptionNotFound
+	CodeOptionDependencyDisabled = core.CodeOptionDependencyDisabled
+	CodeOptionDependentsEnabled  = core.CodeOptionDependentsEnabled
 	// Conflict (409)
 	CodeConflict  = core.CodeConflict
 	CodeForbidden = core.CodeForbidden

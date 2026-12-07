@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
@@ -67,5 +68,45 @@ func TestListEntitiesSummaryIncludesDocumentCapabilitiesAndActions(t *testing.T)
 	}
 	if summaries[0].ReadPermission != "document:withdrawal_request:read" {
 		t.Fatalf("navigation needs the read permission, got %q", summaries[0].ReadPermission)
+	}
+}
+
+func TestEntitiesSummaryCarriesOption(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	reg := metadata.NewRegistry()
+	reg.Register(metadata.EntityDef{Key: "with_option", Name: "WithOption", Type: metadata.TypeCatalog, Option: "optional"})
+	reg.Register(metadata.EntityDef{Key: "plain", Name: "Plain", Type: metadata.TypeDocument})
+	h := NewMetadataHandler(reg)
+	router := gin.New()
+	router.GET("/meta/entities", h.ListEntitiesSummary)
+	router.GET("/meta/:name", h.GetEntity)
+
+	read := func(path string) []byte {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec.Body.Bytes()
+	}
+	check := func(item map[string]any) {
+		t.Helper()
+		if item["key"] == "with_option" {
+			require.Equal(t, "optional", item["option"])
+		} else {
+			require.Equal(t, "plain", item["key"])
+			require.NotContains(t, item, "option")
+		}
+	}
+	var summaries []map[string]any
+	require.NoError(t, json.Unmarshal(read("/meta/entities"), &summaries))
+	require.Len(t, summaries, 2)
+	require.NotEqual(t, summaries[0]["key"], summaries[1]["key"])
+	for _, summary := range summaries {
+		check(summary)
+	}
+	for name, key := range map[string]string{"WithOption": "with_option", "Plain": "plain"} {
+		var item map[string]any
+		require.NoError(t, json.Unmarshal(read("/meta/"+name), &item))
+		require.Equal(t, key, item["key"])
+		check(item)
 	}
 }

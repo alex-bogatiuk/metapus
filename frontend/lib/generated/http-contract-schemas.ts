@@ -850,6 +850,7 @@ export const EntityDocumentMovementSchema: z.ZodType<Wire.EntityDocumentMovement
 export const EntityMetadataListResponseSchema: z.ZodType<Wire.EntityMetadataListResponse> = z.lazy(() => z.array(EntityMetadataResponseSchema))
 
 export const EntityMetadataResponseSchema: z.ZodType<Wire.EntityMetadataResponse> = z.lazy(() => z.object({
+  "option": z.string().optional(),
   "name": z.string(),
   "key": z.string(),
   "type": z.string(),
@@ -878,6 +879,7 @@ export const EntityMovementColumnDefSchema: z.ZodType<Wire.EntityMovementColumnD
 export const EntitySummaryListResponseSchema: z.ZodType<Wire.EntitySummaryListResponse> = z.lazy(() => z.array(EntitySummaryResponseSchema))
 
 export const EntitySummaryResponseSchema: z.ZodType<Wire.EntitySummaryResponse> = z.lazy(() => z.object({
+  "option": z.string().optional(),
   "key": z.string(),
   "name": z.string(),
   "type": z.string(),
@@ -1159,6 +1161,7 @@ export const ImportPreviewResponseSchema: z.ZodType<Wire.ImportPreviewResponse> 
 }))
 
 export const ImportRowErrorSchema: z.ZodType<Wire.ImportRowError> = z.lazy(() => z.object({
+  "code": z.string().optional(),
   "line": z.number().int(),
   "column": z.string(),
   "message": z.string(),
@@ -1424,6 +1427,7 @@ export const MetadataCodeAssignmentSchema: z.ZodType<Wire.MetadataCodeAssignment
 }))
 
 export const MetadataCreateBasedOnDefSchema: z.ZodType<Wire.MetadataCreateBasedOnDef> = z.lazy(() => z.object({
+  "option": z.string().optional(),
   "target": z.string(),
   "label": z.string(),
   "routePrefix": z.string(),
@@ -1559,6 +1563,17 @@ export const NotificationsNotificationSchema: z.ZodType<Wire.NotificationsNotifi
   "deletionMark": z.boolean(),
   "createdAt": z.string(),
   "updatedAt": z.string(),
+}))
+
+export const OptionListResponseSchema: z.ZodType<Wire.OptionListResponse> = z.lazy(() => z.array(OptionResponseSchema))
+
+export const OptionResponseSchema: z.ZodType<Wire.OptionResponse> = z.lazy(() => z.object({
+  "key": z.string(),
+  "label": z.string(),
+  "layer": z.string(),
+  "enabled": z.boolean(),
+  "enabledByDefault": z.boolean(),
+  "dependsOn": z.array(z.string()),
 }))
 
 export const OrganizationCursorResponseSchema: z.ZodType<Wire.OrganizationCursorResponse> = z.lazy(() => z.object({
@@ -2155,6 +2170,10 @@ export const UpdateListViewRequestSchema: z.ZodType<Wire.UpdateListViewRequest> 
   "isDefault": z.boolean().optional(),
   "config": ListviewConfigInputSchema.optional(),
   "version": z.number().int(),
+}))
+
+export const UpdateOptionRequestSchema: z.ZodType<Wire.UpdateOptionRequest> = z.lazy(() => z.strictObject({
+  "enabled": z.boolean(),
 }))
 
 export const UpdateOrganizationRequestSchema: z.ZodType<Wire.UpdateOrganizationRequest> = z.lazy(() => z.strictObject({

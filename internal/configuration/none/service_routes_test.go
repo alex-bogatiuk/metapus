@@ -10,6 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/configuration"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
+	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 )
 
@@ -27,6 +28,7 @@ func TestPlatformServiceRoutesHaveWireContracts(t *testing.T) {
 	handlers.NewAutomationMetaHandler(nil, nil).RegisterRoutes(system)
 	new(handlers.AuthHandler).RegisterRoutes(router.Group("/auth"), router.Group("/auth"), nil)
 	handlers.RegisterListViewRoutes(router.Group(""), nil)
+	v1.RegisterOptionsRoutes(router.Group(""), v1.RouterConfig{}, v1.NewFactoryRegistry())
 	registry := map[string]bool{}
 	for _, route := range contracts.Routes(configuration.HTTPContractBundles(none.New(), extensions.Register)...) {
 		if route.Scope == "api" {

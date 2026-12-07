@@ -846,6 +846,7 @@ export type EntityDocumentMovement = {
 export type EntityMetadataListResponse = Array<EntityMetadataResponse>
 
 export type EntityMetadataResponse = {
+  "option"?: string
   "name": string
   "key": string
   "type": string
@@ -874,6 +875,7 @@ export type EntityMovementColumnDef = {
 export type EntitySummaryListResponse = Array<EntitySummaryResponse>
 
 export type EntitySummaryResponse = {
+  "option"?: string
   "key": string
   "name": string
   "type": string
@@ -1155,6 +1157,7 @@ export type ImportPreviewResponse = {
 }
 
 export type ImportRowError = {
+  "code"?: string
   "line": number
   "column": string
   "message": string
@@ -1420,6 +1423,7 @@ export type MetadataCodeAssignment = {
 }
 
 export type MetadataCreateBasedOnDef = {
+  "option"?: string
   "target": string
   "label": string
   "routePrefix": string
@@ -1555,6 +1559,17 @@ export type NotificationsNotification = {
   "deletionMark": boolean
   "createdAt": string
   "updatedAt": string
+}
+
+export type OptionListResponse = Array<OptionResponse>
+
+export type OptionResponse = {
+  "key": string
+  "label": string
+  "layer": string
+  "enabled": boolean
+  "enabledByDefault": boolean
+  "dependsOn": Array<string>
 }
 
 export type OrganizationCursorResponse = {
@@ -2151,6 +2166,10 @@ export type UpdateListViewRequest = {
   "isDefault"?: boolean
   "config"?: ListviewConfigInput
   "version": number
+}
+
+export type UpdateOptionRequest = {
+  "enabled": boolean
 }
 
 export type UpdateOrganizationRequest = {

@@ -4,6 +4,7 @@ import "github.com/alex-bogatiuk/metapus/internal/metadata"
 
 // EntitySummaryResponse is the lightweight metadata contract used by navigation.
 type EntitySummaryResponse struct {
+	Option       string                         `json:"option,omitempty"`
 	Key          string                         `json:"key"`
 	Name         string                         `json:"name"`
 	Type         metadata.EntityType            `json:"type"`

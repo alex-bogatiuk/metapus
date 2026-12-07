@@ -155,6 +155,7 @@ func registerDocumentMetadata(factory documentMetadataRegistration, factories *F
 	}
 	identity := factory.EntityDefinition()
 	def.Key = identity.Key
+	def.Option = entityOptionKey(factory)
 	def.ReadPermission = identity.Permission() + ":read"
 	def.RoutePrefix = identity.Route
 	def.Capabilities = &caps

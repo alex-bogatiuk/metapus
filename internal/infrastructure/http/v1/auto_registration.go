@@ -8,6 +8,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
@@ -72,6 +73,12 @@ func (r *AutoCatalog[T, PT]) Configure(fn func(*domain.CatalogService[PT])) *Aut
 	return r
 }
 
+// Option requires opt when creating a catalog item.
+func (r *AutoCatalog[T, PT]) Option(opt *options.Option) *AutoCatalog[T, PT] {
+	r.setOption(r.EntityDefinition().Key, opt)
+	return r
+}
+
 // Service builds the catalog on the entity's own domain service (its
 // repository, hooks and business rules) instead of the generic one; the
 // registration still derives DTOs, routes, contracts, event log and policies.
@@ -133,6 +140,8 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 		repo := catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[T](), func() PT { return new(T) })
 		service = domain.NewCatalogService(domain.CatalogServiceConfig[PT]{Definition: &def, Repo: repo, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine})
 	}
+	gate := r.optionGate(r.presentation.Singular)
+	installOptionHook(service.Hooks(), gate)
 	for _, fn := range r.configure {
 		fn(service)
 	}
@@ -160,7 +169,7 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 		NewCreateDTO: func() AutoCreate[T] { return AutoCreate[T]{shape: shape} },
 		NewUpdateDTO: func() AutoUpdate[T] { return AutoUpdate[T]{shape: shape} },
 	})
-	im := newImporter[T, PT](def, shape, service, r.knownReferences())
+	im := newImporter[T, PT](def, shape, service, r.knownReferences(), gate)
 	return importCatalogHandler[PT, AutoCreate[T], AutoUpdate[T]]{CatalogHandler: handler, preview: im.preview, run: im.run}
 }
 
@@ -196,6 +205,12 @@ func (*AutoDocument[T, PT]) documentModelType() reflect.Type { return reflect.Ty
 // Configure adds hooks or settings to the document service when it is built.
 func (r *AutoDocument[T, PT]) Configure(fn func(*domain.BaseHeaderDocumentService[PT])) *AutoDocument[T, PT] {
 	r.configure = append(r.configure, fn)
+	return r
+}
+
+// Option requires opt when creating a document.
+func (r *AutoDocument[T, PT]) Option(opt *options.Option) *AutoDocument[T, PT] {
+	r.setOption(r.EntityDefinition().Key, opt)
 	return r
 }
 
@@ -255,6 +270,8 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 		Parts:      autoDocumentParts(def, repo),
 		PartNames:  partNames,
 	})
+	gate := r.optionGate(r.presentation.Singular)
+	installOptionHook(service.GetHooks(), gate)
 	for _, fn := range r.configure {
 		fn(service)
 	}
@@ -295,7 +312,7 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 		MovementRefResolver: deps.MovementRefResolver,
 		SettingsRepo:        deps.SettingsRepo,
 	})
-	wrapped := autoDocumentHandler[PT, AutoCreate[T], AutoUpdate[T]]{BaseDocumentHandler: handler, routes: r.basisRoutes(handler, shape)}
+	wrapped := autoDocumentHandler[PT, AutoCreate[T], AutoUpdate[T]]{BaseDocumentHandler: handler, routes: r.basisRoutes(handler, shape, gate)}
 	if def.Statuses.Declared() {
 		wrapped.statusHistory = statusHistoryHandler(def, service.GetByID)
 	}
@@ -321,7 +338,10 @@ func autoDocumentParts[T any, PT documentModel[T]](def entity.Definition, repo *
 
 // autoRegistry gives a declared registration the registry it was added to, so
 // Build can find the tables of the entities its references point to.
-type autoRegistry struct{ registry *FactoryRegistry }
+type autoRegistry struct {
+	registry         *FactoryRegistry
+	functionalOption *options.Option
+}
 
 func (a *autoRegistry) bindRegistry(r *FactoryRegistry) { a.registry = r }
 

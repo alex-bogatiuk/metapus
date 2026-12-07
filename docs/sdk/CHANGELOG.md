@@ -2,6 +2,12 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 5.5.0 — 2026-12-07
+
+- `registry.Option` и `OptionSetting`, `NewOption`, `OptionEnabledByDefault`, `OptionDependsOn` и `DeclareOption` для функциональных опций базы и надстройки. `AutoCatalog.Option` и `AutoDocument.Option` привязывают создание к опции.
+- `apperror` экспортирует `CodeOptionDisabled`, `CodeOptionNotFound`, `CodeOptionDependencyDisabled` и `CodeOptionDependentsEnabled`.
+- Платформенная миграция `00010_functional_options.sql` добавляет `sys_functional_options`. Версия схемы платформы 10.
+
 ## 5.4.0 — 2026-12-07
 
 - `registry` предоставляет `Point`, `DeclaredPoint`, `NewPoint`, `DeclarePoint` и `ReplacePoint` для точек замены поведения базы надстройкой.

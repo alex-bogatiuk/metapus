@@ -82,6 +82,7 @@ func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fa
 		metadata.MustBindParts(&def, identity)
 		metadata.BindCode(&def, identity)
 		def.Key = identity.Key
+		def.Option = entityOptionKey(factory)
 		def.ReadPermission = identity.Permission() + ":read"
 		def.RoutePrefix = identity.Route
 

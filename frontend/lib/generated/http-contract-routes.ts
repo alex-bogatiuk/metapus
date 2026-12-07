@@ -34,6 +34,8 @@ export const httpRoutes = [
   { scope: "api", method: "POST", path: "/system/automation-history/batch-replay", request: null, requestFields: null, response: Wire.AutomationBatchReplayResponseSchema, optionalRequest: false },
   { scope: "api", method: "GET", path: "/system/automation-meta", request: null, requestFields: null, response: Wire.AutomationMetadataResponseSchema, optionalRequest: false },
   { scope: "api", method: "GET", path: "/system/automation-meta/datasets", request: null, requestFields: null, response: Wire.AutomationDatasetsResponseSchema, optionalRequest: false },
+  { scope: "api", method: "GET", path: "/options", request: null, requestFields: null, response: Wire.OptionListResponseSchema, optionalRequest: false },
+  { scope: "api", method: "PUT", path: "/options/:key", request: Wire.UpdateOptionRequestSchema, requestFields: ["enabled"], response: Wire.OptionListResponseSchema, optionalRequest: false },
   { scope: "api", method: "GET", path: "/settings", request: null, requestFields: null, response: Wire.SystemSettingsResponseSchema, optionalRequest: false },
   { scope: "api", method: "PATCH", path: "/settings/general", request: Wire.UpdateGeneralSettingsRequestSchema, requestFields: ["data", "version"], response: Wire.SystemSettingsResponseSchema, optionalRequest: false },
   { scope: "api", method: "PATCH", path: "/settings/performance", request: Wire.UpdatePerformanceSettingsRequestSchema, requestFields: ["data", "version"], response: Wire.SystemSettingsResponseSchema, optionalRequest: false },

@@ -66,13 +66,14 @@ type importField struct {
 // importer loads rows of a file into a declared catalog through its service,
 // as its create and update routes would.
 type importer[T entity.DefinitionProvider, PT catalogModel[T]] struct {
+	gate    optionGate
 	def     entity.Definition
 	shape   *autoShape
 	service *domain.CatalogService[PT]
 	fields  []importField
 }
 
-func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Definition, shape *autoShape, service *domain.CatalogService[PT], known map[string]entity.Definition) *importer[T, PT] {
+func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Definition, shape *autoShape, service *domain.CatalogService[PT], known map[string]entity.Definition, gate optionGate) *importer[T, PT] {
 	model := reflect.TypeFor[T]()
 	extensionFields := map[string]extensionField{}
 	for _, ext := range shape.extensions {
@@ -80,7 +81,7 @@ func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Def
 			extensionFields[ext.wire(f.name)] = f
 		}
 	}
-	im := &importer[T, PT]{def: def, shape: shape, service: service}
+	im := &importer[T, PT]{gate: gate, def: def, shape: shape, service: service}
 	for i := range shape.create.NumField() {
 		f := shape.create.Field(i)
 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
@@ -197,6 +198,12 @@ func (im *importer[T, PT]) run(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		_ = c.Error(apperror.NewInvalidRequest(err))
 		return
+	}
+	if !req.MatchByCode {
+		if err := im.gate.check(ctx); err != nil {
+			_ = c.Error(err)
+			return
+		}
 	}
 	table, err := readFile(req.FileName, req.Content)
 	if err != nil {
@@ -390,11 +397,16 @@ func (e *importCellError) Error() string { return e.err.Error() }
 func (e *importCellError) Unwrap() error { return e.err }
 
 func importRowFailure(line int, columns []importColumn, err error) dto.ImportRowError {
+	failure := dto.ImportRowError{Line: line, Column: columnOf(err, columns), Message: rowMessage(err)}
 	var cell *importCellError
 	if errors.As(err, &cell) {
-		return dto.ImportRowError{Line: line, Column: cell.column, Message: cell.Error()}
+		failure.Column = cell.column
+		failure.Message = cell.Error()
 	}
-	return dto.ImportRowError{Line: line, Column: columnOf(err, columns), Message: rowMessage(err)}
+	if appErr, ok := apperror.AsAppError(err); ok && publicRowError(appErr) {
+		failure.Code = appErr.Code
+	}
+	return failure
 }
 
 // convert reads a cell as the field's type; a reference is the code or name
@@ -628,10 +640,17 @@ func rowMessage(err error) string {
 		}
 		return fmt.Sprintf("значение не проходит правило «%s»", invalid[0].Tag())
 	}
-	if appErr, ok := apperror.AsAppError(err); ok && appErr.Code != apperror.CodeInternal && appErr.Code != apperror.CodeDatabase {
+	if appErr, ok := apperror.AsAppError(err); ok && publicRowError(appErr) {
 		return appErr.Message
 	}
 	return "строка не записана"
+}
+
+// publicRowError reports whether a row failure may show its code and message:
+// a client error, not an internal or database one.
+func publicRowError(appErr *apperror.AppError) bool {
+	return appErr.HTTPStatus >= http.StatusBadRequest && appErr.HTTPStatus < http.StatusInternalServerError &&
+		appErr.Code != apperror.CodeInternal && appErr.Code != apperror.CodeDatabase
 }
 
 // columnOf is the column of the field a validation failure names.

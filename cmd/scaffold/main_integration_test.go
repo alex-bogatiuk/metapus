@@ -220,6 +220,23 @@ func serveDeclared(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.Fac
 // permissions of principal.Permissions.
 func serveDeclaredAs(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext) func(method, path, body string) (int, map[string]any) {
 	t.Helper()
+	router := newDeclaredRouter(t, tenant, reg, models, principal)
+	return func(method, path, body string) (int, map[string]any) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		var out map[string]any
+		if rec.Body.Len() > 0 {
+			_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		}
+		return rec.Code, out
+	}
+}
+
+func newDeclaredRouter(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext) *gin.Engine {
+	t.Helper()
 	ctx := context.Background()
 	metaReg := metadata.NewRegistry()
 	for _, entry := range models {
@@ -256,18 +273,7 @@ func serveDeclaredAs(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.F
 		v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(v1.DocumentDeps{BaseHandler: base, Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil)}),
 			document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 	}
-	return func(method, path, body string) (int, map[string]any) {
-		t.Helper()
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(rec, req)
-		var out map[string]any
-		if rec.Body.Len() > 0 {
-			_ = json.Unmarshal(rec.Body.Bytes(), &out)
-		}
-		return rec.Code, out
-	}
+	return router
 }
 
 // A goods receipt with two table parts, scaffolded with --parts and grown

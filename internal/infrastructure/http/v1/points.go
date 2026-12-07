@@ -97,7 +97,7 @@ func (p *Point[I]) checkRegistration(reg *FactoryRegistry, layer LayerKind) stri
 	if reg == nil {
 		panic(fmt.Sprintf("point %q: nil registry", p.key))
 	}
-	if reg.pointsClosed {
+	if reg.declarationsClosed {
 		panic(fmt.Sprintf("point %q: registry is closed for point registrations", p.key))
 	}
 	if reg.layer.Kind != layer {
@@ -106,16 +106,16 @@ func (p *Point[I]) checkRegistration(reg *FactoryRegistry, layer LayerKind) stri
 	return p.key
 }
 
-// ResolvePoints closes point registration and builds the implementations once
+// ResolvePoints closes point and option registration and builds the implementations once
 // during platform assembly. Get becomes available after all wrappers succeed.
 func ResolvePoints(reg *FactoryRegistry) {
 	if reg.pointsResolved {
 		return
 	}
-	if reg.pointsClosed {
+	if reg.declarationsClosed {
 		panic("points: resolution did not complete")
 	}
-	reg.pointsClosed = true
+	reg.declarationsClosed = true
 	keys := slices.Sorted(maps.Keys(reg.points))
 	for _, key := range keys {
 		reg.points[key].buildImplementation()

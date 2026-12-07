@@ -108,10 +108,11 @@ const (
 
 // System events
 const (
-	EventSystemMigration EventType = "system.migration"
-	EventSystemPanic     EventType = "system.panic"
-	EventSystemStartup   EventType = "system.startup"
-	EventSystemShutdown  EventType = "system.shutdown"
+	EventSystemOptionChanged EventType = "system.option_changed"
+	EventSystemMigration     EventType = "system.migration"
+	EventSystemPanic         EventType = "system.panic"
+	EventSystemStartup       EventType = "system.startup"
+	EventSystemShutdown      EventType = "system.shutdown"
 )
 
 // ---------------------------------------------------------------------------

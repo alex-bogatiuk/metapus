@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
@@ -41,23 +42,24 @@ type RouteRegistration interface {
 //	    // ...
 //	})
 type FactoryRegistry struct {
-	datasetExecutors map[string]readpolicy.DatasetExecutor
-	catalogs         []CatalogRegistration
-	documents        []DocumentRegistration
-	customDocuments  []CustomDocumentRegistration
-	registers        []RouteRegistration
-	accumulation     []accumulation.Declared
-	information      []information.Declared
-	basis            []BasisRule
-	datasets         []*schema.Dataset
-	extensions       []ExtensionRegistration
-	layer            RegistrationLayer
-	registerOwners   map[string]RegistrationLayer
-	documentOwners   map[string]RegistrationLayer
-	movementSources  []registeredMovementSource
-	points           map[string]pointRegistration
-	pointsClosed     bool
-	pointsResolved   bool
+	datasetExecutors   map[string]readpolicy.DatasetExecutor
+	catalogs           []CatalogRegistration
+	documents          []DocumentRegistration
+	customDocuments    []CustomDocumentRegistration
+	registers          []RouteRegistration
+	accumulation       []accumulation.Declared
+	information        []information.Declared
+	basis              []BasisRule
+	datasets           []*schema.Dataset
+	extensions         []ExtensionRegistration
+	layer              RegistrationLayer
+	registerOwners     map[string]RegistrationLayer
+	documentOwners     map[string]RegistrationLayer
+	movementSources    []registeredMovementSource
+	points             map[string]pointRegistration
+	options            []options.Declared
+	declarationsClosed bool
+	pointsResolved     bool
 }
 
 // LayerKind identifies which application layer contributes a registration.
@@ -93,6 +95,7 @@ func NewFactoryRegistry() *FactoryRegistry {
 // RegisterCatalog adds a catalog factory to the registry.
 func (r *FactoryRegistry) RegisterCatalog(reg CatalogRegistration) {
 	r.validateEntity(reg, entity.CatalogKind)
+	r.checkEntityOption(reg)
 	r.bind(reg)
 	r.catalogs = append(r.catalogs, reg)
 }
@@ -100,6 +103,7 @@ func (r *FactoryRegistry) RegisterCatalog(reg CatalogRegistration) {
 // RegisterDocument adds a document factory to the registry.
 func (r *FactoryRegistry) RegisterDocument(reg DocumentRegistration) {
 	r.validateEntity(reg, entity.DocumentKind)
+	r.checkEntityOption(reg)
 	r.bind(reg)
 	r.documents = append(r.documents, reg)
 	r.rememberDocumentOwner(reg)

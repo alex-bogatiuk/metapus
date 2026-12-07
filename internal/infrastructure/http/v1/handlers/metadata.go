@@ -40,6 +40,7 @@ func (h *MetadataHandler) ListEntitiesSummary(c *gin.Context) {
 			Presentation:   e.Presentation,
 			RoutePrefix:    e.RoutePrefix,
 			Capabilities:   e.Capabilities,
+			Option:         e.Option,
 			Actions:        e.Actions,
 			Code:           e.Code,
 			ReadPermission: e.ReadPermission,

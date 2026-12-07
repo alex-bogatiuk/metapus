@@ -20,11 +20,14 @@ const (
 	CodeInvalidInput = "INVALID_INPUT"
 
 	// Business rule violations (422)
-	CodeBusinessRule           = "BUSINESS_RULE_VIOLATION"
-	CodeDocumentPosted         = "DOCUMENT_ALREADY_POSTED"
-	CodeDocumentDeletionMarked = "DOCUMENT_DELETION_MARKED"
-	CodePeriodClosed           = "PERIOD_CLOSED"
-	CodeConcurrentModification = "CONCURRENT_MODIFICATION"
+	CodeOptionDisabled           = "OPTION_DISABLED"
+	CodeOptionDependencyDisabled = "OPTION_DEPENDENCY_DISABLED"
+	CodeOptionDependentsEnabled  = "OPTION_DEPENDENTS_ENABLED"
+	CodeBusinessRule             = "BUSINESS_RULE_VIOLATION"
+	CodeDocumentPosted           = "DOCUMENT_ALREADY_POSTED"
+	CodeDocumentDeletionMarked   = "DOCUMENT_DELETION_MARKED"
+	CodePeriodClosed             = "PERIOD_CLOSED"
+	CodeConcurrentModification   = "CONCURRENT_MODIFICATION"
 
 	// Authorization errors (401, 403)
 	CodeUnauthorized          = "UNAUTHORIZED"
@@ -41,7 +44,8 @@ const (
 	ReasonMFANotEnrolled = "MFA_NOT_ENROLLED"
 
 	// Not found (404)
-	CodeNotFound = "NOT_FOUND"
+	CodeNotFound       = "NOT_FOUND"
+	CodeOptionNotFound = "OPTION_NOT_FOUND"
 
 	// Conflict (409)
 	CodeConflict          = "CONFLICT"
@@ -141,6 +145,26 @@ func NewBusinessRule(code, message string) *AppError {
 		Message:    message,
 		HTTPStatus: http.StatusUnprocessableEntity,
 	}
+}
+
+func NewOptionDisabled(key, label, singular string) *AppError {
+	return NewBusinessRule(CodeOptionDisabled, fmt.Sprintf("Опция «%s» выключена. Включите её в настройках, чтобы создавать «%s».", label, singular)).
+		WithDetail("option", key)
+}
+
+func NewOptionNotFound(key string) *AppError {
+	return &AppError{Code: CodeOptionNotFound, HTTPStatus: http.StatusNotFound, Message: "Функциональная опция не найдена.",
+		Details: map[string]any{"option": key}}
+}
+
+func NewOptionDependencyDisabled(keys []string) *AppError {
+	return NewBusinessRule(CodeOptionDependencyDisabled, "Сначала включите опции, от которых зависит эта опция.").
+		WithDetail("dependsOn", keys)
+}
+
+func NewOptionDependentsEnabled(keys []string) *AppError {
+	return NewBusinessRule(CodeOptionDependentsEnabled, "Сначала выключите зависимые опции.").
+		WithDetail("dependents", keys)
 }
 
 // NewMethodNotAllowed creates a method not allowed error (405)

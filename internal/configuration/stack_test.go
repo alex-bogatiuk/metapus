@@ -12,11 +12,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/configuration"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
 // layer is a configuration of a stack under test: none's behaviour with its
@@ -284,4 +286,23 @@ func TestAddOnMovementSourcesAreRegisteredInEachStack(t *testing.T) {
 
 	shop.apiVersion = "99.0.0"
 	require.Error(t, configuration.CheckAPIVersion(movementAddOn{addOn: shop}))
+}
+
+func TestStackDeclaresOptions(t *testing.T) {
+	t.Parallel()
+	var log []string
+	base, shop := stack(&log)
+	a := registry.NewOption("a", "A", registry.OptionEnabledByDefault())
+	b := registry.NewOption("b", "B", registry.OptionDependsOn(a))
+	base.register = func(reg *v1.FactoryRegistry) { registry.DeclareOption(reg, a) }
+	shop.base = base
+	shop.register = func(reg *v1.FactoryRegistry) { registry.DeclareOption(reg, b) }
+
+	reg := configuration.Compose(shop)
+	require.Equal(t, []options.Declared{{Option: a, Layer: options.LayerBase}, {Option: b, Layer: options.LayerAddOn}}, reg.DeclaredOptions())
+	base.register = nil
+	shop.base = base
+	require.PanicsWithValue(t, `option "b": dependency "a" must be declared in an eligible layer with the same descriptor`, func() {
+		configuration.Compose(shop)
+	})
 }
