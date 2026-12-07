@@ -234,6 +234,6 @@ func TestAddOnMovementSourcesAreRegisteredInEachStack(t *testing.T) {
 		})
 	})
 
-	shop.apiVersion = "5.1.0"
+	shop.apiVersion = "99.0.0"
 	require.Error(t, configuration.CheckAPIVersion(movementAddOn{addOn: shop}))
 }

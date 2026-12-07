@@ -20,10 +20,14 @@ func TestInternalLayerDependenciesPointInward(t *testing.T) {
 	require.True(t, ok)
 	repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(currentFile)))
 	// directory is from the repository root.
-	rules := []struct {
-		directory string
-		forbidden []string
-	}{
+	// configuration names the repository configuration a rule belongs to;
+	// its layers are optional, platform layers are not.
+	type rule struct {
+		directory     string
+		forbidden     []string
+		configuration string
+	}
+	rules := []rule{
 		{directory: "internal/core", forbidden: []string{"github.com/alex-bogatiuk/metapus/internal/application/", "github.com/alex-bogatiuk/metapus/internal/domain/", "github.com/alex-bogatiuk/metapus/internal/infrastructure/", "github.com/jackc/pgx", "github.com/georgysavva/scany/v2/pgxscan"}},
 		{directory: "internal/metadata", forbidden: []string{"github.com/alex-bogatiuk/metapus/internal/infrastructure/"}},
 		{directory: "internal/domain", forbidden: []string{"github.com/alex-bogatiuk/metapus/internal/application/", "github.com/alex-bogatiuk/metapus/internal/infrastructure/"}},
@@ -42,24 +46,21 @@ func TestInternalLayerDependenciesPointInward(t *testing.T) {
 			application = append(application, root+"/infrastructure/")
 		}
 		rules = append(rules,
-			struct {
-				directory string
-				forbidden []string
-			}{c.dir + "/domain", append([]string{"github.com/alex-bogatiuk/metapus/internal/application/", "github.com/alex-bogatiuk/metapus/internal/infrastructure/"}, domain...)},
-			struct {
-				directory string
-				forbidden []string
-			}{c.dir + "/application", append([]string{"github.com/alex-bogatiuk/metapus/internal/infrastructure/"}, application...)})
+			rule{c.dir + "/domain", append([]string{"github.com/alex-bogatiuk/metapus/internal/application/", "github.com/alex-bogatiuk/metapus/internal/infrastructure/"}, domain...), c.name},
+			rule{c.dir + "/application", append([]string{"github.com/alex-bogatiuk/metapus/internal/infrastructure/"}, application...), c.name})
 	}
 
 	// A configuration reaches the platform through pkg/sdk: importing a
 	// facade package imports what it fronts.
 	fronts := sdkFronts(t, repoRoot)
 
+	// Files checked in each configuration's inner layers: a configuration
+	// may lack one of them, but not both.
+	checked := map[string]int{}
 	for _, rule := range rules {
 		t.Run(rule.directory, func(t *testing.T) {
 			dir := filepath.Join(repoRoot, filepath.FromSlash(rule.directory))
-			if _, err := os.Stat(dir); os.IsNotExist(err) {
+			if _, err := os.Stat(dir); os.IsNotExist(err) && rule.configuration != "" {
 				return // a configuration without the layer
 			}
 			files := 0
@@ -97,7 +98,11 @@ func TestInternalLayerDependenciesPointInward(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.NotZero(t, files, "%s contains no Go files", rule.directory)
+			checked[rule.configuration] += files
 		})
+	}
+	for _, c := range repositoryConfigurations {
+		require.NotZero(t, checked[c.name], "%s has neither domain nor application files", c.dir)
 	}
 }
 
@@ -202,6 +207,7 @@ func TestInnerPackagesDoNotTransitivelyDependOnAdapters(t *testing.T) {
 	}
 	configurationInner := make([]string, 0, 2*len(repositoryConfigurations))
 	for _, c := range repositoryConfigurations {
+		layers := len(configurationInner)
 		for _, layer := range []string{"domain", "application"} {
 			dir := filepath.Join(repoRoot, filepath.FromSlash(c.dir), layer)
 			info, err := os.Stat(dir)
@@ -212,6 +218,7 @@ func TestInnerPackagesDoNotTransitivelyDependOnAdapters(t *testing.T) {
 			require.True(t, info.IsDir(), "%s is not a directory", dir)
 			configurationInner = append(configurationInner, c.pkg()+"/"+layer)
 		}
+		require.Greater(t, len(configurationInner), layers, "%s has neither domain nor application", c.dir)
 	}
 	inner := append([]string{module + "internal/core", module + "internal/domain", module + "internal/application"}, configurationInner...)
 	visited := make(map[string]int, len(inner))

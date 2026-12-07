@@ -42,7 +42,7 @@
 
 ## 4. Application и Infrastructure
 
-`internal/application/` содержит сценарии command, checkout, outbound, integrations, dashboard, Portal, automation и exchange rates. Сценарии зависят от доменных контрактов; инфраструктура реализует их порты.
+`internal/application/` содержит сценарии платформы: команды, автоматизации, курсы валют, интеграции и доступ на чтение. Сценарии конфигурации (у крипто — checkout, outbound, Portal, dashboard) лежат в её `configurations/<имя>/application/`. Сценарии зависят от доменных контрактов; инфраструктура реализует их порты.
 
 ### Infrastructure (Реализация)
 **Назначение:** Адаптеры для внешнего мира.
@@ -63,6 +63,7 @@ internal/core/          — Ядро платформы
 internal/domain/        — Бизнес-логика (контексты)
 internal/infrastructure/— HTTP и БД (Postgres)
 internal/bootstrap/server — Composition Root (cmd/<конфигурация>-server — её main)
+configurations/<имя>/   — базовые конфигурации и надстройки с теми же слоями
 ```
 
 ## Связанные документы

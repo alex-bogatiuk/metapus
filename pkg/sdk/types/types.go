@@ -4,6 +4,7 @@ package types
 
 import (
 	"math/big"
+	"slices"
 
 	core "github.com/alex-bogatiuk/metapus/internal/core/types"
 )
@@ -18,6 +19,9 @@ type (
 // QuantityScale is the scale of Quantity: 1 is 10000.
 const QuantityScale = core.QuantityScale
 
+// PaletteChoices returns a copy of the palette in the order a picker shows it.
+func PaletteChoices() []PaletteChoice { return slices.Clone(core.PaletteChoices) }
+
 // NewQuantityFromInt64Scaled returns the quantity v/QuantityScale.
 func NewQuantityFromInt64Scaled(v int64) Quantity { return core.NewQuantityFromInt64Scaled(v) }
 
@@ -27,6 +31,8 @@ type (
 	// light and the dark theme. The empty value means "not chosen"; the interface
 	// then picks a stable colour itself.
 	PaletteColor = core.PaletteColor
+	// PaletteChoice is one palette colour with its interface label.
+	PaletteChoice = core.PaletteChoice
 	// RawAmount is an immutable, non-negative integer number of an asset's raw
 	// units. Its zero value is valid and represents zero.
 	//
