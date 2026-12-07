@@ -1,0 +1,4 @@
+Изменённых строк с операторами: 27, без покрытия: 2
+Профили: cover-unit-r2.out, cover-int-r2.out
+
+internal/domain/options/service.go  Service.List  не покрыто 2 из 5 изменённых строк: 42-43

@@ -1,0 +1,3483 @@
+diff --git a/cmd/scaffold/options_integration_test.go b/cmd/scaffold/options_integration_test.go
+index c222507a..7fe0917a 100644
+--- a/cmd/scaffold/options_integration_test.go
++++ b/cmd/scaffold/options_integration_test.go
+@@ -23,13 +23,17 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
+ 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/search"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
+@@ -161,7 +165,8 @@ func TestFunctionalOptionGatesCreation(t *testing.T) {
+ 	group := router.Group("/api/v1", func(c *gin.Context) {
+ 		c.Request = c.Request.WithContext(tenant.WithTenant(c.Request.Context(), tenant.GetTenant(ctx)))
+ 	})
+-	v1.RegisterOptionsRoutes(group, v1.RouterConfig{EventLogRepo: postgres.NewEventLogRepo(), MFARepo: mfa}, reg)
++	v1.RegisterOptionsRoutes(group, v1.RouterConfig{EventLogRepo: postgres.NewEventLogRepo(), MFARepo: mfa},
++		options.NewService(reg.DeclaredOptions(), postgres.NewOptionsRepo(), postgres.NewEventLogRepo()))
+ 	call := func(method, path, body string) *httptest.ResponseRecorder {
+ 		return optionRequest(router, ctx, method, path, body)
+ 	}
+@@ -327,8 +332,8 @@ func TestFunctionalOptionAPI(t *testing.T) {
+ 	router := gin.New()
+ 	router.Use(middleware.ErrorHandler())
+ 	const route = "/api/v1/options"
+-	v1.RegisterOptionsRoutes(router.Group("/api/v1"), cfg, reg)
+-	v1.RegisterOptionsRoutes(router.Group("/empty"), cfg, v1.NewFactoryRegistry())
++	v1.RegisterOptionsRoutes(router.Group("/api/v1"), cfg, options.NewService(reg.DeclaredOptions(), postgres.NewOptionsRepo(), cfg.EventLogRepo))
++	v1.RegisterOptionsRoutes(router.Group("/empty"), cfg, options.NewService(nil, postgres.NewOptionsRepo(), cfg.EventLogRepo))
+ 
+ 	ctx := optionTenantContext(tenants[0], admin)
+ 	call := func(method, path, body string) *httptest.ResponseRecorder {
+@@ -408,3 +413,66 @@ func TestFunctionalOptionAPI(t *testing.T) {
+ 	require.NoError(t, tenants[0].Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM sys_functional_options WHERE key = 'default_on')").Scan(&stored))
+ 	require.False(t, stored)
+ }
++
++func TestFunctionalOptionHidesSearch(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	migrateOptionModels(t, db)
++
++	fleet := options.NewOption("fleet", "Автопарк", options.EnabledByDefault())
++	reg := v1.NewFactoryRegistry()
++	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerBase}, func(reg *v1.FactoryRegistry) {
++		v1.DeclareOption(reg, fleet)
++		reg.RegisterCatalog(v1.Catalog[importUnit](metadata.Presentation{Singular: "Единица", Plural: "Единицы"}).Option(fleet))
++	})
++
++	// Use the metadata assembled by the production router for the declaration.
++	capture := &captureExtensionMetadata{}
++	v1test.NewRouter(reg, capture)
++	def, ok := capture.registry.Get(importUnitDefinition.Key)
++	require.True(t, ok)
++	require.Equal(t, fleet.Key(), def.Option)
++
++	admin := appctx.UserContext{UserID: id.New().String(), SessionID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
++	ctx := optionTenantContext(db, admin)
++	crud := newDeclaredRouter(t, db, reg, []declaredModel{{importUnit{}, importUnitDefinition}}, admin)
++	created := optionResponse[struct {
++		ID string `json:"id"`
++	}](t, optionRequest(crud, ctx, "POST", "/catalog/import-units", `{"code":"FLEET-SEARCH","name":"Fleet search probe"}`), 201)
++	objectID := created.ID
++	require.NotEmpty(t, objectID)
++
++	mfa := auth_repo.NewMFARepo()
++	insertOptionSession(t, db, admin, mfa, true)
++	events := postgres.NewEventLogRepo()
++	optionService := options.NewService(reg.DeclaredOptions(), postgres.NewOptionsRepo(), events)
++	policies, err := security.NewPolicyEngine()
++	require.NoError(t, err)
++	t.Cleanup(policies.Stop)
++	searchService := search.NewService(capture.registry, postgres.NewAuthorizedReadService(capture.registry, policies), optionService)
++	router := gin.New()
++	router.Use(middleware.ErrorHandler())
++	group := router.Group("/api/v1")
++	v1.RegisterOptionsRoutes(group, v1.RouterConfig{EventLogRepo: events, MFARepo: mfa}, optionService)
++	group.GET("/search", handlers.NewGlobalSearchHandler(searchService).Search)
++	group.GET("/search/preview", handlers.NewEntityPreviewHandler(searchService).Preview)
++
++	lookup := "/api/v1/search?q=FLEET-SEARCH"
++	preview := "/api/v1/search/preview?entityType=catalog&entityKey=import_unit&id=" + objectID
++	denied := optionTenantContext(db, appctx.UserContext{UserID: id.New().String()})
++	for _, enabled := range []bool{false, true} {
++		states := optionResponse[[]dto.OptionResponse](t, optionRequest(router, ctx, "PUT", "/api/v1/options/fleet", fmt.Sprintf(`{"enabled":%t}`, enabled)), 200)
++		require.Len(t, states, 1)
++		require.Equal(t, enabled, states[0].Enabled)
++		results := optionResponse[search.SearchResponse](t, optionRequest(router, ctx, "GET", lookup, ""), 200)
++		if enabled {
++			require.Len(t, results.Results, 1)
++			require.Equal(t, objectID, results.Results[0].EntityID)
++		} else {
++			require.Empty(t, results.Results)
++		}
++		card := optionResponse[search.PreviewResponse](t, optionRequest(router, ctx, "GET", preview, ""), 200)
++		require.Equal(t, "/catalogs/import-units/"+objectID, card.URL)
++		require.Equal(t, "Fleet search probe", card.Title)
++		optionFailure(t, optionRequest(router, denied, "GET", preview, ""), 403, apperror.CodeForbidden)
++	}
++}
+diff --git a/docs/automotive/architecture.md b/docs/automotive/architecture.md
+index 976d93be..94ab316a 100644
+--- a/docs/automotive/architecture.md
++++ b/docs/automotive/architecture.md
+@@ -168,7 +168,7 @@ configurations/automotive/
+ | Собственные табличные части надстройки у документов базы | Есть (этап B, срез 5), `registry.AddPart` | Рекомендации в заказе покупателя |
+ | Движения надстройки к документам базы | Есть (срез 6) | Рекомендации из заказа покупателя. Механизм также подходит для материалов в цехе и пробегов |
+ | Точки замены поведения базы | Есть механизм и точка «расчёт цены строки» (срез 018) | Матрица наценок, заполнение на основании, обеспечение строки. Поиск номенклатуры отложен до кроссов |
+-| Функциональные опции с зависимостями между ними | Есть механизм (срез 019): объявление, зависимости, запрет создания. Фронтенд и опции реквизитов — дальше | Ячейки, характеристики, серии, сервисные работы, претензионная работа в базе; каскад опций автосервиса в надстройке (раздел 2). Опция управляет интерфейсом, вводом на основании и проверками сервиса, но не схемой базы данных |
++| Функциональные опции с зависимостями между ними | Есть (срезы 019–020): объявление, зависимости, запрет создания, интерфейс и поиск. Описание и проверка перед выключением, опции реквизитов — дальше | Ячейки, характеристики, серии, сервисные работы, претензионная работа в базе; каскад опций автосервиса в надстройке (раздел 2). Опция управляет интерфейсом, вводом на основании и проверками сервиса, но не схемой базы данных |
+ | Подчинённые справочники (владелец) | Нет | Марка → модель → комплектация; синонимы бренда |
+ | Массовая загрузка регистров сведений | Есть загрузка справочников до 10 000 строк | Кроссы и прайсы на миллионы строк: фоновое задание, `COPY`, прогресс, журнал |
+ | Индексы регистров по ресурсам | Нет | Поиск кроссов и предложений по нормализованному артикулу |
+@@ -188,7 +188,7 @@ configurations/automotive/
+    - Собственные табличные части надстройки у документов базы — сделано (срез 5).
+    - Движения надстройки к документам базы — сделано (срез 6).
+    - Расчёт цены — сделано (срез 018). Поиск номенклатуры отложен до кроссов. У базы нет своего поиска, поле выбора ищет списком, надстройка добавила поиск по нормализованному артикулу.
+-   - Функциональные опции — сделано (срез 019). Фронтенд — следующий срез.
++   - Функциональные опции — сделано (срез 019). Фронтенд — сделано (срез 020).
+    - Затем подчинённые справочники и массовая загрузка регистров сведений.
+ 2. **База `trade` — MVP «Торговли и сервиса»:**
+    - тип номенклатуры и норма времени;
+diff --git a/docs/systems/command-palette.md b/docs/systems/command-palette.md
+index 4b9ca23c..69535ded 100644
+--- a/docs/systems/command-palette.md
++++ b/docs/systems/command-palette.md
+@@ -19,6 +19,7 @@ AppShell
+         ├── useCommandPaletteStore   (Zustand: isOpen, contextActions)
+         ├── useFavoritesStore        (избранное пользователя)
+         ├── useRecentStore           (недавние документы)
++        ├── useOptionsStore          (действующие функциональные опции)
+         ├── useMetadataStore         (метаданные сущностей для группировки результатов)
+         ├── command-intent.ts        (взаимоисключающие режимы и проверка внутренних URL)
+         ├── navigation.ts            (реестр навигации: меню, системные ссылки, пункты палитры)
+@@ -41,6 +42,8 @@ AppShell
+ | ⭐ **Избранное** | `useFavoritesStore.items` | 7 |
+ | 🕒 **Недавние** | `useRecentStore.items` | 7 |
+ 
++Недавние ссылки на списки и создание `/new` учитывают права и доступность опции, включая копирование и ввод на основании с параметрами в URL. Права зарегистрированных команд сопоставляются с точным путём недавней ссылки без строки запроса и конечного слеша. Недавние карточки по ID остаются доступны.
++
+ На элементах Избранного при выделении появляется кнопка `StarOff` — снятие из избранного прямо в палитре.
+ 
+ ### Search-state (ввод текста)
+@@ -58,6 +61,8 @@ Fuzzy-поиск по навигационному индексу. Резуль
+ 1. **Статический** — пункты с русскими ключевыми словами из реестра навигации (`lib/navigation.ts`): платформенные и добавленные конфигурацией через `registerNavigation({ commands })`; пункт с `permission` виден только при этом праве
+ 2. **Динамический** — сущности из `useMetadataStore`, не покрытые статическим списком
+ 
++Статические и динамические пункты списка и команды создания видны при достаточном праве и подтверждённой доступности сущности. Проверка опции учитывает путь ссылки без строки запроса.
++
+ ### URL-state (внутренняя ссылка)
+ 
+ Путь, начинающийся с `/`, или абсолютный URL текущего домена активирует режим открытия страницы. Палитра скрывает остальные группы и показывает одну команду «Открыть страницу». Переход выполняется только после `Enter` или клика.
+@@ -105,6 +110,7 @@ Query-параметры и hash сохраняются в адресе пере
+ 
+ **Поведение в data-search-state:**
+ - Избранное, Недавние и навигационные группы **скрыты** — отображаются только результаты поиска
++- Сервер пропускает типы выключенных опций до чтения их таблиц. Предпросмотр по ID проверяет право чтения
+ - Результаты **группируются по типу сущности** (e.g. «Контрагенты», «Крипто-инвойсы»)
+ - Каждый результат показывает иконку entity, заголовок (title) и подзаголовок (subtitle)
+ - Клик / `Enter` по результату → навигация на карточку сущности + открытие вкладки
+diff --git a/docs/systems/configuration-layers.md b/docs/systems/configuration-layers.md
+index 0230fa9b..51e6545d 100644
+--- a/docs/systems/configuration-layers.md
++++ b/docs/systems/configuration-layers.md
+@@ -175,7 +175,7 @@ prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.Reg
+ - Точка расчёта цены читает данные тенанта в транзакции записи заказа до проверки CEL. Серверный расчёт выполняется без пользовательских проверок `readaccess`. Реализация выполняет только чтение из БД, без внешних вызовов и без блокировок (`LockCatalog`, `LockCatalogShared`, `FOR SHARE`, `FOR UPDATE`). Платформа ошибки реализации не фильтрует: реализация сама не кладёт цены, наценки и формулы в текст ошибки. Сбой чтения она возвращает как `apperror.NewInternal(fmt.Errorf("line_prices: …: %w", err))` — клиент получает общее сообщение, причина с `errors.Is` (отмена контекста, SQLSTATE) остаётся в цепочке и попадает в журнал платформы.
+ - Запрос содержит базовые реквизиты шапки и все строки. `LineID` связывает ответ со строкой. Ответ содержит цены только для строк с нулевой ценой. Реквизиты надстройки на документе недоступны точке, поскольку проверяются и заполняются более поздними хуками. Данные надстройки на номенклатуре можно прочитать по `ItemID`.
+ 
+-## Функциональные опции (срез 019)
++## Функциональные опции (срезы 019–020)
+ 
+ База и надстройка создают дескриптор через `registry.NewOption(key, label, settings...)` и объявляют его в `Register` через `registry.DeclareOption(reg, opt)`. У ключа формат snake_case и предел 64 символа. `registry.OptionEnabledByDefault()` задаёт начальное значение, `registry.OptionDependsOn(parent...)` перечисляет прямые зависимости. Зависимости регистрируют раньше зависимой опции и передают те же дескрипторы. Надстройка может зависеть от опции базы. Для опции, включённой по умолчанию, все её зависимости тоже должны быть включены по умолчанию. Регистрация опций закрывается при разрешении точек замены.
+ 
+@@ -187,7 +187,15 @@ prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.Reg
+ 
+ `GET /api/v1/options` возвращает массив опций в порядке объявления любому аутентифицированному пользователю тенанта. `PUT /api/v1/options/:key` принимает обязательный boolean `enabled`, проверяет `system:admin` и свежий step-up `system.options.update`, затем возвращает обновлённый список. `/meta/entities`, `/meta/:name` и элементы `createBasedOn` сообщают ключ `option`, когда есть привязка. Действующее состояние приходит из `/options`.
+ 
+-Срез 020 добавит интерфейс опций, скрытие действий и фильтрацию глобального поиска. Опции реквизитов, частей, регистров, отчётов и `RouteModule`, а также чтение из доменов конфигураций появятся с первыми потребителями. `OptionDescription` и `OptionCanDisable` относятся к срезам `workshop_stock` и `tire_storage`, где потребуются описание и проверка остатков перед выключением. Ключи `work_orders`, `auto_service` и другие прикладные опции появятся вместе с объектами. Объявление доступно базе и надстройке.
++Пункты списка и команды создания в меню и палитре появляются, когда метаданные подтверждают отсутствие привязки или загруженное состояние опции подтверждает её включение. После успешной загрузки индекса самостоятельные страницы с явным адресом доступны по обычным правам. Пункт без явного адреса появляется в боковом меню только при наличии сущности в индексе. Для привязанной опции интерфейс различает ожидание, ошибку загрузки, включённое и выключенное состояния. Отсутствие ключа в загруженном списке означает выключенную опцию. Проверка прав применяется независимо.
++
++Прямые ссылки на списки и карточки по ID доступны. Если адрес разрешается через индекс метаданных и загрузка индекса завершилась ошибкой, кнопка «Повторить» открывает страницу после успешного ответа. Сохраняются ссылки дашборда, избранное, недавние карточки, открытые вкладки и связанные документы. В списке выключенной опции недоступны создание и копирование, включая Insert и F9. Маршрут `/new` проверяет опцию до монтирования общей или собственной формы, в том числе при копировании и создании на основании. Пока данные загружаются, виден скелет. При ошибке можно повторить загрузку метаданных или опций, в зависимости от запроса, который завершился ошибкой. При выключенной опции видна плашка, администратору доступна ссылка на настройки. Черновик открытой вкладки сохраняется и снова виден после включения.
++
++«Создать на основании» использует полные метаданные источника и проверяет опцию и право цели. Существующий документ выключенной опции остаётся источником для разрешённых целей. [Связанные документы](related-documents.md)
++
++В диалоге импорта справочника выключенной опции включено обязательное обновление по коду. Глобальный поиск единожды читает действующие опции при наличии привязанных сущностей и пропускает выключенные типы до обращения к их таблицам. Предпросмотр по ID проверяет право чтения. Администратор переключает опции в разделе настроек, изменения обновляют интерфейс в текущей сессии. [Загрузка данных](data-import.md), [настройки](settings-system.md#функциональные-опции)
++
++Опции реквизитов, частей, регистров, отчётов и `RouteModule`, а также чтение из доменов конфигураций появятся с первыми потребителями. `OptionDescription` и `OptionCanDisable` относятся к срезам `workshop_stock` и `tire_storage`, где потребуются описание и проверка остатков перед выключением. Ключи `work_orders`, `auto_service` и другие прикладные опции появятся вместе с объектами. Объявление доступно базе и надстройке.
+ 
+ ## Файловая карта
+ 
+diff --git a/docs/systems/data-import.md b/docs/systems/data-import.md
+index 1aec9bca..fecedda6 100644
+--- a/docs/systems/data-import.md
++++ b/docs/systems/data-import.md
+@@ -25,6 +25,8 @@
+ 
+ Во фронтенде пункт «Загрузить из файла…» в меню списка справочника появляется, когда у справочника есть маршрут загрузки ([`catalog-import-dialog.tsx`](../../frontend/components/shared/catalog-import-dialog.tsx)).
+ 
++Если опция справочника выключена, в диалоге «Обновлять элементы с тем же кодом» включено и заблокировано. Подсказка называет опцию и поясняет, что файл может только обновить существующие строки по коду. Для новой строки диалог показывает её номер, сообщение сервера и итог «Файл не загружен».
++
+ ## Строки документов
+ 
+ Табличная часть формы документа принимает строки, скопированные из Excel или Google Sheets: вставка с текущей ячейки, ссылки ищутся по коду или наименованию, нераспознанное перечисляется ([`table-part-editor.tsx`](../../frontend/components/shared/table-part-editor.tsx), `lib/grid-paste.ts`). Так вводятся начальные остатки, цены и большие накладные.
+diff --git a/docs/systems/related-documents.md b/docs/systems/related-documents.md
+index 9412376c..859b77ec 100644
+--- a/docs/systems/related-documents.md
++++ b/docs/systems/related-documents.md
+@@ -25,7 +25,7 @@ Preview fields объявляются инспектором metadata. Ссыл
+ 
+ Generic маршрут `frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx` подключает `RelatedDocumentsPage`. Компонент сам вызывает `fetcher(documentId)`, хранит loading/error/data и повторяет загрузку после команды. Отдельного `useRelatedDocuments` с lazy sidebar/AbortController в проекте нет.
+ 
+-HoverCard показывает реквизиты карточки; context menu использует `DocumentActionConfig`, metadata capabilities и состояние документа. API paths строятся из routePrefix. Explicit `relatedConfigs` необязателен для обычного document routing: fallback берёт регистрацию из metadata. `createBasedOn` задаётся отдельно при наличии такого сценария.
++HoverCard показывает реквизиты карточки; context menu использует `DocumentActionConfig`, metadata capabilities и состояние документа. API paths строятся из routePrefix. Сводные метаданные определяют маршруты и возможности типов. Команды `createBasedOn` загружаются из полных метаданных каждого типа источника через общий кеш. В меню узлов и строк показываются цели с доступной опцией и правом создания.
+ 
+ Команды Post/Unpost/Deletion mark доступны только когда их допускают capability и состояние. Backend остаётся окончательной границей прав и lifecycle; наличие связанного узла не разрешает провести системный факт.
+ 
+diff --git a/docs/systems/settings-system.md b/docs/systems/settings-system.md
+index 13200806..783959eb 100644
+--- a/docs/systems/settings-system.md
++++ b/docs/systems/settings-system.md
+@@ -34,6 +34,14 @@
+ 
+ Preferences имеют собственный API и модель; раскладка dashboard хранится в `sys_user_preferences.dashboard_layout`. Wallet pool — отдельная pseudo-section настроек со специализированным API.
+ 
++## Функциональные опции
++
++В группе «Общие» администратор видит «Функциональные опции», если `GET /api/v1/options` вернул опции. При ошибке раздел предлагает повторить загрузку. Успешный пустой ответ скрывает раздел. Адрес `/settings?section=functional-options` выбирает его после загрузки. На узком экране он также доступен через селектор разделов.
++
++Опции сгруппированы по слоям «Конфигурация» и «Отраслевое решение» с сохранением порядка объявления внутри слоя. Строка показывает прямые зависимости. Включение доступно после включения всех зависимостей. Выключение доступно после выключения действующих прямых зависимых опций.
++
++Переключатели блокируются на время одного запроса, включая подтверждение действия. После ответа серверный список обновляет настройки, навигацию и формы. При ответе 422 сообщение сервера появляется в уведомлении, а список перечитывается для актуализации блокировок.
++
+ ## Файловая карта
+ 
+ ```path
+@@ -42,6 +50,8 @@ internal/infrastructure/http/v1/handlers/settings.go
+ internal/infrastructure/storage/postgres/settings_repo.go
+ frontend/lib/settings-registry.ts
+ frontend/components/settings/settings-section-renderer.tsx
++frontend/components/settings/functional-options-section.tsx
++frontend/stores/useOptionsStore.ts
+ internal/domain/settings/period_lock.go
+ db/migrations/00004_platform.sql
+ db/migrations/00006_period_lock.sql
+diff --git a/frontend/app/(main)/catalogs/[routePrefix]/[id]/page.tsx b/frontend/app/(main)/catalogs/[routePrefix]/[id]/page.tsx
+index 24c1f279..b238b81c 100644
+--- a/frontend/app/(main)/catalogs/[routePrefix]/[id]/page.tsx
++++ b/frontend/app/(main)/catalogs/[routePrefix]/[id]/page.tsx
+@@ -17,6 +17,8 @@ import { notFound } from "next/navigation"
+ import { entityRegistry } from "@/lib/entity-registry"
+ import { registerFromMetadata } from "@/lib/entity-registry-defaults"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
++import { MetadataLoadError } from "@/components/shared/load-error"
++import { OptionCreateGate } from "@/components/shared/option-create-gate"
+ import AutoForm from "@/components/shared/auto-form"
+ 
+ // Auto-discover entities from backend metadata
+@@ -38,59 +40,47 @@ export default function CatalogCatchAllFormPage({ params }: PageProps) {
+     const getEntityByRoute = useMetadataStore((s) => s.getEntityByRoute)
+     const metadataLoaded = useMetadataStore((s) => s.loaded)
+     const metadataLoading = useMetadataStore((s) => s.loading)
++    const metadataFailed = useMetadataStore((s) => s.loadFailed)
+     const fetchMetadata = useMetadataStore((s) => s.fetch)
+ 
+     useEffect(() => {
+-        if (!metadataLoaded && !metadataLoading) {
++        if (!metadataLoaded && !metadataLoading && !metadataFailed) {
+             fetchMetadata()
+         }
+-    }, [metadataLoaded, metadataLoading, fetchMetadata])
++    }, [metadataLoaded, metadataLoading, metadataFailed, fetchMetadata])
+ 
+     if (metadataLoaded) {
+         registerFromMetadata()
+     }
+ 
+-    // Check UIRegistry for custom form component
+     const registration = entityRegistry.getByRoute(routePrefix)
+-
+-    if (registration?.formComponent) {
+-        const CustomForm = registration.formComponent
+-        return (
+-            <Suspense fallback={<LoadingFallback />}>
+-                <CustomForm
+-                    id={id === "new" ? undefined : id}
+-                    entityName={registration.entityName}
+-                />
+-            </Suspense>
+-        )
+-    }
+-
+     const entity = getEntityByRoute(routePrefix)
+ 
+-    if (!metadataLoaded && !registration && !entity) {
+-        return <LoadingFallback />
+-    }
+-
+-    // 404 if routePrefix is not registered in either registry or metadata
+     if (!registration && !entity) {
+-        notFound()
++        if (metadataFailed) return <MetadataLoadError />
++        if (metadataLoaded) notFound()
++        if (id !== "new") return <LoadingFallback />
+     }
+ 
+-    const entityName = registration?.entityName ?? entity?.key ?? routePrefix
+-    const canonicalPrefix = entity?.routePrefix ?? registration?.routePrefix ?? routePrefix
+-    // A configuration adds panels under the form of an existing record.
++    const CustomForm = registration?.formComponent
+     const DetailContent = registration?.detailContent
++    const existingId = id === "new" ? undefined : id
++    const form = CustomForm ? (
++        <CustomForm id={existingId} entityName={registration.entityName} />
++    ) : (
++        <AutoForm
++            entityName={registration?.entityName ?? entity?.key ?? routePrefix}
++            entityType="catalog"
++            routePrefix={entity?.routePrefix ?? registration?.routePrefix ?? routePrefix}
++            id={existingId}
++            appendContent={DetailContent && existingId ? <DetailContent id={existingId} /> : undefined}
++            renderField={registration?.renderField}
++        />
++    )
+ 
+     return (
+         <Suspense fallback={<LoadingFallback />}>
+-            <AutoForm
+-                entityName={entityName}
+-                entityType="catalog"
+-                routePrefix={canonicalPrefix}
+-                id={id === "new" ? undefined : id}
+-                appendContent={DetailContent && id !== "new" ? <DetailContent id={id} /> : undefined}
+-                renderField={registration?.renderField}
+-            />
++            {existingId ? form : <OptionCreateGate entity={routePrefix}>{form}</OptionCreateGate>}
+         </Suspense>
+     )
+ }
+diff --git a/frontend/app/(main)/catalogs/[routePrefix]/page.tsx b/frontend/app/(main)/catalogs/[routePrefix]/page.tsx
+index 19a8c654..f4cdf1fd 100644
+--- a/frontend/app/(main)/catalogs/[routePrefix]/page.tsx
++++ b/frontend/app/(main)/catalogs/[routePrefix]/page.tsx
+@@ -17,6 +17,7 @@ import { Suspense, use, useEffect } from "react"
+ import { notFound } from "next/navigation"
+ import { entityRegistry } from "@/lib/entity-registry"
+ import { registerFromMetadata } from "@/lib/entity-registry-defaults"
++import { MetadataLoadError } from "@/components/shared/load-error"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
+ import { DataTableSkeleton } from "@/components/shared/data-table-skeleton"
+ import AutoList from "@/components/shared/auto-list"
+@@ -39,13 +40,14 @@ export default function CatalogCatchAllPage({ params }: PageProps) {
+     const getEntityByRoute = useMetadataStore((s) => s.getEntityByRoute)
+     const metadataLoaded = useMetadataStore((s) => s.loaded)
+     const metadataLoading = useMetadataStore((s) => s.loading)
++    const metadataFailed = useMetadataStore((s) => s.loadFailed)
+     const fetchMetadata = useMetadataStore((s) => s.fetch)
+ 
+     useEffect(() => {
+-        if (!metadataLoaded && !metadataLoading) {
++        if (!metadataLoaded && !metadataLoading && !metadataFailed) {
+             fetchMetadata()
+         }
+-    }, [metadataLoaded, metadataLoading, fetchMetadata])
++    }, [metadataLoaded, metadataLoading, metadataFailed, fetchMetadata])
+ 
+     if (metadataLoaded) {
+         registerFromMetadata()
+@@ -65,13 +67,10 @@ export default function CatalogCatchAllPage({ params }: PageProps) {
+ 
+     const entity = getEntityByRoute(routePrefix)
+ 
+-    if (!metadataLoaded && !registration && !entity) {
+-        return <LoadingFallback />
+-    }
+-
+-    // 404 if routePrefix is not registered in either registry or metadata
+     if (!registration && !entity) {
+-        notFound()
++        if (metadataFailed) return <MetadataLoadError />
++        if (metadataLoaded) notFound()
++        return <LoadingFallback />
+     }
+ 
+     const entityName = registration?.entityName ?? entity?.key ?? routePrefix
+diff --git a/frontend/app/(main)/catalogs/counterparties/new/page.tsx b/frontend/app/(main)/catalogs/counterparties/new/page.tsx
+index e054cfc2..3a58dbfa 100644
+--- a/frontend/app/(main)/catalogs/counterparties/new/page.tsx
++++ b/frontend/app/(main)/catalogs/counterparties/new/page.tsx
+@@ -1,6 +1,7 @@
+ "use client"
+ 
+ import { useRouter } from "next/navigation"
++import { OptionCreateGate } from "@/components/shared/option-create-gate"
+ import { FormToolbar } from "@/components/shared/form-toolbar"
+ import { CounterpartyForm } from "@/components/catalogs/counterparty-form"
+ import { useCatalogForm } from "@/hooks/useCatalogForm"
+@@ -11,6 +12,10 @@ import { INITIAL_COUNTERPARTY_STATE, counterpartyFieldRules, mapCounterpartyToCr
+ const formKey = createFormDraftKey<typeof INITIAL_COUNTERPARTY_STATE>("frontend/app/(main)/catalogs/counterparties/new/page.tsx")
+ 
+ export default function NewCounterpartyPage() {
++  return <OptionCreateGate entity="counterparty"><NewCounterpartyForm /></OptionCreateGate>
++}
++
++function NewCounterpartyForm() {
+   const router = useRouter()
+   const { f, update, handleChange, handleSave, saving, error, fieldErrors, fieldProps, entityLabel } = useCatalogForm({
+     draftKey: formKey,
+diff --git a/frontend/app/(main)/catalogs/organizations/new/page.tsx b/frontend/app/(main)/catalogs/organizations/new/page.tsx
+index 46aa7f82..65b069df 100644
+--- a/frontend/app/(main)/catalogs/organizations/new/page.tsx
++++ b/frontend/app/(main)/catalogs/organizations/new/page.tsx
+@@ -2,6 +2,7 @@
+ 
+ import { useState } from "react"
+ import { useRouter, usePathname } from "next/navigation"
++import { OptionCreateGate } from "@/components/shared/option-create-gate"
+ import { FormToolbar } from "@/components/shared/form-toolbar"
+ import { ScrollArea } from "@/components/ui/scroll-area"
+ import { useTabDirty } from "@/hooks/useTabDirty"
+@@ -18,6 +19,10 @@ const formKey = createFormDraftKey<OrganizationFormState>("frontend/app/(main)/c
+ 
+ 
+ export default function NewOrganizationPage() {
++  return <OptionCreateGate entity="organization"><NewOrganizationForm /></OptionCreateGate>
++}
++
++function NewOrganizationForm() {
+   const router = useRouter()
+   const pathname = usePathname()
+   const { markDirty, markClean } = useTabDirty()
+diff --git a/frontend/app/(main)/documents/[routePrefix]/[id]/page.tsx b/frontend/app/(main)/documents/[routePrefix]/[id]/page.tsx
+index b7660f62..3038478a 100644
+--- a/frontend/app/(main)/documents/[routePrefix]/[id]/page.tsx
++++ b/frontend/app/(main)/documents/[routePrefix]/[id]/page.tsx
+@@ -17,6 +17,8 @@ import { notFound } from "next/navigation"
+ import { entityRegistry } from "@/lib/entity-registry"
+ import { registerFromMetadata } from "@/lib/entity-registry-defaults"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
++import { MetadataLoadError } from "@/components/shared/load-error"
++import { OptionCreateGate } from "@/components/shared/option-create-gate"
+ import AutoForm from "@/components/shared/auto-form"
+ 
+ // Auto-discover entities from backend metadata
+@@ -38,59 +40,47 @@ export default function DocumentCatchAllFormPage({ params }: PageProps) {
+     const getEntityByRoute = useMetadataStore((s) => s.getEntityByRoute)
+     const metadataLoaded = useMetadataStore((s) => s.loaded)
+     const metadataLoading = useMetadataStore((s) => s.loading)
++    const metadataFailed = useMetadataStore((s) => s.loadFailed)
+     const fetchMetadata = useMetadataStore((s) => s.fetch)
+ 
+     useEffect(() => {
+-        if (!metadataLoaded && !metadataLoading) {
++        if (!metadataLoaded && !metadataLoading && !metadataFailed) {
+             fetchMetadata()
+         }
+-    }, [metadataLoaded, metadataLoading, fetchMetadata])
++    }, [metadataLoaded, metadataLoading, metadataFailed, fetchMetadata])
+ 
+     if (metadataLoaded) {
+         registerFromMetadata()
+     }
+ 
+-    // Check UIRegistry for custom form component
+     const registration = entityRegistry.getByRoute(routePrefix)
+-
+-    if (registration?.formComponent) {
+-        const CustomForm = registration.formComponent
+-        return (
+-            <Suspense fallback={<LoadingFallback />}>
+-                <CustomForm
+-                    id={id === "new" ? undefined : id}
+-                    entityName={registration.entityName}
+-                />
+-            </Suspense>
+-        )
+-    }
+-
+     const entity = getEntityByRoute(routePrefix)
+ 
+-    if (!metadataLoaded && !registration && !entity) {
+-        return <LoadingFallback />
+-    }
+-
+-    // 404 if routePrefix is not registered in either registry or metadata
+     if (!registration && !entity) {
+-        notFound()
++        if (metadataFailed) return <MetadataLoadError />
++        if (metadataLoaded) notFound()
++        if (id !== "new") return <LoadingFallback />
+     }
+ 
+-    const entityName = registration?.entityName ?? entity?.key ?? routePrefix
+-    const canonicalPrefix = entity?.routePrefix ?? registration?.routePrefix ?? routePrefix
+-    // A configuration adds panels under the form of an existing record.
++    const CustomForm = registration?.formComponent
+     const DetailContent = registration?.detailContent
++    const existingId = id === "new" ? undefined : id
++    const form = CustomForm ? (
++        <CustomForm id={existingId} entityName={registration.entityName} />
++    ) : (
++        <AutoForm
++            entityName={registration?.entityName ?? entity?.key ?? routePrefix}
++            entityType="document"
++            routePrefix={entity?.routePrefix ?? registration?.routePrefix ?? routePrefix}
++            id={existingId}
++            appendContent={DetailContent && existingId ? <DetailContent id={existingId} /> : undefined}
++            renderField={registration?.renderField}
++        />
++    )
+ 
+     return (
+         <Suspense fallback={<LoadingFallback />}>
+-            <AutoForm
+-                entityName={entityName}
+-                entityType="document"
+-                routePrefix={canonicalPrefix}
+-                id={id === "new" ? undefined : id}
+-                appendContent={DetailContent && id !== "new" ? <DetailContent id={id} /> : undefined}
+-                renderField={registration?.renderField}
+-            />
++            {existingId ? form : <OptionCreateGate entity={routePrefix}>{form}</OptionCreateGate>}
+         </Suspense>
+     )
+ }
+diff --git a/frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx b/frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx
+index 089365d8..fad722e0 100644
+--- a/frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx
++++ b/frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx
+@@ -41,6 +41,7 @@ export default function DocumentCatchAllRelatedRoute() {
+             backHref={buildEntityUrlByRoute(canonicalPrefix, "document", id)}
+             entityTypeLabel={entity.presentation.singular}
+             fetcher={fetchRelated}
++            sourceEntityKey={entity.key}
+             documentConfig={{
+                 apiBasePath: basePath,
+                 routePrefix: canonicalPrefix,
+diff --git a/frontend/app/(main)/documents/[routePrefix]/page.tsx b/frontend/app/(main)/documents/[routePrefix]/page.tsx
+index f62d5019..ef6f8d17 100644
+--- a/frontend/app/(main)/documents/[routePrefix]/page.tsx
++++ b/frontend/app/(main)/documents/[routePrefix]/page.tsx
+@@ -14,6 +14,7 @@ import { Suspense, use, useEffect } from "react"
+ import { notFound } from "next/navigation"
+ import { entityRegistry } from "@/lib/entity-registry"
+ import { registerFromMetadata } from "@/lib/entity-registry-defaults"
++import { MetadataLoadError } from "@/components/shared/load-error"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
+ import { DataTableSkeleton } from "@/components/shared/data-table-skeleton"
+ import AutoList from "@/components/shared/auto-list"
+@@ -36,13 +37,14 @@ export default function DocumentCatchAllPage({ params }: PageProps) {
+     const getEntityByRoute = useMetadataStore((s) => s.getEntityByRoute)
+     const metadataLoaded = useMetadataStore((s) => s.loaded)
+     const metadataLoading = useMetadataStore((s) => s.loading)
++    const metadataFailed = useMetadataStore((s) => s.loadFailed)
+     const fetchMetadata = useMetadataStore((s) => s.fetch)
+ 
+     useEffect(() => {
+-        if (!metadataLoaded && !metadataLoading) {
++        if (!metadataLoaded && !metadataLoading && !metadataFailed) {
+             fetchMetadata()
+         }
+-    }, [metadataLoaded, metadataLoading, fetchMetadata])
++    }, [metadataLoaded, metadataLoading, metadataFailed, fetchMetadata])
+ 
+     if (metadataLoaded) {
+         registerFromMetadata()
+@@ -62,13 +64,10 @@ export default function DocumentCatchAllPage({ params }: PageProps) {
+ 
+     const entity = getEntityByRoute(routePrefix)
+ 
+-    if (!metadataLoaded && !registration && !entity) {
+-        return <LoadingFallback />
+-    }
+-
+-    // 404 if routePrefix is not registered in either registry or metadata
+     if (!registration && !entity) {
+-        notFound()
++        if (metadataFailed) return <MetadataLoadError />
++        if (metadataLoaded) notFound()
++        return <LoadingFallback />
+     }
+ 
+     const entityName = registration?.entityName ?? entity?.key ?? routePrefix
+diff --git a/frontend/app/(main)/settings/page.tsx b/frontend/app/(main)/settings/page.tsx
+index 5f82105c..6e0baa01 100644
+--- a/frontend/app/(main)/settings/page.tsx
++++ b/frontend/app/(main)/settings/page.tsx
+@@ -1,9 +1,13 @@
+ "use client"
+ 
+-import { useEffect } from "react"
+-import { ChevronRight } from "lucide-react"
++import { Suspense, useEffect } from "react"
++import { useRouter, useSearchParams } from "next/navigation"
++import { ChevronRight, SlidersHorizontal } from "lucide-react"
+ import type { LucideIcon } from "lucide-react"
+ import { cn } from "@/lib/utils"
++import { FunctionalOptionsSection } from "@/components/settings/functional-options-section"
++import { functionalOptionsSection } from "@/components/shared/option-create-gate"
++import { useOptionsStore } from "@/stores/useOptionsStore"
+ import { ScrollArea } from "@/components/ui/scroll-area"
+ import { useSettingsStore } from "@/stores/useSettingsStore"
+ import type { SettingsSection } from "@/stores/useSettingsStore"
+@@ -27,6 +31,13 @@ type ActiveSection = SettingsSection | (string & {})
+ 
+ const DEFAULT_SECTION = "performance"
+ 
++const optionsPage = {
++  id: functionalOptionsSection,
++  icon: SlidersHorizontal,
++  title: "Функциональные опции",
++  description: "Доступность функций",
++}
++
+ const generalSections = settingsSections.filter((s) => s.category === "general")
+ const moduleSections = settingsSections.filter((s) => s.category === "module")
+ 
+@@ -38,8 +49,27 @@ function settingsPageGroups() {
+ }
+ 
+ function SettingsPageContent() {
+-  const [activeSection, setActiveSection] =
++  const [rememberedSection, setRememberedSection] =
+     useTabState(tabStateKeys["activeSection"], DEFAULT_SECTION)
++  const router = useRouter()
++  const searchParams = useSearchParams()
++  const requestedSection = searchParams.get("section")
++  const status = useOptionsStore((s) => s.status)
++  const showOptions = useOptionsStore((s) => s.status === "error" || (s.status === "loaded" && s.options.length > 0))
++
++  const sections = showOptions ? [...generalSections, optionsPage] : generalSections
++  const activeSection = showOptions && requestedSection === optionsPage.id ? optionsPage.id : rememberedSection
++  const activeOptions = showOptions && activeSection === optionsPage.id
++
++  const setActiveSection = (section: ActiveSection) => {
++    setRememberedSection(section)
++    const query = new URLSearchParams(searchParams)
++    if (section === optionsPage.id) query.set("section", section)
++    else query.delete("section")
++    if (query.toString() !== searchParams.toString()) {
++      router.replace(query.size ? `/settings?${query}` : "/settings")
++    }
++  }
+ 
+   const fetchSettings = useSettingsStore((s) => s.fetchSettings)
+ 
+@@ -52,10 +82,12 @@ function SettingsPageContent() {
+   const activePage = getSettingsPages().find((p) => p.id === activeSection)
+   // A remembered section that no longer exists (the former profile among
+   // them) opens the first one.
+-  const sectionExists = !!activeDef || !!activePage
++  const sectionExists = !!activeDef || !!activePage || activeOptions
++  const awaitingOptions = (status === "idle" || status === "loading")
++    && (requestedSection === optionsPage.id || rememberedSection === optionsPage.id)
+   useEffect(() => {
+-    if (!sectionExists) setActiveSection(DEFAULT_SECTION)
+-  }, [sectionExists, setActiveSection])
++    if (!sectionExists && !awaitingOptions) setRememberedSection(DEFAULT_SECTION)
++  }, [sectionExists, awaitingOptions, setRememberedSection])
+ 
+   return (
+     <div className="flex h-full flex-col md:flex-row">
+@@ -70,7 +102,7 @@ function SettingsPageContent() {
+ 
+         {/* General sections */}
+         <nav aria-label="Общие настройки" className="flex flex-col gap-0.5 px-2">
+-          {generalSections.map((section) => (
++          {sections.map((section) => (
+             <SidebarItem
+               key={section.id}
+               section={section}
+@@ -126,12 +158,13 @@ function SettingsPageContent() {
+       {/* Mobile section selector */}
+       <div className="block w-full border-b bg-muted/30 px-4 py-2 md:hidden">
+         <select
++          aria-label="Раздел настроек"
+           value={sectionExists ? activeSection : DEFAULT_SECTION}
+           onChange={(e) => setActiveSection(e.target.value as ActiveSection)}
+           className="w-full rounded-md border bg-workspace-surface px-3 py-2 text-sm"
+         >
+           <optgroup label="Общие">
+-            {generalSections.map((s) => (
++            {sections.map((s) => (
+               <option key={s.id} value={s.id}>{s.title}</option>
+             ))}
+           </optgroup>
+@@ -155,7 +188,12 @@ function SettingsPageContent() {
+       {/* Right content area */}
+       <ScrollArea data-material="workspace" className="min-h-0 w-full flex-1">
+         <div className="mx-auto max-w-4xl px-6 py-6">
+-          {activePage ? (
++          {activeOptions ? (
++            <>
++              <h2 className="mb-6 text-lg font-semibold text-foreground">{optionsPage.title}</h2>
++              <FunctionalOptionsSection />
++            </>
++          ) : activePage ? (
+             <>
+               <div className="mb-6">
+                 <h2 className="text-lg font-semibold text-foreground">{activePage.title}</h2>
+@@ -185,7 +223,9 @@ function SettingsPageContent() {
+ export default function SettingsPage() {
+   return (
+     <PermissionGate permission={SYSTEM_ADMIN} subject="системным настройкам">
+-      <SettingsPageContent />
++      <Suspense>
++        <SettingsPageContent />
++      </Suspense>
+     </PermissionGate>
+   )
+ }
+diff --git a/frontend/components/layout/app-shell.tsx b/frontend/components/layout/app-shell.tsx
+index fa0d55ec..1bb82fa8 100644
+--- a/frontend/components/layout/app-shell.tsx
++++ b/frontend/components/layout/app-shell.tsx
+@@ -3,6 +3,7 @@
+ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
+ import { useShortcut } from "@/hooks/useShortcut"
+ import { resolveTitleFromUrl } from "@/lib/tab-utils"
++import { useOptionsStore } from "@/stores/useOptionsStore"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
+ import { useTabsStore } from "@/stores/useTabsStore"
+ import dynamic from "next/dynamic"
+@@ -68,7 +69,11 @@ function RouteSync() {
+ 
+ export function AppShell({ children }: { children: React.ReactNode }) {
+   const fetchMeta = useMetadataStore((s) => s.fetch)
+-  useEffect(() => { fetchMeta() }, [fetchMeta])
++  const fetchOptions = useOptionsStore((s) => s.fetch)
++  useEffect(() => {
++    void fetchMeta()
++    void fetchOptions()
++  }, [fetchMeta, fetchOptions])
+ 
+   // Rehydrate persisted tabs (must happen client-side to avoid hydration mismatch)
+   useEffect(() => { useTabsStore.persist.rehydrate() }, [])
+diff --git a/frontend/components/layout/app-sidebar.tsx b/frontend/components/layout/app-sidebar.tsx
+index 4a1b09a1..f1eb4928 100644
+--- a/frontend/components/layout/app-sidebar.tsx
++++ b/frontend/components/layout/app-sidebar.tsx
+@@ -1,6 +1,7 @@
+ // frontend/components/layout/app-sidebar.tsx
+ "use client"
+ 
++import { useShallow } from "zustand/react/shallow"
+ import type { LucideIcon } from "lucide-react"
+ import {
+   Bell,
+@@ -52,10 +53,11 @@ import {
+ import { usePermissions } from "@/hooks/use-permissions"
+ import { api } from "@/lib/api"
+ import { buildEntityUrlByRoute } from "@/lib/entity-url"
+-import { allowed, entityReadPermission } from "@/lib/navigation-access"
++import { allowed, entityEntryRoute, entityReadPermission } from "@/lib/navigation-access"
+ import { useAuthStore } from "@/stores/useAuthStore"
++import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
++import { useOptionAccess } from "@/stores/useOptionsStore"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
+-import type { EntityMeta } from "@/types/metadata"
+ import { useNotificationStore } from "@/stores/useNotificationStore"
+ import { useTabsStore } from "@/stores/useTabsStore"
+ import {
+@@ -92,11 +94,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+   const navBottom = navigation.systemLinks.filter((item) => !item.permission || permissions.has(item.permission))
+   const user = useAuthStore((s) => s.user)
+   const logout = useAuthStore((s) => s.logout)
+-  const entities = useMetadataStore((s) => s.entities)
+-  const entitiesByKey = useMetadataStore((s) => s.byKey)
+-  const metaLoaded = useMetadataStore((s) => s.loaded)
++  const metadata = useMetadataStore(useShallow((state) => ({ entities: state.entities, byKey: state.byKey, byRoute: state.byRoute, loaded: state.loaded })))
++  const { entities, byKey: entitiesByKey } = metadata
++  const options = useOptionAccess()
+   const [prefsOpen, setPrefsOpen] = useState(false)
+-  const [activeSection, setActiveSection] = useState<ResolvedNavSection | null>(null)
++  const [activeSectionTitle, setActiveSectionTitle] = useState<string | null>(null)
+   const { isMobile, setOpenMobile } = useSidebar()
+   const unreadCount = useNotificationStore((s) => s.unreadCount)
+   const setPanelOpen = useNotificationStore((s) => s.setPanelOpen)
+@@ -112,17 +114,18 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+         groups: section.groups
+           .map((group) => {
+             const resolvedItems = group.items.flatMap((item) => {
++              const entity = entitiesByKey[item.entityKey]
++              const entry = item.url && entityEntryRoute(item.url)
++              if ((entity || entry) && !optionAllowsEntry(entityOptionState(
++                entity?.key ?? (entry || item.entityKey), metadata, options,
++              ))) return []
++              if (!allowed(item.permission ?? entityReadPermission(entity), permissions.has)) return []
+               if (item.url) {
+-                if (!allowed(item.permission, permissions.has)) return []
+                 return [{ title: item.fallback, url: item.url, description: item.description, icon: getEntityIcon(item.entityKey) }]
+               }
+-              const entity: EntityMeta | undefined = entitiesByKey[item.entityKey]
+-              if (!allowed(item.permission ?? entityReadPermission(entity), permissions.has)) return []
+-              const title = entity?.presentation.plural ?? item.fallback
+-              const routePrefix = entity?.routePrefix ?? item.entityKey
+-              const entityType = entity?.type ?? "catalog"
+-              if (entityType === "register") return []
+-              const url = buildEntityUrlByRoute(routePrefix, entityType)
++              if (!entity || entity.type === "register") return []
++              const title = entity.presentation.plural
++              const url = buildEntityUrlByRoute(entity.routePrefix ?? entity.key, entity.type)
+               return [{ title, url, description: item.description, icon: getEntityIcon(item.entityKey) }]
+             })
+             return { label: group.label, items: resolvedItems }
+@@ -130,14 +133,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+           .filter((group) => group.items.length > 0),
+       }))
+       .filter((section) => section.groups.length > 0)
+-  }, [navigation, entitiesByKey, permissions])
++  }, [navigation, entitiesByKey, metadata, options, permissions])
++  const activeSection = resolvedSections.find((section) => section.title === activeSectionTitle) ?? null
+ 
+   // ── Dynamic extension items from metadata ─────────────────────────────
+   // Entities not covered by the registered navigation appear here
+   // automatically, for users with their read permission.
+   const extensionItems = useMemo(() => {
+-    if (!metaLoaded) return []
+-
+     // Collect all entity keys already in the registered navigation
+     const coveredKeys = new Set<string>()
+     for (const section of navigation.sections) {
+@@ -149,7 +151,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+     }
+ 
+     return entities
+-      .filter((e) => !coveredKeys.has(e.key) && allowed(entityReadPermission(e), permissions.has))
++      .filter((e) => !coveredKeys.has(e.key) && allowed(entityReadPermission(e), permissions.has)
++        && optionAllowsEntry(entityOptionState(e.key, metadata, options)))
+       .flatMap((e) => {
+         if (e.type !== "catalog" && e.type !== "document") return []
+         const prefix = e.routePrefix ?? e.key
+@@ -157,7 +160,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+         const url = buildEntityUrlByRoute(prefix, e.type)
+         return [{ title, url }]
+       })
+-  }, [navigation, metaLoaded, entities, permissions])
++  }, [navigation, entities, metadata, options, permissions])
+ 
+   const isActive = (url: string) =>
+     url === "/" ? pathname === "/" : pathname.startsWith(url)
+@@ -224,7 +227,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+           </SidebarMenu>
+         </SidebarHeader>
+ 
+-        <MobileSectionDrill currentPath={pathname} onItemClick={handleNavClick}>{(openSection) => (
++        <MobileSectionDrill sections={resolvedSections} currentPath={pathname} onItemClick={handleNavClick}>{(openSection) => (
+         <SidebarContent>
+ 
+           {/* ── Top flat items (Главное) ── */}
+@@ -258,9 +261,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+                       isActive={isSectionActive(section) || activeSection?.title === section.title}
+                       onClick={() =>
+                         isMobile
+-                          ? openSection(section)
+-                          : setActiveSection((prev) =>
+-                            prev?.title === section.title ? null : section
++                          ? openSection(section.title)
++                          : setActiveSectionTitle((prev) =>
++                            prev === section.title ? null : section.title
+                           )
+                       }
+                     >
+@@ -411,7 +414,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+       <SectionPanel
+         section={activeSection}
+         open={!!activeSection && !isMobile}
+-        onClose={() => setActiveSection(null)}
++        onClose={() => setActiveSectionTitle(null)}
+         onItemClick={handleNavClick}
+         currentPath={pathname}
+       />
+diff --git a/frontend/components/layout/command-palette.tsx b/frontend/components/layout/command-palette.tsx
+index 60e1bd49..59886405 100644
+--- a/frontend/components/layout/command-palette.tsx
++++ b/frontend/components/layout/command-palette.tsx
+@@ -16,6 +16,7 @@
+  * Mounted once in AppShell — available from any screen.
+  */
+ 
++import { useShallow } from "zustand/react/shallow"
+ import { usePermissions } from "@/hooks/use-permissions"
+ import { allowed, withEntityPermissions } from "@/lib/navigation-access"
+ import {
+@@ -56,8 +57,7 @@ import {
+ } from "@/lib/command-intent"
+ import {
+   COMMAND_SECTION_LABELS,
+-  getDynamicNavItems,
+-  getStaticNavItems,
++  getCommandNavItems,
+   type CommandNavItem,
+ } from "@/lib/command-nav-items"
+ import { getEntityIcon } from "@/lib/entity-icon"
+@@ -66,6 +66,8 @@ import { resolveTitleFromUrl } from "@/lib/tab-utils"
+ import { cn } from "@/lib/utils"
+ import { useCommandPaletteStore } from "@/stores/useCommandPaletteStore"
+ import { useFavoritesStore } from "@/stores/useFavoritesStore"
++import { withEntityOptions } from "@/lib/option-access"
++import { useOptionAccess } from "@/stores/useOptionsStore"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
+ import { useRecentStore } from "@/stores/useRecentStore"
+ import { useTabsStore } from "@/stores/useTabsStore"
+@@ -156,7 +158,15 @@ export function CommandPalette() {
+ 
+   const contextActions = useCommandPaletteStore.getState().getAllActions()
+   const favoriteItems = useFavoritesStore((s) => s.items)
+-  const recentItems = useRecentStore((s) => s.items)
++  const recent = useRecentStore((s) => s.items)
++  const metadata = useMetadataStore(useShallow((state) => ({ entities: state.entities, byKey: state.byKey, byRoute: state.byRoute, loaded: state.loaded })))
++  const options = useOptionAccess()
++  const permissions = usePermissions()
++  const recentItems = React.useMemo(() => withEntityOptions(
++    withEntityPermissions(recent, metadata.entities).filter((item) => allowed(item.permission, permissions.has)),
++    metadata,
++    options,
++  ), [recent, metadata, options, permissions])
+ 
+   // ── Search input state (controlled) ─────────────────────────────────
+ 
+@@ -274,12 +284,10 @@ export function CommandPalette() {
+   }, [calcResult, setOpen])
+ 
+   // Build nav items (memoized since metadata rarely changes)
+-  const permissions = usePermissions()
+-  const navEntities = useMetadataStore((s) => s.entities)
+   const navItems = React.useMemo<CommandNavItem[]>(() => {
+-    return withEntityPermissions([...getStaticNavItems(), ...getDynamicNavItems(navEntities)], navEntities)
++    return getCommandNavItems(metadata, options)
+       .filter(item => allowed(item.permission, permissions.has))
+-  }, [navEntities, permissions])
++  }, [metadata, options, permissions])
+   // Recalculate when palette opens (metadata might have loaded since last open)
+ 
+   // ── Navigation handler ──────────────────────────────────────────────
+diff --git a/frontend/components/layout/section-panel.tsx b/frontend/components/layout/section-panel.tsx
+index 5f27016d..feaf5bc1 100644
+--- a/frontend/components/layout/section-panel.tsx
++++ b/frontend/components/layout/section-panel.tsx
+@@ -216,20 +216,22 @@ export function SectionPanel({
+  * The state lives in this component: the drawer unmounts its content when it closes,
+  * so the next time it opens on the main menu.
+  */
+-export function MobileSectionDrill({ children, currentPath, onItemClick }: {
+-  children: (openSection: (section: ResolvedNavSection) => void) => ReactNode
++export function MobileSectionDrill({ children, currentPath, onItemClick, sections }: {
++  children: (openSection: (title: string) => void) => ReactNode
++  sections: ResolvedNavSection[]
+   currentPath: string
+   onItemClick: ItemClick
+ }) {
+-  const [section, setSection] = useState<ResolvedNavSection | null>(null)
+-  if (!section) return <>{children(setSection)}</>
++  const [title, setTitle] = useState<string | null>(null)
++  const section = sections.find((item) => item.title === title)
++  if (!section) return <>{children(setTitle)}</>
+   const Icon = section.icon
+   return (
+     <SidebarContent className="gap-0">
+       <div className="flex items-center gap-1 px-2 pt-1">
+         <button
+           type="button"
+-          onClick={() => setSection(null)}
++          onClick={() => setTitle(null)}
+           className="-ml-1 flex min-h-11 items-center gap-1 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25"
+         >
+           <ChevronLeft className="size-4" />
+diff --git a/frontend/components/settings/functional-options-section.tsx b/frontend/components/settings/functional-options-section.tsx
+new file mode 100644
+index 00000000..c3f9cd6b
+--- /dev/null
++++ b/frontend/components/settings/functional-options-section.tsx
+@@ -0,0 +1,74 @@
++"use client"
++
++import { Loader2 } from "lucide-react"
++import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
++import { Switch } from "@/components/ui/switch"
++import { OptionsLoadError } from "@/components/shared/option-create-gate"
++import { cn } from "@/lib/utils"
++import { useOptionsStore } from "@/stores/useOptionsStore"
++
++const groups = [
++  { layer: "base", title: "Конфигурация" },
++  { layer: "addon", title: "Отраслевое решение" },
++]
++
++export function FunctionalOptionsSection() {
++  const status = useOptionsStore((s) => s.status)
++  const options = useOptionsStore((s) => s.options)
++  const byKey = useOptionsStore((s) => s.byKey)
++  const pendingKey = useOptionsStore((s) => s.pendingKey)
++  const setEnabled = useOptionsStore((s) => s.setEnabled)
++  if (status === "error") return <OptionsLoadError />
++
++  return (
++    <div className="flex flex-col gap-6">
++      {groups.map(({ layer, title }) => {
++        const items = options.filter((option) => option.layer === layer)
++        if (items.length === 0) return null
++        return (
++          <FieldSet key={layer}>
++            <FieldLegend>{title}</FieldLegend>
++            <FieldGroup className="gap-0 divide-y rounded-lg border">
++              {items.map((option) => {
++                const id = `functional-option-${option.key}`
++                const dependencies = option.dependsOn.map((key) => byKey.get(key)?.label ?? key)
++                const blocking = option.enabled
++                  ? options.find((other) => other.enabled && other.dependsOn.includes(option.key))?.label
++                  : option.dependsOn.find((key) => !byKey.get(key)?.enabled)
++                const hint = blocking && (option.enabled
++                  ? `Сначала выключите «${blocking}»`
++                  : `Сначала включите «${byKey.get(blocking)?.label ?? blocking}»`)
++                const disabled = pendingKey !== null || !!hint
++                const pending = pendingKey === option.key
++                return (
++                  <Field
++                    key={option.key}
++                    orientation="horizontal"
++                    data-disabled={disabled}
++                    className={cn("px-4 py-3", dependencies.length > 0 && "pl-8")}
++                  >
++                    <FieldContent>
++                      <FieldLabel htmlFor={id}>{option.label}</FieldLabel>
++                      {dependencies.length > 0 && <FieldDescription>Требует: {dependencies.join(", ")}</FieldDescription>}
++                      {hint && <FieldDescription id={`${id}-hint`}>{hint}</FieldDescription>}
++                    </FieldContent>
++                    {pending && <Loader2 role="status" aria-label="Сохранение" className="size-4 animate-spin" />}
++                    <Switch
++                      id={id}
++                      aria-label={option.label}
++                      aria-describedby={hint ? `${id}-hint` : undefined}
++                      aria-busy={pending}
++                      checked={option.enabled}
++                      disabled={disabled}
++                      onCheckedChange={(enabled) => void setEnabled(option.key, enabled)}
++                    />
++                  </Field>
++                )
++              })}
++            </FieldGroup>
++          </FieldSet>
++        )
++      })}
++    </div>
++  )
++}
+diff --git a/frontend/components/shared/auto-form.tsx b/frontend/components/shared/auto-form.tsx
+index 3a075224..a5a07a1c 100644
+--- a/frontend/components/shared/auto-form.tsx
++++ b/frontend/components/shared/auto-form.tsx
+@@ -50,6 +50,9 @@ import { ScrollArea } from "@/components/ui/scroll-area"
+ import { ReferenceField } from "@/components/shared/reference-field"
+ import { UserPicker } from "@/components/shared/user-picker"
+ import { DateTimePicker } from "@/components/ui/date-time-picker"
++import { usePermissions } from "@/hooks/use-permissions"
++import { availableBasisTargets } from "@/lib/option-access"
++import { useOptionAccess } from "@/stores/useOptionsStore"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
+ import { codePlaceholder } from "@/lib/catalog-code"
+ import { Save, ArrowLeft, ArrowRightLeft, ChevronRight, History, Network } from "lucide-react"
+@@ -383,6 +386,8 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+     const router = useRouter()
+     const pathname = usePathname()
+     const searchParams = useSearchParams()
++    const options = useOptionAccess()
++    const permissions = usePermissions()
+     const copyFromId = searchParams?.get("copyFrom")
+     // A document filled from another one (ввод на основании): the source's key and id.
+     const basisType = searchParams?.get("basisType")
+@@ -998,7 +1003,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
+ 
+     // «Создать на основании»: documents this one fills, opened as new forms.
+     const basedOnMenuItems = isDocument && !isNew && id
+-        ? (meta.createBasedOn ?? []).map((option) => ({
++        ? availableBasisTargets(meta.createBasedOn, options, permissions.has).map((option) => ({
+             label: `Создать на основании: ${option.label}`,
+             onClick: () => router.push(
+                 `${buildEntityUrlByRoute(option.routePrefix, "document", undefined, "new")}?basisType=${encodeURIComponent(meta.key)}&basisId=${encodeURIComponent(id)}`,
+diff --git a/frontend/components/shared/auto-list.tsx b/frontend/components/shared/auto-list.tsx
+index b46d9d58..0a67d4ba 100644
+--- a/frontend/components/shared/auto-list.tsx
++++ b/frontend/components/shared/auto-list.tsx
+@@ -265,7 +265,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
+             config={{
+                 rowsState,
+                 title,
+-                entityKey,
++                entityKey: entityMetaByKey?.key ?? entityMetaByRoute?.key ?? entityKey,
+                 createHref: canCreate ? buildEntityUrlByRoute(routePrefix, entityType, undefined, "new") : undefined,
+                 editHref: (item) => buildEntityUrlByRoute(routePrefix, entityType, item.id),
+                 columns,
+diff --git a/frontend/components/shared/catalog-import-dialog.tsx b/frontend/components/shared/catalog-import-dialog.tsx
+index 98af90dd..2b274e39 100644
+--- a/frontend/components/shared/catalog-import-dialog.tsx
++++ b/frontend/components/shared/catalog-import-dialog.tsx
+@@ -40,6 +40,7 @@ interface CatalogImportDialogProps {
+     title: string
+     /** Called after a load that stored items. */
+     onImported: () => void
++    disabledOptionLabel?: string
+ }
+ 
+ /** The file's content in base64, as the import routes take it. */
+@@ -61,11 +62,13 @@ function errorMessage(err: Error): string {
+     return err.message || "Не удалось обработать файл"
+ }
+ 
+-export function CatalogImportDialog({ open, onOpenChange, basePath, title, onImported }: CatalogImportDialogProps) {
++export function CatalogImportDialog({ open, onOpenChange, basePath, title, onImported, disabledOptionLabel }: CatalogImportDialogProps) {
+     const [file, setFile] = useState<{ name: string; content: string } | null>(null)
+     const [preview, setPreview] = useState<Preview | null>(null)
+     const [mapping, setMapping] = useState<Record<string, string>>({})
+     const [matchByCode, setMatchByCode] = useState(true)
++    const updateOnly = !!disabledOptionLabel
++    const effectiveMatchByCode = updateOnly || matchByCode
+     const [result, setResult] = useState<Result | null>(null)
+     const [busy, setBusy] = useState(false)
+ 
+@@ -108,7 +111,7 @@ export function CatalogImportDialog({ open, onOpenChange, basePath, title, onImp
+             const chosen = Object.fromEntries(Object.entries(mapping).filter(([, field]) => field))
+             const answer = await apiFetch<Result>(`${basePath}/import`, {
+                 method: "POST",
+-                body: JSON.stringify({ fileName: file.name, content: file.content, mapping: chosen, matchByCode, dryRun }),
++                body: JSON.stringify({ fileName: file.name, content: file.content, mapping: chosen, matchByCode: effectiveMatchByCode, dryRun }),
+             })
+             setResult(answer)
+             if (answer.applied) {
+@@ -189,19 +192,32 @@ export function CatalogImportDialog({ open, onOpenChange, basePath, title, onImp
+ 
+                     {preview && (
+                         <div className="flex items-center gap-2">
+-                            <Checkbox id="import-match-code" checked={matchByCode} onCheckedChange={(v) => setMatchByCode(v === true)} />
++                            <Checkbox
++                                id="import-match-code"
++                                checked={effectiveMatchByCode}
++                                disabled={updateOnly}
++                                aria-describedby={updateOnly ? "import-option-disabled" : undefined}
++                                onCheckedChange={(v) => setMatchByCode(v === true)}
++                            />
+                             <Label htmlFor="import-match-code" className="text-sm font-normal">
+                                 Обновлять элементы с тем же кодом
+                             </Label>
+                         </div>
+                     )}
+ 
++                    {updateOnly && (
++                        <p id="import-option-disabled" className="text-sm text-muted-foreground">
++                            Опция «{disabledOptionLabel}» выключена: загрузка только обновляет существующие объекты по коду
++                        </p>
++                    )}
++
+                     {result && (
+                         <div className="space-y-2 rounded-md border p-3 text-sm">
++                            {result.errors.length > 0 && <p>Файл не загружен</p>}
+                             <p>
+                                 {result.dryRun && result.errors.length === 0 ? "Проверка прошла: " : ""}
+                                 будет создано {result.created}, обновлено {result.updated}
+-                                {result.errors.length > 0 && `, строк с ошибками: ${result.errors.length} — файл не загружен`}
++                                {result.errors.length > 0 && `, строк с ошибками: ${result.errors.length}`}
+                             </p>
+                             {result.errors.length > 0 && (
+                                 <ScrollArea className="max-h-40">
+diff --git a/frontend/components/shared/catalog-list-page.tsx b/frontend/components/shared/catalog-list-page.tsx
+index bef0a1a3..c3615d4d 100644
+--- a/frontend/components/shared/catalog-list-page.tsx
++++ b/frontend/components/shared/catalog-list-page.tsx
+@@ -1,11 +1,17 @@
+ "use client"
+ 
++import { useShallow } from "zustand/react/shallow"
+ import React, { useMemo, useCallback, useRef, useState, useEffect } from "react"
+ import { useRouter } from "next/navigation"
+ import { Plus, Copy, Pencil, Trash2, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText } from "lucide-react"
+ import { Button } from "@/components/ui/button"
+ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+ import { cn } from "@/lib/utils"
++import { Alert, AlertDescription } from "@/components/ui/alert"
++import { usePermissions } from "@/hooks/use-permissions"
++import { allowed, entityCreatePermission, entityEntryRoute } from "@/lib/navigation-access"
++import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
++import { useOptionAccess } from "@/stores/useOptionsStore"
+ import { DataToolbar } from "@/components/shared/data-toolbar"
+ import { CatalogImportDialog } from "@/components/shared/catalog-import-dialog"
+ import { allowsDocumentBatchAction, hasDocumentCapability } from "@/lib/document-capabilities"
+@@ -180,7 +186,18 @@ export function CatalogListPage<T extends { id: string }>({
+     (key: keyof DocumentCapabilities) => hasDocumentCapability(documentCapabilities, key),
+     [documentCapabilities],
+   )
+-  const createHref = !isDocumentMode || hasDocCapability("create") ? config.createHref : undefined
++  const metadata = useMetadataStore(useShallow((state) => ({ byKey: state.byKey, byRoute: state.byRoute, loaded: state.loaded })))
++  const options = useOptionAccess()
++  const permissions = usePermissions()
++  const route = config.createHref && entityEntryRoute(config.createHref)
++  const entity = metadata.byKey[config.entityKey] ?? (route ? metadata.byRoute[route] : undefined)
++  const optionState = entityOptionState(entity?.key ?? config.entityKey, metadata, options)
++  const optionAllowed = !entity && !route ? true : optionAllowsEntry(optionState)
++  const canCreate = optionAllowed && allowed(entityCreatePermission(entity), permissions.has)
++  const disabledOptionLabel = optionState === "disabled" && entity?.option
++    ? options.byKey.get(entity.option)?.label ?? entity.option
++    : undefined
++  const createHref = canCreate && (!isDocumentMode || hasDocCapability("create")) ? config.createHref : undefined
+   const canDocCopy = isDocumentMode && hasDocCapability("copy") && !!createHref
+   const canDocUpdate = isDocumentMode && hasDocCapability("update")
+   const batchRoute = selectAllByFilter ? "batchActionByFilter" : "batchAction"
+@@ -242,7 +259,7 @@ export function CatalogListPage<T extends { id: string }>({
+   // ── Universal Copy handler (both document & catalog) ─────────────
+   const canCopy = isDocumentMode
+     ? canDocCopy
+-    : !!config.createHref && !!config.editHref
++    : !!createHref && !!config.editHref
+ 
+   const handleCopy = useCallback(() => {
+     if (!canCopy) return
+@@ -317,7 +334,7 @@ export function CatalogListPage<T extends { id: string }>({
+   }, [isDocumentMode, config.basePath, selectedIds, items, focusedId, handleToggleCatalogDeletionMark])
+ 
+   // ── Keyboard shortcuts ─────────────────────────────────────────────
+-  useShortcut("list.copy", "f9", "Создать копию", "list", canCopy ? handleCopy : () => {})
++  useShortcut("list.copy", "f9", "Создать копию", "list", handleCopy, { enabled: canCopy })
+   useShortcut(
+     "list.delete",
+     "delete",
+@@ -332,7 +349,8 @@ export function CatalogListPage<T extends { id: string }>({
+     "insert",
+     "Создать",
+     "list",
+-    createHref ? () => router.push(createHref) : () => {}
++    () => { if (createHref) router.push(createHref) },
++    { enabled: !!createHref }
+   )
+ 
+   // Handled by DataTable while focus is in the list; listed here for the help dialog.
+@@ -415,13 +433,12 @@ export function CatalogListPage<T extends { id: string }>({
+     const markableTargets = targets.filter((d) => !(d as { deletionMark?: boolean }).deletionMark)
+     const unmarkableTargets = targets.filter((d) => (d as { deletionMark?: boolean }).deletionMark)
+     const canDelete = !!config.basePath
+-    const canCreate = !!config.createHref
+     const canCopyItem = !isBatch && canCopy
+ 
+     return (
+       <>
+-        {canCreate && (
+-          <ContextMenuItem onClick={() => config.createHref && router.push(config.createHref)}>
++        {createHref && (
++          <ContextMenuItem onClick={() => router.push(createHref)}>
+             <Plus className="mr-2 h-4 w-4" />
+             Создать
+             <ContextMenuShortcut>Ins</ContextMenuShortcut>
+@@ -458,14 +475,14 @@ export function CatalogListPage<T extends { id: string }>({
+         )}
+       </>
+     )
+-  }, [isDocumentMode, config, router, canCopy, copyFromItem, handleToggleCatalogDeletionMark])
++  }, [isDocumentMode, config, router, createHref, canCopy, copyFromItem, handleToggleCatalogDeletionMark])
+ 
+   // ── Resolve effective handlers (document mode auto-generated vs catalog mode vs custom override) ──
+   const hasDocContextMenu = !!createHref || canDocCopy || canDocUpdate || canDocSetDeletionMark || canDocPost || canDocUnpost
+-  const effectiveRenderContextMenu = config.renderContextMenu ?? (
++  const effectiveRenderContextMenu = (canCreate ? config.renderContextMenu : undefined) ?? (
+     isDocumentMode ? (hasDocContextMenu ? renderDocContextMenu : undefined) : renderCatalogContextMenu
+   )
+-  const effectiveCopyClick = config.onCopyClick !== undefined
++  const effectiveCopyClick = !canCreate ? undefined : config.onCopyClick !== undefined
+     ? config.onCopyClick
+     : canCopy
+       ? (focusedId || selectedIds.length === 1 ? handleCopy : null)
+@@ -644,6 +661,11 @@ export function CatalogListPage<T extends { id: string }>({
+         onExportClick={config.basePath && canExportList ? handleExport : undefined}
+         exporting={exporting}
+       />
++      {disabledOptionLabel && (
++        <Alert>
++          <AlertDescription>Опция «{disabledOptionLabel}» выключена. Новые объекты создать нельзя.</AlertDescription>
++        </Alert>
++      )}
+       {canImport && (
+         <CatalogImportDialog
+           open={importOpen}
+@@ -651,6 +673,7 @@ export function CatalogListPage<T extends { id: string }>({
+           basePath={config.basePath ?? ""}
+           title={title}
+           onImported={refresh}
++          disabledOptionLabel={disabledOptionLabel}
+         />
+       )}
+ 
+diff --git a/frontend/components/shared/load-error.tsx b/frontend/components/shared/load-error.tsx
+new file mode 100644
+index 00000000..0430efe6
+--- /dev/null
++++ b/frontend/components/shared/load-error.tsx
+@@ -0,0 +1,25 @@
++"use client"
++
++import { Alert, AlertDescription } from "@/components/ui/alert"
++import { Button } from "@/components/ui/button"
++import { useMetadataStore } from "@/stores/useMetadataStore"
++
++export function LoadError({ message, retry }: { message: string | null; retry: () => Promise<void> }) {
++  return (
++    <Alert variant="destructive">
++      <AlertDescription>
++        <p>{message}</p>
++        <Button type="button" variant="outline" size="sm" onClick={() => void retry()}>Повторить</Button>
++      </AlertDescription>
++    </Alert>
++  )
++}
++
++export function MetadataLoadError() {
++  const fetchMetadata = useMetadataStore((s) => s.fetch)
++  return (
++    <div className="p-4">
++      <LoadError message="Не удалось загрузить метаданные." retry={fetchMetadata} />
++    </div>
++  )
++}
+diff --git a/frontend/components/shared/option-create-gate.tsx b/frontend/components/shared/option-create-gate.tsx
+new file mode 100644
+index 00000000..e13053de
+--- /dev/null
++++ b/frontend/components/shared/option-create-gate.tsx
+@@ -0,0 +1,62 @@
++"use client"
++
++import { useShallow } from "zustand/react/shallow"
++import Link from "next/link"
++import type { ReactNode } from "react"
++import { LoadError, MetadataLoadError } from "@/components/shared/load-error"
++import { Alert, AlertDescription } from "@/components/ui/alert"
++import { Button } from "@/components/ui/button"
++import { Skeleton } from "@/components/ui/skeleton"
++import { usePermissions } from "@/hooks/use-permissions"
++import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
++import { SYSTEM_ADMIN } from "@/lib/system-permissions"
++import { useMetadataStore } from "@/stores/useMetadataStore"
++import { useOptionAccess, useOptionsStore } from "@/stores/useOptionsStore"
++
++export const functionalOptionsSection = "functional-options"
++
++export function OptionsLoadError() {
++  const error = useOptionsStore((s) => s.error)
++  const fetchOptions = useOptionsStore((s) => s.fetch)
++  return <LoadError message={error} retry={fetchOptions} />
++}
++
++export function OptionCreateGate({ entity, children }: { entity: string; children: ReactNode }) {
++  const metadata = useMetadataStore(useShallow((state) => ({ byKey: state.byKey, byRoute: state.byRoute, loaded: state.loaded })))
++  const metadataFailed = useMetadataStore((s) => s.loadFailed)
++  const options = useOptionAccess()
++  const permissions = usePermissions()
++  const state = entityOptionState(entity, metadata, options)
++  if (optionAllowsEntry(state)) return children
++
++  if (metadataFailed) return <MetadataLoadError />
++
++  if (state === "options-error") return <div className="p-4"><OptionsLoadError /></div>
++
++  if (state === "disabled") {
++    const meta = metadata.byKey[entity] ?? metadata.byRoute[entity]
++    const key = meta?.option ?? ""
++    const label = options.byKey.get(key)?.label ?? key
++    return (
++      <div className="p-4">
++        <Alert>
++          <AlertDescription>
++            <p>Опция «{label}» выключена. Включите её в настройках, чтобы создавать «{meta?.presentation.singular}».</p>
++            {permissions.has(SYSTEM_ADMIN) && (
++              <Button variant="link" size="sm" asChild>
++                <Link href={`/settings?section=${functionalOptionsSection}`}>Функциональные опции</Link>
++              </Button>
++            )}
++          </AlertDescription>
++        </Alert>
++      </div>
++    )
++  }
++
++  return (
++    <div role="status" aria-label="Загрузка формы" className="flex flex-col gap-3 p-4">
++      <Skeleton className="h-8 w-64 max-w-full" />
++      <Skeleton className="h-24 w-full max-w-xl" />
++    </div>
++  )
++}
+diff --git a/frontend/components/shared/related-documents-page.tsx b/frontend/components/shared/related-documents-page.tsx
+index 18a4c8a6..f62b4c12 100644
+--- a/frontend/components/shared/related-documents-page.tsx
++++ b/frontend/components/shared/related-documents-page.tsx
+@@ -16,6 +16,10 @@
+  */
+ 
+ import { useEffect, useState, useCallback } from "react"
++import { usePermissions } from "@/hooks/use-permissions"
++import { availableBasisTargets } from "@/lib/option-access"
++import { useOptionAccess } from "@/stores/useOptionsStore"
++import type { MetadataCreateBasedOnDef } from "@/types/generated/http-contracts"
+ import { useTabTitle } from "@/hooks/useTabTitle"
+ import Link from "next/link"
+ import { useRouter } from "next/navigation"
+@@ -55,7 +59,7 @@ import { buildEntityUrlByRoute } from "@/lib/entity-url"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
+ import { useCurrencyScale } from "@/hooks/useCurrencyScale"
+ import { fmtDate, formatMinorUnits } from "@/lib/format"
+-import { apiFetch } from "@/lib/api"
++import { api, apiFetch } from "@/lib/api"
+ import { toast } from "sonner"
+ import { cn } from "@/lib/utils"
+ import type {
+@@ -163,18 +167,13 @@ function FlatConnector({ isLast }: { isLast: boolean }) {
+ 
+ // Document action helpers
+ 
+-interface CreateBasedOnOption {
+-    label: string
+-    routePrefix: string
+-    basisType: string
+-}
+-
+ interface DocumentActionConfig {
+     apiBasePath: string
+     routePrefix: string
+     entityTypeLabel: string
+     capabilities?: DocumentCapabilities
+-    createBasedOn?: CreateBasedOnOption[]
++    createBasedOn?: MetadataCreateBasedOnDef[]
++    basisType?: string
+ }
+ 
+ // Props
+@@ -185,8 +184,7 @@ interface RelatedDocumentsPageProps {
+     entityTypeLabel: string
+     fetcher: (id: string) => Promise<RelatedDocumentsResponse>
+     documentConfig: DocumentActionConfig
+-    /** Mapping from entityName to action config for related document types */
+-    relatedConfigs?: Record<string, DocumentActionConfig>
++    sourceEntityKey: string
+ }
+ 
+ export function RelatedDocumentsPage({
+@@ -195,7 +193,7 @@ export function RelatedDocumentsPage({
+     entityTypeLabel,
+     fetcher,
+     documentConfig,
+-    relatedConfigs,
++    sourceEntityKey,
+ }: RelatedDocumentsPageProps) {
+     const router = useRouter()
+     const [data, setData] = useState<RelatedDocumentsResponse | null>(null)
+@@ -204,6 +202,9 @@ export function RelatedDocumentsPage({
+     const [actionLoading, setActionLoading] = useState(false)
+     const metadataByName = useMetadataStore((state) => state.byName)
+     const metadataByRoute = useMetadataStore((state) => state.byRoute)
++    const options = useOptionAccess()
++    const permissions = usePermissions()
++    const [basisTargets, setBasisTargets] = useState<Record<string, MetadataCreateBasedOnDef[]>>({})
+ 
+     const doFetch = useCallback(() => {
+         setLoading(true)
+@@ -218,6 +219,32 @@ export function RelatedDocumentsPage({
+         doFetch()
+     }, [doFetch])
+ 
++    useEffect(() => {
++        if (!data) return
++        const names = new Set([sourceEntityKey])
++        const addSource = (name: string, route: string) => {
++            const entity = metadataByName[name] ?? metadataByRoute[route]
++            if (entity?.type === "document") names.add(entity.key)
++        }
++        const addNode = (node: RelatedDocTreeNode) => {
++            if (node.entityType === "document") addSource(node.entityName, node.routePrefix)
++            node.children?.forEach(addNode)
++        }
++        if (data.tree) addNode(data.tree)
++        data.flatGroups?.forEach((group) => {
++            if (group.entityType === "document") addSource(group.entityName, group.routePrefix)
++        })
++        let current = true
++        for (const key of names) {
++            void api.meta.getEntity(key).then((meta) => {
++                if (current) setBasisTargets((prev) => ({ ...prev, [key]: meta.createBasedOn ?? [] }))
++            }).catch(() => {
++                if (current) setBasisTargets((prev) => ({ ...prev, [key]: [] }))
++            })
++        }
++        return () => { current = false }
++    }, [data, sourceEntityKey, metadataByName, metadataByRoute])
++
+     const tree = data?.tree
+     const flatGroups = data?.flatGroups ?? []
+ 
+@@ -275,55 +302,24 @@ export function RelatedDocumentsPage({
+             currentlyMarked ? "Пометка удаления снята" : "Документ помечен на удаление",
+         )
+ 
+-    const withMetadataCapabilities = (
+-        config: DocumentActionConfig,
+-        entityName?: string,
+-        routePrefix?: string,
+-    ): DocumentActionConfig => ({
+-        ...config,
+-        capabilities: config.capabilities
+-            ?? (entityName ? metadataByName[entityName]?.capabilities : undefined)
+-            ?? (routePrefix ? metadataByRoute[routePrefix]?.capabilities : undefined),
+-    })
+-
+-    const getConfigForEntity = (entityName: string): DocumentActionConfig | undefined => {
+-        const explicit = relatedConfigs?.[entityName]
+-        if (explicit) return withMetadataCapabilities(explicit, entityName, explicit.routePrefix)
+-
+-        const entity = metadataByName[entityName]
++    const getConfigForEntity = (entityName: string, routePrefix?: string): DocumentActionConfig | undefined => {
++        const entity = metadataByName[entityName] ?? (routePrefix ? metadataByRoute[routePrefix] : undefined)
+         if (!entity?.routePrefix || entity.type !== "document") return undefined
+-        return withMetadataCapabilities({
++        const config = entity.key === sourceEntityKey ? documentConfig : {
+             apiBasePath: `/document/${entity.routePrefix}`,
+             routePrefix: entity.routePrefix,
+             entityTypeLabel: entity.presentation.singular,
+-        }, entityName, entity.routePrefix)
+-    }
+-
+-    // Resolve config from tree node
+-    const getConfigForNode = (node: RelatedDocTreeNode): DocumentActionConfig | undefined => {
+-        // Try direct entityName match first
+-        const config = relatedConfigs?.[node.entityName]
+-        if (config) return withMetadataCapabilities(config, node.entityName, node.routePrefix)
+-
+-        // Check if it's the current document type
+-        if (node.routePrefix === documentConfig.routePrefix) {
+-            return withMetadataCapabilities(documentConfig, node.entityName, node.routePrefix)
++            capabilities: entity.capabilities,
+         }
+-
+-        // Fallback: build a minimal config from the node data
+-        const entity = metadataByName[node.entityName] ?? metadataByRoute[node.routePrefix]
+-        if (node.routePrefix && entity?.type === "document") {
+-            return withMetadataCapabilities({
+-                apiBasePath: `/document/${node.routePrefix}`,
+-                routePrefix: node.routePrefix,
+-                entityTypeLabel: entity.presentation.singular,
+-                createBasedOn: relatedConfigs?.[node.entityName]?.createBasedOn,
+-            }, node.entityName, node.routePrefix)
++        return {
++            ...config,
++            basisType: entity.key,
++            createBasedOn: availableBasisTargets(basisTargets[entity.key], options, permissions.has),
+         }
+-
+-        return undefined
+     }
+ 
++    const getConfigForNode = (node: RelatedDocTreeNode) => getConfigForEntity(node.entityName, node.routePrefix)
++
+     return (
+         <div className="flex h-full flex-col">
+             {/* Header */}
+@@ -417,7 +413,7 @@ export function RelatedDocumentsPage({
+                                     <FlatGroup
+                                         key={group.entityName}
+                                         group={group}
+-                                        config={getConfigForEntity(group.entityName)}
++                                        config={getConfigForEntity(group.entityName, group.routePrefix)}
+                                         onPost={(apiPath, id) => handlePost(apiPath, id)}
+                                         onUnpost={(apiPath, id) => handleUnpost(apiPath, id)}
+                                         onToggleDeletionMark={(apiPath, id, marked) =>
+@@ -471,66 +467,68 @@ function TreeNodeComponent({
+         <div>
+             <ContextMenu>
+                 <ContextMenuTrigger asChild>
+-                    <HoverCard openDelay={400} closeDelay={100}>
+-                        <HoverCardTrigger asChild>
+-                            <div
+-                                className={cn(
+-                                    "flex items-center gap-2 px-3 py-2 rounded-md transition-colors cursor-default group",
+-                                    node.isCurrent
+-                                        ? "bg-primary/5 border border-primary/20 hover:bg-primary/10"
+-                                        : "hover:bg-muted/30",
+-                                )}
+-                                style={{ marginLeft: depth * 24 }}
+-                            >
+-                                {/* Expand/collapse button */}
+-                                {hasChildren ? (
+-                                    <button
+-                                        onClick={() => setCollapsed(!collapsed)}
+-                                        className="shrink-0 p-0.5 rounded hover:bg-muted/50 transition-colors"
+-                                    >
+-                                        {collapsed ? (
+-                                            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+-                                        ) : (
+-                                            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+-                                        )}
+-                                    </button>
+-                                ) : (
+-                                    <span className="w-5 shrink-0" />
+-                                )}
+-
+-                                {/* Tree connector */}
+-                                {depth > 0 && (
+-                                    <TreeConnector hasChildren={hasChildren} />
+-                                )}
+-
+-                                <StatusIcon item={node} />
+-
+-                                {url ? (
+-                                    <Link
+-                                        href={url}
+-                                        className="text-[13px] hover:underline underline-offset-4 truncate text-foreground decoration-muted-foreground/40"
+-                                    >
+-                                        {node.presentation || `${node.entityName} ${node.number}`}
+-                                    </Link>
+-                                ) : (
+-                                    <span className="text-[13px] truncate text-foreground">
+-                                        {node.presentation || `${node.entityName} ${node.number}`}
++                    <div className="contents">
++                        <HoverCard openDelay={400} closeDelay={100}>
++                            <HoverCardTrigger asChild>
++                                <div
++                                    className={cn(
++                                        "flex items-center gap-2 px-3 py-2 rounded-md transition-colors cursor-default group",
++                                        node.isCurrent
++                                            ? "bg-primary/5 border border-primary/20 hover:bg-primary/10"
++                                            : "hover:bg-muted/30",
++                                    )}
++                                    style={{ marginLeft: depth * 24 }}
++                                >
++                                    {/* Expand/collapse button */}
++                                    {hasChildren ? (
++                                        <button
++                                            onClick={() => setCollapsed(!collapsed)}
++                                            className="shrink-0 p-0.5 rounded hover:bg-muted/50 transition-colors"
++                                        >
++                                            {collapsed ? (
++                                                <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
++                                            ) : (
++                                                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
++                                            )}
++                                        </button>
++                                    ) : (
++                                        <span className="w-5 shrink-0" />
++                                    )}
++
++                                    {/* Tree connector */}
++                                    {depth > 0 && (
++                                        <TreeConnector hasChildren={hasChildren} />
++                                    )}
++
++                                    <StatusIcon item={node} />
++
++                                    {url ? (
++                                        <Link
++                                            href={url}
++                                            className="text-[13px] hover:underline underline-offset-4 truncate text-foreground decoration-muted-foreground/40"
++                                        >
++                                            {node.presentation || `${node.entityName} ${node.number}`}
++                                        </Link>
++                                    ) : (
++                                        <span className="text-[13px] truncate text-foreground">
++                                            {node.presentation || `${node.entityName} ${node.number}`}
++                                        </span>
++                                    )}
++
++                                    <span className="ml-auto text-right font-mono text-[13px] tabular-nums text-muted-foreground shrink-0">
++                                        {node.amount ? (
++                                            <FormattedAmount minor={node.amount} currencyId={node.currencyId} />
++                                        ) : null}
+                                     </span>
+-                                )}
+-
+-                                <span className="ml-auto text-right font-mono text-[13px] tabular-nums text-muted-foreground shrink-0">
+-                                    {node.amount ? (
+-                                        <FormattedAmount minor={node.amount} currencyId={node.currencyId} />
+-                                    ) : null}
+-                                </span>
+ 
+-                                <StatusBadge item={node} />
+-                            </div>
+-                        </HoverCardTrigger>
+-                        <HoverCardContent className="w-80" side="right" align="start">
+-                            <DocumentPreviewCard item={node} entityTypeLabel={node.entityName} />
+-                        </HoverCardContent>
+-                    </HoverCard>
++                                    <StatusBadge item={node} />
++                                </div>
++                            </HoverCardTrigger>
++                            <HoverCardContent className="w-80" side="right" align="start">
++                                <DocumentPreviewCard item={node} entityTypeLabel={node.entityName} />
++                            </HoverCardContent>
++                        </HoverCard>
++                    </div>
+                 </ContextMenuTrigger>
+                 <DocumentContextMenu
+                     onOpen={url ? () => router.push(url) : undefined}
+@@ -551,6 +549,7 @@ function TreeNodeComponent({
+                     }
+                     isDeletionMarked={node.deletionMark}
+                     createBasedOn={config?.createBasedOn}
++                    basisType={config?.basisType}
+                     onCreateBasedOn={
+                         config?.createBasedOn
+                             ? (routePrefix, basisType) =>
+@@ -627,33 +626,32 @@ function FlatGroup({
+                         return (
+                             <ContextMenu key={item.id}>
+                                 <ContextMenuTrigger asChild>
+-                                    <HoverCard openDelay={400} closeDelay={100}>
+-                                        <HoverCardTrigger asChild>
+-                                            <div className="flex items-center gap-2 pl-4 pr-3 py-2 hover:bg-muted/30 transition-colors cursor-default group">
+-                                                <FlatConnector isLast={isLast} />
+-                                                <StatusIcon item={item} />
+-										{url ? (
+-											<Link
+-												href={url}
+-												className="text-[13px] text-foreground hover:underline underline-offset-4 decoration-muted-foreground/40 truncate"
+-											>
+-												{item.presentation}
+-											</Link>
+-										) : (
+-											<span className="text-[13px] text-foreground truncate">{item.presentation}</span>
+-										)}
+-                                                <span className="ml-auto text-right font-mono text-[13px] tabular-nums text-muted-foreground shrink-0">
+-                                                    {item.amount ? (
+-                                                        <FormattedAmount minor={item.amount} currencyId={item.currencyId} />
+-                                                    ) : null}
+-                                                </span>
+-                                                <StatusBadge item={item} />
+-                                            </div>
+-                                        </HoverCardTrigger>
+-                                        <HoverCardContent className="w-80" side="right" align="start">
+-                                            <DocumentPreviewCard item={item} entityTypeLabel={group.presentation} />
+-                                        </HoverCardContent>
+-                                    </HoverCard>
++                                    <div className="contents">
++                                        <HoverCard openDelay={400} closeDelay={100}>
++                                            <HoverCardTrigger asChild>
++                                                <div className="flex items-center gap-2 pl-4 pr-3 py-2 hover:bg-muted/30 transition-colors cursor-default group">
++                                                    <FlatConnector isLast={isLast} />
++                                                    <StatusIcon item={item} />
++                                                    {url ? (
++                                                        <Link href={url} className="text-[13px] text-foreground hover:underline underline-offset-4 decoration-muted-foreground/40 truncate">
++                                                            {item.presentation}
++                                                        </Link>
++                                                    ) : (
++                                                        <span className="text-[13px] text-foreground truncate">{item.presentation}</span>
++                                                    )}
++                                                    <span className="ml-auto text-right font-mono text-[13px] tabular-nums text-muted-foreground shrink-0">
++                                                        {item.amount ? (
++                                                            <FormattedAmount minor={item.amount} currencyId={item.currencyId} />
++                                                        ) : null}
++                                                    </span>
++                                                    <StatusBadge item={item} />
++                                                </div>
++                                            </HoverCardTrigger>
++                                            <HoverCardContent className="w-80" side="right" align="start">
++                                                <DocumentPreviewCard item={item} entityTypeLabel={group.presentation} />
++                                            </HoverCardContent>
++                                        </HoverCard>
++                                    </div>
+                                 </ContextMenuTrigger>
+                                 <DocumentContextMenu
+ 									onOpen={url ? () => router.push(url) : undefined}
+@@ -674,6 +672,7 @@ function FlatGroup({
+                                     }
+                                     isDeletionMarked={item.deletionMark}
+                                     createBasedOn={config?.createBasedOn}
++                                    basisType={config?.basisType}
+                                     onCreateBasedOn={
+                                         config?.createBasedOn
+                                             ? (routePrefix, basisType) =>
+@@ -707,6 +706,7 @@ function DocumentContextMenu({
+     onToggleDeletionMark,
+     isDeletionMarked,
+     createBasedOn,
++    basisType,
+     onCreateBasedOn,
+ }: {
+ 	onOpen?: () => void
+@@ -714,7 +714,8 @@ function DocumentContextMenu({
+     onUnpost?: () => void
+     onToggleDeletionMark?: () => void
+     isDeletionMarked: boolean
+-    createBasedOn?: CreateBasedOnOption[]
++    createBasedOn?: MetadataCreateBasedOnDef[]
++    basisType?: string
+     onCreateBasedOn?: (routePrefix: string, basisType: string) => void
+ }) {
+     return (
+@@ -764,13 +765,13 @@ function DocumentContextMenu({
+                 </>
+             )}
+ 
+-            {createBasedOn && createBasedOn.length > 0 && onCreateBasedOn && (
++            {basisType && createBasedOn && createBasedOn.length > 0 && onCreateBasedOn && (
+                 <>
+                     <ContextMenuSeparator />
+                     {createBasedOn.map((opt) => (
+                         <ContextMenuItem
+-                            key={opt.basisType}
+-                            onClick={() => onCreateBasedOn(opt.routePrefix, opt.basisType)}
++                            key={opt.target}
++                            onClick={() => onCreateBasedOn(opt.routePrefix, basisType)}
+                         >
+                             <PlusCircle className="mr-2 h-3.5 w-3.5" />
+                             {opt.label}
+diff --git a/frontend/configuration/crypto/lib/navigation.ts b/frontend/configuration/crypto/lib/navigation.ts
+index 824bfd4c..c2dec9c9 100644
+--- a/frontend/configuration/crypto/lib/navigation.ts
++++ b/frontend/configuration/crypto/lib/navigation.ts
+@@ -226,6 +226,8 @@ export function registerCryptoNavigation(): void {
+       { id: "nav:wallets", label: "Кошельки", url: "/catalogs/wallets", keywords: "кошельки wallet адрес address", section: "navigate" },
+       { id: "nav:crypto-providers", label: "Крипто-провайдеры", url: "/catalogs/crypto-provider-accounts", keywords: "крипто провайдеры аккаунты provider accounts itrx", section: "navigate" },
+ 
++      { id: "nav:crypto-adjustments", label: "Криптокорректировки", url: "/documents/crypto-adjustments", keywords: "крипто корректировки reconciliation", section: "navigate", permission: "crypto_reconciliation:read" },
++
+       // Create (quick actions)
+       { id: "create:crypto-invoice", label: "Создать крипто-инвойс", url: "/documents/crypto-invoice/new", icon: Plus, keywords: "создать новый крипто инвойс invoice", section: "create" },
+       { id: "create:crypto-withdrawal", label: "Создать крипто-вывод", url: "/documents/crypto-withdrawal/new", icon: Plus, keywords: "создать новый крипто вывод withdrawal", section: "create" },
+diff --git a/frontend/lib/command-nav-items.ts b/frontend/lib/command-nav-items.ts
+index 7fe51da8..20214b01 100644
+--- a/frontend/lib/command-nav-items.ts
++++ b/frontend/lib/command-nav-items.ts
+@@ -13,7 +13,9 @@
+ import { buildEntityUrlByRoute } from "@/lib/entity-url"
+ import { getRouteIcon } from "@/lib/entity-icon"
+ import { getNavigation, type CommandNavItem } from "@/lib/navigation"
+-import { entityReadPermission } from "@/lib/navigation-access"
++import { withEntityOptions } from "@/lib/option-access"
++import type { OptionAccessState } from "@/stores/useOptionsStore"
++import { entityReadPermission, withEntityPermissions } from "@/lib/navigation-access"
+ import { useMetadataStore } from "@/stores/useMetadataStore"
+ import type { EntityMeta } from "@/types/metadata"
+ 
+@@ -60,6 +62,17 @@ export function getDynamicNavItems(entities: EntityMeta[] = useMetadataStore.get
+   return result
+ }
+ 
++export function getCommandNavItems(
++  metadata: Pick<ReturnType<typeof useMetadataStore.getState>, "byKey" | "byRoute" | "entities" | "loaded">,
++  options: OptionAccessState,
++): CommandNavItem[] {
++  return withEntityOptions(
++    withEntityPermissions([...getStaticNavItems(), ...getDynamicNavItems(metadata.entities)], metadata.entities),
++    metadata,
++    options,
++  )
++}
++
+ // ── Section display labels ──────────────────────────────────────────────
+ 
+ export const COMMAND_SECTION_LABELS: Record<CommandNavItem["section"], string> = {
+diff --git a/frontend/lib/navigation-access.ts b/frontend/lib/navigation-access.ts
+index 5c266f5a..3d4e1aa5 100644
+--- a/frontend/lib/navigation-access.ts
++++ b/frontend/lib/navigation-access.ts
+@@ -10,7 +10,7 @@
+  */
+ 
+ import { buildEntityUrlByRoute } from "@/lib/entity-url"
+-import type { CommandNavItem } from "@/lib/navigation"
++import { getNavigation, type CommandNavItem } from "@/lib/navigation"
+ import type { EntityMeta } from "@/types/metadata"
+ 
+ /** The permission that opens the entity, if the backend declares one. */
+@@ -36,12 +36,22 @@ function entityListUrls(entity: EntityMeta): string[] {
+   return [...new Set([buildEntityUrlByRoute(prefix, entity.type), `/${section}/${prefix}`])]
+ }
+ 
++/** List and creation URLs are entry points. Record URLs keep their direct access. */
++export function entityEntryRoute(url: string): string | undefined {
++  return entryPath(url).match(/^\/(?:catalogs|documents)\/([^/]+)(?:\/new)?$/)?.[1]
++}
++
++function entryPath(url: string): string {
++  return url.split(/[?#]/, 1)[0].replace(/\/$/, "")
++}
++
+ /**
+  * Gives palette entries without a permission the one of the entity they
+  * open: its list needs read, its "/new" form needs create. Entries with an
+- * explicit permission and entries that open no entity are kept as they are.
++ * explicit permission keep it. A registered command applies its permission to
++ * entries with the same normalized path.
+  */
+-export function withEntityPermissions<T extends Pick<CommandNavItem, "url" | "permission">>(items: T[], entities: EntityMeta[]): T[] {
++export function withEntityPermissions<T extends Pick<CommandNavItem, "url" | "permission">>(items: T[], entities: EntityMeta[]): (T & Pick<CommandNavItem, "permission">)[] {
+   const byUrl = new Map<string, string | undefined>()
+   for (const entity of entities) {
+     for (const url of entityListUrls(entity)) {
+@@ -49,9 +59,14 @@ export function withEntityPermissions<T extends Pick<CommandNavItem, "url" | "pe
+       byUrl.set(url + "/new", entityCreatePermission(entity))
+     }
+   }
++  for (const command of getNavigation().commands) {
++    if (command.permission) {
++      byUrl.set(entryPath(command.url), command.permission)
++    }
++  }
+   return items.map((item) => {
+     if (item.permission) return item
+-    const permission = byUrl.get(item.url)
++    const permission = byUrl.get(entryPath(item.url))
+     return permission ? { ...item, permission } : item
+   })
+ }
+diff --git a/frontend/lib/option-access.ts b/frontend/lib/option-access.ts
+new file mode 100644
+index 00000000..f8bfeca3
+--- /dev/null
++++ b/frontend/lib/option-access.ts
+@@ -0,0 +1,38 @@
++import { allowed, entityEntryRoute } from "@/lib/navigation-access"
++import type { useMetadataStore } from "@/stores/useMetadataStore"
++import type { OptionAccessState } from "@/stores/useOptionsStore"
++import type { MetadataCreateBasedOnDef } from "@/types/generated/http-contracts"
++
++type Metadata = Pick<ReturnType<typeof useMetadataStore.getState>, "byKey" | "byRoute" | "loaded">
++
++type EntityOptionState = "free" | "metadata-pending" | "options-pending" | "options-error" | "enabled" | "disabled"
++
++function optionState(key: string | undefined, options: OptionAccessState): EntityOptionState {
++  if (!key) return "free"
++  if (options.status === "error") return "options-error"
++  if (options.status !== "loaded") return "options-pending"
++  return options.byKey.get(key)?.enabled ? "enabled" : "disabled"
++}
++
++export function entityOptionState(entityKeyOrRoute: string, metadata: Metadata, options: OptionAccessState): EntityOptionState {
++  if (!metadata.loaded) return "metadata-pending"
++  const entity = metadata.byKey[entityKeyOrRoute] ?? metadata.byRoute[entityKeyOrRoute]
++  return optionState(entity?.option, options)
++}
++
++export function optionAllowsEntry(state: EntityOptionState): boolean {
++  return state === "free" || state === "enabled"
++}
++
++export function withEntityOptions<T extends { url: string }>(items: T[], metadata: Metadata, options: OptionAccessState): T[] {
++  return items.filter(({ url }) => {
++    const entry = entityEntryRoute(url)
++    return !entry || optionAllowsEntry(entityOptionState(entry, metadata, options))
++  })
++}
++
++export function availableBasisTargets(targets: MetadataCreateBasedOnDef[] | undefined, options: OptionAccessState, has: (code: string) => boolean): MetadataCreateBasedOnDef[] {
++  return (targets ?? []).filter((target) =>
++    allowed(target.permission, has) && optionAllowsEntry(optionState(target.option, options)),
++  )
++}
+diff --git a/frontend/playwright.config.ts b/frontend/playwright.config.ts
+index 186393e2..c294fb39 100644
+--- a/frontend/playwright.config.ts
++++ b/frontend/playwright.config.ts
+@@ -1,11 +1,14 @@
+ import { defineConfig, devices } from '@playwright/test'
+ 
++const configuration = process.env.E2E_CONFIGURATION === 'trade' ? 'trade' : 'crypto'
++const tradeBasisSpec = '**/functional-options-basis.spec.ts'
+ const port = process.env.E2E_FRONTEND_PORT ?? '3000'
+ const baseURL = `http://localhost:${port}`
+ 
+ export default defineConfig({
+   testDir: './tests',
+-  testIgnore: '**/unit/**',
++  testMatch: configuration === 'trade' ? tradeBasisSpec : undefined,
++  testIgnore: configuration === 'crypto' ? ['**/unit/**', tradeBasisSpec] : '**/unit/**',
+   fullyParallel: true,
+   forbidOnly: !!process.env.CI,
+   retries: process.env.CI ? 2 : 0,
+@@ -28,8 +31,9 @@ export default defineConfig({
+   ],
+   // Start local server before tests if not already running
+   webServer: {
+-    // The end-to-end specs exercise the crypto configuration's UI.
+-    command: `npm run configure -- crypto && npm run dev -- --port ${port}`,
++    // The basis scenario uses the generated trade contract. Other specs use crypto.
++    command: `npm run configure -- ${configuration} && npm run dev -- --port ${port}`,
++    env: { METAPUS_CONFIGURATION: configuration },
+     url: baseURL,
+     reuseExistingServer: !process.env.CI,
+     timeout: 120 * 1000,
+diff --git a/frontend/stores/useMetadataStore.ts b/frontend/stores/useMetadataStore.ts
+index 47c5b1b0..ba3f826d 100644
+--- a/frontend/stores/useMetadataStore.ts
++++ b/frontend/stores/useMetadataStore.ts
+@@ -27,6 +27,7 @@ interface MetadataState {
+     byRoute: Record<string, EntityMeta>
+     loaded: boolean
+     loading: boolean
++    loadFailed: boolean
+ }
+ 
+ interface MetadataActions {
+@@ -51,12 +52,13 @@ export const useMetadataStore = create<MetadataState & MetadataActions>()((set,
+     byRoute: {},
+     loaded: false,
+     loading: false,
++    loadFailed: false,
+ 
+     fetch: async () => {
+-            const generation = getSessionGeneration()
++        const generation = getSessionGeneration()
+         const state = get()
+         if (state.loaded || state.loading) return
+-        set({ loading: true })
++        set({ loading: true, loadFailed: false })
+         try {
+             const entities = await api.meta.listEntities()
+             if (!isCurrentSession(generation)) return
+@@ -82,7 +84,7 @@ export const useMetadataStore = create<MetadataState & MetadataActions>()((set,
+             set({ entities, byKey, byName, byRoute, loaded: true, loading: false })
+         } catch {
+             if (!isCurrentSession(generation)) return
+-            set({ loading: false })
++            set({ loading: false, loadFailed: true })
+         }
+     },
+ 
+diff --git a/frontend/stores/useOptionsStore.ts b/frontend/stores/useOptionsStore.ts
+new file mode 100644
+index 00000000..4e64eae7
+--- /dev/null
++++ b/frontend/stores/useOptionsStore.ts
+@@ -0,0 +1,84 @@
++import { create } from "zustand"
++import { useShallow } from "zustand/react/shallow"
++import { toast } from "sonner"
++import { apiFetch, ApiError } from "@/lib/api"
++import { getSessionGeneration, isCurrentSession, registerScopedStore } from "@/lib/auth-scope"
++import type { OptionListResponse, OptionResponse, UpdateOptionRequest } from "@/types/generated/http-contracts"
++
++interface OptionsState {
++  status: "idle" | "loading" | "loaded" | "error"
++  options: OptionResponse[]
++  byKey: ReadonlyMap<string, OptionResponse>
++  error: string | null
++  pendingKey: string | null
++  fetch: () => Promise<void>
++  setEnabled: (key: string, enabled: boolean) => Promise<boolean>
++}
++
++const loadError = "Не удалось загрузить функциональные опции."
++
++export const useOptionsStore = create<OptionsState>()((set, get) => {
++  const replaceOptions = (options: OptionListResponse) => set({
++    options,
++    byKey: new Map(options.map((option) => [option.key, option])),
++    status: "loaded",
++    error: null,
++  })
++
++  const readOptions = async (generation: number) => {
++    try {
++      const options = await apiFetch<OptionListResponse>("/options")
++      if (isCurrentSession(generation)) replaceOptions(options)
++    } catch {
++      if (isCurrentSession(generation)) set({ status: "error", error: loadError })
++    }
++  }
++
++  return {
++    status: "idle",
++    options: [],
++    byKey: new Map(),
++    error: null,
++    pendingKey: null,
++    fetch: async () => {
++      const { status, pendingKey } = get()
++      if (status === "loaded" || status === "loading" || pendingKey !== null) return
++      const generation = getSessionGeneration()
++      set({ status: "loading", error: null })
++      await readOptions(generation)
++    },
++    setEnabled: async (key, enabled) => {
++      const { status, pendingKey } = get()
++      if (status !== "loaded" || pendingKey !== null) return false
++      const generation = getSessionGeneration()
++      set({ pendingKey: key })
++      try {
++        const body: UpdateOptionRequest = { enabled }
++        const options = await apiFetch<OptionListResponse>(`/options/${encodeURIComponent(key)}`, {
++          method: "PUT",
++          body: JSON.stringify(body),
++        })
++        if (!isCurrentSession(generation)) return false
++        replaceOptions(options)
++        return true
++      } catch (error) {
++        if (!isCurrentSession(generation)) return false
++        toast.error(error instanceof ApiError
++          ? error.parsedBody?.message ?? "Не удалось изменить функциональную опцию."
++          : "Не удалось изменить функциональную опцию.")
++        if (error instanceof ApiError && error.status === 422) await readOptions(generation)
++        return false
++      } finally {
++        if (isCurrentSession(generation)) set({ pendingKey: null })
++      }
++    },
++  }
++})
++
++registerScopedStore(useOptionsStore)
++
++export type OptionAccessState = Pick<OptionsState, "status" | "byKey">
++
++export function useOptionAccess(): OptionAccessState {
++  return useOptionsStore(useShallow((state) => ({ status: state.status, byKey: state.byKey })))
++}
+diff --git a/frontend/tests/functional-options-basis.spec.ts b/frontend/tests/functional-options-basis.spec.ts
+new file mode 100644
+index 00000000..4f2b2b6a
+--- /dev/null
++++ b/frontend/tests/functional-options-basis.spec.ts
+@@ -0,0 +1,93 @@
++import { expect, test } from "@playwright/test"
++import { minorUnitsSchema } from "@/lib/money"
++import type { CreateGoodsIssueRequest, CustomerOrderResponse, GoodsIssueResponse } from "@/configuration/trade/types/generated/http-contracts"
++import type { EntityMetadataResponse, MetadataDocumentCapabilities, OptionResponse } from "@/types/generated/http-contracts"
++import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
++
++const admin = { ...erpUser, isAdmin: true }
++const date = "2026-09-20T12:00:00Z"
++const order: CustomerOrderResponse = {
++  id: ids.adjustment, number: "ЗК-020", date, posted: true, postedVersion: 1, deletionMark: false, version: 1,
++  customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, status: "confirmed",
++  description: "Исходный заказ",
++}
++const draft: GoodsIssueResponse = {
++  id: ids.token, number: "", date, posted: false, postedVersion: 0, deletionMark: false, version: 0,
++  customerId: order.customerId, warehouseId: order.warehouseId, currencyId: order.currencyId,
++  basisType: "customer_order", basisId: order.id, customerOrderId: order.id,
++  goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.outflow, quantity: 7.25, reserve: 0, price: minorUnitsSchema.parse("1100"), amount: minorUnitsSchema.parse("7975") }],
++}
++const saved = { ...draft, id: ids.outflow, number: "РН-020", version: 1 }
++const disabledOrders: OptionResponse = {
++  key: "orders", label: "Заказы покупателей", enabled: false, enabledByDefault: false, layer: "base", dependsOn: [],
++}
++const shipping = { ...disabledOrders, key: "shipping", label: "Отгрузка", enabled: true }
++const capabilities: MetadataDocumentCapabilities = {
++  list: true, read: true, create: true, update: true, delete: false, setDeletionMark: true,
++  post: false, unpost: false, repost: false, copy: true, batchAction: false, batchActionByFilter: false,
++  exportList: false, printForms: false, relatedDocuments: false, movements: false,
++}
++const orderMeta: EntityMetadataResponse = {
++  key: "customer_order", name: "CustomerOrder", type: "document", routePrefix: "customer-order", option: disabledOrders.key,
++  presentation: { singular: "Заказ покупателя", plural: "Заказы покупателей" }, capabilities,
++  fields: [{ name: "description", type: "string", label: "Комментарий" }, { name: "number", type: "string" }],
++  createBasedOn: [{
++    target: "goods_issue", routePrefix: "goods-issue", label: "Расходная накладная",
++    permission: "goods_issue:create", option: shipping.key,
++  }],
++}
++const issueMeta: EntityMetadataResponse = {
++  key: "goods_issue", name: "GoodsIssue", type: "document", routePrefix: "goods-issue", option: shipping.key,
++  presentation: { singular: "Расходная накладная", plural: "Расходные накладные" }, capabilities,
++  fields: [{ name: "number", type: "string" }, { name: "date", type: "datetime" }],
++  tableParts: [{ name: "goods", label: "Товары", columns: [
++    { name: "itemId", type: "reference", referenceType: "item", label: "Номенклатура", required: true },
++    { name: "quantity", type: "number", valueScale: 10000, label: "Количество" },
++  ] }],
++}
++const orderPath = `/api/v1/document/customer-order/${order.id}`
++const issuePath = "/api/v1/document/goods-issue"
++const basisPath = `${issuePath}/based-on/customer_order/${order.id}`
++
++test("trade fills and saves a goods issue based on an order with a disabled option", async ({ page }) => {
++  await installSession(page, admin)
++  await page.route("**/api/v1/**", (route) => {
++    const request = route.request()
++    const { pathname } = new URL(request.url())
++    if (pathname === "/api/v1/options") return json(route, [disabledOrders, shipping])
++    if (pathname === "/api/v1/meta/entities") {
++      return json(route, [orderMeta, issueMeta].map(({ fields: _fields, tableParts: _parts, createBasedOn: _targets, ...summary }) => summary))
++    }
++    for (const meta of [orderMeta, issueMeta]) {
++      if ([meta.key, meta.name].some((name) => pathname === `/api/v1/meta/${name}`)) return json(route, meta)
++    }
++    if (pathname === orderPath) return json(route, order)
++    if (pathname === basisPath && request.method() === "GET") return json(route, draft)
++    if (pathname === issuePath && request.method() === "POST") return json(route, saved, 201)
++    if (pathname === `${issuePath}/${saved.id}`) return json(route, saved)
++    if (pathname === "/api/v1/resolve-refs") return json(route, [])
++    return json(route, commonAPIResponse(pathname, admin) ?? [])
++  })
++  await page.goto(`/documents/customer-orders/${order.id}`)
++  await expect(page.locator('[data-field="description"] input')).toHaveValue(order.description ?? "")
++  await page.getByRole("button", { name: "Ещё", exact: true }).click()
++  const filled = page.waitForResponse((response) =>
++    new URL(response.url()).pathname === basisPath && response.request().method() === "GET" && response.ok(),
++  )
++  await page.getByRole("menuitem", { name: "Создать на основании: Расходная накладная" }).click()
++  await filled
++  await expect(page).toHaveURL(`/documents/goods-issues/new?basisType=customer_order&basisId=${order.id}`)
++  await expect(page.locator('td[data-field="goods.0.quantity"] input')).toHaveValue("7.25")
++
++  const created = page.waitForResponse((response) =>
++    new URL(response.url()).pathname === issuePath && response.request().method() === "POST" && response.status() === 201,
++  )
++  await page.getByRole("button", { name: "Записать", exact: true }).click()
++  const payload: CreateGoodsIssueRequest = (await created).request().postDataJSON()
++  expect(payload).toMatchObject({
++    basisType: "customer_order", basisId: order.id, customerOrderId: order.id,
++    goods: [{ itemId: ids.outflow, quantity: 7.25 }],
++  })
++  await expect(page).toHaveURL(`/documents/goods-issues/${saved.id}`)
++  await expect(page.locator('td[data-field="goods.0.quantity"] input')).toHaveValue("7.25")
++})
+diff --git a/frontend/tests/functional-options.spec.ts b/frontend/tests/functional-options.spec.ts
+new file mode 100644
+index 00000000..fc23f863
+--- /dev/null
++++ b/frontend/tests/functional-options.spec.ts
+@@ -0,0 +1,689 @@
++import { expect, test, type Page, type Route } from "@playwright/test"
++import type {
++  CounterpartyResponse, CurrencyResponse, EntityMetadataResponse, EntitySummaryResponse, ImportCatalogRequest,
++  MetadataDocumentCapabilities, OptionResponse, RelatedDocumentsResponse, SystemSettingsResponse,
++} from "@/types/generated/http-contracts"
++import type { CryptoInvoiceCursorResponse, CryptoInvoiceResponse } from "@/configuration/crypto/types/generated/http-contracts"
++import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
++
++const fleet: OptionResponse = {
++  key: "fleet", label: "Автопарк", layer: "base", enabled: false, enabledByDefault: false, dependsOn: [],
++}
++const service: OptionResponse = {
++  key: "fleet_service", label: "Обслуживание", layer: "addon",
++  enabled: false, enabledByDefault: false, dependsOn: [fleet.key],
++}
++const independent: OptionResponse = {
++  key: "delivery", label: "Доставка", layer: "base", enabled: false, enabledByDefault: false, dependsOn: [],
++}
++const currency: CurrencyResponse = {
++  id: ids.token, name: "Доллар США", code: "USD", version: 1, deletionMark: false,
++  isoCode: "USD", symbol: "$", decimalPlaces: 2, isBase: false,
++}
++const counterparty: CounterpartyResponse = {
++  id: ids.merchant, name: "Контрагент А", code: "A", version: 1, deletionMark: false,
++  isFolder: false, type: "supplier", legalForm: "legal", fullName: null, inn: null,
++}
++type EntityFixture = EntityMetadataResponse & Pick<EntitySummaryResponse, "readPermission">
++
++const currencyMeta: EntityFixture = {
++  key: "currency", name: "Currency", type: "catalog", routePrefix: "currencies", option: fleet.key,
++  readPermission: "catalog:currency:read", presentation: { singular: "Валюта", plural: "Валюты" },
++  fields: [{ name: "code", label: "Код", type: "string" }, { name: "name", label: "Наименование", type: "string" }],
++}
++const counterpartyMeta: EntityFixture = {
++  key: "counterparty", name: "Counterparty", type: "catalog", routePrefix: "counterparties", option: fleet.key,
++  readPermission: "catalog:counterparty:read", presentation: { singular: "Контрагент", plural: "Контрагенты" },
++  fields: currencyMeta.fields,
++}
++const organizationMeta: EntityMetadataResponse = {
++  key: "organization", name: "Organization", type: "catalog", routePrefix: "organizations",
++  presentation: { singular: "Организация", plural: "Организации" }, fields: [],
++}
++const capabilities: MetadataDocumentCapabilities = {
++  list: true, read: true, create: true, update: true, delete: false, setDeletionMark: true,
++  post: false, unpost: false, repost: false, copy: true, batchAction: false, batchActionByFilter: false,
++  exportList: false, printForms: false, relatedDocuments: true, movements: false,
++}
++const blockedTarget = {
++  target: "crypto_withdrawal", routePrefix: "crypto-withdrawal", label: "Вывод из автопарка",
++  permission: "crypto_withdrawal:create", option: fleet.key,
++}
++const allowedTarget = {
++  target: "crypto_resource_rental", routePrefix: "crypto-resource-rental",
++  label: "Аренда ресурса", permission: "crypto_resource_rental:create",
++}
++const invoiceMeta: EntityMetadataResponse = {
++  key: "crypto_invoice", name: "CryptoInvoice", type: "document", routePrefix: "crypto-invoice", option: fleet.key,
++  presentation: { singular: "Инвойс", plural: "Инвойсы" }, capabilities,
++  fields: [{ name: "description", type: "string", label: "Комментарий" }, { name: "number", type: "string" }],
++  createBasedOn: [blockedTarget, allowedTarget],
++}
++const flatMeta: EntityMetadataResponse = {
++  ...invoiceMeta, key: "crypto_payment", name: "CryptoPayment", routePrefix: "crypto-payment",
++  presentation: { singular: "Платёж", plural: "Платежи" },
++  createBasedOn: [{ ...blockedTarget, label: "Вывод из платежа" }, { ...allowedTarget, label: "Аренда из платежа" }],
++}
++const documents: EntityMetadataResponse[] = [
++  invoiceMeta, flatMeta,
++  { ...invoiceMeta, key: blockedTarget.target, name: "CryptoWithdrawal", routePrefix: blockedTarget.routePrefix, createBasedOn: [] },
++  { ...invoiceMeta, key: allowedTarget.target, name: "CryptoResourceRental", routePrefix: allowedTarget.routePrefix, option: undefined, createBasedOn: [] },
++]
++const now = "2026-09-20T12:00:00Z"
++const invoice: CryptoInvoiceResponse = {
++  id: ids.adjustment, number: "INV-020", date: now, posted: false, merchantId: ids.merchant, tokenId: ids.token,
++  expectedAmount: "0", receivedAmount: "0", overpaidAmount: "0", status: "new", statusName: "Новый",
++  expiresAt: now, version: 1, deletionMark: false, createdAt: now, updatedAt: now, description: "Исходный инвойс",
++}
++const related: RelatedDocumentsResponse = {
++  total: 2,
++  tree: {
++    id: invoice.id, presentation: "Инвойс в дереве", number: invoice.number, date: now, posted: false,
++    deletionMark: false, entityName: invoiceMeta.name, entityType: "document", routePrefix: "crypto-invoice", isCurrent: true,
++  },
++  flatGroups: [{
++    entityName: flatMeta.name, entityType: "document", presentation: "Платежи", routePrefix: "crypto-payment", totalCount: 1,
++    items: [{ id: ids.outflow, presentation: "Платёж в списке", number: "PAY-020", date: now, posted: true, deletionMark: false }],
++  }],
++}
++const settings: SystemSettingsResponse = {
++  general: { timezone: "UTC" }, performance: { batchConcurrency: 1 }, periodLock: { date: "" },
++  exchangeRates: { sourceId: null }, version: 1, updatedAt: now,
++}
++const currencies = "/catalogs/currencies"
++const counterparties = "/catalogs/counterparties"
++const settingsHref = "/settings?section=functional-options"
++const sectionTitle = "Функциональные опции"
++const disabledMessage = "Опция «Автопарк» выключена."
++const invoices = "/documents/crypto-invoices"
++const invoicePath = `${invoices}/${invoice.id}`
++const invoiceList: CryptoInvoiceCursorResponse = { items: [invoice], totalCount: 1, hasMore: false, hasPrev: false }
++const currencyName = (page: Page) => page.locator('[data-field="name"] input')
++
++async function fixture(page: Page, config: {
++  entities?: EntityFixture[]; options?: OptionResponse[]; admin?: boolean; hold?: string;
++  permissions?: string[];
++} = {}) {
++  const user = { ...erpUser, isAdmin: config.admin ?? true }
++  await installSession(page, user)
++  await page.addInitScript(({ currencies, counterparties, id, now }) => {
++    localStorage.setItem("metapus-recent", JSON.stringify({ state: { items: [
++      { url: `${currencies}/new?copyFrom=${id}`, title: "Недавняя копия", entityType: "currency", visitedAt: now },
++      { url: `${currencies}/${id}`, title: "Недавняя карточка", entityType: "currency", visitedAt: now },
++      { url: currencies, title: "Недавний список валют", entityType: "currency", visitedAt: now },
++      { url: "/documents/crypto-adjustments", title: "Недавний список корректировок", visitedAt: now },
++      { url: "/crypto/wallet-fundings/?offset=50", title: "Недавний журнал пополнений", visitedAt: now },
++    ] }, version: 0 }))
++    // The form stores write scoped values via Map.set(pathname, value).
++    // Watch those writes without exporting either store from the application.
++    const original = Map.prototype.set
++    Map.prototype.set = function (key, value) {
++      if ((key === `${currencies}/new` || key === `${counterparties}/new` || key === "/documents/crypto-withdrawals/new")
++        && value && typeof value === "object" && (Object.hasOwn(value, "draft") || Object.hasOwn(value, "name"))) {
++        const counter = document.documentElement.dataset
++        counter.optionDraftWrites = String(Number(counter.optionDraftWrites ?? "0") + 1)
++      }
++      return original.call(this, key, value)
++    }
++  }, { currencies, counterparties, id: currency.id, now })
++
++  const entities: EntityFixture[] = config.entities ?? [currencyMeta, counterpartyMeta, organizationMeta]
++  const requests: string[] = []
++  const mutations: { path: string; enabled: boolean }[] = []
++  const imports: ImportCatalogRequest[] = []
++  const challenges: object[] = []
++  const response = Promise.withResolvers<void>()
++  const putResponse = Promise.withResolvers<void>()
++  let current = config.options ?? [fleet, service]
++  let failList = false
++  let failMetadata = false
++  let failPut = false
++  let stepUp = false
++  let confirmed = false
++  let holdPut = false
++
++  await page.route("**/api/v1/**", async (route: Route) => {
++    const request = route.request()
++    const { pathname } = new URL(request.url())
++    const path = pathname.slice("/api/v1".length)
++    requests.push(path)
++    if (path === config.hold) await response.promise
++    if (path === "/options") {
++      return failList ? json(route, { code: "INTERNAL", message: "Недоступно" }, 500) : json(route, current)
++    }
++    if (path.startsWith("/options/") && request.method() === "PUT") {
++      const body = request.postDataJSON()
++      expect(body).toEqual({ enabled: expect.any(Boolean) })
++      mutations.push({ path, enabled: body.enabled })
++      if (holdPut) await putResponse.promise
++      if (failPut) return json(route, { code: "OPTION_DEPENDENCY_DISABLED", message: "Зависимость изменилась" }, 422)
++      if (stepUp && !confirmed) return json(route, {
++        code: "STEP_UP_REQUIRED", message: "Требуется подтверждение", details: { actionCode: "system.options.update" },
++      }, 403)
++      current = current.map((option) => option.key === path.split("/").at(-1) ? { ...option, enabled: body.enabled } : option)
++      return json(route, current)
++    }
++    if (path === "/auth/step-up") {
++      challenges.push(request.postDataJSON())
++      confirmed = true
++      return json(route, { expiresAt: "2099-01-01T00:00:00Z" })
++    }
++    if (path === "/auth/me/permissions") return json(route, { items: config.permissions ?? ["catalog:currency:read", "catalog:counterparty:read"] })
++    if (path === "/settings") return json(route, settings)
++    if (path === "/meta/entities") {
++      if (failMetadata) return json(route, { code: "INTERNAL", message: "Недоступно" }, 500)
++      return json(route, entities.map(({ fields: _fields, createBasedOn: _targets, ...summary }) => summary))
++    }
++    if (path.startsWith("/meta/")) {
++      const name = decodeURIComponent(path.split("/")[2])
++      const meta = entities.find((item) => item.key === name || item.name === name)
++      if (path.endsWith("/filters")) return json(route, [])
++      if (meta) {
++        const { readPermission: _permission, ...full } = meta
++        return json(route, full)
++      }
++    }
++    if (path === "/catalog/currencies") return json(route, { items: [currency], totalCount: 1, hasMore: false, hasPrev: false })
++    if (path === `/catalog/currencies/${currency.id}`) return json(route, currency)
++    if (path === `/catalog/counterparties/${counterparty.id}`) return json(route, counterparty)
++    if (path === "/catalog/currencies/import/preview") return json(route, {
++      columns: [{ header: "Код", field: "code" }], fields: [{ name: "code", label: "Код", required: true, reference: false }],
++      rows: [["USD"], ["NEW"], ["ANOTHER"]], total: 3,
++    })
++    if (path === "/catalog/currencies/import") {
++      const body: ImportCatalogRequest = request.postDataJSON()
++      imports.push(body)
++      return json(route, {
++        created: 0, updated: 1, dryRun: body.dryRun, applied: false,
++        errors: [{ code: "OPTION_DISABLED", line: body.dryRun ? 3 : 4, column: "Код", message: "Опция «Автопарк» выключена" }],
++      })
++    }
++    if (path === "/document/crypto-invoice") return json(route, invoiceList)
++    if (path === `/document/crypto-invoice/${invoice.id}`) return json(route, invoice)
++    if (path === `/document/crypto-invoice/${invoice.id}/related-documents`) return json(route, related)
++    if (path.startsWith("/me/list-views/")) return json(route, [])
++    return json(route, commonAPIResponse(pathname, user) ?? { items: [], totalCount: 0, hasMore: false, hasPrev: false })
++  })
++  return {
++    requests, mutations, imports, challenges,
++    release: response.resolve, releasePut: putResponse.resolve,
++    holdPut: () => { holdPut = true },
++    failList: (fail: boolean) => { failList = fail },
++    failMetadata: (fail: boolean) => { failMetadata = fail },
++    failPut: () => { failPut = true },
++    requireStepUp: () => { stepUp = true },
++    setOptions: (options: OptionResponse[]) => { current = options },
++  }
++}
++
++async function palette(page: Page) {
++  await page.getByRole("button", { name: "Поиск и команды", exact: true }).click()
++  const dialog = page.getByRole("dialog", { name: "Командная строка" })
++  await expect(dialog).toBeVisible()
++  await dialog.getByRole("combobox").fill("")
++  return dialog
++}
++
++async function openViaPalette(page: Page, url: string) {
++  const dialog = await palette(page)
++  await dialog.getByRole("combobox").fill(url)
++  await dialog.getByRole("option", { name: /Открыть страницу/ }).click()
++  await expect(page).toHaveURL(url)
++}
++
++for (const held of ["/meta/entities", "/options"]) {
++  test(`navigation waits for ${held} when the other response has arrived`, async ({ page }) => {
++    const server = await fixture(page, { hold: held, options: [{ ...fleet, enabled: true }, service] })
++    const arrived = page.waitForResponse((response) =>
++      new URL(response.url()).pathname === `/api/v1${held === "/options" ? "/meta/entities" : "/options"}`,
++    )
++    await page.goto("/settings")
++    await arrived
++    await expect.poll(() => server.requests).toContain(held)
++    const section = page.getByRole("button", { name: "Справочники", exact: true })
++    const sectionPanel = page.getByRole("dialog", { name: "Справочники" })
++    await section.click()
++    await expect(sectionPanel.getByRole("link", { name: held === "/options" ? "Организации" : "Курсы валют" })).toBeVisible()
++    await expect(sectionPanel.getByRole("link", { name: "Валюты" })).toHaveCount(0)
++    await expect(sectionPanel.getByRole("link", { name: "Контрагенты" })).toHaveCount(0)
++    await sectionPanel.getByRole("button", { name: "Закрыть" }).click()
++    const dialog = await palette(page)
++    await expect(dialog.getByRole("option", { name: "Настройки", exact: true })).toBeVisible()
++    await expect(dialog.getByRole("option", { name: "Валюты", exact: true })).toHaveCount(0)
++    await expect(dialog.getByRole("option", { name: "Создать контрагента" })).toHaveCount(0)
++    server.release()
++    await expect(dialog.getByRole("option", { name: "Валюты", exact: true })).toBeVisible()
++    await expect(dialog.getByRole("option", { name: "Создать контрагента" })).toBeVisible()
++    await page.keyboard.press("Escape")
++    await section.click()
++    await expect(sectionPanel.getByRole("link", { name: "Валюты" })).toBeVisible()
++  })
++}
++
++for (const hasPermission of [false, true]) {
++  test(`standalone adjustments respect their permission with empty metadata and options (${hasPermission})`, async ({ page }) => {
++    const permissions = ["crypto_receipt:read"]
++    if (hasPermission) permissions.push("crypto_reconciliation:read")
++    const server = await fixture(page, { admin: false, entities: [], options: [], permissions })
++    const metadata = page.waitForResponse((response) => response.url().endsWith("/meta/entities") && response.ok())
++    const options = page.waitForResponse((response) => response.url().endsWith("/options") && response.ok())
++    await page.goto(`${counterparties}/new`)
++    await Promise.all([metadata, options])
++    await expect(page.getByRole("textbox", { name: /Наименование \*/ })).toBeEditable()
++
++    await page.getByRole("button", { name: "Документы", exact: true }).click()
++    const menu = page.getByRole("dialog", { name: "Документы" })
++    await expect(menu.getByRole("link", { name: "Невыясненные поступления" })).toBeVisible()
++    await expect(menu.locator('a[href="/catalogs/crypto_invoices"]')).toHaveCount(0)
++    const adjustmentLink = menu.getByRole("link", { name: "Криптокорректировки" })
++    if (hasPermission) await expect(adjustmentLink).toHaveAttribute("href", "/documents/crypto-adjustments")
++    else await expect(adjustmentLink).toHaveCount(0)
++    await menu.getByRole("button", { name: "Закрыть" }).click()
++
++    const dialog = await palette(page)
++    await expect(dialog.getByRole("option", { name: "Невыясненные поступления" })).toBeVisible()
++    const command = dialog.getByRole("option", { name: "Криптокорректировки", exact: true })
++    const recent = dialog.getByRole("option", { name: /Недавний список корректировок/ })
++    if (hasPermission) {
++      await expect(command).toBeVisible()
++      await expect(recent).toBeVisible()
++    } else {
++      await expect(command).toHaveCount(0)
++      await expect(recent).toHaveCount(0)
++    }
++    expect(server.requests).toContain("/auth/me/permissions")
++  })
++}
++
++test("an unknown generic creation route gives 404 after a successful empty metadata index", async ({ page }) => {
++  await fixture(page, { entities: [], options: [] })
++  await page.goto("/catalogs/nonexistent-options-probe/new")
++  await expect(page.getByRole("heading", { name: "404", exact: true })).toBeVisible()
++  await expect(page.getByRole("status", { name: "Загрузка формы" })).toHaveCount(0)
++})
++
++test("recent lists and drafts require their own permissions even when the option is enabled", async ({ page }) => {
++  await fixture(page, { admin: false, options: [{ ...fleet, enabled: true }] })
++  await page.goto(currencies)
++  const dialog = await palette(page)
++  await expect(dialog.getByRole("option", { name: /Недавний список валют/ })).toBeVisible()
++  await expect(dialog.getByRole("option", { name: /Недавняя копия/ })).toHaveCount(0)
++  await dialog.getByRole("option", { name: /Недавняя карточка/ }).click()
++  await expect(page).toHaveURL(`${currencies}/${currency.id}`)
++  await expect(currencyName(page)).toHaveValue(currency.name)
++})
++
++for (const hasPermission of [false, true]) {
++  test(`recent wallet fundings use the registered path permission (${hasPermission})`, async ({ page }) => {
++    const permissions = ["catalog:currency:read"]
++    if (hasPermission) permissions.push("crypto_receipt:read")
++    await fixture(page, { admin: false, options: [{ ...fleet, enabled: true }], permissions })
++    await page.goto(currencies)
++    const dialog = await palette(page)
++    await expect(dialog.getByRole("option", { name: /Недавний список валют/ })).toBeVisible()
++    const command = dialog.getByRole("option", { name: "Пополнения кошельков", exact: true })
++    const recent = dialog.getByRole("option", { name: /Недавний журнал пополнений/ })
++    if (hasPermission) {
++      await expect(command).toBeVisible()
++      await expect(recent).toBeVisible()
++    } else {
++      await expect(command).toHaveCount(0)
++      await expect(recent).toHaveCount(0)
++    }
++    await dialog.getByRole("option", { name: /Недавняя карточка/ }).click()
++    await expect(page).toHaveURL(`${currencies}/${currency.id}`)
++    await expect(currencyName(page)).toHaveValue(currency.name)
++  })
++}
++
++for (const hold of ["/meta/entities", "/options"]) {
++  for (const listPath of [currencies, counterparties]) {
++    test(`creation waits for ${hold} on ${listPath} before mounting the form`, async ({ page }) => {
++      const universal = listPath === currencies
++      const record = universal ? currency : counterparty
++      const source = `/catalog/${listPath.split("/").at(-1)}/${record.id}`
++      const server = await fixture(page, { hold, options: [{ ...fleet, enabled: universal }] })
++      const arrived = page.waitForResponse((response) =>
++        response.url().endsWith(hold === "/options" ? "/meta/entities" : "/options") && response.ok(),
++      )
++      try {
++        await page.goto(`${listPath}/new?copyFrom=${record.id}`)
++        await arrived
++        await expect.poll(() => server.requests).toContain(hold)
++        await expect(page.getByRole("status", { name: "Загрузка формы" })).toBeVisible()
++        await expect(page.locator("#main-content").getByRole("textbox")).toHaveCount(0)
++        await expect(page.locator("html")).not.toHaveAttribute("data-option-draft-writes", /[1-9]/)
++        expect(server.requests).not.toContain(source)
++      } finally {
++        server.release()
++      }
++      if (universal) {
++        await expect(currencyName(page)).toHaveValue(currency.name)
++        expect(server.requests).toContain(source)
++      } else {
++        await expect(page.locator("#main-content").getByRole("alert")).toContainText(disabledMessage)
++        await expect(page.locator("#main-content").getByRole("textbox")).toHaveCount(0)
++        await expect(page.locator("html")).not.toHaveAttribute("data-option-draft-writes", /[1-9]/)
++        expect(server.requests).not.toContain(source)
++      }
++    })
++  }
++}
++
++test("metadata error can retry the index on a standalone creation page", async ({ page }) => {
++  const server = await fixture(page, { options: [], entities: [] })
++  server.failMetadata(true)
++  await page.goto(`${counterparties}/new`)
++  const main = page.locator("#main-content")
++  await expect(main.getByRole("alert")).toContainText("Не удалось загрузить метаданные.")
++  await expect(main.getByRole("textbox")).toHaveCount(0)
++  await expect(page.locator("html")).not.toHaveAttribute("data-option-draft-writes", /[1-9]/)
++  expect(server.requests.filter((path) => path === "/meta/entities")).toHaveLength(1)
++
++  server.failMetadata(false)
++  const refreshed = page.waitForResponse((response) => response.url().endsWith("/meta/entities") && response.ok())
++  await main.getByRole("button", { name: "Повторить" }).click()
++  await refreshed
++  await expect(main.getByRole("textbox", { name: /Наименование \*/ })).toBeEditable()
++  expect(server.requests.filter((path) => path === "/meta/entities")).toHaveLength(2)
++  expect(server.requests.filter((path) => path === "/options")).toHaveLength(1)
++})
++
++const metadataRetryPages = [
++  { url: currencies, apiPath: "/catalog/currencies", record: currency.name },
++  { url: `${currencies}/${currency.id}`, apiPath: `/catalog/currencies/${currency.id}`, record: currency.name, field: "name" },
++  { url: invoices, apiPath: "/document/crypto-invoice", record: invoice.number },
++  { url: invoicePath, apiPath: `/document/crypto-invoice/${invoice.id}`, record: invoice.description ?? "", field: "description" },
++]
++
++for (const target of metadataRetryPages) {
++  test(`metadata retry opens the original route ${target.url} after an index error`, async ({ page }) => {
++    const server = await fixture(page, { entities: [currencyMeta, invoiceMeta] })
++    server.failMetadata(true)
++    const navigationRequests: string[] = []
++    page.on("request", (request) => {
++      if (request.isNavigationRequest() && request.resourceType() === "document") {
++        navigationRequests.push(new URL(request.url()).pathname)
++      }
++    })
++    const failed = page.waitForResponse((response) =>
++      response.url().endsWith("/meta/entities") && response.status() === 500,
++    )
++    await page.goto(target.url)
++    await failed
++
++    const main = page.locator("#main-content")
++    const alert = main.getByRole("alert").filter({ hasText: "Не удалось загрузить метаданные." })
++    await expect(alert).toBeVisible()
++    expect(server.requests.filter((path) => path === "/meta/entities")).toHaveLength(1)
++    expect(server.requests).not.toContain(target.apiPath)
++
++    server.failMetadata(false)
++    const refreshed = page.waitForResponse((response) => response.url().endsWith("/meta/entities") && response.ok())
++    await alert.getByRole("button", { name: "Повторить" }).click()
++    await refreshed
++
++    if (target.field) {
++      await expect(main.locator(`[data-field="${target.field}"] input`)).toHaveValue(target.record)
++    } else {
++      await expect(main.getByRole("row").filter({ hasText: target.record })).toBeVisible()
++    }
++    await expect(alert).toHaveCount(0)
++    await expect(page).toHaveURL(target.url)
++    expect(server.requests).toContain(target.apiPath)
++    expect(server.requests.filter((path) => path === "/meta/entities")).toHaveLength(2)
++    expect(navigationRequests).toEqual([target.url])
++  })
++}
++
++test("disabled navigation, list commands and all creation URLs leave records readable and new tabs clean", async ({ page }) => {
++  const server = await fixture(page, { entities: [currencyMeta, counterpartyMeta, organizationMeta, ...documents] })
++  await page.goto(currencies)
++  const list = page.locator("[data-list-page]")
++  const row = list.locator(`[data-row-id="${currency.id}"]`)
++  await expect(row).toContainText(currency.name)
++  await expect(list.getByRole("alert")).toHaveText(`${disabledMessage} Новые объекты создать нельзя.`)
++  await page.getByRole("button", { name: "Справочники", exact: true }).click()
++  const section = page.getByRole("dialog", { name: "Справочники" })
++  await expect(section.getByRole("link", { name: "Организации" })).toBeVisible()
++  await expect(section.getByRole("link", { name: "Валюты" })).toHaveCount(0)
++  await expect(section.getByRole("link", { name: "Контрагенты" })).toHaveCount(0)
++  await section.getByRole("button", { name: "Закрыть" }).click()
++
++  const dialog = await palette(page)
++  await expect(dialog.getByRole("option", { name: /Недавняя карточка/ })).toBeVisible()
++  await expect(dialog.getByRole("option", { name: /Недавняя копия|Валюты|Контрагенты|Создать контрагента/ })).toHaveCount(0)
++  await page.keyboard.press("Escape")
++  await row.click()
++  await expect(row).toHaveAttribute("data-focused", "true")
++  await expect(list.getByRole("link", { name: "Создать", exact: true })).toHaveCount(0)
++  await expect(list.locator("button").filter({ has: page.locator("svg.lucide-copy") })).toHaveCount(0)
++  await row.click({ button: "right" })
++  const menu = page.getByRole("menu")
++  await expect(menu.getByRole("menuitem", { name: /Изменить/ })).toBeVisible()
++  await expect(menu.getByRole("menuitem", { name: /Создать|Копировать/ })).toHaveCount(0)
++  await page.keyboard.press("Escape")
++  await row.focus()
++  await page.keyboard.press("Insert")
++  await page.keyboard.press("F9")
++  await expect(page).toHaveURL(currencies)
++  await expect(page.locator('[data-tab-id$="/new"]')).toHaveCount(0)
++
++  for (const url of [
++    `${currencies}/new`, `${currencies}/new?copyFrom=${currency.id}`,
++    `${counterparties}/new`, `${counterparties}/new?copyFrom=${counterparty.id}`,
++    `/documents/crypto-withdrawals/new?basisType=crypto_invoice&basisId=${invoice.id}`,
++  ]) {
++    await openViaPalette(page, url)
++    await expect(page.locator("#main-content").getByRole("alert")).toContainText(disabledMessage)
++    await expect(page.getByRole("link", { name: sectionTitle })).toHaveAttribute("href", settingsHref)
++    await expect(page.getByLabel("Наименование", { exact: false })).toHaveCount(0)
++    await expect(page.locator('[data-tab-id$="/new"][data-dirty="true"]')).toHaveCount(0)
++  }
++  expect(server.requests).not.toContain(`/catalog/currencies/${currency.id}`)
++  expect(server.requests).not.toContain(`/catalog/counterparties/${counterparty.id}`)
++  expect(server.requests.filter((path) => path.includes("/based-on/"))).toEqual([])
++  await expect(page.locator("html")).not.toHaveAttribute("data-option-draft-writes", /[1-9]/)
++  await openViaPalette(page, `${currencies}/${currency.id}`)
++  await expect(currencyName(page)).toHaveValue(currency.name)
++})
++
++test("non-admin sees the creation block without the settings link", async ({ page }) => {
++  await fixture(page, { admin: false })
++  await page.goto(`${counterparties}/new`)
++  await expect(page.locator("#main-content").getByRole("alert")).toContainText(disabledMessage)
++  await expect(page.getByRole("link", { name: sectionTitle })).toHaveCount(0)
++  await expect(page.getByLabel("Наименование", { exact: false })).toHaveCount(0)
++})
++
++test("failed options load shows retry and recovers the form in the same page", async ({ page }) => {
++  const server = await fixture(page, { options: [{ ...fleet, enabled: true }] })
++  server.failList(true)
++  await page.goto(`${currencies}/new`)
++  await expect(page.locator("#main-content").getByRole("alert")).toContainText("Не удалось загрузить функциональные опции.")
++  await expect(currencyName(page)).toHaveCount(0)
++  server.failList(false)
++  await page.getByRole("button", { name: "Повторить" }).click()
++  await expect(currencyName(page)).toBeEditable()
++  expect(server.requests.filter((path) => path === "/options")).toHaveLength(2)
++})
++
++test("settings toggle refreshes an open section, enforces dependencies and preserves a hidden draft", async ({ page }) => {
++  const server = await fixture(page, { options: [fleet, service, independent] })
++  await page.goto("/settings")
++  await expect(page.getByRole("button", { name: sectionTitle })).toBeVisible()
++  await page.getByRole("button", { name: /Дата запрета изменения/ }).click()
++  await expect(page.getByRole("heading", { name: "Дата запрета изменения", level: 2 })).toBeVisible()
++  await openViaPalette(page, settingsHref)
++  const parent = page.getByRole("switch", { name: fleet.label })
++  const child = page.getByRole("switch", { name: service.label })
++  const delivery = page.getByRole("switch", { name: independent.label })
++  const navigation = page.getByRole("button", { name: "Справочники", exact: true })
++  const section = page.getByRole("dialog", { name: "Справочники" })
++  await expect(child).toBeDisabled()
++  await expect(child).toHaveAccessibleDescription("Сначала включите «Автопарк»")
++  await expect(page.getByText("Требует: Автопарк")).toBeVisible()
++
++  await page.setViewportSize({ width: 650, height: 900 })
++  const select = page.getByRole("combobox", { name: "Раздел настроек" })
++  await expect(select).toBeVisible()
++  await expect(select).toHaveValue("functional-options")
++  await page.setViewportSize({ width: 1440, height: 900 })
++  await expect(parent).toBeVisible()
++  await expect(delivery).toBeEnabled()
++  server.holdPut()
++  await parent.click()
++  await expect.poll(() => server.mutations).toEqual([{ path: "/options/fleet", enabled: true }])
++  await expect(parent).toBeDisabled()
++  await expect(child).toBeDisabled()
++  await expect(parent).not.toBeChecked()
++  await expect(delivery).toBeDisabled()
++  await expect(page.getByRole("status", { name: "Сохранение" })).toBeVisible()
++  await navigation.click()
++  await expect(section.getByRole("link", { name: "Валюты" })).toHaveCount(0)
++  server.releasePut()
++  await expect(section.getByRole("link", { name: "Валюты" })).toBeVisible()
++  await section.getByRole("button", { name: "Закрыть" }).click()
++  await expect(parent).toBeChecked()
++  await expect(child).toBeEnabled()
++  await expect(delivery).toBeEnabled()
++  await child.click()
++  await expect(child).toBeChecked()
++  await expect(parent).toBeDisabled()
++  await expect(parent).toHaveAccessibleDescription("Сначала выключите «Обслуживание»")
++  await child.click()
++  await expect(parent).toBeEnabled()
++
++  await openViaPalette(page, `${currencies}/new`)
++  await currencyName(page).fill("Черновик валюты")
++  await expect(page.locator(`[data-tab-id="${currencies}/new"]`)).toHaveAttribute("data-dirty", "true")
++  await expect(page.locator("html")).toHaveAttribute("data-option-draft-writes", /[1-9]/)
++  await openViaPalette(page, settingsHref)
++  await navigation.click()
++  await expect(section.getByRole("link", { name: "Валюты" })).toBeVisible()
++  // The navigation overlay leaves the settings controls reachable from the keyboard.
++  await parent.focus()
++  await page.keyboard.press("Space")
++  await expect(section.getByRole("link", { name: "Валюты" })).toHaveCount(0)
++  await expect(section.getByRole("link", { name: "Организации" })).toBeVisible()
++  await section.getByRole("button", { name: "Закрыть" }).click()
++  await expect(parent).not.toBeChecked()
++
++  await page.locator(`[data-tab-id="${currencies}/new"]`).click()
++  await expect(page.locator("#main-content").getByRole("alert")).toContainText(disabledMessage)
++  await expect(currencyName(page)).toHaveCount(0)
++  await page.getByRole("link", { name: sectionTitle }).click()
++  await parent.click()
++  await expect(parent).toBeChecked()
++  await page.locator(`[data-tab-id="${currencies}/new"]`).click()
++  await expect(currencyName(page)).toHaveValue("Черновик валюты")
++  await openViaPalette(page, `${counterparties}/new`)
++  await expect(page.getByRole("textbox", { name: /Наименование \*/ })).toBeEditable()
++  expect(server.requests.filter((path) => path === "/options")).toHaveLength(1)
++})
++
++test("settings report 422 and replace the dependency state from a fresh read", async ({ page }) => {
++  const server = await fixture(page, { options: [{ ...fleet, enabled: true }, service] })
++  await page.goto(settingsHref)
++  const child = page.getByRole("switch", { name: service.label })
++  await expect(child).toBeEnabled()
++  server.setOptions([fleet, service])
++  server.failPut()
++  await child.click()
++  await expect(page.getByText("Зависимость изменилась", { exact: true })).toBeVisible()
++  await expect(child).toHaveAccessibleDescription("Сначала включите «Автопарк»")
++  await expect(child).toBeDisabled()
++  expect(server.requests.filter((path) => path === "/options")).toHaveLength(2)
++})
++
++test("step-up cancellation leaves settings unchanged and confirmation applies the retry response", async ({ page }) => {
++  const server = await fixture(page, { options: [fleet, service, independent] })
++  server.requireStepUp()
++  await page.goto(settingsHref)
++  const parent = page.getByRole("switch", { name: fleet.label, includeHidden: true })
++  const child = page.getByRole("switch", { name: service.label, includeHidden: true })
++  const delivery = page.getByRole("switch", { name: independent.label, includeHidden: true })
++  const dialog = page.getByRole("dialog", { name: "Подтверждение действия" })
++  await expect(delivery).toBeEnabled()
++  await parent.click()
++  await expect(dialog).toBeVisible()
++  await expect(parent).toBeDisabled()
++  await expect(child).toBeDisabled()
++  await expect(delivery).toBeDisabled()
++  await dialog.getByRole("button", { name: "Отмена" }).click()
++  await expect(parent).toBeEnabled()
++  await expect(parent).not.toBeChecked()
++  expect(server.mutations).toHaveLength(1)
++  await expect(delivery).toBeEnabled()
++  await parent.click()
++  await expect(dialog).toBeVisible()
++  await expect(delivery).toBeDisabled()
++  await dialog.getByLabel("Пароль").fill("test-password")
++  await dialog.getByLabel("Код TOTP").fill("123456")
++  await dialog.getByRole("button", { name: "Подтвердить" }).click()
++  await expect(dialog).toBeHidden()
++  await expect(parent).toBeChecked()
++  await expect(child).toBeEnabled()
++  await expect(delivery).toBeEnabled()
++  expect(server.challenges).toEqual([{ actionCode: "system.options.update", password: "test-password", code: "123456" }])
++  expect(server.mutations).toEqual(Array(3).fill({ path: "/options/fleet", enabled: true }))
++})
++
++test("settings hide the section for an empty answer and show retry for an error", async ({ page }) => {
++  const server = await fixture(page, { options: [] })
++  server.failList(true)
++  await page.goto(settingsHref)
++  await expect(page.getByRole("heading", { name: sectionTitle })).toBeVisible()
++  await expect(page.getByText("Не удалось загрузить функциональные опции.")).toBeVisible()
++  server.failList(false)
++  await page.getByRole("button", { name: "Повторить" }).click()
++  await expect(page.getByRole("heading", { name: "Производительность" })).toBeVisible()
++  await expect(page.getByRole("button", { name: sectionTitle })).toHaveCount(0)
++  await page.setViewportSize({ width: 650, height: 900 })
++  await expect(page.getByRole("combobox", { name: "Раздел настроек" }).locator('option[value="functional-options"]')).toHaveCount(0)
++})
++
++test("form, related tree and related list offer only allowed basis targets from full source metadata", async ({ page }) => {
++  const server = await fixture(page, { entities: [currencyMeta, counterpartyMeta, organizationMeta, ...documents] })
++  await page.goto(invoicePath)
++  await expect(page.locator('[data-field="description"] input')).toHaveValue(invoice.description ?? "")
++  await page.getByRole("button", { name: "Ещё", exact: true }).click()
++  await expect(page.getByRole("menuitem", { name: /Создать на основании: Аренда ресурса/ })).toBeVisible()
++  await expect(page.getByRole("menuitem", { name: /Вывод из автопарка/ })).toHaveCount(0)
++  await page.keyboard.press("Escape")
++
++  await openViaPalette(page, `${invoicePath}/related`)
++  await page.getByRole("link", { name: "Инвойс в дереве" }).click({ button: "right" })
++  await expect(page.getByRole("menuitem", { name: "Аренда ресурса" })).toBeVisible()
++  await expect(page.getByRole("menuitem", { name: "Вывод из автопарка" })).toHaveCount(0)
++  await page.keyboard.press("Escape")
++  await page.getByRole("link", { name: "Платёж в списке" }).click({ button: "right" })
++  await expect(page.getByRole("menuitem", { name: "Аренда из платежа" })).toBeVisible()
++  await expect(page.getByRole("menuitem", { name: "Вывод из платежа" })).toHaveCount(0)
++  expect(server.requests).toContain("/meta/crypto_payment")
++  await page.keyboard.press("Escape")
++})
++
++test("disabled-option import fixes matchByCode and reports the rejected new row", async ({ page }) => {
++  const server = await fixture(page)
++  await page.goto(currencies)
++  await expect(page.locator("#main-content").getByRole("alert")).toContainText(disabledMessage)
++  await page.getByRole("button", { name: "Еще", exact: true }).click()
++  await page.getByRole("menuitem", { name: "Загрузить из файла…" }).click()
++  const dialog = page.getByRole("dialog", { name: /Загрузка из файла/ })
++  await expect(dialog.getByText("Опция «Автопарк» выключена: загрузка только обновляет существующие объекты по коду")).toBeVisible()
++  await dialog.locator('input[type="file"]').setInputFiles({
++    name: "currencies.csv", mimeType: "text/csv", buffer: Buffer.from("Код\nUSD\nNEW\nANOTHER\n"),
++  })
++  const matchByCode = dialog.getByRole("checkbox", { name: "Обновлять элементы с тем же кодом" })
++  await expect(matchByCode).toBeChecked()
++  await expect(matchByCode).toBeDisabled()
++  for (const [action, line] of [["Проверить", 3], ["Загрузить", 4]] as const) {
++    await dialog.getByRole("button", { name: action, exact: true }).click()
++    await expect(dialog.getByText(`Строка ${line}, «Код»: Опция «Автопарк» выключена`)).toBeVisible()
++    await expect(dialog.getByText("Файл не загружен", { exact: true })).toBeVisible()
++  }
++  expect(server.imports.map(({ matchByCode, dryRun }) => ({ matchByCode, dryRun }))).toEqual([
++    { matchByCode: true, dryRun: true }, { matchByCode: true, dryRun: false },
++  ])
++})
+diff --git a/frontend/tests/helpers.ts b/frontend/tests/helpers.ts
+index 0d24468e..dd62153d 100644
+--- a/frontend/tests/helpers.ts
++++ b/frontend/tests/helpers.ts
+@@ -81,7 +81,7 @@ export function commonAPIResponse(pathname: string, user: AuthUserResponse = erp
+   if (pathname === "/api/v1/me/preferences") {
+     return { userId: user.id, interface: {}, listFilters: {}, listColumns: {}, dashboardLayout: null, favorites: [], updatedAt: "2026-09-12T00:00:00Z" }
+   }
+-  if (pathname === "/api/v1/meta/entities") return []
++  if (pathname === "/api/v1/meta/entities" || pathname === "/api/v1/options") return []
+   // Every authenticated page asks for these in the background. A body that fails their schema
+   // makes the stores log console.error, which the Next.js dev overlay counts as issues.
+   // An empty ticket is valid and keeps the client from opening a socket to a server that is not there.
+diff --git a/frontend/tests/unit/navigation-access.spec.ts b/frontend/tests/unit/navigation-access.spec.ts
+index 367a7829..bb3b6523 100644
+--- a/frontend/tests/unit/navigation-access.spec.ts
++++ b/frontend/tests/unit/navigation-access.spec.ts
+@@ -14,19 +14,25 @@ const probe = {
+ 
+ const open = { ...probe, key: "nav_open", routePrefix: "nav-opens", readPermission: undefined } as EntityMeta
+ 
+-test("palette entries that open an entity need its permissions", () => {
++test("palette entries inherit permissions from the entity or the exact registered path", () => {
+   const items = withEntityPermissions([
+     { url: "/catalogs/nav-probes" },
+     { url: "/catalogs/nav-probes/new" },
+     { url: "/catalogs/nav-probes", permission: "custom:explicit" },
+     { url: "/catalogs/nav-opens" },
+     { url: "/settings" },
++    { url: "/settings/?section=functional-options" },
++    { url: "/settings/another-page" },
++    { url: "/catalogs/nav-probes/existing-id" },
+   ], [probe, open])
+   expect(items.map(i => i.permission)).toEqual([
+     "catalog:nav_probe:read",
+     "catalog:nav_probe:create",
+     "custom:explicit",
+     undefined,
++    "system:admin",
++    "system:admin",
++    undefined,
+     undefined,
+   ])
+   expect(entityCreatePermission(probe)).toBe("catalog:nav_probe:create")
+diff --git a/frontend/tests/unit/option-access.spec.ts b/frontend/tests/unit/option-access.spec.ts
+new file mode 100644
+index 00000000..cc6aeb41
+--- /dev/null
++++ b/frontend/tests/unit/option-access.spec.ts
+@@ -0,0 +1,71 @@
++import { expect, test } from "@playwright/test"
++import { allowed, withEntityPermissions } from "@/lib/navigation-access"
++import { availableBasisTargets, entityOptionState, withEntityOptions } from "@/lib/option-access"
++import type { EntityMeta } from "@/types/metadata"
++import type { OptionResponse } from "@/types/generated/http-contracts"
++
++const fleet: OptionResponse = {
++  key: "fleet", label: "Автопарк", layer: "base", enabled: true, enabledByDefault: false, dependsOn: [],
++}
++const currency: EntityMeta = {
++  key: "currency", name: "Currency", type: "catalog", routePrefix: "currencies",
++  option: fleet.key, readPermission: "catalog:currency:read",
++  presentation: { singular: "Валюта", plural: "Валюты" },
++}
++const free: EntityMeta = {
++  ...currency, key: "organization", name: "Organization", routePrefix: "organizations", option: undefined,
++}
++const metadata = {
++  loaded: true,
++  byKey: { currency, organization: free },
++  byRoute: { currencies: currency, organizations: free },
++}
++const hidden = [
++  "/catalogs/currencies",
++  "/catalogs/currencies/new",
++  "/catalogs/currencies/new?copyFrom=source",
++  "/catalogs/currencies/new?basisType=source&basisId=id",
++]
++const nonEntityPage = "/documents/crypto-adjustments"
++const kept = ["/catalogs/currencies/retained", "/catalogs/organizations", "/settings"]
++const items = [...hidden, ...kept].map((url) => ({ url }))
++
++test("only free and enabled entities expose navigation and creation entry points", () => {
++  const missing = { loaded: true, byRoute: { organizations: free }, byKey: { organization: free } }
++  const cases = [
++    { metadata: { loaded: false, byRoute: {}, byKey: {} }, status: "loaded", option: fleet, want: "metadata-pending" },
++    { metadata: missing, status: "loaded", option: fleet, want: "free" },
++    { metadata: { ...metadata, byRoute: { ...metadata.byRoute, currencies: { ...currency, option: undefined } } }, status: "idle", want: "free" },
++    { metadata, status: "idle", want: "options-pending" },
++    { metadata, status: "loading", want: "options-pending" },
++    { metadata, status: "error", want: "options-error" },
++    { metadata, status: "loaded", option: fleet, want: "enabled" },
++    { metadata, status: "loaded", option: { ...fleet, enabled: false }, want: "disabled" },
++    { metadata, status: "loaded", want: "disabled" },
++  ] as const
++  for (const entry of cases) {
++    const options = { status: entry.status, byKey: new Map("option" in entry ? [[fleet.key, entry.option]] : []) }
++    expect(entityOptionState("currencies", entry.metadata, options)).toBe(entry.want)
++    expect(entityOptionState("crypto-adjustments", entry.metadata, options)).toBe(entry.metadata.loaded ? "free" : "metadata-pending")
++    const visible = entry.want === "enabled" || entry.want === "free" ? [...hidden, ...kept] : kept
++    expect(withEntityOptions([...items, { url: nonEntityPage }], entry.metadata, options).map(({ url }) => url))
++      .toEqual(entry.metadata.loaded ? [...visible, nonEntityPage] : [kept[0], kept[2]])
++  }
++  expect(entityOptionState("currency", metadata, { status: "loaded", byKey: new Map([[fleet.key, fleet]]) })).toBe("enabled")
++})
++
++test("navigation and basis targets require the option and permission independently", () => {
++  const nav = withEntityPermissions<{ url: string; permission?: string }>(
++    hidden.map((url) => ({ url })), [currency],
++  )
++  const target = { target: currency.key, routePrefix: "currencies", label: "Цель", option: fleet.key, permission: "catalog:currency:create" }
++  for (const enabled of [false, true]) {
++    const options = { status: "loaded" as const, byKey: new Map([[fleet.key, { ...fleet, enabled }]]) }
++    for (const permitted of [false, true]) {
++      const has = (code: string) => permitted && code === target.permission
++      expect(withEntityOptions(nav, metadata, options).filter((item) => allowed(item.permission, has)).map(({ url }) => url))
++        .toEqual(enabled && permitted ? hidden.slice(1) : [])
++      expect(availableBasisTargets([target], options, has)).toEqual(enabled && permitted ? [target] : [])
++    }
++  }
++})
+diff --git a/frontend/tests/unit/options-store.spec.ts b/frontend/tests/unit/options-store.spec.ts
+new file mode 100644
+index 00000000..044056e4
+--- /dev/null
++++ b/frontend/tests/unit/options-store.spec.ts
+@@ -0,0 +1,113 @@
++import { expect, test } from "@playwright/test"
++import { transitionScope } from "@/lib/auth-scope"
++import { useOptionsStore } from "@/stores/useOptionsStore"
++import type { OptionResponse } from "@/types/generated/http-contracts"
++
++const store = useOptionsStore.getState
++const fleet: OptionResponse = {
++  key: "fleet", label: "Автопарк", layer: "base", enabled: false, enabledByDefault: false, dependsOn: [],
++}
++const addon: OptionResponse = {
++  ...fleet, key: "service", label: "Сервис", layer: "addon", dependsOn: [fleet.key],
++}
++const nativeFetch = globalThis.fetch
++
++function scope(tenantId: string) {
++  return { tenantId, principalId: "user", sessionId: "session", userVersion: "1", policyVersion: "1" }
++}
++
++test.beforeEach(() => transitionScope(scope("A")))
++test.afterEach(() => {
++  globalThis.fetch = nativeFetch
++  transitionScope(null)
++})
++
++test("a single PUT is pending and replaces the full list and index from the response", async () => {
++  const requests: string[] = []
++  const put = Promise.withResolvers<Response>()
++  globalThis.fetch = async (input, init) => {
++    requests.push(String(input).split("/api/v1").at(-1) ?? "")
++    if (init?.method !== "PUT") return Response.json([fleet])
++    expect(JSON.parse(String(init.body))).toEqual({ enabled: true })
++    return put.promise
++  }
++  await store().fetch()
++  const pending = store().setEnabled(fleet.key, true)
++  expect(store().pendingKey).toBe(fleet.key)
++  expect(store().options).toEqual([fleet])
++  expect(await store().setEnabled(addon.key, true)).toBe(false)
++  expect(requests).toEqual(["/options", "/options/fleet"])
++  const enabled = { ...addon, enabled: true }
++  put.resolve(Response.json([enabled]))
++  expect(await pending).toBe(true)
++  expect(store().options).toEqual([enabled])
++  expect([...store().byKey]).toEqual([[addon.key, enabled]])
++  expect(store().pendingKey).toBeNull()
++})
++
++test("a failed PUT keeps the list and 422 reconciles it with a new GET while locked", async () => {
++  const enabled = { ...fleet, enabled: true }
++  const reconciliation = Promise.withResolvers<Response>()
++  const started = Promise.withResolvers<void>()
++  let status = 500
++  let gets = 0
++  globalThis.fetch = async (_input, init) => {
++    if (init?.method === "PUT") return Response.json({ message: "Текущее состояние изменилось" }, { status })
++    gets++
++    if (gets === 1) return Response.json([fleet])
++    started.resolve()
++    return reconciliation.promise
++  }
++  await store().fetch()
++  expect(await store().setEnabled(fleet.key, true)).toBe(false)
++  expect(store().options).toEqual([fleet])
++  expect(gets).toBe(1)
++  expect(store().pendingKey).toBeNull()
++  status = 422
++  const pending = store().setEnabled(fleet.key, true)
++  await started.promise
++  expect(store().options).toEqual([fleet])
++  expect(store().pendingKey).toBe(fleet.key)
++  reconciliation.resolve(Response.json([enabled]))
++  expect(await pending).toBe(false)
++  expect(gets).toBe(2)
++  expect(store().options).toEqual([enabled])
++  expect(store().pendingKey).toBeNull()
++})
++
++test("fetch retries after error and an empty response is loaded", async () => {
++  let calls = 0
++  globalThis.fetch = async () => ++calls === 1 ? Response.json({}, { status: 500 }) : Response.json([])
++  await store().fetch()
++  expect(store().status).toBe("error")
++  expect(store().error).toBeTruthy()
++  await store().fetch()
++  expect(store().status).toBe("loaded")
++  expect(store().error).toBeNull()
++  expect(store().options).toEqual([])
++  expect(calls).toBe(2)
++})
++
++test("responses from tenant A leave tenant B's list and pending PUT intact", async () => {
++  const fromA = Promise.withResolvers<Response>()
++  const fromB = Promise.withResolvers<Response>()
++  globalThis.fetch = async (_input, init) => init?.method === "PUT" ? fromA.promise : Response.json([fleet])
++  await store().fetch()
++  const first = store().setEnabled(fleet.key, true)
++
++  transitionScope(scope("B"))
++  expect(store().status).toBe("idle")
++  expect(store().pendingKey).toBeNull()
++  globalThis.fetch = async (_input, init) => init?.method === "PUT" ? fromB.promise : Response.json([addon])
++  await store().fetch()
++  const second = store().setEnabled(addon.key, true)
++  fromA.resolve(Response.json([{ ...fleet, enabled: true }]))
++  expect(await first).toBe(false)
++  expect(store().options).toEqual([addon])
++  expect(store().pendingKey).toBe(addon.key)
++  const enabled = { ...addon, enabled: true }
++  fromB.resolve(Response.json([enabled]))
++  expect(await second).toBe(true)
++  expect(store().options).toEqual([enabled])
++  expect(store().pendingKey).toBeNull()
++})
+diff --git a/internal/configuration/none/service_routes_test.go b/internal/configuration/none/service_routes_test.go
+index 814085be..f1d24219 100644
+--- a/internal/configuration/none/service_routes_test.go
++++ b/internal/configuration/none/service_routes_test.go
+@@ -9,6 +9,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/extensions"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
+ 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+@@ -28,7 +29,7 @@ func TestPlatformServiceRoutesHaveWireContracts(t *testing.T) {
+ 	handlers.NewAutomationMetaHandler(nil, nil).RegisterRoutes(system)
+ 	new(handlers.AuthHandler).RegisterRoutes(router.Group("/auth"), router.Group("/auth"), nil)
+ 	handlers.RegisterListViewRoutes(router.Group(""), nil)
+-	v1.RegisterOptionsRoutes(router.Group(""), v1.RouterConfig{}, v1.NewFactoryRegistry())
++	v1.RegisterOptionsRoutes(router.Group(""), v1.RouterConfig{}, options.NewService(nil, nil, nil))
+ 	registry := map[string]bool{}
+ 	for _, route := range contracts.Routes(configuration.HTTPContractBundles(none.New(), extensions.Register)...) {
+ 		if route.Scope == "api" {
+diff --git a/internal/domain/options/service.go b/internal/domain/options/service.go
+index 32be1639..779c3b81 100644
+--- a/internal/domain/options/service.go
++++ b/internal/domain/options/service.go
+@@ -37,25 +37,34 @@ func NewService(declared []Declared, repo Repository, events eventlog.Writer) *S
+ }
+ 
+ func (s *Service) List(ctx context.Context) ([]State, error) {
++	effective, err := s.EnabledKeys(ctx)
++	if err != nil {
++		return nil, err
++	}
++	return s.states(effective), nil
++}
++
++// EnabledKeys reads the effective state of all declared options in one lookup.
++func (s *Service) EnabledKeys(ctx context.Context) (map[string]bool, error) {
+ 	if len(s.declared) == 0 {
+-		return []State{}, nil
++		return map[string]bool{}, nil
+ 	}
+ 	stored, err := s.repo.Stored(ctx)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return s.states(Effective(s.declared, stored)), nil
++	return Effective(s.declared, stored), nil
+ }
+ 
+ func (s *Service) Enabled(ctx context.Context, key string) (bool, error) {
+ 	if s.find(key) == nil {
+ 		return false, apperror.NewOptionNotFound(key)
+ 	}
+-	stored, err := s.repo.Stored(ctx)
++	effective, err := s.EnabledKeys(ctx)
+ 	if err != nil {
+ 		return false, err
+ 	}
+-	return Effective(s.declared, stored)[key], nil
++	return effective[key], nil
+ }
+ 
+ func (s *Service) Set(ctx context.Context, key string, enabled bool, user *id.ID) ([]State, error) {
+diff --git a/internal/infrastructure/http/v1/router.go b/internal/infrastructure/http/v1/router.go
+index f91581b2..ff18be08 100644
+--- a/internal/infrastructure/http/v1/router.go
++++ b/internal/infrastructure/http/v1/router.go
+@@ -21,6 +21,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/documents"
++	"github.com/alex-bogatiuk/metapus/internal/domain/options"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
+@@ -234,7 +235,8 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
+ 		registerUserPrefsRoutes(protected)
+ 		registerListViewRoutes(protected)
+ 		registerSettingsRoutes(protected, cfg)
+-		RegisterOptionsRoutes(protected, cfg, factoryReg)
++		optionService := options.NewService(factoryReg.DeclaredOptions(), postgres.NewOptionsRepo(), eventLogRepo)
++		RegisterOptionsRoutes(protected, cfg, optionService)
+ 		registerSecurityRoutes(protected, cfg)
+ 
+ 		// WebSocket group — TenantDB only, no JWT (ticket-based auth in handler).
+@@ -252,7 +254,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
+ 
+ 		// Global data search (Ctrl+K) — available to all authenticated users.
+ 		// Must be registered after entity routes so metadata.Registry is populated.
+-		searchSvc := search.NewService(reg, reads)
++		searchSvc := search.NewService(reg, reads, optionService)
+ 		searchHandler := handlers.NewGlobalSearchHandler(searchSvc)
+ 		protected.GET("/search", searchHandler.Search)
+ 
+diff --git a/internal/infrastructure/http/v1/routes_system.go b/internal/infrastructure/http/v1/routes_system.go
+index 6cb00344..5a274512 100644
+--- a/internal/infrastructure/http/v1/routes_system.go
++++ b/internal/infrastructure/http/v1/routes_system.go
+@@ -221,8 +221,7 @@ func registerSettingsRoutes(rg *gin.RouterGroup, cfg RouterConfig) {
+ }
+ 
+ // RegisterOptionsRoutes mounts functional options on the authenticated tenant group.
+-func RegisterOptionsRoutes(rg *gin.RouterGroup, cfg RouterConfig, registry *FactoryRegistry) {
+-	service := options.NewService(registry.DeclaredOptions(), postgres.NewOptionsRepo(), cfg.EventLogRepo)
++func RegisterOptionsRoutes(rg *gin.RouterGroup, cfg RouterConfig, service *options.Service) {
+ 	handler := handlers.NewOptionsHandler(handlers.NewBaseHandler(), service)
+ 	handler.RegisterRoutes(rg, middleware.SensitiveActionGuard(cfg.MFARepo, "system.options.update", cfg.EventLogRepo))
+ }
+diff --git a/internal/infrastructure/search/security_integration_test.go b/internal/infrastructure/search/security_integration_test.go
+index a8ee4d40..354cfd4e 100644
+--- a/internal/infrastructure/search/security_integration_test.go
++++ b/internal/infrastructure/search/security_integration_test.go
+@@ -50,7 +50,7 @@ func TestAuthorizedSupplementalReadMatrixAcrossTenants(t *testing.T) {
+ 	require.NoError(t, err)
+ 	defer engine.Stop()
+ 	reads := postgres.NewAuthorizedReadService(reg, engine)
+-	svc := search.NewService(reg, reads)
++	svc := search.NewService(reg, reads, nil)
+ 	resolver := postgres.NewRefResolverRepo(reg)
+ 	visible, denied, nullOrg, hidden, missing := id.New(), id.New(), id.New(), id.New(), id.New()
+ 	orgA, orgB := id.New(), id.New()
+@@ -201,7 +201,7 @@ func TestAuthorizedSupplementalReadMatrixAcrossTenants(t *testing.T) {
+ 		documentDef.Key, documentDef.TableName, documentDef.RoutePrefix, documentDef.ReadPermission = "crypto_invoice", "test_search_docs", "crypto-invoices", "crypto_invoice:read"
+ 		moneyRegistry.Register(documentDef)
+ 		moneyReads := postgres.NewAuthorizedReadService(moneyRegistry, engine)
+-		moneySearch := search.NewService(moneyRegistry, moneyReads)
++		moneySearch := search.NewService(moneyRegistry, moneyReads, nil)
+ 		moneyRefs := postgres.NewRefResolverRepo(moneyRegistry)
+ 		user := appctx.UserContext{UserID: reader.UserID, Permissions: []string{"crypto_invoice:read", "currency:read"}}
+ 		ctx := readaccess.WithService(tenants[0].Context(user), moneyReads)
+diff --git a/internal/infrastructure/search/service.go b/internal/infrastructure/search/service.go
+index 867ea63a..b443c1ee 100644
+--- a/internal/infrastructure/search/service.go
++++ b/internal/infrastructure/search/service.go
+@@ -11,7 +11,6 @@ import (
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+-
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ )
+ 
+@@ -26,6 +25,7 @@ type SearchableEntity struct {
+ 	EntityType    string            // "catalog" / "document"
+ 	EntityName    string            // "Counterparty"
+ 	EntityKey     string            // "counterparty"
++	Option        string            // empty for an unconditionally searchable entity
+ 	TableName     string            // "cat_counterparties"
+ 	SearchCols    []string          // ["name", "code"] or ["number"]
+ 	TitleCol      string            // column for display title
+@@ -54,16 +54,23 @@ type SearchResponse struct {
+ 
+ // Service performs global search across registered entities.
+ type Service struct {
+-	entities []SearchableEntity
+-	registry *metadata.Registry
+-	reads    *readaccess.Service
++	entities   []SearchableEntity
++	registry   *metadata.Registry
++	reads      *readaccess.Service
++	options    OptionReader
++	hasOptions bool
++}
++
++type OptionReader interface {
++	EnabledKeys(context.Context) (map[string]bool, error)
+ }
+ 
+ // NewService creates a search service from the metadata registry.
+ // Searchable entities are resolved once at startup (immutable metadata).
+-func NewService(reg *metadata.Registry, reads *readaccess.Service) *Service {
++func NewService(reg *metadata.Registry, reads *readaccess.Service, options OptionReader) *Service {
+ 	defs := reg.List()
+ 	entities := make([]SearchableEntity, 0, len(defs))
++	hasOptions := false
+ 
+ 	for _, def := range defs {
+ 		if def.TableName == "" {
+@@ -74,6 +81,7 @@ func NewService(reg *metadata.Registry, reads *readaccess.Service) *Service {
+ 			EntityType:    string(def.Type),
+ 			EntityName:    def.Name,
+ 			EntityKey:     def.Key,
++			Option:        def.Option,
+ 			TableName:     def.TableName,
+ 			RoutePrefix:   def.RoutePrefix,
+ 			RLSDimensions: def.RLSDimensions,
+@@ -101,9 +109,14 @@ func NewService(reg *metadata.Registry, reads *readaccess.Service) *Service {
+ 		}
+ 
+ 		entities = append(entities, se)
++		hasOptions = hasOptions || se.Option != ""
+ 	}
+ 
+-	return &Service{entities: entities, registry: reg, reads: reads}
++	if hasOptions && options == nil {
++		panic("search: searchable entities bound to functional options require an option reader")
++	}
++
++	return &Service{entities: entities, registry: reg, reads: reads, options: options, hasOptions: hasOptions}
+ }
+ 
+ // searchRow mirrors the SELECT columns of each UNION ALL sub-select.
+@@ -129,8 +142,20 @@ func (s *Service) Search(ctx context.Context, query string, limitPerEntity int)
+ 		limitPerEntity = 5
+ 	}
+ 
++	var enabled map[string]bool
++	if s.hasOptions {
++		var err error
++		enabled, err = s.options.EnabledKeys(ctx)
++		if err != nil {
++			return nil, fmt.Errorf("read functional options for search: %w", err)
++		}
++	}
++
+ 	results := make([]SearchResult, 0)
+ 	for _, entity := range s.entities {
++		if entity.Option != "" && !enabled[entity.Option] {
++			continue
++		}
+ 		if _, err := s.reads.Require(ctx, entity.EntityKey); err != nil {
+ 			if apperror.GetHTTPStatus(err) == http.StatusForbidden {
+ 				continue
+diff --git a/internal/infrastructure/search/service_test.go b/internal/infrastructure/search/service_test.go
+new file mode 100644
+index 00000000..1cfbfc89
+--- /dev/null
++++ b/internal/infrastructure/search/service_test.go
+@@ -0,0 +1,101 @@
++package search_test
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/search"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++type optionReader struct {
++	calls   int
++	enabled map[string]bool
++	err     error
++}
++
++func (r *optionReader) EnabledKeys(context.Context) (map[string]bool, error) {
++	r.calls++
++	return r.enabled, r.err
++}
++
++type recordingReads struct {
++	definitions map[string]readaccess.Definition
++	required    []string
++	searched    []string
++}
++
++func (r *recordingReads) Definition(key string) (readaccess.Definition, bool) {
++	r.required = append(r.required, key)
++	d, ok := r.definitions[key]
++	return d, ok
++}
++
++func (r *recordingReads) Read(_ context.Context, d readaccess.Definition, q readaccess.Query) ([]readaccess.Record, error) {
++	r.searched = append(r.searched, d.Key)
++	return []readaccess.Record{{ID: id.New(), Fields: map[string]any{"name": q.Search}}}, nil
++}
++
++func TestSearchSkipsDisabledOptions(t *testing.T) {
++	failure := errors.New("options unavailable")
++	tests := []struct {
++		name      string
++		bindings  map[string]string
++		err       error
++		wantReads int
++		want      []string
++	}{
++		{"enabled and free only", map[string]string{"on": "enabled", "off": "disabled", "free": ""}, nil, 1, []string{"free", "on"}},
++		{"option read fails before permissions or rows", map[string]string{"on": "enabled", "free": ""}, failure, 1, nil},
++		{"no bound options", map[string]string{"free": ""}, nil, 0, []string{"free"}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			ctx := appctx.WithUser(t.Context(), &appctx.UserContext{IsAdmin: true})
++			meta := metadata.NewRegistry()
++			repo := &recordingReads{definitions: make(map[string]readaccess.Definition, len(tt.bindings))}
++			for key, option := range tt.bindings {
++				table := "cat_" + key
++				meta.Register(metadata.EntityDef{Key: key, Name: key, TableName: table, Type: metadata.TypeCatalog, Option: option})
++				repo.definitions[key] = readaccess.Definition{Key: key, Table: table, Permission: key + ":read",
++					Fields: []readaccess.Field{{Name: "name", Column: "name"}}}
++			}
++			reader := &optionReader{enabled: map[string]bool{"enabled": true, "disabled": false}, err: tt.err}
++			service := search.NewService(meta, readaccess.New(repo, repo, nil), reader)
++			result, err := service.Search(ctx, "needle", 5)
++			require.Equal(t, tt.wantReads, reader.calls)
++			require.ElementsMatch(t, tt.want, repo.searched)
++			if tt.err != nil {
++				require.ErrorIs(t, err, tt.err)
++				require.Nil(t, result)
++				require.Empty(t, repo.required)
++				return
++			}
++			require.NoError(t, err)
++			keys := make([]string, 0, len(result.Results))
++			for _, row := range result.Results {
++				keys = append(keys, row.EntityKey)
++			}
++			require.ElementsMatch(t, tt.want, keys)
++			wantRequired := append(append([]string(nil), tt.want...), tt.want...)
++			require.ElementsMatch(t, wantRequired, repo.required)
++		})
++	}
++}
++
++func TestNewServiceRequiresOptionReaderForBoundEntities(t *testing.T) {
++	reg := metadata.NewRegistry()
++	reg.Register(metadata.EntityDef{Key: "free", Name: "Free", TableName: "cat_free", Type: metadata.TypeCatalog})
++	require.NotPanics(t, func() { search.NewService(reg, nil, nil) })
++
++	reg.Register(metadata.EntityDef{Key: "bound", Name: "Bound", TableName: "cat_bound", Type: metadata.TypeCatalog, Option: "feature"})
++	require.PanicsWithValue(t, "search: searchable entities bound to functional options require an option reader", func() {
++		search.NewService(reg, nil, nil)
++	})
++}

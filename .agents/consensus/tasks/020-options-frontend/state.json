@@ -1,0 +1,11 @@
+{
+ "id": "020-options-frontend",
+ "plan_ref": "docs/automotive/architecture.md#7-этапы",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 3,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Show functional options in the interface and global search",
+ "architect": "astra"
+}

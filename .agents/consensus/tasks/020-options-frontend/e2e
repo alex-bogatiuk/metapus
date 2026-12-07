@@ -1,0 +1,2 @@
+tests/functional-options.spec.ts
+trade:tests/functional-options-basis.spec.ts

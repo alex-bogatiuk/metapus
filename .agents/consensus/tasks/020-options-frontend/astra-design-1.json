@@ -1,0 +1,96 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "В проектной матрице критерий 5 проверяет один маршрут `/new`, критерий 6 допускает проверку чистой функции без вызова из интерфейса, а критерий 2 проверяет сброс хранилища только в покое. Все три теста могут пройти при нарушении заявленного поведения. До реализации стоит закрепить общую проверку перед открытием формы, источник команд на странице связанных документов и порядок применения ответов `/options`.",
+  "objections": [
+    {
+      "id": "A1",
+      "severity": "blocker",
+      "category": "correctness",
+      "topic": "Критерий 5. Прямой вход в собственную форму `/new`",
+      "objection": "Проверка внутри `AutoForm` пропускает два поддерживаемых пути. У контрагентов и организаций есть собственные страницы `/new`, а универсальный маршрут может сразу вернуть `registration.formComponent`. В обоих случаях пользователь получит поля и черновик, а отказ увидит только при записи.",
+      "proposal": "Проверять маршрут создания до монтирования любой формы справочника или документа, включая `?copyFrom` и `?basisType=…&basisId=…`. В браузере проверить универсальную и собственную форму, возврат на уже открытую вкладку после выключения, отсутствие запроса копии или основания и записи черновика. Для существующего ID проверить открытие карточки.",
+      "evidence": "frontend/app/(main)/catalogs/counterparties/new/page.tsx:15, frontend/app/(main)/catalogs/[routePrefix]/[id]/page.tsx:56, frontend/components/shared/auto-form.tsx:455. Универсальный черновик хранится в `useTabStateStore`, и `startRead` сам пишет в него: frontend/hooks/useAutoFormDraft.ts:27."
+    },
+    {
+      "id": "A2",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерии 1 и 5. Загрузка метаданных и обновление открытого меню",
+      "objection": "До ответа `/meta/entities` выражение `entity?.option` одинаково для ещё неизвестной сущности и для сущности без опции. Боковое меню уже строит пункт по `fallback`, а палитра уже содержит статические команды. Кроме того, раскрытая секция бокового меню хранит разрешённые ранее пункты отдельным объектом.",
+      "proposal": "Различить ожидание метаданных, подтверждённое отсутствие привязки и ожидание `/options`. Системные ссылки можно показать сразу. Раскрытую секцию разрешать по актуальному набору пунктов. Проверить оба порядка ответов GET на статическом пункте и команде создания, затем выключить опцию при раскрытой секции.",
+      "evidence": "frontend/components/layout/app-sidebar.tsx:115, frontend/components/layout/app-sidebar.tsx:263, frontend/components/layout/app-sidebar.tsx:412, frontend/components/layout/command-palette.tsx:279. Аналог обновления уже открытого командного интерфейса в 1С — `RefreshInterface()` после записи значения опции. [Руководство разработчика 1С, §5.5.10.7](https://1c-dn.com/library/tutorials/1c_enterprise_developer_guide_8_3_27/?sphrase_id=1808293)"
+    },
+    {
+      "id": "A3",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерии 2 и 5. Порядок ответов PUT и смена сессии",
+      "objection": "Блокировка одного переключателя позволяет одновременно изменить две независимые опции. Сервер последовательно зафиксирует обе записи, но если первый ответ придёт последним, его полный список затрёт более свежий. Обе операции успешны, поэтому обработка 422 здесь не поможет. Отдельно старый запрос может завершиться ошибкой уже после сброса области сессии.",
+      "proposal": "Для MVP разрешить один незавершённый `setEnabled` на всё хранилище, включая время диалога step-up. При успехе, ошибке и снятии признака ожидания сверять поколение сессии. Проверить задержанный PUT, попытку второго переключения, отмену и успешный повтор step-up, а также завершение старого запроса после перехода от тенанта A к B.",
+      "evidence": "internal/domain/options/service.go:65, frontend/lib/api/core.ts:274, frontend/lib/auth-scope.ts:54, frontend/stores/useMetadataStore.ts:65. Сброс Zustand и обработка завершения запроса — отдельные операции."
+    },
+    {
+      "id": "A4",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Критерий 6. Источник команд «Создать на основании»",
+      "objection": "В `AutoForm` команды приходят из `meta.createBasedOn`. На странице связей локальный `CreateBasedOnOption` содержит только подпись, маршрут и тип основания, а универсальная страница вообще не передаёт `relatedConfigs`. Тест фильтра на искусственном массиве пройдёт, даже если на реальной странице исчезнут все разрешённые команды.",
+      "proposal": "Определить источник команд для узла дерева и строки списка связей, например полные метаданные типа источника через существующий кеш. Применять `option` и `permission` цели. Проверить в обоих интерфейсах выключенную цель рядом с разрешённой, а также обратный случай — из существующего документа выключенной опции разрешённую цель можно создать.",
+      "evidence": "frontend/components/shared/related-documents-page.tsx:166, frontend/components/shared/related-documents-page.tsx:320, frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx:39, frontend/components/shared/auto-form.tsx:1000, internal/infrastructure/http/v1/basis.go:156."
+    },
+    {
+      "id": "A5",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерий 5. Рабочая браузерная фикстура crypto",
+      "objection": "Подмена `/meta/entities` и `/options` достаточна для индекса навигации. Для открытия списка и формы нужны также полный ответ `/meta/:name` и зарегистрированный HTTP-контракт списка. У выдуманного маршрута `apiFetch` завершится до обращения к Playwright. Общий helper по умолчанию отдаёт пустые метаданные, а его пользователь не администратор.",
+      "proposal": "Привязать синтетический ключ `fleet` к настоящей сущности сборки, например `currency` для универсальной формы и `counterparty` для собственной. До `commonAPIResponse` подменить обе выдачи метаданных, вернуть валидную страницу списка со строкой, настройки и массив `/options`. Для настроек установить администратора. После включения проверить появление той же команды, открытие формы и наличие поля. В общий helper добавить ответ `[]` для фонового GET `/options`.",
+      "evidence": "frontend/lib/api/core.ts:291, frontend/lib/http-contracts.ts:169, frontend/lib/generated/http-contract-routes.ts:148, frontend/components/shared/auto-list.tsx:165, frontend/tests/helpers.ts:20, frontend/tests/helpers.ts:87, frontend/playwright.config.ts:34."
+    },
+    {
+      "id": "A6",
+      "severity": "major",
+      "category": "domain",
+      "topic": "Критерий 5. Копирование, история, избранное и дашборд",
+      "objection": "Отсутствие кнопки «Создать» не доказывает отсутствие действия. Список имеет отдельные обработчики Insert, F9, контекстного меню и пользовательского `onCopyClick`. Палитра отдельно выводит недавние URL, включая `/new?copyFrom=…`, а виджет дашборда может сам предлагать переход к списку. При этом избранная карточка по ID остаётся полезной для чтения истории.",
+      "proposal": "Добавить в матрицу правило по назначению ссылки. Убирать предлагаемые команды списка и создания, включая ссылки виджетов и недавний `/new`, сопоставляя pathname без query. Сохранить избранные и недавние карточки по ID и уже открытые вкладки с их данными. Для списка с выделенной строкой проверить панель, контекстное меню, Insert и F9. Для истории проверить рядом ссылку копии и ссылку существующего объекта.",
+      "evidence": "frontend/components/shared/catalog-list-page.tsx:320, frontend/components/shared/catalog-list-page.tsx:418, frontend/components/shared/catalog-list-page.tsx:468, frontend/components/layout/command-palette.tsx:658, frontend/components/layout/site-header.tsx:70, frontend/configuration/crypto/components/dashboard/widgets/receipts-volume-renderer.tsx:20. В Odoo `res.config.settings.group_*` управляет `implied_group`, а SAP Fiori назначает плитки и target mappings через business catalog роли. В Metapus право пользователя и опцию тенанта следует проверять независимо. [Odoo, ResConfigSettings](https://github.com/odoo/odoo/blob/18.0/odoo/addons/base/models/res_config.py) · [SAP, Configure Roles for Catalogs](https://help.sap.com/docs/SAP_S4HANA_ON-PREMISE/ac319d8fa4ea4624b40a58d23e3c4627/90d6b4e61091405e99bad598ee654eff.html)"
+    },
+    {
+      "id": "A7",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерии 3 и 4. Что доказывает проверка поиска",
+      "objection": "Матрица обещает один запрос состояния на поиск, но не считает вызовы порта. `search.Service` принимает конкретный `*readaccess.Service`, а стенд 019 отдельно монтирует `/options`. Простое добавление отрицательной проверки выдачи не докажет ни пропуск SQL, ни использование того же тенанта и реестра, ни сохранение прав на превью.",
+      "proposal": "В юнит-тесте использовать настоящий `readaccess.Service` с регистрирующим `Repository.Read` и счётчик чтений опций. Ожидать одно чтение действующих значений, ноль чтений строк выключенного типа, а при ошибке опций — ошибку поиска до чтения строк. Для пустого набора объявлений сохранить ноль обращений к таблице опций. На стенде подключить Search и Preview к тем же зарегистрированным моделям и сервису опций, сверять конкретный ID в обоих состояниях и проверить отказ превью пользователю без права чтения.",
+      "evidence": "internal/infrastructure/search/service.go:58, internal/application/readaccess/service.go:55, internal/domain/options/service.go:41, internal/infrastructure/search/preview.go:34, cmd/scaffold/options_integration_test.go:157. В 1С конкретный аналог ограничения состава искомых типов — область полнотекстового поиска по выбранным объектам метаданных. [1С, Full-Text Search](https://1c-dn.com/1c_enterprise/full_text_search/)"
+    },
+    {
+      "id": "A8",
+      "severity": "major",
+      "category": "domain",
+      "topic": "Загрузка, ошибка чтения и подтверждённое выключение",
+      "objection": "Булево правило подходит для видимости команды, но теряет причину блокировки. При задержке или 500 от `/options` форма сообщит «Опция выключена» и предложит изменить настройку. При ошибке GET администратор также не отличит пустую поставку от сбоя загрузки.",
+      "proposal": "Для плашек и настроек различать ожидание, ошибку с действием «Повторить», успешный пустой массив и подтверждённое `enabled=false`. При 422 из-за изменения зависимостей другим администратором перечитать список, чтобы пользователь увидел актуальный блокирующий переключатель. Проверить восстановление после ошибки без перезагрузки страницы.",
+      "evidence": ".agents/consensus/tasks/020-options-frontend/spec.md:25, .agents/consensus/tasks/020-options-frontend/spec.md:38, docs/systems/configuration-layers.md:184."
+    },
+    {
+      "id": "A9",
+      "severity": "minor",
+      "category": "domain",
+      "topic": "Переход из заблокированной формы в раздел настроек",
+      "objection": "У `/settings` выбранная секция хранится в состоянии вкладки. Обычная ссылка откроет ранее выбранный раздел. На узком экране разделы перечисляет отдельный селектор, поэтому добавление пункта только в левую колонку оставит его недоступным.",
+      "proposal": "Задать адрес раздела, например `/settings?section=functional-options`, и применить его после загрузки `/options`. Проверить переход из `/new` администратором на широком и узком экране, отсутствие ссылки у обычного пользователя и скрытие пункта после успешного пустого ответа.",
+      "evidence": "frontend/app/(main)/settings/page.tsx:41, frontend/app/(main)/settings/page.tsx:55, frontend/app/(main)/settings/page.tsx:126."
+    },
+    {
+      "id": "A10",
+      "severity": "minor",
+      "category": "domain",
+      "topic": "Загрузка из файла при выключенной опции",
+      "objection": "Диалог позволяет снять `matchByCode` и тем самым выбрать режим, который сервер заведомо отклонит. Даже при включённом сопоставлении одна новая строка откатывает обновления всего файла. Для оператора это существенно отличается от успешного частичного импорта.",
+      "proposal": "Оставить предпросмотр и обновление по коду доступными, при выключенной опции зафиксировать `matchByCode=true` и пояснить ограничение. Для смешанного файла проверить сообщение с номером новой строки и явный итог «Файл не загружен». Серверный опыт уже есть в 019.",
+      "evidence": "frontend/components/shared/catalog-import-dialog.tsx:192, frontend/components/shared/catalog-import-dialog.tsx:204, cmd/scaffold/options_integration_test.go:279, cmd/scaffold/options_integration_test.go:285."
+    }
+  ]
+}
