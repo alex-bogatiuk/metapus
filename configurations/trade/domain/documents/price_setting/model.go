@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -25,11 +26,12 @@ var Definition = entity.Definition{
 	Parts:  []entity.Part{{Key: "prices", Field: "prices"}},
 }
 
-// PriceSetting sets item prices in one currency.
+// PriceSetting sets item prices for one price type in its currency.
 type PriceSetting struct {
 	entity.Document
-	CurrencyID id.ID       `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
-	Prices     []PriceLine `db:"-" json:"prices" meta:"label:Цены"`
+	PriceTypeID id.ID       `db:"price_type_id" json:"priceTypeId" meta:"label:Вид цен,ref:price_type" binding:"required"`
+	CurrencyID  id.ID       `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
+	Prices      []PriceLine `db:"-" json:"prices" meta:"label:Цены"`
 }
 
 // PriceLine is a row of the prices table part (doc_price_settings__prices).
@@ -48,7 +50,10 @@ func (e *PriceSetting) Validate(ctx context.Context) error {
 	if err := e.Document.Validate(ctx); err != nil {
 		return err
 	}
-	seen := map[id.ID]int{}
+	if err := e.validateReferences(); err != nil {
+		return err
+	}
+	seen := make(map[id.ID]int, len(e.Prices))
 	for _, line := range e.Prices {
 		if !line.Price.IsPositive() {
 			return apperror.NewValidation(fmt.Sprintf("line %d: the price must be positive", line.LineNo))
@@ -59,6 +64,36 @@ func (e *PriceSetting) Validate(ctx context.Context) error {
 		seen[line.ItemID] = line.LineNo
 	}
 	return nil
+}
+
+func (e *PriceSetting) validateReferences() error {
+	if id.IsNil(e.PriceTypeID) {
+		return apperror.NewValidation("Укажите вид цен").WithDetail("field", "price_type_id")
+	}
+	if id.IsNil(e.CurrencyID) {
+		return apperror.NewValidation("Укажите валюту документа").WithDetail("field", "currency_id")
+	}
+	return nil
+}
+
+// BeforeSave checks the selected price type. A zero previous ID denotes a new document.
+func BeforeSave(reader price_type.Reader) func(context.Context, *PriceSetting, id.ID) error {
+	return func(ctx context.Context, doc *PriceSetting, previousPriceType id.ID) error {
+		if err := doc.validateReferences(); err != nil {
+			return err
+		}
+		info, err := reader.Get(ctx, doc.PriceTypeID)
+		if err != nil {
+			return err
+		}
+		if info.DeletionMark && previousPriceType != doc.PriceTypeID {
+			return apperror.NewBusinessRule(price_type.CodeInvalid, "Выберите действующий вид цен")
+		}
+		if info.CurrencyID != doc.CurrencyID {
+			return apperror.NewBusinessRule(price_type.CodeCurrencyMismatch, "Валюта документа не совпадает с валютой вида цен")
+		}
+		return nil
+	}
 }
 
 // CanPost checks the document before posting.
@@ -75,7 +110,9 @@ func (e *PriceSetting) CanPost(ctx context.Context) error {
 // RegisterMovements records every line's price from the document's date.
 func (e *PriceSetting) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
 	for _, line := range e.Prices {
-		item_prices.Register.Record(out, item_prices.Record{ItemID: line.ItemID, Price: line.Price, CurrencyID: e.CurrencyID})
+		item_prices.Register.Record(out, item_prices.Record{
+			PriceTypeID: e.PriceTypeID, ItemID: line.ItemID, Price: line.Price, CurrencyID: e.CurrencyID,
+		})
 	}
 	return nil
 }

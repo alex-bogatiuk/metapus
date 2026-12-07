@@ -17,6 +17,7 @@ export type CreateCustomerOrderRequest = {
   "customerId": string
   "warehouseId": string
   "currencyId": string
+  "priceTypeId"?: string | null
   "stateId"?: string | null
   "goods"?: Array<CustomerOrderGoodsLineRequest>
   "postImmediately"?: boolean
@@ -92,9 +93,18 @@ export type CreatePriceSettingRequest = {
   "basisType"?: string
   "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "priceTypeId": string
   "currencyId": string
   "prices"?: Array<PriceSettingPricesLineRequest>
   "postImmediately"?: boolean
+}
+
+export type CreatePriceTypeRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId": string
+  "isMain"?: boolean
 }
 
 export type CreateWarehouseRequest = {
@@ -154,6 +164,7 @@ export type CustomerOrderResponse = {
   "customerId": string
   "warehouseId": string
   "currencyId": string
+  "priceTypeId"?: string
   "stateId"?: string
   "status": string
   "organization"?: Platform.PostgresRefDisplay
@@ -162,6 +173,7 @@ export type CustomerOrderResponse = {
   "customer"?: Platform.PostgresRefDisplay
   "warehouse"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
+  "priceType"?: Platform.PostgresRefDisplay
   "state"?: Platform.PostgresRefDisplay
   "goods"?: Array<CustomerOrderGoodsLineResponse>
 }
@@ -391,10 +403,36 @@ export type PriceSettingResponse = {
   "basisType"?: string
   "basisId"?: string
   "attributes"?: Record<string, JsonValue>
+  "priceTypeId": string
   "currencyId": string
+  "priceType"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
   "prices"?: Array<PriceSettingPricesLineResponse>
 }
+
+export type PriceTypeCursorResponse = {
+  "items": Array<PriceTypeResponse>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type PriceTypeResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId": string
+  "isMain": boolean
+  "currency"?: Platform.PostgresRefDisplay
+}
+
+export type PriceTypeTreeResponse = Array<PriceTypeResponse>
 
 export type UpdateCustomerOrderRequest = {
   "number"?: string
@@ -409,6 +447,7 @@ export type UpdateCustomerOrderRequest = {
   "customerId": string
   "warehouseId": string
   "currencyId": string
+  "priceTypeId"?: string | null
   "stateId"?: string | null
   "goods"?: Array<CustomerOrderGoodsLineRequest>
   "version": number
@@ -486,8 +525,18 @@ export type UpdatePriceSettingRequest = {
   "basisType"?: string
   "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "priceTypeId": string
   "currencyId": string
   "prices"?: Array<PriceSettingPricesLineRequest>
+  "version": number
+}
+
+export type UpdatePriceTypeRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId": string
+  "isMain"?: boolean
   "version": number
 }
 

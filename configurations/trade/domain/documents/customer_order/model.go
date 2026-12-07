@@ -60,6 +60,7 @@ type CustomerOrder struct {
 	CustomerID     id.ID  `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" binding:"required"`
 	WarehouseID    id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
 	CurrencyID     id.ID  `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
+	PriceTypeID    *id.ID `db:"price_type_id" json:"priceTypeId,omitempty" meta:"label:Вид цен,ref:price_type"`
 	// StateID is the order's state; an order without one is new.
 	StateID *id.ID `db:"state_id" json:"stateId,omitempty" meta:"label:Состояние,ref:customer_order_state"`
 	// Status is the status of the state when the order was last saved.
@@ -120,6 +121,9 @@ func (e *CustomerOrder) Validate(ctx context.Context) error {
 	if err := settlement_parties.ValidateReferences(e.OrganizationID, e.PayerID, e.ContractID); err != nil {
 		return err
 	}
+	if err := e.validatePriceType(); err != nil {
+		return err
+	}
 	for _, line := range e.Goods {
 		if !line.Quantity.IsPositive() {
 			return apperror.NewValidation(fmt.Sprintf("line %d: the quantity must be positive", line.LineNo))
@@ -130,6 +134,13 @@ func (e *CustomerOrder) Validate(ctx context.Context) error {
 		if line.Price.IsNegative() || line.Amount.IsNegative() {
 			return apperror.NewValidation(fmt.Sprintf("line %d: the price and amount cannot be negative", line.LineNo))
 		}
+	}
+	return nil
+}
+
+func (e *CustomerOrder) validatePriceType() error {
+	if e.PriceTypeID != nil && id.IsNil(*e.PriceTypeID) {
+		return apperror.NewValidation("Выберите вид цен или оставьте поле пустым").WithDetail("field", "price_type_id")
 	}
 	return nil
 }

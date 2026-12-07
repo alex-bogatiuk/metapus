@@ -470,42 +470,50 @@ func TestCustomerOrderStateDecidesItsMovements(t *testing.T) {
 	require.ErrorContains(t, customer_order.ApplyState(f.ctx, order_state_repo.New(), order), "the order state is not found")
 }
 
-// A price setting records item prices from its date; an order line without
-// a price takes the price valid on the order's date.
 func TestOrderLinesTakeThePriceList(t *testing.T) {
 	f := newStockFixture(t)
-	setting := &price_setting.PriceSetting{Document: entity.NewDocument(), CurrencyID: f.currency,
-		Prices: []price_setting.PriceLine{{LineID: id.New(), LineNo: 1, ItemID: f.oil, Price: 95000}, {LineID: id.New(), LineNo: 2, ItemID: f.pads, Price: 410000}}}
-	setting.Date = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, f.post(setting))
-	raise := &price_setting.PriceSetting{Document: entity.NewDocument(), CurrencyID: f.currency,
-		Prices: []price_setting.PriceLine{{LineID: id.New(), LineNo: 1, ItemID: f.oil, Price: 99000}}}
-	raise.Date = time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, f.post(raise))
+	router := f.priceTypeRouter(t)
+	retail := f.createPriceType(t, router, "Розничная", f.currency, true)
+	wholesale := f.createPriceType(t, router, "Оптовая", f.currency, false)
+	morning := time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)
+	retailSetting := f.priceSetting(retail, morning, 110000)
+	wholesaleSetting := f.priceSetting(wholesale, morning, 95000)
+	laterSetting := f.priceSetting(wholesale, morning.Add(2*time.Hour), 99000)
+	wholesaleSetting.Prices = append(wholesaleSetting.Prices, price_setting.PriceLine{LineID: id.New(), LineNo: 2, ItemID: f.pads, Price: 410000})
+	for _, setting := range []*price_setting.PriceSetting{retailSetting, wholesaleSetting, laterSetting} {
+		require.NoError(t, f.post(setting))
+	}
 
-	order := f.order(
-		customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(2)},
-		customer_order.GoodsLine{ItemID: f.pads, Quantity: pieces(1), Price: 380000, Amount: 380000},
-	)
-	order.Date = time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
-	require.NoError(t, customer_order.FillPrices(f.ctx, order))
-	require.Equal(t, types.MinorUnits(95000), order.Goods[0].Price, "the price valid on the order's date, not the later one")
-	require.Equal(t, types.MinorUnits(190000), order.Goods[0].Amount)
-	require.Equal(t, types.MinorUnits(380000), order.Goods[1].Price, "a line's own price stays")
+	fill := func(priceType *id.ID, date time.Time, want types.MinorUnits) {
+		t.Helper()
+		order := f.order(
+			customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(2)},
+			customer_order.GoodsLine{ItemID: f.pads, Quantity: pieces(1), Price: 380000, Amount: 380000},
+		)
+		order.Date, order.PriceTypeID = date, priceType
+		require.NoError(t, customer_order.FillPrices(f.ctx, order))
+		require.Equal(t, want, order.Goods[0].Price)
+		require.Equal(t, want*2, order.Goods[0].Amount)
+		require.Equal(t, types.MinorUnits(380000), order.Goods[1].Price)
+		require.Equal(t, types.MinorUnits(380000), order.Goods[1].Amount)
+	}
+	orderDate := morning.Add(time.Hour)
+	fill(&wholesale, orderDate, 95000)
+	fill(&wholesale, laterSetting.Date, 99000)
+	fill(&retail, orderDate, 110000)
+	fill(nil, orderDate, 0)
 
-	// Reposting the setting replaces its prices; unposting removes them.
-	setting.Prices = setting.Prices[:1]
-	setting.Prices[0].Price = 97000
-	require.NoError(t, f.post(setting))
-	later := f.order(customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(1)}, customer_order.GoodsLine{ItemID: f.pads, Quantity: pieces(1)})
-	later.Date = order.Date
-	require.NoError(t, customer_order.FillPrices(f.ctx, later))
-	require.Equal(t, types.MinorUnits(97000), later.Goods[0].Price)
-	require.Zero(t, later.Goods[1].Price, "the pads have no price any more")
+	wholesaleSetting.Prices[0].Price = 97000
+	require.NoError(t, f.post(wholesaleSetting))
+	fill(&wholesale, orderDate, 97000)
+	require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
+		return f.engine.Unpost(ctx, wholesaleSetting, noUpdate)
+	}))
+	fill(&wholesale, orderDate, 0)
+	fill(&wholesale, laterSetting.Date, 99000)
 
-	duplicate := &price_setting.PriceSetting{Document: entity.NewDocument(), CurrencyID: f.currency,
-		Prices: []price_setting.PriceLine{{LineNo: 1, ItemID: f.oil, Price: 1}, {LineNo: 2, ItemID: f.oil, Price: 2}}}
-	duplicate.Date = setting.Date
+	duplicate := f.priceSetting(wholesale, morning, 1)
+	duplicate.Prices = append(duplicate.Prices, price_setting.PriceLine{LineNo: 2, ItemID: f.oil, Price: 2})
 	require.ErrorContains(t, f.post(duplicate), "already has a price in line 1")
 }
 

@@ -20,6 +20,7 @@ export const CreateCustomerOrderRequestSchema: z.ZodType<Wire.CreateCustomerOrde
   "customerId": z.string(),
   "warehouseId": z.string(),
   "currencyId": z.string(),
+  "priceTypeId": z.string().nullable().optional(),
   "stateId": z.string().nullable().optional(),
   "goods": z.array(CustomerOrderGoodsLineRequestSchema).optional(),
   "postImmediately": z.boolean().optional(),
@@ -95,9 +96,18 @@ export const CreatePriceSettingRequestSchema: z.ZodType<Wire.CreatePriceSettingR
   "basisType": z.string().optional(),
   "basisId": z.string().nullable().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "priceTypeId": z.string(),
   "currencyId": z.string(),
   "prices": z.array(PriceSettingPricesLineRequestSchema).optional(),
   "postImmediately": z.boolean().optional(),
+}))
+
+export const CreatePriceTypeRequestSchema: z.ZodType<Wire.CreatePriceTypeRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string(),
+  "isMain": z.boolean().optional(),
 }))
 
 export const CreateWarehouseRequestSchema: z.ZodType<Wire.CreateWarehouseRequest> = z.lazy(() => z.strictObject({
@@ -157,6 +167,7 @@ export const CustomerOrderResponseSchema: z.ZodType<Wire.CustomerOrderResponse> 
   "customerId": z.string(),
   "warehouseId": z.string(),
   "currencyId": z.string(),
+  "priceTypeId": z.string().optional(),
   "stateId": z.string().optional(),
   "status": z.string(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
@@ -165,6 +176,7 @@ export const CustomerOrderResponseSchema: z.ZodType<Wire.CustomerOrderResponse> 
   "customer": Platform.PostgresRefDisplaySchema.optional(),
   "warehouse": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "priceType": Platform.PostgresRefDisplaySchema.optional(),
   "state": Platform.PostgresRefDisplaySchema.optional(),
   "goods": z.array(CustomerOrderGoodsLineResponseSchema).optional(),
 }))
@@ -394,10 +406,36 @@ export const PriceSettingResponseSchema: z.ZodType<Wire.PriceSettingResponse> = 
   "basisType": z.string().optional(),
   "basisId": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "priceTypeId": z.string(),
   "currencyId": z.string(),
+  "priceType": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
   "prices": z.array(PriceSettingPricesLineResponseSchema).optional(),
 }))
+
+export const PriceTypeCursorResponseSchema: z.ZodType<Wire.PriceTypeCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(PriceTypeResponseSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const PriceTypeResponseSchema: z.ZodType<Wire.PriceTypeResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string(),
+  "isMain": z.boolean(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const PriceTypeTreeResponseSchema: z.ZodType<Wire.PriceTypeTreeResponse> = z.lazy(() => z.array(PriceTypeResponseSchema))
 
 export const UpdateCustomerOrderRequestSchema: z.ZodType<Wire.UpdateCustomerOrderRequest> = z.lazy(() => z.strictObject({
   "number": z.string().optional(),
@@ -412,6 +450,7 @@ export const UpdateCustomerOrderRequestSchema: z.ZodType<Wire.UpdateCustomerOrde
   "customerId": z.string(),
   "warehouseId": z.string(),
   "currencyId": z.string(),
+  "priceTypeId": z.string().nullable().optional(),
   "stateId": z.string().nullable().optional(),
   "goods": z.array(CustomerOrderGoodsLineRequestSchema).optional(),
   "version": z.number().int(),
@@ -489,8 +528,18 @@ export const UpdatePriceSettingRequestSchema: z.ZodType<Wire.UpdatePriceSettingR
   "basisType": z.string().optional(),
   "basisId": z.string().nullable().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "priceTypeId": z.string(),
   "currencyId": z.string(),
   "prices": z.array(PriceSettingPricesLineRequestSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdatePriceTypeRequestSchema: z.ZodType<Wire.UpdatePriceTypeRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string(),
+  "isMain": z.boolean().optional(),
   "version": z.number().int(),
 }))
 

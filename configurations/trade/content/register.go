@@ -1,8 +1,11 @@
 package content
 
 import (
+	"context"
+
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/warehouse"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
@@ -20,8 +23,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
@@ -41,6 +47,14 @@ func register(reg *registry.Registry) {
 	reg.RegisterCatalog(registry.Catalog[order_state.State](registry.Presentation{
 		Singular: "Состояние заказа", Plural: "Состояния заказов покупателей", NewLabel: "Новое состояние", Genitive: "состояние заказа",
 	}))
+	priceTypes := price_type_repo.Reader{}
+	reg.RegisterCatalog(registry.Catalog[price_type.PriceType](registry.Presentation{
+		Singular: "Вид цен", Plural: "Виды цен", NewLabel: "Новый вид цен", Genitive: "вид цен",
+	}).Configure(func(s *domain.CatalogService[*price_type.PriceType]) {
+		hook := price_type.BeforeSave(priceTypes)
+		s.Hooks().OnBeforeCreate(hook)
+		s.Hooks().OnBeforeUpdate(hook)
+	}))
 	reg.RegisterAccumulation(warehouse_stock.Register)
 	reg.RegisterAccumulation(stock.Register)
 	reg.RegisterAccumulation(supplier_settlements.Register)
@@ -55,11 +69,13 @@ func register(reg *registry.Registry) {
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
 	}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
-		// The state decides the order's movements: its status, and what a
-		// closed order cancels and releases, are set before every save.
-		hook := customer_order.BeforeSave(order_state_repo.New())
-		s.GetHooks().OnBeforeCreate(hook)
-		s.GetHooks().OnBeforeUpdate(hook)
+		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes)
+		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *customer_order.CustomerOrder) error {
+			if stored == nil {
+				return hook(ctx, doc, true, nil)
+			}
+			return hook(ctx, doc, false, stored.PriceTypeID)
+		})
 	})})
 	reg.RegisterDocument(goodsReceiptRegistration{registry.Document[goods_receipt.GoodsReceipt](registry.Presentation{
 		Singular: "Приходная накладная", Plural: "Приходные накладные", NewLabel: "Новая приходная накладная", Genitive: "приходную накладную",
@@ -71,15 +87,58 @@ func register(reg *registry.Registry) {
 	}).Configure(func(s *domain.BaseHeaderDocumentService[*goods_issue.GoodsIssue]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 	})})
-	reg.RegisterDocument(registry.Document[price_setting.PriceSetting](registry.Presentation{
+	reg.RegisterDocument(priceSettingRegistration{registry.Document[price_setting.PriceSetting](registry.Presentation{
 		Singular: "Установка цен", Plural: "Установки цен номенклатуры", NewLabel: "Новая установка цен", Genitive: "установку цен",
-	}))
+	}).Configure(func(s *domain.BaseHeaderDocumentService[*price_setting.PriceSetting]) {
+		hook := price_setting.BeforeSave(priceTypes)
+		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *price_setting.PriceSetting) error {
+			previous := id.Nil()
+			if stored != nil {
+				previous = stored.PriceTypeID
+			}
+			return hook(ctx, doc, previous)
+		})
+	})})
 	reg.RegisterDocument(registry.Document[month_closing.MonthClosing](registry.Presentation{
 		Singular: "Закрытие месяца", Plural: "Закрытия месяца", NewLabel: "Новое закрытие месяца", Genitive: "закрытие месяца",
 	}))
 	reg.RegisterBasis(registry.Basis("Расходная накладная", goods_issue.FromCustomerOrder))
 	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder))
 }
+
+func configurePriceTypeHooks[T any, PT registry.DocumentModel[T]](s *domain.BaseHeaderDocumentService[PT], hook func(context.Context, PT, PT) error) {
+	s.GetHooks().OnBeforeCreate(func(ctx context.Context, doc PT) error {
+		// PostAndSave also runs BeforeCreate, including for a draft at version 1.
+		stored, err := s.Repo.GetByID(ctx, doc.GetID())
+		if doc.GetVersion() <= 1 && apperror.IsNotFound(err) {
+			return hook(ctx, doc, nil)
+		}
+		if err != nil {
+			return err
+		}
+		return hook(ctx, doc, stored)
+	})
+	s.GetHooks().OnBeforeUpdate(func(ctx context.Context, doc PT) error {
+		stored, err := s.Repo.GetByID(ctx, doc.GetID())
+		if err != nil {
+			return err
+		}
+		return hook(ctx, doc, stored)
+	})
+}
+
+type priceSettingRegistration struct {
+	*registry.AutoDocument[price_setting.PriceSetting, *price_setting.PriceSetting]
+}
+
+func (priceSettingRegistration) MovementSources() map[string][]string {
+	return map[string][]string{
+		"price_type_id": {"price_type_id"}, "item_id": {"prices.item_id"},
+		"price": {"prices.price"}, "currency_id": {"currency_id"},
+	}
+}
+
+var _ registry.MovementSourceProvider = priceSettingRegistration{}
 
 // goodsReceiptRegistration declares the fields behind the goods receipt's
 // stock movements, so a field policy on the document hides them alike.

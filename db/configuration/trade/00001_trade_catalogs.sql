@@ -87,15 +87,54 @@ INSERT INTO cat_customer_order_states (id, code, name, status) VALUES
  ('01960000-0000-7000-8000-000000000004', 'READY', 'Готов к выдаче', 'in_progress'),
  ('01960000-0000-7000-8000-000000000005', 'DONE', 'Выполнен', 'completed'),
  ('01960000-0000-7000-8000-000000000006', 'CANCEL', 'Отменён', 'cancelled');
+
+CREATE TABLE cat_price_types (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+ code TEXT NOT NULL DEFAULT '',
+ name TEXT NOT NULL,
+ parent_id UUID REFERENCES cat_price_types(id),
+ is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ currency_id UUID NOT NULL REFERENCES cat_currencies(id),
+ is_main BOOLEAN NOT NULL DEFAULT FALSE,
+ deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
+ version INT NOT NULL DEFAULT 1,
+ attributes JSONB NOT NULL DEFAULT '{}',
+ _deleted_at TIMESTAMPTZ,
+ _txid BIGINT NOT NULL DEFAULT txid_current(),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE cat_price_types IS 'Виды цен: не больше одного основного в каждой валюте';
+CREATE UNIQUE INDEX idx_cat_price_types_code ON cat_price_types (code)
+ WHERE _deleted_at IS NULL AND code != '';
+CREATE INDEX idx_cat_price_types_keyset ON cat_price_types (name,id) WHERE _deleted_at IS NULL;
+CREATE INDEX idx_cat_price_types_txid ON cat_price_types (_txid) WHERE _deleted_at IS NULL;
+CREATE INDEX idx_cat_price_types_currency ON cat_price_types (currency_id);
+CREATE UNIQUE INDEX idx_cat_price_types_main ON cat_price_types (currency_id)
+ WHERE is_main AND NOT deletion_mark AND _deleted_at IS NULL;
+
+CREATE FUNCTION trade_price_type_clear_main_on_mark() RETURNS trigger AS $$
+BEGIN
+ NEW.is_main := FALSE;
+ RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER trg_cat_price_types_clear_main BEFORE UPDATE OF deletion_mark ON cat_price_types
+ FOR EACH ROW WHEN (NEW.deletion_mark AND NOT OLD.deletion_mark)
+ EXECUTE FUNCTION trade_price_type_clear_main_on_mark();
+CREATE TRIGGER trg_cat_price_types_txid BEFORE UPDATE ON cat_price_types FOR EACH ROW EXECUTE FUNCTION update_txid_column();
+CREATE TRIGGER trg_cat_price_types_soft_delete BEFORE UPDATE OF deletion_mark ON cat_price_types FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
+CREATE TRIGGER trg_cat_price_types_updated_at BEFORE UPDATE ON cat_price_types FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 -- +goose StatementEnd
 
--- Permissions (catalog:item:<action>, catalog:warehouse:<action>) are not
--- declared here: the tenant migration command derives them from the
--- registered entities and grants them to the admin role.
+-- Tenant migration derives catalog permissions from the registered entities
+-- and grants them to the admin role.
 
 -- +goose Down
 -- +goose StatementBegin
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+DROP TABLE cat_price_types;
+DROP FUNCTION trade_price_type_clear_main_on_mark();
 DROP TABLE cat_customer_order_states;
 DROP TABLE cat_warehouses;
 DROP TABLE cat_items;

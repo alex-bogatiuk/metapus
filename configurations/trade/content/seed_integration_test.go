@@ -98,3 +98,59 @@ func requireDefaultOrganization(t *testing.T, db *sdktest.Tenant, code string, a
 	require.Equal(t, code, actual)
 	return organization
 }
+
+func TestSeedMakesAMainPriceType(t *testing.T) {
+	tests := []struct {
+		name      string
+		giveDemo  bool
+		giveRUB   bool
+		giveMain  bool
+		wantCount int
+		wantMain  bool
+	}{
+		{name: "repeated_demo", giveDemo: true, giveRUB: true, wantCount: 1, wantMain: true},
+		{name: "existing_main", giveDemo: true, giveRUB: true, giveMain: true, wantCount: 2},
+		{name: "without_rub", giveDemo: true},
+		{name: "without_demo", giveRUB: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := sdktest.NewTenant(t, content.Trade())
+			ctx := t.Context()
+			env := configuration.SeedEnv{Demo: tt.giveDemo, Pool: &postgres.Pool{Pool: db.Pool}, Logger: logger.Default()}
+			rub := id.New()
+			if tt.giveRUB {
+				_, err := db.Pool.Exec(ctx, `INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier)
+					VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2, 100)`, rub)
+				require.NoError(t, err)
+				env.Currencies = map[string]id.ID{"RUB": rub}
+			}
+			if tt.giveMain {
+				_, err := db.Pool.Exec(ctx, `INSERT INTO cat_price_types (code, name, currency_id, is_main)
+					VALUES ('PT-EXISTING', 'Существующий основной', $1, TRUE)`, rub)
+				require.NoError(t, err)
+			}
+			for range 2 {
+				require.NoError(t, content.Trade().Seed(ctx, env))
+			}
+			var count int
+			require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM cat_price_types`).Scan(&count))
+			require.Equal(t, tt.wantCount, count)
+			if tt.wantCount == 0 {
+				return
+			}
+			var currency id.ID
+			var name string
+			var isMain bool
+			require.NoError(t, db.Pool.QueryRow(ctx, `SELECT currency_id, name, is_main FROM cat_price_types WHERE code = 'PT-000001'`).
+				Scan(&currency, &name, &isMain))
+			require.Equal(t, rub, currency)
+			require.Equal(t, "Розничная", name)
+			require.Equal(t, tt.wantMain, isMain)
+			if tt.giveMain {
+				require.NoError(t, db.Pool.QueryRow(ctx, `SELECT is_main FROM cat_price_types WHERE code = 'PT-EXISTING'`).Scan(&isMain))
+				require.True(t, isMain)
+			}
+		})
+	}
+}

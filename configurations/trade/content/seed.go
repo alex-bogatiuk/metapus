@@ -8,7 +8,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 )
 
-// Seed sets a default organization and adds demo warehouses and items in demo mode.
+// Seed sets a default organization and adds demo warehouses, items and a price type in demo mode.
 func (trade) Seed(ctx context.Context, env configuration.SeedEnv) error {
 	if !env.Demo {
 		return nil
@@ -58,5 +58,20 @@ func (trade) Seed(ctx context.Context, env configuration.SeedEnv) error {
 		}
 	}
 	env.Logger.Info("trade demo data seeded: 3 warehouses, 3 items")
+	rub, ok := env.Currencies["RUB"]
+	if !ok {
+		env.Logger.Info("trade demo price type skipped: RUB is unavailable")
+		return nil
+	}
+	if _, err := env.Pool.Exec(ctx, `
+		INSERT INTO cat_price_types (id, code, name, currency_id, is_main)
+		SELECT $1, 'PT-000001', 'Розничная', $2, NOT EXISTS (
+			SELECT 1 FROM cat_price_types
+			WHERE currency_id = $2 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL
+		)
+		ON CONFLICT DO NOTHING
+	`, id.New(), rub); err != nil {
+		return fmt.Errorf("seed demo price type: %w", err)
+	}
 	return nil
 }

@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/order_state_history"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
@@ -18,11 +20,17 @@ import (
 )
 
 // BeforeSave is the order service's before-create and before-update hook:
-// lines without a price take the item's price (FillPrices), the state sets
+// a new order without a price type takes the main one of its currency and a
+// selected price type is checked (ApplyPriceType; creating tells a new order
+// from a stored one, previousPriceType is the stored order's price type),
+// lines without a price take the price of the order's price type (FillPrices), the state sets
 // the status and what a closed order gives up (ApplyState), and a changed
 // state is written to the order state history (RecordState).
-func BeforeSave(statuses order_state.Statuses) func(context.Context, *CustomerOrder) error {
-	return func(ctx context.Context, order *CustomerOrder) error {
+func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader) func(context.Context, *CustomerOrder, bool, *id.ID) error {
+	return func(ctx context.Context, order *CustomerOrder, creating bool, previousPriceType *id.ID) error {
+		if err := ApplyPriceType(ctx, priceTypes, order, creating, previousPriceType); err != nil {
+			return err
+		}
 		if err := FillPrices(ctx, order); err != nil {
 			return err
 		}
@@ -31,6 +39,37 @@ func BeforeSave(statuses order_state.Statuses) func(context.Context, *CustomerOr
 		}
 		return RecordState(ctx, order, time.Now())
 	}
+}
+
+// ApplyPriceType defaults a new order and checks its selected price type.
+// An existing order can keep a marked price type it already references.
+func ApplyPriceType(ctx context.Context, priceTypes price_type.Reader, order *CustomerOrder, creating bool, previousPriceType *id.ID) error {
+	if err := order.validatePriceType(); err != nil {
+		return err
+	}
+	if creating && order.PriceTypeID == nil {
+		main, found, err := priceTypes.Main(ctx, order.CurrencyID)
+		if err != nil {
+			return err
+		}
+		if found {
+			order.PriceTypeID = &main.ID
+		}
+	}
+	if order.PriceTypeID == nil {
+		return nil
+	}
+	info, err := priceTypes.Get(ctx, *order.PriceTypeID)
+	if err != nil {
+		return err
+	}
+	if info.DeletionMark && (creating || previousPriceType == nil || *previousPriceType != *order.PriceTypeID) {
+		return apperror.NewBusinessRule(price_type.CodeInvalid, "Выберите действующий вид цен")
+	}
+	if info.CurrencyID != order.CurrencyID {
+		return apperror.NewBusinessRule(price_type.CodeCurrencyMismatch, "Валюта вида цен не совпадает с валютой заказа")
+	}
+	return nil
 }
 
 // RecordState writes the order's state to the history at the moment at,
@@ -56,11 +95,13 @@ func RecordState(ctx context.Context, order *CustomerOrder, at time.Time) error 
 	})
 }
 
-// FillPrices gives each line without a price the item's price on the
-// order's date, if it is set in the order's currency, and the line's amount
-// at that price.
+// FillPrices gives each line without a price the price from the order's
+// price type on its date, and calculates the line's amount.
 func FillPrices(ctx context.Context, order *CustomerOrder) error {
-	var items []id.ID
+	if order.PriceTypeID == nil {
+		return nil
+	}
+	items := make([]id.ID, 0, len(order.Goods))
 	for _, line := range order.Goods {
 		if line.Price.IsZero() {
 			items = append(items, line.ItemID)
@@ -69,11 +110,14 @@ func FillPrices(ctx context.Context, order *CustomerOrder) error {
 	if len(items) == 0 {
 		return nil
 	}
-	prices, err := item_prices.Register.SliceLast(ctx, order.Date, information.Filter{"item_id": items})
+	prices, err := item_prices.Register.SliceLast(ctx, order.Date, information.Filter{
+		"price_type_id": *order.PriceTypeID,
+		"item_id":       items,
+	})
 	if err != nil {
 		return err
 	}
-	byItem := map[id.ID]types.MinorUnits{}
+	byItem := make(map[id.ID]types.MinorUnits, len(prices))
 	for _, p := range prices {
 		if p.CurrencyID == order.CurrencyID {
 			byItem[p.ItemID] = p.Price

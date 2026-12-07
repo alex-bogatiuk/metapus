@@ -1,10 +1,12 @@
 package customer_order
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -48,5 +50,95 @@ func TestEffectivePayerID(t *testing.T) {
 			doc := CustomerOrder{CustomerID: customer, PayerID: tt.give}
 			require.Equal(t, tt.want, doc.EffectivePayerID())
 		})
+	}
+}
+
+type orderPriceTypes struct {
+	price_type.Reader
+	main       price_type.Info
+	mainFound  bool
+	info       price_type.Info
+	getError   error
+	currencies []id.ID
+	selected   []id.ID
+}
+
+func (r *orderPriceTypes) Main(_ context.Context, currency id.ID) (price_type.Info, bool, error) {
+	r.currencies = append(r.currencies, currency)
+	return r.main, r.mainFound, nil
+}
+
+func (r *orderPriceTypes) Get(_ context.Context, priceType id.ID) (price_type.Info, error) {
+	r.selected = append(r.selected, priceType)
+	return r.info, r.getError
+}
+
+func TestApplyPriceType(t *testing.T) {
+	currency, main, explicit := id.New(), id.New(), id.New()
+	tests := []struct {
+		name                 string
+		give, givePrevious   *id.ID
+		giveCreating         bool
+		giveMain, giveMarked bool
+		giveWrongCurrency    bool
+		giveError            error
+		want                 *id.ID
+		wantMainLookup       bool
+		wantCode             string
+	}{
+		{name: "main_on_create", giveCreating: true, giveMain: true, want: &main, wantMainLookup: true},
+		{name: "no_main", giveCreating: true, wantMainLookup: true},
+		{name: "explicit_on_create", give: &explicit, giveCreating: true, giveMain: true, want: &explicit},
+		{name: "empty_on_update", giveMain: true},
+		{name: "unknown", give: &explicit, want: &explicit,
+			giveError: apperror.NewBusinessRule(price_type.CodeUnknown, "Вид цен не найден"), wantCode: price_type.CodeUnknown},
+		{name: "currency_mismatch", give: &explicit, giveWrongCurrency: true, want: &explicit, wantCode: price_type.CodeCurrencyMismatch},
+		{name: "marked_new", give: &explicit, giveCreating: true, giveMarked: true, want: &explicit, wantCode: price_type.CodeInvalid},
+		{name: "marked_changed", give: &explicit, givePrevious: &main, giveMarked: true, want: &explicit, wantCode: price_type.CodeInvalid},
+		{name: "marked_unchanged", give: &explicit, givePrevious: &explicit, giveMarked: true, want: &explicit},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			order := &CustomerOrder{CurrencyID: currency, PriceTypeID: tt.give}
+			r := &orderPriceTypes{
+				main: price_type.Info{ID: main, CurrencyID: currency}, mainFound: tt.giveMain,
+				info: price_type.Info{CurrencyID: currency, DeletionMark: tt.giveMarked}, getError: tt.giveError,
+			}
+			if tt.giveWrongCurrency {
+				r.info.CurrencyID = id.New()
+			}
+			err := ApplyPriceType(t.Context(), r, order, tt.giveCreating, tt.givePrevious)
+			if tt.wantCode == "" {
+				require.NoError(t, err)
+			} else {
+				appErr, ok := apperror.AsAppError(err)
+				require.True(t, ok)
+				require.Equal(t, tt.wantCode, appErr.Code)
+				require.Equal(t, 422, apperror.GetHTTPStatus(err))
+			}
+			require.Equal(t, tt.want, order.PriceTypeID)
+			if tt.wantMainLookup {
+				require.Equal(t, []id.ID{currency}, r.currencies)
+			} else {
+				require.Empty(t, r.currencies)
+			}
+			if tt.want == nil {
+				require.Empty(t, r.selected)
+			} else {
+				require.Equal(t, []id.ID{*tt.want}, r.selected)
+			}
+		})
+	}
+}
+
+func TestValidateRejectsNilPriceType(t *testing.T) {
+	order := &CustomerOrder{Document: entity.NewDocument(), OrganizationID: new(id.New()), PriceTypeID: new(id.Nil())}
+	for _, err := range []error{
+		order.Validate(t.Context()), ApplyPriceType(t.Context(), nil, order, true, nil),
+	} {
+		require.Equal(t, 400, apperror.GetHTTPStatus(err))
+		appErr, ok := apperror.AsAppError(err)
+		require.True(t, ok)
+		require.Equal(t, "price_type_id", appErr.Details["field"])
 	}
 }

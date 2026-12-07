@@ -17,10 +17,12 @@ func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
 	cfg := content.Automotive()
 	require.Equal(t, "5.0.0", cfg.APIVersion())
 	require.Equal(t, "5.0.0", cfg.Base().APIVersion())
-	require.Equal(t, "2.0.0", cfg.BaseVersion())
+	require.Equal(t, "3.0.0", cfg.BaseVersion())
 	base, ok := cfg.Base().(configuration.Versioned)
 	require.True(t, ok)
-	require.Equal(t, "2.0.0", base.Version())
+	require.Equal(t, "3.0.0", base.Version())
+	_, err := configuration.Assemble(cfg)
+	require.NoError(t, err)
 	sdktest.Check(t, cfg)
 }
 
