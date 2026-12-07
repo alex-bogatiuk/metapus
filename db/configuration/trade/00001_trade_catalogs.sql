@@ -125,6 +125,13 @@ CREATE TRIGGER trg_cat_price_types_clear_main BEFORE UPDATE OF deletion_mark ON 
 CREATE TRIGGER trg_cat_price_types_txid BEFORE UPDATE ON cat_price_types FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_cat_price_types_soft_delete BEFORE UPDATE OF deletion_mark ON cat_price_types FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_price_types_updated_at BEFORE UPDATE ON cat_price_types FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+CREATE TABLE cat_contracts__trade (
+ id UUID PRIMARY KEY REFERENCES cat_contracts(id) ON DELETE CASCADE,
+ price_type_id UUID REFERENCES cat_price_types(id)
+);
+CREATE INDEX idx_cat_contracts__trade_price_type ON cat_contracts__trade (price_type_id)
+ WHERE price_type_id IS NOT NULL;
 -- +goose StatementEnd
 
 -- Tenant migration derives catalog permissions from the registered entities
@@ -133,6 +140,7 @@ CREATE TRIGGER trg_cat_price_types_updated_at BEFORE UPDATE ON cat_price_types F
 -- +goose Down
 -- +goose StatementBegin
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+DROP TABLE cat_contracts__trade;
 DROP TABLE cat_price_types;
 DROP FUNCTION trade_price_type_clear_main_on_mark();
 DROP TABLE cat_customer_order_states;

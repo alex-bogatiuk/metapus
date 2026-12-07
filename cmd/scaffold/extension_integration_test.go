@@ -244,6 +244,59 @@ type counterpartyShop struct {
 	Role string `db:"role" json:"role" meta:"label:Роль в автобизнесе"`
 }
 
+type counterpartyPartner struct {
+	PartnerCode string `db:"partner_code" json:"partnerCode" meta:"label:Код партнёра"`
+}
+
+func TestTwoExtensionsOfOnePlatformCatalog(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tenant := extensionTenant(t)
+	ctx := t.Context()
+	_, err := tenant.Pool.Exec(ctx, `
+		CREATE TABLE cat_counterparties__shop (
+			id UUID PRIMARY KEY REFERENCES cat_counterparties(id) ON DELETE CASCADE,
+			role TEXT NOT NULL DEFAULT '');
+		CREATE TABLE cat_counterparties__partner (
+			id UUID PRIMARY KEY REFERENCES cat_counterparties(id) ON DELETE CASCADE,
+			partner_code TEXT NOT NULL DEFAULT '')`)
+	require.NoError(t, err)
+	reg := v1.NewFactoryRegistry()
+	platformcontent.Register(reg, platformcontent.Integrations{})
+	reg.RegisterExtension(v1.Extend[counterparty.Counterparty, counterpartyShop]("shop", "Магазин").Search("role", nil))
+	reg.RegisterExtension(v1.Extend[counterparty.Counterparty, counterpartyPartner]("partner", "Партнёр").Search("partner_code", nil))
+	admin := appctx.UserContext{UserID: id.New().String(), IsAdmin: true}
+	call := serveExtended(t, tenant, reg, []declaredModel{{counterparty.Counterparty{}, counterparty.Definition}}, admin, nil)
+
+	const path = "/catalog/counterparties"
+	status, created := call("POST", path, `{"code":"CP-1","name":"СТО «Поршень»","type":"customer","legalForm":"sole_trader","role":"partner_service","partnerCode":"GARAGE-42"}`)
+	require.Equal(t, 201, status, created)
+	status, other := call("POST", path, `{"code":"CP-2","name":"СТО «Колесо»","type":"customer","legalForm":"sole_trader","role":"retail","partnerCode":"SHOP-07"}`)
+	require.Equal(t, 201, status, other)
+	var role, code string
+	require.NoError(t, tenant.Pool.QueryRow(ctx, `
+		SELECT s.role, p.partner_code FROM cat_counterparties__shop s
+		JOIN cat_counterparties__partner p USING (id) WHERE s.id = $1`, created["id"]).Scan(&role, &code))
+	require.Equal(t, "partner_service", role)
+	require.Equal(t, "GARAGE-42", code)
+
+	for _, query := range []string{
+		"filter=" + url.QueryEscape(`[{"field":"role","operator":"eq","value":"partner_service"}]`),
+		"filter=" + url.QueryEscape(`[{"field":"partner_code","operator":"eq","value":"GARAGE-42"}]`),
+		"search=partner_service",
+		"search=GARAGE-42",
+	} {
+		status, list := call("GET", path+"?"+query, "")
+		require.Equal(t, 200, status, list)
+		require.Contains(t, list, "items")
+		items := list["items"].([]any)
+		require.Len(t, items, 1, query)
+		row := items[0].(map[string]any)
+		require.Equal(t, created["id"], row["id"])
+		require.Equal(t, role, row["role"])
+		require.Equal(t, code, row["partnerCode"])
+	}
+}
+
 // The platform's own catalogs (counterparties, with their own service and
 // repository) are extended the same way.
 func TestPlatformCatalogExtensionIsServedWithTheCatalog(t *testing.T) {

@@ -63,6 +63,7 @@ func (Reader) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM doc_price_settings WHERE price_type_id = $1)
 		    OR EXISTS (SELECT 1 FROM doc_customer_orders WHERE price_type_id = $1)
+		    OR EXISTS (SELECT 1 FROM cat_contracts__trade WHERE price_type_id = $1)
 		    OR EXISTS (SELECT 1 FROM reg_item_prices WHERE price_type_id = $1)`, priceTypeID).Scan(&used)
 	if err != nil {
 		return false, fmt.Errorf("check price type references: %w", err)

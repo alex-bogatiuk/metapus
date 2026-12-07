@@ -113,4 +113,7 @@ export const httpRoutes = [
   { scope: "api", method: "POST", path: "/document/month-closing/batch-action", request: Platform.BatchActionRequestSchema, requestFields: ["ids", "action"], response: Platform.BatchActionResponseSchema, optionalRequest: false },
   { scope: "api", method: "POST", path: "/document/month-closing/batch-action-by-filter", request: Platform.BatchActionByFilterRequestSchema, requestFields: ["filter", "action", "excludeIds", "includeDeleted", "orderBy", "search"], requestParts: { "filter": ["field", "fieldType", "operator", "value"] }, response: Platform.BatchActionResponseSchema, optionalRequest: false },
   { scope: "api", method: "GET", path: "/document/month-closing/:id/sequence", request: null, requestFields: null, response: Platform.SequenceStateResponseSchema, optionalRequest: false },
+  { scope: "api", method: "GET", path: "/catalog/contracts/:id", request: null, requestFields: null, response: Wire.ContractTradeResponseSchema, optionalRequest: false, extends: true },
+  { scope: "api", method: "POST", path: "/catalog/contracts", request: Wire.ContractTradeRequestSchema, requestFields: ["priceTypeId"], response: Wire.ContractTradeResponseSchema, optionalRequest: false, extends: true },
+  { scope: "api", method: "PUT", path: "/catalog/contracts/:id", request: Wire.ContractTradeRequestSchema, requestFields: ["priceTypeId"], response: Wire.ContractTradeResponseSchema, optionalRequest: false, extends: true },
 ] as const satisfies readonly HTTPRouteContract[]

@@ -2,6 +2,7 @@ package customer_order
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -49,6 +50,47 @@ func TestEffectivePayerID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			doc := CustomerOrder{CustomerID: customer, PayerID: tt.give}
 			require.Equal(t, tt.want, doc.EffectivePayerID())
+		})
+	}
+}
+
+type orderContractPrices struct {
+	priceType *id.ID
+	err       error
+	ids       []id.ID
+}
+
+func (r *orderContractPrices) ContractPriceType(_ context.Context, contractID id.ID) (*id.ID, error) {
+	r.ids = append(r.ids, contractID)
+	return r.priceType, r.err
+}
+
+func TestApplyContractPriceType(t *testing.T) {
+	contractID, assigned, explicit := id.New(), id.New(), id.New()
+	readErr := errors.New("read contract price type")
+	lookup := []id.ID{contractID}
+	tests := []struct {
+		name                            string
+		giveContract, givePrice, stored *id.ID
+		giveCreating                    bool
+		giveErr                         error
+		want                            *id.ID
+		wantReads                       []id.ID
+	}{
+		{name: "from_contract", giveCreating: true, giveContract: &contractID, stored: &assigned, want: &assigned, wantReads: lookup},
+		{name: "contract_without_price", giveCreating: true, giveContract: &contractID, wantReads: lookup},
+		{name: "no_contract", giveCreating: true},
+		{name: "explicit", giveCreating: true, giveContract: &contractID, givePrice: &explicit, stored: &assigned, want: &explicit},
+		{name: "update", giveContract: &contractID, stored: &assigned},
+		{name: "port_error", giveCreating: true, giveContract: &contractID, giveErr: readErr, wantReads: lookup},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			order := &CustomerOrder{ContractID: tt.giveContract, PriceTypeID: tt.givePrice}
+			reader := &orderContractPrices{priceType: tt.stored, err: tt.giveErr}
+			require.ErrorIs(t, ApplyContractPriceType(t.Context(), reader, order, tt.giveCreating), tt.giveErr)
+			require.Equal(t, tt.want, order.PriceTypeID)
+			require.Equal(t, tt.wantReads, reader.ids)
 		})
 	}
 }

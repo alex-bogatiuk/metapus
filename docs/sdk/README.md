@@ -20,7 +20,7 @@
 | `pkg/sdk/registers` | хранение движений в PostgreSQL: `AccumulationStore` декларативных регистров, `BaseAccumulationRepo` для написанных вручную |
 | `pkg/sdk/configuration` | контракт `Configuration` и части процессов: `Server`, `Worker`, `SeedEnv`, маршруты outbox, компоненты, очистки |
 | `pkg/sdk/integrations`, `contracts` | каталог интеграций, потребители пулов, HTTP-контракты собственных маршрутов |
-| `pkg/sdk/sdktest` | только для тестов. `Check` — контрактная проверка конфигурации; фикстуры своей базы: `Migrate`, `OpenPool`, `NewTxManager`, `WithPool`; с тегом `integration`: `NewTenant` — свежий тенант с её миграциями, `NewTenantWithMigrations` — то же для тестов внутри пакетов конфигурации, `NewExchangeRateDatabase` — пустая база в тестовом кластере (`METAPUS_TEST_ADMIN_DSN`) |
+| `pkg/sdk/sdktest` | только для тестов. `Check` — контрактная проверка конфигурации; фикстуры своей базы: `Migrate`, `OpenPool`, `NewTxManager`, `WithPool`; с тегом `integration`: `NewTenant` — свежий тенант с её миграциями, `NewTenantWithMigrations` — то же для тестов внутри пакетов конфигурации, `NewExchangeRateDatabase` — пустая база в тестовом кластере (`METAPUS_TEST_ADMIN_DSN`), `NewRouter` — роутер платформы с тестовыми заглушками, через `RouteModule` отдаёт реестр метаданных с полями расширений |
 
 ### Расширенный слой
 
@@ -31,6 +31,7 @@
 | Ядро запроса | `appctx`, `tenant`, `tx`, `tenantdb`, `json`, `logger`, `secretbox`, `numerator`, `workerjob` | `core/context`, `core/tenant`, `core/tx`, `infrastructure/tenantdb`, `core/json`, `pkg/logger`, `infrastructure/secretbox`, `core/numerator`, `core/workerjob` |
 | Безопасность | `security`, `security_profile`, `readaccess`, `readpolicy` | политики RLS, CEL и полей, авторизованное чтение |
 | Сервисы | `domain`, `audit`, `cursor`, `filter`, `eventlog`, `notifications`, `settings`, `command` | базовые сервисы справочников и документов, хуки, удаление, ссылки, события, outbox, идемпотентные команды |
+| Справочники | `catalogs/contract` | модель и типы договоров контрагентов (`domain/catalogs/contract`) |
 | Регистры и отчёты | `registers/exchange_rate`, `reports/schema`, `reports/contract`, `reports/compiler`, `printing`, `printing/render` | регистр курсов, наборы данных отчётов, печатные формы |
 | Интеграции | `integrations`, `integrations/transport`, `integrations/profiles`, `integrations/providerpolicy`, `integrations/integrationapp`, `urlsafe` | аккаунты, пулы и провайдеры, транспорт, профили, допуск вызовов, проверка публичных URL |
 | HTTP | `http/v1`, `http/handlers`, `http/middleware`, `http/dto`, `http/httpvalue`, `http/jsoncodec`, `contracts` | регистрация маршрутов, базовые обработчики, middleware прав, step-up и идемпотентности, контракты |

@@ -38,6 +38,27 @@ test("the response carries the add-on's fields", () => {
   expect(() => read.response!.parse(item)).toThrow()
 })
 
+test("trade adds the sales price type to the platform's contract routes", () => {
+  registerHTTPRoutes(tradeRoutes)
+  const uuid = "0196ccfb-e149-7be6-90f3-b3f50e5c97d0"
+  const path = "/catalog/contracts"
+  const draft = { name: "Договор", counterpartyId: uuid, type: "sale" }
+  for (const [method, target, request] of [
+    ["POST", path, draft],
+    ["PUT", path + "/" + uuid, { ...draft, version: 1 }],
+  ] as const) {
+    const contract = findHTTPContract("api", method, target)!
+    expect(projectFormRequest(method, target, request)).not.toHaveProperty("priceTypeId")
+    expect(() => validateHTTPBody(contract, JSON.stringify(request))).not.toThrow()
+    for (const priceTypeId of [null, uuid]) {
+      const body = { ...request, priceTypeId }
+      expect(projectFormRequest(method, target, body)).toMatchObject({ priceTypeId })
+      expect(() => validateHTTPBody(contract, JSON.stringify(body))).not.toThrow()
+    }
+    expect(() => validateHTTPBody(contract, JSON.stringify({ ...request, priceTypeId: "invalid" }))).toThrow()
+  }
+})
+
 test("the merged request preserves omission and null for an add-on's reference", () => {
   registerHTTPRoutes([{
     scope: "api", method: "PUT", path: "/catalog/items/:id", requestFields: ["brandId"],

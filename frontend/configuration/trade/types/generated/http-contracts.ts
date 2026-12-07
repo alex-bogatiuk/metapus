@@ -4,6 +4,15 @@ import type { JsonValue } from "@/lib/json-value"
 import type { MinorUnits } from "@/lib/money"
 import type * as Platform from "@/types/generated/http-contracts"
 
+export type ContractTradeRequest = {
+  "priceTypeId"?: string | null
+}
+
+export type ContractTradeResponse = {
+  "priceType"?: Platform.PostgresRefDisplay
+  "priceTypeId"?: string
+}
+
 export type CreateCustomerOrderRequest = {
   "number"?: string
   "date": string

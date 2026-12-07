@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/contract_trade"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
@@ -39,6 +40,19 @@ func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader) fun
 		}
 		return RecordState(ctx, order, time.Now())
 	}
+}
+
+// ApplyContractPriceType fills the price type of a new order from its contract.
+func ApplyContractPriceType(ctx context.Context, contracts contract_trade.Reader, order *CustomerOrder, creating bool) error {
+	if !creating || order.PriceTypeID != nil || order.ContractID == nil {
+		return nil
+	}
+	priceTypeID, err := contracts.ContractPriceType(ctx, *order.ContractID)
+	if err != nil {
+		return err
+	}
+	order.PriceTypeID = priceTypeID
+	return nil
 }
 
 // ApplyPriceType defaults a new order and checks its selected price type.

@@ -27,7 +27,7 @@ func (r *BaseCatalogRepo[T]) searchCondition(ctx context.Context, query string) 
 }
 
 // extensionRegistrar is a catalog repository whose filters reach extension
-// tables: BaseCatalogRepo and the repositories that embed it.
+// tables: BaseCatalogRepo and repositories that embed or wrap it.
 type extensionRegistrar interface {
 	RegisterExtensionTable(*extension_repo.Table)
 }
@@ -52,6 +52,11 @@ func NewExtendedRepository[T entity.CatalogEntity](inner domain.CatalogRepositor
 }
 
 var _ domain.CatalogRepository[*entity.Catalog] = (*ExtendedRepository[*entity.Catalog])(nil)
+
+// RegisterExtensionTable forwards an additional extension to the base repository.
+func (r *ExtendedRepository[T]) RegisterExtensionTable(table *extension_repo.Table) {
+	r.inner.(extensionRegistrar).RegisterExtensionTable(table)
+}
 
 func (r *ExtendedRepository[T]) attach(ctx context.Context, items ...T) error {
 	values := make([]any, len(items))

@@ -7,6 +7,15 @@ import { quantityInputSchema } from "@/lib/quantity"
 import type * as Wire from "@/configuration/trade/types/generated/http-contracts"
 import * as Platform from "@/lib/generated/http-contract-schemas"
 
+export const ContractTradeRequestSchema: z.ZodType<Wire.ContractTradeRequest> = z.lazy(() => z.strictObject({
+  "priceTypeId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+}))
+
+export const ContractTradeResponseSchema: z.ZodType<Wire.ContractTradeResponse> = z.lazy(() => z.object({
+  "priceType": Platform.PostgresRefDisplaySchema.optional(),
+  "priceTypeId": z.string().optional(),
+}))
+
 export const CreateCustomerOrderRequestSchema: z.ZodType<Wire.CreateCustomerOrderRequest> = z.lazy(() => z.strictObject({
   "number": z.string().optional(),
   "date": z.string(),

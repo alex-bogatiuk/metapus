@@ -3,6 +3,7 @@ package content
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/contract_trade"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
@@ -22,15 +23,21 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/contract_trade_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
+
+// ContractExtension adds sales pricing to the platform's contracts.
+var ContractExtension = registry.Extend[contract.Contract, contract_trade.ContractTrade](Name, "Продажи").
+	OnWrite(contract_trade.BeforeWrite(price_type_repo.Reader{}, contract_trade_repo.Reader{}))
 
 func register(reg *registry.Registry) {
 	reg.RegisterCatalog(registry.Catalog[item.Item](registry.Presentation{
@@ -55,6 +62,7 @@ func register(reg *registry.Registry) {
 		s.Hooks().OnBeforeCreate(hook)
 		s.Hooks().OnBeforeUpdate(hook)
 	}))
+	reg.RegisterExtension(ContractExtension)
 	reg.RegisterAccumulation(warehouse_stock.Register)
 	reg.RegisterAccumulation(stock.Register)
 	reg.RegisterAccumulation(supplier_settlements.Register)
@@ -68,9 +76,14 @@ func register(reg *registry.Registry) {
 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
 	}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
+		// Settlement validation locks the contract before ApplyContractPriceType
+		// reads its extension. BeforeSave then checks the price type and fills lines.
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes)
 		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *customer_order.CustomerOrder) error {
+			if err := customer_order.ApplyContractPriceType(ctx, contract_trade_repo.Reader{}, doc, stored == nil); err != nil {
+				return err
+			}
 			if stored == nil {
 				return hook(ctx, doc, true, nil)
 			}

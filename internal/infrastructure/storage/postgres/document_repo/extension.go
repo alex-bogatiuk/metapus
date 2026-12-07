@@ -26,7 +26,7 @@ func (r *BaseDocumentRepo[T]) searchCondition(ctx context.Context, query string)
 }
 
 // extensionRegistrar is a document repository whose filters reach extension
-// tables: BaseDocumentRepo and the repositories that embed it.
+// tables: BaseDocumentRepo and repositories that embed or wrap it.
 type extensionRegistrar interface {
 	RegisterExtensionTable(*extension_repo.Table)
 }
@@ -50,6 +50,11 @@ func NewExtendedRepository[T interface{ GetID() id.ID }](inner domain.HeaderDocu
 	}
 	registrar.RegisterExtensionTable(table)
 	return &ExtendedRepository[T]{inner: inner, table: table}
+}
+
+// RegisterExtensionTable forwards an additional extension to the base repository.
+func (r *ExtendedRepository[T]) RegisterExtensionTable(table *extension_repo.Table) {
+	r.inner.(extensionRegistrar).RegisterExtensionTable(table)
 }
 
 func (r *ExtendedRepository[T]) attach(ctx context.Context, docs ...T) error {

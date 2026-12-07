@@ -1,7 +1,7 @@
 // Package price_type is the catalog of price types (Виды цен): retail,
 // wholesale and other price lists, each in one currency. One active price
 // type per currency is the main one that a new customer order takes. The
-// currency of a price type that prices or orders already use cannot change.
+// currency of a price type that prices, orders or contracts use cannot change.
 package price_type
 
 import (
@@ -89,7 +89,7 @@ func BeforeSave(reader Reader) func(context.Context, *PriceType) error {
 				return err
 			}
 			if used {
-				return apperror.NewBusinessRule(CodeCurrencyLocked, "Валюту вида цен нельзя изменить: по нему уже есть цены или заказы. Заведите новый вид цен")
+				return apperror.NewBusinessRule(CodeCurrencyLocked, "Валюту вида цен нельзя изменить: по нему уже есть цены, заказы или договоры. Заведите новый вид цен")
 			}
 		}
 		if priceType.IsMain {
