@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/pressly/goose/v3"
@@ -36,17 +35,15 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/counterparty"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
-	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/internal/platformcontent"
-	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
 var extProbeDefinition = entity.Definition{
@@ -293,6 +290,70 @@ func TestTwoExtensionsOfOnePlatformCatalog(t *testing.T) {
 		row := items[0].(map[string]any)
 		require.Equal(t, created["id"], row["id"])
 		require.Equal(t, role, row["role"])
+		require.Equal(t, code, row["partnerCode"])
+	}
+}
+
+// extOrderPartner is a second owner's extension of the same document header.
+type extOrderPartner struct {
+	PartnerCode string `db:"partner_code" json:"partnerCode" meta:"label:Код партнёра"`
+}
+
+// Two owners extend one document header: the document writes both tables in
+// its transaction, reads both, and is filtered and searched by either one.
+func TestTwoExtensionsOfOneDocumentHeader(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tenant := extensionTenant(t)
+	ctx := t.Context()
+	scaffoldEntity(t, tenant, "ext_order", "document")
+	_, err := tenant.Pool.Exec(ctx, `ALTER TABLE doc_ext_orders ADD COLUMN customer TEXT NOT NULL DEFAULT '';
+		CREATE TABLE doc_ext_orders__shop (
+			id UUID PRIMARY KEY REFERENCES doc_ext_orders(id) ON DELETE CASCADE,
+			vehicle TEXT NOT NULL DEFAULT '',
+			mileage INT NOT NULL DEFAULT 0,
+			key TEXT NOT NULL DEFAULT '');
+		CREATE TABLE doc_ext_orders__partner (
+			id UUID PRIMARY KEY REFERENCES doc_ext_orders(id) ON DELETE CASCADE,
+			partner_code TEXT NOT NULL DEFAULT '')`)
+	require.NoError(t, err)
+	reg := v1.NewFactoryRegistry()
+	reg.RegisterDocument(v1.Document[extOrder](metadata.Presentation{Singular: "Заказ", Plural: "Заказы"}))
+	reg.RegisterExtension(v1.Extend[extOrder, extOrderShop]("shop", "Магазин").Search("vehicle", nil))
+	reg.RegisterExtension(v1.Extend[extOrder, extOrderPartner]("partner", "Партнёр").Search("partner_code", nil))
+	admin := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
+	call := serveExtended(t, tenant, reg, []declaredModel{{extOrder{}, extOrderDefinition}}, admin, nil)
+
+	const path = "/document/ext-orders"
+	status, created := call("POST", path, `{"number":"O-1","date":"2026-11-28T10:00:00Z","customer":"Иванов","vehicle":"XTA-2107","partnerCode":"GARAGE-42"}`)
+	require.Equal(t, 201, status, created)
+	status, other := call("POST", path, `{"number":"O-2","date":"2026-11-28T11:00:00Z","customer":"Петров","vehicle":"Z94-CB41","partnerCode":"SHOP-07"}`)
+	require.Equal(t, 201, status, other)
+	var vehicle, code string
+	require.NoError(t, tenant.Pool.QueryRow(ctx, `
+		SELECT s.vehicle, p.partner_code FROM doc_ext_orders__shop s
+		JOIN doc_ext_orders__partner p USING (id) WHERE s.id = $1`, created["id"]).Scan(&vehicle, &code))
+	require.Equal(t, "XTA-2107", vehicle)
+	require.Equal(t, "GARAGE-42", code)
+
+	status, read := call("GET", path+"/"+created["id"].(string), "")
+	require.Equal(t, 200, status, read)
+	require.Equal(t, vehicle, read["vehicle"])
+	require.Equal(t, code, read["partnerCode"])
+
+	for _, query := range []string{
+		"filter=" + url.QueryEscape(`[{"field":"vehicle","operator":"eq","value":"XTA-2107"}]`),
+		"filter=" + url.QueryEscape(`[{"field":"partner_code","operator":"eq","value":"GARAGE-42"}]`),
+		"search=XTA-2107",
+		"search=GARAGE-42",
+	} {
+		status, list := call("GET", path+"?"+query, "")
+		require.Equal(t, 200, status, list)
+		require.Contains(t, list, "items")
+		items := list["items"].([]any)
+		require.Len(t, items, 1, query)
+		row := items[0].(map[string]any)
+		require.Equal(t, created["id"], row["id"])
+		require.Equal(t, vehicle, row["vehicle"])
 		require.Equal(t, code, row["partnerCode"])
 	}
 }
@@ -564,12 +625,7 @@ func TestExtensionReferences(t *testing.T) {
 	reg.RegisterExtension(v1.Extend[extOrder, extBrandLink]("shop", "Магазин"))
 	reg.RegisterExtension(v1.Extend[extBrand, extBrandLink]("shop", "Магазин"))
 	capture := &captureExtensionMetadata{}
-	v1.NewRouter(v1.RouterConfig{
-		Registry: reg, Numerator: numerator.Noop(), Logger: logger.Default(), PostingEngine: posting.NewEngine(nil),
-		TenantManager:   &tenantdb.Manager{},
-		ProfileProvider: security_profile.NewCachedProfileProvider(nil, time.Minute, 10),
-		RouteModules:    []v1.RouteModule{capture},
-	})
+	v1test.NewRouter(reg, capture)
 	meta := capture.registry
 	admin := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
 	router := extendedRouter(t, tenant, reg, meta, nil, admin, nil)

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -17,17 +16,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
-	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
-	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
-	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
 var _lineOrderDefinition = entity.Definition{
@@ -168,11 +163,7 @@ func TestDocumentLineExtension(t *testing.T) {
 		})
 	reg.RegisterExtension(extension)
 	capture := &captureExtensionMetadata{}
-	v1.NewRouter(v1.RouterConfig{
-		Registry: reg, Numerator: numerator.Noop(), Logger: logger.Default(), PostingEngine: posting.NewEngine(nil),
-		TenantManager: &tenantdb.Manager{}, ProfileProvider: security_profile.NewCachedProfileProvider(nil, time.Minute, 10),
-		RouteModules: []v1.RouteModule{capture},
-	})
+	v1test.NewRouter(reg, capture)
 	principal := admin()
 	router := extendedRouter(t, tenant, reg, capture.registry, nil, principal, nil)
 	router.GET("/meta/:name/filters", handlers.NewMetadataHandler(capture.registry).GetEntityFilters)

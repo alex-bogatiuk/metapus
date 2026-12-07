@@ -27,14 +27,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
-	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
@@ -236,11 +235,7 @@ func newMovementFixture(t *testing.T) *movementFixture {
 			}))
 	})
 	capture := &captureExtensionMetadata{}
-	v1.NewRouter(v1.RouterConfig{
-		Registry: reg, Numerator: numerator.Noop(), Logger: logger.Default(),
-		TenantManager: &tenantdb.Manager{}, ProfileProvider: security_profile.NewCachedProfileProvider(nil, time.Minute, 10),
-		RouteModules: []v1.RouteModule{capture},
-	})
+	v1test.NewRouter(reg, capture)
 	readDef, ok := v1.BuildReadRegistry(reg).Get("MovementOrder")
 	require.True(t, ok)
 	serverDef, ok := capture.registry.Get("MovementOrder")

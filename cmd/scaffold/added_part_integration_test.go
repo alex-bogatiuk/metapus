@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -21,19 +20,16 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	coretenant "github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
-	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
-	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
 const (
@@ -308,11 +304,7 @@ func TestAddOnPartExtension(t *testing.T) {
 		return nil
 	}))
 	capture := &captureExtensionMetadata{}
-	routerConfig := v1.RouterConfig{
-		Registry: reg, Numerator: numerator.Noop(), Logger: logger.Default(), PostingEngine: posting.NewEngine(nil),
-		TenantManager: &tenantdb.Manager{}, ProfileProvider: security_profile.NewCachedProfileProvider(nil, time.Minute, 10),
-		RouteModules: []v1.RouteModule{capture},
-	}
+	routerConfig := v1test.RouterConfig(reg, capture)
 	v1.NewRouter(routerConfig)
 	principal := admin()
 	router := extendedRouter(t, tenant, reg, capture.registry, nil, principal, nil)

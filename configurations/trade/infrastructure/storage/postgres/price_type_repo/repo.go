@@ -45,6 +45,19 @@ func (Reader) Main(ctx context.Context, currencyID id.ID) (price_type.Info, bool
 	return info, true, nil
 }
 
+func (Reader) Currency(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
+	var currencyID id.ID
+	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
+		SELECT currency_id FROM cat_price_types WHERE id = $1`, priceTypeID).Scan(&currencyID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return currencyID, false, nil
+	}
+	if err != nil {
+		return currencyID, false, fmt.Errorf("read price type currency: %w", err)
+	}
+	return currencyID, true, nil
+}
+
 func (Reader) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
 	var currencyID id.ID
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `

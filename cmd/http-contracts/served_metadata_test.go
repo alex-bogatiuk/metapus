@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -15,14 +14,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/extensions"
 	"github.com/alex-bogatiuk/metapus/internal/configuration"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
-	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
-	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
 // Only metadata handlers are exercised, so no signing operation is called.
@@ -38,14 +34,9 @@ func composeServingStack(cfg configuration.Configuration) *v1.FactoryRegistry {
 }
 
 func servedMetadataRouter(factories *v1.FactoryRegistry) *gin.Engine {
-	server := v1.NewRouter(v1.RouterConfig{
-		Registry:        factories,
-		TenantManager:   &tenantdb.Manager{},
-		Logger:          logger.Default(),
-		Numerator:       numerator.Noop(),
-		MFARepo:         auth_repo.NewMFARepo(),
-		ProfileProvider: security_profile.NewCachedProfileProvider(nil, time.Minute, 10),
-	})
+	cfg := v1test.RouterConfig(factories)
+	cfg.MFARepo = auth_repo.NewMFARepo()
+	server := v1.NewRouter(cfg)
 	// Exercise the exact registered handlers without the tenant database and session middleware.
 	router := gin.New()
 	for _, route := range server.Routes() {
