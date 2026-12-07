@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -618,8 +619,8 @@ func (r *MarkedObjectsRepo) DeleteMarked(ctx context.Context, items []domain.Mar
 }
 
 // lockMarked locks the requested rows that still carry a deletion mark and
-// reports the rest. Entities are locked in name order and rows in id order,
-// so concurrent runs cannot deadlock.
+// reports the rest. Entities are locked in reference order and rows in id
+// order, so neither concurrent runs nor writers can deadlock with it.
 func (r *MarkedObjectsRepo) lockMarked(ctx context.Context, cols schemaColumns, items []domain.MarkedObjectRef) ([]markedNode, map[domain.MarkedObjectRef]domain.DeletedObjectResult, error) {
 	outcomes := make(map[domain.MarkedObjectRef]domain.DeletedObjectResult, len(items))
 	requested := make(map[string][]id.ID)
@@ -631,11 +632,7 @@ func (r *MarkedObjectsRepo) lockMarked(ctx context.Context, cols schemaColumns, 
 	for _, def := range r.markableEntities(cols) {
 		markable[def.Name] = def
 	}
-	names := make([]string, 0, len(requested))
-	for name := range requested {
-		names = append(names, name)
-	}
-	slices.Sort(names)
+	names := r.lockSequence(markable, requested)
 
 	nodes := make([]markedNode, 0, len(items))
 	querier := MustGetTxManager(ctx).GetQuerier(ctx)
@@ -674,6 +671,72 @@ func (r *MarkedObjectsRepo) lockMarked(ctx context.Context, cols schemaColumns, 
 		}
 	}
 	return nodes, outcomes, nil
+}
+
+// lockSequence lists the requested entities in lock order. The order spans
+// every markable entity, so runs with different selections still lock any two
+// entities in the same order. Unmarkable entities, which are only reported,
+// come last.
+func (r *MarkedObjectsRepo) lockSequence(markable map[string]metadata.EntityDef, requested map[string][]id.ID) []string {
+	names := make([]string, 0, len(requested))
+	for _, name := range r.lockOrder(slices.Collect(maps.Keys(markable))) {
+		if _, ok := requested[name]; ok {
+			names = append(names, name)
+		}
+	}
+	for name := range requested {
+		if _, ok := markable[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// lockOrder orders entities so that each comes after the entities it
+// references. A writer
+// locks the rows it references (FOR SHARE in a hook) before its own row, so
+// deletion, which locks both FOR UPDATE, must take them in the same order: a
+// contract writer holds its price type and waits for the contract row, and a
+// deletion that held the contract row would wait for that price type. Name
+// order breaks ties and mutual references, which no writer locks this way.
+func (r *MarkedObjectsRepo) lockOrder(names []string) []string {
+	known := make(map[string]bool, len(names))
+	for _, name := range names {
+		known[name] = true
+	}
+	references := make(map[string]map[string]bool, len(names))
+	for _, target := range names {
+		for _, spec := range r.finder.buildRefSpecs(target) {
+			owner := spec.entityDef.Name
+			if owner == target || !known[owner] {
+				continue
+			}
+			if references[owner] == nil {
+				references[owner] = make(map[string]bool)
+			}
+			references[owner][target] = true
+		}
+	}
+	pending := slices.Sorted(slices.Values(names))
+	ordered := make([]string, 0, len(names))
+	placed := make(map[string]bool, len(names))
+	for len(pending) > 0 {
+		next := slices.IndexFunc(pending, func(name string) bool {
+			for target := range references[name] {
+				if !placed[target] {
+					return false
+				}
+			}
+			return true
+		})
+		if next < 0 {
+			next = 0 // a reference cycle: fall back to name order
+		}
+		placed[pending[next]] = true
+		ordered = append(ordered, pending[next])
+		pending = slices.Delete(pending, next, next+1)
+	}
+	return ordered
 }
 
 // deleteLayer deletes one layer, one statement per table. Table parts go

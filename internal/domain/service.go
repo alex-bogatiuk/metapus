@@ -525,6 +525,15 @@ func (s *CatalogService[T]) validateHierarchy(ctx context.Context, ent T) error 
 // before a write gives up.
 const maxTakenCodes = 100
 
+// CodeSeriesLocker makes a writer that takes the next code wait for writers
+// holding the whole catalog, such as a file import. An import may already
+// hold a code the series is about to issue and then wait for the counter, so
+// the counter must be taken after the catalog, never before it. A writer that
+// needs the catalog exclusively takes it before the code, in a before hook.
+type CodeSeriesLocker interface {
+	LockCodeSeries(context.Context) error
+}
+
 // assignCode applies the Definition's code rule as the last step before the
 // item is written, inside the write's transaction: the counter moves only
 // when the write commits. A code once given stays: an update without one
@@ -548,6 +557,13 @@ func (s *CatalogService[T]) assignCode(ctx context.Context, ent T, stored string
 	}
 	if s.numerator == nil {
 		return apperror.NewInternal(fmt.Errorf("catalog %s numbers its codes but has no numerator", s.entityName))
+	}
+	locker, ok := s.repo.(CodeSeriesLocker)
+	if !ok {
+		return apperror.NewInternal(fmt.Errorf("catalog %s numbers its codes but its repository has no code series lock", s.entityName))
+	}
+	if err := locker.LockCodeSeries(ctx); err != nil {
+		return fmt.Errorf("assign %s code: %w", s.entityName, err)
 	}
 	for range maxTakenCodes {
 		next, err := s.numerator.GetNextNumber(ctx, s.codeSeries, time.Time{})

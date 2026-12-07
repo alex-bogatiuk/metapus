@@ -239,8 +239,12 @@ func (im *importer[T, PT]) run(c *gin.Context) {
 				return err
 			}
 			if err != nil {
-				if postgres.IsLockOrStatementTimeout(err) {
-					return err
+				// The row savepoint is rolled back, but the file is not consistent
+				// any more: a concurrent writer won, so the whole import stops.
+				if postgres.IsConcurrencyAbort(err) {
+					logger.Warn(ctx, "catalog import interrupted", "catalog", im.def.Key,
+						"line", row.Line, "sqlstate", postgres.SQLState(err))
+					return apperror.NewImportInterrupted().WithCause(err)
 				}
 				resp.Errors = append(resp.Errors, importRowFailure(row.Line, columns, err))
 				continue

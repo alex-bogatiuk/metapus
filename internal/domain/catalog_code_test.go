@@ -20,6 +20,14 @@ type codedItem struct{ entity.Catalog }
 type codeRepo struct {
 	CatalogRepository[*codedItem]
 	items map[string]*codedItem
+	trace *[]string
+}
+
+func (r *codeRepo) LockCodeSeries(context.Context) error {
+	if r.trace != nil {
+		*r.trace = append(*r.trace, "lock")
+	}
+	return nil
 }
 
 func (r *codeRepo) Create(_ context.Context, item *codedItem) error {
@@ -47,9 +55,13 @@ func (r *codeRepo) ExistsByCode(_ context.Context, code string) (bool, error) {
 type seriesCounter struct {
 	next    map[string]int64
 	configs []numerator.Config
+	trace   *[]string
 }
 
 func (c *seriesCounter) GetNextNumber(_ context.Context, cfg numerator.Config, _ time.Time) (string, error) {
+	if c.trace != nil {
+		*c.trace = append(*c.trace, "number")
+	}
 	c.configs = append(c.configs, cfg)
 	c.next[cfg.Key]++
 	return fmt.Sprintf("%s-%0*d", cfg.Prefix, cfg.PadWidth, c.next[cfg.Key]), nil
@@ -138,4 +150,27 @@ func TestCatalogServiceWithoutNumeratorRefusesAnEmptySeriesCode(t *testing.T) {
 	svc, repo := codeService(t, entity.CodeRule{}, nil)
 	require.Error(t, svc.Create(context.Background(), newCodedItem("")))
 	require.Empty(t, repo.items, "an item is never written without a code")
+}
+
+func TestCatalogServiceLocksTheCodeSeriesBeforeNumbering(t *testing.T) {
+	ctx := context.Background()
+	var trace []string
+	counter := &seriesCounter{next: map[string]int64{}, trace: &trace}
+	svc, repo := codeService(t, entity.CodeRule{Prefix: "ORG"}, counter)
+	repo.trace = &trace
+
+	require.NoError(t, svc.Create(ctx, newCodedItem("")))
+	require.Equal(t, []string{"lock", "number"}, trace)
+	require.NoError(t, svc.Create(ctx, newCodedItem("OWN")))
+	require.Equal(t, []string{"lock", "number"}, trace, "an explicit code takes neither the lock nor a number")
+
+	def := entity.Definition{Kind: entity.CatalogKind, Key: "coded_item", Name: "CodedItem", Route: "coded-items", Table: "cat_coded_items", Code: entity.CodeRule{Prefix: "ORG"}}
+	portless := struct{ CatalogRepository[*codedItem] }{repo}
+	svc = NewCatalogService(CatalogServiceConfig[*codedItem]{Definition: &def, Repo: portless, Numerator: counter, TxManager: &outboxTestTx{}})
+	err := svc.Create(ctx, newCodedItem(""))
+	var appErr *apperror.AppError
+	require.ErrorAs(t, err, &appErr)
+	require.Equal(t, apperror.CodeInternal, appErr.Code)
+	require.ErrorContains(t, err, "no code series lock")
+	require.Equal(t, []string{"lock", "number"}, trace, "no number without the lock")
 }

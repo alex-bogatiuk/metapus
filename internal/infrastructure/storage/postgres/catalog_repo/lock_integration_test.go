@@ -150,6 +150,23 @@ func TestLockCatalogWithTimeout(t *testing.T) {
 			}))
 		})
 	}
+	t.Run("refused_isolation_restores", func(t *testing.T) {
+		err := db.Tx.RunInTransactionWithOptions(ctx, postgres.TxOptions{IsolationLevel: pgx.RepeatableRead}, func(ctx context.Context) error {
+			q := db.Tx.GetQuerier(ctx)
+			require.NoError(t, postgres.SetLocalLockTimeout(ctx, q, "2s"))
+			err := catalog_repo.LockCatalogWithTimeout(ctx, def, 500*time.Millisecond)
+			require.ErrorContains(t, err, "require read committed")
+			var after string
+			var held bool
+			require.NoError(t, q.QueryRow(ctx, `
+				SELECT current_setting('lock_timeout'), EXISTS (SELECT 1 FROM pg_locks
+					WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND classid = $1)`, _catalogClass).Scan(&after, &held))
+			require.Equal(t, "2s", after)
+			require.False(t, held, "the refused statement takes no lock")
+			return err
+		})
+		require.ErrorContains(t, err, "require read committed")
+	})
 	tests := []struct {
 		giveSetting string
 		giveTimeout time.Duration

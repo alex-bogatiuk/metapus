@@ -44,10 +44,11 @@ const (
 	CodeNotFound = "NOT_FOUND"
 
 	// Conflict (409)
-	CodeConflict         = "CONFLICT"
-	CodeDuplicate        = "DUPLICATE_ENTRY"
-	CodeIdempotency      = "IDEMPOTENCY_CONFLICT"
-	CodeImportInProgress = "IMPORT_IN_PROGRESS"
+	CodeConflict          = "CONFLICT"
+	CodeDuplicate         = "DUPLICATE_ENTRY"
+	CodeIdempotency       = "IDEMPOTENCY_CONFLICT"
+	CodeImportInProgress  = "IMPORT_IN_PROGRESS"
+	CodeImportInterrupted = "IMPORT_INTERRUPTED"
 
 	// Method Not Allowed (405)
 	CodeMethodNotAllowed = "METHOD_NOT_ALLOWED"
@@ -314,6 +315,16 @@ func NewImportInProgress() *AppError {
 	return &AppError{
 		Code:       CodeImportInProgress,
 		Message:    "Справочник сейчас занят другой операцией. Повторите загрузку позже",
+		HTTPStatus: http.StatusConflict,
+	}
+}
+
+// NewImportInterrupted reports that a concurrent operation stopped an import
+// after it began: nothing from the file was saved.
+func NewImportInterrupted() *AppError {
+	return &AppError{
+		Code:       CodeImportInterrupted,
+		Message:    "Загрузка прервана: данные заняты другой операцией. Ничего не загружено, повторите загрузку",
 		HTTPStatus: http.StatusConflict,
 	}
 }

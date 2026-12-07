@@ -140,6 +140,15 @@ func (r *ExtendedRepository[T]) ExistsByCode(ctx context.Context, code string) (
 	return r.inner.ExistsByCode(ctx, code)
 }
 
+// LockCodeSeries forwards the code series lock of the extended catalog.
+func (r *ExtendedRepository[T]) LockCodeSeries(ctx context.Context) error {
+	locker, ok := r.inner.(domain.CodeSeriesLocker)
+	if !ok {
+		return apperror.NewInternal(fmt.Errorf("repository %T has no code series lock", r.inner))
+	}
+	return locker.LockCodeSeries(ctx)
+}
+
 // LockHierarchy forwards the hierarchy lock of a hierarchical catalog.
 func (r *ExtendedRepository[T]) LockHierarchy(ctx context.Context) error {
 	locker, ok := r.inner.(domain.HierarchyLocker)

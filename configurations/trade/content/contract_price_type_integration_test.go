@@ -8,7 +8,9 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -443,6 +445,77 @@ func TestContractPriceTypeBlocksDeletion(t *testing.T) {
 	require.False(t, contractExists)
 	require.False(t, extensionExists)
 	require.False(t, priceExists)
+}
+
+// A writer of a marked contract holds its price type FOR SHARE before the
+// contract row. Deleting both marked objects locks the price type first, so
+// it waits for the writer instead of holding the contract row the writer needs.
+func TestContractPriceTypeDeletionWaitsForContractWriter(t *testing.T) {
+	f := newStockFixture(t)
+	router, routes := f.contractPriceRouter(t)
+	price := f.createPriceType(t, router, "Оптовая", f.currency, false)
+	body := f.contractBody("SALE", contract.TypeSale)
+	body["priceTypeId"] = price
+	created := callDocument(t, router, f.ctx, http.MethodPost, _contractsPath, body, 201)
+	contractID := id.MustParse(created["id"].(string))
+	contractPath := _contractsPath + "/" + contractID.String()
+	marked := map[string]any{"marked": true}
+	callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath+"/"+price.String()+"/deletion-mark", marked, 200)
+	callDocument(t, router, f.ctx, http.MethodPost, contractPath+"/deletion-mark", marked, 200)
+	stored := callDocument(t, router, f.ctx, http.MethodGet, contractPath, nil, 200)
+	body["version"], body["name"] = stored["version"], "renamed while marked"
+
+	f.installPriceTypeGates(t)
+	// A statement trigger pauses the contract UPDATE before it locks the row.
+	f.exec(t, `CREATE TRIGGER test_pause_contract_update BEFORE UPDATE ON cat_contracts
+		FOR EACH STATEMENT EXECUTE FUNCTION test_pause_price_type_queue()`)
+	start := startPriceTypeRequests(t, f.ctx, router)
+	var deletion sync.WaitGroup
+	t.Cleanup(deletion.Wait)
+	release, gatePID := f.holdPriceTypeGate(t, f.ctx)
+	written := start(http.MethodPut, contractPath, body)
+	writer := f.waitForPriceTypeBlocker(t, f.ctx, gatePID)
+	require.Equal(t, "advisory", writer.event)
+
+	contractName := contract.Contract{}.EntityDefinition().Name
+	deleter := postgres.NewMarkedObjectsRepo(routes.Metadata, nil)
+	ctx := readaccess.WithService(f.ctx, postgres.NewAuthorizedReadService(routes.Metadata, nil))
+	type deletionResult struct {
+		result domain.DeleteMarkedResult
+		err    error
+	}
+	deleted := make(chan deletionResult, 1)
+	deletion.Go(func() {
+		result, err := deleter.DeleteMarked(ctx, []domain.MarkedObjectRef{
+			{EntityName: contractName, EntityID: contractID},
+			{EntityName: price_type.Definition.Name, EntityID: price},
+		})
+		deleted <- deletionResult{result, err}
+	})
+	wait := f.waitForPriceTypeBlocker(t, f.ctx, writer.pid)
+	require.Contains(t, wait.query, "cat_price_types", "deletion waits for the price type the writer holds")
+	var contractLocked bool
+	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `
+		SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+			WHERE l.pid = $1 AND c.relname = 'cat_contracts' AND l.mode = 'RowShareLock')`, wait.pid).Scan(&contractLocked))
+	require.False(t, contractLocked, "deletion has not touched the contract rows yet")
+
+	release()
+	saved := priceTypeResponse(t, written, 200)
+	require.Equal(t, "renamed while marked", saved["name"])
+	select {
+	case out := <-deleted:
+		require.NoError(t, out.err)
+		require.Equal(t, 2, out.result.Deleted, out.result.Items)
+	case <-time.After(12 * time.Second):
+		t.Fatal("deletion did not complete")
+	}
+	var contracts, prices int
+	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `
+		SELECT (SELECT count(*) FROM cat_contracts WHERE id = $1), (SELECT count(*) FROM cat_price_types WHERE id = $2)`,
+		contractID, price).Scan(&contracts, &prices))
+	require.Zero(t, contracts)
+	require.Zero(t, prices)
 }
 
 func TestContractPriceTypeFollowsFieldPolicy(t *testing.T) {

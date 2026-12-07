@@ -34,6 +34,7 @@ import (
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+	infranumerator "github.com/alex-bogatiuk/metapus/internal/infrastructure/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/document_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
@@ -249,7 +250,7 @@ func serveDeclaredAs(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.F
 	router.Use(middleware.ErrorHandler())
 	base := handlers.NewBaseHandler()
 	for _, catalog := range reg.Catalogs() {
-		v1.RegisterCatalogRoutes(router.Group("/catalog/"+catalog.RoutePrefix()), catalog.Build(v1.CatalogDeps{BaseHandler: base, Numerator: numerator.Noop()}), catalog.Permission())
+		v1.RegisterCatalogRoutes(router.Group("/catalog/"+catalog.RoutePrefix()), catalog.Build(v1.CatalogDeps{BaseHandler: base, Numerator: infranumerator.New()}), catalog.Permission())
 	}
 	for _, document := range reg.Documents() {
 		v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(v1.DocumentDeps{BaseHandler: base, Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil)}),

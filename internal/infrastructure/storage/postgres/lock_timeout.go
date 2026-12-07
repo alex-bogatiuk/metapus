@@ -19,3 +19,28 @@ func IsLockOrStatementTimeout(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && (pgErr.Code == "55P03" || pgErr.Code == "57014")
 }
+
+// IsConcurrencyAbort reports that PostgreSQL gave up on a statement because of
+// concurrent transactions: a deadlock (40P01), a serialization failure (40001)
+// or a lock or statement timeout. Rolling back to a savepoint does not repair
+// it: the work must be retried as a whole.
+func IsConcurrencyAbort(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	switch pgErr.Code {
+	case "40P01", "40001", "55P03", "57014":
+		return true
+	}
+	return false
+}
+
+// SQLState returns the SQLSTATE of a PostgreSQL error, or "" for other errors.
+func SQLState(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
+	return ""
+}
