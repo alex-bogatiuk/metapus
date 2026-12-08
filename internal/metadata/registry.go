@@ -143,6 +143,7 @@ type PreviewFieldDef struct {
 // EntityDef describes a business entity.
 type EntityDef struct {
 	Option         string         `json:"option,omitempty"`
+	Owner          string         `json:"owner,omitempty"`
 	Name           string         `json:"name"`
 	Key            string         `json:"key"` // snake_case identifier, e.g. "counterparty", "crypto_invoice"
 	Type           EntityType     `json:"type"`
@@ -347,7 +348,7 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 		if f.Type == TypeReference && d.RefEndpoints != nil {
 			meta.RefEndpoint = d.RefEndpoints[f.ReferenceType]
 			// Eagerly inline ref entity fields
-			if reg != nil && f.Extension == nil {
+			if reg != nil && f.Extension == nil && (d.Owner == "" || f.Name != "ownerId") {
 				meta.enrichRefFields(f.ReferenceType, reg)
 			}
 		}

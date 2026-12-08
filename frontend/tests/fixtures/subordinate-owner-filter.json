@@ -1,0 +1,6 @@
+{
+  "key": "ownerId",
+  "label": "Марка",
+  "fieldType": "reference",
+  "refEndpoint": "/catalog/auto-probes"
+}

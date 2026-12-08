@@ -160,7 +160,7 @@ export function defaultVisibleKeysFor(
     entityType: "catalog" | "document",
     columns: { key: string }[],
 ): string[] {
-    const preferred = entityType === "document" ? ["number", "date"] : ["code", "name"]
+    const preferred = entityType === "document" ? ["number", "date"] : ["code", "name", "owner"]
     const available = new Set(columns.map((c) => c.key))
     const keys = preferred.filter((key) => available.has(key))
     if (keys.length > 0) return keys

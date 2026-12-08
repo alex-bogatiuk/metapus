@@ -3,14 +3,21 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 )
 
@@ -18,8 +25,10 @@ import (
 // In Database-per-Tenant architecture, tenantID is not needed (isolation is physical).
 type CatalogHandler[T entity.CatalogEntity, CreateDTO any, UpdateDTO any] struct {
 	*BaseHandler
-	service    *domain.CatalogService[T]
-	entityName string
+	service          *domain.CatalogService[T]
+	entityName       string
+	createOwnerField []int
+	updateOwnerField []int
 
 	// Mapper functions
 	mapCreateDTO func(dto CreateDTO) T
@@ -73,6 +82,64 @@ func NewCatalogHandler[T entity.CatalogEntity, CreateDTO any, UpdateDTO any](
 		resolveRefs:      cfg.ResolveRefs,
 		mapToDTOWithRefs: cfg.MapToDTOWithRefs,
 	}
+}
+
+// BindCatalogOwnership connects the configured service to the catalog graph
+// during route assembly, including for handlers with explicit DTOs.
+func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) BindCatalogOwnership(port domain.OwnedCatalogs, hasChildren, requireOwnerDTO bool) {
+	h.service.BindOwnership(port, hasChildren)
+	if requireOwnerDTO {
+		h.createOwnerField = h.ownerField(reflect.TypeFor[CreateDTO]())
+		h.updateOwnerField = h.ownerField(reflect.TypeFor[UpdateDTO]())
+	}
+}
+
+func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) ownerField(t reflect.Type) []int {
+	field, required, err := contracts.LookupJSONField(t, "ownerId", contracts.Input)
+	if err != nil || !required || field.Type != reflect.TypeFor[id.ID]() {
+		panic(fmt.Sprintf("catalog %q: handler DTO %v must require ownerId as id.ID", h.entityName, t))
+	}
+	return field.Index
+}
+
+func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) bindCatalogJSON(c *gin.Context, request any, ownerField []int) bool {
+	if len(ownerField) == 0 {
+		return h.BindJSON(c, request)
+	}
+	if err := jsoncodec.DecodeRequest(c.Request.Body, request); err != nil {
+		var semantic *json.SemanticError
+		if errors.As(err, &semantic) && semantic.JSONPointer == "/ownerId" {
+			h.Error(c, apperror.NewValidation("Укажите владельца").WithDetail("field", "ownerId").WithCause(err))
+			return false
+		}
+		h.Error(c, bindError(err))
+		return false
+	}
+	value := reflect.ValueOf(request)
+	for value.Kind() == reflect.Pointer {
+		value = value.Elem()
+	}
+	if !value.IsValid() || value.FieldByIndex(ownerField).IsZero() {
+		h.Error(c, apperror.NewValidation("Укажите владельца").WithDetail("field", "ownerId"))
+		return false
+	}
+	if err := binding.Validator.ValidateStruct(request); err != nil {
+		h.Error(c, bindError(err))
+		return false
+	}
+	return true
+}
+
+func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) AuthorizeOwnerRead(ctx context.Context, uid id.ID, validateLink bool) error {
+	return h.service.AuthorizeOwnerRead(ctx, uid, validateLink)
+}
+
+func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) PreLockDeletionMark(ctx context.Context) error {
+	return h.service.PreLockDeletionMark(ctx)
+}
+
+func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) ApplyBranchDeletionMark(ctx context.Context, uid id.ID, marked, root bool) error {
+	return h.service.ApplyBranchDeletionMark(ctx, uid, marked, root)
 }
 
 // ToDTO maps entity to DTO using the appropriate mapper.
@@ -165,7 +232,7 @@ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) Create(c *gin.Context) {
 	if h.newCreateDTO != nil {
 		req = h.newCreateDTO()
 	}
-	if !h.BindJSON(c, &req) {
+	if !h.bindCatalogJSON(c, &req, h.createOwnerField) {
 		return
 	}
 
@@ -202,7 +269,7 @@ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) Update(c *gin.Context) {
 	if h.newUpdateDTO != nil {
 		req = h.newUpdateDTO()
 	}
-	if !h.BindJSON(c, &req) {
+	if !h.bindCatalogJSON(c, &req, h.updateOwnerField) {
 		return
 	}
 

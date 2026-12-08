@@ -59,6 +59,13 @@ func (codec) NewDecoder(r io.Reader) ginjson.Decoder {
 	return &requestDecoder{decoder: json.NewDecoderWithOptions(r, moneyUnmarshal)}
 }
 
+// DecodeRequest decodes one strict request value before field validation.
+func DecodeRequest(r io.Reader, v any) error {
+	d := codec{}.NewDecoder(r)
+	d.DisallowUnknownFields()
+	return d.Decode(v)
+}
+
 // DecodeRequestPreserveNumbers is for dynamic numeric HTTP contracts such as
 // report filters. It retains number literals without changing storage codecs,
 // and keeps the same strict fields, monetary strings and single-value checks.

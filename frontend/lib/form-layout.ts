@@ -49,7 +49,7 @@ export const INLINE_PART_FIELD_LIMIT = 12
 
 const IDENTITY: Record<FormLayoutInput["kind"], readonly string[]> = {
     document: ["number", "date"],
-    catalog: ["code", "name"],
+    catalog: ["code", "name", "ownerId"],
     register: [],
 }
 

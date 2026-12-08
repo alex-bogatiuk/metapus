@@ -99,6 +99,27 @@ func (r *ExtendedRepository[T]) GetByCode(ctx context.Context, code string) (T, 
 	return item, r.attach(ctx, item)
 }
 
+func (r *ExtendedRepository[T]) GetByOwnerCode(ctx context.Context, owner id.ID, code string) (T, error) {
+	repo, ok := r.inner.(domain.OwnedCodeRepository[T])
+	if !ok {
+		var zero T
+		return zero, apperror.NewInternal(fmt.Errorf("repository %T has no owner-scoped code lookup", r.inner))
+	}
+	item, err := repo.GetByOwnerCode(ctx, owner, code)
+	if err != nil {
+		return item, err
+	}
+	return item, r.attach(ctx, item)
+}
+
+func (r *ExtendedRepository[T]) ExistsByOwnerCode(ctx context.Context, owner id.ID, code string) (bool, error) {
+	repo, ok := r.inner.(domain.OwnedCodeRepository[T])
+	if !ok {
+		return false, apperror.NewInternal(fmt.Errorf("repository %T has no owner-scoped code lookup", r.inner))
+	}
+	return repo.ExistsByOwnerCode(ctx, owner, code)
+}
+
 func (r *ExtendedRepository[T]) List(ctx context.Context, filter domain.ListFilter) (domain.CursorListResult[T], error) {
 	result, err := r.inner.List(ctx, filter)
 	if err != nil {
@@ -130,6 +151,13 @@ func (r *ExtendedRepository[T]) Delete(ctx context.Context, entityID id.ID) erro
 
 func (r *ExtendedRepository[T]) SetDeletionMark(ctx context.Context, entityID id.ID, marked bool) error {
 	return r.inner.SetDeletionMark(ctx, entityID, marked)
+}
+
+func (r *ExtendedRepository[T]) PreLockDeletionMark(ctx context.Context) error {
+	if repo, ok := r.inner.(domain.DeletionMarkPreLocker); ok {
+		return repo.PreLockDeletionMark(ctx)
+	}
+	return nil
 }
 
 func (r *ExtendedRepository[T]) Exists(ctx context.Context, entityID id.ID) (bool, error) {

@@ -2,6 +2,7 @@ package v1
 
 import (
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
@@ -47,6 +49,7 @@ import (
 // request as declared on the model.
 type autoShape struct {
 	create, update, read reflect.Type
+	hasOwner             bool
 	writable             []string  // Go field names copied from a request onto the model
 	readable             []string  // Go field names copied from the model onto the response
 	refs                 []autoRef // reference fields resolved into the response
@@ -115,6 +118,7 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 	if model.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("model must be a struct")
 	}
+	hasOwner := def.Owner != "" && embeds(model, reflect.TypeFor[entity.Owned]())
 	var base []autoField
 	var serverRead []autoField
 	switch def.Kind {
@@ -123,6 +127,9 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 			return nil, fmt.Errorf("a catalog model must embed entity.Catalog")
 		}
 		base = []autoField{{"Code", "code", ""}, {"Name", "name", "required"}}
+		if hasOwner {
+			base = append(base, autoField{"OwnerID", "ownerId", "required"})
+		}
 		if def.Hierarchy.Hierarchical {
 			base = append(base, autoField{"ParentID", "parentId", ""}, autoField{"IsFolder", "isFolder", ""})
 		}
@@ -140,7 +147,7 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 	}
 	base = append(base, autoField{"Attributes", "attributes", ""})
 
-	shape := &autoShape{model: model}
+	shape := &autoShape{model: model, hasOwner: hasOwner}
 	fields := newAutoFields()
 	for _, b := range base {
 		f, ok := model.FieldByName(b.name)
@@ -197,7 +204,7 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 	for _, f := range read[1:] {
 		shape.readable = append(shape.readable, f.Name)
 	}
-	displays, refs, err := fields.refDisplays(model)
+	displays, refs, err := fields.refDisplays(model, def.Owner)
 	if err != nil {
 		return nil, err
 	}
@@ -275,12 +282,15 @@ func (a *autoFields) addColumns(t reflect.Type, flatten bool, skip map[string]bo
 
 // refDisplays derives the response display of every reference field among
 // the collected fields of model.
-func (a *autoFields) refDisplays(model reflect.Type) ([]reflect.StructField, []autoRef, error) {
+func (a *autoFields) refDisplays(model reflect.Type, owner string) ([]reflect.StructField, []autoRef, error) {
 	var displays []reflect.StructField
 	var refs []autoRef
 	for _, f := range append(append([]reflect.StructField(nil), a.writable...), a.readOnly...) {
 		original, _ := model.FieldByName(f.Name)
 		key := autoRefKey(original)
+		if f.Name == "OwnerID" && owner != "" {
+			key = owner
+		}
 		jsonName, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		if key == "" || (f.Type != reflect.TypeFor[id.ID]() && f.Type != reflect.TypeFor[*id.ID]()) || !strings.HasSuffix(jsonName, "Id") {
 			continue
@@ -326,7 +336,7 @@ func deriveAutoLine(field, name string, elem reflect.Type) (autoPart, error) {
 	if err := fields.addColumns(p.elem, true, map[string]bool{"line_id": true, "line_no": true, "document_id": true}); err != nil {
 		return autoPart{}, err
 	}
-	displays, refs, err := fields.refDisplays(p.elem)
+	displays, refs, err := fields.refDisplays(p.elem, "")
 	if err != nil {
 		return autoPart{}, err
 	}
@@ -610,7 +620,7 @@ func (r *AutoCreate[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if shape == nil {
 		shape = autoShapeFor[T]()
 	}
-	return decodeAuto(dec, shape.create, &r.value, shape.parts)
+	return decodeAuto(dec, shape.create, &r.value, shape.parts, shape.hasOwner)
 }
 
 func (r *AutoUpdate[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
@@ -618,10 +628,10 @@ func (r *AutoUpdate[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if shape == nil {
 		shape = autoShapeFor[T]()
 	}
-	return decodeAuto(dec, shape.update, &r.value, shape.parts)
+	return decodeAuto(dec, shape.update, &r.value, shape.parts, shape.hasOwner)
 }
 
-func decodeAuto(dec *jsontext.Decoder, t reflect.Type, out *reflect.Value, parts []autoPart) error {
+func decodeAuto(dec *jsontext.Decoder, t reflect.Type, out *reflect.Value, parts []autoPart, hasOwner bool) error {
 	value := reflect.New(t)
 	var options []json.Options
 	for _, part := range parts {
@@ -631,7 +641,14 @@ func decodeAuto(dec *jsontext.Decoder, t reflect.Type, out *reflect.Value, parts
 		}
 	}
 	if err := json.UnmarshalDecode(dec, value.Interface(), options...); err != nil {
+		var semantic *json.SemanticError
+		if hasOwner && errors.As(err, &semantic) && semantic.JSONPointer == "/ownerId" {
+			return apperror.NewValidation("Укажите владельца").WithDetail("field", "ownerId").WithCause(err)
+		}
 		return err
+	}
+	if hasOwner && value.Elem().FieldByName("OwnerID").IsZero() {
+		return apperror.NewValidation("Укажите владельца").WithDetail("field", "ownerId")
 	}
 	if err := binding.Validator.ValidateStruct(value.Interface()); err != nil {
 		return err

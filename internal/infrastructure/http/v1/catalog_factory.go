@@ -21,6 +21,7 @@ type CatalogDeps struct {
 	PolicyEngine             *security.PolicyEngine
 	EventWriter              eventlog.Writer                 // optional — nil disables event logging
 	CurrencyCacheInvalidator domain.CurrencyCacheInvalidator // optional — nil when no currency caching
+	ownership                *catalogOwnership
 }
 
 // CatalogRegistration is the Abstract Factory interface for catalog types.

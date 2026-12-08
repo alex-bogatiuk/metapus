@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useRouter, usePathname } from "next/navigation"
+import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import {
@@ -39,7 +39,6 @@ type PendingClose =
 
 export function SiteHeader() {
     const router = useRouter()
-    const pathname = usePathname()
     const tabs = useTabsStore((s) => s.tabs)
     const activeTabId = useTabsStore((s) => s.activeTabId)
     const setActiveTab = useTabsStore((s) => s.setActiveTab)
@@ -49,14 +48,6 @@ export function SiteHeader() {
 
     // M13: Protect all dirty tabs from accidental F5 / browser close
     useBeforeUnload(tabs.some((t) => t.isDirty))
-
-    // Sync: when pathname changes externally, update active tab
-    React.useEffect(() => {
-        const matchingTab = tabs.find((t) => t.id === pathname)
-        if (matchingTab && matchingTab.id !== activeTabId) {
-            setActiveTab(matchingTab.id)
-        }
-    }, [pathname, tabs, activeTabId, setActiveTab])
 
     // ── Tab click / close handlers ──
 

@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 
 const configuration = process.env.E2E_CONFIGURATION === 'trade' ? 'trade' : 'crypto'
 const tradeBasisSpec = '**/functional-options-basis.spec.ts'
-const port = process.env.E2E_FRONTEND_PORT ?? '3000'
+const port = process.env.E2E_FRONTEND_PORT ?? (configuration === 'crypto' ? '3101' : '3000')
 const baseURL = `http://localhost:${port}`
 
 export default defineConfig({
@@ -32,10 +32,13 @@ export default defineConfig({
   // Start local server before tests if not already running
   webServer: {
     // The basis scenario uses the generated trade contract. Other specs use crypto.
-    command: `npm run configure -- ${configuration} && npm run dev -- --port ${port}`,
+    command: configuration === 'crypto'
+      ? `node tests/fixtures/subordinate-server.cjs ${port}`
+      : `npm run configure -- trade && npm run dev -- --port ${port}`,
     env: { METAPUS_CONFIGURATION: configuration },
     url: baseURL,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: configuration === 'trade' && !process.env.CI,
+    gracefulShutdown: configuration === 'crypto' ? { signal: 'SIGTERM', timeout: 5000 } : undefined,
     timeout: 120 * 1000,
   },
 })

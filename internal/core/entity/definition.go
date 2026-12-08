@@ -21,6 +21,8 @@ type Definition struct {
 	Table     string
 	Kind      Kind
 	Hierarchy CatalogMeta
+	// Owner is the key of the catalog whose items own this catalog's items.
+	Owner string
 	// Parts are collections stored in their own SQL tables named
 	// Table + PartSeparator + Key, with document_id referencing Table(id).
 	Parts []Part
@@ -105,6 +107,9 @@ func (d Definition) Validate() error {
 	}
 	if !sqlName.MatchString(d.Table) || len(d.Table) > MaxIdentifierBytes {
 		return fmt.Errorf("entity %q: table %q must be at most %d bytes of words joined by single underscores", d.Name, d.Table, MaxIdentifierBytes)
+	}
+	if d.Owner != "" && (d.Kind != CatalogKind || !definitionKey.MatchString(d.Owner)) {
+		return fmt.Errorf("entity %q: invalid catalog owner %q", d.Key, d.Owner)
 	}
 	fields := make(map[string]bool, len(d.Parts)+len(d.DerivedParts))
 	keys := make(map[string]bool, len(d.Parts))

@@ -11,10 +11,11 @@ import { useTabsStore } from "@/stores/useTabsStore"
  * @param mode — keep creation visible until the form navigates to a saved entity
  * @returns The resolved title, also usable in the form toolbar.
  */
-export function useTabTitle(entityName: string | undefined, metadataType: string, mode: "edit" | "create" | "copy" = "edit") {
+export function useTabTitle(entityName: string | undefined, metadataType: string, mode: "edit" | "create" | "copy" = "edit", tabId?: string) {
     const pathname = usePathname()
+    const key = tabId ?? pathname
     const updateTabTitle = useTabsStore((s) => s.updateTabTitle)
-    const currentTitle = useTabsStore((s) => s.tabs.find((tab) => tab.id === pathname)?.title)
+    const currentTitle = useTabsStore((s) => s.tabs.find((tab) => tab.id === key)?.title)
     const prefix = mode === "copy" ? "Создание копии" : mode === "create" ? "Создание" : undefined
     const title = prefix
         ? `${prefix}${entityName ? `: ${entityName}` : ""} (${metadataType})`
@@ -22,8 +23,8 @@ export function useTabTitle(entityName: string | undefined, metadataType: string
 
     useEffect(() => {
         if (!title || currentTitle === undefined || currentTitle === title) return
-        updateTabTitle(pathname, title)
-    }, [title, currentTitle, pathname, updateTabTitle])
+        updateTabTitle(key, title)
+    }, [title, currentTitle, key, updateTabTitle])
 
     return title
 }

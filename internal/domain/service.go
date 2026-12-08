@@ -38,6 +38,9 @@ type CatalogService[T entity.CatalogEntity] struct {
 	// codeSource and codeSeries are the Definition's rule for the item code.
 	codeSource entity.CodeSource
 	codeSeries numerator.Config
+	ownerKey   string
+	ownership  OwnedCatalogs
+	hasOwned   bool
 }
 
 // CatalogServiceConfig configures the catalog service.
@@ -81,6 +84,7 @@ func NewCatalogService[T entity.CatalogEntity](cfg CatalogServiceConfig[T]) *Cat
 		hierarchyValidator: hv,
 		codeSource:         cfg.Definition.CodeSource(),
 		codeSeries:         numerator.CatalogSeries(cfg.Definition.CodeSeries()),
+		ownerKey:           cfg.Definition.Owner,
 	}
 }
 
@@ -151,6 +155,9 @@ func (s *CatalogService[T]) AuthorizeRead(ctx context.Context, ent T) error {
 // Create creates a new catalog entity.
 func (s *CatalogService[T]) Create(ctx context.Context, ent T) error {
 	normalizeCatalog(ent)
+	if err := s.requireOwner(ent); err != nil {
+		return err
+	}
 	// Pure input validation needs no database and remains a validation error
 	// even when persistence is unavailable. Transactional checks run below.
 	if err := ent.Validate(ctx); err != nil {
@@ -178,6 +185,9 @@ func (s *CatalogService[T]) Create(ctx context.Context, ent T) error {
 			return err
 		}
 		if err := s.assignCode(ctx, ent, ""); err != nil {
+			return err
+		}
+		if err := s.prepareOwnerWrite(ctx, ent, id.Nil()); err != nil {
 			return err
 		}
 		if err := s.repo.Create(ctx, ent); err != nil {
@@ -208,21 +218,37 @@ func (s *CatalogService[T]) GetByID(ctx context.Context, entityID id.ID) (T, err
 
 // GetByCode retrieves entity by code.
 func (s *CatalogService[T]) GetByCode(ctx context.Context, code string) (T, error) {
-	entity, err := s.repo.GetByCode(ctx, code)
+	if s.ownerKey != "" {
+		var zero T
+		return zero, apperror.NewValidation("Код неоднозначен без владельца").WithDetail("field", "ownerId")
+	}
+	item, err := s.repo.GetByCode(ctx, code)
+	return s.authorizeCodeLookup(ctx, item, code, err)
+}
+
+// GetByOwnerCode resolves a live code within its owner.
+func (s *CatalogService[T]) GetByOwnerCode(ctx context.Context, owner id.ID, code string) (T, error) {
+	var zero T
+	if id.IsNil(owner) {
+		return zero, missingOwner()
+	}
+	repo, ok := s.repo.(OwnedCodeRepository[T])
+	if !ok || s.ownerKey == "" {
+		return zero, apperror.NewInternal(fmt.Errorf("catalog %s has no owner-scoped code lookup", s.entityName))
+	}
+	item, err := repo.GetByOwnerCode(ctx, owner, code)
+	return s.authorizeCodeLookup(ctx, item, code, err)
+}
+
+func (s *CatalogService[T]) authorizeCodeLookup(ctx context.Context, item T, code string, err error) (T, error) {
 	if err != nil {
-		return entity, s.normalizeGetErr(err, code)
+		return item, s.normalizeGetErr(err, code)
 	}
-	// RLS: point-check after fetch
-	if err := s.checkRLSAccess(ctx, entity); err != nil {
+	if err := s.AuthorizeRead(ctx, item); err != nil {
 		var zero T
 		return zero, err
 	}
-	// CEL policy check for read
-	if err := s.checkCELPolicy(ctx, "read", entity); err != nil {
-		var zero T
-		return zero, err
-	}
-	return entity, nil
+	return item, nil
 }
 
 // Update updates an existing entity.
@@ -259,6 +285,9 @@ func (s *CatalogService[T]) Update(ctx context.Context, ent T) error {
 		if err := s.assignCode(ctx, ent, storedCode(current)); err != nil {
 			return err
 		}
+		if err := s.prepareOwnerWrite(ctx, ent, ownerOf(current)); err != nil {
+			return err
+		}
 		if err := s.repo.Update(ctx, ent); err != nil {
 			return fmt.Errorf("update %s: %w", s.entityName, err)
 		}
@@ -284,6 +313,9 @@ func (s *CatalogService[T]) Delete(ctx context.Context, uid id.ID) error {
 }
 
 func (s *CatalogService[T]) SetDeletionMark(ctx context.Context, uid id.ID, marked bool) error {
+	if s.hasOwned {
+		return s.markOwnedBranch(ctx, uid, marked)
+	}
 	return s.mutate(ctx, func(ctx context.Context) error {
 		ent, err := s.authorizeDeletion(ctx, uid)
 		if err != nil {
@@ -292,20 +324,24 @@ func (s *CatalogService[T]) SetDeletionMark(ctx context.Context, uid id.ID, mark
 		if state, ok := any(ent).(interface{ IsDeletionMarked() bool }); ok && state.IsDeletionMarked() == marked {
 			return nil
 		}
-		if err := s.repo.SetDeletionMark(ctx, uid, marked); err != nil {
-			return err
-		}
-		// The event contains the version actually written by this transaction.
-		ent, err = s.repo.GetByID(ctx, uid)
-		if err != nil {
-			return err
-		}
-		phase := TransactionClearDeletionMark
-		if marked {
-			phase = TransactionSetDeletionMark
-		}
-		return s.completeMutation(ctx, ent, phase, "")
+		return s.writeDeletionMark(ctx, uid, marked)
 	})
+}
+
+func (s *CatalogService[T]) writeDeletionMark(ctx context.Context, uid id.ID, marked bool) error {
+	if err := s.repo.SetDeletionMark(ctx, uid, marked); err != nil {
+		return err
+	}
+	// The event contains the version actually written by this transaction.
+	ent, err := s.repo.GetByID(ctx, uid)
+	if err != nil {
+		return err
+	}
+	phase := TransactionClearDeletionMark
+	if marked {
+		phase = TransactionSetDeletionMark
+	}
+	return s.completeMutation(ctx, ent, phase, "")
 }
 
 func (s *CatalogService[T]) authorizeDeletion(ctx context.Context, uid id.ID) (T, error) {
@@ -332,17 +368,22 @@ func (s *CatalogService[T]) mutate(ctx context.Context, fn func(context.Context)
 		run = nested.RunInSavepoint
 	}
 	return run(ctx, func(ctx context.Context) error {
-		if s.meta.Hierarchical {
-			locker, ok := s.repo.(HierarchyLocker)
-			if !ok {
-				return apperror.NewInternal(fmt.Errorf("hierarchical repository has no locking port"))
-			}
-			if err := locker.LockHierarchy(ctx); err != nil {
-				return err
-			}
+		if err := s.lockHierarchy(ctx); err != nil {
+			return err
 		}
 		return fn(ctx)
 	})
+}
+
+func (s *CatalogService[T]) lockHierarchy(ctx context.Context) error {
+	if !s.meta.Hierarchical {
+		return nil
+	}
+	locker, ok := s.repo.(HierarchyLocker)
+	if !ok {
+		return apperror.NewInternal(fmt.Errorf("hierarchical repository has no locking port"))
+	}
+	return locker.LockHierarchy(ctx)
 }
 
 func (s *CatalogService[T]) completeMutation(ctx context.Context, ent T, phase, after HookEvent) error {
@@ -376,7 +417,15 @@ func (s *CatalogService[T]) completeMutation(ctx context.Context, ent T, phase, 
 // than the requested limit. Clients should rely on HasMore/HasPrev for navigation.
 func (s *CatalogService[T]) List(ctx context.Context, filter ListFilter) (CursorListResult[T], error) {
 	if readPolicy := security.GetFieldPolicy(ctx, s.entityName, "read"); readPolicy != nil {
-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "name", filter.Search, []string{"name", "code"}, filterFieldNames(filter)); err != nil {
+		fields := filterFieldNames(filter)
+		if s.ownerKey != "" {
+			for i, name := range fields {
+				if name == "ownerId" {
+					fields[i] = "owner_id"
+				}
+			}
+		}
+		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "name", filter.Search, []string{"name", "code"}, fields); err != nil {
 			return CursorListResult[T]{}, err
 		}
 	}
@@ -558,19 +607,15 @@ func (s *CatalogService[T]) assignCode(ctx context.Context, ent T, stored string
 	if s.numerator == nil {
 		return apperror.NewInternal(fmt.Errorf("catalog %s numbers its codes but has no numerator", s.entityName))
 	}
-	locker, ok := s.repo.(CodeSeriesLocker)
-	if !ok {
-		return apperror.NewInternal(fmt.Errorf("catalog %s numbers its codes but its repository has no code series lock", s.entityName))
-	}
-	if err := locker.LockCodeSeries(ctx); err != nil {
-		return fmt.Errorf("assign %s code: %w", s.entityName, err)
+	if err := s.lockCodeSeries(ctx); err != nil {
+		return err
 	}
 	for range maxTakenCodes {
 		next, err := s.numerator.GetNextNumber(ctx, s.codeSeries, time.Time{})
 		if err != nil {
 			return fmt.Errorf("assign %s code: %w", s.entityName, err)
 		}
-		taken, err := s.repo.ExistsByCode(ctx, next)
+		taken, err := s.codeTaken(ctx, ent, next)
 		if err != nil {
 			return fmt.Errorf("assign %s code: %w", s.entityName, err)
 		}
@@ -580,6 +625,14 @@ func (s *CatalogService[T]) assignCode(ctx context.Context, ent T, stored string
 		}
 	}
 	return apperror.NewInternal(fmt.Errorf("series %s: %d consecutive codes are already taken", s.codeSeries.Key, maxTakenCodes))
+}
+
+func (s *CatalogService[T]) lockCodeSeries(ctx context.Context) error {
+	locker, ok := s.repo.(CodeSeriesLocker)
+	if !ok {
+		return apperror.NewInternal(fmt.Errorf("catalog %s repository has no code series lock", s.entityName))
+	}
+	return locker.LockCodeSeries(ctx)
 }
 
 // storedCode is the code of the item as it is stored, empty for a catalog

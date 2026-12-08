@@ -60,6 +60,8 @@ import { FormSkeleton } from "@/components/shared/form-skeleton"
 import { toast } from "sonner"
 import { useTabTitle } from "@/hooks/useTabTitle"
 import { useAutoFormDraft, AUTO_FORM_STATE_KEY } from "@/hooks/useAutoFormDraft"
+import { tabIdForLocation } from "@/lib/tab-utils"
+import { SubordinateSections } from "./subordinate-sections"
 import { useTabStateStore } from "@/stores/useTabStateStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 import { jsonObjectSchema, type JsonValue } from "@/lib/json-value"
@@ -382,13 +384,21 @@ function allowsDocumentCreation(capabilities: DocumentCapabilities | undefined, 
     return hasDocumentCapability(capabilities, "create") && (!copying || hasDocumentCapability(capabilities, "copy"))
 }
 
-export default function AutoForm({ entityName, id, entityType, routePrefix, appendContent, hiddenFields = [], readOnly = false, renderField }: AutoFormProps) {
+export default function AutoForm(props: AutoFormProps) {
+    const pathname = usePathname()
+    const search = useSearchParams()
+    const tabId = tabIdForLocation(pathname, search)
+    return <AutoFormContent key={tabId === pathname ? undefined : tabId} {...props} tabId={tabId} />
+}
+
+function AutoFormContent({ entityName, id, entityType, routePrefix, appendContent, hiddenFields = [], readOnly = false, renderField, tabId }: AutoFormProps & { tabId: string }) {
     const router = useRouter()
     const pathname = usePathname()
     const searchParams = useSearchParams()
     const options = useOptionAccess()
     const permissions = usePermissions()
     const copyFromId = searchParams?.get("copyFrom")
+    const ownerFromURL = tabId !== pathname ? searchParams.get("ownerId") : null
     // A document filled from another one (ввод на основании): the source's key and id.
     const basisType = searchParams?.get("basisType")
     const basisId = searchParams?.get("basisId")
@@ -397,11 +407,10 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
     const isNew = !id || id === "new"
     const isDocument = entityType === "document"
     const hasCachedMeta = useHasTabCache(tabStateKeys["autoFormMeta"])
-    const hasCachedDraft = useHasTabCache(AUTO_FORM_STATE_KEY)
     // A cached draft counts only once a read filled it: a tab left while the
     // first read was in flight keeps an empty draft that must be read again.
-    const [hasCachedFormData] = useState(() => hasCachedDraft && useTabStateStore.getState().get(pathname, AUTO_FORM_STATE_KEY)?.serverSnapshot != null)
-    const hasCachedContent = hasCachedMeta && ((isNew && !copyFromId && !hasBasis) || hasCachedFormData)
+    const [hasCachedFormData] = useState(() => useTabStateStore.getState().get(tabId, AUTO_FORM_STATE_KEY)?.serverSnapshot != null)
+    const hasCachedContent = hasCachedMeta && ((isNew && !copyFromId && !hasBasis && !ownerFromURL) || hasCachedFormData)
     const [cachedMeta, setMeta] = useTabState(tabStateKeys["autoFormMeta"], null)
     const metaRef = useRef<EntityMetadata | null>(null)
     if (cachedMeta) {
@@ -410,7 +419,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
     const meta = cachedMeta ?? metaRef.current
     const supportsCreate = !isDocument || allowsDocumentCreation(meta?.capabilities, !!copyFromId)
     const restoreDraft = !isNew || supportsCreate
-    const { state: formState, edit: editDraft, startRead, finishRead, startSave, finishSave, current: currentDraft } = useAutoFormDraft(restoreDraft)
+    const { state: formState, edit: editDraft, startRead, finishRead, startSave, finishSave, current: currentDraft } = useAutoFormDraft(tabId, restoreDraft)
     const formData = formState.draft
     // The document's currency: its money reads and is typed in major units.
     const currency = useDocumentCurrency(meta?.fields, formData)
@@ -430,8 +439,8 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
     const listPath = buildEntityUrlByRoute(routePrefix, entityType)
 
     const closeCurrentTabOrGoToList = useCallback((savedId: string) => {
-        closeAndShowInList(pathname, listPath, savedId)
-    }, [closeAndShowInList, listPath, pathname])
+        closeAndShowInList(tabId, listPath, savedId)
+    }, [closeAndShowInList, listPath, tabId])
 
     // Load metadata + entity data
     useEffect(() => {
@@ -485,6 +494,8 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
                         if (field.type === "reference" && copiedData[field.name] === NIL_ID) delete copiedData[field.name]
                     }
                     finishRead(copiedData, ticket, true)
+                } else if (isNew && metaData.owner && ownerFromURL && !hasCachedFormData) {
+                    finishRead({ ownerId: ownerFromURL }, startRead())
                 }
             } catch (err) {
                 if (!cancelled) {
@@ -499,7 +510,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
         }
         load()
         return () => { cancelled = true }
-    }, [entityName, id, isNew, isDocument, copyFromId, basisType, basisId, basePath, hasCachedContent, hasCachedFormData, setMeta, startRead, finishRead])
+    }, [entityName, id, isNew, isDocument, copyFromId, ownerFromURL, basisType, basisId, basePath, hasCachedContent, hasCachedFormData, setMeta, startRead, finishRead])
 
     // Update tab title when entity data loads (e.g. "CP-001 (Крипто-платежи)")
     // entityName may be PascalCase (from registry) or snake_case (from metadata key) —
@@ -510,7 +521,7 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
         ?? meta?.presentation?.singular
         ?? getLabel(entityName, "singular")
     const displayNumber = (typeof formData.number === "string" && formData.number) || (typeof formData.name === "string" ? formData.name : undefined)
-    const tabTitle = useTabTitle(displayNumber, entityLabel, !isNew ? "edit" : copyFromId ? "copy" : "create")
+    const tabTitle = useTabTitle(displayNumber, entityLabel, !isNew ? "edit" : copyFromId ? "copy" : "create", tabId)
 
     const documentCapabilities = isDocument ? meta?.capabilities : undefined
     const hasDocCapability = useCallback(
@@ -613,8 +624,8 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
                 useTabStateStore.getState().set(editPath, AUTO_FORM_STATE_KEY, next)
                 useTabStateStore.getState().set(editPath, tabStateKeys["autoFormMeta"], meta)
                 useTabsStore.getState().openTab({ id: editPath, url: editPath, title: String(response.name ?? response.number ?? entityLabel), isDirty: next.dirty })
-                useTabsStore.getState().setTabDirty(pathname, false)
-                closeOne(pathname)
+                useTabsStore.getState().setTabDirty(tabId, false)
+                closeOne(tabId)
                 router.push(editPath)
             }
         } catch (err) {
@@ -1177,6 +1188,8 @@ export default function AutoForm({ entityName, id, entityType, routePrefix, appe
                             </Tabs>
                         )}
                     </div>
+
+                    {!isDocument && <SubordinateSections ownerKey={meta.key} ownerLabel={meta.presentation.singular} ownerId={isNew ? undefined : id} />}
 
                     {/* Entity-specific extensions (e.g. API keys, user access).
                         Rendered inside ScrollArea so they scroll with the form. */}

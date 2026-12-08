@@ -2,6 +2,11 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 5.6.0 — 2026-12-08
+
+- `entity.Owned` и `entity.Definition.Owner` объявляют [подчинённый справочник](../systems/subordinate-catalogs.md). Сервис поддерживает поиск живого элемента по паре владельца и кода через `GetByOwnerCode`.
+- `domain.DeletionMarkPreLocker` (`PreLockDeletionMark`): репозиторий объявляет блокировку, которую каскад пометки берёт до строк ветви. Порт нужен репозиторию, который в `SetDeletionMark` берёт блокировку справочника или конфигурации.
+
 ## 5.5.0 — 2026-12-07
 
 - `registry.Option` и `OptionSetting`, `NewOption`, `OptionEnabledByDefault`, `OptionDependsOn` и `DeclareOption` для функциональных опций базы и надстройки. `AutoCatalog.Option` и `AutoDocument.Option` привязывают создание к опции.

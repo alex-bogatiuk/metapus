@@ -246,6 +246,14 @@ func LockIntegrationConfiguration(ctx context.Context) error {
 	return err
 }
 
+func (*IntegrationAccountRepo) PreLockDeletionMark(ctx context.Context) error {
+	return LockIntegrationConfiguration(ctx)
+}
+
+func (*IntegrationPoolRepo) PreLockDeletionMark(ctx context.Context) error {
+	return LockIntegrationConfiguration(ctx)
+}
+
 func (r *IntegrationAccountRepo) SetDeletionMark(ctx context.Context, uid id.ID, marked bool) error {
 	return postgres.MustGetTxManager(ctx).RunInTransaction(ctx, func(ctx context.Context) error {
 		if err := LockIntegrationConfiguration(ctx); err != nil {

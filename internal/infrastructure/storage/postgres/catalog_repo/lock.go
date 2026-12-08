@@ -63,7 +63,7 @@ func LockCatalogWithTimeout(ctx context.Context, def entity.Definition, timeout 
 	lockErr := lockCatalog(ctx, tx, _exclusiveCatalogLock, def.Table)
 	if pgErr := (*pgconn.PgError)(nil); errors.As(lockErr, &pgErr) {
 		if pgErr.Code == "55P03" {
-			return ErrCatalogBusy
+			return fmt.Errorf("%w: %w", ErrCatalogBusy, lockErr)
 		}
 		return lockErr
 	}

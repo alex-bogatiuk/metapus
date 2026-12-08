@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -41,6 +43,7 @@ func (h *MetadataHandler) ListEntitiesSummary(c *gin.Context) {
 			RoutePrefix:    e.RoutePrefix,
 			Capabilities:   e.Capabilities,
 			Option:         e.Option,
+			Owner:          e.Owner,
 			Actions:        e.Actions,
 			Code:           e.Code,
 			ReadPermission: e.ReadPermission,
@@ -83,5 +86,12 @@ func (h *MetadataHandler) GetEntityFilters(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	c.JSON(http.StatusOK, def.ToFilterMeta(h.registry))
+	fields := def.ToFilterMeta(h.registry)
+	if def.Owner != "" {
+		policy := security.GetFieldPolicy(c.Request.Context(), def.Key, "read")
+		if policy != nil && !policy.IsFieldAllowed("owner_id") {
+			fields = slices.DeleteFunc(fields, func(field metadata.FilterFieldMeta) bool { return field.Key == "ownerId" })
+		}
+	}
+	c.JSON(http.StatusOK, fields)
 }

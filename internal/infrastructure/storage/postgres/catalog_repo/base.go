@@ -39,6 +39,7 @@ func NewCatalogRepoForDefinition[T any](def entity.Definition, selectCols []stri
 	repo := NewBaseCatalogRepo(def.Table, selectCols, newFn, def.Hierarchy.Hierarchical)
 	repo.SetEntityName(def.Key)
 	repo.hierarchyMeta = def.Hierarchy
+	repo.owned = def.Owner != ""
 	for dim, col := range def.RLSDimensions {
 		if !slices.Contains(selectCols, col) {
 			panic(fmt.Sprintf("catalog %q: RLS dimension %q column %q is not a column of the catalog", def.Name, dim, col))
@@ -62,7 +63,8 @@ type BaseCatalogRepo[T any] struct {
 	validCols       map[string]struct{}
 	orderCols       map[string]struct{}
 	hierarchyMeta   entity.CatalogMeta
-	hierarchical    bool                                    // true = supports parent_id/is_folder hierarchy
+	hierarchical    bool // true = supports parent_id/is_folder hierarchy
+	owned           bool
 	referenceFields map[string]filterPkg.ReferenceFieldInfo // field name → reference catalog info (for deep filtering)
 
 	// entityName is the logical entity name (e.g. "organization") used for per-entity RLS.
@@ -374,12 +376,19 @@ func (r *BaseCatalogRepo[T]) GetByID(ctx context.Context, entityID id.ID) (T, er
 
 // GetByCode retrieves entity by code.
 func (r *BaseCatalogRepo[T]) GetByCode(ctx context.Context, code string) (T, error) {
-	entity := r.newFn()
+	return r.getByCode(ctx, id.Nil(), code)
+}
 
-	q := r.BaseSelect(ctx).
-		Where(squirrel.Eq{"code": code}).
-		Where(squirrel.Eq{"deletion_mark": false}).
-		Limit(1)
+func (r *BaseCatalogRepo[T]) GetByOwnerCode(ctx context.Context, owner id.ID, code string) (T, error) {
+	return r.getByCode(ctx, owner, code)
+}
+
+func (r *BaseCatalogRepo[T]) getByCode(ctx context.Context, owner id.ID, code string) (T, error) {
+	entity := r.newFn()
+	q, err := r.byCode(r.BaseSelect(ctx), owner, code)
+	if err != nil {
+		return entity, err
+	}
 
 	sql, args, err := q.ToSql()
 	if err != nil {
@@ -700,6 +709,9 @@ func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(filters []filterPkg.I
 	baseFilters := make([]filterPkg.Item, 0, len(filters))
 
 	for _, item := range filters {
+		if r.owned && item.Field == "ownerId" {
+			item.Field = "owner_id"
+		}
 		if strings.Contains(item.Field, ".") {
 			parts := strings.SplitN(item.Field, ".", 2)
 			prefix, subfield := parts[0], parts[1]
@@ -763,12 +775,18 @@ func (r *BaseCatalogRepo[T]) Exists(ctx context.Context, entityID id.ID) (bool, 
 
 // ExistsByCode checks if entity with given code exists.
 func (r *BaseCatalogRepo[T]) ExistsByCode(ctx context.Context, code string) (bool, error) {
-	q := r.Builder().
-		Select("1").
-		From(r.tableName).
-		Where(squirrel.Eq{"code": code}).
-		Where(squirrel.Eq{"deletion_mark": false}).
-		Limit(1)
+	return r.existsByCode(ctx, id.Nil(), code)
+}
+
+func (r *BaseCatalogRepo[T]) ExistsByOwnerCode(ctx context.Context, owner id.ID, code string) (bool, error) {
+	return r.existsByCode(ctx, owner, code)
+}
+
+func (r *BaseCatalogRepo[T]) existsByCode(ctx context.Context, owner id.ID, code string) (bool, error) {
+	q, err := r.byCode(r.Builder().Select("1").From(r.tableName), owner, code)
+	if err != nil {
+		return false, err
+	}
 
 	sql, args, err := q.ToSql()
 	if err != nil {
@@ -786,6 +804,16 @@ func (r *BaseCatalogRepo[T]) ExistsByCode(ctx context.Context, code string) (boo
 	}
 
 	return true, nil
+}
+
+func (r *BaseCatalogRepo[T]) byCode(q squirrel.SelectBuilder, owner id.ID, code string) (squirrel.SelectBuilder, error) {
+	if r.owned {
+		if id.IsNil(owner) {
+			return q, apperror.NewValidation("Код неоднозначен без владельца").WithDetail("field", "ownerId")
+		}
+		q = q.Where(squirrel.Eq{"owner_id": owner})
+	}
+	return q.Where(squirrel.Eq{"code": code, "deletion_mark": false}).Limit(1), nil
 }
 
 // Delete performs physical removal from the database.
@@ -834,6 +862,9 @@ func (r *BaseCatalogRepo[T]) SetDeletionMark(ctx context.Context, entityID id.ID
 
 	result, err := r.GetTxManager(ctx).GetQuerier(ctx).Exec(ctx, sql, args...)
 	if err != nil {
+		if !marked && postgres.UniqueViolationOn(err, "code") {
+			return duplicateCode(err)
+		}
 		return fmt.Errorf("execute set deletion mark: %w", err)
 	}
 

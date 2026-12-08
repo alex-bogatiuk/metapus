@@ -40,6 +40,9 @@ type (
 	DeletedObjectResult = core.DeletedObjectResult
 	// DeletionPlan is the predicted result of deleting the selected marked objects.
 	DeletionPlan = core.DeletionPlan
+	// DeletionMarkPreLocker declares the locks a repository needs before
+	// the cascade locks any rows in the branch.
+	DeletionMarkPreLocker = core.DeletionMarkPreLocker
 	// DocumentService is the canonical interface for document service operations.
 	// Handlers and decorators depend on this interface — not on concrete service types.
 	//

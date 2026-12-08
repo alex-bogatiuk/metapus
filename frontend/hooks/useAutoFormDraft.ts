@@ -1,5 +1,4 @@
 import { useCallback } from "react"
-import { usePathname } from "next/navigation"
 import { useTabStateStore, createTabStateKey } from "@/stores/useTabStateStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 import { assertCurrentSession, getSessionGeneration } from "@/lib/auth-scope"
@@ -9,26 +8,25 @@ import type { JsonObject, JsonValue } from "@/lib/json-value"
 export const AUTO_FORM_STATE_KEY = createTabStateKey<FormDraft>("autoFormState")
 const EMPTY_FORM = emptyForm()
 
-export function useAutoFormDraft(restoreDraft: boolean) {
-  const pathname = usePathname()
+export function useAutoFormDraft(tabId: string, restoreDraft: boolean) {
   const generation = getSessionGeneration()
-  const state = useTabStateStore(store => restoreDraft ? store.get(pathname, AUTO_FORM_STATE_KEY) : undefined) ?? EMPTY_FORM
+  const state = useTabStateStore(store => restoreDraft ? store.get(tabId, AUTO_FORM_STATE_KEY) : undefined) ?? EMPTY_FORM
   const current = useCallback(() => {
     assertCurrentSession(generation)
-    return useTabStateStore.getState().get(pathname, AUTO_FORM_STATE_KEY) ?? emptyForm()
-  }, [pathname, generation])
+    return useTabStateStore.getState().get(tabId, AUTO_FORM_STATE_KEY) ?? emptyForm()
+  }, [tabId, generation])
   const apply = useCallback((next: FormDraft) => {
     assertCurrentSession(generation)
-    useTabStateStore.getState().set(pathname, AUTO_FORM_STATE_KEY, next)
-    useTabsStore.getState().setTabDirty(pathname, next.dirty)
+    useTabStateStore.getState().set(tabId, AUTO_FORM_STATE_KEY, next)
+    useTabsStore.getState().setTabDirty(tabId, next.dirty)
     return next
-  }, [generation, pathname])
+  }, [generation, tabId])
   const edit = useCallback((name: string, value: JsonValue) => apply(editForm(current(), name, value)), [apply, current])
   const startRead = useCallback(() => {
     const [next, ticket] = beginRead(current())
-    useTabStateStore.getState().set(pathname, AUTO_FORM_STATE_KEY, next)
+    useTabStateStore.getState().set(tabId, AUTO_FORM_STATE_KEY, next)
     return ticket
-  }, [current, pathname])
+  }, [current, tabId])
   const finishRead = useCallback((data: JsonObject, ticket: ReadTicket, discard = false) => apply(receiveRead(current(), data, ticket, discard)), [apply, current])
   const startSave = useCallback(() => saveTicket(current()), [current])
   const finishSave = useCallback((data: JsonObject, ticket: SaveTicket) => apply(receiveSave(current(), data, ticket)), [apply, current])

@@ -53,6 +53,11 @@ type importCatalogHandler[PT entity.CatalogEntity, C, U any] struct {
 func (h importCatalogHandler[PT, C, U]) ImportPreview(c *gin.Context) { h.preview(c) }
 func (h importCatalogHandler[PT, C, U]) Import(c *gin.Context)        { h.run(c) }
 
+func (h importCatalogHandler[PT, C, U]) BindCatalogOwnership(port domain.OwnedCatalogs, hasChildren, _ bool) {
+	// The derived request shapes already check the required owner field.
+	h.CatalogHandler.BindCatalogOwnership(port, hasChildren, false)
+}
+
 // importField is a field of the create request a column may fill.
 type importField struct {
 	name, label string
@@ -66,11 +71,12 @@ type importField struct {
 // importer loads rows of a file into a declared catalog through its service,
 // as its create and update routes would.
 type importer[T entity.DefinitionProvider, PT catalogModel[T]] struct {
-	gate    optionGate
-	def     entity.Definition
-	shape   *autoShape
-	service *domain.CatalogService[PT]
-	fields  []importField
+	gate      optionGate
+	def       entity.Definition
+	shape     *autoShape
+	service   *domain.CatalogService[PT]
+	fields    []importField
+	ownership *catalogOwnership
 }
 
 func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Definition, shape *autoShape, service *domain.CatalogService[PT], known map[string]entity.Definition, gate optionGate) *importer[T, PT] {
@@ -320,7 +326,7 @@ func (im *importer[T, PT]) columns(header []string, mapping map[string]string, r
 		columns = append(columns, importColumn{index: i, header: h, field: f})
 	}
 	for _, f := range im.fields {
-		if requireAll && f.required && used[f.name] == "" {
+		if f.required && (requireAll || f.name == "ownerId" && im.def.Owner != "") && used[f.name] == "" {
 			return nil, apperror.NewValidation(fmt.Sprintf("Сопоставьте колонку с обязательным полем «%s»", f.label))
 		}
 	}
@@ -334,14 +340,25 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
 	for _, col := range columns {
 		value, err := im.convert(ctx, col.field, row.Cells[col.index], refs)
 		if err != nil {
-			return false, &importCellError{column: col.header, err: err}
+			return false, &importCellError{column: col.header, err: err, owner: col.field.name == "ownerId" && im.def.Owner != ""}
 		}
 		values[col.field.field.Name] = value
 	}
 
 	var existingID *id.ID
+	var matchedCode string
+	var owner id.ID
+	if im.def.Owner != "" {
+		if value, ok := values["OwnerID"]; ok {
+			owner = value.Interface().(id.ID)
+		}
+		if id.IsNil(owner) {
+			return false, apperror.NewValidation("Укажите владельца").WithDetail("field", "ownerId")
+		}
+	}
 	if code, ok := values["Code"]; ok && matchByCode && code.String() != "" {
-		found, err := lookupByCode(ctx, im.def, code.String())
+		matchedCode = strings.TrimSpace(code.String())
+		found, err := lookupByCode(ctx, im.def, owner, matchedCode)
 		if err != nil {
 			return false, err
 		}
@@ -367,6 +384,16 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
 	if err != nil {
 		return false, err
 	}
+	if im.def.Owner != "" {
+		current := any(existing).(interface {
+			GetOwnerID() id.ID
+			GetCode() string
+			IsDeletionMarked() bool
+		})
+		if current.GetOwnerID() != owner || current.GetCode() != matchedCode || current.IsDeletionMarked() {
+			return false, apperror.NewConcurrentModification(im.def.Key, *existingID).WithDetail("field", "code")
+		}
+	}
 	stored := reflect.ValueOf(existing).Elem()
 	req := reflect.New(im.shape.update).Elem()
 	for i := range req.NumField() {
@@ -391,9 +418,15 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
 type importCellError struct {
 	column string
 	err    error
+	owner  bool
 }
 
-func (e *importCellError) Error() string { return e.err.Error() }
+func (e *importCellError) Error() string {
+	if e.owner {
+		return rowMessage(e.err)
+	}
+	return e.err.Error()
+}
 func (e *importCellError) Unwrap() error { return e.err }
 
 func importRowFailure(line int, columns []importColumn, err error) dto.ImportRowError {
@@ -412,6 +445,16 @@ func importRowFailure(line int, columns []importColumn, err error) dto.ImportRow
 // convert reads a cell as the field's type; a reference is the code or name
 // of an item of the referenced catalog.
 func (im *importer[T, PT]) convert(ctx context.Context, f importField, text string, refs map[string]id.ID) (reflect.Value, error) {
+	if f.name == "ownerId" && im.def.Owner != "" {
+		if text == "" {
+			return reflect.Value{}, apperror.NewValidation("Укажите владельца").WithDetail("field", "ownerId")
+		}
+		found, err := im.ownership.resolveImportOwner(ctx, im.def.Owner, text, refs)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		return reflect.ValueOf(found), nil
+	}
 	t := f.field.Type
 	if t == reflect.TypeFor[httpvalue.OptionalID]() {
 		change := httpvalue.OptionalID{Set: true}
@@ -602,9 +645,14 @@ func lookupReference(ctx context.Context, refKey, table, text string, folder boo
 }
 
 // lookupByCode finds the item of def.Table with code within caller's RLS/FLS scope; nil when none.
-func lookupByCode(ctx context.Context, def entity.Definition, code string) (*id.ID, error) {
-	if fp := security.GetFieldPolicy(ctx, def.Key, "read"); fp != nil && !fp.IsFieldAllowed("code") {
-		return nil, apperror.NewForbidden("чтение поля «Код» запрещено профилем безопасности")
+func lookupByCode(ctx context.Context, def entity.Definition, owner id.ID, code string) (*id.ID, error) {
+	if fp := security.GetFieldPolicy(ctx, def.Key, "read"); fp != nil {
+		if !fp.IsFieldAllowed("code") {
+			return nil, apperror.NewForbidden("чтение поля «Код» запрещено профилем безопасности")
+		}
+		if def.Owner != "" && !fp.IsFieldAllowed("owner_id") {
+			return nil, apperror.NewForbidden("чтение поля владельца запрещено профилем безопасности").WithDetail("field", "ownerId")
+		}
 	}
 	qb := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar).
 		Select("id").
@@ -612,6 +660,9 @@ func lookupByCode(ctx context.Context, def entity.Definition, code string) (*id.
 		Where("_deleted_at IS NULL").
 		Where(squirrel.Eq{"code": code}).
 		Limit(1)
+	if def.Owner != "" {
+		qb = qb.Where(squirrel.Eq{"owner_id": owner, "deletion_mark": false})
+	}
 	for _, cond := range readpolicy.ApplyConditions(security.GetDataScope(ctx), def.Key, def.RLSDimensions) {
 		qb = qb.Where(cond)
 	}
@@ -655,6 +706,14 @@ func publicRowError(appErr *apperror.AppError) bool {
 
 // columnOf is the column of the field a validation failure names.
 func columnOf(err error, columns []importColumn) string {
+	if appErr, ok := apperror.AsAppError(err); ok {
+		field, _ := appErr.Details["field"].(string)
+		for _, c := range columns {
+			if c.field.name == field {
+				return c.header
+			}
+		}
+	}
 	var invalid validator.ValidationErrors
 	if errors.As(err, &invalid) && len(invalid) > 0 {
 		for _, c := range columns {

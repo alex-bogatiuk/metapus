@@ -28,10 +28,20 @@ func NewBaseHandler() *BaseHandler {
 // BindJSON binds and validates JSON request body.
 func (h *BaseHandler) BindJSON(c *gin.Context, obj any) bool {
 	if err := c.ShouldBindJSON(obj); err != nil {
-		h.Error(c, apperror.NewInvalidRequest(err))
+		h.Error(c, bindError(err))
 		return false
 	}
 	return true
+}
+
+// bindError keeps validation errors of the binding and reports the rest as
+// an invalid request body.
+func bindError(err error) *apperror.AppError {
+	appErr, ok := apperror.AsAppError(err)
+	if !ok || appErr.Code != apperror.CodeValidation {
+		appErr = apperror.NewInvalidRequest(err)
+	}
+	return appErr
 }
 
 // BindQuery binds and validates query parameters.

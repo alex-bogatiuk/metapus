@@ -2,7 +2,7 @@
 
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { useShortcut } from "@/hooks/useShortcut"
-import { resolveTitleFromUrl } from "@/lib/tab-utils"
+import { resolveTitleFromUrl, tabIdForLocation } from "@/lib/tab-utils"
 import { useOptionsStore } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useTabsStore } from "@/stores/useTabsStore"
@@ -38,7 +38,8 @@ function RouteSync() {
     const search = searchParams.toString()
     const fullUrl = search ? `${pathname}?${search}` : pathname
 
-    const matchingTab = tabs.find((t) => t.id === pathname)
+    const tabId = tabIdForLocation(pathname, searchParams)
+    const matchingTab = tabs.find((t) => t.id === tabId)
     if (matchingTab) {
       setActiveTab(matchingTab.id)
       // Keep tab URL in sync (e.g. ?copyFrom= added)
@@ -48,7 +49,7 @@ function RouteSync() {
     } else {
       // Auto-open a tab for this URL (e.g. browser back/forward)
       const result = openTab({
-        id: pathname,
+        id: tabId,
         title: resolveTitleFromUrl(pathname),
         url: fullUrl,
         provisional: true,

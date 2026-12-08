@@ -55,6 +55,7 @@ type FactoryRegistry struct {
 	layer              RegistrationLayer
 	registerOwners     map[string]RegistrationLayer
 	documentOwners     map[string]RegistrationLayer
+	catalogLayers      map[string]RegistrationLayer
 	movementSources    []registeredMovementSource
 	points             map[string]pointRegistration
 	options            []options.Declared
@@ -94,10 +95,17 @@ func NewFactoryRegistry() *FactoryRegistry {
 
 // RegisterCatalog adds a catalog factory to the registry.
 func (r *FactoryRegistry) RegisterCatalog(reg CatalogRegistration) {
+	if r.declarationsClosed {
+		panic("catalog declarations are closed: " + reg.EntityDefinition().Key)
+	}
 	r.validateEntity(reg, entity.CatalogKind)
 	r.checkEntityOption(reg)
 	r.bind(reg)
 	r.catalogs = append(r.catalogs, reg)
+	if r.catalogLayers == nil {
+		r.catalogLayers = make(map[string]RegistrationLayer)
+	}
+	r.catalogLayers[reg.EntityDefinition().Key] = r.layer
 }
 
 // RegisterDocument adds a document factory to the registry.

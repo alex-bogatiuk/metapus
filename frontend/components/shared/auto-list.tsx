@@ -153,6 +153,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
     // Resolve UIRegistry entry (contains column overlays, entityKey, etc.)
     const regEntry = entityRegistry.getByRoute(routePrefix)
     const entityKey = regEntry?.entityKey ?? routePrefix
+    const owner = useMetadataStore((state) => state.byKey[entityKey]?.owner ?? state.byRoute[routePrefix]?.owner)
 
     const [metadata, setMetadata] = useState<{
         entityName: string
@@ -222,9 +223,13 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
             const basePath = entityType === "catalog"
                 ? `/catalog/${routePrefix}`
                 : `/document/${routePrefix}`
-            return apiFetch<CursorListResponse<DynamicRow>>(`${basePath}${buildListQS(transformParams ? transformParams(params) : params)}`)
+            const query = transformParams ? transformParams(params) : params
+            const filter = owner && query?.filter
+                ? query.filter.map((item) => item.field === "owner_id" ? { ...item, field: "ownerId" } : item)
+                : query?.filter
+            return apiFetch<CursorListResponse<DynamicRow>>(`${basePath}${buildListQS({ ...query, filter })}`)
         },
-        [entityType, routePrefix, transformParams],
+        [entityType, routePrefix, owner, transformParams],
     )
 
     // Resolve navigation paths

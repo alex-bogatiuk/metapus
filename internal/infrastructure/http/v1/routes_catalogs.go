@@ -1,7 +1,6 @@
 package v1
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"net/http"
 	"strings"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/internal/platform"
 )
@@ -25,6 +25,7 @@ func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fa
 		PolicyEngine:             cfg.PolicyEngine,
 		EventWriter:              eventWriter,
 		CurrencyCacheInvalidator: currencyInvalidator,
+		ownership:                newCatalogOwnership(factoryReg),
 	}
 
 	factoryReg.checkExtensionTargets()
@@ -40,9 +41,13 @@ func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fa
 			}
 		}
 	}
+	for key := range deps.ownership.children {
+		refEndpoints[key] = "/catalog/" + factoryReg.catalogByKey(key).RoutePrefix()
+	}
 
 	for _, factory := range factoryReg.Catalogs() {
 		handler := factory.Build(deps)
+		deps.ownership.bind(factory.EntityDefinition().Key, handler)
 		group := catalogs.Group("/" + factory.RoutePrefix())
 		if sensitive, ok := factory.(interface{ SensitiveMutationAction() string }); ok {
 			guard := middleware.SensitiveActionGuard(cfg.MFARepo, sensitive.SensitiveMutationAction(), cfg.EventLogRepo)
@@ -78,6 +83,7 @@ func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fa
 			def.Presentation = pres.EntityPresentation()
 		}
 		identity := factory.EntityDefinition()
+		bindCatalogOwnerMetadata(&def, identity, factoryReg)
 		def.TableName = identity.Table
 		metadata.MustBindParts(&def, identity)
 		metadata.BindCode(&def, identity)
@@ -104,6 +110,7 @@ func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fa
 		}
 		reg.Register(def)
 	}
+	factoryReg.bindOwnerReferenceMappings(reg)
 }
 
 // searchableFields returns the global-search columns of a catalog: those of a

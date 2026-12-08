@@ -847,6 +847,7 @@ export type EntityMetadataListResponse = Array<EntityMetadataResponse>
 
 export type EntityMetadataResponse = {
   "option"?: string
+  "owner"?: string
   "name": string
   "key": string
   "type": string
@@ -876,6 +877,7 @@ export type EntitySummaryListResponse = Array<EntitySummaryResponse>
 
 export type EntitySummaryResponse = {
   "option"?: string
+  "owner"?: string
   "key": string
   "name": string
   "type": string

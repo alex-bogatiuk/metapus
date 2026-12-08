@@ -364,14 +364,17 @@ func hasCustomCodec(t reflect.Type) bool {
 	return false
 }
 
-func (g *generator) object(t reflect.Type, direction Direction) (string, error) {
-	type projectionField struct {
-		reflect.StructField
-		embeddedOptional bool
-	}
+type projectionField struct {
+	reflect.StructField
+	name             string
+	embeddedOptional bool
+}
+
+func projectionFields(t reflect.Type) ([]projectionField, error) {
 	var fields []projectionField
-	var collect func(reflect.Type, bool) error
-	collect = func(t reflect.Type, embeddedOptional bool) error {
+	seen := map[string]bool{}
+	var collect func(reflect.Type, []int, bool) error
+	collect = func(t reflect.Type, prefix []int, embeddedOptional bool) error {
 		for field := range t.Fields() {
 			if !field.IsExported() {
 				continue
@@ -385,6 +388,7 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error) 
 					return fmt.Errorf("JSON option %q on %s requires an explicit HTTP projection", option, field.Name)
 				}
 			}
+			field.Index = append(append([]int(nil), prefix...), field.Index...)
 			if field.Anonymous && name == "" {
 				embedded := field.Type
 				optional := embeddedOptional || embedded.Kind() == reflect.Pointer
@@ -394,16 +398,53 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error) 
 				if embedded.Kind() != reflect.Struct || hasCustomCodec(embedded) {
 					return fmt.Errorf("embedded nullable/custom field %s requires an explicit projection", field.Name)
 				}
-				if err := collect(embedded, optional); err != nil {
+				if err := collect(embedded, field.Index, optional); err != nil {
 					return err
 				}
 				continue
 			}
-			fields = append(fields, projectionField{field, embeddedOptional})
+			if name == "" {
+				name = field.Name
+			}
+			if seen[name] {
+				return fmt.Errorf("ambiguous JSON field %q; add an explicit transport projection", name)
+			}
+			seen[name] = true
+			fields = append(fields, projectionField{field, name, embeddedOptional})
 		}
 		return nil
 	}
-	if err := collect(t, false); err != nil {
+	if err := collect(t, nil, false); err != nil {
+		return nil, err
+	}
+	return fields, nil
+}
+
+// LookupJSONField finds a field by its generated JSON name and reports whether
+// the contract requires it. A missing field has a nil Type.
+func LookupJSONField(t reflect.Type, name string, direction Direction) (reflect.StructField, bool, error) {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() != reflect.Struct || hasCustomCodec(t) {
+		return reflect.StructField{}, false, nil
+	}
+	fields, err := projectionFields(t)
+	if err != nil {
+		return reflect.StructField{}, false, err
+	}
+	for _, field := range fields {
+		if field.name == name {
+			optional, _, err := fieldPresence(field.StructField, direction)
+			return field.StructField, !optional && !field.embeddedOptional, err
+		}
+	}
+	return reflect.StructField{}, false, nil
+}
+
+func (g *generator) object(t reflect.Type, direction Direction) (string, error) {
+	fields, err := projectionFields(t)
+	if err != nil {
 		return "", err
 	}
 	if len(fields) == 0 {
@@ -415,20 +456,11 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error) 
 		objectSchema = "z.strictObject({\n"
 	}
 	result.WriteString(g.representation("{\n", objectSchema))
-	seen := map[string]bool{}
 	for _, field := range fields {
-		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-		if name == "" {
-			name = field.Name
-		}
-		if seen[name] {
-			return "", fmt.Errorf("ambiguous JSON field %q; add an explicit transport projection", name)
-		}
-		seen[name] = true
 		optional, nullable, err := fieldPresence(field.StructField, direction)
 		optional = optional || field.embeddedOptional
 		if err != nil {
-			return "", fmt.Errorf("field %s: %w", name, err)
+			return "", fmt.Errorf("field %s: %w", field.name, err)
 		}
 		target := field.Type
 		if target.Kind() == reflect.Pointer {
@@ -436,7 +468,7 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error) 
 		}
 		wire, err := g.describe(target, direction, false)
 		if err != nil {
-			return "", fmt.Errorf("field %s: %w", name, err)
+			return "", fmt.Errorf("field %s: %w", field.name, err)
 		}
 		if nullable {
 			wire += g.representation(" | null", ".nullable()")
@@ -449,7 +481,7 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error) 
 				mark = "?"
 			}
 		}
-		result.WriteString("  " + strconv.Quote(name) + mark + ": " + wire + g.representation("\n", ",\n"))
+		result.WriteString("  " + strconv.Quote(field.name) + mark + ": " + wire + g.representation("\n", ",\n"))
 	}
 	result.WriteString(g.representation("}", "})"))
 	return result.String(), nil

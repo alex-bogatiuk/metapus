@@ -34,6 +34,7 @@ const (
 // Catalogs and documents: a model embeds one of them.
 type (
 	Catalog  = core.Catalog
+	Owned    = core.Owned
 	Document = core.Document
 )
 

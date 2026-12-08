@@ -170,6 +170,16 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 		NewUpdateDTO: func() AutoUpdate[T] { return AutoUpdate[T]{shape: shape} },
 	})
 	im := newImporter[T, PT](def, shape, service, r.knownReferences(), gate)
+	if def.Owner != "" {
+		im.ownership = deps.ownership
+		for i := range im.fields {
+			if im.fields[i].name == "ownerId" {
+				im.fields[i].label = r.registry.ownerLabel(def.Owner)
+				im.fields[i].refKey = def.Owner
+				im.fields[i].refTable = r.registry.catalogByKey(def.Owner).EntityDefinition().Table
+			}
+		}
+	}
 	return importCatalogHandler[PT, AutoCreate[T], AutoUpdate[T]]{CatalogHandler: handler, preview: im.preview, run: im.run}
 }
 

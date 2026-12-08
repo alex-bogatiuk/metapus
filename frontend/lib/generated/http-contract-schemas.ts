@@ -851,6 +851,7 @@ export const EntityMetadataListResponseSchema: z.ZodType<Wire.EntityMetadataList
 
 export const EntityMetadataResponseSchema: z.ZodType<Wire.EntityMetadataResponse> = z.lazy(() => z.object({
   "option": z.string().optional(),
+  "owner": z.string().optional(),
   "name": z.string(),
   "key": z.string(),
   "type": z.string(),
@@ -880,6 +881,7 @@ export const EntitySummaryListResponseSchema: z.ZodType<Wire.EntitySummaryListRe
 
 export const EntitySummaryResponseSchema: z.ZodType<Wire.EntitySummaryResponse> = z.lazy(() => z.object({
   "option": z.string().optional(),
+  "owner": z.string().optional(),
   "key": z.string(),
   "name": z.string(),
   "type": z.string(),

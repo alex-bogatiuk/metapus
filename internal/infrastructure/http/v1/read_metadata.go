@@ -98,6 +98,10 @@ func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
 	registry := metadata.NewRegistry()
 	register := func(factory ReadMetadataRegistration, kind metadata.EntityType) {
 		def := InspectReadMetadata(factory, kind)
+		if kind == metadata.TypeCatalog {
+			catalog := factory.(CatalogRegistration)
+			bindCatalogOwnerMetadata(&def, catalog.EntityDefinition(), factories)
+		}
 		if kind == metadata.TypeDocument {
 			def.AddOnMovementSources = factories.addOnMovementColumns(def.Key, def.MovementSources)
 		}
@@ -122,5 +126,6 @@ func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
 			register(readable, metadata.TypeRegister)
 		}
 	}
+	factories.bindOwnerReferenceMappings(registry)
 	return registry
 }

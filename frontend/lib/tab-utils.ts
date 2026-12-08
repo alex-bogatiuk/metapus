@@ -110,6 +110,7 @@ function entityRouteSegment(entityKey: string): string {
  * Titles are temporary — useTabTitle hook updates them once entity data loads.
  */
 export function resolveTitleFromUrl(pathname: string): string {
+  pathname = pathname.split("?", 1)[0]
   if (pathname === "/") return "Главное"
   const segments = pathname.split("/").filter(Boolean)
   const lastSegment = segments[segments.length - 1]
@@ -155,4 +156,10 @@ export function resolveTitleFromUrl(pathname: string): string {
   }
 
   return lastSegment
+}
+
+export function tabIdForLocation(pathname: string, search: Pick<URLSearchParams, "get">): string {
+  const ownerId = search.get("ownerId")
+  if (!ownerId || !/^\/catalogs\/[^/]+\/new$/.test(pathname)) return pathname
+  return `${pathname}?${new URLSearchParams({ ownerId })}`
 }
