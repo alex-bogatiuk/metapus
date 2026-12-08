@@ -1,0 +1,46 @@
+Изменённых строк с операторами: 729, без покрытия: 124
+Профили: cover-unit-r2.out, cover-int-r2.out
+
+internal/core/entity/definition.go  Definition.Validate  не покрыто 2 из 3 изменённых строк: 112-113
+internal/domain/owned_catalogs.go  CatalogService.ApplyBranchDeletionMark  не покрыто 5 из 28 изменённых строк: 133-134,137-138,154
+internal/domain/owned_catalogs.go  CatalogService.codeTaken  не покрыто 2 из 8 изменённых строк: 89-90
+internal/domain/owned_catalogs.go  CatalogService.markOwnedBranch  не покрыто 12 из 43 изменённых строк: 164-165,168-169,172-173,190-191,200-201,205-206
+internal/domain/owned_catalogs.go  CatalogService.prepareOwnerWrite  не покрыто 4 из 14 изменённых строк: 71-72,78-79
+internal/domain/owned_catalogs.go  CatalogService.requireOwner  не покрыто 2 из 4 изменённых строк: 61-62
+internal/domain/owned_catalogs.go  missingOwner  не покрыто 2 из 2 изменённых строк: 56-57
+internal/domain/service.go  CatalogService.Create  не покрыто 2 из 6 изменённых строк: 159-160
+internal/domain/service.go  CatalogService.GetByCode  не покрыто 2 из 4 изменённых строк: 225-226
+internal/domain/service.go  CatalogService.GetByOwnerCode  не покрыто 4 из 10 изменённых строк: 233-234,237-238
+internal/domain/service.go  CatalogService.SetDeletionMark  не покрыто 1 из 4 изменённых строк: 327
+internal/domain/service.go  CatalogService.lockHierarchy  не покрыто 2 из 8 изменённых строк: 384-385
+internal/domain/service.go  CatalogService.mutate  не покрыто 1 из 2 изменённых строк: 372
+internal/domain/service.go  CatalogService.writeDeletionMark  не покрыто 2 из 12 изменённых строк: 338-339
+internal/infrastructure/http/v1/auto_import.go  importer.importRow  не покрыто 2 из 20 изменённых строк: 356-357
+internal/infrastructure/http/v1/auto_import.go  lookupByCode  не покрыто 2 из 10 изменённых строк: 650-651
+internal/infrastructure/http/v1/catalog_ownership.go  FactoryRegistry.ownerLabel  не покрыто 1 из 6 изменённых строк: 37
+internal/infrastructure/http/v1/catalog_ownership.go  catalogModelType  не покрыто 4 из 9 изменённых строк: 151-152,155-156
+internal/infrastructure/http/v1/catalog_ownership.go  catalogOwnership.bind  не покрыто 1 из 8 изменённых строк: 215
+internal/infrastructure/http/v1/catalog_ownership.go  checkOwnerContracts  не покрыто 1 из 19 изменённых строк: 121
+internal/infrastructure/http/v1/catalog_ownership.go  hasOwnerWireField  не покрыто 7 из 18 изменённых строк: 127-128,130-131,133-134,138
+internal/infrastructure/http/v1/factory_registry.go  FactoryRegistry.RegisterCatalog  не покрыто 1 из 6 изменённых строк: 99
+internal/infrastructure/http/v1/handlers/base.go  BaseHandler.BindJSON  не покрыто 2 из 5 изменённых строк: 33-34
+internal/infrastructure/http/v1/handlers/catalog.go  CatalogHandler.bindCatalogJSON  не покрыто 6 из 23 изменённых строк: 96-98,109-111
+internal/infrastructure/http/v1/handlers/metadata.go  MetadataHandler.GetEntityFilters  не покрыто 6 из 6 изменённых строк: 89-93,96
+internal/infrastructure/http/v1/import_owner.go  catalogOwnership.resolveImportOwner  не покрыто 17 из 61 изменённых строк: 19-20,23-24,30-31,41-42,53-54,57-58,63-64,71-72,81
+internal/infrastructure/storage/postgres/catalog_repo/base.go  BaseCatalogRepo.ExistsByCode  не покрыто 2 из 2 изменённых строк: 778-779
+internal/infrastructure/storage/postgres/catalog_repo/base.go  BaseCatalogRepo.GetByCode  не покрыто 2 из 2 изменённых строк: 379-380
+internal/infrastructure/storage/postgres/catalog_repo/base.go  BaseCatalogRepo.byCode  не покрыто 2 из 6 изменённых строк: 812-813
+internal/infrastructure/storage/postgres/catalog_repo/base.go  BaseCatalogRepo.existsByCode  не покрыто 2 из 4 изменённых строк: 788-789
+internal/infrastructure/storage/postgres/catalog_repo/base.go  BaseCatalogRepo.getByCode  не покрыто 2 из 5 изменённых строк: 390-391
+internal/infrastructure/storage/postgres/catalog_repo/extension.go  ExtendedRepository.ExistsByOwnerCode  не покрыто 2 из 5 изменённых строк: 118-119
+internal/infrastructure/storage/postgres/catalog_repo/extension.go  ExtendedRepository.GetByOwnerCode  не покрыто 3 из 10 изменённых строк: 105-107
+internal/infrastructure/storage/postgres/catalog_repo/lock.go  LockCatalogWithTimeout  не покрыто 1 из 1 изменённых строк: 66
+internal/infrastructure/storage/postgres/catalog_repo/owned.go  ReadBranchRoot  не покрыто 2 из 11 изменённых строк: 97-98
+internal/infrastructure/storage/postgres/catalog_repo/owned.go  ReadOwnedRows  не покрыто 2 из 10 изменённых строк: 112-113
+internal/infrastructure/storage/postgres/catalog_repo/owned.go  RequireCascadeReadCommitted  не покрыто 2 из 9 изменённых строк: 63-64
+internal/infrastructure/storage/postgres/catalog_repo/owned.go  WithCascadeLockTimeout  не покрыто 8 из 33 изменённых строк: 32-33,35-36,39-40,44-45
+internal/metadata/registry.go  EntityDef.ToFilterMeta  не покрыто 1 из 1 изменённых строк: 351
+
+Нет в профилях покрытия (пакет не тестировался):
+  internal/infrastructure/http/v1/catalog_factory.go
+  internal/infrastructure/http/v1/dto/metadata.go

@@ -1,0 +1,12 @@
+{
+ "id": "021-subordinate-catalogs",
+ "plan_ref": "docs/automotive/architecture.md#7-этапы",
+ "stage": "approved",
+ "design_round": 3,
+ "review_cycle": 3,
+ "gates_failures": 1,
+ "status": "approved",
+ "commit": "Add subordinate catalogs with an owner",
+ "architect": "astra",
+ "note": "Цикл 3: доработка и ревью — Lead вместо Sol и Astra (по просьбе пользователя); L8 исправлен до коммита, gates r4 зелёные"
+}

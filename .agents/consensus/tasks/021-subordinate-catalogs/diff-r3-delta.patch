@@ -1,0 +1,1311 @@
+diff --git a/cmd/scaffold/subordinate_concurrency_integration_test.go b/cmd/scaffold/subordinate_concurrency_integration_test.go
+index c06f116c..301638c0 100644
+--- a/cmd/scaffold/subordinate_concurrency_integration_test.go
++++ b/cmd/scaffold/subordinate_concurrency_integration_test.go
+@@ -19,6 +19,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	coretx "github.com/alex-bogatiuk/metapus/internal/core/tx"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+@@ -199,8 +200,10 @@ func testSubordinateWriteRaces(t *testing.T, f *subordinateFixture) {
+ 		}, &deadlock)
+ 		moved := subordinateAsync(func() *httptest.ResponseRecorder { return f.update(writer, _subModel, model, next.ID) })
+ 		subordinateWait(t, written.arrived)
++		// The writer holds the model repository lock and the moved row; the
++		// cascade gives up on whichever it reaches first and retries.
+ 		busy, once := make(chan struct{}), &sync.Once{}
+-		markCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("FROM cat_sub_models", "NOWAIT"), func(_ context.Context, err error) {
++		markCtx := subordinateRaceContext(t, f.ctx, func(string) bool { return true }, func(_ context.Context, err error) {
+ 			subordinateBusy(err, busy, once)
+ 		}, &deadlock)
+ 		marked := subordinateAsync(func() *httptest.ResponseRecorder { return f.mark(markCtx, _subMake, old.ID, true) })
+@@ -383,6 +386,26 @@ func testSubordinateCascadeRaces(t *testing.T, f *subordinateFixture) {
+ 				markCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("FROM cat_sub_models", "NOWAIT"), func(_ context.Context, err error) {
+ 					subordinateBusy(err, busy, once)
+ 				}, &deadlock)
++				// Before the first row of the first attempt, the cascade already
++				// holds the hierarchy lock of the make catalog and no rows.
++				var firstRow sync.Once
++				var hierarchyFirst atomic.Bool
++				trace := markCtx.Value(subordinateQueryTraceKey{}).(func(string) func(error))
++				markCtx = context.WithValue(markCtx, subordinateQueryTraceKey{}, func(sql string) func(error) {
++					if strings.Contains(sql, "NOWAIT") {
++						firstRow.Do(func() {
++							var holder, rows int
++							err := f.db.Pool.QueryRow(t.Context(), `
++								SELECT l.pid, (SELECT count(*) FROM pg_locks r WHERE r.pid = l.pid AND r.locktype = 'relation'
++								  AND r.mode IN ('RowShareLock', 'RowExclusiveLock') AND r.relation = $3::regclass)
++								FROM pg_locks l WHERE l.locktype = 'advisory' AND l.mode = 'ExclusiveLock' AND l.granted
++								  AND l.classid = $1 AND l.objid = $2::regclass AND l.objsubid = 2`,
++								_subCatalogLockClass, _subMake.Table, _subMake.Table).Scan(&holder, &rows)
++							hierarchyFirst.Store(err == nil && holder != 0 && rows == 0)
++						})
++					}
++					return trace(sql)
++				})
+ 				marked := subordinateAsync(func() *httptest.ResponseRecorder { return f.mark(markCtx, _subMake, root.ID, true) })
+ 				subordinateWait(t, busy)
+ 				close(first.release)
+@@ -392,6 +415,7 @@ func testSubordinateCascadeRaces(t *testing.T, f *subordinateFixture) {
+ 				require.EqualValues(t, 1, hookCalls.Load())
+ 				require.Equal(t, 200, subordinateWait(t, marked).Code)
+ 				require.False(t, deadlock.Load())
++				require.True(t, hierarchyFirst.Load(), "hierarchy lock before the first row")
+ 				rows, err := f.db.Pool.Query(t.Context(), "SELECT id, deletion_mark, version FROM cat_sub_trims WHERE owner_id=$1 ORDER BY code", model.ID)
+ 				require.NoError(t, err)
+ 				type trimState struct {
+@@ -453,37 +477,87 @@ func testSubordinateCascadeRaces(t *testing.T, f *subordinateFixture) {
+ 	})
+ 	t.Run("restore_prior_lock_timeout", func(t *testing.T) {
+ 		for _, tt := range []struct {
+-			previous, deadlock, want string
+-		}{{"0", "1s", "200ms"}, {"80ms", "1s", "80ms"}, {"0", "70ms", "69ms"}} {
+-			root := f.create(_subMake, "timeout-"+tt.previous+"-"+tt.deadlock, "Марка", id.Nil())
+-			var inside string
+-			f.makes.Hooks().On(domain.TransactionSetDeletionMark, func(ctx context.Context, item *subordinateMake) error {
+-				if item.ID != root.ID {
++			previous, deadlock string
++			limit              time.Duration
++		}{
++			{"0", "1s", 200 * time.Millisecond},
++			{"80ms", "1s", 80 * time.Millisecond},
++			{"0", "70ms", 34 * time.Millisecond},
++			{"0", "3ms", time.Millisecond},
++		} {
++			t.Run(tt.previous+"_"+tt.deadlock, func(t *testing.T) {
++				root := f.create(_subMake, "timeout-"+tt.previous+"-"+tt.deadlock, "Марка", id.Nil())
++				var inside string
++				f.makes.Hooks().On(domain.TransactionSetDeletionMark, func(ctx context.Context, item *subordinateMake) error {
++					if item.ID != root.ID {
++						return nil
++					}
++					return f.db.Tx.GetQuerier(ctx).QueryRow(ctx, "SHOW lock_timeout").Scan(&inside)
++				})
++				err := f.db.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
++					q := f.db.Tx.GetQuerier(ctx)
++					if err := postgres.SetLocalLockTimeout(ctx, q, tt.previous); err != nil {
++						return err
++					}
++					if _, err := q.Exec(ctx, "SELECT set_config('deadlock_timeout', $1, true)", tt.deadlock); err != nil {
++						return err
++					}
++					if err := f.makes.SetDeletionMark(ctx, root.ID, true); err != nil {
++						return err
++					}
++					var after string
++					if err := q.QueryRow(ctx, "SHOW lock_timeout").Scan(&after); err != nil {
++						return err
++					}
++					require.Equal(t, tt.previous, after)
+ 					return nil
+-				}
+-				return f.db.Tx.GetQuerier(ctx).QueryRow(ctx, "SHOW lock_timeout").Scan(&inside)
++				})
++				require.NoError(t, err)
++				slice, err := time.ParseDuration(inside)
++				require.NoError(t, err)
++				require.Positive(t, slice)
++				require.LessOrEqual(t, slice, tt.limit)
++				deadlock, err := time.ParseDuration(tt.deadlock)
++				require.NoError(t, err)
++				require.Less(t, 2*slice, deadlock)
+ 			})
++		}
++		t.Run("deadlock_timeout_too_small", func(t *testing.T) {
++			root := f.create(_subMake, "timeout-2ms", "Марка", id.Nil())
+ 			err := f.db.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
+-				q := f.db.Tx.GetQuerier(ctx)
+-				if err := postgres.SetLocalLockTimeout(ctx, q, tt.previous); err != nil {
+-					return err
+-				}
+-				if _, err := q.Exec(ctx, "SELECT set_config('deadlock_timeout', $1, true)", tt.deadlock); err != nil {
++				if _, err := f.db.Tx.GetQuerier(ctx).Exec(ctx, "SELECT set_config('deadlock_timeout', '2ms', true)"); err != nil {
+ 					return err
+ 				}
+-				if err := f.makes.SetDeletionMark(ctx, root.ID, true); err != nil {
+-					return err
+-				}
+-				var after string
+-				if err := q.QueryRow(ctx, "SHOW lock_timeout").Scan(&after); err != nil {
++				return f.makes.SetDeletionMark(ctx, root.ID, true)
++			})
++			appErr, ok := apperror.AsAppError(err)
++			require.True(t, ok, "%v", err)
++			require.Equal(t, apperror.CodeInternal, appErr.Code)
++			require.False(t, f.state(_subMake, root.ID).Marked)
++		})
++	})
++	t.Run("budget_bounds_successful_attempt", func(t *testing.T) {
++		branch := f.branch("slow-attempt")
++		model := branch[1].record
++		f.models.Hooks().On(domain.TransactionSetDeletionMark, func(ctx context.Context, item *subordinateModel) error {
++			if item.ID != model.ID {
++				return nil
++			}
++			// Short statements, each well within the lock slice, add up past the budget.
++			started := time.Now()
++			for time.Since(started) < 10200*time.Millisecond {
++				if _, err := f.db.Tx.GetQuerier(ctx).Exec(ctx, "SELECT pg_sleep(0.15)"); err != nil {
+ 					return err
+ 				}
+-				require.Equal(t, tt.previous, after)
+-				return nil
+-			})
+-			require.NoError(t, err)
+-			require.Equal(t, tt.want, inside)
+-		}
++			}
++			return nil
++		})
++		before := f.snapshot(branch)
++		started := time.Now()
++		response := subordinateFailure(t, f.mark(f.ctx, _subMake, branch[0].record.ID, true), 409, apperror.CodeConcurrentModification, "")
++		require.Empty(t, response["details"])
++		require.InDelta(t, 10.2, time.Since(started).Seconds(), 1.5)
++		require.Equal(t, before, f.snapshot(branch))
+ 	})
+ }
+ 
+@@ -566,6 +640,29 @@ func testSubordinateCodeWait(t *testing.T, f *subordinateFixture, outcome string
+ 	}
+ }
+ 
++// _subCatalogLockClass is the advisory lock class of catalog and hierarchy locks.
++const _subCatalogLockClass = 1296587090
++
++// subordinateCatalogLockHolder returns the PID that holds the exclusive catalog lock of table.
++func subordinateCatalogLockHolder(t *testing.T, f *subordinateFixture, table string) int {
++	t.Helper()
++	var pid int
++	require.NoError(t, f.db.Pool.QueryRow(t.Context(), `
++		SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND mode = 'ExclusiveLock' AND granted
++		  AND classid = $1 AND objid = $2::regclass AND objsubid = 2`, _subCatalogLockClass, table).Scan(&pid))
++	return pid
++}
++
++// subordinateRowLocks counts the tables in which pid has locked or changed rows.
++func subordinateRowLocks(t *testing.T, f *subordinateFixture, pid int, tables ...string) int {
++	t.Helper()
++	var count int
++	require.NoError(t, f.db.Pool.QueryRow(t.Context(), `
++		SELECT count(*) FROM pg_locks WHERE pid = $1 AND locktype = 'relation'
++		  AND mode IN ('RowShareLock', 'RowExclusiveLock') AND relation = ANY($2::regclass[])`, pid, tables).Scan(&count))
++	return count
++}
++
+ func testSubordinateRepositoryWait(t *testing.T, f *subordinateFixture) {
+ 	t.Helper()
+ 	root := f.create(_subMake, "repository-race", "Марка", id.Nil())
+@@ -575,48 +672,110 @@ func testSubordinateRepositoryWait(t *testing.T, f *subordinateFixture) {
+ 	subordinateFailure(t, f.mark(f.ctx, _subModel, forbidden.ID, true), 422, "MODEL_IN_USE", "")
+ 	require.Equal(t, before, f.snapshot(protected))
+ 
+-	model := f.create(_subModel, "RACE", "До записи", root.ID)
+-	trim := f.create(_subTrim, "T", "Комплектация", model.ID)
+-	branch := []subordinateBranchItem{{_subModel, model}, {_subTrim, trim}}
+-	before = f.snapshot(branch)
+-	var deadlock atomic.Bool
+-	held := newSubordinateBarrier()
+-	writerCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("pg_advisory_xact_lock("),
+-		func(ctx context.Context, err error) { subordinateSuccess(ctx, err, held) }, &deadlock)
+-	updated := model
+-	updated.Name = "После записи"
+-	writer := subordinateAsync(func() *httptest.ResponseRecorder { return f.update(writerCtx, _subModel, updated, root.ID) })
+-	subordinateWait(t, held.arrived)
+-
+-	acquired := newSubordinateBarrier()
+-	busy, once := make(chan struct{}), &sync.Once{}
+-	ctx := subordinateRaceContext(t, f.ctx, subordinateSQL("pg_advisory_xact_lock("),
+-		func(_ context.Context, err error) { subordinateBusy(err, busy, once) }, &deadlock)
+-	trace := ctx.Value(subordinateQueryTraceKey{}).(func(string) func(error))
+-	ctx = context.WithValue(ctx, subordinateQueryTraceKey{}, func(sql string) func(error) {
+-		return func(err error) {
+-			trace(sql)(err)
+-			if err == nil && subordinateSQL("FROM cat_sub_trims", "NOWAIT")(sql) {
+-				acquired.stop(ctx)
+-			}
+-		}
++	t.Run("cascade_takes_repository_lock_before_rows", func(t *testing.T) {
++		model := f.create(_subModel, "PRELOCK", "До каскада", root.ID)
++		trim := f.create(_subTrim, "T", "Комплектация", model.ID)
++		branch := []subordinateBranchItem{{_subModel, model}, {_subTrim, trim}}
++		before := f.snapshot(branch)
++		var deadlock atomic.Bool
++		prelocked := newSubordinateBarrier()
++		markCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("pg_advisory_xact_lock("), func(ctx context.Context, err error) {
++			subordinateSuccess(ctx, err, prelocked)
++		}, &deadlock)
++		cascade := subordinateAsync(func() *httptest.ResponseRecorder { return f.mark(markCtx, _subModel, model.ID, true) })
++		subordinateWait(t, prelocked.arrived)
++		pid := subordinateCatalogLockHolder(t, f, _subSibling.Table)
++		require.Zero(t, subordinateRowLocks(t, f, pid, _subModel.Table, _subTrim.Table))
++
++		updated := model
++		updated.Name = "После каскада"
++		writerCtx := subordinateRaceContext(t, f.ctx, func(string) bool { return false }, nil, &deadlock)
++		writer := subordinateAsync(func() *httptest.ResponseRecorder { return f.update(writerCtx, _subModel, updated, root.ID) })
++		_, _, waitsForCatalogLock := scaffoldImportWait(t, f.db, pid, _subSibling.Table)
++		require.True(t, waitsForCatalogLock)
++		close(prelocked.release)
++
++		require.Equal(t, 200, subordinateWait(t, cascade).Code)
++		subordinateFailure(t, subordinateWait(t, writer), 409, apperror.CodeConcurrentModification, "")
++		require.False(t, deadlock.Load())
++		f.assertBranchTransition(branch, before, true)
+ 	})
+-	cascade := subordinateAsync(func() *httptest.ResponseRecorder { return f.mark(ctx, _subModel, model.ID, true) })
+-	subordinateWait(t, acquired.arrived)
+-	var blocker int
+-	require.NoError(t, f.db.Pool.QueryRow(t.Context(), `
+-		SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'
+-		  AND query LIKE '%FROM cat_sub_trims%NOWAIT%'`).Scan(&blocker))
+-	close(held.release)
+-	scaffoldImportWait(t, f.db, blocker, _subModel.Table)
+-	close(acquired.release)
+-	subordinateWait(t, busy)
++	t.Run("writer_holding_repository_lock_first", func(t *testing.T) {
++		model := f.create(_subModel, "RACE", "До записи", root.ID)
++		trim := f.create(_subTrim, "T", "Комплектация", model.ID)
++		branch := []subordinateBranchItem{{_subModel, model}, {_subTrim, trim}}
++		before := f.snapshot(branch)
++		var deadlock atomic.Bool
++		held := newSubordinateBarrier()
++		writerCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("pg_advisory_xact_lock("),
++			func(ctx context.Context, err error) { subordinateSuccess(ctx, err, held) }, &deadlock)
++		updated := model
++		updated.Name = "После записи"
++		writer := subordinateAsync(func() *httptest.ResponseRecorder { return f.update(writerCtx, _subModel, updated, root.ID) })
++		subordinateWait(t, held.arrived)
+ 
+-	before[0].Record = optionResponse[subordinateRecord](t, subordinateWait(t, writer), 200)
+-	require.Equal(t, model.Version+1, before[0].Record.Version)
+-	require.Equal(t, updated.Name, before[0].Record.Name)
+-	marked := subordinateWait(t, cascade)
+-	require.Equal(t, 200, marked.Code, marked.Body.String())
+-	require.False(t, deadlock.Load())
+-	f.assertBranchTransition(branch, before, true)
++		busy, once := make(chan struct{}), &sync.Once{}
++		markCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("pg_advisory_xact_lock("),
++			func(_ context.Context, err error) { subordinateBusy(err, busy, once) }, &deadlock)
++		cascade := subordinateAsync(func() *httptest.ResponseRecorder { return f.mark(markCtx, _subModel, model.ID, true) })
++		subordinateWait(t, busy)
++		close(held.release)
++
++		before[0].Record = optionResponse[subordinateRecord](t, subordinateWait(t, writer), 200)
++		require.Equal(t, model.Version+1, before[0].Record.Version)
++		require.Equal(t, updated.Name, before[0].Record.Name)
++		require.Equal(t, 200, subordinateWait(t, cascade).Code)
++		require.False(t, deadlock.Load())
++		f.assertBranchTransition(branch, before, true)
++	})
++	t.Run("hook_lock_retries_and_drops_commit_callbacks", func(t *testing.T) {
++		model := f.create(_subModel, "HOOK-LOCK", "Модель", root.ID)
++		trim := f.create(_subTrim, "T", "Комплектация", model.ID)
++		branch := []subordinateBranchItem{{_subModel, model}, {_subTrim, trim}}
++		before := f.snapshot(branch)
++		var hookCalls, callbacks atomic.Int32
++		var slice atomic.Int64
++		f.trims.Hooks().On(domain.TransactionSetDeletionMark, func(ctx context.Context, item *subordinateTrim) error {
++			if item.ID != trim.ID {
++				return nil
++			}
++			hookCalls.Add(1)
++			var setting string
++			if err := f.db.Tx.GetQuerier(ctx).QueryRow(ctx, "SHOW lock_timeout").Scan(&setting); err != nil {
++				return err
++			}
++			value, err := time.ParseDuration(setting)
++			if err != nil {
++				return err
++			}
++			slice.Store(int64(value))
++			if err := coretx.OnCommit(ctx, func(context.Context) { callbacks.Add(1) }); err != nil {
++				return err
++			}
++			return catalog_repo.LockCatalogWithTimeout(ctx, _subBadge, 5*time.Second)
++		})
++
++		holder, err := f.db.Pool.Begin(t.Context())
++		require.NoError(t, err)
++		defer func() { _ = holder.Rollback(t.Context()) }()
++		_, err = holder.Exec(t.Context(), "SELECT pg_advisory_xact_lock($1, $2::regclass::oid::int)", _subCatalogLockClass, _subBadge.Table)
++		require.NoError(t, err)
++
++		var deadlock atomic.Bool
++		busy, once := make(chan struct{}), &sync.Once{}
++		markCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("pg_advisory_xact_lock("),
++			func(_ context.Context, err error) { subordinateBusy(err, busy, once) }, &deadlock)
++		cascade := subordinateAsync(func() *httptest.ResponseRecorder { return f.mark(markCtx, _subModel, model.ID, true) })
++		subordinateWait(t, busy)
++		require.EqualValues(t, 0, callbacks.Load())
++		require.NoError(t, holder.Rollback(t.Context()))
++
++		require.Equal(t, 200, subordinateWait(t, cascade).Code)
++		require.False(t, deadlock.Load())
++		require.GreaterOrEqual(t, hookCalls.Load(), int32(2))
++		require.EqualValues(t, 1, callbacks.Load())
++		require.Positive(t, slice.Load())
++		require.LessOrEqual(t, time.Duration(slice.Load()), 200*time.Millisecond)
++		f.assertBranchTransition(branch, before, true)
++	})
+ }
+diff --git a/cmd/scaffold/subordinate_review_integration_test.go b/cmd/scaffold/subordinate_review_integration_test.go
+index ea3d79c4..25a20bfe 100644
+--- a/cmd/scaffold/subordinate_review_integration_test.go
++++ b/cmd/scaffold/subordinate_review_integration_test.go
+@@ -19,6 +19,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
+ 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+@@ -34,15 +35,21 @@ type subordinateLockedRepo struct {
+ 	*catalog_repo.BaseCatalogRepo[*subordinateModel]
+ }
+ 
++var _ domain.DeletionMarkPreLocker = (*subordinateLockedRepo)(nil)
++
++func (*subordinateLockedRepo) PreLockDeletionMark(ctx context.Context) error {
++	return catalog_repo.LockCatalog(ctx, _subSibling)
++}
++
+ func (r *subordinateLockedRepo) Update(ctx context.Context, item *subordinateModel) error {
+-	if err := catalog_repo.LockCatalog(ctx, _subSibling); err != nil {
++	if err := r.PreLockDeletionMark(ctx); err != nil {
+ 		return err
+ 	}
+ 	return r.BaseCatalogRepo.Update(ctx, item)
+ }
+ 
+ func (r *subordinateLockedRepo) SetDeletionMark(ctx context.Context, uid id.ID, marked bool) error {
+-	if err := catalog_repo.LockCatalog(ctx, _subSibling); err != nil {
++	if err := r.PreLockDeletionMark(ctx); err != nil {
+ 		return err
+ 	}
+ 	item, err := r.GetByID(ctx, uid)
+@@ -58,7 +65,7 @@ func (r *subordinateLockedRepo) SetDeletionMark(ctx context.Context, uid id.ID,
+ type SubordinateBadgeWrite struct {
+ 	Code    string `json:"code"`
+ 	Name    string `json:"name" binding:"required"`
+-	OwnerID id.ID  `json:"ownerId"`
++	OwnerID id.ID  `json:"ownerId" binding:"required"`
+ }
+ 
+ type explicitBadgeUpdate struct {
+@@ -124,17 +131,47 @@ func testSubordinateWriteReview(t *testing.T, f *subordinateFixture) {
+ 		model, badge := branch[1].record, branch[3].record
+ 		path := catalogPath(_subBadge)
+ 		require.Equal(t, model.ID, badge.OwnerID)
+-		for _, suffix := range []string{"", `,"ownerId":null`, `,"ownerId":""`, `,"ownerId":"00000000-0000-0000-0000-000000000000"`} {
++		bundle := (&explicitBadgeRegistration{}).HTTPContracts()
++		wire, err := contracts.Generate(bundle.Contracts)
++		require.NoError(t, err)
++		schemas, err := contracts.GenerateSchemas(bundle.Contracts)
++		require.NoError(t, err)
++		for _, route := range bundle.Routes {
++			name := route.Request
++			switch route.Method + " " + route.Path {
++			case "POST " + path, "PUT " + path + "/:id":
++			case "GET " + path + "/:id":
++				name = route.Response
++			default:
++				continue
++			}
++			_, fields, found := strings.Cut(string(wire), "export type "+name+" = {")
++			require.True(t, found, name)
++			fields, _, _ = strings.Cut(fields, "}")
++			require.Contains(t, fields, `"ownerId": string`, name)
++			_, fields, found = strings.Cut(string(schemas), "export const "+name+"Schema: ")
++			require.True(t, found, name)
++			fields, _, _ = strings.Cut(fields, "\n}))")
++			require.Contains(t, fields, `"ownerId": z.string(),`, name)
++		}
++		for _, suffix := range []string{"", `,"ownerId":null`, `,"ownerId":""`, `,"ownerId":"00000000-0000-0000-0000-000000000000"`, `,"ownerId":17`} {
+ 			subordinateFailure(t, f.call(f.ctx, "POST", path, `{"code":"EMPTY","name":"Пустой"`+suffix+`}`), 400, apperror.CodeValidation, "ownerId")
+ 			body := fmt.Sprintf(`{"name":"Пустой","version":%d%s}`, badge.Version, suffix)
+ 			subordinateFailure(t, f.call(f.ctx, "PUT", path+"/"+badge.ID.String(), body), 400, apperror.CodeValidation, "ownerId")
+ 		}
++		body := fmt.Sprintf(`{"name":"Не сохранять","ownerId":"%s","version":%d,"unknownField":true}`, model.ID, badge.Version)
++		for _, req := range []struct{ method, path string }{{"POST", path}, {"PUT", path + "/" + badge.ID.String()}} {
++			failure := subordinateFailure(t, f.call(f.ctx, req.method, req.path, body), 400, apperror.CodeValidation, "")
++			require.Equal(t, "invalid request body", failure["message"])
++			require.Empty(t, failure["details"])
++		}
+ 		require.Equal(t, badge, f.state(_subBadge, badge.ID))
+ 		badge.Name = "Сохранённая комплектация"
+ 		edited := optionResponse[subordinateRecord](t, f.update(f.ctx, _subBadge, badge, model.ID), 200)
+ 		require.Equal(t, model.ID, edited.OwnerID)
+ 		require.Equal(t, badge.Name, edited.Name)
+ 		require.Equal(t, edited, f.state(_subBadge, badge.ID))
++		require.Equal(t, edited, optionResponse[subordinateRecord](t, f.call(f.ctx, "GET", path+"/"+badge.ID.String(), nil), 200))
+ 	})
+ 	t.Run("owner_filter_fls", func(t *testing.T) {
+ 		branch := f.branch("filter-fls")
+@@ -187,6 +224,54 @@ func testSubordinateImportReview(t *testing.T, f *subordinateFixture, first, sec
+ 			})
+ 		}
+ 	})
++	t.Run("owner_access_checked_on_every_row", func(t *testing.T) {
++		for _, lookup := range []string{"uuid", "code", "name"} {
++			for _, policy := range []string{"rls", "cel"} {
++				t.Run(lookup+"/"+policy, func(t *testing.T) {
++					root := f.create(_subMake, "CACHE-"+lookup+"-"+policy, "Открытая "+lookup+" "+policy, id.Nil())
++					a := f.create(_subModel, "A", "До первой строки", root.ID)
++					b := f.create(_subModel, "B", "До второй строки", root.ID)
++					input := map[string]string{"uuid": root.ID.String(), "code": root.Code, "name": root.Name}[lookup]
++					ctx := f.user("catalog:sub_make:read", "catalog:sub_model:create", "catalog:sub_model:update")
++					if policy == "rls" {
++						ctx = security.WithDataScope(ctx, &security.DataScope{Dimensions: map[string][]string{"scope": {root.Name}}})
++					} else {
++						ctx = security.WithPolicyRules(ctx, []security.PolicyRule{subordinateRule(_subMake, "read", "doc.code != '"+root.Code+"'")})
++					}
++					firstRow := newSubordinateBarrier()
++					defer close(firstRow.release)
++					var deadlock atomic.Bool
++					ctx = subordinateRaceContext(t, ctx, subordinateSQL("UPDATE "+_subModel.Table), func(ctx context.Context, err error) {
++						subordinateSuccess(ctx, err, firstRow)
++					}, &deadlock)
++					body := subordinateMatchFile(t, input+";A;Первая\n"+input+";B;Вторая", false)
++					file := subordinateAsync(func() *httptest.ResponseRecorder { return f.call(ctx, "POST", path, body) })
++					select {
++					case <-firstRow.arrived:
++					case rec := <-file:
++						t.Fatalf("загрузка завершилась до первого обновления: %d %s", rec.Code, rec.Body.String())
++					}
++					column := "name"
++					if policy == "cel" {
++						column = "code"
++					}
++					_, err := f.db.Pool.Exec(t.Context(), "UPDATE "+_subMake.Table+" SET "+column+"=$1 WHERE id=$2", "Closed-"+lookup+"-"+policy, root.ID)
++					require.NoError(t, err)
++					firstRow.release <- struct{}{}
++					out := optionResponse[dto.ImportCatalogResponse](t, subordinateWait(t, file), 200)
++					require.False(t, out.Applied)
++					require.Equal(t, 1, out.Updated)
++					require.Len(t, out.Errors, 1)
++					require.Equal(t, 3, out.Errors[0].Line)
++					require.Equal(t, "Owner", out.Errors[0].Column)
++					require.Equal(t, "INVALID_OWNER", out.Errors[0].Code)
++					require.Equal(t, a, f.state(_subModel, a.ID))
++					require.Equal(t, b, f.state(_subModel, b.ID))
++					require.False(t, deadlock.Load())
++				})
++			}
++		}
++	})
+ 	t.Run("unknown_and_fls_hidden_owner_lookup", func(t *testing.T) {
+ 		for _, tt := range []struct{ field, input string }{
+ 			{"", "NO-SUCH-CODE"}, {"", "Несуществующая марка"}, {"code", first.Code}, {"name", first.Name},
+@@ -249,6 +334,40 @@ func testSubordinateImportReview(t *testing.T, f *subordinateFixture, first, sec
+ 		require.True(t, apperror.IsNotFound(err), "%v", err)
+ 		require.False(t, deadlock.Load())
+ 	})
++	t.Run("mark_and_reissue_code_between_match_and_update", func(t *testing.T) {
++		model := f.create(_subModel, "MARK-RACE", "До пометки", first.ID)
++		var deadlock atomic.Bool
++		var lookedUp atomic.Int32
++		barrier := newSubordinateBarrier()
++		defer close(barrier.release)
++		ctx := subordinateRaceContext(t, f.ctx, subordinateSQL("SELECT id FROM cat_sub_models", "owner_id"), func(ctx context.Context, err error) {
++			if err == nil && lookedUp.Add(1) == 2 {
++				barrier.stop(ctx)
++			}
++		}, &deadlock)
++		rows := first.ID.String() + ";BEFORE-MARK-RACE;Откатить создание\n" + first.ID.String() + ";" + model.Code + ";Запоздавший файл"
++		body := subordinateMatchFile(t, rows, false)
++		file := subordinateAsync(func() *httptest.ResponseRecorder { return f.call(ctx, "POST", path, body) })
++		subordinateWait(t, barrier.arrived)
++		require.Equal(t, 200, f.mark(f.ctx, _subModel, model.ID, true).Code)
++		marked := f.state(_subModel, model.ID)
++		require.True(t, marked.Marked)
++		replacement := f.create(_subModel, model.Code, "Новая модель", first.ID)
++		require.NotEqual(t, marked.ID, replacement.ID)
++		barrier.release <- struct{}{}
++		out := optionResponse[dto.ImportCatalogResponse](t, subordinateWait(t, file), 200)
++		require.False(t, out.Applied)
++		require.Equal(t, 1, out.Created)
++		require.Len(t, out.Errors, 1)
++		require.Equal(t, 3, out.Errors[0].Line)
++		require.Equal(t, apperror.CodeConcurrentModification, out.Errors[0].Code)
++		require.Equal(t, "Code", out.Errors[0].Column)
++		_, err := f.models.GetByOwnerCode(f.ctx, first.ID, "BEFORE-MARK-RACE")
++		require.True(t, apperror.IsNotFound(err), "%v", err)
++		require.Equal(t, marked, f.state(_subModel, marked.ID))
++		require.Equal(t, replacement, f.state(_subModel, replacement.ID))
++		require.False(t, deadlock.Load())
++	})
+ }
+ 
+ func subordinateMatchFile(t *testing.T, rows string, dryRun bool) string {
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 372fcb91..1822f16f 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -5,6 +5,7 @@
+ ## 5.6.0 — 2026-12-08
+ 
+ - `entity.Owned` и `entity.Definition.Owner` объявляют [подчинённый справочник](../systems/subordinate-catalogs.md). Сервис поддерживает поиск живого элемента по паре владельца и кода через `GetByOwnerCode`.
++- `domain.DeletionMarkPreLocker` (`PreLockDeletionMark`): репозиторий объявляет блокировку, которую каскад пометки берёт до строк ветви. Порт нужен репозиторию, который в `SetDeletionMark` берёт блокировку справочника или конфигурации.
+ 
+ ## 5.5.0 — 2026-12-07
+ 
+diff --git a/docs/systems/data-import.md b/docs/systems/data-import.md
+index 3954f469..fb4c75ff 100644
+--- a/docs/systems/data-import.md
++++ b/docs/systems/data-import.md
+@@ -27,9 +27,9 @@
+ 
+ Если опция справочника выключена, в диалоге «Обновлять элементы с тем же кодом» включено и заблокировано. Подсказка называет опцию и поясняет, что файл может только обновить существующие строки по коду. Для новой строки диалог показывает её номер, сообщение сервера и итог «Файл не загружен».
+ 
+-В подчинённом справочнике сопоставьте колонку владельца с его обязательным полем. Колонка принимает UUID, однозначный код или однозначное наименование. Для всех трёх форм проверяются право чтения, RLS и CEL владельца. Для поиска по коду и названию также действует политика чтения этих полей. Среди допустимых совпадений учитываются помеченные элементы. При нескольких совпадениях укажите UUID.
++В подчинённом справочнике сопоставьте колонку владельца с его обязательным полем. Колонка принимает UUID, однозначный код или однозначное наименование. Для всех трёх форм проверяются право чтения, RLS и CEL владельца. Проверка повторяется в каждой строке, даже если владелец с тем же текстом уже найден в файле. Для поиска по коду и названию также действует политика чтения этих полей. Среди допустимых совпадений учитываются помеченные элементы. При нескольких совпадениях укажите UUID.
+ 
+-Режим «Обновлять по коду» сопоставляет строки по паре из владельца и кода при праве чтения обоих полей. Изменение пары между сопоставлением и чтением записи даёт ошибку строки `CONCURRENT_MODIFICATION` и откатывает файл. Существующий элемент можно обновить у прежнего доступного помеченного владельца. Новая привязка требует непомеченного элемента, проверенного под `FOR SHARE`. Группа, пустая ячейка и недоступный владелец дают ошибку строки и откат загрузки. [Подчинённые справочники](subordinate-catalogs.md)
++Режим «Обновлять по коду» сопоставляет строки по паре из владельца и кода при праве чтения обоих полей. Если между сопоставлением и чтением записи пара изменилась или элемент получил пометку удаления, строка получает ошибку `CONCURRENT_MODIFICATION`, а файл откатывается. Существующий элемент можно обновить у прежнего доступного помеченного владельца. Новая привязка требует непомеченного элемента, проверенного под `FOR SHARE`. Группа, пустая ячейка и недоступный владелец дают ошибку строки и откат загрузки. [Подчинённые справочники](subordinate-catalogs.md)
+ 
+ ## Строки документов
+ 
+diff --git a/docs/systems/subordinate-catalogs.md b/docs/systems/subordinate-catalogs.md
+index a0faddd9..2aab4475 100644
+--- a/docs/systems/subordinate-catalogs.md
++++ b/docs/systems/subordinate-catalogs.md
+@@ -30,7 +30,7 @@
+ 
+ Установка или снятие пометки проводится в одной транзакции для корня и всей его ветви, включая потомков с ранее установленной вручную пометкой. Корень авторизуется при каждой команде. Каждый затронутый потомок проверяется на право удаления, RLS и CEL. Отказ даёт общий 403 и откатывает ветвь. Версия, транзакционные хуки и события меняются только при переходе флага.
+ 
+-Каскад начинает попытку с блокировки иерархии корня, затем берёт строки по графу владения, выполняет переходы и хуки и проверяет состояние всей ветви. На всю попытку задан короткий локальный `lock_timeout`. При занятой строке, advisory-блокировке или ожидании уникального индекса каскад откатывает попытку, освобождает её блокировки и повторяет от корня. После 10 секунд повторов операция возвращает 409 `CONCURRENT_MODIFICATION`. Подробности описаны в [протоколе транзакций](transactions.md).
++Каскад начинает попытку с блокировки иерархии корня. Затем он берёт предварительные блокировки репозиториев (`DeletionMarkPreLocker`) и строки по графу владения, выполняет переходы и хуки и проверяет состояние всей ветви. На всю попытку задан короткий локальный `lock_timeout`, меньше половины `deadlock_timeout`. При занятой строке, advisory-блокировке или ожидании уникального индекса каскад откатывает попытку, освобождает её блокировки и повторяет от корня. Через 10 секунд, включая время успешной попытки, операция возвращает 409 `CONCURRENT_MODIFICATION`. Подробности описаны в [протоколе транзакций](transactions.md).
+ 
+ `ownerId` участвует в операции «Найти ссылки» и [удалении помеченных](marked-deletion.md). Выбранная ветвь помеченных объектов удаляется за один проход. Живой потомок блокирует удаление владельца.
+ 
+diff --git a/docs/systems/transactions.md b/docs/systems/transactions.md
+index 6790e830..c42a48db 100644
+--- a/docs/systems/transactions.md
++++ b/docs/systems/transactions.md
+@@ -60,11 +60,18 @@ Crypto recorder блокирует ресурсы остатков через ad
+ 
+ Создание и перенос берут необходимые блокировки справочников, включая блокировку выдачи серийного кода, до `FOR SHARE` строки нового владельца. Проверки доступа, вида и пометки используют заблокированную версию. Обновление у прежнего владельца обходится без его строковой блокировки.
+ 
+-Каскад пометки требует `READ COMMITTED`. Вся попытка выполняется внутри точки сохранения. Она устанавливает локальный `lock_timeout` до 200 мс, меньше `deadlock_timeout` и с учётом прежнего значения и остатка бюджета. При `deadlock_timeout = 1ms` каскад отклоняет команду до блокировок, поскольку 1 мс — минимальный ненулевой `lock_timeout` PostgreSQL. Иерархический корень берёт `LockHierarchy` первым. Затем каскад захватывает корень `FOR UPDATE NOWAIT` и выполняет отдельный запрос для каждого типа на каждом уровне. Запрос выбирает детей уже заблокированных родителей в порядке ID.
++Каскад пометки требует `READ COMMITTED`. Вся попытка выполняется внутри точки сохранения. На время попытки задан локальный `lock_timeout` — срез S. Срез не больше 200 мс, меньше половины `deadlock_timeout`, не больше остатка бюджета и прежнего значения. При `deadlock_timeout` меньше 3 мс срез невозможен, и каскад возвращает внутреннюю ошибку до блокировок. Параметр задаёт администратор сервера: обычная роль приложения не может его изменить.
+ 
+-В той же попытке сервисы выполняют переходы и хуки, а каскад сверяет пометку всех текущих потомков с целевой. Репозитории и хуки фаз пометки могут брать блокировки в рамках локального таймаута. Любой `55P03`, в том числе при получении advisory-блокировки или при проверке уникального индекса, откатывает всю попытку. Откат освобождает строковые и транзакционные advisory-блокировки и возвращает прежний таймаут. Каскад повторяет попытку от корня с коротким отступом, а по истечении бюджета 10 секунд отвечает 409 `CONCURRENT_MODIFICATION` без деталей.
++Попытка берёт блокировки в постоянном порядке:
++1. `LockHierarchy` иерархического корня.
++2. Предварительные блокировки репозиториев поддерева графа владения. Сначала корень, затем остальные типы в порядке ключей справочника. Предварительную блокировку объявляет репозиторий, который в `SetDeletionMark` берёт блокировку справочника или конфигурации, через порт `DeletionMarkPreLocker` (`PreLockDeletionMark`). Он берёт ту же блокировку, что и обычная запись этого репозитория. Так поступает `IntegrationAccountRepo` с `LockIntegrationConfiguration`.
++3. Корень `FOR UPDATE NOWAIT` и отдельный запрос для каждого типа на каждом уровне. Запрос выбирает детей уже заблокированных родителей в порядке ID.
+ 
+-После успешной попытки прежний `lock_timeout` восстанавливается. Транзакционные хуки могут выполняться повторно. Их эффект должен откатываться вместе с попыткой или выполняться после фиксации через `tx.OnCommit`. Если конкурент уже зафиксировал тот же код, каскад откатывается с 409 `CONFLICT` по полю `code`. [Подчинённые справочники](subordinate-catalogs.md)
++В той же попытке сервисы выполняют переходы и хуки, а каскад сверяет пометку всех текущих потомков с целевой. Любой `55P03` откатывает всю попытку. Это касается и advisory-блокировки, и ожидания проверки уникального индекса. Откат освобождает строковые и транзакционные advisory-блокировки, обратные вызовы `tx.OnCommit` попытки и её таймаут. Каскад повторяет попытку от корня с коротким отступом. Бюджет 10 секунд действует и для попытки, которая завершилась успешно. Если она закончилась после истечения бюджета, каскад её откатывает. По истечении бюджета каскад отвечает 409 `CONCURRENT_MODIFICATION` без деталей.
++
++После успешной попытки прежний `lock_timeout` восстанавливается. Транзакционные хуки могут выполняться повторно. Их эффект должен откатываться вместе с попыткой или выполняться после фиксации через `tx.OnCommit`. Если конкурент уже зафиксировал тот же код, каскад откатывается с 409 `CONFLICT` по полю `code`.
++
++Граница гарантии. Каскад никогда не ждёт дольше среза, удерживая ветвь. Если каскад начинает ждать ресурс конкурента, а тот уже ждёт строку ветви, взаимоблокировку разрешает таймаут каскада. Это верно, пока конкурент ждёт меньше `deadlock_timeout − S`, а с выбранным срезом — не меньше половины `deadlock_timeout`. Если конкурент ждал дольше, его детектор взаимоблокировок может сработать первым, и 40P01 получит конкурент. Так бывает, когда хук берёт после строк ветви блокировку, не объявленную через `DeletionMarkPreLocker`. Загрузка переводит 40P01 в `IMPORT_INTERRUPTED` и откатывает файл. Обычная запись получает ту же ошибку, что и при любой взаимоблокировке. Блокировку справочника, которая нужна хуку пометки, объявляйте в репозитории. [Подчинённые справочники](subordinate-catalogs.md)
+ 
+ ## 4. Вложенные транзакции (Nested Transactions)
+ 
+diff --git a/internal/domain/owned_catalogs.go b/internal/domain/owned_catalogs.go
+index ddf7394a..2c90487e 100644
+--- a/internal/domain/owned_catalogs.go
++++ b/internal/domain/owned_catalogs.go
+@@ -20,6 +20,7 @@ type OwnedCatalogs interface {
+ 	LockOwner(context.Context, string, id.ID) error
+ 	RequireReadCommitted(context.Context) error
+ 	WithAttemptLockTimeout(context.Context, time.Duration, func(context.Context) error) error
++	PreLockBranch(context.Context, string) error
+ 	LockBranch(context.Context, OwnedItem) ([]OwnedItem, error)
+ 	ApplyDeletionMark(context.Context, OwnedItem, bool, bool) error
+ 	BranchHasMark(context.Context, OwnedItem, bool) (bool, error)
+@@ -39,6 +40,19 @@ type OwnedCodeRepository[T any] interface {
+ 	ExistsByOwnerCode(context.Context, id.ID, string) (bool, error)
+ }
+ 
++// DeletionMarkPreLocker is implemented by repositories whose SetDeletionMark
++// takes a catalog or configuration lock also used by ordinary writes.
++type DeletionMarkPreLocker interface {
++	PreLockDeletionMark(context.Context) error
++}
++
++func (s *CatalogService[T]) PreLockDeletionMark(ctx context.Context) error {
++	if repo, ok := s.repo.(DeletionMarkPreLocker); ok {
++		return repo.PreLockDeletionMark(ctx)
++	}
++	return nil
++}
++
+ // BindOwnership connects the service built for a catalog to its registry.
+ func (s *CatalogService[T]) BindOwnership(port OwnedCatalogs, hasChildren bool) {
+ 	s.ownership = port
+@@ -180,21 +194,40 @@ func (s *CatalogService[T]) markOwnedBranch(ctx context.Context, uid id.ID, mark
+ 		deadline := time.Now().Add(_ownedLockTimeout)
+ 		delay := 10 * time.Millisecond
+ 		for {
++			if err := ctx.Err(); err != nil {
++				return err
++			}
+ 			remaining := time.Until(deadline)
+ 			if remaining <= 0 {
+ 				return ownedBranchConflict(root)
+ 			}
+ 			err := savepoints.RunInSavepoint(ctx, func(ctx context.Context) error {
+-				return graph.WithAttemptLockTimeout(ctx, time.Until(deadline), func(ctx context.Context) error {
++				err := graph.WithAttemptLockTimeout(ctx, time.Until(deadline), func(ctx context.Context) error {
+ 					if err := s.lockHierarchy(ctx); err != nil {
+ 						return err
+ 					}
++					if err := graph.PreLockBranch(ctx, root.Key); err != nil {
++						return err
++					}
+ 					return applyBranchMark(ctx, graph, root, marked)
+ 				})
++				if err != nil {
++					return err
++				}
++				if err := ctx.Err(); err != nil {
++					return err
++				}
++				if !time.Now().Before(deadline) {
++					return ownedBranchConflict(root)
++				}
++				return nil
+ 			})
+ 			if !errors.Is(err, ErrOwnedBranchBusy) {
+ 				return err
+ 			}
++			if err := ctx.Err(); err != nil {
++				return err
++			}
+ 			remaining = time.Until(deadline)
+ 			if remaining <= 0 {
+ 				return ownedBranchConflict(root)
+diff --git a/internal/infrastructure/http/contracts/generator.go b/internal/infrastructure/http/contracts/generator.go
+index a55735cf..73a570d8 100644
+--- a/internal/infrastructure/http/contracts/generator.go
++++ b/internal/infrastructure/http/contracts/generator.go
+@@ -364,14 +364,17 @@ func hasCustomCodec(t reflect.Type) bool {
+ 	return false
+ }
+ 
+-func (g *generator) object(t reflect.Type, direction Direction) (string, error) {
+-	type projectionField struct {
+-		reflect.StructField
+-		embeddedOptional bool
+-	}
++type projectionField struct {
++	reflect.StructField
++	name             string
++	embeddedOptional bool
++}
++
++func projectionFields(t reflect.Type) ([]projectionField, error) {
+ 	var fields []projectionField
+-	var collect func(reflect.Type, bool) error
+-	collect = func(t reflect.Type, embeddedOptional bool) error {
++	seen := map[string]bool{}
++	var collect func(reflect.Type, []int, bool) error
++	collect = func(t reflect.Type, prefix []int, embeddedOptional bool) error {
+ 		for field := range t.Fields() {
+ 			if !field.IsExported() {
+ 				continue
+@@ -385,6 +388,7 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error)
+ 					return fmt.Errorf("JSON option %q on %s requires an explicit HTTP projection", option, field.Name)
+ 				}
+ 			}
++			field.Index = append(append([]int(nil), prefix...), field.Index...)
+ 			if field.Anonymous && name == "" {
+ 				embedded := field.Type
+ 				optional := embeddedOptional || embedded.Kind() == reflect.Pointer
+@@ -394,16 +398,53 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error)
+ 				if embedded.Kind() != reflect.Struct || hasCustomCodec(embedded) {
+ 					return fmt.Errorf("embedded nullable/custom field %s requires an explicit projection", field.Name)
+ 				}
+-				if err := collect(embedded, optional); err != nil {
++				if err := collect(embedded, field.Index, optional); err != nil {
+ 					return err
+ 				}
+ 				continue
+ 			}
+-			fields = append(fields, projectionField{field, embeddedOptional})
++			if name == "" {
++				name = field.Name
++			}
++			if seen[name] {
++				return fmt.Errorf("ambiguous JSON field %q; add an explicit transport projection", name)
++			}
++			seen[name] = true
++			fields = append(fields, projectionField{field, name, embeddedOptional})
+ 		}
+ 		return nil
+ 	}
+-	if err := collect(t, false); err != nil {
++	if err := collect(t, nil, false); err != nil {
++		return nil, err
++	}
++	return fields, nil
++}
++
++// LookupJSONField finds a field by its generated JSON name and reports whether
++// the contract requires it. A missing field has a nil Type.
++func LookupJSONField(t reflect.Type, name string, direction Direction) (reflect.StructField, bool, error) {
++	for t != nil && t.Kind() == reflect.Pointer {
++		t = t.Elem()
++	}
++	if t == nil || t.Kind() != reflect.Struct || hasCustomCodec(t) {
++		return reflect.StructField{}, false, nil
++	}
++	fields, err := projectionFields(t)
++	if err != nil {
++		return reflect.StructField{}, false, err
++	}
++	for _, field := range fields {
++		if field.name == name {
++			optional, _, err := fieldPresence(field.StructField, direction)
++			return field.StructField, !optional && !field.embeddedOptional, err
++		}
++	}
++	return reflect.StructField{}, false, nil
++}
++
++func (g *generator) object(t reflect.Type, direction Direction) (string, error) {
++	fields, err := projectionFields(t)
++	if err != nil {
+ 		return "", err
+ 	}
+ 	if len(fields) == 0 {
+@@ -415,20 +456,11 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error)
+ 		objectSchema = "z.strictObject({\n"
+ 	}
+ 	result.WriteString(g.representation("{\n", objectSchema))
+-	seen := map[string]bool{}
+ 	for _, field := range fields {
+-		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+-		if name == "" {
+-			name = field.Name
+-		}
+-		if seen[name] {
+-			return "", fmt.Errorf("ambiguous JSON field %q; add an explicit transport projection", name)
+-		}
+-		seen[name] = true
+ 		optional, nullable, err := fieldPresence(field.StructField, direction)
+ 		optional = optional || field.embeddedOptional
+ 		if err != nil {
+-			return "", fmt.Errorf("field %s: %w", name, err)
++			return "", fmt.Errorf("field %s: %w", field.name, err)
+ 		}
+ 		target := field.Type
+ 		if target.Kind() == reflect.Pointer {
+@@ -436,7 +468,7 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error)
+ 		}
+ 		wire, err := g.describe(target, direction, false)
+ 		if err != nil {
+-			return "", fmt.Errorf("field %s: %w", name, err)
++			return "", fmt.Errorf("field %s: %w", field.name, err)
+ 		}
+ 		if nullable {
+ 			wire += g.representation(" | null", ".nullable()")
+@@ -449,7 +481,7 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error)
+ 				mark = "?"
+ 			}
+ 		}
+-		result.WriteString("  " + strconv.Quote(name) + mark + ": " + wire + g.representation("\n", ",\n"))
++		result.WriteString("  " + strconv.Quote(field.name) + mark + ": " + wire + g.representation("\n", ",\n"))
+ 	}
+ 	result.WriteString(g.representation("}", "})"))
+ 	return result.String(), nil
+diff --git a/internal/infrastructure/http/jsoncodec/codec.go b/internal/infrastructure/http/jsoncodec/codec.go
+index eaa226b1..cce72492 100644
+--- a/internal/infrastructure/http/jsoncodec/codec.go
++++ b/internal/infrastructure/http/jsoncodec/codec.go
+@@ -59,6 +59,13 @@ func (codec) NewDecoder(r io.Reader) ginjson.Decoder {
+ 	return &requestDecoder{decoder: json.NewDecoderWithOptions(r, moneyUnmarshal)}
+ }
+ 
++// DecodeRequest decodes one strict request value before field validation.
++func DecodeRequest(r io.Reader, v any) error {
++	d := codec{}.NewDecoder(r)
++	d.DisallowUnknownFields()
++	return d.Decode(v)
++}
++
+ // DecodeRequestPreserveNumbers is for dynamic numeric HTTP contracts such as
+ // report filters. It retains number literals without changing storage codecs,
+ // and keeps the same strict fields, monetary strings and single-value checks.
+diff --git a/internal/infrastructure/http/v1/auto_import.go b/internal/infrastructure/http/v1/auto_import.go
+index e81dbaa7..f88d6be5 100644
+--- a/internal/infrastructure/http/v1/auto_import.go
++++ b/internal/infrastructure/http/v1/auto_import.go
+@@ -388,8 +388,9 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
+ 		current := any(existing).(interface {
+ 			GetOwnerID() id.ID
+ 			GetCode() string
++			IsDeletionMarked() bool
+ 		})
+-		if current.GetOwnerID() != owner || current.GetCode() != matchedCode {
++		if current.GetOwnerID() != owner || current.GetCode() != matchedCode || current.IsDeletionMarked() {
+ 			return false, apperror.NewConcurrentModification(im.def.Key, *existingID).WithDetail("field", "code")
+ 		}
+ 	}
+diff --git a/internal/infrastructure/http/v1/catalog_ownership.go b/internal/infrastructure/http/v1/catalog_ownership.go
+index 6cbd43b4..ec93bf65 100644
+--- a/internal/infrastructure/http/v1/catalog_ownership.go
++++ b/internal/infrastructure/http/v1/catalog_ownership.go
+@@ -13,6 +13,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ 	"github.com/alex-bogatiuk/metapus/internal/platform"
+@@ -98,22 +99,36 @@ func (r *FactoryRegistry) checkCatalogOwnership() {
+ 
+ func checkOwnerContracts(catalog CatalogRegistration, def entity.Definition) {
+ 	bundle := catalog.HTTPContracts()
+-	types := make(map[string]reflect.Type, len(bundle.Contracts))
++	types := make(map[string]contracts.Contract, len(bundle.Contracts))
+ 	for _, contract := range bundle.Contracts {
+-		types[contract.Name] = contract.Type
++		types[contract.Name] = contract
+ 	}
+ 	base := "/catalog/" + def.Route
+ 	required := map[string]string{"POST " + base: "create", "PUT " + base + "/:id": "update", "GET " + base + "/:id": "read"}
+ 	for _, route := range bundle.Routes {
+ 		key := route.Method + " " + route.Path
+ 		if purpose, ok := required[key]; ok {
+-			name := route.Request
++			name, direction := route.Request, contracts.Input
+ 			if purpose == "read" {
+-				name = route.Response
++				name, direction = route.Response, contracts.Output
+ 			}
+-			if !hasOwnerWireField(types[name], make(map[reflect.Type]bool)) {
++			contract := types[name]
++			field, requiredField, err := contracts.LookupJSONField(contract.Type, "ownerId", direction)
++			if err != nil {
++				panic(fmt.Sprintf("catalog %q: %s DTO: %v", def.Key, purpose, err))
++			}
++			if field.Type == nil {
+ 				panic(fmt.Sprintf("catalog %q: %s DTO must declare ownerId", def.Key, purpose))
+ 			}
++			if contract.Direction != direction {
++				panic(fmt.Sprintf("catalog %q: %s DTO must not be shared between request and response", def.Key, purpose))
++			}
++			if field.Type != reflect.TypeFor[id.ID]() {
++				panic(fmt.Sprintf("catalog %q: %s DTO must declare ownerId as id.ID", def.Key, purpose))
++			}
++			if direction == contracts.Input && (!requiredField || route.OptionalRequest) {
++				panic(fmt.Sprintf("catalog %q: %s DTO must require ownerId", def.Key, purpose))
++			}
+ 			delete(required, key)
+ 		}
+ 	}
+@@ -122,29 +137,6 @@ func checkOwnerContracts(catalog CatalogRegistration, def entity.Definition) {
+ 	}
+ }
+ 
+-func hasOwnerWireField(t reflect.Type, visited map[reflect.Type]bool) bool {
+-	if t == nil {
+-		return false
+-	}
+-	if t.Kind() == reflect.Pointer {
+-		t = t.Elem()
+-	}
+-	if t.Kind() != reflect.Struct || visited[t] {
+-		return false
+-	}
+-	visited[t] = true
+-	for field := range t.Fields() {
+-		if !field.IsExported() {
+-			continue
+-		}
+-		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+-		if name == "ownerId" || (field.Anonymous && name == "" && hasOwnerWireField(field.Type, visited)) {
+-			return true
+-		}
+-	}
+-	return false
+-}
+-
+ func catalogModelType(catalog CatalogRegistration) reflect.Type {
+ 	inspector, ok := catalog.(platform.Inspectable)
+ 	if !ok {
+@@ -174,15 +166,17 @@ func requireOwnedRLSModel(catalog CatalogRegistration) {
+ 
+ type ownedCatalogHandler interface {
+ 	BindCatalogOwnership(domain.OwnedCatalogs, bool, bool)
++	PreLockDeletionMark(context.Context) error
+ 	AuthorizeOwnerRead(context.Context, id.ID, bool) error
+ 	ApplyBranchDeletionMark(context.Context, id.ID, bool, bool) error
+ }
+ 
+ // Each router binds the graph to its own handlers and their configured services.
+ type catalogOwnership struct {
+-	catalogs map[string]entity.Definition
+-	children map[string][]string
+-	handlers map[string]ownedCatalogHandler
++	catalogs     map[string]entity.Definition
++	children     map[string][]string
++	handlers     map[string]ownedCatalogHandler
++	preLockOrder map[string][]string
+ }
+ 
+ func (*catalogOwnership) WithAttemptLockTimeout(ctx context.Context, budget time.Duration, attempt func(context.Context) error) error {
+@@ -191,9 +185,10 @@ func (*catalogOwnership) WithAttemptLockTimeout(ctx context.Context, budget time
+ 
+ func newCatalogOwnership(reg *FactoryRegistry) *catalogOwnership {
+ 	g := &catalogOwnership{
+-		catalogs: make(map[string]entity.Definition),
+-		children: make(map[string][]string),
+-		handlers: make(map[string]ownedCatalogHandler),
++		catalogs:     make(map[string]entity.Definition),
++		children:     make(map[string][]string),
++		handlers:     make(map[string]ownedCatalogHandler),
++		preLockOrder: make(map[string][]string),
+ 	}
+ 	for _, catalog := range reg.Catalogs() {
+ 		def := catalog.EntityDefinition()
+@@ -203,6 +198,14 @@ func newCatalogOwnership(reg *FactoryRegistry) *catalogOwnership {
+ 			g.children[def.Owner] = append(g.children[def.Owner], def.Key)
+ 		}
+ 	}
++	for key := range g.catalogs {
++		keys := []string{key}
++		for i := 0; i < len(keys); i++ {
++			keys = append(keys, g.children[keys[i]]...)
++		}
++		slices.Sort(keys[1:])
++		g.preLockOrder[key] = keys
++	}
+ 	return g
+ }
+ 
+@@ -229,6 +232,15 @@ func (*catalogOwnership) RequireReadCommitted(ctx context.Context) error {
+ 	return catalog_repo.RequireCascadeReadCommitted(ctx)
+ }
+ 
++func (g *catalogOwnership) PreLockBranch(ctx context.Context, root string) error {
++	for _, key := range g.preLockOrder[root] {
++		if err := g.handlers[key].PreLockDeletionMark(ctx); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
+ func (g *catalogOwnership) ApplyDeletionMark(ctx context.Context, item domain.OwnedItem, marked, root bool) error {
+ 	return g.handlers[item.Key].ApplyBranchDeletionMark(ctx, item.ID, marked, root)
+ }
+diff --git a/internal/infrastructure/http/v1/catalog_ownership_test.go b/internal/infrastructure/http/v1/catalog_ownership_test.go
+index ee4f8c75..a72cba8d 100644
+--- a/internal/infrastructure/http/v1/catalog_ownership_test.go
++++ b/internal/infrastructure/http/v1/catalog_ownership_test.go
+@@ -11,6 +11,7 @@ import (
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
+@@ -28,7 +29,19 @@ type ownershipDeclaration struct {
+ func (d ownershipDeclaration) EntityStruct() any                   { return d.model }
+ func (ownershipDeclaration) Build(CatalogDeps) CatalogRouteHandler { return nil }
+ func (d ownershipDeclaration) HTTPContracts() spec.Bundle {
+-	return spec.Entity[entity.Owned, entity.Owned, entity.Owned](d.Definition, metadata.DocumentCapabilities{})
++	return spec.Entity[RequiredOwner, RequiredOwner, entity.Owned](d.Definition, metadata.DocumentCapabilities{})
++}
++
++type RequiredOwner struct {
++	OwnerID id.ID `json:"ownerId" binding:"required"`
++}
++
++type optionalOwner struct {
++	OwnerID id.ID `json:"ownerId"`
++}
++
++type stringOwner struct {
++	OwnerID string `json:"ownerId" binding:"required"`
+ }
+ 
+ type ownershipModel struct {
+@@ -102,16 +115,23 @@ func TestSubordinateDeclarationRejectsMisuse(t *testing.T) {
+ 	for _, tt := range []struct {
+ 		name string
+ 		give CatalogRegistration
++		want string
+ 	}{
+-		{"create", explicitOwnershipDeclaration[struct{}, entity.Owned, entity.Owned]{}},
+-		{"update", explicitOwnershipDeclaration[entity.Owned, struct{}, entity.Owned]{}},
+-		{"read", explicitOwnershipDeclaration[entity.Owned, entity.Owned, struct{}]{}},
++		{"missing_create", explicitOwnershipDeclaration[struct{}, RequiredOwner, entity.Owned]{}, "create DTO must declare ownerId"},
++		{"missing_update", explicitOwnershipDeclaration[RequiredOwner, struct{}, entity.Owned]{}, "update DTO must declare ownerId"},
++		{"missing_read", explicitOwnershipDeclaration[RequiredOwner, RequiredOwner, struct{}]{}, "read DTO must declare ownerId"},
++		{"optional_create", explicitOwnershipDeclaration[optionalOwner, RequiredOwner, entity.Owned]{}, "create DTO must require ownerId"},
++		{"optional_update", explicitOwnershipDeclaration[RequiredOwner, optionalOwner, entity.Owned]{}, "update DTO must require ownerId"},
++		{"optional_embedded_update", explicitOwnershipDeclaration[RequiredOwner, struct{ *RequiredOwner }, entity.Owned]{}, "update DTO must require ownerId"},
++		{"wrong_type_create", explicitOwnershipDeclaration[stringOwner, RequiredOwner, entity.Owned]{}, "create DTO must declare ownerId as id.ID"},
++		{"wrong_type_update", explicitOwnershipDeclaration[RequiredOwner, stringOwner, entity.Owned]{}, "update DTO must declare ownerId as id.ID"},
++		{"wrong_type_read", explicitOwnershipDeclaration[RequiredOwner, RequiredOwner, stringOwner]{}, "read DTO must declare ownerId as id.ID"},
+ 	} {
+-		t.Run("explicit_missing_"+tt.name, func(t *testing.T) {
++		t.Run("explicit_"+tt.name, func(t *testing.T) {
+ 			reg := NewFactoryRegistry()
+ 			reg.RegisterCatalog(Catalog[autoProbe](metadata.Presentation{}))
+ 			reg.RegisterCatalog(tt.give)
+-			require.PanicsWithValue(t, `catalog "subordinate": `+tt.name+" DTO must declare ownerId", func() { ResolvePoints(reg) })
++			require.PanicsWithValue(t, `catalog "subordinate": `+tt.want, func() { ResolvePoints(reg) })
+ 		})
+ 	}
+ }
+diff --git a/internal/infrastructure/http/v1/handlers/base.go b/internal/infrastructure/http/v1/handlers/base.go
+index a35885fd..de3b3f59 100644
+--- a/internal/infrastructure/http/v1/handlers/base.go
++++ b/internal/infrastructure/http/v1/handlers/base.go
+@@ -28,16 +28,22 @@ func NewBaseHandler() *BaseHandler {
+ // BindJSON binds and validates JSON request body.
+ func (h *BaseHandler) BindJSON(c *gin.Context, obj any) bool {
+ 	if err := c.ShouldBindJSON(obj); err != nil {
+-		appErr, ok := apperror.AsAppError(err)
+-		if !ok || appErr.Code != apperror.CodeValidation {
+-			appErr = apperror.NewInvalidRequest(err)
+-		}
+-		h.Error(c, appErr)
++		h.Error(c, bindError(err))
+ 		return false
+ 	}
+ 	return true
+ }
+ 
++// bindError keeps validation errors of the binding and reports the rest as
++// an invalid request body.
++func bindError(err error) *apperror.AppError {
++	appErr, ok := apperror.AsAppError(err)
++	if !ok || appErr.Code != apperror.CodeValidation {
++		appErr = apperror.NewInvalidRequest(err)
++	}
++	return appErr
++}
++
+ // BindQuery binds and validates query parameters.
+ func (h *BaseHandler) BindQuery(c *gin.Context, obj any) bool {
+ 	if err := c.ShouldBindQuery(obj); err != nil {
+diff --git a/internal/infrastructure/http/v1/handlers/catalog.go b/internal/infrastructure/http/v1/handlers/catalog.go
+index 7c9675e2..2701c127 100644
+--- a/internal/infrastructure/http/v1/handlers/catalog.go
++++ b/internal/infrastructure/http/v1/handlers/catalog.go
+@@ -2,19 +2,22 @@
+ package handlers
+ 
+ import (
+-	"bytes"
+ 	"context"
+ 	"errors"
+-	"io"
++	"fmt"
+ 	"net/http"
++	"reflect"
+ 
+ 	"github.com/gin-gonic/gin"
++	"github.com/gin-gonic/gin/binding"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ )
+ 
+@@ -22,9 +25,10 @@ import (
+ // In Database-per-Tenant architecture, tenantID is not needed (isolation is physical).
+ type CatalogHandler[T entity.CatalogEntity, CreateDTO any, UpdateDTO any] struct {
+ 	*BaseHandler
+-	service         *domain.CatalogService[T]
+-	entityName      string
+-	requireOwnerDTO bool
++	service          *domain.CatalogService[T]
++	entityName       string
++	createOwnerField []int
++	updateOwnerField []int
+ 
+ 	// Mapper functions
+ 	mapCreateDTO func(dto CreateDTO) T
+@@ -84,39 +88,56 @@ func NewCatalogHandler[T entity.CatalogEntity, CreateDTO any, UpdateDTO any](
+ // during route assembly, including for handlers with explicit DTOs.
+ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) BindCatalogOwnership(port domain.OwnedCatalogs, hasChildren, requireOwnerDTO bool) {
+ 	h.service.BindOwnership(port, hasChildren)
+-	h.requireOwnerDTO = requireOwnerDTO
++	if requireOwnerDTO {
++		h.createOwnerField = h.ownerField(reflect.TypeFor[CreateDTO]())
++		h.updateOwnerField = h.ownerField(reflect.TypeFor[UpdateDTO]())
++	}
+ }
+ 
+-func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) bindCatalogJSON(c *gin.Context, request any) bool {
+-	if !h.requireOwnerDTO {
++func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) ownerField(t reflect.Type) []int {
++	field, required, err := contracts.LookupJSONField(t, "ownerId", contracts.Input)
++	if err != nil || !required || field.Type != reflect.TypeFor[id.ID]() {
++		panic(fmt.Sprintf("catalog %q: handler DTO %v must require ownerId as id.ID", h.entityName, t))
++	}
++	return field.Index
++}
++
++func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) bindCatalogJSON(c *gin.Context, request any, ownerField []int) bool {
++	if len(ownerField) == 0 {
+ 		return h.BindJSON(c, request)
+ 	}
+-	body, err := c.GetRawData()
+-	if err != nil {
+-		h.Error(c, apperror.NewInvalidRequest(err))
++	if err := jsoncodec.DecodeRequest(c.Request.Body, request); err != nil {
++		var semantic *json.SemanticError
++		if errors.As(err, &semantic) && semantic.JSONPointer == "/ownerId" {
++			h.Error(c, apperror.NewValidation("Укажите владельца").WithDetail("field", "ownerId").WithCause(err))
++			return false
++		}
++		h.Error(c, bindError(err))
+ 		return false
+ 	}
+-	var owner struct {
+-		ID id.ID `json:"ownerId"`
++	value := reflect.ValueOf(request)
++	for value.Kind() == reflect.Pointer {
++		value = value.Elem()
+ 	}
+-	var semantic *json.SemanticError
+-	err = json.Unmarshal(body, &owner)
+-	if (err == nil && id.IsNil(owner.ID)) || (errors.As(err, &semantic) && semantic.JSONPointer == "/ownerId") {
++	if !value.IsValid() || value.FieldByIndex(ownerField).IsZero() {
+ 		h.Error(c, apperror.NewValidation("Укажите владельца").WithDetail("field", "ownerId"))
+ 		return false
+ 	}
+-	if err != nil {
+-		h.Error(c, apperror.NewInvalidRequest(err))
++	if err := binding.Validator.ValidateStruct(request); err != nil {
++		h.Error(c, bindError(err))
+ 		return false
+ 	}
+-	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+-	return h.BindJSON(c, request)
++	return true
+ }
+ 
+ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) AuthorizeOwnerRead(ctx context.Context, uid id.ID, validateLink bool) error {
+ 	return h.service.AuthorizeOwnerRead(ctx, uid, validateLink)
+ }
+ 
++func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) PreLockDeletionMark(ctx context.Context) error {
++	return h.service.PreLockDeletionMark(ctx)
++}
++
+ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) ApplyBranchDeletionMark(ctx context.Context, uid id.ID, marked, root bool) error {
+ 	return h.service.ApplyBranchDeletionMark(ctx, uid, marked, root)
+ }
+@@ -211,7 +232,7 @@ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) Create(c *gin.Context) {
+ 	if h.newCreateDTO != nil {
+ 		req = h.newCreateDTO()
+ 	}
+-	if !h.bindCatalogJSON(c, &req) {
++	if !h.bindCatalogJSON(c, &req, h.createOwnerField) {
+ 		return
+ 	}
+ 
+@@ -248,7 +269,7 @@ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) Update(c *gin.Context) {
+ 	if h.newUpdateDTO != nil {
+ 		req = h.newUpdateDTO()
+ 	}
+-	if !h.bindCatalogJSON(c, &req) {
++	if !h.bindCatalogJSON(c, &req, h.updateOwnerField) {
+ 		return
+ 	}
+ 
+diff --git a/internal/infrastructure/http/v1/import_owner.go b/internal/infrastructure/http/v1/import_owner.go
+index 1c94c191..1083a47f 100644
+--- a/internal/infrastructure/http/v1/import_owner.go
++++ b/internal/infrastructure/http/v1/import_owner.go
+@@ -27,7 +27,7 @@ func (g *catalogOwnership) resolveImportOwner(ctx context.Context, key, text str
+ 
+ 	cacheKey := "owner\x00" + key + "\x00" + strings.ToLower(text)
+ 	if uid, ok := cache[cacheKey]; ok {
+-		return uid, nil
++		return uid, g.handlers[key].AuthorizeOwnerRead(ctx, uid, false)
+ 	}
+ 	policy := security.GetFieldPolicy(ctx, key, "read")
+ 	var match squirrel.Or
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/extension.go b/internal/infrastructure/storage/postgres/catalog_repo/extension.go
+index 1066ba0b..83be2a31 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/extension.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/extension.go
+@@ -153,6 +153,13 @@ func (r *ExtendedRepository[T]) SetDeletionMark(ctx context.Context, entityID id
+ 	return r.inner.SetDeletionMark(ctx, entityID, marked)
+ }
+ 
++func (r *ExtendedRepository[T]) PreLockDeletionMark(ctx context.Context) error {
++	if repo, ok := r.inner.(domain.DeletionMarkPreLocker); ok {
++		return repo.PreLockDeletionMark(ctx)
++	}
++	return nil
++}
++
+ func (r *ExtendedRepository[T]) Exists(ctx context.Context, entityID id.ID) (bool, error) {
+ 	return r.inner.Exists(ctx, entityID)
+ }
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/integration.go b/internal/infrastructure/storage/postgres/catalog_repo/integration.go
+index b1432b87..5b3491fb 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/integration.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/integration.go
+@@ -246,6 +246,14 @@ func LockIntegrationConfiguration(ctx context.Context) error {
+ 	return err
+ }
+ 
++func (*IntegrationAccountRepo) PreLockDeletionMark(ctx context.Context) error {
++	return LockIntegrationConfiguration(ctx)
++}
++
++func (*IntegrationPoolRepo) PreLockDeletionMark(ctx context.Context) error {
++	return LockIntegrationConfiguration(ctx)
++}
++
+ func (r *IntegrationAccountRepo) SetDeletionMark(ctx context.Context, uid id.ID, marked bool) error {
+ 	return postgres.MustGetTxManager(ctx).RunInTransaction(ctx, func(ctx context.Context) error {
+ 		if err := LockIntegrationConfiguration(ctx); err != nil {
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/owned.go b/internal/infrastructure/storage/postgres/catalog_repo/owned.go
+index 449ee70a..ed9e6278 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/owned.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/owned.go
+@@ -31,10 +31,10 @@ func WithCascadeLockTimeout(ctx context.Context, budget time.Duration, attempt f
+ 	if err != nil {
+ 		return err
+ 	}
+-	if deadlockMS <= 1 {
+-		return apperror.NewValidation("catalog cascade requires deadlock_timeout above 1ms")
++	if deadlockMS < 3 {
++		return apperror.NewInternal(fmt.Errorf("catalog cascade requires deadlock_timeout >= 3ms, got %dms", deadlockMS))
+ 	}
+-	ms := min(int64(200), deadlockMS-1, (budget - time.Since(started)).Milliseconds())
++	ms := min(int64(200), (deadlockMS-1)/2, (budget - time.Since(started)).Milliseconds())
+ 	if ms <= 0 {
+ 		return domain.ErrOwnedBranchBusy
+ 	}
+diff --git a/pkg/sdk/domain/domain.go b/pkg/sdk/domain/domain.go
+index ce39e690..afde3326 100644
+--- a/pkg/sdk/domain/domain.go
++++ b/pkg/sdk/domain/domain.go
+@@ -40,6 +40,9 @@ type (
+ 	DeletedObjectResult = core.DeletedObjectResult
+ 	// DeletionPlan is the predicted result of deleting the selected marked objects.
+ 	DeletionPlan = core.DeletionPlan
++	// DeletionMarkPreLocker declares the locks a repository needs before
++	// the cascade locks any rows in the branch.
++	DeletionMarkPreLocker = core.DeletionMarkPreLocker
+ 	// DocumentService is the canonical interface for document service operations.
+ 	// Handlers and decorators depend on this interface — not on concrete service types.
+ 	//

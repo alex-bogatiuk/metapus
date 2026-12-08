@@ -1,0 +1,1602 @@
+diff --git a/cmd/scaffold/subordinate_concurrency_integration_test.go b/cmd/scaffold/subordinate_concurrency_integration_test.go
+index 1b7ee28e..c06f116c 100644
+--- a/cmd/scaffold/subordinate_concurrency_integration_test.go
++++ b/cmd/scaffold/subordinate_concurrency_integration_test.go
+@@ -355,57 +355,62 @@ func testSubordinateCascadeRaces(t *testing.T, f *subordinateFixture) {
+ 		require.Zero(t, cleared)
+ 	})
+ 	t.Run("import_hook_and_fresh_snapshot_after_retry", func(t *testing.T) {
+-		root := f.create(_subMake, "import-race", "Марка", id.Nil())
+-		model := f.create(_subModel, "M", "Модель", root.ID)
+-		var hookCalls atomic.Int32
+-		f.trims.Hooks().On(domain.BeforeCreate, func(ctx context.Context, trim *subordinateTrim) error {
+-			if trim.OwnerID != model.ID || trim.Code != "ROW2" {
+-				return nil
+-			}
+-			hookCalls.Add(1)
+-			return catalog_repo.LockCatalogShared(ctx, _subModel)
+-		})
+-		var deadlock atomic.Bool
+-		first, busy, once := newSubordinateBarrier(), make(chan struct{}), &sync.Once{}
+-		fileCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("INSERT INTO cat_sub_trims"), func(ctx context.Context, err error) {
+-			subordinateSuccess(ctx, err, first)
+-		}, &deadlock)
+-		body := scaffoldImportBody(t, "Owner;Code;Name\n"+model.ID.String()+";ROW1;Первая\n"+model.ID.String()+";ROW2;Вторая\n",
+-			map[string]string{"Owner": "ownerId", "Code": "code", "Name": "name"}, false, false)
+-		file := subordinateAsync(func() *httptest.ResponseRecorder {
+-			return f.call(fileCtx, "POST", catalogPath(_subTrim)+"/import", body)
+-		})
+-		subordinateWait(t, first.arrived)
+-		markCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("FROM cat_sub_models", "NOWAIT"), func(_ context.Context, err error) {
+-			subordinateBusy(err, busy, once)
+-		}, &deadlock)
+-		marked := subordinateAsync(func() *httptest.ResponseRecorder { return f.mark(markCtx, _subMake, root.ID, true) })
+-		subordinateWait(t, busy)
+-		close(first.release)
+-		out := optionResponse[dto.ImportCatalogResponse](t, subordinateWait(t, file), 200)
+-		require.True(t, out.Applied, out)
+-		require.Equal(t, 2, out.Created)
+-		require.EqualValues(t, 1, hookCalls.Load())
+-		require.Equal(t, 200, subordinateWait(t, marked).Code)
+-		require.False(t, deadlock.Load())
+-		rows, err := f.db.Pool.Query(t.Context(), "SELECT id, deletion_mark, version FROM cat_sub_trims WHERE owner_id=$1 ORDER BY code", model.ID)
+-		require.NoError(t, err)
+-		type trimState struct {
+-			ID      id.ID
+-			Marked  bool
+-			Version int
+-		}
+-		trims, err := pgx.CollectRows(rows, pgx.RowToStructByPos[trimState])
+-		require.NoError(t, err)
+-		require.Len(t, trims, 2)
+-		for _, trim := range trims {
+-			require.True(t, trim.Marked)
+-			require.Equal(t, 2, trim.Version)
+-			marks := f.snapshot([]subordinateBranchItem{{_subTrim, subordinateRecord{ID: trim.ID}}})
+-			require.Equal(t, []string{"catalog.set_deletion_mark:2"}, marks[0].Marks)
++		for _, lockDef := range []entity.Definition{_subModel, _subMake} {
++			t.Run(lockDef.Key, func(t *testing.T) {
++				root := f.create(_subMake, "import-race-"+lockDef.Key, "Марка", id.Nil())
++				model := f.create(_subModel, "M", "Модель", root.ID)
++				ancestors := []subordinateBranchItem{{_subMake, root}, {_subModel, model}}
++				before := f.snapshot(ancestors)
++				var hookCalls atomic.Int32
++				f.trims.Hooks().On(domain.BeforeCreate, func(ctx context.Context, trim *subordinateTrim) error {
++					if trim.OwnerID != model.ID || trim.Code != "ROW2" {
++						return nil
++					}
++					hookCalls.Add(1)
++					return catalog_repo.LockCatalogShared(ctx, lockDef)
++				})
++				var deadlock atomic.Bool
++				first, busy, once := newSubordinateBarrier(), make(chan struct{}), &sync.Once{}
++				fileCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("INSERT INTO cat_sub_trims"), func(ctx context.Context, err error) {
++					subordinateSuccess(ctx, err, first)
++				}, &deadlock)
++				body := scaffoldImportBody(t, "Owner;Code;Name\n"+model.ID.String()+";ROW1;Первая\n"+model.ID.String()+";ROW2;Вторая\n",
++					map[string]string{"Owner": "ownerId", "Code": "code", "Name": "name"}, false, false)
++				file := subordinateAsync(func() *httptest.ResponseRecorder {
++					return f.call(fileCtx, "POST", catalogPath(_subTrim)+"/import", body)
++				})
++				subordinateWait(t, first.arrived)
++				markCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("FROM cat_sub_models", "NOWAIT"), func(_ context.Context, err error) {
++					subordinateBusy(err, busy, once)
++				}, &deadlock)
++				marked := subordinateAsync(func() *httptest.ResponseRecorder { return f.mark(markCtx, _subMake, root.ID, true) })
++				subordinateWait(t, busy)
++				close(first.release)
++				out := optionResponse[dto.ImportCatalogResponse](t, subordinateWait(t, file), 200)
++				require.True(t, out.Applied, out)
++				require.Equal(t, 2, out.Created)
++				require.EqualValues(t, 1, hookCalls.Load())
++				require.Equal(t, 200, subordinateWait(t, marked).Code)
++				require.False(t, deadlock.Load())
++				rows, err := f.db.Pool.Query(t.Context(), "SELECT id, deletion_mark, version FROM cat_sub_trims WHERE owner_id=$1 ORDER BY code", model.ID)
++				require.NoError(t, err)
++				type trimState struct {
++					ID      id.ID
++					Marked  bool
++					Version int
++				}
++				trims, err := pgx.CollectRows(rows, pgx.RowToStructByPos[trimState])
++				require.NoError(t, err)
++				require.Len(t, trims, 2)
++				for _, trim := range trims {
++					require.True(t, trim.Marked)
++					require.Equal(t, 2, trim.Version)
++					marks := f.snapshot([]subordinateBranchItem{{_subTrim, subordinateRecord{ID: trim.ID}}})
++					require.Equal(t, []string{"catalog.set_deletion_mark:2"}, marks[0].Marks)
++				}
++				f.assertBranchTransition(ancestors, before, true)
++			})
+ 		}
+-		require.True(t, f.state(_subMake, root.ID).Marked)
+-		require.True(t, f.state(_subModel, model.ID).Marked)
+ 	})
+ 	t.Run("repeatable_read_rejected_before_locks", func(t *testing.T) {
+ 		branch := f.branch("repeatable-read")
+@@ -437,36 +442,181 @@ func testSubordinateCascadeRaces(t *testing.T, f *subordinateFixture) {
+ 		require.Equal(t, before, f.snapshot(branch))
+ 	})
+ 	t.Run("restore_with_uncommitted_code_outside_branch", func(t *testing.T) {
+-		root := f.create(_subMake, "outside-code", "Марка", id.Nil())
+-		model := f.create(_subModel, "X", "Исходная модель", root.ID)
+-		trim := f.create(_subTrim, "T", "Комплектация", model.ID)
+-		require.Equal(t, 200, f.mark(f.ctx, _subModel, model.ID, true).Code)
+-		branch := []subordinateBranchItem{{_subModel, model}, {_subTrim, trim}}
+-		before := f.snapshot(branch)
++		for _, outcome := range []string{"commit", "rollback", "request_branch_row"} {
++			t.Run(outcome, func(t *testing.T) {
++				testSubordinateCodeWait(t, f, outcome)
++			})
++		}
++	})
++	t.Run("repository_advisory_lock_and_business_check", func(t *testing.T) {
++		testSubordinateRepositoryWait(t, f)
++	})
++	t.Run("restore_prior_lock_timeout", func(t *testing.T) {
++		for _, tt := range []struct {
++			previous, deadlock, want string
++		}{{"0", "1s", "200ms"}, {"80ms", "1s", "80ms"}, {"0", "70ms", "69ms"}} {
++			root := f.create(_subMake, "timeout-"+tt.previous+"-"+tt.deadlock, "Марка", id.Nil())
++			var inside string
++			f.makes.Hooks().On(domain.TransactionSetDeletionMark, func(ctx context.Context, item *subordinateMake) error {
++				if item.ID != root.ID {
++					return nil
++				}
++				return f.db.Tx.GetQuerier(ctx).QueryRow(ctx, "SHOW lock_timeout").Scan(&inside)
++			})
++			err := f.db.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
++				q := f.db.Tx.GetQuerier(ctx)
++				if err := postgres.SetLocalLockTimeout(ctx, q, tt.previous); err != nil {
++					return err
++				}
++				if _, err := q.Exec(ctx, "SELECT set_config('deadlock_timeout', $1, true)", tt.deadlock); err != nil {
++					return err
++				}
++				if err := f.makes.SetDeletionMark(ctx, root.ID, true); err != nil {
++					return err
++				}
++				var after string
++				if err := q.QueryRow(ctx, "SHOW lock_timeout").Scan(&after); err != nil {
++					return err
++				}
++				require.Equal(t, tt.previous, after)
++				return nil
++			})
++			require.NoError(t, err)
++			require.Equal(t, tt.want, inside)
++		}
++	})
++}
+ 
+-		tx, err := f.db.Pool.Begin(t.Context())
+-		require.NoError(t, err)
+-		defer func() { _ = tx.Rollback(t.Context()) }()
+-		var pid int
+-		require.NoError(t, tx.QueryRow(t.Context(), "SELECT pg_backend_pid()").Scan(&pid))
+-		_, err = tx.Exec(t.Context(), "INSERT INTO cat_sub_models (id, owner_id, code, name) VALUES ($1, $2, $3, $4)",
+-			id.New(), root.ID, model.Code, "Повторная выдача")
+-		require.NoError(t, err)
++func testSubordinateCodeWait(t *testing.T, f *subordinateFixture, outcome string) {
++	t.Helper()
++	root := f.create(_subMake, "outside-code-"+outcome, "Марка", id.Nil())
++	model := f.create(_subModel, "X", "Исходная модель", root.ID)
++	trim := f.create(_subTrim, "T", "Комплектация", model.ID)
++	require.Equal(t, 200, f.mark(f.ctx, _subModel, model.ID, true).Code)
++	branch := []subordinateBranchItem{{_subModel, model}, {_subTrim, trim}}
++	before := f.snapshot(branch)
+ 
+-		var deadlock atomic.Bool
+-		ctx := subordinateRaceContext(t, f.ctx, nil, nil, &deadlock)
+-		pending := subordinateAsync(func() *httptest.ResponseRecorder {
+-			return f.mark(ctx, _subModel, model.ID, false)
++	writer, err := f.db.Pool.Begin(t.Context())
++	require.NoError(t, err)
++	defer func() { _ = writer.Rollback(t.Context()) }()
++	sibling := id.New()
++	_, err = writer.Exec(t.Context(), "INSERT INTO cat_sub_models (id, owner_id, code, name, _txid) VALUES ($1, $2, $3, $4, txid_current())",
++		sibling, root.ID, model.Code, "Повторная выдача")
++	require.NoError(t, err)
++
++	var deadlock, indexTimedOut atomic.Bool
++	acquired, rolledBack := newSubordinateBarrier(), newSubordinateBarrier()
++	markCtx, cancel := context.WithTimeout(f.ctx, 15*time.Second)
++	t.Cleanup(cancel)
++	markCtx = context.WithValue(markCtx, subordinateQueryTraceKey{}, func(sql string) func(error) {
++		return func(err error) {
++			switch {
++			case postgres.SQLState(err) == "40P01":
++				deadlock.Store(true)
++			case strings.HasPrefix(sql, "UPDATE "+_subModel.Table) && postgres.SQLState(err) == "55P03":
++				indexTimedOut.Store(true)
++			case err == nil && subordinateSQL("FROM cat_sub_trims", "NOWAIT")(sql):
++				acquired.stop(markCtx)
++			case err == nil && strings.HasPrefix(sql, "ROLLBACK TO SAVEPOINT") && indexTimedOut.Load():
++				rolledBack.stop(markCtx)
++			}
++		}
++	})
++	marked := subordinateAsync(func() *httptest.ResponseRecorder {
++		return f.mark(markCtx, _subModel, model.ID, false)
++	})
++	subordinateWait(t, acquired.arrived)
++	var shared <-chan error
++	if outcome == "request_branch_row" {
++		var blocker int
++		require.NoError(t, f.db.Pool.QueryRow(t.Context(), `
++			SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'
++			  AND query LIKE '%FROM cat_sub_trims%NOWAIT%'`).Scan(&blocker))
++		shared = subordinateAsync(func() error {
++			var got id.ID
++			return writer.QueryRow(markCtx, "SELECT id FROM cat_sub_models WHERE id = $1 FOR SHARE", model.ID).Scan(&got)
+ 		})
+-		// The conflicting index entry belongs to a sibling outside the
+-		// locked branch, so it is first observed by PostgreSQL's UPDATE.
+-		waiter, _, _ := scaffoldImportWait(t, f.db, pid, _subModel.Table)
+-		var query string
+-		require.NoError(t, f.db.Pool.QueryRow(t.Context(), "SELECT query FROM pg_stat_activity WHERE pid = $1", waiter).Scan(&query))
+-		require.Contains(t, query, "UPDATE "+_subModel.Table)
+-		require.NoError(t, tx.Commit(t.Context()))
+-		subordinateFailure(t, subordinateWait(t, pending), 409, apperror.CodeConflict, "code")
+-		require.False(t, deadlock.Load())
++		scaffoldImportWait(t, f.db, blocker, _subModel.Table)
++	}
++
++	close(acquired.release)
++	subordinateWait(t, rolledBack.arrived)
++	if shared != nil {
++		require.NoError(t, subordinateWait(t, shared))
++	}
++	if outcome == "rollback" {
++		require.NoError(t, writer.Rollback(t.Context()))
++	} else {
++		require.NoError(t, writer.Commit(t.Context()))
++	}
++	close(rolledBack.release)
++
++	response := subordinateWait(t, marked)
++	require.True(t, indexTimedOut.Load())
++	require.False(t, deadlock.Load())
++	if outcome == "rollback" {
++		require.Equal(t, 200, response.Code, response.Body.String())
++		f.assertBranchTransition(branch, before, false)
++		_, err := f.models.GetByID(f.ctx, sibling)
++		require.True(t, apperror.IsNotFound(err), "%v", err)
++	} else {
++		subordinateFailure(t, response, 409, apperror.CodeConflict, "code")
+ 		require.Equal(t, before, f.snapshot(branch))
++		require.Equal(t, 1, f.state(_subModel, sibling).Version)
++	}
++}
++
++func testSubordinateRepositoryWait(t *testing.T, f *subordinateFixture) {
++	t.Helper()
++	root := f.create(_subMake, "repository-race", "Марка", id.Nil())
++	forbidden := f.create(_subModel, "IN-USE", "Запрещено", root.ID)
++	protected := []subordinateBranchItem{{_subModel, forbidden}}
++	before := f.snapshot(protected)
++	subordinateFailure(t, f.mark(f.ctx, _subModel, forbidden.ID, true), 422, "MODEL_IN_USE", "")
++	require.Equal(t, before, f.snapshot(protected))
++
++	model := f.create(_subModel, "RACE", "До записи", root.ID)
++	trim := f.create(_subTrim, "T", "Комплектация", model.ID)
++	branch := []subordinateBranchItem{{_subModel, model}, {_subTrim, trim}}
++	before = f.snapshot(branch)
++	var deadlock atomic.Bool
++	held := newSubordinateBarrier()
++	writerCtx := subordinateRaceContext(t, f.ctx, subordinateSQL("pg_advisory_xact_lock("),
++		func(ctx context.Context, err error) { subordinateSuccess(ctx, err, held) }, &deadlock)
++	updated := model
++	updated.Name = "После записи"
++	writer := subordinateAsync(func() *httptest.ResponseRecorder { return f.update(writerCtx, _subModel, updated, root.ID) })
++	subordinateWait(t, held.arrived)
++
++	acquired := newSubordinateBarrier()
++	busy, once := make(chan struct{}), &sync.Once{}
++	ctx := subordinateRaceContext(t, f.ctx, subordinateSQL("pg_advisory_xact_lock("),
++		func(_ context.Context, err error) { subordinateBusy(err, busy, once) }, &deadlock)
++	trace := ctx.Value(subordinateQueryTraceKey{}).(func(string) func(error))
++	ctx = context.WithValue(ctx, subordinateQueryTraceKey{}, func(sql string) func(error) {
++		return func(err error) {
++			trace(sql)(err)
++			if err == nil && subordinateSQL("FROM cat_sub_trims", "NOWAIT")(sql) {
++				acquired.stop(ctx)
++			}
++		}
+ 	})
++	cascade := subordinateAsync(func() *httptest.ResponseRecorder { return f.mark(ctx, _subModel, model.ID, true) })
++	subordinateWait(t, acquired.arrived)
++	var blocker int
++	require.NoError(t, f.db.Pool.QueryRow(t.Context(), `
++		SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND state='idle in transaction'
++		  AND query LIKE '%FROM cat_sub_trims%NOWAIT%'`).Scan(&blocker))
++	close(held.release)
++	scaffoldImportWait(t, f.db, blocker, _subModel.Table)
++	close(acquired.release)
++	subordinateWait(t, busy)
++
++	before[0].Record = optionResponse[subordinateRecord](t, subordinateWait(t, writer), 200)
++	require.Equal(t, model.Version+1, before[0].Record.Version)
++	require.Equal(t, updated.Name, before[0].Record.Name)
++	marked := subordinateWait(t, cascade)
++	require.Equal(t, 200, marked.Code, marked.Body.String())
++	require.False(t, deadlock.Load())
++	f.assertBranchTransition(branch, before, true)
+ }
+diff --git a/cmd/scaffold/subordinate_integration_test.go b/cmd/scaffold/subordinate_integration_test.go
+index 15ecfd79..801bf135 100644
+--- a/cmd/scaffold/subordinate_integration_test.go
++++ b/cmd/scaffold/subordinate_integration_test.go
+@@ -127,15 +127,16 @@ func captureCatalog[T entity.DefinitionProvider, PT ownedCatalogModel[T]](label
+ }
+ 
+ type subordinateFixture struct {
+-	t        *testing.T
+-	db       *testsupport.SecurityTenant
+-	ctx      context.Context
+-	registry *metadata.Registry
+-	router   *gin.Engine
+-	makes    *domain.CatalogService[*subordinateMake]
+-	models   *domain.CatalogService[*subordinateModel]
+-	trims    *domain.CatalogService[*subordinateTrim]
+-	badges   *domain.CatalogService[*subordinateBadge]
++	t              *testing.T
++	db             *testsupport.SecurityTenant
++	ctx            context.Context
++	registry       *metadata.Registry
++	router         *gin.Engine
++	makes          *domain.CatalogService[*subordinateMake]
++	models         *domain.CatalogService[*subordinateModel]
++	trims          *domain.CatalogService[*subordinateTrim]
++	badges         *domain.CatalogService[*subordinateBadge]
++	modelExtension *v1.Extension[subordinateModel, subordinateModelExtra, *subordinateModel]
+ }
+ 
+ func newSubordinateFixture(t *testing.T, reverseReference bool) *subordinateFixture {
+@@ -177,6 +178,11 @@ func newSubordinateFixture(t *testing.T, reverseReference bool) *subordinateFixt
+ 	}
+ 	_, err := db.Pool.Exec(t.Context(), "ALTER TABLE cat_sub_makes ADD FOREIGN KEY (default_model_id) REFERENCES cat_sub_models(id)")
+ 	require.NoError(t, err)
++	_, err = db.Pool.Exec(t.Context(), `CREATE TABLE cat_sub_models__review_shop (
++		id UUID PRIMARY KEY REFERENCES cat_sub_models(id) ON DELETE CASCADE,
++		finish TEXT NOT NULL DEFAULT ''
++	)`)
++	require.NoError(t, err)
+ 
+ 	poolConfig := db.Pool.Config()
+ 	poolConfig.ConnConfig.Tracer = subordinateQueryTracer{}
+@@ -192,7 +198,13 @@ func newSubordinateFixture(t *testing.T, reverseReference bool) *subordinateFixt
+ 	}
+ 	makes.Configure(func(s *domain.CatalogService[*subordinateMake]) { f.makes = s })
+ 	models := captureCatalog[subordinateModel]("Модель")
+-	models.Configure(func(s *domain.CatalogService[*subordinateModel]) { f.models = s })
++	models.Service(func(deps v1.CatalogDeps) *domain.CatalogService[*subordinateModel] {
++		base := catalog_repo.NewCatalogRepoForDefinition(_subModel, postgres.ExtractDBColumns[subordinateModel](), func() *subordinateModel { return new(subordinateModel) })
++		f.models = domain.NewCatalogService(domain.CatalogServiceConfig[*subordinateModel]{
++			Definition: &_subModel, Repo: &subordinateLockedRepo{base}, Numerator: deps.Numerator,
++		})
++		return f.models
++	})
+ 	trims := captureCatalog[subordinateTrim]("Комплектация")
+ 	trims.Service(func(deps v1.CatalogDeps) *domain.CatalogService[*subordinateTrim] {
+ 		def := _subTrim
+@@ -200,12 +212,17 @@ func newSubordinateFixture(t *testing.T, reverseReference bool) *subordinateFixt
+ 		f.trims = domain.NewCatalogService(domain.CatalogServiceConfig[*subordinateTrim]{Definition: &def, Repo: repo, Numerator: deps.Numerator})
+ 		return f.trims
+ 	})
+-	badges := captureCatalog[subordinateBadge]("Комплектация для рынка")
+-	badges.Configure(func(s *domain.CatalogService[*subordinateBadge]) { f.badges = s })
++	badges := &explicitBadgeRegistration{fixture: f}
+ 	siblings := captureCatalog[subordinateSibling]("Второй тип при марке")
+-	for _, r := range []v1.CatalogRegistration{models, trims, makes, badges, siblings} {
+-		reg.RegisterCatalog(r)
+-	}
++	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerBase, Name: "review_base"}, func(reg *v1.FactoryRegistry) {
++		for _, r := range []v1.CatalogRegistration{models, trims, makes, badges, siblings} {
++			reg.RegisterCatalog(r)
++		}
++	})
++	f.modelExtension = v1.Extend[subordinateModel, subordinateModelExtra]("review_shop", "Отделка")
++	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerAddOn, Name: "review_shop"}, func(reg *v1.FactoryRegistry) {
++		reg.RegisterExtension(f.modelExtension)
++	})
+ 	engine, err := security.NewPolicyEngine()
+ 	require.NoError(t, err)
+ 	t.Cleanup(engine.Stop)
+@@ -410,6 +427,7 @@ func TestSubordinateCatalogWrites(t *testing.T) {
+ 		}
+ 	})
+ 	testSubordinateWriteRaces(t, f)
++	testSubordinateWriteReview(t, f)
+ }
+ 
+ type subordinateBranchItem struct {
+@@ -554,6 +572,16 @@ func TestSubordinateCatalogDeletionMark(t *testing.T) {
+ 		subordinateFailure(t, f.mark(f.ctx, _subMake, root, false), 409, apperror.CodeConflict, "code")
+ 		require.Equal(t, before, f.snapshot(branch))
+ 	})
++	t.Run("restore_conflicting_root_code", func(t *testing.T) {
++		branch := f.branch("root-code")
++		root := branch[0].record
++		require.Equal(t, 200, f.mark(f.ctx, _subMake, root.ID, true).Code)
++		replacement := f.create(_subMake, root.Code, "Повторная выдача кода марки", id.Nil())
++		branch = append(branch, subordinateBranchItem{_subMake, replacement})
++		before := f.snapshot(branch)
++		subordinateFailure(t, f.mark(f.ctx, _subMake, root.ID, false), 409, apperror.CodeConflict, "code")
++		require.Equal(t, before, f.snapshot(branch))
++	})
+ 	t.Run("delete_marked_and_live_reference", func(t *testing.T) {
+ 		branch := f.branch("delete")
+ 		root := branch[0].record.ID
+@@ -634,6 +662,7 @@ func TestSubordinateCatalogImport(t *testing.T) {
+ 	two := f.create(_subModel, "M1", "Одна модель", second.ID)
+ 	three := f.create(_subModel, "M1", "Одна модель", third.ID)
+ 	unique := f.create(_subModel, "M2", "Уникальная модель", third.ID)
++	testSubordinateImportReview(t, f, first, second, one, two)
+ 
+ 	t.Run("uuid_and_match_by_owner_code", func(t *testing.T) {
+ 		req := func(match bool, suffix string) dto.ImportCatalogResponse {
+diff --git a/cmd/scaffold/subordinate_review_integration_test.go b/cmd/scaffold/subordinate_review_integration_test.go
+new file mode 100644
+index 00000000..ea3d79c4
+--- /dev/null
++++ b/cmd/scaffold/subordinate_review_integration_test.go
+@@ -0,0 +1,257 @@
++//go:build integration
++
++package main
++
++import (
++	"context"
++	"encoding/base64"
++	"fmt"
++	"net/http/httptest"
++	"net/url"
++	"strings"
++	"sync/atomic"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
++)
++
++type subordinateModelExtra struct {
++	Finish string `db:"finish" json:"finish" meta:"label:Отделка"`
++}
++
++type subordinateLockedRepo struct {
++	*catalog_repo.BaseCatalogRepo[*subordinateModel]
++}
++
++func (r *subordinateLockedRepo) Update(ctx context.Context, item *subordinateModel) error {
++	if err := catalog_repo.LockCatalog(ctx, _subSibling); err != nil {
++		return err
++	}
++	return r.BaseCatalogRepo.Update(ctx, item)
++}
++
++func (r *subordinateLockedRepo) SetDeletionMark(ctx context.Context, uid id.ID, marked bool) error {
++	if err := catalog_repo.LockCatalog(ctx, _subSibling); err != nil {
++		return err
++	}
++	item, err := r.GetByID(ctx, uid)
++	if err != nil {
++		return err
++	}
++	if marked && item.Name == "Запрещено" {
++		return apperror.NewBusinessRule("MODEL_IN_USE", "Модель используется")
++	}
++	return r.BaseCatalogRepo.SetDeletionMark(ctx, uid, marked)
++}
++
++type SubordinateBadgeWrite struct {
++	Code    string `json:"code"`
++	Name    string `json:"name" binding:"required"`
++	OwnerID id.ID  `json:"ownerId"`
++}
++
++type explicitBadgeUpdate struct {
++	SubordinateBadgeWrite
++	Version int `json:"version" binding:"required"`
++}
++
++type explicitBadgeRegistration struct {
++	v1.CatalogRegistrationFor[subordinateBadge, SubordinateBadgeWrite, explicitBadgeUpdate, subordinateRecord]
++	fixture *subordinateFixture
++	handler v1.CatalogRouteHandler
++}
++
++func (r *explicitBadgeRegistration) Build(deps v1.CatalogDeps) v1.CatalogRouteHandler {
++	repo := catalog_repo.NewCatalogRepoForDefinition(_subBadge, postgres.ExtractDBColumns[subordinateBadge](), func() *subordinateBadge { return new(subordinateBadge) })
++	service := domain.NewCatalogService(domain.CatalogServiceConfig[*subordinateBadge]{
++		Definition: &_subBadge, Repo: repo, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
++	})
++	r.fixture.badges = service
++	domain.NewEventLogCatalogService(service, _subBadge.Key, deps.EventWriter)
++	r.handler = handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[*subordinateBadge, SubordinateBadgeWrite, explicitBadgeUpdate]{
++		Service: service, EntityName: _subBadge.Key,
++		MapCreateDTO: func(req SubordinateBadgeWrite) *subordinateBadge {
++			return &subordinateBadge{Catalog: entity.NewCatalog(req.Code, req.Name), Owned: entity.Owned{OwnerID: req.OwnerID}}
++		},
++		MapUpdateDTO: func(req explicitBadgeUpdate, item *subordinateBadge) *subordinateBadge {
++			item.Name, item.Code, item.Version = req.Name, req.Code, req.Version
++			if !id.IsNil(req.OwnerID) {
++				item.OwnerID = req.OwnerID
++			}
++			return item
++		},
++		MapToDTO: func(item *subordinateBadge) any {
++			return subordinateRecord{ID: item.ID, OwnerID: item.OwnerID, Code: item.Code, Name: item.Name, Version: item.Version, Marked: item.DeletionMark}
++		},
++	})
++	return r.handler
++}
++
++func testSubordinateWriteReview(t *testing.T, f *subordinateFixture) {
++	t.Helper()
++	t.Run("extended_catalog_owner_code", func(t *testing.T) {
++		first := f.create(_subMake, "extension-A", "Марка с расширением А", id.Nil())
++		second := f.create(_subMake, "extension-B", "Марка с расширением Б", id.Nil())
++		create := func(owner id.ID, finish string) subordinateRecord {
++			return optionResponse[subordinateRecord](t, f.call(f.ctx, "POST", catalogPath(_subModel), map[string]any{
++				"ownerId": owner, "name": finish, "finish": finish,
++			}), 201)
++		}
++		a, b := create(first.ID, "Матовая"), create(second.ID, "Глянцевая")
++		require.NotEmpty(t, a.Code)
++		require.NotEmpty(t, b.Code)
++		require.NotEqual(t, a.Code, b.Code)
++		for _, record := range []subordinateRecord{a, b} {
++			found, err := f.models.GetByOwnerCode(f.ctx, record.OwnerID, record.Code)
++			require.NoError(t, err)
++			require.Equal(t, record.ID, found.ID)
++			require.Equal(t, record.Name, f.modelExtension.Read(found).Finish)
++		}
++	})
++	t.Run("explicit_dtos_require_owner", func(t *testing.T) {
++		branch := f.branch("explicit")
++		model, badge := branch[1].record, branch[3].record
++		path := catalogPath(_subBadge)
++		require.Equal(t, model.ID, badge.OwnerID)
++		for _, suffix := range []string{"", `,"ownerId":null`, `,"ownerId":""`, `,"ownerId":"00000000-0000-0000-0000-000000000000"`} {
++			subordinateFailure(t, f.call(f.ctx, "POST", path, `{"code":"EMPTY","name":"Пустой"`+suffix+`}`), 400, apperror.CodeValidation, "ownerId")
++			body := fmt.Sprintf(`{"name":"Пустой","version":%d%s}`, badge.Version, suffix)
++			subordinateFailure(t, f.call(f.ctx, "PUT", path+"/"+badge.ID.String(), body), 400, apperror.CodeValidation, "ownerId")
++		}
++		require.Equal(t, badge, f.state(_subBadge, badge.ID))
++		badge.Name = "Сохранённая комплектация"
++		edited := optionResponse[subordinateRecord](t, f.update(f.ctx, _subBadge, badge, model.ID), 200)
++		require.Equal(t, model.ID, edited.OwnerID)
++		require.Equal(t, badge.Name, edited.Name)
++		require.Equal(t, edited, f.state(_subBadge, badge.ID))
++	})
++	t.Run("owner_filter_fls", func(t *testing.T) {
++		branch := f.branch("filter-fls")
++		makeItem, model := branch[0].record, branch[1].record
++		ctx := security.WithFieldPolicies(f.user("catalog:sub_model:read"), map[string]*security.FieldPolicy{
++			_subModel.Key + ":read": {AllowedFields: []string{"*", "-owner_id"}},
++		})
++		path := catalogPath(_subModel)
++		filter := fmt.Sprintf(`[{"field":"ownerId","operator":"eq","value":"%s"}]`, makeItem.ID)
++		subordinateFailure(t, f.call(ctx, "GET", path+"?filter="+url.QueryEscape(filter), nil), 403, apperror.CodeForbidden, "owner_id")
++		list := optionResponse[struct {
++			Items []subordinateRecord `json:"items"`
++		}](t, f.call(ctx, "GET", path, nil), 200)
++		var found bool
++		for _, item := range list.Items {
++			require.Equal(t, id.Nil(), item.OwnerID)
++			found = found || item.ID == model.ID
++		}
++		require.True(t, found)
++	})
++}
++
++func testSubordinateImportReview(t *testing.T, f *subordinateFixture, first, second, one, two subordinateRecord) {
++	t.Helper()
++	path := catalogPath(_subModel) + "/import"
++	t.Run("owner_preview_reference", func(t *testing.T) {
++		body := dto.ImportPreviewRequest{FileName: "owners.csv", Content: base64.StdEncoding.EncodeToString([]byte("Марка;Код;Наименование\nA;M;Модель\n"))}
++		preview := optionResponse[dto.ImportPreviewResponse](t, f.call(f.ctx, "POST", path+"/preview", body), 200)
++		require.Contains(t, preview.Fields, dto.ImportField{Name: "ownerId", Label: "Марка", Required: true, Reference: true})
++		require.Contains(t, preview.Columns, dto.ImportColumn{Header: "Марка", Field: "ownerId"})
++	})
++	t.Run("hidden_uuid_existing_pair_rolls_back_file", func(t *testing.T) {
++		grants := f.user("catalog:sub_make:read", "catalog:sub_model:create", "catalog:sub_model:update")
++		for _, tt := range []struct {
++			name string
++			ctx  context.Context
++		}{
++			{"rls", security.WithDataScope(grants, &security.DataScope{Dimensions: map[string][]string{"scope": {first.Name}}})},
++			{"cel", security.WithPolicyRules(grants, []security.PolicyRule{subordinateRule(_subMake, "read", "doc.name == '"+second.Name+"'")})},
++		} {
++			t.Run(tt.name, func(t *testing.T) {
++				out := f.load(tt.ctx, _subModel, true, first.ID.String()+";"+one.Code+";Откатить изменение", second.ID.String()+";"+two.Code+";Скрытая марка")
++				require.False(t, out.Applied)
++				require.Equal(t, 1, out.Updated)
++				require.Len(t, out.Errors, 1)
++				require.Equal(t, "Owner", out.Errors[0].Column)
++				require.Equal(t, "INVALID_OWNER", out.Errors[0].Code)
++				require.Equal(t, one, f.state(_subModel, one.ID))
++				require.Equal(t, two, f.state(_subModel, two.ID))
++			})
++		}
++	})
++	t.Run("unknown_and_fls_hidden_owner_lookup", func(t *testing.T) {
++		for _, tt := range []struct{ field, input string }{
++			{"", "NO-SUCH-CODE"}, {"", "Несуществующая марка"}, {"code", first.Code}, {"name", first.Name},
++		} {
++			ctx := f.ctx
++			if tt.field != "" {
++				ctx = security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{
++					_subMake.Key + ":read": {AllowedFields: []string{"*", "-" + tt.field}},
++				})
++			}
++			out := f.load(ctx, _subModel, false, tt.input+";LOOKUP;Модель")
++			require.False(t, out.Applied)
++			require.Len(t, out.Errors, 1)
++			require.Equal(t, "Owner", out.Errors[0].Column)
++			require.Equal(t, "INVALID_OWNER", out.Errors[0].Code)
++		}
++	})
++	t.Run("match_by_code_owner_fls", func(t *testing.T) {
++		ctx := security.WithFieldPolicies(f.user("catalog:sub_make:read", "catalog:sub_model:create", "catalog:sub_model:update"), map[string]*security.FieldPolicy{
++			_subModel.Key + ":read": {AllowedFields: []string{"*", "-owner_id"}},
++		})
++		run := func(code string) dto.ImportCatalogResponse {
++			out := optionResponse[dto.ImportCatalogResponse](t, f.call(ctx, "POST", path, subordinateMatchFile(t, first.ID.String()+";"+code+";Модель", true)), 200)
++			require.False(t, out.Applied)
++			require.True(t, out.DryRun)
++			require.Zero(t, out.Created)
++			require.Zero(t, out.Updated)
++			require.Len(t, out.Errors, 1)
++			require.Equal(t, apperror.CodeForbidden, out.Errors[0].Code)
++			require.Equal(t, "Owner", out.Errors[0].Column)
++			return out
++		}
++		require.Equal(t, run(one.Code), run("ABSENT"))
++		require.Equal(t, one, f.state(_subModel, one.ID))
++	})
++	t.Run("transfer_between_match_and_update", func(t *testing.T) {
++		model := f.create(_subModel, "MATCH-RACE", "До переноса", first.ID)
++		var deadlock atomic.Bool
++		var lookedUp atomic.Int32
++		barrier := newSubordinateBarrier()
++		ctx := subordinateRaceContext(t, f.ctx, subordinateSQL("SELECT id FROM cat_sub_models", "owner_id"), func(ctx context.Context, err error) {
++			if err == nil && lookedUp.Add(1) == 2 {
++				barrier.stop(ctx)
++			}
++		}, &deadlock)
++		rows := strings.Join([]string{first.ID.String() + ";PENDING;Ранняя строка", first.ID.String() + ";" + model.Code + ";Запоздавший файл"}, "\n")
++		body := subordinateMatchFile(t, rows, false)
++		pending := subordinateAsync(func() *httptest.ResponseRecorder { return f.call(ctx, "POST", path, body) })
++		subordinateWait(t, barrier.arrived)
++		moved := optionResponse[subordinateRecord](t, f.update(f.ctx, _subModel, model, second.ID), 200)
++		close(barrier.release)
++		out := optionResponse[dto.ImportCatalogResponse](t, subordinateWait(t, pending), 200)
++		require.False(t, out.Applied)
++		require.Equal(t, 1, out.Created)
++		require.Len(t, out.Errors, 1)
++		require.Equal(t, apperror.CodeConcurrentModification, out.Errors[0].Code)
++		require.Equal(t, "Code", out.Errors[0].Column)
++		require.Equal(t, moved, f.state(_subModel, model.ID))
++		_, err := f.models.GetByOwnerCode(f.ctx, first.ID, "PENDING")
++		require.True(t, apperror.IsNotFound(err), "%v", err)
++		require.False(t, deadlock.Load())
++	})
++}
++
++func subordinateMatchFile(t *testing.T, rows string, dryRun bool) string {
++	t.Helper()
++	return scaffoldImportBody(t, "Owner;Code;Name\n"+rows+"\n", map[string]string{"Owner": "ownerId", "Code": "code", "Name": "name"}, true, dryRun)
++}
+diff --git a/docs/systems/data-import.md b/docs/systems/data-import.md
+index 416a584f..3954f469 100644
+--- a/docs/systems/data-import.md
++++ b/docs/systems/data-import.md
+@@ -27,9 +27,9 @@
+ 
+ Если опция справочника выключена, в диалоге «Обновлять элементы с тем же кодом» включено и заблокировано. Подсказка называет опцию и поясняет, что файл может только обновить существующие строки по коду. Для новой строки диалог показывает её номер, сообщение сервера и итог «Файл не загружен».
+ 
+-В подчинённом справочнике сопоставьте колонку владельца с его обязательным полем. Колонка принимает UUID, однозначный код или однозначное наименование. Для кода и наименования учитываются только доступные для чтения совпадения, включая помеченные элементы. При нескольких совпадениях укажите UUID.
++В подчинённом справочнике сопоставьте колонку владельца с его обязательным полем. Колонка принимает UUID, однозначный код или однозначное наименование. Для всех трёх форм проверяются право чтения, RLS и CEL владельца. Для поиска по коду и названию также действует политика чтения этих полей. Среди допустимых совпадений учитываются помеченные элементы. При нескольких совпадениях укажите UUID.
+ 
+-Режим «Обновлять по коду» сопоставляет строки по паре из владельца и кода. Существующий элемент можно обновить у прежнего помеченного владельца. Новая привязка требует доступного непомеченного элемента. Группа, пустая ячейка и недоступный владелец дают ошибку строки и откат загрузки. [Подчинённые справочники](subordinate-catalogs.md)
++Режим «Обновлять по коду» сопоставляет строки по паре из владельца и кода при праве чтения обоих полей. Изменение пары между сопоставлением и чтением записи даёт ошибку строки `CONCURRENT_MODIFICATION` и откатывает файл. Существующий элемент можно обновить у прежнего доступного помеченного владельца. Новая привязка требует непомеченного элемента, проверенного под `FOR SHARE`. Группа, пустая ячейка и недоступный владелец дают ошибку строки и откат загрузки. [Подчинённые справочники](subordinate-catalogs.md)
+ 
+ ## Строки документов
+ 
+diff --git a/docs/systems/subordinate-catalogs.md b/docs/systems/subordinate-catalogs.md
+index 17f715ae..a0faddd9 100644
+--- a/docs/systems/subordinate-catalogs.md
++++ b/docs/systems/subordinate-catalogs.md
+@@ -6,7 +6,7 @@
+ 
+ Модель встраивает `entity.Catalog` и `entity.Owned`. В определении модели укажите `Owner`, ключ справочника-владельца. Зарегистрируйте модель через `registry.Catalog[Model](presentation)`. Генератор добавит обязательный `ownerId` в запросы и ответы. Метаданные используют название владельца в единственном числе как метку поля.
+ 
+-При закрытии реестра платформа проверяет соответствие поля и определения, наличие каталога владельца, порядок слоёв и отсутствие циклов. Подчинённый справочник должен быть плоским. Владелец может быть элементом иерархического справочника. Для участников цепочки с объявленными RLS-измерениями модель реализует `RLSDimensionable`.
++При закрытии реестра платформа проверяет соответствие поля и определения, наличие каталога владельца, порядок слоёв и отсутствие циклов. Для явной регистрации `CatalogRegistrationFor` каждый DTO создания, обновления и чтения объявляет `ownerId`. Подчинённый справочник должен быть плоским. Владелец может быть элементом иерархического справочника. Для участников цепочки с объявленными RLS-измерениями модель реализует `RLSDimensionable`.
+ 
+ ## Хранение
+ 
+@@ -30,14 +30,14 @@
+ 
+ Установка или снятие пометки проводится в одной транзакции для корня и всей его ветви, включая потомков с ранее установленной вручную пометкой. Корень авторизуется при каждой команде. Каждый затронутый потомок проверяется на право удаления, RLS и CEL. Отказ даёт общий 403 и откатывает ветвь. Версия, транзакционные хуки и события меняются только при переходе флага.
+ 
+-Каскад берёт строки от корня по графу владения. При занятой строке он освобождает блокировки попытки и повторяет обход. Через 10 секунд ожидания операция завершается с 409 `CONCURRENT_MODIFICATION`. После хуков сервис проверяет состояние всей ветви, включая добавленных в той же транзакции потомков. Подробности описаны в [протоколе транзакций](transactions.md).
++Каскад начинает попытку с блокировки иерархии корня, затем берёт строки по графу владения, выполняет переходы и хуки и проверяет состояние всей ветви. На всю попытку задан короткий локальный `lock_timeout`. При занятой строке, advisory-блокировке или ожидании уникального индекса каскад откатывает попытку, освобождает её блокировки и повторяет от корня. После 10 секунд повторов операция возвращает 409 `CONCURRENT_MODIFICATION`. Подробности описаны в [протоколе транзакций](transactions.md).
+ 
+ `ownerId` участвует в операции «Найти ссылки» и [удалении помеченных](marked-deletion.md). Выбранная ветвь помеченных объектов удаляется за один проход. Живой потомок блокирует удаление владельца.
+ 
+ ## Загрузка и интерфейс
+ 
+-В [загрузке](data-import.md) колонка владельца принимает UUID или однозначный код либо наименование. Сопоставление по коду обновляет элемент по паре из владельца и живого кода.
++В [загрузке](data-import.md) колонка владельца принимает UUID или однозначный код либо наименование. Для всех способов разрешения действует построчная проверка чтения владельца. Сопоставление по коду требует доступа к обоим полям пары. Если перед обновлением пара изменилась, загрузка откатывает файл.
+ 
+ В карточке владельца каждая доступная секция загружает элементы своего справочника по `ownerId eq`. Для показа нужны право чтения, доступный фильтр владельца и состояние опции `free` или `enabled`. Кнопка «Создать» также требует право создания. Новая форма из секции подставляет владельца из адреса. Черновики форм, открытых у разных владельцев, хранятся отдельно. Копирование сохраняет владельца.
+ 
+-Собственные карточки могут подключить `SubordinateSections` в прокручиваемой области. Самостоятельный список подчинённого справочника показывает колонку владельца и использует обычный отбор. По прямому адресу он показывает элементы всех доступных владельцев.
++Собственные карточки могут подключить `SubordinateSections` в прокручиваемой области. Самостоятельный список подчинённого справочника показывает колонку и отбор по самой ссылке на владельца. По прямому адресу он показывает элементы всех доступных владельцев.
+diff --git a/docs/systems/transactions.md b/docs/systems/transactions.md
+index 3d6c1b5c..6790e830 100644
+--- a/docs/systems/transactions.md
++++ b/docs/systems/transactions.md
+@@ -60,11 +60,11 @@ Crypto recorder блокирует ресурсы остатков через ad
+ 
+ Создание и перенос берут необходимые блокировки справочников, включая блокировку выдачи серийного кода, до `FOR SHARE` строки нового владельца. Проверки доступа, вида и пометки используют заблокированную версию. Обновление у прежнего владельца обходится без его строковой блокировки.
+ 
+-Каскад пометки требует `READ COMMITTED`. Иерархический корень берёт `LockHierarchy` до строк. В точке сохранения каскад захватывает корень `FOR UPDATE NOWAIT`, затем выполняет отдельный запрос для каждого типа на каждом уровне. Запрос выбирает детей уже заблокированных родителей в порядке ID. После `55P03` вся попытка откатывается, и каскад после короткого отступа начинает с корня. Бюджет повторов — 10 секунд.
++Каскад пометки требует `READ COMMITTED`. Вся попытка выполняется внутри точки сохранения. Она устанавливает локальный `lock_timeout` до 200 мс, меньше `deadlock_timeout` и с учётом прежнего значения и остатка бюджета. При `deadlock_timeout = 1ms` каскад отклоняет команду до блокировок, поскольку 1 мс — минимальный ненулевой `lock_timeout` PostgreSQL. Иерархический корень берёт `LockHierarchy` первым. Затем каскад захватывает корень `FOR UPDATE NOWAIT` и выполняет отдельный запрос для каждого типа на каждом уровне. Запрос выбирает детей уже заблокированных родителей в порядке ID.
+ 
+-После успешного захвата всей ветви сервис выполняет переходы и хуки. Хуки фаз `TransactionSetDeletionMark` и `TransactionClearDeletionMark` выполняются при удерживаемых строках и не должны брать блокировки справочников. После хуков каскад проверяет, совпадает ли пометка всех текущих потомков с целевой. При расхождении ветвь и события откатываются. [Подчинённые справочники](subordinate-catalogs.md)
++В той же попытке сервисы выполняют переходы и хуки, а каскад сверяет пометку всех текущих потомков с целевой. Репозитории и хуки фаз пометки могут брать блокировки в рамках локального таймаута. Любой `55P03`, в том числе при получении advisory-блокировки или при проверке уникального индекса, откатывает всю попытку. Откат освобождает строковые и транзакционные advisory-блокировки и возвращает прежний таймаут. Каскад повторяет попытку от корня с коротким отступом, а по истечении бюджета 10 секунд отвечает 409 `CONCURRENT_MODIFICATION` без деталей.
+ 
+-При снятии пометки корня проверка уникального индекса может ждать фиксации записи с тем же кодом в соседней ветви. Для этого ожидания действует таймаут SQL-оператора. Если запись фиксируется, конфликт кода откатывает каскад.
++После успешной попытки прежний `lock_timeout` восстанавливается. Транзакционные хуки могут выполняться повторно. Их эффект должен откатываться вместе с попыткой или выполняться после фиксации через `tx.OnCommit`. Если конкурент уже зафиксировал тот же код, каскад откатывается с 409 `CONFLICT` по полю `code`. [Подчинённые справочники](subordinate-catalogs.md)
+ 
+ ## 4. Вложенные транзакции (Nested Transactions)
+ 
+diff --git a/frontend/playwright.config.ts b/frontend/playwright.config.ts
+index 103d1951..82de8bcb 100644
+--- a/frontend/playwright.config.ts
++++ b/frontend/playwright.config.ts
+@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
+ 
+ const configuration = process.env.E2E_CONFIGURATION === 'trade' ? 'trade' : 'crypto'
+ const tradeBasisSpec = '**/functional-options-basis.spec.ts'
+-const port = process.env.E2E_FRONTEND_PORT ?? '3000'
++const port = process.env.E2E_FRONTEND_PORT ?? (configuration === 'crypto' ? '3101' : '3000')
+ const baseURL = `http://localhost:${port}`
+ 
+ export default defineConfig({
+@@ -33,11 +33,12 @@ export default defineConfig({
+   webServer: {
+     // The basis scenario uses the generated trade contract. Other specs use crypto.
+     command: configuration === 'crypto'
+-      ? `npm run configure -- crypto && node tests/fixtures/install-subordinate-contracts.cjs && npx next dev --turbopack --port ${port}`
++      ? `node tests/fixtures/subordinate-server.cjs ${port}`
+       : `npm run configure -- trade && npm run dev -- --port ${port}`,
+     env: { METAPUS_CONFIGURATION: configuration },
+     url: baseURL,
+-    reuseExistingServer: !process.env.CI,
++    reuseExistingServer: configuration === 'trade' && !process.env.CI,
++    gracefulShutdown: configuration === 'crypto' ? { signal: 'SIGTERM', timeout: 5000 } : undefined,
+     timeout: 120 * 1000,
+   },
+ })
+diff --git a/frontend/tests/fixtures/install-subordinate-contracts.cjs b/frontend/tests/fixtures/install-subordinate-contracts.cjs
+deleted file mode 100644
+index bd740477..00000000
+--- a/frontend/tests/fixtures/install-subordinate-contracts.cjs
++++ /dev/null
+@@ -1,8 +0,0 @@
+-const { appendFileSync } = require("node:fs")
+-
+-// Playwright has mock API endpoints for the two catalog types. Install their
+-// route contracts in the generated composition root for this dev server.
+-appendFileSync("app/configuration.ts", `
+-import { registerSubordinateTestContracts } from "@/tests/fixtures/subordinate-contracts"
+-registerSubordinateTestContracts()
+-`)
+diff --git a/frontend/tests/fixtures/subordinate-owner-filter.json b/frontend/tests/fixtures/subordinate-owner-filter.json
+new file mode 100644
+index 00000000..e38f58f4
+--- /dev/null
++++ b/frontend/tests/fixtures/subordinate-owner-filter.json
+@@ -0,0 +1,6 @@
++{
++  "key": "ownerId",
++  "label": "Марка",
++  "fieldType": "reference",
++  "refEndpoint": "/catalog/auto-probes"
++}
+diff --git a/frontend/tests/fixtures/subordinate-server.cjs b/frontend/tests/fixtures/subordinate-server.cjs
+new file mode 100644
+index 00000000..87b19cde
+--- /dev/null
++++ b/frontend/tests/fixtures/subordinate-server.cjs
+@@ -0,0 +1,45 @@
++const { spawn } = require("node:child_process")
++const { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } = require("node:fs")
++const { join } = require("node:path")
++const { pathToFileURL } = require("node:url")
++const { configure, root } = require("../../scripts/configure.cjs")
++
++// Keep the generated routes, composition root and Next dev lock apart from
++// the developer's running server. Dependencies are resolved from frontend.
++const stagingRoot = join(root, ".next")
++mkdirSync(stagingRoot, { recursive: true })
++const staging = mkdtempSync(join(stagingRoot, "subordinate-e2e-"))
++
++try {
++    const excluded = new Set(["node_modules", "next.config.mjs", "playwright-report", "test-results", "tsconfig.tsbuildinfo"])
++    for (const name of readdirSync(root)) {
++        if (name.startsWith(".") || excluded.has(name)) continue
++        cpSync(join(root, name), join(staging, name), { recursive: true })
++    }
++
++    configure("crypto", staging)
++    appendFileSync(join(staging, "app/configuration.ts"), `
++import { registerSubordinateTestContracts } from "@/tests/fixtures/subordinate-contracts"
++registerSubordinateTestContracts()
++`)
++    const nextConfig = pathToFileURL(join(root, "next.config.mjs")).href
++    writeFileSync(join(staging, "next.config.mjs"), `export { default } from ${JSON.stringify(nextConfig)}\n`)
++
++    const next = join(root, "node_modules/next/dist/bin/next")
++    const server = spawn(process.execPath, [next, "dev", "--turbopack", "--port", process.argv[2]], { cwd: staging, stdio: "inherit" })
++    server.once("exit", (code) => {
++        rmSync(staging, { recursive: true, force: true })
++        process.exitCode = code ?? 0
++    })
++    server.once("error", (error) => {
++        rmSync(staging, { recursive: true, force: true })
++        console.error(error)
++        process.exitCode = 1
++    })
++    for (const signal of ["SIGINT", "SIGTERM"]) {
++        process.once(signal, () => server.kill(signal))
++    }
++} catch (error) {
++    rmSync(staging, { recursive: true, force: true })
++    throw error
++}
+diff --git a/frontend/tests/subordinate-catalogs.spec.ts b/frontend/tests/subordinate-catalogs.spec.ts
+index 213c0740..fad48a9a 100644
+--- a/frontend/tests/subordinate-catalogs.spec.ts
++++ b/frontend/tests/subordinate-catalogs.spec.ts
+@@ -3,6 +3,7 @@ import type { EntityMetadataResponse, EntitySummaryResponse, OptionResponse } fr
+ import type { AdvancedFilterItem } from "@/types/common"
+ import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
+ import { makeRoute, modelRoute } from "./fixtures/subordinate-contracts"
++import ownerFilter from "./fixtures/subordinate-owner-filter.json"
+ 
+ const makeKey = "subordinate_test_make"
+ const modelKey = "subordinate_test_model"
+@@ -64,7 +65,7 @@ async function setup(page: Page, flags: Setup = {}) {
+             const name = decodeURIComponent(path.split("/")[2])
+             const entity = entities.find((entry) => entry.key === name || entry.name === name)
+             if (entity && path.endsWith("/filters")) return json(route, entity.owner && flags.filter !== false
+-                ? [{ key: "ownerId", label: "Марка", fieldType: "reference", refEndpoint: makeAPI }] : [])
++                ? [{ ...ownerFilter, refEndpoint: makeAPI }] : [])
+             if (entity) {
+                 const { readPermission: _readPermission, ...body } = entity
+                 return json(route, body)
+diff --git a/internal/domain/owned_catalogs.go b/internal/domain/owned_catalogs.go
+index 17a4b4b1..ddf7394a 100644
+--- a/internal/domain/owned_catalogs.go
++++ b/internal/domain/owned_catalogs.go
+@@ -10,14 +10,16 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tx"
+ )
+ 
+ // OwnedCatalogs is the transaction-scoped storage and dispatch port for a
+-// registry's ownership graph. Branch acquisition must never wait for rows.
++// registry's ownership graph.
+ type OwnedCatalogs interface {
+ 	LockOwner(context.Context, string, id.ID) error
+ 	RequireReadCommitted(context.Context) error
++	WithAttemptLockTimeout(context.Context, time.Duration, func(context.Context) error) error
+ 	LockBranch(context.Context, OwnedItem) ([]OwnedItem, error)
+ 	ApplyDeletionMark(context.Context, OwnedItem, bool, bool) error
+ 	BranchHasMark(context.Context, OwnedItem, bool) (bool, error)
+@@ -32,7 +34,7 @@ var ErrOwnedBranchBusy = errors.New("owned catalog branch is locked")
+ 
+ const _ownedLockTimeout = 10 * time.Second
+ 
+-type ownedCodeRepository[T any] interface {
++type OwnedCodeRepository[T any] interface {
+ 	GetByOwnerCode(context.Context, id.ID, string) (T, error)
+ 	ExistsByOwnerCode(context.Context, id.ID, string) (bool, error)
+ }
+@@ -82,7 +84,7 @@ func (s *CatalogService[T]) codeTaken(ctx context.Context, item T, code string)
+ 	if s.ownerKey == "" {
+ 		return s.repo.ExistsByCode(ctx, code)
+ 	}
+-	repo, ok := s.repo.(ownedCodeRepository[T])
++	repo, ok := s.repo.(OwnedCodeRepository[T])
+ 	if !ok {
+ 		return false, apperror.NewInternal(fmt.Errorf("catalog %s has no owner-scoped code lookup", s.entityName))
+ 	}
+@@ -158,6 +160,9 @@ func (s *CatalogService[T]) ApplyBranchDeletionMark(ctx context.Context, uid id.
+ }
+ 
+ func (s *CatalogService[T]) markOwnedBranch(ctx context.Context, uid id.ID, marked bool) error {
++	if err := security.GetDataScope(ctx).CanMutate(); err != nil {
++		return err
++	}
+ 	txm, err := s.getTxManager(ctx)
+ 	if err != nil {
+ 		return apperror.NewInternal(err)
+@@ -168,32 +173,29 @@ func (s *CatalogService[T]) markOwnedBranch(ctx context.Context, uid id.ID, mark
+ 	}
+ 	graph := s.ownership
+ 	root := OwnedItem{Key: s.entityName, ID: uid}
+-	return s.mutateWithIsolationCheck(ctx, graph.RequireReadCommitted, func(ctx context.Context) error {
++	return txm.RunInTransaction(ctx, func(ctx context.Context) error {
++		if err := graph.RequireReadCommitted(ctx); err != nil {
++			return err
++		}
+ 		deadline := time.Now().Add(_ownedLockTimeout)
+ 		delay := 10 * time.Millisecond
+ 		for {
+-			acquired := false
++			remaining := time.Until(deadline)
++			if remaining <= 0 {
++				return ownedBranchConflict(root)
++			}
+ 			err := savepoints.RunInSavepoint(ctx, func(ctx context.Context) error {
+-				branch, err := graph.LockBranch(ctx, root)
+-				if err != nil {
+-					return err
+-				}
+-				acquired = true
+-				for i, item := range branch {
+-					if err := graph.ApplyDeletionMark(ctx, item, marked, i == 0); err != nil {
++				return graph.WithAttemptLockTimeout(ctx, time.Until(deadline), func(ctx context.Context) error {
++					if err := s.lockHierarchy(ctx); err != nil {
+ 						return err
+ 					}
+-				}
+-				valid, err := graph.BranchHasMark(ctx, root, marked)
+-				if err == nil && !valid {
+-					return ownedBranchConflict(root)
+-				}
+-				return err
++					return applyBranchMark(ctx, graph, root, marked)
++				})
+ 			})
+-			if acquired || !errors.Is(err, ErrOwnedBranchBusy) {
++			if !errors.Is(err, ErrOwnedBranchBusy) {
+ 				return err
+ 			}
+-			remaining := time.Until(deadline)
++			remaining = time.Until(deadline)
+ 			if remaining <= 0 {
+ 				return ownedBranchConflict(root)
+ 			}
+@@ -203,15 +205,29 @@ func (s *CatalogService[T]) markOwnedBranch(ctx context.Context, uid id.ID, mark
+ 				timer.Stop()
+ 				return ctx.Err()
+ 			case <-timer.C:
+-				if time.Until(deadline) <= 0 {
+-					return ownedBranchConflict(root)
+-				}
+ 			}
+ 			delay = min(2*delay, 200*time.Millisecond)
+ 		}
+ 	})
+ }
+ 
++func applyBranchMark(ctx context.Context, graph OwnedCatalogs, root OwnedItem, marked bool) error {
++	branch, err := graph.LockBranch(ctx, root)
++	if err != nil {
++		return err
++	}
++	for i, item := range branch {
++		if err := graph.ApplyDeletionMark(ctx, item, marked, i == 0); err != nil {
++			return err
++		}
++	}
++	valid, err := graph.BranchHasMark(ctx, root, marked)
++	if err == nil && !valid {
++		return ownedBranchConflict(root)
++	}
++	return err
++}
++
+ func ownedBranchConflict(root OwnedItem) error {
+ 	err := apperror.NewConcurrentModification(root.Key, root.ID)
+ 	err.Details = nil
+diff --git a/internal/domain/service.go b/internal/domain/service.go
+index 42fed5f4..de56ea59 100644
+--- a/internal/domain/service.go
++++ b/internal/domain/service.go
+@@ -232,7 +232,7 @@ func (s *CatalogService[T]) GetByOwnerCode(ctx context.Context, owner id.ID, cod
+ 	if id.IsNil(owner) {
+ 		return zero, missingOwner()
+ 	}
+-	repo, ok := s.repo.(ownedCodeRepository[T])
++	repo, ok := s.repo.(OwnedCodeRepository[T])
+ 	if !ok || s.ownerKey == "" {
+ 		return zero, apperror.NewInternal(fmt.Errorf("catalog %s has no owner-scoped code lookup", s.entityName))
+ 	}
+@@ -356,10 +356,6 @@ func (s *CatalogService[T]) authorizeDeletion(ctx context.Context, uid id.ID) (T
+ }
+ 
+ func (s *CatalogService[T]) mutate(ctx context.Context, fn func(context.Context) error) error {
+-	return s.mutateWithIsolationCheck(ctx, nil, fn)
+-}
+-
+-func (s *CatalogService[T]) mutateWithIsolationCheck(ctx context.Context, check func(context.Context) error, fn func(context.Context) error) error {
+ 	if err := security.GetDataScope(ctx).CanMutate(); err != nil {
+ 		return err
+ 	}
+@@ -372,24 +368,24 @@ func (s *CatalogService[T]) mutateWithIsolationCheck(ctx context.Context, check
+ 		run = nested.RunInSavepoint
+ 	}
+ 	return run(ctx, func(ctx context.Context) error {
+-		if check != nil {
+-			if err := check(ctx); err != nil {
+-				return err
+-			}
+-		}
+-		if s.meta.Hierarchical {
+-			locker, ok := s.repo.(HierarchyLocker)
+-			if !ok {
+-				return apperror.NewInternal(fmt.Errorf("hierarchical repository has no locking port"))
+-			}
+-			if err := locker.LockHierarchy(ctx); err != nil {
+-				return err
+-			}
++		if err := s.lockHierarchy(ctx); err != nil {
++			return err
+ 		}
+ 		return fn(ctx)
+ 	})
+ }
+ 
++func (s *CatalogService[T]) lockHierarchy(ctx context.Context) error {
++	if !s.meta.Hierarchical {
++		return nil
++	}
++	locker, ok := s.repo.(HierarchyLocker)
++	if !ok {
++		return apperror.NewInternal(fmt.Errorf("hierarchical repository has no locking port"))
++	}
++	return locker.LockHierarchy(ctx)
++}
++
+ func (s *CatalogService[T]) completeMutation(ctx context.Context, ent T, phase, after HookEvent) error {
+ 	if err := s.hooks.Run(ctx, phase, ent); err != nil {
+ 		return err
+diff --git a/internal/infrastructure/http/v1/auto_import.go b/internal/infrastructure/http/v1/auto_import.go
+index 2a4481c6..e81dbaa7 100644
+--- a/internal/infrastructure/http/v1/auto_import.go
++++ b/internal/infrastructure/http/v1/auto_import.go
+@@ -53,6 +53,11 @@ type importCatalogHandler[PT entity.CatalogEntity, C, U any] struct {
+ func (h importCatalogHandler[PT, C, U]) ImportPreview(c *gin.Context) { h.preview(c) }
+ func (h importCatalogHandler[PT, C, U]) Import(c *gin.Context)        { h.run(c) }
+ 
++func (h importCatalogHandler[PT, C, U]) BindCatalogOwnership(port domain.OwnedCatalogs, hasChildren, _ bool) {
++	// The derived request shapes already check the required owner field.
++	h.CatalogHandler.BindCatalogOwnership(port, hasChildren, false)
++}
++
+ // importField is a field of the create request a column may fill.
+ type importField struct {
+ 	name, label string
+@@ -341,6 +346,7 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
+ 	}
+ 
+ 	var existingID *id.ID
++	var matchedCode string
+ 	var owner id.ID
+ 	if im.def.Owner != "" {
+ 		if value, ok := values["OwnerID"]; ok {
+@@ -351,7 +357,8 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
+ 		}
+ 	}
+ 	if code, ok := values["Code"]; ok && matchByCode && code.String() != "" {
+-		found, err := lookupByCode(ctx, im.def, owner, strings.TrimSpace(code.String()))
++		matchedCode = strings.TrimSpace(code.String())
++		found, err := lookupByCode(ctx, im.def, owner, matchedCode)
+ 		if err != nil {
+ 			return false, err
+ 		}
+@@ -377,6 +384,15 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
+ 	if err != nil {
+ 		return false, err
+ 	}
++	if im.def.Owner != "" {
++		current := any(existing).(interface {
++			GetOwnerID() id.ID
++			GetCode() string
++		})
++		if current.GetOwnerID() != owner || current.GetCode() != matchedCode {
++			return false, apperror.NewConcurrentModification(im.def.Key, *existingID).WithDetail("field", "code")
++		}
++	}
+ 	stored := reflect.ValueOf(existing).Elem()
+ 	req := reflect.New(im.shape.update).Elem()
+ 	for i := range req.NumField() {
+@@ -629,8 +645,13 @@ func lookupReference(ctx context.Context, refKey, table, text string, folder boo
+ 
+ // lookupByCode finds the item of def.Table with code within caller's RLS/FLS scope; nil when none.
+ func lookupByCode(ctx context.Context, def entity.Definition, owner id.ID, code string) (*id.ID, error) {
+-	if fp := security.GetFieldPolicy(ctx, def.Key, "read"); fp != nil && !fp.IsFieldAllowed("code") {
+-		return nil, apperror.NewForbidden("чтение поля «Код» запрещено профилем безопасности")
++	if fp := security.GetFieldPolicy(ctx, def.Key, "read"); fp != nil {
++		if !fp.IsFieldAllowed("code") {
++			return nil, apperror.NewForbidden("чтение поля «Код» запрещено профилем безопасности")
++		}
++		if def.Owner != "" && !fp.IsFieldAllowed("owner_id") {
++			return nil, apperror.NewForbidden("чтение поля владельца запрещено профилем безопасности").WithDetail("field", "ownerId")
++		}
+ 	}
+ 	qb := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar).
+ 		Select("id").
+diff --git a/internal/infrastructure/http/v1/auto_registration.go b/internal/infrastructure/http/v1/auto_registration.go
+index 966a8a66..69b2bbe7 100644
+--- a/internal/infrastructure/http/v1/auto_registration.go
++++ b/internal/infrastructure/http/v1/auto_registration.go
+@@ -175,6 +175,8 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
+ 		for i := range im.fields {
+ 			if im.fields[i].name == "ownerId" {
+ 				im.fields[i].label = r.registry.ownerLabel(def.Owner)
++				im.fields[i].refKey = def.Owner
++				im.fields[i].refTable = r.registry.catalogByKey(def.Owner).EntityDefinition().Table
+ 			}
+ 		}
+ 	}
+diff --git a/internal/infrastructure/http/v1/catalog_ownership.go b/internal/infrastructure/http/v1/catalog_ownership.go
+index 81f22173..6cbd43b4 100644
+--- a/internal/infrastructure/http/v1/catalog_ownership.go
++++ b/internal/infrastructure/http/v1/catalog_ownership.go
+@@ -7,6 +7,7 @@ import (
+ 	"reflect"
+ 	"slices"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+@@ -88,6 +89,60 @@ func (r *FactoryRegistry) checkCatalogOwnership() {
+ 			done[key] = true
+ 		}
+ 	}
++	for _, catalog := range r.catalogs {
++		if def := catalog.EntityDefinition(); def.Owner != "" {
++			checkOwnerContracts(catalog, def)
++		}
++	}
++}
++
++func checkOwnerContracts(catalog CatalogRegistration, def entity.Definition) {
++	bundle := catalog.HTTPContracts()
++	types := make(map[string]reflect.Type, len(bundle.Contracts))
++	for _, contract := range bundle.Contracts {
++		types[contract.Name] = contract.Type
++	}
++	base := "/catalog/" + def.Route
++	required := map[string]string{"POST " + base: "create", "PUT " + base + "/:id": "update", "GET " + base + "/:id": "read"}
++	for _, route := range bundle.Routes {
++		key := route.Method + " " + route.Path
++		if purpose, ok := required[key]; ok {
++			name := route.Request
++			if purpose == "read" {
++				name = route.Response
++			}
++			if !hasOwnerWireField(types[name], make(map[reflect.Type]bool)) {
++				panic(fmt.Sprintf("catalog %q: %s DTO must declare ownerId", def.Key, purpose))
++			}
++			delete(required, key)
++		}
++	}
++	if len(required) > 0 {
++		panic(fmt.Sprintf("catalog %q: create, update and read contracts must declare ownerId", def.Key))
++	}
++}
++
++func hasOwnerWireField(t reflect.Type, visited map[reflect.Type]bool) bool {
++	if t == nil {
++		return false
++	}
++	if t.Kind() == reflect.Pointer {
++		t = t.Elem()
++	}
++	if t.Kind() != reflect.Struct || visited[t] {
++		return false
++	}
++	visited[t] = true
++	for field := range t.Fields() {
++		if !field.IsExported() {
++			continue
++		}
++		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
++		if name == "ownerId" || (field.Anonymous && name == "" && hasOwnerWireField(field.Type, visited)) {
++			return true
++		}
++	}
++	return false
+ }
+ 
+ func catalogModelType(catalog CatalogRegistration) reflect.Type {
+@@ -118,7 +173,7 @@ func requireOwnedRLSModel(catalog CatalogRegistration) {
+ }
+ 
+ type ownedCatalogHandler interface {
+-	BindCatalogOwnership(domain.OwnedCatalogs, bool)
++	BindCatalogOwnership(domain.OwnedCatalogs, bool, bool)
+ 	AuthorizeOwnerRead(context.Context, id.ID, bool) error
+ 	ApplyBranchDeletionMark(context.Context, id.ID, bool, bool) error
+ }
+@@ -130,6 +185,10 @@ type catalogOwnership struct {
+ 	handlers map[string]ownedCatalogHandler
+ }
+ 
++func (*catalogOwnership) WithAttemptLockTimeout(ctx context.Context, budget time.Duration, attempt func(context.Context) error) error {
++	return catalog_repo.WithCascadeLockTimeout(ctx, budget, attempt)
++}
++
+ func newCatalogOwnership(reg *FactoryRegistry) *catalogOwnership {
+ 	g := &catalogOwnership{
+ 		catalogs: make(map[string]entity.Definition),
+@@ -156,7 +215,7 @@ func (g *catalogOwnership) bind(key string, handler CatalogRouteHandler) {
+ 		panic(fmt.Sprintf("catalog %q: ownership requires a catalog service", key))
+ 	}
+ 	g.handlers[key] = owned
+-	owned.BindCatalogOwnership(g, len(g.children[key]) > 0)
++	owned.BindCatalogOwnership(g, len(g.children[key]) > 0, g.catalogs[key].Owner != "")
+ }
+ 
+ func (g *catalogOwnership) LockOwner(ctx context.Context, key string, uid id.ID) error {
+diff --git a/internal/infrastructure/http/v1/catalog_ownership_test.go b/internal/infrastructure/http/v1/catalog_ownership_test.go
+index 257c279f..ee4f8c75 100644
+--- a/internal/infrastructure/http/v1/catalog_ownership_test.go
++++ b/internal/infrastructure/http/v1/catalog_ownership_test.go
+@@ -2,6 +2,8 @@ package v1
+ 
+ import (
+ 	"net/http/httptest"
++	"os"
++	"slices"
+ 	"strings"
+ 	"testing"
+ 
+@@ -25,7 +27,9 @@ type ownershipDeclaration struct {
+ 
+ func (d ownershipDeclaration) EntityStruct() any                   { return d.model }
+ func (ownershipDeclaration) Build(CatalogDeps) CatalogRouteHandler { return nil }
+-func (ownershipDeclaration) HTTPContracts() spec.Bundle            { return spec.Bundle{} }
++func (d ownershipDeclaration) HTTPContracts() spec.Bundle {
++	return spec.Entity[entity.Owned, entity.Owned, entity.Owned](d.Definition, metadata.DocumentCapabilities{})
++}
+ 
+ type ownershipModel struct {
+ 	entity.Catalog
+@@ -95,8 +99,29 @@ func TestSubordinateDeclarationRejectsMisuse(t *testing.T) {
+ 			}
+ 		})
+ 	}
++	for _, tt := range []struct {
++		name string
++		give CatalogRegistration
++	}{
++		{"create", explicitOwnershipDeclaration[struct{}, entity.Owned, entity.Owned]{}},
++		{"update", explicitOwnershipDeclaration[entity.Owned, struct{}, entity.Owned]{}},
++		{"read", explicitOwnershipDeclaration[entity.Owned, entity.Owned, struct{}]{}},
++	} {
++		t.Run("explicit_missing_"+tt.name, func(t *testing.T) {
++			reg := NewFactoryRegistry()
++			reg.RegisterCatalog(Catalog[autoProbe](metadata.Presentation{}))
++			reg.RegisterCatalog(tt.give)
++			require.PanicsWithValue(t, `catalog "subordinate": `+tt.name+" DTO must declare ownerId", func() { ResolvePoints(reg) })
++		})
++	}
+ }
+ 
++type explicitOwnershipDeclaration[C, U, R any] struct {
++	CatalogRegistrationFor[metadataSubordinate, C, U, R]
++}
++
++func (explicitOwnershipDeclaration[C, U, R]) Build(CatalogDeps) CatalogRouteHandler { return nil }
++
+ type metadataSubordinate struct {
+ 	entity.Catalog
+ 	entity.Owned
+@@ -157,7 +182,16 @@ func TestSubordinateMetadata(t *testing.T) {
+ 			require.Equal(t, "owner_id", owner.DBColumn)
+ 		}
+ 	}
+-	require.Contains(t, string(get("/meta/Subordinate/filters")), `"refEndpoint":"/catalog/auto-probes"`)
++	var filters []metadata.FilterFieldMeta
++	require.NoError(t, json.Unmarshal(get("/meta/Subordinate/filters"), &filters))
++	index := slices.IndexFunc(filters, func(field metadata.FilterFieldMeta) bool { return field.Key == "ownerId" })
++	require.NotEqual(t, -1, index)
++	fixture, err := os.ReadFile("../../../../frontend/tests/fixtures/subordinate-owner-filter.json")
++	require.NoError(t, err)
++	var expected metadata.FilterFieldMeta
++	require.NoError(t, json.Unmarshal(fixture, &expected))
++	require.Equal(t, expected, filters[index])
++	require.Empty(t, filters[index].RefFields)
+ 
+ 	restricted := gin.New()
+ 	restricted.Use(func(c *gin.Context) {
+diff --git a/internal/infrastructure/http/v1/handlers/catalog.go b/internal/infrastructure/http/v1/handlers/catalog.go
+index ec0dcc22..7c9675e2 100644
+--- a/internal/infrastructure/http/v1/handlers/catalog.go
++++ b/internal/infrastructure/http/v1/handlers/catalog.go
+@@ -2,7 +2,10 @@
+ package handlers
+ 
+ import (
++	"bytes"
+ 	"context"
++	"errors"
++	"io"
+ 	"net/http"
+ 
+ 	"github.com/gin-gonic/gin"
+@@ -10,6 +13,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ )
+@@ -18,8 +22,9 @@ import (
+ // In Database-per-Tenant architecture, tenantID is not needed (isolation is physical).
+ type CatalogHandler[T entity.CatalogEntity, CreateDTO any, UpdateDTO any] struct {
+ 	*BaseHandler
+-	service    *domain.CatalogService[T]
+-	entityName string
++	service         *domain.CatalogService[T]
++	entityName      string
++	requireOwnerDTO bool
+ 
+ 	// Mapper functions
+ 	mapCreateDTO func(dto CreateDTO) T
+@@ -77,8 +82,35 @@ func NewCatalogHandler[T entity.CatalogEntity, CreateDTO any, UpdateDTO any](
+ 
+ // BindCatalogOwnership connects the configured service to the catalog graph
+ // during route assembly, including for handlers with explicit DTOs.
+-func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) BindCatalogOwnership(port domain.OwnedCatalogs, hasChildren bool) {
++func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) BindCatalogOwnership(port domain.OwnedCatalogs, hasChildren, requireOwnerDTO bool) {
+ 	h.service.BindOwnership(port, hasChildren)
++	h.requireOwnerDTO = requireOwnerDTO
++}
++
++func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) bindCatalogJSON(c *gin.Context, request any) bool {
++	if !h.requireOwnerDTO {
++		return h.BindJSON(c, request)
++	}
++	body, err := c.GetRawData()
++	if err != nil {
++		h.Error(c, apperror.NewInvalidRequest(err))
++		return false
++	}
++	var owner struct {
++		ID id.ID `json:"ownerId"`
++	}
++	var semantic *json.SemanticError
++	err = json.Unmarshal(body, &owner)
++	if (err == nil && id.IsNil(owner.ID)) || (errors.As(err, &semantic) && semantic.JSONPointer == "/ownerId") {
++		h.Error(c, apperror.NewValidation("Укажите владельца").WithDetail("field", "ownerId"))
++		return false
++	}
++	if err != nil {
++		h.Error(c, apperror.NewInvalidRequest(err))
++		return false
++	}
++	c.Request.Body = io.NopCloser(bytes.NewReader(body))
++	return h.BindJSON(c, request)
+ }
+ 
+ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) AuthorizeOwnerRead(ctx context.Context, uid id.ID, validateLink bool) error {
+@@ -179,7 +211,7 @@ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) Create(c *gin.Context) {
+ 	if h.newCreateDTO != nil {
+ 		req = h.newCreateDTO()
+ 	}
+-	if !h.BindJSON(c, &req) {
++	if !h.bindCatalogJSON(c, &req) {
+ 		return
+ 	}
+ 
+@@ -216,7 +248,7 @@ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) Update(c *gin.Context) {
+ 	if h.newUpdateDTO != nil {
+ 		req = h.newUpdateDTO()
+ 	}
+-	if !h.BindJSON(c, &req) {
++	if !h.bindCatalogJSON(c, &req) {
+ 		return
+ 	}
+ 
+diff --git a/internal/infrastructure/http/v1/import_owner.go b/internal/infrastructure/http/v1/import_owner.go
+index 6e35f509..1c94c191 100644
+--- a/internal/infrastructure/http/v1/import_owner.go
++++ b/internal/infrastructure/http/v1/import_owner.go
+@@ -22,9 +22,7 @@ func (g *catalogOwnership) resolveImportOwner(ctx context.Context, key, text str
+ 		if id.IsNil(uid) {
+ 			return uid, domain.InvalidCatalogOwner()
+ 		}
+-		// The catalog service validates a new binding against the locked
+-		// version. A UUID needs no search by display fields.
+-		return uid, nil
++		return uid, g.handlers[key].AuthorizeOwnerRead(ctx, uid, false)
+ 	}
+ 
+ 	cacheKey := "owner\x00" + key + "\x00" + strings.ToLower(text)
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/base.go b/internal/infrastructure/storage/postgres/catalog_repo/base.go
+index 2d79f046..0badc6ef 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/base.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/base.go
+@@ -862,7 +862,7 @@ func (r *BaseCatalogRepo[T]) SetDeletionMark(ctx context.Context, entityID id.ID
+ 
+ 	result, err := r.GetTxManager(ctx).GetQuerier(ctx).Exec(ctx, sql, args...)
+ 	if err != nil {
+-		if !marked && r.owned && postgres.UniqueViolationOn(err, "code") {
++		if !marked && postgres.UniqueViolationOn(err, "code") {
+ 			return duplicateCode(err)
+ 		}
+ 		return fmt.Errorf("execute set deletion mark: %w", err)
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/extension.go b/internal/infrastructure/storage/postgres/catalog_repo/extension.go
+index a7111a1d..1066ba0b 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/extension.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/extension.go
+@@ -99,6 +99,27 @@ func (r *ExtendedRepository[T]) GetByCode(ctx context.Context, code string) (T,
+ 	return item, r.attach(ctx, item)
+ }
+ 
++func (r *ExtendedRepository[T]) GetByOwnerCode(ctx context.Context, owner id.ID, code string) (T, error) {
++	repo, ok := r.inner.(domain.OwnedCodeRepository[T])
++	if !ok {
++		var zero T
++		return zero, apperror.NewInternal(fmt.Errorf("repository %T has no owner-scoped code lookup", r.inner))
++	}
++	item, err := repo.GetByOwnerCode(ctx, owner, code)
++	if err != nil {
++		return item, err
++	}
++	return item, r.attach(ctx, item)
++}
++
++func (r *ExtendedRepository[T]) ExistsByOwnerCode(ctx context.Context, owner id.ID, code string) (bool, error) {
++	repo, ok := r.inner.(domain.OwnedCodeRepository[T])
++	if !ok {
++		return false, apperror.NewInternal(fmt.Errorf("repository %T has no owner-scoped code lookup", r.inner))
++	}
++	return repo.ExistsByOwnerCode(ctx, owner, code)
++}
++
+ func (r *ExtendedRepository[T]) List(ctx context.Context, filter domain.ListFilter) (domain.CursorListResult[T], error) {
+ 	result, err := r.inner.List(ctx, filter)
+ 	if err != nil {
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/lock.go b/internal/infrastructure/storage/postgres/catalog_repo/lock.go
+index 182f5fa6..ef26e53e 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/lock.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/lock.go
+@@ -63,7 +63,7 @@ func LockCatalogWithTimeout(ctx context.Context, def entity.Definition, timeout
+ 	lockErr := lockCatalog(ctx, tx, _exclusiveCatalogLock, def.Table)
+ 	if pgErr := (*pgconn.PgError)(nil); errors.As(lockErr, &pgErr) {
+ 		if pgErr.Code == "55P03" {
+-			return ErrCatalogBusy
++			return fmt.Errorf("%w: %w", ErrCatalogBusy, lockErr)
+ 		}
+ 		return lockErr
+ 	}
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/owned.go b/internal/infrastructure/storage/postgres/catalog_repo/owned.go
+index 7094fb84..449ee70a 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/owned.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/owned.go
+@@ -4,6 +4,8 @@ import (
+ 	"context"
+ 	"errors"
+ 	"fmt"
++	"strconv"
++	"time"
+ 
+ 	"github.com/jackc/pgx/v5"
+ 
+@@ -14,6 +16,46 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ )
+ 
++// WithCascadeLockTimeout runs inside a savepoint. A failed attempt leaves the
++// setting and its locks to the savepoint rollback.
++func WithCascadeLockTimeout(ctx context.Context, budget time.Duration, attempt func(context.Context) error) error {
++	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
++	var previous string
++	var lockMS, deadlockMS int64
++	started := time.Now()
++	err := q.QueryRow(ctx, `
++		SELECT current_setting('lock_timeout'),
++		       (SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'),
++		       (SELECT setting::bigint FROM pg_settings WHERE name = 'deadlock_timeout')
++	`).Scan(&previous, &lockMS, &deadlockMS)
++	if err != nil {
++		return err
++	}
++	if deadlockMS <= 1 {
++		return apperror.NewValidation("catalog cascade requires deadlock_timeout above 1ms")
++	}
++	ms := min(int64(200), deadlockMS-1, (budget - time.Since(started)).Milliseconds())
++	if ms <= 0 {
++		return domain.ErrOwnedBranchBusy
++	}
++	changed := lockMS == 0 || ms < lockMS
++	if changed {
++		if err := postgres.SetLocalLockTimeout(ctx, q, strconv.FormatInt(ms, 10)+"ms"); err != nil {
++			return err
++		}
++	}
++	if err := attempt(ctx); err != nil {
++		if postgres.SQLState(err) == "55P03" {
++			return domain.ErrOwnedBranchBusy
++		}
++		return err
++	}
++	if changed {
++		return postgres.SetLocalLockTimeout(ctx, q, previous)
++	}
++	return nil
++}
++
+ func RequireCascadeReadCommitted(ctx context.Context) error {
+ 	var isolation string
+ 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+@@ -54,7 +96,7 @@ func ReadBranchRoot(ctx context.Context, def entity.Definition, uid id.ID, lock
+ 	if errors.Is(err, pgx.ErrNoRows) {
+ 		return row, apperror.NewNotFound(def.Key, uid)
+ 	}
+-	return row, branchReadError(err, lock)
++	return row, err
+ }
+ 
+ // ReadOwnedRows uses a fresh statement for each type on the next level of the
+@@ -67,15 +109,7 @@ func ReadOwnedRows(ctx context.Context, def entity.Definition, parents []id.ID,
+ 	}
+ 	rows, err := q.Query(ctx, sql, parents)
+ 	if err != nil {
+-		return nil, branchReadError(err, lock)
+-	}
+-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[OwnedRow])
+-	return items, branchReadError(err, lock)
+-}
+-
+-func branchReadError(err error, lock bool) error {
+-	if lock && postgres.SQLState(err) == "55P03" {
+-		return domain.ErrOwnedBranchBusy
++		return nil, err
+ 	}
+-	return err
++	return pgx.CollectRows(rows, pgx.RowToStructByPos[OwnedRow])
+ }
+diff --git a/internal/metadata/registry.go b/internal/metadata/registry.go
+index 332f2f4b..43a31e6a 100644
+--- a/internal/metadata/registry.go
++++ b/internal/metadata/registry.go
+@@ -348,7 +348,7 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
+ 		if f.Type == TypeReference && d.RefEndpoints != nil {
+ 			meta.RefEndpoint = d.RefEndpoints[f.ReferenceType]
+ 			// Eagerly inline ref entity fields
+-			if reg != nil && f.Extension == nil {
++			if reg != nil && f.Extension == nil && (d.Owner == "" || f.Name != "ownerId") {
+ 				meta.enrichRefFields(f.ReferenceType, reg)
+ 			}
+ 		}

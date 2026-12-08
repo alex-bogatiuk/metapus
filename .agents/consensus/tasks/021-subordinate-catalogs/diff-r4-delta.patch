@@ -1,0 +1,70 @@
+diff --git a/docs/systems/transactions.md b/docs/systems/transactions.md
+index c42a48db..3e42b7c8 100644
+--- a/docs/systems/transactions.md
++++ b/docs/systems/transactions.md
+@@ -64,7 +64,7 @@ Crypto recorder блокирует ресурсы остатков через ad
+ 
+ Попытка берёт блокировки в постоянном порядке:
+ 1. `LockHierarchy` иерархического корня.
+-2. Предварительные блокировки репозиториев поддерева графа владения. Сначала корень, затем остальные типы в порядке ключей справочника. Предварительную блокировку объявляет репозиторий, который в `SetDeletionMark` берёт блокировку справочника или конфигурации, через порт `DeletionMarkPreLocker` (`PreLockDeletionMark`). Он берёт ту же блокировку, что и обычная запись этого репозитория. Так поступает `IntegrationAccountRepo` с `LockIntegrationConfiguration`.
++2. Предварительные блокировки репозиториев поддерева графа владения, включая корень, в порядке ключей справочника. Порядок общий для всех каскадов, поэтому каскады с разными корнями не берут их встречно. Предварительную блокировку объявляет репозиторий, который в `SetDeletionMark` берёт блокировку справочника или конфигурации, через порт `DeletionMarkPreLocker` (`PreLockDeletionMark`). Он берёт ту же блокировку, что и обычная запись этого репозитория. Так поступает `IntegrationAccountRepo` с `LockIntegrationConfiguration`.
+ 3. Корень `FOR UPDATE NOWAIT` и отдельный запрос для каждого типа на каждом уровне. Запрос выбирает детей уже заблокированных родителей в порядке ID.
+ 
+ В той же попытке сервисы выполняют переходы и хуки, а каскад сверяет пометку всех текущих потомков с целевой. Любой `55P03` откатывает всю попытку. Это касается и advisory-блокировки, и ожидания проверки уникального индекса. Откат освобождает строковые и транзакционные advisory-блокировки, обратные вызовы `tx.OnCommit` попытки и её таймаут. Каскад повторяет попытку от корня с коротким отступом. Бюджет 10 секунд действует и для попытки, которая завершилась успешно. Если она закончилась после истечения бюджета, каскад её откатывает. По истечении бюджета каскад отвечает 409 `CONCURRENT_MODIFICATION` без деталей.
+diff --git a/internal/infrastructure/http/v1/catalog_ownership.go b/internal/infrastructure/http/v1/catalog_ownership.go
+index ec93bf65..efa4bf26 100644
+--- a/internal/infrastructure/http/v1/catalog_ownership.go
++++ b/internal/infrastructure/http/v1/catalog_ownership.go
+@@ -199,16 +199,23 @@ func newCatalogOwnership(reg *FactoryRegistry) *catalogOwnership {
+ 		}
+ 	}
+ 	for key := range g.catalogs {
+-		keys := []string{key}
+-		for i := 0; i < len(keys); i++ {
+-			keys = append(keys, g.children[keys[i]]...)
+-		}
+-		slices.Sort(keys[1:])
+-		g.preLockOrder[key] = keys
++		g.preLockOrder[key] = branchTypes(g.children, key)
+ 	}
+ 	return g
+ }
+ 
++// branchTypes lists root and every type below it in key order. One global
++// order keeps cascades from different roots from taking the same pre-locks
++// in opposite order.
++func branchTypes(children map[string][]string, root string) []string {
++	keys := []string{root}
++	for i := 0; i < len(keys); i++ {
++		keys = append(keys, children[keys[i]]...)
++	}
++	slices.Sort(keys)
++	return keys
++}
++
+ func (g *catalogOwnership) bind(key string, handler CatalogRouteHandler) {
+ 	if _, participates := g.catalogs[key]; !participates {
+ 		return
+diff --git a/internal/infrastructure/http/v1/catalog_ownership_test.go b/internal/infrastructure/http/v1/catalog_ownership_test.go
+index a72cba8d..4218f5a2 100644
+--- a/internal/infrastructure/http/v1/catalog_ownership_test.go
++++ b/internal/infrastructure/http/v1/catalog_ownership_test.go
+@@ -231,3 +231,18 @@ func mustReadMetadata(t *testing.T, reg *metadata.Registry) metadata.EntityDef {
+ 	require.True(t, ok)
+ 	return def
+ }
++
++func TestBranchTypesShareOneOrder(t *testing.T) {
++	// "aa" sorts before its owner "b": a cascade from "a" and one from "b"
++	// must still take the "aa" and "b" pre-locks in the same order.
++	children := map[string][]string{"a": {"z", "b"}, "b": {"aa"}}
++	fromA := branchTypes(children, "a")
++	fromB := branchTypes(children, "b")
++	require.Equal(t, []string{"a", "aa", "b", "z"}, fromA)
++	require.Equal(t, []string{"aa", "b"}, fromB)
++	for i := range fromB {
++		for j := i + 1; j < len(fromB); j++ {
++			require.Less(t, slices.Index(fromA, fromB[i]), slices.Index(fromA, fromB[j]))
++		}
++	}
++}
