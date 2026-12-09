@@ -547,7 +547,7 @@ func (r *TreasuryWithdrawalRegistration) Build(deps v1.DocumentDeps) v1.Document
 		domain.WithOutboxEvents[*treasury_withdrawal.TreasuryWithdrawal](treasury_withdrawal.Definition.Key, deps.OutboxPublisher, deps.CurrencyMetadataResolver),
 	)(service)
 
-	return cryptohandlers.NewTreasuryWithdrawalHandler(deps.BaseHandler, decorated, deps.RelatedDocFinder, deps.MovementProviders, deps.MovementRefResolver, deps.SettingsRepo, money_movement_repo.New(), r.services.MoneyMovementSigners, deps.StepUpChecker, deps.PostingEngine, deps.StepUpGuard)
+	return cryptohandlers.NewTreasuryWithdrawalHandler(deps.BaseHandler, decorated, deps.RelatedDocFinder, deps.MovementProviders, deps.MovementRefResolver, deps.SettingsRepo, money_movement_repo.New(), r.services.MoneyMovementSigners, r.services.PolicyServer, deps.StepUpChecker, deps.PostingEngine, deps.StepUpGuard)
 }
 
 // ---------------------------------------------------------------------------
@@ -610,7 +610,7 @@ func (r *WithdrawalRequestRegistration) DocumentActions() []metadata.EntityActio
 func (r *WithdrawalRequestRegistration) RegisterRoutes(group *gin.RouterGroup, deps v1.DocumentDeps) {
 	repo := portal_repo.NewDashboardRepo()
 	moneyMovementApprovals := money_movement_repo.New()
-	approvals := cryptoapp.NewMoneyMovementApprovalService(moneyMovementApprovals, r.services.MoneyMovementSigners, deps.StepUpChecker)
+	approvals := cryptoapp.NewMoneyMovementApprovalService(moneyMovementApprovals, r.services.MoneyMovementSigners, deps.StepUpChecker, r.services.PolicyServer)
 	handler := cryptohandlers.NewWithdrawalRequestWorkflowHandler(
 		deps.BaseHandler,
 		repo,

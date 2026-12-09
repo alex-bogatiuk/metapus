@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
@@ -21,6 +22,7 @@ type MoneyMovementApprovalRepository interface {
 	SaveArtifacts(context.Context, string, id.ID, crypto.MoneyMovementApprovalArtifacts) error
 	SaveApproval(context.Context, string, id.ID, string, crypto.MoneyMovementApproval, string) error
 	LoadBundle(context.Context, string, id.ID) (crypto.ApprovalBundle, bool, error)
+	CompletePolicyServerArtifacts(context.Context, string, id.ID, crypto.MoneyMovementApprovalArtifacts) error
 }
 
 // FreshStepUpChecker is the application boundary for object-bound step-up.
@@ -32,6 +34,9 @@ type PreparedMoneyMovementApproval struct {
 	Intent       crypto.MoneyMovementIntent
 	IntentDigest string
 	Signed       crypto.MoneyMovementSignedApproval
+	// PolicyServer holds the artifacts the policy server issued once its
+	// approvers approved (stage 2); Signed is empty then.
+	PolicyServer *crypto.MoneyMovementApprovalArtifacts
 }
 
 // MoneyMovementApprovalService centralizes immutable-intent verification and
@@ -41,6 +46,7 @@ type MoneyMovementApprovalService struct {
 	repo    MoneyMovementApprovalRepository
 	signers crypto.MoneyMovementApprovalSignerProvider
 	stepUp  FreshStepUpChecker
+	policy  PolicyServerLink
 	now     func() time.Time
 }
 
@@ -48,11 +54,82 @@ func NewMoneyMovementApprovalService(
 	repo MoneyMovementApprovalRepository,
 	signers crypto.MoneyMovementApprovalSignerProvider,
 	stepUp FreshStepUpChecker,
+	policy PolicyServerLink,
 ) *MoneyMovementApprovalService {
 	if repo == nil || signers == nil {
 		panic("cryptoapp.NewMoneyMovementApprovalService: repository and signer provider are required")
 	}
-	return &MoneyMovementApprovalService{repo: repo, signers: signers, stepUp: stepUp, now: time.Now}
+	if err := policy.Validate(); err != nil {
+		panic("cryptoapp.NewMoneyMovementApprovalService: " + err.Error())
+	}
+	return &MoneyMovementApprovalService{repo: repo, signers: signers, stepUp: stepUp, policy: policy, now: time.Now}
+}
+
+// PrepareSigning builds what the signing job stores for a frozen intent.
+// Without the policy server enforced the application signs every artifact
+// (BuildArtifacts). At stage 2 it signs only the intent and submits it: an
+// automatic approval comes back signed and verified against the keys the
+// plugins trust; a movement for people is stored as a waiting intent.
+func (s *MoneyMovementApprovalService) PrepareSigning(ctx context.Context, intent crypto.MoneyMovementIntent) (crypto.MoneyMovementApprovalArtifacts, error) {
+	if !s.policy.enforced() {
+		return s.BuildArtifacts(ctx, intent)
+	}
+	tenantID, err := requiredTenantID(ctx)
+	if err != nil {
+		return crypto.MoneyMovementApprovalArtifacts{}, err
+	}
+	intent.TenantID = tenantID
+	signer, err := s.signers.SignerForTenant(tenantID)
+	if err != nil {
+		return crypto.MoneyMovementApprovalArtifacts{}, apperror.NewInternal(fmt.Errorf("resolve money movement signer: %w", err))
+	}
+	signed, err := signer.SignIntent(ctx, intent, PolicyServerIntentTTL)
+	if err != nil {
+		return crypto.MoneyMovementApprovalArtifacts{}, err
+	}
+	decision, err := s.policy.Server.SubmitIntent(ctx, signed.JWS)
+	if err != nil {
+		return crypto.MoneyMovementApprovalArtifacts{}, fmt.Errorf("submit intent to the policy server: %w", err)
+	}
+	if decision.IntentDigest != signed.Digest {
+		return crypto.MoneyMovementApprovalArtifacts{}, fmt.Errorf("policy server answered for another intent")
+	}
+	switch decision.State {
+	case PolicyServerApproved:
+		return s.verifiedPolicyServerArtifacts(tenantID, signed.PolicyJWS, signed.JWS, decision)
+	case PolicyServerPending:
+		return crypto.PendingApprovalArtifacts(signed), nil
+	default:
+		return crypto.MoneyMovementApprovalArtifacts{}, fmt.Errorf("policy server refused the money movement (level %d): %s", decision.Tier, strings.Join(decision.Reasons, "; "))
+	}
+}
+
+func (s *MoneyMovementApprovalService) verifiedPolicyServerArtifacts(tenantID, policyJWS, intentJWS string, decision PolicyServerDecision) (crypto.MoneyMovementApprovalArtifacts, error) {
+	keys, err := s.signers.PublicKeysForTenant(tenantID)
+	if err != nil {
+		return crypto.MoneyMovementApprovalArtifacts{}, fmt.Errorf("resolve money movement verifier: %w", err)
+	}
+	bundle := crypto.ApprovalBundle{PolicyBundleJWS: policyJWS, IntentJWS: intentJWS,
+		RiskAssessmentJWS: decision.RiskAssessmentJWS, PolicyDecisionJWS: decision.PolicyDecisionJWS, Approvals: decision.Approvals}
+	artifacts, err := crypto.VerifiedApprovalArtifacts(bundle, keys, s.now().UTC())
+	if err != nil {
+		return crypto.MoneyMovementApprovalArtifacts{}, fmt.Errorf("verify policy server artifacts: %w", err)
+	}
+	return artifacts, nil
+}
+
+// ObserveInShadow submits an intent the application approved itself to the
+// policy server, which only records its own decision (stage 1). The caller
+// compares and logs; a policy server failure never stops a withdrawal.
+func (s *MoneyMovementApprovalService) ObserveInShadow(ctx context.Context, artifacts crypto.MoneyMovementApprovalArtifacts) (PolicyServerDecision, bool, error) {
+	if s.policy.Mode != PolicyServerShadow || s.policy.Server == nil {
+		return PolicyServerDecision{}, false, nil
+	}
+	decision, err := s.policy.Server.SubmitIntent(ctx, artifacts.Bundle.IntentJWS)
+	if err != nil {
+		return PolicyServerDecision{}, false, err
+	}
+	return decision, true, nil
 }
 
 func (s *MoneyMovementApprovalService) BuildArtifacts(ctx context.Context, intent crypto.MoneyMovementIntent) (crypto.MoneyMovementApprovalArtifacts, error) {
@@ -98,6 +175,15 @@ func (s *MoneyMovementApprovalService) PrepareAdminApproval(
 	if stepUpActorID != actorID {
 		return PreparedMoneyMovementApproval{}, apperror.NewForbidden("approval actor does not match the authenticated step-up principal")
 	}
+	if s.policy.enforced() {
+		// Stage 2: the operator's approval records the business decision;
+		// the signatures come from the policy server's approvers.
+		artifacts, err := s.policyServerApprovals(ctx, tenantID, bundle, digest)
+		if err != nil {
+			return PreparedMoneyMovementApproval{}, err
+		}
+		return PreparedMoneyMovementApproval{Intent: intent, IntentDigest: digest, PolicyServer: &artifacts}, nil
+	}
 	signer, err := s.signers.SignerForTenant(tenantID)
 	if err != nil {
 		return PreparedMoneyMovementApproval{}, apperror.NewInternal(fmt.Errorf("resolve money movement signer: %w", err))
@@ -129,7 +215,39 @@ func (s *MoneyMovementApprovalService) VerifyLockedIntent(
 }
 
 func (s *MoneyMovementApprovalService) SavePreparedApproval(ctx context.Context, basisType string, basisID id.ID, prepared PreparedMoneyMovementApproval) error {
+	if prepared.PolicyServer != nil {
+		return s.repo.CompletePolicyServerArtifacts(ctx, basisType, basisID, *prepared.PolicyServer)
+	}
 	return s.repo.SaveApproval(ctx, basisType, basisID, prepared.Intent.PolicyDigest, prepared.Signed.Approval, prepared.Signed.Bundle.JWS)
+}
+
+// policyServerApprovals reads the policy server's answer for a waiting
+// intent. Until its approvers approve, the operator cannot approve here.
+func (s *MoneyMovementApprovalService) policyServerApprovals(ctx context.Context, tenantID string, bundle crypto.ApprovalBundle, digest string) (crypto.MoneyMovementApprovalArtifacts, error) {
+	if bundle.RiskAssessmentJWS != "" || bundle.PolicyDecisionJWS != "" {
+		return crypto.MoneyMovementApprovalArtifacts{}, apperror.NewConflict("money movement already has a complete approval bundle")
+	}
+	decision, err := s.policy.Server.IntentDecision(ctx, digest)
+	if err != nil {
+		return crypto.MoneyMovementApprovalArtifacts{}, apperror.NewInternal(fmt.Errorf("read policy server decision: %w", err))
+	}
+	switch decision.State {
+	case PolicyServerApproved:
+	case PolicyServerRejected:
+		return crypto.MoneyMovementApprovalArtifacts{}, apperror.NewConflict("the policy server refused this money movement; reject it").
+			WithDetail("tier", decision.Tier)
+	default:
+		return crypto.MoneyMovementApprovalArtifacts{}, apperror.NewConflict("the policy server's approvers have not approved this money movement yet").
+			WithDetail("tier", decision.Tier)
+	}
+	if decision.IntentDigest != digest {
+		return crypto.MoneyMovementApprovalArtifacts{}, apperror.NewInternal(fmt.Errorf("policy server answered for another intent"))
+	}
+	artifacts, err := s.verifiedPolicyServerArtifacts(tenantID, bundle.PolicyBundleJWS, bundle.IntentJWS, decision)
+	if err != nil {
+		return crypto.MoneyMovementApprovalArtifacts{}, apperror.NewInternal(err)
+	}
+	return artifacts, nil
 }
 
 func (s *MoneyMovementApprovalService) RequireStepUp(ctx context.Context, actionCode string) (id.ID, id.ID, string, error) {

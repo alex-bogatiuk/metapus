@@ -119,6 +119,14 @@ type CryptoProcessorConfig struct {
 	ApprovalPolicyBundleJWS        string
 	ApprovalPolicyBundlesJWS       string
 
+	// Policy server (P001 S7), used by the approval-signer role: mode off,
+	// shadow or enforce, its address and the file with the application's
+	// token. In enforce mode the risk assessment, decision and approval keys
+	// above are the policy server's.
+	PolicyServerMode      string
+	PolicyServerURL       string
+	PolicyServerTokenFile string
+
 	// TenantID is embedded into signing authorizations for Vault scope checks.
 	TenantID string
 
@@ -166,6 +174,7 @@ type CryptoProcessor struct {
 	approvalSigners         crypto.MoneyMovementApprovalSignerProvider
 	approvalSigningMu       sync.Mutex
 	approvalSigningProvider crypto.MoneyMovementApprovalSignerProvider
+	policyServer            cryptoapp.PolicyServerLink
 	resourcePreparers       *FamilyResourcePreparerRegistry
 	feeBudget               *FeeBudgetManager
 	authorizations          *SigningAuthorizationService
@@ -400,7 +409,9 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 		if p.cfg.Ready != nil {
 			p.cfg.Ready(true)
 		}
-		p.runApprovalSigningLoop(ctx)
+		if err := p.runApprovalSigningLoop(ctx); err != nil {
+			return err
+		}
 		return parentCtx.Err()
 	}
 	// Only watched networks are read. Starting or stopping watching restarts

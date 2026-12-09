@@ -77,7 +77,7 @@ func (s *CustodyService) PrepareTransferCustody(ctx context.Context, intent cryp
 			return nil, fmt.Errorf("%w: withdrawal destination must be external", ErrMerchantCustody)
 		}
 		return expected, nil
-	case crypto.SigningPurposeTreasury:
+	case crypto.SigningPurposeTreasury, crypto.SigningPurposeReceiptRefund:
 		if source.MerchantID != nil || (source.Role != "treasury" && (enforced || source.Role != "liquidity_hot")) {
 			return nil, fmt.Errorf("%w: treasury cannot spend merchant principal", ErrMerchantCustody)
 		}

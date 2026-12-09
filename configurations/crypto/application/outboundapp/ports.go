@@ -41,7 +41,18 @@ type TreasuryTask struct {
 	TokenDecimals   int
 	RequiredConfs   int
 	PostedVersion   int
+	// ReceiptRefund marks the return of an unidentified receipt to its sender.
+	ReceiptRefund bool
 }
+
+// SigningPurpose is the purpose the signing plugins see for the task.
+func (t TreasuryTask) SigningPurpose() crypto.SigningPurpose {
+	if t.ReceiptRefund {
+		return crypto.SigningPurposeReceiptRefund
+	}
+	return crypto.SigningPurposeTreasury
+}
+
 type SweepTask struct {
 	RecoveryOnly          bool
 	AttemptID             id.ID

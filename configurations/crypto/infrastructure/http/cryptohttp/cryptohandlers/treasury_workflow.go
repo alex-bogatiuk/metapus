@@ -41,10 +41,11 @@ func NewTreasuryWorkflowHandler(
 	outboundRepo *crypto_worker.OutboundRepo,
 	approvalRepo *money_movement_repo.Repo,
 	approvalSigners crypto.MoneyMovementApprovalSignerProvider,
+	policyServer cryptoapp.PolicyServerLink,
 	stepUpChecker middleware.StepUpChecker,
 	postingEngine cryptoapp.FinancialPostingEngine,
 ) *TreasuryWorkflowHandler {
-	approvals := cryptoapp.NewMoneyMovementApprovalService(approvalRepo, approvalSigners, stepUpChecker)
+	approvals := cryptoapp.NewMoneyMovementApprovalService(approvalRepo, approvalSigners, stepUpChecker, policyServer)
 	requestTx := postgres.NewContextTxManager()
 	holds := cryptoapp.NewOperationalHoldService(requestTx, crypto_repo.NewOperationalHoldRepo())
 	return &TreasuryWorkflowHandler{

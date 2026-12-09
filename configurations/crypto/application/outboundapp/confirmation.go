@@ -264,6 +264,9 @@ func settlementFeeBasis(task SettlementTask) (string, id.ID, crypto.SigningPurpo
 	case SettlementSweep:
 		return _sweepAttemptBasisType, task.LineID, crypto.SigningPurposeSweep, nil
 	case SettlementTreasury:
+		if task.ReceiptRefund {
+			return treasury_withdrawal.DocumentType, task.DocumentID, crypto.SigningPurposeReceiptRefund, nil
+		}
 		return treasury_withdrawal.DocumentType, task.DocumentID, crypto.SigningPurposeTreasury, nil
 	default:
 		return "", id.ID{}, "", fmt.Errorf("unknown outbound settlement kind %q", task.Kind)

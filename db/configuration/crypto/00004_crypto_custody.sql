@@ -1262,7 +1262,7 @@ DECLARE b reg_crypto_treasury_custody_bindings; p reg_crypto_custody_effect_post
 BEGIN
     SELECT * INTO STRICT d FROM doc_treasury_withdrawals WHERE id=target;
     SELECT * INTO STRICT w FROM cat_wallets WHERE id=d.source_wallet_id;
-    SELECT * INTO f FROM reg_crypto_fee_reservations WHERE basis_type='TreasuryWithdrawal' AND basis_id=d.id AND purpose='treasury_withdrawal' AND attempt=1;
+    SELECT * INTO f FROM reg_crypto_fee_reservations WHERE basis_type='TreasuryWithdrawal' AND basis_id=d.id AND purpose IN ('treasury_withdrawal','treasury_receipt_refund') AND attempt=1;
     SELECT * INTO c FROM reg_crypto_chain_settlements WHERE network_id=w.network_id AND tx_hash=d.tx_hash;
     SELECT * INTO b FROM reg_crypto_treasury_custody_bindings WHERE treasury_id=d.id;
     success:=c.status='succeeded';
@@ -1274,7 +1274,7 @@ BEGIN
        OR NOT EXISTS(SELECT 1 FROM cat_tokens WHERE id=d.token_id AND network_id=w.network_id)
        OR d.network_fee<>c.total_fee_minor OR d.network_fee_token_id IS DISTINCT FROM c.native_token_id
        OR NOT EXISTS(SELECT 1 FROM reg_crypto_expected_chain_effects x JOIN reg_crypto_signing_authorizations a ON a.id=x.signing_authorization_id JOIN cat_blockchain_networks n ON n.id=a.network_id
-           WHERE a.basis_type='TreasuryWithdrawal' AND a.basis_id=d.id AND a.purpose='treasury_withdrawal' AND a.signed_envelope IS NOT NULL AND a.approval_bundle_digest<>''
+           WHERE a.basis_type='TreasuryWithdrawal' AND a.basis_id=d.id AND a.purpose IN ('treasury_withdrawal','treasury_receipt_refund') AND a.signed_envelope IS NOT NULL AND a.approval_bundle_digest<>''
              AND x.network_id=w.network_id AND x.token_id=d.token_id AND x.amount=d.amount AND regexp_replace(lower(x.tx_hash),'^0x','')=regexp_replace(lower(d.tx_hash),'^0x','')
              AND x.source_address_key=w.address_key AND x.destination_address_key=CASE WHEN n.chain_family='evm' THEN lower(d.dest_address) ELSE d.dest_address END)
        OR d.status<>(CASE WHEN success THEN 'confirmed' ELSE 'failed' END)
@@ -1335,7 +1335,7 @@ BEGIN
              AND o.destination_address=CASE WHEN n.chain_family='evm' THEN lower(d.dest_address) ELSE d.dest_address END AND o.amount=d.amount
              AND o.block_hash=regexp_replace(lower(c.block_hash),'^0x','') AND o.block_number=c.block_height)
        OR NOT EXISTS(SELECT 1 FROM reg_crypto_expected_chain_effects x JOIN reg_crypto_signing_authorizations a ON a.id=x.signing_authorization_id JOIN cat_blockchain_networks n ON n.id=a.network_id
-           WHERE a.id=b.signing_authorization_id AND a.basis_type='TreasuryWithdrawal' AND a.basis_id=d.id AND a.purpose='treasury_withdrawal'
+           WHERE a.id=b.signing_authorization_id AND a.basis_type='TreasuryWithdrawal' AND a.basis_id=d.id AND a.purpose IN ('treasury_withdrawal','treasury_receipt_refund')
              AND a.signed_envelope IS NOT NULL AND a.approval_bundle_digest<>'' AND x.network_id=w.network_id AND x.token_id=d.token_id AND x.amount=d.amount
              AND regexp_replace(lower(x.tx_hash),'^0x','')=regexp_replace(lower(d.tx_hash),'^0x','') AND x.source_address_key=w.address_key
              AND x.destination_address_key=CASE WHEN n.chain_family='evm' THEN lower(d.dest_address) ELSE d.dest_address END)
@@ -2147,7 +2147,7 @@ BEGIN
     SELECT * INTO b FROM reg_crypto_network_fee_bindings WHERE reservation_id=f.id;
     SELECT * INTO p FROM reg_crypto_network_fee_proofs WHERE id=b.proof_id;
     SELECT * INTO c FROM reg_crypto_chain_settlements WHERE id=b.settlement_id;
-    fee_purpose:=CASE WHEN f.purpose='treasury_withdrawal' THEN 'treasury' ELSE f.purpose END;
+    fee_purpose:=CASE WHEN f.purpose IN ('treasury_withdrawal','treasury_receipt_refund') THEN 'treasury' ELSE f.purpose END;
     IF f.status<>'settled' OR b.reservation_id IS NULL OR p.id IS NULL OR c.id IS NULL OR b.generation<>1 OR b.effect_key<>p.effect_key
        OR f.network_id<>p.network_id OR regexp_replace(lower(f.tx_hash),'^0x','')<>p.tx_hash OR f.native_token_id<>p.native_token_id
        OR f.actual_fee_minor<>p.total_fee_minor OR p.total_fee_minor>f.max_fee_minor
@@ -2316,7 +2316,7 @@ RETURNS TABLE(expected_id UUID,authorization_id UUID,owner_type TEXT,owner_id UU
    COALESCE(a.network_id=x.network_id AND a.chain_family=n.chain_family AND a.network_identifier=n.network_identifier AND x.ordinal=0
     AND (SELECT count(*) FROM reg_crypto_expected_chain_effects other WHERE other.signing_authorization_id=a.id)=1
     AND ((a.purpose='native_funding' AND a.basis_type='CryptoNativeFunding') OR (a.purpose='sweep' AND a.basis_type='CryptoSweepAttempt')
-      OR (a.purpose='withdrawal' AND a.basis_type IN ('WithdrawalRequest','CryptoAMLWithdrawalLine')) OR (a.purpose='treasury_withdrawal' AND a.basis_type='TreasuryWithdrawal'))
+      OR (a.purpose='withdrawal' AND a.basis_type IN ('WithdrawalRequest','CryptoAMLWithdrawalLine')) OR (a.purpose IN ('treasury_withdrawal','treasury_receipt_refund') AND a.basis_type='TreasuryWithdrawal'))
     AND regexp_replace(lower(a.tx_hash),'^0x','')=regexp_replace(lower(x.tx_hash),'^0x','')
     AND x.source_address_key=CASE WHEN n.chain_family='evm' THEN lower(a.source_address) ELSE a.source_address END
     AND x.destination_address_key=CASE WHEN n.chain_family='evm' THEN lower(a.destination_address) ELSE a.destination_address END

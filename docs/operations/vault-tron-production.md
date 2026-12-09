@@ -388,6 +388,58 @@ POST /v1/tron/tenants/<tenant-id>/config/policy-bundle   {"bundle_jws": "<JWS>"}
 Финальность исходного перевода, токен, сумму и адрес отправителя проверяет
 сервер политики.
 
+Приложение подписывает возврат назначением `treasury_receipt_refund` (документ
+казначейства с назначением `receipt_refund`). До этапа 2 плагин такие
+авторизации отклоняет: возвраты включаются вместе с passkey согласующих.
+
+## Связка с сервером политики
+
+Роль `approval-signer` и API говорят с сервером политики (PS) токеном
+приложения. Переменные:
+
+| Переменная | Значение |
+|---|---|
+| `CRYPTO_POLICY_SERVER_MODE` | `off` (по умолчанию), `shadow` или `enforce` |
+| `CRYPTO_POLICY_SERVER_URL` | адрес PS, например `https://ps.<домен>` |
+| `CRYPTO_POLICY_SERVER_TOKEN_FILE` | файл с токеном приложения (`PS_APP_TOKEN_FILE` на стороне PS) |
+
+**`shadow` (этап 1).** Приложение согласует как раньше. После публикации
+решения `approval-signer` отправляет тот же intent в PS и пишет в лог, совпало
+ли решение (`policy server shadow decision agrees`) или нет (`... differs`).
+Отказ PS выплату не останавливает. Раз в минуту `approval-signer` сообщает PS
+адреса вывода мерчантов; PS игнорирует уже известные.
+
+**Миграция адресов (за 5–7 дней до этапа 2).**
+1. Оператор PS открывает окно импорта для тенанта:
+   `POST /v1/operator/address-import` с `{"tenant_id": "...", "hours": 24}`
+   (токен оператора, окно не длиннее 72 ч).
+2. Включите `shadow`: первая же синхронизация загрузит все адреса. В окне они
+   не считаются в лимит заморозки; владельцы со сверенными контактами получат
+   ссылку на подтверждение.
+3. После окна новые адреса снова считаются: больше 3 в сутки на тенант или 2 на
+   мерчанта замораживают добавление, снимают заморозку два согласующих.
+
+Без окна первая синхронизация упрётся в заморозку: в логе
+`policy server address sync failed` с `policy server froze adding withdrawal
+addresses`.
+
+**`enforce` (этап 2).** Включается вместе с бандлом этапа 2:
+- приложение подписывает только intent (срок 120 ч) и отправляет его в PS;
+- уровень 1 — PS сразу возвращает `RiskAssessment`, решение и `RiskApproval`;
+  приложение проверяет их ключами PS и переводит заявку в `approved`;
+- уровни 2 и 3 — заявка ждёт в `pending_approval`, согласующие одобряют на
+  `approve.<домен>`. Кнопка «Одобрить» в приложении после этого забирает
+  артефакты PS и проводит бизнес-одобрение; до одобрения в PS она отвечает
+  409. Собственный ключ одобрения администратора приложение не использует;
+- отказ PS — ошибка задания подписи, заявка уходит на ручной разбор.
+
+В режиме `enforce` переменные `CRYPTO_RISK_ASSESSMENT_SIGNING_PUBLIC_KEY`,
+`CRYPTO_POLICY_DECISION_SIGNING_PUBLIC_KEY`,
+`CRYPTO_ADMIN_APPROVAL_SIGNING_PUBLIC_KEY` и
+`CRYPTO_RISK_APPROVAL_SIGNING_PUBLIC_KEY` у API, `approval-signer` и worker —
+публичные ключи PS из бандла этапа 2. API и `approval-signer` читают из Vault
+только ключ intent.
+
 ## Сроки жизни артефактов
 
 Плагин отклоняет артефакт, выпущенный позже чем через 30 с от его часов или
@@ -411,7 +463,7 @@ custody там не включён. Mainnet для TRON — `tron_mainnet`.
 | Процесс | `CRYPTO_WORKER_ROLE` | Proxy и политика | Что может |
 |---|---|---|---|
 | API (`metapus-app`) | — | `proxy-api.hcl`, `api-policy.hcl.template` | ключи согласований (на этапе 2 — только intent), запись секретов вебхуков |
-| подписант согласований (`metapus-approval-signer`) | `approval-signer` | тот же Proxy API | подписывает intent и артефакты согласования; без `tx/sign` |
+| подписант согласований (`metapus-approval-signer`) | `approval-signer` | тот же Proxy API | подписывает intent и (до этапа 2) артефакты согласования, отправляет intent и адреса вывода в PS; без `tx/sign` |
 | worker (`metapus-worker`) | `processing` (по умолчанию) | `proxy-test.hcl`, `worker-policy.hcl.template` | ключ авторизации, `tx/sign`, readiness, чтение секретов вебхуков; без ключей согласований и `wallets/derive` |
 | пул кошельков (`metapus-wallet-pool`) | `wallet-pool` | `proxy-aml-control.hcl`, `aml-control-policy.hcl.template` | `wallets/derive` и custody; без Transit и `tx/sign` |
 

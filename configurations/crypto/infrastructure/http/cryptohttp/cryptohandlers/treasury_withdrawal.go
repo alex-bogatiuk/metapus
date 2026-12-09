@@ -52,6 +52,7 @@ func NewTreasuryWithdrawalHandler(
 	settingsRepo settings.Repository,
 	approvalRepo *money_movement_repo.Repo,
 	approvalSigners crypto.MoneyMovementApprovalSignerProvider,
+	policyServer cryptoapp.PolicyServerLink,
 	stepUpChecker middleware.StepUpChecker,
 	postingEngine *posting.Engine,
 	stepUpGuard ...func(actionCode string) gin.HandlerFunc,
@@ -83,7 +84,7 @@ func NewTreasuryWithdrawalHandler(
 	if len(stepUpGuard) > 0 {
 		h.stepUpGuard = stepUpGuard[0]
 	}
-	h.workflowHandler = NewTreasuryWorkflowHandler(base, service, crypto_worker.NewOutboundRepo(), approvalRepo, approvalSigners, stepUpChecker, postingEngine)
+	h.workflowHandler = NewTreasuryWorkflowHandler(base, service, crypto_worker.NewOutboundRepo(), approvalRepo, approvalSigners, policyServer, stepUpChecker, postingEngine)
 	if relatedDocFinder != nil {
 		h.relatedDocsHandler = handlers.NewRelatedDocumentsHandler(relatedDocFinder, treasury_withdrawal.DocumentType)
 	}

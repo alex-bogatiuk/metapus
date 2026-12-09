@@ -32,6 +32,11 @@ type TransitProviderConfig struct {
 	Mount           string
 	PolicyPublicKey ed25519.PublicKey
 	PolicyJWS       map[string]string
+	// PolicyServerKeys switches the provider to stage 2 (P001 S7): it signs
+	// only intents, and the risk assessment, decision and approval keys
+	// it verifies with are the policy server's. The application's own
+	// approval keys are then neither read nor used.
+	PolicyServerKeys *crypto.ApprovalPublicKeys
 }
 
 // TransitProvider owns no private key material. It resolves immutable public
@@ -40,6 +45,7 @@ type TransitProviderConfig struct {
 type TransitProvider struct {
 	client     *vaultclient.Client
 	mount      string
+	psKeys     *crypto.ApprovalPublicKeys
 	policies   map[string]crypto.SignedApprovalPolicy
 	publicKeys map[string]crypto.ApprovalPublicKeys
 	keyRefs    map[string]map[crypto.ApprovalSigningRole]transitKeyRef
@@ -71,6 +77,7 @@ func NewTransitProvider(ctx context.Context, cfg TransitProviderConfig) (*Transi
 	p := &TransitProvider{
 		client:     cfg.Client,
 		mount:      mount,
+		psKeys:     cfg.PolicyServerKeys,
 		policies:   make(map[string]crypto.SignedApprovalPolicy, len(cfg.PolicyJWS)),
 		publicKeys: make(map[string]crypto.ApprovalPublicKeys, len(cfg.PolicyJWS)),
 		keyRefs:    make(map[string]map[crypto.ApprovalSigningRole]transitKeyRef, len(cfg.PolicyJWS)),
@@ -152,8 +159,12 @@ func (p *TransitProvider) SignApprovalJWS(ctx context.Context, tenantID string, 
 }
 
 func (p *TransitProvider) loadTenantKeys(ctx context.Context, tenantID string, policyPublicKey ed25519.PublicKey) (map[crypto.ApprovalSigningRole]transitKeyRef, crypto.ApprovalPublicKeys, error) {
-	refs := make(map[crypto.ApprovalSigningRole]transitKeyRef, len(approvalRoles))
-	for _, role := range approvalRoles {
+	roles := approvalRoles
+	if p.psKeys != nil {
+		roles = []crypto.ApprovalSigningRole{crypto.ApprovalSigningRoleIntent}
+	}
+	refs := make(map[crypto.ApprovalSigningRole]transitKeyRef, len(roles))
+	for _, role := range roles {
 		name, err := transitApprovalKeyName(tenantID, role)
 		if err != nil {
 			return nil, crypto.ApprovalPublicKeys{}, err
@@ -171,6 +182,12 @@ func (p *TransitProvider) loadTenantKeys(ctx context.Context, tenantID string, p
 		DecisionPublicKey:      refs[crypto.ApprovalSigningRolePolicyDecision].publicKey,
 		AdminApprovalPublicKey: refs[crypto.ApprovalSigningRoleAdminApproval].publicKey,
 		RiskApprovalPublicKey:  refs[crypto.ApprovalSigningRoleRiskApproval].publicKey,
+	}
+	if p.psKeys != nil {
+		keys.RiskPublicKey = p.psKeys.RiskPublicKey
+		keys.DecisionPublicKey = p.psKeys.DecisionPublicKey
+		keys.AdminApprovalPublicKey = p.psKeys.AdminApprovalPublicKey
+		keys.RiskApprovalPublicKey = p.psKeys.RiskApprovalPublicKey
 	}
 	if err := crypto.ValidateApprovalPublicKeys(keys); err != nil {
 		return nil, crypto.ApprovalPublicKeys{}, err

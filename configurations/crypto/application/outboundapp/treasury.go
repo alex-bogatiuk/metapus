@@ -76,7 +76,7 @@ func NewTreasuryExecutor(
 func (e *TreasuryExecutor) Execute(ctx context.Context, task TreasuryTask) (err error) {
 	if e.observer != nil {
 		var finish func(error)
-		ctx, finish = e.observer.Start(ctx, "crypto.treasury.execute", task.NetworkID, crypto.SigningPurposeTreasury)
+		ctx, finish = e.observer.Start(ctx, "crypto.treasury.execute", task.NetworkID, task.SigningPurpose())
 		defer func() { finish(err) }()
 	}
 	if e.treasuryRepo != nil {
@@ -99,7 +99,7 @@ func (e *TreasuryExecutor) Execute(ctx context.Context, task TreasuryTask) (err 
 			return HoldExecution(driverErr)
 		}
 		if observedSavedOutflow(ctx, driver, auth) {
-			fee, found, err := e.feeBudget.Get(ctx, treasury_withdrawal.DocumentType, task.WithdrawalID, crypto.SigningPurposeTreasury, auth.Authorization.Attempt)
+			fee, found, err := e.feeBudget.Get(ctx, treasury_withdrawal.DocumentType, task.WithdrawalID, task.SigningPurpose(), auth.Authorization.Attempt)
 			if err != nil {
 				return HoldExecution(err)
 			}
@@ -146,7 +146,7 @@ func (e *TreasuryExecutor) Execute(ctx context.Context, task TreasuryTask) (err 
 	}
 	network := driver.Network()
 	intent := crypto.TransferIntent{
-		BasisType: treasury_withdrawal.DocumentType, Purpose: crypto.SigningPurposeTreasury,
+		BasisType: treasury_withdrawal.DocumentType, Purpose: task.SigningPurpose(),
 		BasisID: task.WithdrawalID, Attempt: 1, Network: network,
 		Asset:          crypto.AssetRef{TokenID: task.TokenID, Standard: task.TokenStandard, ContractAddress: task.ContractAddress, Decimals: task.TokenDecimals},
 		SourceWalletID: hotWallet.ID, SourceAddress: hotWallet.Address,
@@ -384,7 +384,7 @@ func (e *TreasuryExecutor) loadAndVerifyApprovalBundle(ctx context.Context, task
 	if err != nil {
 		return crypto.ApprovalBundle{}, "", err
 	}
-	if verified.Intent.Purpose != crypto.SigningPurposeTreasury ||
+	if verified.Intent.Purpose != task.SigningPurpose() ||
 		verified.Intent.BasisType != treasury_withdrawal.DocumentType ||
 		verified.Intent.BasisID != task.WithdrawalID ||
 		verified.Intent.TenantID != e.tenantID ||

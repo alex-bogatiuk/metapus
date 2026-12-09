@@ -90,7 +90,7 @@ func loadFeeSettlementReplay(ctx context.Context, tx pgx.Tx, f crypto.FeeReserva
 
 func validateFeeSettlementMovements(ctx context.Context, tx pgx.Tx, f crypto.FeeReservation, amount types.RawAmount, period time.Time) error {
 	purpose := string(f.Purpose)
-	if f.Purpose == crypto.SigningPurposeTreasury {
+	if f.Purpose.IsTreasury() {
 		purpose = "treasury"
 	}
 	var matches bool

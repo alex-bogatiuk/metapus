@@ -53,6 +53,8 @@ type Config struct {
 
 	// MoneyMovementApprovalSigners signs and verifies configurable withdrawal approval artifacts.
 	MoneyMovementApprovalSigners crypto.MoneyMovementApprovalSignerProvider
+	// PolicyServer decides who approves money movements at stage 2 (P001).
+	PolicyServer cryptoapp.PolicyServerLink
 
 	// PortalDashboardRepo provides portal dashboard queries (scope-filtered).
 	// If set, the /portal/v1/ routes are registered.

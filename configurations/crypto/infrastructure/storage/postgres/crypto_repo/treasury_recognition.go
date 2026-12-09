@@ -60,7 +60,7 @@ func (*TreasuryCustodyRepo) Prepare(ctx context.Context, b crypto.TreasuryAccoun
 	if !platformBasis {
 		return false, crypto.ErrVerificationMismatch
 	}
-	if _, err := q.Exec(ctx, `SELECT fn_crypto_aml_lock_resource_scopes(id) FROM reg_crypto_fee_reservations WHERE basis_type='TreasuryWithdrawal' AND basis_id=$1 AND purpose='treasury_withdrawal' AND attempt=1`, b.DocumentID); err != nil {
+	if _, err := q.Exec(ctx, `SELECT fn_crypto_aml_lock_resource_scopes(id) FROM reg_crypto_fee_reservations WHERE basis_type='TreasuryWithdrawal' AND basis_id=$1 AND purpose IN ('treasury_withdrawal','treasury_receipt_refund') AND attempt=1`, b.DocumentID); err != nil {
 		return false, err
 	}
 	if err := NewCustodyRecognitionRepo().LockWallet(ctx, b.SourceWalletID, b.TokenID); err != nil {
@@ -99,7 +99,7 @@ func (*TreasuryCustodyRepo) Prepare(ctx context.Context, b crypto.TreasuryAccoun
 		}
 		return false, nil
 	}
-	if _, err := q.Exec(ctx, `SELECT id FROM reg_crypto_fee_reservations WHERE basis_type='TreasuryWithdrawal' AND basis_id=$1 AND purpose='treasury_withdrawal' AND attempt=1 FOR UPDATE`, b.DocumentID); err != nil {
+	if _, err := q.Exec(ctx, `SELECT id FROM reg_crypto_fee_reservations WHERE basis_type='TreasuryWithdrawal' AND basis_id=$1 AND purpose IN ('treasury_withdrawal','treasury_receipt_refund') AND attempt=1 FOR UPDATE`, b.DocumentID); err != nil {
 		return false, err
 	}
 	if _, err := q.Exec(ctx, `SELECT id FROM reg_crypto_balance_reservations WHERE document_id=$1 ORDER BY id FOR UPDATE`, b.DocumentID); err != nil {

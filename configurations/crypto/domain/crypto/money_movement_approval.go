@@ -194,8 +194,21 @@ type MoneyMovementApproval struct {
 	PolicyDecisionDigest string            `json:"policy_decision_digest"`
 	RiskAssessmentDigest string            `json:"risk_assessment_digest,omitempty"`
 	StepUpProofDigest    string            `json:"step_up_proof_digest,omitempty"`
-	ApprovedAt           time.Time         `json:"approved_at"`
-	ExpiresAt            time.Time         `json:"expires_at"`
+	// ApproverID and Assertion carry an approver's passkey signature in an
+	// approval the policy server issues at stage 2 (P001 I2). The signing
+	// plugins verify the assertion; the application only stores it.
+	ApproverID string             `json:"approver_id,omitempty"`
+	Assertion  *ApprovalAssertion `json:"assertion,omitempty"`
+	ApprovedAt time.Time          `json:"approved_at"`
+	ExpiresAt  time.Time          `json:"expires_at"`
+}
+
+// ApprovalAssertion is a WebAuthn assertion over an approval challenge.
+type ApprovalAssertion struct {
+	CredentialID      string `json:"credential_id"`
+	AuthenticatorData string `json:"authenticator_data"`
+	ClientDataJSON    string `json:"client_data_json"`
+	Signature         string `json:"signature"`
 }
 
 type ApprovalBundleApproval struct {
@@ -401,7 +414,7 @@ func validateIntent(intent MoneyMovementIntent, policy ApprovalPolicyBundle, pol
 	if intent.DestinationAddress == "" || intent.NetworkCode == "" || intent.TokenStandard == "" {
 		return fmt.Errorf("money movement intent is missing transaction fields")
 	}
-	if intent.Purpose == SigningPurposeTreasury && (intent.SourceAddress == "" || intent.SourceVaultKeyID == "") {
+	if intent.Purpose.IsTreasury() && (intent.SourceAddress == "" || intent.SourceVaultKeyID == "") {
 		return fmt.Errorf("treasury intent requires source wallet binding")
 	}
 	return nil
@@ -491,8 +504,9 @@ func verifyApprovals(items []ApprovalBundleApproval, keys ApprovalPublicKeys, de
 		if approval.ExpiresAt.IsZero() || !now.Before(approval.ExpiresAt) {
 			return nil, fmt.Errorf("%w: %s approval", ErrApprovalArtifactExpired, item.PrincipalType)
 		}
-		if approval.PrincipalType == ApprovalPrincipalAdmin && approval.StepUpProofDigest == "" {
-			return nil, fmt.Errorf("admin approval requires step_up_proof_digest")
+		if approval.PrincipalType == ApprovalPrincipalAdmin && approval.StepUpProofDigest == "" &&
+			(approval.ApproverID == "" || approval.Assertion == nil) {
+			return nil, fmt.Errorf("admin approval requires step_up_proof_digest or an approver's passkey assertion")
 		}
 		if approval.PrincipalType == ApprovalPrincipalRisk && approval.RiskAssessmentDigest != riskDigest {
 			return nil, fmt.Errorf("risk approval risk_assessment_digest does not match risk assessment")

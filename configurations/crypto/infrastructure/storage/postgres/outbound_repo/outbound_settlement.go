@@ -172,10 +172,10 @@ func (r *OutboundRepo) claimTreasurySettlements(ctx context.Context, workerID st
 			    settlement_claimed_at=NOW(),settlement_lease_expires_at=NOW()+($3*interval '1 second'),
 			    settlement_error='',updated_at=NOW()
 			FROM picked p WHERE tw.id=p.id
-			RETURNING tw.id,tw.token_id,tw.source_wallet_id,tw.tx_hash,tw.amount,tw.posted_version
+			RETURNING tw.id,tw.token_id,tw.source_wallet_id,tw.tx_hash,tw.amount,tw.posted_version,tw.purpose
 		)
 		SELECT c.id,t.network_id,c.token_id,c.source_wallet_id,c.tx_hash,c.amount,
-		       COALESCE(n.confirmations_needed,1),c.posted_version
+		       COALESCE(n.confirmations_needed,1),c.posted_version,c.purpose='receipt_refund'
 		FROM claimed c
 		JOIN cat_tokens t ON t.id=c.token_id
 		JOIN cat_blockchain_networks n ON n.id=t.network_id
@@ -194,7 +194,7 @@ func (r *OutboundRepo) claimTreasurySettlements(ctx context.Context, workerID st
 		var task outboundSettlementTask
 		task.Kind = settlementTreasury
 		if err := rows.Scan(&task.DocumentID, &task.NetworkID, &task.OperationTokenID,
-			&task.SourceWalletID, &task.TxHash, &task.Amount, &task.RequiredConfs, &task.PostedVersion); err != nil {
+			&task.SourceWalletID, &task.TxHash, &task.Amount, &task.RequiredConfs, &task.PostedVersion, &task.ReceiptRefund); err != nil {
 			return nil, err
 		}
 		result = append(result, task)

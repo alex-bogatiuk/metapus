@@ -17,6 +17,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/treasury_withdrawal"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/withdrawal_request"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/crypto/approval_signer"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/crypto/policyserver"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/money_movement_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/vaultclient"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
@@ -26,20 +27,69 @@ import (
 
 const _approvalSigningPoll = 3 * time.Second
 const _approvalSigningLease = 5 * time.Minute
+const _policyServerAddressPoll = time.Minute
 
-func (p *CryptoProcessor) runApprovalSigningLoop(ctx context.Context) {
+func (p *CryptoProcessor) runApprovalSigningLoop(ctx context.Context) error {
+	link, err := policyServerLinkFromConfig(p.cfg)
+	if err != nil {
+		return err
+	}
+	p.policyServer = link
+	var addressSync *cryptoapp.PolicyServerAddressSync
+	if link.Active() {
+		addressSync, err = cryptoapp.NewPolicyServerAddressSync(p.approvalRepo, link.Server, p.cfg.TenantID)
+		if err != nil {
+			return err
+		}
+	}
 	ticker := time.NewTicker(_approvalSigningPoll)
 	defer ticker.Stop()
+	var lastAddressSync time.Time
 	for {
 		if err := p.processApprovalSigningJobs(ctx); err != nil && ctx.Err() == nil {
 			p.log.Errorw("approval signing jobs failed", "error", err)
 		}
+		if addressSync != nil && time.Since(lastAddressSync) >= _policyServerAddressPoll {
+			lastAddressSync = time.Now()
+			p.syncPolicyServerAddresses(ctx, addressSync)
+		}
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-ticker.C:
 		}
 	}
+}
+
+// syncPolicyServerAddresses reports new withdrawal addresses; their owners
+// confirm them on the policy server. A freeze is a security event there.
+func (p *CryptoProcessor) syncPolicyServerAddresses(ctx context.Context, sync *cryptoapp.PolicyServerAddressSync) {
+	var sent int
+	err := (contextTxManager{}).RunInTransaction(ctx, func(txCtx context.Context) error {
+		var syncErr error
+		sent, syncErr = sync.Sync(txCtx)
+		return syncErr
+	})
+	switch {
+	case err != nil && ctx.Err() == nil:
+		p.log.Errorw("policy server address sync failed", "sent", sent, "error", err)
+	case sent > 0:
+		p.log.Infow("withdrawal addresses reported to the policy server", "count", sent)
+	}
+}
+
+// policyServerLinkFromConfig builds the policy server client for the
+// approval-signer role.
+func policyServerLinkFromConfig(cfg CryptoProcessorConfig) (cryptoapp.PolicyServerLink, error) {
+	mode, err := cryptoapp.ParsePolicyServerMode(cfg.PolicyServerMode)
+	if err != nil || mode == cryptoapp.PolicyServerOff {
+		return cryptoapp.PolicyServerLink{Mode: cryptoapp.PolicyServerOff}, err
+	}
+	client, err := policyserver.New(policyserver.Config{URL: cfg.PolicyServerURL, TokenFile: cfg.PolicyServerTokenFile})
+	if err != nil {
+		return cryptoapp.PolicyServerLink{}, err
+	}
+	return cryptoapp.PolicyServerLink{Mode: mode, Server: client}, nil
 }
 
 func (p *CryptoProcessor) processApprovalSigningJobs(ctx context.Context) error {
@@ -125,12 +175,13 @@ func (p *CryptoProcessor) processApprovalSigningJob(ctx context.Context, job mon
 	if err != nil {
 		return err
 	}
-	approvals := cryptoapp.NewMoneyMovementApprovalService(p.approvalRepo, provider, nil)
-	artifacts, err := approvals.BuildArtifacts(ctx, intent)
+	approvals := cryptoapp.NewMoneyMovementApprovalService(p.approvalRepo, provider, nil, p.policyServer)
+	artifacts, err := approvals.PrepareSigning(ctx, intent)
 	if err != nil {
 		return err
 	}
-	return (contextTxManager{}).RunInTransaction(ctx, func(txCtx context.Context) error {
+	published := false
+	err = (contextTxManager{}).RunInTransaction(ctx, func(txCtx context.Context) error {
 		if err := p.approvalRepo.LockSigningJob(txCtx, job.ID, p.workerID); err != nil {
 			return err
 		}
@@ -164,8 +215,41 @@ func (p *CryptoProcessor) processApprovalSigningJob(ctx context.Context, job mon
 		if err := p.approvalRepo.PublishSigningBasis(txCtx, job.BasisType, job.BasisID, nextStatus); err != nil {
 			return err
 		}
-		return p.approvalRepo.CompleteSigningJob(txCtx, job.ID, p.workerID, false)
+		if err := p.approvalRepo.CompleteSigningJob(txCtx, job.ID, p.workerID, false); err != nil {
+			return err
+		}
+		published = true
+		return nil
 	})
+	if err == nil && published {
+		p.observePolicyServerInShadow(ctx, approvals, artifacts)
+	}
+	return err
+}
+
+// observePolicyServerInShadow sends the published intent to the policy
+// server and logs where its decision differs from the application's: who
+// approves is the question stage 2 hands over (P001 S6, S7).
+func (p *CryptoProcessor) observePolicyServerInShadow(ctx context.Context, approvals *cryptoapp.MoneyMovementApprovalService, artifacts crypto.MoneyMovementApprovalArtifacts) {
+	decision, observed, err := approvals.ObserveInShadow(ctx, artifacts)
+	if err != nil {
+		p.log.Warnw("policy server shadow submission failed", "intent_digest", artifacts.IntentDigest, "error", err)
+		return
+	}
+	if !observed {
+		return
+	}
+	applicationNeedsPeople := approvals.RequiresAdmin(artifacts)
+	policyServerNeedsPeople := decision.State != cryptoapp.PolicyServerApproved
+	fields := []any{"intent_digest", artifacts.IntentDigest, "basis_type", artifacts.Intent.BasisType,
+		"basis_id", artifacts.Intent.BasisID, "purpose", artifacts.Intent.Purpose,
+		"policy_server_state", decision.State, "policy_server_tier", decision.Tier, "policy_server_reasons", decision.Reasons,
+		"application_requires_admin", applicationNeedsPeople}
+	if applicationNeedsPeople != policyServerNeedsPeople {
+		p.log.Warnw("policy server shadow decision differs from the application's", fields...)
+		return
+	}
+	p.log.Infow("policy server shadow decision agrees", fields...)
 }
 
 func (p *CryptoProcessor) resolveApprovalSigningProvider(ctx context.Context) (crypto.MoneyMovementApprovalSignerProvider, error) {
@@ -196,9 +280,19 @@ func (p *CryptoProcessor) resolveApprovalSigningProvider(ctx context.Context) (c
 	if err != nil {
 		return nil, err
 	}
-	provider, err := approval_signer.NewTransitProvider(ctx, approval_signer.TransitProviderConfig{
+	providerCfg := approval_signer.TransitProviderConfig{
 		Client: client, Mount: p.cfg.TransitMount, PolicyPublicKey: key, PolicyJWS: policies,
-	})
+	}
+	if p.policyServer.Mode == cryptoapp.PolicyServerEnforce {
+		// Stage 2: the configured risk, decision and approval keys are the
+		// policy server's; the application signs only intents.
+		keys, err := approvalPublicKeysFromConfig(p.cfg)
+		if err != nil {
+			return nil, err
+		}
+		providerCfg.PolicyServerKeys = &keys
+	}
+	provider, err := approval_signer.NewTransitProvider(ctx, providerCfg)
 	if err != nil {
 		return nil, err
 	}

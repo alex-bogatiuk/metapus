@@ -102,7 +102,7 @@ func TestConcurrentWithdrawalApprovalsCreateOneFrozenTransition(t *testing.T) {
 
 	provider := newIntegrationApprovalProvider(t, tenantID)
 	movementRepo := money_movement_repo.New()
-	approvalService := cryptoapp.NewMoneyMovementApprovalService(movementRepo, provider, allowIntegrationStepUp{})
+	approvalService := cryptoapp.NewMoneyMovementApprovalService(movementRepo, provider, allowIntegrationStepUp{}, cryptoapp.PolicyServerLink{})
 	intent, err := movementRepo.BuildWithdrawalIntent(ctx, tenantID, requestID)
 	require.NoError(t, err)
 	artifacts, err := approvalService.BuildArtifacts(ctx, intent)

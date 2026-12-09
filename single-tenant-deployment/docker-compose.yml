@@ -207,6 +207,10 @@ services:
       CRYPTO_TRANSIT_MOUNT: ${CRYPTO_TRANSIT_MOUNT:-transit}
       CRYPTO_APPROVAL_POLICY_PUBLIC_KEY: ${CRYPTO_APPROVAL_POLICY_PUBLIC_KEY:-}
       CRYPTO_APPROVAL_POLICY_BUNDLE_JWS: ${CRYPTO_APPROVAL_POLICY_BUNDLE_JWS:-}
+      # Policy server (P001 S7): off, shadow or enforce; see docs/operations/vault-tron-production.md.
+      CRYPTO_POLICY_SERVER_MODE: ${CRYPTO_POLICY_SERVER_MODE:-off}
+      CRYPTO_POLICY_SERVER_URL: ${CRYPTO_POLICY_SERVER_URL:-}
+      CRYPTO_POLICY_SERVER_TOKEN_FILE: ${CRYPTO_POLICY_SERVER_TOKEN_FILE:-}
     ports:
       - "${APP_PORT:-8080}:8080"
     networks:
@@ -269,6 +273,10 @@ services:
       CRYPTO_WORKER_ROLE: approval-signer
       VAULT_ADDR: ${VAULT_API_ADDR:-http://vault-proxy:8100}
       CRYPTO_APPROVAL_POLICY_BUNDLE_JWS: ${CRYPTO_APPROVAL_POLICY_BUNDLE_JWS:-}
+      # Policy server (P001 S7): off, shadow or enforce; see docs/operations/vault-tron-production.md.
+      CRYPTO_POLICY_SERVER_MODE: ${CRYPTO_POLICY_SERVER_MODE:-off}
+      CRYPTO_POLICY_SERVER_URL: ${CRYPTO_POLICY_SERVER_URL:-}
+      CRYPTO_POLICY_SERVER_TOKEN_FILE: ${CRYPTO_POLICY_SERVER_TOKEN_FILE:-}
     networks: !override
       - metapus-net
       - vault-api

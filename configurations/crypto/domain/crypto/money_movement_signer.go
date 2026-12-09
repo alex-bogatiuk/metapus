@@ -24,6 +24,54 @@ type MoneyMovementApprovalArtifacts struct {
 	MatchedRuleIDs       []string
 }
 
+// SignedMoneyMovementIntent is an intent signed by the API together with
+// the approval policy it is bound to.
+type SignedMoneyMovementIntent struct {
+	Intent    MoneyMovementIntent
+	JWS       string
+	Digest    string
+	PolicyJWS string
+}
+
+// MaxPolicyServerIntentTTL is the longest intent the plugins accept (P001
+// I2): people approve within it at stage 2.
+const MaxPolicyServerIntentTTL = 120 * time.Hour
+
+// PendingApprovalArtifacts is a signed intent waiting for the policy
+// server's people: no risk assessment or decision yet, so nothing a plugin
+// would accept.
+func PendingApprovalArtifacts(signed SignedMoneyMovementIntent) MoneyMovementApprovalArtifacts {
+	return MoneyMovementApprovalArtifacts{
+		Bundle:             ApprovalBundle{PolicyBundleJWS: signed.PolicyJWS, IntentJWS: signed.JWS},
+		Intent:             signed.Intent,
+		IntentDigest:       signed.Digest,
+		PolicyDecision:     ApprovalPolicyDecision{ExpiresAt: signed.Intent.ExpiresAt},
+		RequiredPrincipals: []ApprovalPrincipal{ApprovalPrincipalAdmin},
+	}
+}
+
+// VerifiedApprovalArtifacts checks a complete bundle the policy server
+// returned against the keys the plugins trust and turns it into what the
+// application stores.
+func VerifiedApprovalArtifacts(bundle ApprovalBundle, keys ApprovalPublicKeys, now time.Time) (MoneyMovementApprovalArtifacts, error) {
+	verified, err := VerifyApprovalBundle(bundle, keys, now)
+	if err != nil {
+		return MoneyMovementApprovalArtifacts{}, err
+	}
+	return MoneyMovementApprovalArtifacts{
+		Bundle:               bundle,
+		Intent:               verified.Intent,
+		IntentDigest:         verified.IntentDigest,
+		RiskAssessment:       verified.RiskAssessment,
+		RiskDigest:           verified.RiskAssessmentDigest,
+		PolicyDecision:       verified.Decision,
+		PolicyDecisionDigest: verified.PolicyDecisionDigest,
+		Approvals:            verified.Approvals,
+		RequiredPrincipals:   verified.Decision.RequiredPrincipals,
+		MatchedRuleIDs:       verified.Decision.MatchedRuleIDs,
+	}, nil
+}
+
 type MoneyMovementSignedApproval struct {
 	Approval MoneyMovementApproval
 	Bundle   ApprovalBundleApproval
@@ -167,18 +215,25 @@ func DefaultMoneyMovementApprovalPolicy(tenantID string, now time.Time) Approval
 	}
 }
 
-func (s *MoneyMovementApprovalSigner) BuildArtifacts(ctx context.Context, intent MoneyMovementIntent, adminPrincipalID *id.ID, stepUpProofDigest string) (MoneyMovementApprovalArtifacts, error) {
-	var out MoneyMovementApprovalArtifacts
+// SignIntent binds the intent to the active approval policy and signs it
+// with the API's intent key. At stage 2 this is the only signature the
+// application makes; ttl is the intent's lifetime (DefaultApprovalTTL when
+// zero, at most MaxPolicyServerIntentTTL).
+func (s *MoneyMovementApprovalSigner) SignIntent(ctx context.Context, intent MoneyMovementIntent, ttl time.Duration) (SignedMoneyMovementIntent, error) {
+	var out SignedMoneyMovementIntent
 	now := s.now()
 	policy := s.signedPolicy.Policy
 	if err := policy.Validate(now); err != nil {
 		return out, err
 	}
-	policyJWS := s.signedPolicy.JWS
-	policyDigest := s.signedPolicy.Digest
-
 	if err := intent.ValidateSources(); err != nil {
 		return out, err
+	}
+	if ttl <= 0 {
+		ttl = DefaultApprovalTTL
+	}
+	if ttl > MaxPolicyServerIntentTTL {
+		return out, fmt.Errorf("intent lifetime %s exceeds %s", ttl, MaxPolicyServerIntentTTL)
 	}
 	if intent.IntentID == "" {
 		intent.IntentID = id.New().String()
@@ -189,24 +244,38 @@ func (s *MoneyMovementApprovalSigner) BuildArtifacts(ctx context.Context, intent
 		return out, fmt.Errorf("intent policy_version %s does not match active policy %s", intent.PolicyVersion, policy.PolicyVersion)
 	}
 	if intent.PolicyDigest == "" {
-		intent.PolicyDigest = policyDigest
-	} else if intent.PolicyDigest != policyDigest {
+		intent.PolicyDigest = s.signedPolicy.Digest
+	} else if intent.PolicyDigest != s.signedPolicy.Digest {
 		return out, fmt.Errorf("intent policy_digest does not match active policy")
 	}
 	if intent.IssuedAt.IsZero() {
 		intent.IssuedAt = now
 	}
 	if intent.ExpiresAt.IsZero() {
-		intent.ExpiresAt = now.Add(DefaultApprovalTTL)
+		intent.ExpiresAt = now.Add(ttl)
 	}
-	intentJWS, err := s.jwsSigner.SignApprovalJWS(ctx, intent.TenantID, ApprovalSigningRoleIntent, intent)
+	jws, err := s.jwsSigner.SignApprovalJWS(ctx, intent.TenantID, ApprovalSigningRoleIntent, intent)
 	if err != nil {
 		return out, fmt.Errorf("sign money movement intent: %w", err)
 	}
-	intentDigest, err := JWSPayloadDigest(intentJWS)
+	digest, err := JWSPayloadDigest(jws)
 	if err != nil {
 		return out, err
 	}
+	return SignedMoneyMovementIntent{Intent: intent, JWS: jws, Digest: digest, PolicyJWS: s.signedPolicy.JWS}, nil
+}
+
+func (s *MoneyMovementApprovalSigner) BuildArtifacts(ctx context.Context, intent MoneyMovementIntent, adminPrincipalID *id.ID, stepUpProofDigest string) (MoneyMovementApprovalArtifacts, error) {
+	var out MoneyMovementApprovalArtifacts
+	signed, err := s.SignIntent(ctx, intent, DefaultApprovalTTL)
+	if err != nil {
+		return out, err
+	}
+	now := s.now()
+	policy := s.signedPolicy.Policy
+	policyJWS := s.signedPolicy.JWS
+	policyDigest := s.signedPolicy.Digest
+	intent, intentJWS, intentDigest := signed.Intent, signed.JWS, signed.Digest
 
 	risk := s.assessRisk(intent, intentDigest, now)
 	riskJWS, err := s.jwsSigner.SignApprovalJWS(ctx, intent.TenantID, ApprovalSigningRoleRiskAssessment, risk)

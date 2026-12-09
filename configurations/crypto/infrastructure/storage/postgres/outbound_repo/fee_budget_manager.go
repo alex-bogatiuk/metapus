@@ -579,7 +579,7 @@ func (m *FeeBudgetManager) settle(
 			}
 		}
 		purpose := string(reservation.Purpose)
-		if reservation.Purpose == crypto.SigningPurposeTreasury {
+		if reservation.Purpose.IsTreasury() {
 			purpose = "treasury"
 		}
 		if recordMovements && actual.IsPositive() {

@@ -17,6 +17,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/crypto/approval_signer"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/crypto/cryptoprofiles"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/crypto/cryptoregisters"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/crypto/policyserver"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/crypto/webhooksecret"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/http/cryptohttp"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/crypto_catalog_repo"
@@ -49,6 +50,13 @@ type serverSettings struct {
 	WebhookSecretKVMount string
 	ApprovalPolicyKey    ed25519.PublicKey
 	ApprovalPolicyJWS    map[string]string
+
+	// Policy server (P001 S7). In enforce mode PolicyServerKeys are its
+	// risk assessment, decision and approval keys.
+	PolicyServerMode      cryptoapp.PolicyServerMode
+	PolicyServerURL       string
+	PolicyServerTokenFile string
+	PolicyServerKeys      *domaincrypto.ApprovalPublicKeys
 }
 
 // loadServerSettings reads and validates every server setting of the
@@ -67,6 +75,7 @@ func loadServerSettings() (serverSettings, error) {
 		ApprovalPolicyKey:    loadApprovalPolicyKey(env, "CRYPTO_APPROVAL_POLICY_PUBLIC_KEY"),
 		ApprovalPolicyJWS:    loadApprovalPolicyJWSByTenant(env),
 	}
+	settings.PolicyServerMode, settings.PolicyServerURL, settings.PolicyServerTokenFile, settings.PolicyServerKeys = loadPolicyServerSettings(env)
 	if env.String("APP_ENV", "development") == "production" && settings.VaultToken != "" {
 		env.Fail("VAULT_TOKEN", errors.New("is forbidden in production; use tokenless Vault Proxy mode"))
 	}
@@ -74,6 +83,31 @@ func loadServerSettings() (serverSettings, error) {
 		return serverSettings{}, err
 	}
 	return settings, nil
+}
+
+// loadPolicyServerSettings reads the policy server mode, address and token
+// file; in enforce mode also the keys the plugins trust for its artifacts.
+func loadPolicyServerSettings(env *envconfig.Reader) (cryptoapp.PolicyServerMode, string, string, *domaincrypto.ApprovalPublicKeys) {
+	mode, err := cryptoapp.ParsePolicyServerMode(env.String("CRYPTO_POLICY_SERVER_MODE", ""))
+	if err != nil {
+		env.Fail("CRYPTO_POLICY_SERVER_MODE", err)
+		return "", "", "", nil
+	}
+	if mode == cryptoapp.PolicyServerOff {
+		return mode, "", "", nil
+	}
+	url := env.Required("CRYPTO_POLICY_SERVER_URL")
+	tokenFile := env.Required("CRYPTO_POLICY_SERVER_TOKEN_FILE")
+	if mode != cryptoapp.PolicyServerEnforce {
+		return mode, url, tokenFile, nil
+	}
+	keys := &domaincrypto.ApprovalPublicKeys{
+		RiskPublicKey:          loadApprovalPolicyKey(env, "CRYPTO_RISK_ASSESSMENT_SIGNING_PUBLIC_KEY"),
+		DecisionPublicKey:      loadApprovalPolicyKey(env, "CRYPTO_POLICY_DECISION_SIGNING_PUBLIC_KEY"),
+		AdminApprovalPublicKey: loadApprovalPolicyKey(env, "CRYPTO_ADMIN_APPROVAL_SIGNING_PUBLIC_KEY"),
+		RiskApprovalPublicKey:  loadApprovalPolicyKey(env, "CRYPTO_RISK_APPROVAL_SIGNING_PUBLIC_KEY"),
+	}
+	return mode, url, tokenFile, keys
 }
 
 func loadApprovalPolicyKey(env *envconfig.Reader, name string) ed25519.PublicKey {
@@ -175,13 +209,22 @@ func (c cryptoConfiguration) Server(ctx context.Context, env configuration.Serve
 		return configuration.Server{}, fmt.Errorf("create approval Vault client: %w", err)
 	}
 	approvalSignerProvider, err := approval_signer.NewTransitProvider(ctx, approval_signer.TransitProviderConfig{
-		Client:          approvalVaultClient,
-		Mount:           settings.CryptoTransitMount,
-		PolicyPublicKey: settings.ApprovalPolicyKey,
-		PolicyJWS:       settings.ApprovalPolicyJWS,
+		Client:           approvalVaultClient,
+		Mount:            settings.CryptoTransitMount,
+		PolicyPublicKey:  settings.ApprovalPolicyKey,
+		PolicyJWS:        settings.ApprovalPolicyJWS,
+		PolicyServerKeys: settings.PolicyServerKeys,
 	})
 	if err != nil {
 		return configuration.Server{}, fmt.Errorf("create money movement approval signer provider: %w", err)
+	}
+	policyServer := cryptoapp.PolicyServerLink{Mode: settings.PolicyServerMode}
+	if settings.PolicyServerMode != cryptoapp.PolicyServerOff {
+		client, err := policyserver.New(policyserver.Config{URL: settings.PolicyServerURL, TokenFile: settings.PolicyServerTokenFile})
+		if err != nil {
+			return configuration.Server{}, fmt.Errorf("create policy server client: %w", err)
+		}
+		policyServer.Server = client
 	}
 
 	paymentLinkSvc, err := cryptoapp.NewPaymentLinkService(cryptoapp.PaymentLinkServiceConfig{
@@ -204,7 +247,7 @@ func (c cryptoConfiguration) Server(ctx context.Context, env configuration.Serve
 		return configuration.Server{}, fmt.Errorf("create webhook secret store: %w", err)
 	}
 
-	services := Services{CheckoutRefs: checkoutRefs, MoneyMovementSigners: approvalSignerProvider}
+	services := Services{CheckoutRefs: checkoutRefs, MoneyMovementSigners: approvalSignerProvider, PolicyServer: policyServer}
 	catalog := c.IntegrationCatalog()
 	return configuration.Server{
 		Register:       func(reg *v1.FactoryRegistry) { register(reg, services) },
@@ -217,6 +260,7 @@ func (c cryptoConfiguration) Server(ctx context.Context, env configuration.Serve
 		RouteModules: []v1.RouteModule{cryptohttp.New(cryptohttp.Config{
 			CheckoutRefs:                 checkoutRefs,
 			MoneyMovementApprovalSigners: approvalSignerProvider,
+			PolicyServer:                 policyServer,
 			ChainCapabilities:            chainCapabilities,
 			MerchantAPIKeyRepo:           merchantAPIKeyRepo,
 			MerchantUserRepo:             merchantUserRepo,

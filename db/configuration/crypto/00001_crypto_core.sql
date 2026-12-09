@@ -1625,7 +1625,7 @@ CREATE TABLE reg_crypto_fee_reservations (
     reserved_principal_minor NUMERIC(78,0) NOT NULL DEFAULT 0 CHECK (reserved_principal_minor >= 0),
     basis_type            TEXT NOT NULL,
     basis_id              UUID NOT NULL,
-    purpose               TEXT NOT NULL CHECK (purpose IN ('withdrawal','sweep','treasury_withdrawal','activation','native_funding')),
+    purpose               TEXT NOT NULL CHECK (purpose IN ('withdrawal','sweep','treasury_withdrawal','treasury_receipt_refund','activation','native_funding')),
     attempt               INT NOT NULL CHECK (attempt > 0),
     strategy              TEXT NOT NULL CHECK (strategy IN ('resource_rental','native_burn','native_funding')),
     max_fee_minor         NUMERIC(78,0) NOT NULL CHECK (max_fee_minor > 0),
@@ -1717,7 +1717,7 @@ CREATE TABLE reg_evm_nonce_leases (
     nonce            NUMERIC(78,0) NOT NULL CHECK (nonce >= 0),
     basis_type       TEXT NOT NULL,
     basis_id         UUID NOT NULL,
-    purpose          TEXT NOT NULL CHECK (purpose IN ('withdrawal','sweep','treasury_withdrawal','activation','native_funding')),
+    purpose          TEXT NOT NULL CHECK (purpose IN ('withdrawal','sweep','treasury_withdrawal','treasury_receipt_refund','activation','native_funding')),
     attempt          INT NOT NULL CHECK (attempt > 0),
     current_generation INT NOT NULL DEFAULT 1 CHECK (current_generation > 0),
     status           TEXT NOT NULL DEFAULT 'reserved'

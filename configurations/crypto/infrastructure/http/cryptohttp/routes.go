@@ -271,7 +271,7 @@ func (m *Module) registerMerchantPublicRoutes(rc v1.RouteContext) {
 			panic("merchant portal requires cryptohttp.Config.MerchantInvoiceAppSvc")
 		}
 		portalHandler := cryptohandlers.NewPortalHandler(m.cfg.PortalDashboardRepo, m.cfg.MerchantAPIKeyRepo, balanceCalc, m.cfg.MerchantInvoiceAppSvc, m.cfg.CheckoutRefs, m.cfg.PaymentLinkSvc, cryptohandlers.PortalCommandServices{
-			Withdrawals:     cryptoapp.NewPortalWithdrawalService(m.cfg.PortalDashboardRepo, cfg.Numerator, portalPostingEngine, portalMerchantSvc, cryptoapp.NewMoneyMovementApprovalService(moneyMovementApprovals, m.cfg.MoneyMovementApprovalSigners, nil), crypto_repo.NewChainAddressPolicy()),
+			Withdrawals:     cryptoapp.NewPortalWithdrawalService(m.cfg.PortalDashboardRepo, cfg.Numerator, portalPostingEngine, portalMerchantSvc, cryptoapp.NewMoneyMovementApprovalService(moneyMovementApprovals, m.cfg.MoneyMovementApprovalSigners, nil, m.cfg.PolicyServer), crypto_repo.NewChainAddressPolicy()),
 			AMLBalances:     cryptoapp.NewAMLBalanceService(crypto_repo.NewAMLRepository()),
 			DepositRotation: cryptoapp.NewDepositAddressRotationService(crypto_catalog_repo.NewWalletRepo(), crypto_repo.NewLifecycleWebhookOutbox()),
 			Settings:        portalapp.NewSettingsService(m.cfg.PortalDashboardRepo, m.cfg.MerchantInvoiceAppSvc, tenant.ContextTxManager{}),

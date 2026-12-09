@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/application/cryptoapp"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/treasury_withdrawal"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/withdrawal_request"
@@ -22,10 +23,8 @@ func New() *Repo {
 
 func (r *Repo) SaveArtifacts(ctx context.Context, basisType string, basisID id.ID, artifacts crypto.MoneyMovementApprovalArtifacts) error {
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
-	required := make([]string, 0, len(artifacts.RequiredPrincipals))
-	for _, principal := range artifacts.RequiredPrincipals {
-		required = append(required, string(principal))
-	}
+	required := principalNames(artifacts.RequiredPrincipals)
+	matched := append([]string{}, artifacts.MatchedRuleIDs...)
 
 	tag, err := q.Exec(ctx, `
 		INSERT INTO reg_money_movement_intents (
@@ -35,24 +34,59 @@ func (r *Repo) SaveArtifacts(ctx context.Context, basisType string, basisID id.I
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 	`, basisType, basisID, artifacts.Intent.Purpose, artifacts.IntentDigest, artifacts.Intent.PolicyVersion, artifacts.Intent.PolicyDigest,
 		artifacts.Bundle.PolicyBundleJWS, artifacts.Bundle.IntentJWS, artifacts.Bundle.RiskAssessmentJWS, artifacts.Bundle.PolicyDecisionJWS,
-		required, artifacts.MatchedRuleIDs, artifacts.PolicyDecision.ExpiresAt)
+		required, matched, artifacts.PolicyDecision.ExpiresAt)
 	if err != nil {
 		return fmt.Errorf("save money movement intent artifacts: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("money movement intent was not inserted")
 	}
+	return r.saveApprovals(ctx, basisType, basisID, artifacts)
+}
 
-	jwsByPrincipal := make(map[crypto.ApprovalPrincipal]string, len(artifacts.Bundle.Approvals))
-	for _, approval := range artifacts.Bundle.Approvals {
-		jwsByPrincipal[approval.PrincipalType] = approval.JWS
+// CompletePolicyServerArtifacts stores the risk assessment, the decision and
+// the approvals the policy server issued for an intent saved while it waited
+// for people (stage 2). Only a waiting intent is completed, once.
+func (r *Repo) CompletePolicyServerArtifacts(ctx context.Context, basisType string, basisID id.ID, artifacts crypto.MoneyMovementApprovalArtifacts) error {
+	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+	tag, err := q.Exec(ctx, `
+		UPDATE reg_money_movement_intents
+		SET risk_assessment_jws = $4, policy_decision_jws = $5, required_principals = $6,
+		    matched_rule_ids = $7, expires_at = $8, updated_at = NOW()
+		WHERE basis_type = $1 AND basis_id = $2 AND intent_digest = $3
+		  AND risk_assessment_jws = '' AND policy_decision_jws = ''
+	`, basisType, basisID, artifacts.IntentDigest, artifacts.Bundle.RiskAssessmentJWS, artifacts.Bundle.PolicyDecisionJWS,
+		principalNames(artifacts.RequiredPrincipals), append([]string{}, artifacts.MatchedRuleIDs...), artifacts.PolicyDecision.ExpiresAt)
+	if err != nil {
+		return fmt.Errorf("complete money movement intent artifacts: %w", err)
 	}
-	for _, approval := range artifacts.Approvals {
-		jws := jwsByPrincipal[approval.PrincipalType]
-		if jws == "" {
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("money movement intent is not waiting for policy server approvals")
+	}
+	return r.saveApprovals(ctx, basisType, basisID, artifacts)
+}
+
+func principalNames(principals []crypto.ApprovalPrincipal) []string {
+	names := make([]string, 0, len(principals))
+	for _, principal := range principals {
+		names = append(names, string(principal))
+	}
+	return names
+}
+
+func (r *Repo) saveApprovals(ctx context.Context, basisType string, basisID id.ID, artifacts crypto.MoneyMovementApprovalArtifacts) error {
+
+	// Approvals and their JWS are in the same order: the bundle verifier
+	// returns one approval per bundle entry.
+	if len(artifacts.Approvals) != len(artifacts.Bundle.Approvals) {
+		return fmt.Errorf("approval JWS count does not match approvals")
+	}
+	for i, approval := range artifacts.Approvals {
+		item := artifacts.Bundle.Approvals[i]
+		if item.PrincipalType != approval.PrincipalType || item.JWS == "" {
 			return fmt.Errorf("approval JWS missing for principal %s", approval.PrincipalType)
 		}
-		if err := r.SaveApproval(ctx, basisType, basisID, artifacts.Intent.PolicyDigest, approval, jws); err != nil {
+		if err := r.SaveApproval(ctx, basisType, basisID, artifacts.Intent.PolicyDigest, approval, item.JWS); err != nil {
 			return err
 		}
 	}
@@ -167,11 +201,12 @@ func (r *Repo) BuildTreasuryIntent(ctx context.Context, tenantID string, withdra
 	intent.SchemaVersion = crypto.MoneyMovementIntentV1
 	intent.IntentID = id.New().String()
 	intent.TenantID = tenantID
-	intent.Purpose = crypto.SigningPurposeTreasury
 	intent.BasisType = treasury_withdrawal.DocumentType
 	intent.BasisID = withdrawalID
+	var documentPurpose treasury_withdrawal.Purpose
 	err := q.QueryRow(ctx, `
-		SELECT tw.token_id,
+		SELECT tw.purpose,
+		       tw.token_id,
 		       COALESCE(n.code, '') AS network_code,
 		       t.token_standard,
 		       COALESCE(t.contract_address, '') AS contract_address,
@@ -187,6 +222,7 @@ func (r *Repo) BuildTreasuryIntent(ctx context.Context, tenantID string, withdra
 		WHERE tw.id = $1
 		  AND tw._deleted_at IS NULL
 	`, withdrawalID).Scan(
+		&documentPurpose,
 		&intent.TokenID,
 		&intent.NetworkCode,
 		&intent.TokenStandard,
@@ -200,6 +236,7 @@ func (r *Repo) BuildTreasuryIntent(ctx context.Context, tenantID string, withdra
 	if err != nil {
 		return intent, fmt.Errorf("build treasury money movement intent: %w", err)
 	}
+	intent.Purpose = treasurySigningPurpose(documentPurpose)
 	return intent, nil
 }
 
@@ -213,7 +250,7 @@ func (r *Repo) BuildTreasuryIntentForCreate(ctx context.Context, tenantID string
 		SchemaVersion:      crypto.MoneyMovementIntentV1,
 		IntentID:           id.New().String(),
 		TenantID:           tenantID,
-		Purpose:            crypto.SigningPurposeTreasury,
+		Purpose:            treasurySigningPurpose(doc.Purpose),
 		BasisType:          treasury_withdrawal.DocumentType,
 		BasisID:            doc.ID,
 		TokenID:            doc.TokenID,
@@ -242,3 +279,42 @@ func (r *Repo) BuildTreasuryIntentForCreate(ctx context.Context, tenantID string
 	}
 	return intent, nil
 }
+
+// treasurySigningPurpose is the purpose the signing plugins see for a
+// treasury withdrawal document: a receipt refund is checked apart from a
+// revenue withdrawal (P001 S8).
+func treasurySigningPurpose(purpose treasury_withdrawal.Purpose) crypto.SigningPurpose {
+	if purpose == treasury_withdrawal.PurposeReceiptRefund {
+		return crypto.SigningPurposeReceiptRefund
+	}
+	return crypto.SigningPurposeTreasury
+}
+
+// WithdrawalAddressesAfter lists live merchant withdrawal addresses after
+// the cursor, oldest first, for the policy server (P001 S7).
+func (r *Repo) WithdrawalAddressesAfter(ctx context.Context, after cryptoapp.WithdrawalAddressCursor, limit int) ([]cryptoapp.WithdrawalAddress, error) {
+	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+	rows, err := q.Query(ctx, `
+		SELECT a.id, a.merchant_id, n.code, a.address, a.created_at
+		FROM reg_withdrawal_addresses a
+		JOIN cat_blockchain_networks n ON n.id = a.network_id
+		WHERE a._deleted_at IS NULL AND (a.created_at, a.id) > ($1, $2)
+		ORDER BY a.created_at, a.id
+		LIMIT $3
+	`, after.CreatedAt, after.ID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list withdrawal addresses: %w", err)
+	}
+	defer rows.Close()
+	var out []cryptoapp.WithdrawalAddress
+	for rows.Next() {
+		var a cryptoapp.WithdrawalAddress
+		if err := rows.Scan(&a.ID, &a.MerchantID, &a.NetworkCode, &a.Address, &a.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan withdrawal address: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+var _ cryptoapp.WithdrawalAddressSource = (*Repo)(nil)

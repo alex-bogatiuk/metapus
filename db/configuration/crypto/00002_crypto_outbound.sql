@@ -970,7 +970,7 @@ CREATE TABLE reg_crypto_signing_authorizations (
     tenant_id          TEXT NOT NULL,
     merchant_id        UUID,
     purpose            TEXT NOT NULL
-                       CHECK (purpose IN ('withdrawal','sweep','treasury_withdrawal','activation','native_funding')),
+                       CHECK (purpose IN ('withdrawal','sweep','treasury_withdrawal','treasury_receipt_refund','activation','native_funding')),
     schema_version     INT NOT NULL CHECK (schema_version IN (1,2)),
     network_id         UUID NOT NULL REFERENCES cat_blockchain_networks(id),
     network_code       TEXT NOT NULL,
@@ -1010,9 +1010,9 @@ CREATE TABLE reg_crypto_signing_authorizations (
     CONSTRAINT chk_evm_signing_authorization_sequence
         CHECK (schema_version <> 2 OR chain_family <> 'evm' OR BTRIM(network_sequence) <> ''),
     CONSTRAINT reg_crypto_signing_authorizations_money_movement_bundle_check CHECK (
-        (purpose IN ('withdrawal','treasury_withdrawal') AND approval_bundle_digest <> '' AND approval_bundle_json <> '{}'::jsonb)
+        (purpose IN ('withdrawal','treasury_withdrawal','treasury_receipt_refund') AND approval_bundle_digest <> '' AND approval_bundle_json <> '{}'::jsonb)
         OR
-        (purpose NOT IN ('withdrawal','treasury_withdrawal') AND approval_bundle_digest = '' AND approval_bundle_json = '{}'::jsonb)
+        (purpose NOT IN ('withdrawal','treasury_withdrawal','treasury_receipt_refund') AND approval_bundle_digest = '' AND approval_bundle_json = '{}'::jsonb)
     )
 );
 CREATE UNIQUE INDEX idx_crypto_signing_auth_basis_attempt_generation
@@ -1950,7 +1950,7 @@ CREATE TABLE reg_money_movement_intents (
     id                    UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
     basis_type            TEXT NOT NULL,
     basis_id              UUID NOT NULL,
-    purpose               TEXT NOT NULL CHECK (purpose IN ('withdrawal','treasury_withdrawal')),
+    purpose               TEXT NOT NULL CHECK (purpose IN ('withdrawal','treasury_withdrawal','treasury_receipt_refund')),
     intent_digest         TEXT NOT NULL,
     policy_version        TEXT NOT NULL,
     policy_digest         TEXT NOT NULL,
@@ -1984,7 +1984,8 @@ CREATE TABLE reg_money_movement_approvals (
     policy_decision_digest  TEXT NOT NULL,
     expires_at              TIMESTAMPTZ NOT NULL,
     created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (basis_type, basis_id, principal_type, policy_version),
+    -- Level 3 carries two admin approvals from different approvers (P001 I2).
+    UNIQUE (basis_type, basis_id, principal_type, principal_id, policy_version),
     FOREIGN KEY (intent_digest) REFERENCES reg_money_movement_intents(intent_digest)
 );
 CREATE INDEX idx_money_movement_approvals_basis

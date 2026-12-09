@@ -43,7 +43,7 @@ func (r *OutboundRepo) ClaimApprovedTreasuryWithdrawals(ctx context.Context, lim
 			    version = version + 1
 			FROM picked
 			WHERE tw.id = picked.id
-			RETURNING tw.id, tw.token_id, tw.source_wallet_id, tw.amount, tw.dest_address, tw.posted_version,tw.status
+			RETURNING tw.id, tw.token_id, tw.source_wallet_id, tw.amount, tw.dest_address, tw.posted_version,tw.status,tw.purpose
 		)
 		SELECT u.id,
 		       u.token_id,
@@ -56,7 +56,7 @@ func (r *OutboundRepo) ClaimApprovedTreasuryWithdrawals(ctx context.Context, lim
 		       t.token_standard,
 		       t.decimal_places,
 		       COALESCE(n.confirmations_needed, 1) AS required_confs,
-		       u.posted_version,u.status='held'
+		       u.posted_version,u.status='held',u.purpose='receipt_refund'
 		FROM updated u
 		JOIN cat_tokens t ON t.id = u.token_id
 		JOIN cat_blockchain_networks n ON n.id = t.network_id
@@ -83,6 +83,7 @@ func (r *OutboundRepo) ClaimApprovedTreasuryWithdrawals(ctx context.Context, lim
 			&task.RequiredConfs,
 			&task.PostedVersion,
 			&task.RecoveryOnly,
+			&task.ReceiptRefund,
 		); err != nil {
 			return nil, fmt.Errorf("scan treasury task: %w", err)
 		}

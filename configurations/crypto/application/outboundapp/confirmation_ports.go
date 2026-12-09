@@ -30,6 +30,8 @@ type SettlementTask struct {
 	RequiredConfs    int
 	PostedVersion    int
 	VerificationID   *id.ID
+	// ReceiptRefund marks a treasury settlement of a receipt refund.
+	ReceiptRefund bool
 }
 
 type ReplacementCandidate struct {
