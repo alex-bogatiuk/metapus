@@ -163,6 +163,28 @@ services:
     profiles:
       - init
 
+  # --- Processing worker's database role (P001 S5): after the migrations,
+  # create metapus_worker and grant it the minimum in the meta database and
+  # every tenant database. Run with the init profile after every migration. ---
+  worker-db-role:
+    image: postgres:17-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    entrypoint: ["sh", "/opt/worker-role/apply-worker-role.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: metapus
+      PGPASSWORD: ${POSTGRES_PASSWORD:-metapus}
+      META_DB: tenants
+      WORKER_DB_PASSWORD: ${CRYPTO_WORKER_DB_PASSWORD:-}
+    volumes:
+      - ../deployments/postgres:/opt/worker-role:ro
+    networks:
+      - metapus-net
+    profiles:
+      - init
+
   # --- Metapus API Server ---
   metapus-app:
     build:
@@ -252,9 +274,11 @@ services:
       CRYPTO_POLICY_DECISION_SIGNING_PUBLIC_KEY: ${CRYPTO_POLICY_DECISION_SIGNING_PUBLIC_KEY:-}
       CRYPTO_ADMIN_APPROVAL_SIGNING_PUBLIC_KEY: ${CRYPTO_ADMIN_APPROVAL_SIGNING_PUBLIC_KEY:-}
       CRYPTO_RISK_APPROVAL_SIGNING_PUBLIC_KEY: ${CRYPTO_RISK_APPROVAL_SIGNING_PUBLIC_KEY:-}
-      META_DATABASE_URL: postgres://metapus:${POSTGRES_PASSWORD:-metapus}@postgres:5432/tenants?sslmode=disable
-      TENANT_DB_USER: metapus
-      TENANT_DB_PASSWORD: ${POSTGRES_PASSWORD:-metapus}
+      # The worker's own role (worker-db-role) once its scenarios were run
+      # under it: CRYPTO_WORKER_DB_USER=metapus_worker and the password.
+      META_DATABASE_URL: postgres://${CRYPTO_WORKER_DB_USER:-metapus}:${CRYPTO_WORKER_DB_PASSWORD:-${POSTGRES_PASSWORD:-metapus}}@postgres:5432/tenants?sslmode=disable
+      TENANT_DB_USER: ${CRYPTO_WORKER_DB_USER:-metapus}
+      TENANT_DB_PASSWORD: ${CRYPTO_WORKER_DB_PASSWORD:-${POSTGRES_PASSWORD:-metapus}}
       AUTOMATION_ENCRYPTION_KEY: ${AUTOMATION_ENCRYPTION_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:

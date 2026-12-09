@@ -1,0 +1,5 @@
+{
+  "default_thresholds": {"hour_usd_cents": 250000, "day_usd_cents": 1500000},
+  "tenants": {},
+  "maintenance": []
+}

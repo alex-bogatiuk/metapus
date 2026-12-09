@@ -1,0 +1,119 @@
+# P001 services for a TEST STAND only:
+#   docker compose -f docker-compose.yml -f docker-compose.p001.yml --profile p001 up -d
+# Production runs each of them in its own account (plan P001, «Домены
+# доверия»): the policy server in D_ps behind vault-proxy-policy, the alerter
+# in D_audit next to the WORM store, the D_owner pages on the security
+# domain. Here they share one host so shadow and enforce can be exercised.
+#
+# The policy server is a separate repository: POLICY_SERVER_SRC points to its
+# checkout (default: next to this repository). Its settings are described in
+# that repository's README; the stand needs at least the bundle, the intent
+# key, the two tokens and two alert webhooks.
+services:
+  policy-server-db:
+    profiles: ["p001"]
+    image: postgres:17-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: policy
+      POSTGRES_PASSWORD: ${PS_DB_PASSWORD:?set PS_DB_PASSWORD}
+      POSTGRES_DB: policy
+    volumes:
+      - ps-db:/var/lib/postgresql/data
+    networks:
+      - ps-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U policy -d policy"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  policy-server:
+    profiles: ["p001"]
+    build:
+      context: ${POLICY_SERVER_SRC:-../../metapus-policy-server}
+    restart: unless-stopped
+    depends_on:
+      policy-server-db:
+        condition: service_healthy
+    environment:
+      PS_LISTEN: ":8443"
+      PS_TENANT_ID: ${PS_TENANT_ID:?set PS_TENANT_ID}
+      PS_INTENT_PUBLIC_KEY: ${PS_INTENT_PUBLIC_KEY:?set PS_INTENT_PUBLIC_KEY}
+      PS_POLICY_BUNDLE_JWS: ${PS_POLICY_BUNDLE_JWS:?set PS_POLICY_BUNDLE_JWS}
+      PS_BUNDLE_PUBLIC_KEY: ${PS_BUNDLE_PUBLIC_KEY:?set PS_BUNDLE_PUBLIC_KEY}
+      PS_VAULT_ADDR: ${PS_VAULT_ADDR:-}
+      PS_APP_TOKEN_FILE: /run/secrets/ps_app_token
+      PS_OPERATOR_TOKEN_FILE: /run/secrets/ps_operator_token
+      PS_CONFIRMATION_URL: ${PS_CONFIRMATION_URL:?set PS_CONFIRMATION_URL}
+      PS_APPROVE_URL: ${PS_APPROVE_URL:?set PS_APPROVE_URL}
+      PS_ALERT_WEBHOOKS: ${PS_ALERT_WEBHOOKS:?set two webhooks}
+      PS_TOKENS: ${PS_TOKENS:?set PS_TOKENS}
+      PS_TIMEZONE: ${PS_TIMEZONE:-UTC}
+      PS_CHAINS: ${PS_CHAINS:-}
+      PS_TELEGRAM_BOT_TOKEN_FILE: ${PS_TELEGRAM_BOT_TOKEN_FILE:-}
+      PS_TELEGRAM_ALERT_CHATS: ${PS_TELEGRAM_ALERT_CHATS:-}
+      PS_DATABASE_URL: postgres://policy:${PS_DB_PASSWORD}@policy-server-db:5432/policy?sslmode=disable
+      PS_JOURNAL_FILE: /journal/ps-journal.log
+    secrets:
+      - ps_app_token
+      - ps_operator_token
+    volumes:
+      - ps-journal:/journal
+    ports:
+      - "127.0.0.1:${PS_PORT:-8443}:8443"
+    networks:
+      - ps-net
+      - metapus-net
+
+  # Reads the Vault audit file device (deployments/d-audit/vault-audit.sh)
+  # and the policy server's journal, whose modification time is its
+  # heartbeat.
+  d-audit-alerter:
+    profiles: ["p001"]
+    build:
+      context: ../deployments/d-audit/alerter
+    restart: unless-stopped
+    command:
+      - >-
+        tail -F /audit/d-audit.log | alerter -config /config/thresholds.json
+        -ps-journal /journal/ps-journal.log
+        -channel "$$ALERT_WEBHOOK_1" -channel "$$ALERT_WEBHOOK_2"
+    environment:
+      ALERT_WEBHOOK_1: ${D_AUDIT_WEBHOOK_1:?set D_AUDIT_WEBHOOK_1}
+      ALERT_WEBHOOK_2: ${D_AUDIT_WEBHOOK_2:?set D_AUDIT_WEBHOOK_2}
+    volumes:
+      - ${D_AUDIT_LOG_DIR:-./vault-test/audit}:/audit:ro
+      - ${D_AUDIT_THRESHOLDS_FILE:-../deployments/d-audit/thresholds.example.json}:/config/thresholds.json:ro
+      - ps-journal:/journal:ro
+    networks:
+      - ps-net
+
+  # Static D_owner pages, built by deployments/d-owner/build.sh for the
+  # stand's security domain into D_OWNER_BUILD_DIR. TLS and the two host
+  # names (enroll., control.) come from the stand's ingress.
+  d-owner:
+    profiles: ["p001"]
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes:
+      - ${D_OWNER_BUILD_DIR:?build the pages with deployments/d-owner/build.sh}/site:/srv/d-owner/site:ro
+      - ${D_OWNER_BUILD_DIR}/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${D_OWNER_TLS_DIR:?set D_OWNER_TLS_DIR}:/etc/nginx/tls:ro
+    ports:
+      - "127.0.0.1:${D_OWNER_PORT:-9443}:443"
+    networks:
+      - ps-net
+
+secrets:
+  ps_app_token:
+    file: ${PS_APP_TOKEN_FILE_HOST:?set PS_APP_TOKEN_FILE_HOST}
+  ps_operator_token:
+    file: ${PS_OPERATOR_TOKEN_FILE_HOST:?set PS_OPERATOR_TOKEN_FILE_HOST}
+
+volumes:
+  ps-db:
+  ps-journal:
+
+networks:
+  ps-net:
