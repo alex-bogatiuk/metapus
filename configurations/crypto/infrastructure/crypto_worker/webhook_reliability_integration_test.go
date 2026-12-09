@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
@@ -28,7 +27,7 @@ func TestWorkerReliabilityWebhookClaimsAcrossReplicas(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := newTestPool(ctx, dsn)
 	require.NoError(t, err)
 	defer pool.Close()
 	ctx = tenant.WithTxManager(ctx, sdktest.NewTxManager(pool))

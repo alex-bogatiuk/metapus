@@ -14,7 +14,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +21,7 @@ import (
 // failed attempt: needs_review and one open network hold commit together.
 func TestBrokenChainObservationNeedsReviewOpensNetworkHold(t *testing.T) {
 	runSweepCoordinationFixture(t, true, func(ctx context.Context, tm *sdktest.TxManager, f sweepCoordinationFixture) {
-		pool, err := pgxpool.New(ctx, os.Getenv("METAPUS_TEST_DATABASE_DSN"))
+		pool, err := newTestPool(ctx, os.Getenv("METAPUS_TEST_DATABASE_DSN"))
 		require.NoError(t, err)
 		t.Cleanup(pool.Close)
 		// Payload is immutable once captured, so the broken evidence is inserted

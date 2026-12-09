@@ -16,13 +16,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 )
 
 func TestExternalOutflowBusyDefersObservationWithoutExhaustingAttempts(t *testing.T) {
 	runSweepCoordinationFixture(t, true, func(ctx context.Context, tm *sdktest.TxManager, f sweepCoordinationFixture) {
-		pool, err := pgxpool.New(ctx, os.Getenv("METAPUS_TEST_DATABASE_DSN"))
+		pool, err := newTestPool(ctx, os.Getenv("METAPUS_TEST_DATABASE_DSN"))
 		require.NoError(t, err)
 		t.Cleanup(pool.Close)
 		var source, contract string

@@ -46,7 +46,7 @@ func custodyTestDatabase(t *testing.T) (context.Context, *pgxpool.Pool) {
 	address.Path = "/" + name
 	_, err = sdktest.Migrate(address.String(), cryptoschema.Migration())
 	require.NoError(t, err)
-	pool, err := sdktest.OpenPool(t.Context(), address.String())
+	pool, err := sdktest.OpenPoolWith(t.Context(), address.String(), traceWorker)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	return tenant.WithTxManager(t.Context(), sdktest.NewTxManager(pool)), pool

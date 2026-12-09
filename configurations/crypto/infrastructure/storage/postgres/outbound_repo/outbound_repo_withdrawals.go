@@ -73,7 +73,9 @@ func (r *OutboundRepo) ClaimApprovedWithdrawals(ctx context.Context, limit int) 
 			        )
 			  ))
 			ORDER BY COALESCE(wr.approved_at, wr.updated_at), wr.id
-			FOR UPDATE SKIP LOCKED
+			-- Only the requests: the token and network rows stay free for
+			-- the API, and the worker's role may not lock them (P001 I1).
+			FOR UPDATE OF wr SKIP LOCKED
 			LIMIT $1
 		),
 		updated AS (

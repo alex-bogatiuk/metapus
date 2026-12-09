@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/application/cryptoapp"
@@ -38,7 +37,7 @@ func runSweepCoordinationFixtureWithAddresses(t *testing.T, committed bool, hotA
 	t.Helper()
 	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
 	require.NotEmpty(t, dsn, "a disposable integration database is required")
-	pool, err := pgxpool.New(context.Background(), dsn)
+	pool, err := newTestPool(context.Background(), dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)

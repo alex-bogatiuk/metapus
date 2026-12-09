@@ -81,6 +81,10 @@ func TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch(t *testing.T) {
 		"UPDATE doc_withdrawal_requests SET merchant_id = merchant_id",
 		"UPDATE doc_treasury_withdrawals SET dest_address = dest_address",
 		"DELETE FROM doc_withdrawal_requests",
+		"UPDATE cat_blockchain_networks SET confirmations_needed = confirmations_needed",
+		"UPDATE cat_merchants SET name = name",
+		"DELETE FROM goose_db_version_platform",
+		"DELETE FROM goose_db_version_crypto",
 	}
 	for _, statement := range denied {
 		_, err := worker.Exec(ctx, statement)
@@ -94,6 +98,10 @@ func TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch(t *testing.T) {
 		"UPDATE doc_withdrawal_requests SET status = status, version = version WHERE false",
 		"UPDATE doc_treasury_withdrawals SET tx_hash = tx_hash, settlement_status = settlement_status WHERE false",
 		"DELETE FROM sys_outbox WHERE false",
+		// Row locks posting and webhook delivery take.
+		"SELECT 1 FROM cat_blockchain_networks FOR SHARE",
+		"SELECT 1 FROM cat_merchants FOR UPDATE SKIP LOCKED",
+		"SELECT count(*) FROM goose_db_version_crypto",
 	}
 	for _, statement := range allowed {
 		_, err := worker.Exec(ctx, statement)

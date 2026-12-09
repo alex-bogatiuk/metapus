@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
@@ -51,7 +50,7 @@ func TestIntegrationActivationFinalityPostsDocumentOnce(t *testing.T) {
 	for _, receiptStatus := range []crypto.ReceiptStatus{crypto.ReceiptSucceeded, crypto.ReceiptReverted} {
 		t.Run(string(receiptStatus), func(t *testing.T) {
 			baseCtx := context.Background()
-			pool, err := pgxpool.New(baseCtx, dsn)
+			pool, err := newTestPool(baseCtx, dsn)
 			require.NoError(t, err)
 			defer pool.Close()
 			ctx := tenant.WithTxManager(baseCtx, sdktest.NewTxManager(pool))

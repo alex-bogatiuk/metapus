@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
@@ -27,7 +26,7 @@ func TestResourceAllocationNewGenerationAndExactBroadcastRecovery(t *testing.T) 
 		t.Fatal("METAPUS_TEST_DATABASE_DSN is required for integration tests")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := newTestPool(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)

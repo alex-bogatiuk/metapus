@@ -177,7 +177,7 @@ services:
       PGUSER: metapus
       PGPASSWORD: ${POSTGRES_PASSWORD:-metapus}
       META_DB: tenants
-      WORKER_DB_PASSWORD: ${CRYPTO_WORKER_DB_PASSWORD:-}
+      WORKER_DB_PASSWORD: ${CRYPTO_WORKER_DB_PASSWORD:?set CRYPTO_WORKER_DB_PASSWORD}
     volumes:
       - ../deployments/postgres:/opt/worker-role:ro
     networks:
@@ -274,11 +274,12 @@ services:
       CRYPTO_POLICY_DECISION_SIGNING_PUBLIC_KEY: ${CRYPTO_POLICY_DECISION_SIGNING_PUBLIC_KEY:-}
       CRYPTO_ADMIN_APPROVAL_SIGNING_PUBLIC_KEY: ${CRYPTO_ADMIN_APPROVAL_SIGNING_PUBLIC_KEY:-}
       CRYPTO_RISK_APPROVAL_SIGNING_PUBLIC_KEY: ${CRYPTO_RISK_APPROVAL_SIGNING_PUBLIC_KEY:-}
-      # The worker's own role (worker-db-role) once its scenarios were run
-      # under it: CRYPTO_WORKER_DB_USER=metapus_worker and the password.
-      META_DATABASE_URL: postgres://${CRYPTO_WORKER_DB_USER:-metapus}:${CRYPTO_WORKER_DB_PASSWORD:-${POSTGRES_PASSWORD:-metapus}}@postgres:5432/tenants?sslmode=disable
-      TENANT_DB_USER: ${CRYPTO_WORKER_DB_USER:-metapus}
-      TENANT_DB_PASSWORD: ${CRYPTO_WORKER_DB_PASSWORD:-${POSTGRES_PASSWORD:-metapus}}
+      # Crypto processing only, under its own database role (worker-db-role,
+      # P001 I1); the platform's jobs run in metapus-platform-worker.
+      WORKER_JOBS: configuration
+      META_DATABASE_URL: postgres://metapus_worker:${CRYPTO_WORKER_DB_PASSWORD:?set CRYPTO_WORKER_DB_PASSWORD}@postgres:5432/tenants?sslmode=disable
+      TENANT_DB_USER: metapus_worker
+      TENANT_DB_PASSWORD: ${CRYPTO_WORKER_DB_PASSWORD:?set CRYPTO_WORKER_DB_PASSWORD}
       AUTOMATION_ENCRYPTION_KEY: ${AUTOMATION_ENCRYPTION_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
@@ -288,13 +289,33 @@ services:
       - worker-net
       - vault-worker
 
+  # --- Platform worker: automation, schedules, exchange rates, register
+  # imports, cleanups and the upkeep of the whole outbox. They read users and
+  # integration credentials, which the processing worker's role may not; this
+  # process has no Vault and runs no crypto processing. ---
+  metapus-platform-worker:
+    extends:
+      service: metapus-worker
+    environment:
+      WORKER_JOBS: platform
+      META_DATABASE_URL: postgres://metapus:${POSTGRES_PASSWORD:-metapus}@postgres:5432/tenants?sslmode=disable
+      TENANT_DB_USER: metapus
+      TENANT_DB_PASSWORD: ${POSTGRES_PASSWORD:-metapus}
+    networks: !override
+      - metapus-net
+
   # --- Approval signer: signs intents and approval artifacts with the API's
-  # Vault Proxy; the processing worker holds no approval keys (P001 S5). ---
+  # Vault Proxy; the processing worker holds no approval keys (P001 S5). It
+  # writes signing jobs and approved withdrawals, which the processing role
+  # may not, so it keeps the owner role until it gets one of its own. ---
   metapus-approval-signer:
     extends:
       service: metapus-worker
     environment:
       CRYPTO_WORKER_ROLE: approval-signer
+      META_DATABASE_URL: postgres://metapus:${POSTGRES_PASSWORD:-metapus}@postgres:5432/tenants?sslmode=disable
+      TENANT_DB_USER: metapus
+      TENANT_DB_PASSWORD: ${POSTGRES_PASSWORD:-metapus}
       VAULT_ADDR: ${VAULT_API_ADDR:-http://vault-proxy:8100}
       CRYPTO_APPROVAL_POLICY_BUNDLE_JWS: ${CRYPTO_APPROVAL_POLICY_BUNDLE_JWS:-}
       # Policy server (P001 S7): off, shadow or enforce; see docs/operations/vault-tron-production.md.
@@ -312,6 +333,9 @@ services:
       service: metapus-worker
     environment:
       CRYPTO_WORKER_ROLE: wallet-pool
+      META_DATABASE_URL: postgres://metapus:${POSTGRES_PASSWORD:-metapus}@postgres:5432/tenants?sslmode=disable
+      TENANT_DB_USER: metapus
+      TENANT_DB_PASSWORD: ${POSTGRES_PASSWORD:-metapus}
       VAULT_ADDR: ${VAULT_AML_ADDR:-http://vault-proxy:8100}
     networks: !override
       - worker-net

@@ -2,6 +2,7 @@ package sdktest
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -32,6 +33,18 @@ func Migrate(dsn string, opts ...migration.Option) (string, error) {
 // OpenPool opens a pool to the database at dsn with the platform's codecs.
 func OpenPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	return postgres.OpenPool(ctx, dsn)
+}
+
+// OpenPoolWith is OpenPool after configure adjusted the pool's settings,
+// for example to install a query tracer.
+func OpenPoolWith(ctx context.Context, dsn string, configure func(*pgxpool.Config)) (*pgxpool.Pool, error) {
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("parse PostgreSQL DSN: %w", err)
+	}
+	postgres.ConfigurePool(config)
+	configure(config)
+	return pgxpool.NewWithConfig(ctx, config)
 }
 
 // NewTxManager returns the transaction manager over pool that the platform

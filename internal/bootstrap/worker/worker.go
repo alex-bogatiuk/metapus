@@ -135,6 +135,10 @@ func Main(build Build, app configuration.Configuration, opts ...launch.Option) {
 	// Browsers are connected to the API servers: the worker's in-app
 	// notifications reach them through the meta-database.
 	worker := NewMultiTenantWorker(manager, log, factories, part, ws.NewNotifyBroadcaster(metaPool))
+	if worker.Jobs, err = ParseJobs(getEnv("WORKER_JOBS", string(JobsAll))); err != nil {
+		log.Fatalw("invalid WORKER_JOBS", "error", err)
+	}
+	log.Infow("worker jobs", "jobs", worker.Jobs)
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -166,8 +170,42 @@ func validateProductionEnvironment(getenv func(string) string) error {
 	return nil
 }
 
+// Jobs is what one worker process runs (WORKER_JOBS). A deployment that
+// gives the configuration's processing its own narrow database role runs
+// the platform's jobs in a second process: automation, schedules, rates,
+// register imports, cleanups of sessions and notifications, and the upkeep
+// of the whole outbox need tables that role must not reach.
+type Jobs string
+
+const (
+	// JobsAll runs everything in one process (development, small stands).
+	JobsAll Jobs = "all"
+	// JobsPlatform runs the platform's jobs and no part of the configuration.
+	JobsPlatform Jobs = "platform"
+	// JobsConfiguration runs only the configuration's components, outbox
+	// routes and cleanups.
+	JobsConfiguration Jobs = "configuration"
+)
+
+func ParseJobs(value string) (Jobs, error) {
+	switch jobs := Jobs(strings.TrimSpace(value)); jobs {
+	case JobsAll, JobsPlatform, JobsConfiguration:
+		return jobs, nil
+	case "":
+		return JobsAll, nil
+	default:
+		return "", fmt.Errorf("unknown worker jobs %q: use all, platform or configuration", value)
+	}
+}
+
+func (j Jobs) platform() bool      { return j != JobsConfiguration }
+func (j Jobs) configuration() bool { return j != JobsPlatform }
+
 // MultiTenantWorker processes background jobs for all tenants.
 type MultiTenantWorker struct {
+	// Jobs selects what this process runs; empty means JobsAll.
+	Jobs Jobs
+
 	manager   *tenantdb.Manager
 	factories *v1.FactoryRegistry
 	log       *logger.Logger
@@ -339,9 +377,11 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 
 	// Start CRON scheduler for scheduled rules (runs in background goroutine).
 	scheduler := automation.NewScheduler(engine, postgres.NewAutomationRuleRepo(), postgres.NewAutomationRunRepo())
-	subsWg.Go(func() {
-		scheduler.Start(ctx) // blocks until ctx is cancelled
-	})
+	if w.Jobs.platform() {
+		subsWg.Go(func() {
+			scheduler.Start(ctx) // blocks until ctx is cancelled
+		})
+	}
 
 	// ── The configuration's components ─────────────────────────────────
 	for _, component := range w.tenantComponents(policies, part) {
@@ -363,7 +403,7 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 	// ── Rate Feed (Exchange Rates) ─────────────────────────────────────
 	// Periodically fetches crypto exchange rates from CoinGecko.
 	// Loads currency→source mappings from reg_rate_source_mappings.
-	{
+	if w.Jobs.platform() {
 		fetcher := w.coinGecko
 		if fetcher == nil {
 			fetcher = rate_feed.NewCoinGeckoFetcher()
@@ -378,13 +418,44 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 	}
 	routed := make([]string, 0, len(part.Outbox))
 	for _, route := range part.Outbox {
-		launchRelay(route.Job, []string{route.AggregateType}, nil)
+		if w.Jobs.configuration() {
+			launchRelay(route.Job, []string{route.AggregateType}, nil)
+		}
 		routed = append(routed, route.AggregateType)
 	}
-	for range 2 {
-		launchRelay("outbox.automation", nil, routed)
-	}
 	recoveryRelay := postgres.NewOutboxRelay(mp.Pool(), 1, handler)
+	if w.Jobs.platform() {
+		for range 2 {
+			launchRelay("outbox.automation", nil, routed)
+		}
+		w.recoverOutbox(ctx, &subsWg, recorder, recoveryRelay)
+	}
+	w.setReady(ctx, t.ID, "tenant", true)
+	defer w.setReady(context.WithoutCancel(ctx), t.ID, "tenant", false)
+
+	for {
+		select {
+		case <-ctx.Done():
+			w.log.Infow("stopping worker for tenant", "tenant_id", t.ID)
+			return ctx.Err()
+		case <-cleanupTicker.C:
+			mp.Touch()
+			if w.Jobs.platform() {
+				w.cleanupPlatform(ctx, mp.Pool(), t.ID, recorder, recoveryRelay, jobRepo)
+				// Refresh scheduler jobs (picks up new/deactivated scheduled rules)
+				scheduler.Refresh(ctx)
+			}
+			if w.Jobs.configuration() {
+				for _, cleanup := range part.Cleanups {
+					recorder.RecordIfWork(ctx, cleanup.Job, "cleanup", cleanup.Run)
+				}
+			}
+		}
+	}
+}
+
+// recoverOutbox returns stuck outbox messages of every aggregate.
+func (w *MultiTenantWorker) recoverOutbox(ctx context.Context, subsWg *sync.WaitGroup, recorder *workerjob.Recorder, recoveryRelay *postgres.OutboxRelay) {
 	subsWg.Go(func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
@@ -400,50 +471,37 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 			}
 		}
 	})
-	w.setReady(ctx, t.ID, "tenant", true)
-	defer w.setReady(context.WithoutCancel(ctx), t.ID, "tenant", false)
+}
 
-	for {
-		select {
-		case <-ctx.Done():
-			w.log.Infow("stopping worker for tenant", "tenant_id", t.ID)
-			return ctx.Err()
-		case <-cleanupTicker.C:
-			mp.Touch()
-			recorder.Record(ctx, "cleanup.sessions", "cleanup", func(ctx context.Context) (int, error) {
-				return w.cleanupSessions(ctx, mp.Pool(), t.ID)
-			})
-			recorder.Record(ctx, "cleanup.idempotency", "cleanup", func(ctx context.Context) (int, error) {
-				return w.cleanupIdempotency(ctx, mp.Pool(), t.ID)
-			})
-			recorder.Record(ctx, "cleanup.automation_history", "cleanup", func(ctx context.Context) (int, error) {
-				return w.cleanupAutomationHistory(ctx, mp.Pool(), t.ID)
-			})
-			recorder.Record(ctx, "cleanup.automation_files", "cleanup", func(ctx context.Context) (int, error) {
-				return w.cleanupAutomationFiles(ctx, mp.Pool(), t.ID)
-			})
-			recorder.Record(ctx, "cleanup.notifications", "cleanup", func(ctx context.Context) (int, error) {
-				return w.cleanupNotifications(ctx, mp.Pool(), t.ID)
-			})
-			// Messages whose retry policy gave up leave the live outbox.
-			recorder.RecordIfWork(ctx, "outbox.dead_letter", "outbox", func(ctx context.Context) (int, error) {
-				n, err := recoveryRelay.MoveToDLQ(ctx)
-				return int(n), err
-			})
-			recorder.RecordIfWork(ctx, "cleanup.outbox", "cleanup", func(ctx context.Context) (int, error) {
-				return w.cleanupPublishedOutbox(ctx, mp.Pool(), t.ID)
-			})
-			recorder.Record(ctx, "cleanup.worker_jobs", "cleanup", func(ctx context.Context) (int, error) {
-				n, err := jobRepo.CleanupOld(ctx, 7*24*time.Hour)
-				return int(n), err
-			})
-			for _, cleanup := range part.Cleanups {
-				recorder.RecordIfWork(ctx, cleanup.Job, "cleanup", cleanup.Run)
-			}
-			// Refresh scheduler jobs (picks up new/deactivated scheduled rules)
-			scheduler.Refresh(ctx)
-		}
-	}
+// cleanupPlatform runs the platform's hourly cleanups of one tenant.
+func (w *MultiTenantWorker) cleanupPlatform(ctx context.Context, pool *pgxpool.Pool, tenantID string, recorder *workerjob.Recorder, recoveryRelay *postgres.OutboxRelay, jobRepo *postgres.WorkerJobRepo) {
+	recorder.Record(ctx, "cleanup.sessions", "cleanup", func(ctx context.Context) (int, error) {
+		return w.cleanupSessions(ctx, pool, tenantID)
+	})
+	recorder.Record(ctx, "cleanup.idempotency", "cleanup", func(ctx context.Context) (int, error) {
+		return w.cleanupIdempotency(ctx, pool, tenantID)
+	})
+	recorder.Record(ctx, "cleanup.automation_history", "cleanup", func(ctx context.Context) (int, error) {
+		return w.cleanupAutomationHistory(ctx, pool, tenantID)
+	})
+	recorder.Record(ctx, "cleanup.automation_files", "cleanup", func(ctx context.Context) (int, error) {
+		return w.cleanupAutomationFiles(ctx, pool, tenantID)
+	})
+	recorder.Record(ctx, "cleanup.notifications", "cleanup", func(ctx context.Context) (int, error) {
+		return w.cleanupNotifications(ctx, pool, tenantID)
+	})
+	// Messages whose retry policy gave up leave the live outbox.
+	recorder.RecordIfWork(ctx, "outbox.dead_letter", "outbox", func(ctx context.Context) (int, error) {
+		n, err := recoveryRelay.MoveToDLQ(ctx)
+		return int(n), err
+	})
+	recorder.RecordIfWork(ctx, "cleanup.outbox", "cleanup", func(ctx context.Context) (int, error) {
+		return w.cleanupPublishedOutbox(ctx, pool, tenantID)
+	})
+	recorder.Record(ctx, "cleanup.worker_jobs", "cleanup", func(ctx context.Context) (int, error) {
+		n, err := jobRepo.CleanupOld(ctx, 7*24*time.Hour)
+		return int(n), err
+	})
 }
 
 // buildAutomationEngine creates a reusable Engine with all adapters.

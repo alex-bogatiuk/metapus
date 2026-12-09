@@ -8,7 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
@@ -26,7 +25,7 @@ func TestFeeBudgetConcurrentReservationsCannotOversubscribe(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := newTestPool(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 
@@ -119,7 +118,7 @@ func TestFeeBudgetRejectsInsufficientUnsignedBalanceWithoutPanic(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := newTestPool(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 
@@ -190,7 +189,7 @@ func TestNativeFundingCreationIsIdempotentUnderConcurrency(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := newTestPool(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	networkID, tokenID := id.New(), id.New()

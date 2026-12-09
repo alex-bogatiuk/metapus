@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
@@ -147,7 +146,7 @@ func cryptoIntegrationTxManager(t *testing.T) (context.Context, *sdktest.TxManag
 		t.Fatal("METAPUS_TEST_DATABASE_DSN is required for integration tests")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := newTestPool(ctx, dsn)
 	require.NoError(t, err)
 	txm := sdktest.NewTxManager(pool)
 	return tenant.WithTxManager(ctx, txm), txm, pool.Close

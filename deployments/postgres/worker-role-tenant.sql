@@ -9,7 +9,8 @@
 --   * no access at all: auth_*, merchant users, merchant API keys, automation
 --     accounts (credentials);
 --   * read only: withdrawal and treasury addresses, refund destinations,
---     tokens, networks, merchants, RPC endpoints, approval signing jobs;
+--     tokens, networks, merchants, RPC endpoints, approval signing jobs,
+--     the migration versions;
 --   * withdrawal and treasury documents: read, and UPDATE only of status and
 --     settlement columns, never of the merchant, token, amount, destination,
 --     source or approval.
@@ -34,7 +35,8 @@ BEGIN
     FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
         IF t.tablename LIKE 'auth\_%' OR t.tablename = ANY (no_access) THEN
             CONTINUE;
-        ELSIF t.tablename = ANY (read_only) OR t.tablename LIKE 'reg\_money\_movement\_signing\_jobs%' THEN
+        ELSIF t.tablename = ANY (read_only) OR t.tablename LIKE 'reg\_money\_movement\_signing\_jobs%'
+              OR t.tablename LIKE 'goose\_db\_version%' THEN
             EXECUTE format('GRANT SELECT ON %I TO metapus_worker', t.tablename);
         ELSIF t.tablename = ANY (documents) THEN
             EXECUTE format('GRANT SELECT ON %I TO metapus_worker', t.tablename);
@@ -51,4 +53,10 @@ END $$;
 -- The token-identity trigger marks a token as used when the worker records a
 -- movement; that flag is the only token column the worker may change.
 GRANT UPDATE (financial_identity_locked) ON cat_tokens TO metapus_worker;
+-- Row locks need UPDATE on one column: posting holds the network's row
+-- (FOR SHARE) so its confirmations cannot change under it, and webhook
+-- delivery takes one merchant at a time (FOR UPDATE OF m). updated_at is
+-- the column that lets the worker lock them and changes nothing it reads.
+GRANT UPDATE (updated_at) ON cat_blockchain_networks TO metapus_worker;
+GRANT UPDATE (updated_at) ON cat_merchants TO metapus_worker;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO metapus_worker;

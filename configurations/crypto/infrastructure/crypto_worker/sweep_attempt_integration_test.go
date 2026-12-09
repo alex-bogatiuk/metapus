@@ -8,7 +8,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -23,7 +22,7 @@ func TestClaimRunnableSweepAttemptsResumesPreSignHoldAfterPolicyUpdate(t *testin
 	}
 
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := newTestPool(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
@@ -126,7 +125,7 @@ func TestClaimRunnableSweepAttemptsResumesPendingResourceRental(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := newTestPool(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)

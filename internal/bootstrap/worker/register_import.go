@@ -16,7 +16,14 @@ import (
 )
 
 func (w *MultiTenantWorker) tenantComponents(policies *security.PolicyEngine, part configuration.TenantWorker) []configuration.Component {
-	return append([]configuration.Component{w.registerImportComponent(policies)}, part.Components...)
+	var components []configuration.Component
+	if w.Jobs.platform() {
+		components = append(components, w.registerImportComponent(policies))
+	}
+	if w.Jobs.configuration() {
+		components = append(components, part.Components...)
+	}
+	return components
 }
 
 func (w *MultiTenantWorker) registerImportComponent(policies *security.PolicyEngine) configuration.Component {

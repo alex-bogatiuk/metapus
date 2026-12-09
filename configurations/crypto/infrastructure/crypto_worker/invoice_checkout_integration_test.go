@@ -29,6 +29,7 @@ func TestInvoiceCheckoutCommitRollbackAndIdempotentDelivery(t *testing.T) {
 		config, err := pgxpool.ParseConfig(dsn)
 		require.NoError(t, err)
 		config.MaxConns = 1 // Keep each TEMP table on its own session.
+		traceWorker(config)
 		pool, err := pgxpool.NewWithConfig(ctx, config)
 		require.NoError(t, err)
 		t.Cleanup(pool.Close)
