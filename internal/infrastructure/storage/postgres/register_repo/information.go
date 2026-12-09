@@ -84,23 +84,56 @@ func (s *InformationStore) DeleteRecorder(ctx context.Context, schema *informati
 }
 
 // SelectSliceLast reads the latest record at or before at per combination.
+// Dimension conditions select the combinations. Resource conditions hold for
+// the latest record itself: an indexed resource finds the combinations that
+// ever had the value, the slice is taken for them, and only latest records
+// that still have it remain.
 func (s *InformationStore) SelectSliceLast(ctx context.Context, schema *information.Schema, at time.Time, filter information.Filter, dst any) error {
 	dims := quoted(schema.DimensionColumns())
-	q := s.builder.Select(quoted(schema.Columns())...).From(quote(schema.Table)).Where(squirrel.Eq(filter))
+	keys, resources := splitFilter(schema, filter)
+	q := s.builder.Select(quoted(schema.Columns())...).From(quote(schema.Table)).Where(squirrel.Eq(keys))
 	if !schema.Periodic() {
-		return s.selectInto(ctx, q.OrderBy(dims...), dst)
+		return s.selectInto(ctx, q.Where(squirrel.Eq(resources)).OrderBy(dims...), dst)
 	}
-	q = q.Where(squirrel.LtOrEq{"period": schema.PeriodOf(at)})
+	period := squirrel.LtOrEq{"period": schema.PeriodOf(at)}
+	q = q.Where(period)
 	if len(dims) == 0 {
-		return s.selectInto(ctx, q.OrderBy("period DESC").Limit(1), dst)
+		q = q.OrderBy("period DESC").Limit(1)
+	} else {
+		if len(resources) > 0 {
+			// Nested builders keep "?" placeholders; the outer one numbers them.
+			candidates := squirrel.Select(dims...).From(quote(schema.Table)).
+				Where(squirrel.Eq(keys)).Where(squirrel.Eq(resources)).Where(period)
+			q = q.Where(squirrel.Expr("("+strings.Join(dims, ", ")+") IN (?)", candidates))
+		}
+		q = q.Options("DISTINCT ON (" + strings.Join(dims, ", ") + ")").OrderBy(append(dims, "period DESC")...)
 	}
-	q = q.Options("DISTINCT ON (" + strings.Join(dims, ", ") + ")").OrderBy(append(dims, "period DESC")...)
-	return s.selectInto(ctx, q, dst)
+	if len(resources) == 0 {
+		return s.selectInto(ctx, q, dst)
+	}
+	inner := q.PlaceholderFormat(squirrel.Question)
+	outer := s.builder.Select(quoted(schema.Columns())...).FromSelect(inner, "slice").Where(squirrel.Eq(resources)).OrderBy(dims...)
+	return s.selectInto(ctx, outer, dst)
+}
+
+// splitFilter separates conditions on dimensions from conditions on indexed
+// resources; Register.query admits no other column.
+func splitFilter(schema *information.Schema, filter information.Filter) (keys, resources squirrel.Eq) {
+	keys, resources = squirrel.Eq{}, squirrel.Eq{}
+	for column, value := range filter {
+		if schema.IsDimension(column) {
+			keys[quote(column)] = value
+		} else {
+			resources[quote(column)] = value
+		}
+	}
+	return keys, resources
 }
 
 // SelectRecords reads the records the filter selects in [from, to].
 func (s *InformationStore) SelectRecords(ctx context.Context, schema *information.Schema, filter information.Filter, from, to time.Time, dst any) error {
-	q := s.builder.Select(quoted(schema.Columns())...).From(quote(schema.Table)).Where(squirrel.Eq(filter))
+	keys, resources := splitFilter(schema, filter)
+	q := s.builder.Select(quoted(schema.Columns())...).From(quote(schema.Table)).Where(keys).Where(resources)
 	if schema.Periodic() {
 		if !from.IsZero() {
 			q = q.Where(squirrel.GtOrEq{"period": schema.PeriodOf(from)})

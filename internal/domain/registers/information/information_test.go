@@ -68,3 +68,58 @@ func TestImportRequiresIndependent(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, schema.Import)
 }
+
+// offer is a supplier's offer: found by the normalized article it sells and
+// by the item it was matched to.
+type offer struct {
+	information.RecordBase
+	SupplierID id.ID  `db:"supplier_id" meta:"ref:supplier" register:"dimension"`
+	Article    string `db:"article" register:"dimension,index"`
+	Normalized string `db:"normalized" register:"resource,index"`
+	ItemID     id.ID  `db:"item_id" meta:"ref:item" register:"resource,index"`
+	Note       string `db:"note" register:"resource"`
+}
+
+func TestIndexedFieldsAreFilters(t *testing.T) {
+	t.Parallel()
+	schema, err := information.NewSchema(information.Definition{
+		Key: "offers", Label: "Предложения", Table: "reg_offers", Periodicity: information.NonPeriodic, Mode: information.Independent,
+	}, reflect.TypeFor[offer]())
+	require.NoError(t, err)
+	require.Equal(t, []string{"article", "normalized", "item_id"}, schema.IndexedColumns())
+	for column, filterable := range map[string]bool{"supplier_id": true, "article": true, "normalized": true, "item_id": true, "note": false, "period": false} {
+		require.Equal(t, filterable, schema.Filterable(column), column)
+	}
+}
+
+type badIndexes struct {
+	information.RecordBase
+	SupplierID id.ID            `db:"supplier_id" meta:"ref:supplier" register:"dimension,index"`
+	Price      types.MinorUnits `db:"price" register:"resource,currency=currency_id,index"`
+	CurrencyID id.ID            `db:"currency_id" meta:"ref:currency" register:"resource,index=yes"`
+	Active     bool             `db:"active" register:"resource,index"`
+}
+
+func TestIndexNeedsAReferenceOrTextAndNotTheKeyHead(t *testing.T) {
+	t.Parallel()
+	def := information.Definition{Key: "offers", Label: "Предложения", Table: "reg_offers", Periodicity: information.NonPeriodic, Mode: information.Independent}
+	_, err := information.NewSchema(def, reflect.TypeFor[badIndexes]())
+	for _, want := range []string{
+		"dimension supplier_id leads the primary key, which already indexes it",
+		"field Price has type amount; only reference and text fields are indexed",
+		"field CurrencyID: option index is not known",
+		"field Active has type flag; only reference and text fields are indexed",
+	} {
+		require.ErrorContains(t, err, want)
+	}
+	// In a periodic register the period leads the key, so the first dimension may be indexed.
+	type periodic struct {
+		information.RecordBase
+		SupplierID id.ID  `db:"supplier_id" meta:"ref:supplier" register:"dimension,index"`
+		Note       string `db:"note" register:"resource"`
+	}
+	def.Periodicity = information.Day
+	schema, err := information.NewSchema(def, reflect.TypeFor[periodic]())
+	require.NoError(t, err)
+	require.Equal(t, []string{"supplier_id"}, schema.IndexedColumns())
+}

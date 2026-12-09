@@ -31,7 +31,8 @@ type Store interface {
 	DeleteRecorder(ctx context.Context, schema *Schema, recorderID id.ID) error
 	// SelectSliceLast reads, per combination of dimensions the filter
 	// selects, the latest record at or before at (every record, for a
-	// non-periodic register).
+	// non-periodic register). Conditions on resources apply to that latest
+	// record.
 	SelectSliceLast(ctx context.Context, schema *Schema, at time.Time, filter Filter, dst any) error
 	// SelectRecords reads the records the filter selects in [from, to] by
 	// period and dimensions; zero times leave that end open.
@@ -207,7 +208,9 @@ func (r *Register[R]) ReverseMovements(ctx context.Context, recorderID id.ID, _ 
 
 // SliceLast returns, per combination of dimensions the filter selects, the
 // record valid at the moment at: the latest one at or before it (срез
-// последних). A non-periodic register returns its records.
+// последних). A non-periodic register returns its records. The filter may
+// name dimensions and indexed resources; a resource condition holds for the
+// record valid at the moment, not for an earlier one.
 func (r *Register[R]) SliceLast(ctx context.Context, at time.Time, filter Filter) ([]R, error) {
 	return r.query(ctx, filter, func(store Store, dst *[]R) error {
 		return store.SelectSliceLast(ctx, r.schema, at, filter, dst)
@@ -215,7 +218,8 @@ func (r *Register[R]) SliceLast(ctx context.Context, at time.Time, filter Filter
 }
 
 // Records returns the records the filter selects with periods in
-// [from, to]; a zero time leaves that end open.
+// [from, to]; a zero time leaves that end open. The filter may name
+// dimensions and indexed resources.
 func (r *Register[R]) Records(ctx context.Context, filter Filter, from, to time.Time) ([]R, error) {
 	return r.query(ctx, filter, func(store Store, dst *[]R) error {
 		return store.SelectRecords(ctx, r.schema, filter, from, to, dst)
@@ -237,8 +241,8 @@ func (r *Register[R]) RecordsOf(ctx context.Context, recorderID id.ID) ([]R, err
 
 func (r *Register[R]) query(ctx context.Context, filter Filter, run func(Store, *[]R) error) ([]R, error) {
 	for column := range filter {
-		if !r.schema.IsDimension(column) {
-			return nil, apperror.NewValidation(fmt.Sprintf("register %s has no dimension %s", r.schema.Key, column))
+		if !r.schema.Filterable(column) {
+			return nil, apperror.NewValidation(fmt.Sprintf("register %s has no dimension or indexed resource %s", r.schema.Key, column))
 		}
 	}
 	store, err := r.storage()

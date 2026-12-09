@@ -32,6 +32,9 @@ func InformationDDL(schema *information.Schema) string {
 	if schema.Mode == information.Recorder {
 		fmt.Fprintf(&b, "CREATE INDEX idx_%s_recorder ON %s (recorder_id);\n", schema.Table, schema.Table)
 	}
+	for _, column := range schema.IndexedColumns() {
+		fmt.Fprintf(&b, "CREATE INDEX idx_%s_%s ON %s (%s);\n", schema.Table, column, schema.Table, column)
+	}
 	return b.String()
 }
 
@@ -58,8 +61,8 @@ func informationColumns(schema *information.Schema) []column {
 }
 
 // CheckInformationRegisters compares each register's declaration with its
-// table: columns, types, NOT NULL, no other column, and the primary key of
-// the period and dimensions. A mismatch names every difference and shows the
+// table: columns, types, NOT NULL, no other column, the primary key of the
+// period and dimensions, and an index led by each indexed field. A mismatch names every difference and shows the
 // SQL the declaration expects.
 func CheckInformationRegisters(ctx context.Context, db *sql.DB, schemas []*information.Schema) error {
 	var errs []error
@@ -76,10 +79,44 @@ func CheckInformationRegisters(ctx context.Context, db *sql.DB, schemas []*infor
 			problems = append(problems, fmt.Sprintf("the primary key of %s is (%s), not the period and dimensions (%s)",
 				schema.Table, strings.Join(key, ", "), strings.Join(want, ", ")))
 		}
+		if len(problems) == 0 {
+			leading, err := indexedColumns(ctx, db, schema.Table)
+			if err != nil {
+				return fmt.Errorf("check register %s: %w", schema.Key, err)
+			}
+			for _, column := range schema.IndexedColumns() {
+				if !slices.Contains(leading, column) {
+					problems = append(problems, fmt.Sprintf("no index of %s starts with the indexed field %s", schema.Table, column))
+				}
+			}
+		}
 		if len(problems) > 0 {
 			errs = append(errs, fmt.Errorf("register %s does not match its table:\n  - %s\nexpected:\n%s",
 				schema.Key, strings.Join(problems, "\n  - "), InformationDDL(schema)))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// indexedColumns are the columns that lead a valid, complete index of table:
+// a partial or expression index does not serve every query of the field.
+func indexedColumns(ctx context.Context, db *sql.DB, table string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT a.attname
+		FROM pg_index i
+		JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+		WHERE i.indrelid = to_regclass($1) AND i.indisvalid AND i.indpred IS NULL`, table)
+	if err != nil {
+		return nil, err
+	}
+	var columns []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		columns = append(columns, name)
+	}
+	return columns, errors.Join(rows.Err(), rows.Close())
 }

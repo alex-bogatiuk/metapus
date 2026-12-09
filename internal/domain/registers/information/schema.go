@@ -11,7 +11,11 @@
 //		ItemID     id.ID            `db:"item_id" meta:"label:Номенклатура,ref:item" register:"dimension"`
 //		Price      types.MinorUnits `db:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
 //		CurrencyID id.ID            `db:"currency_id" meta:"label:Валюта,ref:currency" register:"resource"`
+//		Article    string           `db:"article" meta:"label:Артикул" register:"resource,index"`
 //	}
+//
+// The option index gives a reference or text field its own index, so queries
+// can select records by it: a resource is a filter only when indexed.
 //
 //	var Prices = information.New[Price](information.Definition{
 //		Key: "item_prices", Label: "Цены номенклатуры", Table: "reg_item_prices",
@@ -127,7 +131,9 @@ type Field struct {
 	Type     FieldType
 	Ref      string
 	Currency string
-	index    []int
+	// Indexed fields have an index of their own (register:"...,index").
+	Indexed bool
+	index   []int
 }
 
 // Schema is a register's definition with the fields of its record type.
@@ -175,6 +181,24 @@ func (s *Schema) ResourceColumns() []string { return columnsOf(s.Resources) }
 // IsDimension reports whether column is a dimension of the register.
 func (s *Schema) IsDimension(column string) bool {
 	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.Column == column })
+}
+
+// IndexedColumns are the columns of the fields declared with index, in the
+// order of Columns.
+func (s *Schema) IndexedColumns() []string {
+	var columns []string
+	for _, f := range slices.Concat(s.Dimensions, s.Resources) {
+		if f.Indexed {
+			columns = append(columns, f.Column)
+		}
+	}
+	return columns
+}
+
+// Filterable reports whether queries may select records by column: a
+// dimension or an indexed resource.
+func (s *Schema) Filterable(column string) bool {
+	return s.IsDimension(column) || slices.Contains(s.IndexedColumns(), column)
 }
 
 func columnsOf(fields []Field) []string {
@@ -321,11 +345,17 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 			add("field %s has type %s; a field is an id.ID, string, bool, types.Quantity or types.MinorUnits", field.Name, field.Type)
 		}
 		for name, value := range options {
-			if name != "currency" || f.Type != FieldAmount {
+			switch {
+			case name == "currency" && f.Type == FieldAmount:
+				f.Currency = value
+			case name == "index" && value == "":
+				f.Indexed = true
+			default:
 				add("field %s: option %s is not known", field.Name, name)
-				continue
 			}
-			f.Currency = value
+		}
+		if f.Indexed && f.Type != FieldRef && f.Type != FieldText {
+			add("field %s has type %s; only reference and text fields are indexed", field.Name, f.Type)
 		}
 		switch role {
 		case "dimension":
@@ -347,6 +377,8 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 	}
 	if len(schema.Dimensions) == 0 && !schema.Periodic() {
 		add("a non-periodic register needs a dimension")
+	} else if !schema.Periodic() && schema.Dimensions[0].Indexed {
+		add("dimension %s leads the primary key, which already indexes it", schema.Dimensions[0].Column)
 	}
 	for _, r := range schema.Resources {
 		if r.Type != FieldAmount {
