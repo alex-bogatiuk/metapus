@@ -73,7 +73,7 @@ func TestFreshSchemaHasNoLegacySettlementRegister(t *testing.T) {
 	dsn := scratchDatabase(t)
 	result, err := Run(dsn, withCrypto(t))
 	require.NoError(t, err, result.Output)
-	require.Equal(t, 9, result.Schema.Version)
+	require.Equal(t, version.ExpectedSchemaVersion, result.Schema.Version)
 	require.Equal(t, 4, result.Schema.ConfigurationVersion)
 
 	db, err := sql.Open("pgx", dsn)
@@ -102,7 +102,11 @@ func TestFreshSchemaHasNoLegacySettlementRegister(t *testing.T) {
 	require.False(t, tables, "legacy settlement tables")
 	require.False(t, functions, "legacy settlement functions")
 	require.False(t, triggers, "legacy settlement triggers")
-	require.Equal(t, []int64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, appliedVersions(t, db, PlatformVersionTable))
+	platformVersions := make([]int64, 0, version.ExpectedSchemaVersion+1)
+	for v := range version.ExpectedSchemaVersion + 1 {
+		platformVersions = append(platformVersions, int64(v))
+	}
+	require.Equal(t, platformVersions, appliedVersions(t, db, PlatformVersionTable))
 	require.Equal(t, []int64{0, 1, 2, 3, 4}, appliedVersions(t, db, ConfigurationVersionTable("crypto")))
 }
 
