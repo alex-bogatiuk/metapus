@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 )
@@ -261,12 +262,12 @@ func TestPriceTypeImportsQueue(t *testing.T) {
 			require.Equal(t, mode, wait.catalogMode)
 			release()
 
-			wantMessage := "Валюта вида цен не совпадает с валютой договора"
+			wantCode, wantMessage := price_type.CodeCurrencyMismatch, "Валюта вида цен не совпадает с валютой договора"
 			wantContractCount := 0
 			wantCurrency := usd
 			if tt.contractFirst {
 				requireTradeImportApplied(t, first, 2, 0)
-				wantMessage = "Валюту вида цен нельзя изменить: по нему уже есть цены, заказы или договоры. Заведите новый вид цен"
+				wantCode, wantMessage = price_type.CodeCurrencyLocked, "Валюту вида цен нельзя изменить: по нему уже есть цены, заказы или договоры. Заведите новый вид цен"
 				wantContractCount = 2
 				wantCurrency = f.currency
 			} else {
@@ -275,8 +276,8 @@ func TestPriceTypeImportsQueue(t *testing.T) {
 			body := priceTypeResponse(t, second, 200)
 			require.Equal(t, false, body["applied"], body)
 			require.Equal(t, []any{
-				map[string]any{"line": float64(2), "column": "", "message": wantMessage},
-				map[string]any{"line": float64(3), "column": "", "message": wantMessage},
+				map[string]any{"code": wantCode, "line": float64(2), "column": "", "message": wantMessage},
+				map[string]any{"code": wantCode, "line": float64(3), "column": "", "message": wantMessage},
 			}, body["errors"])
 			var count int
 			require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT count(*) FROM cat_contracts__trade WHERE price_type_id IS NOT NULL`).Scan(&count))
