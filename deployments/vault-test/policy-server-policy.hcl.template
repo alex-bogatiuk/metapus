@@ -1,0 +1,22 @@
+# Policy server (P001 S7): its own Vault Proxy (vault-proxy-policy) and
+# AppRole in D_ps. Render TENANT_ID for each tenant. It signs with the four
+# policy-server keys, reads the tenant's wallets for the observer and pauses
+# signing. Pausing needs no assertion; lifting it does, so nothing here can
+# arm the signer, sign a transaction, derive a wallet or change a policy.
+path "auth/token/renew-self" { capabilities = ["update"] }
+
+path "transit/keys/metapus-approval-risk-assessment-ps-TENANT_ID" { capabilities = ["read"] }
+path "transit/sign/metapus-approval-risk-assessment-ps-TENANT_ID" { capabilities = ["update"] }
+path "transit/keys/metapus-approval-policy-decision-ps-TENANT_ID" { capabilities = ["read"] }
+path "transit/sign/metapus-approval-policy-decision-ps-TENANT_ID" { capabilities = ["update"] }
+path "transit/keys/metapus-approval-admin-approval-ps-TENANT_ID" { capabilities = ["read"] }
+path "transit/sign/metapus-approval-admin-approval-ps-TENANT_ID" { capabilities = ["update"] }
+path "transit/keys/metapus-approval-risk-approval-ps-TENANT_ID" { capabilities = ["read"] }
+path "transit/sign/metapus-approval-risk-approval-ps-TENANT_ID" { capabilities = ["update"] }
+
+path "tron/tenants/TENANT_ID/wallets/inventory" { capabilities = ["read"] }
+path "tron/tenants/TENANT_ID/control/pause" { capabilities = ["update"] }
+path "tron/tenants/TENANT_ID/security/events" { capabilities = ["read"] }
+path "evm/tenants/TENANT_ID/wallets/inventory" { capabilities = ["read"] }
+path "evm/tenants/TENANT_ID/control/pause" { capabilities = ["update"] }
+path "evm/tenants/TENANT_ID/security/events" { capabilities = ["read"] }

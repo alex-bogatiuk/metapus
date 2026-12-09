@@ -8,7 +8,7 @@ set -eu
 tenant=00000000-0000-0000-0000-000000000001
 here=$(cd "$(dirname "$0")" && pwd)
 fail=0
-for role in api worker aml-control owner-control; do
+for role in api worker aml-control owner-control policy-server; do
   sed "s/TENANT_ID/$tenant/g" "$here/$role-policy.hcl.template" | vault policy write "p001-$role" - >/dev/null
 done
 token() { vault token create -policy="p001-$1" -field=token; }
@@ -51,7 +51,18 @@ expect owner-control POST "transit/sign/metapus-approval-intent-$tenant" denied
 expect owner-control POST "auth/approle/role/metapus-worker/secret-id" denied
 expect owner-control POST "sys/policies/acl/x" denied
 expect owner-control POST "tron/$t/control/override" allowed
+# The policy server: its own approval keys, inventory and pause only.
+expect policy-server POST "tron/$t/tx/sign" denied
+expect policy-server POST "transit/sign/metapus-approval-intent-$tenant" denied
+expect policy-server POST "transit/sign/metapus-signing-auth-$tenant" denied
+expect policy-server POST "tron/$t/control/reconcile-and-unpause" denied
+expect policy-server POST "tron/$t/config/policy-bundle" denied
+expect policy-server POST "evm/$t/wallets/derive" denied
+expect policy-server POST "transit/sign/metapus-approval-risk-approval-ps-$tenant" allowed
+expect policy-server POST "tron/$t/control/pause" allowed
+expect policy-server POST "evm/$t/control/pause" allowed
 # Another tenant is out of reach for every role.
+expect policy-server POST "tron/tenants/00000000-0000-0000-0000-000000000002/control/pause" denied
 expect worker POST "tron/tenants/00000000-0000-0000-0000-000000000002/tx/sign" denied
 [ "$fail" = 0 ] && echo "all role ACL checks passed"
 exit "$fail"
