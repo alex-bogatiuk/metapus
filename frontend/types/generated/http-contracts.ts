@@ -767,6 +767,14 @@ export type DomainRefResolveRequestInput = {
   "refId": string
 }
 
+export type DomainRegisterReference = {
+  "registerKey": string
+  "registerLabel": string
+  "field": string
+  "fieldLabel": string
+  "count": number
+}
+
 export type DomainRelatedDocGroup = {
   "entityName": string
   "entityType": string
@@ -1104,6 +1112,7 @@ export type FindReferencesRequest = {
 export type FindReferencesResponse = {
   "items": Array<DomainFoundReference>
   "total": number
+  "registers": Array<DomainRegisterReference>
 }
 
 export type GroupedReportResponse = {
@@ -1170,6 +1179,8 @@ export type ImportRowError = {
   "column": string
   "message": string
 }
+
+export type ImportableRegistersResponse = Array<RegisterimportRegister>
 
 export type IntegrationAccountCursorResponse = {
   "items": Array<IntegrationAccountResponse>
@@ -1787,6 +1798,7 @@ export type RegisterImportResponse = {
   "wouldWrite": number
   "wouldDelete": number
   "fileName"?: string
+  "fileSize"?: number
   "mapping"?: Record<string, string>
   "scope"?: Record<string, string>
   "period"?: string
@@ -1817,6 +1829,12 @@ export type RegisterimportField = {
   "refKey"?: string
   "refTable"?: string
   "currency"?: string
+}
+
+export type RegisterimportRegister = {
+  "key": string
+  "label": string
+  "periodicity": string
 }
 
 export type RegisterimportRowError = {

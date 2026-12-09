@@ -23,7 +23,7 @@ func (w *MultiTenantWorker) registerImportComponent(policies *security.PolicyEng
 	registry := v1.BuildReadRegistry(w.factories)
 	reads := postgres.NewAuthorizedReadService(registry, policies)
 	principals := readaccess.NewPrincipalLoader(auth_repo.NewUserRepo(), security_repo.NewProfileRepo())
-	jobs := register_repo.NewImportJobs(postgres.NewEventLogRepo())
+	jobs := register_repo.NewImportJobs(postgres.NewEventLogRepo(), postgres.NewNotificationRepo(), w.factories.InformationRegisters()...)
 	executor := registerimport.Worker{
 		Service: registerimport.NewService(jobs, register_repo.ImportTransaction, importing.OpenRegisterPreview,
 			postgres.ImportCatalogLookup(registry), w.factories.InformationRegisters()),

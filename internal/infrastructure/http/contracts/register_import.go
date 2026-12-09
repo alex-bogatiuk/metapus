@@ -11,6 +11,7 @@ func registerImportContracts() []Contract {
 		Request[dto.PutRegisterImportChunkRequest]("PutRegisterImportChunkRequest"),
 		Request[registerimport.Options]("StartRegisterImportRequest"),
 		Response[dto.RegisterImportUploadResponse]("RegisterImportUploadResponse"),
+		Response[[]registerimport.Register]("ImportableRegistersResponse"),
 		Response[registerimport.Fields]("RegisterImportFieldsResponse"),
 		Response[registerimport.Preview]("RegisterImportPreviewResponse"),
 		Response[dto.RegisterImportResponse]("RegisterImportResponse"),
@@ -21,6 +22,7 @@ func registerImportContracts() []Contract {
 
 func registerImportRoutes() []RouteContract {
 	return []RouteContract{
+		{Scope: "api", Method: "GET", Path: "/registers/information", Response: "ImportableRegistersResponse"},
 		{Scope: "api", Method: "GET", Path: "/registers/information/:key/import/fields", Response: "RegisterImportFieldsResponse"},
 		{Scope: "api", Method: "POST", Path: "/registers/information/:key/imports", Request: "CreateRegisterImportRequest", Response: "RegisterImportUploadResponse"},
 		{Scope: "api", Method: "GET", Path: "/registers/information/:key/imports", Response: "RegisterImportListResponse"},

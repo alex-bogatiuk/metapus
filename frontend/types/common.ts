@@ -162,6 +162,15 @@ export interface FoundReference {
   posted: boolean
 }
 
+/** Records of an information register that refer to the object in one field. */
+export interface RegisterReference {
+  registerKey: string
+  registerLabel: string
+  field: string
+  fieldLabel: string
+  count: number
+}
+
 // ── Delete Marked Objects ───────────────────────────────────────────────
 
 /** Identifies one object by entity name and ID. */

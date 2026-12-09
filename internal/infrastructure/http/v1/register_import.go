@@ -21,10 +21,11 @@ import (
 )
 
 func RegisterInformationImportRoutes(group *gin.RouterGroup, factories *FactoryRegistry, registry *metadata.Registry) {
-	jobs := register_repo.NewImportJobs(postgres.NewEventLogRepo())
+	jobs := register_repo.NewImportJobs(postgres.NewEventLogRepo(), postgres.NewNotificationRepo(), factories.InformationRegisters()...)
 	service := registerimport.NewService(jobs, register_repo.ImportTransaction, importing.OpenRegisterPreview,
 		postgres.ImportCatalogLookup(registry), factories.InformationRegisters())
 	h := registerImportHandler{service: service}
+	group.GET("/registers/information", h.registers)
 	registers := group.Group("/registers/information/:key")
 	registers.GET("/import/fields", h.fields)
 	registers.POST("/imports", h.create)
@@ -70,6 +71,10 @@ func bindRegisterImport(c *gin.Context, dst any) error {
 		return apperror.NewInvalidRequest(err)
 	}
 	return nil
+}
+
+func (h registerImportHandler) registers(c *gin.Context) {
+	c.JSON(http.StatusOK, h.service.Registers(c.Request.Context()))
 }
 
 func (h registerImportHandler) fields(c *gin.Context) {

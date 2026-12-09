@@ -31,7 +31,7 @@ import { useTabsStore } from "@/stores/useTabsStore"
 import { resolveTitleFromUrl } from "@/lib/tab-utils"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import { api } from "@/lib/api"
-import type { TypedRef, FoundReference } from "@/types/common"
+import type { TypedRef, FoundReference, RegisterReference } from "@/types/common"
 
 function FindReferencesPageContent() {
     const router = useRouter()
@@ -48,6 +48,7 @@ function FindReferencesPageContent() {
     }))
     const [targetPresentation, setTargetPresentation] = useState("")
     const [results, setResults] = useState<FoundReference[]>([])
+    const [registers, setRegisters] = useState<RegisterReference[]>([])
     const [loading, setLoading] = useState(false)
     const [searched, setSearched] = useState(false)
 
@@ -56,6 +57,7 @@ function FindReferencesPageContent() {
         setTargetRef(ref)
         setTargetPresentation(presentation)
         setResults([])
+        setRegisters([])
         setSearched(false)
     }, [])
 
@@ -69,9 +71,11 @@ function FindReferencesPageContent() {
                 entityId: target.refId,
             })
             setResults(data.items)
+            setRegisters(data.registers ?? [])
             setSearched(true)
         } catch {
             setResults([])
+            setRegisters([])
             setSearched(true)
         } finally {
             setLoading(false)
@@ -115,7 +119,7 @@ function FindReferencesPageContent() {
                         Найти ссылки на объект
                     </h1>
                     <p className="text-sm text-muted-foreground mt-1">
-                        Поиск всех документов и справочников, ссылающихся на выбранный объект
+                        Поиск всех документов, справочников и записей регистров сведений, ссылающихся на выбранный объект
                     </p>
                 </div>
             </div>
@@ -159,7 +163,7 @@ function FindReferencesPageContent() {
                         <CardTitle className="text-base flex items-center gap-2">
                             Результаты
                             <Badge variant="secondary" className="font-mono">
-                                {results.length}
+                                {results.length + registers.length}
                             </Badge>
                         </CardTitle>
                         {targetPresentation && (
@@ -169,7 +173,7 @@ function FindReferencesPageContent() {
                         )}
                     </CardHeader>
                     <CardContent>
-                        {results.length === 0 ? (
+                        {results.length === 0 && registers.length === 0 ? (
                             <div className="text-center py-8 text-muted-foreground">
                                 <p className="text-sm">
                                     Ссылки на данный объект не найдены.
@@ -178,7 +182,7 @@ function FindReferencesPageContent() {
                                     Объект можно безопасно удалить.
                                 </p>
                             </div>
-                        ) : (
+                        ) : results.length > 0 && (
                             <Table>
                                 <TableHeader>
                                     <TableRow>
@@ -232,6 +236,32 @@ function FindReferencesPageContent() {
                                     })}
                                 </TableBody>
                             </Table>
+                        )}
+                        {registers.length > 0 && (
+                            <div className={results.length > 0 ? "mt-6 space-y-2" : "space-y-2"}>
+                                <h3 className="text-sm font-medium">Записи регистров сведений</h3>
+                                <p className="text-xs text-muted-foreground">
+                                    У записей регистров нет карточки: показано, сколько записей ссылаются на объект в каждом поле.
+                                </p>
+                                <Table aria-label="Записи регистров сведений">
+                                    <TableHeader>
+                                        <TableRow>
+                                            <TableHead>Регистр</TableHead>
+                                            <TableHead>Поле</TableHead>
+                                            <TableHead className="text-right">Записей</TableHead>
+                                        </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {registers.map((ref) => (
+                                            <TableRow key={`${ref.registerKey}-${ref.field}`}>
+                                                <TableCell className="text-sm font-medium">{ref.registerLabel}</TableCell>
+                                                <TableCell className="text-sm text-muted-foreground">{ref.fieldLabel}</TableCell>
+                                                <TableCell className="text-right text-sm tabular-nums">{ref.count}</TableCell>
+                                            </TableRow>
+                                        ))}
+                                    </TableBody>
+                                </Table>
+                            </div>
                         )}
                     </CardContent>
                 </Card>

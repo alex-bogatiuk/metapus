@@ -41,6 +41,7 @@ type RegisterImportResponse struct {
 	registerimport.Result
 
 	FileName     *string            `json:"fileName,omitzero"`
+	FileSize     *int64             `json:"fileSize,omitzero"`
 	Mapping      *map[string]string `json:"mapping,omitzero"`
 	Scope        *map[string]string `json:"scope,omitzero"`
 	Period       *string            `json:"period,omitzero"`
@@ -58,6 +59,7 @@ func RegisterImportView(job registerimport.Job, details bool) RegisterImportResp
 	}
 	if details {
 		response.FileName = &job.Name
+		response.FileSize = &job.Size
 		response.Mapping = &job.Options.Mapping
 		response.Scope = &job.Options.Scope
 		response.Period = &job.Options.Period

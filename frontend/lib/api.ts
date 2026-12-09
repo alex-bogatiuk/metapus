@@ -57,6 +57,7 @@ import { automationApi } from "./api/automation"
 import { metaApi, preferencesApi, listViewsApi, reportsApi, settingsApi } from "./api/meta"
 import { securityApi } from "./api/security"
 import { searchApi, systemApi, adminApi } from "./api/system"
+import { registerImportsApi } from "./api/register-imports"
 
 export const api = {
     auth: authApi,
@@ -84,4 +85,5 @@ export const api = {
     search: searchApi,
     system: systemApi,
     admin: adminApi,
+    registerImports: registerImportsApi,
 } as const

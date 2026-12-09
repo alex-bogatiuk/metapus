@@ -13,12 +13,13 @@ import (
 // RefFinderHandler handles "Find References" requests.
 // POST /api/v1/system/find-references
 type RefFinderHandler struct {
-	finder domain.RefFinder
+	finder    domain.RefFinder
+	registers domain.RegisterReferenceCounter
 }
 
-// NewRefFinderHandler creates a new RefFinderHandler.
-func NewRefFinderHandler(finder domain.RefFinder) *RefFinderHandler {
-	return &RefFinderHandler{finder: finder}
+// NewRefFinderHandler creates a new RefFinderHandler. registers may be nil.
+func NewRefFinderHandler(finder domain.RefFinder, registers domain.RegisterReferenceCounter) *RefFinderHandler {
+	return &RefFinderHandler{finder: finder, registers: registers}
 }
 
 // FindReferences handles POST /system/find-references.
@@ -50,6 +51,16 @@ func (h *RefFinderHandler) FindReferences(c *gin.Context) {
 	if results == nil {
 		results = []domain.FoundReference{}
 	}
+	registers := []domain.RegisterReference{}
+	if h.registers != nil {
+		found, err := h.registers.RegisterReferences(c.Request.Context(), req)
+		if err != nil {
+			_ = c.Error(err)
+			c.Abort()
+			return
+		}
+		registers = append(registers, found...)
+	}
 
-	c.JSON(http.StatusOK, dto.FindReferencesResponse{Items: results, Total: len(results)})
+	c.JSON(http.StatusOK, dto.FindReferencesResponse{Items: results, Total: len(results), Registers: registers})
 }

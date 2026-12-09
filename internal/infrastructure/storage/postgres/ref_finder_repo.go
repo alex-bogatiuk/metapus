@@ -7,12 +7,14 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -22,12 +24,59 @@ import (
 //
 // Analogous to 1C's "Найти ссылки на объект" processing.
 type RefFinderRepo struct {
-	registry *metadata.Registry
+	registry    *metadata.Registry
+	information []*information.Schema
 }
 
-// NewRefFinderRepo creates a new RefFinderRepo.
-func NewRefFinderRepo(registry *metadata.Registry) *RefFinderRepo {
-	return &RefFinderRepo{registry: registry}
+// NewRefFinderRepo creates a new RefFinderRepo. The information registers,
+// if given, are counted by RegisterReferences.
+func NewRefFinderRepo(registry *metadata.Registry, registers ...information.Declared) *RefFinderRepo {
+	schemas := make([]*information.Schema, 0, len(registers))
+	for _, register := range registers {
+		schemas = append(schemas, register.Schema())
+	}
+	return &RefFinderRepo{registry: registry, information: schemas}
+}
+
+// RegisterReferences counts, per register field, the information register
+// records that refer to the target. Fields referring to another entity with
+// the target's table count too, as in the deletion plan.
+func (r *RefFinderRepo) RegisterReferences(ctx context.Context, req domain.FindReferencesRequest) ([]domain.RegisterReference, error) {
+	var target metadata.EntityDef
+	for _, def := range r.registry.List() {
+		if def.Name == req.EntityName {
+			target = def
+			break
+		}
+	}
+	table := deriveTableName(target)
+	if table == "" {
+		return nil, nil
+	}
+	var found []domain.RegisterReference
+	querier := MustGetTxManager(ctx).GetQuerier(ctx)
+	for _, register := range r.information {
+		for _, field := range slices.Concat(register.Dimensions, register.Resources) {
+			if field.Type != information.FieldRef {
+				continue
+			}
+			ref, ok := referenceMetadata(r.registry, field.Ref)
+			if !ok || deriveTableName(ref) != table {
+				continue
+			}
+			var count int64
+			query := fmt.Sprintf("SELECT count(*) FROM %s WHERE %s = $1",
+				pgx.Identifier{register.Table}.Sanitize(), pgx.Identifier{field.Column}.Sanitize())
+			if err := querier.QueryRow(ctx, query, req.EntityID).Scan(&count); err != nil {
+				return nil, fmt.Errorf("count references in %s: %w", register.Table, err)
+			}
+			if count > 0 {
+				found = append(found, domain.RegisterReference{RegisterKey: register.Key, RegisterLabel: register.Label,
+					Field: field.Column, FieldLabel: field.Label, Count: count})
+			}
+		}
+	}
+	return found, nil
 }
 
 // refFieldSpec describes a field in a table that can reference other entities.

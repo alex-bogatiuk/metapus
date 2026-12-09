@@ -88,8 +88,7 @@ func (r *ImportJobs) Publish(ctx context.Context, job registerimport.Job, p regi
 // Finish uses the data transaction for completed and a fresh transaction for
 // all other outcomes. The row UPDATE arbitrates cancellation and completion.
 func (r *ImportJobs) Finish(ctx context.Context, job registerimport.Job, out registerimport.Outcome) (bool, error) {
-	var status registerimport.Status
-	err := importDB(ctx).QueryRow(ctx, `UPDATE sys_register_imports SET
+	finished, err := scanImportJob(importDB(ctx).QueryRow(ctx, `UPDATE sys_register_imports SET
 		status=CASE WHEN status='cancel_requested' THEN 'cancelled'
 			WHEN $3='queued' AND failures+$4 >= 3 THEN 'failed' ELSE $3 END,
 		failures=failures+CASE WHEN status='running' THEN $4 ELSE 0 END,
@@ -106,20 +105,20 @@ func (r *ImportJobs) Finish(ctx context.Context, job registerimport.Job, out reg
 		claim_token=NULL, lease_until=NULL
 		WHERE id=$1 AND claim_token=$2 AND lease_until > clock_timestamp()
 		  AND (status='running' OR (NOT $17 AND $3 <> 'completed' AND status='cancel_requested'))
-		RETURNING status`, job.ID, job.Token, out.Status, boolInt(out.Interrupted),
+		RETURNING `+_jobColumns, job.ID, job.Token, out.Status, boolInt(out.Interrupted),
 		out.Progress.Phase, out.Progress.Bytes, out.Progress.Rows, out.Progress.Applied,
 		out.Result.Written, out.Result.Deleted, out.Result.WouldWrite, out.Result.WouldDelete,
-		out.Progress.ErrorCount, out.Code, out.Message, out.Backoff, out.Shutdown).Scan(&status)
+		out.Progress.ErrorCount, out.Code, out.Message, out.Backoff, out.Shutdown))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
-	if err != nil || status == registerimport.Queued {
+	if err != nil || finished.Status == registerimport.Queued {
 		return err == nil, err
 	}
-	if status != registerimport.Failed {
+	if finished.Status != registerimport.Failed {
 		out.Errors = nil
 	}
-	return true, r.terminal(ctx, job, status, out.Errors)
+	return true, r.terminal(ctx, finished, finished.Status, out.Errors)
 }
 
 func boolInt(value bool) int {

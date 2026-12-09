@@ -66,7 +66,7 @@ export const systemApi = {
     },
 
     findReferences: (data: { entityName: string; entityId: string }) =>
-        apiFetch<{ items: import("@/types/common").FoundReference[]; total: number }>("/system/find-references", {
+        apiFetch<{ items: import("@/types/common").FoundReference[]; total: number; registers: import("@/types/common").RegisterReference[] }>("/system/find-references", {
             method: "POST",
             body: JSON.stringify(data),
         }),

@@ -771,6 +771,14 @@ export const DomainRefResolveRequestInputSchema: z.ZodType<Wire.DomainRefResolve
   "refId": z.string(),
 }))
 
+export const DomainRegisterReferenceSchema: z.ZodType<Wire.DomainRegisterReference> = z.lazy(() => z.object({
+  "registerKey": z.string(),
+  "registerLabel": z.string(),
+  "field": z.string(),
+  "fieldLabel": z.string(),
+  "count": z.number().int(),
+}))
+
 export const DomainRelatedDocGroupSchema: z.ZodType<Wire.DomainRelatedDocGroup> = z.lazy(() => z.object({
   "entityName": z.string(),
   "entityType": z.string(),
@@ -1108,6 +1116,7 @@ export const FindReferencesRequestSchema: z.ZodType<Wire.FindReferencesRequest> 
 export const FindReferencesResponseSchema: z.ZodType<Wire.FindReferencesResponse> = z.lazy(() => z.object({
   "items": z.array(DomainFoundReferenceSchema),
   "total": z.number().int(),
+  "registers": z.array(DomainRegisterReferenceSchema),
 }))
 
 export const GroupedReportResponseSchema: z.ZodType<Wire.GroupedReportResponse> = z.lazy(() => z.object({
@@ -1174,6 +1183,8 @@ export const ImportRowErrorSchema: z.ZodType<Wire.ImportRowError> = z.lazy(() =>
   "column": z.string(),
   "message": z.string(),
 }))
+
+export const ImportableRegistersResponseSchema: z.ZodType<Wire.ImportableRegistersResponse> = z.lazy(() => z.array(RegisterimportRegisterSchema))
 
 export const IntegrationAccountCursorResponseSchema: z.ZodType<Wire.IntegrationAccountCursorResponse> = z.lazy(() => z.object({
   "items": z.array(IntegrationAccountResponseSchema),
@@ -1791,6 +1802,7 @@ export const RegisterImportResponseSchema: z.ZodType<Wire.RegisterImportResponse
   "wouldWrite": z.number().int(),
   "wouldDelete": z.number().int(),
   "fileName": z.string().optional(),
+  "fileSize": z.number().int().optional(),
   "mapping": z.record(z.string(), z.string()).optional(),
   "scope": z.record(z.string(), z.string()).optional(),
   "period": z.string().optional(),
@@ -1821,6 +1833,12 @@ export const RegisterimportFieldSchema: z.ZodType<Wire.RegisterimportField> = z.
   "refKey": z.string().optional(),
   "refTable": z.string().optional(),
   "currency": z.string().optional(),
+}))
+
+export const RegisterimportRegisterSchema: z.ZodType<Wire.RegisterimportRegister> = z.lazy(() => z.object({
+  "key": z.string(),
+  "label": z.string(),
+  "periodicity": z.string(),
 }))
 
 export const RegisterimportRowErrorSchema: z.ZodType<Wire.RegisterimportRowError> = z.lazy(() => z.object({

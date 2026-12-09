@@ -113,6 +113,13 @@ type Field struct {
 	Currency  string                `json:"currency,omitempty"`
 }
 
+// Register is an importable register as the user sees it.
+type Register struct {
+	Key         string                  `json:"key"`
+	Label       string                  `json:"label"`
+	Periodicity information.Periodicity `json:"periodicity"`
+}
+
 type Fields struct {
 	Periodicity information.Periodicity `json:"periodicity"`
 	Columns     []Field                 `json:"columns"`

@@ -1,12 +1,14 @@
 package registerimport
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -58,6 +60,20 @@ func IsAuthor(ctx context.Context, job Job) bool {
 func CanSeeDetails(ctx context.Context, job Job) bool {
 	user := appctx.GetUser(ctx)
 	return user != nil && (user.IsAdmin || IsAuthor(ctx, job))
+}
+
+// Registers lists the importable registers the user may load, by label.
+func (s *Service) Registers(ctx context.Context) []Register {
+	registers := make([]Register, 0, len(s.schemas))
+	for key, schema := range s.schemas {
+		if Allowed(ctx, key) {
+			registers = append(registers, Register{Key: key, Label: schema.Label, Periodicity: schema.Periodicity})
+		}
+	}
+	slices.SortFunc(registers, func(a, b Register) int {
+		return cmp.Or(strings.Compare(a.Label, b.Label), strings.Compare(a.Key, b.Key))
+	})
+	return registers
 }
 
 func (s *Service) schema(ctx context.Context, key string) (*information.Schema, error) {

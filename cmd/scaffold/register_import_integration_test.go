@@ -172,7 +172,7 @@ func newRegisterImportFixture(t *testing.T) *registerImportFixture {
 	t.Cleanup(engine.Stop)
 	reads := postgres.NewAuthorizedReadService(reg, engine)
 	f.admin = readaccess.WithService(f.admin, reads)
-	f.jobs = register_repo.NewImportJobs(postgres.NewEventLogRepo())
+	f.jobs = register_repo.NewImportJobs(postgres.NewEventLogRepo(), postgres.NewNotificationRepo(), factories.InformationRegisters()...)
 	f.newService = func(jobs registerimport.Jobs) *registerimport.Service {
 		return registerimport.NewService(jobs, register_repo.ImportTransaction, importing.OpenRegisterPreview,
 			postgres.ImportCatalogLookup(reg), factories.InformationRegisters())
@@ -191,6 +191,8 @@ func newRegisterImportFixture(t *testing.T) *registerImportFixture {
 	f.deleter = postgres.NewMarkedObjectsRepo(reg, nil, factories.InformationRegisters()...)
 	marked := handlers.NewMarkedObjectsHandler(f.deleter)
 	f.router.POST("/system/marked-objects/plan", marked.Plan)
+	finder := postgres.NewRefFinderRepo(reg, factories.InformationRegisters()...)
+	f.router.POST("/system/find-references", handlers.NewRefFinderHandler(finder, finder).FindReferences)
 	return f
 }
 

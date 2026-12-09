@@ -140,8 +140,8 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
 	notifUserGroup.DELETE("/:id", notifHandler.Delete)
 
 	// Processing: Find References (Найти ссылки на объект)
-	refFinderRepo := postgres.NewRefFinderRepo(reg)
-	refFinderHandler := handlers.NewRefFinderHandler(refFinderRepo)
+	refFinderRepo := postgres.NewRefFinderRepo(reg, factories.InformationRegisters()...)
+	refFinderHandler := handlers.NewRefFinderHandler(refFinderRepo, refFinderRepo)
 	sysGroup.POST("/find-references", refFinderHandler.FindReferences)
 
 	// Processing: Delete Marked Objects (Удаление помеченных объектов)

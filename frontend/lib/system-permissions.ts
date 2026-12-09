@@ -11,3 +11,8 @@ export const SYSTEM_ADMIN = "system:admin"
 export const EVENT_LOG_READ = "event_log:read"
 /** The worker job monitor. */
 export const WORKER_JOB_READ = "worker_job:read"
+/**
+ * Loading some information register from a file: each register has its own
+ * "register:<key>:import", and the loading screen opens for any of them.
+ */
+export const REGISTER_IMPORT_ANY = "register:*:import"

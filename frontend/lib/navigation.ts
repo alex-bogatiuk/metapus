@@ -11,13 +11,14 @@ import {
   BarChart3,
   BookOpen,
   FileText,
+  FileUp,
   HelpCircle,
   Plus,
   ScrollText,
   Settings,
   ShieldCheck,
 } from "lucide-react"
-import { EVENT_LOG_READ, SYSTEM_ADMIN, WORKER_JOB_READ } from "@/lib/system-permissions"
+import { EVENT_LOG_READ, REGISTER_IMPORT_ANY, SYSTEM_ADMIN, WORKER_JOB_READ } from "@/lib/system-permissions"
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -148,6 +149,7 @@ const platformNavigation: Navigation = {
     { title: "Управление", url: "/admin", icon: ShieldCheck, permission: SYSTEM_ADMIN },
     { title: "Журнал событий", url: "/admin/event-log", icon: ScrollText, permission: EVENT_LOG_READ },
     { title: "Задачи воркера", url: "/admin/worker-jobs", icon: Activity, permission: WORKER_JOB_READ },
+    { title: "Загрузка регистров", url: "/registers/imports", icon: FileUp, permission: REGISTER_IMPORT_ANY },
     { title: "Помощь", url: "/help", icon: HelpCircle },
   ],
   commands: [
@@ -172,6 +174,7 @@ const platformNavigation: Navigation = {
     { id: "sys:automation-rules", label: "Правила автоматизации", url: "/admin/automation-rules", keywords: "автоматизация правила события уведомления расписание automation rules", section: "system", permission: SYSTEM_ADMIN },
     { id: "sys:event-log", label: "Журнал событий", url: "/admin/event-log", keywords: "журнал событий лог event log", section: "system", permission: EVENT_LOG_READ },
     { id: "sys:worker-jobs", label: "Задачи воркера", url: "/admin/worker-jobs", keywords: "задачи воркер worker jobs фоновые background", section: "system", permission: WORKER_JOB_READ },
+    { id: "sys:register-imports", label: "Загрузка регистров", url: "/registers/imports", keywords: "загрузка регистров сведений импорт файл csv xlsx register import", section: "system", permission: REGISTER_IMPORT_ANY },
     { id: "sys:help", label: "Помощь", url: "/help", keywords: "помощь help", section: "system" },
   ],
 }

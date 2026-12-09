@@ -49,7 +49,7 @@ func TestRegisterImportVisibility(t *testing.T) {
 		require.NoError(t, json.Unmarshal(status.Body.Bytes(), &view))
 		require.JSONEq(t, "["+status.Body.String()+"]", list.Body.String())
 		if detailed {
-			for _, key := range []string{"fileName", "mapping", "scope", "period", "dryRun", "errorCode", "errorMessage"} {
+			for _, key := range []string{"fileName", "fileSize", "mapping", "scope", "period", "dryRun", "errorCode", "errorMessage"} {
 				require.Contains(t, view, key)
 			}
 			require.JSONEq(t, `"private-supplier-name.csv"`, string(view["fileName"]))

@@ -5,6 +5,8 @@ import "github.com/alex-bogatiuk/metapus/internal/domain"
 type FindReferencesResponse struct {
 	Items []domain.FoundReference `json:"items"`
 	Total int                     `json:"total"`
+	// Registers summarizes information register records; they have no card.
+	Registers []domain.RegisterReference `json:"registers"`
 }
 
 // PlanMarkedRequest selects the marked objects a deletion plan is built for;

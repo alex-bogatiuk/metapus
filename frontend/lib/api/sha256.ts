@@ -1,6 +1,7 @@
-// SHA-256 (FIPS 180-4) of a string's UTF-8 bytes, as lowercase hex.
+// SHA-256 (FIPS 180-4) as lowercase hex.
 // Synchronous on purpose: a request is sent in the same turn it is made, so
 // a session change cannot slip in between, and no secure context is needed.
+// Sha256 takes the message in parts, so a large file is hashed chunk by chunk.
 
 const K = new Uint32Array([
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -17,20 +18,48 @@ const INITIAL = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9
 
 const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n))
 
-export function sha256Hex(text: string): string {
-    const bytes = new TextEncoder().encode(text)
-    // The message, 0x80, zeros and the 64-bit bit length fill whole 64-byte blocks.
-    const padded = new Uint8Array(Math.ceil((bytes.length + 9) / 64) * 64)
-    padded.set(bytes)
-    padded[bytes.length] = 0x80
-    const view = new DataView(padded.buffer)
-    const bitLength = bytes.length * 8
-    view.setUint32(padded.length - 8, Math.floor(bitLength / 0x100000000))
-    view.setUint32(padded.length - 4, bitLength >>> 0)
+/** Incremental SHA-256: update with the parts in order, then hex once. */
+export class Sha256 {
+    private readonly h = Uint32Array.from(INITIAL)
+    private readonly w = new Uint32Array(64)
+    private readonly block = new Uint8Array(64)
+    private readonly view = new DataView(this.block.buffer)
+    private filled = 0
+    private length = 0
 
-    const h = Uint32Array.from(INITIAL)
-    const w = new Uint32Array(64)
-    for (let offset = 0; offset < padded.length; offset += 64) {
+    update(bytes: Uint8Array): this {
+        this.length += bytes.length
+        let offset = 0
+        if (this.filled > 0) {
+            const take = Math.min(64 - this.filled, bytes.length)
+            this.block.set(bytes.subarray(0, take), this.filled)
+            this.filled += take
+            offset = take
+            if (this.filled < 64) return this
+            this.compress(this.view, 0)
+            this.filled = 0
+        }
+        const whole = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        for (; offset + 64 <= bytes.length; offset += 64) this.compress(whole, offset)
+        this.block.set(bytes.subarray(offset))
+        this.filled = bytes.length - offset
+        return this
+    }
+
+    hex(): string {
+        const bitLength = this.length * 8
+        // The message, 0x80, zeros and the 64-bit bit length fill whole blocks.
+        const tail = new Uint8Array((this.filled + 9 <= 64 ? 64 : 128) - this.filled)
+        tail[0] = 0x80
+        const view = new DataView(tail.buffer)
+        view.setUint32(tail.length - 8, Math.floor(bitLength / 0x100000000))
+        view.setUint32(tail.length - 4, bitLength >>> 0)
+        this.update(tail)
+        return Array.from(this.h, word => word.toString(16).padStart(8, "0")).join("")
+    }
+
+    private compress(view: DataView, offset: number) {
+        const { h, w } = this
         for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4)
         for (let i = 16; i < 64; i++) {
             const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3)
@@ -59,5 +88,9 @@ export function sha256Hex(text: string): string {
         h[6] += g
         h[7] += hh
     }
-    return Array.from(h, word => word.toString(16).padStart(8, "0")).join("")
+}
+
+/** SHA-256 of bytes, or of a string's UTF-8 bytes. */
+export function sha256Hex(data: string | Uint8Array): string {
+    return new Sha256().update(typeof data === "string" ? new TextEncoder().encode(data) : data).hex()
 }
