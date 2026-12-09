@@ -204,6 +204,7 @@ func (r *Repo) BuildTreasuryIntent(ctx context.Context, tenantID string, withdra
 	intent.BasisType = treasury_withdrawal.DocumentType
 	intent.BasisID = withdrawalID
 	var documentPurpose treasury_withdrawal.Purpose
+	var receiptID *id.ID
 	err := q.QueryRow(ctx, `
 		SELECT tw.purpose,
 		       tw.token_id,
@@ -214,7 +215,8 @@ func (r *Repo) BuildTreasuryIntent(ctx context.Context, tenantID string, withdra
 		       tw.dest_address,
 		       tw.address_id,
 		       w.address,
-		       w.vault_key_id
+		       w.vault_key_id,
+		       tw.receipt_id
 		FROM doc_treasury_withdrawals tw
 		JOIN cat_tokens t ON t.id = tw.token_id
 		JOIN cat_blockchain_networks n ON n.id = t.network_id
@@ -232,12 +234,37 @@ func (r *Repo) BuildTreasuryIntent(ctx context.Context, tenantID string, withdra
 		&intent.AddressID,
 		&intent.SourceAddress,
 		&intent.SourceVaultKeyID,
+		&receiptID,
 	)
 	if err != nil {
 		return intent, fmt.Errorf("build treasury money movement intent: %w", err)
 	}
 	intent.Purpose = treasurySigningPurpose(documentPurpose)
-	return intent, nil
+	return intent, r.bindReceipt(ctx, &intent, receiptID)
+}
+
+// bindReceipt names the incoming transfer a refund returns (P001 I5).
+func (r *Repo) bindReceipt(ctx context.Context, intent *crypto.MoneyMovementIntent, receiptID *id.ID) error {
+	if intent.Purpose != crypto.SigningPurposeReceiptRefund {
+		return nil
+	}
+	if receiptID == nil {
+		return fmt.Errorf("refund intent: the withdrawal names no receipt")
+	}
+	receipt := crypto.MoneyMovementReceipt{}
+	if err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
+		SELECT v.tx_hash, v.event_kind, v.event_index
+		FROM doc_crypto_custody_receipts cr
+		JOIN reg_crypto_transfer_verifications v ON v.id = cr.verification_id
+		WHERE cr.id = $1
+	`, *receiptID).Scan(&receipt.TxHash, &receipt.EventKind, &receipt.EventIndex); err != nil {
+		return fmt.Errorf("refund intent receipt: %w", err)
+	}
+	if receipt.EventKind != crypto.EventKindNativeValue && receipt.EventKind != crypto.EventKindContractLog {
+		return crypto.ErrRefundOfInternalTransfer
+	}
+	intent.Receipt = &receipt
+	return nil
 }
 
 // BuildTreasuryIntentForCreate resolves immutable catalog metadata before the
@@ -277,7 +304,7 @@ func (r *Repo) BuildTreasuryIntentForCreate(ctx context.Context, tenantID string
 	); err != nil {
 		return intent, fmt.Errorf("build treasury money movement intent for create: %w", err)
 	}
-	return intent, nil
+	return intent, r.bindReceipt(ctx, &intent, doc.ReceiptID)
 }
 
 // treasurySigningPurpose is the purpose the signing plugins see for a

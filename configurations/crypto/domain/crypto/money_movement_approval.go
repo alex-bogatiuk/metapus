@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"slices"
 	"strings"
 	"time"
@@ -95,9 +96,41 @@ type MoneyMovementIntent struct {
 	SourceLines        []MoneyMovementSourceLine `json:"source_lines,omitempty"`
 	PolicyVersion      string                    `json:"policy_version"`
 	PolicyDigest       string                    `json:"policy_digest"`
+	// Receipt is the incoming transfer a refund returns: the policy server
+	// checks it on two RPCs and the plugins require it (P001 I5).
+	Receipt *MoneyMovementReceipt `json:"receipt,omitempty"`
 	// IssuedAt bounds the intent lifetime in the signing plugin (P001 I2).
 	IssuedAt  time.Time `json:"issued_at"`
 	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// MoneyMovementReceipt names one transfer event as ingestion numbers it.
+// Only native and token transfers are refunded: an internal value transfer
+// cannot be read back by transaction ID on both networks.
+type MoneyMovementReceipt struct {
+	TxHash     string    `json:"tx_hash"`
+	EventKind  EventKind `json:"event_kind"`
+	EventIndex int64     `json:"event_index"`
+}
+
+// ErrRefundOfInternalTransfer refuses refunds the policy server cannot check.
+var ErrRefundOfInternalTransfer = apperror.NewValidation("a receipt that arrived as an internal transfer cannot be refunded automatically").WithDetail("field", "receiptId")
+
+func validateReceipt(intent MoneyMovementIntent) error {
+	if intent.Purpose != SigningPurposeReceiptRefund {
+		if intent.Receipt != nil {
+			return fmt.Errorf("only a refund intent names a receipt")
+		}
+		return nil
+	}
+	r := intent.Receipt
+	if r == nil || r.TxHash == "" || r.EventIndex < 0 {
+		return fmt.Errorf("a refund intent must name the incoming transfer it returns")
+	}
+	if r.EventKind != EventKindNativeValue && r.EventKind != EventKindContractLog {
+		return ErrRefundOfInternalTransfer
+	}
+	return nil
 }
 
 // MoneyMovementSourceLine is part of the merchant-approved intent. Each line
@@ -417,7 +450,7 @@ func validateIntent(intent MoneyMovementIntent, policy ApprovalPolicyBundle, pol
 	if intent.Purpose.IsTreasury() && (intent.SourceAddress == "" || intent.SourceVaultKeyID == "") {
 		return fmt.Errorf("treasury intent requires source wallet binding")
 	}
-	return nil
+	return validateReceipt(intent)
 }
 
 func validateRiskAssessment(risk RiskAssessment, intent MoneyMovementIntent, intentDigest string, now time.Time) error {

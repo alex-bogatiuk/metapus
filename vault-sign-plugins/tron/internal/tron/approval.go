@@ -68,8 +68,35 @@ type MoneyMovementIntent struct {
 	SourceLines        []MoneyMovementSourceLine `json:"source_lines,omitempty"`
 	PolicyVersion      string                    `json:"policy_version"`
 	PolicyDigest       string                    `json:"policy_digest"`
-	IssuedAt           time.Time                 `json:"issued_at"`
-	ExpiresAt          time.Time                 `json:"expires_at"`
+	// Receipt is the incoming transfer a refund returns (P001 I5). The
+	// policy server checks it on two RPCs before it decides; only refunds
+	// carry it.
+	Receipt   *MoneyMovementReceipt `json:"receipt,omitempty"`
+	IssuedAt  time.Time             `json:"issued_at"`
+	ExpiresAt time.Time             `json:"expires_at"`
+}
+
+// MoneyMovementReceipt names one transfer event of a transaction, as the
+// application's ingestion numbers it.
+type MoneyMovementReceipt struct {
+	TxHash     string `json:"tx_hash"`
+	EventKind  string `json:"event_kind"`
+	EventIndex int64  `json:"event_index"`
+}
+
+// validReceipt requires the receipt on refunds and forbids it elsewhere.
+func validReceipt(intent MoneyMovementIntent) error {
+	if intent.Purpose != PurposeRefund {
+		if intent.Receipt != nil {
+			return fmt.Errorf("only a refund intent names a receipt")
+		}
+		return nil
+	}
+	r := intent.Receipt
+	if r == nil || r.TxHash == "" || len(r.TxHash) > 130 || r.EventIndex < 0 || (r.EventKind != "native_value" && r.EventKind != "contract_log") {
+		return fmt.Errorf("a refund intent must name the incoming transfer it returns")
+	}
+	return nil
 }
 
 type MoneyMovementSourceLine struct {
@@ -486,6 +513,9 @@ func validateIntentAgainstAuthorization(intent MoneyMovementIntent, auth Signing
 		if intent.SourceAddress != auth.SourceAddress || intent.SourceVaultKeyID != auth.VaultKeyID {
 			return fmt.Errorf("treasury intent source wallet does not match authorization")
 		}
+	}
+	if err := validReceipt(intent); err != nil {
+		return err
 	}
 	if intent.ExpiresAt.IsZero() || !now.Before(intent.ExpiresAt) {
 		return fmt.Errorf("money movement intent expired")

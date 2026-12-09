@@ -358,3 +358,17 @@ func testMoneyMovementIntent(purpose SigningPurpose, amount int64) MoneyMovement
 	}
 	return intent
 }
+
+// A refund names the incoming transfer it returns so the policy server can
+// check it (P001 I5); no other intent names one, and internal transfers are
+// refused because the policy server cannot read them back.
+func TestRefundIntentNamesItsReceipt(t *testing.T) {
+	receipt := &MoneyMovementReceipt{TxHash: "c0ffee", EventKind: EventKindContractLog, EventIndex: 3}
+	require.NoError(t, validateReceipt(MoneyMovementIntent{Purpose: SigningPurposeReceiptRefund, Receipt: receipt}))
+	require.NoError(t, validateReceipt(MoneyMovementIntent{Purpose: SigningPurposeTreasury}))
+	require.Error(t, validateReceipt(MoneyMovementIntent{Purpose: SigningPurposeTreasury, Receipt: receipt}))
+	require.Error(t, validateReceipt(MoneyMovementIntent{Purpose: SigningPurposeReceiptRefund}))
+	require.Error(t, validateReceipt(MoneyMovementIntent{Purpose: SigningPurposeReceiptRefund, Receipt: &MoneyMovementReceipt{EventKind: EventKindNativeValue}}))
+	internal := &MoneyMovementReceipt{TxHash: "c0ffee", EventKind: EventKindInternalValue}
+	require.ErrorIs(t, validateReceipt(MoneyMovementIntent{Purpose: SigningPurposeReceiptRefund, Receipt: internal}), ErrRefundOfInternalTransfer)
+}

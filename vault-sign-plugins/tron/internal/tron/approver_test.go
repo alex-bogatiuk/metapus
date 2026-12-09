@@ -28,6 +28,9 @@ func signWithAdmins(t *testing.T, trust *ApproverTrust, minAdmins int, admins ..
 	return signPurposeWithAdmins(t, "withdrawal", trust, minAdmins, admins...)
 }
 
+// testRefundReceipt is the incoming transfer the test refunds.
+var testRefundReceipt = &MoneyMovementReceipt{TxHash: "c0ffee", EventKind: "contract_log", EventIndex: 0}
+
 func signPurposeWithAdmins(t *testing.T, purpose string, trust *ApproverTrust, minAdmins int, admins ...adminSig) error {
 	t.Helper()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -51,6 +54,7 @@ func signPurposeWithAdmins(t *testing.T, purpose string, trust *ApproverTrust, m
 		PolicyVersion: policy.PolicyVersion, PolicyDigest: testJWSPayloadDigest(t, policyJWS), IssuedAt: now, ExpiresAt: auth.ExpiresAt}
 	if purpose == PurposeRefund {
 		intent.SourceAddress, intent.SourceVaultKeyID = auth.SourceAddress, auth.VaultKeyID
+		intent.Receipt = testRefundReceipt
 	}
 	intentJWS := signTestPayload(t, intent, keys.intentPriv)
 	intentDigest := testJWSPayloadDigest(t, intentJWS)
@@ -139,4 +143,20 @@ func TestRefundNeedsTwoApproverPasskeysAndPlatformSource(t *testing.T) {
 	require.NoError(t, signPurposeWithAdmins(t, PurposeRefund, trust, 1, adminSig{key: alice, approverID: "alice"}, adminSig{key: bob, approverID: "bob"}))
 	require.ErrorContains(t, signPurposeWithAdmins(t, PurposeRefund, trust, 1, adminSig{key: alice, approverID: "alice"}), "needs 2 different approvers")
 	require.ErrorContains(t, signPurposeWithAdmins(t, PurposeRefund, nil, 1, adminSig{key: alice, approverID: "alice"}, adminSig{key: bob, approverID: "bob"}), "stage 2")
+
+	// A refund that does not name the transfer it returns cannot have been
+	// checked by the policy server.
+	saved := testRefundReceipt
+	defer func() { testRefundReceipt = saved }()
+	for _, receipt := range []*MoneyMovementReceipt{nil, {TxHash: "c0ffee", EventKind: "internal_value"}, {TxHash: "", EventKind: "contract_log"}, {TxHash: "c0ffee", EventKind: "contract_log", EventIndex: -1}} {
+		testRefundReceipt = receipt
+		require.ErrorContains(t, signPurposeWithAdmins(t, PurposeRefund, trust, 1, adminSig{key: alice, approverID: "alice"}, adminSig{key: bob, approverID: "bob"}), "incoming transfer")
+	}
+}
+
+// A receipt on anything but a refund is refused: the field must not let an
+// intent look like what it is not.
+func TestOnlyRefundsNameAReceipt(t *testing.T) {
+	intent := MoneyMovementIntent{Purpose: "withdrawal", Receipt: &MoneyMovementReceipt{TxHash: "c0ffee", EventKind: "contract_log"}}
+	require.ErrorContains(t, validReceipt(intent), "only a refund")
 }
