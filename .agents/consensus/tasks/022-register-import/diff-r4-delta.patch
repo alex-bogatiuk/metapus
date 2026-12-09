@@ -1,0 +1,81 @@
+diff --git a/internal/infrastructure/importing/workbook_validation.go b/internal/infrastructure/importing/workbook_validation.go
+index 16e98c2c..4820510a 100644
+--- a/internal/infrastructure/importing/workbook_validation.go
++++ b/internal/infrastructure/importing/workbook_validation.go
+@@ -265,6 +265,10 @@ func openStrictPart(part *zip.File, root string) (*strictPart, func(), error) {
+ // checkWorksheet returns the largest shared string index of the first
+ // worksheet, or -1. Excelize reads a missing or malformed index as its
+ // digits or as the first shared string instead of reporting an error.
++//
++// A cell's value follows Excelize's cellXMLHandler: the last v element at
++// any depth inside the cell wins, while f, is and v subtrees are decoded
++// whole, so a v inside them does not count.
+ func checkWorksheet(ctx context.Context, sheet *zip.File) (int, error) {
+ 	part, closePart, err := openStrictPart(sheet, "worksheet")
+ 	if err != nil {
+@@ -272,7 +276,7 @@ func checkWorksheet(ctx context.Context, sheet *zip.File) (int, error) {
+ 	}
+ 	defer closePart()
+ 	maxIndex := -1
+-	cellDepth, valueDepth := -1, -1
++	cellDepth, wholeDepth, valueDepth := -1, -1, -1
+ 	var shared bool
+ 	var value []byte
+ 	for {
+@@ -287,20 +291,24 @@ func checkWorksheet(ctx context.Context, sheet *zip.File) (int, error) {
+ 		case xml.StartElement:
+ 			level := part.depth - 1
+ 			switch {
++			case wholeDepth >= 0:
++				// Inside f, is or v: Excelize decodes the subtree as a whole.
+ 			case token.Name.Local == "c":
+ 				if cellDepth >= 0 {
+ 					return -1, fmt.Errorf("nested worksheet cell")
+ 				}
+ 				cellDepth, shared, value = level, false, value[:0]
+-				// Unmarshal keeps the last attribute with a matching local name.
++				// The last attribute with a matching local name wins.
+ 				for _, attr := range token.Attr {
+ 					if attr.Name.Local == "t" {
+ 						shared = attr.Value == "s"
+ 					}
+ 				}
+-			case token.Name.Local == "v" && cellDepth >= 0 && level == cellDepth+1:
+-				// The last value element of a cell wins, as in Unmarshal.
+-				valueDepth, value = level, value[:0]
++			case cellDepth < 0:
++			case token.Name.Local == "v":
++				wholeDepth, valueDepth, value = level, level, value[:0]
++			case token.Name.Local == "f" || token.Name.Local == "is":
++				wholeDepth = level
+ 			}
+ 		case xml.CharData:
+ 			if valueDepth >= 0 && part.depth == valueDepth+1 {
+@@ -308,8 +316,8 @@ func checkWorksheet(ctx context.Context, sheet *zip.File) (int, error) {
+ 			}
+ 		case xml.EndElement:
+ 			switch part.depth {
+-			case valueDepth:
+-				valueDepth = -1
++			case wholeDepth:
++				wholeDepth, valueDepth = -1, -1
+ 			case cellDepth:
+ 				if shared && len(value) != 0 {
+ 					index, err := strconv.Atoi(strings.TrimSpace(string(value)))
+diff --git a/internal/infrastructure/importing/workbook_validation_test.go b/internal/infrastructure/importing/workbook_validation_test.go
+index 2703d820..5376a0f0 100644
+--- a/internal/infrastructure/importing/workbook_validation_test.go
++++ b/internal/infrastructure/importing/workbook_validation_test.go
+@@ -128,6 +128,12 @@ func TestCheckWorkbook(t *testing.T) {
+ 		{"shared_string_bom", newTestBook(sharedCell("<v>0</v>")).with("xl/sharedStrings.xml", bom+sharedTable("a")), true},
+ 		{"shared_string_out_of_range", newTestBook(sharedCell("<v>2</v>")).with("xl/sharedStrings.xml", sharedTable("a", "b")), false},
+ 		{"shared_string_last_value", newTestBook(sharedCell("<v>0</v><v>2</v>")).with("xl/sharedStrings.xml", sharedTable("a", "b")), false},
++		{"shared_string_nested_value", newTestBook(sharedCell(`<v>0</v><x:ext xmlns:x="urn:x"><v>2</v></x:ext>`)).
++			with("xl/sharedStrings.xml", sharedTable("a", "b")), false},
++		{"shared_string_value_in_formula", newTestBook(sharedCell(`<f><v>9</v></f><v>0</v>`)).
++			with("xl/sharedStrings.xml", sharedTable("a")), true},
++		{"shared_string_value_in_inline", newTestBook(sharedCell(`<is><v>9</v></is><v>0</v>`)).
++			with("xl/sharedStrings.xml", sharedTable("a")), true},
+ 		{"shared_string_blank", newTestBook(sharedCell("<v> </v>")).with("xl/sharedStrings.xml", sharedTable("a")), false},
+ 		{"shared_string_negative", newTestBook(sharedCell("<v>-1</v>")).with("xl/sharedStrings.xml", sharedTable("a")), false},
+ 		{"shared_string_text", newTestBook(sharedCell("<v>x</v>")).with("xl/sharedStrings.xml", sharedTable("a")), false},

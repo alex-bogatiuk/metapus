@@ -1,0 +1,11 @@
+{"ts": "2026-12-08T21:05:31+00:00", "agent": "astra", "call": "astra-design-1", "status": "ok", "seconds": 196, "input_tokens": 1022250, "cached_input_tokens": 929536, "cache_write_input_tokens": 0, "output_tokens": 6485, "reasoning_output_tokens": 209}
+{"ts": "2026-12-08T21:11:43+00:00", "agent": "astra", "call": "astra-design-2", "status": "ok", "seconds": 118, "input_tokens": 1823726, "cached_input_tokens": 1700736, "cache_write_input_tokens": 0, "output_tokens": 11050, "reasoning_output_tokens": 566}
+{"ts": "2026-12-08T21:14:32+00:00", "agent": "astra", "call": "astra-design-3", "status": "ok", "seconds": 52, "input_tokens": 2228287, "cached_input_tokens": 2090496, "cache_write_input_tokens": 0, "output_tokens": 12856, "reasoning_output_tokens": 1021}
+{"ts": "2026-12-08T21:51:12+00:00", "agent": "sol", "call": "r1", "status": "ok", "seconds": 2175, "input_tokens": 16068909, "cached_input_tokens": 15828480, "cache_write_input_tokens": 0, "output_tokens": 98655, "reasoning_output_tokens": 24898}
+{"ts": "2026-12-08T21:54:55+00:00", "agent": "sol", "call": "r1", "status": "ok", "seconds": 41, "input_tokens": 18003420, "cached_input_tokens": 17755776, "cache_write_input_tokens": 0, "output_tokens": 99721, "reasoning_output_tokens": 24958}
+{"ts": "2026-12-08T21:58:42+00:00", "agent": "astra", "call": "astra-review-1", "status": "limit", "seconds": 56}
+{"ts": "2026-12-09T02:08:07+00:00", "agent": "astra", "call": "astra-review-1", "status": "ok", "seconds": 248, "input_tokens": 2816355, "cached_input_tokens": 2546944, "cache_write_input_tokens": 0, "output_tokens": 9481, "reasoning_output_tokens": 1895}
+{"ts": "2026-12-09T02:28:34+00:00", "agent": "sol", "call": "r2", "status": "ok", "seconds": 1100, "input_tokens": 33495957, "cached_input_tokens": 32867840, "cache_write_input_tokens": 0, "output_tokens": 149769, "reasoning_output_tokens": 44226}
+{"ts": "2026-12-09T02:37:33+00:00", "agent": "astra", "call": "astra-review-2", "status": "ok", "seconds": 297, "input_tokens": 1584296, "cached_input_tokens": 1455744, "cache_write_input_tokens": 0, "output_tokens": 8626, "reasoning_output_tokens": 2842}
+{"ts": "2026-12-09T02:41:40+00:00", "agent": "sol", "call": "r3", "status": "limit", "seconds": 173}
+{"ts": "2026-12-09T06:45:59+00:00", "agent": "astra", "call": "astra-review-3", "status": "limit", "seconds": 13}

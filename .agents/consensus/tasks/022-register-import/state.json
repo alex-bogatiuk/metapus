@@ -1,0 +1,12 @@
+{
+ "id": "022-register-import",
+ "plan_ref": "docs/automotive/architecture.md#7-этапы",
+ "stage": "approved",
+ "design_round": 3,
+ "review_cycle": 3,
+ "gates_failures": 1,
+ "status": "approved",
+ "commit": "Load information registers from files in the background",
+ "architect": "astra",
+ "note": "Sol r3 hit Codex limit; Lead finished r3 and reviewed cycle 3 instead of Astra (user). L11 blocker found and fixed in cycle 3; gates r4 green after test cluster recreate (ENOSPC). Awaiting user decision on commit."
+}

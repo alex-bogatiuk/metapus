@@ -1,0 +1,1332 @@
+diff --git a/cmd/scaffold/register_import_concurrency_integration_test.go b/cmd/scaffold/register_import_concurrency_integration_test.go
+index e8cd09bf..f576b65c 100644
+--- a/cmd/scaffold/register_import_concurrency_integration_test.go
++++ b/cmd/scaffold/register_import_concurrency_integration_test.go
+@@ -25,6 +25,7 @@ import (
+ func TestRegisterImportConcurrency(t *testing.T) {
+ 	t.Run("concurrent_starts", testRegisterImportConcurrentStarts)
+ 	t.Run("live_lease_guard", testRegisterImportLiveLeaseGuard)
++	t.Run("claim_before_commit", testRegisterImportClaimBeforeCommit)
+ 	t.Run("ordinary_writes", func(t *testing.T) {
+ 		f := newRegisterImportFixture(t)
+ 		first := f.queuedOffer(41)
+@@ -408,9 +409,9 @@ func testRegisterImportLiveLeaseGuard(t *testing.T) {
+ 				f.cancel(active, 204)
+ 			}
+ 			earlier := f.queuedOffer(47)
+-			// Model an earlier persisted timestamp to exercise the lease
++			// Model an earlier queue position to exercise the lease
+ 			// predicate independently of the queue-admission lock.
+-			f.exec(`UPDATE sys_register_imports SET queued_at=(SELECT queued_at-interval '1 second'
++			f.exec(`UPDATE sys_register_imports SET queue_position=(SELECT queue_position-1
+ 				FROM sys_register_imports WHERE id=$1) WHERE id=$2`, active, earlier)
+ 			worked, err := workerB.RunOne(f.ctx)
+ 			require.NoError(t, err)
+@@ -426,3 +427,53 @@ func testRegisterImportLiveLeaseGuard(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// testRegisterImportClaimBeforeCommit holds the claim of the head job before
++// COMMIT. The queue order comes from a sequence, so a later job whose
++// timestamp is earlier still waits behind the head.
++func testRegisterImportClaimBeforeCommit(t *testing.T) {
++	const hold = 7022029
++	f := newRegisterImportFixture(t)
++	first := f.queuedOffer(31)
++	second := f.queuedOffer(47)
++	f.exec(`UPDATE sys_register_imports SET queued_at=(SELECT queued_at-interval '1 hour'
++		FROM sys_register_imports WHERE id=$1) WHERE id=$2`, first, second)
++	f.exec(fmt.Sprintf(`CREATE FUNCTION hold_import_claim() RETURNS trigger LANGUAGE plpgsql AS $$
++		BEGIN PERFORM pg_advisory_xact_lock_shared(%d); RETURN NEW; END $$;
++		CREATE TRIGGER hold_import_claim BEFORE UPDATE ON sys_register_imports FOR EACH ROW
++		WHEN (OLD.status='queued' AND NEW.status='running') EXECUTE FUNCTION hold_import_claim();`, hold))
++	conn, err := f.tenants[0].Pool.Acquire(f.ctx)
++	require.NoError(t, err)
++	defer conn.Release()
++	_, err = conn.Exec(f.ctx, "SELECT pg_advisory_lock($1)", hold)
++	require.NoError(t, err)
++	released := false
++	release := func() {
++		if !released {
++			released = true
++			_, err := conn.Exec(f.ctx, "SELECT pg_advisory_unlock($1)", hold)
++			require.NoError(t, err)
++		}
++	}
++	defer release()
++
++	f.worker.MonitorTicks = pausedImportTicks
++	workerB := f.worker
++	doneA := runImportAsync(f.ctx, f.worker)
++	f.waitForLock("run=run+1")
++	job, claimed, err := f.jobs.Claim(f.ctx)
++	require.NoError(t, err)
++	require.False(t, claimed, "second claim took %s", job.ID)
++	require.Equal(t, registerimport.Queued, f.job(second).Status)
++
++	release()
++	require.NoError(t, receiveImport(t, doneA))
++	require.Equal(t, registerimport.Completed, f.job(first).Status)
++	require.Equal(t, registerimport.Queued, f.job(second).Status)
++	require.EqualValues(t, 31, f.offerAt("one").Price)
++	require.NoError(t, receiveImport(t, runImportAsync(f.ctx, workerB)))
++	require.Equal(t, registerimport.Completed, f.job(second).Status)
++	require.EqualValues(t, 47, f.offerAt("one").Price)
++	require.EqualValues(t, 1, f.scalar(`SELECT count(*) FROM sys_register_imports a, sys_register_imports b
++		WHERE a.id=$1 AND b.id=$2 AND a.finished_at <= b.started_at`, first, second))
++}
+diff --git a/cmd/scaffold/register_import_integration_test.go b/cmd/scaffold/register_import_integration_test.go
+index cccebe0a..2e0b95c4 100644
+--- a/cmd/scaffold/register_import_integration_test.go
++++ b/cmd/scaffold/register_import_integration_test.go
+@@ -12,6 +12,7 @@ import (
+ 	"net/http/httptest"
+ 	"strconv"
+ 	"strings"
++	"sync"
+ 	"testing"
+ 	"time"
+ 
+@@ -408,6 +409,7 @@ func TestRegisterImportRun(t *testing.T) {
+ 	t.Run("replace", testRegisterImportReplace)
+ 	t.Run("xlsx_truncated", testRegisterImportTruncatedWorkbook)
+ 	t.Run("xlsx_unzip_limit", testRegisterImportWorkbookUnzipLimit)
++	t.Run("xlsx_shared_strings", testRegisterImportCorruptSharedStrings)
+ 	t.Run("period", testRegisterImportPeriod)
+ 	t.Run("dry_run", testRegisterImportDryRun)
+ 	t.Run("upsert", func(t *testing.T) {
+@@ -419,7 +421,40 @@ func TestRegisterImportRun(t *testing.T) {
+ 			fmt.Fprintf(&text, "sup;%06d;%d;cur;1,5;да\n", i, i+1)
+ 		}
+ 		data := offerCSV(text.String())
++		require.Greater(t, len(data), registerimport.ChunkSize)
+ 		uid := f.queue("sub_offer", "offers.csv", data, offerMapping())
++		// Stop the encoding pass between the first two chunks and publish
++		// from the monitor: progress must already count the bytes read.
++		ticks := controlImportTicks(&f.worker)
++		published := make(chan struct{}, 1)
++		f.worker.Attempts = importAttemptProbe{Attempts: f.jobs,
++			publish: func(ctx context.Context, job registerimport.Job, p registerimport.Progress) (bool, error) {
++				ok, err := f.jobs.Publish(ctx, job, p)
++				select {
++				case published <- struct{}{}:
++				default:
++				}
++				return ok, err
++			}}
++		var firstPass sync.Once
++		f.worker.Service = f.newService(importChunkProbe{Jobs: f.jobs, chunk: func(n int) {
++			if n != 1 {
++				return
++			}
++			firstPass.Do(func() {
++				select {
++				case <-published:
++				default:
++				}
++				ticks.publish <- time.Now()
++				receiveImport(t, published)
++				p := f.status(uid).Progress
++				require.EqualValues(t, registerimport.ChunkSize, p.Bytes)
++				require.Less(t, p.Bytes, int64(len(data)))
++				require.Equal(t, "reading", p.Phase)
++				require.Zero(t, p.Rows)
++			})
++		}})
+ 		var previous registerimport.Progress
+ 		snapshots := 0
+ 		phases := make(map[string]bool)
+@@ -528,3 +563,13 @@ func testRegisterImportDocumentReference(t *testing.T) {
+ 	require.Contains(t, response.Body.String(), "Ссылка регистра должна вести на справочник")
+ 	require.Equal(t, registerimport.Uploading, f.job(uid).Status)
+ }
++
++type importChunkProbe struct {
++	registerimport.Jobs
++	chunk func(n int)
++}
++
++func (p importChunkProbe) Chunk(ctx context.Context, uid id.ID, n int) ([]byte, error) {
++	p.chunk(n)
++	return p.Jobs.Chunk(ctx, uid, n)
++}
+diff --git a/cmd/scaffold/register_import_monitor_integration_test.go b/cmd/scaffold/register_import_monitor_integration_test.go
+index e8b3047b..97e2bd25 100644
+--- a/cmd/scaffold/register_import_monitor_integration_test.go
++++ b/cmd/scaffold/register_import_monitor_integration_test.go
+@@ -5,6 +5,7 @@ package main
+ import (
+ 	"context"
+ 	"errors"
++	"sync"
+ 	"sync/atomic"
+ 	"testing"
+ 	"time"
+@@ -141,3 +142,98 @@ func TestRegisterImportMonitor(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// manualAttemptClock lets a test end the local lease without waiting a minute.
++type manualAttemptClock struct {
++	mu     sync.Mutex
++	now    time.Time
++	expire func()
++	armed  chan time.Duration
++}
++
++func (c *manualAttemptClock) Now() time.Time {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	return c.now
++}
++
++func (c *manualAttemptClock) AfterFunc(after time.Duration, expire func()) func() {
++	c.mu.Lock()
++	c.expire = expire
++	c.mu.Unlock()
++	c.armed <- after
++	// The lease ignores a callback that a later confirmation replaced.
++	return func() {}
++}
++
++func (c *manualAttemptClock) fire() {
++	c.mu.Lock()
++	expire := c.expire
++	c.mu.Unlock()
++	expire()
++}
++
++// TestRegisterImportLeaseOutage keeps Publish and Renew failing until the
++// local lease ends while the attempt holds the register lock. The attempt
++// must roll back and leave the outcome to the next claim.
++func TestRegisterImportLeaseOutage(t *testing.T) {
++	f := newRegisterImportFixture(t)
++	uid := f.queuedOffer(41)
++	workerB := f.worker
++	ticks := controlImportTicks(&f.worker)
++	clock := &manualAttemptClock{now: time.Now(), armed: make(chan time.Duration, 4)}
++	f.worker.AttemptClock = clock
++	outage := errors.New("fixture database outage")
++	var publishes, renewals atomic.Int64
++	renewed := make(chan struct{}, 1)
++	finishes := make(chan importFinish, 4)
++	f.worker.Attempts = importAttemptProbe{
++		Attempts: f.jobs,
++		publish: func(context.Context, registerimport.Job, registerimport.Progress) (bool, error) {
++			publishes.Add(1)
++			return false, outage
++		},
++		renew: func(context.Context, registerimport.Job) (registerimport.Status, error) {
++			renewals.Add(1)
++			renewed <- struct{}{}
++			return "", outage
++		},
++		finish: func(finish importFinish) { finishes <- finish },
++	}
++	barrier := f.barrier(&f.worker, registerimport.BeforeFinish)
++	finished := runImportAsync(f.ctx, f.worker)
++	require.Equal(t, registerimport.LeaseDuration, receiveImport(t, clock.armed))
++	first := receiveImport(t, barrier.at)
++	require.Equal(t, uid, first.ID)
++	require.Positive(t, f.scalar(`SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND granted
++		AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`))
++
++	ticks.renew <- time.Now()
++	receiveImport(t, renewed)
++	ticks.publish <- time.Now() // retries the renewal, then publishes
++	receiveImport(t, renewed)
++	require.Positive(t, publishes.Load())
++	clock.fire()
++
++	require.NoError(t, receiveImport(t, finished))
++	require.Empty(t, finishes, "the attempt without a lease wrote an outcome")
++	require.EqualValues(t, 2, renewals.Load())
++	require.Zero(t, f.offerCount(), "the data transaction was not rolled back")
++	require.Zero(t, f.scalar(`SELECT count(*) FROM pg_locks WHERE locktype='advisory'
++		AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`))
++	require.NoError(t, f.offer.Set(f.ctx, f.offerRecord("other", 5)))
++	job := f.job(uid)
++	require.Equal(t, registerimport.Running, job.Status)
++	require.Equal(t, first.Token, job.Token)
++	require.Equal(t, 1, job.Run)
++	require.Zero(t, job.Failures)
++
++	f.expireLease(uid)
++	require.NoError(t, receiveImport(t, runImportAsync(f.ctx, workerB)))
++	job = f.job(uid)
++	require.Equal(t, registerimport.Completed, job.Status)
++	require.Equal(t, 2, job.Run)
++	require.Equal(t, 1, job.Failures)
++	require.EqualValues(t, 41, f.offerAt("one").Price)
++	require.EqualValues(t, 5, f.offerAt("other").Price)
++}
+diff --git a/cmd/scaffold/register_import_workbook_integration_test.go b/cmd/scaffold/register_import_workbook_integration_test.go
+index f8203ee9..fea5c5fb 100644
+--- a/cmd/scaffold/register_import_workbook_integration_test.go
++++ b/cmd/scaffold/register_import_workbook_integration_test.go
+@@ -5,7 +5,9 @@ package main
+ import (
+ 	"archive/zip"
+ 	"bytes"
++	"fmt"
+ 	"io"
++	"os"
+ 	"strings"
+ 	"testing"
+ 	"time"
+@@ -115,6 +117,10 @@ func testRegisterImportWorkbookUnzipLimit(t *testing.T) {
+ 	oversized := rewriteWorkbook(t, source, func(part *zip.File, dst io.Writer) {
+ 		copyWorkbookPart(t, dst, part)
+ 	}, func(archive *zip.Writer) {
++		sheet, err := archive.Create("xl/worksheets/sheet9.xml")
++		require.NoError(t, err)
++		_, err = io.WriteString(sheet, strings.Repeat("x", importing.MaxUnzipXMLBytes+1))
++		require.NoError(t, err)
+ 		entry, err := archive.Create("padding.bin")
+ 		require.NoError(t, err)
+ 		block := strings.Repeat("x", 1<<20)
+@@ -125,11 +131,66 @@ func testRegisterImportWorkbookUnzipLimit(t *testing.T) {
+ 	})
+ 	require.Less(t, len(oversized), registerimport.MaxWorkbookSize)
+ 	input := f.upload("sub_offer", "too-large.xlsx", oversized)
++	// Excelize writes a large worksheet part to a temporary file before it
++	// reaches the limit and keeps the file when it fails.
++	tmp := t.TempDir()
++	t.Setenv("TMPDIR", tmp)
+ 	response := f.call(f.ctx, "POST", importPath(input)+"/preview", nil, 400)
+ 	require.Contains(t, response.Body.String(), "Файл не читается как XLSX")
++	entries, err := os.ReadDir(tmp)
++	require.NoError(t, err)
++	require.Empty(t, entries)
+ 	f.call(f.ctx, "POST", importPath(input)+"/start", offerMapping(), 202)
+ 	job := f.run(input, registerimport.Failed)
++	entries, err = os.ReadDir(tmp)
++	require.NoError(t, err)
++	require.Empty(t, entries)
+ 	require.Equal(t, apperror.CodeValidation, job.ErrorCode)
+ 	require.Equal(t, "Файл не читается как XLSX", job.ErrorMessage)
+ 	require.Zero(t, f.offerCount())
+ }
++
++// testRegisterImportCorruptSharedStrings writes the article cell last, so it
++// gets the last shared string. A table above the streaming threshold whose
++// XML breaks before that item makes Excelize return the index digits as the
++// article: replace would then delete the scope and write a foreign key.
++func testRegisterImportCorruptSharedStrings(t *testing.T) {
++	f := newRegisterImportFixture(t)
++	for _, row := range []importOffer{f.offerRecord("kept", 5), f.offerRecord("also-kept", 7)} {
++		require.NoError(t, f.offer.Set(f.ctx, row))
++	}
++	before, err := f.offer.Records(f.ctx, nil, time.Time{}, time.Time{})
++	require.NoError(t, err)
++	book := excelize.NewFile()
++	defer func() { require.NoError(t, book.Close()) }()
++	header := []any{"Поставщик", "Артикул", "Цена", "Валюта", "Количество", "Признак"}
++	require.NoError(t, book.SetSheetRow("Sheet1", "A1", &header))
++	for cell, value := range map[string]any{"A2": "SUP", "C2": 299, "D2": "CUR", "E2": 4, "F2": "да"} {
++		require.NoError(t, book.SetCellValue("Sheet1", cell, value))
++	}
++	require.NoError(t, book.SetCellValue("Sheet1", "B2", "kept"))
++	data, err := book.WriteToBuffer()
++	require.NoError(t, err)
++	corrupt := rewriteWorkbook(t, data.Bytes(), func(part *zip.File, dst io.Writer) {
++		if part.Name != "xl/sharedStrings.xml" {
++			copyWorkbookPart(t, dst, part)
++			return
++		}
++		var xml bytes.Buffer
++		copyWorkbookPart(t, &xml, part)
++		last := bytes.LastIndex(xml.Bytes(), []byte("<si>"))
++		require.Greater(t, last, 0)
++		require.Contains(t, string(xml.Bytes()[last:]), "kept")
++		padding := "<!--" + strings.Repeat("x", importing.MaxUnzipXMLBytes) + "-->"
++		_, err := fmt.Fprintf(dst, "%s%s<<%s", xml.Bytes()[:last], padding, xml.Bytes()[last:])
++		require.NoError(t, err)
++	}, nil)
++	uid := f.queue("sub_offer", "shared.xlsx", corrupt, replaceOptions())
++	failed := f.run(uid, registerimport.Failed)
++	require.Equal(t, apperror.CodeValidation, failed.ErrorCode)
++	require.Equal(t, "Файл не читается как XLSX", failed.ErrorMessage)
++	require.Empty(t, failed.Result)
++	after, err := f.offer.Records(f.ctx, nil, time.Time{}, time.Time{})
++	require.NoError(t, err)
++	require.Equal(t, before, after)
++}
+diff --git a/db/migrations/00011_register_imports.sql b/db/migrations/00011_register_imports.sql
+index 9eff1cb4..05b8e17a 100644
+--- a/db/migrations/00011_register_imports.sql
++++ b/db/migrations/00011_register_imports.sql
+@@ -2,6 +2,8 @@
+ -- +goose StatementBegin
+ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+ 
++CREATE SEQUENCE sys_register_import_queue_position_seq;
++
+ CREATE TABLE sys_register_imports (
+     id UUID PRIMARY KEY,
+     register_key TEXT NOT NULL,
+@@ -31,13 +33,15 @@ CREATE TABLE sys_register_imports (
+     retry_at TIMESTAMPTZ,
+     last_activity_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+     queued_at TIMESTAMPTZ,
++    queue_position BIGINT,
+     started_at TIMESTAMPTZ,
+     finished_at TIMESTAMPTZ,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+     error_code TEXT NOT NULL DEFAULT '',
+-    error_message TEXT NOT NULL DEFAULT ''
++    error_message TEXT NOT NULL DEFAULT '',
++    CHECK ((queued_at IS NULL) = (queue_position IS NULL))
+ );
+-CREATE INDEX idx_register_imports_queue ON sys_register_imports (register_key, queued_at, id)
++CREATE INDEX idx_register_imports_queue ON sys_register_imports (register_key, queue_position)
+     WHERE status IN ('queued', 'running', 'cancel_requested');
+ CREATE INDEX idx_register_imports_journal ON sys_register_imports (register_key, created_at DESC, id DESC);
+ CREATE INDEX idx_register_imports_uploads ON sys_register_imports (last_activity_at) WHERE status = 'uploading';
+@@ -69,4 +73,5 @@ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+ DROP TABLE sys_register_import_errors;
+ DROP TABLE sys_register_import_chunks;
+ DROP TABLE sys_register_imports;
++DROP SEQUENCE sys_register_import_queue_position_seq;
+ -- +goose StatementEnd
+diff --git a/docs/systems/data-import.md b/docs/systems/data-import.md
+index e12fe061..93200bdf 100644
+--- a/docs/systems/data-import.md
++++ b/docs/systems/data-import.md
+@@ -50,7 +50,8 @@
+ Предпросмотру нужны все части. Части по 4 МиБ можно передать в любом порядке. Размер последней части равен остатку, хеш в каждом запросе и хеш файла задаются шестнадцатеричной строкой. Пределы файла — 1 ГиБ для CSV и 100 МиБ для XLSX. Поддерживаются первый лист XLSX и CSV с разделителем из первой строки (UTF-8 с BOM или без, Windows-1251).
+ 
+ - Для CSV предпросмотр определяет кодировку по первым 64 КиБ. Воркер читает части из базы дважды. Первый проход определяет кодировку по всему файлу и сверяет SHA-256, второй разбирает строки. При неоднозначном префиксе распознанные заголовки могут отличаться. В таком случае воркер проверяет сопоставление по распознанным заголовкам и отклоняет файл до записи, если заголовки не совпали.
+-- Для XLSX суммарный предел распаковки составляет 640 МиБ. Excelize выгружает XML листов и таблицы общих строк на диск при размере части свыше 32 МиБ. ZIP-контейнер буферизуется в пределах лимита 100 МиБ. Перед разбором воркер проверяет SHA-256 и валидирует XML первого листа до конца. Оборванный лист отклоняется до применения, в том числе в режиме `replace`.
++- Для XLSX суммарный предел распаковки составляет 640 МиБ. Предпросмотр и воркер сверяют его с каталогом ZIP до Excelize. Excelize выгружает XML листов и таблицы общих строк на диск при размере части свыше 32 МиБ во временный каталог открытия книги. Каталог удаляется при закрытии книги и при ошибке открытия. ZIP-контейнер буферизуется в пределах лимита 100 МиБ.
++- Перед разбором воркер проверяет SHA-256 и строго читает до конца XML первого листа. Если лист ссылается на общие строки, так же читается `xl/sharedStrings.xml`. Корень части должен быть единственным элементом SpreadsheetML в обычном или строгом пространстве имён, BOM UTF-8 допускается один раз в начале. Индекс каждой ячейки `t="s"` должен быть неотрицательным целым меньше числа элементов `si`. Оборванный лист, повреждённая таблица общих строк и недопустимый индекс отклоняются до применения, в том числе в режиме `replace`.
+ 
+ - `upsert` обновляет строки с совпадающими ключами регистра (период и измерения) и добавляет новые.
+ - `replace` требует значения хотя бы одного измерения в `scope`. Он удаляет отсутствующие в файле ключи в этой области. Измерение области можно указать константой в `scope` или сопоставить с колонкой, где каждое значение должно совпасть с областью. Для периодического регистра обязателен `period`, строки и замещение относятся к этому периоду. Замещение всего регистра и очистка пустым файлом недоступны.
+@@ -75,6 +76,7 @@
+ ```path
+ internal/infrastructure/importing/table.go
+ internal/infrastructure/importing/stream.go
++internal/infrastructure/importing/workbook_validation.go
+ internal/application/registerimport/
+ internal/infrastructure/http/v1/register_import.go
+ internal/infrastructure/http/v1/auto_import.go
+diff --git a/docs/systems/transactions.md b/docs/systems/transactions.md
+index 33018293..b37929b8 100644
+--- a/docs/systems/transactions.md
++++ b/docs/systems/transactions.md
+@@ -103,6 +103,6 @@ func (r *Repo) Create(ctx context.Context, e *Entity) error {
+ 
+ В фазе применения исключительная транзакционная блокировка берётся по OID таблицы регистра. `Set` и `Delete` загружаемого регистра берут совместимую между собой разделяемую блокировку по тому же ключу в `READ COMMITTED`. Под исключительной блокировкой воркер повторно проверяет ссылки, удерживая `FOR SHARE` элементов в порядке таблиц и ID, затем выполняет удаление в области замещения и запись файла пакетами.
+ 
+-Запуск сериализует постановку заданий одного регистра транзакционной блокировкой до назначения `queued_at`. При захвате учитываются порядок `queued_at, id` и отсутствие другой действующей аренды регистра. Попытку определяет `claim_token` и действующая аренда по часам PostgreSQL. Воркер продлевает аренду и записывает прогресс через отдельное соединение. При временной ошибке публикация и продление повторяются, пока действует подтверждённая аренда. Если срок истёк без подтверждения, транзакция данных откатывается, а следующий захват повторно проверяет аренду по часам PostgreSQL. Итог `completed`, данные регистра, событие и удаление частей фиксируются вместе. Финальный условный переход задания блокирует его строку до COMMIT. Отмена, успевшая изменить статус раньше этого перехода, вызывает откат. Если переход зафиксирован первым, отмена получает 409.
++Запуск сериализует постановку заданий одного регистра транзакционной блокировкой и под ней берёт `queue_position` из последовательности `sys_register_import_queue_position_seq`. Порядок очереди регистра поэтому совпадает с порядком фиксации запусков и не зависит от часов PostgreSQL: задание, захват которого ещё не зафиксирован, остаётся головой очереди для параллельного захвата. При захвате учитываются порядок `queue_position` и отсутствие другой действующей аренды регистра. Попытку определяет `claim_token` и действующая аренда по часам PostgreSQL. Воркер продлевает аренду и записывает прогресс через отдельное соединение. Локальный срок аренды отсчитывается от начала запроса захвата или продления, поэтому не превышает срок в базе. При временной ошибке публикация и продление повторяются. Когда локальный срок истекает без подтверждения, воркер отменяет контекст попытки: транзакция данных откатывается и освобождает блокировку регистра, итог не записывается. Следующий захват повторно проверяет аренду по часам PostgreSQL и восстанавливает задание с расходом попытки. Итог `completed`, данные регистра, событие и удаление частей фиксируются вместе. Финальный условный переход задания блокирует его строку до COMMIT. Отмена, успевшая изменить статус раньше этого перехода, вызывает откат. Если переход зафиксирован первым, отмена получает 409.
+ 
+ Терминальный итог без записи сохраняется короткой условной транзакцией после отката данных. Токен просроченной попытки больше не даёт продлить аренду или изменить итог. Прерывания PostgreSQL `40P01`, `40001` и `55P03` при применении расходуют лимит попыток. Ожидание регистра и штатная остановка возвращают задание в очередь без расхода лимита.
+diff --git a/internal/application/registerimport/lease.go b/internal/application/registerimport/lease.go
+new file mode 100644
+index 00000000..e3bdf44e
+--- /dev/null
++++ b/internal/application/registerimport/lease.go
+@@ -0,0 +1,68 @@
++package registerimport
++
++import (
++	"context"
++	"sync"
++	"time"
++)
++
++type leaseUnconfirmed struct{}
++
++func (leaseUnconfirmed) Error() string { return "register import lease is no longer confirmed" }
++
++// AttemptClock schedules the local lease deadline independently of
++// the database calls in the progress monitor.
++type AttemptClock interface {
++	Now() time.Time
++	AfterFunc(time.Duration, func()) (stop func())
++}
++
++type systemAttemptClock struct{}
++
++func (systemAttemptClock) Now() time.Time { return time.Now() }
++
++func (systemAttemptClock) AfterFunc(after time.Duration, expire func()) func() {
++	timer := time.AfterFunc(after, expire)
++	return func() { timer.Stop() }
++}
++
++type attemptLease struct {
++	mu     sync.Mutex
++	clock  AttemptClock
++	cancel context.CancelCauseFunc
++	until  time.Time
++	stop   func()
++}
++
++func (l *attemptLease) confirm(requestStarted time.Time) {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++
++	now := l.clock.Now()
++	until := requestStarted.Add(LeaseDuration)
++	if !now.Before(until) || (!l.until.IsZero() && !now.Before(l.until)) {
++		l.cancel(leaseUnconfirmed{})
++		return
++	}
++	if l.stop != nil {
++		l.stop()
++	}
++
++	l.until = until
++	l.stop = l.clock.AfterFunc(until.Sub(now), func() {
++		l.mu.Lock()
++		defer l.mu.Unlock()
++		if l.stop != nil && l.until.Equal(until) {
++			l.cancel(leaseUnconfirmed{})
++		}
++	})
++}
++
++func (l *attemptLease) close() {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if l.stop != nil {
++		l.stop()
++		l.stop = nil
++	}
++}
+diff --git a/internal/application/registerimport/lease_test.go b/internal/application/registerimport/lease_test.go
+new file mode 100644
+index 00000000..a2d08183
+--- /dev/null
++++ b/internal/application/registerimport/lease_test.go
+@@ -0,0 +1,100 @@
++package registerimport
++
++import (
++	"context"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++)
++
++type timerCall struct {
++	after  time.Duration
++	expire func()
++}
++
++type manualClock struct {
++	mu     sync.Mutex
++	now    time.Time
++	timers []timerCall
++}
++
++func (c *manualClock) Now() time.Time {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	return c.now
++}
++
++func (c *manualClock) advance(d time.Duration) {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.now = c.now.Add(d)
++}
++
++func (c *manualClock) AfterFunc(after time.Duration, expire func()) func() {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.timers = append(c.timers, timerCall{after: after, expire: expire})
++	return func() {}
++}
++
++func (c *manualClock) timer(i int) timerCall {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	return c.timers[i]
++}
++
++func newTestLease() (*attemptLease, *manualClock, context.Context) {
++	clock := &manualClock{now: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
++	ctx, cancel := context.WithCancelCause(context.Background())
++	return &attemptLease{clock: clock, cancel: cancel}, clock, ctx
++}
++
++func TestAttemptLeaseCountsFromTheRequest(t *testing.T) {
++	lease, clock, ctx := newTestLease()
++	claimStarted := clock.Now()
++	clock.advance(10 * time.Second) // the claim response took 10 s
++	lease.confirm(claimStarted)
++	require.NoError(t, ctx.Err())
++	require.Equal(t, LeaseDuration-10*time.Second, clock.timer(0).after)
++
++	renewStarted := clock.Now().Add(30 * time.Second)
++	clock.advance(45 * time.Second) // the renewal response took 15 s
++	lease.confirm(renewStarted)
++	require.NoError(t, ctx.Err())
++	require.Equal(t, LeaseDuration-15*time.Second, clock.timer(1).after)
++
++	// The first deadline was replaced by the renewal.
++	clock.timer(0).expire()
++	require.NoError(t, ctx.Err())
++
++	clock.timer(1).expire()
++	require.ErrorIs(t, context.Cause(ctx), leaseUnconfirmed{})
++}
++
++func TestAttemptLeaseLateConfirmation(t *testing.T) {
++	lease, clock, ctx := newTestLease()
++	started := clock.Now()
++	clock.advance(LeaseDuration)
++	lease.confirm(started)
++	require.ErrorIs(t, context.Cause(ctx), leaseUnconfirmed{})
++}
++
++func TestAttemptLeaseRenewalAfterLocalExpiry(t *testing.T) {
++	lease, clock, ctx := newTestLease()
++	lease.confirm(clock.Now())
++	clock.advance(LeaseDuration + time.Second)
++	// A request started before the deadline but answered after it cannot
++	// revive the attempt: the database may already have recovered the job.
++	lease.confirm(clock.Now().Add(-2 * time.Second))
++	require.ErrorIs(t, context.Cause(ctx), leaseUnconfirmed{})
++}
++
++func TestAttemptLeaseClose(t *testing.T) {
++	lease, clock, ctx := newTestLease()
++	lease.confirm(clock.Now())
++	lease.close()
++	clock.timer(0).expire()
++	require.NoError(t, ctx.Err())
++}
+diff --git a/internal/application/registerimport/worker.go b/internal/application/registerimport/worker.go
+index f12ce648..857ba150 100644
+--- a/internal/application/registerimport/worker.go
++++ b/internal/application/registerimport/worker.go
+@@ -41,6 +41,7 @@ type Worker struct {
+ 	// Barrier observes a milestone inside the attempt. Production leaves it nil.
+ 	Barrier      func(context.Context, Job, string) error
+ 	MonitorTicks AttemptTicks
++	AttemptClock AttemptClock
+ }
+ 
+ func (w *Worker) Run(ctx context.Context, ready func(bool)) error {
+@@ -100,21 +101,32 @@ func wait(ctx context.Context, duration time.Duration) bool {
+ 
+ // RunOne claims and runs at most one attempt in the tenant bound to ctx.
+ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
++	clock := w.AttemptClock
++	if clock == nil {
++		clock = systemAttemptClock{}
++	}
++	claimStarted := clock.Now()
+ 	job, ok, err := w.Attempts.Claim(ctx)
+ 	if err != nil || !ok {
+ 		return false, err
+ 	}
+-	return true, w.execute(ctx, job)
++	return true, w.execute(ctx, job, clock, claimStarted)
+ }
+ 
+-func (w *Worker) execute(parent context.Context, job Job) error {
++func (w *Worker) execute(parent context.Context, job Job, clock AttemptClock, claimStarted time.Time) error {
+ 	ctx, cancel := context.WithCancelCause(parent)
+ 	defer cancel(nil)
++	lease := &attemptLease{clock: clock, cancel: cancel}
++	lease.confirm(claimStarted)
++	defer lease.close()
++	if ctx.Err() != nil {
++		return nil
++	}
+ 	monitorCtx, stop := context.WithCancel(ctx)
+ 	done := make(chan struct{})
+ 	progress := &attemptProgress{
+ 		Progress: Progress{Phase: "reading"}, ctx: ctx, attempt: job, store: w.Attempts,
+-		leaseUntil: time.Now().Add(LeaseDuration),
++		lease: lease,
+ 	}
+ 	ticks := w.MonitorTicks
+ 	if ticks == nil {
+@@ -186,11 +198,11 @@ func (w *Worker) barrier(ctx context.Context, job Job, point string) error {
+ type attemptProgress struct {
+ 	mu sync.Mutex
+ 	Progress
+-	bytes      atomic.Int64
+-	ctx        context.Context
+-	attempt    Job
+-	store      Attempts
+-	leaseUntil time.Time
++	bytes   atomic.Int64
++	ctx     context.Context
++	attempt Job
++	store   Attempts
++	lease   *attemptLease
+ }
+ 
+ func (p *attemptProgress) snapshot() Progress {
+@@ -227,10 +239,6 @@ func (p *attemptProgress) publish(ctx context.Context) error {
+ 	return nil
+ }
+ 
+-type leaseUnconfirmed struct{}
+-
+-func (leaseUnconfirmed) Error() string { return "register import lease is no longer confirmed" }
+-
+ // observationError runs under mu and leaves a still-valid attempt running
+ // through transient outages. The database remains the authority for writes.
+ func (p *attemptProgress) observationError(ctx context.Context, operation string, err error) error {
+@@ -238,9 +246,6 @@ func (p *attemptProgress) observationError(ctx context.Context, operation string
+ 		return ctx.Err()
+ 	}
+ 	logger.Warn(ctx, "register import observation failed", "operation", operation, "register", p.attempt.Key, "error", err)
+-	if !time.Now().Before(p.leaseUntil) {
+-		return leaseUnconfirmed{}
+-	}
+ 	return nil
+ }
+ 
+@@ -249,6 +254,7 @@ func (p *attemptProgress) renew(ctx context.Context) (retry bool, err error) {
+ 	defer p.mu.Unlock()
+ 	query, cancel := context.WithTimeout(ctx, 2*time.Second)
+ 	defer cancel()
++	started := p.lease.clock.Now()
+ 	status, err := p.store.Renew(query, p.attempt)
+ 	if errors.Is(err, ErrOwnership) || status == CancelRequested {
+ 		return false, ErrOwnership
+@@ -256,8 +262,8 @@ func (p *attemptProgress) renew(ctx context.Context) (retry bool, err error) {
+ 	if err != nil {
+ 		return true, p.observationError(ctx, "renew", err)
+ 	}
+-	p.leaseUntil = time.Now().Add(LeaseDuration)
+-	return false, nil
++	p.lease.confirm(started)
++	return false, ctx.Err()
+ }
+ 
+ func regularAttemptTicks() (<-chan time.Time, <-chan time.Time, func()) {
+diff --git a/internal/infrastructure/importing/stream.go b/internal/infrastructure/importing/stream.go
+index 97fc44ee..96461f9b 100644
+--- a/internal/infrastructure/importing/stream.go
++++ b/internal/infrastructure/importing/stream.go
+@@ -1,12 +1,15 @@
+ package importing
+ 
+ import (
++	"archive/zip"
+ 	"bufio"
+ 	"bytes"
+ 	"context"
+ 	"encoding/csv"
++	"errors"
+ 	"fmt"
+ 	"io"
++	"os"
+ 	"path/filepath"
+ 	"strings"
+ 	"unicode/utf8"
+@@ -52,7 +55,18 @@ func OpenRegisterFile(ctx context.Context, name string, source io.Reader, reopen
+ // the checksum and discovers the full file's encoding when it executes.
+ func OpenRegisterPreview(_ context.Context, name string, source io.Reader) (registerimport.File, error) {
+ 	if strings.EqualFold(filepath.Ext(name), ".xlsx") {
+-		return openWorkbook(source)
++		data, err := io.ReadAll(source)
++		if err != nil {
++			return nil, err
++		}
++		archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
++		if err == nil {
++			err = checkUnzipLimit(archive)
++		}
++		if err != nil {
++			return nil, unreadableWorkbook(err)
++		}
++		return openWorkbook(bytes.NewReader(data))
+ 	}
+ 	reader := bufio.NewReaderSize(source, 64<<10)
+ 	sample, err := reader.Peek(reader.Size())
+@@ -117,16 +131,31 @@ func openDelimited(reader *bufio.Reader, legacy bool) (registerimport.File, erro
+ 	}, func() error { return nil })
+ }
+ 
++// openWorkbook gives Excelize a temporary directory of its own: Excelize
++// leaves the files of large parts behind when it fails to open a book.
+ func openWorkbook(source io.Reader) (registerimport.File, error) {
++	tmp, err := os.MkdirTemp("", "metapus-xlsx-")
++	if err != nil {
++		return nil, err
++	}
++	file, err := openWorkbookIn(source, tmp)
++	if err != nil {
++		_ = os.RemoveAll(tmp)
++	}
++	return file, err
++}
++
++func openWorkbookIn(source io.Reader, tmp string) (registerimport.File, error) {
+ 	book, err := excelize.OpenReader(source, excelize.Options{
+ 		UnzipSizeLimit:    _registerUnzipLimit,
+ 		UnzipXMLSizeLimit: MaxUnzipXMLBytes,
++		TmpDir:            tmp,
+ 	})
+ 	if err != nil {
+ 		if book != nil {
+ 			_ = book.Close()
+ 		}
+-		return nil, apperror.NewValidation("Файл не читается как XLSX").WithCause(err)
++		return nil, unreadableWorkbook(err)
+ 	}
+ 	sheets := book.GetSheetList()
+ 	if len(sheets) == 0 {
+@@ -153,12 +182,7 @@ func openWorkbook(source io.Reader) (registerimport.File, error) {
+ 		}
+ 		return line, cells, nil
+ 	}, func() error {
+-		rowsErr := rows.Close()
+-		bookErr := book.Close()
+-		if rowsErr != nil {
+-			return rowsErr
+-		}
+-		return bookErr
++		return errors.Join(rows.Close(), book.Close(), os.RemoveAll(tmp))
+ 	})
+ }
+ 
+diff --git a/internal/infrastructure/importing/workbook_validation.go b/internal/infrastructure/importing/workbook_validation.go
+index 11ea3b5b..16e98c2c 100644
+--- a/internal/infrastructure/importing/workbook_validation.go
++++ b/internal/infrastructure/importing/workbook_validation.go
+@@ -2,12 +2,15 @@ package importing
+ 
+ import (
+ 	"archive/zip"
++	"bufio"
+ 	"bytes"
+ 	"context"
+ 	"encoding/xml"
++	"errors"
+ 	"fmt"
+ 	"io"
+ 	"path"
++	"strconv"
+ 	"strings"
+ 
+ 	"golang.org/x/net/html/charset"
+@@ -17,6 +20,18 @@ import (
+ 
+ const _registerUnzipLimit = 10 * MaxUnzipBytes
+ 
++// SpreadsheetML main namespaces: transitional and strict Office Open XML.
++const (
++	_spreadsheetNS       = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
++	_strictSpreadsheetNS = "http://purl.oclc.org/ooxml/spreadsheetml/main"
++)
++
++// _sharedStringsPart is the part Excelize reads shared strings from; it
++// matches the name case-insensitively and ignores workbook relationships.
++const _sharedStringsPart = "xl/sharedstrings.xml"
++
++var errUnzipLimit = fmt.Errorf("workbook exceeds the %d-byte unzip limit", _registerUnzipLimit)
++
+ // validateWorkbook reads the original first worksheet to EOF with a strict
+ // XML decoder. Excelize's row iterator suppresses token errors and can
+ // otherwise expose the valid prefix of a truncated sheet as a complete file.
+@@ -26,7 +41,25 @@ func validateWorkbook(ctx context.Context, source io.Reader) error {
+ 		return err
+ 	}
+ 	if err := checkWorkbook(ctx, data); err != nil {
+-		return apperror.NewValidation("Файл не читается как XLSX").WithCause(err)
++		return unreadableWorkbook(err)
++	}
++	return nil
++}
++
++func unreadableWorkbook(err error) error {
++	return apperror.NewValidation("Файл не читается как XLSX").WithCause(err)
++}
++
++// checkUnzipLimit applies the cumulative size limit to the ZIP directory.
++// Excelize checks the same sizes while extracting, but by then it may have
++// written large parts to temporary files that it never removes on error.
++func checkUnzipLimit(file *zip.Reader) error {
++	remaining := uint64(_registerUnzipLimit)
++	for _, entry := range file.File {
++		if entry.UncompressedSize64 > remaining {
++			return errUnzipLimit
++		}
++		remaining -= entry.UncompressedSize64
+ 	}
+ 	return nil
+ }
+@@ -36,18 +69,23 @@ func checkWorkbook(ctx context.Context, data []byte) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	if err := checkUnzipLimit(file); err != nil {
++		return err
++	}
+ 	parts := make(map[string]*zip.File, len(file.File))
+-	remaining := uint64(_registerUnzipLimit)
++	var sharedStrings *zip.File
+ 	for _, entry := range file.File {
+-		if entry.UncompressedSize64 > remaining {
+-			return fmt.Errorf("workbook exceeds the %d-byte unzip limit", _registerUnzipLimit)
+-		}
+-		remaining -= entry.UncompressedSize64
+ 		name := strings.ReplaceAll(entry.Name, "\\", "/")
+ 		if _, exists := parts[name]; exists {
+ 			return fmt.Errorf("duplicate workbook part")
+ 		}
+ 		parts[name] = entry
++		if strings.EqualFold(name, _sharedStringsPart) {
++			if sharedStrings != nil {
++				return fmt.Errorf("shared strings part is ambiguous")
++			}
++			sharedStrings = entry
++		}
+ 	}
+ 
+ 	var root relationships
+@@ -63,7 +101,21 @@ func checkWorkbook(ctx context.Context, data []byte) error {
+ 		if err != nil {
+ 			return err
+ 		}
+-		return checkWorksheet(ctx, sheet)
++		maxIndex, err := checkWorksheet(ctx, sheet)
++		if err != nil || maxIndex < 0 {
++			return err
++		}
++		if sharedStrings == nil {
++			return fmt.Errorf("first worksheet refers to a missing shared strings part")
++		}
++		count, err := checkSharedStrings(ctx, sharedStrings)
++		if err != nil {
++			return err
++		}
++		if maxIndex >= count {
++			return fmt.Errorf("first worksheet refers to shared string %d of %d", maxIndex, count)
++		}
++		return nil
+ 	}
+ 	return fmt.Errorf("workbook relationship is missing")
+ }
+@@ -142,46 +194,160 @@ func decodePart(part *zip.File, dst any) error {
+ 	return workbookXML(reader).Decode(dst)
+ }
+ 
++// workbookXML skips a single UTF-8 byte order mark: encoding/xml would
++// return it as character data outside the root element.
+ func workbookXML(source io.Reader) *xml.Decoder {
+-	decoder := xml.NewDecoder(source)
++	reader := bufio.NewReader(source)
++	if bom, _ := reader.Peek(3); bytes.Equal(bom, []byte("\xef\xbb\xbf")) {
++		_, _ = reader.Discard(3)
++	}
++	decoder := xml.NewDecoder(reader)
+ 	decoder.CharsetReader = charset.NewReaderLabel
+ 	return decoder
+ }
+ 
+-func checkWorksheet(ctx context.Context, sheet *zip.File) error {
+-	reader, err := sheet.Open()
+-	if err != nil {
+-		return err
+-	}
+-	defer func() { _ = reader.Close() }()
+-	decoder := workbookXML(reader)
+-	depth, started := 0, false
++// strictPart reads a SpreadsheetML part to EOF and returns the tokens of
++// its single root element. Only whitespace may surround the root.
++type strictPart struct {
++	decoder *xml.Decoder
++	root    string
++	depth   int
++	started bool
++}
++
++func (p *strictPart) next(ctx context.Context) (xml.Token, error) {
+ 	for {
+ 		if err := ctx.Err(); err != nil {
+-			return err
++			return nil, err
+ 		}
+-		token, err := decoder.Token()
+-		if err == io.EOF && started && depth == 0 {
+-			return nil
++		token, err := p.decoder.Token()
++		if errors.Is(err, io.EOF) && p.started && p.depth == 0 {
++			return nil, io.EOF
+ 		}
+ 		if err != nil {
+-			return fmt.Errorf("read first worksheet XML: %w", err)
++			return nil, fmt.Errorf("read %s XML: %w", p.root, err)
+ 		}
+ 		switch token := token.(type) {
+ 		case xml.StartElement:
+-			if depth == 0 {
+-				if started || token.Name.Local != "worksheet" {
+-					return fmt.Errorf("unexpected first worksheet XML root")
++			if p.depth == 0 {
++				if p.started || !isSpreadsheetName(token.Name, p.root) {
++					return nil, fmt.Errorf("unexpected %s XML root", p.root)
+ 				}
+-				started = true
++				p.started = true
+ 			}
+-			depth++
++			p.depth++
+ 		case xml.EndElement:
+-			depth--
++			p.depth--
+ 		case xml.CharData:
+-			if depth == 0 && len(bytes.TrimSpace(token)) != 0 {
+-				return fmt.Errorf("character data outside worksheet XML root")
++			if p.depth == 0 {
++				if len(bytes.TrimSpace(token)) != 0 {
++					return nil, fmt.Errorf("character data outside %s XML root", p.root)
++				}
++				continue
++			}
++		}
++		return token, nil
++	}
++}
++
++func isSpreadsheetName(name xml.Name, local string) bool {
++	return name.Local == local && (name.Space == _spreadsheetNS || name.Space == _strictSpreadsheetNS)
++}
++
++func openStrictPart(part *zip.File, root string) (*strictPart, func(), error) {
++	reader, err := part.Open()
++	if err != nil {
++		return nil, nil, err
++	}
++	return &strictPart{decoder: workbookXML(reader), root: root}, func() { _ = reader.Close() }, nil
++}
++
++// checkWorksheet returns the largest shared string index of the first
++// worksheet, or -1. Excelize reads a missing or malformed index as its
++// digits or as the first shared string instead of reporting an error.
++func checkWorksheet(ctx context.Context, sheet *zip.File) (int, error) {
++	part, closePart, err := openStrictPart(sheet, "worksheet")
++	if err != nil {
++		return -1, err
++	}
++	defer closePart()
++	maxIndex := -1
++	cellDepth, valueDepth := -1, -1
++	var shared bool
++	var value []byte
++	for {
++		token, err := part.next(ctx)
++		if errors.Is(err, io.EOF) {
++			return maxIndex, nil
++		}
++		if err != nil {
++			return -1, err
++		}
++		switch token := token.(type) {
++		case xml.StartElement:
++			level := part.depth - 1
++			switch {
++			case token.Name.Local == "c":
++				if cellDepth >= 0 {
++					return -1, fmt.Errorf("nested worksheet cell")
++				}
++				cellDepth, shared, value = level, false, value[:0]
++				// Unmarshal keeps the last attribute with a matching local name.
++				for _, attr := range token.Attr {
++					if attr.Name.Local == "t" {
++						shared = attr.Value == "s"
++					}
++				}
++			case token.Name.Local == "v" && cellDepth >= 0 && level == cellDepth+1:
++				// The last value element of a cell wins, as in Unmarshal.
++				valueDepth, value = level, value[:0]
++			}
++		case xml.CharData:
++			if valueDepth >= 0 && part.depth == valueDepth+1 {
++				value = append(value, token...)
++			}
++		case xml.EndElement:
++			switch part.depth {
++			case valueDepth:
++				valueDepth = -1
++			case cellDepth:
++				if shared && len(value) != 0 {
++					index, err := strconv.Atoi(strings.TrimSpace(string(value)))
++					if err != nil || index < 0 {
++						return -1, fmt.Errorf("invalid shared string index")
++					}
++					maxIndex = max(maxIndex, index)
++				}
++				cellDepth = -1
++			}
++		}
++	}
++}
++
++// checkSharedStrings reads the shared string table to EOF and counts its
++// items. Excelize counts every si element when it streams a large table
++// and only the root's children otherwise, so an si anywhere else is
++// rejected to keep both counts equal.
++func checkSharedStrings(ctx context.Context, table *zip.File) (int, error) {
++	part, closePart, err := openStrictPart(table, "sst")
++	if err != nil {
++		return 0, err
++	}
++	defer closePart()
++	count := 0
++	for {
++		token, err := part.next(ctx)
++		if errors.Is(err, io.EOF) {
++			return count, nil
++		}
++		if err != nil {
++			return 0, err
++		}
++		if start, ok := token.(xml.StartElement); ok && start.Name.Local == "si" {
++			if part.depth != 2 {
++				return 0, fmt.Errorf("shared string item outside the table root")
+ 			}
++			count++
+ 		}
+ 	}
+ }
+diff --git a/internal/infrastructure/importing/workbook_validation_test.go b/internal/infrastructure/importing/workbook_validation_test.go
+new file mode 100644
+index 00000000..2703d820
+--- /dev/null
++++ b/internal/infrastructure/importing/workbook_validation_test.go
+@@ -0,0 +1,195 @@
++package importing
++
++import (
++	"archive/zip"
++	"bytes"
++	"context"
++	"os"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++)
++
++const (
++	_testRelsNS    = "http://schemas.openxmlformats.org/package/2006/relationships"
++	_officeRels    = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
++	_strictRels    = "http://purl.oclc.org/ooxml/officeDocument/relationships"
++	_testSheetBody = `<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Код</t></is></c></row></sheetData>`
++)
++
++type bookPart struct{ name, body string }
++
++// testBook is a minimal package: the validator reads the root and workbook
++// relationships, the workbook, the first worksheet and the shared strings.
++type testBook struct {
++	officeRels, workbookNS, sheetLink, firstSheet string
++	parts                                         []bookPart
++}
++
++func newTestBook(sheet string) *testBook {
++	return linkedTestBook("worksheets/sheet1.xml").with("xl/worksheets/sheet1.xml", sheet)
++}
++
++func linkedTestBook(target string) *testBook {
++	return &testBook{officeRels: _officeRels, workbookNS: _officeRels, sheetLink: target, firstSheet: `r:id="rId1"`}
++}
++
++func worksheet(namespace, body string) string {
++	return `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="` + namespace + `">` + body + `</worksheet>`
++}
++
++func sharedTable(items ...string) string {
++	var body strings.Builder
++	for _, item := range items {
++		body.WriteString("<si><t>" + item + "</t></si>")
++	}
++	return `<sst xmlns="` + _spreadsheetNS + `">` + body.String() + `</sst>`
++}
++
++func (b *testBook) with(name, body string) *testBook {
++	b.parts = append(b.parts, bookPart{name, body})
++	return b
++}
++
++func (b *testBook) bytes(t *testing.T) []byte {
++	t.Helper()
++	var buffer bytes.Buffer
++	archive := zip.NewWriter(&buffer)
++	parts := append([]bookPart{
++		{"_rels/.rels", `<Relationships xmlns="` + _testRelsNS + `"><Relationship Id="rId1" Type="` +
++			b.officeRels + `/officeDocument" Target="xl/workbook.xml"/></Relationships>`},
++		{"xl/workbook.xml", `<workbook xmlns="` + _spreadsheetNS + `" xmlns:r="` + b.workbookNS + `" xmlns:s="` + _strictRels +
++			`"><sheets><sheet name="Данные" sheetId="1" ` + b.firstSheet + `/><sheet name="Прочее" sheetId="2" r:id="rId2"/></sheets></workbook>`},
++		{"xl/_rels/workbook.xml.rels", `<Relationships xmlns="` + _testRelsNS + `"><Relationship Id="rId1" Type="` +
++			b.officeRels + `/worksheet" Target="` + b.sheetLink + `"/><Relationship Id="rId2" Type="` +
++			b.officeRels + `/worksheet" Target="worksheets/sheet2.xml"/></Relationships>`},
++	}, b.parts...)
++	for _, part := range parts {
++		writer, err := archive.Create(part.name)
++		require.NoError(t, err)
++		_, err = writer.Write([]byte(part.body))
++		require.NoError(t, err)
++	}
++	require.NoError(t, archive.Close())
++	return buffer.Bytes()
++}
++
++func TestCheckWorkbook(t *testing.T) {
++	const bom = "\xef\xbb\xbf"
++	valid := worksheet(_spreadsheetNS, _testSheetBody)
++	sharedCell := func(value string) string {
++		return worksheet(_spreadsheetNS, `<sheetData><row r="1"><c r="A1" t="s">`+value+`</c></row></sheetData>`)
++	}
++	tests := []struct {
++		name  string
++		book  *testBook
++		valid bool
++	}{
++		{"transitional", newTestBook(valid), true},
++		{"byte_order_mark", newTestBook(bom + valid), true},
++		{"second_byte_order_mark", newTestBook(bom + bom + valid), false},
++		{"strict_namespace", newTestBook(worksheet(_strictSpreadsheetNS, _testSheetBody)), true},
++		{"prefixed_root", newTestBook(`<x:worksheet xmlns:x="` + _spreadsheetNS + `"/>`), true},
++		{"foreign_namespace", newTestBook(worksheet("urn:example:other", _testSheetBody)), false},
++		{"no_namespace", newTestBook(`<worksheet>` + _testSheetBody + `</worksheet>`), false},
++		{"foreign_root", newTestBook(`<sst xmlns="` + _spreadsheetNS + `"/>`), false},
++		{"second_root", newTestBook(valid + `<worksheet xmlns="` + _spreadsheetNS + `"/>`), false},
++		{"text_after_root", newTestBook(valid + "tail"), false},
++		{"truncated", newTestBook(strings.TrimSuffix(valid, "</worksheet>")), false},
++		{"strict_relationships", func() *testBook {
++			b := newTestBook(valid)
++			b.officeRels, b.workbookNS = "http://purl.oclc.org/ooxml/officeDocument/relationships", _strictRels
++			return b
++		}(), true},
++		{"ambiguous_relationship", func() *testBook {
++			b := newTestBook(valid)
++			b.firstSheet = `r:id="rId1" s:id="rId1"`
++			return b
++		}(), false},
++		{"strict_relationship_attribute", func() *testBook {
++			b := newTestBook(valid)
++			b.firstSheet = `s:id="rId1"`
++			return b
++		}(), true},
++		{"missing_relationship_attribute", func() *testBook {
++			b := newTestBook(valid)
++			b.firstSheet = ``
++			return b
++		}(), false},
++		{"first_sheet_elsewhere", linkedTestBook("/xl/worksheets/data.xml").with("xl/worksheets/data.xml", valid).
++			// sheet1.xml exists but is not the first sheet, and is not valid XML.
++			with("xl/worksheets/sheet1.xml", "<broken"), true},
++		{"missing_first_sheet", linkedTestBook("worksheets/none.xml"), false},
++		{"shared_string", newTestBook(sharedCell("<v>1</v>")).with("xl/sharedStrings.xml", sharedTable("a", "b")), true},
++		{"shared_strings_case", newTestBook(sharedCell("<v>0</v>")).with("xl/SharedStrings.xml", sharedTable("a")), true},
++		{"shared_string_bom", newTestBook(sharedCell("<v>0</v>")).with("xl/sharedStrings.xml", bom+sharedTable("a")), true},
++		{"shared_string_out_of_range", newTestBook(sharedCell("<v>2</v>")).with("xl/sharedStrings.xml", sharedTable("a", "b")), false},
++		{"shared_string_last_value", newTestBook(sharedCell("<v>0</v><v>2</v>")).with("xl/sharedStrings.xml", sharedTable("a", "b")), false},
++		{"shared_string_blank", newTestBook(sharedCell("<v> </v>")).with("xl/sharedStrings.xml", sharedTable("a")), false},
++		{"shared_string_negative", newTestBook(sharedCell("<v>-1</v>")).with("xl/sharedStrings.xml", sharedTable("a")), false},
++		{"shared_string_text", newTestBook(sharedCell("<v>x</v>")).with("xl/sharedStrings.xml", sharedTable("a")), false},
++		{"shared_strings_missing", newTestBook(sharedCell("<v>0</v>")), false},
++		{"shared_strings_truncated", newTestBook(sharedCell("<v>0</v>")).with("xl/sharedStrings.xml",
++			strings.TrimSuffix(sharedTable("a", "b"), "</sst>")), false},
++		{"shared_strings_nested_item", newTestBook(sharedCell("<v>0</v>")).with("xl/sharedStrings.xml",
++			`<sst xmlns="`+_spreadsheetNS+`"><extLst><si><t>a</t></si></extLst></sst>`), false},
++		{"shared_strings_foreign_root", newTestBook(sharedCell("<v>0</v>")).with("xl/sharedStrings.xml",
++			`<sst xmlns="urn:example:other"><si><t>a</t></si></sst>`), false},
++		{"shared_strings_ambiguous", newTestBook(sharedCell("<v>0</v>")).with("xl/sharedStrings.xml", sharedTable("a")).
++			with("xl/SHAREDSTRINGS.xml", sharedTable("b")), false},
++		{"shared_strings_unused", newTestBook(valid).with("xl/sharedStrings.xml", "<broken"), true},
++		{"empty_shared_value", newTestBook(sharedCell("<v></v>")), true},
++		{"nested_cell", newTestBook(worksheet(_spreadsheetNS, `<sheetData><row><c t="s"><c/><v>9</v></c></row></sheetData>`)).
++			with("xl/sharedStrings.xml", sharedTable("a")), false},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			err := checkWorkbook(context.Background(), tt.book.bytes(t))
++			if tt.valid {
++				require.NoError(t, err)
++			} else {
++				require.Error(t, err)
++			}
++		})
++	}
++}
++
++// declaredOversize claims an uncompressed size above the limit in the ZIP
++// directory without writing that much data.
++func declaredOversize(t *testing.T) []byte {
++	t.Helper()
++	data := newTestBook(worksheet(_spreadsheetNS, _testSheetBody)).bytes(t)
++	source, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
++	require.NoError(t, err)
++	var buffer bytes.Buffer
++	archive := zip.NewWriter(&buffer)
++	for _, part := range source.File {
++		require.NoError(t, archive.Copy(part))
++	}
++	writer, err := archive.CreateRaw(&zip.FileHeader{Name: "padding.bin", Method: zip.Store,
++		CompressedSize64: 1, UncompressedSize64: _registerUnzipLimit})
++	require.NoError(t, err)
++	_, err = writer.Write([]byte("x"))
++	require.NoError(t, err)
++	require.NoError(t, archive.Close())
++	return buffer.Bytes()
++}
++
++func TestWorkbookUnzipLimit(t *testing.T) {
++	data := declaredOversize(t)
++	require.ErrorIs(t, checkWorkbook(context.Background(), data), errUnzipLimit)
++
++	tmp := t.TempDir()
++	t.Setenv("TMPDIR", tmp)
++	_, err := OpenRegisterPreview(context.Background(), "book.xlsx", bytes.NewReader(data))
++	var app *apperror.AppError
++	require.ErrorAs(t, err, &app)
++	require.Equal(t, apperror.CodeValidation, app.Code)
++	require.ErrorIs(t, err, errUnzipLimit)
++	entries, err := os.ReadDir(tmp)
++	require.NoError(t, err)
++	require.Empty(t, entries)
++}
+diff --git a/internal/infrastructure/storage/postgres/register_repo/import_attempts.go b/internal/infrastructure/storage/postgres/register_repo/import_attempts.go
+index 505ee6e8..9629045e 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/import_attempts.go
++++ b/internal/infrastructure/storage/postgres/register_repo/import_attempts.go
+@@ -32,11 +32,11 @@ func (r *ImportJobs) claimNext(ctx context.Context) (job registerimport.Job, cla
+ 				  OR (j.status IN ('running','cancel_requested') AND j.lease_until <= clock_timestamp()))
+ 				AND NOT EXISTS (SELECT 1 FROM sys_register_imports head
+ 				    WHERE head.register_key=j.register_key AND head.status IN `+_activeStatuses+`
+-				      AND (head.queued_at,head.id) < (j.queued_at,j.id))
++				      AND head.queue_position < j.queue_position)
+ 				AND NOT EXISTS (SELECT 1 FROM sys_register_imports active
+ 				    WHERE active.register_key=j.register_key AND active.id<>j.id
+ 				      AND active.status IN ('running','cancel_requested') AND active.lease_until > clock_timestamp())
+-			ORDER BY j.queued_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`))
++			ORDER BY j.queue_position LIMIT 1 FOR UPDATE OF j SKIP LOCKED`))
+ 		if errors.Is(err, pgx.ErrNoRows) {
+ 			return nil
+ 		}
+diff --git a/internal/infrastructure/storage/postgres/register_repo/import_jobs.go b/internal/infrastructure/storage/postgres/register_repo/import_jobs.go
+index 7f025f06..0d697227 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/import_jobs.go
++++ b/internal/infrastructure/storage/postgres/register_repo/import_jobs.go
+@@ -145,7 +145,7 @@ func (r *ImportJobs) Start(ctx context.Context, job registerimport.Job) error {
+ 		return err
+ 	}
+ 	_, err = q.Exec(ctx, `UPDATE sys_register_imports SET status='queued', options=$2,
+-		queued_at=clock_timestamp() WHERE id=$1`, job.ID, raw)
++		queued_at=clock_timestamp(), queue_position=nextval('sys_register_import_queue_position_seq') WHERE id=$1`, job.ID, raw)
+ 	return err
+ }
+ 

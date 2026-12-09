@@ -1,0 +1,2 @@
+-run ^(TestRegisterImport.*)$ ./cmd/scaffold/
+-run ^(TestRegisterImportComponent)$ ./internal/bootstrap/worker/
