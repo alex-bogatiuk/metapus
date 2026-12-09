@@ -14,6 +14,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -135,4 +136,23 @@ func TestPermissionResourceAction(t *testing.T) {
 		resource, action := PermissionResourceAction(code)
 		require.Equal(t, want, [2]string{resource, action}, code)
 	}
+}
+
+func TestRegisterImportPermissions(t *testing.T) {
+	registry := NewFactoryRegistry()
+	registry.RegisterInformation(newRegistrationInformation("readonly_register"))
+	registry.RegisterInformation(information.New[movementRegistrationRecord](information.Definition{
+		Key: "code_register", Table: "reg_code_register", Label: "Прочий",
+		Mode: information.Independent, Periodicity: information.Day,
+	}))
+	registry.RegisterInformation(information.New[movementRegistrationRecord](information.Definition{
+		Key: "file_register", Table: "reg_file_register", Label: "Прайсы",
+		Mode: information.Independent, Periodicity: information.Day, Import: true,
+	}))
+	permissions := registry.Permissions()
+	require.Len(t, permissions, 1)
+	require.Equal(t, "register:file_register:import", permissions[0].Code)
+	require.Equal(t, "Прайсы: загрузка", permissions[0].Name)
+	require.Equal(t, "file_register", permissions[0].Resource)
+	require.Equal(t, "import", permissions[0].Action)
 }

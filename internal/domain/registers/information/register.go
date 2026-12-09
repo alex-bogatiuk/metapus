@@ -18,9 +18,11 @@ import (
 // schema names; the platform's PostgreSQL store implements it. dst is a
 // pointer to a slice of the register's record type.
 type Store interface {
-	// Upsert writes record, replacing the one with its key.
+	// Upsert writes record, replacing the one with its key. For Import
+	// registers it shares the writer lock with DeleteKey, in the same
+	// transaction as the write.
 	Upsert(ctx context.Context, schema *Schema, record Record) error
-	// DeleteKey removes the record with the key of record.
+	// DeleteKey removes the record with the key of record using the same lock as Upsert.
 	DeleteKey(ctx context.Context, schema *Schema, record Record) error
 	// InsertRecords writes a document's records; a key another record holds
 	// is refused.

@@ -58,3 +58,13 @@ func TestSchemaNamesEveryMistake(t *testing.T) {
 	}
 	require.Panics(t, func() { information.New[wrongRecord](information.Definition{Key: "x"}) })
 }
+
+func TestImportRequiresIndependent(t *testing.T) {
+	def := information.Definition{Key: "prices", Label: "Цены", Table: "reg_prices", Periodicity: information.Day, Mode: information.Recorder, Import: true}
+	_, err := information.NewSchema(def, reflect.TypeFor[price]())
+	require.ErrorContains(t, err, "file import requires an independent register")
+	def.Mode = information.Independent
+	schema, err := information.NewSchema(def, reflect.TypeFor[price]())
+	require.NoError(t, err)
+	require.True(t, schema.Import)
+}

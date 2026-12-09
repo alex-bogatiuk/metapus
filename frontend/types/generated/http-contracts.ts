@@ -557,6 +557,12 @@ export type CreateRateSourceRequest = {
   "attributes"?: Record<string, JsonValue>
 }
 
+export type CreateRegisterImportRequest = {
+  "fileName": string
+  "size": number
+  "sha256": string
+}
+
 export type CreateRoleRequest = {
   "code": string
   "name": string
@@ -1700,6 +1706,11 @@ export type ProfileUserListResponse = {
   "items": Array<ProfileUserItem>
 }
 
+export type PutRegisterImportChunkRequest = {
+  "content": string
+  "sha256": string
+}
+
 export type RLSDimensionItem = {
   "id": string
   "name"?: string
@@ -1738,11 +1749,82 @@ export type RefreshTokenRequest = {
   "refreshToken": string
 }
 
+export type RegisterImportErrorsResponse = Array<RegisterimportRowError>
+
+export type RegisterImportFieldsResponse = {
+  "periodicity": string
+  "columns": Array<RegisterimportField>
+}
+
+export type RegisterImportListResponse = Array<RegisterImportResponse>
+
+export type RegisterImportPreviewResponse = {
+  "headers": Array<string>
+  "mapping": Record<string, string>
+  "rows": Array<Array<string>>
+}
+
+export type RegisterImportResponse = {
+  "id": string
+  "register": string
+  "author": string
+  "status": string
+  "mode": string
+  "run": number
+  "failures": number
+  "createdAt": string
+  "lastActivityAt": string
+  "queuedAt": string | null
+  "startedAt": string | null
+  "finishedAt": string | null
+  "phase": string
+  "bytesRead": number
+  "rows": number
+  "applied": number
+  "errorCount": number
+  "written": number
+  "deleted": number
+  "wouldWrite": number
+  "wouldDelete": number
+  "fileName"?: string
+  "mapping"?: Record<string, string>
+  "scope"?: Record<string, string>
+  "period"?: string
+  "dryRun"?: boolean
+  "errorCode"?: string
+  "errorMessage"?: string
+}
+
+export type RegisterImportUploadResponse = {
+  "id": string
+  "chunkSize": number
+  "chunks": number
+}
+
 export type RegisterRequest = {
   "email": string
   "password": string
   "firstName"?: string
   "lastName"?: string
+}
+
+export type RegisterimportField = {
+  "column": string
+  "label": string
+  "type": string
+  "dimension": boolean
+  "required": boolean
+  "refKey"?: string
+  "refTable"?: string
+  "currency"?: string
+}
+
+export type RegisterimportRowError = {
+  "seq": number
+  "line": number
+  "column": string
+  "code": string
+  "message": string
 }
 
 export type RelatedDocumentsResponse = {
@@ -1916,6 +1998,14 @@ export type SettingsPeriodLockSettings = {
 
 export type SettingsPeriodLockSettingsInput = {
   "date"?: string
+}
+
+export type StartRegisterImportRequest = {
+  "mapping": Record<string, string>
+  "mode": string
+  "scope"?: Record<string, string>
+  "period"?: string
+  "dryRun"?: boolean
 }
 
 export type StatusResponse = {

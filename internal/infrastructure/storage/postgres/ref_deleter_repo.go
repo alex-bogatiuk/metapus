@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
@@ -38,28 +39,35 @@ const (
 // name the rest: a key from a table the registry does not describe still
 // blocks deletion, since PostgreSQL would refuse the DELETE.
 type MarkedObjectsRepo struct {
-	registry *metadata.Registry
-	finder   *RefFinderRepo
-	resolver *RefResolverRepo
-	events   eventlog.Writer
+	registry    *metadata.Registry
+	finder      *RefFinderRepo
+	resolver    *RefResolverRepo
+	events      eventlog.Writer
+	information []*information.Schema
 }
 
 // NewMarkedObjectsRepo creates a MarkedObjectsRepo. events may be nil; when
 // set, every physical deletion is recorded in the same transaction.
-func NewMarkedObjectsRepo(registry *metadata.Registry, events eventlog.Writer) *MarkedObjectsRepo {
+func NewMarkedObjectsRepo(registry *metadata.Registry, events eventlog.Writer, registers ...information.Declared) *MarkedObjectsRepo {
+	schemas := make([]*information.Schema, 0, len(registers))
+	for _, register := range registers {
+		schemas = append(schemas, register.Schema())
+	}
 	return &MarkedObjectsRepo{
-		registry: registry,
-		finder:   NewRefFinderRepo(registry),
-		resolver: NewRefResolverRepo(registry),
-		events:   events,
+		information: schemas,
+		registry:    registry,
+		finder:      NewRefFinderRepo(registry),
+		resolver:    NewRefResolverRepo(registry),
+		events:      events,
 	}
 }
 
 // referenceSource is one column that can hold references to a target table.
 type referenceSource struct {
-	table  string // table holding the column
-	column string
-	field  string // field shown to the user
+	table                      string // table holding the column
+	column                     string
+	field                      string // field shown to the user
+	registerKey, registerLabel string
 	// typedRef sources keep the target type in ref_type next to ref_id.
 	typedRef bool
 	// owner is the entity whose objects hold the reference; nil for tables
@@ -119,6 +127,24 @@ func (r *MarkedObjectsRepo) markableEntities(cols schemaColumns) []metadata.Enti
 func (r *MarkedObjectsRepo) referenceSources(ctx context.Context, target metadata.EntityDef) ([]referenceSource, error) {
 	sources := make([]referenceSource, 0, 16)
 	covered := make(map[[2]string]bool)
+	for _, register := range r.information {
+		for _, field := range slices.Concat(register.Dimensions, register.Resources) {
+			if field.Type != information.FieldRef {
+				continue
+			}
+			ref, ok := referenceMetadata(r.registry, field.Ref)
+			if !ok || deriveTableName(ref) != deriveTableName(target) {
+				continue
+			}
+			key := [2]string{register.Table, field.Column}
+			if !covered[key] {
+				covered[key] = true
+				sources = append(sources, referenceSource{table: register.Table, column: field.Column,
+					field: field.Column, registerKey: register.Key, registerLabel: register.Label})
+			}
+		}
+	}
+	declaredSources := len(sources)
 	for _, spec := range r.finder.buildRefSpecs(target.Name) {
 		owner := spec.entityDef
 		source := referenceSource{table: spec.tableName, column: spec.dbColumn, field: spec.fieldName, typedRef: spec.isTypedRef, owner: &owner}
@@ -130,6 +156,11 @@ func (r *MarkedObjectsRepo) referenceSources(ctx context.Context, target metadat
 		}
 		if spec.isExtension {
 			source.header, source.ownerColumn = deriveTableName(owner), "id"
+		}
+		if slices.ContainsFunc(sources[:declaredSources], func(declared referenceSource) bool {
+			return declared.table == source.table && declared.column == source.column
+		}) {
+			continue
 		}
 		covered[[2]string{source.table, source.column}] = true
 		sources = append(sources, source)
@@ -185,6 +216,7 @@ type incomingRef struct {
 	source   domain.MarkedObjectRef // zero for unmarkable sources
 	kind     string
 	field    string
+	label    string
 	marked   bool
 	posted   bool
 	count    int
@@ -225,8 +257,12 @@ func (r *MarkedObjectsRepo) incomingReferences(ctx context.Context, cols schemaC
 		if source.owner != nil {
 			kind = string(source.owner.Type)
 		}
+		if source.registerKey != "" {
+			kind = domain.SourceKindRegister
+		}
 		for rows.Next() {
-			ref := incomingRef{kind: kind, field: source.field}
+			ref := incomingRef{kind: kind, field: source.field, label: source.registerLabel}
+			ref.source.EntityName = source.registerKey
 			if markable {
 				var sourceID id.ID
 				var liveTotal int64
@@ -493,6 +529,9 @@ func (r *MarkedObjectsRepo) describe(node markedNode, refs []incomingRef, graph 
 			SourceMarked:     ref.marked,
 			SourcePosted:     ref.posted,
 			Count:            ref.count,
+		}
+		if ref.label != "" {
+			view.Presentation = ref.label
 		}
 		if ref.marked {
 			view.SourceStatus = schedule.Decisions[ref.source].Status

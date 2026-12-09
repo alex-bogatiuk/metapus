@@ -39,7 +39,7 @@ func (a *authorizedReadAdapter) model(key string) (metadata.EntityDef, bool) {
 			{Name: "lastName", DBColumn: "last_name"}, {Name: "email", DBColumn: "email"},
 		}}, true
 	}
-	return a.registry.Get(key)
+	return referenceMetadata(a.registry, key)
 }
 func (a *authorizedReadAdapter) Definition(key string) (readaccess.Definition, bool) {
 	def, ok := a.model(key)
@@ -59,7 +59,10 @@ func (a *authorizedReadAdapter) Definition(key string) (readaccess.Definition, b
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	d.SoftDelete = slices.Contains(extractColumnsFromType(t), "_deleted_at")
+	columns := extractColumnsFromType(t)
+	d.SoftDelete = slices.Contains(columns, "_deleted_at")
+	d.HasDeletionMark = slices.Contains(columns, "deletion_mark")
+	d.HasFolder = slices.Contains(columns, "is_folder")
 	if def.Key == "user" {
 		d.RequiredRoles = []string{"admin"}
 	}

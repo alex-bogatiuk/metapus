@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -37,7 +38,7 @@ func (s *InformationStore) Upsert(ctx context.Context, schema *information.Schem
 	}
 	q := s.builder.Insert(quote(schema.Table)).Columns(quoted(columns)...).Values(schema.Values(record)...).
 		Suffix(fmt.Sprintf("ON CONFLICT (%s) DO UPDATE SET %s", strings.Join(quoted(schema.KeyColumns()), ", "), strings.Join(updates, ", ")))
-	return s.exec(ctx, q)
+	return s.writeIndependent(ctx, schema, q)
 }
 
 // headerUpdates are the header columns a replaced record takes over besides
@@ -55,7 +56,7 @@ func (s *InformationStore) DeleteKey(ctx context.Context, schema *information.Sc
 	for i, value := range schema.KeyValues(record) {
 		eq[quote(schema.KeyColumns()[i])] = value
 	}
-	return s.exec(ctx, s.builder.Delete(quote(schema.Table)).Where(eq))
+	return s.writeIndependent(ctx, schema, s.builder.Delete(quote(schema.Table)).Where(eq))
 }
 
 // InsertRecords writes a document's records; a key another record holds is
@@ -116,6 +117,30 @@ func (s *InformationStore) SelectRecorder(ctx context.Context, schema *informati
 	q := s.builder.Select(quoted(schema.Columns())...).From(quote(schema.Table)).
 		Where(squirrel.Eq{"recorder_id": recorderID}).OrderBy(quoted(schema.KeyColumns())...)
 	return s.selectInto(ctx, q, dst)
+}
+
+// LockInformationRegister holds the writer lock until the current transaction ends.
+func LockInformationRegister(ctx context.Context, schema *information.Schema, shared bool) error {
+	tx := postgres.MustGetTxManager(ctx).GetTx(ctx)
+	if tx == nil {
+		return fmt.Errorf("information register lock requires a transaction")
+	}
+	return postgres.LockRelation(ctx, tx, schema.Table, shared, 10*time.Second)
+}
+
+func (s *InformationStore) writeIndependent(ctx context.Context, schema *information.Schema, q squirrel.Sqlizer) error {
+	if !schema.Import {
+		return s.exec(ctx, q)
+	}
+	return postgres.MustGetTxManager(ctx).RunInTransaction(ctx, func(ctx context.Context) error {
+		if err := LockInformationRegister(ctx, schema, true); err != nil {
+			if errors.Is(err, postgres.ErrRelationBusy) {
+				return (&apperror.AppError{Code: apperror.CodeImportInProgress, Message: "Регистр занят загрузкой", HTTPStatus: http.StatusConflict}).WithCause(err)
+			}
+			return err
+		}
+		return s.exec(ctx, q)
+	})
 }
 
 func (s *InformationStore) exec(ctx context.Context, q squirrel.Sqlizer) error {

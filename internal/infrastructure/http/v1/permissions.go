@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
@@ -68,6 +69,11 @@ func (r *FactoryRegistry) Permissions() []auth.Permission {
 	for _, ds := range r.datasets {
 		if ds.Permission != "" {
 			set.add(ds.Permission, ds.Name, "")
+		}
+	}
+	for _, register := range r.InformationRegisters() {
+		if schema := register.Schema(); schema.Import {
+			set.add(registerimport.Permission(schema.Key), schema.Label, "загрузка")
 		}
 	}
 	return set.list()

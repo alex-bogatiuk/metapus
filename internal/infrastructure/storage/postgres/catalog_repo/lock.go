@@ -4,19 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
-
-// _catalogLockClass is shared by catalog and hierarchy writes.
-const _catalogLockClass int32 = 0x4d485952
 
 // ErrCatalogBusy means the catalog lock could not be acquired within lock_timeout.
 var ErrCatalogBusy = errors.New("catalog lock timed out")
@@ -27,7 +20,7 @@ func LockCatalog(ctx context.Context, def entity.Definition) error {
 	if err != nil {
 		return err
 	}
-	return lockCatalog(ctx, tx, _exclusiveCatalogLock, def.Table)
+	return postgres.LockRelation(ctx, tx, def.Table, false, 0)
 }
 
 // LockCatalogShared takes a shared catalog lock in the current transaction.
@@ -36,7 +29,7 @@ func LockCatalogShared(ctx context.Context, def entity.Definition) error {
 	if err != nil {
 		return err
 	}
-	return lockCatalog(ctx, tx, _sharedCatalogLock, def.Table)
+	return postgres.LockRelation(ctx, tx, def.Table, true, 0)
 }
 
 // LockCatalogWithTimeout bounds the exclusive lock wait without extending an
@@ -46,34 +39,11 @@ func LockCatalogWithTimeout(ctx context.Context, def entity.Definition, timeout 
 	if err != nil {
 		return err
 	}
-	var previous string
-	var previousMS int64
-	if err := tx.QueryRow(ctx, `
-		SELECT current_setting('lock_timeout'), setting::bigint FROM pg_settings WHERE name = 'lock_timeout'
-	`).Scan(&previous, &previousMS); err != nil {
-		return fmt.Errorf("read catalog lock timeout: %w", err)
+	err = postgres.LockRelation(ctx, tx, def.Table, false, max(time.Millisecond, timeout))
+	if errors.Is(err, postgres.ErrRelationBusy) {
+		return fmt.Errorf("%w: %w", ErrCatalogBusy, err)
 	}
-	timeoutMS := max(1, timeout.Milliseconds())
-	changed := previousMS == 0 || timeoutMS < previousMS
-	if changed {
-		if err := postgres.SetLocalLockTimeout(ctx, tx, strconv.FormatInt(timeoutMS, 10)+"ms"); err != nil {
-			return fmt.Errorf("set catalog lock timeout: %w", err)
-		}
-	}
-	lockErr := lockCatalog(ctx, tx, _exclusiveCatalogLock, def.Table)
-	if pgErr := (*pgconn.PgError)(nil); errors.As(lockErr, &pgErr) {
-		if pgErr.Code == "55P03" {
-			return fmt.Errorf("%w: %w", ErrCatalogBusy, lockErr)
-		}
-		return lockErr
-	}
-	// The transaction is still usable: the lock was taken or refused for its isolation.
-	if changed {
-		if err := postgres.SetLocalLockTimeout(ctx, tx, previous); err != nil {
-			return fmt.Errorf("restore catalog lock timeout: %w", err)
-		}
-	}
-	return lockErr
+	return err
 }
 
 // LockCodeSeries waits for exclusive writers of the catalog before a code is
@@ -99,25 +69,4 @@ func catalogLockTransaction(ctx context.Context, def entity.Definition) (*postgr
 		return nil, fmt.Errorf("catalog lock requires a transaction")
 	}
 	return tx, nil
-}
-
-// The lock statements take the lock only under READ COMMITTED: a snapshot
-// established before waiting would not see the previous writer's commit. The
-// isolation check rides in the same statement, so a lock costs one round trip.
-const (
-	_exclusiveCatalogLock = `SELECT pg_advisory_xact_lock($1, $2::regclass::oid::int)
-		WHERE current_setting('transaction_isolation') = 'read committed'`
-	_sharedCatalogLock = `SELECT pg_advisory_xact_lock_shared($1, $2::regclass::oid::int)
-		WHERE current_setting('transaction_isolation') = 'read committed'`
-)
-
-func lockCatalog(ctx context.Context, tx *postgres.Tx, statement, table string) error {
-	tag, err := tx.Exec(ctx, statement, _catalogLockClass, table)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return apperror.NewValidation("catalog locks require read committed isolation")
-	}
-	return nil
 }

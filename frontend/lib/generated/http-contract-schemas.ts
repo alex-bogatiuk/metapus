@@ -561,6 +561,12 @@ export const CreateRateSourceRequestSchema: z.ZodType<Wire.CreateRateSourceReque
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
 
+export const CreateRegisterImportRequestSchema: z.ZodType<Wire.CreateRegisterImportRequest> = z.lazy(() => z.strictObject({
+  "fileName": z.string(),
+  "size": z.number().int(),
+  "sha256": z.string(),
+}))
+
 export const CreateRoleRequestSchema: z.ZodType<Wire.CreateRoleRequest> = z.lazy(() => z.strictObject({
   "code": z.string(),
   "name": z.string(),
@@ -1704,6 +1710,11 @@ export const ProfileUserListResponseSchema: z.ZodType<Wire.ProfileUserListRespon
   "items": z.array(ProfileUserItemSchema),
 }))
 
+export const PutRegisterImportChunkRequestSchema: z.ZodType<Wire.PutRegisterImportChunkRequest> = z.lazy(() => z.strictObject({
+  "content": z.string(),
+  "sha256": z.string(),
+}))
+
 export const RLSDimensionItemSchema: z.ZodType<Wire.RLSDimensionItem> = z.lazy(() => z.object({
   "id": z.string(),
   "name": z.string().optional(),
@@ -1742,11 +1753,82 @@ export const RefreshTokenRequestSchema: z.ZodType<Wire.RefreshTokenRequest> = z.
   "refreshToken": z.string(),
 }))
 
+export const RegisterImportErrorsResponseSchema: z.ZodType<Wire.RegisterImportErrorsResponse> = z.lazy(() => z.array(RegisterimportRowErrorSchema))
+
+export const RegisterImportFieldsResponseSchema: z.ZodType<Wire.RegisterImportFieldsResponse> = z.lazy(() => z.object({
+  "periodicity": z.string(),
+  "columns": z.array(RegisterimportFieldSchema),
+}))
+
+export const RegisterImportListResponseSchema: z.ZodType<Wire.RegisterImportListResponse> = z.lazy(() => z.array(RegisterImportResponseSchema))
+
+export const RegisterImportPreviewResponseSchema: z.ZodType<Wire.RegisterImportPreviewResponse> = z.lazy(() => z.object({
+  "headers": z.array(z.string()),
+  "mapping": z.record(z.string(), z.string()),
+  "rows": z.array(z.array(z.string())),
+}))
+
+export const RegisterImportResponseSchema: z.ZodType<Wire.RegisterImportResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "register": z.string(),
+  "author": z.string(),
+  "status": z.string(),
+  "mode": z.string(),
+  "run": z.number().int(),
+  "failures": z.number().int(),
+  "createdAt": z.string(),
+  "lastActivityAt": z.string(),
+  "queuedAt": z.string().nullable(),
+  "startedAt": z.string().nullable(),
+  "finishedAt": z.string().nullable(),
+  "phase": z.string(),
+  "bytesRead": z.number().int(),
+  "rows": z.number().int(),
+  "applied": z.number().int(),
+  "errorCount": z.number().int(),
+  "written": z.number().int(),
+  "deleted": z.number().int(),
+  "wouldWrite": z.number().int(),
+  "wouldDelete": z.number().int(),
+  "fileName": z.string().optional(),
+  "mapping": z.record(z.string(), z.string()).optional(),
+  "scope": z.record(z.string(), z.string()).optional(),
+  "period": z.string().optional(),
+  "dryRun": z.boolean().optional(),
+  "errorCode": z.string().optional(),
+  "errorMessage": z.string().optional(),
+}))
+
+export const RegisterImportUploadResponseSchema: z.ZodType<Wire.RegisterImportUploadResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "chunkSize": z.number().int(),
+  "chunks": z.number().int(),
+}))
+
 export const RegisterRequestSchema: z.ZodType<Wire.RegisterRequest> = z.lazy(() => z.strictObject({
   "email": z.string(),
   "password": z.string(),
   "firstName": z.string().optional(),
   "lastName": z.string().optional(),
+}))
+
+export const RegisterimportFieldSchema: z.ZodType<Wire.RegisterimportField> = z.lazy(() => z.object({
+  "column": z.string(),
+  "label": z.string(),
+  "type": z.string(),
+  "dimension": z.boolean(),
+  "required": z.boolean(),
+  "refKey": z.string().optional(),
+  "refTable": z.string().optional(),
+  "currency": z.string().optional(),
+}))
+
+export const RegisterimportRowErrorSchema: z.ZodType<Wire.RegisterimportRowError> = z.lazy(() => z.object({
+  "seq": z.number().int(),
+  "line": z.number().int(),
+  "column": z.string(),
+  "code": z.string(),
+  "message": z.string(),
 }))
 
 export const RelatedDocumentsResponseSchema: z.ZodType<Wire.RelatedDocumentsResponse> = z.lazy(() => z.object({
@@ -1920,6 +2002,14 @@ export const SettingsPeriodLockSettingsSchema: z.ZodType<Wire.SettingsPeriodLock
 
 export const SettingsPeriodLockSettingsInputSchema: z.ZodType<Wire.SettingsPeriodLockSettingsInput> = z.lazy(() => z.strictObject({
   "date": z.string().optional(),
+}))
+
+export const StartRegisterImportRequestSchema: z.ZodType<Wire.StartRegisterImportRequest> = z.lazy(() => z.strictObject({
+  "mapping": z.record(z.string(), z.string()),
+  "mode": z.string(),
+  "scope": z.record(z.string(), z.string()).optional(),
+  "period": z.string().optional(),
+  "dryRun": z.boolean().optional(),
 }))
 
 export const StatusResponseSchema: z.ZodType<Wire.StatusResponse> = z.lazy(() => z.object({

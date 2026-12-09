@@ -344,7 +344,7 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 	})
 
 	// ── The configuration's components ─────────────────────────────────
-	for _, component := range part.Components {
+	for _, component := range w.tenantComponents(policies, part) {
 		if component.Supervised {
 			subsWg.Go(func() {
 				w.supervise(ctx, t.ID, component.Name, func(runCtx context.Context) error {

@@ -340,7 +340,7 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
 	for _, col := range columns {
 		value, err := im.convert(ctx, col.field, row.Cells[col.index], refs)
 		if err != nil {
-			return false, &importCellError{column: col.header, err: err, owner: col.field.name == "ownerId" && im.def.Owner != ""}
+			return false, &importCellError{column: col.header, err: err}
 		}
 		values[col.field.field.Name] = value
 	}
@@ -415,17 +415,22 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
 	return false, nil
 }
 
+// importValueError carries a message produced locally while interpreting a
+// cell. Adapter and service errors use the shared public-error policy.
+type importValueError string
+
+func (e importValueError) Error() string { return string(e) }
+
 type importCellError struct {
 	column string
 	err    error
-	owner  bool
 }
 
 func (e *importCellError) Error() string {
-	if e.owner {
-		return rowMessage(e.err)
+	if value, ok := errors.AsType[importValueError](e.err); ok {
+		return value.Error()
 	}
-	return e.err.Error()
+	return rowMessage(e.err)
 }
 func (e *importCellError) Unwrap() error { return e.err }
 
@@ -436,7 +441,7 @@ func importRowFailure(line int, columns []importColumn, err error) dto.ImportRow
 		failure.Column = cell.column
 		failure.Message = cell.Error()
 	}
-	if appErr, ok := apperror.AsAppError(err); ok && publicRowError(appErr) {
+	if appErr, ok := apperror.PublicRowError(err); ok {
 		failure.Code = appErr.Code
 	}
 	return failure
@@ -481,7 +486,7 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 		if f.refTable == "" {
 			parsed, err := id.Parse(text)
 			if err != nil {
-				return reflect.Value{}, fmt.Errorf("не идентификатор: «%s»", text)
+				return reflect.Value{}, importValueError(fmt.Sprintf("не идентификатор: «%s»", text))
 			}
 			value = reflect.ValueOf(parsed)
 			break
@@ -494,13 +499,13 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 	case base == reflect.TypeFor[types.Quantity]():
 		q, err := types.ParseQuantity(strings.ReplaceAll(strings.ReplaceAll(text, " ", ""), ",", "."))
 		if err != nil {
-			return reflect.Value{}, fmt.Errorf("не число: «%s»", text)
+			return reflect.Value{}, importValueError(fmt.Sprintf("не число: «%s»", text))
 		}
 		value = reflect.ValueOf(q)
 	case base == reflect.TypeFor[types.MinorUnits]():
 		n, err := strconv.ParseInt(strings.ReplaceAll(text, " ", ""), 10, 64)
 		if err != nil {
-			return reflect.Value{}, fmt.Errorf("не целое число минимальных единиц: «%s»", text)
+			return reflect.Value{}, importValueError(fmt.Sprintf("не целое число минимальных единиц: «%s»", text))
 		}
 		value = reflect.ValueOf(types.MinorUnits(n))
 	case base == reflect.TypeFor[time.Time]():
@@ -516,12 +521,12 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 		case "нет", "0", "false", "ложь", "no", "-":
 			value = reflect.ValueOf(false)
 		default:
-			return reflect.Value{}, fmt.Errorf("ожидается «да» или «нет»: «%s»", text)
+			return reflect.Value{}, importValueError(fmt.Sprintf("ожидается «да» или «нет»: «%s»", text))
 		}
 	case base.Kind() >= reflect.Int && base.Kind() <= reflect.Int64:
 		n, err := strconv.ParseInt(strings.ReplaceAll(text, " ", ""), 10, 64)
 		if err != nil {
-			return reflect.Value{}, fmt.Errorf("не целое число: «%s»", text)
+			return reflect.Value{}, importValueError(fmt.Sprintf("не целое число: «%s»", text))
 		}
 		value = reflect.New(base).Elem()
 		value.SetInt(n)
@@ -529,7 +534,7 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 		value = reflect.New(base).Elem()
 		value.SetString(text)
 	default:
-		return reflect.Value{}, fmt.Errorf("поле этого вида из файла не загружается")
+		return reflect.Value{}, importValueError("поле этого вида из файла не загружается")
 	}
 	value = value.Convert(base)
 	if pointer {
@@ -546,7 +551,7 @@ func parseImportDate(text string) (time.Time, error) {
 			return t, nil
 		}
 	}
-	return time.Time{}, fmt.Errorf("не дата: «%s» (ожидается ДД.ММ.ГГГГ)", text)
+	return time.Time{}, importValueError(fmt.Sprintf("не дата: «%s» (ожидается ДД.ММ.ГГГГ)", text))
 }
 
 // lookupReference finds the item of table whose code or name is text, a
@@ -557,7 +562,7 @@ func lookupReference(ctx context.Context, refKey, table, text string, folder boo
 		return found, nil
 	}
 	if !strings.HasPrefix(table, "cat_") {
-		return id.ID{}, fmt.Errorf("ссылка на документ из файла не загружается")
+		return id.ID{}, importValueError("ссылка на документ из файла не загружается")
 	}
 
 	codeAllowed, nameAllowed := true, true
@@ -566,7 +571,7 @@ func lookupReference(ctx context.Context, refKey, table, text string, folder boo
 	if hasReads && refKey != "" {
 		refDef, err := reads.Require(ctx, refKey)
 		if err != nil {
-			return id.ID{}, fmt.Errorf("нет прав на чтение справочника для «%s»", text)
+			return id.ID{}, importValueError(fmt.Sprintf("нет прав на чтение справочника для «%s»", text))
 		}
 		rlsDims = refDef.Dimensions
 		codeAllowed, nameAllowed = false, false
@@ -585,7 +590,7 @@ func lookupReference(ctx context.Context, refKey, table, text string, folder boo
 		}
 	}
 	if !codeAllowed && !nameAllowed {
-		return id.ID{}, fmt.Errorf("нет прав на чтение полей поиска справочника")
+		return id.ID{}, importValueError("нет прав на чтение полей поиска справочника")
 	}
 
 	var matchParts squirrel.Or
@@ -633,14 +638,14 @@ func lookupReference(ctx context.Context, refKey, table, text string, folder boo
 	switch len(found) {
 	case 0:
 		if folder {
-			return id.ID{}, fmt.Errorf("нет группы «%s»", text)
+			return id.ID{}, importValueError(fmt.Sprintf("нет группы «%s»", text))
 		}
-		return id.ID{}, fmt.Errorf("не найдено «%s»", text)
+		return id.ID{}, importValueError(fmt.Sprintf("не найдено «%s»", text))
 	case 1:
 		cache[key] = found[0]
 		return found[0], nil
 	default:
-		return id.ID{}, fmt.Errorf("«%s» неоднозначно: укажите код", text)
+		return id.ID{}, importValueError(fmt.Sprintf("«%s» неоднозначно: укажите код", text))
 	}
 }
 
@@ -691,17 +696,10 @@ func rowMessage(err error) string {
 		}
 		return fmt.Sprintf("значение не проходит правило «%s»", invalid[0].Tag())
 	}
-	if appErr, ok := apperror.AsAppError(err); ok && publicRowError(appErr) {
+	if appErr, ok := apperror.PublicRowError(err); ok {
 		return appErr.Message
 	}
 	return "строка не записана"
-}
-
-// publicRowError reports whether a row failure may show its code and message:
-// a client error, not an internal or database one.
-func publicRowError(appErr *apperror.AppError) bool {
-	return appErr.HTTPStatus >= http.StatusBadRequest && appErr.HTTPStatus < http.StatusInternalServerError &&
-		appErr.Code != apperror.CodeInternal && appErr.Code != apperror.CodeDatabase
 }
 
 // columnOf is the column of the field a validation failure names.

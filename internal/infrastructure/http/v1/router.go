@@ -229,6 +229,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		registerCatalogRoutes(protected, cfg, factoryReg, reg, eventLogRepo, currencyInvalidator)
 		registerDocumentRoutes(protected, cfg, factoryReg, reg, eventLogRepo)
 		registerRegisterRoutes(protected, cfg, factoryReg, reg)
+		RegisterInformationImportRoutes(protected, factoryReg, reg)
 		reportCompiler := registerReportRoutes(protected, cfg, factoryReg, reg)
 		registerMetaRoutes(protected, reg)
 		registerRefResolverRoutes(protected, reg)
@@ -248,7 +249,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		// have permissions of their own, are mounted next to it.
 		sysGroup := protected.Group("/system")
 		sysGroup.Use(middleware.RequirePermissionOrSystemAdmin(auth.PermissionSystemAdmin))
-		registerSystemRoutes(protected, sysGroup, wsGroup, cfg, eventLogRepo, reg, cfg.WSTicketStore, reportCompiler)
+		registerSystemRoutes(protected, sysGroup, wsGroup, cfg, eventLogRepo, reg, cfg.WSTicketStore, reportCompiler, factoryReg)
 		moduleContext = RouteContext{Root: router, API: v1, Protected: protected, System: sysGroup, Config: cfg, Metadata: reg,
 			authenticated: authenticated, protected: protectedChain}
 

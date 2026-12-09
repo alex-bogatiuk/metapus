@@ -69,6 +69,8 @@ type Definition struct {
 	Periodicity Periodicity
 	// Mode is Independent or Recorder.
 	Mode Mode
+	// Import enables background file loading for an independent register.
+	Import bool
 }
 
 // RecordBase holds the fields a record has besides its dimensions and
@@ -260,6 +262,9 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 	}
 	if def.Mode != Independent && def.Mode != Recorder {
 		add("mode %q is neither %q nor %q", def.Mode, Independent, Recorder)
+	}
+	if def.Import && def.Mode != Independent {
+		add("file import requires an independent register")
 	}
 	schema := &Schema{Definition: def}
 	if record.Kind() != reflect.Struct {

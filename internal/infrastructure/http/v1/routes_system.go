@@ -108,7 +108,7 @@ func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig) {
 
 // registerSystemRoutes registers system administration endpoints (event log, custom fields, processing).
 // wsGroup is a separate group with TenantDB but without Auth middleware — used for ticket-based WebSocket auth.
-func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConfig, eventLogReader eventlog.Reader, reg *metadata.Registry, wsTicketStore *auth.WSTicketStore, reportCompiler *compiler.Compiler) {
+func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConfig, eventLogReader eventlog.Reader, reg *metadata.Registry, wsTicketStore *auth.WSTicketStore, reportCompiler *compiler.Compiler, factories *FactoryRegistry) {
 	requireStepUp := func(actionCode string) gin.HandlerFunc {
 		return middleware.SensitiveActionGuard(cfg.MFARepo, actionCode, cfg.EventLogRepo)
 	}
@@ -149,7 +149,7 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
 	if cfg.EventLogRepo != nil {
 		deletionEvents = cfg.EventLogRepo
 	}
-	markedRepo := postgres.NewMarkedObjectsRepo(reg, deletionEvents)
+	markedRepo := postgres.NewMarkedObjectsRepo(reg, deletionEvents, factories.InformationRegisters()...)
 	markedHandler := handlers.NewMarkedObjectsHandler(markedRepo)
 	sysGroup.GET("/marked-objects", markedHandler.List)
 	sysGroup.POST("/marked-objects/plan", markedHandler.Plan)

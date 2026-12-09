@@ -23,6 +23,8 @@ type Definition struct {
 	Dimensions             map[string]string
 	Fields                 []Field
 	SoftDelete             bool
+	HasDeletionMark        bool
+	HasFolder              bool
 	// MovementSources maps movement column keys to the source document
 	// fields that disclose them (see platform.MovementSourceProvider).
 	MovementSources map[string][]string

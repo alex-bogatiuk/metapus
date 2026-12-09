@@ -25,7 +25,7 @@ func Routes(bundles ...spec.Bundle) []RouteContract {
 		{Scope: "api", Method: "POST", Path: "/system/integrations/pools/:id/command", Request: "IntegrationPoolCommandRequest", Response: "IntegrationPoolStatusResponse"},
 		{Scope: "api", Method: "POST", Path: "/system/integrations/pools/:id/test", Response: "IntegrationConnectionTestResponse"},
 	}
-	return slices.Concat(routes, automationRoutes(), systemRoutes(), securityRoutes(), serviceOperationRoutes(), bundleRoutes(bundles))
+	return slices.Concat(routes, automationRoutes(), systemRoutes(), securityRoutes(), serviceOperationRoutes(), registerImportRoutes(), bundleRoutes(bundles))
 }
 
 // routeScopePattern names the API surface a route belongs to: "api" for the
