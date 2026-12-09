@@ -507,7 +507,7 @@ custody там не включён. Mainnet для TRON — `tron_mainnet`.
 Тестовый стенд использует один Proxy для всех ролей.
 
 **PostgreSQL.** Обработка платежей (`metapus-worker`, `WORKER_JOBS=configuration`)
-подключается собственной ролью `metapus_worker`. После каждой миграции
+и пул кошельков подключаются ролью `metapus_worker`. После каждой миграции
 владелец таблиц применяет `deployments/postgres/worker-role-tenant.sql` в
 каждой базе тенанта и `worker-role-meta.sql` в мета-базе. Роль:
 - не читает `auth_*`, пользователей и API-ключи мерчантов, учётные данные
@@ -526,23 +526,35 @@ custody там не включён. Mainnet для TRON — `tron_mainnet`.
 чистка сессий и уведомлений, обслуживание всего outbox — читают
 пользователей и учётные данные интеграций. Их выполняет отдельный процесс
 `metapus-platform-worker` (`WORKER_JOBS=platform`) владельцем таблиц, без
-сети к Vault. Подписант согласований и пул кошельков (`WORKER_JOBS=configuration`)
-пока тоже подключаются владельцем: подписант пишет задания подписи и
-одобренные выводы, которые роли обработки запрещены. Без `WORKER_JOBS`
-(`all`) один процесс делает всё — так работает локальная разработка.
+сети к Vault. Без `WORKER_JOBS` (`all`) один процесс делает всё — так
+работает локальная разработка.
 
-На стенде роль создаёт однократный сервис `worker-db-role` профиля `init`
-(`deployments/postgres/apply-worker-role.sh`) с паролем
-`CRYPTO_WORKER_DB_PASSWORD`; без этой переменной compose не запускается.
+Подписант согласований подключается своей ролью `metapus_approval_signer`
+(`approval-signer-role-tenant.sql`, `approval-signer-role-meta.sql`). Она
+читает то, из чего строится intent (кроме пользователей, ключей мерчантов и
+учётных данных автоматизации), и пишет только:
+- новые intent и согласования, а в intent — артефакты сервера политики;
+- аренду, статус и ошибку заданий подписи, но не сами задания;
+- в заявках на вывод и выводах казначейства — `status`, `approved_at` и
+  `updated_at`;
+- свои записи в `sys_worker_jobs`.
+В мета-базе она читает только `tenants`.
+
+На стенде обе роли создаёт однократный сервис `worker-db-role` профиля
+`init` (`deployments/postgres/apply-worker-role.sh`) с паролями
+`CRYPTO_WORKER_DB_PASSWORD` и `CRYPTO_APPROVAL_SIGNER_DB_PASSWORD`; без них
+compose не запускается.
 
 Проверки:
-- `TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch` проверяет каждый
-  запрет и каждое нужное право;
+- `TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch` и
+  `TestApprovalSignerDatabaseRoleWritesOnlyApprovals` проверяют запреты и
+  нужные права обеих ролей;
 - интеграционные тесты пакета `crypto_worker` записывают каждый запрос,
-  который отправил код обработки (или метод репозитория, который он
+  который отправил код процесса (или метод репозитория, который он
   вызывает), и после прогона планируют его `EXPLAIN (GENERIC_PLAN)` под
-  ролью с правами `metapus_worker`. Запрос, на который у роли нет прав,
-  роняет пакет. Запросы подписанта и пула кошельков не проверяются.
+  ролью этого процесса: код подписанта (`approval_signing.go`) — под
+  `metapus_approval_signer`, остальной — под `metapus_worker`. Запрос, на
+  который у роли нет прав, роняет пакет.
 
 ## Worker policy и AppRole
 

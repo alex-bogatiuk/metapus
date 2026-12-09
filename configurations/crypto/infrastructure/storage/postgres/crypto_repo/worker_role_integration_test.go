@@ -25,7 +25,10 @@ import (
 // write users, merchant keys, withdrawal addresses, tokens or signing jobs,
 // must not read auth_* tables, and may change withdrawal documents only in
 // their status and settlement columns (P001 S5, I1).
-func TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch(t *testing.T) {
+// roleConnection migrates a fresh database, applies script to a fresh
+// login role in place of name and connects as that role.
+func roleConnection(t *testing.T, script, name string) *pgx.Conn {
+	t.Helper()
 	dsn := os.Getenv("METAPUS_TEST_ADMIN_DSN")
 	if dsn == "" {
 		t.Skip("METAPUS_TEST_ADMIN_DSN is required")
@@ -51,19 +54,25 @@ func TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch(t *testing.T) {
 	require.NoError(t, err)
 
 	_, file, _, _ := runtime.Caller(0)
-	script, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../../../../deployments/postgres/worker-role-tenant.sql"))
+	sql, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../../../../deployments/postgres/"+script))
 	require.NoError(t, err)
 	owner, err := pgx.Connect(ctx, address.String())
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(context.Background()) }()
-	_, err = owner.Exec(ctx, strings.ReplaceAll(string(script), "metapus_worker", role))
+	_, err = owner.Exec(ctx, strings.ReplaceAll(string(sql), name, role))
 	require.NoError(t, err)
 
 	address.User = url.UserPassword(role, "worker-test")
 	worker, err := pgx.Connect(ctx, address.String())
 	require.NoError(t, err)
-	defer func() { _ = worker.Close(context.Background()) }()
+	t.Cleanup(func() { _ = worker.Close(context.Background()) })
 
+	return worker
+}
+
+func TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch(t *testing.T) {
+	ctx := t.Context()
+	worker := roleConnection(t, "worker-role-tenant.sql", "metapus_worker")
 	denied := []string{
 		"SELECT count(*) FROM auth_users",
 		"SELECT count(*) FROM sys_merchant_users",
@@ -105,6 +114,54 @@ func TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch(t *testing.T) {
 	}
 	for _, statement := range allowed {
 		_, err := worker.Exec(ctx, statement)
+		require.NoError(t, err, statement)
+	}
+}
+
+// The approval signer's role (P001 S5, I1) reads what intents are built
+// from and writes only intents, approvals, the lease of signing jobs and the
+// approval of a withdrawal: it cannot move money by editing a withdrawal,
+// create a signing job or touch what the processing worker records.
+func TestApprovalSignerDatabaseRoleWritesOnlyApprovals(t *testing.T) {
+	ctx := t.Context()
+	signer := roleConnection(t, "approval-signer-role-tenant.sql", "metapus_approval_signer")
+	denied := []string{
+		"SELECT count(*) FROM auth_users",
+		"SELECT count(*) FROM sys_automation_accounts",
+		"SELECT count(*) FROM cat_merchant_api_keys",
+		"UPDATE doc_withdrawal_requests SET amount = amount",
+		"UPDATE doc_withdrawal_requests SET dest_address = dest_address",
+		"UPDATE doc_treasury_withdrawals SET dest_address = dest_address",
+		"INSERT INTO reg_money_movement_signing_jobs (basis_type) VALUES ('x')",
+		"UPDATE reg_money_movement_signing_jobs SET intent_payload = intent_payload",
+		"UPDATE reg_money_movement_intents SET intent_jws = intent_jws",
+		"DELETE FROM reg_money_movement_approvals",
+		"DELETE FROM reg_money_movement_intents",
+		"UPDATE reg_withdrawal_addresses SET address = address",
+		"UPDATE cat_wallets SET address = address",
+		"DELETE FROM sys_outbox",
+		"INSERT INTO reg_crypto_signing_authorizations (basis_type) VALUES ('x')",
+	}
+	for _, statement := range denied {
+		_, err := signer.Exec(ctx, statement)
+		var pgErr *pgconn.PgError
+		require.True(t, errors.As(err, &pgErr) && pgErr.Code == "42501", "%s: want permission denied, got %v", statement, err)
+	}
+	allowed := []string{
+		"SELECT count(*) FROM doc_withdrawal_requests",
+		"SELECT count(*) FROM reg_withdrawal_addresses",
+		"SELECT status FROM doc_withdrawal_requests WHERE false FOR UPDATE",
+		"UPDATE doc_withdrawal_requests SET status = status, approved_at = approved_at, updated_at = updated_at WHERE false",
+		"UPDATE doc_treasury_withdrawals SET status = status, approved_at = approved_at WHERE false",
+		"SELECT id FROM reg_money_movement_signing_jobs WHERE false FOR UPDATE SKIP LOCKED",
+		"UPDATE reg_money_movement_signing_jobs SET status = status, attempts = attempts, lease_owner = lease_owner, lease_expires_at = lease_expires_at, last_error = last_error, completed_at = completed_at, next_attempt_at = next_attempt_at WHERE false",
+		"UPDATE reg_money_movement_intents SET risk_assessment_jws = risk_assessment_jws, policy_decision_jws = policy_decision_jws, required_principals = required_principals, matched_rule_ids = matched_rule_ids, expires_at = expires_at, updated_at = updated_at WHERE false",
+		"INSERT INTO reg_money_movement_approvals SELECT * FROM reg_money_movement_approvals WHERE false",
+		"INSERT INTO reg_money_movement_intents SELECT * FROM reg_money_movement_intents WHERE false",
+		"INSERT INTO sys_worker_jobs SELECT * FROM sys_worker_jobs WHERE false",
+	}
+	for _, statement := range allowed {
+		_, err := signer.Exec(ctx, statement)
 		require.NoError(t, err, statement)
 	}
 }
