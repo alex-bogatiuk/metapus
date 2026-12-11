@@ -49,6 +49,22 @@ type CreateReceiptRefundRequest struct {
 	WithheldAmount types.RawAmount `json:"withheldAmount"`
 }
 
+// RequestReceiptRefundProofRequest asks the policy server for the page
+// where the sender of a receipt signs for a refund to address (P001 I5).
+type RequestReceiptRefundProofRequest struct {
+	ReceiptID string `json:"receiptId" binding:"required,uuid"`
+	Address   string `json:"address" binding:"required,max=128"`
+}
+
+// ReceiptRefundProofResponse is the link the payer opens and what they
+// sign there.
+type ReceiptRefundProofResponse struct {
+	URL       string    `json:"url"`
+	Sender    string    `json:"sender"`
+	Message   string    `json:"message"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
 // UpdateTreasuryWithdrawalRequest updates editable fields before approval.
 type UpdateTreasuryWithdrawalRequest struct {
 	Description string `json:"description,omitempty"`

@@ -2,6 +2,7 @@ package cryptoapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -85,8 +86,18 @@ type CreateReceiptRefundInput struct {
 	Withheld       types.RawAmount
 }
 
+// RefundTransfer is the incoming transfer of a receipt as the policy server
+// names it.
+type RefundTransfer struct {
+	NetworkCode string
+	TxHash      string
+	EventKind   crypto.EventKind
+	EventIndex  int64
+}
+
 type TreasuryWorkflowRepository interface {
 	GetRefundableReceipt(context.Context, id.ID) (RefundableReceipt, error)
+	GetRefundTransfer(context.Context, id.ID) (RefundTransfer, error)
 	LockReceiptRemainder(context.Context, id.ID) (ReceiptRemainder, error)
 	CreateReceiptRefundDestination(context.Context, ReceiptRefundDestination) error
 	UpsertTreasuryAddress(context.Context, id.ID, string, string, string, id.ID) (id.ID, error)
@@ -240,6 +251,44 @@ func (s *TreasuryWorkflowService) CreateReceiptRefund(ctx context.Context, input
 		return nil, err
 	}
 	return doc, nil
+}
+
+// RequestReceiptRefundProof asks the policy server for the page where the
+// sender of the receipt's transfer signs for a refund to address (P001 I5).
+// Without the signature such a refund waits and is capped.
+func (s *TreasuryWorkflowService) RequestReceiptRefundProof(ctx context.Context, receiptID id.ID, address string) (PolicyServerRefundProofLink, error) {
+	if !s.approvals.policy.Active() {
+		return PolicyServerRefundProofLink{}, apperror.NewValidation("the policy server is not connected")
+	}
+	tenantID, err := requiredTenantID(ctx)
+	if err != nil {
+		return PolicyServerRefundProofLink{}, err
+	}
+	receipt, err := s.repo.GetRefundableReceipt(ctx, receiptID)
+	if err != nil {
+		return PolicyServerRefundProofLink{}, err
+	}
+	normalized, err := s.addresses.ValidateAndNormalize(ctx, receipt.NetworkID, address)
+	if err != nil {
+		return PolicyServerRefundProofLink{}, err
+	}
+	transfer, err := s.repo.GetRefundTransfer(ctx, receiptID)
+	if err != nil {
+		return PolicyServerRefundProofLink{}, err
+	}
+	if transfer.EventKind != crypto.EventKindNativeValue && transfer.EventKind != crypto.EventKindContractLog {
+		return PolicyServerRefundProofLink{}, crypto.ErrRefundOfInternalTransfer
+	}
+	link, err := s.approvals.policy.Server.RequestRefundProof(ctx, PolicyServerRefundProof{TenantID: tenantID, Network: transfer.NetworkCode,
+		TxHash: transfer.TxHash, EventKind: string(transfer.EventKind), EventIndex: transfer.EventIndex, Address: normalized.Address})
+	var refused *PolicyServerRefusedError
+	if errors.As(err, &refused) {
+		return PolicyServerRefundProofLink{}, apperror.NewValidation("the policy server refused: " + refused.Reason)
+	}
+	if err != nil {
+		return PolicyServerRefundProofLink{}, fmt.Errorf("request refund proof: %w", err)
+	}
+	return link, nil
 }
 
 // create persists the document with its approval signing job; before runs

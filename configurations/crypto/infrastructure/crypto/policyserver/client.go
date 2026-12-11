@@ -122,9 +122,36 @@ func (c *Client) ProposeAddress(ctx context.Context, address cryptoapp.PolicySer
 	return err
 }
 
+// RequestRefundProof asks the policy server for the page where the sender
+// of a refunded transfer signs for another refund address.
+func (c *Client) RequestRefundProof(ctx context.Context, proof cryptoapp.PolicyServerRefundProof) (cryptoapp.PolicyServerRefundProofLink, error) {
+	request := map[string]any{"tenant_id": proof.TenantID, "network": proof.Network, "address": proof.Address,
+		"receipt": map[string]any{"tx_hash": proof.TxHash, "event_kind": proof.EventKind, "event_index": proof.EventIndex}}
+	var body struct {
+		URL       string    `json:"url"`
+		Sender    string    `json:"sender"`
+		Message   string    `json:"message"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/refund-proofs", request, &body)
+	var status *statusError
+	if errors.As(err, &status) && status.code == http.StatusUnprocessableEntity {
+		return cryptoapp.PolicyServerRefundProofLink{}, &cryptoapp.PolicyServerRefusedError{Reason: status.body}
+	}
+	if err != nil {
+		return cryptoapp.PolicyServerRefundProofLink{}, err
+	}
+	link, err := url.Parse(body.URL)
+	if err != nil || link.Scheme != "https" && link.Scheme != "http" || link.Host == "" {
+		return cryptoapp.PolicyServerRefundProofLink{}, fmt.Errorf("policy server returned an invalid refund proof link")
+	}
+	return cryptoapp.PolicyServerRefundProofLink{URL: body.URL, Sender: body.Sender, Message: body.Message, ExpiresAt: body.ExpiresAt}, nil
+}
+
 type statusError struct {
 	code int
 	path string
+	body string // a refusal's reason, at most 300 bytes
 }
 
 func (e *statusError) Error() string {
@@ -161,7 +188,11 @@ func (c *Client) do(ctx context.Context, method, path string, requestBody, targe
 		return fmt.Errorf("policy server %s: response too large", path)
 	}
 	if response.StatusCode != http.StatusOK {
-		return &statusError{code: response.StatusCode, path: path}
+		reason := strings.TrimSpace(string(raw))
+		if len(reason) > 300 {
+			reason = reason[:300]
+		}
+		return &statusError{code: response.StatusCode, path: path, body: reason}
 	}
 	if target == nil {
 		return nil

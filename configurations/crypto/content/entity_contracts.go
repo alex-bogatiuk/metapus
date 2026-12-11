@@ -65,6 +65,9 @@ func (r *TreasuryWithdrawalRegistration) HTTPContracts() contracts.Bundle {
 	b.AddRoute(r.EntityDefinition(), "GET", "/source-wallets", "", "TreasurySourceWalletListResponse")
 	b.Contracts = append(b.Contracts, contracts.Request[cryptodto.CreateReceiptRefundRequest]("CreateReceiptRefundRequest"))
 	b.AddRoute(r.EntityDefinition(), "POST", "/receipt-refunds", "CreateReceiptRefundRequest", "TreasuryWithdrawalResponse")
+	b.Contracts = append(b.Contracts, contracts.Request[cryptodto.RequestReceiptRefundProofRequest]("RequestReceiptRefundProofRequest"),
+		contracts.Response[cryptodto.ReceiptRefundProofResponse]("ReceiptRefundProofResponse"))
+	b.AddRoute(r.EntityDefinition(), "POST", "/receipt-refunds/proofs", "RequestReceiptRefundProofRequest", "ReceiptRefundProofResponse")
 	b.AddRoute(r.EntityDefinition(), "POST", "/:id/approve", "ApproveRejectRequest", "SuccessResponse")
 	b.AddRoute(r.EntityDefinition(), "POST", "/:id/reject", "ApproveRejectRequest", "SuccessResponse")
 	b.AddRoute(r.EntityDefinition(), "GET", "/:id/signing-job", "", "SigningJobStatusResponse")

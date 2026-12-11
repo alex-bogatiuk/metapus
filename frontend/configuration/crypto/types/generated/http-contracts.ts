@@ -2428,8 +2428,20 @@ export type ReceiptMerchantTie = {
   "link": string
 }
 
+export type ReceiptRefundProofResponse = {
+  "url": string
+  "sender": string
+  "message": string
+  "expiresAt": string
+}
+
 export type RedeliverMerchantEventRequest = {
   "endpointId": string
+}
+
+export type RequestReceiptRefundProofRequest = {
+  "receiptId": string
+  "address": string
 }
 
 export type RequiredReasonRequest = {

@@ -2430,8 +2430,20 @@ export const ReceiptMerchantTieSchema: z.ZodType<Wire.ReceiptMerchantTie> = z.la
   "link": z.string(),
 }))
 
+export const ReceiptRefundProofResponseSchema: z.ZodType<Wire.ReceiptRefundProofResponse> = z.lazy(() => z.object({
+  "url": z.string(),
+  "sender": z.string(),
+  "message": z.string(),
+  "expiresAt": z.string(),
+}))
+
 export const RedeliverMerchantEventRequestSchema: z.ZodType<Wire.RedeliverMerchantEventRequest> = z.lazy(() => z.strictObject({
   "endpointId": z.string(),
+}))
+
+export const RequestReceiptRefundProofRequestSchema: z.ZodType<Wire.RequestReceiptRefundProofRequest> = z.lazy(() => z.strictObject({
+  "receiptId": z.string(),
+  "address": z.string(),
 }))
 
 export const RequiredReasonRequestSchema: z.ZodType<Wire.RequiredReasonRequest> = z.lazy(() => z.strictObject({

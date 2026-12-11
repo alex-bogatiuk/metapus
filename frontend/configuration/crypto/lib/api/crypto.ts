@@ -177,6 +177,12 @@ export const cryptoOperationsApi = {
                 headers: idempotencyHeaders(idempotencyKey),
                 body: JSON.stringify(data),
             }),
+        requestReceiptRefundProof: (data: import("@/configuration/crypto/types/generated/http-contracts").RequestReceiptRefundProofRequest, idempotencyKey: string) =>
+            apiFetch<import("@/configuration/crypto/types/generated/http-contracts").ReceiptRefundProofResponse>("/document/treasury-withdrawal/receipt-refunds/proofs", {
+                method: "POST",
+                headers: idempotencyHeaders(idempotencyKey),
+                body: JSON.stringify(data),
+            }),
         sourceWallets: (tokenId: string) =>
             apiFetch<{ items: import("@/configuration/crypto/types/treasury").TreasurySourceWallet[] }>(
                 `/document/treasury-withdrawal/source-wallets?tokenId=${encodeURIComponent(tokenId)}`,

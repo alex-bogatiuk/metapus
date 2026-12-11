@@ -22,7 +22,7 @@ import { ReferenceField } from "@/components/shared/reference-field"
 import { Input } from "@/components/ui/input"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { majorToMinor, rawMinorToMajor } from "@/lib/money"
-import type { MerchantCreditResponse, PlatformFundingResponse, UnidentifiedReceiptItem } from "@/configuration/crypto/types/generated/http-contracts"
+import type { MerchantCreditResponse, PlatformFundingResponse, ReceiptRefundProofResponse, UnidentifiedReceiptItem } from "@/configuration/crypto/types/generated/http-contracts"
 import type { TreasurySourceWallet, TreasuryWithdrawal } from "@/configuration/crypto/types/treasury"
 import { receiptJournalStates, receiptMerchantLinks, receiptReasons, receiptRowStateHints, receiptRowStates, type ReceiptJournalState } from "@/configuration/crypto/types/unidentified-receipt"
 import { AlertTriangle } from "lucide-react"
@@ -34,7 +34,8 @@ type Dialogs =
   | { kind: "approveFunding"; item: UnidentifiedReceiptItem }
   | { kind: "reject"; item: UnidentifiedReceiptItem; reason: string; target: "credit" | "funding" }
   | { kind: "refund"; item: UnidentifiedReceiptItem; wallets: TreasurySourceWallet[] | null; walletId: string; destination: string
-      evidence: string; reason: string; amount: string; gasPayer: "platform" | "recipient"; withheld: string }
+      evidence: string; reason: string; amount: string; gasPayer: "platform" | "recipient"; withheld: string
+      proof: ReceiptRefundProofResponse | null; proofFor: string; proofBusy: boolean }
   | null
 
 const refundStatuses: Record<string, string> = {
@@ -127,7 +128,7 @@ export default function UnidentifiedReceiptsPage() {
   // address is shown as a hint, never taken as the destination by default.
   const openRefund = (item: UnidentifiedReceiptItem) => {
     const decimals = item.decimalPlaces
-    const next: Dialogs = { kind: "refund", item, wallets: null, walletId: "", destination: "", evidence: "", reason: "",
+    const next: Dialogs = { kind: "refund", item, wallets: null, walletId: "", destination: "", evidence: "", reason: "", proof: null, proofFor: "", proofBusy: false,
       amount: trimFraction(rawMinorToMajor(item.remainder, decimals)), gasPayer: "platform", withheld: "" }
     openDialog(next)
     cryptoApi.treasuryWithdrawals.sourceWallets(item.tokenId)
@@ -366,7 +367,7 @@ type RefundDialogState = Extract<Dialogs, { kind: "refund" }>
 function RefundDialog({ dialog, busy, onChange, onSubmit }: {
   dialog: RefundDialogState
   busy: boolean
-  onChange: (next: Dialogs) => void
+  onChange: React.Dispatch<React.SetStateAction<Dialogs>>
   onSubmit: (body: import("@/configuration/crypto/types/generated/http-contracts").CreateReceiptRefundRequest) => void
 }) {
   const { item } = dialog
@@ -385,6 +386,7 @@ function RefundDialog({ dialog, busy, onChange, onSubmit }: {
               : null
   const set = (patch: Partial<RefundDialogState>) => onChange({ ...dialog, ...patch })
   const ready = !problem && !!wallet && !!dialog.destination.trim() && !!dialog.evidence.trim() && !!dialog.reason.trim()
+  const elsewhere = !!dialog.destination.trim() && dialog.destination.trim().toLowerCase() !== (item.fromAddress || "").toLowerCase()
   return <>
     <DialogHeader>
       <DialogTitle>Вернуть отправителю</DialogTitle>
@@ -402,6 +404,7 @@ function RefundDialog({ dialog, busy, onChange, onSubmit }: {
           возвращайте только на адрес, право на который подтвердил плательщик.
         </FieldDescription>
       </Field>
+      {elsewhere && <SenderProof dialog={dialog} onChange={onChange} />}
       <Field>
         <FieldLabel htmlFor="refund-evidence">Подтверждение адреса</FieldLabel>
         <Textarea id="refund-evidence" value={dialog.evidence} maxLength={2000} placeholder="Например: плательщик подписал сообщение этим адресом, обращение №…"
@@ -457,4 +460,47 @@ function RefundDialog({ dialog, busy, onChange, onSubmit }: {
       </Button>
     </DialogFooter>
   </>
+}
+
+// SenderProof gets the policy server's page where the sender of the transfer
+// signs for the refund address. Without that signature the policy server
+// lets people approve the refund only after a delay and within a cap.
+function SenderProof({ dialog, onChange }: { dialog: RefundDialogState; onChange: React.Dispatch<React.SetStateAction<Dialogs>> }) {
+  const address = dialog.destination.trim()
+  const proof = dialog.proofFor === address ? dialog.proof : null
+  // The form may change or close while the request runs.
+  const patch = (fields: Partial<RefundDialogState>) =>
+    onChange((current) => current?.kind === "refund" && current.item.receiptId === dialog.item.receiptId ? { ...current, ...fields } : current)
+  const request = async () => {
+    patch({ proofBusy: true })
+    try {
+      const result = await cryptoApi.treasuryWithdrawals.requestReceiptRefundProof(
+        { receiptId: dialog.item.receiptId, address }, crypto.randomUUID())
+      patch({ proof: result, proofFor: address, proofBusy: false })
+    } catch (error) {
+      patch({ proofBusy: false })
+      toast.error(error instanceof ApiError ? error.message : "Не удалось получить ссылку")
+    }
+  }
+  return <Alert role="note">
+    <AlertTriangle />
+    <AlertTitle>Адрес не совпадает с отправителем</AlertTitle>
+    <AlertDescription>
+      <p>
+        Если плательщик подпишет запрос кошельком, с которого пришёл перевод, возврат можно утвердить сразу. Без подписи
+        сервер политики даст утвердить его только после задержки и в пределах лимита (по умолчанию 48 часов, до 1 000 USD
+        за возврат и 3 000 USD в сутки) — так возвращают переводы с бирж.
+      </p>
+      {proof ? <div className="mt-2 space-y-1">
+        <p>Передайте плательщику ссылку. Она действует до {formatDateTime(proof.expiresAt)}:</p>
+        <Input readOnly className="font-mono" value={proof.url} onFocus={(e) => e.currentTarget.select()} aria-label="Ссылка на подпись" />
+        <Button type="button" variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(proof.url)
+          .then(() => toast.success("Ссылка скопирована"), () => toast.error("Скопируйте ссылку вручную"))}>
+          Скопировать ссылку
+        </Button>
+      </div> : <Button type="button" variant="outline" size="sm" className="mt-2" disabled={dialog.proofBusy} onClick={request}>
+        {dialog.proofBusy ? "Запрос…" : "Получить ссылку на подпись отправителя"}
+      </Button>}
+    </AlertDescription>
+  </Alert>
 }

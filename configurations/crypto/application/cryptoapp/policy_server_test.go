@@ -76,6 +76,10 @@ func (f *fakePolicyServer) IntentDecision(_ context.Context, digest string) (Pol
 
 func (f *fakePolicyServer) ProposeAddress(context.Context, PolicyServerAddress) error { return nil }
 
+func (f *fakePolicyServer) RequestRefundProof(context.Context, PolicyServerRefundProof) (PolicyServerRefundProofLink, error) {
+	return PolicyServerRefundProofLink{}, nil
+}
+
 // sign issues the risk assessment, the decision and the approvals the
 // policy requires: risk automatically, admin by passkey-carrying approvers.
 func (f *fakePolicyServer) sign(intentJWS, digest string, level crypto.ApprovalRiskLevel, approvers []string) PolicyServerDecision {

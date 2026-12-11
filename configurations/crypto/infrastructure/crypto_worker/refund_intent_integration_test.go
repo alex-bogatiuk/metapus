@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/application/cryptoapp"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/crypto_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/money_movement_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
@@ -31,6 +33,12 @@ func TestRefundIntentNamesTheVerifiedReceipt(t *testing.T) {
 		created, err := repo.BuildTreasuryIntentForCreate(ctx, tenant.GetTenantID(ctx), f.doc)
 		require.NoError(t, err)
 		require.Equal(t, &want, created.Receipt)
+
+		// The sender's proof request names the same transfer (P001 I5).
+		transfer, err := crypto_repo.NewTreasuryWorkflowRepo().GetRefundTransfer(ctx, receipt)
+		require.NoError(t, err)
+		require.Equal(t, cryptoapp.RefundTransfer{NetworkCode: stored.NetworkCode, TxHash: want.TxHash, EventKind: want.EventKind,
+			EventIndex: want.EventIndex}, transfer)
 
 		revenue := newTreasuryFinalFixture(t, ctx, tm, c)
 		plain, err := repo.BuildTreasuryIntent(ctx, tenant.GetTenantID(ctx), revenue.doc.ID)

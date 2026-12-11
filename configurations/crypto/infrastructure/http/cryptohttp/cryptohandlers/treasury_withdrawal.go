@@ -104,6 +104,7 @@ func (h *TreasuryWithdrawalHandler) RegisterCustomDocumentRoutes(group *gin.Rout
 	group.GET("/source-wallets", middleware.RequirePermission(permission+":read"), h.workflowHandler.ListSourceWallets)
 	group.POST("/receipt-refunds", middleware.RequirePermission(permission+":create"), requireStepUp("treasury.withdrawals.create"),
 		h.workflowHandler.requireIdempotency(), h.CreateReceiptRefund)
+	group.POST("/receipt-refunds/proofs", middleware.RequirePermission(permission+":create"), h.RequestReceiptRefundProof)
 	group.GET("/reconciliation/outflows", middleware.RequirePermission("crypto_reconciliation:read"), h.workflowHandler.ListExternalOutflows)
 	group.GET("/reconciliation/outflows/:outflowId", middleware.RequirePermission("crypto_reconciliation:read"), h.workflowHandler.GetExternalOutflow)
 	group.POST("/reconciliation/outflows/:outflowId/classify", middleware.RequirePermission("crypto_reconciliation:classify"), h.workflowHandler.ClassifyExternalOutflow)
@@ -196,6 +197,29 @@ func (h *TreasuryWithdrawalHandler) CreateReceiptRefund(c *gin.Context) {
 	response := h.ToDTO(doc, refs)
 	h.CompleteIdempotency(c, http.StatusAccepted, "application/json", response)
 	c.JSON(http.StatusAccepted, response)
+}
+
+// RequestReceiptRefundProof handles POST
+// /document/treasury-withdrawal/receipt-refunds/proofs: the policy server's
+// link where the sender signs for another refund address. It moves nothing.
+func (h *TreasuryWithdrawalHandler) RequestReceiptRefundProof(c *gin.Context) {
+	var req cryptodto.RequestReceiptRefundProofRequest
+	if !h.BindJSON(c, &req) {
+		return
+	}
+	receiptID, err := id.Parse(req.ReceiptID)
+	if err != nil {
+		h.Error(c, apperror.NewValidation("invalid receiptId"))
+		return
+	}
+	link, err := h.workflowHandler.treasuryService.RequestReceiptRefundProof(c.Request.Context(), receiptID, req.Address)
+	if err != nil {
+		h.Error(c, err)
+		return
+	}
+	response := cryptodto.ReceiptRefundProofResponse{URL: link.URL, Sender: link.Sender, Message: link.Message, ExpiresAt: link.ExpiresAt}
+	h.CompleteIdempotency(c, http.StatusOK, "application/json", response)
+	c.JSON(http.StatusOK, response)
 }
 
 // Unpost is intentionally blocked for treasury withdrawals because posted

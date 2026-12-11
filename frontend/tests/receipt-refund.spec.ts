@@ -19,6 +19,7 @@ const receipt: UnidentifiedReceiptItem = {
 async function setup(page: Page, item: UnidentifiedReceiptItem, permissions: string[]) {
   await installSession(page)
   const writes: { path: string; body: CreateReceiptRefundRequest; key: string | undefined }[] = []
+  const proofs: unknown[] = []
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === "/api/v1/auth/me/permissions") return json(route, { items: ["crypto_receipt:read", ...permissions] })
@@ -28,6 +29,11 @@ async function setup(page: Page, item: UnidentifiedReceiptItem, permissions: str
     if (path === "/api/v1/document/treasury-withdrawal/source-wallets") {
       return json(route, { items: [{ id: hotWallet, networkId: ids.network, name: "Treasury hot",
         address: "THotWallet000000000000000000000000", ledgerAmount: "500000000", reservedAmount: "0", availableAmount: "500000000" }] })
+    }
+    if (path === "/api/v1/document/treasury-withdrawal/receipt-refunds/proofs") {
+      proofs.push(route.request().postDataJSON())
+      return json(route, { url: "https://approve.example/refund/s3cret", sender, message: "Metapus refund request",
+        expiresAt: "2026-11-22T10:00:00Z" })
     }
     if (path === "/api/v1/document/treasury-withdrawal/receipt-refunds" && route.request().method() === "POST") {
       writes.push({ path, body: route.request().postDataJSON(), key: route.request().headers()["idempotency-key"] })
@@ -41,7 +47,7 @@ async function setup(page: Page, item: UnidentifiedReceiptItem, permissions: str
   })
   await page.goto("/crypto/unidentified-receipts")
   await expect(page.getByText(item.number, { exact: true })).toBeVisible()
-  return { writes }
+  return { writes, proofs }
 }
 
 test("a refund needs a confirmed destination, evidence and a reason and can withhold the gas", async ({ page }) => {
@@ -95,4 +101,22 @@ test("without treasury rights the refund is not offered", async ({ page }) => {
   await setup(page, receipt, ["crypto_receipt:credit"])
   await expect(page.getByRole("button", { name: "Зачислить мерчанту", exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "Вернуть отправителю", exact: true })).toHaveCount(0)
+})
+
+test("a refund to another address than the sender asks the sender to sign for it", async ({ page }) => {
+  const state = await setup(page, receipt, ["document:treasury_withdrawal:create"])
+  await page.getByRole("button", { name: "Вернуть отправителю", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  const note = dialog.getByRole("note")
+  await dialog.getByLabel("Адрес получателя").fill(sender)
+  await expect(note).toHaveCount(0)
+  await dialog.getByLabel("Адрес получателя").fill(payer)
+  await expect(note).toContainText("Адрес не совпадает с отправителем")
+  await expect(note).toContainText("после задержки")
+  await note.getByRole("button", { name: "Получить ссылку на подпись отправителя" }).click()
+  await expect(note.getByLabel("Ссылка на подпись")).toHaveValue("https://approve.example/refund/s3cret")
+  expect(state.proofs).toEqual([{ receiptId, address: payer }])
+  // Another address needs another signature.
+  await dialog.getByLabel("Адрес получателя").fill(payer + "X")
+  await expect(note.getByRole("button", { name: "Получить ссылку на подпись отправителя" })).toBeVisible()
 })

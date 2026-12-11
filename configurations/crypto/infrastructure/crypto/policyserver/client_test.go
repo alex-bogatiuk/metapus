@@ -87,3 +87,30 @@ func TestNewRequiresURLAndToken(t *testing.T) {
 	_, err = New(Config{URL: "https://ps.example", TokenFile: empty})
 	require.ErrorContains(t, err, "empty")
 }
+
+func TestClientRequestsARefundProof(t *testing.T) {
+	refuse := false
+	client := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/ps/v1/refund-proofs", r.URL.Path)
+		if refuse {
+			http.Error(w, "refund refused: the sender's own address needs no proof", http.StatusUnprocessableEntity)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		require.JSONEq(t, `{"tenant_id":"t","network":"TRON-NILE","address":"Tnew",
+			"receipt":{"tx_hash":"abc","event_kind":"contract_log","event_index":3}}`, string(body))
+		_, _ = w.Write([]byte(`{"url":"https://approve.example/refund/s3cret","sender":"Tsender","message":"m",
+			"expires_at":"2026-12-18T12:00:00Z"}`))
+	})
+	request := cryptoapp.PolicyServerRefundProof{TenantID: "t", Network: "TRON-NILE", TxHash: "abc", EventKind: "contract_log", EventIndex: 3, Address: "Tnew"}
+	link, err := client.RequestRefundProof(t.Context(), request)
+	require.NoError(t, err)
+	require.Equal(t, "https://approve.example/refund/s3cret", link.URL)
+	require.Equal(t, "Tsender", link.Sender)
+
+	refuse = true
+	_, err = client.RequestRefundProof(t.Context(), request)
+	var refused *cryptoapp.PolicyServerRefusedError
+	require.True(t, errors.As(err, &refused), "%v", err)
+	require.Equal(t, "refund refused: the sender's own address needs no proof", refused.Reason)
+}

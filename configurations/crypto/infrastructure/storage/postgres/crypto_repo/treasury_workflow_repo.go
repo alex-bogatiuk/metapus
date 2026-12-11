@@ -146,6 +146,26 @@ func (r *TreasuryWorkflowRepo) GetRefundableReceipt(ctx context.Context, receipt
 	return result, nil
 }
 
+// GetRefundTransfer reads the incoming transfer of a receipt: its network
+// code and the event the ingestion verified.
+func (r *TreasuryWorkflowRepo) GetRefundTransfer(ctx context.Context, receiptID id.ID) (cryptoapp.RefundTransfer, error) {
+	var result cryptoapp.RefundTransfer
+	err := treasuryQuerier(ctx).QueryRow(ctx, `
+		SELECT COALESCE(n.code, ''), v.tx_hash, v.event_kind, v.event_index
+		FROM doc_crypto_custody_receipts c
+		JOIN cat_blockchain_networks n ON n.id = c.network_id
+		JOIN reg_crypto_transfer_verifications v ON v.id = c.verification_id
+		WHERE c.id = $1
+	`, receiptID).Scan(&result.NetworkCode, &result.TxHash, &result.EventKind, &result.EventIndex)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return result, apperror.NewNotFound("crypto custody receipt", receiptID)
+	}
+	if err != nil {
+		return result, fmt.Errorf("read refund transfer: %w", err)
+	}
+	return result, nil
+}
+
 // LockReceiptRemainder locks the receipt remainder as every manual
 // attribution does, so a refund and a credit or funding serialize.
 func (r *TreasuryWorkflowRepo) LockReceiptRemainder(ctx context.Context, receiptID id.ID) (cryptoapp.ReceiptRemainder, error) {

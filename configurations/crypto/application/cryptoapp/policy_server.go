@@ -1,6 +1,7 @@
 package cryptoapp
 
 import (
+	"time"
 	"context"
 	"errors"
 	"fmt"
@@ -66,6 +67,32 @@ type PolicyServerAddress struct {
 	Address    string
 }
 
+// PolicyServerRefundProof asks the sender of a refunded transfer to sign
+// for another refund address (P001 I5).
+type PolicyServerRefundProof struct {
+	TenantID   string
+	Network    string
+	TxHash     string
+	EventKind  string
+	EventIndex int64
+	Address    string
+}
+
+// PolicyServerRefundProofLink is the policy server's page where the sender
+// signs, with the message and the sender it read on its RPCs.
+type PolicyServerRefundProofLink struct {
+	URL       string
+	Sender    string
+	Message   string
+	ExpiresAt time.Time
+}
+
+// PolicyServerRefusedError is the policy server's final refusal with its
+// reason for the operator.
+type PolicyServerRefusedError struct{ Reason string }
+
+func (e *PolicyServerRefusedError) Error() string { return "policy server refused: " + e.Reason }
+
 // ErrPolicyServerFrozen means the policy server froze adding addresses for
 // the tenant or the merchant; two approvers lift it there.
 var ErrPolicyServerFrozen = errors.New("policy server froze adding withdrawal addresses")
@@ -75,6 +102,7 @@ type PolicyServer interface {
 	SubmitIntent(ctx context.Context, intentJWS string) (PolicyServerDecision, error)
 	IntentDecision(ctx context.Context, intentDigest string) (PolicyServerDecision, error)
 	ProposeAddress(ctx context.Context, address PolicyServerAddress) error
+	RequestRefundProof(ctx context.Context, proof PolicyServerRefundProof) (PolicyServerRefundProofLink, error)
 }
 
 // PolicyServerLink is the mode with the client it needs; the zero value is
