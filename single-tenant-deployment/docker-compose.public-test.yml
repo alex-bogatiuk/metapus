@@ -317,8 +317,11 @@ services:
     depends_on:
       metrics-sink:
         condition: service_healthy
-    environment: !override &stand-worker-env
+    x-stand-worker-env: &stand-worker-env
       APP_ENV: production
+      # Every role here runs crypto processing only; the platform's jobs run in
+      # metapus-platform-worker.
+      WORKER_JOBS: configuration
       LOG_LEVEL: ${LOG_LEVEL:-info}
       CRYPTO_PROCESSING_ENABLED: "true"
       CRYPTO_CHAIN_CONFIG_FILE: /run/metapus/crypto/chains.json
@@ -332,18 +335,19 @@ services:
       CRYPTO_POLICY_DECISION_SIGNING_PUBLIC_KEY: ${CRYPTO_POLICY_DECISION_SIGNING_PUBLIC_KEY:-}
       CRYPTO_ADMIN_APPROVAL_SIGNING_PUBLIC_KEY: ${CRYPTO_ADMIN_APPROVAL_SIGNING_PUBLIC_KEY:-}
       CRYPTO_RISK_APPROVAL_SIGNING_PUBLIC_KEY: ${CRYPTO_RISK_APPROVAL_SIGNING_PUBLIC_KEY:-}
-      META_DATABASE_URL_FILE: /run/secrets/meta_database_url
-      TENANT_DB_USER: metapus
-      TENANT_DB_PASSWORD_FILE: /run/secrets/postgres_password
       AUTOMATION_ENCRYPTION_KEY_FILE: /run/secrets/automation_encryption_key
       CRYPTO_RESOURCE_LEASE_TARGET_ENERGY: ${CRYPTO_RESOURCE_LEASE_TARGET_ENERGY:-65000}
       CRYPTO_RESOURCE_SAFETY_MARGIN_PCT: ${CRYPTO_RESOURCE_SAFETY_MARGIN_PCT:-10}
       CRYPTO_RESOURCE_RESERVATION_CUTOFF_SECONDS: ${CRYPTO_RESOURCE_RESERVATION_CUTOFF_SECONDS:-120}
       CRYPTO_APPROVAL_POLICY_BUNDLE_JWS_FILE: /run/secrets/crypto_approval_policy_bundle_jws
       OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: http://metrics-sink:4317
+    # Crypto processing under its own database role (worker-db-role, P001 I1).
+    environment: !override
+      <<: *stand-worker-env
+      META_DATABASE_URL: postgres://metapus_worker:${CRYPTO_WORKER_DB_PASSWORD:?set CRYPTO_WORKER_DB_PASSWORD}@postgres:5432/tenants?sslmode=disable
+      TENANT_DB_USER: metapus_worker
+      TENANT_DB_PASSWORD: ${CRYPTO_WORKER_DB_PASSWORD:?set CRYPTO_WORKER_DB_PASSWORD}
     secrets: &stand-worker-secrets
-      - meta_database_url
-      - postgres_password
       - automation_encryption_key
       - tron_api_key
       - crypto_approval_policy_bundle_jws
@@ -363,6 +367,9 @@ services:
     environment: !override
       <<: *stand-worker-env
       CRYPTO_WORKER_ROLE: approval-signer
+      META_DATABASE_URL: postgres://metapus_approval_signer:${CRYPTO_APPROVAL_SIGNER_DB_PASSWORD:?set CRYPTO_APPROVAL_SIGNER_DB_PASSWORD}@postgres:5432/tenants?sslmode=disable
+      TENANT_DB_USER: metapus_approval_signer
+      TENANT_DB_PASSWORD: ${CRYPTO_APPROVAL_SIGNER_DB_PASSWORD:?set CRYPTO_APPROVAL_SIGNER_DB_PASSWORD}
     secrets: *stand-worker-secrets
     volumes: *stand-worker-volumes
     security_opt:
@@ -375,6 +382,9 @@ services:
     environment: !override
       <<: *stand-worker-env
       CRYPTO_WORKER_ROLE: wallet-pool
+      META_DATABASE_URL: postgres://metapus_worker:${CRYPTO_WORKER_DB_PASSWORD:?set CRYPTO_WORKER_DB_PASSWORD}@postgres:5432/tenants?sslmode=disable
+      TENANT_DB_USER: metapus_worker
+      TENANT_DB_PASSWORD: ${CRYPTO_WORKER_DB_PASSWORD:?set CRYPTO_WORKER_DB_PASSWORD}
     secrets: *stand-worker-secrets
     volumes: *stand-worker-volumes
     security_opt:
@@ -382,6 +392,47 @@ services:
     networks: !override
       metapus-net: {}
       vault-worker: {}
+
+  # Platform jobs (automation, schedules, rates, outbox upkeep) as the table
+  # owner, without Vault (docs/operations/vault-tron-production.md).
+  metapus-platform-worker:
+    depends_on:
+      metrics-sink:
+        condition: service_healthy
+    environment: !override
+      APP_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      WORKER_JOBS: platform
+      CRYPTO_PROCESSING_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: http://metrics-sink:4317
+      # Required at start like in the base file; the process has no network to Vault.
+      VAULT_ADDR: http://vault-proxy:8100
+      META_DATABASE_URL_FILE: /run/secrets/meta_database_url
+      TENANT_DB_USER: metapus
+      TENANT_DB_PASSWORD_FILE: /run/secrets/postgres_password
+      AUTOMATION_ENCRYPTION_KEY_FILE: /run/secrets/automation_encryption_key
+    secrets:
+      - meta_database_url
+      - postgres_password
+      - automation_encryption_key
+    volumes: !override
+      - ${PUBLIC_TEST_STATE_DIR:?PUBLIC_TEST_STATE_DIR is required}/crypto/chains.json:/run/metapus/crypto/chains.json:ro
+    security_opt:
+      - no-new-privileges:true
+
+  # Creates the worker and approval-signer roles after the migrations.
+  worker-db-role:
+    environment: !override
+      PGHOST: postgres
+      PGUSER: metapus
+      PGPASSFILE: /run/secrets/pgpass
+      META_DB: tenants
+      WORKER_DB_PASSWORD: ${CRYPTO_WORKER_DB_PASSWORD:?set CRYPTO_WORKER_DB_PASSWORD}
+      APPROVAL_SIGNER_DB_PASSWORD: ${CRYPTO_APPROVAL_SIGNER_DB_PASSWORD:?set CRYPTO_APPROVAL_SIGNER_DB_PASSWORD}
+    secrets:
+      - pgpass
+    security_opt:
+      - no-new-privileges:true
 
   frontend:
     build:
@@ -500,6 +551,8 @@ secrets:
     file: ${PUBLIC_TEST_SECRET_DIR:?PUBLIC_TEST_SECRET_DIR is required}/crypto_approval_policy_bundle_jws
   tron_api_key:
     file: ${PUBLIC_TEST_SECRET_DIR:?PUBLIC_TEST_SECRET_DIR is required}/tron_api_key
+  pgpass:
+    file: ${PUBLIC_TEST_SECRET_DIR:?PUBLIC_TEST_SECRET_DIR is required}/pgpass
 
 volumes:
   public-test-acme:

@@ -485,8 +485,12 @@ addresses`.
 тенант во всех плагинах.
 
 Сервисы P001 для тестового стенда — `single-tenant-deployment/docker-compose.p001.yml`
-(профиль `p001`): PS со своей PostgreSQL и журналом, алертер D_audit и
-страницы D_owner. В production каждый из них живёт в своём аккаунте.
+(профиль `p001`): PS со своей PostgreSQL и журналом, алертер D_audit,
+страницы D_owner и пересыльщик вебхуков стенда в Telegram
+(`deployments/stand-webhook-relay`). Со встроенным тестовым Vault профиль
+`p001-vault` добавляет PS собственный Vault Proxy (`vault-proxy-policy`,
+AppRole `metapus-policy-server`, `deployments/vault-test/proxy-policy.hcl`).
+В production каждый из них живёт в своём аккаунте.
 
 В режиме `enforce` переменные `CRYPTO_RISK_ASSESSMENT_SIGNING_PUBLIC_KEY`,
 `CRYPTO_POLICY_DECISION_SIGNING_PUBLIC_KEY`,

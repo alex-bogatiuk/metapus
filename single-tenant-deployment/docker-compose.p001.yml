@@ -9,6 +9,12 @@
 # checkout (default: next to this repository). Its settings are described in
 # that repository's README; the stand needs at least the bundle, the intent
 # key, the two tokens and two alert webhooks.
+#
+# With the built-in test Vault add --profile p001-vault: the policy server then
+# signs and observes through its own Vault Proxy (vault-proxy-policy, AppRole
+# metapus-policy-server) and PS_VAULT_ADDR=http://vault-proxy-policy:8100.
+# PS_SECRET_DIR holds the files PS_CHAINS and PS_TELEGRAM_BOT_TOKEN_FILE name
+# (/run/ps-secrets/<file>).
 services:
   policy-server-db:
     profiles: ["p001"]
@@ -63,11 +69,72 @@ services:
       - ps_operator_token
     volumes:
       - ps-journal:/journal
+      - ${PS_SECRET_DIR:?set PS_SECRET_DIR}:/run/ps-secrets:ro
     ports:
       - "127.0.0.1:${PS_PORT:-8443}:8443"
     networks:
       - ps-net
       - metapus-net
+      - ps-vault
+
+  # The policy server's own Vault Proxy for the built-in test Vault. Its
+  # AppRole metapus-policy-server binds the secret ID and the token to
+  # PS_VAULT_PROXY_CONTROL_IP; the wrapped secret ID is single-use.
+  vault-proxy-policy:
+    profiles: ["p001-vault"]
+    image: hashicorp/vault:2.0.3@sha256:a296a888b118615dc01d5f1a6846e6d4a7277946caaed5b447008fff5fe06b54
+    restart: "no"
+    command: ["proxy", "-config=/vault-proxy/config.hcl"]
+    volumes:
+      - ../deployments/vault-test/proxy-policy.hcl:/vault-proxy/config.hcl:ro
+      - ${VAULT_CA_CERT_FILE:-./vault-test/tls/ca.crt}:/vault-proxy/ca/ca.crt:ro
+      - ${PS_VAULT_ROLE_ID_FILE:?set PS_VAULT_ROLE_ID_FILE}:/run/metapus/vault-role/role-id:ro
+      - ${PS_VAULT_BOOTSTRAP_DIR:?set PS_VAULT_BOOTSTRAP_DIR}:/run/metapus/vault-bootstrap
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      vault-control:
+        ipv4_address: ${PS_VAULT_PROXY_CONTROL_IP:-172.30.251.13}
+      ps-vault:
+
+  # Test stand only: the webhook channels of the policy server and the alerter
+  # (deployments/stand-webhook-relay). Alerts are logged; channels named in
+  # RELAY_FORWARD_CHANNELS also go to the Telegram chats.
+  stand-webhook-relay:
+    profiles: ["p001"]
+    build:
+      context: ../deployments/stand-webhook-relay
+    restart: unless-stopped
+    environment:
+      RELAY_TELEGRAM_BOT_TOKEN_FILE: ${RELAY_TELEGRAM_BOT_TOKEN_FILE:-}
+      RELAY_TELEGRAM_CHATS: ${RELAY_TELEGRAM_CHATS:-}
+      RELAY_FORWARD_CHANNELS: ${RELAY_FORWARD_CHANNELS:-}
+    volumes:
+      - ${PS_SECRET_DIR:?set PS_SECRET_DIR}:/run/ps-secrets:ro
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - ps-net
+
+  # The API and the approval signer talk to the policy server with the
+  # application token (docs/operations/vault-tron-production.md, «Связка с
+  # сервером политики»).
+  metapus-app:
+    environment:
+      CRYPTO_POLICY_SERVER_MODE: ${CRYPTO_POLICY_SERVER_MODE:-shadow}
+      CRYPTO_POLICY_SERVER_URL: http://policy-server:8443
+      CRYPTO_POLICY_SERVER_TOKEN_FILE: /run/secrets/ps_app_token
+    secrets:
+      - ps_app_token
+
+  metapus-approval-signer:
+    environment:
+      CRYPTO_POLICY_SERVER_MODE: ${CRYPTO_POLICY_SERVER_MODE:-shadow}
+      CRYPTO_POLICY_SERVER_URL: http://policy-server:8443
+      CRYPTO_POLICY_SERVER_TOKEN_FILE: /run/secrets/ps_app_token
+    secrets:
+      - ps_app_token
 
   # Reads the Vault audit file device (deployments/d-audit/vault-audit.sh)
   # and the policy server's journal, whose modification time is its
@@ -120,3 +187,5 @@ volumes:
 
 networks:
   ps-net:
+  ps-vault:
+    internal: true
