@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
-import type { CreateReceiptRefundRequest, UnidentifiedReceiptItem } from "../configuration/crypto/types/generated/http-contracts"
+import type { CreateReceiptRefundRequest, RequestReceiptRefundProofRequest, UnidentifiedReceiptItem } from "../configuration/crypto/types/generated/http-contracts"
 import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
 
 const receiptId = "20000000-0000-4000-8000-000000000011"
@@ -19,7 +19,7 @@ const receipt: UnidentifiedReceiptItem = {
 async function setup(page: Page, item: UnidentifiedReceiptItem, permissions: string[]) {
   await installSession(page)
   const writes: { path: string; body: CreateReceiptRefundRequest; key: string | undefined }[] = []
-  const proofs: unknown[] = []
+  const proofs: RequestReceiptRefundProofRequest[] = []
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === "/api/v1/auth/me/permissions") return json(route, { items: ["crypto_receipt:read", ...permissions] })

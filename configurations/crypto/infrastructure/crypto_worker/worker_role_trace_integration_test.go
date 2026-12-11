@@ -5,6 +5,7 @@ package crypto_worker
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -149,8 +150,15 @@ func traceWorker(config *pgxpool.Config) { config.ConnConfig.Tracer = workerTrac
 
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if code == 0 && os.Getenv("METAPUS_TEST_DATABASE_DSN") != "" {
+	// go test -list runs no test, and -run may leave out every test of a
+	// process: then there is nothing to check.
+	listed := flag.Lookup("test.list").Value.String() != ""
+	chosen := flag.Lookup("test.run").Value.String() != ""
+	if code == 0 && !listed && os.Getenv("METAPUS_TEST_DATABASE_DSN") != "" {
 		for _, p := range processes {
+			if chosen && p.recorded() == 0 {
+				continue
+			}
 			if err := p.check(context.Background(), os.Getenv("METAPUS_TEST_DATABASE_DSN")); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				code = 1
@@ -158,6 +166,16 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(code)
+}
+
+// recorded is the number of the process's statements recorded so far.
+func (p *process) recorded() int {
+	n := 0
+	p.statements.Range(func(_, _ any) bool {
+		n++
+		return true
+	})
+	return n
 }
 
 // check plans every statement of the process as a fresh role with the
