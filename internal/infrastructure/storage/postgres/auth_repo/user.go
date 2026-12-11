@@ -4,7 +4,9 @@ package auth_repo
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -157,6 +159,34 @@ func (r *UserRepo) Update(ctx context.Context, user *auth.User) error {
 
 	user.Version++
 	return nil
+}
+
+// RecordFailedLogin increments the failed login counter in one statement.
+// SET expressions read the old row, so the CASE compares the new count.
+// The version bump makes a concurrent Update with a stale counter fail with
+// a conflict instead of resetting it.
+func (r *UserRepo) RecordFailedLogin(ctx context.Context, userID id.ID, maxAttempts int, lockUntil time.Time) (auth.FailedLogin, error) {
+	q := r.getTxManager(ctx).GetQuerier(ctx)
+
+	var state auth.FailedLogin
+	err := q.QueryRow(ctx, `
+		UPDATE auth_users SET
+			failed_login_attempts = failed_login_attempts + 1,
+			locked_until = CASE
+				WHEN failed_login_attempts + 1 >= $2 THEN $3
+				ELSE locked_until
+			END,
+			version = version + 1
+		WHERE id = $1 AND deletion_mark = FALSE
+		RETURNING failed_login_attempts, locked_until
+	`, userID, maxAttempts, lockUntil).Scan(&state.Attempts, &state.LockedUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.FailedLogin{}, apperror.NewNotFound("user", userID.String())
+	}
+	if err != nil {
+		return auth.FailedLogin{}, fmt.Errorf("record failed login: %w", err)
+	}
+	return state, nil
 }
 
 // Delete soft-deletes a user.

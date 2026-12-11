@@ -322,6 +322,20 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*User, err
 	return user, nil
 }
 
+// recordFailedLogin persists one failed password check and copies the new
+// lockout state onto user. When the write fails the request fails closed with
+// an internal error: answering "invalid credentials" for an attempt the
+// lockout never counted would give brute force a free guess.
+func (s *Service) recordFailedLogin(ctx context.Context, user *User) error {
+	lockUntil := time.Now().Add(s.config.LockDuration)
+	state, err := s.userRepo.RecordFailedLogin(ctx, user.ID, s.config.MaxLoginAttempts, lockUntil)
+	if err != nil {
+		return apperror.NewInternal(fmt.Errorf("record failed login: %w", err))
+	}
+	user.ApplyFailedLogin(state)
+	return nil
+}
+
 // Login verifies password and either returns final tokens or an MFA continuation.
 func (s *Service) Login(ctx context.Context, creds Credentials, info SessionInfo) (*LoginResult, error) {
 	if _, err := s.requireTenantID(ctx); err != nil {
@@ -348,13 +362,14 @@ func (s *Service) Login(ctx context.Context, creds Credentials, info SessionInfo
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(creds.Password)); err != nil {
-		// Record failed attempt
-		user.RecordFailedLogin(s.config.MaxLoginAttempts, s.config.LockDuration)
-		_ = s.userRepo.Update(ctx, user)
+		recordErr := s.recordFailedLogin(ctx, user)
 		s.emitSecurityEvent(ctx, eventlog.EventSecurityPasswordDenied, eventlog.SeverityWarning, user.ID, user.Email, info.IPAddress,
 			fmt.Sprintf("Password denied for user %s", user.Email),
 			map[string]any{"email": user.Email},
 		)
+		if recordErr != nil {
+			return nil, recordErr
+		}
 		return nil, apperror.NewUnauthorized("invalid credentials")
 	}
 

@@ -22,6 +22,12 @@ type UserRepository interface {
 	// Update updates user data.
 	Update(ctx context.Context, user *User) error
 
+	// RecordFailedLogin counts one failed password check in a single atomic
+	// write and sets locked_until to lockUntil once the counter reaches
+	// maxAttempts. Concurrent failures are all counted: the increment never
+	// depends on a version read earlier by the caller.
+	RecordFailedLogin(ctx context.Context, userID id.ID, maxAttempts int, lockUntil time.Time) (FailedLogin, error)
+
 	// Delete soft-deletes a user.
 	Delete(ctx context.Context, userID id.ID) error
 

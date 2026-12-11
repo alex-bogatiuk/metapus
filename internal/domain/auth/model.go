@@ -94,13 +94,16 @@ func (u *User) CanLogin() error {
 	return nil
 }
 
-// RecordFailedLogin increments failed login counter.
-func (u *User) RecordFailedLogin(maxAttempts int, lockDuration time.Duration) {
-	u.FailedLoginAttempts++
-	if u.FailedLoginAttempts >= maxAttempts {
-		lockUntil := time.Now().Add(lockDuration)
-		u.LockedUntil = &lockUntil
-	}
+// FailedLogin is the lockout state after one more failed password check.
+type FailedLogin struct {
+	Attempts    int
+	LockedUntil *time.Time
+}
+
+// ApplyFailedLogin copies the persisted lockout state onto the user.
+func (u *User) ApplyFailedLogin(state FailedLogin) {
+	u.FailedLoginAttempts = state.Attempts
+	u.LockedUntil = state.LockedUntil
 }
 
 // RecordSuccessfulLogin resets failed login counter.

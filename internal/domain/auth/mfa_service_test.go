@@ -359,6 +359,8 @@ type fakeUserRepo struct {
 	users       map[id.ID]*User
 	rolesByUser map[id.ID][]Role
 	permsByUser map[id.ID][]string
+	// failedLoginErr makes RecordFailedLogin fail without counting.
+	failedLoginErr error
 }
 
 func newFakeUserRepo(users ...*User) *fakeUserRepo {
@@ -398,6 +400,21 @@ func (r *fakeUserRepo) GetByEmail(ctx context.Context, email string) (*User, err
 func (r *fakeUserRepo) Update(ctx context.Context, user *User) error {
 	r.users[user.ID] = user
 	return nil
+}
+
+func (r *fakeUserRepo) RecordFailedLogin(_ context.Context, userID id.ID, maxAttempts int, lockUntil time.Time) (FailedLogin, error) {
+	if r.failedLoginErr != nil {
+		return FailedLogin{}, r.failedLoginErr
+	}
+	user, ok := r.users[userID]
+	if !ok {
+		return FailedLogin{}, apperror.NewNotFound("users", userID.String())
+	}
+	user.FailedLoginAttempts++
+	if user.FailedLoginAttempts >= maxAttempts {
+		user.LockedUntil = &lockUntil
+	}
+	return FailedLogin{Attempts: user.FailedLoginAttempts, LockedUntil: user.LockedUntil}, nil
 }
 
 func (r *fakeUserRepo) Delete(ctx context.Context, userID id.ID) error {

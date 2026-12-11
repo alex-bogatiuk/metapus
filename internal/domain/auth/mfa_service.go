@@ -581,10 +581,12 @@ func (s *Service) StepUp(ctx context.Context, password, totpCode, actionCode str
 		return time.Time{}, apperror.NewForbidden("account is temporarily locked")
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
-		user.RecordFailedLogin(s.config.MaxLoginAttempts, s.config.LockDuration)
-		_ = s.userRepo.Update(ctx, user)
+		recordErr := s.recordFailedLogin(ctx, user)
 		s.emitSecurityEvent(ctx, eventlog.EventSecurityStepUpDenied, eventlog.SeverityWarning, user.ID, user.Email, info.IPAddress,
 			fmt.Sprintf("Step-up password denied for user %s", user.Email), map[string]any{"actionCode": actionCode})
+		if recordErr != nil {
+			return time.Time{}, recordErr
+		}
 		return time.Time{}, apperror.NewUnauthorized("invalid credentials")
 	}
 	matchedStep, err := s.checkTOTPCode(ctx, user, totpCode, info)
