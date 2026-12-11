@@ -14,7 +14,7 @@
 --   * withdrawal and treasury documents: read, and UPDATE only of status and
 --     settlement columns, never of the merchant, token, amount, destination,
 --     source or approval.
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM metapus_worker;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM metapus_worker; -- views too
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM metapus_worker;
 GRANT USAGE ON SCHEMA public TO metapus_worker;
 
@@ -46,6 +46,17 @@ BEGIN
             END LOOP;
         ELSE
             EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I TO metapus_worker', t.tablename);
+        END IF;
+    END LOOP;
+    -- Views read with their owner's rights, so a view is granted (read only)
+    -- only when none of the tables behind it is closed to the worker. The AML
+    -- planning reads crypto_aml_pool_runtime, crypto_aml_batch_usage and the
+    -- other crypto_aml_* views.
+    FOR t IN SELECT viewname AS tablename FROM pg_views WHERE schemaname = 'public' LOOP
+        IF NOT EXISTS (SELECT 1 FROM information_schema.view_table_usage u
+                       WHERE u.view_schema = 'public' AND u.view_name = t.tablename
+                         AND (u.table_name LIKE 'auth\_%' OR u.table_name = ANY (no_access))) THEN
+            EXECUTE format('GRANT SELECT ON %I TO metapus_worker', t.tablename);
         END IF;
     END LOOP;
 END $$;

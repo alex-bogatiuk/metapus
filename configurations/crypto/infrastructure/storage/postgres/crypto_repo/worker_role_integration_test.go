@@ -111,6 +111,10 @@ func TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch(t *testing.T) {
 		"SELECT 1 FROM cat_blockchain_networks FOR SHARE",
 		"SELECT 1 FROM cat_merchants FOR UPDATE SKIP LOCKED",
 		"SELECT count(*) FROM goose_db_version_crypto",
+		// Views AML planning reads (found on the P001 stand: the grant loop
+		// skipped views).
+		"SELECT count(*) FROM crypto_aml_pool_runtime",
+		"SELECT count(*) FROM crypto_aml_batch_usage",
 	}
 	for _, statement := range allowed {
 		_, err := worker.Exec(ctx, statement)
