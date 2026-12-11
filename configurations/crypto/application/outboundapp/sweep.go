@@ -76,16 +76,16 @@ func (e *SweepExecutor) ExecuteGroup(ctx context.Context, group []SweepTask) err
 	var doc *crypto_sweep.CryptoSweep
 	walletIDs := sweepGroupWalletIDs(group)
 	releaseClaims := func(cause error) error {
+		var errs []error
+		errs = append(errs, cause)
 		if doc != nil {
-			_ = e.outboundRepo.MarkSweepExecutionStatus(ctx, doc.ID, string(crypto_sweep.SweepStatusPartialFailed))
+			errs = append(errs, wrapIfErr("mark sweep execution partial failed", e.outboundRepo.MarkSweepExecutionStatus(ctx, doc.ID, string(crypto_sweep.SweepStatusPartialFailed))))
 		}
 		for _, attemptID := range SweepGroupAttemptIDs(group) {
-			_ = e.outboundRepo.MarkSweepAttemptFailed(ctx, attemptID, cause.Error())
+			errs = append(errs, wrapIfErr("mark sweep attempt failed", e.outboundRepo.MarkSweepAttemptFailed(ctx, attemptID, cause.Error())))
 		}
-		if err := e.outboundRepo.ReleaseSweepClaims(ctx, walletIDs); err != nil {
-			return fmt.Errorf("%w; release sweep claims: %v", cause, err)
-		}
-		return cause
+		errs = append(errs, wrapIfErr("release sweep claims", e.outboundRepo.ReleaseSweepClaims(ctx, walletIDs)))
+		return joinExecutionErrors(errs...)
 	}
 
 	total := types.ZeroRawAmount()
@@ -143,25 +143,26 @@ func (e *SweepExecutor) ExecuteGroup(ctx context.Context, group []SweepTask) err
 				return err
 			}
 			if IsHeldExecutionError(err) {
-				_ = e.outboundRepo.MarkSweepAttemptHeld(ctx, task.AttemptID, err.Error())
-				_ = e.outboundRepo.MarkSweepExecutionStatus(ctx, doc.ID, string(crypto_sweep.SweepStatusHeld))
+				return joinExecutionErrors(
+					err,
+					wrapIfErr("mark sweep attempt held", e.outboundRepo.MarkSweepAttemptHeld(ctx, task.AttemptID, err.Error())),
+					wrapIfErr("mark sweep execution held", e.outboundRepo.MarkSweepExecutionStatus(ctx, doc.ID, string(crypto_sweep.SweepStatusHeld))),
+				)
 			}
-			if !IsHeldExecutionError(err) {
-				_ = e.outboundRepo.MarkSweepAttemptFailed(ctx, task.AttemptID, err.Error())
-			}
-			if !broadcasted && !IsHeldExecutionError(err) {
+			if !broadcasted {
 				return releaseClaims(err)
 			}
-			if !IsHeldExecutionError(err) {
-				_ = e.outboundRepo.ReleaseSweepClaims(ctx, []id.ID{task.WalletID})
-			}
-			return err
+			return joinExecutionErrors(
+				err,
+				wrapIfErr("mark sweep attempt failed", e.outboundRepo.MarkSweepAttemptFailed(ctx, task.AttemptID, err.Error())),
+				wrapIfErr("release sweep claims", e.outboundRepo.ReleaseSweepClaims(ctx, []id.ID{task.WalletID})),
+			)
 		}
 		broadcasted = true
 		broadcastTotal = broadcastTotal.Add(result.Amount)
 		if err := e.outboundRepo.RecordSweepLineBroadcast(ctx, doc.ID, task.AttemptID, result.TxHash, result.Amount); err != nil {
-			_ = e.outboundRepo.MarkSweepExecutionStatus(ctx, doc.ID, string(crypto_sweep.SweepStatusHeld))
-			return HoldExecution(err)
+			markErr := wrapIfErr("mark sweep execution held", e.outboundRepo.MarkSweepExecutionStatus(ctx, doc.ID, string(crypto_sweep.SweepStatusHeld)))
+			return HoldExecution(joinExecutionErrors(err, markErr))
 		}
 		networkFee := types.ZeroRawAmount()
 		if result.CostLine != nil {
@@ -275,12 +276,10 @@ func (e *SweepExecutor) BroadcastLine(ctx context.Context, task SweepTask, hotWa
 		DestinationAddress: hotWallet.Address, Amount: task.Balance,
 	}
 	if _, err := e.authorizations.PrepareTransferCustody(ctx, intent, nil); err != nil {
-		_ = e.outboundRepo.MarkSweepAttemptHeld(ctx, task.AttemptID, err.Error())
-		return SweepLineBroadcastResult{}, HoldExecution(err)
+		return SweepLineBroadcastResult{}, HoldExecution(e.holdSweepAttempt(ctx, task.AttemptID, err))
 	}
 	if err := e.EnsureSourceAccountActive(ctx, driver, task); err != nil {
-		_ = e.outboundRepo.MarkSweepAttemptHeld(ctx, task.AttemptID, err.Error())
-		return SweepLineBroadcastResult{}, HoldExecution(err)
+		return SweepLineBroadcastResult{}, HoldExecution(e.holdSweepAttempt(ctx, task.AttemptID, err))
 	}
 	if e.feeBudget == nil {
 		return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("fee budget manager is not configured"))
@@ -334,24 +333,22 @@ func (e *SweepExecutor) BroadcastLine(ctx context.Context, task SweepTask, hotWa
 		if !found {
 			return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("persisted sweep signing attempt has no fee reservation"))
 		}
+		if feeReservation.Status == crypto.FeeReservationReleased {
+			return SweepLineBroadcastResult{}, e.failUnbroadcastSweepAttempt(ctx, network.Family, id.ID{}, task.AttemptID, auth, feeReservation, "sweep fee reservation already released", fmt.Errorf("staged sweep authorization expired before signing"))
+		}
 		if feeReservation.Status == crypto.FeeReservationHeld {
-			if IsUnrecoverableSigningError(fmt.Errorf("%s", feeReservation.HoldReason)) ||
+			if !signedSweepTransaction(auth) && (IsUnrecoverableSigningError(fmt.Errorf("%s", feeReservation.HoldReason)) ||
 				ExpiredUnbroadcastSigningAttempt(auth, e.now().UTC()) ||
-				IsUnsignedEnvelopeExpired(auth.UnsignedTx, e.now().UTC()) {
-				_ = e.outboundRepo.MarkSigningAuthorizationFailed(ctx, auth.Authorization.AuthorizationID, "")
-				_ = e.feeBudget.Release(ctx, feeReservation.ID, "transaction expired before signing")
-				_ = e.outboundRepo.CancelSweepAttemptAllocation(ctx, task.AttemptID, "transaction expired before signing", "worker")
-				_ = e.outboundRepo.MarkSweepAttemptFailed(ctx, task.AttemptID, "transaction expired before signing")
-				return SweepLineBroadcastResult{}, fmt.Errorf("staged sweep authorization expired before signing")
+				IsUnsignedEnvelopeExpired(auth.UnsignedTx, e.now().UTC())) {
+				return SweepLineBroadcastResult{}, e.failUnbroadcastSweepAttempt(ctx, network.Family, id.ID{}, task.AttemptID, auth, feeReservation, "transaction expired before signing", fmt.Errorf("staged sweep authorization expired before signing"))
 			}
 			return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("%w: %s", ErrFeeReservationHeld, feeReservation.HoldReason))
 		}
 		if ExpiredUnbroadcastSigningAttempt(auth, e.now().UTC()) || IsUnsignedEnvelopeExpired(auth.UnsignedTx, e.now().UTC()) {
-			_ = e.outboundRepo.MarkSigningAuthorizationFailed(ctx, auth.Authorization.AuthorizationID, "")
-			_ = e.feeBudget.Release(ctx, feeReservation.ID, "authorization expired before signing")
-			_ = e.outboundRepo.CancelSweepAttemptAllocation(ctx, task.AttemptID, "authorization expired before signing", "worker")
-			_ = e.outboundRepo.MarkSweepAttemptFailed(ctx, task.AttemptID, "authorization expired before signing")
-			return SweepLineBroadcastResult{}, fmt.Errorf("staged sweep authorization expired before signing")
+			if signedSweepTransaction(auth) {
+				return SweepLineBroadcastResult{}, HoldExecution(errSignedSweepExpired)
+			}
+			return SweepLineBroadcastResult{}, e.failUnbroadcastSweepAttempt(ctx, network.Family, id.ID{}, task.AttemptID, auth, feeReservation, "authorization expired before signing", fmt.Errorf("staged sweep authorization expired before signing"))
 		}
 	}
 	var resource ResourceReservationResult
@@ -372,8 +369,7 @@ func (e *SweepExecutor) BroadcastLine(ctx context.Context, task SweepTask, hotWa
 		needsExternalResource := len(quote.ResourceRequirements) > 0
 		resource, strategy, err = prepareObservedResource(ctx, e.observer, resolveResourcePreparer(e.resourcePreparers, network.Family), policy, needsExternalResource, resourceRequest)
 		if err != nil {
-			_ = e.outboundRepo.MarkSweepAttemptHeld(ctx, task.AttemptID, err.Error())
-			return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("prepare sweep chain resources: %w", err))
+			return SweepLineBroadcastResult{}, HoldExecution(e.holdSweepAttempt(ctx, task.AttemptID, fmt.Errorf("prepare sweep chain resources: %w", err)))
 		}
 		feeReservation, err = e.feeBudget.Reserve(ctx, FeeReservationRequest{
 			NetworkID: network.ID, PayerWalletID: task.WalletID, NativeTokenID: network.NativeTokenID, OperationTokenID: task.TokenID,
@@ -397,9 +393,7 @@ func (e *SweepExecutor) BroadcastLine(ctx context.Context, task SweepTask, hotWa
 						// finalizes; releasing it would orphan the later chain effect.
 						return SweepLineBroadcastResult{}, fundingErr
 					}
-					_ = releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, network.Family), resource.AllocationID, fundingErr.Error())
-					_ = e.outboundRepo.MarkSweepAttemptHeld(ctx, task.AttemptID, fundingErr.Error())
-					return SweepLineBroadcastResult{}, HoldExecution(fundingErr)
+					return SweepLineBroadcastResult{}, HoldExecution(e.holdSweepWithResource(ctx, task.AttemptID, network.Family, resource.AllocationID, fundingErr))
 				}
 				if !ready {
 					return SweepLineBroadcastResult{}, ErrNativeFundingPending
@@ -409,14 +403,10 @@ func (e *SweepExecutor) BroadcastLine(ctx context.Context, task SweepTask, hotWa
 					BasisType: intent.BasisType, BasisID: intent.BasisID, Purpose: intent.Purpose, Attempt: intent.Attempt,
 					Strategy: strategy, MaxFee: quote.MaxFee,
 				})
-			} else {
-				_ = releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, network.Family), resource.AllocationID, err.Error())
 			}
 		}
 		if err != nil {
-			_ = releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, network.Family), resource.AllocationID, err.Error())
-			_ = e.outboundRepo.MarkSweepAttemptHeld(ctx, task.AttemptID, err.Error())
-			return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("reserve sweep network fee: %w", err))
+			return SweepLineBroadcastResult{}, HoldExecution(e.holdSweepWithResource(ctx, task.AttemptID, network.Family, resource.AllocationID, fmt.Errorf("reserve sweep network fee: %w", err)))
 		}
 	}
 	var costLine *SweepPlatformCostLine
@@ -427,15 +417,11 @@ func (e *SweepExecutor) BroadcastLine(ctx context.Context, task SweepTask, hotWa
 		unsigned, err := driver.Transactions().Build(ctx, intent, quote)
 		if err != nil {
 			reclaimUnsignedSequence(ctx, driver, intent)
-			_ = releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, network.Family), resource.AllocationID, err.Error())
-			_ = e.feeBudget.Hold(ctx, feeReservation.ID, err.Error())
-			return SweepLineBroadcastResult{}, HoldExecution(err)
+			return SweepLineBroadcastResult{}, HoldExecution(e.cleanupSweepResourceAndFee(ctx, network.Family, resource.AllocationID, feeReservation.ID, true, err))
 		}
 		if err := e.feeBudget.BindUnsignedFingerprint(ctx, feeReservation.ID, unsigned.UnsignedFingerprint); err != nil {
 			reclaimUnsignedSequence(ctx, driver, intent)
-			_ = releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, network.Family), resource.AllocationID, err.Error())
-			_ = e.feeBudget.Hold(ctx, feeReservation.ID, err.Error())
-			return SweepLineBroadcastResult{}, HoldExecution(err)
+			return SweepLineBroadcastResult{}, HoldExecution(e.cleanupSweepResourceAndFee(ctx, network.Family, resource.AllocationID, feeReservation.ID, true, err))
 		}
 		if err := e.outboundRepo.MarkSweepAttemptSigning(ctx, task.AttemptID); err != nil {
 			return SweepLineBroadcastResult{}, err
@@ -446,24 +432,20 @@ func (e *SweepExecutor) BroadcastLine(ctx context.Context, task SweepTask, hotWa
 		})
 		if err != nil {
 			reclaimUnsignedSequence(ctx, driver, intent)
-			_ = releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, network.Family), resource.AllocationID, err.Error())
-			_ = e.feeBudget.Release(ctx, feeReservation.ID, err.Error())
+			cleanupErr := e.cleanupSweepResourceAndFee(ctx, network.Family, resource.AllocationID, feeReservation.ID, false, nil)
+			if cleanupErr != nil {
+				return SweepLineBroadcastResult{}, HoldExecution(joinExecutionErrors(err, cleanupErr))
+			}
 			return SweepLineBroadcastResult{}, err
 		}
 	}
 
 	signedTx, err := e.authorizations.SignOrReuse(ctx, familySigner, auth)
 	if err != nil {
-		_ = releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, network.Family), resource.AllocationID, err.Error())
 		if IsUnrecoverableSigningError(err) {
-			_ = e.outboundRepo.MarkSigningAuthorizationFailed(ctx, auth.Authorization.AuthorizationID, "")
-			_ = e.feeBudget.Release(ctx, feeReservation.ID, err.Error())
-			_ = e.outboundRepo.CancelSweepAttemptAllocation(ctx, task.AttemptID, err.Error(), "worker")
-			_ = e.outboundRepo.MarkSweepAttemptFailed(ctx, task.AttemptID, err.Error())
-			return SweepLineBroadcastResult{}, fmt.Errorf("signing failed unrecoverably: %w", err)
+			return SweepLineBroadcastResult{}, e.failUnbroadcastSweepAttempt(ctx, network.Family, resource.AllocationID, task.AttemptID, auth, feeReservation, err.Error(), fmt.Errorf("signing failed unrecoverably: %w", err))
 		}
-		_ = e.feeBudget.Hold(ctx, feeReservation.ID, err.Error())
-		return SweepLineBroadcastResult{}, HoldExecution(err)
+		return SweepLineBroadcastResult{}, HoldExecution(e.cleanupSweepResourceAndFee(ctx, network.Family, resource.AllocationID, feeReservation.ID, true, err))
 	}
 
 	if err := e.authorizations.CheckCustodyDispatch(ctx, auth.Authorization, e.signers); err != nil {
@@ -475,42 +457,24 @@ func (e *SweepExecutor) BroadcastLine(ctx context.Context, task SweepTask, hotWa
 	}
 	trackableAmbiguous := trackableAmbiguousBroadcast(network, outcome, signedTx.TxHash)
 	if err != nil && !trackableAmbiguous {
-		_ = e.feeBudget.Hold(ctx, feeReservation.ID, err.Error())
-		if markErr := e.outboundRepo.MarkSigningAuthorizationHeld(ctx, auth.Authorization.AuthorizationID, signedTx.TxHash); markErr != nil {
-			return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("broadcast sweep tx result is uncertain: %w; mark authorization held: %v", err, markErr))
-		}
-		_ = e.outboundRepo.MarkSweepAttemptHeld(ctx, task.AttemptID, err.Error())
-		return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("broadcast sweep tx result is uncertain: %w", err))
+		return SweepLineBroadcastResult{}, e.holdUncertainSweepBroadcast(ctx, task.AttemptID, auth.Authorization.AuthorizationID, signedTx.TxHash, feeReservation.ID, err.Error(),
+			fmt.Errorf("broadcast sweep tx result is uncertain: %w", err))
 	}
 
 	switch outcome.Status {
 	case crypto.BroadcastAccepted, crypto.BroadcastAlreadyKnown, crypto.BroadcastAmbiguous:
 		if outcome.Status == crypto.BroadcastAmbiguous && !trackableAmbiguous {
-			_ = e.feeBudget.Hold(ctx, feeReservation.ID, outcome.Reason)
-			if err := e.outboundRepo.MarkSigningAuthorizationHeld(ctx, auth.Authorization.AuthorizationID, signedTx.TxHash); err != nil {
-				return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("record uncertain sweep tx: %w", err))
-			}
-			_ = e.outboundRepo.MarkSweepAttemptHeld(ctx, task.AttemptID, outcome.Reason)
-			return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("broadcast sweep tx result is uncertain: %s", outcome.Reason))
+			return SweepLineBroadcastResult{}, e.holdUncertainSweepBroadcast(ctx, task.AttemptID, auth.Authorization.AuthorizationID, signedTx.TxHash, feeReservation.ID, outcome.Reason,
+				fmt.Errorf("broadcast sweep tx result is uncertain: %s", outcome.Reason))
 		}
 		if outcome.TxHash == "" || outcome.TxHash != signedTx.TxHash {
 			return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("broadcast sweep tx returned empty tx hash"))
 		}
 	case crypto.BroadcastRejected:
-		if err := e.outboundRepo.MarkSigningAuthorizationFailed(ctx, auth.Authorization.AuthorizationID, signedTx.TxHash); err != nil {
-			return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("record rejected sweep tx: %w", err))
-		}
-		_ = releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, network.Family), resource.AllocationID, outcome.Reason)
-		_ = e.feeBudget.Release(ctx, feeReservation.ID, outcome.Reason)
-		_ = e.outboundRepo.MarkSweepAttemptFailed(ctx, task.AttemptID, outcome.Reason)
-		return SweepLineBroadcastResult{}, fmt.Errorf("broadcast sweep tx rejected: %s", outcome.Reason)
+		return SweepLineBroadcastResult{}, e.rejectSweepBroadcast(ctx, network.Family, resource.AllocationID, task.AttemptID, auth.Authorization.AuthorizationID, signedTx.TxHash, feeReservation.ID, outcome.Reason)
 	default:
-		_ = e.feeBudget.Hold(ctx, feeReservation.ID, outcome.Reason)
-		if err := e.outboundRepo.MarkSigningAuthorizationHeld(ctx, auth.Authorization.AuthorizationID, signedTx.TxHash); err != nil {
-			return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("record uncertain sweep tx: %w", err))
-		}
-		_ = e.outboundRepo.MarkSweepAttemptHeld(ctx, task.AttemptID, outcome.Reason)
-		return SweepLineBroadcastResult{}, HoldExecution(fmt.Errorf("broadcast sweep tx result is uncertain: %s", outcome.Reason))
+		return SweepLineBroadcastResult{}, e.holdUncertainSweepBroadcast(ctx, task.AttemptID, auth.Authorization.AuthorizationID, signedTx.TxHash, feeReservation.ID, outcome.Reason,
+			fmt.Errorf("broadcast sweep tx result is uncertain: %s", outcome.Reason))
 	}
 
 	txHash := outcome.TxHash
@@ -531,6 +495,110 @@ func (e *SweepExecutor) BroadcastLine(ctx context.Context, task SweepTask, hotWa
 		Amount:   auth.Authorization.AmountMinorUnits,
 		CostLine: costLine,
 	}, nil
+}
+
+var errSignedSweepExpired = errors.New("signed sweep transaction expired before its broadcast was confirmed; reconcile it with the chain")
+
+// signedSweepTransaction reports an authorization whose transaction was
+// signed. It may be on chain, not yet final, even after its TRON envelope
+// expired, so an expiry never retires it or releases its fee reservation:
+// only the chain outcome does.
+func signedSweepTransaction(auth SigningAuthorizationRecord) bool {
+	return auth.SignedTx != nil || strings.TrimSpace(auth.TxID) != ""
+}
+
+func (e *SweepExecutor) holdSweepAttempt(ctx context.Context, attemptID id.ID, cause error) error {
+	markErr := wrapIfErr("mark sweep attempt held", e.outboundRepo.MarkSweepAttemptHeld(ctx, attemptID, cause.Error()))
+	return joinExecutionErrors(cause, markErr)
+}
+
+func (e *SweepExecutor) holdSweepWithResource(ctx context.Context, attemptID id.ID, family crypto.ChainFamily, allocationID id.ID, cause error) error {
+	releaseErr := wrapIfErr("release prepared sweep resource", releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, family), allocationID, cause.Error()))
+	markErr := wrapIfErr("mark sweep attempt held", e.outboundRepo.MarkSweepAttemptHeld(ctx, attemptID, cause.Error()))
+	return joinExecutionErrors(cause, releaseErr, markErr)
+}
+
+func (e *SweepExecutor) cleanupSweepResourceAndFee(ctx context.Context, family crypto.ChainFamily, allocationID, feeReservationID id.ID, holdFee bool, cause error) error {
+	reason := ""
+	if cause != nil {
+		reason = cause.Error()
+	}
+	releaseErr := wrapIfErr("release prepared sweep resource", releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, family), allocationID, reason))
+	var feeErr error
+	if holdFee {
+		feeErr = wrapIfErr("hold sweep fee reservation", e.feeBudget.Hold(ctx, feeReservationID, reason))
+	} else {
+		feeErr = wrapIfErr("release sweep fee reservation", e.feeBudget.Release(ctx, feeReservationID, reason))
+	}
+	return joinExecutionErrors(cause, releaseErr, feeErr)
+}
+
+func (e *SweepExecutor) failUnbroadcastSweepAttempt(
+	ctx context.Context,
+	family crypto.ChainFamily,
+	allocationID, attemptID id.ID,
+	auth SigningAuthorizationRecord,
+	feeReservation crypto.FeeReservation,
+	reason string,
+	successErr error,
+) error {
+	releaseResErr := wrapIfErr("release prepared sweep resource", releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, family), allocationID, reason))
+	var releaseFeeErr error
+	if feeReservation.Status != crypto.FeeReservationReleased {
+		releaseFeeErr = wrapIfErr("release sweep fee reservation", e.feeBudget.ReleaseUnbroadcast(ctx, feeReservation.ID, reason))
+	}
+	cancelErr := wrapIfErr("cancel sweep attempt allocation", e.outboundRepo.CancelSweepAttemptAllocation(ctx, attemptID, reason, "worker"))
+	var markAuthErr, markAttemptErr error
+	if releaseResErr == nil && releaseFeeErr == nil && cancelErr == nil {
+		if auth.Status != "failed" {
+			markAuthErr = wrapIfErr("mark signing authorization failed", e.outboundRepo.MarkSigningAuthorizationFailed(ctx, auth.Authorization.AuthorizationID, ""))
+		}
+		if markAuthErr == nil {
+			markAttemptErr = wrapIfErr("mark sweep attempt failed", e.outboundRepo.MarkSweepAttemptFailed(ctx, attemptID, reason))
+		}
+	}
+	if err := joinExecutionErrors(releaseResErr, releaseFeeErr, cancelErr, markAuthErr, markAttemptErr); err != nil {
+		return HoldExecution(joinExecutionErrors(successErr, err))
+	}
+	return successErr
+}
+
+func (e *SweepExecutor) holdUncertainSweepBroadcast(
+	ctx context.Context,
+	attemptID id.ID,
+	authID, txHash string,
+	feeReservationID id.ID,
+	reason string,
+	cause error,
+) error {
+	holdFeeErr := wrapIfErr("hold sweep fee reservation", e.feeBudget.Hold(ctx, feeReservationID, reason))
+	markAuthErr := wrapIfErr("record uncertain sweep tx", e.outboundRepo.MarkSigningAuthorizationHeld(ctx, authID, txHash))
+	markAttemptErr := wrapIfErr("mark sweep attempt held", e.outboundRepo.MarkSweepAttemptHeld(ctx, attemptID, reason))
+	return HoldExecution(joinExecutionErrors(cause, holdFeeErr, markAuthErr, markAttemptErr))
+}
+
+func (e *SweepExecutor) rejectSweepBroadcast(
+	ctx context.Context,
+	family crypto.ChainFamily,
+	allocationID, attemptID id.ID,
+	authID, txHash string,
+	feeReservationID id.ID,
+	reason string,
+) error {
+	releaseResErr := wrapIfErr("release prepared sweep resource", releasePreparedResource(ctx, resolveResourcePreparer(e.resourcePreparers, family), allocationID, reason))
+	releaseFeeErr := wrapIfErr("release sweep fee reservation", e.feeBudget.Release(ctx, feeReservationID, reason))
+	var markAuthErr, markAttemptErr error
+	if releaseResErr == nil && releaseFeeErr == nil {
+		markAuthErr = wrapIfErr("record rejected sweep tx", e.outboundRepo.MarkSigningAuthorizationFailed(ctx, authID, txHash))
+		if markAuthErr == nil {
+			markAttemptErr = wrapIfErr("mark sweep attempt failed", e.outboundRepo.MarkSweepAttemptFailed(ctx, attemptID, reason))
+		}
+	}
+	cause := fmt.Errorf("broadcast sweep tx rejected: %s", reason)
+	if err := joinExecutionErrors(releaseResErr, releaseFeeErr, markAuthErr, markAttemptErr); err != nil {
+		return HoldExecution(joinExecutionErrors(cause, err))
+	}
+	return cause
 }
 
 func sweepNativePrincipal(task SweepTask, amount types.RawAmount) types.RawAmount {

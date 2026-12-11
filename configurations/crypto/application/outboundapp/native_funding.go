@@ -253,6 +253,11 @@ func (s *NativeFundingService) Ensure(
 		if err != nil {
 			return false, err
 		}
+		if reservation.Status == crypto.FeeReservationReleased {
+			reason := "JIT funding fee reservation was already released"
+			statusErr := wrapIfErr("persist failed status", s.repository.SetStatus(ctx, funding.ID, "failed", reason, funding.UnsignedFingerprint, nil))
+			return false, joinExecutionErrors(fmt.Errorf("%w: %s", ErrNativeFundingHeld, reason), statusErr)
+		}
 	}
 	if !hasAuthorization {
 		quote, quoteErr := driver.Transactions().QuoteFee(ctx, intent)
@@ -270,23 +275,23 @@ func (s *NativeFundingService) Ensure(
 			Strategy: crypto.FeeStrategyNativeFunding, MaxFee: quote.MaxFee,
 		})
 		if err != nil {
-			_ = s.repository.SetStatus(ctx, funding.ID, "held", err.Error(), "", nil)
-			return false, fmt.Errorf("%w: reserve JIT funding: %v", ErrNativeFundingHeld, err)
+			statusErr := wrapIfErr("persist held status", s.repository.SetStatus(ctx, funding.ID, "held", err.Error(), "", nil))
+			return false, joinExecutionErrors(fmt.Errorf("%w: reserve JIT funding: %w", ErrNativeFundingHeld, err), statusErr)
 		}
 		if err := s.repository.LinkReservation(ctx, funding.ID, reservation.ID); err != nil {
-			_ = s.feeBudget.Hold(ctx, reservation.ID, err.Error())
-			return false, err
+			holdErr := wrapIfErr("hold fee reservation", s.feeBudget.Hold(ctx, reservation.ID, err.Error()))
+			return false, joinExecutionErrors(err, holdErr)
 		}
 		unsigned, buildErr := driver.Transactions().Build(ctx, intent, quote)
 		if buildErr != nil {
 			reclaimUnsignedSequence(ctx, driver, intent)
-			_ = s.feeBudget.Release(ctx, reservation.ID, buildErr.Error())
-			return false, fmt.Errorf("build native funding transaction: %w", buildErr)
+			releaseErr := wrapIfErr("release fee reservation", s.feeBudget.Release(ctx, reservation.ID, buildErr.Error()))
+			return false, joinExecutionErrors(fmt.Errorf("build native funding transaction: %w", buildErr), releaseErr)
 		}
 		if err := s.feeBudget.BindUnsignedFingerprint(ctx, reservation.ID, unsigned.UnsignedFingerprint); err != nil {
 			reclaimUnsignedSequence(ctx, driver, intent)
-			_ = s.feeBudget.Hold(ctx, reservation.ID, err.Error())
-			return false, err
+			holdErr := wrapIfErr("hold fee reservation", s.feeBudget.Hold(ctx, reservation.ID, err.Error()))
+			return false, joinExecutionErrors(err, holdErr)
 		}
 		auth, err = s.authorizations.Create(ctx, SigningAttemptInput{
 			Intent: intent, Capabilities: driver.Capabilities(), VaultKeyID: feeWallet.VaultKeyID, FeePayerAddress: feeWallet.Address,
@@ -294,18 +299,17 @@ func (s *NativeFundingService) Ensure(
 		})
 		if err != nil {
 			reclaimUnsignedSequence(ctx, driver, intent)
-			_ = s.feeBudget.Hold(ctx, reservation.ID, err.Error())
-			_ = s.repository.SetStatus(ctx, funding.ID, "held", err.Error(), unsigned.UnsignedFingerprint, nil)
-			return false, fmt.Errorf("%w: create native funding authorization: %v", ErrNativeFundingHeld, err)
+			return false, s.holdFunding(ctx, funding.ID, reservation.ID, unsigned.UnsignedFingerprint, err.Error(),
+				fmt.Errorf("%w: create native funding authorization: %w", ErrNativeFundingHeld, err))
 		}
 		if id.IsNil(auth.ID) {
 			reason := "persisted signing authorization has no internal row ID"
-			_ = s.feeBudget.Hold(ctx, reservation.ID, reason)
-			return false, fmt.Errorf("%w: %s", ErrNativeFundingHeld, reason)
+			holdErr := wrapIfErr("hold fee reservation", s.feeBudget.Hold(ctx, reservation.ID, reason))
+			return false, joinExecutionErrors(fmt.Errorf("%w: %s", ErrNativeFundingHeld, reason), holdErr)
 		}
 		if err := s.repository.SetStatus(ctx, funding.ID, "reserved", "", unsigned.UnsignedFingerprint, &auth.ID); err != nil {
-			_ = s.feeBudget.Hold(ctx, reservation.ID, err.Error())
-			return false, err
+			holdErr := wrapIfErr("hold fee reservation", s.feeBudget.Hold(ctx, reservation.ID, err.Error()))
+			return false, joinExecutionErrors(err, holdErr)
 		}
 	} else if funding.FeeReservationID == nil {
 		return false, fmt.Errorf("%w: signing authorization has no fee reservation", ErrNativeFundingHeld)
@@ -313,13 +317,12 @@ func (s *NativeFundingService) Ensure(
 
 	signed, err := s.authorizations.SignOrReuse(ctx, signer, auth)
 	if err != nil {
+		holdID := reservation.ID
 		if funding.FeeReservationID != nil {
-			_ = s.feeBudget.Hold(ctx, *funding.FeeReservationID, err.Error())
-		} else if !id.IsNil(reservation.ID) {
-			_ = s.feeBudget.Hold(ctx, reservation.ID, err.Error())
+			holdID = *funding.FeeReservationID
 		}
-		_ = s.repository.SetStatus(ctx, funding.ID, "held", err.Error(), auth.Authorization.UnsignedFingerprint, nil)
-		return false, fmt.Errorf("%w: %v", ErrNativeFundingHeld, err)
+		return false, s.holdFunding(ctx, funding.ID, holdID, auth.Authorization.UnsignedFingerprint, err.Error(),
+			fmt.Errorf("%w: %w", ErrNativeFundingHeld, err))
 	}
 	if err := s.repository.SetStatus(ctx, funding.ID, "signed", "", signed.UnsignedFingerprint, nil); err != nil {
 		return false, err
@@ -344,21 +347,26 @@ func (s *NativeFundingService) Ensure(
 		if broadcastErr != nil {
 			reason = broadcastErr.Error()
 		}
-		_ = s.feeBudget.Hold(ctx, reservationID, reason)
-		_ = s.repository.SetStatus(ctx, funding.ID, "held", reason, signed.UnsignedFingerprint, nil)
-		return false, fmt.Errorf("%w: ambiguous JIT funding broadcast: %s", ErrNativeFundingHeld, reason)
+		return false, s.holdFunding(ctx, funding.ID, reservationID, signed.UnsignedFingerprint, reason,
+			fmt.Errorf("%w: ambiguous JIT funding broadcast: %s", ErrNativeFundingHeld, reason))
 	}
 	if outcome.Status == crypto.BroadcastRejected {
-		_ = s.feeBudget.Release(ctx, reservationID, outcome.Reason)
-		_ = s.repository.SetStatus(ctx, funding.ID, "failed", outcome.Reason, signed.UnsignedFingerprint, nil)
-		return false, fmt.Errorf("%w: JIT funding rejected: %s", ErrNativeFundingHeld, outcome.Reason)
+		releaseErr := wrapIfErr("release fee reservation", s.feeBudget.Release(ctx, reservationID, outcome.Reason))
+		var statusErr error
+		if releaseErr == nil {
+			statusErr = wrapIfErr("persist failed status", s.repository.SetStatus(ctx, funding.ID, "failed", outcome.Reason, signed.UnsignedFingerprint, nil))
+		}
+		return false, joinExecutionErrors(
+			fmt.Errorf("%w: JIT funding rejected: %s", ErrNativeFundingHeld, outcome.Reason),
+			releaseErr,
+			statusErr,
+		)
 	}
 	if (outcome.Status != crypto.BroadcastAccepted && outcome.Status != crypto.BroadcastAlreadyKnown && !trackableAmbiguous) ||
 		outcome.TxHash == "" || outcome.TxHash != signed.TxHash {
 		reason := "invalid JIT funding broadcast outcome"
-		_ = s.feeBudget.Hold(ctx, reservationID, reason)
-		_ = s.repository.SetStatus(ctx, funding.ID, "held", reason, signed.UnsignedFingerprint, nil)
-		return false, fmt.Errorf("%w: %s", ErrNativeFundingHeld, reason)
+		return false, s.holdFunding(ctx, funding.ID, reservationID, signed.UnsignedFingerprint, reason,
+			fmt.Errorf("%w: %s", ErrNativeFundingHeld, reason))
 	}
 	if err := s.feeBudget.MarkBroadcast(ctx, reservationID, signed.UnsignedFingerprint, signed.TxHash); err != nil {
 		return false, err
@@ -370,6 +378,15 @@ func (s *NativeFundingService) Ensure(
 		return false, err
 	}
 	return false, ErrNativeFundingPending
+}
+
+func (s *NativeFundingService) holdFunding(ctx context.Context, fundingID, reservationID id.ID, fingerprint, reason string, cause error) error {
+	var holdErr error
+	if !id.IsNil(reservationID) {
+		holdErr = wrapIfErr("hold fee reservation", s.feeBudget.Hold(ctx, reservationID, reason))
+	}
+	statusErr := wrapIfErr("persist held status", s.repository.SetStatus(ctx, fundingID, "held", reason, fingerprint, nil))
+	return joinExecutionErrors(cause, holdErr, statusErr)
 }
 
 func (s *NativeFundingService) Confirm(ctx context.Context, driver crypto.NetworkDriver, funding crypto.NativeFunding) (bool, error) {

@@ -2,9 +2,34 @@ package outboundapp
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 )
+
+func wrapIfErr(action string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", action, err)
+}
+
+func joinExecutionErrors(errs ...error) error {
+	nonNil := make([]error, 0, len(errs))
+	for _, err := range errs {
+		if err != nil {
+			nonNil = append(nonNil, err)
+		}
+	}
+	switch len(nonNil) {
+	case 0:
+		return nil
+	case 1:
+		return nonNil[0]
+	default:
+		return errors.Join(nonNil...)
+	}
+}
 
 type heldExecutionError struct{ err error }
 

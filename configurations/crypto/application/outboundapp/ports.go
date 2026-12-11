@@ -175,6 +175,7 @@ type FeeBudget interface {
 	BindUnsignedFingerprint(context.Context, id.ID, string) error
 	Hold(context.Context, id.ID, string) error
 	Release(context.Context, id.ID, string) error
+	ReleaseUnbroadcast(context.Context, id.ID, string) error
 	MarkBroadcast(context.Context, id.ID, string, string) error
 }
 type Authorizations interface {

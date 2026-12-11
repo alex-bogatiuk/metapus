@@ -74,7 +74,6 @@ type ActivationRepository interface {
 type ActivationFees interface {
 	FeeBudget
 	ReserveActivation(context.Context, AccountActivationTask, FeeReservationRequest) (crypto.FeeReservation, error)
-	ReleaseUnbroadcast(context.Context, id.ID, string) error
 }
 type ActivationOperations interface {
 	EnsureActivationBroadcast(context.Context, AccountActivationTask, string) (id.ID, error)
