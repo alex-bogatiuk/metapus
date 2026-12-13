@@ -1,0 +1,88 @@
+package content
+
+import (
+	"context"
+
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/bank_account"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/cash_desk"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_payment"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_payment"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bank_funds"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/cash_funds"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/payments_repo"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/catalog_repo"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+)
+
+func registerMoney(reg *registry.Registry) {
+	metadata.RegisterEnum[payments.ReceiptOperation]([]metadata.EnumValue{
+		{Value: payments.CustomerPayment, Label: "Оплата от покупателя"},
+		{Value: payments.SupplierRefund, Label: "Возврат от поставщика"},
+		{Value: payments.Other, Label: "Прочее поступление"},
+	})
+	metadata.RegisterEnum[payments.PaymentOperation]([]metadata.EnumValue{
+		{Value: payments.SupplierPayment, Label: "Оплата поставщику"},
+		{Value: payments.CustomerRefund, Label: "Возврат покупателю"},
+		{Value: payments.Other, Label: "Прочее списание"},
+	})
+	reg.RegisterAccumulation(cash_funds.Register)
+	reg.RegisterCatalog(registry.Catalog[cash_desk.CashDesk](registry.Presentation{Singular: "Касса", Plural: "Кассы", NewLabel: "Новая касса", Genitive: "кассу"}).
+		Configure(func(s *domain.CatalogService[*cash_desk.CashDesk]) {
+			s.Hooks().OnBeforeUpdate(payments.BeforeUpdate(s.GetByID))
+		}))
+	reg.RegisterDocument(paymentDocument[cash_receipt.CashReceipt](registry.Presentation{
+		Singular: "Приходный кассовый ордер", Plural: "Приходные кассовые ордера", NewLabel: "Новый приходный кассовый ордер", Genitive: "приходный кассовый ордер",
+	}, "cash_desk_id"))
+	reg.RegisterDocument(paymentDocument[cash_payment.CashPayment](registry.Presentation{
+		Singular: "Расходный кассовый ордер", Plural: "Расходные кассовые ордера", NewLabel: "Новый расходный кассовый ордер", Genitive: "расходный кассовый ордер",
+	}, "cash_desk_id"))
+	reg.RegisterAccumulation(bank_funds.Register)
+	reg.RegisterCatalog(registry.Catalog[bank_account.BankAccount](registry.Presentation{Singular: "Банковский счёт", Plural: "Банковские счета", NewLabel: "Новый банковский счёт", Genitive: "банковский счёт"}).Service(bankAccountService))
+	reg.RegisterDocument(paymentDocument[bank_receipt.BankReceipt](registry.Presentation{
+		Singular: "Поступление на счёт", Plural: "Поступления на счёт", NewLabel: "Новое поступление на счёт", Genitive: "поступление на счёт",
+	}, "bank_account_id"))
+	reg.RegisterDocument(paymentDocument[bank_payment.BankPayment](registry.Presentation{
+		Singular: "Списание со счёта", Plural: "Списания со счёта", NewLabel: "Новое списание со счёта", Genitive: "списание со счёта",
+	}, "bank_account_id"))
+}
+
+func bankAccountService(deps v1.CatalogDeps) *domain.CatalogService[*bank_account.BankAccount] {
+	def := bank_account.Definition
+	repo := payments_repo.BankAccounts{BaseCatalogRepo: catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[bank_account.BankAccount](), func() *bank_account.BankAccount { return new(bank_account.BankAccount) })}
+	s := domain.NewCatalogService(domain.CatalogServiceConfig[*bank_account.BankAccount]{Definition: &def, Repo: repo, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine})
+	s.Hooks().OnBeforeUpdate(payments.BeforeUpdate(repo.GetByID))
+	return s
+}
+
+type paymentRegistration[T entity.DefinitionProvider, PT registry.DocumentModel[T]] struct {
+	*registry.AutoDocument[T, PT]
+	account string
+}
+
+func (r paymentRegistration[T, PT]) MovementSources() map[string][]string {
+	return map[string][]string{"organization_id": {"organization_id"}, r.account: {r.account}, "currency_id": {"currency_id"}, "amount": {"amount"}, "counterparty_id": {"counterparty_id"}, "contract_id": {"contract_id"}}
+}
+
+func paymentDocument[T entity.DefinitionProvider, PT interface {
+	registry.DocumentModel[T]
+	payments.Document
+}](presentation registry.Presentation, account string) paymentRegistration[T, PT] {
+	return paymentRegistration[T, PT]{registry.Document[T, PT](presentation).Configure(configurePayment[T, PT]), account}
+}
+
+func configurePayment[T entity.DefinitionProvider, PT interface {
+	registry.DocumentModel[T]
+	payments.Document
+}](s *domain.BaseHeaderDocumentService[PT]) {
+	check := func(ctx context.Context, d PT) error { return payments.Check(ctx, payments_repo.Reader{}, d) }
+	s.GetHooks().OnBeforeCreate(check)
+	s.GetHooks().OnBeforeUpdate(check)
+}

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { apiFetch } from "@/lib/api"
+import { invalidateResolveCache } from "@/lib/ref-resolver"
 import { getSessionGeneration } from "@/lib/auth-scope"
 import { withReferenceListParams } from "@/lib/reference-utils"
 import type { JsonObject } from "@/lib/json-value"
@@ -39,7 +40,7 @@ function loadBaseCurrency(): Promise<string | null> {
     return baseRequest
 }
 
-function useBaseCurrencyId(enabled: boolean): string | undefined {
+function useBaseCurrencyId(enabled: boolean) {
     const cached = baseCurrency?.generation === getSessionGeneration() ? baseCurrency.id : undefined
     const [loaded, setLoaded] = useState<string | null | undefined>(cached)
     useEffect(() => {
@@ -48,22 +49,37 @@ function useBaseCurrencyId(enabled: boolean): string | undefined {
         void loadBaseCurrency().then((id) => { if (!cancelled) setLoaded(id) })
         return () => { cancelled = true }
     }, [enabled, loaded])
-    return enabled ? loaded ?? undefined : undefined
+    return {
+        id: enabled ? loaded ?? undefined : undefined,
+        loading: enabled && loaded === undefined,
+        retry: () => {
+            baseCurrency = null
+            setLoaded(undefined)
+        },
+    }
 }
 
 /**
- * The currency of a document's money (1C "валюта документа"): the currency
- * its header names (currencyId, else the first reference to a currency),
- * else, when it names none, the system's base currency. Money is stored in
- * minor units, so this only decides how amounts read and are typed. Null
- * while it loads or when no currency can be read: forms then keep minor units.
+ * Returns the currency field (currencyId or the first currency reference),
+ * its resolved unit, loading status and retry action. An empty field uses
+ * the base currency. A null currency means the unit is still unknown.
  */
-export function useDocumentCurrency(fields: readonly MetadataField[] | undefined, values: JsonObject): DocumentCurrency | null {
+export function useDocumentCurrency(fields: readonly MetadataField[] | undefined, values: JsonObject) {
     const isCurrency = (field: MetadataField) => field.type === "reference" && field.referenceType === "currency"
     const field = fields?.find((f) => f.name === "currencyId" && isCurrency(f)) ?? fields?.find(isCurrency)
     const own = field ? values[field.name] : undefined
     const ownId = typeof own === "string" && own ? own : undefined
-    const baseId = useBaseCurrencyId(!ownId)
-    const { decimalPlaces, symbol } = useCurrencyScale(ownId ?? baseId)
-    return decimalPlaces === null ? null : { scale: decimalPlaces, code: symbol }
+    const base = useBaseCurrencyId(!ownId)
+    const id = ownId ?? base.id
+    const unit = useCurrencyScale(id)
+    return {
+        field,
+        currency: unit.decimalPlaces === null ? null : { scale: unit.decimalPlaces, code: unit.symbol },
+        loading: base.loading || unit.loading,
+        retry: () => {
+            if (!id) return base.retry()
+            invalidateResolveCache("Currency", id)
+            unit.retry()
+        },
+    }
 }

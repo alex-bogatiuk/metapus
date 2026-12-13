@@ -4,6 +4,204 @@ import type { JsonValue } from "@/lib/json-value"
 import type { MinorUnits } from "@/lib/money"
 import type * as Platform from "@/types/generated/http-contracts"
 
+export type BankAccountCursorResponse = {
+  "items": Array<BankAccountResponse>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type BankAccountResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId": string
+  "accountNumber": string
+  "bic"?: string
+  "bankName"?: string
+  "correspondentAccount"?: string
+  "owner"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+}
+
+export type BankAccountTreeResponse = Array<BankAccountResponse>
+
+export type BankPaymentCursorResponse = {
+  "items": Array<BankPaymentResponse>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type BankPaymentResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string
+  "bankAccountId": string
+  "currencyId": string
+  "counterpartyId"?: string
+  "contractId"?: string
+  "amount": MinorUnits
+  "organization"?: Platform.PostgresRefDisplay
+  "bankAccount"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "counterparty"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
+}
+
+export type BankReceiptCursorResponse = {
+  "items": Array<BankReceiptResponse>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type BankReceiptResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string
+  "bankAccountId": string
+  "currencyId": string
+  "counterpartyId"?: string
+  "contractId"?: string
+  "amount": MinorUnits
+  "organization"?: Platform.PostgresRefDisplay
+  "bankAccount"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "counterparty"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
+}
+
+export type CashDeskCursorResponse = {
+  "items": Array<CashDeskResponse>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type CashDeskResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId": string
+  "owner"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+}
+
+export type CashDeskTreeResponse = Array<CashDeskResponse>
+
+export type CashPaymentCursorResponse = {
+  "items": Array<CashPaymentResponse>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type CashPaymentResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string
+  "cashDeskId": string
+  "currencyId": string
+  "counterpartyId"?: string
+  "contractId"?: string
+  "amount": MinorUnits
+  "organization"?: Platform.PostgresRefDisplay
+  "cashDesk"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "counterparty"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
+}
+
+export type CashReceiptCursorResponse = {
+  "items": Array<CashReceiptResponse>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type CashReceiptResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string
+  "cashDeskId": string
+  "currencyId": string
+  "counterpartyId"?: string
+  "contractId"?: string
+  "amount": MinorUnits
+  "organization"?: Platform.PostgresRefDisplay
+  "cashDesk"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "counterparty"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
+}
+
 export type ContractTradeRequest = {
   "priceTypeId"?: string | null
 }
@@ -11,6 +209,94 @@ export type ContractTradeRequest = {
 export type ContractTradeResponse = {
   "priceType"?: Platform.PostgresRefDisplay
   "priceTypeId"?: string
+}
+
+export type CreateBankAccountRequest = {
+  "code"?: string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId": string
+  "accountNumber": string
+  "bic"?: string | null
+  "bankName"?: string | null
+  "correspondentAccount"?: string | null
+}
+
+export type CreateBankPaymentRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string | null
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string | null
+  "bankAccountId": string
+  "currencyId": string
+  "counterpartyId"?: string | null
+  "contractId"?: string | null
+  "amount"?: MinorUnits
+  "postImmediately"?: boolean
+}
+
+export type CreateBankReceiptRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string | null
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string | null
+  "bankAccountId": string
+  "currencyId": string
+  "counterpartyId"?: string | null
+  "contractId"?: string | null
+  "amount"?: MinorUnits
+  "postImmediately"?: boolean
+}
+
+export type CreateCashDeskRequest = {
+  "code"?: string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId": string
+}
+
+export type CreateCashPaymentRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string | null
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string | null
+  "cashDeskId": string
+  "currencyId": string
+  "counterpartyId"?: string | null
+  "contractId"?: string | null
+  "amount"?: MinorUnits
+  "postImmediately"?: boolean
+}
+
+export type CreateCashReceiptRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string | null
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string | null
+  "cashDeskId": string
+  "currencyId": string
+  "counterpartyId"?: string | null
+  "contractId"?: string | null
+  "amount"?: MinorUnits
+  "postImmediately"?: boolean
 }
 
 export type CreateCustomerOrderRequest = {
@@ -442,6 +728,96 @@ export type PriceTypeResponse = {
 }
 
 export type PriceTypeTreeResponse = Array<PriceTypeResponse>
+
+export type UpdateBankAccountRequest = {
+  "code"?: string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId": string
+  "accountNumber": string
+  "bic"?: string | null
+  "bankName"?: string | null
+  "correspondentAccount"?: string | null
+  "version": number
+}
+
+export type UpdateBankPaymentRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string | null
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string | null
+  "bankAccountId": string
+  "currencyId": string
+  "counterpartyId"?: string | null
+  "contractId"?: string | null
+  "amount"?: MinorUnits
+  "version": number
+}
+
+export type UpdateBankReceiptRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string | null
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string | null
+  "bankAccountId": string
+  "currencyId": string
+  "counterpartyId"?: string | null
+  "contractId"?: string | null
+  "amount"?: MinorUnits
+  "version": number
+}
+
+export type UpdateCashDeskRequest = {
+  "code"?: string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId": string
+  "version": number
+}
+
+export type UpdateCashPaymentRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string | null
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string | null
+  "cashDeskId": string
+  "currencyId": string
+  "counterpartyId"?: string | null
+  "contractId"?: string | null
+  "amount"?: MinorUnits
+  "version": number
+}
+
+export type UpdateCashReceiptRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "basisType"?: string
+  "basisId"?: string | null
+  "attributes"?: Record<string, JsonValue>
+  "operation": string
+  "organizationId"?: string | null
+  "cashDeskId": string
+  "currencyId": string
+  "counterpartyId"?: string | null
+  "contractId"?: string | null
+  "amount"?: MinorUnits
+  "version": number
+}
 
 export type UpdateCustomerOrderRequest = {
   "number"?: string

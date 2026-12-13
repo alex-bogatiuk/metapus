@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpDown, ChevronDown, ChevronUp, ClipboardCopy, Columns3, CopyPlus, PackagePlus, PanelRight, Plus, Search, Trash2, Undo2, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -65,6 +65,7 @@ export interface TablePartEditorProps {
      * (stored as minor units). Null keeps minor units (no currency known).
      */
     currency?: DocumentCurrency | null
+    currencyId: string
 }
 
 const NUMERIC = new Set(["integer", "number", "decimal", "money"])
@@ -274,7 +275,7 @@ function cellText(row: JsonObject, column: MetadataField, currency?: DocumentCur
  * Delete (Cmd+Backspace) removes the selected lines, Insert adds one, F9
  * copies the selected lines and Ctrl/Cmd+Shift+↑/↓ moves the current one.
  */
-export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, onChange, renderInput, widthsKey, focusRequest, currency = null }: TablePartEditorProps) {
+export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null }: TablePartEditorProps) {
     const cellMode = useTablePartCellMode()
     const compact = useCompactMode()
     // 32 px lines (28 in compact mode): editors 28/24 px high in 2 px of padding.
@@ -384,7 +385,18 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
     type HistoryStep = { before: JsonObject[]; label: string; cell?: string }
     const [history, setHistory] = useState<HistoryStep[]>([])
     const historyRef = useRef<HistoryStep[]>([])
-    useEffect(() => { historyRef.current = history })
+    useLayoutEffect(() => {
+        historyRef.current = history
+        return () => { historyRef.current = [] }
+    }, [history])
+    // A selection invalidates old snapshots even before its unit resolves.
+    // Edits made during the lookup must also expire when conversion runs.
+    const [historyUnit, setHistoryUnit] = useState({ currencyId, scale: currency?.scale })
+    if (historyUnit.currencyId !== currencyId || historyUnit.scale !== currency?.scale) {
+        setHistoryUnit({ currencyId, scale: currency?.scale })
+        setHistory([])
+        setEditing(null)
+    }
     const [wasDisabled, setWasDisabled] = useState(disabled)
     if (disabled !== wasDisabled) {
         setWasDisabled(disabled)
@@ -407,7 +419,13 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         onChange(step.before)
         toast(`Отменено: ${step.label}`)
     }
-    const undoAction = { label: "Вернуть", onClick: () => undo() }
+    const undoAction = {
+        label: "Вернуть",
+        onClick: () => {
+            // A toast can outlive its change, or even the editor that created it.
+            if (historyRef.current.at(-1)?.before === rows) undo()
+        },
+    }
     /** Writes a cell; on the entry line it first makes that line a real one. */
     const updateCell = (index: number, column: string, value: JsonValue, display?: string) => {
         if (index < rows.length) {
@@ -665,7 +683,14 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         }))
         return found
     }
+    const lookupRevision = useRef(0)
+    useLayoutEffect(() => {
+        // Invalidate in-flight lookups on a new snapshot and on unmount.
+        const revision = lookupRevision.current
+        return () => { lookupRevision.current = revision + 1 }
+    }, [rows, currencyId, currency?.scale, disabled, readOnly])
     const pasteLines = async (text: string, start: { line: number; column: number }) => {
+        const revision = lookupRevision.current
         const grid = parseClipboardGrid(text)
         if (!grid.length) return
         const references = new Map<string, Map<string, { id: string; name: string }>>()
@@ -674,6 +699,10 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
             if (!column || column.type !== "reference" || !editableColumn(column)) continue
             const texts = [...new Set(grid.map((cells) => cells[j]?.trim() ?? "").filter(Boolean))]
             references.set(column.name, await resolveReferences(column, texts))
+            if (revision !== lookupRevision.current) {
+                toast.warning("Вставка отменена. Данные документа изменились. Повторите вставку.")
+                return
+            }
         }
         const resolve = (column: string, value: string) => references.get(column)?.get(value.toLowerCase()) ?? null
         const result = pasteGrid(rows, start, grid, columns, editableColumn, (column, value) => convertCellText(column, value, resolve, currency?.scale ?? null),
@@ -918,8 +947,16 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         }
         toast.success(`${item.name}: +1`, { duration: 1500 })
     }
+    // Scans apply to the current lines, so quick successive scans and edits made
+    // during a lookup are kept. A lookup expires when this editor unmounts or the
+    // document's unit changes: its lines may then be restored from older amounts.
+    const scanRevision = useRef(0)
+    useLayoutEffect(() => {
+        const revision = scanRevision.current
+        return () => { scanRevision.current = revision + 1 }
+    }, [currencyId, currency?.scale, disabled, readOnly])
     const applyScanRef = useRef(applyScan)
-    useEffect(() => { applyScanRef.current = applyScan })
+    useLayoutEffect(() => { applyScanRef.current = applyScan })
     useBarcodeScan(sectionRef, canScan, (code) => {
         // Whatever the scan typed into an open cell is taken back. Its first key
         // may have opened a cell this render has not seen yet, so the cell is
@@ -929,8 +966,10 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         else setEditing(null)
         if (cellMode) requestAnimationFrame(focusGrid)
         if (!pickEndpoint) return
+        const revision = scanRevision.current
         void apiFetch<CursorListResponse<JsonObject & { id: string }>>(withReferenceListParams(pickEndpoint, { search: code, limit: 10 }))
             .then((result) => {
+                if (revision !== scanRevision.current) return
                 const wanted = code.trim().toLowerCase()
                 const item = (result.items ?? []).filter((candidate) => candidate.isFolder !== true)
                     .map((candidate) => ({ candidate, rank: SCAN_FIELDS.findIndex((field) => {
@@ -945,7 +984,9 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                 }
                 applyScanRef.current({ id: item.id, name: String(item.name ?? item.code ?? code), code: typeof item.code === "string" ? item.code : undefined })
             })
-            .catch(() => toast.error(`Не удалось найти «${code}»`))
+            .catch(() => {
+                if (revision === scanRevision.current) toast.error(`Не удалось найти «${code}»`)
+            })
     })
 
     // Command bar state: what the commands would act on, and where the user is.

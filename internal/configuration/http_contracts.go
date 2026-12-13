@@ -35,16 +35,17 @@ func PlatformHTTPContractBundles(cfg Configuration, extensions ...func(*v1.Facto
 // configuration's frontend files.
 func OwnHTTPContractBundles(cfg Configuration) []spec.Bundle {
 	reg := v1.NewFactoryRegistry()
+	// A base catalog can belong to a platform catalog. Resolve ownership
+	// against all lower layers, while emitting only this layer's contracts.
+	registerPlatform(cfg, reg)
+	kind := v1.LayerBase
 	if addOn, ok := cfg.(AddOn); ok {
-		registerPlatform(cfg, reg)
+		kind = v1.LayerAddOn
 		registerBase(addOn.Base(), reg)
-		own := v1.AddOnHTTPContracts(reg, v1.RegistrationLayer{Kind: v1.LayerAddOn, Name: cfg.Name()}, cfg.Register)
-		v1.ResolvePoints(reg)
-		return append([]spec.Bundle{own}, cfg.RouteContracts()...)
 	}
-	registerBase(cfg, reg)
+	own := v1.AddOnHTTPContracts(reg, v1.RegistrationLayer{Kind: kind, Name: cfg.Name()}, cfg.Register)
 	v1.ResolvePoints(reg)
-	return append([]spec.Bundle{reg.HTTPContracts()}, cfg.RouteContracts()...)
+	return append([]spec.Bundle{own}, cfg.RouteContracts()...)
 }
 
 // HTTPArtifact is one generated frontend file, by its repository path.

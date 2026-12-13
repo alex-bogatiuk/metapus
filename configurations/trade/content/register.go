@@ -41,6 +41,7 @@ var ContractExtension = registry.Extend[contract.Contract, contract_trade.Contra
 	OnWrite(contract_trade.BeforeWrite(price_type_repo.Reader{}, contract_trade_repo.Reader{}))
 
 func register(reg *registry.Registry) {
+	registerMoney(reg)
 	reg.RegisterCatalog(registry.Catalog[item.Item](registry.Presentation{
 		Singular: "Номенклатура", Plural: "Номенклатура", NewLabel: "Новая позиция", Genitive: "позицию номенклатуры",
 	}))

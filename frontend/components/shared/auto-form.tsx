@@ -21,7 +21,7 @@ import type { JsonObject } from "@/lib/json-value"
  *   enum       → <Select />, or <ColorPicker /> for palette colours (widget "color")
  */
 
-import React, { useEffect, useState, useCallback, useRef } from "react"
+import React, { useEffect, useLayoutEffect, useState, useCallback, useRef } from "react"
 import { z } from "zod"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { api, apiFetch, ApiError, idempotencyHeaders } from "@/lib/api"
@@ -86,13 +86,32 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { resolveRefEndpoint } from "@/lib/reference-endpoint"
 import { TablePartEditor } from "@/components/shared/table-part-editor"
-import { LineInputError, checkRequiredCells } from "@/lib/table-part-rows"
+import { LineInputError, checkRequiredCells, isEditableColumn } from "@/lib/table-part-rows"
 import { applyFormulas, formulaLabel, hasFormulas } from "@/lib/formula"
 import { useDocumentCurrency, type DocumentCurrency } from "@/hooks/useDocumentCurrency"
 import { moneyText } from "@/lib/grid-paste"
 import { formatSummaryNumber } from "@/lib/selection-summary"
 
+// Set only for user edits. Reads and restored drafts already carry minor
+// units in their own currency, even when the base currency resolves first.
+const pendingMoneyScale = createTabStateKey<number | null>("autoFormPendingMoneyScale")
+
+function editableMoney(field: MetadataField) {
+    return field.type === "money" && !field.readOnly && !field.calc
+}
+
+function rescaleMoney(value: JsonValue, from: number, to: number): string {
+    const minor = minorUnitsSchema.safeParse(String(value))
+    if (!minor.success) return ""
+    const factor = 10n ** BigInt(Math.abs(to - from))
+    const amount = BigInt(minor.data)
+    if (to < from && amount % factor !== 0n) return ""
+    const scaled = to < from ? amount / factor : amount * factor
+    return minorUnitsSchema.safeParse(String(scaled)).data ?? ""
+}
+
 const tabStateKeys = {
+  creatingDocument: createTabStateKey<boolean>("autoFormCreatingDocument"),
   "autoFormMeta": createTabStateKey<EntityMetaDef | null>("frontend/components/shared/auto-form.tsx:autoFormMeta"),
 }
 
@@ -196,7 +215,7 @@ function MajorMoneyInput({ value, currency, disabled, readOnly, autoFocus, onCha
                         if (!text.trim()) onChange("")
                         else {
                             const result = parse(text)
-                            if ("minor" in result) onChange(result.minor)
+                            onChange("minor" in result ? result.minor : "")
                         }
                     }}
                     onBlur={() => { if (!error) setDraft(null) }} />
@@ -258,7 +277,7 @@ function fieldToInput(
             )
         case "money":
             if (currency) {
-                return <MajorMoneyInput value={value} currency={currency} disabled={disabled} readOnly={effectiveReadOnly}
+                return <MajorMoneyInput key={currency.scale} value={value} currency={currency} disabled={disabled} readOnly={effectiveReadOnly}
                     autoFocus={isFirstEditable} onChange={handleChange} />
             }
             return (
@@ -422,12 +441,15 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const { state: formState, edit: editDraft, startRead, finishRead, startSave, finishSave, current: currentDraft } = useAutoFormDraft(tabId, restoreDraft)
     const formData = formState.draft
     // The document's currency: its money reads and is typed in major units.
-    const currency = useDocumentCurrency(meta?.fields, formData)
+    const { currency, field: currencyField, loading: currencyLoading, retry: retryCurrency } = useDocumentCurrency(meta?.fields, formData)
     const generation = getSessionGeneration()
     const [confirmReload, setConfirmReload] = useState(false)
     const [loading, setLoading] = useState(!hasCachedContent)
     const [refreshing, setRefreshing] = useState(false)
-    const [saving, setSaving] = useState(false)
+    // The first POST can outlive this instance when the user switches tabs.
+    const creating = useTabState(tabStateKeys.creatingDocument, false)
+    const localSaving = useState(false)
+    const [saving, setSaving] = isDocument && isNew ? creating : localSaving
     const [pendingAction, setPendingAction] = useState<EntityActionDef | null>(null)
     const [statusHistoryOpen, setStatusHistoryOpen] = useState(false)
     const [error, setError] = useState<string | null>(null)
@@ -546,16 +568,36 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     // Table-part line fields come from the form's own request contract: create
     // for a new document, update (repost takes the same request) otherwise.
     const formRoute = isNew ? basePath : `${basePath}/${id}`
-    const tablePartFields = formRequestParts(isNew ? "POST" : "PUT", formRoute)
+    const tablePartFields = React.useMemo(() => formRequestParts(isNew ? "POST" : "PUT", formRoute), [isNew, formRoute])
     // Fields the form's own request does not accept are shown read-only under
     // "Дополнительно" instead of as inputs whose values would be dropped.
-    const formRequestFields = formRequestFieldNames(isNew ? "POST" : "PUT", formRoute)
+    const formRequestFields = React.useMemo(() => formRequestFieldNames(isNew ? "POST" : "PUT", formRoute), [isNew, formRoute])
     const [activePart, setActivePart] = useState<string | undefined>(undefined)
     const [partError, setPartError] = useState<string | null>(null)
     // The table part cell a failed save takes the user to.
     const [lineFocus, setLineFocus] = useState<{ part: string; line: number; column: string; seq: number } | null>(null)
 
+    const [previousScale, setPreviousScale] = useTabState(pendingMoneyScale, null)
+    const scale = currency?.scale
+    const headerMoney = React.useMemo(() => meta?.fields.filter(field =>
+        editableMoney(field) && (!formRequestFields || formRequestFields.has(field.name))) ?? [], [meta, formRequestFields])
+    const lineMoney = React.useMemo(() => (meta?.tableParts ?? []).map(part => ({
+        part, columns: part.columns.filter(col => editableMoney(col) && isEditableColumn(col, tablePartFields[part.name] ?? null, formReadOnly)),
+        rows: z.array(jsonObjectSchema).parse(formData[part.name] ?? []),
+    })), [meta, formData, formReadOnly, tablePartFields])
+    const needsScale = isDocument && currencyField && (headerMoney.length > 0 || lineMoney.some(({ columns }) => columns.length > 0))
+    const awaitingScale = !!needsScale && scale === undefined
+    const hasMoney = (row: JsonObject, fields: MetadataField[]) =>
+        fields.some(field => row[field.name] != null && row[field.name] !== "")
+    const hasAmounts = !!needsScale && (hasMoney(formData, headerMoney)
+        || lineMoney.some(({ rows, columns }) => columns.length > 0 && rows.some(row => hasMoney(row, columns))))
+    const currencyLocked = saving || (awaitingScale && hasAmounts && previousScale === null)
     const handleFieldChange = useCallback((name: string, value: JsonValue) => {
+        if (isDocument && name === currencyField?.name && formData[name] !== value) {
+            if (currencyLocked) return
+            // A second selection changes the target only. The draft still uses the original unit.
+            setPreviousScale(hasAmounts ? previousScale ?? scale ?? null : null)
+        }
         const next = editDraft(name, value)
         // Calculated header fields follow their inputs as the user types; the
         // server computes the stored value on save.
@@ -565,7 +607,56 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         for (const field of fields) {
             if (field.calc && computed[field.name] !== next.draft[field.name]) editDraft(field.name, computed[field.name])
         }
-    }, [editDraft, meta])
+    }, [editDraft, meta, isDocument, currencyField, formData, currencyLocked, hasAmounts, previousScale, scale, setPreviousScale])
+
+    useLayoutEffect(() => {
+        if (previousScale === null) return
+        // receiveRead shares the snapshot with the draft only when it replaces it.
+        // Equal minor units after a user edit can still mean different amounts.
+        if (formData === formState.serverSnapshot) {
+            setPreviousScale(null)
+            return
+        }
+        if (scale === undefined || !meta) return
+        setPreviousScale(null)
+        if (formReadOnly || scale === previousScale) return
+        const update = (row: JsonObject, fields: MetadataField[]) => {
+            const changes: JsonObject = {}
+            for (const { name } of fields) {
+                if (row[name] == null || row[name] === "") continue
+                const next = rescaleMoney(row[name], previousScale, scale)
+                if (next !== row[name]) changes[name] = next
+            }
+            return changes
+        }
+        for (const [name, value] of Object.entries(update(formData, headerMoney))) handleFieldChange(name, value)
+        for (const { part, columns, rows } of lineMoney) {
+            let changed = false
+            const next = rows.map(row => {
+                const changes = update(row, columns)
+                if (!Object.keys(changes).length) return row
+                changed = true
+                return { ...row, ...changes }
+            })
+            if (changed) handleFieldChange(part.name, next)
+        }
+    }, [previousScale, scale, setPreviousScale, meta, formState.serverSnapshot, formReadOnly, formData, headerMoney, lineMoney, handleFieldChange])
+
+    const moneyError = currency && isDocument ? `Введите сумму в ${currency.code}` : null
+    const invalidHeader = headerMoney.filter(field => formData[field.name] === "").map(field => field.name)
+    const invalidLine = React.useMemo(() => {
+        for (const { part, columns, rows } of lineMoney) {
+            if (!columns.length) continue
+            for (const [index, row] of rows.entries()) {
+                const col = columns.find(field => row[field.name] === "")
+                if (col) return { part, index, col }
+            }
+        }
+    }, [lineMoney])
+    const currencyError = awaitingScale && !currencyLoading ? "Не удалось загрузить точность валюты" : null
+    const moneyBlocked = currencyError ?? (awaitingScale || previousScale !== null
+        ? "Дождитесь загрузки валюты"
+        : invalidHeader.length || invalidLine ? moneyError : null)
 
     // Background refresh observes the server without replacing a dirty draft.
     const refetchDoc = useCallback(async (discard = false) => {
@@ -596,6 +687,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
 
     const handleSave = async (andClose: boolean = false) => {
         if (formReadOnly || !meta || saving) return
+        if (moneyBlocked) {
+            toast.error(moneyBlocked)
+            return
+        }
         const ticket = startSave()
         const snapshot = currentDraft()
         setSaving(true)
@@ -621,8 +716,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 closeCurrentTabOrGoToList(savedId)
             } else if (isNew && typeof response.id === "string") {
                 const editPath = buildEntityUrlByRoute(routePrefix, entityType, response.id)
-                useTabStateStore.getState().set(editPath, AUTO_FORM_STATE_KEY, next)
-                useTabStateStore.getState().set(editPath, tabStateKeys["autoFormMeta"], meta)
+                const tabs = useTabStateStore.getState()
+                tabs.set(editPath, AUTO_FORM_STATE_KEY, next)
+                tabs.set(editPath, tabStateKeys["autoFormMeta"], meta)
+                if (isDocument) tabs.set(editPath, pendingMoneyScale, tabs.get(tabId, pendingMoneyScale) ?? null)
                 useTabsStore.getState().openTab({ id: editPath, url: editPath, title: String(response.name ?? response.number ?? entityLabel), isDirty: next.dirty })
                 useTabsStore.getState().setTabDirty(tabId, false)
                 closeOne(tabId)
@@ -648,6 +745,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     // ── Document-mode: write current form state + post ───────────────────
     const postCurrentDocument = async (closeAfter: boolean) => {
         if (!isDocument || isNew || !meta) return
+        if (moneyBlocked) {
+            toast.error(moneyBlocked)
+            return
+        }
         if (!canPost) {
             toast.error("Проведение этого документа недоступно")
             return
@@ -776,7 +877,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         } finally {
             if (isCurrentSession(generation)) setSaving(false)
         }
-    }, [basePath, id, isNew, refetchDoc, generation])
+    }, [basePath, id, isNew, refetchDoc, generation, setSaving])
 
     const requestCustomAction = useCallback((action: EntityActionDef) => {
         if (decision.pending || decision.busy || saving) return
@@ -878,6 +979,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         }
         const writeOnlyModified = Object.prototype.hasOwnProperty.call(formData, field.name)
         const writeOnlyConfigured = formData[`${field.name}Configured`] === true
+        const locked = (awaitingScale && field.type === "money")
+            || (isDocument && field.name === currencyField?.name && currencyLocked)
         const fieldReadOnly = formReadOnly || forceReadOnly
         const wide = isWideField(field)
         return (
@@ -891,12 +994,12 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                         value: formData[field.name],
                         values: formData,
                         onChange: (value) => handleFieldChange(field.name, value),
-                        readOnly: fieldReadOnly || !!field.readOnly,
+                        readOnly: fieldReadOnly || locked || !!field.readOnly,
                     }) ?? fieldToInput(
                         field,
                         formData[field.name],
                         handleFieldChange,
-                        false,
+                        locked,
                         fieldReadOnly,
                         field.name === firstEditable,
                         writeOnlyConfigured,
@@ -904,6 +1007,13 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                         field.name === "code" ? codePlaceholder(meta?.code) : undefined,
                     )}
                 </div>
+                {currencyError && field.name === currencyField?.name && (
+                    <div className="flex items-center gap-2">
+                        <p role="alert" className="text-xs text-destructive">{currencyError}</p>
+                        <Button type="button" variant="link" size="sm" onClick={retryCurrency}>Повторить</Button>
+                    </div>
+                )}
+                {moneyError && invalidHeader.includes(field.name) && <p role="alert" className="text-xs text-destructive">{moneyError}</p>}
                 {field.writeOnly && (
                     <div className="mt-1 flex items-center justify-between gap-3">
                         <p className="text-xs text-muted-foreground" role="status">
@@ -935,21 +1045,28 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     }
 
     const renderTablePart = (tp: (typeof tableParts)[number], bare: boolean) => (
-        <TablePartEditor
-            key={tp.name}
-            part={tp}
-            rows={z.array(jsonObjectSchema).parse(formData[tp.name] ?? [])}
-            writable={tablePartFields[tp.name] ?? null}
-            readOnly={formReadOnly}
-            disabled={saving}
-            hiddenColumns={HIDDEN_FIELDS}
-            bare={bare}
-            onChange={(rows) => handleFieldChange(tp.name, rows)}
-            renderInput={(column, value, onChange) => fieldToInput(column, value, (_, next) => onChange(next), saving, false)}
-            widthsKey={`${entityName}.${tp.name}`}
-            focusRequest={lineFocus?.part === tp.name ? lineFocus : null}
-            currency={currency}
-        />
+        <React.Fragment key={tp.name}>
+            {moneyError && invalidLine?.part.name === tp.name && (
+                <p role="alert" className="text-xs text-destructive">Строка {invalidLine.index + 1}, {invalidLine.col.label ?? invalidLine.col.name}. {moneyError}</p>
+            )}
+            <TablePartEditor
+                part={awaitingScale ? {
+                    ...tp, columns: tp.columns.map(col => col.type === "money" ? { ...col, readOnly: true } : col),
+                } : tp}
+                rows={lineMoney.find(entry => entry.part.name === tp.name)?.rows ?? []}
+                writable={tablePartFields[tp.name] ?? null}
+                readOnly={formReadOnly}
+                disabled={saving}
+                hiddenColumns={HIDDEN_FIELDS}
+                bare={bare}
+                onChange={(rows) => handleFieldChange(tp.name, rows)}
+                renderInput={(column, value, onChange) => fieldToInput(column, value, (_, next) => onChange(next), saving, false)}
+                widthsKey={`${entityName}.${tp.name}`}
+                focusRequest={lineFocus?.part === tp.name ? lineFocus : null}
+                currencyId={currencyField ? String(formData[currencyField.name] ?? "") : ""}
+                currency={currency}
+            />
+        </React.Fragment>
     )
     const title = isNew
         ? (tabTitle ?? meta.presentation?.new ?? `Новый: ${meta.presentation?.singular ?? entityName}`)

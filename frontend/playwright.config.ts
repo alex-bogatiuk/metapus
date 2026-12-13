@@ -1,14 +1,14 @@
 import { defineConfig, devices } from '@playwright/test'
 
 const configuration = process.env.E2E_CONFIGURATION === 'trade' ? 'trade' : 'crypto'
-const tradeBasisSpec = '**/functional-options-basis.spec.ts'
+const tradeSpecs = ['**/functional-options-basis.spec.ts', '**/money-currency-scale.spec.ts']
 const port = process.env.E2E_FRONTEND_PORT ?? (configuration === 'crypto' ? '3101' : '3000')
 const baseURL = `http://localhost:${port}`
 
 export default defineConfig({
   testDir: './tests',
-  testMatch: configuration === 'trade' ? tradeBasisSpec : undefined,
-  testIgnore: configuration === 'crypto' ? ['**/unit/**', tradeBasisSpec] : '**/unit/**',
+  testMatch: configuration === 'trade' ? tradeSpecs : undefined,
+  testIgnore: configuration === 'crypto' ? ['**/unit/**', ...tradeSpecs] : '**/unit/**',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
@@ -31,7 +31,7 @@ export default defineConfig({
   ],
   // Start local server before tests if not already running
   webServer: {
-    // The basis scenario uses the generated trade contract. Other specs use crypto.
+    // Trade scenarios use the generated trade contracts. Other specs use crypto.
     command: configuration === 'crypto'
       ? `node tests/fixtures/subordinate-server.cjs ${port}`
       : `npm run configure -- trade && npm run dev -- --port ${port}`,

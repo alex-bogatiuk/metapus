@@ -3,7 +3,9 @@ package content
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/payments_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
@@ -49,6 +51,9 @@ type settlementPosting struct{}
 
 func (settlementPosting) InstallPosting(engine *posting.Engine) []entity.MovementProvider {
 	engine.ValidateInTransaction(func(ctx context.Context, doc posting.Postable) error {
+		if d, ok := doc.(payments.Document); ok {
+			return payments.Check(ctx, payments_repo.Reader{}, d)
+		}
 		if d, ok := doc.(settlement_parties.Document); ok {
 			return settlement_parties.Check(ctx, settlement_parties_repo.Reader{}, d.SettlementParties())
 		}

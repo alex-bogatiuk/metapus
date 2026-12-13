@@ -7,6 +7,204 @@ import { quantityInputSchema } from "@/lib/quantity"
 import type * as Wire from "@/configuration/trade/types/generated/http-contracts"
 import * as Platform from "@/lib/generated/http-contract-schemas"
 
+export const BankAccountCursorResponseSchema: z.ZodType<Wire.BankAccountCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(BankAccountResponseSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const BankAccountResponseSchema: z.ZodType<Wire.BankAccountResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string(),
+  "accountNumber": z.string(),
+  "bic": z.string().optional(),
+  "bankName": z.string().optional(),
+  "correspondentAccount": z.string().optional(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const BankAccountTreeResponseSchema: z.ZodType<Wire.BankAccountTreeResponse> = z.lazy(() => z.array(BankAccountResponseSchema))
+
+export const BankPaymentCursorResponseSchema: z.ZodType<Wire.BankPaymentCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(BankPaymentResponseSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const BankPaymentResponseSchema: z.ZodType<Wire.BankPaymentResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().optional(),
+  "bankAccountId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "amount": minorUnitsSchema,
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "bankAccount": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "counterparty": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const BankReceiptCursorResponseSchema: z.ZodType<Wire.BankReceiptCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(BankReceiptResponseSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const BankReceiptResponseSchema: z.ZodType<Wire.BankReceiptResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().optional(),
+  "bankAccountId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "amount": minorUnitsSchema,
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "bankAccount": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "counterparty": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const CashDeskCursorResponseSchema: z.ZodType<Wire.CashDeskCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(CashDeskResponseSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const CashDeskResponseSchema: z.ZodType<Wire.CashDeskResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const CashDeskTreeResponseSchema: z.ZodType<Wire.CashDeskTreeResponse> = z.lazy(() => z.array(CashDeskResponseSchema))
+
+export const CashPaymentCursorResponseSchema: z.ZodType<Wire.CashPaymentCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(CashPaymentResponseSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const CashPaymentResponseSchema: z.ZodType<Wire.CashPaymentResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().optional(),
+  "cashDeskId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "amount": minorUnitsSchema,
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "cashDesk": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "counterparty": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const CashReceiptCursorResponseSchema: z.ZodType<Wire.CashReceiptCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(CashReceiptResponseSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const CashReceiptResponseSchema: z.ZodType<Wire.CashReceiptResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().optional(),
+  "cashDeskId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "amount": minorUnitsSchema,
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "cashDesk": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "counterparty": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
 export const ContractTradeRequestSchema: z.ZodType<Wire.ContractTradeRequest> = z.lazy(() => z.strictObject({
   "priceTypeId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
 }))
@@ -14,6 +212,94 @@ export const ContractTradeRequestSchema: z.ZodType<Wire.ContractTradeRequest> = 
 export const ContractTradeResponseSchema: z.ZodType<Wire.ContractTradeResponse> = z.lazy(() => z.object({
   "priceType": Platform.PostgresRefDisplaySchema.optional(),
   "priceTypeId": z.string().optional(),
+}))
+
+export const CreateBankAccountRequestSchema: z.ZodType<Wire.CreateBankAccountRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string(),
+  "accountNumber": z.string(),
+  "bic": z.string().nullable().optional(),
+  "bankName": z.string().nullable().optional(),
+  "correspondentAccount": z.string().nullable().optional(),
+}))
+
+export const CreateBankPaymentRequestSchema: z.ZodType<Wire.CreateBankPaymentRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().nullable().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().nullable().optional(),
+  "bankAccountId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
+export const CreateBankReceiptRequestSchema: z.ZodType<Wire.CreateBankReceiptRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().nullable().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().nullable().optional(),
+  "bankAccountId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
+export const CreateCashDeskRequestSchema: z.ZodType<Wire.CreateCashDeskRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string(),
+}))
+
+export const CreateCashPaymentRequestSchema: z.ZodType<Wire.CreateCashPaymentRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().nullable().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().nullable().optional(),
+  "cashDeskId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
+export const CreateCashReceiptRequestSchema: z.ZodType<Wire.CreateCashReceiptRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().nullable().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().nullable().optional(),
+  "cashDeskId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "postImmediately": z.boolean().optional(),
 }))
 
 export const CreateCustomerOrderRequestSchema: z.ZodType<Wire.CreateCustomerOrderRequest> = z.lazy(() => z.strictObject({
@@ -445,6 +731,96 @@ export const PriceTypeResponseSchema: z.ZodType<Wire.PriceTypeResponse> = z.lazy
 }))
 
 export const PriceTypeTreeResponseSchema: z.ZodType<Wire.PriceTypeTreeResponse> = z.lazy(() => z.array(PriceTypeResponseSchema))
+
+export const UpdateBankAccountRequestSchema: z.ZodType<Wire.UpdateBankAccountRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string(),
+  "accountNumber": z.string(),
+  "bic": z.string().nullable().optional(),
+  "bankName": z.string().nullable().optional(),
+  "correspondentAccount": z.string().nullable().optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateBankPaymentRequestSchema: z.ZodType<Wire.UpdateBankPaymentRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().nullable().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().nullable().optional(),
+  "bankAccountId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateBankReceiptRequestSchema: z.ZodType<Wire.UpdateBankReceiptRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().nullable().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().nullable().optional(),
+  "bankAccountId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateCashDeskRequestSchema: z.ZodType<Wire.UpdateCashDeskRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string(),
+  "version": z.number().int(),
+}))
+
+export const UpdateCashPaymentRequestSchema: z.ZodType<Wire.UpdateCashPaymentRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().nullable().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().nullable().optional(),
+  "cashDeskId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateCashReceiptRequestSchema: z.ZodType<Wire.UpdateCashReceiptRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "basisType": z.string().optional(),
+  "basisId": z.string().nullable().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string(),
+  "organizationId": z.string().nullable().optional(),
+  "cashDeskId": z.string(),
+  "currencyId": z.string(),
+  "counterpartyId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "version": z.number().int(),
+}))
 
 export const UpdateCustomerOrderRequestSchema: z.ZodType<Wire.UpdateCustomerOrderRequest> = z.lazy(() => z.strictObject({
   "number": z.string().optional(),
