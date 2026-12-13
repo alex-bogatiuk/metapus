@@ -24,9 +24,8 @@ import (
 
 type measuredImportStage struct {
 	registerimport.Stage
-	phase   func(string)
-	locked  chan struct{}
-	release <-chan struct{}
+	phase    func(string)
+	onLocked func()
 }
 
 func (s measuredImportStage) Resolve(ctx context.Context, checkpoint func() error) error {
@@ -44,13 +43,8 @@ func (s measuredImportStage) Lock(ctx context.Context) error {
 	if err := s.Stage.Lock(ctx); err != nil {
 		return err
 	}
-	close(s.locked)
-	select {
-	case <-s.release:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	s.onLocked()
+	return nil
 }
 
 func (s measuredImportStage) Apply(ctx context.Context, size int, progress func(int64) error) (registerimport.Result, error) {
@@ -124,9 +118,19 @@ func TestMeasureRegisterImportReplaceMillion(t *testing.T) {
 	require.NoError(t, err)
 	defer pool.Close()
 	ctx := tenant.WithTxManager(f.ctx, postgres.NewTxManagerFromRawPool(pool))
-	locked, release := make(chan struct{}), make(chan struct{})
-	released := sync.OnceFunc(func() { close(release) })
-	defer released()
+	type writer struct {
+		err  error
+		wait time.Duration
+	}
+	written := make(chan writer, 1)
+	onLocked := func() {
+		go func() {
+			started := time.Now()
+			err := f.offer.Set(f.ctx, f.offerRecord("parallel", 91))
+			written <- writer{err: err, wait: time.Since(started)}
+		}()
+		f.waitForLock("pg_advisory_xact_lock_shared")
+	}
 	open := f.worker.Stage
 	phases := make(map[string]time.Duration)
 	baseline := importPeakRSS(t)
@@ -137,32 +141,20 @@ func TestMeasureRegisterImportReplaceMillion(t *testing.T) {
 	}
 	f.worker.Stage = func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
 		stage, err := open(ctx, plan)
-		return measuredImportStage{Stage: stage, phase: phase, locked: locked, release: release}, err
+		return measuredImportStage{Stage: stage, phase: phase, onLocked: onLocked}, err
 	}
-	done := runImportAsync(ctx, f.worker)
-	receiveImport(t, locked)
-	type writer struct {
-		err  error
-		wait time.Duration
-	}
-	written := make(chan writer, 1)
-	go func() {
-		started := time.Now()
-		err := f.offer.Set(f.ctx, f.offerRecord("parallel", 91))
-		written <- writer{err: err, wait: time.Since(started)}
-	}()
-	f.waitForLock("pg_advisory_xact_lock_shared")
-	released()
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-time.After(2 * time.Minute):
-		t.Fatal("million-row import did not finish")
-	}
+	// Reading and checking a million rows under -race can exceed the short
+	// barrier timeout. Bound the whole import and run only the writer in parallel.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	worked, err := f.worker.RunOne(ctx)
+	require.NoError(t, ctx.Err(), "million-row import timed out during %s", name)
+	require.NoError(t, err)
+	require.True(t, worked)
 	phase("finished")
-	writerResult := receiveImport(t, written)
 	job := f.job(uid)
-	require.Equal(t, registerimport.Completed, job.Status, job.ErrorMessage)
+	require.Equal(t, registerimport.Completed, job.Status, job.ErrorCode+" "+job.ErrorMessage)
+	writerResult := receiveImport(t, written)
 	require.EqualValues(t, count, job.Result.Written)
 	require.EqualValues(t, count/2, job.Result.Deleted)
 	require.EqualValues(t, 10_000, f.scalar("SELECT count(DISTINCT currency_id) FROM reg_sub_offer WHERE article <> 'parallel'"))
