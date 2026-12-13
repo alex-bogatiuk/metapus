@@ -198,42 +198,57 @@ func RegisterDocumentRoutes(group *gin.RouterGroup, handler DocumentRouteHandler
 	}); ok {
 		configurable.ConfigureRouteAccess(permission, caps)
 	}
+	var boundary gin.HandlerFunc
+	own, declaresBoundary := handler.(interface{ KeepsOwnCommandBoundary() bool })
 	if guarded, ok := handler.(interface{ RequiresCommandIdempotency() bool }); ok && guarded.RequiresCommandIdempotency() {
 		group.Use(middleware.CommandIdempotency(true))
+	} else if presenter, ok := handler.(interface {
+		ReplayPresenter() middleware.ReplayPresenter
+	}); ok && (!declaresBoundary || !own.KeepsOwnCommandBoundary()) {
+		if replay := presenter.ReplayPresenter(); replay != nil {
+			boundary = middleware.DocumentCommand(replay)
+		}
+	}
+	command := func(action string, handle gin.HandlerFunc) []gin.HandlerFunc {
+		check := middleware.RequirePermission(permission + ":" + action)
+		if boundary == nil {
+			return []gin.HandlerFunc{check, handle}
+		}
+		return []gin.HandlerFunc{check, boundary, handle}
 	}
 	if caps.List {
 		group.GET("", middleware.RequirePermission(permission+":read"), handler.List)
 	}
 	if caps.Create {
-		group.POST("", middleware.RequirePermission(permission+":create"), handler.Create)
+		group.POST("", command("create", handler.Create)...)
 	}
 	if caps.Read {
 		group.GET("/:id", middleware.RequirePermission(permission+":read"), handler.Get)
 	}
 	if caps.Update {
-		group.PUT("/:id", middleware.RequirePermission(permission+":update"), handler.Update)
+		group.PUT("/:id", command("update", handler.Update)...)
 	}
 	if caps.Delete {
-		group.DELETE("/:id", middleware.RequirePermission(permission+":delete"), handler.Delete)
+		group.DELETE("/:id", command("delete", handler.Delete)...)
 	}
 	if caps.Post {
-		group.POST("/:id/post", middleware.RequirePermission(permission+":post"), handler.Post)
+		group.POST("/:id/post", command("post", handler.Post)...)
 	}
 	if caps.Unpost {
-		group.POST("/:id/unpost", middleware.RequirePermission(permission+":unpost"), handler.Unpost)
+		group.POST("/:id/unpost", command("unpost", handler.Unpost)...)
 	}
 	if caps.SetDeletionMark {
-		group.POST("/:id/deletion-mark", middleware.RequirePermission(permission+":delete"), handler.SetDeletionMark)
+		group.POST("/:id/deletion-mark", command("delete", handler.SetDeletionMark)...)
 	}
 
 	// Register Copy route if handler supports it (optional)
 	if copyHandler, ok := handler.(DocumentCopyHandler); ok && caps.Copy {
-		group.POST("/:id/copy", middleware.RequirePermission(permission+":create"), copyHandler.Copy)
+		group.POST("/:id/copy", command("create", copyHandler.Copy)...)
 	}
 
 	// Register Repost route if handler supports it (optional)
 	if repostHandler, ok := handler.(DocumentRepostHandler); ok && caps.Repost {
-		group.PUT("/:id/repost", middleware.RequirePermission(permission+":post"), repostHandler.UpdateAndRepost)
+		group.PUT("/:id/repost", command("post", repostHandler.UpdateAndRepost)...)
 	}
 
 	// Register Print route if handler supports it (optional)

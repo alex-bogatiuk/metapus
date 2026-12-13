@@ -135,3 +135,6 @@ func (h *CryptoInvoiceHandler) GetRelatedDocuments(c *gin.Context) {
 	}
 	h.relatedDocsHandler.GetRelatedDocuments(c)
 }
+
+// KeepsOwnCommandBoundary leaves checkout link activation after tenant commit.
+func (*CryptoInvoiceHandler) KeepsOwnCommandBoundary() bool { return true }

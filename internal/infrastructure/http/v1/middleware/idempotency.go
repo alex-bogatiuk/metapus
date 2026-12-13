@@ -22,6 +22,7 @@ import (
 const HeaderIdempotencyKey = "Idempotency-Key"
 const HeaderIdempotentReplayed = "Idempotent-Replayed"
 const _maxIdempotencyBodyBytes = 1 << 20 // 1 MiB
+const _maxDocumentCommandBodyBytes = 8 << 20
 
 // CommandIdempotency executes each mutating request as one durable application
 // command. Authentication and merchant-scope middleware must run before it.
@@ -34,6 +35,20 @@ func CommandIdempotency(required bool) gin.HandlerFunc {
 type ReplayPresenter func(context.Context, command.Result) (command.Result, error)
 
 func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.HandlerFunc {
+	return commandIdempotency(required, replay, false)
+}
+
+// DocumentCommand keeps only successful commands. A failed operation may
+// succeed on retry, for example after replenishing a cash desk.
+func DocumentCommand(replay ReplayPresenter) gin.HandlerFunc {
+	return commandIdempotency(false, replay, true)
+}
+
+func commandIdempotency(required bool, replay ReplayPresenter, document bool) gin.HandlerFunc {
+	limit := int64(_maxIdempotencyBodyBytes)
+	if document {
+		limit = _maxDocumentCommandBodyBytes
+	}
 	return func(c *gin.Context) {
 		if !isMutation(c.Request.Method) {
 			c.Next()
@@ -47,12 +62,14 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
 				c.Abort()
 				return
 			}
-			if replay != nil {
-				executeUnkeyedCatalogMutation(c)
+			if !document {
+				if replay != nil {
+					executeUnkeyedMutation(c)
+				} else {
+					c.Next()
+				}
 				return
 			}
-			c.Next()
-			return
 		}
 		if len(key) > 200 {
 			_ = c.Error(apperror.NewValidation("Idempotency-Key is too long"))
@@ -60,7 +77,7 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
 			return
 		}
 
-		body, canonicalBody, err := readCanonicalCommandBody(c.Request)
+		body, canonicalBody, err := readCommandBody(c.Request, limit, key != "")
 		if err != nil {
 			_ = c.Error(err)
 			c.Abort()
@@ -68,6 +85,10 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
 		}
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
 
+		if key == "" {
+			executeUnkeyedMutation(c)
+			return
+		}
 		scopeType, scopeID, err := trustedCommandScope(c)
 		if err != nil {
 			_ = c.Error(err)
@@ -104,14 +125,21 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
 		c.Writer = buffered
 		originalRequest := c.Request
 
-		execution, execErr := executor.ExecuteWithFailureMapper(c.Request.Context(), metadata, func(txCtx context.Context) (command.Result, error) {
+		run := func(txCtx context.Context) (command.Result, error) {
 			c.Request = c.Request.WithContext(txCtx)
 			c.Next()
 			if len(c.Errors) > 0 {
 				return command.Result{}, c.Errors.Last().Err
 			}
 			return buffered.commandResult(), nil
-		}, stableCommandFailure)
+		}
+		var execution command.Execution
+		var execErr error
+		if document {
+			execution, execErr = executor.Execute(c.Request.Context(), metadata, run)
+		} else {
+			execution, execErr = executor.ExecuteWithFailureMapper(c.Request.Context(), metadata, run, stableCommandFailure)
+		}
 		c.Request = originalRequest
 		c.Writer = originalWriter
 		if execErr != nil {
@@ -128,7 +156,7 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
 		}
 
 		if execution.Replayed {
-			if replay != nil && !strings.HasPrefix(execution.Result.Outcome, "error:") {
+			if replay != nil && execution.Result.Outcome != "no_content" && !strings.HasPrefix(execution.Result.Outcome, "error:") {
 				execution.Result, err = replay(c.Request.Context(), execution.Result)
 				if err != nil {
 					_ = c.Error(err)
@@ -153,10 +181,10 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
 	}
 }
 
-// Catalog presentation participates in the mutation boundary, including when
+// Response presentation participates in the mutation boundary, including when
 // the caller did not request durable idempotency. A failed projection or FK read
 // must not commit a write while returning an error response.
-func executeUnkeyedCatalogMutation(c *gin.Context) {
+func executeUnkeyedMutation(c *gin.Context) {
 	originalRequest, originalWriter := c.Request, c.Writer
 	buffered := newCommandResponseBuffer(originalWriter)
 	c.Writer = buffered
@@ -207,15 +235,22 @@ func stableCommandFailure(err error) (command.Result, bool) {
 }
 
 func readCanonicalCommandBody(request *http.Request) ([]byte, json.RawMessage, error) {
-	limited := io.LimitReader(request.Body, _maxIdempotencyBodyBytes+1)
+	return readCommandBody(request, _maxIdempotencyBodyBytes, true)
+}
+
+func readCommandBody(request *http.Request, limit int64, canonicalize bool) ([]byte, json.RawMessage, error) {
+	limited := io.LimitReader(request.Body, limit+1)
 	body, err := io.ReadAll(limited)
 	if err != nil {
 		return nil, nil, apperror.NewInternal(err).WithDetail("component", "command_body")
 	}
-	if len(body) > _maxIdempotencyBodyBytes {
+	if int64(len(body)) > limit {
 		err := apperror.NewValidation("request body too large for idempotency")
 		err.HTTPStatus = http.StatusRequestEntityTooLarge
-		return nil, nil, err.WithDetail("max_bytes", _maxIdempotencyBodyBytes)
+		return nil, nil, err.WithDetail("max_bytes", limit)
+	}
+	if !canonicalize {
+		return body, nil, nil
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
 		return body, json.RawMessage(`{}`), nil
@@ -277,8 +312,19 @@ func isMutation(method string) bool {
 
 type commandResponseBuffer struct {
 	gin.ResponseWriter
-	body   bytes.Buffer
-	status int
+	body            bytes.Buffer
+	status          int
+	resourceID      string
+	resourceVersion int64
+}
+
+// SetCommandResource records the persisted identity independently of fields
+// visible to the caller. It has no effect outside a buffered command.
+func SetCommandResource(c *gin.Context, resourceID string, version int) {
+	if w, ok := c.Writer.(*commandResponseBuffer); ok {
+		w.resourceID = resourceID
+		w.resourceVersion = int64(version)
+	}
 }
 
 func newCommandResponseBuffer(writer gin.ResponseWriter) *commandResponseBuffer {
@@ -305,6 +351,8 @@ func (w *commandResponseBuffer) commandResult() command.Result {
 	switch w.status {
 	case http.StatusCreated:
 		outcome = "created"
+	case http.StatusAccepted:
+		outcome = "accepted"
 	case http.StatusNoContent:
 		outcome = "no_content"
 	}
@@ -326,6 +374,10 @@ func (w *commandResponseBuffer) commandResult() command.Result {
 			}
 		}
 	}
+	if w.resourceID != "" {
+		result.ResourceID = w.resourceID
+		result.ResourceVersion = w.resourceVersion
+	}
 	return result
 }
 
@@ -341,6 +393,8 @@ func writeCommandResult(writer gin.ResponseWriter, result command.Result) {
 	switch result.Outcome {
 	case "created":
 		status = http.StatusCreated
+	case "accepted":
+		status = http.StatusAccepted
 	case "no_content":
 		status = http.StatusNoContent
 	default:

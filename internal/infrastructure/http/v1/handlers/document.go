@@ -79,14 +79,14 @@ type BaseDocumentHandlerConfig[T any, CreateDTO any, UpdateDTO any] struct {
 	NewUpdateDTO func() UpdateDTO
 
 	// ResolveRefs batch-resolves FK → display names. Returns an opaque refs bag.
-	// If nil, no resolution is performed. Called before FLS masking and DTO mapping.
+	// Single-document responses resolve references on the masked projection.
 	ResolveRefs func(ctx context.Context, entities ...T) (any, error)
 
 	// MapToDTOWithRefs is an enhanced mapper that receives the resolved refs bag.
 	// Used instead of MapToDTO when ResolveRefs is configured.
 	MapToDTOWithRefs func(entity T, refs any) any
 	// EnrichReadResponse optionally adds actor-specific read projections after
-	// RLS/FLS and standard DTO mapping. It is never used by mutation routes.
+	// FLS and standard DTO mapping for reads, mutations and replays.
 	EnrichReadResponse func(context.Context, T, any) (any, error)
 
 	// MovementProviders allow the handler to resolve cross-register movements
@@ -220,26 +220,10 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Get(c *gin.Context) {
 		return
 	}
 
-	// Resolve FK references (if configured)
-	var refs any
-	if h.resolveRefs != nil {
-		refs, err = h.resolveRefs(ctx, doc)
-		if err != nil {
-			h.Error(c, err)
-			return
-		}
-	}
-
-	// FLS: mask restricted fields before DTO mapping
-	h.ApplyFLSRead(c, doc)
-
-	response := h.ToDTO(doc, refs)
-	if h.enrichReadResponse != nil {
-		response, err = h.enrichReadResponse(ctx, doc, response)
-		if err != nil {
-			h.Error(c, err)
-			return
-		}
+	response, err := h.present(ctx, doc)
+	if err != nil {
+		h.Error(c, err)
+		return
 	}
 	c.JSON(http.StatusOK, response)
 }
@@ -329,18 +313,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Create(c *gin.Context) {
 		}
 	}
 
-	// Resolve FK references (if configured)
-	var refs any
-	if h.resolveRefs != nil {
-		refs, _ = h.resolveRefs(ctx, doc)
-	}
-
-	// FLS: mask restricted fields before DTO mapping
-	h.ApplyFLSRead(c, doc)
-
-	response := h.ToDTO(doc, refs)
-	h.CompleteIdempotency(c, http.StatusCreated, "application/json", response)
-	c.JSON(http.StatusCreated, response)
+	h.respondMutation(c, http.StatusCreated, doc)
 }
 
 // Update handles PUT /{entity}/:id
@@ -380,18 +353,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Update(c *gin.Context) {
 		return
 	}
 
-	// Resolve FK references (if configured)
-	var refs any
-	if h.resolveRefs != nil {
-		refs, _ = h.resolveRefs(ctx, doc)
-	}
-
-	// FLS: mask restricted fields before DTO mapping
-	h.ApplyFLSRead(c, doc)
-
-	response := h.ToDTO(doc, refs)
-	h.CompleteIdempotency(c, http.StatusOK, "application/json", response)
-	c.JSON(http.StatusOK, response)
+	h.respondMutation(c, http.StatusOK, doc)
 }
 
 // UpdateAndRepost handles PUT /{entity}/:id/repost.
@@ -431,18 +393,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) UpdateAndRepost(c *gin.Co
 		return
 	}
 
-	// Resolve FK references (if configured)
-	var refs any
-	if h.resolveRefs != nil {
-		refs, _ = h.resolveRefs(ctx, doc)
-	}
-
-	// FLS: mask restricted fields before DTO mapping
-	h.ApplyFLSRead(c, doc)
-
-	response := h.ToDTO(doc, refs)
-	h.CompleteIdempotency(c, http.StatusOK, "application/json", response)
-	c.JSON(http.StatusOK, response)
+	h.respondMutation(c, http.StatusOK, doc)
 }
 
 // Delete handles DELETE /{entity}/:id
@@ -485,18 +436,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Post(c *gin.Context) {
 		return
 	}
 
-	// Resolve FK references (if configured)
-	var refs any
-	if h.resolveRefs != nil {
-		refs, _ = h.resolveRefs(ctx, doc)
-	}
-
-	// FLS: mask restricted fields before DTO mapping
-	h.ApplyFLSRead(c, doc)
-
-	response := h.ToDTO(doc, refs)
-	h.CompleteIdempotency(c, http.StatusOK, "application/json", response)
-	c.JSON(http.StatusOK, response)
+	h.respondMutation(c, http.StatusOK, doc)
 }
 
 // Unpost handles POST /{entity}/:id/unpost
@@ -521,18 +461,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Unpost(c *gin.Context) {
 		return
 	}
 
-	// Resolve FK references (if configured)
-	var refs any
-	if h.resolveRefs != nil {
-		refs, _ = h.resolveRefs(ctx, doc)
-	}
-
-	// FLS: mask restricted fields before DTO mapping
-	h.ApplyFLSRead(c, doc)
-
-	response := h.ToDTO(doc, refs)
-	h.CompleteIdempotency(c, http.StatusOK, "application/json", response)
-	c.JSON(http.StatusOK, response)
+	h.respondMutation(c, http.StatusOK, doc)
 }
 
 // SetDeletionMark handles POST /{entity}/:id/deletion-mark
@@ -564,18 +493,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) SetDeletionMark(c *gin.Co
 		return
 	}
 
-	// Resolve FK references (if configured)
-	var refs any
-	if h.resolveRefs != nil {
-		refs, _ = h.resolveRefs(ctx, doc)
-	}
-
-	// FLS: mask restricted fields before DTO mapping
-	h.ApplyFLSRead(c, doc)
-
-	response := h.ToDTO(doc, refs)
-	h.CompleteIdempotency(c, http.StatusOK, "application/json", response)
-	c.JSON(http.StatusOK, response)
+	h.respondMutation(c, http.StatusOK, doc)
 }
 
 // List handles GET /{entity} — list with filtering and pagination.
