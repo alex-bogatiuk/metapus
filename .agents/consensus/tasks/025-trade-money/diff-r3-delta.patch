@@ -1,0 +1,500 @@
+diff --git a/frontend/components/shared/auto-form.tsx b/frontend/components/shared/auto-form.tsx
+index fe5ce770..8b9067b5 100644
+--- a/frontend/components/shared/auto-form.tsx
++++ b/frontend/components/shared/auto-form.tsx
+@@ -583,12 +583,16 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+     })), [meta, formData, formReadOnly, tablePartFields])
+     const needsScale = isDocument && currencyField && (headerMoney.length > 0 || lineMoney.some(({ columns }) => columns.length > 0))
+     const awaitingScale = !!needsScale && scale === undefined
++    const hasMoney = (row: JsonObject, fields: MetadataField[]) =>
++        fields.some(field => row[field.name] != null && row[field.name] !== "")
++    const hasAmounts = !!needsScale && (hasMoney(formData, headerMoney)
++        || lineMoney.some(({ rows, columns }) => columns.length > 0 && rows.some(row => hasMoney(row, columns))))
++    const currencyLocked = saving || (awaitingScale && hasAmounts && previousScale === null)
+     const handleFieldChange = useCallback((name: string, value: JsonValue) => {
+-        if (needsScale && name === currencyField.name && formData[name] !== value && scale !== undefined) {
+-            const hasMoney = (row: JsonObject, fields: MetadataField[]) =>
+-                fields.some(field => row[field.name] != null && row[field.name] !== "")
+-            const convert = hasMoney(formData, headerMoney) || lineMoney.some(({ rows, columns }) => rows.some(row => hasMoney(row, columns)))
+-            setPreviousScale(convert ? scale : null)
++        if (isDocument && name === currencyField?.name && formData[name] !== value) {
++            if (currencyLocked) return
++            // A second selection changes the target only. The draft still uses the original unit.
++            setPreviousScale(hasAmounts ? previousScale ?? scale ?? null : null)
+         }
+         const next = editDraft(name, value)
+         // Calculated header fields follow their inputs as the user types; the
+@@ -599,7 +603,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+         for (const field of fields) {
+             if (field.calc && computed[field.name] !== next.draft[field.name]) editDraft(field.name, computed[field.name])
+         }
+-    }, [editDraft, meta, needsScale, headerMoney, lineMoney, currencyField, formData, scale, setPreviousScale])
++    }, [editDraft, meta, isDocument, currencyField, formData, currencyLocked, hasAmounts, previousScale, scale, setPreviousScale])
+ 
+     useLayoutEffect(() => {
+         if (previousScale === null) return
+@@ -969,7 +973,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+         }
+         const writeOnlyModified = Object.prototype.hasOwnProperty.call(formData, field.name)
+         const writeOnlyConfigured = formData[`${field.name}Configured`] === true
+-        const locked = awaitingScale && (field.type === "money" || field.name === currencyField?.name)
++        const locked = (awaitingScale && field.type === "money")
++            || (isDocument && field.name === currencyField?.name && currencyLocked)
+         const fieldReadOnly = formReadOnly || forceReadOnly
+         const wide = isWideField(field)
+         return (
+@@ -1052,6 +1057,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+                 renderInput={(column, value, onChange) => fieldToInput(column, value, (_, next) => onChange(next), saving, false)}
+                 widthsKey={`${entityName}.${tp.name}`}
+                 focusRequest={lineFocus?.part === tp.name ? lineFocus : null}
++                currencyId={currencyField ? String(formData[currencyField.name] ?? "") : ""}
+                 currency={currency}
+             />
+         </React.Fragment>
+diff --git a/frontend/components/shared/table-part-editor.tsx b/frontend/components/shared/table-part-editor.tsx
+index fbd1de7a..14439238 100644
+--- a/frontend/components/shared/table-part-editor.tsx
++++ b/frontend/components/shared/table-part-editor.tsx
+@@ -1,6 +1,6 @@
+ "use client"
+ 
+-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
++import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+ import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpDown, ChevronDown, ChevronUp, ClipboardCopy, Columns3, CopyPlus, PackagePlus, PanelRight, Plus, Search, Trash2, Undo2, X } from "lucide-react"
+ import { toast } from "sonner"
+ import { Button } from "@/components/ui/button"
+@@ -65,6 +65,7 @@ export interface TablePartEditorProps {
+      * (stored as minor units). Null keeps minor units (no currency known).
+      */
+     currency?: DocumentCurrency | null
++    currencyId: string
+ }
+ 
+ const NUMERIC = new Set(["integer", "number", "decimal", "money"])
+@@ -274,7 +275,7 @@ function cellText(row: JsonObject, column: MetadataField, currency?: DocumentCur
+  * Delete (Cmd+Backspace) removes the selected lines, Insert adds one, F9
+  * copies the selected lines and Ctrl/Cmd+Shift+↑/↓ moves the current one.
+  */
+-export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, onChange, renderInput, widthsKey, focusRequest, currency = null }: TablePartEditorProps) {
++export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null }: TablePartEditorProps) {
+     const cellMode = useTablePartCellMode()
+     const compact = useCompactMode()
+     // 32 px lines (28 in compact mode): editors 28/24 px high in 2 px of padding.
+@@ -384,15 +385,17 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
+     type HistoryStep = { before: JsonObject[]; label: string; cell?: string }
+     const [history, setHistory] = useState<HistoryStep[]>([])
+     const historyRef = useRef<HistoryStep[]>([])
+-    useEffect(() => { historyRef.current = history })
+-    // Undo and Escape both restore snapshots expressed in the old minor units.
+-    const [historyScale, setHistoryScale] = useState(currency?.scale)
+-    if (currency && currency.scale !== historyScale) {
+-        setHistoryScale(currency.scale)
+-        if (historyScale !== undefined) {
+-            setHistory([])
+-            setEditing(null)
+-        }
++    useLayoutEffect(() => {
++        historyRef.current = history
++        return () => { historyRef.current = [] }
++    }, [history])
++    // A selection invalidates old snapshots even before its unit resolves.
++    // Edits made during the lookup must also expire when conversion runs.
++    const [historyUnit, setHistoryUnit] = useState({ currencyId, scale: currency?.scale })
++    if (historyUnit.currencyId !== currencyId || historyUnit.scale !== currency?.scale) {
++        setHistoryUnit({ currencyId, scale: currency?.scale })
++        setHistory([])
++        setEditing(null)
+     }
+     const [wasDisabled, setWasDisabled] = useState(disabled)
+     if (disabled !== wasDisabled) {
+@@ -416,7 +419,13 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
+         onChange(step.before)
+         toast(`Отменено: ${step.label}`)
+     }
+-    const undoAction = { label: "Вернуть", onClick: () => undo() }
++    const undoAction = {
++        label: "Вернуть",
++        onClick: () => {
++            // A toast can outlive its change, or even the editor that created it.
++            if (historyRef.current.at(-1)?.before === rows) undo()
++        },
++    }
+     /** Writes a cell; on the entry line it first makes that line a real one. */
+     const updateCell = (index: number, column: string, value: JsonValue, display?: string) => {
+         if (index < rows.length) {
+@@ -674,7 +683,14 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
+         }))
+         return found
+     }
++    const pasteRevision = useRef(0)
++    useLayoutEffect(() => {
++        // Invalidate in-flight lookups on a new snapshot and on unmount.
++        const revision = pasteRevision.current
++        return () => { pasteRevision.current = revision + 1 }
++    }, [rows, currencyId, currency?.scale, disabled, readOnly])
+     const pasteLines = async (text: string, start: { line: number; column: number }) => {
++        const revision = pasteRevision.current
+         const grid = parseClipboardGrid(text)
+         if (!grid.length) return
+         const references = new Map<string, Map<string, { id: string; name: string }>>()
+@@ -683,6 +699,10 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
+             if (!column || column.type !== "reference" || !editableColumn(column)) continue
+             const texts = [...new Set(grid.map((cells) => cells[j]?.trim() ?? "").filter(Boolean))]
+             references.set(column.name, await resolveReferences(column, texts))
++            if (revision !== pasteRevision.current) {
++                toast.warning("Вставка отменена. Данные документа изменились. Повторите вставку.")
++                return
++            }
+         }
+         const resolve = (column: string, value: string) => references.get(column)?.get(value.toLowerCase()) ?? null
+         const result = pasteGrid(rows, start, grid, columns, editableColumn, (column, value) => convertCellText(column, value, resolve, currency?.scale ?? null),
+diff --git a/frontend/hooks/useDocumentCurrency.ts b/frontend/hooks/useDocumentCurrency.ts
+index 46e50131..e663a491 100644
+--- a/frontend/hooks/useDocumentCurrency.ts
++++ b/frontend/hooks/useDocumentCurrency.ts
+@@ -60,11 +60,9 @@ function useBaseCurrencyId(enabled: boolean) {
+ }
+ 
+ /**
+- * The currency of a document's money (1C "валюта документа"): the currency
+- * its header names (currencyId, else the first reference to a currency),
+- * else, when it names none, the system's base currency. Money is stored in
+- * minor units, so this only decides how amounts read and are typed. Null
+- * while it loads or when no currency can be read: forms then keep minor units.
++ * Returns the currency field (currencyId or the first currency reference),
++ * its resolved unit, loading status and retry action. An empty field uses
++ * the base currency. A null currency means the unit is still unknown.
+  */
+ export function useDocumentCurrency(fields: readonly MetadataField[] | undefined, values: JsonObject) {
+     const isCurrency = (field: MetadataField) => field.type === "reference" && field.referenceType === "currency"
+diff --git a/frontend/tests/money-currency-scale.spec.ts b/frontend/tests/money-currency-scale.spec.ts
+index 6f4680bf..df12ef63 100644
+--- a/frontend/tests/money-currency-scale.spec.ts
++++ b/frontend/tests/money-currency-scale.spec.ts
+@@ -10,6 +10,10 @@ const units = [
+ ].map(unit => ({ ...unit, name: unit.code, isoCode: unit.code, symbol: unit.code, isBase: unit.code === "RUB", version: 1, deletionMark: false }))
+ const desk = { id: ids.wallet, code: "K", name: "Главная касса", version: 1, deletionMark: false, ownerId: ids.user, currencyId: ids.merchant }
+ const rubDesk = { ...desk, id: ids.address, code: "R", name: "Рублёвая касса", currencyId: ids.network }
++const item = { id: ids.token, name: "Товар", code: "T", isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт" }
++const supplier = { id: ids.user, name: "Поставщик", code: "S", isFolder: false, version: 1, deletionMark: false,
++  type: "supplier", legalForm: "company", fullName: null, inn: null }
++const warehouse = { id: ids.wallet, name: "Склад", code: "W", version: 1, deletionMark: false, address: "" }
+ const currency = { name: "currencyId", label: "Валюта", type: "reference", referenceType: "currency", required: true }
+ const capabilities = {
+   list: true, read: true, create: true, update: true, delete: false, setDeletionMark: true,
+@@ -29,9 +33,17 @@ const receipt: EntityMetadataResponse = {
+ const goods: EntityMetadataResponse = {
+   key: "goods_receipt", name: "GoodsReceipt", type: "document", capabilities, routePrefix: "goods-receipt",
+   presentation: { singular: "Приходная накладная", plural: "Приходные накладные" },
+-  fields: [currency], tableParts: [{ name: "goods", label: "Товары", columns: [
++  fields: [
++    { name: "date", type: "datetime", label: "Дата" },
++    { name: "supplierId", type: "reference", referenceType: "counterparty", label: "Поставщик" },
++    { name: "warehouseId", type: "reference", referenceType: "warehouse", label: "Склад" },
++    currency,
++  ],
++  tableParts: [{ name: "goods", label: "Товары", columns: [
+     { name: "price", type: "money", label: "Цена" },
+     { name: "quantity", type: "number", label: "Количество", valueScale: 10000 },
++    { name: "amount", type: "money", label: "Сумма" },
++    { name: "itemId", type: "reference", referenceType: "item", label: "Номенклатура" },
+   ] }],
+ }
+ const closing: EntityMetadataResponse = {
+@@ -45,30 +57,36 @@ const amount = (page: Page) => field(page, "amount").locator("input")
+ const save = (page: Page) => page.getByRole("button", { name: "Записать", exact: true })
+ async function choose(page: Page, name: string, value: string) {
+   await field(page, name).getByRole("combobox").click()
+-  // Once a currency has been used the picker starts with recent values.
+-  if (name === "currencyId") await page.getByPlaceholder("Поиск…", { exact: true }).last().fill(value)
++  // Reference pickers may initially show only recent values.
++  if (name === "currencyId" || name === "cashDeskId") await page.getByPlaceholder("Поиск…", { exact: true }).last().fill(value)
+   await page.getByRole("option", { name: new RegExp(value) }).first().click()
+ }
+ 
+ interface SetupOptions {
+   resolve?: (route: Route) => Promise<void>
+   cellMode?: boolean
++  noBase?: boolean
++  postDelay?: Promise<void>
+ }
+ 
+-async function setup(page: Page, url = path + "new", { resolve, cellMode }: SetupOptions = {}) {
++async function setup(page: Page, url = path + "new", { resolve, cellMode, noBase, postDelay }: SetupOptions = {}) {
+   await installSession(page, admin)
+-  const writes: { amount?: string; currencyId?: string; goods?: { price: string; quantity: number | string }[] }[] = []
++  const writes: { amount?: string; currencyId?: string; goods?: { price: string; amount: string; quantity: number | string }[] }[] = []
+   const saved = { id: ids.outflow, version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "ПКО-1",
+     date: "2026-11-25T10:00:00Z", operation: "other", cashDeskId: desk.id, currencyId: ids.merchant, amount: "123" }
+   const invoice = { ...saved, number: "ПН-1", warehouseId: ids.wallet, supplierId: ids.user, currencyId: ids.network,
+     goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.token, quantity: 1, price: "12500", amount: "12500" }] }
++  const entries = { currency: units, cash_desk: [desk, rubDesk], item: [item], counterparty: [supplier], warehouse: [warehouse] }
+   const catalogs = [
++    { key: "item", name: "Item", routePrefix: "items", type: "catalog", presentation: { singular: "Товар", plural: "Товары" } },
++    { key: "counterparty", name: "Counterparty", routePrefix: "counterparties", type: "catalog", presentation: { singular: "Контрагент", plural: "Контрагенты" } },
++    { key: "warehouse", name: "Warehouse", routePrefix: "warehouses", type: "catalog", presentation: { singular: "Склад", plural: "Склады" } },
+     { key: "currency", name: "Currency", routePrefix: "currencies", type: "catalog", presentation: { singular: "Валюта", plural: "Валюты" } },
+     { key: "cash_desk", name: "CashDesk", routePrefix: "cash-desks", type: "catalog", presentation: { singular: "Касса", plural: "Кассы" } },
+-  ]
+-  await page.route("**/api/v1/**", route => {
++  ] as const
++  await page.route("**/api/v1/**", async route => {
+     const req = route.request()
+-    const { pathname } = new URL(req.url())
++    const { pathname, searchParams } = new URL(req.url())
+     if (cellMode && pathname === "/api/v1/me/preferences") {
+       return json(route, { ...commonAPIResponse(pathname, admin), interface: { tablePartCellMode: true } })
+     }
+@@ -86,15 +104,22 @@ async function setup(page: Page, url = path + "new", { resolve, cellMode }: Setu
+     }
+     for (const catalog of catalogs) {
+       const prefix = "/api/v1/catalog/" + catalog.routePrefix
+-      const items = catalog.key === "currency" ? units : [desk, rubDesk]
++      const baseQuery = catalog.key === "currency" && searchParams.get("filter")?.includes('"is_base"')
++      const items = noBase && baseQuery ? [] : entries[catalog.key]
+       if (pathname === prefix) return json(route, { items, hasMore: false, hasPrev: false, totalCount: items.length })
+       if (pathname.startsWith(prefix + "/")) return json(route, items.find(item => pathname.endsWith(item.id)))
+     }
+     if (pathname.startsWith("/api/v1/document/") && ["POST", "PUT"].includes(req.method())) {
+       const body = req.postData() ? req.postDataJSON() : {}
+       writes.push(body)
++      if (pathname === "/api/v1/document/cash-receipt") {
++        await postDelay
++        Object.assign(saved, body)
++      }
+       const original = pathname.includes("/goods-receipt") ? invoice : saved
+-      return json(route, { ...original, ...body }, req.method() === "POST" ? 201 : 200)
++      const response = { ...original, ...body }
++      if (body.goods) response.goods = body.goods.map((row: object, index: number) => ({ lineId: ids.address, lineNo: index + 1, ...row }))
++      return json(route, response, req.method() === "POST" ? 201 : 200)
+     }
+     if (pathname.endsWith("/goods-receipt/" + saved.id)) return json(route, invoice)
+     if (pathname.endsWith("/cash-receipt/" + saved.id)) return json(route, saved)
+@@ -111,8 +136,8 @@ async function chooseDate(page: Page) {
+   await page.keyboard.press("Escape")
+ }
+ 
+-async function openReceipt(page: Page) {
+-  const writes = await setup(page)
++async function openReceipt(page: Page, options?: SetupOptions) {
++  const writes = await setup(page, path + "new", options)
+   await chooseDate(page)
+   await choose(page, "operation", "Прочее поступление")
+   await expect(field(page, "amount")).toContainText("RUB")
+@@ -155,7 +180,8 @@ test("fractional yen must be re-entered", async ({ page }) => {
+ })
+ 
+ test("restoring a JPY draft preserves minor units", async ({ page }) => {
+-  await openReceipt(page)
++  const writes = await openReceipt(page)
++  await choose(page, "cashDeskId", desk.name)
+   await choose(page, "currencyId", "JPY")
+   await expect(field(page, "amount")).toContainText("JPY")
+   await amount(page).fill("321")
+@@ -164,25 +190,37 @@ test("restoring a JPY draft preserves minor units", async ({ page }) => {
+   await page.locator(`[data-tab-id="${path}new"]`).click()
+   await expect(field(page, "amount")).toContainText("JPY")
+   await expect(amount(page)).toHaveValue("321")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, amount: "321" }])
+ })
+ 
+ test("opening a stored receipt keeps its own currency", async ({ page }) => {
+-  await setup(page, path + ids.outflow)
++  const writes = await setup(page, path + ids.outflow)
+   await expect(field(page, "amount")).toContainText("JPY")
+   await expect(amount(page)).toHaveValue("123")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, amount: "123" }])
+ })
+ 
+ test("a goods receipt line keeps its unit price", async ({ page }) => {
+-  await setup(page, "/documents/goods-receipts/new")
++  const writes = await setup(page, "/documents/goods-receipts/new")
++  await chooseDate(page)
++  await choose(page, "supplierId", supplier.name)
++  await choose(page, "warehouseId", warehouse.name)
+   await expect(page.locator('[data-table-part="goods"]')).toContainText("RUB")
+   await page.getByRole("button", { name: "Добавить строку" }).click()
+   const price = field(page, "goods.0.price").locator("input")
++  await choose(page, "goods.0.itemId", item.name)
++  await field(page, "goods.0.quantity").locator("input").fill("2")
++  await field(page, "goods.0.amount").locator("input").fill("250")
+   await price.fill("125")
+   await price.blur()
+   await expect(price).toHaveValue("125,00")
+   await choose(page, "currencyId", "JPY")
+   await expect(page.locator('[data-table-part="goods"]')).toContainText("JPY")
+   await expect(price).toHaveValue("125")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "125", amount: "250" }] }])
+ })
+ 
+ const invoicePath = "/documents/goods-receipts/" + ids.outflow
+@@ -238,7 +276,7 @@ test("editing quantity before RUB resolves preserves the stored price", async ({
+   }
+   await expect(field(page, "goods.0.price").locator("input")).toHaveValue("125,00")
+   await save(page).click()
+-  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.network, goods: [{ price: "12500" }] }])
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.network, goods: [{ price: "12500", amount: "12500" }] }])
+   expect(Number(writes[0].goods?.[0].quantity)).toBe(2)
+ })
+ 
+@@ -259,7 +297,7 @@ test("undo cannot restore RUB rows after switching to JPY", async ({ page }) =>
+   await field(page, "goods.1.quantity").click()
+   await page.getByRole("button", { name: "Удалить строку", exact: true }).click()
+   await save(page).click()
+-  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "125" }] }])
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "125", amount: "125" }] }])
+ })
+ 
+ test("month closing saves without a resolved currency scale", async ({ page }) => {
+@@ -297,3 +335,148 @@ test("unavailable scale explains blocked save and post and can be retried", asyn
+   await save(page).click()
+   await expect.poll(() => writes).toMatchObject([{ currencyId: ids.token, amount: "123000" }])
+ })
++
++test("deleting the last line then choosing a pending currency invalidates every undo path", async ({ page }) => {
++  const jpy = Promise.withResolvers<void>()
++  let resolving = false
++  const writes = await setup(page, invoicePath, { cellMode: true, resolve: async route => {
++    if (route.request().postData()?.includes(ids.merchant)) {
++      resolving = true
++      await jpy.promise
++    }
++    await route.fallback()
++  } })
++  const grid = page.locator('[data-table-part="goods"] [data-cell-mode="true"]')
++  const undo = grid.getByRole("button", { name: /^Отменить(:|$)/ })
++  await expect(grid).toContainText("RUB")
++  await field(page, "goods.0.price").click()
++  await grid.getByRole("button", { name: "Удалить строку", exact: true }).click()
++  await expect(undo).toBeEnabled()
++  try {
++    await choose(page, "currencyId", "JPY")
++    await page.locator("[data-sonner-toast]").getByRole("button", { name: "Вернуть" }).click()
++    await expect.poll(() => resolving).toBe(true)
++    await expect(undo).toBeDisabled()
++    await grid.press("Control+z")
++    // Only the empty entry line remains.
++    await expect(field(page, "goods.1.price")).toHaveCount(0)
++    await expect(field(page, "goods.0.price")).toBeEmpty()
++  } finally {
++    jpy.resolve()
++  }
++  await expect(grid).toContainText("JPY")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [] }])
++})
++
++test("first save locks currency until the receipt moves to its saved tab", async ({ page }) => {
++  const post = Promise.withResolvers<void>()
++  const writes = await openReceipt(page, { postDelay: post.promise })
++  await choose(page, "cashDeskId", rubDesk.name)
++  await choose(page, "currencyId", "RUB")
++  await amount(page).fill("100")
++  try {
++    await save(page).click()
++    await expect.poll(() => writes).toMatchObject([{ currencyId: ids.network, amount: "10000" }])
++    await expect(field(page, "currencyId").getByRole("combobox")).toBeDisabled()
++  } finally {
++    post.resolve()
++  }
++  await expect(page).toHaveURL(new RegExp(path + ids.outflow + "$"))
++  await expect(amount(page)).toHaveValue("100,00")
++  await choose(page, "cashDeskId", desk.name)
++  await choose(page, "currencyId", "JPY")
++  await expect(amount(page)).toHaveValue("100")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([
++    { currencyId: ids.network, amount: "10000" },
++    { currencyId: ids.merchant, amount: "100", version: 1 },
++  ])
++})
++
++for (const change of ["currency", "rows"]) {
++  test(`paste cancels when ${change} change during item lookup`, async ({ page }) => {
++    const writes = await setup(page, invoicePath)
++    const lookup = Promise.withResolvers<void>()
++    let searching = false
++    await page.route(/\/api\/v1\/catalog\/items\?/, async route => {
++      if (new URL(route.request().url()).searchParams.get("search") === item.name) {
++        searching = true
++        await lookup.promise
++      }
++      await route.fallback()
++    })
++    await expect(field(page, "goods.0.price").locator("input")).toHaveValue("125,00")
++    try {
++      await field(page, "goods.1.price").evaluate((cell, name) => {
++        const data = new DataTransfer()
++        data.setData("text/plain", `250\t1\t250\t${name}`)
++        cell.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }))
++      }, item.name)
++      await expect.poll(() => searching).toBe(true)
++      if (change === "currency") {
++        await choose(page, "currencyId", "JPY")
++        await expect(field(page, "goods.0.amount").locator("input")).toHaveValue("125")
++      } else {
++        const price = field(page, "goods.0.price").locator("input")
++        await price.fill("130")
++        await price.blur()
++        await field(page, "goods.0.amount").locator("input").fill("130")
++      }
++    } finally {
++      lookup.resolve()
++    }
++    await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Вставка отменена" })).toBeVisible()
++    await save(page).click()
++    const minor = change === "currency" ? "125" : "13000"
++    await expect.poll(() => writes).toMatchObject([{
++      currencyId: change === "currency" ? ids.merchant : ids.network,
++      goods: [{ itemId: item.id, price: minor, amount: minor }],
++    }])
++  })
++}
++
++test("a new receipt can select JPY without a base currency", async ({ page }) => {
++  const writes = await setup(page, path + "new", { noBase: true })
++  await expect(field(page, "currencyId")).toContainText(currencyError)
++  await expect(amount(page)).toBeDisabled()
++  await chooseDate(page)
++  await choose(page, "operation", "Прочее поступление")
++  await choose(page, "cashDeskId", desk.name)
++  await choose(page, "currencyId", "JPY")
++  await expect(field(page, "amount")).toContainText("JPY")
++  await amount(page).fill("100")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, amount: "100" }])
++})
++
++test("replacing unavailable KWD with RUB keeps the original JPY scale", async ({ page }) => {
++  const writes = await setup(page, path + ids.outflow, { resolve: route =>
++    route.request().postData()?.includes(ids.token) ? json(route, []) : route.fallback() })
++  await expect(field(page, "amount")).toContainText("JPY")
++  await expect(amount(page)).toHaveValue("123")
++  await choose(page, "currencyId", "KWD")
++  await expect(field(page, "currencyId")).toContainText(currencyError)
++  await expect(amount(page)).toBeDisabled()
++  await choose(page, "currencyId", "RUB")
++  await expect(amount(page)).toHaveValue("123,00")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.network, amount: "12300" }])
++})
++
++test("a fractional line amount blocks JPY save until corrected", async ({ page }) => {
++  const writes = await setup(page, invoicePath)
++  const total = field(page, "goods.0.amount").locator("input")
++  await expect(total).toHaveValue("125,00")
++  await total.fill("125,50")
++  await total.blur()
++  await choose(page, "currencyId", "JPY")
++  await expect(total).toHaveValue("")
++  await expect(page.getByRole("alert").filter({ hasText: "Строка 1, Сумма" })).toContainText("Введите сумму в JPY")
++  await save(page).click()
++  await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Введите сумму в JPY" })).toBeVisible()
++  expect(writes).toHaveLength(0)
++  await total.fill("126")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "125", amount: "126" }] }])
++})

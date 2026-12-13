@@ -1,0 +1,23 @@
+Изменённых строк с операторами: 307, без покрытия: 36
+Профили: cover-unit-r5.out, cover-int-r5.out
+
+configurations/trade/content/seed.go  e.Seed  не покрыто 2 из 10 изменённых строк: 73-74
+configurations/trade/domain/catalogs/bank_account/model.go  BankAccount.Validate  не покрыто 4 из 13 изменённых строк: 42-43,45-46
+configurations/trade/domain/catalogs/cash_desk/model.go  CashDesk.Validate  не покрыто 4 из 7 изменённых строк: 36-37,39-40
+configurations/trade/domain/documents/bank_payment/model.go  BankPayment.CanPost  не покрыто 2 из 4 изменённых строк: 57-58
+configurations/trade/domain/documents/bank_payment/model.go  BankPayment.Validate  не покрыто 2 из 4 изменённых строк: 50-51
+configurations/trade/domain/documents/bank_receipt/model.go  BankReceipt.CanPost  не покрыто 2 из 4 изменённых строк: 57-58
+configurations/trade/domain/documents/bank_receipt/model.go  BankReceipt.GetRLSDimensions  не покрыто 2 из 2 изменённых строк: 35-36
+configurations/trade/domain/documents/bank_receipt/model.go  BankReceipt.Validate  не покрыто 2 из 4 изменённых строк: 50-51
+configurations/trade/domain/documents/cash_payment/model.go  CashPayment.CanPost  не покрыто 2 из 4 изменённых строк: 57-58
+configurations/trade/domain/documents/cash_payment/model.go  CashPayment.GetRLSDimensions  не покрыто 2 из 2 изменённых строк: 35-36
+configurations/trade/domain/documents/cash_payment/model.go  CashPayment.Validate  не покрыто 2 из 4 изменённых строк: 50-51
+configurations/trade/domain/documents/cash_receipt/model.go  CashReceipt.CanPost  не покрыто 2 из 4 изменённых строк: 57-58
+configurations/trade/domain/documents/cash_receipt/model.go  CashReceipt.Validate  не покрыто 2 из 4 изменённых строк: 50-51
+configurations/trade/domain/payments/payments.go  BeforeUpdate  не покрыто 2 из 10 изменённых строк: 42-43
+configurations/trade/domain/payments/payments.go  Check  не покрыто 2 из 24 изменённых строк: 129-130
+configurations/trade/infrastructure/storage/postgres/payments_repo/accounts.go  r.ActiveAccount  не покрыто 2 из 13 изменённых строк: 34-35
+
+Нет в профилях покрытия (пакет не тестировался):
+  configurations/trade/domain/registers/bank_funds/movement.go
+  configurations/trade/domain/registers/cash_funds/movement.go

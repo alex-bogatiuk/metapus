@@ -1,0 +1,719 @@
+diff --git a/configurations/trade/content/money.go b/configurations/trade/content/money.go
+index 80a7e26a..2f20bf65 100644
+--- a/configurations/trade/content/money.go
++++ b/configurations/trade/content/money.go
+@@ -34,7 +34,10 @@ func registerMoney(reg *registry.Registry) {
+ 		{Value: payments.Other, Label: "Прочее списание"},
+ 	})
+ 	reg.RegisterAccumulation(cash_funds.Register)
+-	reg.RegisterCatalog(registry.Catalog[cash_desk.CashDesk](registry.Presentation{Singular: "Касса", Plural: "Кассы", NewLabel: "Новая касса", Genitive: "кассу"}).Service(cashDeskService))
++	reg.RegisterCatalog(registry.Catalog[cash_desk.CashDesk](registry.Presentation{Singular: "Касса", Plural: "Кассы", NewLabel: "Новая касса", Genitive: "кассу"}).
++		Configure(func(s *domain.CatalogService[*cash_desk.CashDesk]) {
++			s.Hooks().OnBeforeUpdate(payments.BeforeUpdate(s.GetByID))
++		}))
+ 	reg.RegisterDocument(paymentDocument[cash_receipt.CashReceipt](registry.Presentation{
+ 		Singular: "Приходный кассовый ордер", Plural: "Приходные кассовые ордера", NewLabel: "Новый приходный кассовый ордер", Genitive: "приходный кассовый ордер",
+ 	}, "cash_desk_id"))
+@@ -51,14 +54,6 @@ func registerMoney(reg *registry.Registry) {
+ 	}, "bank_account_id"))
+ }
+ 
+-func cashDeskService(deps v1.CatalogDeps) *domain.CatalogService[*cash_desk.CashDesk] {
+-	def := cash_desk.Definition
+-	repo := catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[cash_desk.CashDesk](), func() *cash_desk.CashDesk { return new(cash_desk.CashDesk) })
+-	s := domain.NewCatalogService(domain.CatalogServiceConfig[*cash_desk.CashDesk]{Definition: &def, Repo: repo, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine})
+-	s.Hooks().OnBeforeUpdate(payments.BeforeUpdate(repo.GetByID))
+-	return s
+-}
+-
+ func bankAccountService(deps v1.CatalogDeps) *domain.CatalogService[*bank_account.BankAccount] {
+ 	def := bank_account.Definition
+ 	repo := payments_repo.BankAccounts{BaseCatalogRepo: catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[bank_account.BankAccount](), func() *bank_account.BankAccount { return new(bank_account.BankAccount) })}
+diff --git a/configurations/trade/content/payments_integration_test.go b/configurations/trade/content/payments_integration_test.go
+index dc53cc6c..c89d65a0 100644
+--- a/configurations/trade/content/payments_integration_test.go
++++ b/configurations/trade/content/payments_integration_test.go
+@@ -662,6 +662,14 @@ func TestMoneyAccountsBelongToAnOrganization(t *testing.T) {
+ 		out = m.call(t, "POST", route, b, 400)
+ 		require.Equal(t, "accountNumber", out["details"].(map[string]any)["field"])
+ 		b["accountNumber"] = "40702810"
++		t.Run("invalid_bic", func(t *testing.T) {
++			for _, bic := range []string{"AB-1", "123456789012"} {
++				bad := maps.Clone(b)
++				bad["bic"] = bic
++				out := m.call(t, "POST", route, bad, 400)
++				require.Equal(t, "bic", out["details"].(map[string]any)["field"])
++			}
++		})
+ 		conflict(m.call(t, "POST", route, b, 409), "accountNumber")
+ 		m.importAccount(t, path, "DUP", "RUB", "40702810", "CONFLICT")
+ 		mark := path + "/" + created["id"].(string) + "/deletion-mark"
+@@ -763,15 +771,26 @@ func TestMoneyAccountsDeletionPlan(t *testing.T) {
+ 	meta := v1.BuildReadRegistry(m.reg)
+ 	ctx := readaccess.WithService(m.ctx, postgres.NewAuthorizedReadService(meta, nil))
+ 	repo := postgres.NewMarkedObjectsRepo(meta, postgres.NewEventLogRepo())
+-	for _, state := range []string{"unused", "draft", "posted", "unposted"} {
++	for _, state := range []string{"unused", "draft", "posted", "unposted", "balance_only"} {
+ 		t.Run(state, func(t *testing.T) {
+ 			key := m.account(t, false, m.organization, m.currency)
+ 			if state != "unused" {
+ 				b := m.body("cash-receipt", "other", 100)
+ 				b["cashDeskId"] = key
+ 				path := m.save(t, "cash-receipt", b, state != "draft")
+-				if state == "unposted" {
++				if state == "unposted" || state == "balance_only" {
+ 					m.call(t, "POST", path+"/unpost", nil, 200)
++					if state == "balance_only" {
++						b["version"] = m.call(t, "GET", path, nil, 200)["version"]
++						b["cashDeskId"] = m.cash
++						m.call(t, "PUT", path, b, 200)
++						var refs int
++						require.NoError(t, m.db.Pool.QueryRow(ctx, `SELECT
++							(SELECT count(*) FROM doc_cash_receipts WHERE cash_desk_id=$1) +
++							(SELECT count(*) FROM doc_cash_payments WHERE cash_desk_id=$1) +
++							(SELECT count(*) FROM reg_cash_funds_movements WHERE cash_desk_id=$1)`, key).Scan(&refs))
++						require.Zero(t, refs)
++					}
+ 					var amount int
+ 					require.NoError(t, m.db.Pool.QueryRow(ctx, "SELECT amount FROM reg_cash_funds_balances WHERE cash_desk_id=$1", key).Scan(&amount))
+ 					require.Zero(t, amount)
+@@ -795,6 +814,10 @@ func TestMoneyAccountsDeletionPlan(t *testing.T) {
+ 				require.Equal(t, domain.DeletionBlocked, item.Status)
+ 				require.NotEmpty(t, item.Reason)
+ 				require.NotNil(t, item.BlockedBy)
++				if state == "balance_only" {
++					require.Equal(t, 1, item.RefCount)
++					require.Equal(t, "reg_cash_funds_balances.cash_desk_id", item.BlockedBy.SourceField)
++				}
+ 			}
+ 			result, err := repo.DeleteMarked(ctx, refs)
+ 			require.NoError(t, err)
+diff --git a/configurations/trade/domain/documents/bank_payment/model.go b/configurations/trade/domain/documents/bank_payment/model.go
+index d77ec765..ad21ba77 100644
+--- a/configurations/trade/domain/documents/bank_payment/model.go
++++ b/configurations/trade/domain/documents/bank_payment/model.go
+@@ -41,7 +41,7 @@ func (d *BankPayment) Payment() payments.Header {
+ 	return payments.Header{
+ 		AccountID: d.BankAccountID, Bank: true, Receipt: false, Operation: string(d.Operation),
+ 		OrganizationID: d.OrganizationID, CurrencyID: d.CurrencyID, CounterpartyID: d.CounterpartyID, ContractID: d.ContractID,
+-		Amount: d.Amount, Date: d.Date,
++		Amount: d.Amount,
+ 	}
+ }
+ 
+diff --git a/configurations/trade/domain/documents/bank_receipt/model.go b/configurations/trade/domain/documents/bank_receipt/model.go
+index 23d17a29..f2c8861a 100644
+--- a/configurations/trade/domain/documents/bank_receipt/model.go
++++ b/configurations/trade/domain/documents/bank_receipt/model.go
+@@ -41,7 +41,7 @@ func (d *BankReceipt) Payment() payments.Header {
+ 	return payments.Header{
+ 		AccountID: d.BankAccountID, Bank: true, Receipt: true, Operation: string(d.Operation),
+ 		OrganizationID: d.OrganizationID, CurrencyID: d.CurrencyID, CounterpartyID: d.CounterpartyID, ContractID: d.ContractID,
+-		Amount: d.Amount, Date: d.Date,
++		Amount: d.Amount,
+ 	}
+ }
+ 
+diff --git a/configurations/trade/domain/documents/cash_payment/model.go b/configurations/trade/domain/documents/cash_payment/model.go
+index 8a838137..2d228913 100644
+--- a/configurations/trade/domain/documents/cash_payment/model.go
++++ b/configurations/trade/domain/documents/cash_payment/model.go
+@@ -41,7 +41,7 @@ func (d *CashPayment) Payment() payments.Header {
+ 	return payments.Header{
+ 		AccountID: d.CashDeskID, Bank: false, Receipt: false, Operation: string(d.Operation),
+ 		OrganizationID: d.OrganizationID, CurrencyID: d.CurrencyID, CounterpartyID: d.CounterpartyID, ContractID: d.ContractID,
+-		Amount: d.Amount, Date: d.Date,
++		Amount: d.Amount,
+ 	}
+ }
+ 
+diff --git a/configurations/trade/domain/documents/cash_receipt/model.go b/configurations/trade/domain/documents/cash_receipt/model.go
+index 7c9c2474..3bb42b03 100644
+--- a/configurations/trade/domain/documents/cash_receipt/model.go
++++ b/configurations/trade/domain/documents/cash_receipt/model.go
+@@ -41,7 +41,7 @@ func (d *CashReceipt) Payment() payments.Header {
+ 	return payments.Header{
+ 		AccountID: d.CashDeskID, Bank: false, Receipt: true, Operation: string(d.Operation),
+ 		OrganizationID: d.OrganizationID, CurrencyID: d.CurrencyID, CounterpartyID: d.CounterpartyID, ContractID: d.ContractID,
+-		Amount: d.Amount, Date: d.Date,
++		Amount: d.Amount,
+ 	}
+ }
+ 
+diff --git a/configurations/trade/domain/payments/movements.go b/configurations/trade/domain/payments/movements.go
+index 9c17c18d..43fa65b0 100644
+--- a/configurations/trade/domain/payments/movements.go
++++ b/configurations/trade/domain/payments/movements.go
+@@ -5,7 +5,6 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/cash_funds"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+-	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
+ )
+ 
+@@ -13,17 +12,16 @@ func (h Header) RegisterMovements(out *accumulation.Movements) error {
+ 	if err := h.Validate(); err != nil {
+ 		return err
+ 	}
+-	base := entity.MovementBase{Period: h.Date}
+ 	org := *h.OrganizationID
+ 	if h.Bank {
+-		m := bank_funds.Movement{MovementBase: base, OrganizationID: org, BankAccountID: h.AccountID, CurrencyID: h.CurrencyID, Amount: h.Amount}
++		m := bank_funds.Movement{OrganizationID: org, BankAccountID: h.AccountID, CurrencyID: h.CurrencyID, Amount: h.Amount}
+ 		if h.Receipt {
+ 			bank_funds.Register.Receipt(out, m)
+ 		} else {
+ 			bank_funds.Register.Expense(out, m)
+ 		}
+ 	} else {
+-		m := cash_funds.Movement{MovementBase: base, OrganizationID: org, CashDeskID: h.AccountID, CurrencyID: h.CurrencyID, Amount: h.Amount}
++		m := cash_funds.Movement{OrganizationID: org, CashDeskID: h.AccountID, CurrencyID: h.CurrencyID, Amount: h.Amount}
+ 		if h.Receipt {
+ 			cash_funds.Register.Receipt(out, m)
+ 		} else {
+@@ -35,14 +33,14 @@ func (h Header) RegisterMovements(out *accumulation.Movements) error {
+ 	contract := customer_settlements.ContractOf(h.ContractID)
+ 	switch h.Operation {
+ 	case CustomerPayment, CustomerRefund:
+-		m := customer_settlements.Movement{MovementBase: base, OrganizationID: org, CounterpartyID: *h.CounterpartyID, ContractID: contract, CurrencyID: h.CurrencyID, Amount: h.Amount}
++		m := customer_settlements.Movement{OrganizationID: org, CounterpartyID: *h.CounterpartyID, ContractID: contract, CurrencyID: h.CurrencyID, Amount: h.Amount}
+ 		if h.Operation == CustomerPayment {
+ 			customer_settlements.Register.Expense(out, m)
+ 		} else {
+ 			customer_settlements.Register.Receipt(out, m)
+ 		}
+ 	case SupplierPayment, SupplierRefund:
+-		m := supplier_settlements.Movement{MovementBase: base, OrganizationID: org, CounterpartyID: *h.CounterpartyID, ContractID: contract, CurrencyID: h.CurrencyID, Amount: h.Amount}
++		m := supplier_settlements.Movement{OrganizationID: org, CounterpartyID: *h.CounterpartyID, ContractID: contract, CurrencyID: h.CurrencyID, Amount: h.Amount}
+ 		if h.Operation == SupplierPayment {
+ 			supplier_settlements.Register.Expense(out, m)
+ 		} else {
+diff --git a/configurations/trade/domain/payments/payments.go b/configurations/trade/domain/payments/payments.go
+index 9ea703dd..e95dc6cc 100644
+--- a/configurations/trade/domain/payments/payments.go
++++ b/configurations/trade/domain/payments/payments.go
+@@ -3,7 +3,6 @@ package payments
+ 
+ import (
+ 	"context"
+-	"time"
+ 
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+@@ -61,7 +60,6 @@ type Header struct {
+ 	Bank, Receipt                              bool
+ 	Operation                                  string
+ 	Amount                                     types.MinorUnits
+-	Date                                       time.Time
+ }
+ 
+ func (h Header) Parties() settlement_parties.Parties {
+diff --git a/configurations/trade/domain/payments/payments_test.go b/configurations/trade/domain/payments/payments_test.go
+index 240f81cd..31b9cdd7 100644
+--- a/configurations/trade/domain/payments/payments_test.go
++++ b/configurations/trade/domain/payments/payments_test.go
+@@ -29,9 +29,11 @@ type document interface {
+ 	Validate(context.Context) error
+ }
+ 
++var documentDate = time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
++
+ func model(h payments.Header) document {
+ 	base := entity.NewDocument()
+-	base.Date = h.Date
++	base.Date = documentDate
+ 	receipt, payment := payments.ReceiptOperation(h.Operation), payments.PaymentOperation(h.Operation)
+ 	switch {
+ 	case h.Bank && h.Receipt:
+@@ -50,7 +52,7 @@ func header(bank, receipt bool) payments.Header {
+ 	if receipt {
+ 		op = payments.CustomerPayment
+ 	}
+-	return payments.Header{Bank: bank, Receipt: receipt, AccountID: id.New(), CurrencyID: id.New(), OrganizationID: new(id.New()), CounterpartyID: new(id.New()), ContractID: new(id.New()), Date: time.Now(), Amount: 123, Operation: op}
++	return payments.Header{Bank: bank, Receipt: receipt, AccountID: id.New(), CurrencyID: id.New(), OrganizationID: new(id.New()), CounterpartyID: new(id.New()), ContractID: new(id.New()), Amount: 123, Operation: op}
+ }
+ 
+ type countingReader struct {
+@@ -156,7 +158,7 @@ func TestPaymentMovements(t *testing.T) {
+ 						require.Equal(t, want, rows)
+ 					}
+ 				}
+-				b := entity.MovementBase{RecorderID: d.GetID(), RecorderType: d.GetDocumentType(), RecorderVersion: 1, Period: h.Date, RecordType: entity.RecordTypeExpense}
++				b := entity.MovementBase{RecorderID: d.GetID(), RecorderType: d.GetDocumentType(), RecorderVersion: 1, Period: documentDate, RecordType: entity.RecordTypeExpense}
+ 				if tt.receipt {
+ 					b.RecordType = entity.RecordTypeReceipt
+ 				}
+diff --git a/frontend/components/shared/auto-form.tsx b/frontend/components/shared/auto-form.tsx
+index 066f13c0..fe5ce770 100644
+--- a/frontend/components/shared/auto-form.tsx
++++ b/frontend/components/shared/auto-form.tsx
+@@ -440,7 +440,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+     const { state: formState, edit: editDraft, startRead, finishRead, startSave, finishSave, current: currentDraft } = useAutoFormDraft(tabId, restoreDraft)
+     const formData = formState.draft
+     // The document's currency: its money reads and is typed in major units.
+-    const currency = useDocumentCurrency(meta?.fields, formData)
++    const { currency, field: currencyField, loading: currencyLoading, retry: retryCurrency } = useDocumentCurrency(meta?.fields, formData)
+     const generation = getSessionGeneration()
+     const [confirmReload, setConfirmReload] = useState(false)
+     const [loading, setLoading] = useState(!hasCachedContent)
+@@ -575,15 +575,20 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+ 
+     const [previousScale, setPreviousScale] = useTabState(pendingMoneyScale, null)
+     const scale = currency?.scale
+-    const currencyField = meta?.fields.find(f => f.name === "currencyId" && f.referenceType === "currency")
+-        ?? meta?.fields.find(f => f.type === "reference" && f.referenceType === "currency")
++    const headerMoney = React.useMemo(() => meta?.fields.filter(field =>
++        editableMoney(field) && (!formRequestFields || formRequestFields.has(field.name))) ?? [], [meta, formRequestFields])
++    const lineMoney = React.useMemo(() => (meta?.tableParts ?? []).map(part => ({
++        part, columns: part.columns.filter(col => editableMoney(col) && isEditableColumn(col, tablePartFields[part.name] ?? null, formReadOnly)),
++        rows: z.array(jsonObjectSchema).parse(formData[part.name] ?? []),
++    })), [meta, formData, formReadOnly, tablePartFields])
++    const needsScale = isDocument && currencyField && (headerMoney.length > 0 || lineMoney.some(({ columns }) => columns.length > 0))
++    const awaitingScale = !!needsScale && scale === undefined
+     const handleFieldChange = useCallback((name: string, value: JsonValue) => {
+-        if (isDocument && currencyField && name === currencyField.name && formData[name] !== value) {
+-            // Keep the original unit across rapid selections and tab switches.
+-            setPreviousScale(previous => previous ?? scale ?? null)
+-        } else if (isDocument && currencyField && scale === undefined && (meta?.fields.some(f => f.name === name && f.type === "money")
+-            || meta?.tableParts?.some(part => part.name === name && part.columns.some(c => c.type === "money")))) {
+-            setPreviousScale(previous => previous ?? 0)
++        if (needsScale && name === currencyField.name && formData[name] !== value && scale !== undefined) {
++            const hasMoney = (row: JsonObject, fields: MetadataField[]) =>
++                fields.some(field => row[field.name] != null && row[field.name] !== "")
++            const convert = hasMoney(formData, headerMoney) || lineMoney.some(({ rows, columns }) => rows.some(row => hasMoney(row, columns)))
++            setPreviousScale(convert ? scale : null)
+         }
+         const next = editDraft(name, value)
+         // Calculated header fields follow their inputs as the user types; the
+@@ -594,18 +599,19 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+         for (const field of fields) {
+             if (field.calc && computed[field.name] !== next.draft[field.name]) editDraft(field.name, computed[field.name])
+         }
+-    }, [editDraft, meta, isDocument, currencyField, formData, scale, setPreviousScale])
++    }, [editDraft, meta, needsScale, headerMoney, lineMoney, currencyField, formData, scale, setPreviousScale])
+ 
+-    const headerMoney = React.useMemo(() => meta?.fields.filter(field =>
+-        editableMoney(field) && (!formRequestFields || formRequestFields.has(field.name))) ?? [], [meta, formRequestFields])
+-    const lineMoney = React.useMemo(() => (meta?.tableParts ?? []).map(part => ({
+-        part, columns: part.columns.filter(col => editableMoney(col) && isEditableColumn(col, tablePartFields[part.name] ?? null, formReadOnly)),
+-        rows: z.array(jsonObjectSchema).parse(formData[part.name] ?? []),
+-    })), [meta, formData, formReadOnly, tablePartFields])
+     useLayoutEffect(() => {
+-        if (previousScale === null || scale === undefined || !meta) return
++        if (previousScale === null) return
++        // receiveRead shares the snapshot with the draft only when it replaces it.
++        // Equal minor units after a user edit can still mean different amounts.
++        if (formData === formState.serverSnapshot) {
++            setPreviousScale(null)
++            return
++        }
++        if (scale === undefined || !meta) return
+         setPreviousScale(null)
+-        if (!formState.dirty || formReadOnly || scale === previousScale) return
++        if (formReadOnly || scale === previousScale) return
+         const update = (row: JsonObject, fields: MetadataField[]) => {
+             const changes: JsonObject = {}
+             for (const { name } of fields) {
+@@ -626,7 +632,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+             })
+             if (changed) handleFieldChange(part.name, next)
+         }
+-    }, [previousScale, scale, setPreviousScale, meta, formState.dirty, formReadOnly, formData, headerMoney, lineMoney, handleFieldChange])
++    }, [previousScale, scale, setPreviousScale, meta, formState.serverSnapshot, formReadOnly, formData, headerMoney, lineMoney, handleFieldChange])
+ 
+     const moneyError = currency && isDocument ? `Введите сумму в ${currency.code}` : null
+     const invalidHeader = headerMoney.filter(field => formData[field.name] === "").map(field => field.name)
+@@ -639,7 +645,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+             }
+         }
+     }, [lineMoney])
+-    const moneyBlocked = previousScale !== null || (!!moneyError && (invalidHeader.length > 0 || !!invalidLine))
++    const currencyError = awaitingScale && !currencyLoading ? "Не удалось загрузить точность валюты" : null
++    const moneyBlocked = currencyError ?? (awaitingScale || previousScale !== null
++        ? "Дождитесь загрузки валюты"
++        : invalidHeader.length || invalidLine ? moneyError : null)
+ 
+     // Background refresh observes the server without replacing a dirty draft.
+     const refetchDoc = useCallback(async (discard = false) => {
+@@ -669,7 +678,11 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+     const actionAvailability = actionAvailabilityResult.success ? actionAvailabilityResult.data : undefined
+ 
+     const handleSave = async (andClose: boolean = false) => {
+-        if (formReadOnly || !meta || saving || moneyBlocked) return
++        if (formReadOnly || !meta || saving) return
++        if (moneyBlocked) {
++            toast.error(moneyBlocked)
++            return
++        }
+         const ticket = startSave()
+         const snapshot = currentDraft()
+         setSaving(true)
+@@ -721,7 +734,11 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+ 
+     // ── Document-mode: write current form state + post ───────────────────
+     const postCurrentDocument = async (closeAfter: boolean) => {
+-        if (!isDocument || isNew || !meta || moneyBlocked) return
++        if (!isDocument || isNew || !meta) return
++        if (moneyBlocked) {
++            toast.error(moneyBlocked)
++            return
++        }
+         if (!canPost) {
+             toast.error("Проведение этого документа недоступно")
+             return
+@@ -952,6 +969,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+         }
+         const writeOnlyModified = Object.prototype.hasOwnProperty.call(formData, field.name)
+         const writeOnlyConfigured = formData[`${field.name}Configured`] === true
++        const locked = awaitingScale && (field.type === "money" || field.name === currencyField?.name)
+         const fieldReadOnly = formReadOnly || forceReadOnly
+         const wide = isWideField(field)
+         return (
+@@ -965,12 +983,12 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+                         value: formData[field.name],
+                         values: formData,
+                         onChange: (value) => handleFieldChange(field.name, value),
+-                        readOnly: fieldReadOnly || !!field.readOnly,
++                        readOnly: fieldReadOnly || locked || !!field.readOnly,
+                     }) ?? fieldToInput(
+                         field,
+                         formData[field.name],
+                         handleFieldChange,
+-                        false,
++                        locked,
+                         fieldReadOnly,
+                         field.name === firstEditable,
+                         writeOnlyConfigured,
+@@ -978,6 +996,12 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+                         field.name === "code" ? codePlaceholder(meta?.code) : undefined,
+                     )}
+                 </div>
++                {currencyError && field.name === currencyField?.name && (
++                    <div className="flex items-center gap-2">
++                        <p role="alert" className="text-xs text-destructive">{currencyError}</p>
++                        <Button type="button" variant="link" size="sm" onClick={retryCurrency}>Повторить</Button>
++                    </div>
++                )}
+                 {moneyError && invalidHeader.includes(field.name) && <p role="alert" className="text-xs text-destructive">{moneyError}</p>}
+                 {field.writeOnly && (
+                     <div className="mt-1 flex items-center justify-between gap-3">
+@@ -1015,7 +1039,9 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
+                 <p role="alert" className="text-xs text-destructive">Строка {invalidLine.index + 1}, {invalidLine.col.label ?? invalidLine.col.name}. {moneyError}</p>
+             )}
+             <TablePartEditor
+-                part={tp}
++                part={awaitingScale ? {
++                    ...tp, columns: tp.columns.map(col => col.type === "money" ? { ...col, readOnly: true } : col),
++                } : tp}
+                 rows={lineMoney.find(entry => entry.part.name === tp.name)?.rows ?? []}
+                 writable={tablePartFields[tp.name] ?? null}
+                 readOnly={formReadOnly}
+diff --git a/frontend/components/shared/table-part-editor.tsx b/frontend/components/shared/table-part-editor.tsx
+index ff5ba7a3..fbd1de7a 100644
+--- a/frontend/components/shared/table-part-editor.tsx
++++ b/frontend/components/shared/table-part-editor.tsx
+@@ -385,6 +385,15 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
+     const [history, setHistory] = useState<HistoryStep[]>([])
+     const historyRef = useRef<HistoryStep[]>([])
+     useEffect(() => { historyRef.current = history })
++    // Undo and Escape both restore snapshots expressed in the old minor units.
++    const [historyScale, setHistoryScale] = useState(currency?.scale)
++    if (currency && currency.scale !== historyScale) {
++        setHistoryScale(currency.scale)
++        if (historyScale !== undefined) {
++            setHistory([])
++            setEditing(null)
++        }
++    }
+     const [wasDisabled, setWasDisabled] = useState(disabled)
+     if (disabled !== wasDisabled) {
+         setWasDisabled(disabled)
+diff --git a/frontend/hooks/useDocumentCurrency.ts b/frontend/hooks/useDocumentCurrency.ts
+index 455af4e2..46e50131 100644
+--- a/frontend/hooks/useDocumentCurrency.ts
++++ b/frontend/hooks/useDocumentCurrency.ts
+@@ -2,6 +2,7 @@
+ 
+ import { useEffect, useState } from "react"
+ import { apiFetch } from "@/lib/api"
++import { invalidateResolveCache } from "@/lib/ref-resolver"
+ import { getSessionGeneration } from "@/lib/auth-scope"
+ import { withReferenceListParams } from "@/lib/reference-utils"
+ import type { JsonObject } from "@/lib/json-value"
+@@ -39,7 +40,7 @@ function loadBaseCurrency(): Promise<string | null> {
+     return baseRequest
+ }
+ 
+-function useBaseCurrencyId(enabled: boolean): string | undefined {
++function useBaseCurrencyId(enabled: boolean) {
+     const cached = baseCurrency?.generation === getSessionGeneration() ? baseCurrency.id : undefined
+     const [loaded, setLoaded] = useState<string | null | undefined>(cached)
+     useEffect(() => {
+@@ -48,7 +49,14 @@ function useBaseCurrencyId(enabled: boolean): string | undefined {
+         void loadBaseCurrency().then((id) => { if (!cancelled) setLoaded(id) })
+         return () => { cancelled = true }
+     }, [enabled, loaded])
+-    return enabled ? loaded ?? undefined : undefined
++    return {
++        id: enabled ? loaded ?? undefined : undefined,
++        loading: enabled && loaded === undefined,
++        retry: () => {
++            baseCurrency = null
++            setLoaded(undefined)
++        },
++    }
+ }
+ 
+ /**
+@@ -58,12 +66,22 @@ function useBaseCurrencyId(enabled: boolean): string | undefined {
+  * minor units, so this only decides how amounts read and are typed. Null
+  * while it loads or when no currency can be read: forms then keep minor units.
+  */
+-export function useDocumentCurrency(fields: readonly MetadataField[] | undefined, values: JsonObject): DocumentCurrency | null {
++export function useDocumentCurrency(fields: readonly MetadataField[] | undefined, values: JsonObject) {
+     const isCurrency = (field: MetadataField) => field.type === "reference" && field.referenceType === "currency"
+     const field = fields?.find((f) => f.name === "currencyId" && isCurrency(f)) ?? fields?.find(isCurrency)
+     const own = field ? values[field.name] : undefined
+     const ownId = typeof own === "string" && own ? own : undefined
+-    const baseId = useBaseCurrencyId(!ownId)
+-    const { decimalPlaces, symbol } = useCurrencyScale(ownId ?? baseId)
+-    return decimalPlaces === null ? null : { scale: decimalPlaces, code: symbol }
++    const base = useBaseCurrencyId(!ownId)
++    const id = ownId ?? base.id
++    const unit = useCurrencyScale(id)
++    return {
++        field,
++        currency: unit.decimalPlaces === null ? null : { scale: unit.decimalPlaces, code: unit.symbol },
++        loading: base.loading || unit.loading,
++        retry: () => {
++            if (!id) return base.retry()
++            invalidateResolveCache("Currency", id)
++            unit.retry()
++        },
++    }
+ }
+diff --git a/frontend/tests/money-currency-scale.spec.ts b/frontend/tests/money-currency-scale.spec.ts
+index fec793b9..6f4680bf 100644
+--- a/frontend/tests/money-currency-scale.spec.ts
++++ b/frontend/tests/money-currency-scale.spec.ts
+@@ -1,4 +1,4 @@
+-import { expect, test, type Page } from "@playwright/test"
++import { expect, test, type Page, type Route } from "@playwright/test"
+ import type { EntityMetadataResponse } from "@/types/generated/http-contracts"
+ import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
+ 
+@@ -17,7 +17,7 @@ const capabilities = {
+   exportList: false, printForms: false, relatedDocuments: false, movements: false,
+ }
+ const receipt: EntityMetadataResponse = {
+-  key: "cash_receipt", name: "CashReceipt", type: "document", capabilities, routePrefix: "cash-receipt",
++  key: "cash_receipt", name: "CashReceipt", type: "document", capabilities: { ...capabilities, post: true }, routePrefix: "cash-receipt",
+   presentation: { singular: "Приходный кассовый ордер", plural: "Приходные кассовые ордера" },
+   fields: [
+     { name: "date", type: "datetime", label: "Дата" },
+@@ -29,7 +29,15 @@ const receipt: EntityMetadataResponse = {
+ const goods: EntityMetadataResponse = {
+   key: "goods_receipt", name: "GoodsReceipt", type: "document", capabilities, routePrefix: "goods-receipt",
+   presentation: { singular: "Приходная накладная", plural: "Приходные накладные" },
+-  fields: [currency], tableParts: [{ name: "goods", label: "Товары", columns: [{ name: "price", type: "money", label: "Цена" }] }],
++  fields: [currency], tableParts: [{ name: "goods", label: "Товары", columns: [
++    { name: "price", type: "money", label: "Цена" },
++    { name: "quantity", type: "number", label: "Количество", valueScale: 10000 },
++  ] }],
++}
++const closing: EntityMetadataResponse = {
++  key: "month_closing", name: "MonthClosing", type: "document", capabilities, routePrefix: "month-closing",
++  presentation: { singular: "Закрытие месяца", plural: "Закрытия месяца" },
++  fields: [{ name: "date", type: "datetime", label: "Дата" }, currency],
+ }
+ const path = "/documents/cash-receipts/"
+ const field = (page: Page, name: string) => page.locator(`[data-field="${name}"]`)
+@@ -42,11 +50,18 @@ async function choose(page: Page, name: string, value: string) {
+   await page.getByRole("option", { name: new RegExp(value) }).first().click()
+ }
+ 
+-async function setup(page: Page, url = path + "new") {
++interface SetupOptions {
++  resolve?: (route: Route) => Promise<void>
++  cellMode?: boolean
++}
++
++async function setup(page: Page, url = path + "new", { resolve, cellMode }: SetupOptions = {}) {
+   await installSession(page, admin)
+-  const writes: { amount: string }[] = []
++  const writes: { amount?: string; currencyId?: string; goods?: { price: string; quantity: number | string }[] }[] = []
+   const saved = { id: ids.outflow, version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "ПКО-1",
+     date: "2026-11-25T10:00:00Z", operation: "other", cashDeskId: desk.id, currencyId: ids.merchant, amount: "123" }
++  const invoice = { ...saved, number: "ПН-1", warehouseId: ids.wallet, supplierId: ids.user, currencyId: ids.network,
++    goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.token, quantity: 1, price: "12500", amount: "12500" }] }
+   const catalogs = [
+     { key: "currency", name: "Currency", routePrefix: "currencies", type: "catalog", presentation: { singular: "Валюта", plural: "Валюты" } },
+     { key: "cash_desk", name: "CashDesk", routePrefix: "cash-desks", type: "catalog", presentation: { singular: "Касса", plural: "Кассы" } },
+@@ -54,8 +69,11 @@ async function setup(page: Page, url = path + "new") {
+   await page.route("**/api/v1/**", route => {
+     const req = route.request()
+     const { pathname } = new URL(req.url())
+-    if (pathname === "/api/v1/meta/entities") return json(route, [...catalogs, ...[receipt, goods].map(({ fields: _fields, tableParts: _parts, ...summary }) => summary)])
+-    for (const meta of [receipt, goods]) {
++    if (cellMode && pathname === "/api/v1/me/preferences") {
++      return json(route, { ...commonAPIResponse(pathname, admin), interface: { tablePartCellMode: true } })
++    }
++    if (pathname === "/api/v1/meta/entities") return json(route, [...catalogs, ...[receipt, goods, closing].map(({ fields: _fields, tableParts: _parts, ...summary }) => summary)])
++    for (const meta of [receipt, goods, closing]) {
+       if ([meta.name, meta.key].some(key => pathname === "/api/v1/meta/" + key)) return json(route, meta)
+     }
+     if (pathname === "/api/v1/resolve-refs") {
+@@ -72,22 +90,30 @@ async function setup(page: Page, url = path + "new") {
+       if (pathname === prefix) return json(route, { items, hasMore: false, hasPrev: false, totalCount: items.length })
+       if (pathname.startsWith(prefix + "/")) return json(route, items.find(item => pathname.endsWith(item.id)))
+     }
+-    if (pathname === "/api/v1/document/cash-receipt" && req.method() === "POST") {
+-      writes.push(req.postDataJSON())
+-      return json(route, { ...saved, ...req.postDataJSON() }, 201)
++    if (pathname.startsWith("/api/v1/document/") && ["POST", "PUT"].includes(req.method())) {
++      const body = req.postData() ? req.postDataJSON() : {}
++      writes.push(body)
++      const original = pathname.includes("/goods-receipt") ? invoice : saved
++      return json(route, { ...original, ...body }, req.method() === "POST" ? 201 : 200)
+     }
++    if (pathname.endsWith("/goods-receipt/" + saved.id)) return json(route, invoice)
+     if (pathname.endsWith("/cash-receipt/" + saved.id)) return json(route, saved)
+     return json(route, commonAPIResponse(pathname, admin) ?? [])
+   })
++  if (resolve) await page.route("**/api/v1/resolve-refs", resolve)
+   await page.goto(url)
+   return writes
+ }
+ 
+-async function openReceipt(page: Page) {
+-  const writes = await setup(page)
++async function chooseDate(page: Page) {
+   await field(page, "date").locator("button").first().click()
+   await page.locator('[data-slot="calendar"] button').filter({ hasText: /^15$/ }).first().click()
+   await page.keyboard.press("Escape")
++}
++
++async function openReceipt(page: Page) {
++  const writes = await setup(page)
++  await chooseDate(page)
+   await choose(page, "operation", "Прочее поступление")
+   await expect(field(page, "amount")).toContainText("RUB")
+   return writes
+@@ -158,3 +184,116 @@ test("a goods receipt line keeps its unit price", async ({ page }) => {
+   await expect(page.locator('[data-table-part="goods"]')).toContainText("JPY")
+   await expect(price).toHaveValue("125")
+ })
++
++const invoicePath = "/documents/goods-receipts/" + ids.outflow
++const currencyError = "Не удалось загрузить точность валюты"
++
++test("returning to saved JPY rejects fractional RUB even when minor units match", async ({ page }) => {
++  const writes = await setup(page, path + ids.outflow)
++  await expect(amount(page)).toHaveValue("123")
++  await choose(page, "currencyId", "RUB")
++  await expect(amount(page)).toHaveValue("123,00")
++  await amount(page).fill("1,23")
++  await choose(page, "currencyId", "JPY")
++  await expect(amount(page)).toHaveValue("")
++  await expect(field(page, "amount")).toContainText("Введите сумму в JPY")
++  await save(page).click()
++  await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Введите сумму в JPY" })).toBeVisible()
++  expect(writes).toHaveLength(0)
++  await amount(page).fill("124")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, amount: "124" }])
++})
++
++test("reload discards a pending conversion with the draft", async ({ page }) => {
++  const writes = await setup(page, path + ids.outflow, { resolve: route =>
++    route.request().postData()?.includes(ids.token) ? json(route, []) : route.fallback() })
++  await expect(field(page, "amount")).toContainText("JPY")
++  await choose(page, "currencyId", "RUB")
++  await expect(amount(page)).toHaveValue("123,00")
++  await choose(page, "currencyId", "KWD")
++  await expect(field(page, "currencyId")).toContainText(currencyError)
++  await page.getByRole("button", { name: "Перезагрузить", exact: true }).click()
++  await page.getByRole("alertdialog").getByRole("button", { name: "Перезагрузить" }).click()
++  await expect(field(page, "amount")).toContainText("JPY")
++  await expect(amount(page)).toHaveValue("123")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, amount: "123" }])
++})
++
++test("editing quantity before RUB resolves preserves the stored price", async ({ page }) => {
++  let release!: () => void
++  const ready = new Promise<void>(resolve => { release = resolve })
++  const writes = await setup(page, invoicePath, { resolve: async route => {
++    await ready
++    await route.fallback()
++  } })
++  const quantity = field(page, "goods.0.quantity").locator("input")
++  try {
++    await expect(field(page, "currencyId").getByRole("combobox")).toBeDisabled()
++    await quantity.fill("2")
++    await quantity.blur()
++  } finally {
++    release()
++  }
++  await expect(field(page, "goods.0.price").locator("input")).toHaveValue("125,00")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.network, goods: [{ price: "12500" }] }])
++  expect(Number(writes[0].goods?.[0].quantity)).toBe(2)
++})
++
++test("undo cannot restore RUB rows after switching to JPY", async ({ page }) => {
++  const writes = await setup(page, invoicePath, { cellMode: true })
++  const grid = page.locator('[data-table-part="goods"] [data-cell-mode="true"]')
++  const price = field(page, "goods.0.price")
++  await expect(grid).toBeVisible()
++  await expect(price).toHaveText("125,00")
++  await grid.getByRole("button", { name: "Добавить строку" }).click()
++  const undo = grid.getByRole("button", { name: /^Отменить(:|$)/ })
++  await expect(undo).toBeEnabled()
++  await choose(page, "currencyId", "JPY")
++  await expect(price).toHaveText("125")
++  await expect(undo).toBeDisabled()
++  await grid.press("Control+z")
++  await expect(price).toHaveText("125")
++  await field(page, "goods.1.quantity").click()
++  await page.getByRole("button", { name: "Удалить строку", exact: true }).click()
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "125" }] }])
++})
++
++test("month closing saves without a resolved currency scale", async ({ page }) => {
++  let failed = false
++  const writes = await setup(page, "/documents/month-closings/new", { resolve: route => {
++    if (!route.request().postData()?.includes(ids.merchant)) return route.fallback()
++    failed = true
++    return json(route, [])
++  } })
++  await chooseDate(page)
++  await choose(page, "currencyId", "JPY")
++  await expect.poll(() => failed).toBe(true)
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant }])
++})
++
++test("unavailable scale explains blocked save and post and can be retried", async ({ page }) => {
++  let unavailable = true
++  const writes = await setup(page, path + ids.outflow, { resolve: route =>
++    unavailable && route.request().postData()?.includes(ids.token) ? json(route, []) : route.fallback() })
++  await expect(field(page, "amount")).toContainText("JPY")
++  await choose(page, "currencyId", "KWD")
++  const picker = field(page, "currencyId")
++  await expect(picker.getByRole("alert")).toHaveText(currencyError)
++  const notices = page.locator("[data-sonner-toast]").filter({ hasText: currencyError })
++  await save(page).click()
++  await expect(notices).toBeVisible()
++  await expect(notices).toHaveCount(0)
++  await page.getByRole("button", { name: "Провести", exact: true }).click()
++  await expect(notices).toBeVisible()
++  expect(writes).toHaveLength(0)
++  unavailable = false
++  await picker.getByRole("button", { name: "Повторить" }).click()
++  await expect(amount(page)).toHaveValue("123,000")
++  await save(page).click()
++  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.token, amount: "123000" }])
++})

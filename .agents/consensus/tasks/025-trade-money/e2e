@@ -1,0 +1,4 @@
+trade:tests/money-currency-scale.spec.ts
+tests/form-draft.spec.ts
+tests/token-currency.spec.ts
+tests/document-capabilities.spec.ts

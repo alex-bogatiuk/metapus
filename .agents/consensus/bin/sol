@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Sol — исполнитель (Codex CLI, gpt-6.2-sol xhigh).
+# Sol — исполнитель (Codex CLI). Модель зависит от варианта задачи
+# (поле architect в state.json): в consensus-gpt (astra) — gpt-6.3-astra
+# medium, в consensus (neon) — gpt-6.2-sol xhigh. SOL_MODEL и SOL_EFFORT
+# перекрывают выбор.
 #
 #   sol <task-dir> <round> <prompt-file>
 #
@@ -29,9 +32,16 @@ out="$task_dir/sol-r$round.md"
 events="$task_dir/logs/sol-r$round.jsonl"
 session_file="$task_dir/sol.session"
 
+architect=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("architect",""))' "$task_dir/state.json" 2>/dev/null || true)
+if [[ $architect == astra ]]; then
+  model=gpt-6.3-astra effort=medium
+else
+  model=gpt-6.2-sol effort=xhigh
+fi
+
 common=(
-  -m "${SOL_MODEL:-gpt-6.2-sol}"
-  -c "model_reasoning_effort=\"${SOL_EFFORT:-xhigh}\""
+  -m "${SOL_MODEL:-$model}"
+  -c "model_reasoning_effort=\"${SOL_EFFORT:-$effort}\""
   -c 'sandbox_mode="workspace-write"'
   -c "sandbox_workspace_write.writable_roots=[\"$(go env GOCACHE)\",\"$HOME/Library/Caches/golangci-lint\"]"
   # Сеть нужна интеграционным тестам: одноразовый Postgres на localhost:55432.
