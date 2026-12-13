@@ -1,0 +1,348 @@
+diff --git a/configurations/trade/content/document_idempotency_integration_test.go b/configurations/trade/content/document_idempotency_integration_test.go
+index 8351b2c0..1c0f521f 100644
+--- a/configurations/trade/content/document_idempotency_integration_test.go
++++ b/configurations/trade/content/document_idempotency_integration_test.go
+@@ -119,16 +119,44 @@ func (m *commandMoney) effects(t *testing.T) receiptEffects {
+ 	}
+ }
+ 
++type receiptState struct {
++	amount                       int
++	posted, marked               bool
++	cashBalance, customerBalance int
++}
++
++func (m *commandMoney) receiptState(t *testing.T) receiptState {
++	t.Helper()
++	var state receiptState
++	require.NoError(t, m.db.Pool.QueryRow(m.ctx, `
++		SELECT amount, posted, deletion_mark,
++		       (SELECT coalesce(sum(amount), 0) FROM reg_cash_funds_balances
++		        WHERE organization_id=$1 AND currency_id=$2 AND cash_desk_id=$3),
++		       (SELECT coalesce(sum(amount), 0) FROM reg_customer_settlements_balances
++		        WHERE organization_id=$1 AND currency_id=$2 AND counterparty_id=$4)
++		FROM doc_cash_receipts`, m.organization, m.currency, m.cash, m.supplier).
++		Scan(&state.amount, &state.posted, &state.marked, &state.cashBalance, &state.customerBalance))
++	return state
++}
++
+ func TestDocumentCommandsAreIdempotent(t *testing.T) {
++	draft := receiptState{amount: 300}
++	posted := receiptState{amount: 300, posted: true, cashBalance: 300, customerBalance: -300}
++	marked := receiptState{amount: 300, marked: true}
+ 	tests := []struct {
+ 		name, method, suffix string
+ 		posted               bool
+ 		want                 int
++		wantState            receiptState
+ 	}{
+-		{"create", "POST", "", false, 201}, {"create_posted", "POST", "", true, 201},
+-		{"update", "PUT", "", false, 200}, {"repost", "PUT", "/repost", true, 200},
+-		{"post", "POST", "/post", false, 200}, {"unpost", "POST", "/unpost", true, 200},
+-		{"deletion_mark", "POST", "/deletion-mark", false, 200}, {"delete", "DELETE", "", false, 204},
++		{"create", "POST", "", false, 201, draft},
++		{"create_posted", "POST", "", true, 201, posted},
++		{"update", "PUT", "", false, 200, receiptState{amount: 400}},
++		{"repost", "PUT", "/repost", true, 200, receiptState{amount: 400, posted: true, cashBalance: 400, customerBalance: -400}},
++		{"post", "POST", "/post", false, 200, posted},
++		{"unpost", "POST", "/unpost", true, 200, draft},
++		{"deletion_mark", "POST", "/deletion-mark", false, 200, marked},
++		{"delete", "DELETE", "", false, 204, marked},
+ 	}
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+@@ -139,6 +167,11 @@ func TestDocumentCommandsAreIdempotent(t *testing.T) {
+ 			b["postImmediately"] = tt.posted
+ 			if tt.want != 201 {
+ 				doc := m.call(t, "POST", path, b, 201)
++				if tt.posted {
++					require.Equal(t, posted, m.receiptState(t))
++				} else {
++					require.Equal(t, draft, m.receiptState(t))
++				}
+ 				delete(b, "postImmediately")
+ 				path += "/" + doc["id"].(string) + tt.suffix
+ 				switch tt.method {
+@@ -171,14 +204,21 @@ func TestDocumentCommandsAreIdempotent(t *testing.T) {
+ 				require.Equal(t, 1, after.cash)
+ 				require.Equal(t, 1, after.settlements)
+ 			}
++			checkState := func() {
++				t.Helper()
++				require.Equal(t, tt.wantState, m.receiptState(t))
++				if tt.name == "repost" {
++					require.Equal(t, 1, m.count(t, "SELECT count(*) FROM reg_cash_funds_movements WHERE record_type='receipt' AND amount=400"))
++					require.Equal(t, 1, m.count(t, "SELECT count(*) FROM reg_customer_settlements_movements WHERE record_type='expense' AND amount=400"))
++				}
++			}
++			checkState()
+ 			second := commandResult(t, run(), tt.want, true)
+ 			if tt.want != 204 {
+ 				require.Equal(t, first["id"], second["id"])
+ 			}
+ 			require.Equal(t, after, m.effects(t))
+-			if tt.name == "create_posted" {
+-				m.funds(t, false, m.cash, m.organization, m.currency, 300)
+-			}
++			checkState()
+ 		})
+ 	}
+ 	t.Run("reused", func(t *testing.T) {
+diff --git a/internal/infrastructure/http/v1/handlers/document_presenter.go b/internal/infrastructure/http/v1/handlers/document_presenter.go
+index 544025ed..da0b2dcd 100644
+--- a/internal/infrastructure/http/v1/handlers/document_presenter.go
++++ b/internal/infrastructure/http/v1/handlers/document_presenter.go
+@@ -10,6 +10,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+@@ -21,14 +22,14 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) present(ctx context.Conte
+ 	return h.projectResponse(ctx, doc, false)
+ }
+ 
+-func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) projectResponse(ctx context.Context, doc T, mutation bool) (any, error) {
++func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) projectResponse(ctx context.Context, doc T, committed bool) (any, error) {
+ 	projection := security.ProjectForRead(doc, security.GetFieldPolicy(ctx, h.entityName, "read"))
+ 	var refs any
+ 	if h.resolveRefs != nil {
+ 		var err error
+ 		refs, err = h.resolveRefs(ctx, projection)
+ 		if err != nil {
+-			if !mutation || postgres.MustGetTxManager(ctx).GetTx(ctx) != nil {
++			if !committed {
+ 				return nil, err
+ 			}
+ 			logger.Warn(ctx, "document references unavailable after commit", "entity", h.entityName, "error", err)
+@@ -36,7 +37,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) projectResponse(ctx conte
+ 		}
+ 	}
+ 	response := h.ToDTO(projection, refs)
+-	if h.enrichReadResponse != nil {
++	if !committed && h.enrichReadResponse != nil {
+ 		return h.enrichReadResponse(ctx, projection, response)
+ 	}
+ 	return response, nil
+@@ -44,11 +45,20 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) projectResponse(ctx conte
+ 
+ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) respondMutation(c *gin.Context, status int, doc T) {
+ 	ctx := c.Request.Context()
+-	response, err := h.projectResponse(ctx, doc, true)
++	manager, _ := tenant.GetTxManager(ctx)
++	txm, _ := manager.(*postgres.TxManager)
++	committed := txm == nil || txm.GetTx(ctx) == nil
++	response, err := h.projectResponse(ctx, doc, committed)
+ 	if err != nil {
+ 		h.Error(c, err)
+ 		return
+ 	}
++	if resource, ok := any(doc).(interface {
++		GetID() id.ID
++		GetVersion() int
++	}); ok {
++		middleware.SetCommandResource(c, resource.GetID().String(), resource.GetVersion())
++	}
+ 	c.JSON(status, response)
+ }
+ 
+diff --git a/internal/infrastructure/http/v1/handlers/document_presenter_integration_test.go b/internal/infrastructure/http/v1/handlers/document_presenter_integration_test.go
+index 17f8a2ca..7b559bdd 100644
+--- a/internal/infrastructure/http/v1/handlers/document_presenter_integration_test.go
++++ b/internal/infrastructure/http/v1/handlers/document_presenter_integration_test.go
+@@ -84,13 +84,15 @@ type independentHandler struct{ *replayHandler }
+ func (independentHandler) KeepsOwnCommandBoundary() bool { return true }
+ 
+ type documentFixture struct {
+-	db       *testsupport.SecurityTenant
+-	ctx      context.Context
+-	router   *gin.Engine
+-	h        *replayHandler
+-	fail     bool
+-	resolved string
+-	commits  int
++	db             *testsupport.SecurityTenant
++	ctx            context.Context
++	router         *gin.Engine
++	h              *replayHandler
++	fail           bool
++	failEnrichment bool
++	enrichCalls    int
++	resolved       string
++	commits        int
+ }
+ 
+ func newDocumentFixture(t *testing.T) *documentFixture {
+@@ -129,6 +131,13 @@ func newDocumentFixture(t *testing.T) *documentFixture {
+ 			return d, nil
+ 		},
+ 		MapToDTO: func(d *replayDocument) any { return d },
++		EnrichReadResponse: func(_ context.Context, _ *replayDocument, response any) (any, error) {
++			f.enrichCalls++
++			if f.failEnrichment {
++				return nil, errors.New("enrichment failure")
++			}
++			return response, nil
++		},
+ 		ResolveRefs: func(_ context.Context, docs ...*replayDocument) (any, error) {
+ 			f.resolved = docs[0].Description
+ 			if f.fail {
+@@ -217,6 +226,50 @@ func TestDocumentCommandReplay(t *testing.T) {
+ }
+ 
+ func TestDocumentReplayReauthorizes(t *testing.T) {
++	for _, tt := range []struct {
++		name   string
++		fields []string
++	}{
++		{"hidden_id", []string{"*", "-id"}},
++		{"hidden_id_and_version", []string{"*", "-id", "-version"}},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			f := newDocumentFixture(t)
++			masked := security.WithFieldPolicies(f.ctx, map[string]*security.FieldPolicy{"replay_document:read": {AllowedFields: tt.fields}})
++			create := func(ctx context.Context) *httptest.ResponseRecorder {
++				return f.call(t, ctx, "POST", "/docs", "masked", _privateDoc, 201)
++			}
++			first := create(masked)
++			var uid string
++			var version int
++			require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT id::text,version FROM doc_replay").Scan(&uid, &version))
++			require.NotEqual(t, id.Nil().String(), uid)
++			require.Positive(t, version)
++			require.NotContains(t, first.Body.String(), uid)
++			if tt.name == "hidden_id_and_version" {
++				var projected replayDocument
++				require.NoError(t, json.Unmarshal(first.Body.Bytes(), &projected))
++				require.Zero(t, projected.Version)
++			}
++			var resourceID string
++			var resourceVersion int
++			require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT resource_id,resource_version FROM sys_idempotency WHERE idempotency_key='masked'").Scan(&resourceID, &resourceVersion))
++			require.Equal(t, uid, resourceID)
++			require.Equal(t, version, resourceVersion)
++			checkReplay := func() {
++				t.Helper()
++				replay := create(f.ctx)
++				require.Equal(t, "true", replay.Header().Get("Idempotent-Replayed"))
++				require.Equal(t, uid, replayID(t, replay))
++				require.Equal(t, 1, f.h.calls)
++				require.Equal(t, 1, f.count(t, "SELECT count(*) FROM doc_replay"))
++			}
++			checkReplay()
++			f.exec(t, "UPDATE sys_idempotency SET archived_at=now(),application_result='{}'")
++			checkReplay()
++		})
++	}
++
+ 	f := newDocumentFixture(t)
+ 	run := func(ctx context.Context, want int) *httptest.ResponseRecorder {
+ 		return f.call(t, ctx, "POST", "/docs", "create", _privateDoc, want)
+@@ -244,6 +297,17 @@ func TestDocumentReplayReauthorizes(t *testing.T) {
+ 	require.Equal(t, 2, f.count(t, "SELECT count(*) FROM doc_replay"))
+ }
+ 
++func TestDocumentResponseFailureOnGet(t *testing.T) {
++	f := newDocumentFixture(t)
++	uid := replayID(t, f.call(t, f.ctx, "POST", "/docs", "", _privateDoc, 201))
++	path := "/docs/" + uid
++	f.fail = true
++	failed := f.call(t, f.ctx, "GET", path, "", "", 500)
++	require.NotContains(t, failed.Body.String(), "private-note")
++	f.fail = false
++	require.Equal(t, uid, replayID(t, f.call(t, f.ctx, "GET", path, "", "", 200)))
++}
++
+ func TestDocumentResponseFailureRollsBack(t *testing.T) {
+ 	for _, key := range []string{"", "key"} {
+ 		t.Run("key="+key, func(t *testing.T) {
+@@ -295,6 +359,50 @@ func TestDocumentCommandBody(t *testing.T) {
+ }
+ 
+ func TestDocumentIdempotencyScope(t *testing.T) {
++	t.Run("enrichment_after_commit", func(t *testing.T) {
++		f := newDocumentFixture(t)
++		f.failEnrichment = true
++		// An independent handler has no platform replay. The client retries only
++		// on a transient error, so a committed write must return its success.
++		send := func() *httptest.ResponseRecorder {
++			return f.serve(f.masked(), "POST", "/own", "own", strings.NewReader(_privateDoc))
++		}
++		w := send()
++		if w.Code >= 500 {
++			w = send()
++		}
++		require.Equal(t, 201, w.Code, w.Body.String())
++		require.NotContains(t, w.Body.String(), "description")
++		require.False(t, f.h.outer)
++		require.Zero(t, f.enrichCalls)
++		require.Equal(t, 1, f.h.calls)
++		require.Equal(t, 1, f.count(t, "SELECT count(*) FROM doc_replay"))
++		require.Zero(t, f.count(t, "SELECT count(*) FROM sys_idempotency"))
++	})
++	t.Run("enrichment_in_transaction", func(t *testing.T) {
++		f := newDocumentFixture(t)
++		f.failEnrichment = true
++		for _, key := range []string{"", "enrich"} {
++			before := f.enrichCalls
++			f.call(t, f.ctx, "POST", "/docs", key, _privateDoc, 500)
++			require.True(t, f.h.outer)
++			require.Equal(t, before+1, f.enrichCalls)
++			require.Zero(t, f.count(t, "SELECT count(*) FROM doc_replay"))
++			require.Zero(t, f.count(t, "SELECT count(*) FROM sys_idempotency"))
++			require.Zero(t, f.commits)
++		}
++		f.failEnrichment = false
++		run := func() *httptest.ResponseRecorder {
++			return f.call(t, f.ctx, "POST", "/docs", "enrich", _privateDoc, 201)
++		}
++		first := run()
++		replay := run()
++		require.Equal(t, replayID(t, first), replayID(t, replay))
++		require.Equal(t, "true", replay.Header().Get("Idempotent-Replayed"))
++		require.Equal(t, 1, f.count(t, "SELECT count(*) FROM doc_replay"))
++		require.Equal(t, 1, f.commits)
++	})
++
+ 	f := newDocumentFixture(t)
+ 	uid := replayID(t, f.call(t, f.ctx, "POST", "/docs", "control", _privateDoc, 201))
+ 	require.True(t, f.h.outer)
+diff --git a/internal/infrastructure/http/v1/middleware/idempotency.go b/internal/infrastructure/http/v1/middleware/idempotency.go
+index 50d2343d..5337d974 100644
+--- a/internal/infrastructure/http/v1/middleware/idempotency.go
++++ b/internal/infrastructure/http/v1/middleware/idempotency.go
+@@ -312,8 +312,19 @@ func isMutation(method string) bool {
+ 
+ type commandResponseBuffer struct {
+ 	gin.ResponseWriter
+-	body   bytes.Buffer
+-	status int
++	body            bytes.Buffer
++	status          int
++	resourceID      string
++	resourceVersion int64
++}
++
++// SetCommandResource records the persisted identity independently of fields
++// visible to the caller. It has no effect outside a buffered command.
++func SetCommandResource(c *gin.Context, resourceID string, version int) {
++	if w, ok := c.Writer.(*commandResponseBuffer); ok {
++		w.resourceID = resourceID
++		w.resourceVersion = int64(version)
++	}
+ }
+ 
+ func newCommandResponseBuffer(writer gin.ResponseWriter) *commandResponseBuffer {
+@@ -363,6 +374,10 @@ func (w *commandResponseBuffer) commandResult() command.Result {
+ 			}
+ 		}
+ 	}
++	if w.resourceID != "" {
++		result.ResourceID = w.resourceID
++		result.ResourceVersion = w.resourceVersion
++	}
+ 	return result
+ }
+ 

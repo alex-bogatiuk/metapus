@@ -1,0 +1,114 @@
+{
+  "verdict": "disagree",
+  "summary": "Черновик требует пересмотра до передачи Sol. Обнаружены три блокирующие проблемы: потеря идемпотентности собственных команд treasury, независимая запись checkout-ссылок в метабазу и воспроизведение сохранённых ошибок без актуальной проверки доступа. В стандартном пути trade вложенной строгой изоляции не обнаружил. Выполнил статический анализ, тесты не запускал. Матрицу проверял по черновику спецификации, отчёта Sol и coverage этого раунда пока нет.",
+  "objections": [
+    {
+      "id": "N1",
+      "severity": "blocker",
+      "category": "correctness",
+      "topic": "Собственные финансовые маршруты treasury потеряют идемпотентность",
+      "objection": "Удаление group.Use лишает собственные POST treasury исполнения через executor. Локальный requireIdempotency проверяет только наличие заголовка. Для части маршрутов нет даже этой проверки. Существующий TestDocumentCommandGuardAlsoProtectsCustomFinancialRoutes прямо закрепляет прежнее поведение.",
+      "proposal": "Сохранить отдельную группу с CommandIdempotency(true) для собственных маршрутов guarded-обработчиков. Стандартные команды подключать отдельно с replay-презентером. Проверить отсутствие ключа, повтор и mismatch на approve и receipt-refunds.",
+      "evidence": ".agents/consensus/tasks/026-document-idempotency/spec.md:34-39, internal/infrastructure/http/v1/route_helpers.go:201-203,303-305, internal/infrastructure/http/v1/route_helpers_test.go:152-174, configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers/treasury_workflow.go:94-102, configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers/treasury_withdrawal.go:102-130"
+    },
+    {
+      "id": "N2",
+      "severity": "blocker",
+      "category": "architecture",
+      "topic": "CryptoInvoice изменяет метабазу до внешнего коммита",
+      "objection": "Рабочая регистрация CryptoInvoice подключает CheckoutInvoiceService. Create и PostAndSave активируют публичную ссылку, SetDeletionMark отключает её через отдельный пул метабазы. Гипотеза для опыта: при последующей ошибке представления или Complete тенант откатится, а метабаза сохранит изменение. statement_timeout транзакции тенанта эти запросы не ограничивает.",
+      "proposal": "В криптоконфигурации перевести публикацию и отключение ссылок на согласованный с транзакцией outbox, развив существующий InvoiceCheckoutHandler. Проверить на двух БД откат после успешного сервиса и повтор доставки. До исправления явно исключить эти команды из новой границы с фиксацией ограничения в спецификации.",
+      "evidence": "configurations/crypto/content/server.go:168-169,250-253, configurations/crypto/content/document_registrations.go:270-272, configurations/crypto/application/cryptoapp/checkout_invoice_service.go:31-36,55-74,132-145, configurations/crypto/infrastructure/storage/postgres/crypto_repo/checkout_reference.go:24-32,42-66, configurations/crypto/infrastructure/crypto_worker/invoice_checkout.go:29-44,51-53. Аналоги — [SAP CAP Transactional Event Queues](https://cap.cloud.sap/docs/guides/events/event-queues) и [Frappe transaction hooks](https://docs.frappe.io/framework/user/en/api/database)."
+    },
+    {
+      "id": "N3",
+      "severity": "blocker",
+      "category": "security",
+      "topic": "Сохранённый 422 содержит данные прежних прав",
+      "objection": "INSUFFICIENT_BALANCE включает названия измерений, доступный остаток и требуемые суммы одновременно в message и details.shortages. Middleware сохраняет их целиком и воспроизводит без презентера. Привязка ключа к пользователю не учитывает изменение его прав.",
+      "proposal": "Сохранить окончательный исход 422, но для повторов ошибок документов формировать безопасное сообщение без прежних названий и сумм либо заново авторизовать подробности. Проверить повтор после ограничения RLS и прав на связанные справочники, включая текст сообщения. Команду повторно не проводить.",
+      "evidence": ".agents/consensus/tasks/026-document-idempotency/spec.md:31,65,70, internal/infrastructure/http/v1/middleware/idempotency.go:130-140,185-206, internal/domain/registers/accumulation/control.go:251-291,294-324, docs/systems/posting-engine.md:30-31. Аналоги — [ограничения записей и полей 1С](https://v8.1c.ru/platforma/sistema-prav-dostupa/) и [ERPNext Perm Levels](https://docs.frappe.io/erpnext/v12/user/manual/en/setting-up/articles/managing-perm-level)."
+    },
+    {
+      "id": "N4",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "DELETE ошибочно признан безвредным при повторе",
+      "objection": "DELETE выполняет мягкое удаление. GetByID читает помеченную запись, CanDelete для неё разрешён, повторный UPDATE снова увеличивает version. Повтор также проходит через хуки и журнал. Обоснование исключения ожидаемым 404 неверно.",
+      "proposal": "Включить DELETE в охват с отдельной семантикой replay для no_content без чтения ResourceID либо сделать саму операцию идемпотентной с пропуском повторной записи и событий. Сохранить обязательность ключа для guarded DELETE. Заменить критерий 9 проверкой версии и событий при повторе.",
+      "evidence": ".agents/consensus/tasks/026-document-idempotency/spec.md:37,100, internal/domain/header_document_service.go:330-355, internal/core/entity/document_state.go:138, internal/infrastructure/storage/postgres/document_repo/base.go:441-450,478-482, internal/domain/document_eventlog.go:117-121, configurations/crypto/content/document_registrations.go:440-449"
+    },
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Переопределённый Create treasury возвращает 202",
+      "objection": "TreasuryWithdrawalHandler.Create самостоятельно разрешает ссылки до FLS, игнорирует ошибку resolver и отвечает 202 Accepted. Изменение BaseDocumentHandler этого пути не коснётся. Буфер различает только 201 и 204, поэтому 202 сохранится как success и воспроизведётся с 200.",
+      "proposal": "Вынести общую операцию представления в доступный через существующий фасад метод платформенного BaseDocumentHandler и использовать его в treasury. Добавить сохранение и восстановление Accepted. Проверить 202 при первом запросе и повторе, откат при ошибке ссылок и сохранение действующих требований step-up.",
+      "evidence": ".agents/consensus/tasks/026-document-idempotency/spec.md:31-34, configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers/treasury_withdrawal.go:135-165, internal/infrastructure/http/v1/middleware/idempotency.go:303-311,339-352, internal/infrastructure/http/v1/handlers/base.go:95-100, pkg/sdk/http/handlers/handlers.go:18-22"
+    },
+    {
+      "id": "N6",
+      "severity": "major",
+      "category": "architecture",
+      "topic": "Не определено поведение при отсутствии ReplayPresenter",
+      "objection": "DocumentRouteHandler не требует ReplayPresenter. Если скопировать опциональное извлечение из RegisterCatalogRoutes, обработчик без презентера воспроизведёт сохранённое тело напрямую, а без ключа пропустит внешнюю транзакцию. Это противоречит двум гарантиям среза.",
+      "proposal": "Для стандартных изменяющих маршрутов требовать ненулевой презентер при регистрации и диагностировать его отсутствие до запуска сервера. Для самостоятельных SDK-обработчиков при необходимости выставить алиас ReplayPresenter и обновить версию SDK. Проверить обработчик без презентера и ошибочный ResourceID.",
+      "evidence": "internal/infrastructure/http/v1/route_helpers.go:25-34,114-121, internal/infrastructure/http/v1/middleware/idempotency.go:44-55,130-141, internal/infrastructure/http/v1/handlers/catalog_presenter.go:61-64, pkg/sdk/http/middleware/middleware.go:13-30, .agents/consensus/tasks/026-document-idempotency/spec.md:26-33,48"
+    },
+    {
+      "id": "N7",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Временная ошибка PostgreSQL внутри AppError",
+      "objection": "stableCommandFailure классифицирует ошибку только по HTTP-статусу. IsConcurrencyAbort не вызывается. Например, treasury оборачивает любую ошибку чтения сети токена в 400 с WithCause. Гипотеза: 40P01 или 57014 на этом чтении закрепится как ошибка валидации. Тест с голым PgError этот путь не проверяет.",
+      "proposal": "Проверять postgres.IsConcurrencyAbort до классификации AppError, возвращать временный серверный исход и откатывать ключ. В конфигурации различать отсутствие данных и отказ БД, сохраняя причину. Добавить тесты с обёрнутыми 40P01, 40001, 55P03 и 57014, а также реальным statement_timeout внутри savepoint.",
+      "evidence": ".agents/consensus/tasks/026-document-idempotency/spec.md:74,96, internal/infrastructure/http/v1/middleware/idempotency.go:185-194, internal/infrastructure/storage/postgres/lock_timeout.go:23-37, internal/core/apperror/error.go:88-90, configurations/crypto/application/cryptoapp/treasury_workflow_service.go:184-187, configurations/crypto/infrastructure/storage/postgres/crypto_repo/chain_address_policy.go:22-28"
+    },
+    {
+      "id": "N8",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Матрица не доказывает семантику 409 и 422",
+      "objection": "Критерий 5 повторяет нехватку при неизменном остатке и вообще не проверяет CONCURRENT_MODIFICATION. Обоснование через версию в fingerprint применимо к PUT, но post и unpost отправляются без тела. Клиент также сохраняет ключ при 409 IDEMPOTENCY_IN_PROGRESS вопреки общей формулировке про 4xx.",
+      "proposal": "Для 422 пополнить кассу между запросами, проверить прежний отказ с K и успешное проведение с K2. Для PUT проверить устаревшую версию, replay 409, mismatch при исправленной версии с K и успех с K2. Отдельно закрепить политику конфликта команд без версии. На фронте проверить смену ключа после терминальных 409/422 и удержание при IN_PROGRESS.",
+      "evidence": ".agents/consensus/tasks/026-document-idempotency/spec.md:70,74,95-96, internal/infrastructure/http/v1/auto_registration.go:309-312, internal/infrastructure/storage/postgres/document_repo/base.go:404-410, frontend/lib/api/core.ts:219-222,305-307,428-433"
+    },
+    {
+      "id": "N9",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Недостижимый copy и формальные проверки побочных эффектов",
+      "objection": "У AutoDocument trade отсутствует capability Copy. Ближайшая денежная фикстура передаёт готовый номер, использует numerator.Noop и не устанавливает EventWriter. На ней неизменное число событий может означать ноль событий. Одна строка sys_idempotency также не доказывает единственный Acquire.",
+      "proposal": "Проверить copy на платформенном тестовом обработчике с включённой capability и реальным созданием копии. Для критериев 1–3 подключить нумератор и журнал, проверить положительное первое событие, счётчик серии и отсутствие новых эффектов после replay. Для критерия 7 проверить откат движений, счётчика, outbox и отсутствие OnCommit. Число Acquire измерять непосредственно.",
+      "evidence": ".agents/consensus/tasks/026-document-idempotency/spec.md:92-94,98-99, internal/infrastructure/http/v1/auto_registration.go:187-190,277-291, internal/infrastructure/http/v1/route_helpers.go:229-232, configurations/trade/content/money.go:65-78, configurations/trade/content/settlement_http_integration_test.go:98-107, configurations/trade/content/payments_integration_test.go:82-85, internal/domain/document_eventlog.go:21-28"
+    },
+    {
+      "id": "N10",
+      "severity": "major",
+      "category": "tests",
+      "topic": "tooling_gap — обязательные тесты выпадают из прогона",
+      "objection": "Файл integration фильтрует имена по Idempoten|Replay. TestDocumentResponseFailureRollsBack под фильтр не попадает, а пакет crypto/content отсутствует. Новый Playwright-тест также не включён в tradeSpecs, поэтому сценарий ПКО не запустится в конфигурации trade.",
+      "proposal": "Расширить integration до фактической матрицы и включить пакет с проверками CryptoInvoice. Добавить document-idempotency.spec.ts в tradeSpecs и явный запуск E2E_CONFIGURATION=trade npm run test:e2e -- document-idempotency.spec.ts. В шаблоне приёмки сверять имена критериев со списком реально выбранных тестов.",
+      "evidence": ".agents/consensus/tasks/026-document-idempotency/integration:1, .agents/consensus/tasks/026-document-idempotency/spec.md:98-116, frontend/playwright.config.ts:3-11,34-38, frontend/package.json:18-19"
+    },
+    {
+      "id": "N11",
+      "severity": "major",
+      "category": "performance",
+      "topic": "Новый предел размера документов и длительность транзакции",
+      "objection": "Middleware ограничивает тело с ключом одним МиБ и возвращает 413 до обработчика. Для документов с большими табличными частями это изменение HTTP-контракта. Без ключа транзакция начинается ещё до BindJSON. Гипотеза: медленная передача тела и разрешение ссылок увеличат время удержания соединения и блокировок. statement_timeout ограничивает отдельные SQL-операторы.",
+      "proposal": "Явно определить допустимый размер документа и согласовать его с middleware и фронтом. Проверить границу одного МиБ и большую накладную с ключом и без. Для закрытия месяца измерить длительность SQL и удержания блокировок, проверить повтор при ожидании свыше трёх секунд и после коммита.",
+      "evidence": ".agents/consensus/tasks/026-document-idempotency/spec.md:49,63-64, internal/infrastructure/http/v1/middleware/idempotency.go:24,159-170,209-219, internal/infrastructure/http/v1/handlers/document.go:274-283, internal/infrastructure/storage/postgres/tx_manager.go:43-50,135-141, internal/infrastructure/storage/postgres/command_repository.go:21-32, configurations/trade/domain/documents/month_closing/model.go:103-135"
+    },
+    {
+      "id": "N12",
+      "severity": "minor",
+      "category": "docs",
+      "topic": "Срок воспроизведения сохранённых ошибок",
+      "objection": "Воркер через 90 дней очищает application_result, сохраняя идентичность команды и outcome. Успешный ответ можно восстановить по ResourceID, а архивированная ошибка останется без JSON-тела. Бессрочное воспроизведение исходной ошибки спецификацией не обеспечено.",
+      "proposal": "Задокументировать срок хранения подробностей и определить безопасный ответ для архивированной ошибки. Проверить повтор архивированных успешной и неуспешной команд без повторного исполнения.",
+      "evidence": ".agents/consensus/tasks/026-document-idempotency/spec.md:24,31,52, internal/bootstrap/worker/worker.go:636-643, internal/infrastructure/storage/postgres/command_repository.go:86-89, internal/infrastructure/http/v1/middleware/idempotency.go:339-357, db/migrations/00001_core.sql:124-137"
+    }
+  ]
+}

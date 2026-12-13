@@ -1,0 +1,6 @@
+Изменённых строк с операторами: 137, без покрытия: 9
+Профили: cover-unit-r2.out, cover-int-r2.out
+
+configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers/crypto_invoice.go  CryptoInvoiceHandler.KeepsOwnCommandBoundary  не покрыто 1 из 1 изменённых строк: 140
+internal/infrastructure/http/v1/handlers/document_presenter.go  BaseDocumentHandler.ReplayPresenter  не покрыто 6 из 24 изменённых строк: 71-72,78-79,87-88
+internal/infrastructure/http/v1/middleware/idempotency.go  commandIdempotency  не покрыто 2 из 24 изменённых строк: 69-70

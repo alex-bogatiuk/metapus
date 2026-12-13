@@ -1,0 +1,1696 @@
+diff --git a/cmd/http-contracts/document_command_boundary_test.go b/cmd/http-contracts/document_command_boundary_test.go
+new file mode 100644
+index 00000000..e9971574
+--- /dev/null
++++ b/cmd/http-contracts/document_command_boundary_test.go
+@@ -0,0 +1,50 @@
++package main
++
++import (
++	"testing"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
++)
++
++func TestDocumentHandlersDeclareTheirCommandBoundary(t *testing.T) {
++	for _, cfg := range configurations() {
++		t.Run(cfg.Name(), func(t *testing.T) {
++			factories := composeServingStack(cfg)
++			router := v1test.RouterConfig(factories)
++			deps := v1.DocumentDeps{
++				BaseHandler:   handlers.NewBaseHandler(),
++				PostingEngine: router.PostingEngine,
++				Numerator:     router.Numerator,
++				StepUpChecker: auth_repo.NewMFARepo(),
++				StepUpGuard:   func(string) gin.HandlerFunc { return func(c *gin.Context) { c.Next() } },
++			}
++			invoice := false
++			for _, d := range factories.Documents() {
++				h := d.Build(deps)
++				own, ok := h.(interface{ KeepsOwnCommandBoundary() bool })
++				independent := ok && own.KeepsOwnCommandBoundary()
++				if d.EntityDefinition().Key == "crypto_invoice" {
++					invoice = true
++					require.True(t, independent)
++				}
++				if !independent {
++					presenter, ok := h.(interface {
++						ReplayPresenter() middleware.ReplayPresenter
++					})
++					require.True(t, ok, d.EntityName())
++					require.NotNil(t, presenter.ReplayPresenter(), d.EntityName())
++				}
++			}
++			if cfg.Name() == "crypto" {
++				require.True(t, invoice)
++			}
++		})
++	}
++}
+diff --git a/cmd/scaffold/register_import_measure_integration_test.go b/cmd/scaffold/register_import_measure_integration_test.go
+index 5495dc01..e17d64db 100644
+--- a/cmd/scaffold/register_import_measure_integration_test.go
++++ b/cmd/scaffold/register_import_measure_integration_test.go
+@@ -24,9 +24,8 @@ import (
+ 
+ type measuredImportStage struct {
+ 	registerimport.Stage
+-	phase   func(string)
+-	locked  chan struct{}
+-	release <-chan struct{}
++	phase    func(string)
++	onLocked func()
+ }
+ 
+ func (s measuredImportStage) Resolve(ctx context.Context, checkpoint func() error) error {
+@@ -44,13 +43,8 @@ func (s measuredImportStage) Lock(ctx context.Context) error {
+ 	if err := s.Stage.Lock(ctx); err != nil {
+ 		return err
+ 	}
+-	close(s.locked)
+-	select {
+-	case <-s.release:
+-		return nil
+-	case <-ctx.Done():
+-		return ctx.Err()
+-	}
++	s.onLocked()
++	return nil
+ }
+ 
+ func (s measuredImportStage) Apply(ctx context.Context, size int, progress func(int64) error) (registerimport.Result, error) {
+@@ -124,9 +118,19 @@ func TestMeasureRegisterImportReplaceMillion(t *testing.T) {
+ 	require.NoError(t, err)
+ 	defer pool.Close()
+ 	ctx := tenant.WithTxManager(f.ctx, postgres.NewTxManagerFromRawPool(pool))
+-	locked, release := make(chan struct{}), make(chan struct{})
+-	released := sync.OnceFunc(func() { close(release) })
+-	defer released()
++	type writer struct {
++		err  error
++		wait time.Duration
++	}
++	written := make(chan writer, 1)
++	onLocked := func() {
++		go func() {
++			started := time.Now()
++			err := f.offer.Set(f.ctx, f.offerRecord("parallel", 91))
++			written <- writer{err: err, wait: time.Since(started)}
++		}()
++		f.waitForLock("pg_advisory_xact_lock_shared")
++	}
+ 	open := f.worker.Stage
+ 	phases := make(map[string]time.Duration)
+ 	baseline := importPeakRSS(t)
+@@ -137,32 +141,20 @@ func TestMeasureRegisterImportReplaceMillion(t *testing.T) {
+ 	}
+ 	f.worker.Stage = func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
+ 		stage, err := open(ctx, plan)
+-		return measuredImportStage{Stage: stage, phase: phase, locked: locked, release: release}, err
+-	}
+-	done := runImportAsync(ctx, f.worker)
+-	receiveImport(t, locked)
+-	type writer struct {
+-		err  error
+-		wait time.Duration
+-	}
+-	written := make(chan writer, 1)
+-	go func() {
+-		started := time.Now()
+-		err := f.offer.Set(f.ctx, f.offerRecord("parallel", 91))
+-		written <- writer{err: err, wait: time.Since(started)}
+-	}()
+-	f.waitForLock("pg_advisory_xact_lock_shared")
+-	released()
+-	select {
+-	case err := <-done:
+-		require.NoError(t, err)
+-	case <-time.After(2 * time.Minute):
+-		t.Fatal("million-row import did not finish")
++		return measuredImportStage{Stage: stage, phase: phase, onLocked: onLocked}, err
+ 	}
++	// Reading and checking a million rows under -race can exceed the short
++	// barrier timeout. Bound the whole import and run only the writer in parallel.
++	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
++	defer cancel()
++	worked, err := f.worker.RunOne(ctx)
++	require.NoError(t, ctx.Err(), "million-row import timed out during %s", name)
++	require.NoError(t, err)
++	require.True(t, worked)
+ 	phase("finished")
+-	writerResult := receiveImport(t, written)
+ 	job := f.job(uid)
+-	require.Equal(t, registerimport.Completed, job.Status, job.ErrorMessage)
++	require.Equal(t, registerimport.Completed, job.Status, job.ErrorCode+" "+job.ErrorMessage)
++	writerResult := receiveImport(t, written)
+ 	require.EqualValues(t, count, job.Result.Written)
+ 	require.EqualValues(t, count/2, job.Result.Deleted)
+ 	require.EqualValues(t, 10_000, f.scalar("SELECT count(DISTINCT currency_id) FROM reg_sub_offer WHERE article <> 'parallel'"))
+diff --git a/configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers/crypto_invoice.go b/configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers/crypto_invoice.go
+index 08134007..2333e639 100644
+--- a/configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers/crypto_invoice.go
++++ b/configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers/crypto_invoice.go
+@@ -135,3 +135,6 @@ func (h *CryptoInvoiceHandler) GetRelatedDocuments(c *gin.Context) {
+ 	}
+ 	h.relatedDocsHandler.GetRelatedDocuments(c)
+ }
++
++// KeepsOwnCommandBoundary leaves checkout link activation after tenant commit.
++func (*CryptoInvoiceHandler) KeepsOwnCommandBoundary() bool { return true }
+diff --git a/configurations/trade/content/document_idempotency_integration_test.go b/configurations/trade/content/document_idempotency_integration_test.go
+new file mode 100644
+index 00000000..1c0f521f
+--- /dev/null
++++ b/configurations/trade/content/document_idempotency_integration_test.go
+@@ -0,0 +1,284 @@
++//go:build integration
++
++package content_test
++
++import (
++	"bytes"
++	"context"
++	"net/http/httptest"
++	"testing"
++	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/jackc/pgx/v5/pgconn"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/numerator"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
++)
++
++const _receiptPath = "/document/cash-receipt"
++
++type commandMoney struct {
++	*moneyFixture
++	beforeCreate func() error
++}
++
++func commandFixture(t *testing.T) *commandMoney {
++	f := newStockFixture(t)
++	m := &commandMoney{moneyFixture: &moneyFixture{stockFixture: f, router: gin.New()}}
++	m.cash = m.account(t, false, f.organization, f.currency)
++	m.exec(t, "INSERT INTO auth_users(id,email,password_hash) VALUES ($1,'command@test','fixture')", appctx.GetUser(f.ctx).UserID)
++	deps, reads := f.documentDeps(t)
++	deps.Numerator = numerator.New()
++	deps.EventWriter = postgres.NewEventLogRepo()
++	m.ctx = readaccess.WithService(m.ctx, reads)
++	m.router.Use(middleware.ErrorHandler())
++	for _, d := range f.reg.Documents() {
++		if d.RoutePrefix() == "cash-receipt" {
++			d.(interface {
++				Configure(func(*domain.BaseHeaderDocumentService[*cash_receipt.CashReceipt])) *registry.AutoDocument[cash_receipt.CashReceipt, *cash_receipt.CashReceipt]
++			}).Configure(func(s *domain.BaseHeaderDocumentService[*cash_receipt.CashReceipt]) {
++				s.GetHooks().OnBeforeCreate(func(context.Context, *cash_receipt.CashReceipt) error {
++					if m.beforeCreate != nil {
++						return m.beforeCreate()
++					}
++					return nil
++				})
++			})
++		}
++		if d.RoutePrefix() == "cash-receipt" || d.RoutePrefix() == "cash-payment" {
++			v1.RegisterDocumentRoutes(m.router.Group("/document/"+d.RoutePrefix()), d.Build(deps), d.Permission(), d.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
++		}
++	}
++	return m
++}
++
++func (m *commandMoney) count(t *testing.T, query string, args ...any) int {
++	t.Helper()
++	var n int
++	require.NoError(t, m.db.Pool.QueryRow(m.ctx, query, args...).Scan(&n))
++	return n
++}
++
++func (m *commandMoney) request(method, path, key string, body map[string]any) func() *httptest.ResponseRecorder {
++	var raw []byte
++	if body != nil {
++		var err error
++		raw, err = json.Marshal(body)
++		if err != nil {
++			panic(err)
++		}
++	}
++	return func() *httptest.ResponseRecorder {
++		req := httptest.NewRequestWithContext(m.ctx, method, path, bytes.NewReader(raw))
++		req.Header.Set("Content-Type", "application/json")
++		req.Header.Set("Idempotency-Key", key)
++		w := httptest.NewRecorder()
++		m.router.ServeHTTP(w, req)
++		return w
++	}
++}
++
++func commandResult(t *testing.T, w *httptest.ResponseRecorder, status int, replay bool) map[string]any {
++	t.Helper()
++	require.Equal(t, status, w.Code, w.Body.String())
++	if replay {
++		require.Equal(t, "true", w.Header().Get("Idempotent-Replayed"))
++	} else {
++		require.Empty(t, w.Header().Get("Idempotent-Replayed"))
++	}
++	var out map[string]any
++	if status == 204 {
++		require.Empty(t, w.Body.Bytes())
++	} else {
++		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
++	}
++	return out
++}
++
++type receiptEffects struct{ docs, version, cash, settlements, events, series int }
++
++func (m *commandMoney) effects(t *testing.T) receiptEffects {
++	return receiptEffects{
++		m.count(t, "SELECT count(*) FROM doc_cash_receipts"),
++		m.count(t, "SELECT coalesce(max(version),0) FROM doc_cash_receipts"),
++		m.count(t, "SELECT count(*) FROM reg_cash_funds_movements"),
++		m.count(t, "SELECT count(*) FROM reg_customer_settlements_movements"),
++		m.count(t, "SELECT count(*) FROM sys_event_log"),
++		m.count(t, "SELECT coalesce(sum(current_val),0) FROM sys_sequences"),
++	}
++}
++
++type receiptState struct {
++	amount                       int
++	posted, marked               bool
++	cashBalance, customerBalance int
++}
++
++func (m *commandMoney) receiptState(t *testing.T) receiptState {
++	t.Helper()
++	var state receiptState
++	require.NoError(t, m.db.Pool.QueryRow(m.ctx, `
++		SELECT amount, posted, deletion_mark,
++		       (SELECT coalesce(sum(amount), 0) FROM reg_cash_funds_balances
++		        WHERE organization_id=$1 AND currency_id=$2 AND cash_desk_id=$3),
++		       (SELECT coalesce(sum(amount), 0) FROM reg_customer_settlements_balances
++		        WHERE organization_id=$1 AND currency_id=$2 AND counterparty_id=$4)
++		FROM doc_cash_receipts`, m.organization, m.currency, m.cash, m.supplier).
++		Scan(&state.amount, &state.posted, &state.marked, &state.cashBalance, &state.customerBalance))
++	return state
++}
++
++func TestDocumentCommandsAreIdempotent(t *testing.T) {
++	draft := receiptState{amount: 300}
++	posted := receiptState{amount: 300, posted: true, cashBalance: 300, customerBalance: -300}
++	marked := receiptState{amount: 300, marked: true}
++	tests := []struct {
++		name, method, suffix string
++		posted               bool
++		want                 int
++		wantState            receiptState
++	}{
++		{"create", "POST", "", false, 201, draft},
++		{"create_posted", "POST", "", true, 201, posted},
++		{"update", "PUT", "", false, 200, receiptState{amount: 400}},
++		{"repost", "PUT", "/repost", true, 200, receiptState{amount: 400, posted: true, cashBalance: 400, customerBalance: -400}},
++		{"post", "POST", "/post", false, 200, posted},
++		{"unpost", "POST", "/unpost", true, 200, draft},
++		{"deletion_mark", "POST", "/deletion-mark", false, 200, marked},
++		{"delete", "DELETE", "", false, 204, marked},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			m := commandFixture(t)
++			b := m.body("cash-receipt", "customer_payment", 300)
++			delete(b, "number")
++			path := _receiptPath
++			b["postImmediately"] = tt.posted
++			if tt.want != 201 {
++				doc := m.call(t, "POST", path, b, 201)
++				if tt.posted {
++					require.Equal(t, posted, m.receiptState(t))
++				} else {
++					require.Equal(t, draft, m.receiptState(t))
++				}
++				delete(b, "postImmediately")
++				path += "/" + doc["id"].(string) + tt.suffix
++				switch tt.method {
++				case "PUT":
++					b["version"], b["number"], b["amount"] = doc["version"], doc["number"], "400"
++				default:
++					b = nil
++				}
++				if tt.name == "deletion_mark" {
++					b = map[string]any{"marked": true}
++				}
++			}
++			run := m.request(tt.method, path, tt.name, b)
++			before := m.effects(t)
++			first := commandResult(t, run(), tt.want, false)
++			after := m.effects(t)
++			require.Equal(t, 1, after.docs)
++			require.Greater(t, after.version, before.version)
++			require.Greater(t, after.events, before.events)
++			require.Positive(t, after.series)
++			if tt.want == 201 {
++				require.Equal(t, before.series+1, after.series)
++				require.NotEmpty(t, first["id"])
++				require.Equal(t, tt.posted, first["posted"])
++				if !tt.posted {
++					require.Equal(t, 1, m.count(t, "SELECT count(*) FROM sys_event_log WHERE event_type='document.create'"))
++				}
++			}
++			if tt.name == "create_posted" {
++				require.Equal(t, 1, after.cash)
++				require.Equal(t, 1, after.settlements)
++			}
++			checkState := func() {
++				t.Helper()
++				require.Equal(t, tt.wantState, m.receiptState(t))
++				if tt.name == "repost" {
++					require.Equal(t, 1, m.count(t, "SELECT count(*) FROM reg_cash_funds_movements WHERE record_type='receipt' AND amount=400"))
++					require.Equal(t, 1, m.count(t, "SELECT count(*) FROM reg_customer_settlements_movements WHERE record_type='expense' AND amount=400"))
++				}
++			}
++			checkState()
++			second := commandResult(t, run(), tt.want, true)
++			if tt.want != 204 {
++				require.Equal(t, first["id"], second["id"])
++			}
++			require.Equal(t, after, m.effects(t))
++			checkState()
++		})
++	}
++	t.Run("reused", func(t *testing.T) {
++		m := commandFixture(t)
++		b := m.body("cash-receipt", "other", 300)
++		commandResult(t, m.request("POST", _receiptPath, "same", b)(), 201, false)
++		before := m.effects(t)
++		b["amount"] = "400"
++		out := commandResult(t, m.request("POST", _receiptPath, "same", b)(), 409, false)
++		require.Equal(t, "IDEMPOTENCY_KEY_REUSED", out["code"])
++		require.Equal(t, before, m.effects(t))
++		require.Equal(t, 300, m.count(t, "SELECT amount FROM doc_cash_receipts"))
++	})
++	t.Run("in_progress", func(t *testing.T) {
++		m := commandFixture(t)
++		entered, release := make(chan struct{}), make(chan struct{})
++		m.beforeCreate = func() error { close(entered); <-release; return nil }
++		run := m.request("POST", _receiptPath, "pending", m.body("cash-receipt", "other", 300))
++		done := make(chan *httptest.ResponseRecorder, 1)
++		go func() { done <- run() }()
++		select {
++		case <-entered:
++		case w := <-done:
++			t.Fatal(w.Body.String())
++		case <-time.After(10 * time.Second):
++			close(release)
++			t.Fatal("hook timeout")
++		}
++		w := run()
++		close(release)
++		commandResult(t, <-done, 201, false)
++		out := commandResult(t, w, 409, false)
++		require.Equal(t, "IDEMPOTENCY_IN_PROGRESS", out["code"])
++		require.Positive(t, out["details"].(map[string]any)["retryAfterSeconds"])
++	})
++	t.Run("failure_is_not_stored", func(t *testing.T) {
++		m := commandFixture(t)
++		absent := func(key string) {
++			require.Zero(t, m.count(t, "SELECT count(*) FROM sys_idempotency WHERE idempotency_key=$1", key))
++		}
++		path := m.save(t, "cash-payment", m.body("cash-payment", "other", 300), false)
++		post := m.request("POST", path+"/post", "post", nil)
++		require.Equal(t, "INSUFFICIENT_BALANCE", commandResult(t, post(), 422, false)["code"])
++		absent("post")
++		require.Zero(t, m.effects(t).cash)
++		b := m.body("cash-receipt", "other", 500)
++		receipt := m.save(t, "cash-receipt", b, false)
++		m.call(t, "PUT", receipt, b, 200)
++		require.Equal(t, "CONCURRENT_MODIFICATION", commandResult(t, m.request("PUT", receipt, "stale", b)(), 409, false)["code"])
++		absent("stale")
++		m.call(t, "POST", receipt+"/post", nil, 200)
++		require.Equal(t, true, commandResult(t, post(), 200, false)["posted"])
++		m.funds(t, false, m.cash, m.organization, m.currency, 200)
++		m.beforeCreate = func() error {
++			m.beforeCreate = nil
++			return apperror.NewValidation("deadlock").WithCause(&pgconn.PgError{Code: "40P01"})
++		}
++		retry := m.request("POST", _receiptPath, "deadlock", m.body("cash-receipt", "other", 1))
++		commandResult(t, retry(), 400, false)
++		absent("deadlock")
++		commandResult(t, retry(), 201, false)
++	})
++}
+diff --git a/docs/automotive/architecture.md b/docs/automotive/architecture.md
+index dc094cb1..aee26008 100644
+--- a/docs/automotive/architecture.md
++++ b/docs/automotive/architecture.md
+@@ -197,7 +197,7 @@ configurations/automotive/
+    - виды цен — сделано (срез 015). Вид цен по договору — сделано (срез 016);
+    - ячейки под опцией;
+    - заказ поставщику и размещение потребности;
+-   - взаиморасчёты по накладным — сделано (срез 004). Банк, касса и оплаты по договорам — сделано (срез 025). Расшифровка по документам и открытые позиции — срез 026;
++   - взаиморасчёты по накладным — сделано (срез 004). Банк, касса и оплаты по договорам — сделано (срез 025). Стандартные команды документов поддерживают `Idempotency-Key` (срез 026). Расшифровка по документам и открытые позиции — срез 027;
+    - перемещение, списание, инвентаризация;
+    - заказ-наряд с работами, материалами и исполнителями под опцией `work_orders`;
+    - плательщик в заказе покупателя, расходной накладной и взаиморасчётах — сделано (срез 004). Плательщик в заказ-наряде появится вместе с документом;
+diff --git a/docs/crypto/crypto-processing-architecture.md b/docs/crypto/crypto-processing-architecture.md
+index b62fb7a5..ff84ab0f 100644
+--- a/docs/crypto/crypto-processing-architecture.md
++++ b/docs/crypto/crypto-processing-architecture.md
+@@ -226,6 +226,8 @@ Admin получает тот же контракт из `ChainFamilyCapabilityR
+ - через личный кабинет;
+ - через внутренний системный процесс.
+ 
++Для стандартных маршрутов документа `CryptoInvoiceHandler` объявляет `KeepsOwnCommandBoundary() = true`. Сервис резервирует, активирует и отключает публичные ссылки checkout отдельными операциями в метабазе. Общая транзакция команды могла бы активировать ссылку до коммита счёта в базе тенанта. До перевода этих операций на outbox отдельным срезом общая идемпотентность документов здесь не применяется.
++
+ Merchant API:
+ 
+ - принимает сумму в минорных единицах токена;
+diff --git a/docs/guide/04-request-lifecycle.md b/docs/guide/04-request-lifecycle.md
+index 6a8171ef..712fd5c5 100644
+--- a/docs/guide/04-request-lifecycle.md
++++ b/docs/guide/04-request-lifecycle.md
+@@ -30,7 +30,19 @@ Handler передаёт ошибку в `c.Error(err)` и вызывает `c.A
+ 
+ `CommandIdempotency` назначается конкретным маршрутам, а не всему API. Catalog create/update допускают необязательный ключ; защищённые денежные команды могут требовать его. Точный охват задают `route_helpers.go` и регистрации специализированных маршрутов.
+ 
+-При `Idempotency-Key` middleware строит fingerprint из пути, нормализованного query и canonical JSON body. `application/command.Executor` сохраняет команду и результат в `sys_idempotency` в одной границе с бизнес-изменением. Повтор с другим fingerprint или незавершённая команда возвращают 409. При воспроизведении устанавливается `Idempotent-Replayed: true`; catalog replay заново проверяет доступ и строит разрешённое представление. Стабильные бизнес-ошибки могут сохраняться как результат; ошибки авторизации и временные серверные ошибки не кешируются таким способом.
++При `Idempotency-Key` middleware строит fingerprint из пути, нормализованного query и canonical JSON body. `application/command.Executor` сохраняет команду и результат в `sys_idempotency` в одной границе с бизнес-изменением. Повтор с другим fingerprint или незавершённая команда возвращают 409. При воспроизведении устанавливается `Idempotent-Replayed: true`; catalog replay заново проверяет доступ и строит разрешённое представление. Для справочников стабильные бизнес-ошибки могут сохраняться как результат; ошибки авторизации и временные серверные ошибки не кешируются таким способом.
++
++### Команды документов
++
++В `RegisterDocumentRoutes` ключ необязателен для создания (`POST ""`, включая `postImmediately`), записи (`PUT /:id`), перепроведения (`PUT /:id/repost`), проведения, отмены, пометки удаления и копирования (`POST /:id/post`, `/unpost`, `/deletion-mark`, `/copy`), а также мягкого удаления (`DELETE /:id`). Пакетные действия и собственные маршруты обработчика в эту группу не входят.
++
++С ключом и без него сервер читает тело до открытия транзакции. Предел для этих команд — 8 МиБ, при превышении сервер возвращает 413 до вызова обработчика. Для ключа справочника остаётся 1 МиБ. Изменения документа и подготовка ответа выполняются в одной транзакции даже без ключа. Ошибка разрешения ссылок внутри транзакции откатывает запись.
++
++При наличии ключа документ сохраняет только успех. При любой ошибке откатывается и строка `sys_idempotency`. Повтор выполняет команду с текущими правами и данными. Например, после пополнения кассы проведение может пройти. Это также исключает выдачу прежних сумм и названий из ошибки остатка после изменения прав и сохранение временного сбоя БД под видом ошибки валидации.
++
++Повтор успеха не запускает команду. `ReplayPresenter` проверяет право чтения и заново загружает документ по `resource_id` с проверками RLS и CEL. После FLS он разрешает ссылки и дополняет ответ. Клиент получает текущее состояние с исходным статусом 201 или 200, при утрате доступа — 403 или 404. Исход `no_content` возвращает 204 без презентера. Правила действуют и после очистки сохранённого тела при архивации.
++
++Граница подключается к обработчикам с `ReplayPresenter()` (есть у `BaseDocumentHandler`). Если команда пишет вне базы тенанта и сама управляет моментом коммита, обработчик объявляет `KeepsOwnCommandBoundary() bool`, возвращающий `true`. После самостоятельного коммита сбой разрешения ссылок попадает в лог, клиент получает ответ с FLS без ссылок. Обработчики с `RequiresCommandIdempotency()` сохраняют обязательный ключ на уровне группы, включая собственные маршруты.
+ 
+ Handler не вызывает `CompleteIdempotency`: ответ буферизуется и фиксируется middleware/executor.
+ 
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 96bfa268..2da982e9 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,6 +2,11 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
++## 5.10.0 — 2026-12-13
++
++- `RegisterDocumentRoutes` поддерживает необязательный `Idempotency-Key` на стандартных изменяющих маршрутах документов с `ReplayPresenter()`. Сохраняется только успех. Повтор читает текущее состояние с проверкой прав. С ключом и без него команда и представление ответа выполняются в одной транзакции, предел тела — 8 МиБ.
++- Обработчик, который сам согласует запись с внешним хранилищем, может вернуть `true` из `KeepsOwnCommandBoundary() bool`. Групповая защита с обязательным ключом остаётся без второй обёртки.
++
+ ## 5.9.0 — 2026-12-09
+ 
+ - `sdktest.OpenPoolWith` открывает пул с кодеками платформы после того, как функция поправила его настройки (например, поставила трассировщик запросов).
+diff --git a/docs/trade/README.md b/docs/trade/README.md
+index d1dba45b..c997b4ca 100644
+--- a/docs/trade/README.md
++++ b/docs/trade/README.md
+@@ -82,7 +82,7 @@
+ 
+ Расходная накладная увеличивает долг плательщика, а приходная — долг перед поставщиком. Каждая проведённая накладная делает одно движение на сумму товарных строк. При нулевой сумме или проведении заказа движения расчётов отсутствуют. Перепроведение заменяет движение, отмена проведения убирает его вклад в остаток.
+ 
+-Оба регистра хранят остаток по организации, контрагенту, договору и валюте документа. Для расчётов без договора используется нулевой UUID. Положительный остаток означает долг, отрицательный — аванс. В срезе 026 появится отдельный регистр открытых позиций для расчётов по документам и заказам, зачёта авансов и отслеживания сроков оплаты.
++Оба регистра хранят остаток по организации, контрагенту, договору и валюте документа. Для расчётов без договора используется нулевой UUID. Положительный остаток означает долг, отрицательный — аванс. В срезе 027 появится отдельный регистр открытых позиций для расчётов по документам и заказам, зачёта авансов и отслеживания сроков оплаты.
+ 
+ [Профиль доступа](../systems/auth-security.md#3-security-profiles-rls-и-fls) с измерением `organization` ограничивает список, чтение и изменение всех трёх видов документов разрешёнными организациями. Политики полей документа распространяются на соответствующие колонки движений расчётов.
+ 
+@@ -115,7 +115,7 @@ RLS ограничивает доступ по организации. Поли
+ 
+ ### Что дальше
+ 
+-До появления документа перемещения временный обходной путь для сдачи выручки — «Прочее списание» из кассы и «Прочее поступление» на счёт. Это две самостоятельные операции. Срез 026 добавит открытые позиции и расшифровку оплаты по документам. Идемпотентность команд документов и отчёт по остаткам с ограничением по организации запланированы отдельными платформенными срезами. Пока движения доступны в самом документе.
++До появления документа перемещения временный обходной путь для сдачи выручки — «Прочее списание» из кассы и «Прочее поступление» на счёт. Это две самостоятельные операции. Срез 027 добавит открытые позиции и расшифровку оплаты по документам. Срез 026 добавил идемпотентность стандартных команд документов по ключу `Idempotency-Key`. Отчёт по остаткам с ограничением по организации запланирован отдельным срезом. Пока движения доступны в самом документе.
+ 
+ ## Запуск
+ 
+diff --git a/internal/infrastructure/http/v1/document_guard_integration_test.go b/internal/infrastructure/http/v1/document_guard_integration_test.go
+new file mode 100644
+index 00000000..51ec2c9c
+--- /dev/null
++++ b/internal/infrastructure/http/v1/document_guard_integration_test.go
+@@ -0,0 +1,102 @@
++//go:build integration
++
++package v1
++
++import (
++	"context"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/pgxpool"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/command"
++	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++// Each CommandRepository.Acquire attempts one insert, even on conflict.
++type acquireCounter struct{ calls int }
++
++func (counter *acquireCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
++	if strings.Contains(data.SQL, "INSERT INTO sys_idempotency") {
++		counter.calls++
++	}
++	return ctx
++}
++
++func (*acquireCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
++
++type guardedDocumentStore struct {
++	domain.DocumentService[*entity.Document]
++	doc *entity.Document
++}
++
++func (s *guardedDocumentStore) Create(_ context.Context, d *entity.Document) error {
++	s.doc = d
++	return nil
++}
++
++func (s *guardedDocumentStore) GetByID(context.Context, id.ID) (*entity.Document, error) {
++	return s.doc, nil
++}
++
++type requiredHandler struct {
++	*handlers.BaseDocumentHandler[*entity.Document, struct{}, struct{}]
++}
++
++func (requiredHandler) RequiresCommandIdempotency() bool { return true }
++
++func TestRequiredDocumentIdempotencyIsNotWrappedTwice(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	cfg := db.Pool.Config()
++	counter := new(acquireCounter)
++	cfg.ConnConfig.Tracer = counter
++	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
++	require.NoError(t, err)
++	defer pool.Close()
++	db.Tx = postgres.NewTxManagerFromRawPool(pool)
++	reg := metadata.NewRegistry()
++	def := metadata.Inspect(entity.Document{}, "Guarded", metadata.TypeDocument)
++	def.Key, def.TableName, def.ReadPermission = "guarded", "doc_guarded", "guarded:read"
++	reg.Register(def)
++	ctx := readaccess.WithService(db.Context(appctx.UserContext{UserID: id.New().String(), IsAdmin: true}), postgres.NewAuthorizedReadService(reg, nil))
++	store := new(guardedDocumentStore)
++	h := requiredHandler{handlers.NewBaseDocumentHandler(handlers.NewBaseHandler(), handlers.BaseDocumentHandlerConfig[*entity.Document, struct{}, struct{}]{
++		EntityName: def.Key, Service: store,
++		MapCreateDTO: func(struct{}) (*entity.Document, error) { d := entity.NewDocument(); return &d, nil },
++		MapToDTO:     func(d *entity.Document) any { return d },
++	})}
++	router := gin.New()
++	router.Use(middleware.ErrorHandler())
++	RegisterDocumentRoutes(router.Group("/guarded"), h, "guarded", metadata.DocumentCapabilities{Create: true})
++	run := func(key string) *httptest.ResponseRecorder {
++		r := httptest.NewRequestWithContext(ctx, "POST", "/guarded", strings.NewReader("{}"))
++		r.Header.Set("Content-Type", "application/json")
++		r.Header.Set("Idempotency-Key", key)
++		w := httptest.NewRecorder()
++		router.ServeHTTP(w, r)
++		return w
++	}
++	missing := run("")
++	require.Equal(t, 400, missing.Code)
++	require.Contains(t, missing.Body.String(), "IDEMPOTENCY_KEY_REQUIRED")
++	require.Zero(t, counter.calls)
++	first := run("required")
++	require.Equal(t, 201, first.Code, first.Body.String())
++	require.Equal(t, 1, counter.calls)
++	result, err := h.ReplayPresenter()(ctx, command.Result{ResourceID: store.doc.ID.String()})
++	require.NoError(t, err)
++	require.JSONEq(t, first.Body.String(), string(result.Payload))
++}
+diff --git a/internal/infrastructure/http/v1/handlers/document.go b/internal/infrastructure/http/v1/handlers/document.go
+index 7ddffa5d..7223f726 100644
+--- a/internal/infrastructure/http/v1/handlers/document.go
++++ b/internal/infrastructure/http/v1/handlers/document.go
+@@ -79,14 +79,14 @@ type BaseDocumentHandlerConfig[T any, CreateDTO any, UpdateDTO any] struct {
+ 	NewUpdateDTO func() UpdateDTO
+ 
+ 	// ResolveRefs batch-resolves FK → display names. Returns an opaque refs bag.
+-	// If nil, no resolution is performed. Called before FLS masking and DTO mapping.
++	// Single-document responses resolve references on the masked projection.
+ 	ResolveRefs func(ctx context.Context, entities ...T) (any, error)
+ 
+ 	// MapToDTOWithRefs is an enhanced mapper that receives the resolved refs bag.
+ 	// Used instead of MapToDTO when ResolveRefs is configured.
+ 	MapToDTOWithRefs func(entity T, refs any) any
+ 	// EnrichReadResponse optionally adds actor-specific read projections after
+-	// RLS/FLS and standard DTO mapping. It is never used by mutation routes.
++	// FLS and standard DTO mapping for reads, mutations and replays.
+ 	EnrichReadResponse func(context.Context, T, any) (any, error)
+ 
+ 	// MovementProviders allow the handler to resolve cross-register movements
+@@ -220,26 +220,10 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Get(c *gin.Context) {
+ 		return
+ 	}
+ 
+-	// Resolve FK references (if configured)
+-	var refs any
+-	if h.resolveRefs != nil {
+-		refs, err = h.resolveRefs(ctx, doc)
+-		if err != nil {
+-			h.Error(c, err)
+-			return
+-		}
+-	}
+-
+-	// FLS: mask restricted fields before DTO mapping
+-	h.ApplyFLSRead(c, doc)
+-
+-	response := h.ToDTO(doc, refs)
+-	if h.enrichReadResponse != nil {
+-		response, err = h.enrichReadResponse(ctx, doc, response)
+-		if err != nil {
+-			h.Error(c, err)
+-			return
+-		}
++	response, err := h.present(ctx, doc)
++	if err != nil {
++		h.Error(c, err)
++		return
+ 	}
+ 	c.JSON(http.StatusOK, response)
+ }
+@@ -329,18 +313,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Create(c *gin.Context) {
+ 		}
+ 	}
+ 
+-	// Resolve FK references (if configured)
+-	var refs any
+-	if h.resolveRefs != nil {
+-		refs, _ = h.resolveRefs(ctx, doc)
+-	}
+-
+-	// FLS: mask restricted fields before DTO mapping
+-	h.ApplyFLSRead(c, doc)
+-
+-	response := h.ToDTO(doc, refs)
+-	h.CompleteIdempotency(c, http.StatusCreated, "application/json", response)
+-	c.JSON(http.StatusCreated, response)
++	h.respondMutation(c, http.StatusCreated, doc)
+ }
+ 
+ // Update handles PUT /{entity}/:id
+@@ -380,18 +353,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Update(c *gin.Context) {
+ 		return
+ 	}
+ 
+-	// Resolve FK references (if configured)
+-	var refs any
+-	if h.resolveRefs != nil {
+-		refs, _ = h.resolveRefs(ctx, doc)
+-	}
+-
+-	// FLS: mask restricted fields before DTO mapping
+-	h.ApplyFLSRead(c, doc)
+-
+-	response := h.ToDTO(doc, refs)
+-	h.CompleteIdempotency(c, http.StatusOK, "application/json", response)
+-	c.JSON(http.StatusOK, response)
++	h.respondMutation(c, http.StatusOK, doc)
+ }
+ 
+ // UpdateAndRepost handles PUT /{entity}/:id/repost.
+@@ -431,18 +393,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) UpdateAndRepost(c *gin.Co
+ 		return
+ 	}
+ 
+-	// Resolve FK references (if configured)
+-	var refs any
+-	if h.resolveRefs != nil {
+-		refs, _ = h.resolveRefs(ctx, doc)
+-	}
+-
+-	// FLS: mask restricted fields before DTO mapping
+-	h.ApplyFLSRead(c, doc)
+-
+-	response := h.ToDTO(doc, refs)
+-	h.CompleteIdempotency(c, http.StatusOK, "application/json", response)
+-	c.JSON(http.StatusOK, response)
++	h.respondMutation(c, http.StatusOK, doc)
+ }
+ 
+ // Delete handles DELETE /{entity}/:id
+@@ -485,18 +436,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Post(c *gin.Context) {
+ 		return
+ 	}
+ 
+-	// Resolve FK references (if configured)
+-	var refs any
+-	if h.resolveRefs != nil {
+-		refs, _ = h.resolveRefs(ctx, doc)
+-	}
+-
+-	// FLS: mask restricted fields before DTO mapping
+-	h.ApplyFLSRead(c, doc)
+-
+-	response := h.ToDTO(doc, refs)
+-	h.CompleteIdempotency(c, http.StatusOK, "application/json", response)
+-	c.JSON(http.StatusOK, response)
++	h.respondMutation(c, http.StatusOK, doc)
+ }
+ 
+ // Unpost handles POST /{entity}/:id/unpost
+@@ -521,18 +461,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Unpost(c *gin.Context) {
+ 		return
+ 	}
+ 
+-	// Resolve FK references (if configured)
+-	var refs any
+-	if h.resolveRefs != nil {
+-		refs, _ = h.resolveRefs(ctx, doc)
+-	}
+-
+-	// FLS: mask restricted fields before DTO mapping
+-	h.ApplyFLSRead(c, doc)
+-
+-	response := h.ToDTO(doc, refs)
+-	h.CompleteIdempotency(c, http.StatusOK, "application/json", response)
+-	c.JSON(http.StatusOK, response)
++	h.respondMutation(c, http.StatusOK, doc)
+ }
+ 
+ // SetDeletionMark handles POST /{entity}/:id/deletion-mark
+@@ -564,18 +493,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) SetDeletionMark(c *gin.Co
+ 		return
+ 	}
+ 
+-	// Resolve FK references (if configured)
+-	var refs any
+-	if h.resolveRefs != nil {
+-		refs, _ = h.resolveRefs(ctx, doc)
+-	}
+-
+-	// FLS: mask restricted fields before DTO mapping
+-	h.ApplyFLSRead(c, doc)
+-
+-	response := h.ToDTO(doc, refs)
+-	h.CompleteIdempotency(c, http.StatusOK, "application/json", response)
+-	c.JSON(http.StatusOK, response)
++	h.respondMutation(c, http.StatusOK, doc)
+ }
+ 
+ // List handles GET /{entity} — list with filtering and pagination.
+diff --git a/internal/infrastructure/http/v1/handlers/document_presenter.go b/internal/infrastructure/http/v1/handlers/document_presenter.go
+new file mode 100644
+index 00000000..da0b2dcd
+--- /dev/null
++++ b/internal/infrastructure/http/v1/handlers/document_presenter.go
+@@ -0,0 +1,94 @@
++package handlers
++
++import (
++	"context"
++
++	"github.com/gin-gonic/gin"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/command"
++	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/logger"
++)
++
++// Mask before resolving references so hidden fields cannot disclose related names.
++func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) present(ctx context.Context, doc T) (any, error) {
++	return h.projectResponse(ctx, doc, false)
++}
++
++func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) projectResponse(ctx context.Context, doc T, committed bool) (any, error) {
++	projection := security.ProjectForRead(doc, security.GetFieldPolicy(ctx, h.entityName, "read"))
++	var refs any
++	if h.resolveRefs != nil {
++		var err error
++		refs, err = h.resolveRefs(ctx, projection)
++		if err != nil {
++			if !committed {
++				return nil, err
++			}
++			logger.Warn(ctx, "document references unavailable after commit", "entity", h.entityName, "error", err)
++			refs = nil
++		}
++	}
++	response := h.ToDTO(projection, refs)
++	if !committed && h.enrichReadResponse != nil {
++		return h.enrichReadResponse(ctx, projection, response)
++	}
++	return response, nil
++}
++
++func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) respondMutation(c *gin.Context, status int, doc T) {
++	ctx := c.Request.Context()
++	manager, _ := tenant.GetTxManager(ctx)
++	txm, _ := manager.(*postgres.TxManager)
++	committed := txm == nil || txm.GetTx(ctx) == nil
++	response, err := h.projectResponse(ctx, doc, committed)
++	if err != nil {
++		h.Error(c, err)
++		return
++	}
++	if resource, ok := any(doc).(interface {
++		GetID() id.ID
++		GetVersion() int
++	}); ok {
++		middleware.SetCommandResource(c, resource.GetID().String(), resource.GetVersion())
++	}
++	c.JSON(status, response)
++}
++
++// ReplayPresenter returns a freshly authorized representation of the original
++// resource. A durable command is never executed again to refresh its response.
++func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) ReplayPresenter() middleware.ReplayPresenter {
++	return func(ctx context.Context, result command.Result) (command.Result, error) {
++		reads, ok := readaccess.FromContext(ctx)
++		if !ok {
++			return command.Result{}, apperror.NewForbidden("authorized reader is unavailable")
++		}
++		if _, err := reads.Require(ctx, h.entityName); err != nil {
++			return command.Result{}, err
++		}
++		uid, err := id.Parse(result.ResourceID)
++		if err != nil || id.IsNil(uid) {
++			return command.Result{}, apperror.NewForbidden("command resource cannot be authorized")
++		}
++		err = postgres.ReadSnapshot(ctx, func(ctx context.Context) error {
++			item, err := h.service.GetByID(ctx, uid)
++			if err != nil {
++				return err
++			}
++			response, err := h.present(ctx, item)
++			if err != nil {
++				return err
++			}
++			result.Payload, err = jsoncodec.Marshal(response)
++			return err
++		})
++		return result, err
++	}
++}
+diff --git a/internal/infrastructure/http/v1/handlers/document_presenter_integration_test.go b/internal/infrastructure/http/v1/handlers/document_presenter_integration_test.go
+new file mode 100644
+index 00000000..7b559bdd
+--- /dev/null
++++ b/internal/infrastructure/http/v1/handlers/document_presenter_integration_test.go
+@@ -0,0 +1,422 @@
++//go:build integration
++
++package handlers_test
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"io"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/core/tx"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/numerator"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/document_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++type replayDocument struct{ entity.Document }
++
++func (*replayDocument) GetDocumentType() string { return "ReplayDocument" }
++
++func (d *replayDocument) GetRLSDimensions() map[string]string {
++	return map[string]string{"document": d.ID.String()}
++}
++
++type replayInput struct {
++	Description string `json:"description"`
++}
++
++type replayHandler struct {
++	*handlers.BaseDocumentHandler[*replayDocument, replayInput, replayInput]
++	service domain.DocumentService[*replayDocument]
++	calls   int
++	outer   bool
++}
++
++func (h *replayHandler) Create(c *gin.Context) {
++	h.calls++
++	ctx := c.Request.Context()
++	h.outer = postgres.MustGetTxManager(ctx).GetTx(ctx) != nil
++	h.BaseDocumentHandler.Create(c)
++}
++
++func (h *replayHandler) Copy(c *gin.Context) {
++	ctx := c.Request.Context()
++	uid, err := id.Parse(c.Param("id"))
++	if err != nil {
++		h.Error(c, err)
++		return
++	}
++	src, err := h.service.GetByID(ctx, uid)
++	if err != nil {
++		h.Error(c, err)
++		return
++	}
++	doc := &replayDocument{entity.NewDocument()}
++	doc.Description = src.Description
++	if err := h.service.Create(ctx, doc); err != nil {
++		h.Error(c, err)
++		return
++	}
++	c.JSON(201, doc)
++}
++
++type independentHandler struct{ *replayHandler }
++
++func (independentHandler) KeepsOwnCommandBoundary() bool { return true }
++
++type documentFixture struct {
++	db             *testsupport.SecurityTenant
++	ctx            context.Context
++	router         *gin.Engine
++	h              *replayHandler
++	fail           bool
++	failEnrichment bool
++	enrichCalls    int
++	resolved       string
++	commits        int
++}
++
++func newDocumentFixture(t *testing.T) *documentFixture {
++	t.Helper()
++	f := &documentFixture{db: testsupport.NewSecurityTenants(t)[0], router: gin.New()}
++	def := entity.Definition{Key: "replay_document", Name: "ReplayDocument", Table: "doc_replay", Route: "replay-document", Kind: entity.DocumentKind}
++	reg := metadata.NewRegistry()
++	meta := metadata.Inspect(replayDocument{}, def.Name, metadata.TypeDocument)
++	meta.Key, meta.TableName, meta.ReadPermission = def.Key, def.Table, "doc:read"
++	reg.Register(meta)
++	principal := appctx.UserContext{UserID: id.New().String(), Permissions: []string{"doc:read", "doc:create", "doc:update", "doc:delete"}}
++	f.ctx = readaccess.WithService(f.db.Context(principal), postgres.NewAuthorizedReadService(reg, nil))
++	f.exec(t, `CREATE TABLE doc_replay(id uuid PRIMARY KEY, number text UNIQUE, date timestamptz, posted bool, posted_version int,
++ basis_type text, basis_id uuid, description text, created_by uuid, updated_by uuid, created_at timestamptz, updated_at timestamptz,
++ deletion_mark bool, version int, attributes jsonb, _txid bigint default 0, _deleted_at timestamptz)`)
++	f.exec(t, "INSERT INTO auth_users(id,email,password_hash) VALUES ($1,'replay@test','fixture')", principal.UserID)
++	repo := document_repo.NewDocumentRepoForDefinition(def, postgres.ExtractDBColumns[replayDocument](), func() *replayDocument { return new(replayDocument) })
++	service := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*replayDocument]{Definition: &def, Repo: repo, Numerator: numerator.New()})
++	service.GetHooks().On(domain.TransactionCreate, func(ctx context.Context, d *replayDocument) error {
++		_, err := f.db.Tx.GetQuerier(ctx).Exec(ctx, "INSERT INTO sys_outbox(id,aggregate_type,aggregate_id,event_type,payload) VALUES ($1,'document',$2,'create','{}')", id.New(), d.ID)
++		if err != nil {
++			return err
++		}
++		return tx.OnCommit(ctx, func(context.Context) { f.commits++ })
++	})
++	logged := domain.WithEventLog[*replayDocument](def.Key, postgres.NewEventLogRepo())(service)
++	h := handlers.NewBaseDocumentHandler(handlers.NewBaseHandler(), handlers.BaseDocumentHandlerConfig[*replayDocument, replayInput, replayInput]{
++		EntityName: def.Key, Service: logged,
++		MapCreateDTO: func(in replayInput) (*replayDocument, error) {
++			d := &replayDocument{entity.NewDocument()}
++			d.Description = in.Description
++			return d, nil
++		},
++		MapUpdateDTO: func(in replayInput, d *replayDocument) (*replayDocument, error) {
++			d.Description = in.Description
++			return d, nil
++		},
++		MapToDTO: func(d *replayDocument) any { return d },
++		EnrichReadResponse: func(_ context.Context, _ *replayDocument, response any) (any, error) {
++			f.enrichCalls++
++			if f.failEnrichment {
++				return nil, errors.New("enrichment failure")
++			}
++			return response, nil
++		},
++		ResolveRefs: func(_ context.Context, docs ...*replayDocument) (any, error) {
++			f.resolved = docs[0].Description
++			if f.fail {
++				return nil, errors.New("reference failure")
++			}
++			return nil, nil
++		},
++	})
++	f.h = &replayHandler{BaseDocumentHandler: h, service: logged}
++	f.router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
++		set := map[string]struct{}{}
++		for _, p := range appctx.GetUser(c.Request.Context()).Permissions {
++			set[p] = struct{}{}
++		}
++		c.Set("permissions_set", set)
++		c.Next()
++	})
++	caps := metadata.DocumentCapabilities{Create: true, Read: true, Update: true, Copy: true, SetDeletionMark: true, BatchAction: true}
++	v1.RegisterDocumentRoutes(f.router.Group("/docs"), f.h, "doc", caps)
++	v1.RegisterDocumentRoutes(f.router.Group("/own"), independentHandler{f.h}, "doc", caps)
++	return f
++}
++
++func (f *documentFixture) exec(t *testing.T, sql string, args ...any) {
++	t.Helper()
++	_, err := f.db.Pool.Exec(f.ctx, sql, args...)
++	require.NoError(t, err)
++}
++
++func (f *documentFixture) count(t *testing.T, sql string) int {
++	t.Helper()
++	var n int
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, sql).Scan(&n))
++	return n
++}
++
++func (f *documentFixture) serve(ctx context.Context, method, path, key string, body io.Reader) *httptest.ResponseRecorder {
++	r := httptest.NewRequestWithContext(ctx, method, path, body)
++	r.Header.Set("Content-Type", "application/json")
++	r.Header.Set("Idempotency-Key", key)
++	w := httptest.NewRecorder()
++	f.router.ServeHTTP(w, r)
++	return w
++}
++
++func (f *documentFixture) call(t *testing.T, ctx context.Context, method, path, key, body string, want int) *httptest.ResponseRecorder {
++	t.Helper()
++	w := f.serve(ctx, method, path, key, strings.NewReader(body))
++	require.Equal(t, want, w.Code, w.Body.String())
++	return w
++}
++
++func replayID(t *testing.T, w *httptest.ResponseRecorder) string {
++	t.Helper()
++	var out struct {
++		ID string `json:"id"`
++	}
++	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
++	require.NotEmpty(t, out.ID)
++	return out.ID
++}
++
++func (f *documentFixture) masked() context.Context {
++	return security.WithFieldPolicies(f.ctx, map[string]*security.FieldPolicy{"replay_document:read": {AllowedFields: []string{"*", "-description"}}})
++}
++
++const _privateDoc = `{"description":"private-note"}`
++
++func TestDocumentCommandReplay(t *testing.T) {
++	t.Run("copy", func(t *testing.T) {
++		f := newDocumentFixture(t)
++		src := replayID(t, f.call(t, f.ctx, "POST", "/docs", "", _privateDoc, 201))
++		copyDoc := func() *httptest.ResponseRecorder {
++			return f.call(t, f.ctx, "POST", "/docs/"+src+"/copy", "copy", "", 201)
++		}
++		first := replayID(t, copyDoc())
++		require.NotEqual(t, src, first)
++		second := copyDoc()
++		require.Equal(t, first, replayID(t, second))
++		require.Equal(t, "true", second.Header().Get("Idempotent-Replayed"))
++		require.Equal(t, 2, f.count(t, "SELECT count(*) FROM doc_replay"))
++		require.Equal(t, 2, f.count(t, "SELECT sum(current_val) FROM sys_sequences"))
++		require.Equal(t, 2, f.count(t, "SELECT count(*) FROM sys_event_log"))
++		require.Equal(t, 2, f.commits)
++	})
++}
++
++func TestDocumentReplayReauthorizes(t *testing.T) {
++	for _, tt := range []struct {
++		name   string
++		fields []string
++	}{
++		{"hidden_id", []string{"*", "-id"}},
++		{"hidden_id_and_version", []string{"*", "-id", "-version"}},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			f := newDocumentFixture(t)
++			masked := security.WithFieldPolicies(f.ctx, map[string]*security.FieldPolicy{"replay_document:read": {AllowedFields: tt.fields}})
++			create := func(ctx context.Context) *httptest.ResponseRecorder {
++				return f.call(t, ctx, "POST", "/docs", "masked", _privateDoc, 201)
++			}
++			first := create(masked)
++			var uid string
++			var version int
++			require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT id::text,version FROM doc_replay").Scan(&uid, &version))
++			require.NotEqual(t, id.Nil().String(), uid)
++			require.Positive(t, version)
++			require.NotContains(t, first.Body.String(), uid)
++			if tt.name == "hidden_id_and_version" {
++				var projected replayDocument
++				require.NoError(t, json.Unmarshal(first.Body.Bytes(), &projected))
++				require.Zero(t, projected.Version)
++			}
++			var resourceID string
++			var resourceVersion int
++			require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT resource_id,resource_version FROM sys_idempotency WHERE idempotency_key='masked'").Scan(&resourceID, &resourceVersion))
++			require.Equal(t, uid, resourceID)
++			require.Equal(t, version, resourceVersion)
++			checkReplay := func() {
++				t.Helper()
++				replay := create(f.ctx)
++				require.Equal(t, "true", replay.Header().Get("Idempotent-Replayed"))
++				require.Equal(t, uid, replayID(t, replay))
++				require.Equal(t, 1, f.h.calls)
++				require.Equal(t, 1, f.count(t, "SELECT count(*) FROM doc_replay"))
++			}
++			checkReplay()
++			f.exec(t, "UPDATE sys_idempotency SET archived_at=now(),application_result='{}'")
++			checkReplay()
++		})
++	}
++
++	f := newDocumentFixture(t)
++	run := func(ctx context.Context, want int) *httptest.ResponseRecorder {
++		return f.call(t, ctx, "POST", "/docs", "create", _privateDoc, want)
++	}
++	first := run(f.ctx, 201)
++	require.Contains(t, first.Body.String(), "private-note")
++	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM sys_idempotency WHERE application_result::text LIKE '%private-note%'"))
++	user := *appctx.GetUser(f.ctx)
++	user.Permissions = []string{"doc:create"}
++	run(appctx.WithUser(f.ctx, &user), 403)
++	run(security.WithDataScope(f.ctx, &security.DataScope{Dimensions: map[string][]string{"document": {}}}), 403)
++	masked := run(f.masked(), 201)
++	require.Equal(t, "true", masked.Header().Get("Idempotent-Replayed"))
++	require.NotContains(t, masked.Body.String(), "description")
++	require.Empty(t, f.resolved)
++	f.exec(t, "UPDATE doc_replay SET description='fresh'")
++	f.exec(t, "UPDATE sys_idempotency SET archived_at=now(),application_result='{}'")
++	require.Contains(t, run(f.ctx, 201).Body.String(), "fresh")
++	other := *appctx.GetUser(f.ctx)
++	other.UserID = id.New().String()
++	f.exec(t, "INSERT INTO auth_users(id,email,password_hash) VALUES ($1,'second@test','fixture')", other.UserID)
++	next := run(appctx.WithUser(f.ctx, &other), 201)
++	require.Empty(t, next.Header().Get("Idempotent-Replayed"))
++	require.NotEqual(t, replayID(t, first), replayID(t, next))
++	require.Equal(t, 2, f.count(t, "SELECT count(*) FROM doc_replay"))
++}
++
++func TestDocumentResponseFailureOnGet(t *testing.T) {
++	f := newDocumentFixture(t)
++	uid := replayID(t, f.call(t, f.ctx, "POST", "/docs", "", _privateDoc, 201))
++	path := "/docs/" + uid
++	f.fail = true
++	failed := f.call(t, f.ctx, "GET", path, "", "", 500)
++	require.NotContains(t, failed.Body.String(), "private-note")
++	f.fail = false
++	require.Equal(t, uid, replayID(t, f.call(t, f.ctx, "GET", path, "", "", 200)))
++}
++
++func TestDocumentResponseFailureRollsBack(t *testing.T) {
++	for _, key := range []string{"", "key"} {
++		t.Run("key="+key, func(t *testing.T) {
++			f := newDocumentFixture(t)
++			f.fail = true
++			f.call(t, f.ctx, "POST", "/docs", key, _privateDoc, 500)
++			for _, table := range []string{"doc_replay", "sys_sequences", "sys_outbox", "sys_idempotency", "sys_event_log"} {
++				require.Zero(t, f.count(t, "SELECT count(*) FROM "+table), table)
++			}
++			require.Zero(t, f.commits)
++			f.fail = false
++			uid := replayID(t, f.call(t, f.ctx, "POST", "/docs", key, _privateDoc, 201))
++			require.Equal(t, 1, f.commits)
++			require.Equal(t, 1, f.count(t, "SELECT count(*) FROM sys_outbox"))
++			version := f.count(t, "SELECT version FROM doc_replay")
++			f.fail = true
++			f.call(t, f.ctx, "PUT", "/docs/"+uid, key, `{"description":"changed"}`, 500)
++			require.Equal(t, version, f.count(t, "SELECT version FROM doc_replay"))
++			require.Equal(t, 1, f.count(t, "SELECT count(*) FROM doc_replay WHERE description='private-note'"))
++		})
++	}
++}
++
++func TestDocumentCommandBody(t *testing.T) {
++	f := newDocumentFixture(t)
++	for _, key := range []string{"", "size"} {
++		for _, tt := range []struct{ give, want int }{{7, 201}, {9, 413}} {
++			body := "{}" + strings.Repeat(" ", (tt.give<<20)-2)
++			before := f.h.calls
++			f.call(t, f.ctx, "POST", "/docs", key, body, tt.want)
++			if tt.want == 413 {
++				require.Equal(t, before, f.h.calls)
++			} else {
++				require.Equal(t, before+1, f.h.calls)
++			}
++		}
++	}
++	reader, writer := io.Pipe()
++	defer writer.Close()
++	done := make(chan *httptest.ResponseRecorder, 1)
++	go func() { done <- f.serve(f.ctx, "POST", "/docs", "", reader) }()
++	_, err := io.WriteString(writer, "{")
++	require.NoError(t, err)
++	require.Zero(t, f.count(t, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND xact_start IS NOT NULL"))
++	_, err = io.WriteString(writer, "}")
++	require.NoError(t, err)
++	require.NoError(t, writer.Close())
++	require.Equal(t, 201, (<-done).Code)
++}
++
++func TestDocumentIdempotencyScope(t *testing.T) {
++	t.Run("enrichment_after_commit", func(t *testing.T) {
++		f := newDocumentFixture(t)
++		f.failEnrichment = true
++		// An independent handler has no platform replay. The client retries only
++		// on a transient error, so a committed write must return its success.
++		send := func() *httptest.ResponseRecorder {
++			return f.serve(f.masked(), "POST", "/own", "own", strings.NewReader(_privateDoc))
++		}
++		w := send()
++		if w.Code >= 500 {
++			w = send()
++		}
++		require.Equal(t, 201, w.Code, w.Body.String())
++		require.NotContains(t, w.Body.String(), "description")
++		require.False(t, f.h.outer)
++		require.Zero(t, f.enrichCalls)
++		require.Equal(t, 1, f.h.calls)
++		require.Equal(t, 1, f.count(t, "SELECT count(*) FROM doc_replay"))
++		require.Zero(t, f.count(t, "SELECT count(*) FROM sys_idempotency"))
++	})
++	t.Run("enrichment_in_transaction", func(t *testing.T) {
++		f := newDocumentFixture(t)
++		f.failEnrichment = true
++		for _, key := range []string{"", "enrich"} {
++			before := f.enrichCalls
++			f.call(t, f.ctx, "POST", "/docs", key, _privateDoc, 500)
++			require.True(t, f.h.outer)
++			require.Equal(t, before+1, f.enrichCalls)
++			require.Zero(t, f.count(t, "SELECT count(*) FROM doc_replay"))
++			require.Zero(t, f.count(t, "SELECT count(*) FROM sys_idempotency"))
++			require.Zero(t, f.commits)
++		}
++		f.failEnrichment = false
++		run := func() *httptest.ResponseRecorder {
++			return f.call(t, f.ctx, "POST", "/docs", "enrich", _privateDoc, 201)
++		}
++		first := run()
++		replay := run()
++		require.Equal(t, replayID(t, first), replayID(t, replay))
++		require.Equal(t, "true", replay.Header().Get("Idempotent-Replayed"))
++		require.Equal(t, 1, f.count(t, "SELECT count(*) FROM doc_replay"))
++		require.Equal(t, 1, f.commits)
++	})
++
++	f := newDocumentFixture(t)
++	uid := replayID(t, f.call(t, f.ctx, "POST", "/docs", "control", _privateDoc, 201))
++	require.True(t, f.h.outer)
++	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM sys_idempotency WHERE idempotency_key='control'"))
++	f.call(t, f.ctx, "POST", "/docs/batch-action", "batch", fmt.Sprintf(`{"ids":[%q],"action":"setDeletionMark"}`, uid), 200)
++	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM doc_replay WHERE deletion_mark"))
++	f.fail = true
++	for _, key := range []string{"", "own"} {
++		before := f.count(t, "SELECT count(*) FROM doc_replay")
++		w := f.call(t, f.masked(), "POST", "/own", key, _privateDoc, 201)
++		require.False(t, f.h.outer)
++		require.NotContains(t, w.Body.String(), "description")
++		require.Empty(t, f.resolved)
++		require.Equal(t, before+1, f.count(t, "SELECT count(*) FROM doc_replay"))
++	}
++	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM sys_idempotency"))
++}
+diff --git a/internal/infrastructure/http/v1/middleware/idempotency.go b/internal/infrastructure/http/v1/middleware/idempotency.go
+index 44c5cbed..5337d974 100644
+--- a/internal/infrastructure/http/v1/middleware/idempotency.go
++++ b/internal/infrastructure/http/v1/middleware/idempotency.go
+@@ -22,6 +22,7 @@ import (
+ const HeaderIdempotencyKey = "Idempotency-Key"
+ const HeaderIdempotentReplayed = "Idempotent-Replayed"
+ const _maxIdempotencyBodyBytes = 1 << 20 // 1 MiB
++const _maxDocumentCommandBodyBytes = 8 << 20
+ 
+ // CommandIdempotency executes each mutating request as one durable application
+ // command. Authentication and merchant-scope middleware must run before it.
+@@ -34,6 +35,20 @@ func CommandIdempotency(required bool) gin.HandlerFunc {
+ type ReplayPresenter func(context.Context, command.Result) (command.Result, error)
+ 
+ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.HandlerFunc {
++	return commandIdempotency(required, replay, false)
++}
++
++// DocumentCommand keeps only successful commands. A failed operation may
++// succeed on retry, for example after replenishing a cash desk.
++func DocumentCommand(replay ReplayPresenter) gin.HandlerFunc {
++	return commandIdempotency(false, replay, true)
++}
++
++func commandIdempotency(required bool, replay ReplayPresenter, document bool) gin.HandlerFunc {
++	limit := int64(_maxIdempotencyBodyBytes)
++	if document {
++		limit = _maxDocumentCommandBodyBytes
++	}
+ 	return func(c *gin.Context) {
+ 		if !isMutation(c.Request.Method) {
+ 			c.Next()
+@@ -47,12 +62,14 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
+ 				c.Abort()
+ 				return
+ 			}
+-			if replay != nil {
+-				executeUnkeyedCatalogMutation(c)
++			if !document {
++				if replay != nil {
++					executeUnkeyedMutation(c)
++				} else {
++					c.Next()
++				}
+ 				return
+ 			}
+-			c.Next()
+-			return
+ 		}
+ 		if len(key) > 200 {
+ 			_ = c.Error(apperror.NewValidation("Idempotency-Key is too long"))
+@@ -60,7 +77,7 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
+ 			return
+ 		}
+ 
+-		body, canonicalBody, err := readCanonicalCommandBody(c.Request)
++		body, canonicalBody, err := readCommandBody(c.Request, limit, key != "")
+ 		if err != nil {
+ 			_ = c.Error(err)
+ 			c.Abort()
+@@ -68,6 +85,10 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
+ 		}
+ 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+ 
++		if key == "" {
++			executeUnkeyedMutation(c)
++			return
++		}
+ 		scopeType, scopeID, err := trustedCommandScope(c)
+ 		if err != nil {
+ 			_ = c.Error(err)
+@@ -104,14 +125,21 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
+ 		c.Writer = buffered
+ 		originalRequest := c.Request
+ 
+-		execution, execErr := executor.ExecuteWithFailureMapper(c.Request.Context(), metadata, func(txCtx context.Context) (command.Result, error) {
++		run := func(txCtx context.Context) (command.Result, error) {
+ 			c.Request = c.Request.WithContext(txCtx)
+ 			c.Next()
+ 			if len(c.Errors) > 0 {
+ 				return command.Result{}, c.Errors.Last().Err
+ 			}
+ 			return buffered.commandResult(), nil
+-		}, stableCommandFailure)
++		}
++		var execution command.Execution
++		var execErr error
++		if document {
++			execution, execErr = executor.Execute(c.Request.Context(), metadata, run)
++		} else {
++			execution, execErr = executor.ExecuteWithFailureMapper(c.Request.Context(), metadata, run, stableCommandFailure)
++		}
+ 		c.Request = originalRequest
+ 		c.Writer = originalWriter
+ 		if execErr != nil {
+@@ -128,7 +156,7 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
+ 		}
+ 
+ 		if execution.Replayed {
+-			if replay != nil && !strings.HasPrefix(execution.Result.Outcome, "error:") {
++			if replay != nil && execution.Result.Outcome != "no_content" && !strings.HasPrefix(execution.Result.Outcome, "error:") {
+ 				execution.Result, err = replay(c.Request.Context(), execution.Result)
+ 				if err != nil {
+ 					_ = c.Error(err)
+@@ -153,10 +181,10 @@ func CommandIdempotencyWithReplay(required bool, replay ReplayPresenter) gin.Han
+ 	}
+ }
+ 
+-// Catalog presentation participates in the mutation boundary, including when
++// Response presentation participates in the mutation boundary, including when
+ // the caller did not request durable idempotency. A failed projection or FK read
+ // must not commit a write while returning an error response.
+-func executeUnkeyedCatalogMutation(c *gin.Context) {
++func executeUnkeyedMutation(c *gin.Context) {
+ 	originalRequest, originalWriter := c.Request, c.Writer
+ 	buffered := newCommandResponseBuffer(originalWriter)
+ 	c.Writer = buffered
+@@ -207,15 +235,22 @@ func stableCommandFailure(err error) (command.Result, bool) {
+ }
+ 
+ func readCanonicalCommandBody(request *http.Request) ([]byte, json.RawMessage, error) {
+-	limited := io.LimitReader(request.Body, _maxIdempotencyBodyBytes+1)
++	return readCommandBody(request, _maxIdempotencyBodyBytes, true)
++}
++
++func readCommandBody(request *http.Request, limit int64, canonicalize bool) ([]byte, json.RawMessage, error) {
++	limited := io.LimitReader(request.Body, limit+1)
+ 	body, err := io.ReadAll(limited)
+ 	if err != nil {
+ 		return nil, nil, apperror.NewInternal(err).WithDetail("component", "command_body")
+ 	}
+-	if len(body) > _maxIdempotencyBodyBytes {
++	if int64(len(body)) > limit {
+ 		err := apperror.NewValidation("request body too large for idempotency")
+ 		err.HTTPStatus = http.StatusRequestEntityTooLarge
+-		return nil, nil, err.WithDetail("max_bytes", _maxIdempotencyBodyBytes)
++		return nil, nil, err.WithDetail("max_bytes", limit)
++	}
++	if !canonicalize {
++		return body, nil, nil
+ 	}
+ 	if len(bytes.TrimSpace(body)) == 0 {
+ 		return body, json.RawMessage(`{}`), nil
+@@ -277,8 +312,19 @@ func isMutation(method string) bool {
+ 
+ type commandResponseBuffer struct {
+ 	gin.ResponseWriter
+-	body   bytes.Buffer
+-	status int
++	body            bytes.Buffer
++	status          int
++	resourceID      string
++	resourceVersion int64
++}
++
++// SetCommandResource records the persisted identity independently of fields
++// visible to the caller. It has no effect outside a buffered command.
++func SetCommandResource(c *gin.Context, resourceID string, version int) {
++	if w, ok := c.Writer.(*commandResponseBuffer); ok {
++		w.resourceID = resourceID
++		w.resourceVersion = int64(version)
++	}
+ }
+ 
+ func newCommandResponseBuffer(writer gin.ResponseWriter) *commandResponseBuffer {
+@@ -305,6 +351,8 @@ func (w *commandResponseBuffer) commandResult() command.Result {
+ 	switch w.status {
+ 	case http.StatusCreated:
+ 		outcome = "created"
++	case http.StatusAccepted:
++		outcome = "accepted"
+ 	case http.StatusNoContent:
+ 		outcome = "no_content"
+ 	}
+@@ -326,6 +374,10 @@ func (w *commandResponseBuffer) commandResult() command.Result {
+ 			}
+ 		}
+ 	}
++	if w.resourceID != "" {
++		result.ResourceID = w.resourceID
++		result.ResourceVersion = w.resourceVersion
++	}
+ 	return result
+ }
+ 
+@@ -341,6 +393,8 @@ func writeCommandResult(writer gin.ResponseWriter, result command.Result) {
+ 	switch result.Outcome {
+ 	case "created":
+ 		status = http.StatusCreated
++	case "accepted":
++		status = http.StatusAccepted
+ 	case "no_content":
+ 		status = http.StatusNoContent
+ 	default:
+diff --git a/internal/infrastructure/http/v1/middleware/idempotency_integration_test.go b/internal/infrastructure/http/v1/middleware/idempotency_integration_test.go
+new file mode 100644
+index 00000000..6bbcd0ff
+--- /dev/null
++++ b/internal/infrastructure/http/v1/middleware/idempotency_integration_test.go
+@@ -0,0 +1,34 @@
++//go:build integration
++
++package middleware
++
++import (
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++)
++
++func TestCommandReplayKeepsAccepted(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	ctx := db.Context(appctx.UserContext{UserID: id.New().String()})
++	router := gin.New()
++	calls := 0
++	router.POST("/accept", CommandIdempotency(true), func(c *gin.Context) { calls++; c.JSON(http.StatusAccepted, gin.H{"queued": true}) })
++	for _, want := range []string{"", "true"} {
++		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/accept", nil)
++		r.Header.Set(HeaderIdempotencyKey, "accept")
++		w := httptest.NewRecorder()
++		router.ServeHTTP(w, r)
++		require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
++		require.Equal(t, want, w.Header().Get(HeaderIdempotentReplayed))
++		require.JSONEq(t, `{"queued":true}`, w.Body.String())
++	}
++	require.Equal(t, 1, calls)
++}
+diff --git a/internal/infrastructure/http/v1/route_helpers.go b/internal/infrastructure/http/v1/route_helpers.go
+index 419e733d..56c14dc7 100644
+--- a/internal/infrastructure/http/v1/route_helpers.go
++++ b/internal/infrastructure/http/v1/route_helpers.go
+@@ -198,42 +198,57 @@ func RegisterDocumentRoutes(group *gin.RouterGroup, handler DocumentRouteHandler
+ 	}); ok {
+ 		configurable.ConfigureRouteAccess(permission, caps)
+ 	}
++	var boundary gin.HandlerFunc
++	own, declaresBoundary := handler.(interface{ KeepsOwnCommandBoundary() bool })
+ 	if guarded, ok := handler.(interface{ RequiresCommandIdempotency() bool }); ok && guarded.RequiresCommandIdempotency() {
+ 		group.Use(middleware.CommandIdempotency(true))
++	} else if presenter, ok := handler.(interface {
++		ReplayPresenter() middleware.ReplayPresenter
++	}); ok && (!declaresBoundary || !own.KeepsOwnCommandBoundary()) {
++		if replay := presenter.ReplayPresenter(); replay != nil {
++			boundary = middleware.DocumentCommand(replay)
++		}
++	}
++	command := func(action string, handle gin.HandlerFunc) []gin.HandlerFunc {
++		check := middleware.RequirePermission(permission + ":" + action)
++		if boundary == nil {
++			return []gin.HandlerFunc{check, handle}
++		}
++		return []gin.HandlerFunc{check, boundary, handle}
+ 	}
+ 	if caps.List {
+ 		group.GET("", middleware.RequirePermission(permission+":read"), handler.List)
+ 	}
+ 	if caps.Create {
+-		group.POST("", middleware.RequirePermission(permission+":create"), handler.Create)
++		group.POST("", command("create", handler.Create)...)
+ 	}
+ 	if caps.Read {
+ 		group.GET("/:id", middleware.RequirePermission(permission+":read"), handler.Get)
+ 	}
+ 	if caps.Update {
+-		group.PUT("/:id", middleware.RequirePermission(permission+":update"), handler.Update)
++		group.PUT("/:id", command("update", handler.Update)...)
+ 	}
+ 	if caps.Delete {
+-		group.DELETE("/:id", middleware.RequirePermission(permission+":delete"), handler.Delete)
++		group.DELETE("/:id", command("delete", handler.Delete)...)
+ 	}
+ 	if caps.Post {
+-		group.POST("/:id/post", middleware.RequirePermission(permission+":post"), handler.Post)
++		group.POST("/:id/post", command("post", handler.Post)...)
+ 	}
+ 	if caps.Unpost {
+-		group.POST("/:id/unpost", middleware.RequirePermission(permission+":unpost"), handler.Unpost)
++		group.POST("/:id/unpost", command("unpost", handler.Unpost)...)
+ 	}
+ 	if caps.SetDeletionMark {
+-		group.POST("/:id/deletion-mark", middleware.RequirePermission(permission+":delete"), handler.SetDeletionMark)
++		group.POST("/:id/deletion-mark", command("delete", handler.SetDeletionMark)...)
+ 	}
+ 
+ 	// Register Copy route if handler supports it (optional)
+ 	if copyHandler, ok := handler.(DocumentCopyHandler); ok && caps.Copy {
+-		group.POST("/:id/copy", middleware.RequirePermission(permission+":create"), copyHandler.Copy)
++		group.POST("/:id/copy", command("create", copyHandler.Copy)...)
+ 	}
+ 
+ 	// Register Repost route if handler supports it (optional)
+ 	if repostHandler, ok := handler.(DocumentRepostHandler); ok && caps.Repost {
+-		group.PUT("/:id/repost", middleware.RequirePermission(permission+":post"), repostHandler.UpdateAndRepost)
++		group.PUT("/:id/repost", command("post", repostHandler.UpdateAndRepost)...)
+ 	}
+ 
+ 	// Register Print route if handler supports it (optional)
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index e2d918ac..044a8c5c 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "5.9.0"
++const APIVersion = "5.10.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index 70dfad77..f0bf097d 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -4,8 +4,8 @@ import "testing"
+ 
+ func TestCompatible(t *testing.T) {
+ 	t.Parallel()
+-	if APIVersion != "5.9.0" {
+-		t.Fatalf("APIVersion = %q, want 5.9.0", APIVersion)
++	if APIVersion != "5.10.0" {
++		t.Fatalf("APIVersion = %q, want 5.10.0", APIVersion)
+ 	}
+ 	tests := []struct {
+ 		give string
+@@ -23,7 +23,8 @@ func TestCompatible(t *testing.T) {
+ 		{"5.7.0", true},
+ 		{"5.8.0", true},
+ 		{"5.9.0", true},
+-		{"5.10.0", false},
++		{"5.10.0", true},
++		{"5.11.0", false},
+ 		{"6.0.0", false},
+ 		{"5.0", false},
+ 		{"five", false},

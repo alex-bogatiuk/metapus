@@ -1,0 +1,12 @@
+{
+ "id": "026-document-idempotency",
+ "plan_ref": ".agents/consensus/tasks/025-trade-money/spec.md#Что не входит",
+ "stage": "approved",
+ "design_round": 2,
+ "review_cycle": 2,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Honour Idempotency-Key on standard document commands",
+ "architect": "astra",
+ "note": "Платформенный срез, отложенный из 025. Astra gpt-6.3-astra high, Sol gpt-6.3-astra medium"
+}
