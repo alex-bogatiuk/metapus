@@ -1,0 +1,24 @@
+Изменённых строк с операторами: 572, без покрытия: 42
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+internal/core/security/cel_projection.go  PolicyEngine.RequireAvailableFields  не покрыто 2 из 2 изменённых строк: 14-15
+internal/core/security/cel_projection.go  availableExpression  не покрыто 8 из 13 изменённых строк: 54,59-61,77,83,86,93
+internal/domain/document_service.go  BaseDocumentService.List  не покрыто 1 из 1 изменённых строк: 708
+internal/domain/document_service.go  BaseDocumentService.ListIDs  не покрыто 1 из 1 изменённых строк: 735
+internal/domain/reports/schema/types.go  Dataset.DefaultSelectedFields  не покрыто 1 из 1 изменённых строк: 255
+internal/domain/reports/tabular/money.go  referenceLabel  не покрыто 1 из 4 изменённых строк: 169
+internal/infrastructure/reporting/compiler/compiler.go  Compiler.applyAdvancedFilters  не покрыто 1 из 2 изменённых строк: 475
+internal/infrastructure/reporting/compiler/compiler.go  Compiler.applySimpleFilters  не покрыто 1 из 1 изменённых строк: 522
+internal/infrastructure/reporting/compiler/meta_builder.go  DatasetToMeta  не покрыто 3 из 12 изменённых строк: 40-41,91
+internal/infrastructure/reporting/compiler/typed_ref.go  BindDataset  не покрыто 5 из 64 изменённых строк: 38-39,65,69-70
+internal/infrastructure/reporting/compiler/typed_ref.go  resolveReportRefs  не покрыто 4 из 61 изменённых строк: 187-188,201-202
+internal/infrastructure/reporting/compiler/typed_ref.go  validatePhysicalFields  не покрыто 3 из 36 изменённых строк: 100-101,105
+internal/infrastructure/storage/postgres/authorized_read.go  authorizedReadAdapter.Read  не покрыто 2 из 16 изменённых строк: 99-100
+internal/infrastructure/storage/postgres/catalog_repo/base.go  BaseCatalogRepo.buildAdvancedFilterConditions  не покрыто 1 из 1 изменённых строк: 733
+internal/infrastructure/storage/postgres/filter/builder.go  BuildReferenceFieldCondition  не покрыто 2 из 3 изменённых строк: 177-178
+internal/infrastructure/storage/postgres/ref_resolver_repo.go  RefResolverRepo.resolveRefs  не покрыто 4 из 16 изменённых строк: 78-79,82-83
+internal/metadata/registry.go  Registry.RefOptions  не покрыто 2 из 12 изменённых строк: 556-557
+
+Нет в профилях покрытия (пакет не тестировался):
+  internal/domain/reports/contract/types.go
+  pkg/sdk/reports/schema/schema.go

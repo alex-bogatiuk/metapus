@@ -1,0 +1,169 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "Блокирующие возражения первого раунда закрыты. Вынос N8 в отдельную задачу и возврат N15 в проектирование 027 обоснованы. До реализации стоит уточнить границы валидации, разрешение псевдонимов отчёта и семантику группировки сохранённого варианта. Проверка статическая, без запуска тестов и изменения файлов. Прогнозы поведения при исполнении отмечены как гипотезы.",
+  "objections": [
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Сортировка в массовом действии",
+      "objection": "Критерий 5 требует 400 для запрещённой сортировки во всех трёх маршрутах. Обработчик массового действия передаёт OrderBy, но ListIDs пропускает ParseOrderBy. Исключения составных полей из orderCols недостаточно.",
+      "proposal": "Вынести общую проверку допустимости OrderBy для List и ListIDs. Сам запрос идентификаторов сортировать не требуется. Проверить 400 с details.field и отсутствие изменений документов.",
+      "evidence": ".agents/consensus/tasks/029-typed-ref-queries/spec.md:80,256, internal/infrastructure/http/v1/handlers/document.go:755-770, internal/infrastructure/storage/postgres/document_repo/base.go:645-648,922-935"
+    },
+    {
+      "id": "N6",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Граница ошибок 400",
+      "objection": "Обещание 400 с details.field для всех неверных значений шире предлагаемой реализации. ValidateItems отклоняет отсутствующее значение раньше Resolve, обработчики теряют имя поля. Resolve также возвращает ошибку для неизвестного серверного Kind, а для части прежних видов пропускает значение без проверки. Гипотеза — неверная дата или UUID обычного поля по-прежнему может дойти до PostgreSQL.",
+      "proposal": "Разделить ошибки входных данных и ошибки описания поля. Для первых сохранять field на всех этапах проверки, для отсутствующей привязки и некорректного FieldSpec оставить внутреннюю ошибку. Ограничить обещание прежних видов ошибками, выявляемыми валидатором. Проверить отдельно отсутствие value, неверное число, неизвестный Kind и непривязанное поле.",
+      "evidence": ".agents/consensus/tasks/029-typed-ref-queries/spec.md:43,72,217,253, internal/domain/filter/resolved.go:48-57,132-137, internal/domain/filter/builder.go:45-59, internal/infrastructure/http/v1/handlers/base.go:163-165, internal/infrastructure/http/v1/handlers/list_export.go:50-52, internal/infrastructure/reporting/compiler/compiler.go:460-473"
+    },
+    {
+      "id": "N9",
+      "severity": "major",
+      "category": "security",
+      "topic": "Проверка Access и альтернативный путь параметров",
+      "objection": "Регистрационная проверка не требует связи Access с составным полем источника. RequireReportFields проверяет переданные зависимости, но не устанавливает их полноту. Кроме того, QueryRequest.Filters принимает непосредственно поля простого набора даже без FilterDef. При совпадении ключа FilterDef имеет приоритет при авторизации, а applySimpleFilters затем ищет поле набора. Запрет составного FilterDef эту неоднозначность не устраняет.",
+      "proposal": "При регистрации проверить наличие логического составного поля в источнике и обязательную зависимость Access от него, запретить физические проекции и конфликты с параметрами. В 029 принимать составной отбор только через AdvancedFilters. Проверить отказ для Filters с парой, null, пустым массивом и синтетическим ключом, а также ошибку регистрации при неверном Access.",
+      "evidence": ".agents/consensus/tasks/029-typed-ref-queries/spec.md:127-138,188,261, internal/application/readaccess/report.go:23-29, internal/application/readaccess/sql.go:12-32, internal/infrastructure/reporting/compiler/validation.go:31-38,57-74, internal/infrastructure/reporting/compiler/compiler.go:234-239,488-506"
+    },
+    {
+      "id": "N10",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Технический порядок выгрузки и CSV",
+      "objection": "ExportGroupBy доступен в обычном QueryRequest и добавляет ORDER BY до пользовательской сортировки. Гипотеза — через обычный маршрут исполнения можно будет заказать запрещённую сортировку по паре. Кроме того, CSV сейчас получает только колонки и строки, поэтому критерий «группы по парам» допускает разные трактовки.",
+      "proposal": "Разрешить техническое упорядочивание по паре только в режиме выгрузки, включая воркер. Для CSV закрепить плоские строки с представлениями и непрерывными группами, для XLSX — отдельные группы и итоги. Проверить обычный запрос с ExportGroupBy и выгрузку двух пар с одинаковой подписью и различимыми строками.",
+      "evidence": ".agents/consensus/tasks/029-typed-ref-queries/spec.md:159-164,262, internal/infrastructure/reporting/compiler/compiler.go:102-105,305-324, internal/infrastructure/http/v1/handlers/dataset_handler.go:58-68,107-115, internal/infrastructure/reporting/export/export.go:160-187"
+    },
+    {
+      "id": "N12",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Доказательство пакетного разрешения",
+      "objection": "Критерий 14 в пакете compiler не доказывает форму SQL авторизованного чтения. Сейчас адаптер строит squirrel.Eq по списку ID, а RefResolver дополнительно читает предпросмотр и деньги. Эти файлы отсутствуют в перечне изменений. Проверка вызовов подменённого resolver не подтвердит ANY(uuid[]) и фактическую стоимость разрешения.",
+      "proposal": "Добавить в объём среза адаптер авторизованного чтения и путь получения только представлений с сохранением RLS, FLS и CEL. В compiler проверить дедупликацию, в postgres — фактические SQL и аргументы на границе размера пакета и на один ID сверх неё. Проверить отсутствие ненужных чтений предпросмотра.",
+      "evidence": ".agents/consensus/tasks/029-typed-ref-queries/spec.md:145-149,235-242,265, internal/infrastructure/storage/postgres/authorized_read.go:86-99,114-118, internal/infrastructure/storage/postgres/ref_resolver_repo.go:58-74, internal/application/readaccess/service.go:119-139"
+    },
+    {
+      "id": "N14",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерии прав и границы интеграционных тестов",
+      "objection": "Критерий 6 требует нейтральное представление в HTTP-ответе списка, тогда как общий DTO 028 пропускает Display недоступной цели. Фикстура 028 использует администратора и не объявляет измерения RLS для целей. Критерий 8 приписывает тесту metadata доказательство HTTP 400. Также в матрице отсутствует явная проверка запрета FLS для обоих префиксов части.",
+      "proposal": "Сохранить контракт 028 для списка, проверять присутствие пары и отсутствие Display, нейтральную подпись проверять на фронте и в отчёте. Добавить неадминистративного пользователя и реальное измерение RLS цели. Проверить раздельные политики шапки и строки для обоих префиксов. HTTP-отказ вложенного отбора перенести в интеграционный тест маршрута.",
+      "evidence": ".agents/consensus/tasks/029-typed-ref-queries/spec.md:85-93,151,257-259, internal/infrastructure/http/v1/auto_dto.go:547-562, internal/infrastructure/http/v1/typed_ref_integration_test.go:61-65,121-127,209-217, internal/core/security/field_masker.go:564-571"
+    },
+    {
+      "id": "N17",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Один вариант отчёта по-разному исполняется в браузере и по расписанию",
+      "objection": "Браузер сохраняет activeGroupBy как группировку представления и при выгрузке отправляет ExportGroupBy. Воркер переносит тот же массив одновременно в GroupBy и ExportGroupBy. SQL GroupBy включает агрегацию и запрещает несгруппированные измерения. Гипотеза — вариант с документом расчётов, номером платежа и суммой, сгруппированный по документу расчётов, в воркере завершится ошибкой либо потеряет детализацию. Критерий 13 проверяет только отбор.",
+      "proposal": "Развести SQL-агрегацию и группировку представления в контракте варианта. Проверить один сохранённый вариант с двумя платежами на одну пару через браузерную выгрузку и GenerateAndStore, сравнить детализацию и итоги. Согласовать изменение существующего теста воркера с критерием 17.",
+      "evidence": ".agents/consensus/tasks/029-typed-ref-queries/spec.md:159-164,264,268, frontend/hooks/useReportPage.ts:496-504,640-646,852-859, internal/infrastructure/automation/reporting/generator.go:232-235, internal/infrastructure/automation/reporting/generator_test.go:99-101, internal/infrastructure/reporting/compiler/aggregation.go:68-89"
+    },
+    {
+      "id": "N18",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Выходное имя составного поля с Alias",
+      "objection": "Спецификация задаёт отбор по выходному имени. Дерево и DefaultSelectedFields используют OutputName, но resolver ищет поле через FindField исключительно по Name. Фронтенд дополнительно преобразует ключ через camelToSnake. Критерий 10 проверяет только конфликты псевдонимов. Гипотеза — корректное поле с отличающимся Alias не пройдёт полный путь от дерева до SQL.",
+      "proposal": "Определить единое разрешение выходного имени в поле набора для выбора, отбора, группировки и выгрузки. Сохранять точный ключ дерева при формировании отчётного отбора. Добавить положительный тест с Name=target и Alias=settlementDoc, включая settlementDoc_type, проверку Access по target и восстановление варианта.",
+      "evidence": ".agents/consensus/tasks/029-typed-ref-queries/spec.md:131-141,166,261-263, internal/domain/reports/schema/types.go:212-218,236-257, internal/infrastructure/reporting/compiler/discovery.go:44-55, internal/infrastructure/reporting/compiler/resolver.go:104-128, frontend/lib/filter-utils.ts:215-218"
+    },
+    {
+      "id": "N19",
+      "severity": "minor",
+      "category": "scope",
+      "topic": "Заявленный журнал платежей 027",
+      "objection": "Раздел потребителей обещает колонку документа расчётов в журнале платежей. В 028 поле предусмотрено в строке расшифровки платежа, а 027 описывает четыре вида платёжных документов. Срез 029 покрывает простые наборы над базовой таблицей и запрещает Executor. Механизм проекции строк расшифровки в журнал не определён.",
+      "proposal": "Оставить подтверждённым потребителем 027 отбор платежей по строкам части. Возможность журнала с такой колонкой явно отнести к последующему проектированию источников отчётов.",
+      "evidence": ".agents/consensus/tasks/029-typed-ref-queries/spec.md:11-14,130,188, .agents/consensus/tasks/028-composite-refs/spec.md:13-14, .agents/consensus/tasks/027-open-items/spec.md:43-50, internal/infrastructure/reporting/compiler/compiler.go:267-285"
+    }
+  ],
+  "responses_to_lead": [
+    {
+      "id": "N1",
+      "position": "accept",
+      "argument": "Разделение права на поле источника и права на представление цели корректно. Расхождение с контрактом списка 028 вынесено в N14."
+    },
+    {
+      "id": "N2",
+      "position": "accept",
+      "argument": "Отдельный срез 030 устраняет зависимость от отсутствующего авторизованного источника регистров накопления."
+    },
+    {
+      "id": "N3",
+      "position": "accept",
+      "argument": "Запрет ExecutorKey при регистрации достаточен для границ 029."
+    },
+    {
+      "id": "N4",
+      "position": "accept",
+      "argument": "Позднее получение списка из привязанного описания корректно. При каждом отборе достаточно чтения неизменяемого индекса по типу владельца, каноническому имени части и колонке. Повторно разрешать refs: и изменять общую карту FieldSpec не следует. В критерии 9 полезны одноимённые поля шапки и строки с разными списками типов. Сейчас привязка индексируется по владельцу, а поля части извлекаются из типа строки — internal/domain/typed_refs.go:22-41, internal/infrastructure/storage/postgres/document_repo/parts.go:225-226."
+    },
+    {
+      "id": "N5",
+      "position": "insist",
+      "argument": "Сопоставление синтетического имени с политикой принято. Остаётся необеспеченная проверка OrderBy в ListIDs."
+    },
+    {
+      "id": "N6",
+      "position": "insist",
+      "argument": "Исправление обёртки Resolve необходимо, но заявленный HTTP-контракт требует учесть раннюю валидацию и отличать дефекты серверного описания."
+    },
+    {
+      "id": "N7",
+      "position": "accept",
+      "argument": "Кванторы части определены однозначно, включая пустой документ и смешанные строки."
+    },
+    {
+      "id": "N8",
+      "position": "accept",
+      "argument": "Это самостоятельный дефект массовых действий для всех видов отбора. Вынос оправдан. В отдельной задаче следует проверить также раскрытие количества совпадений и обработку недоступных документов. До исправления нельзя обещать эквивалентность List и ListIDs при CEL."
+    },
+    {
+      "id": "N9",
+      "position": "insist",
+      "argument": "Правило логического Access принято, но нужны его проверка при регистрации и явное закрытие пути QueryRequest.Filters. Положительный сценарий Alias выделен в N18."
+    },
+    {
+      "id": "N10",
+      "position": "insist",
+      "argument": "Ключ группы по паре принят. Осталось ограничить техническое упорядочивание режимом выгрузки и определить наблюдаемое поведение CSV."
+    },
+    {
+      "id": "N11",
+      "position": "accept",
+      "argument": "Общий путь разрешения осуществим. HTTP и воркер используют NewReportCompiler с авторизованным сервисом. После загрузки исполнителя достаточно подключить этот сервис к текущему контексту в общем пути исполнения. Ошибка отсутствующего reader должна прерывать отчёт, пустой результат авторизованного чтения даёт нейтральную подпись. См. internal/bootstrap/worker/worker.go:536-551, internal/infrastructure/http/v1/report_compiler.go:14-15, internal/infrastructure/storage/postgres/ref_resolver_repo.go:38-41."
+    },
+    {
+      "id": "N12",
+      "position": "insist",
+      "argument": "Пакетная модель принята. Доказательство SQL и стоимости чтения требуется на уровне фактического адаптера PostgreSQL."
+    },
+    {
+      "id": "N13",
+      "position": "accept",
+      "argument": "Поверхности фронтенда перечислены. Для варианта отчёта стоит дополнить проверку схем восстановлением виджета при переключении между двумя вариантами без перезагрузки страницы."
+    },
+    {
+      "id": "N14",
+      "position": "insist",
+      "argument": "Расширение фикстур осуществимо. Матрица пока смешивает контракт списка и отчёта и не доказывает заявленные HTTP-отказы и RLS цели."
+    },
+    {
+      "id": "N15",
+      "position": "accept",
+      "argument": "Отклонение для 029 обосновано. Реальные документы расчётов определены в .agents/consensus/tasks/028-composite-refs/spec.md:17-21. Решение по необязательному заказу зафиксировано для возврата в .agents/consensus/tasks/027-open-items/state.json:11."
+    },
+    {
+      "id": "N16",
+      "position": "accept",
+      "argument": "Сохранение фасада filter и добавление алиаса TypeTypedRef в reports/schema соответствуют границам SDK."
+    }
+  ]
+}

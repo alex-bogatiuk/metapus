@@ -1,0 +1,4421 @@
+diff --git a/docs/automotive/architecture.md b/docs/automotive/architecture.md
+index aee26008..c510cbd7 100644
+--- a/docs/automotive/architecture.md
++++ b/docs/automotive/architecture.md
+@@ -192,6 +192,13 @@ configurations/automotive/
+    - Подчинённые справочники — сделано (срез 021).
+    - Массовая загрузка регистров сведений — сделано (срез 022). Интерфейс — сделано (срез 023).
+    - Индексы регистров сведений по ресурсам — сделано (срез 024).
++   - Составные ссылки (тип + ID) в реквизитах, строках и измерениях регистров накопления — сделано (срез 028).
++   - Составные ссылки в отборах списков и отчётах — срез 029.
++   - Регистры накопления как источник отчётов: остатки, обороты, движения, права и RLS по измерениям — срез 030.
++   - Составные ссылки в регистрах сведений, в реквизитах и частях надстройки и в основании документа — срез 031.
++   - Функциональные опции реквизитов и измерений регистров — срез 032.
++   - Суммы в валюте учёта в ресурсах регистров — срез 033.
++   Эти срезы идут до 027: их пришлось бы встраивать в уже написанную бизнес-логику базы.
+ 2. **База `trade` — MVP «Торговли и сервиса»:**
+    - тип номенклатуры и норма времени;
+    - виды цен — сделано (срез 015). Вид цен по договору — сделано (срез 016);
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 845fc052..f2bb38c5 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,6 +2,10 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
++## 6.1.0 — 2026-12-14
++
++- В `pkg/sdk/reports/schema` добавлены `TypeTypedRef` и `Field.RefEntities` для составных ссылок наборов над справочниками и документами. Поддерживаются отбор по паре или виду и группировка по паре.
++
+ ## 6.0.0 — 2026-12-13
+ 
+ - В `pkg/sdk/entity` добавлены `TypedRef` и `NewTypedRef(name, id)`. Допустимые типы именованного поля задаёт тег `meta:"refs:ключ|ключ"`. Встраиваемая заготовка и `ValidateRef` удалены из платформы.
+diff --git a/docs/systems/filtering.md b/docs/systems/filtering.md
+index 6dd534bf..88298bb4 100644
+--- a/docs/systems/filtering.md
++++ b/docs/systems/filtering.md
+@@ -29,8 +29,14 @@ EXISTS (
+       AND product_id = $1
+ )
+ ```
+-- Оператор `eq` означает: «найди документы, в которых **хотя бы одна строка** содержит этот товар».
+-- Негативные операторы (`neq`) генерируют `NOT EXISTS`.
++Каждое условие отбора по части проверяется отдельно. Эти правила действуют для всех полей строк, включая составные ссылки.
++
++| Оператор | Когда документ проходит | Без строк |
++|---|---|---|
++| `eq`, `in`, другие положительные условия | Есть хотя бы одна подходящая строка | Нет |
++| `neq`, `nin`, `ncontains` | Нет ни одной строки, подходящей под соответствующее положительное условие | Да |
++| `null` | Есть хотя бы одна строка с пустым значением | Нет |
++| `not_null` | Нет ни одной строки с пустым значением | Да |
+ 
+ > [!WARNING]
+ > Для работы `EXISTS` подзапросов репозиторий документа обязан зарегистрировать табличную часть (Whitelist) через метод `repo.RegisterTablePart(...)`.
+@@ -70,4 +76,8 @@ WHERE total_amount = $1 -- аргумент int64(1000)
+ 
+ ## Составные ссылки
+ 
+-Поиск, сортировка, курсор и фильтрация списка по составной ссылке и её физическим колонкам не поддерживаются. Для фильтров и сортировки сервер возвращает 400.
++Поле `typed_ref` шапки или строки принимает `eq` и `neq` с объектом `{"refType":"Invoice","refId":"019abcd0-0000-7000-8000-000000000001"}`. Для `in` и `nin` нужен непустой массив таких объектов. Сравнение идёт по парам целиком. Набор (A,1), (B,2) не выбирает (A,2). В шапке `neq` и `nin` включают пустые значения. Для части действуют кванторы раздела 2.
++
++`null` и `not_null` проверяют заполненность самой ссылки. Для отбора по виду используйте `<col>_type`, например `lines.target_type`, с именем сущности в `eq` или `neq` либо непустым массивом имён в `in` или `nin`. Допустимые виды перечислены в `allowedRefTypes`. Оба отбора требуют права чтения логического поля в соответствующей шапке или части. Доступ к цели влияет только на представление. При недоступной цели список возвращает пару без `…Display`.
++
++Выгрузка и массовое действие используют те же отборы. Представление списка хранит пару без подписи. Поиск и сортировка по составному полю, отбор по `<col>_id` и переход через обычную ссылку к составному полю не поддерживаются. Для недопустимой сортировки и ошибок значения, обнаруженных валидатором отбора, сервер возвращает HTTP 400 с `details.field`. Это касается и точных чисел. Разбор нативных дат и UUID остаётся за PostgreSQL.
+diff --git a/docs/systems/reporting-system.md b/docs/systems/reporting-system.md
+index dac8dc73..6b794282 100644
+--- a/docs/systems/reporting-system.md
++++ b/docs/systems/reporting-system.md
+@@ -45,4 +45,10 @@
+ 
+ ## Составные ссылки
+ 
+-Составное поле недоступно в дереве отчёта, включая раскрытие обычной ссылки. Компилятор отклоняет явный путь к такому полю.
++В наборе над справочником или документом объявите измерение или атрибут `schema.TypeTypedRef`. `Name` задаёт логическую колонку источника, `RefEntities` перечисляет ключи разрешённых целей из объявления этой колонки. В `Access` укажите сущность источника и логическое имя. При сборке платформа проверяет объявление, права и коллизии выходных имён. Поле нельзя объявить мерой, сортировать или использовать с `ExecutorKey`.
++
++Дерево публикует лист `typed_ref` с `allowedRefTypes`. Выбор, группировки, варианты и выгрузка используют `Alias`, если он задан, иначе `Name`. Для отбора используйте только `AdvancedFilters` по выходному имени или его дополнению `_type` по [правилам списка](filtering.md). Оба варианта требуют права на логическую колонку. Параметры `Filters`, физические колонки и переход через обычную ссылку к составному полю недоступны.
++
++Строка содержит пару `{refType, refId}` либо `null`. После закрытия курсора платформа пакетно читает цели от имени исполнителя с RLS, FLS и CEL. Представление поступает в `<выход>Display`. Это отдельное чтение. Недоступная или уже удалённая цель получает подпись «объект типа „…“». Без авторизованного чтения выполнение прерывается.
++
++Группа определяется парой `refType:refId` даже при совпадающих подписях. Пустые значения образуют отдельную группу. При выгрузке `ExportGroupBy` упорядочивает строки по обеим колонкам. CSV содержит плоские строки с представлениями, XLSX показывает группы с итогами. В браузере и по расписанию группировка варианта сохраняет детализацию. SQL-агрегацию задаёт отдельный `GroupBy` запроса.
+diff --git a/frontend/components/shared/filter-sidebar.tsx b/frontend/components/shared/filter-sidebar.tsx
+index 9ca1322b..dbf67bc7 100644
+--- a/frontend/components/shared/filter-sidebar.tsx
++++ b/frontend/components/shared/filter-sidebar.tsx
+@@ -41,6 +41,7 @@ import {
+   isNullaryOperator,
+   valueAfterOperatorChange,
+   indexFilterFields,
++  restoreTypedFilters,
+   formatLocalYYYYMMDD,
+ } from "@/lib/filter-utils"
+ import type { ComparisonOperator } from "@/types/common"
+@@ -139,17 +140,27 @@ export function FilterSidebar({
+   const [deletingViewId, setDeletingViewId] = useState<string | null>(null)
+ 
+   // ── Filter values state (FilterEntry per key) ───────────────────────
+-  const [filterValues, setFilterValues] = useState<FilterValues>(() => initialFilterValues ?? {})
++  const [filterValues, setFilterValues] = useState<FilterValues>(() => restoreTypedFilters(initialFilterValues ?? {}, fieldsMeta))
+ 
+   const [selectedFilterKeys, setSelectedFilterKeys] = useState<string[]>(
+     () => {
+       if (initialFilterValues && Object.keys(initialFilterValues).length > 0) {
+-        return Object.keys(initialFilterValues).filter(k => k !== PERIOD_FILTER_KEY)
++        return Object.keys(filterValues).filter(k => k !== PERIOD_FILTER_KEY)
+       }
+       return defaultSelectedKeys ?? []
+     }
+   )
+ 
++  // Preferences can arrive before field metadata. Normalize once the typed fields are known.
++  const restored = useMemo(() => restoreTypedFilters(filterValues, fieldsMeta), [filterValues, fieldsMeta])
++  if (restored !== filterValues) {
++    setFilterValues(restored)
++    setSelectedFilterKeys(keys => [
++      ...keys.filter(key => !filterValues[key] || restored[key]),
++      ...Object.keys(restored).filter(key => !filterValues[key] && !keys.includes(key)),
++    ])
++  }
++
+   const [hasPendingChanges, setHasPendingChanges] = useState(false)
+   const filterValuesRef = useRef<FilterValues>(filterValues)
+   useEffect(() => { filterValuesRef.current = filterValues }, [filterValues])
+@@ -403,7 +414,16 @@ export function FilterSidebar({
+           field={meta}
+           entry={entry}
+           className={accentCls}
+-          onChange={(next) => updateFilterEntry(meta.key, next)}
++          onChange={(next) => {
++            if (meta.fieldType === "typed_ref" && (next.value === undefined || (Array.isArray(next.value) && !next.value.length))) {
++              setFilterValues(prev => {
++                const remaining = { ...prev }
++                delete remaining[meta.key]
++                return remaining
++              })
++              setHasPendingChanges(true)
++            } else updateFilterEntry(meta.key, next)
++          }}
+         />
+       </div>
+     )
+@@ -527,7 +547,7 @@ export function FilterSidebar({
+                     {/* Save / Actions menu */}
+                     <DropdownMenu>
+                       <DropdownMenuTrigger asChild>
+-                        <Button variant="outline" size="icon" className="h-7 w-7 shrink-0">
++                        <Button aria-label="Действия с видом" variant="outline" size="icon" className="h-7 w-7 shrink-0">
+                           <Bookmark className="h-3.5 w-3.5" />
+                         </Button>
+                       </DropdownMenuTrigger>
+diff --git a/frontend/components/shared/filter-value-control.tsx b/frontend/components/shared/filter-value-control.tsx
+index 3d9094c3..76105715 100644
+--- a/frontend/components/shared/filter-value-control.tsx
++++ b/frontend/components/shared/filter-value-control.tsx
+@@ -1,5 +1,9 @@
+ "use client"
+ 
++import { useState } from "react"
++import { useResolvedRef } from "@/lib/ref-resolver"
++import { selectTypedFilter, typedFilterLabel } from "@/lib/filter-utils"
++import { pairSchema } from "@/lib/schemas/filters"
+ import { Button } from "@/components/ui/button"
+ import { Input } from "@/components/ui/input"
+ import {
+@@ -322,6 +326,9 @@ export function FilterValueControl({
+             ? <BetweenDateValue entry={entry} onChange={onChange} className={className} />
+             : <DateValue entry={entry} onChange={onChange} className={className} />
+     }
++    if (field.fieldType === "typed_ref") {
++        return <TypedFilter key={list ? "list" : "one"} field={field} entry={entry} onChange={onChange} />
++    }
+     if (field.fieldType === "reference") {
+         return list
+             ? <ReferenceList field={field} entry={entry} onChange={onChange} className={className} />
+@@ -334,3 +341,104 @@ export function FilterValueControl({
+     }
+     return <StringValue field={field} entry={entry} onChange={onChange} className={className} autoFocus={autoFocus} />
+ }
++
++function TypedFilter({ field, entry, onChange }: FilterValueControlProps) {
++    const options = field.allowedRefTypes ?? []
++    const [pending, setPending] = useState("")
++    const list = isListOperator(entry.operator)
++    const pairs = pairSchema.array().safeParse(entry.value).data ?? []
++    const pair = pairSchema.safeParse(entry.value).data
++    const { presentation } = useResolvedRef(pair)
++    const selected =
++        pair?.refType ??
++        (typeof entry.value === "string" ? entry.value : options.length === 1 ? options[0].name : pending)
++    const target = options.find(option => option.name === selected)
++    const change = (value: FilterValue) => onChange(setValue(entry, value))
++    if (!options.length) return <span role="alert">Не заданы допустимые типы ссылки</span>
++    return (
++        <div className="flex flex-col gap-1">
++            {list &&
++                pairs.map((ref, index) => (
++                    <PairChip
++                        key={ref.refType + ref.refId}
++                        pair={ref}
++                        label={options.find(o => o.name === ref.refType)?.label ?? ref.refType}
++                        remove={() => change(pairs.filter((_, i) => i !== index))}
++                    />
++                ))}
++            {options.length > 1 && (
++                <Select
++                    value={selected}
++                    onValueChange={name => {
++                        setPending(name)
++                        if (!list) change(selectTypedFilter(name))
++                    }}
++                >
++                    <SelectTrigger aria-label="Вид объекта" className="w-full text-xs">
++                        <SelectValue placeholder="Выберите вид" />
++                    </SelectTrigger>
++                    <SelectContent>
++                        {options.map(o => (
++                            <SelectItem key={o.name} value={o.name}>
++                                {o.label}
++                            </SelectItem>
++                        ))}
++                    </SelectContent>
++                </Select>
++            )}
++            {target && (
++                <ReferenceField
++                    key={target.name}
++                    compact
++                    apiEndpoint={"/" + target.category + "/" + target.route}
++                    value={pair?.refId ?? ""}
++                    displayName={pair ? typedFilterLabel(target.label, presentation) : undefined}
++                    placeholder={list ? "Добавить объект" : "Любой объект вида"}
++                    onChange={id => {
++                        if (!id) {
++                            if (!list) {
++                                setPending("")
++                                change(undefined)
++                            }
++                            return
++                        }
++                        const next = { refType: target.name, refId: id }
++                        if (!list) change(selectTypedFilter(target.name, id))
++                        else if (!pairs.some(p => p.refType === next.refType && p.refId === id))
++                            change([...pairs, next])
++                    }}
++                />
++            )}
++            {!list && target && !pair && (
++                <Button
++                    size="sm"
++                    variant="ghost"
++                    onClick={() => {
++                        setPending("")
++                        change(entry.value ? undefined : target.name)
++                    }}
++                >
++                    {entry.value ? "Очистить" : "Любой объект вида"}
++                </Button>
++            )}
++        </div>
++    )
++}
++
++function PairChip({
++    pair,
++    label,
++    remove,
++}: {
++    pair: { refType: string; refId: string }
++    label: string
++    remove: () => void
++}) {
++    const { presentation } = useResolvedRef(pair)
++    return (
++        <Button variant="secondary" size="sm" onClick={remove}>
++            {typedFilterLabel(label, presentation)}
++            <X />
++        </Button>
++    )
++}
+diff --git a/frontend/components/shared/report-page.tsx b/frontend/components/shared/report-page.tsx
+index 803ab34c..04a442c2 100644
+--- a/frontend/components/shared/report-page.tsx
++++ b/frontend/components/shared/report-page.tsx
+@@ -1,5 +1,9 @@
+ "use client"
+ 
++import Link from "next/link"
++import { pairSchema } from "@/lib/schemas/filters"
++import { reportReferenceLabel } from "@/lib/report-grouping"
++import { buildEntityUrlByRoute } from "@/lib/entity-url"
+ import { useAuthStore, isSystemAdmin } from "@/stores/useAuthStore"
+ import { canEditSavedView } from "@/lib/saved-view-policy"
+ 
+@@ -211,7 +215,7 @@ export function ReportPage({ report, filterSlot, headerSlot }: ReportPageProps)
+ 
+                 {/* Right sidebar: FilterSidebar (reused from entity lists) */}
+                 {report.filterFieldsMeta.length > 0 && (
+-                    <FilterSidebar
++                    <FilterSidebar key={report.activeVariantId ?? "default"}
+                         showGroups={false}
+                         showDetails={false}
+                         fieldsMeta={report.filterFieldsMeta}
+@@ -660,6 +664,10 @@ function ReportRow({
+                 <tr className="border-b transition-colors cursor-cell hover:bg-muted/30">
+                     {columns.map((col, colIndex) => {
+                         const isSelected = rowIndex >= minR && rowIndex <= maxR && colIndex >= minC && colIndex <= maxC
++                        const pair = col.type === "typed_ref" ? pairSchema.safeParse(row.item[col.key]).data : undefined
++                        const target = col.allowedRefTypes?.find(option => option.name === pair?.refType)
++                        const href = pair && target && (target.category === "catalog" || target.category === "document")
++                            ? buildEntityUrlByRoute(target.route, target.category, pair.refId) : null
+                         const isRef = col.type === "reference" && col.refRoute
+                         return (
+                             <td
+@@ -682,7 +690,8 @@ function ReportRow({
+                                 } ${isRef ? "hover:underline decoration-primary/50 cursor-pointer" : ""}`}
+                                 style={{ paddingLeft: col === columns[0] ? `${12 + row.depth * 20}px` : undefined }}
+                             >
+-                                {formatCellValue(row.item[col.key], col, row.item)}
++                                {href ? <Link className="text-primary hover:underline" href={href}>{reportReferenceLabel(row.item, col.key)}</Link>
++                                    : formatCellValue(row.item[col.key], col, row.item)}
+                             </td>
+                         )
+                     })}
+diff --git a/frontend/hooks/useReportPage.ts b/frontend/hooks/useReportPage.ts
+index e4832e24..41808c5a 100644
+--- a/frontend/hooks/useReportPage.ts
++++ b/frontend/hooks/useReportPage.ts
+@@ -95,6 +95,7 @@ function mapFieldType(type?: string): ReportColumnDef["type"] {
+         case "money": return "money"
+         case "date": case "datetime": return "date"
+         case "boolean": return "boolean"
++        case "typed_ref": return "typed_ref"
+         case "ref": return "reference"
+         default: return "string"
+     }
+@@ -336,6 +337,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
+                     align: (node?.type === "quantity" || node?.type === "money" || node?.type === "number") ? "right" : undefined,
+                     refIdKey: refIdKey,
+                     refRoute: refRoute,
++                    allowedRefTypes: node?.allowedRefTypes,
+                 })
+             }
+         }
+@@ -499,7 +501,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
+                 orderBy: sortColumn ? sortColumn.replace(/__/g, ".") : undefined,
+                 orderDir: sortDirection,
+                 filters: filterValues,
+-                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta),
++                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta, undefined, true),
+                 limit: MAX_INTERACTIVE_ROWS + 1,
+             })
+             const result = reportResultSchema.parse(await apiFetch<JsonObject>(
+@@ -643,7 +645,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
+                 sortColumn,
+                 sortDirection,
+                 filters: { ...filterValues, __advancedState: advancedFilterValues },
+-                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta),
++                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta, undefined, true),
+             }
+ 
+             const newVariant = await api.reports.variants.create({
+@@ -706,7 +708,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
+                 sortColumn,
+                 sortDirection,
+                 filters: { ...filterValues, __advancedState: advancedFilterValues },
+-                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta),
++                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta, undefined, true),
+             }
+ 
+             await api.reports.variants.update(id, {
+diff --git a/frontend/lib/filter-utils.ts b/frontend/lib/filter-utils.ts
+index 27d67ba2..5eed8844 100644
+--- a/frontend/lib/filter-utils.ts
++++ b/frontend/lib/filter-utils.ts
+@@ -115,6 +115,7 @@ const ENUM_OPERATORS: OperatorOption[] = [
+ /** Get available operators for a field type. */
+ export function getOperatorsForType(fieldType: FieldType): OperatorOption[] {
+     switch (fieldType) {
++        case "typed_ref":
+         case "reference": return REF_OPERATORS
+         case "string": return STRING_OPERATORS
+         case "number": return NUMBER_OPERATORS
+@@ -129,6 +130,7 @@ export function getOperatorsForType(fieldType: FieldType): OperatorOption[] {
+ /** Get the default operator for a field type. */
+ export function getDefaultOperator(fieldType: FieldType): ComparisonOperator {
+     switch (fieldType) {
++        case "typed_ref":
+         case "reference": return "eq"
+         case "string": return "contains"
+         case "number": return "eq"
+@@ -204,18 +206,19 @@ export function valueAfterOperatorChange(
+ export function buildFilterItems(
+     values: FilterValues,
+     _fieldsMeta: FilterFieldMeta[],
+-    periodField?: string
++    periodField?: string,
++    report = false,
+ ): AdvancedFilterItem[] {
+     const items: AdvancedFilterItem[] = []
+ 
+-    for (const [key, entry] of Object.entries(values)) {
++    for (const [key, entry] of Object.entries(restoreTypedFilters(values, _fieldsMeta))) {
+         if (!entry) continue
+         const { operator, value } = entry
+ 
+         // Map the reserved period key to the actual DB column
+         const dbField = key === PERIOD_FILTER_KEY
+             ? (periodField ?? "date")
+-            : camelToSnake(key)
++            : report ? key : camelToSnake(key)
+ 
+         // Look up the field type from metadata
+         let fieldType: string | undefined
+@@ -236,14 +239,20 @@ export function buildFilterItems(
+ 
+         // Nullary operators — no value required
+         if (isNullaryOperator(operator)) {
+-            items.push({ field: dbField, fieldType, operator })
++            items.push(fieldType === "typed_ref" ? { field: dbField, operator } : { field: dbField, fieldType, operator })
+             continue
+         }
+ 
+         // Skip empty values
+         if (value === undefined || value === null || value === "") continue
+ 
+-        // Between operator — value is { from?, to? }, emit two items (gte + lte)
++        if (fieldType === "typed_ref") {
++            if (Array.isArray(value) && !value.length) continue
++            const byType = typeof value === "string" || (Array.isArray(value) && typeof value[0] === "string")
++            items.push({ field: byType ? dbField + "_type" : dbField, operator, value })
++            continue
++        }
++
+         if (isBetweenOperator(operator)) {
+             const range = value as { from?: string | number; to?: string | number }
+             if (range.from !== undefined && range.from !== null && range.from !== "") {
+@@ -311,3 +320,27 @@ export function buildFilterItems(
+     return items
+ }
+ 
++
++// The picker stores a type name or a pair under the same logical field.
++export function restoreTypedFilters(values: FilterValues, fields: FilterFieldMeta[]): FilterValues {
++    let next = values
++    for (const field of fields) {
++        if (field.fieldType !== "typed_ref" || next[field.key]) continue
++        const synthetic = [field.key, camelToSnake(field.key)]
++            .map(key => key + "_type")
++            .find(key => next[key] && !fields.some(other => other.key === key))
++        if (!synthetic) continue
++        if (next === values) next = { ...values }
++        next[field.key] = next[synthetic]
++        delete next[synthetic]
++    }
++    return next
++}
++
++export function typedFilterLabel(label: string, presentation?: string) {
++    return presentation || "объект типа «" + label + "»"
++}
++
++export function selectTypedFilter(refType: string, refId?: string) {
++    return refId ? { refType, refId } : refType
++}
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index 5c47eb94..6bfe745c 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -284,6 +284,7 @@ export const ContractEnumValueSchema: z.ZodType<Wire.ContractEnumValue> = z.lazy
+ }))
+ 
+ export const ContractFieldTreeNodeSchema: z.ZodType<Wire.ContractFieldTreeNode> = z.lazy(() => z.object({
++  "allowedRefTypes": z.array(EntityRefOptionSchema).optional(),
+   "key": z.string(),
+   "name": z.string(),
+   "label": z.string(),
+@@ -303,6 +304,7 @@ export const ContractMoneySourcesSchema: z.ZodType<Wire.ContractMoneySources> =
+ }))
+ 
+ export const ContractReportColumnSchema: z.ZodType<Wire.ContractReportColumn> = z.lazy(() => z.object({
++  "allowedRefTypes": z.array(EntityRefOptionSchema).optional(),
+   "money": ContractMoneySourcesSchema.optional(),
+   "key": z.string(),
+   "label": z.string(),
+@@ -892,6 +894,13 @@ export const EntityMovementColumnDefSchema: z.ZodType<Wire.EntityMovementColumnD
+   "type": z.string(),
+ }))
+ 
++export const EntityRefOptionSchema: z.ZodType<Wire.EntityRefOption> = z.lazy(() => z.object({
++  "name": z.string(),
++  "label": z.string(),
++  "category": z.string(),
++  "route": z.string(),
++}))
++
+ export const EntitySummaryListResponseSchema: z.ZodType<Wire.EntitySummaryListResponse> = z.lazy(() => z.array(EntitySummaryResponseSchema))
+ 
+ export const EntitySummaryResponseSchema: z.ZodType<Wire.EntitySummaryResponse> = z.lazy(() => z.object({
+@@ -1082,6 +1091,7 @@ export const FieldPolicyResponseSchema: z.ZodType<Wire.FieldPolicyResponse> = z.
+ }))
+ 
+ export const FilterFieldMetadataResponseSchema: z.ZodType<Wire.FilterFieldMetadataResponse> = z.lazy(() => z.object({
++  "allowedRefTypes": z.array(EntityRefOptionSchema).optional(),
+   "key": z.string(),
+   "label": z.string(),
+   "fieldType": z.string(),
+diff --git a/frontend/lib/list-column-filter.ts b/frontend/lib/list-column-filter.ts
+index 23ff9d8e..d8eb6a43 100644
+--- a/frontend/lib/list-column-filter.ts
++++ b/frontend/lib/list-column-filter.ts
+@@ -110,6 +110,7 @@ export function extractFilterValue(
+     field: FilterFieldMeta,
+ ): FilterValue {
+     switch (field.fieldType) {
++        case "typed_ref": return extractScalar(item, columnKey, field.key)
+         case "reference":
+             return extractReferenceValue(item, columnKey, field)
+         case "boolean": {
+diff --git a/frontend/lib/metadata-columns.ts b/frontend/lib/metadata-columns.ts
+index 29ba7b74..0baa3bde 100644
+--- a/frontend/lib/metadata-columns.ts
++++ b/frontend/lib/metadata-columns.ts
+@@ -1,5 +1,5 @@
+ import { fieldSummaryExtractor } from "@/lib/selection-summary"
+-import { amountUnitPairs } from "@/lib/form-layout"
++import { amountUnitPairs, displayValue } from "@/lib/form-layout"
+ import type { JsonObject, JsonValue } from "@/lib/json-value"
+ /**
+  * metadata-columns.ts — shared utility for auto-generating table columns
+@@ -208,6 +208,11 @@ function columnFromField(field: MetadataField, entityName: string, unit?: Metada
+         sortable: !isRef,
+         enumEntity: field.type === "enum" ? entityName : undefined,
+         filterKey: field.name,
++        ...(field.type === "typed_ref" && {
++            render: (item: JsonObject) => item[key]
++                ? formatCellValue(item[key], "reference")
++                : displayValue({ name: field.name, type: "typed_ref" }, item[field.name]),
++        }),
+     }
+ }
+ 
+diff --git a/frontend/lib/report-filter-adapter.ts b/frontend/lib/report-filter-adapter.ts
+index 31d415dc..9d8dc526 100644
+--- a/frontend/lib/report-filter-adapter.ts
++++ b/frontend/lib/report-filter-adapter.ts
+@@ -66,6 +66,7 @@ function fieldTreeNodeToFilterMeta(
+         key: node.key,
+         label: node.label,
+         fieldType,
++        allowedRefTypes: node.allowedRefTypes,
+         ...(node.type === "quantity" ? { valueScale: 10000 } : {}),
+     }
+ 
+@@ -123,6 +124,7 @@ function mapReportTypeToFieldType(type: string): FieldType | null {
+         case "bool":
+         case "boolean":
+             return "boolean"
++        case "typed_ref": return "typed_ref"
+         case "ref":
+         case "uuid":
+             return "reference"
+diff --git a/frontend/lib/report-grouping.ts b/frontend/lib/report-grouping.ts
+index e3753580..58d93c41 100644
+--- a/frontend/lib/report-grouping.ts
++++ b/frontend/lib/report-grouping.ts
+@@ -1,3 +1,4 @@
++import { pairSchema } from "@/lib/schemas/filters"
+ import type { JsonObject } from "@/lib/json-value"
+ /**
+  * report-grouping.ts — Pure functions for frontend grouping & totals.
+@@ -85,7 +86,7 @@ function buildGroupLevel(
+         rows.push({
+             kind: "group",
+             depth,
+-            label: String(label),
++            label: reportReferenceLabel(groupItems[0], key) ?? String(label),
+             count: groupItems.length,
+             totals: subtotals,
+         })
+@@ -115,7 +116,8 @@ function groupBy(
+ ): Map<string, JsonObject[]> {
+     const map = new Map<string, JsonObject[]>()
+     for (const item of items) {
+-        const val = String(item[key] ?? "—")
++        const pair = pairSchema.safeParse(item[key]).data
++        const val = pair ? pair.refType + ":" + pair.refId : String(item[key] ?? "—")
+         let group = map.get(val)
+         if (!group) {
+             group = []
+@@ -200,3 +202,9 @@ export function sortItems(
+         return direction === "desc" ? -cmp : cmp
+     })
+ }
++
++export function reportReferenceLabel(item: JsonObject, key: string) {
++    if (!pairSchema.safeParse(item[key]).success) return
++    const display = item[key + "Display"]
++    if (typeof display === "object" && display && "name" in display && typeof display.name === "string") return display.name
++}
+diff --git a/frontend/lib/schemas/filters.ts b/frontend/lib/schemas/filters.ts
+index ff644b97..74922f2b 100644
+--- a/frontend/lib/schemas/filters.ts
++++ b/frontend/lib/schemas/filters.ts
+@@ -4,8 +4,9 @@ export const comparisonOperatorSchema = z.enum(["eq", "neq", "gt", "gte", "lt",
+ const scalarSchema = z.union([z.string(), z.number().finite(), z.boolean(), z.null()])
+ export const filterReferenceSchema = z.object({ id: z.string(), name: z.string(), code: z.string().optional() })
+ export const filterRangeSchema = z.object({ from: z.union([z.string(), z.number().finite()]).optional(), to: z.union([z.string(), z.number().finite()]).optional() }).strict()
++export const pairSchema = z.object({ refType: z.string().min(1), refId: z.uuid() }).strict()
+ export const filterValueSchema = z.union([
+-  scalarSchema, filterReferenceSchema, filterRangeSchema, z.array(z.union([scalarSchema, filterReferenceSchema])),
++  pairSchema, z.array(pairSchema).nonempty(), scalarSchema, filterReferenceSchema, filterRangeSchema, z.array(z.union([scalarSchema, filterReferenceSchema])),
+ ]).optional()
+ export const filterEntrySchema = z.object({ operator: comparisonOperatorSchema, value: filterValueSchema })
+ export const filterValuesSchema = z.record(z.string(), filterEntrySchema)
+diff --git a/frontend/lib/schemas/report-metadata.ts b/frontend/lib/schemas/report-metadata.ts
+index 50219838..bc7e8bc7 100644
+--- a/frontend/lib/schemas/report-metadata.ts
++++ b/frontend/lib/schemas/report-metadata.ts
+@@ -3,11 +3,12 @@ import { jsonValueSchema } from "@/lib/json-value"
+ import type { FieldTreeNode, ReportMeta } from "@/types/report-meta"
+ import type { ReportMetadataResponse } from "@/types/generated/http-contracts"
+ 
++const allowedRefTypes = z.array(z.object({name:z.string(), label:z.string(), category:z.enum(["catalog","document"]), route:z.string()})).optional()
+ const moneySources = z.object({ amountType: z.literal("raw").optional(), currencyId: z.string().min(1), currencyCode: z.string().min(1), decimalPlaces: z.string().min(1) })
+ const enumValue = z.object({ value: z.string(), label: z.string() })
+ const fieldTreeNode: z.ZodType<FieldTreeNode> = z.lazy(() => z.object({
+     key: z.string(), name: z.string(), label: z.string(), type: z.string(), kind: z.string(),
+-    children: z.array(fieldTreeNode).optional(), sortable: z.boolean().optional(), refRoute: z.string().optional(), enumValues: z.array(enumValue).optional(),
++    children: z.array(fieldTreeNode).optional(), sortable: z.boolean().optional(), refRoute: z.string().optional(), allowedRefTypes, enumValues: z.array(enumValue).optional(),
+ }))
+ 
+ // Empty metadata collections are omitted by Go JSON v2. Normalize them before
+@@ -16,9 +17,9 @@ export const reportMetadataSchema = z.object({
+     key: z.string(), name: z.string(), description: z.string().optional(),
+     filters: z.array(z.object({ key: z.string(), type: z.enum(["date", "period", "reference", "boolean", "enum", "string"]), label: z.string(), required: z.boolean().optional(), ref: z.string().optional(), multi: z.boolean().optional(), default: jsonValueSchema.optional() })),
+     columns: z.array(z.object({
+-        key: z.string(), label: z.string(), type: z.enum(["string", "quantity", "money", "date", "reference", "boolean"]), money: moneySources.optional(),
++        key: z.string(), label: z.string(), type: z.enum(["string", "quantity", "money", "date", "typed_ref", "reference", "boolean"]), money: moneySources.optional(),
+         align: z.enum(["left", "center", "right"]).optional(), sortable: z.boolean().optional(), defaultHidden: z.boolean().optional(),
+-        format: z.enum(["number", "currency", "percent"]).optional(), refIdKey: z.string().optional(), refRoute: z.string().optional(),
++        format: z.enum(["number", "currency", "percent"]).optional(), refIdKey: z.string().optional(), refRoute: z.string().optional(), allowedRefTypes,
+     })),
+     groupBy: z.array(z.object({ key: z.string(), label: z.string(), defaultActive: z.boolean().optional() })).default([]),
+     totals: z.array(z.object({ column: z.string(), func: z.enum(["sum", "count", "avg", "min", "max"]), label: z.string().optional(), money: moneySources.optional() })).default([]),
+diff --git a/frontend/tests/fixtures/subordinate-contracts.ts b/frontend/tests/fixtures/subordinate-contracts.ts
+index 4f8e2f1f..3ed68a27 100644
+--- a/frontend/tests/fixtures/subordinate-contracts.ts
++++ b/frontend/tests/fixtures/subordinate-contracts.ts
+@@ -33,6 +33,7 @@ export function registerSubordinateTestContracts() {
+         { ...read, method: "PUT", path: orderPath + "/:id", request: orderDraft, response: order,
+             requestFields: ["version", "description", "target", "lines"], requestParts: { lines: ["lineId", "target"] },
+             nullablePartFields: { lines: ["target"] } },
++        { ...read, path: "/catalog/typed-pairs", response: z.object({items:z.array(pairRow.extend({targetDisplay:display})), totalCount:z.int(), hasMore:z.boolean(), hasPrev:z.boolean()}) },
+         { ...read, path: "/catalog/typed-pairs/:id", response: pairRow },
+         { ...read, method: "PUT", path: "/catalog/typed-pairs/:id", request: pairDraft,
+             requestFields: ["name", "code", "target", "single", "version"], response: pairRow },
+diff --git a/frontend/tests/typed-ref-filter.spec.ts b/frontend/tests/typed-ref-filter.spec.ts
+new file mode 100644
+index 00000000..cf31d623
+--- /dev/null
++++ b/frontend/tests/typed-ref-filter.spec.ts
+@@ -0,0 +1,184 @@
++import { expect, test } from "@playwright/test"
++import { commonAPIResponse, ids, installSession, json } from "./helpers"
++import { makeRoute, modelRoute } from "./fixtures/subordinate-contracts"
++import type { AdvancedFilterItem } from "@/types/common"
++import type { JsonObject } from "@/lib/json-value"
++
++const pair = { refType: "Make", refId: ids.token }
++const options = [
++    { name: "Make", label: "Марка", category: "catalog", route: makeRoute },
++    { name: "Model", label: "Модель", category: "catalog", route: modelRoute },
++]
++const date = "2026-03-01T00:00:00Z"
++const field = { key: "target", label: "Объект", fieldType: "typed_ref", allowedRefTypes: options }
++const row = {
++    id: ids.outflow,
++    version: 1,
++    deletionMark: false,
++    code: "1",
++    name: "Заказ",
++    target: pair,
++    targetDisplay: { id: pair.refId, name: "Марка А", typeLabel: "Марка" },
++    single: null,
++}
++
++test("typed filter saves the pair and restores it after a type change", async ({ page }) => {
++    await installSession(page)
++    await page.addInitScript(() => localStorage.setItem("metapus-filter-sidebar-collapsed", "false"))
++    const meta = {
++        key: "typed_pair",
++        name: "TypedPair",
++        type: "catalog",
++        routePrefix: "typed-pairs",
++        presentation: { singular: "Ссылка", plural: "Ссылки" },
++        fields: [
++            { name: "name", type: "string", label: "Название" },
++            { name: "target", type: "typed_ref", label: "Объект", allowedRefTypes: ["Make", "Model"] },
++        ],
++    }
++    const queries: AdvancedFilterItem[][] = []
++    const views: JsonObject[] = []
++    const list = (items: object[]) => ({ items, totalCount: items.length, hasMore: false, hasPrev: false })
++    await page.route("**/api/v1/**", async route => {
++        const request = route.request()
++        const url = new URL(request.url())
++        const path = url.pathname.slice(7)
++        if (path === "/auth/me/permissions")
++            return json(route, { items: ["catalog:typed_pair:read", "catalog:make:read", "catalog:model:read"] })
++        if (path === "/meta/entities")
++            return json(route, [
++                meta,
++                ...options.map(o => ({
++                    name: o.name,
++                    key: o.name.toLowerCase(),
++                    routePrefix: o.route,
++                    type: o.category,
++                    presentation: { singular: o.label, plural: o.label },
++                })),
++            ])
++        if (path.endsWith("/filters")) return json(route, [field])
++        if (path.startsWith("/meta/")) return json(route, meta)
++        if (path === "/catalog/typed-pairs") {
++            queries.push(JSON.parse(url.searchParams.get("filter") ?? "[]"))
++            return json(route, list([row]))
++        }
++        if (path === "/catalog/" + makeRoute)
++            return json(
++                route,
++                list([{ id: ids.token, code: "A", name: "Марка А", version: 1, deletionMark: false }]),
++            )
++        if (path === "/resolve-refs")
++            return json(route, [
++                {
++                    ...pair,
++                    presentation: "Марка А",
++                    number: "1",
++                    date,
++                    entityType: "catalog",
++                    posted: false,
++                    deletionMark: false,
++                },
++            ])
++        if (path === "/me/list-views" && request.method() === "POST") {
++            const saved = {
++                ...request.postDataJSON(),
++                id: ids.wallet,
++                authorId: ids.user,
++                version: 1,
++                sortOrder: 0,
++                createdAt: date,
++                updatedAt: date,
++            }
++            if (!saved.config.sortColumn) delete saved.config.sortColumn
++            views.push(saved)
++            return json(route, saved)
++        }
++        if (path.startsWith("/me/list-views/")) return json(route, views)
++        return json(route, commonAPIResponse(url.pathname) ?? list([]))
++    })
++    await page.goto("/catalogs/typed-pairs")
++    await page.getByRole("button", { name: "Добавить фильтр" }).click()
++    await page.getByRole("dialog").getByText("Объект", { exact: true }).dblclick()
++    await page.getByRole("button", { name: "Завершить редактирование" }).click()
++    const kind = page.getByRole("combobox", { name: "Вид объекта" })
++    await kind.click()
++    await page.getByRole("option", { name: "Марка", exact: true }).click()
++    const apply = page.getByRole("button", { name: "Применить фильтры" })
++    await apply.click()
++    await expect.poll(() => queries.at(-1)).toEqual([{ field: "target_type", operator: "eq", value: "Make" }])
++    await page.getByText("Любой объект вида", { exact: true }).click()
++    await page.getByRole("option", { name: /Марка А/ }).click()
++    await apply.click()
++    await expect.poll(() => queries.at(-1)).toEqual([{ field: "target", operator: "eq", value: pair }])
++    await page.getByRole("button", { name: "Действия с видом" }).click()
++    await page.getByText("Сохранить как новый вид").click()
++    const dialog = page.getByRole("dialog")
++    await dialog.getByRole("textbox").fill("Только А")
++    await dialog.getByRole("button", { name: "Сохранить", exact: true }).click()
++    await expect.poll(() => views.length).toBe(1)
++    await expect(dialog).toBeHidden()
++    await kind.click()
++    await page.getByRole("option", { name: "Модель" }).click()
++    await apply.click()
++    await expect.poll(() => queries.at(-1)).toEqual([{ field: "target_type", operator: "eq", value: "Model" }])
++    const view = page.locator("button[role=combobox]").filter({ hasText: /Без вида|Только А/ })
++    if ((await view.innerText()).includes("Только А")) {
++        await view.click()
++        await page.getByRole("option", { name: "Без вида" }).click()
++    }
++    await view.click()
++    await page.getByRole("option", { name: "Только А" }).click()
++    await expect(kind).toContainText("Марка")
++    await expect(page.getByRole("combobox").filter({ hasText: "Марка А" })).toBeVisible()
++    await expect.poll(() => queries.at(-1)).toEqual([{ field: "target", operator: "eq", value: pair }])
++})
++
++test("report links to the typed object and switches saved variants", async ({ page }) => {
++    await installSession(page)
++    await page.addInitScript(() => localStorage.setItem("metapus-filter-sidebar-collapsed", "false"))
++    const column = { key: "target", label: "Объект", type: "typed_ref", allowedRefTypes: options }
++    const variants = options.map((o, i) => ({
++        id: i ? ids.wallet : ids.token,
++        datasetKey: "document-journal",
++        name: "Вид " + o.label,
++        authorId: ids.user,
++        visibility: "personal",
++        isDefault: false,
++        version: 1,
++        createdAt: date,
++        updatedAt: date,
++        config: {
++            selectedFields: ["target"],
++            visibleColumns: ["target"],
++            groupBy: [],
++            sortColumn: null,
++            sortDirection: "asc",
++            filters: { __advancedState: { target_type: { operator: "eq", value: o.name } } },
++            advancedFilters: [{ field: "target_type", operator: "eq", value: o.name }],
++        },
++    }))
++    await page.route("**/api/v1/**", async route => {
++        const path = new URL(route.request().url()).pathname
++        if (path.endsWith("/metadata"))
++            return json(route, {
++                key: "document-journal",
++                name: "Журнал",
++                filters: [],
++                columns: [column],
++                availableFields: [{ ...column, name: "target", kind: "dimension" }],
++            })
++        if (path.endsWith("/variants")) return json(route, variants)
++        return json(route, commonAPIResponse(path) ?? { items: [row], totalItems: 1, truncated: false })
++    })
++    await page.goto("/reports/document-journal")
++    await page.getByRole("button", { name: "Сформировать", exact: true }).click()
++    await expect(page.getByRole("link", { name: "Марка А" })).toHaveAttribute(
++        "href",
++        "/catalogs/" + makeRoute + "/" + ids.token,
++    )
++    for (const option of options) {
++        await page.getByRole("button", { name: /Варианты/ }).click()
++        await page.getByRole("menuitem", { name: "Вид " + option.label }).click()
++        await expect(page.getByRole("combobox", { name: "Вид объекта" })).toContainText(option.label)
++    }
++})
+diff --git a/frontend/tests/unit/typed-ref-filter.spec.ts b/frontend/tests/unit/typed-ref-filter.spec.ts
+new file mode 100644
+index 00000000..0eee8287
+--- /dev/null
++++ b/frontend/tests/unit/typed-ref-filter.spec.ts
+@@ -0,0 +1,123 @@
++import { expect, test } from "@playwright/test"
++import { mergeListColumns } from "../../lib/metadata-columns"
++import { ids } from "../helpers"
++import { filterValuesSchema, type FilterValues } from "../../lib/schemas/filters"
++import { listViewConfigSchema } from "../../lib/schemas/list-views"
++import { reportMetadataSchema } from "../../lib/schemas/report-metadata"
++import { restoreVariantState } from "../../lib/schemas/report-variants"
++import {
++    buildFilterItems,
++    getDefaultOperator,
++    restoreTypedFilters,
++    selectTypedFilter,
++    typedFilterLabel,
++} from "../../lib/filter-utils"
++import { extractFilterValue, resolveFilterFieldFromColumn } from "../../lib/list-column-filter"
++import { buildDisplayRows } from "../../lib/report-grouping"
++import { reportMetaToFilterFieldsMeta } from "../../lib/report-filter-adapter"
++
++const a = { refType: "A", refId: ids.token }
++const b = { refType: "B", refId: ids.token }
++const options = ["A", "B"].map(name => ({ name, category: "document", label: name, route: "docs" }))
++const field = {
++    key: "settlementDoc",
++    label: "Документ",
++    fieldType: "typed_ref" as const,
++    allowedRefTypes: options,
++}
++const values: FilterValues = {
++    settlementDoc: { operator: "eq", value: a },
++    other: { operator: "in", value: [a, b] },
++}
++function variant(state: FilterValues) {
++    return {
++        id: ids.token,
++        datasetKey: "journal",
++        name: "Вариант",
++        authorId: ids.user,
++        visibility: "personal",
++        isDefault: false,
++        version: 1,
++        createdAt: "2026-03-01T00:00:00Z",
++        updatedAt: "2026-03-01T00:00:00Z",
++        config: {
++            selectedFields: [],
++            visibleColumns: [],
++            groupBy: [],
++            sortColumn: null,
++            sortDirection: "asc",
++            filters: { __advancedState: state },
++            advancedFilters: buildFilterItems(state, [field], undefined, true),
++        },
++    }
++}
++
++test("pairs and lists survive views and variant switches", () => {
++    expect(filterValuesSchema.parse(values)).toEqual(values)
++    expect(
++        listViewConfigSchema.parse({ filters: values, columns: [], sortColumn: null, sortDir: "asc" }).filters,
++    ).toEqual(values)
++    const byType: FilterValues = { settlementDoc_type: { operator: "eq", value: "B" } }
++    const delayed = restoreTypedFilters({ settlement_doc_type: byType.settlementDoc_type }, [])
++    expect(restoreTypedFilters(delayed, [field])).toEqual({ settlementDoc: byType.settlementDoc_type })
++    for (const state of [values, byType, values]) {
++        const { advancedState } = restoreVariantState(variant(state))
++        expect(advancedState).toEqual(state)
++        expect(restoreTypedFilters(advancedState, [field]).settlementDoc.value).toEqual(state === values ? a : "B")
++    }
++})
++
++test("picker, type change, lists, emptiness and Alt+F", () => {
++    const build = (entry: FilterValues[string]) => buildFilterItems({ settlementDoc: entry }, [field])
++    expect(build({ operator: "eq", value: selectTypedFilter("A", ids.token) })).toEqual([
++        { field: "settlement_doc", operator: "eq", value: a },
++    ])
++    expect(build({ operator: "eq", value: selectTypedFilter("B") })).toEqual([
++        { field: "settlement_doc_type", operator: "eq", value: "B" },
++    ])
++    expect(build({ operator: "in", value: [a, b] })).toEqual([
++        { field: "settlement_doc", operator: "in", value: [a, b] },
++    ])
++    for (const operator of ["null", "not_null"] as const)
++        expect(build({ operator })).toEqual([{ field: "settlement_doc", operator }])
++    expect(build({ operator: "eq" })).toEqual([])
++    const [column] = mergeListColumns({ entityName: "Payment", fields: [{ name: field.key, type: "typed_ref" }] })
++    expect(column.render?.({ settlementDoc: null })).toBe("—")
++    expect(column.render?.({ settlementDoc: a })).toBe("Объект недоступен")
++    expect(column.render?.({ settlementDoc: a, settlementDocDisplay: { name: "Счёт" } })).toBe("Счёт")
++    const meta = resolveFilterFieldFromColumn(column, [field])!
++    const value = extractFilterValue(
++        { settlementDoc: a, settlementDocDisplay: { name: "Счёт" } },
++        "settlementDocDisplay",
++        meta,
++    )
++    expect(build({ operator: getDefaultOperator(meta.fieldType), value })).toEqual([
++        { field: "settlement_doc", operator: "eq", value: a },
++    ])
++    expect(typedFilterLabel("Счёт")).toBe("объект типа «Счёт»")
++})
++
++test("report keeps the output alias and groups by pair", () => {
++    const node = { key: field.key, label: field.label, type: "typed_ref", allowedRefTypes: options }
++    const meta = reportMetadataSchema.parse({
++        key: "journal",
++        name: "Журнал",
++        filters: [],
++        columns: [node],
++        availableFields: [{ ...node, name: field.key, kind: "dimension" }],
++    })
++    const fields = reportMetaToFilterFieldsMeta(meta)
++    expect(fields[0]).toMatchObject(field)
++    expect(buildFilterItems({ settlementDoc: values.settlementDoc }, fields, undefined, true)[0].field).toBe(
++        "settlementDoc",
++    )
++    const rows = buildDisplayRows(
++        [a, b, a].map(target => ({ target, targetDisplay: { name: "Счёт" } })),
++        ["target"],
++        [],
++    )
++    expect(rows.filter(row => row.kind === "group").map(row => [row.label, row.count])).toEqual([
++        ["Счёт", 2],
++        ["Счёт", 1],
++    ])
++})
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index 61eb41ba..b09b8853 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -280,6 +280,7 @@ export type ContractEnumValue = {
+ }
+ 
+ export type ContractFieldTreeNode = {
++  "allowedRefTypes"?: Array<EntityRefOption>
+   "key": string
+   "name": string
+   "label": string
+@@ -299,6 +300,7 @@ export type ContractMoneySources = {
+ }
+ 
+ export type ContractReportColumn = {
++  "allowedRefTypes"?: Array<EntityRefOption>
+   "money"?: ContractMoneySources
+   "key": string
+   "label": string
+@@ -888,6 +890,13 @@ export type EntityMovementColumnDef = {
+   "type": string
+ }
+ 
++export type EntityRefOption = {
++  "name": string
++  "label": string
++  "category": string
++  "route": string
++}
++
+ export type EntitySummaryListResponse = Array<EntitySummaryResponse>
+ 
+ export type EntitySummaryResponse = {
+@@ -1078,6 +1087,7 @@ export type FieldPolicyResponse = {
+ }
+ 
+ export type FilterFieldMetadataResponse = {
++  "allowedRefTypes"?: Array<EntityRefOption>
+   "key": string
+   "label": string
+   "fieldType": string
+diff --git a/frontend/types/report-meta.ts b/frontend/types/report-meta.ts
+index c1e1d522..59ef39b6 100644
+--- a/frontend/types/report-meta.ts
++++ b/frontend/types/report-meta.ts
+@@ -43,6 +43,7 @@ export interface FieldTreeNode {
+   sortable?: boolean
+   /** Route prefix for navigation (only for type="ref") */
+   refRoute?: string
++  allowedRefTypes?: import("@/types/generated/http-contracts").EntityRefOption[]
+   /** Allowed options for type="enum" fields (dropdown values) */
+   enumValues?: { value: string; label: string }[]
+ }
+@@ -64,7 +65,7 @@ export interface ReportColumnDef {
+   money?: MoneySources
+   key: string
+   label: string
+-  type: "string" | "quantity" | "money" | "date" | "reference" | "boolean"
++  type: "string" | "quantity" | "money" | "date" | "typed_ref" | "reference" | "boolean"
+   align?: "left" | "center" | "right"
+   sortable?: boolean
+   defaultHidden?: boolean
+@@ -73,6 +74,7 @@ export interface ReportColumnDef {
+   refIdKey?: string
+   /** For reference columns: entity route prefix for navigation (e.g. "counterparties") */
+   refRoute?: string
++  allowedRefTypes?: import("@/types/generated/http-contracts").EntityRefOption[]
+ }
+ 
+ export interface ReportGroupByDef {
+diff --git a/internal/application/readaccess/service.go b/internal/application/readaccess/service.go
+index 8b5a1031..2bcfc963 100644
+--- a/internal/application/readaccess/service.go
++++ b/internal/application/readaccess/service.go
+@@ -35,13 +35,18 @@ type Definition struct {
+ type Registry interface {
+ 	Definition(string) (Definition, bool)
+ }
++
++const IDBatchSize = 1000
++
+ type Query struct {
+-	IDs           []id.ID
+-	After         id.ID
+-	Limit         uint64
+-	Search        string
+-	SearchColumns []string
+-	Scope         *security.DataScope
++	PresentationOnly bool
++	PolicyColumns    map[string]bool
++	IDs              []id.ID
++	After            id.ID
++	Limit            uint64
++	Search           string
++	SearchColumns    []string
++	Scope            *security.DataScope
+ 	// IncludeDeletionMarked also returns rows hidden by the soft-delete
+ 	// filter. Setting a deletion mark fills _deleted_at, so ordinary reads
+ 	// never see marked objects; tools that work on them (the deletion plan,
+@@ -108,15 +113,15 @@ func FieldAllowed(ctx context.Context, d Definition, field Field) bool {
+ }
+ 
+ func (s *Service) ReadIDs(ctx context.Context, key string, ids []id.ID) ([]Projection, error) {
+-	return s.readIDs(ctx, key, ids, false)
++	return s.readIDs(ctx, key, ids, false, false)
+ }
+ 
+ // ReadIDsWithDeletionMarked is ReadIDs that also returns deletion-marked rows.
+ func (s *Service) ReadIDsWithDeletionMarked(ctx context.Context, key string, ids []id.ID) ([]Projection, error) {
+-	return s.readIDs(ctx, key, ids, true)
++	return s.readIDs(ctx, key, ids, true, false)
+ }
+ 
+-func (s *Service) readIDs(ctx context.Context, key string, ids []id.ID, includeMarked bool) ([]Projection, error) {
++func (s *Service) readIDs(ctx context.Context, key string, ids []id.ID, includeMarked, presentationOnly bool) ([]Projection, error) {
+ 	d, err := s.Require(ctx, key)
+ 	if err != nil {
+ 		return nil, err
+@@ -132,11 +137,15 @@ func (s *Service) readIDs(ctx context.Context, key string, ids []id.ID, includeM
+ 	if len(unique) == 0 {
+ 		return []Projection{}, nil
+ 	}
+-	rows, err := s.read(ctx, d, Query{IDs: unique, IncludeDeletionMarked: includeMarked})
+-	if err != nil {
+-		return nil, err
++	result := make([]Projection, 0, len(unique))
++	for batch := range slices.Chunk(unique, IDBatchSize) {
++		rows, err := s.read(ctx, d, Query{IDs: batch, IncludeDeletionMarked: includeMarked, PresentationOnly: presentationOnly})
++		if err != nil {
++			return nil, err
++		}
++		result = append(result, s.project(ctx, d, rows)...)
+ 	}
+-	return s.project(ctx, d, rows), nil
++	return result, nil
+ }
+ 
+ func (s *Service) ReadOne(ctx context.Context, key string, uid id.ID) (Projection, error) {
+@@ -199,6 +208,10 @@ func (s *Service) read(ctx context.Context, d Definition, q Query) ([]Record, er
+ 	q.Scope = security.GetDataScope(ctx)
+ 	rules := security.GetApplicableRules(ctx, d.Key, "read")
+ 	if len(rules) > 0 {
++		var used map[string]bool
++		if q.PresentationOnly {
++			used = map[string]bool{}
++		}
+ 		if s.policies == nil {
+ 			return nil, apperror.NewForbidden("policy evaluator is unavailable")
+ 		}
+@@ -209,9 +222,17 @@ func (s *Service) read(ctx context.Context, d Definition, q Query) ([]Record, er
+ 				available[f.Column] = true
+ 			}
+ 		}
+-		if err := s.policies.RequireAvailableFields(rules, available); err != nil {
++		if err := s.policies.CheckProjection(rules, available, used); err != nil {
+ 			return []Record{}, nil
+ 		}
++		if q.PresentationOnly {
++			q.PolicyColumns = map[string]bool{}
++			for _, f := range d.Fields {
++				if used[f.Name] || used[f.Column] {
++					q.PolicyColumns[f.Column] = true
++				}
++			}
++		}
+ 	}
+ 	rows, err := s.repo.Read(ctx, d, q)
+ 	if err != nil {
+@@ -248,6 +269,7 @@ type contextKey struct{}
+ func WithService(ctx context.Context, s *Service) context.Context {
+ 	return context.WithValue(ctx, contextKey{}, s)
+ }
++
+ func FromContext(ctx context.Context) (*Service, bool) {
+ 	s, ok := ctx.Value(contextKey{}).(*Service)
+ 	return s, ok && s != nil
+@@ -257,3 +279,7 @@ func FromContext(ctx context.Context) (*Service, bool) {
+ // query adapters. Application never receives their SQL representation.
+ func (s *Service) Definitions() Registry                { return s.registry }
+ func (s *Service) PolicyEngine() *security.PolicyEngine { return s.policies }
++
++func (s *Service) ReadPresentations(ctx context.Context, key string, ids []id.ID) ([]Projection, error) {
++	return s.readIDs(ctx, key, ids, false, true)
++}
+diff --git a/internal/configuration/typed_filter_integration_test.go b/internal/configuration/typed_filter_integration_test.go
+new file mode 100644
+index 00000000..217c0002
+--- /dev/null
++++ b/internal/configuration/typed_filter_integration_test.go
+@@ -0,0 +1,78 @@
++//go:build integration
++
++package configuration_test
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/configuration"
++	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
++	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/document_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++type filterLine struct {
++	LineID id.ID           `db:"line_id" json:"lineId"`
++	LineNo int             `db:"line_no" json:"lineNo"`
++	Target entity.TypedRef `db:"target" json:"target" meta:"refs:filter_doc"`
++}
++type filterDoc struct {
++	entity.Document
++	Target entity.TypedRef `db:"target" json:"target" meta:"refs:pair_target"`
++	Lines  []filterLine    `db:"-" json:"lines"`
++}
++
++func (filterDoc) EntityDefinition() entity.Definition {
++	return entity.Definition{Kind: entity.DocumentKind, Key: "filter_doc", Name: "FilterDoc", Table: "doc_filter", Route: "filter-doc", Parts: []entity.Part{{Key: "lines", Field: "lines"}}}
++}
++
++func (*filterDoc) GetDocumentType() string { return "FilterDoc" }
++
++func TestTypedRefFilterFieldsResolved(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	ctx := db.Context(appctx.UserContext{IsAdmin: true})
++	_, err := db.Pool.Exec(ctx, `create table doc_filter(id uuid,number text,deletion_mark bool,target_type text,target_id uuid);create table doc_filter__lines(document_id uuid,target_type text,target_id uuid)`)
++	require.NoError(t, err)
++	def := filterDoc{}.EntityDefinition()
++	repo := document_repo.NewDocumentRepoForDefinition(def, postgres.ExtractDBColumns[filterDoc](), func() *filterDoc { return &filterDoc{} })
++	document_repo.NewPartStore[*filterDoc](def).RegisterFilters(repo)
++	check := func(field, value string, status int) {
++		t.Helper()
++		_, err := repo.ListIDs(ctx, domain.ListFilter{AdvancedFilters: []filter.Item{{Field: field, Operator: "eq", Value: value}}}, 10)
++		if status == 200 {
++			require.NoError(t, err)
++		} else {
++			require.Error(t, err)
++			require.Equal(t, status, apperror.GetHTTPStatus(err))
++		}
++	}
++	check("number", "1", 200)
++	check("target_type", "PairTarget", 500)
++	for _, first := range []bool{false, true, true} {
++		configuration.Compose(none.New(), func(r *v1.FactoryRegistry) {
++			cat := v1.Catalog[targetPair](metadata.Presentation{})
++			if first {
++				r.RegisterCatalog(cat)
++			}
++			r.RegisterDocument(v1.Document[filterDoc](metadata.Presentation{}))
++			if !first {
++				r.RegisterCatalog(cat)
++			}
++		})
++		check("target_type", "PairTarget", 200)
++		check("target_type", "FilterDoc", 400)
++		check("lines.target_type", "FilterDoc", 200)
++		check("lines.target_type", "PairTarget", 400)
++	}
++}
+diff --git a/internal/core/entity/typed_ref.go b/internal/core/entity/typed_ref.go
+index 9425f50c..b8ee9f76 100644
+--- a/internal/core/entity/typed_ref.go
++++ b/internal/core/entity/typed_ref.go
+@@ -33,6 +33,7 @@ func (r TypedRef) MarshalJSON() ([]byte, error) {
+ 	}
+ 	return json.Marshal(refJSON(r))
+ }
++
+ func (r *TypedRef) UnmarshalJSON(data []byte) error {
+ 	var value refJSON
+ 	if err := json.Unmarshal(data, &value); err != nil {
+@@ -48,3 +49,11 @@ func (r *TypedRef) UnmarshalJSON(data []byte) error {
+ 	*r = ref
+ 	return nil
+ }
++
++// RefOption describes a permitted target in a filter or report.
++type RefOption struct {
++	Name     string `json:"name"`
++	Label    string `json:"label"`
++	Category string `json:"category"`
++	Route    string `json:"route"`
++}
+diff --git a/internal/core/security/cel_projection.go b/internal/core/security/cel_projection.go
+index 6c390a4f..486d27aa 100644
+--- a/internal/core/security/cel_projection.go
++++ b/internal/core/security/cel_projection.go
+@@ -2,6 +2,7 @@ package security
+ 
+ import (
+ 	"fmt"
++
+ 	"github.com/google/cel-go/cel"
+ 	exprpb "google.golang.org/genproto/googleapis/api/expr/v1alpha1"
+ )
+@@ -10,6 +11,11 @@ import (
+ // projection (for example document lines). Missing data must not be replaced
+ // by zero values and then accidentally authorize a row.
+ func (e *PolicyEngine) RequireAvailableFields(rules []PolicyRule, available map[string]bool) error {
++	return e.CheckProjection(rules, available, nil)
++}
++
++// CheckProjection also records fields required to evaluate the read rules.
++func (e *PolicyEngine) CheckProjection(rules []PolicyRule, available, used map[string]bool) error {
+ 	for _, rule := range filterAndSort(rules, "read") {
+ 		ast, issues := e.env.Compile(rule.GetExpression())
+ 		if issues != nil && issues.Err() != nil {
+@@ -19,14 +25,14 @@ func (e *PolicyEngine) RequireAvailableFields(rules []PolicyRule, available map[
+ 		if err != nil {
+ 			return err
+ 		}
+-		if err := availableExpression(checked.GetExpr(), available); err != nil {
++		if err := availableExpression(checked.GetExpr(), available, used); err != nil {
+ 			return err
+ 		}
+ 	}
+ 	return nil
+ }
+ 
+-func availableExpression(node *exprpb.Expr, fields map[string]bool) error {
++func availableExpression(node *exprpb.Expr, fields, used map[string]bool) error {
+ 	if node == nil {
+ 		return nil
+ 	}
+@@ -37,48 +43,54 @@ func availableExpression(node *exprpb.Expr, fields map[string]bool) error {
+ 		}
+ 	case *exprpb.Expr_SelectExpr:
+ 		if v.SelectExpr.Operand.GetIdentExpr().GetName() == "doc" {
++			if used != nil {
++				used[v.SelectExpr.Field] = true
++			}
+ 			if !fields[v.SelectExpr.Field] {
+ 				return fmt.Errorf("policy field %s is unavailable", v.SelectExpr.Field)
+ 			}
+ 			return nil
+ 		}
+-		return availableExpression(v.SelectExpr.Operand, fields)
++		return availableExpression(v.SelectExpr.Operand, fields, used)
+ 	case *exprpb.Expr_CallExpr:
+ 		call := v.CallExpr
+ 		if call.Function == "_[_]" && len(call.Args) == 2 && call.Args[0].GetIdentExpr().GetName() == "doc" {
+ 			name := call.Args[1].GetConstExpr().GetStringValue()
++			if used != nil {
++				used[name] = true
++			}
+ 			if name == "" || !fields[name] {
+ 				return fmt.Errorf("dynamic or unavailable policy field")
+ 			}
+ 			return nil
+ 		}
+-		if err := availableExpression(call.Target, fields); err != nil {
++		if err := availableExpression(call.Target, fields, used); err != nil {
+ 			return err
+ 		}
+ 		for _, arg := range call.Args {
+-			if err := availableExpression(arg, fields); err != nil {
++			if err := availableExpression(arg, fields, used); err != nil {
+ 				return err
+ 			}
+ 		}
+ 	case *exprpb.Expr_ListExpr:
+ 		for _, item := range v.ListExpr.Elements {
+-			if err := availableExpression(item, fields); err != nil {
++			if err := availableExpression(item, fields, used); err != nil {
+ 				return err
+ 			}
+ 		}
+ 	case *exprpb.Expr_StructExpr:
+ 		for _, entry := range v.StructExpr.Entries {
+-			if err := availableExpression(entry.GetMapKey(), fields); err != nil {
++			if err := availableExpression(entry.GetMapKey(), fields, used); err != nil {
+ 				return err
+ 			}
+-			if err := availableExpression(entry.Value, fields); err != nil {
++			if err := availableExpression(entry.Value, fields, used); err != nil {
+ 				return err
+ 			}
+ 		}
+ 	case *exprpb.Expr_ComprehensionExpr:
+ 		c := v.ComprehensionExpr
+ 		for _, part := range []*exprpb.Expr{c.IterRange, c.AccuInit, c.LoopCondition, c.LoopStep, c.Result} {
+-			if err := availableExpression(part, fields); err != nil {
++			if err := availableExpression(part, fields, used); err != nil {
+ 				return err
+ 			}
+ 		}
+diff --git a/internal/domain/document_service.go b/internal/domain/document_service.go
+index 6cca1c9b..addb3e14 100644
+--- a/internal/domain/document_service.go
++++ b/internal/domain/document_service.go
+@@ -705,7 +705,7 @@ func (s *BaseDocumentService[T, L]) UpdateAndRepost(ctx context.Context, doc T)
+ // than the requested limit. Clients should rely on HasMore/HasPrev for navigation.
+ func (s *BaseDocumentService[T, L]) List(ctx context.Context, filter ListFilter) (CursorListResult[T], error) {
+ 	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
+-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter)); err != nil {
++		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames[T](filter)); err != nil {
+ 			return CursorListResult[T]{}, err
+ 		}
+ 	}
+@@ -732,7 +732,7 @@ func (s *BaseDocumentService[T, L]) List(ctx context.Context, filter ListFilter)
+ // Used for filter-based batch operations (virtual "select all").
+ func (s *BaseDocumentService[T, L]) ListIDs(ctx context.Context, filter ListFilter, maxIDs int) ([]id.ID, error) {
+ 	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
+-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter)); err != nil {
++		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames[T](filter)); err != nil {
+ 			return nil, err
+ 		}
+ 	}
+@@ -742,13 +742,13 @@ func (s *BaseDocumentService[T, L]) ListIDs(ctx context.Context, filter ListFilt
+ 	return s.Repo.ListIDs(ctx, filter, maxIDs)
+ }
+ 
+-func filterFieldNames(f ListFilter) []string {
++func filterFieldNames[T any](f ListFilter) []string {
+ 	if len(f.AdvancedFilters) == 0 {
+ 		return nil
+ 	}
+ 	names := make([]string, len(f.AdvancedFilters))
+ 	for i, item := range f.AdvancedFilters {
+-		names[i] = item.Field
++		names[i] = filterPolicyName[T](item.Field)
+ 	}
+ 	return names
+ }
+diff --git a/internal/domain/filter/builder.go b/internal/domain/filter/builder.go
+index df03429a..6705c2a9 100644
+--- a/internal/domain/filter/builder.go
++++ b/internal/domain/filter/builder.go
+@@ -1,8 +1,9 @@
+ package filter
+ 
+ import (
+-	"fmt"
+ 	"strings"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ )
+ 
+ // ExtractSearchQuery removes the __search pseudo-item from a filter slice,
+@@ -43,19 +44,19 @@ func BuildOrderCols(selectCols []string, extra ...string) map[string]struct{} {
+ // ValidateItems checks that all filter items have valid structure
+ // before they are processed. Fails fast on first error.
+ func ValidateItems(items []Item) error {
+-	for i, item := range items {
++	for _, item := range items {
+ 		if item.Field == "" {
+-			return fmt.Errorf("filter[%d]: field is empty", i)
++			return invalidValue(item.Field)
+ 		}
+ 		if !isValidOperator(item.Operator) {
+-			return fmt.Errorf("filter[%d]: unknown operator %q", i, item.Operator)
++			return invalidValue(item.Field)
+ 		}
+ 		// Operators that don't require a value
+ 		if item.Operator == IsNull || item.Operator == IsNotNull {
+ 			continue
+ 		}
+ 		if item.Value == nil {
+-			return fmt.Errorf("filter[%d]: value is required for operator %q", i, item.Operator)
++			return invalidValue(item.Field)
+ 		}
+ 	}
+ 	return nil
+@@ -72,3 +73,7 @@ func isValidOperator(op ComparisonType) bool {
+ 		return false
+ 	}
+ }
++
++func invalidValue(field string) error {
++	return apperror.NewValidation("invalid filter").WithDetail("field", field)
++}
+diff --git a/internal/domain/filter/resolved.go b/internal/domain/filter/resolved.go
+index 610a11f5..4c043e3d 100644
+--- a/internal/domain/filter/resolved.go
++++ b/internal/domain/filter/resolved.go
+@@ -4,8 +4,11 @@ import (
+ 	"fmt"
+ 	"math"
+ 	"reflect"
++	"slices"
+ 	"strconv"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+@@ -21,11 +24,20 @@ const (
+ 	QuantityValue
+ 	MoneyValue
+ 	RawAmountValue
++	TypedRefValue
++	RefTypeValue
+ )
+ 
+ // FieldSpec describes storage semantics independently of the HTTP filter hints.
+ // Kind must be explicitly declared, including NativeValue for unconverted values.
+-type FieldSpec struct{ Kind ValueKind }
++type FieldSpec struct {
++	Kind         ValueKind
++	AllowedTypes []string
++	// Model repositories can predate Compose. Resolve reads the binding on demand.
++	LookupTypes func() []string
++}
++
++func (s FieldSpec) IsReferencePair() bool { return s.Kind == TypedRefValue || s.Kind == RefTypeValue }
+ 
+ // ResolvedItem can only be constructed through Resolve. SQL adapters cannot
+ // accidentally use a client's fieldType or scale as trusted storage metadata.
+@@ -46,13 +58,39 @@ func (r ResolvedItem) WithOperator(op ComparisonType) ResolvedItem {
+ }
+ 
+ func Resolve(item Item, spec FieldSpec) (ResolvedItem, error) {
+-	if spec.Kind == UnknownValue || spec.Kind > RawAmountValue {
+-		return ResolvedItem{}, fmt.Errorf("unsupported filter field kind")
++	if spec.Kind == UnknownValue || spec.Kind > RefTypeValue {
++		return ResolvedItem{}, apperror.NewInternal(fmt.Errorf("unsupported filter field kind"))
+ 	}
+ 	if err := ValidateItems([]Item{item}); err != nil {
+ 		return ResolvedItem{}, err
+ 	}
++	if spec.LookupTypes != nil {
++		spec.AllowedTypes = spec.LookupTypes()
++	}
++	if spec.IsReferencePair() != (len(spec.AllowedTypes) > 0) || slices.Contains(spec.AllowedTypes, "") {
++		return ResolvedItem{}, apperror.NewInternal(fmt.Errorf("invalid filter field specification"))
++	}
++	resolved, err := resolveItem(item, spec)
++	if err != nil {
++		return ResolvedItem{}, invalidValue(item.Field)
++	}
++	return resolved, nil
++}
++
++func resolveItem(item Item, spec FieldSpec) (ResolvedItem, error) {
+ 	resolved := ResolvedItem{field: item.Field, operator: item.Operator, kind: spec.Kind}
++	if spec.IsReferencePair() {
++		switch item.Operator {
++		case Equal, NotEqual, InList, NotInList:
++		case IsNull, IsNotNull:
++			if spec.Kind == TypedRefValue {
++				return resolved, nil
++			}
++			fallthrough
++		default:
++			return ResolvedItem{}, invalidValue(item.Field)
++		}
++	}
+ 	if item.Operator == IsNull || item.Operator == IsNotNull {
+ 		return resolved, nil
+ 	}
+@@ -69,10 +107,13 @@ func Resolve(item Item, spec FieldSpec) (ResolvedItem, error) {
+ 		if value.Kind() != reflect.Slice && value.Kind() != reflect.Array {
+ 			return ResolvedItem{}, fmt.Errorf("list operator requires an array")
+ 		}
++		if spec.IsReferencePair() && value.Len() == 0 {
++			return ResolvedItem{}, invalidValue(item.Field)
++		}
+ 		items := make([]any, value.Len())
+ 		for i := range items {
+ 			var err error
+-			items[i], err = resolveValue(value.Index(i).Interface(), spec.Kind)
++			items[i], err = resolveValue(value.Index(i).Interface(), spec)
+ 			if err != nil {
+ 				return ResolvedItem{}, fmt.Errorf("filter list value[%d]: %w", i, err)
+ 			}
+@@ -80,11 +121,11 @@ func Resolve(item Item, spec FieldSpec) (ResolvedItem, error) {
+ 		resolved.value = items
+ 	} else {
+ 		_, uuid := item.Value.(id.ID)
+-		if value.Kind() == reflect.Slice || (value.Kind() == reflect.Array && !uuid) || value.Kind() == reflect.Map {
++		if value.Kind() == reflect.Slice || (value.Kind() == reflect.Array && !uuid) || (value.Kind() == reflect.Map && spec.Kind != TypedRefValue) {
+ 			return ResolvedItem{}, fmt.Errorf("scalar operator requires a scalar value")
+ 		}
+ 		var err error
+-		resolved.value, err = resolveValue(item.Value, spec.Kind)
++		resolved.value, err = resolveValue(item.Value, spec)
+ 		if err != nil {
+ 			return ResolvedItem{}, err
+ 		}
+@@ -92,8 +133,26 @@ func Resolve(item Item, spec FieldSpec) (ResolvedItem, error) {
+ 	return resolved, nil
+ }
+ 
+-func resolveValue(value any, kind ValueKind) (any, error) {
+-	switch kind {
++func resolveValue(value any, spec FieldSpec) (any, error) {
++	switch spec.Kind {
++	case RefTypeValue:
++		name, ok := value.(string)
++		if !ok || !slices.Contains(spec.AllowedTypes, name) {
++			return nil, fmt.Errorf("invalid reference type")
++		}
++		return name, nil
++	case TypedRefValue:
++		ref, ok := value.(entity.TypedRef)
++		if obj, jsonObject := value.(map[string]any); jsonObject && len(obj) == 2 {
++			name, _ := obj["refType"].(string)
++			raw, _ := obj["refId"].(string)
++			key, err := id.Parse(raw)
++			ref, ok = entity.NewTypedRef(name, key), err == nil
++		}
++		if !ok || id.IsNil(ref.ID) || !slices.Contains(spec.AllowedTypes, ref.Type) {
++			return nil, fmt.Errorf("invalid reference")
++		}
++		return ref, nil
+ 	case RawAmountValue:
+ 		text, ok := value.(string)
+ 		if !ok {
+diff --git a/internal/domain/filter/typed_test.go b/internal/domain/filter/typed_test.go
+new file mode 100644
+index 00000000..246f8f36
+--- /dev/null
++++ b/internal/domain/filter/typed_test.go
+@@ -0,0 +1,54 @@
++package filter
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++)
++
++func TestResolveTypedRef(t *testing.T) {
++	a := entity.NewTypedRef("A", id.New())
++	object := map[string]any{"refType": "A", "refId": a.ID.String()}
++	check := func(kind ValueKind, op ComparisonType, give, want any) {
++		t.Helper()
++		spec := FieldSpec{Kind: kind}
++		if spec.IsReferencePair() {
++			spec.AllowedTypes = []string{"A"}
++		}
++		got, err := Resolve(Item{Field: "target", Operator: op, Value: give}, spec)
++		if want == nil {
++			require.Equal(t, 400, apperror.GetHTTPStatus(err), "%v %v", op, give)
++			return
++		}
++		require.NoError(t, err)
++		require.Equal(t, want, got.Value())
++	}
++	check(TypedRefValue, Equal, a, a)
++	check(TypedRefValue, Equal, object, a)
++	for _, op := range []ComparisonType{InList, NotInList} {
++		check(TypedRefValue, op, []any{a, object}, []any{a, a})
++		check(RefTypeValue, op, []string{"A"}, []any{"A"})
++		for _, kind := range []ValueKind{TypedRefValue, RefTypeValue} {
++			check(kind, op, []any{}, nil)
++			check(kind, op, a, nil)
++		}
++		for _, kind := range []ValueKind{NativeValue, MoneyValue, QuantityValue, RawAmountValue, DateValue} {
++			check(kind, op, []any{}, []any{})
++		}
++	}
++	for _, give := range []any{entity.TypedRef{}, entity.TypedRef{Type: "A"}, entity.TypedRef{ID: a.ID}, entity.NewTypedRef("B", a.ID), map[string]any{"refType": "A"}, map[string]any{"refId": a.ID.String()}, map[string]any{"refType": "A", "refId": id.Nil().String()}, map[string]any{"refType": "A", "refId": "bad"}, map[string]any{"refType": "A", "refId": a.ID.String(), "extra": true}, []any{a}} {
++		check(TypedRefValue, Equal, give, nil)
++	}
++	check(RefTypeValue, Equal, "B", nil)
++	for _, op := range []ComparisonType{Contains, NotContains, Less, LessOrEqual, Greater, GreaterOrEqual, InHierarchy, NotInHierarchy} {
++		check(TypedRefValue, op, a, nil)
++		check(RefTypeValue, op, "A", nil)
++	}
++	for _, op := range []ComparisonType{IsNull, IsNotNull} {
++		check(RefTypeValue, op, nil, nil)
++	}
++}
+diff --git a/internal/domain/header_document_service.go b/internal/domain/header_document_service.go
+index 68b561e2..a181115e 100644
+--- a/internal/domain/header_document_service.go
++++ b/internal/domain/header_document_service.go
+@@ -595,7 +595,7 @@ func (s *BaseHeaderDocumentService[T]) UpdateAndRepost(ctx context.Context, doc
+ // List retrieves documents with cursor-based pagination.
+ func (s *BaseHeaderDocumentService[T]) List(ctx context.Context, filter ListFilter) (CursorListResult[T], error) {
+ 	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
+-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter), s.partNames...); err != nil {
++		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames[T](filter), s.partNames...); err != nil {
+ 			return CursorListResult[T]{}, err
+ 		}
+ 	}
+@@ -619,7 +619,7 @@ func (s *BaseHeaderDocumentService[T]) List(ctx context.Context, filter ListFilt
+ // ListIDs returns all document IDs matching the filter.
+ func (s *BaseHeaderDocumentService[T]) ListIDs(ctx context.Context, filter ListFilter, maxIDs int) ([]id.ID, error) {
+ 	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
+-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter), s.partNames...); err != nil {
++		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames[T](filter), s.partNames...); err != nil {
+ 			return nil, err
+ 		}
+ 	}
+diff --git a/internal/domain/reports/contract/types.go b/internal/domain/reports/contract/types.go
+index 5a571807..9f6da6c8 100644
+--- a/internal/domain/reports/contract/types.go
++++ b/internal/domain/reports/contract/types.go
+@@ -4,6 +4,8 @@
+ // Used by both the Compiler (Dataset-based Query Engine) and the frontend.
+ package contract
+ 
++import "github.com/alex-bogatiuk/metapus/internal/core/entity"
++
+ // ---------------------------------------------------------------------------
+ // Report Metadata (returned by GET /reports/{key}/metadata)
+ // ---------------------------------------------------------------------------
+@@ -33,6 +35,7 @@ type ReportMeta struct {
+ // Root nodes represent dataset fields. For reference (ref) fields, Children contains
+ // the attributes of the referenced entity, resolved recursively up to MaxJoinDepth.
+ type FieldTreeNode struct {
++	AllowedRefTypes []entity.RefOption `json:"allowedRefTypes,omitempty"`
+ 	// Key is the full dot-separated path, e.g. "product_id.brand_id.name".
+ 	Key string `json:"key"`
+ 	// Name is the short field name, e.g. "name".
+@@ -72,14 +75,15 @@ type ReportFilter struct {
+ 
+ // ReportColumn describes a single column in the report table.
+ type ReportColumn struct {
+-	Money         *MoneySources `json:"money,omitempty"`
+-	Key           string        `json:"key"`
+-	Label         string        `json:"label"`
+-	Type          string        `json:"type"`            // "string", "quantity", "money", "date", "reference", "boolean"
+-	Align         string        `json:"align,omitempty"` // "left", "center", "right"
+-	Sortable      bool          `json:"sortable,omitzero"`
+-	DefaultHidden bool          `json:"defaultHidden,omitzero"` // hidden by default, user can show via column chooser
+-	Format        string        `json:"format,omitempty"`       // "number", "currency", "percent"
++	AllowedRefTypes []entity.RefOption `json:"allowedRefTypes,omitempty"`
++	Money           *MoneySources      `json:"money,omitempty"`
++	Key             string             `json:"key"`
++	Label           string             `json:"label"`
++	Type            string             `json:"type"`            // "string", "quantity", "money", "date", "reference", "boolean"
++	Align           string             `json:"align,omitempty"` // "left", "center", "right"
++	Sortable        bool               `json:"sortable,omitzero"`
++	DefaultHidden   bool               `json:"defaultHidden,omitzero"` // hidden by default, user can show via column chooser
++	Format          string             `json:"format,omitempty"`       // "number", "currency", "percent"
+ 	// RefIdKey is the column key containing the raw UUID for reference columns.
+ 	// E.g. for column "merchant_id__name", RefIdKey = "merchant_id".
+ 	RefIdKey string `json:"refIdKey,omitempty"`
+diff --git a/internal/domain/reports/schema/types.go b/internal/domain/reports/schema/types.go
+index 3cd6cb85..fa8a85ef 100644
+--- a/internal/domain/reports/schema/types.go
++++ b/internal/domain/reports/schema/types.go
+@@ -34,6 +34,7 @@ const (
+ 	TypeNumber   FieldType = "number"   // plain float
+ 	TypeInteger  FieldType = "integer"
+ 	TypeBoolean  FieldType = "boolean"
++	TypeTypedRef FieldType = "typed_ref"
+ 	TypeRef      FieldType = "ref" // FK reference to a catalog — enables auto-discovery
+ 	TypeEnum     FieldType = "enum"
+ )
+@@ -65,6 +66,10 @@ type Field struct {
+ 	// Type defines the data type for rendering and validation.
+ 	Type FieldType `json:"type"`
+ 
++	// RefEntities holds the registration keys of targets allowed for TypeTypedRef.
++	RefEntities   []string `json:"refEntities,omitempty"`
++	resolvedTypes []string
++
+ 	// RefEntity is the entity key in metadata.Registry for Type==TypeRef.
+ 	// E.g. "merchant", "counterparty", "token". Used by Auto-Discovery to resolve
+ 	// child fields and by Query Compiler to build LEFT JOINs.
+@@ -98,6 +103,12 @@ type Field struct {
+ 	EnumValues []EnumValue `json:"enumValues,omitempty"`
+ }
+ 
++// BindRefTypes stores resolved names on a compiler-owned field copy.
++func BindRefTypes(field *Field, names []string) { field.resolvedTypes = names }
++
++// RefTypes returns the bound names for read-only use by the query compiler.
++func RefTypes(field *Field) []string { return field.resolvedTypes }
++
+ // EnumValue represents a single enum option with backend value and display label.
+ // Mirrors metadata.EnumValue for cross-layer propagation.
+ type EnumValue struct {
+@@ -208,10 +219,10 @@ func (ds *Dataset) GetExportFormats() []string {
+ 	return []string{"csv", "xlsx"}
+ }
+ 
+-// FindField returns a field by name, or nil if not found.
++// FindField returns a field by output name, or nil if not found.
+ func (ds *Dataset) FindField(name string) *Field {
+ 	for i := range ds.Fields {
+-		if ds.Fields[i].Name == name {
++		if ds.Fields[i].OutputName() == name {
+ 			return &ds.Fields[i]
+ 		}
+ 	}
+@@ -241,7 +252,7 @@ func (ds *Dataset) DefaultSelectedFields() []string {
+ 		}
+ 		if f.Type == TypeRef && f.RefEntity != "" {
+ 			// Auto-dereference: wallet_id → wallet_id.name
+-			result = append(result, f.Name+".name")
++			result = append(result, f.OutputName()+".name")
+ 		} else {
+ 			result = append(result, f.OutputName())
+ 		}
+diff --git a/internal/domain/reports/tabular/grouping.go b/internal/domain/reports/tabular/grouping.go
+index 379849ee..b7c99810 100644
+--- a/internal/domain/reports/tabular/grouping.go
++++ b/internal/domain/reports/tabular/grouping.go
+@@ -7,6 +7,7 @@ import (
+ 	"fmt"
+ 	"sort"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
+ )
+ 
+@@ -144,11 +145,16 @@ func groupByKey(items []map[string]any, key string) []group {
+ 
+ 	for _, item := range items {
+ 		val := ToString(item[key])
++		label := val
++		if pair, ok := item[key].(entity.TypedRef); ok {
++			val = pair.Type + ":" + pair.ID.String()
++			label = referenceLabel(item, key)
++		}
+ 		idx, exists := orderMap[val]
+ 		if !exists {
+ 			idx = len(groups)
+ 			orderMap[val] = idx
+-			groups = append(groups, group{label: val})
++			groups = append(groups, group{label: label})
+ 		}
+ 		groups[idx].items = append(groups[idx].items, item)
+ 	}
+diff --git a/internal/domain/reports/tabular/money.go b/internal/domain/reports/tabular/money.go
+index cc36daa2..ecb6c8c2 100644
+--- a/internal/domain/reports/tabular/money.go
++++ b/internal/domain/reports/tabular/money.go
+@@ -7,10 +7,11 @@ import (
+ 	"strconv"
+ 	"strings"
+ 
++	"github.com/shopspring/decimal"
++
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+ 	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
+-	"github.com/shopspring/decimal"
+ )
+ 
+ type MoneyUnit struct {
+@@ -122,6 +123,9 @@ func FormatCell(row map[string]any, col reportcontract.ReportColumn) (string, er
+ 	if value == nil {
+ 		return "", nil
+ 	}
++	if col.Type == "typed_ref" {
++		return referenceLabel(row, col.Key), nil
++	}
+ 	if col.Type == "money" {
+ 		unit, err := ReadMoneyUnit(row, col.Money)
+ 		if err != nil {
+@@ -157,3 +161,10 @@ func ExcelDecimal(text string) (any, error) {
+ 	}
+ 	return number, nil
+ }
++
++func referenceLabel(row map[string]any, key string) string {
++	if display, ok := row[key+"Display"].(interface{ DisplayName() string }); ok {
++		return display.DisplayName()
++	}
++	return ""
++}
+diff --git a/internal/domain/service.go b/internal/domain/service.go
+index 78903868..94b0c65f 100644
+--- a/internal/domain/service.go
++++ b/internal/domain/service.go
+@@ -434,7 +434,7 @@ func (s *CatalogService[T]) completeMutation(ctx context.Context, ent T, phase,
+ // than the requested limit. Clients should rely on HasMore/HasPrev for navigation.
+ func (s *CatalogService[T]) List(ctx context.Context, filter ListFilter) (CursorListResult[T], error) {
+ 	if readPolicy := security.GetFieldPolicy(ctx, s.entityName, "read"); readPolicy != nil {
+-		fields := filterFieldNames(filter)
++		fields := filterFieldNames[T](filter)
+ 		if s.ownerKey != "" {
+ 			for i, name := range fields {
+ 				if name == "ownerId" {
+diff --git a/internal/domain/typed_refs.go b/internal/domain/typed_refs.go
+index 188fcffd..c41a0e1f 100644
+--- a/internal/domain/typed_refs.go
++++ b/internal/domain/typed_refs.go
+@@ -3,10 +3,11 @@ package domain
+ import (
+ 	"context"
+ 	"reflect"
++	"slices"
++	"strings"
+ 	"sync"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+-
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ )
+ 
+@@ -19,14 +20,40 @@ type TypedReferenceGuard interface {
+ // Service constructors, including SDK factories, receive a Go model, not an
+ // HTTP registry. Compose binds the immutable guard before constructing services.
+ // No connection or tenant state belongs to this index.
+-var serviceGuards sync.Map // reflect.Type -> TypedReferenceGuard
++var serviceGuards sync.Map // reflect.Type -> referenceBinding
++
++type referenceBinding struct {
++	guard  TypedReferenceGuard
++	fields map[string][]string
++}
++
++func TypedFilterTypes(t reflect.Type, field string) []string {
++	for t.Kind() == reflect.Pointer {
++		t = t.Elem()
++	}
++	if binding, ok := serviceGuards.Load(t); ok {
++		return slices.Clone(binding.(referenceBinding).fields[field])
++	}
++	return nil
++}
+ 
+-func BindTypedReferenceGuard(model any, guard TypedReferenceGuard) {
++func filterPolicyName[T any](field string) string {
++	if name, ok := strings.CutSuffix(field, "_type"); ok && len(TypedFilterTypes(reflect.TypeFor[T](), name)) > 0 {
++		return name
++	}
++	return field
++}
++
++func BindTypedReferenceGuard(model any, guard TypedReferenceGuard, fields map[string][]string) {
+ 	t := reflect.TypeOf(model)
+ 	for t.Kind() == reflect.Pointer {
+ 		t = t.Elem()
+ 	}
+-	serviceGuards.Store(t, guard)
++	index := make(map[string][]string, len(fields))
++	for key, names := range fields {
++		index[key] = slices.Clone(names)
++	}
++	serviceGuards.Store(t, referenceBinding{guard, index})
+ }
+ 
+ func serviceGuard[T any]() TypedReferenceGuard {
+@@ -35,7 +62,7 @@ func serviceGuard[T any]() TypedReferenceGuard {
+ 		t = t.Elem()
+ 	}
+ 	if guard, ok := serviceGuards.Load(t); ok {
+-		return guard.(TypedReferenceGuard)
++		return guard.(referenceBinding).guard
+ 	}
+ 	if containsTypedRef(t, map[reflect.Type]bool{}) {
+ 		panic(t.String() + ": missing typed reference registration")
+diff --git a/internal/infrastructure/automation/reporting/generator.go b/internal/infrastructure/automation/reporting/generator.go
+index 39b8f6a1..b49b0c74 100644
+--- a/internal/infrastructure/automation/reporting/generator.go
++++ b/internal/infrastructure/automation/reporting/generator.go
+@@ -119,7 +119,7 @@ func (g *ReportGenerator) GenerateAndStore(
+ 	// A delivered report holds every row or is not sent: a file with the
+ 	// first rows only would pass for the whole period.
+ 	req.Limit = compiler.MaxExportReportLimit
+-	result, err := g.compiler.Execute(ctx, req)
++	result, err := g.compiler.Execute(g.compiler.WithReader(ctx), req)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("execute report %q: %w", config.DatasetKey, err)
+ 	}
+@@ -219,7 +219,7 @@ func (g *ReportGenerator) buildQueryRequest(
+ 	period automation.ResolvedPeriod,
+ ) (compiler.QueryRequest, string, error) {
+ 	req := compiler.QueryRequest{
+-		Dataset: config.DatasetKey,
++		Dataset: config.DatasetKey, Export: true,
+ 	}
+ 	var variantName string
+ 
+@@ -230,7 +230,7 @@ func (g *ReportGenerator) buildQueryRequest(
+ 		}
+ 		variantName = variant.Name
+ 		req.Select = variant.Config.SelectedFields
+-		req.GroupBy = variant.Config.GroupBy
++
+ 		req.ExportColumns = variant.Config.VisibleColumns
+ 		req.ExportGroupBy = variant.Config.GroupBy
+ 		if variant.Config.SortColumn != nil {
+diff --git a/internal/infrastructure/automation/reporting/generator_test.go b/internal/infrastructure/automation/reporting/generator_test.go
+index c8808ffd..03639592 100644
+--- a/internal/infrastructure/automation/reporting/generator_test.go
++++ b/internal/infrastructure/automation/reporting/generator_test.go
+@@ -96,7 +96,7 @@ func TestScheduledReportAppliesSavedVariant(t *testing.T) {
+ 	require.NoError(t, err)
+ 	require.Equal(t, "По складам", name)
+ 	require.Equal(t, []string{"warehouse_id", "amount"}, req.Select)
+-	require.Equal(t, []string{"warehouse_id"}, req.GroupBy)
++	require.Empty(t, req.GroupBy)
+ 	require.Equal(t, []string{"amount"}, req.ExportColumns)
+ 	require.Equal(t, []string{"warehouse_id"}, req.ExportGroupBy)
+ 	require.Equal(t, "amount", req.OrderBy)
+diff --git a/internal/infrastructure/automation/reporting/typed_integration_test.go b/internal/infrastructure/automation/reporting/typed_integration_test.go
+new file mode 100644
+index 00000000..611f6bf3
+--- /dev/null
++++ b/internal/infrastructure/automation/reporting/typed_integration_test.go
+@@ -0,0 +1,82 @@
++//go:build integration
++
++package automationreport
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
++	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
++	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
++	"github.com/alex-bogatiuk/metapus/internal/domain/reports/variants"
++	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/reporttest"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++)
++
++type executorDirectory struct{ permissions []string }
++
++func (*executorDirectory) GetByID(context.Context, id.ID) (*auth.User, error) {
++	return &auth.User{IsActive: true}, nil
++}
++
++func (*executorDirectory) LoadRoles(context.Context, id.ID) ([]auth.Role, error) { return nil, nil }
++func (d *executorDirectory) LoadPermissions(context.Context, id.ID) ([]string, error) {
++	return d.permissions, nil
++}
++
++func (*executorDirectory) GetUserProfile(context.Context, id.ID) (*security_profile.SecurityProfile, error) {
++	return nil, nil
++}
++
++func TestTypedRefScheduledReport(t *testing.T) {
++	j := reporttest.New(t, "settlementDoc")
++	uid := id.MustParse(j.User.UserID)
++	ctx := j.DB.Context(j.User)
++	_, err := j.Compiler.Execute(ctx, compiler.QueryRequest{Dataset: "journal"})
++	require.Error(t, err)
++	require.Equal(t, 500, apperror.GetHTTPStatus(err))
++	require.ErrorContains(t, err, "reader")
++	directory := &executorDirectory{j.User.Permissions}
++	files := postgres.NewAutomationFileRepo()
++	store := postgres.NewReportVariantRepo()
++	gen := NewReportGenerator(j.Compiler, store, files, nil, readaccess.NewPrincipalLoader(directory, directory))
++	keys := []string{"settlementDoc", "units"}
++	variant := &variants.ReportVariant{ID: id.New(), DatasetKey: "journal", Name: "Вариант", Visibility: variants.VisibilityPersonal, AuthorID: &uid, Config: variants.VariantConfig{SelectedFields: keys, VisibleColumns: keys, GroupBy: keys[:1], AdvancedFilters: []filter.Item{{Field: keys[0], Operator: "eq", Value: j.Pair}}}}
++	rule := &automations.Rule{ID: id.New(), ReportConfig: &automations.ReportActionConfig{ExecutorUserID: uid, VariantID: &variant.ID, DatasetKey: "journal", PeriodType: automations.PeriodToday}}
++	_, err = j.DB.Pool.Exec(ctx, "insert into auth_users(id,email,password_hash) values($1,'report@test','test')", uid)
++	require.NoError(t, err)
++	_, err = j.DB.Pool.Exec(ctx, "insert into sys_automation_rules(id,name,event_type) values($1,'report','created')", rule.ID)
++	require.NoError(t, err)
++	require.NoError(t, store.Create(ctx, variant))
++	q := compiler.QueryRequest{Select: keys, ExportColumns: keys, ExportGroupBy: keys[:1], AdvancedFilters: variant.Config.AdvancedFilters}
++	want := reporttest.Cells(t, j.HTTP(t, "/export", q, 200))
++	require.Len(t, want, 5)
++	for k := range 3 {
++		require.Equal(t, "Счёт N1 от 03.01.2026", want[k][0])
++	}
++	require.Equal(t, "17", want[3][1])
++	require.Equal(t, "17", want[4][1])
++	for _, label := range []string{"Счёт N1 от 03.01.2026", "объект типа «Счёт»"} {
++		ref, err := gen.GenerateAndStore(ctx, rule, time.Now())
++		require.NoError(t, err)
++		require.NotNil(t, ref)
++		require.Equal(t, 2, ref.RowCount)
++		file, err := files.GetByID(ctx, id.MustParse(ref.FileID))
++		require.NoError(t, err)
++		got := reporttest.Cells(t, file.FileData)
++		for k := range 3 {
++			want[k][0] = label
++		}
++		require.Equal(t, want, got)
++		directory.permissions = directory.permissions[:3]
++	}
++}
+diff --git a/internal/infrastructure/http/v1/handlers/base.go b/internal/infrastructure/http/v1/handlers/base.go
+index de3b3f59..da01014f 100644
+--- a/internal/infrastructure/http/v1/handlers/base.go
++++ b/internal/infrastructure/http/v1/handlers/base.go
+@@ -161,7 +161,7 @@ func (h *BaseHandler) ParseListFilter(c *gin.Context, defaultOrderBy string) (do
+ 			return filter, apperror.NewValidation("invalid filter format (json expected)").WithCause(err)
+ 		}
+ 		if err := domainFilter.ValidateItems(advFilters); err != nil {
+-			return filter, apperror.NewValidation("invalid filter").WithCause(err)
++			return filter, err
+ 		}
+ 		filter.AdvancedFilters = advFilters
+ 	}
+diff --git a/internal/infrastructure/http/v1/handlers/dataset_handler.go b/internal/infrastructure/http/v1/handlers/dataset_handler.go
+index 28f01530..5e63c295 100644
+--- a/internal/infrastructure/http/v1/handlers/dataset_handler.go
++++ b/internal/infrastructure/http/v1/handlers/dataset_handler.go
+@@ -3,13 +3,13 @@ package handlers
+ import (
+ 	"bytes"
+ 	"fmt"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ 	"net/http"
+ 
+ 	"github.com/gin-gonic/gin"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/export"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+@@ -65,7 +65,7 @@ func (h *DatasetReportHandler) HandleExecute(datasetKey string) gin.HandlerFunc
+ 			return
+ 		}
+ 		req.Limit = min(compiler.EffectiveLimit(req.Limit), compiler.MaxReportLimit)
+-		result, err := h.compiler.Execute(ctx, req)
++		result, err := h.compiler.Execute(h.compiler.WithReader(ctx), req)
+ 		if err != nil {
+ 			h.Error(c, err)
+ 			return
+@@ -88,9 +88,10 @@ func (h *DatasetReportHandler) HandleExport(datasetKey string) gin.HandlerFunc {
+ 		if !bindDatasetKey(c, &req, datasetKey) {
+ 			return
+ 		}
++		req.Export = true
+ 		req.Limit = compiler.MaxExportReportLimit // bounded export ceiling
+ 
+-		result, err := h.compiler.Execute(ctx, req)
++		result, err := h.compiler.Execute(h.compiler.WithReader(ctx), req)
+ 		if err != nil {
+ 			h.Error(c, err)
+ 			return
+@@ -143,10 +144,11 @@ func (h *DatasetReportHandler) HandleGrouped(datasetKey string) gin.HandlerFunc
+ 
+ 		req.DisplayFields = append(req.DisplayFields, c.QueryArray("groupBy")...)
+ 		if sort := c.Query("sortBy"); sort != "" {
++			req.DisplaySort = sort
+ 			req.DisplayFields = append(req.DisplayFields, sort)
+ 		}
+ 
+-		result, err := h.compiler.Execute(ctx, req)
++		result, err := h.compiler.Execute(h.compiler.WithReader(ctx), req)
+ 		if err != nil {
+ 			h.Error(c, err)
+ 			return
+diff --git a/internal/infrastructure/http/v1/handlers/document.go b/internal/infrastructure/http/v1/handlers/document.go
+index 7223f726..f1b3ea4e 100644
+--- a/internal/infrastructure/http/v1/handlers/document.go
++++ b/internal/infrastructure/http/v1/handlers/document.go
+@@ -758,7 +758,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) BatchActionByFilter(c *gi
+ 	}
+ 
+ 	if err := domainFilter.ValidateItems(req.Filter); err != nil {
+-		h.Error(c, apperror.NewValidation("invalid filter").WithCause(err))
++		h.Error(c, err)
+ 		return
+ 	}
+ 	listFilter.AdvancedFilters = req.Filter
+diff --git a/internal/infrastructure/http/v1/handlers/list_export.go b/internal/infrastructure/http/v1/handlers/list_export.go
+index 89477399..eb1bea55 100644
+--- a/internal/infrastructure/http/v1/handlers/list_export.go
++++ b/internal/infrastructure/http/v1/handlers/list_export.go
+@@ -48,7 +48,7 @@ func ParseExportRequest(c *gin.Context) (dto.ExportListRequest, domain.ListFilte
+ 	// No cursor — export always from the beginning
+ 
+ 	if err := domainFilter.ValidateItems(req.Filter); err != nil {
+-		return req, filter, apperror.NewValidation("invalid filter").WithCause(err)
++		return req, filter, err
+ 	}
+ 	filter.AdvancedFilters = req.Filter
+ 
+diff --git a/internal/infrastructure/http/v1/read_metadata.go b/internal/infrastructure/http/v1/read_metadata.go
+index dbe2e1b6..1bda9f97 100644
+--- a/internal/infrastructure/http/v1/read_metadata.go
++++ b/internal/infrastructure/http/v1/read_metadata.go
+@@ -8,6 +8,7 @@ import (
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ 	"github.com/alex-bogatiuk/metapus/internal/platform"
+@@ -176,11 +177,17 @@ func (r *FactoryRegistry) ResolveTypedRefs() {
+ 			}
+ 		}
+ 	}
+-	if hasRefs {
+-		r.typedRegistry = BuildReadRegistry(r)
+-		for _, d := range r.typedRegistry.List() {
+-			if d.ReadModel != nil && (d.Type == metadata.TypeCatalog || d.Type == metadata.TypeDocument) {
+-				domain.BindTypedReferenceGuard(d.ReadModel, postgres.NewTypedGuard(r.typedRegistry, d.Name))
++	if hasRefs || len(r.datasets) > 0 {
++		registry := BuildReadRegistry(r)
++		for j, ds := range r.datasets {
++			r.datasets[j] = compiler.BindDataset(registry, ds)
++		}
++		if hasRefs {
++			r.typedRegistry = registry
++			for _, d := range r.typedRegistry.List() {
++				if d.ReadModel != nil && (d.Type == metadata.TypeCatalog || d.Type == metadata.TypeDocument) {
++					domain.BindTypedReferenceGuard(d.ReadModel, postgres.NewTypedGuard(r.typedRegistry, d.Name), typedFilterIndex(d))
++				}
+ 			}
+ 		}
+ 	}
+@@ -188,3 +195,20 @@ func (r *FactoryRegistry) ResolveTypedRefs() {
+ 		reg.Schema().BindTypedRefs(func(path string, keys []string) []string { return metadata.ResolveRefNames(path, keys, r.refNames) }, labels)
+ 	}
+ }
++
++func typedFilterIndex(d metadata.EntityDef) map[string][]string {
++	fields := map[string][]string{}
++	register := func(prefix string, columns []metadata.FieldDef) {
++		for _, field := range columns {
++			if field.Type == metadata.TypeTypedRef {
++				fields[prefix+field.DBColumn] = field.AllowedRefTypes
++			}
++		}
++	}
++	register("", d.Fields)
++	for _, part := range d.TableParts {
++		register(part.Name+".", part.Columns)
++		register(entity.SnakeCase(part.Name)+".", part.Columns)
++	}
++	return fields
++}
+diff --git a/internal/infrastructure/http/v1/typed_filter_integration_test.go b/internal/infrastructure/http/v1/typed_filter_integration_test.go
+new file mode 100644
+index 00000000..90709591
+--- /dev/null
++++ b/internal/infrastructure/http/v1/typed_filter_integration_test.go
+@@ -0,0 +1,255 @@
++//go:build integration
++
++package v1
++
++import (
++	"bytes"
++	"context"
++	"fmt"
++	"net/http/httptest"
++	"net/url"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++	"github.com/xuri/excelize/v2"
++
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
++	"github.com/alex-bogatiuk/metapus/internal/domain/listview"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++)
++
++type queryPairs struct {
++	*pairFixture
++	a, b, c entity.TypedRef
++}
++
++func seedPairs(t *testing.T) queryPairs {
++	t.Helper()
++	f := newPairFixture(t)
++	one, two := f.target.ID, id.New()
++	a, b, c := f.target, entity.NewTypedRef("PairDoc", two), entity.NewTypedRef("PairCat", two)
++	exec := func(query string, args ...any) {
++		_, err := f.db.Pool.Exec(f.ctx, query, args...)
++		require.NoError(t, err)
++	}
++	exec("UPDATE cat_pair SET code='0',parent_id=$1", id.New())
++	for j, ref := range []entity.TypedRef{a, b, c, {}, {}} {
++		key := id.New()
++		if j == 0 {
++			key = two
++		}
++		code := fmt.Sprint(j + 1)
++		var kind, uid any
++		if !ref.IsZero() {
++			kind = ref.Type
++			uid = ref.ID
++		}
++		exec(`INSERT INTO doc_pair(id,number,date,posted,posted_version,deletion_mark,version,target_type,target_id) VALUES($1,$2,now(),false,0,false,1,$3,$4)`, key, code, kind, uid)
++		catID := id.New()
++		if j == 1 {
++			catID = two
++		}
++		exec("INSERT INTO cat_pair(id,name,code,target_type,target_id) VALUES($1,$2,$2,$3,$4)", catID, code, kind, uid)
++		for n, r := range [][]entity.TypedRef{nil, {{}}, {{}, a}, {b}, {c}}[j] {
++			kind, uid = nil, nil
++			if !r.IsZero() {
++				kind = r.Type
++				uid = r.ID
++			}
++			exec("INSERT INTO doc_pair__lines VALUES($1,$2,$3,$4,$5)", key, id.New(), n+1, kind, uid)
++		}
++	}
++	exec("update doc_pair set created_at=now(),updated_at=now(),description='',basis_type=''; update cat_pair set created_at=now(),updated_at=now()")
++	require.NotEqual(t, one, two)
++	return queryPairs{f, a, b, c}
++}
++
++const (
++	_batch  = "/docs/batch-action-by-filter"
++	_export = "/docs/export-list"
++)
++
++func (f queryPairs) request(t *testing.T, ctx context.Context, path, order string, items []filter.Item, status int) *httptest.ResponseRecorder {
++	t.Helper()
++	raw, err := json.Marshal(items)
++	require.NoError(t, err)
++	method := "GET"
++	var body []byte
++	if path == _export || path == _batch {
++		method = "POST"
++		data := map[string]any{"filter": items, "orderBy": order}
++		if path == _export {
++			data["columns"] = []map[string]string{{"key": "number", "label": "Номер"}}
++		} else {
++			data["action"] = "setDeletionMark"
++		}
++		body, err = json.Marshal(data)
++		require.NoError(t, err)
++	} else {
++		path += "?filter=" + url.QueryEscape(string(raw))
++		if order != "" {
++			path += "&orderBy=" + order
++		}
++	}
++	req := httptest.NewRequest(method, path, bytes.NewReader(body)).WithContext(ctx)
++	req.Header.Set("Content-Type", "application/json")
++	w := httptest.NewRecorder()
++	f.router.ServeHTTP(w, req)
++	require.Equal(t, status, w.Code, "%s %s %.500s", path, raw, w.Body.String())
++	if status == 400 {
++		var result struct {
++			Details struct {
++				Field string `json:"field"`
++			} `json:"details"`
++		}
++		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
++		field := order
++		if field == "" {
++			field = items[0].Field
++		}
++		require.Equal(t, field, result.Details.Field, w.Body.String())
++	}
++	return w
++}
++
++func (f queryPairs) check(t *testing.T, path string, items []filter.Item, want string) {
++	t.Helper()
++	w := f.request(t, f.ctx, path, "", items, 200)
++	var result struct {
++		Items []map[string]any `json:"items"`
++	}
++	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
++	key := "number"
++	if path == "/cats" {
++		key = "code"
++	}
++	got := ""
++	for _, item := range result.Items {
++		got += item[key].(string)
++	}
++	require.ElementsMatch(t, []byte(want), []byte(got), "%s %v", path, items)
++}
++
++func TestTypedRefListFilter(t *testing.T) {
++	f := seedPairs(t)
++	list := []entity.TypedRef{f.a, f.b}
++	tests := []struct {
++		field string
++		op    filter.ComparisonType
++		give  any
++		want  string
++	}{
++		{"target", "eq", f.b, "2"}, {"target", "in", list, "12"}, {"target", "neq", f.b, "1345"}, {"target", "nin", list, "345"}, {"target", "null", nil, "45"}, {"target", "not_null", nil, "123"},
++		{"target_type", "eq", "PairCat", "13"}, {"target_type", "neq", "PairCat", "245"}, {"target_type", "in", []string{"PairDoc"}, "2"}, {"target_type", "nin", []string{"PairDoc"}, "1345"},
++		{"lines.target", "eq", f.a, "3"}, {"lines.target", "neq", f.a, "1245"}, {"lines.target", "in", list, "34"}, {"lines.target", "nin", list, "125"},
++		{"lines.target_type", "eq", "PairCat", "35"}, {"lines.target_type", "nin", []string{"PairCat"}, "124"}, {"lines.target", "null", nil, "23"}, {"lines.target", "not_null", nil, "145"},
++	}
++	t.Run("document", func(t *testing.T) {
++		for _, tt := range tests {
++			f.check(t, "/docs", []filter.Item{{Field: tt.field, Operator: tt.op, Value: tt.give}}, tt.want)
++		}
++	})
++	t.Run("catalog", func(t *testing.T) {
++		for _, tt := range tests[:10] {
++			want := tt.want
++			if tt.op == "neq" || tt.op == "nin" || tt.op == "null" {
++				want += "0"
++			}
++			f.check(t, "/cats", []filter.Item{{Field: tt.field, Operator: tt.op, Value: tt.give}}, want)
++		}
++	})
++	t.Run("rejects", func(t *testing.T) {
++		for _, path := range []string{"/docs", _export, _batch} {
++			for _, order := range []string{"target", "target_type", "target_id"} {
++				f.request(t, f.ctx, path, order, []filter.Item{}, 400)
++			}
++			for _, item := range []filter.Item{{Field: "target_id", Operator: "eq", Value: f.a.ID}, {Field: "target", Operator: "eq", Value: "bad"}, {Field: "target", Operator: "eq"}, {Field: "ordinary_id.target", Operator: "eq", Value: f.a}} {
++				f.request(t, f.ctx, path, "", []filter.Item{item}, 400)
++			}
++		}
++		var changed int
++		require.NoError(t, f.db.Pool.QueryRow(f.ctx, "select count(*) from doc_pair where version<>1 or deletion_mark").Scan(&changed))
++		require.Zero(t, changed)
++	})
++}
++
++func TestTypedRefListFilterPolicy(t *testing.T) {
++	f := seedPairs(t)
++	user := appctx.UserContext{UserID: id.New().String(), Permissions: []string{"document:pair_doc:read", "catalog:pair_cat:read", "doc:read", "doc:delete"}}
++	ctx := appctx.WithUser(f.ctx, &user)
++	ctx = security.WithDataScope(ctx, &security.DataScope{Dimensions: map[string][]string{"organization": {id.New().String()}}})
++	policy := func(header, part []string) context.Context {
++		return security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"pair_doc:read": {AllowedFields: header, TableParts: map[string][]string{"moreLines": part}}})
++	}
++	hidden, all := []string{"*", "-target"}, []string{"*"}
++	for _, path := range []string{"/docs", _export, _batch} {
++		for _, item := range []filter.Item{{Field: "target", Operator: "eq", Value: f.a}, {Field: "target_type", Operator: "eq", Value: f.a.Type}} {
++			f.request(t, policy(hidden, all), path, "", []filter.Item{item}, 403)
++			for _, prefix := range []string{"moreLines.", "more_lines."} {
++				line := item
++				line.Field = prefix + item.Field
++				f.request(t, policy(all, hidden), path, "", []filter.Item{line}, 403)
++			}
++		}
++		f.request(t, policy([]string{"*", "-basis_type"}, all), path, "", []filter.Item{{Field: "basis_type", Operator: "eq", Value: "foo"}}, 403)
++	}
++	w := f.request(t, policy(all, hidden), "/docs", "", []filter.Item{{Field: "target", Operator: "eq", Value: f.a}}, 200)
++	var result struct {
++		Items []map[string]any `json:"items"`
++	}
++	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
++	require.Len(t, result.Items, 1)
++	require.Equal(t, map[string]any{"refType": f.a.Type, "refId": f.a.ID.String()}, result.Items[0]["target"])
++	require.NotContains(t, result.Items[0], "targetDisplay")
++
++	var org string
++	require.NoError(t, f.db.Pool.QueryRow(ctx, "SELECT parent_id::text FROM cat_pair WHERE id=$1", f.a.ID).Scan(&org))
++	allowed := security.WithDataScope(policy(all, hidden), &security.DataScope{Dimensions: map[string][]string{"organization": {org}}})
++	w = f.request(t, allowed, "/docs", "", []filter.Item{{Field: "target", Operator: "eq", Value: f.a}}, 200)
++	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
++	require.Len(t, result.Items, 1)
++	require.NotEmpty(t, result.Items[0]["targetDisplay"])
++}
++
++func TestTypedRefFilterSurfaces(t *testing.T) {
++	f := seedPairs(t)
++	items := []filter.Item{{Field: "target", Operator: "in", Value: []entity.TypedRef{f.a, f.b}}}
++	w := f.request(t, f.ctx, _export, "", items, 200)
++	book, err := excelize.OpenReader(w.Body)
++	require.NoError(t, err)
++	defer book.Close()
++	rows, err := book.GetRows(book.GetSheetName(0))
++	require.NoError(t, err)
++	require.Len(t, rows, 5)
++	require.ElementsMatch(t, []string{"1", "2"}, []string{rows[3][0], rows[4][0]})
++	f.check(t, "/docs", []filter.Item{
++		{Field: "target", Operator: "eq", Value: f.a},
++		{Field: "target_type", Operator: "eq", Value: f.a.Type},
++	}, "1")
++	views := listview.NewService(postgres.NewListViewRepo())
++	raw, err := json.Marshal(map[string]any{"target": map[string]any{"operator": "eq", "value": f.a}, "target_type": map[string]any{"operator": "eq", "value": f.a.Type}})
++	require.NoError(t, err)
++	view := &listview.ListView{ID: id.New(), Name: "Pairs", EntityType: "pair_doc", Visibility: listview.VisibilityPersonal, Config: listview.Config{Filters: raw}}
++	require.NoError(t, views.Create(f.ctx, view))
++	saved, err := views.GetList(f.ctx, view.EntityType)
++	require.NoError(t, err)
++	require.Len(t, saved, 1)
++	require.JSONEq(t, string(raw), string(saved[0].Config.Filters))
++	var restored map[string]filter.Item
++	require.NoError(t, json.Unmarshal(saved[0].Config.Filters, &restored))
++	filters := make([]filter.Item, 0, len(restored))
++	for key, item := range restored {
++		item.Field = key
++		filters = append(filters, item)
++	}
++	f.check(t, "/docs", filters, "1")
++	f.request(t, f.ctx, _batch, "", items, 200)
++	var marked []string
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, "select array_agg(number order by number) from doc_pair where deletion_mark").Scan(&marked))
++	require.Equal(t, []string{"1", "2"}, marked)
++}
+diff --git a/internal/infrastructure/http/v1/typed_ref_integration_test.go b/internal/infrastructure/http/v1/typed_ref_integration_test.go
+index 530adf5e..b1d75b64 100644
+--- a/internal/infrastructure/http/v1/typed_ref_integration_test.go
++++ b/internal/infrastructure/http/v1/typed_ref_integration_test.go
+@@ -49,6 +49,7 @@ type pairDoc struct {
+ 	OrdinaryID *id.ID          `db:"ordinary_id" json:"ordinaryId" meta:"ref:pair_cat"`
+ 	Target     entity.TypedRef `db:"target" json:"target" meta:"refs:pair_doc|pair_cat"`
+ 	Other      entity.TypedRef `db:"other" json:"other" meta:"refs:pair_doc"`
++	More       []pairLine      `db:"-" json:"moreLines"`
+ 	Lines      []pairLine      `db:"-" json:"lines"`
+ 	register   *accumulation.Register[pairEntry]
+ 	move       entity.TypedRef
+@@ -59,11 +60,13 @@ type pairCat struct {
+ }
+ 
+ func (pairCat) EntityDefinition() entity.Definition {
+-	return entity.Definition{Kind: entity.CatalogKind, Key: "pair_cat", Name: "PairCat", Table: "cat_pair", Route: "pair-cats"}
++	return entity.Definition{Kind: entity.CatalogKind, Key: "pair_cat", Name: "PairCat", Table: "cat_pair", Route: "pair-cats", RLSDimensions: map[string]string{"organization": "parent_id"}}
+ }
++
+ func (pairDoc) EntityDefinition() entity.Definition {
+-	return entity.Definition{Kind: entity.DocumentKind, Key: "pair_doc", Name: "PairDoc", Table: "doc_pair", Route: "pair-docs", Parts: []entity.Part{{Key: "lines", Field: "lines"}}}
++	return entity.Definition{Kind: entity.DocumentKind, Key: "pair_doc", Name: "PairDoc", Table: "doc_pair", Route: "pair-docs", Parts: []entity.Part{{Key: "lines", Field: "lines"}, {Key: "more_lines", Field: "moreLines"}}}
+ }
++
+ func (*pairDoc) GetDocumentType() string { return "PairDoc" }
+ 
+ type pairEntry struct {
+@@ -116,7 +119,7 @@ func newPairFixture(t *testing.T) *pairFixture {
+ 	factories.ResolveTypedRefs()
+ 	f.meta = factories.typedRegistry
+ 	accumulation.Install(f.engine, f.reg, f.turnover)
+-	catalog.Build(CatalogDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.New()})
++	catHandler := catalog.Build(CatalogDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.New()})
+ 	handler := auto.Build(DocumentDeps{BaseHandler: handlers.NewBaseHandler(), PostingEngine: f.engine, Numerator: numerator.New()})
+ 	user := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Permissions: []string{"doc:read", "doc:create", "doc:update", "doc:delete", "doc:post", "catalog:pair_cat:read", "document:pair_doc:read"}}
+ 	f.ctx = readaccess.WithService(f.db.Context(user), postgres.NewAuthorizedReadService(factories.typedRegistry, nil))
+@@ -124,6 +127,7 @@ func newPairFixture(t *testing.T) *pairFixture {
+  basis_type text, basis_id uuid, description text, created_by uuid, updated_by uuid, created_at timestamptz, updated_at timestamptz,
+  deletion_mark bool, version int, attributes jsonb, _txid bigint default 0, _deleted_at timestamptz,ordinary_id uuid,other_type text,other_id uuid,CHECK ((other_type IS NULL)=(other_id IS NULL)),target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));
+  CREATE TABLE doc_pair__lines(document_id uuid REFERENCES doc_pair ON DELETE CASCADE,line_id uuid PRIMARY KEY,line_no integer,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));
++ CREATE TABLE doc_pair__more_lines(LIKE doc_pair__lines INCLUDING ALL);
+  CREATE TABLE cat_pair(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_txid bigint default 0,_deleted_at timestamptz,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));`+migration.AccumulationDDL(f.reg.Schema())+migration.AccumulationDDL(f.turnover.Schema()))
+ 	require.NoError(t, err)
+ 	_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO auth_users(id,email,password_hash) VALUES ($1,'pair@test','fixture')", user.UserID)
+@@ -138,9 +142,11 @@ func newPairFixture(t *testing.T) *pairFixture {
+ 		c.Set("permissions_set", permissions)
+ 		c.Next()
+ 	})
+-	RegisterDocumentRoutes(f.router.Group("/docs"), handler, "doc", metadata.DocumentCapabilities{List: true, Create: true, Read: true, Update: true, Post: true})
++	RegisterCatalogRoutes(f.router.Group("/cats"), catHandler, "catalog:pair_cat")
++	RegisterDocumentRoutes(f.router.Group("/docs"), handler, "doc", metadata.DocumentCapabilities{List: true, Create: true, Read: true, Update: true, Post: true, ExportList: true, BatchActionByFilter: true, SetDeletionMark: true})
+ 	return f
+ }
++
+ func TestTypedRefRecorderRule(t *testing.T) {
+ 	f := newPairFixture(t)
+ 	doc := &pairDoc{Document: entity.NewDocument(), Target: f.target, Lines: []pairLine{{Target: f.target}}, register: f.reg}
+@@ -174,6 +180,7 @@ func TestTypedRefRecorderRule(t *testing.T) {
+ 	require.NoError(t, err)
+ 	require.Empty(t, rows)
+ }
++
+ func TestTypedRefOverHTTP(t *testing.T) {
+ 	f := newPairFixture(t)
+ 	call := func(method, path, key, body string, want int) string {
+@@ -292,6 +299,7 @@ func TestTypedRefShortageMessage(t *testing.T) {
+ 		require.NotContains(t, string(raw), target.ID.String())
+ 	}
+ }
++
+ func TestTypedRefMovementsView(t *testing.T) {
+ 	f := newPairFixture(t)
+ 	doc := &pairDoc{Document: entity.NewDocument(), register: f.reg, move: f.target, Target: f.target}
+@@ -715,6 +723,7 @@ func (r pairRepo) GetLines(ctx context.Context, key id.ID) ([]pairLine, error) {
+ 	err := r.parts.LoadParts(ctx, d)
+ 	return d.Lines, err
+ }
++
+ func (r pairRepo) SaveLines(ctx context.Context, key id.ID, lines []pairLine) error {
+ 	d := &pairDoc{Lines: lines}
+ 	d.ID = key
+@@ -738,6 +747,7 @@ func (f *pairFixture) manual(header bool) manualPairService {
+ 	}
+ 	return sdk.NewBaseDocumentService(sdk.BaseDocumentServiceConfig[*pairDoc, pairLine]{Definition: &d, Repo: repo, PostingEngine: f.engine, Numerator: numerator.New()})
+ }
++
+ func TestTypedRefManualServices(t *testing.T) {
+ 	for _, header := range []bool{false, true} {
+ 		t.Run(fmt.Sprintf("header=%t", header), func(t *testing.T) {
+@@ -804,6 +814,7 @@ func TestTypedRefManualServices(t *testing.T) {
+ 		})
+ 	}
+ }
++
+ func TestTypedRefInvalidMovementHTTP(t *testing.T) {
+ 	f := newPairFixture(t)
+ 	d := &pairDoc{Document: entity.NewDocument()}
+@@ -837,6 +848,7 @@ func (v pairVisitor) CollectMovements(_ context.Context, doc posting.Postable, s
+ 	}
+ 	return nil
+ }
++
+ func TestTypedRefFinalMovements(t *testing.T) {
+ 	f := newPairFixture(t)
+ 	d := &pairDoc{Document: entity.NewDocument(), register: f.turnover, Target: f.target, move: entity.NewTypedRef("PairCat", id.New())}
+@@ -887,9 +899,11 @@ type orderSource struct {
+ func (orderA) EntityDefinition() entity.Definition {
+ 	return entity.Definition{Kind: entity.CatalogKind, Key: "order_a", Name: "OrderA", Table: "cat_order_a", Route: "order-a"}
+ }
++
+ func (orderB) EntityDefinition() entity.Definition {
+ 	return entity.Definition{Kind: entity.CatalogKind, Key: "order_b", Name: "OrderB", Table: "cat_order_b", Route: "order-b"}
+ }
++
+ func (orderSource) EntityDefinition() entity.Definition {
+ 	return entity.Definition{Kind: entity.CatalogKind, Key: "order_source", Name: "OrderSource", Table: "cat_order_source", Route: "order-source"}
+ }
+diff --git a/internal/infrastructure/reporting/compiler/aggregation.go b/internal/infrastructure/reporting/compiler/aggregation.go
+index c262ca61..268c4cb6 100644
+--- a/internal/infrastructure/reporting/compiler/aggregation.go
++++ b/internal/infrastructure/reporting/compiler/aggregation.go
+@@ -88,6 +88,12 @@ func (g *queryGrouping) expression(path string, selectAlias bool) (string, error
+ 			g.add(expr)
+ 		}
+ 	}
++	if f := g.resolver.dataset.FindField(path); f != nil && f.Type == schema.TypeTypedRef {
++		if selectAlias {
++			return fmt.Sprintf(`%s_type AS "%s_type", %s_id AS "%s_id"`, expr, alias, expr, alias), nil
++		}
++		return expr + "_type, " + expr + "_id", nil
++	}
+ 	if selectAlias {
+ 		return fmt.Sprintf(`%s AS "%s"`, expr, alias), nil
+ 	}
+diff --git a/internal/infrastructure/reporting/compiler/compiler.go b/internal/infrastructure/reporting/compiler/compiler.go
+index 56d0e6c9..c41ec3f9 100644
+--- a/internal/infrastructure/reporting/compiler/compiler.go
++++ b/internal/infrastructure/reporting/compiler/compiler.go
+@@ -20,21 +20,21 @@ import (
+ 	"context"
+ 	"encoding/hex"
+ 	"fmt"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
+ 	"reflect"
++	"strconv"
+ 	"strings"
+ 	"time"
+ 
+ 	"github.com/Masterminds/squirrel"
+ 	"github.com/jackc/pgx/v5/pgtype"
+ 	"github.com/shopspring/decimal"
+-	"strconv"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	pgfilter "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/filter"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+@@ -57,6 +57,8 @@ const (
+ 
+ // QueryRequest is the JSON body sent by the frontend to execute a report.
+ type QueryRequest struct {
++	Export      bool   `json:"-"`
++	DisplaySort string `json:"-"`
+ 	// DisplayFields are grouping/sorting keys validated before SQL, supplied by the grouped handler.
+ 	DisplayFields []string `json:"-"`
+ 	// Dataset is the dataset key, e.g. "document-journal".
+@@ -151,7 +153,7 @@ type Compiler struct {
+ func NewCompiler(reg *metadata.Registry, datasets []*schema.Dataset, reads *readaccess.Service, bindings ...map[string]readpolicy.DatasetExecutor) *Compiler {
+ 	dsMap := make(map[string]*schema.Dataset, len(datasets))
+ 	for _, ds := range datasets {
+-		dsMap[ds.Key] = ds
++		dsMap[ds.Key] = BindDataset(reg, ds)
+ 	}
+ 	executors := make(map[string]readpolicy.DatasetExecutor)
+ 	for _, binding := range bindings {
+@@ -200,6 +202,11 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
+ 		return squirrel.SelectBuilder{}, err
+ 	}
+ 
++	for _, key := range []string{req.OrderBy, req.DisplaySort} {
++		if field := ds.FindField(key); field != nil && field.Type == schema.TypeTypedRef {
++			return squirrel.SelectBuilder{}, apperror.NewValidation("reference sorting is unavailable").WithDetail("field", key)
++		}
++	}
+ 	// 1. Determine selected fields (default to all non-hidden)
+ 	selectPaths := req.Select
+ 	if len(selectPaths) == 0 {
+@@ -309,6 +316,9 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
+ 		for _, gPath := range req.ExportGroupBy {
+ 			// Frontend sends display keys with __, resolver expects dot notation
+ 			sqlPath := strings.ReplaceAll(gPath, "__", ".")
++			if field := ds.FindField(sqlPath); field != nil && field.Type == schema.TypeTypedRef && !req.Export {
++				return squirrel.SelectBuilder{}, apperror.NewValidation("export grouping requires export").WithDetail("field", gPath)
++			}
+ 			orderExpr, err := grouping.expression(sqlPath, false)
+ 			if err != nil {
+ 				return squirrel.SelectBuilder{}, reportPathError("invalid report export grouping", gPath, err)
+@@ -436,6 +446,10 @@ func (c *Compiler) Execute(ctx context.Context, req QueryRequest) (*QueryResult,
+ 	if limit := EffectiveLimit(req.Limit); len(items) > limit {
+ 		items, truncated = items[:limit], true
+ 	}
++	rows.Close()
++	if err := resolveReportRefs(ctx, c.registry, postgres.NewPresentationResolver(c.registry), ds, items, outputs.typedOutputs); err != nil {
++		return nil, err
++	}
+ 	return &QueryResult{
+ 		Items:      items,
+ 		TotalItems: len(items),
+@@ -458,7 +472,7 @@ func (c *Compiler) applyAdvancedFilters(
+ 	items []filter.Item,
+ ) (squirrel.SelectBuilder, error) {
+ 	if err := filter.ValidateItems(items); err != nil {
+-		return qb, apperror.NewValidation("invalid report filter").WithCause(err)
++		return qb, err
+ 	}
+ 
+ 	for _, item := range items {
+@@ -470,7 +484,7 @@ func (c *Compiler) applyAdvancedFilters(
+ 
+ 		resolved, err := filter.Resolve(item, spec)
+ 		if err != nil {
+-			return qb, apperror.NewValidation("invalid report filter").WithDetail("field", item.Field).WithCause(err)
++			return qb, err
+ 		}
+ 
+ 		// Delegate operator→SQL to the shared filter package
+@@ -505,7 +519,7 @@ func (c *Compiler) applySimpleFilters(qb squirrel.SelectBuilder, ds *schema.Data
+ 		}
+ 		resolved, err := filter.Resolve(item, datasetFilterSpec(field))
+ 		if err != nil {
+-			return qb, apperror.NewValidation("invalid report parameter").WithDetail("field", key).WithCause(err)
++			return qb, err
+ 		}
+ 		condition, err := pgfilter.BuildSingleCondition(resolved, "base."+field.Name)
+ 		if err != nil {
+diff --git a/internal/infrastructure/reporting/compiler/discovery.go b/internal/infrastructure/reporting/compiler/discovery.go
+index 74ff06af..f89b21f4 100644
+--- a/internal/infrastructure/reporting/compiler/discovery.go
++++ b/internal/infrastructure/reporting/compiler/discovery.go
+@@ -48,12 +48,13 @@ func fieldToTreeNode(f schema.Field, prefix string, reg *metadata.Registry, maxD
+ 	}
+ 
+ 	node := reportcontract.FieldTreeNode{
+-		Key:      key,
+-		Name:     f.OutputName(),
+-		Label:    f.Label,
+-		Type:     string(f.Type),
+-		Kind:     string(f.Kind),
+-		Sortable: f.Sortable,
++		AllowedRefTypes: reg.RefOptions(schema.RefTypes(&f)),
++		Key:             key,
++		Name:            f.OutputName(),
++		Label:           f.Label,
++		Type:            string(f.Type),
++		Kind:            string(f.Kind),
++		Sortable:        f.Sortable,
+ 	}
+ 
+ 	// Propagate enum options for dropdown rendering
+diff --git a/internal/infrastructure/reporting/compiler/meta_builder.go b/internal/infrastructure/reporting/compiler/meta_builder.go
+index a8de38a1..4f73ae2f 100644
+--- a/internal/infrastructure/reporting/compiler/meta_builder.go
++++ b/internal/infrastructure/reporting/compiler/meta_builder.go
+@@ -1,10 +1,11 @@
+ package compiler
+ 
+ import (
++	"slices"
++
+ 	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+-	"slices"
+ )
+ 
+ // DatasetToMeta converts a schema.Dataset into a reportcontract.ReportMeta
+@@ -36,8 +37,8 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
+ 		// For ref fields, the default SELECT auto-dereferences to ".name",
+ 		// producing SQL alias "merchant_id__name". Match the column key to that.
+ 		if f.Type == schema.TypeRef && f.RefEntity != "" {
+-			refIdKey = f.Name // raw UUID column
+-			key = f.Name + "__name"
++			refIdKey = f.OutputName() // raw UUID column
++			key = f.OutputName() + "__name"
+ 			colType = "reference" // keep as reference so frontend knows it's navigable
+ 
+ 			// Resolve route prefix for navigation
+@@ -53,14 +54,15 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
+ 		}
+ 
+ 		col := reportcontract.ReportColumn{
+-			Key:           key,
+-			Money:         f.Money,
+-			Label:         f.Label,
+-			Type:          colType,
+-			Sortable:      f.Sortable,
+-			DefaultHidden: f.Hidden,
+-			RefIdKey:      refIdKey,
+-			RefRoute:      refRoute,
++			AllowedRefTypes: reg.RefOptions(schema.RefTypes(&f)),
++			Key:             key,
++			Money:           f.Money,
++			Label:           f.Label,
++			Type:            colType,
++			Sortable:        f.Sortable,
++			DefaultHidden:   f.Hidden,
++			RefIdKey:        refIdKey,
++			RefRoute:        refRoute,
+ 		}
+ 		if f.Type == schema.TypeQuantity || f.Type == schema.TypeMoney || f.Type == schema.TypeNumber {
+ 			col.Align = "right"
+@@ -86,7 +88,7 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
+ 	for _, f := range ds.Fields {
+ 		if f.Kind == schema.FieldDimension && f.Type == schema.TypeRef && f.RefEntity != "" {
+ 			filters = append(filters, reportcontract.ReportFilter{
+-				Key:   f.Name,
++				Key:   f.OutputName(),
+ 				Type:  "reference",
+ 				Label: f.Label,
+ 				Ref:   f.RefEntity,
+@@ -140,6 +142,8 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
+ // fieldTypeToColumnType maps schema.FieldType → reportcontract.ReportColumn.Type.
+ func fieldTypeToColumnType(ft schema.FieldType) string {
+ 	switch ft {
++	case schema.TypeTypedRef:
++		return "typed_ref"
+ 	case schema.TypeQuantity:
+ 		return "quantity"
+ 	case schema.TypeMoney:
+diff --git a/internal/infrastructure/reporting/compiler/resolver.go b/internal/infrastructure/reporting/compiler/resolver.go
+index 8e51dbfb..65776e1e 100644
+--- a/internal/infrastructure/reporting/compiler/resolver.go
++++ b/internal/infrastructure/reporting/compiler/resolver.go
+@@ -2,12 +2,12 @@ package compiler
+ 
+ import (
+ 	"fmt"
+-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+-	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
+ 	"strings"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
++	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ )
+@@ -28,6 +28,7 @@ type JoinStep struct {
+ // resolver tracks JOIN deduplication and field path validation.
+ // Created per-request — not safe for concurrent use.
+ type resolver struct {
++	typedOutputs          map[string]bool
+ 	moneyOutputs          map[string]bool
+ 	rawOutputs            map[string]bool
+ 	filterFields          map[string]filter.FieldSpec
+@@ -47,7 +48,7 @@ type resolver struct {
+ 
+ // newResolver creates a resolver for a single query compilation.
+ func newResolver(reg *metadata.Registry, ds *schema.Dataset, maxDepth int) *resolver {
+-	return &resolver{
++	return &resolver{typedOutputs: map[string]bool{},
+ 		registry:     reg,
+ 		moneyOutputs: make(map[string]bool),
+ 		rawOutputs:   make(map[string]bool),
+@@ -82,6 +83,9 @@ func (r *resolver) Resolve(path string) (string, error) {
+ // Returns the raw column expression without alias.
+ func (r *resolver) ResolveForGroupBy(path string) (string, error) {
+ 	expr, _, err := r.resolvePath(path, true)
++	if f := r.dataset.FindField(path); err == nil && f != nil && f.Type == schema.TypeTypedRef {
++		return expr + "_type, " + expr + "_id", nil
++	}
+ 	return expr, err
+ }
+ 
+@@ -95,6 +99,12 @@ func (r *resolver) ResolveForOrderBy(path string) (string, error) {
+ // Returns the bare SQL expression (no alias) and registers necessary JOINs.
+ // Used by applyAdvancedFilters to compile FilterSidebar conditions into SQL.
+ func (r *resolver) ResolveForWhere(path string) (string, filter.FieldSpec, error) {
++	if key, ok := strings.CutSuffix(path, "_type"); ok {
++		if f := r.dataset.FindField(key); f != nil && f.Type == schema.TypeTypedRef {
++			expr, _, err := r.resolvePath(key, true)
++			return expr + "_type", filter.FieldSpec{Kind: filter.RefTypeValue, AllowedTypes: schema.RefTypes(f)}, err
++		}
++	}
+ 	expr, _, err := r.resolvePath(path, true)
+ 	return expr, r.filterFields[path], err
+ }
+@@ -122,6 +132,9 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
+ 		if !bare && field.Alias != "" {
+ 			expr += " AS \"" + field.Alias + "\""
+ 		}
++		if field.Type == schema.TypeTypedRef {
++			r.typedOutputs[field.OutputName()] = true
++		}
+ 		r.moneyOutputs[field.OutputName()] = field.Type == schema.TypeMoney
+ 		r.rawOutputs[field.OutputName()] = field.Type == schema.TypeMoney && field.Money != nil && field.Money.AmountType == reportcontract.AmountTypeRaw
+ 		r.filterFields[path] = datasetFilterSpec(field)
+@@ -173,7 +186,7 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
+ 			}
+ 
+ 			// Register JOIN
+-			joinAlias := r.ensureJoin(currentAlias, segName, r.entityTable(currentEntityDef), currentEntityDef.Key)
++			joinAlias := r.ensureJoin(currentAlias, field.Name, r.entityTable(currentEntityDef), currentEntityDef.Key)
+ 			currentAlias = joinAlias
+ 		} else {
+ 			// Subsequent segments: find in the resolved entity's fields
+@@ -266,6 +279,9 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
+ }
+ 
+ func datasetFilterSpec(field *schema.Field) filter.FieldSpec {
++	if field.Type == schema.TypeTypedRef {
++		return filter.FieldSpec{Kind: filter.TypedRefValue, AllowedTypes: schema.RefTypes(field)}
++	}
+ 	kind := filter.NativeValue
+ 	switch field.Type {
+ 	case schema.TypeMoney:
+diff --git a/internal/infrastructure/reporting/compiler/typed_ref.go b/internal/infrastructure/reporting/compiler/typed_ref.go
+new file mode 100644
+index 00000000..5d6a965c
+--- /dev/null
++++ b/internal/infrastructure/reporting/compiler/typed_ref.go
+@@ -0,0 +1,225 @@
++package compiler
++
++import (
++	"context"
++	"fmt"
++	"slices"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++// BindDataset validates the SQL source and resolves keys on a private copy.
++func BindDataset(reg *metadata.Registry, ds *schema.Dataset) *schema.Dataset {
++	validatePhysicalFields(reg, ds)
++	var bound *schema.Dataset
++	for j, field := range ds.Fields {
++		if field.Type != schema.TypeTypedRef {
++			continue
++		}
++		if bound == nil {
++			copyDS := *ds
++			copyDS.Fields = slices.Clone(ds.Fields)
++			bound = &copyDS
++		}
++		path := ds.Key + "." + field.Name
++		fail := func(reason string) { panic(path + ": " + reason) }
++		if field.Sortable || field.Kind == schema.FieldMeasure || field.Money != nil || field.Agg != "" || ds.ExecutorKey != "" {
++			fail("invalid typed reference declaration")
++		}
++		out := field.OutputName()
++		if out == field.Name+"_id" || out == field.Name+"_type" {
++			fail("physical alias")
++		}
++		reserved := []string{out, out + "_type", out + "_id", out + "Display", field.Name + "_id", field.Name + "_type"}
++		if ds.DefaultSort != nil && (slices.Contains(reserved, ds.DefaultSort.Column) || ds.DefaultSort.Column == field.Name) {
++			fail("invalid default sort")
++		}
++		for k, other := range ds.Fields {
++			if k != j && (slices.Contains(reserved, other.OutputName()) || slices.Contains(reserved, other.Name)) {
++				fail("field collision")
++			}
++		}
++		for _, param := range ds.Filters {
++			if slices.Contains(reserved, param.Key) || param.Key == field.Name {
++				fail("parameter collision")
++			}
++		}
++		names := map[string]string{}
++		for _, def := range reg.List() {
++			if def.Type == metadata.TypeDocument || def.Type == metadata.TypeCatalog {
++				names[def.Key] = def.Name
++			}
++		}
++		refs := metadata.ResolveRefNames(path, field.RefEntities, names)
++		schema.BindRefTypes(&bound.Fields[j], refs)
++		found := false
++		for _, source := range ds.Sources {
++			if source.Key != "base" || source.Alias != "base" {
++				continue
++			}
++			def, ok := reg.Get(source.Entity)
++			if !ok {
++				fail("missing source")
++			}
++			for _, column := range def.Fields {
++				if column.DBColumn != field.Name || column.Type != metadata.TypeTypedRef {
++					continue
++				}
++				for _, name := range refs {
++					if !slices.Contains(column.AllowedRefTypes, name) {
++						fail("target outside source declaration")
++					}
++				}
++				for _, access := range field.Access {
++					if access.Entity == source.Entity && slices.Contains(access.Fields, field.Name) {
++						found = true
++					}
++				}
++			}
++		}
++		if !found {
++			fail("missing typed source field or logical access")
++		}
++	}
++	if bound != nil {
++		return bound
++	}
++	return ds
++}
++
++// Even datasets omitting the logical field cannot expose its storage columns.
++func validatePhysicalFields(reg *metadata.Registry, ds *schema.Dataset) {
++	if reg == nil {
++		return
++	}
++	for _, source := range ds.Sources {
++		def, ok := reg.Get(source.Entity)
++		if !ok {
++			continue
++		}
++		physical := map[string]bool{}
++		for _, field := range def.Fields {
++			if field.Type == metadata.TypeTypedRef {
++				physical[field.DBColumn+"_type"] = true
++				physical[field.DBColumn+"_id"] = true
++			}
++		}
++		if len(physical) == 0 {
++			continue
++		}
++		check := func(key string) {
++			if physical[key] {
++				panic(ds.Key + "." + key + ": physical typed reference column")
++			}
++		}
++		checkAccess := func(access []schema.FieldAccess) {
++			for _, item := range access {
++				if item.Entity == source.Entity {
++					for _, key := range item.Fields {
++						check(key)
++					}
++				}
++			}
++		}
++		checkAccess(ds.ImplicitAccess)
++		for _, field := range ds.Fields {
++			if source.Key == "base" {
++				check(field.Name)
++				check(field.OutputName())
++			}
++			checkAccess(field.Access)
++		}
++		for _, param := range ds.Filters {
++			if source.Key == "base" {
++				check(param.Key)
++			}
++			checkAccess(param.Access)
++		}
++	}
++}
++
++func (c *Compiler) WithReader(ctx context.Context) context.Context {
++	return readaccess.WithService(ctx, c.reads)
++}
++
++func resolveReportRefs(ctx context.Context, reg *metadata.Registry, resolver domain.RefResolver, ds *schema.Dataset, rows []map[string]any, outputs map[string]bool) error {
++	if len(outputs) == 0 {
++		return nil
++	}
++	groups := map[string][]domain.RefResolveRequest{}
++	displays := map[entity.TypedRef]postgres.RefDisplay{}
++	for _, field := range ds.Fields {
++		key := field.OutputName()
++		if _, selected := outputs[key]; !selected || field.Type != schema.TypeTypedRef {
++			continue
++		}
++		if _, ok := readaccess.FromContext(ctx); !ok {
++			return apperror.NewInternal(fmt.Errorf("report reader missing"))
++		}
++		for _, row := range rows {
++			typ, raw := row[key+"_type"], row[key+"_id"]
++			delete(row, key+"_type")
++			delete(row, key+"_id")
++			row[key] = nil
++			if typ == nil && raw == nil {
++				continue
++			}
++			name, _ := typ.(string)
++			text, _ := raw.(string)
++			uid, err := id.Parse(text)
++			if err != nil || id.IsNil(uid) || !slices.Contains(schema.RefTypes(&field), name) {
++				return apperror.NewInternal(fmt.Errorf("invalid report reference %s.%s", ds.Key, key))
++			}
++			pair := entity.NewTypedRef(name, uid)
++			row[key] = pair
++			if _, seen := displays[pair]; seen {
++				continue
++			}
++			def, ok := reg.Get(name)
++			if !ok {
++				return apperror.NewInternal(fmt.Errorf("unknown report target %s.%s", ds.Key, key))
++			}
++			label := def.Presentation.Singular
++			if label == "" {
++				label = def.Name
++			}
++			displays[pair] = postgres.RefDisplay{ID: text, TypeLabel: label, Name: "объект типа «" + label + "»"}
++			groups[name] = append(groups[name], domain.RefResolveRequest{RefType: name, RefID: uid})
++		}
++	}
++	for _, refs := range groups {
++		for batch := range slices.Chunk(refs, readaccess.IDBatchSize) {
++			results, err := resolver.ResolveRefs(ctx, batch)
++			if err != nil {
++				return err
++			}
++			for _, result := range results {
++				pair := entity.NewTypedRef(result.RefType, result.RefID)
++				display := displays[pair]
++				if result.Presentation != "" {
++					display.Name = result.Presentation
++				}
++				displays[pair] = display
++			}
++		}
++	}
++	for _, field := range ds.Fields {
++		if field.Type != schema.TypeTypedRef {
++			continue
++		}
++		key := field.OutputName()
++		for _, row := range rows {
++			if pair, ok := row[key].(entity.TypedRef); ok {
++				row[key+"Display"] = displays[pair]
++			}
++		}
++	}
++	return nil
++}
+diff --git a/internal/infrastructure/reporting/compiler/typed_ref_test.go b/internal/infrastructure/reporting/compiler/typed_ref_test.go
+index b174945e..1407f069 100644
+--- a/internal/infrastructure/reporting/compiler/typed_ref_test.go
++++ b/internal/infrastructure/reporting/compiler/typed_ref_test.go
+@@ -1,11 +1,18 @@
+ package compiler
+ 
+ import (
++	"context"
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/require"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ )
+ 
+@@ -22,3 +29,90 @@ func TestTypedRefUnsupportedSurfaces(t *testing.T) {
+ 		require.Error(t, err)
+ 	}
+ }
++
++func TestTypedRefDatasetValidation(t *testing.T) {
++	reg := metadata.NewRegistry()
++	reg.Register(metadata.EntityDef{Key: "doc", Name: "Doc", Type: metadata.TypeDocument, Fields: []metadata.FieldDef{{DBColumn: "target", Type: metadata.TypeTypedRef, AllowedRefTypes: []string{"Doc"}}}})
++	reg.Register(metadata.EntityDef{Key: "cat", Name: "Cat", Type: metadata.TypeCatalog})
++	makeDS := func() *schema.Dataset {
++		return &schema.Dataset{Key: "journal", Sources: []schema.Source{{Key: "base", Entity: "doc", Alias: "base"}}, Fields: []schema.Field{{Name: "target", Alias: "alias", Type: schema.TypeTypedRef, RefEntities: []string{"doc"}, Access: []schema.FieldAccess{{Entity: "doc", Fields: []string{"target"}}}}}}
++	}
++	ds := makeDS()
++	for range 2 {
++		bound := NewCompiler(reg, []*schema.Dataset{ds}, nil).GetDataset(ds.Key)
++		require.Equal(t, []string{"Doc"}, schema.RefTypes(&bound.Fields[0]))
++		require.Equal(t, []string{"doc"}, ds.Fields[0].RefEntities)
++		require.Empty(t, schema.RefTypes(&ds.Fields[0]))
++	}
++	tests := map[string]func(*schema.Dataset, *schema.Field){
++		"unknown":  func(_ *schema.Dataset, f *schema.Field) { f.RefEntities = []string{"unknown"} },
++		"empty":    func(_ *schema.Dataset, f *schema.Field) { f.RefEntities = nil },
++		"sortable": func(_ *schema.Dataset, f *schema.Field) { f.Sortable = true },
++		"sort":     func(d *schema.Dataset, _ *schema.Field) { d.DefaultSort = &schema.SortDef{Column: "alias"} },
++		"measure":  func(_ *schema.Dataset, f *schema.Field) { f.Kind = schema.FieldMeasure },
++		"money":    func(_ *schema.Dataset, f *schema.Field) { f.Money = &reportcontract.MoneySources{} },
++		"agg":      func(_ *schema.Dataset, f *schema.Field) { f.Agg = schema.AggSum },
++		"executor": func(d *schema.Dataset, _ *schema.Field) { d.ExecutorKey = "exec" },
++		"missing":  func(d *schema.Dataset, f *schema.Field) { d.Sources[0].Entity = "cat"; f.Access[0].Entity = "cat" },
++		"wider":    func(_ *schema.Dataset, f *schema.Field) { f.RefEntities = []string{"doc", "cat"} },
++		"access":   func(_ *schema.Dataset, f *schema.Field) { f.Access = nil },
++	}
++	for _, key := range []string{"target_type", "target_id"} {
++		tests["physical "+key] = func(_ *schema.Dataset, f *schema.Field) { *f = schema.Field{Name: key, Type: schema.TypeString} }
++		tests[key] = func(_ *schema.Dataset, f *schema.Field) { f.Access[0].Fields = []string{"target", key} }
++	}
++	for _, key := range []string{"alias", "alias_type", "alias_id", "aliasDisplay"} {
++		tests["collision "+key] = func(d *schema.Dataset, _ *schema.Field) { d.Fields = append(d.Fields, schema.Field{Name: key}) }
++		tests["alias collision "+key] = func(d *schema.Dataset, _ *schema.Field) {
++			d.Fields = append(d.Fields, schema.Field{Name: "other", Alias: key})
++		}
++		tests["filter "+key] = func(d *schema.Dataset, _ *schema.Field) { d.Filters = []schema.FilterDef{{Key: key}} }
++	}
++	for name, change := range tests {
++		t.Run(name, func(t *testing.T) {
++			ds := makeDS()
++			change(ds, &ds.Fields[0])
++			require.Panics(t, func() { NewCompiler(reg, []*schema.Dataset{ds}, nil) })
++		})
++	}
++}
++
++type countingResolver struct{ sizes []int }
++
++func (r *countingResolver) ResolveRefs(_ context.Context, batch []domain.RefResolveRequest) ([]domain.RefResolveResult, error) {
++	r.sizes = append(r.sizes, len(batch))
++	return nil, nil
++}
++
++func TestTypedRefResolveBatches(t *testing.T) {
++	reg := metadata.NewRegistry()
++	for _, name := range []string{"A", "B"} {
++		reg.Register(metadata.EntityDef{Name: name, Key: name, Type: metadata.TypeDocument})
++	}
++	ds := &schema.Dataset{}
++	for _, name := range []string{"one", "two"} {
++		field := schema.Field{Name: name, Type: schema.TypeTypedRef}
++		schema.BindRefTypes(&field, []string{"A", "B"})
++		ds.Fields = append(ds.Fields, field)
++	}
++	rows := make([]map[string]any, 0, readaccess.IDBatchSize+1)
++	b := id.New()
++	for range readaccess.IDBatchSize + 1 {
++		uid := id.New()
++		rows = append(rows, map[string]any{"one_type": "A", "one_id": uid.String(), "two_type": "A", "two_id": uid.String()})
++	}
++	for _, row := range rows[:2] {
++		row["two_type"] = "B"
++		row["two_id"] = b.String()
++	}
++	ctx := readaccess.WithService(t.Context(), postgres.NewAuthorizedReadService(reg, nil))
++	resolver := new(countingResolver)
++	require.NoError(t, resolveReportRefs(ctx, reg, resolver, ds, rows, map[string]bool{"one": true, "two": true}))
++	require.ElementsMatch(t, []int{1, 1, readaccess.IDBatchSize}, resolver.sizes)
++	require.Equal(t, entity.NewTypedRef("B", b), rows[0]["two"])
++	for _, row := range []map[string]any{{"one_type": "A"}, {"one_id": b.String()}, {"one_type": "Other", "one_id": b.String()}} {
++		err := resolveReportRefs(ctx, reg, resolver, ds, []map[string]any{row}, map[string]bool{"one": true})
++		require.Error(t, err)
++		require.NotContains(t, err.Error(), b.String())
++	}
++}
+diff --git a/internal/infrastructure/reporting/compiler/typed_report_integration_test.go b/internal/infrastructure/reporting/compiler/typed_report_integration_test.go
+new file mode 100644
+index 00000000..3550c576
+--- /dev/null
++++ b/internal/infrastructure/reporting/compiler/typed_report_integration_test.go
+@@ -0,0 +1,169 @@
++//go:build integration
++
++package compiler_test
++
++import (
++	"bytes"
++	"encoding/csv"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/reporttest"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++)
++
++func TestTypedRefReport(t *testing.T) {
++	for _, alias := range []string{"", "settlementDoc"} {
++		t.Run("target"+alias, func(t *testing.T) {
++			j := reporttest.New(t, alias)
++			key := alias
++			if key == "" {
++				key = "target"
++			}
++			q := compiler.QueryRequest{Dataset: "journal", Select: []string{key, "units"}}
++			comp := j.Compiler
++			meta := comp.DatasetMeta("journal")
++			require.Equal(t, key, meta.AvailableFields[0].Key)
++			require.Len(t, meta.AvailableFields[0].AllowedRefTypes, 2)
++			require.Equal(t, "typed_ref", meta.Columns[0].Type)
++			result, err := comp.Execute(j.Context, q)
++			require.NoError(t, err)
++			require.Len(t, result.Items, 5)
++			const label = "Счёт N1 от 03.01.2026"
++			for _, row := range result.Items {
++				require.NotContains(t, row, key+"_id")
++				require.NotContains(t, row, key+"_type")
++				if row[key] == nil {
++					require.Equal(t, int64(8), row["units"])
++					continue
++				}
++				pair := row[key].(entity.TypedRef)
++				if pair.Type == "Invoice" {
++					require.Equal(t, label, row[key+"Display"].(postgres.RefDisplay).Name)
++				}
++			}
++			groups, err := compiler.BuildDisplayRows(result.Items, []string{key}, meta.Totals)
++			require.NoError(t, err)
++			sums := make([]float64, 0, 4)
++			for _, row := range groups {
++				if row.Kind == "group" {
++					sums = append(sums, row.Totals["units"].(float64))
++				}
++			}
++			var total float64
++			require.NoError(t, j.DB.Pool.QueryRow(j.Context, "select sum(units) from report_payments").Scan(&total))
++			require.Equal(t, total, groups[len(groups)-1].Totals["units"])
++			require.ElementsMatch(t, []float64{17, 2, 4, 8}, sums)
++			q.GroupBy = []string{key}
++			grouped, err := comp.Execute(j.Context, q)
++			require.NoError(t, err)
++			require.Len(t, grouped.Items, 4)
++			q.GroupBy = nil
++			tests := []struct {
++				field string
++				op    filter.ComparisonType
++				give  any
++				want  []int64
++			}{
++				{key, "eq", j.Pair, []int64{1, 16}},
++				{key, "in", []entity.TypedRef{j.Pair, entity.NewTypedRef("Order", j.Pair.ID)}, []int64{1, 2, 16}},
++				{key + "_type", "eq", "Invoice", []int64{1, 4, 16}},
++				{key, "null", nil, []int64{8}},
++				{key, "not_null", nil, []int64{1, 2, 4, 16}},
++			}
++			for _, tt := range tests {
++				req := q
++				req.AdvancedFilters = []filter.Item{{Field: tt.field, Operator: tt.op, Value: tt.give}}
++				var result struct {
++					Items []map[string]any `json:"items"`
++				}
++				require.NoError(t, json.Unmarshal(j.HTTP(t, "/query", req, 200), &result))
++				var units []int64
++				for _, item := range result.Items {
++					units = append(units, int64(item["units"].(float64)))
++					require.NotContains(t, item, key+"_type")
++					require.NotContains(t, item, key+"_id")
++					if tt.op == "eq" && tt.field == key {
++						require.Equal(t, map[string]any{"refType": "Invoice", "refId": j.Pair.ID.String()}, item[key])
++						require.Equal(t, label, item[key+"Display"].(map[string]any)["name"])
++					}
++				}
++				require.ElementsMatch(t, tt.want, units)
++			}
++			for _, params := range []map[string]any{{key: j.Pair}, {key: nil}, {key: []any{}}, {key + "_type": "Invoice"}} {
++				req := q
++				req.Filters = params
++				j.HTTP(t, "/query", req, 400)
++			}
++			j.HTTP(t, "/grouped?sortBy="+key, q, 400)
++			q.OrderBy = key
++			j.HTTP(t, "/query", q, 400)
++			q.OrderBy = ""
++			q.ExportGroupBy = []string{key}
++			q.ExportColumns = q.Select
++			j.HTTP(t, "/query", q, 400)
++			records, err := csv.NewReader(bytes.NewReader(j.HTTP(t, "/export?format=csv", q, 200))).ReadAll()
++			require.NoError(t, err)
++			require.Len(t, records, 6)
++			require.Equal(t, label, records[1][0])
++			require.ElementsMatch(t, []string{"1", "16"}, []string{records[1][1], records[2][1]})
++			rows := reporttest.Cells(t, j.HTTP(t, "/export", q, 200))
++			var totals []string
++			equalGroups := 0
++			for _, row := range rows {
++				if len(row) == 1 && row[0] == label {
++					equalGroups++
++				}
++				if len(row) > 1 && row[0] == "Итого по группе" {
++					totals = append(totals, row[1])
++				}
++			}
++			require.Equal(t, 2, equalGroups)
++			require.ElementsMatch(t, []string{"17", "2", "4", "8"}, totals)
++		})
++	}
++}
++
++func TestTypedRefReportAccess(t *testing.T) {
++	j := reporttest.New(t, "settlementDoc")
++	q := compiler.QueryRequest{Dataset: "journal"}
++	user := j.User
++	user.Permissions = user.Permissions[:3]
++	ctx := j.Compiler.WithReader(j.DB.Context(user))
++	result, err := j.Compiler.Execute(ctx, q)
++	require.NoError(t, err)
++	groups, err := compiler.BuildDisplayRows(result.Items, []string{"settlementDoc"}, nil)
++	require.NoError(t, err)
++	labels := make([]string, 0, 4)
++	for _, row := range groups {
++		if row.Kind == "group" {
++			labels = append(labels, row.Label)
++		}
++	}
++	require.Len(t, labels, 4)
++	require.Contains(t, labels, "Счёт N2 от 03.01.2026")
++	hidden := 0
++	for _, label := range labels {
++		if label == "объект типа «Счёт»" {
++			hidden++
++		}
++	}
++	require.Equal(t, 2, hidden)
++	denied := security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"payment:read": {AllowedFields: []string{"*", "-target"}}})
++	_, err = j.Compiler.Execute(denied, q)
++	require.Equal(t, 403, apperror.GetHTTPStatus(err))
++	q.Select = []string{"units"}
++	q.AdvancedFilters = []filter.Item{{Field: "settlementDoc_type", Operator: "eq", Value: "Order"}}
++	_, err = j.Compiler.Execute(denied, q)
++	require.Equal(t, 403, apperror.GetHTTPStatus(err))
++	for _, key := range []string{"target", "target_type", "target_id", "settlementDoc_id", "settlementDoc_type"} {
++		j.HTTP(t, "/query", compiler.QueryRequest{Select: []string{key}}, 400)
++	}
++}
+diff --git a/internal/infrastructure/reporting/compiler/validation.go b/internal/infrastructure/reporting/compiler/validation.go
+index c6a87aa3..4dd4acd3 100644
+--- a/internal/infrastructure/reporting/compiler/validation.go
++++ b/internal/infrastructure/reporting/compiler/validation.go
+@@ -57,7 +57,7 @@ func (c *Compiler) validateParameters(ctx context.Context, ds *schema.Dataset, p
+ 			continue
+ 		}
+ 		field := ds.FindField(key)
+-		if field == nil {
++		if field == nil || field.Type == schema.TypeTypedRef {
+ 			return apperror.NewValidation("unknown report parameter").WithDetail("field", key)
+ 		}
+ 		if len(field.Access) == 0 {
+diff --git a/internal/infrastructure/reporting/reporttest/typed.go b/internal/infrastructure/reporting/reporttest/typed.go
+new file mode 100644
+index 00000000..f6c58b1d
+--- /dev/null
++++ b/internal/infrastructure/reporting/reporttest/typed.go
+@@ -0,0 +1,112 @@
++//go:build integration
++
++// Package reporttest provides a shared report for HTTP and scheduled export tests.
++package reporttest
++
++import (
++	"bytes"
++	"context"
++	"net/http/httptest"
++	"testing"
++	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++	"github.com/xuri/excelize/v2"
++
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++type payment struct {
++	ID     id.ID           `db:"id" json:"id"`
++	Target entity.TypedRef `db:"target" json:"target" meta:"refs:invoice|order"`
++	Units  int64           `db:"units" json:"units"`
++}
++type bill struct {
++	ID     id.ID     `db:"id" json:"id"`
++	Number string    `db:"number" json:"number"`
++	Date   time.Time `db:"date" json:"date"`
++	Org    id.ID     `db:"org" json:"org"`
++}
++
++func (b *bill) GetID() id.ID { return b.ID }
++
++type Journal struct {
++	DB       *testsupport.SecurityTenant
++	Compiler *compiler.Compiler
++	User     appctx.UserContext
++	Context  context.Context
++	Pair     entity.TypedRef
++	Router   *gin.Engine
++}
++
++func New(t *testing.T, alias string) Journal {
++	t.Helper()
++	db := testsupport.NewSecurityTenants(t)[0]
++	user := appctx.UserContext{UserID: id.New().String(), Permissions: []string{"journal:read", "payment:read", "order:read", "invoice:read"}}
++	ctx := db.Context(user)
++	reg := metadata.NewRegistry()
++	source := metadata.Inspect(payment{}, "Payment", metadata.TypeDocument)
++	source.TableName, source.Key, source.ReadPermission = "report_payments", "payment", "payment:read"
++	source.ResolveTypedRefs(map[string]string{"invoice": "Invoice", "order": "Order"})
++	reg.Register(source)
++	for key, name := range map[string]string{"invoice": "Invoice", "order": "Order"} {
++		def := metadata.Inspect(bill{}, name, metadata.TypeDocument)
++		def.Key, def.TableName, def.ReadPermission, def.RoutePrefix = key, "report_"+key, key+":read", key
++		def.Presentation.Singular = "Счёт"
++		def.RLSDimensions = map[string]string{"organization": "org"}
++		reg.Register(def)
++	}
++	ds := &schema.Dataset{Key: "journal", Name: "Журнал", Permission: "journal:read", Sources: []schema.Source{{Key: "base", Entity: "payment", Alias: "base"}}, Fields: []schema.Field{
++		{Name: "target", Alias: alias, Label: "Документ", Type: schema.TypeTypedRef, Kind: schema.FieldDimension, RefEntities: []string{"invoice", "order"}, Access: []schema.FieldAccess{{Entity: "payment", Fields: []string{"target"}}}},
++		{Name: "units", Label: "Количество", Type: schema.TypeNumber, Kind: schema.FieldMeasure, Agg: schema.AggSum, Access: []schema.FieldAccess{{Entity: "payment", Fields: []string{"units"}}}},
++	}}
++	comp := compiler.NewCompiler(reg, []*schema.Dataset{ds}, postgres.NewAuthorizedReadService(reg, nil))
++	exec := func(sql string, args ...any) { _, err := db.Pool.Exec(ctx, sql, args...); require.NoError(t, err) }
++	exec(`CREATE TABLE report_payments(id uuid,target_type text,target_id uuid,units bigint);
++ CREATE TABLE report_invoice(id uuid,number text,date timestamptz,org uuid);
++ CREATE TABLE report_order(LIKE report_invoice)`)
++	a, b := id.New(), id.New()
++	exec("INSERT INTO report_invoice VALUES($1,'N1','2026-01-03',$3),($2,'N1','2026-01-03',$3)", a, b, id.New())
++	exec("INSERT INTO report_order VALUES($1,'N2','2026-01-03',$2)", a, id.New())
++	exec("INSERT INTO report_payments VALUES($1,'Invoice',$6,1),($2,'Order',$6,2),($3,'Invoice',$7,4),($4,NULL,NULL,8),($5,'Invoice',$6,16)", id.New(), id.New(), id.New(), id.New(), id.New(), a, b)
++	handler := handlers.NewDatasetReportHandler(handlers.NewBaseHandler(), comp, reg)
++	router := gin.New()
++	router.Use(middleware.ErrorHandler())
++	router.POST("/export", handler.HandleExport("journal"))
++	router.POST("/grouped", handler.HandleGrouped("journal"))
++	router.POST("/query", handler.HandleExecute("journal"))
++	return Journal{db, comp, user, comp.WithReader(ctx), entity.NewTypedRef("Invoice", a), router}
++}
++
++func (j Journal) HTTP(t *testing.T, path string, q compiler.QueryRequest, status int) []byte {
++	t.Helper()
++	body, err := json.Marshal(q)
++	require.NoError(t, err)
++	req := httptest.NewRequest("POST", path, bytes.NewReader(body)).WithContext(j.Context)
++	req.Header.Set("Content-Type", "application/json")
++	w := httptest.NewRecorder()
++	j.Router.ServeHTTP(w, req)
++	require.Equal(t, status, w.Code, "%.300s", w.Body.String())
++	return w.Body.Bytes()
++}
++
++func Cells(t *testing.T, data []byte) [][]string {
++	t.Helper()
++	book, err := excelize.OpenReader(bytes.NewReader(data))
++	require.NoError(t, err)
++	defer book.Close()
++	rows, err := book.GetRows(book.GetSheetName(0))
++	require.NoError(t, err)
++	return rows[3:]
++}
+diff --git a/internal/infrastructure/storage/postgres/authorized_batches_integration_test.go b/internal/infrastructure/storage/postgres/authorized_batches_integration_test.go
+new file mode 100644
+index 00000000..5162948b
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/authorized_batches_integration_test.go
+@@ -0,0 +1,96 @@
++//go:build integration
++
++package postgres_test
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/pgxpool"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++type readTrace struct{ queries []pgx.TraceQueryStartData }
++
++func (r *readTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
++	r.queries = append(r.queries, data)
++	return ctx
++}
++
++func (*readTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
++
++type readTarget struct {
++	ID      id.ID     `db:"id" json:"id"`
++	Org     id.ID     `db:"org" json:"org"`
++	Number  string    `db:"number" json:"number"`
++	Date    time.Time `db:"date" json:"date"`
++	Blocked bool      `db:"blocked" json:"blocked"`
++	Amount  int64     `db:"total_amount" json:"totalAmount"`
++	Preview string    `db:"preview" json:"preview"`
++}
++
++func (r *readTarget) GetID() id.ID { return r.ID }
++
++func TestAuthorizedReadIDBatches(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	reg := metadata.NewRegistry()
++	def := metadata.Inspect(readTarget{}, "ReadTarget", metadata.TypeDocument)
++	def.Key, def.TableName, def.ReadPermission = "read_target", "read_target", "target:read"
++	def.RLSDimensions = map[string]string{"organization": "org"}
++	reg.Register(def)
++	ctx := db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: []string{"target:read"}})
++	_, err := db.Pool.Exec(ctx, "create table read_target(id uuid,org uuid,number text,date timestamptz,blocked bool)")
++	require.NoError(t, err)
++	refs := make([]domain.RefResolveRequest, readaccess.IDBatchSize+1)
++	for k := range refs {
++		refs[k] = domain.RefResolveRequest{RefType: def.Name, RefID: id.New()}
++	}
++	org := id.New()
++	_, err = db.Pool.Exec(ctx, `insert into read_target values($1,$4,'FLS',now(),false),($2,$4,'CEL',now(),true),($3,$5,'RLS',now(),false)`, refs[0].RefID, refs[1].RefID, refs[2].RefID, org, id.New())
++	require.NoError(t, err)
++	trace := new(readTrace)
++	cfg := db.Pool.Config()
++	cfg.ConnConfig.Tracer = trace
++	pool, err := pgxpool.NewWithConfig(ctx, cfg)
++	require.NoError(t, err)
++	defer pool.Close()
++	ctx = tenant.WithTxManager(ctx, postgres.NewTxManagerFromRawPool(pool))
++	engine, err := security.NewPolicyEngine()
++	require.NoError(t, err)
++	defer engine.Stop()
++	ctx = readaccess.WithService(ctx, postgres.NewAuthorizedReadService(reg, engine))
++	ctx = security.WithDataScope(ctx, &security.DataScope{Dimensions: map[string][]string{"organization": {org.String()}}})
++	ctx = security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"read_target:read": {AllowedFields: []string{"*", "-number"}}})
++	ctx = security.WithPolicyRules(ctx, []security.PolicyRule{&security_profile.PolicyRule{ID: id.New(), EntityName: def.Key, Actions: []string{"read"}, Expression: "doc.blocked == true", Effect: "deny", Enabled: true}})
++	resolver := postgres.NewPresentationResolver(reg)
++	for n, want := range map[int]int{readaccess.IDBatchSize: 1, readaccess.IDBatchSize + 1: 2} {
++		trace.queries = nil
++		got, err := resolver.ResolveRefs(ctx, refs[:n])
++		require.NoError(t, err)
++		require.Len(t, got, 1)
++		require.Equal(t, refs[0].RefID, got[0].RefID)
++		require.Empty(t, got[0].Number)
++		require.NotContains(t, got[0].Presentation, "FLS")
++		require.Len(t, trace.queries, want)
++		for k, q := range trace.queries {
++			require.Regexp(t, `id = ANY\(\$[0-9]+::uuid\[\]\)`, q.SQL)
++			require.NotContains(t, q.SQL, "total_amount")
++			require.NotContains(t, q.SQL, "preview")
++			require.IsType(t, []id.ID{}, q.Args[len(q.Args)-1])
++			require.Len(t, q.Args[len(q.Args)-1], min(n-k*readaccess.IDBatchSize, readaccess.IDBatchSize))
++		}
++	}
++}
+diff --git a/internal/infrastructure/storage/postgres/authorized_read.go b/internal/infrastructure/storage/postgres/authorized_read.go
+index 8047671b..ada3aba5 100644
+--- a/internal/infrastructure/storage/postgres/authorized_read.go
++++ b/internal/infrastructure/storage/postgres/authorized_read.go
+@@ -3,17 +3,19 @@ package postgres
+ import (
+ 	"context"
+ 	"fmt"
++	"maps"
+ 	"reflect"
+ 	"slices"
+ 	"strings"
+ 
+ 	"github.com/Masterminds/squirrel"
++	"github.com/georgysavva/scany/v2/pgxscan"
++
+ 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+-	"github.com/georgysavva/scany/v2/pgxscan"
+ )
+ 
+ type authorizedReadAdapter struct{ registry *metadata.Registry }
+@@ -41,6 +43,7 @@ func (a *authorizedReadAdapter) model(key string) (metadata.EntityDef, bool) {
+ 	}
+ 	return referenceMetadata(a.registry, key)
+ }
++
+ func (a *authorizedReadAdapter) Definition(key string) (readaccess.Definition, bool) {
+ 	def, ok := a.model(key)
+ 	if !ok {
+@@ -84,7 +87,24 @@ func (a *authorizedReadAdapter) Read(ctx context.Context, d readaccess.Definitio
+ 		modelType = modelType.Elem()
+ 	}
+ 	columns := extractColumnsFromType(modelType)
+-	q := squirrel.Select(columns...).From(d.Table).OrderBy("id ASC")
++	projection := columns
++	if request.PresentationOnly {
++		projection = make([]string, 0, 4+len(d.Dimensions))
++		dimensions := slices.Collect(maps.Values(d.Dimensions))
++		refs := getOrCreateFlatMetadata(modelType).refs
++		for _, col := range columns {
++			logical := col
++			for _, suffix := range []string{"_type", "_id"} {
++				if base, ok := strings.CutSuffix(col, suffix); ok && refs[base] {
++					logical = base
++				}
++			}
++			if request.PolicyColumns[logical] || col == "id" || col == "name" || col == "number" || col == "date" || slices.Contains(dimensions, col) {
++				projection = append(projection, col)
++			}
++		}
++	}
++	q := squirrel.Select(projection...).From(d.Table).OrderBy("id ASC")
+ 	if slices.Contains(columns, "_deleted_at") && !request.IncludeDeletionMarked {
+ 		q = q.Where(squirrel.Eq{"_deleted_at": nil})
+ 	}
+@@ -95,7 +115,7 @@ func (a *authorizedReadAdapter) Read(ctx context.Context, d readaccess.Definitio
+ 		q = q.Where(condition)
+ 	}
+ 	if len(request.IDs) > 0 {
+-		q = q.Where(squirrel.Eq{"id": request.IDs})
++		q = q.Where(squirrel.Expr("id = ANY(?::uuid[])", request.IDs))
+ 	}
+ 	if !id.IsNil(request.After) {
+ 		q = q.Where(squirrel.Gt{"id": request.After})
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/base.go b/internal/infrastructure/storage/postgres/catalog_repo/base.go
+index 6b8e1f63..1992c011 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/base.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/base.go
+@@ -108,7 +108,7 @@ func NewBaseCatalogRepo[T any](
+ 
+ 	filterFields := postgres.ExtractFilterFields[T](selectCols...)
+ 	for _, col := range selectCols {
+-		if _, ok := filterFields[col]; !ok {
++		if spec, ok := filterFields[col]; !ok || spec.IsReferencePair() {
+ 			delete(validCols, col)
+ 			delete(orderCols, col)
+ 		}
+@@ -730,7 +730,7 @@ func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(filters []filterPkg.I
+ 				}
+ 				conditions = append(conditions, cond)
+ 			} else {
+-				return nil, fmt.Errorf("invalid dot-notation field or unknown reference prefix: %s", item.Field)
++				return nil, apperror.NewValidation("invalid related filter field").WithDetail("field", item.Field)
+ 			}
+ 		} else if r.extensions.Has(item.Field) {
+ 			cond, err := r.extensions.FilterCondition(item)
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/typed_ref_integration_test.go b/internal/infrastructure/storage/postgres/catalog_repo/typed_ref_integration_test.go
+index 0f22fd28..e1af53d6 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/typed_ref_integration_test.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/typed_ref_integration_test.go
+@@ -3,9 +3,9 @@
+ package catalog_repo_test
+ 
+ import (
+-	"github.com/jackc/pgx/v5/pgconn"
+ 	"testing"
+ 
++	"github.com/jackc/pgx/v5/pgconn"
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+@@ -59,9 +59,9 @@ func TestTypedRefRoundTrip(t *testing.T) {
+ 	for _, column := range []string{"a", "a_type", "a_id"} {
+ 		_, err = repo.List(ctx, domain.ListFilter{OrderBy: column})
+ 		require.Equal(t, 400, apperror.GetHTTPStatus(err))
+-		_, err = repo.List(ctx, domain.ListFilter{AdvancedFilters: []filter.Item{{Field: column, Operator: "eq", Value: "x"}}})
+-		require.Equal(t, 400, apperror.GetHTTPStatus(err))
+ 	}
++	_, err = repo.List(ctx, domain.ListFilter{AdvancedFilters: []filter.Item{{Field: "a_id", Operator: "eq", Value: "x"}}})
++	require.Equal(t, 400, apperror.GetHTTPStatus(err))
+ 	_, err = tenant.Pool.Exec(ctx, `UPDATE cat_pairs SET a_type='Bad' WHERE id=$1`, empty.ID)
+ 	var violation *pgconn.PgError
+ 	require.ErrorAs(t, err, &violation)
+diff --git a/internal/infrastructure/storage/postgres/document_repo/base.go b/internal/infrastructure/storage/postgres/document_repo/base.go
+index 7d1736f5..58f99aa7 100644
+--- a/internal/infrastructure/storage/postgres/document_repo/base.go
++++ b/internal/infrastructure/storage/postgres/document_repo/base.go
+@@ -6,7 +6,6 @@ import (
+ 	"context"
+ 	"errors"
+ 	"fmt"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+@@ -22,6 +21,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/cursor"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/extension_repo"
+ 	pgfilter "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/filter"
+@@ -102,7 +102,7 @@ func NewBaseDocumentRepo[T any](
+ 
+ 	filterFields := postgres.ExtractFilterFields[T](selectCols...)
+ 	for _, col := range selectCols {
+-		if _, ok := filterFields[col]; !ok {
++		if spec, ok := filterFields[col]; !ok || spec.IsReferencePair() {
+ 			delete(validCols, col)
+ 			delete(orderCols, col)
+ 		}
+@@ -152,9 +152,7 @@ func (r *BaseDocumentRepo[T]) RegisterTablePart(partName, childTable, foreignKey
+ 		panic(fmt.Sprintf("document %q: %v", r.tableName, err))
+ 	}
+ 	r.tableParts[partName] = filter.TablePartInfo{
+-		TableName:  childTable,
+-		ForeignKey: foreignKey,
+-		Fields:     fields,
++		TableName: childTable, ForeignKey: foreignKey, Fields: postgres.PartFilterFields[T](partName, fields),
+ 	}
+ }
+ 
+@@ -614,7 +612,7 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
+ 					continue
+ 				}
+ 
+-				return nil, fmt.Errorf("invalid dot-notation field: %s", item.Field)
++				return nil, apperror.NewValidation("invalid related filter field").WithDetail("field", item.Field)
+ 			} else if r.extensions.Has(item.Field) {
+ 				cond, err := r.extensions.FilterCondition(item)
+ 				if err != nil {
+@@ -642,7 +640,7 @@ func (r *BaseDocumentRepo[T]) List(ctx context.Context, f domain.ListFilter) (do
+ 	var result domain.CursorListResult[T]
+ 
+ 	// Parse sort spec (documents default to date DESC)
+-	spec, err := keyset.ParseOrderBy(f.OrderBy, "date", "DESC", r.orderCols)
++	spec, err := r.parseOrder(f.OrderBy)
+ 	if err != nil {
+ 		return result, err
+ 	}
+@@ -920,6 +918,9 @@ func reverseSlice[T any](s []T) {
+ // SELECT id only — no JOINs, no full rows. Used for filter-based batch operations.
+ // maxIDs is a safety limit: if more rows match, returns apperror.
+ func (r *BaseDocumentRepo[T]) ListIDs(ctx context.Context, f domain.ListFilter, maxIDs int) ([]id.ID, error) {
++	if _, err := r.parseOrder(f.OrderBy); err != nil {
++		return nil, err
++	}
+ 	conditions, err := r.buildWhereConditions(ctx, f)
+ 	if err != nil {
+ 		return nil, err
+@@ -967,3 +968,7 @@ func (r *BaseDocumentRepo[T]) ListIDs(ctx context.Context, f domain.ListFilter,
+ 
+ 	return ids, nil
+ }
++
++func (r *BaseDocumentRepo[T]) parseOrder(order string) (keyset.SortSpec, error) {
++	return keyset.ParseOrderBy(order, "date", "DESC", r.orderCols)
++}
+diff --git a/internal/infrastructure/storage/postgres/filter/builder.go b/internal/infrastructure/storage/postgres/filter/builder.go
+index 226427a5..d418c28b 100644
+--- a/internal/infrastructure/storage/postgres/filter/builder.go
++++ b/internal/infrastructure/storage/postgres/filter/builder.go
+@@ -8,6 +8,7 @@ import (
+ 	"github.com/Masterminds/squirrel"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
+ )
+ 
+@@ -55,6 +56,9 @@ func escapeLikePattern(s string) string {
+ //   - "j1.name"                     (joined reference attribute)
+ //   - "DATE(base.date)"             (date-wrapped)
+ func BuildSingleCondition(item filter.ResolvedItem, sqlExpr string) (squirrel.Sqlizer, error) {
++	if item.Kind() == filter.TypedRefValue || item.Kind() == filter.RefTypeValue {
++		return referenceCondition(item, sqlExpr), nil
++	}
+ 	val := item.Value()
+ 	if item.Kind() == filter.DateValue {
+ 		sqlExpr = "DATE(" + sqlExpr + ")"
+@@ -117,7 +121,7 @@ func BuildConditions(items []filter.Item, fields map[string]filter.FieldSpec, ta
+ 		}
+ 		resolved, err := filter.Resolve(item, spec)
+ 		if err != nil {
+-			return nil, fmt.Errorf("filter %s: %w", item.Field, err)
++			return nil, err
+ 		}
+ 		if resolved.Operator() == filter.InHierarchy || resolved.Operator() == filter.NotInHierarchy {
+ 			conditions = append(conditions, buildHierarchyCondition(resolved, tableName))
+@@ -169,6 +173,9 @@ func BuildTablePartCondition(item filter.Item, parentTable string, tp filter.Tab
+ 
+ // BuildReferenceFieldCondition filters a parent by a registered reference column.
+ func BuildReferenceFieldCondition(item filter.Item, parentTable string, ref filter.ReferenceFieldInfo, column string) (squirrel.Sqlizer, error) {
++	if ref.Fields[column].IsReferencePair() {
++		return nil, apperror.NewValidation("invalid related filter column").WithDetail("field", item.Field)
++	}
+ 	return buildRelatedCondition(item, ref.Fields, ref.TableName, column,
+ 		ref.TableName+".id = "+parentTable+"."+ref.ForeignKey, false)
+ }
+@@ -187,7 +194,7 @@ func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec,
+ 	}
+ 	resolved, err := filter.Resolve(item, spec)
+ 	if err != nil {
+-		return nil, fmt.Errorf("filter %s: %w", item.Field, err)
++		return nil, err
+ 	}
+ 	negate := true
+ 	op := resolved.Operator()
+@@ -223,3 +230,46 @@ func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec,
+ 	}
+ 	return squirrel.Expr("EXISTS (?)", query), nil
+ }
++
++func referenceCondition(item filter.ResolvedItem, col string) squirrel.Sqlizer {
++	op := item.Operator()
++	list := op == filter.InList || op == filter.NotInList
++	nullable := col
++	var positive squirrel.Sqlizer
++	if item.Kind() == filter.RefTypeValue {
++		if list {
++			values := item.Value().([]any)
++			names := make([]string, len(values))
++			for j, v := range values {
++				names[j] = v.(string)
++			}
++			positive = squirrel.Expr(col+" = ANY(?)", names)
++		} else {
++			positive = squirrel.Expr(col+" = ?", item.Value())
++		}
++	} else {
++		nullable = col + "_id"
++		pair := "(" + col + "_type, " + nullable + ")"
++		switch op {
++		case filter.IsNull:
++			return squirrel.Eq{nullable: nil}
++		case filter.IsNotNull:
++			return squirrel.NotEq{nullable: nil}
++		case filter.InList, filter.NotInList:
++			values := item.Value().([]any)
++			args := make([]any, 0, len(values)*2)
++			for _, v := range values {
++				ref := v.(entity.TypedRef)
++				args = append(args, ref.Type, ref.ID)
++			}
++			positive = squirrel.Expr(pair+" IN ((?, ?)"+strings.Repeat(", (?, ?)", len(values)-1)+")", args...)
++		default:
++			ref := item.Value().(entity.TypedRef)
++			positive = squirrel.Expr(pair+" = (?, ?)", ref.Type, ref.ID)
++		}
++	}
++	if op == filter.NotEqual || op == filter.NotInList {
++		return squirrel.Expr("(NOT (?) OR "+nullable+" IS NULL)", positive)
++	}
++	return positive
++}
+diff --git a/internal/infrastructure/storage/postgres/filter/typed_test.go b/internal/infrastructure/storage/postgres/filter/typed_test.go
+new file mode 100644
+index 00000000..ae5fac4e
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/filter/typed_test.go
+@@ -0,0 +1,83 @@
++package filter
++
++import (
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
++)
++
++func TestTypedRefConditions(t *testing.T) {
++	a, b := entity.NewTypedRef("A", id.New()), entity.NewTypedRef("B", id.New())
++	names := []string{"A", "B"}
++	fields := map[string]filter.FieldSpec{"target": {Kind: filter.TypedRefValue, AllowedTypes: names}, "target_type": {Kind: filter.RefTypeValue, AllowedTypes: names}, "bad": {}, "unbound": {Kind: filter.TypedRefValue}, "price": {Kind: filter.MoneyValue}, "qty": {Kind: filter.QuantityValue}, "raw": {Kind: filter.RawAmountValue}}
++	tp := filter.TablePartInfo{TableName: "lines", ForeignKey: "owner", Fields: fields}
++	tests := []struct {
++		col  string
++		op   filter.ComparisonType
++		give any
++		want string
++		args []any
++	}{
++		{"target", "eq", a, "(target_type, target_id) = (?, ?)", []any{"A", a.ID}},
++		{"target", "in", []entity.TypedRef{a, b}, "(target_type, target_id) IN ((?, ?), (?, ?))", []any{"A", a.ID, "B", b.ID}},
++		{"target_type", "eq", "A", "target_type = ?", []any{"A"}},
++		{"target_type", "in", names, "target_type = ANY(?)", []any{names}},
++		{"target", "null", nil, "target_id IS NULL", nil},
++	}
++	for _, tt := range tests {
++		for _, negative := range []bool{false, true} {
++			item := filter.Item{Field: tt.col, Operator: tt.op, Value: tt.give}
++			want := tt.want
++			prefix := ""
++			if negative {
++				item.Operator = map[filter.ComparisonType]filter.ComparisonType{"eq": "neq", "in": "nin", "null": "not_null"}[tt.op]
++				prefix = "NOT "
++				col := "target_id"
++				if tt.col == "target_type" {
++					col = tt.col
++				}
++				want = "(NOT (" + want + ") OR " + col + " IS NULL)"
++				if tt.op == "null" {
++					want = "target_id IS NOT NULL"
++				}
++			}
++			conditions, err := BuildConditions([]filter.Item{item}, fields, "docs")
++			require.NoError(t, err)
++			sql, args, err := conditions[0].ToSql()
++			require.NoError(t, err)
++			require.Equal(t, want, sql)
++			require.Equal(t, tt.args, args)
++			item.Field = "lines." + tt.col
++			cond, err := BuildTablePartCondition(item, "docs", tp, tt.col)
++			require.NoError(t, err)
++			sql, args, err = cond.ToSql()
++			require.NoError(t, err)
++			require.Equal(t, prefix+"EXISTS (SELECT 1 FROM lines WHERE lines.owner = docs.id AND "+strings.ReplaceAll(tt.want, "target", "lines.target")+")", sql)
++			require.Equal(t, tt.args, args)
++		}
++	}
++	for col, value := range map[string]any{"target": nil, "price": "x", "qty": "x", "raw": "x", "target_type": "C", "bad": "x", "unbound": "x"} {
++		for _, give := range []any{value, "x"} {
++			item := filter.Item{Field: col, Operator: "eq", Value: give}
++			_, header := BuildConditions([]filter.Item{item}, fields, "docs")
++			item.Field = "lines." + col
++			_, line := BuildTablePartCondition(item, "docs", tp, col)
++			for field, err := range map[string]error{col: header, item.Field: line} {
++				app, ok := apperror.AsAppError(err)
++				require.True(t, ok)
++				if col == "bad" || col == "unbound" {
++					require.Equal(t, 500, app.HTTPStatus)
++				} else {
++					require.Equal(t, 400, app.HTTPStatus)
++					require.Equal(t, field, app.Details["field"])
++				}
++			}
++		}
++	}
++}
+diff --git a/internal/infrastructure/storage/postgres/filter_fields.go b/internal/infrastructure/storage/postgres/filter_fields.go
+index 50854c2f..bcd75cc5 100644
+--- a/internal/infrastructure/storage/postgres/filter_fields.go
++++ b/internal/infrastructure/storage/postgres/filter_fields.go
+@@ -2,11 +2,13 @@ package postgres
+ 
+ import (
+ 	"fmt"
++	"maps"
+ 	"reflect"
+ 	"strings"
+ 	"time"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/types"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
+ )
+ 
+@@ -21,6 +23,7 @@ func ExtractFilterFields[T any](columns ...string) map[string]filter.FieldSpec {
+ // such as the line type of a table part.
+ func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]filter.FieldSpec {
+ 	refs := getOrCreateFlatMetadata(model).refs
++	owner := model
+ 	fields := make(map[string]filter.FieldSpec)
+ 	var inspect func(reflect.Type)
+ 	inspect = func(model reflect.Type) {
+@@ -40,6 +43,8 @@ func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]fil
+ 				continue
+ 			}
+ 			if refs[column] {
++				fields[column] = referenceSpec(owner, column, filter.TypedRefValue)
++				fields[column+"_type"] = referenceSpec(owner, column, filter.RefTypeValue)
+ 				continue
+ 			}
+ 			fieldType := field.Type
+@@ -64,7 +69,17 @@ func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]fil
+ 	}
+ 	selected := make(map[string]filter.FieldSpec, len(columns))
+ 	for _, column := range columns {
+-		if refs[column] || refs[strings.TrimSuffix(column, "_type")] || refs[strings.TrimSuffix(column, "_id")] {
++		base := column
++		if !refs[base] {
++			if name, ok := strings.CutSuffix(column, "_id"); ok {
++				base = name
++			} else {
++				base = strings.TrimSuffix(column, "_type")
++			}
++		}
++		if refs[base] {
++			selected[base] = fields[base]
++			selected[base+"_type"] = fields[base+"_type"]
+ 			continue
+ 		}
+ 		spec, ok := fields[column]
+@@ -75,3 +90,22 @@ func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]fil
+ 	}
+ 	return selected
+ }
++
++func referenceSpec(owner reflect.Type, path string, kind filter.ValueKind) filter.FieldSpec {
++	return filter.FieldSpec{Kind: kind, LookupTypes: func() []string { return domain.TypedFilterTypes(owner, path) }}
++}
++
++func PartFilterFields[T any](part string, fields map[string]filter.FieldSpec) map[string]filter.FieldSpec {
++	out := maps.Clone(fields)
++	for col, spec := range fields {
++		if spec.IsReferencePair() {
++			outKey := col
++			if spec.Kind == filter.RefTypeValue {
++				col = strings.TrimSuffix(col, "_type")
++			}
++
++			out[outKey] = referenceSpec(reflect.TypeFor[T](), part+"."+col, spec.Kind)
++		}
++	}
++	return out
++}
+diff --git a/internal/infrastructure/storage/postgres/ref_resolver_repo.go b/internal/infrastructure/storage/postgres/ref_resolver_repo.go
+index 6a67a394..626126c0 100644
+--- a/internal/infrastructure/storage/postgres/ref_resolver_repo.go
++++ b/internal/infrastructure/storage/postgres/ref_resolver_repo.go
+@@ -3,23 +3,28 @@ package postgres
+ import (
+ 	"context"
+ 	"fmt"
++	"net/http"
++	"strings"
++	"time"
++
+ 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+-	"net/http"
+-	"strings"
+-	"time"
+ )
+ 
+ // RefResolverRepo presents only authorized fields and independently checks
+ // related entities. Missing and forbidden references are both omitted.
+-type RefResolverRepo struct{ registry *metadata.Registry }
++type RefResolverRepo struct {
++	registry         *metadata.Registry
++	presentationOnly bool
++}
+ 
+ func NewRefResolverRepo(registry *metadata.Registry) *RefResolverRepo {
+-	return &RefResolverRepo{registry}
++	return &RefResolverRepo{registry: registry}
+ }
++
+ func (r *RefResolverRepo) ResolveRefs(ctx context.Context, refs []domain.RefResolveRequest) ([]domain.RefResolveResult, error) {
+ 	return r.resolveRefs(ctx, refs, false)
+ }
+@@ -56,24 +61,30 @@ func (r *RefResolverRepo) resolveRefs(ctx context.Context, refs []domain.RefReso
+ 			return nil, err
+ 		}
+ 		read := reads.ReadIDs
+-		if includeMarked {
++		if r.presentationOnly {
++			read = reads.ReadPresentations
++		} else if includeMarked {
+ 			read = reads.ReadIDsWithDeletionMarked
+ 		}
+ 		rows, err := read(ctx, def.Key, ids)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+-		previews, err := AuthorizedPreviewData(ctx, r.registry, reads, def, rows)
+-		if err != nil {
+-			return nil, err
+-		}
+-		money, err := reads.ReadMoney(ctx, rows, readaccess.MoneyFields{Amount: "totalAmount", CurrencyID: "currencyId", CurrencyEntity: "currency"})
+-		if err != nil {
+-			return nil, err
++		var previews map[id.ID]map[string]string
++		var money map[id.ID]readaccess.MoneyProjection
++		if !r.presentationOnly {
++			previews, err = AuthorizedPreviewData(ctx, r.registry, reads, def, rows)
++			if err != nil {
++				return nil, err
++			}
++			money, err = reads.ReadMoney(ctx, rows, readaccess.MoneyFields{Amount: "totalAmount", CurrencyID: "currencyId", CurrencyEntity: "currency"})
++			if err != nil {
++				return nil, err
++			}
+ 		}
+ 		for _, row := range rows {
+ 			result := domain.RefResolveResult{RefType: key, RefID: row.ID, EntityType: string(def.Type), Route: def.RoutePrefix, PreviewData: previews[row.ID]}
+-			if def.Key == "currency" {
++			if !r.presentationOnly && def.Key == "currency" {
+ 				if unit, ok := readaccess.CurrencyUnitFromProjection(row); ok {
+ 					result.CurrencyCode = unit.Code
+ 					result.DecimalPlaces = &unit.DecimalPlaces
+@@ -102,7 +113,7 @@ func (r *RefResolverRepo) resolveRefs(ctx context.Context, refs []domain.RefReso
+ 				}
+ 			} else {
+ 				result.Presentation, _ = row.Fields["name"].(string)
+-				if code, ok := row.Fields["code"].(string); ok && code != "" {
++				if code, ok := row.Fields["code"].(string); !r.presentationOnly && ok && code != "" {
+ 					result.Presentation = strings.TrimSpace(result.Presentation + " (" + code + ")")
+ 				}
+ 				if result.Presentation == "" {
+@@ -167,3 +178,7 @@ func pluralizeKey(key string) string {
+ 	}
+ 	return key + "s"
+ }
++
++func NewPresentationResolver(reg *metadata.Registry) domain.RefResolver {
++	return &RefResolverRepo{registry: reg, presentationOnly: true}
++}
+diff --git a/internal/infrastructure/storage/postgres/reference_resolver.go b/internal/infrastructure/storage/postgres/reference_resolver.go
+index 378f9a9a..dfa28533 100644
+--- a/internal/infrastructure/storage/postgres/reference_resolver.go
++++ b/internal/infrastructure/storage/postgres/reference_resolver.go
+@@ -8,11 +8,11 @@ package postgres
+ import (
+ 	"context"
+ 	"fmt"
+-	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
+-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"net/http"
+ 	"strings"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ )
+ 
+@@ -141,6 +141,7 @@ func referenceRows(ctx context.Context, table string, ids []id.ID) ([]readaccess
+ 	}
+ 	return reads.ReadIDs(ctx, table, ids)
+ }
++
+ func batchResolveName(ctx context.Context, table string, ids []id.ID) (map[string]RefDisplay, error) {
+ 	rows, err := referenceRows(ctx, table, ids)
+ 	if err != nil {
+@@ -162,3 +163,5 @@ func batchResolveName(ctx context.Context, table string, ids []id.ID) (map[strin
+ 	}
+ 	return result, nil
+ }
++
++func (d RefDisplay) DisplayName() string { return d.Name }
+diff --git a/internal/metadata/registry.go b/internal/metadata/registry.go
+index 9c283f9f..d2bc69b7 100644
+--- a/internal/metadata/registry.go
++++ b/internal/metadata/registry.go
+@@ -2,6 +2,8 @@ package metadata
+ 
+ import (
+ 	"strings"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ )
+ 
+ // EntityType defines the category of the entity.
+@@ -282,15 +284,16 @@ type ExtensionColumn struct {
+ // FilterFieldMeta is a flat, frontend-compatible representation of a filterable field.
+ // Matches the frontend FilterFieldMeta interface in filter-config-dialog.tsx.
+ type FilterFieldMeta struct {
+-	Key           string            `json:"key"`
+-	Label         string            `json:"label"`
+-	FieldType     string            `json:"fieldType"` // string | number | date | boolean | reference | enum
+-	Group         string            `json:"group,omitempty"`
+-	RefEndpoint   string            `json:"refEndpoint,omitempty"`   // API path for reference fields
+-	RefEntityName string            `json:"refEntityName,omitempty"` // referenced entity name, e.g. "Counterparty"
+-	RefFields     []FilterFieldMeta `json:"refFields,omitempty"`     // filterable fields of the referenced entity
+-	ValueScale    int               `json:"valueScale,omitzero"`     // storage multiplier
+-	EnumValues    []EnumValue       `json:"enumValues,omitempty"`
++	AllowedRefTypes []entity.RefOption `json:"allowedRefTypes,omitempty"`
++	Key             string             `json:"key"`
++	Label           string             `json:"label"`
++	FieldType       string             `json:"fieldType"` // string | number | date | boolean | reference | enum
++	Group           string             `json:"group,omitempty"`
++	RefEndpoint     string             `json:"refEndpoint,omitempty"`   // API path for reference fields
++	RefEntityName   string             `json:"refEntityName,omitempty"` // referenced entity name, e.g. "Counterparty"
++	RefFields       []FilterFieldMeta  `json:"refFields,omitempty"`     // filterable fields of the referenced entity
++	ValueScale      int                `json:"valueScale,omitzero"`     // storage multiplier
++	EnumValues      []EnumValue        `json:"enumValues,omitempty"`
+ }
+ 
+ // filterFieldType maps internal FieldType to the simplified frontend filter types.
+@@ -335,13 +338,13 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
+ 
+ 	// Header fields (no group)
+ 	for _, f := range d.Fields {
+-		if f.Type == TypeTypedRef || skipFilterFields[f.Name] || f.WriteOnly {
++		if skipFilterFields[f.Name] || f.WriteOnly {
+ 			continue
+ 		}
+ 		meta := FilterFieldMeta{
+-			Key:        f.Name,
+-			Label:      f.Label,
+-			FieldType:  filterFieldType(f.Type),
++			Key:       f.Name,
++			Label:     f.Label,
++			FieldType: filterFieldType(f.Type), AllowedRefTypes: reg.RefOptions(f.AllowedRefTypes),
+ 			ValueScale: f.ValueScale,
+ 			EnumValues: f.EnumValues,
+ 		}
+@@ -359,13 +362,13 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
+ 	for _, tp := range d.TableParts {
+ 		groupLabel := tp.Label
+ 		for _, col := range tp.Columns {
+-			if col.Type == TypeTypedRef || skipFilterFields[col.Name] || col.WriteOnly || col.Extension != nil {
++			if skipFilterFields[col.Name] || col.WriteOnly || col.Extension != nil {
+ 				continue
+ 			}
+ 			meta := FilterFieldMeta{
+-				Key:        tp.Name + "." + col.Name,
+-				Label:      col.Label,
+-				FieldType:  filterFieldType(col.Type),
++				Key:       tp.Name + "." + col.Name,
++				Label:     col.Label,
++				FieldType: filterFieldType(col.Type), AllowedRefTypes: reg.RefOptions(col.AllowedRefTypes),
+ 				Group:      groupLabel,
+ 				ValueScale: col.ValueScale,
+ 			}
+@@ -407,9 +410,9 @@ func (m *FilterFieldMeta) enrichRefFields(refType string, reg *Registry) {
+ 			continue
+ 		}
+ 		refFields = append(refFields, FilterFieldMeta{
+-			Key:        f.Name,
+-			Label:      f.Label,
+-			FieldType:  filterFieldType(f.Type),
++			Key:       f.Name,
++			Label:     f.Label,
++			FieldType: filterFieldType(f.Type), AllowedRefTypes: reg.RefOptions(f.AllowedRefTypes),
+ 			ValueScale: f.ValueScale,
+ 		})
+ 	}
+@@ -540,3 +543,20 @@ func (r *Registry) GetEntityByRefType(refType string) (string, bool) {
+ 	name, ok := r.refMappings[refType]
+ 	return name, ok
+ }
++
++func (r *Registry) RefOptions(names []string) []entity.RefOption {
++	if r == nil || len(names) == 0 {
++		return nil
++	}
++	out := make([]entity.RefOption, 0, len(names))
++	for _, name := range names {
++		if def, ok := r.Get(name); ok {
++			label := def.Presentation.Singular
++			if label == "" {
++				label = def.Name
++			}
++			out = append(out, entity.RefOption{Name: def.Name, Label: label, Category: string(def.Type), Route: def.RoutePrefix})
++		}
++	}
++	return out
++}
+diff --git a/internal/metadata/typed_filter_test.go b/internal/metadata/typed_filter_test.go
+new file mode 100644
+index 00000000..e422e313
+--- /dev/null
++++ b/internal/metadata/typed_filter_test.go
+@@ -0,0 +1,29 @@
++package metadata
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++)
++
++func TestTypedRefFilterMeta(t *testing.T) {
++	reg := NewRegistry()
++	pair := FieldDef{Name: "target", Type: TypeTypedRef, AllowedRefTypes: []string{"A", "B"}}
++	reg.Register(EntityDef{Name: "A", Type: TypeCatalog, Presentation: Presentation{Singular: "Alpha"}, RoutePrefix: "as", Fields: []FieldDef{pair}})
++	reg.Register(EntityDef{Name: "B", Type: TypeDocument, Presentation: Presentation{Singular: "Beta"}, RoutePrefix: "bs"})
++	reg.RegisterReferenceMapping("a", "A")
++	def := EntityDef{Fields: []FieldDef{pair, {Name: "ownerId", Type: TypeReference, ReferenceType: "a"}}, RefEndpoints: map[string]string{"a": "/a"}, TableParts: []TablePartDef{{Name: "lines", Columns: []FieldDef{pair}}}}
++	fields := def.ToFilterMeta(reg)
++	require.Len(t, fields, 3)
++	require.Equal(t, "A", fields[1].RefEntityName)
++	require.Empty(t, fields[1].RefFields)
++	for j, key := range map[int]string{0: "target", 2: "lines.target"} {
++		m := fields[j]
++		require.Equal(t, key, m.Key)
++		require.Equal(t, "typed_ref", m.FieldType)
++		require.Empty(t, m.RefFields)
++		require.Equal(t, []entity.RefOption{{Name: "A", Label: "Alpha", Route: "as", Category: "catalog"}, {Name: "B", Label: "Beta", Route: "bs", Category: "document"}}, m.AllowedRefTypes)
++	}
++}
+diff --git a/pkg/sdk/reports/schema/schema.go b/pkg/sdk/reports/schema/schema.go
+index da3c7838..59ac3ea8 100644
+--- a/pkg/sdk/reports/schema/schema.go
++++ b/pkg/sdk/reports/schema/schema.go
+@@ -41,4 +41,5 @@ const (
+ 	TypeInteger   = core.TypeInteger
+ 	TypeMoney     = core.TypeMoney
+ 	TypeString    = core.TypeString
++	TypeTypedRef  = core.TypeTypedRef
+ )
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index a8a6b075..dba1abff 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "6.0.0"
++const APIVersion = "6.1.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index d26d2ae5..868f4d07 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -4,16 +4,16 @@ import "testing"
+ 
+ func TestCompatible(t *testing.T) {
+ 	t.Parallel()
+-	if APIVersion != "6.0.0" {
+-		t.Fatalf("APIVersion = %q, want 6.0.0", APIVersion)
++	if APIVersion != "6.1.0" {
++		t.Fatalf("APIVersion = %q, want 6.1.0", APIVersion)
+ 	}
+ 	tests := []struct {
+ 		give string
+ 		want bool
+ 	}{
+-		{"6.0.0", true},
++		{"6.1.0", true},
+ 		{"v6.0.3", true},
+-		{"6.1.0", false},
++		{"6.2.0", false},
+ 		{"5.11.0", false},
+ 		{"7.0.0", false},
+ 		{"5.0", false},

@@ -1,0 +1,150 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "Модель пары и отдельного отбора по виду подходит для 027. Её аналоги — [ТИПЗНАЧЕНИЯ в запросах 1С](https://1c-only.ru/baza-znaniy/tip-v-zaprose-1s-135/), [ERPNext Dynamic Link](https://docs.frappe.io/erpnext/dynamic-link-fields) и [Odoo Many2oneReference](https://www.odoo.com/documentation/15.0/developer/reference/backend/orm.html?highlight=many2one). До реализации нужно устранить противоречия в правах, определить авторизованный источник остатков и контракт Executor, дополнить матрицу тестов. Это первый раунд дизайна, отчёта Sol и покрытия 029 ещё нет. Выводы получены чтением кода, тесты не запускал.",
+  "objections": [
+    {
+      "id": "N1",
+      "severity": "blocker",
+      "category": "security",
+      "topic": "Критерий 4 противоречит семантике отбора",
+      "objection": "Доступный платёж может содержать пару недоступной накладной. Сравнение колонок платежа найдёт его, а сравнение с несуществующим ID — нет. Требование одинаковой выдачи несовместимо с §2 и сохранением пары в §5.",
+      "proposal": "Закрепить право чтения поля источника как основание отбора. Проверить доступный источник с недоступной целью, отсутствие её реквизитов и отдельный отказ при скрытом поле источника. Убрать обещание одинаковых списков.",
+      "evidence": ".agents/consensus/tasks/029-typed-ref-queries/spec.md:33,45,98,142,188; internal/infrastructure/http/v1/auto_dto.go:553-561; internal/infrastructure/storage/postgres/ref_resolver_repo.go:47-64."
+    },
+    {
+      "id": "N2",
+      "severity": "blocker",
+      "category": "architecture",
+      "topic": "Критерий 9 не обеспечен источником остатков",
+      "objection": "RegisterAccumulation добавляет регистр в accumulation, а BuildReadRegistry обходит Registers(). AuthorizeReport получает таблицу из авторизованного определения сущности. Одного BaseTable для отчёта по остаткам недостаточно. Кроме того, ResolveTypedRefs запрещает составное поле у TypeRegister.",
+      "proposal": "Либо добавить платформенную регистрацию авторизованного источника остатков с разрешением, RLS по измерениям и FLS логических полей, либо явно отложить этот механизм и проверять 029 на отдельной разрешённой проекции. Во втором случае убрать обещание готовности отчёта 027. Проверить две организации до SUM.",
+      "evidence": "internal/infrastructure/http/v1/factory_registry.go:190-203; internal/infrastructure/http/v1/read_metadata.go:131-135; internal/metadata/typed_ref.go:26-29; internal/infrastructure/readpolicy/report.go:19-34; internal/infrastructure/storage/postgres/authorized_read.go:44-57; .agents/consensus/tasks/027-open-items/spec.md:156."
+    },
+    {
+      "id": "N3",
+      "severity": "blocker",
+      "category": "architecture",
+      "topic": "Проверка колонок Executor при старте",
+      "objection": "DatasetExecutor предоставляет только BuildQuery с контекстом, параметрами и авторизованными источниками. Регистрация получает непрозрачный исполнитель. Проверить фактическую проекцию произвольного SQL при старте по этому контракту невозможно.",
+      "proposal": "Ввести декларацию выходных колонок для исполнителей с составными полями, проверить её при сборке, а фактическую проекцию — интеграционным тестом. Альтернатива для 029 — отклонять TypeTypedRef у Executor. Изменение обязательного интерфейса потребует пересмотра версии SDK.",
+      "evidence": "internal/infrastructure/readpolicy/query.go:9-11; internal/infrastructure/http/v1/factory_registry.go:267-283; internal/infrastructure/reporting/compiler/compiler.go:267-277; configurations/crypto/content/report_datasets.go:60-106; .agents/consensus/tasks/029-typed-ref-queries/spec.md:95,192."
+    },
+    {
+      "id": "N4",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Порядок сборки и источник AllowedTypes",
+      "objection": "Автоматические репозитории создаются после Compose и ResolveTypedRefs. Проблема в том, что ExtractFilterFieldsOf получает только reflect.Type и колонки, а кэш содержит лишь признак составного поля. Ручные репозитории могут создаваться ещё в Server до Compose. Простое откладывание вызова не передаёт разрешённые имена.",
+      "proposal": "Передавать неизменяемые разрешённые описания из сборки в регистрацию полей шапки и частей. Определить поведение ручных фабрик и репозиториев без регистрации. Критерий 7 должен проверять реальные поля репозитория и повторную сборку с сохранением исходных ключей RefEntities.",
+      "evidence": "internal/bootstrap/server/server.go:163,215,228; internal/configuration/configuration.go:126-127; internal/infrastructure/http/v1/auto_registration.go:140,267,345; internal/infrastructure/storage/postgres/document_repo/parts.go:225-226; internal/infrastructure/storage/postgres/struct_utils.go:72-80; internal/domain/registers/accumulation/schema.go:409-426; configurations/crypto/content/register.go:49-51."
+    },
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "security",
+      "topic": "Разделение полей отбора, сортировки и политики",
+      "objection": "Оба репозитория исключают из orderCols только физические колонки, отсутствующие в filterFields. Регистрация <col>_type вернёт её в сортировку. Механическое удаление суффикса _type при FLS затронет обычные поля вроде basis_type. Отдельно нужно учесть BaseHeaderDocumentService, используемый автоматическими документами.",
+      "proposal": "Разделить разрешение сортировки и отбора. Сопоставлять синтетическое поле с логическим только по объявлению TypedRef, включая оба префикса части. Проверить запреты для List, ListIDs, XLSX и обычного поля с суффиксом _type. Исключить составные поля из серверного разрешения обычных вложенных ссылок.",
+      "evidence": "internal/infrastructure/storage/postgres/catalog_repo/base.go:109-114; internal/infrastructure/storage/postgres/document_repo/base.go:103-108,594-609; internal/core/security/field_masker.go:564-583; internal/domain/header_document_service.go:596-629; internal/infrastructure/http/v1/auto_registration.go:277."
+    },
+    {
+      "id": "N6",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Проверка значения и HTTP 400",
+      "objection": "Resolve пропускает null/not_null до проверки вида и принимает пустые массивы. Утверждение о существующем запрете пустого in неверно. Ошибки Resolve в обоих SQL-путях оборачиваются обычным fmt.Errorf, который HTTP middleware преобразует в 500.",
+      "proposal": "Явно отклонять пустые in/nin, нулевую пару, нулевой UUID и null/not_null для RefTypeValue. Преобразовывать ошибки значения в AppError с details.field. Добавить отрицательные HTTP-тесты шапки, части, отчёта, экспорта и массового действия. Сохранить прежнее поведение остальных видов либо отдельно согласовать его изменение.",
+      "evidence": "internal/domain/filter/resolved.go:48-72; internal/core/entity/typed_ref.go:17-22; internal/infrastructure/storage/postgres/filter/builder.go:118-120,188-190; internal/infrastructure/http/v1/middleware/error.go:55-68; .agents/consensus/tasks/029-typed-ref-queries/spec.md:57,185."
+    },
+    {
+      "id": "N7",
+      "severity": "major",
+      "category": "domain",
+      "topic": "Пустота и отрицание в табличной части",
+      "objection": "Для части not_null сейчас означает NOT EXISTS строки с NULL. Документ без строк проходит, а документ со смешанными строками не проходит. Это отличается от возможного ожидания «есть заполненная строка». Критерий 3 проверяет только eq и neq по строке.",
+      "proposal": "Явно закрепить кванторы для всех операторов части. Сохранить существующую семантику отрицания, если это осознанное решение. Проверить документ без строк, только пустые, смешанные, совпадающие и несовпадающие строки, включая nin по парам и виду.",
+      "evidence": "internal/infrastructure/storage/postgres/filter/builder.go:181-224; docs/systems/filtering.md:28-31; .agents/consensus/tasks/029-typed-ref-queries/spec.md:55,187."
+    },
+    {
+      "id": "N8",
+      "severity": "major",
+      "category": "security",
+      "topic": "Массовое действие и видимость исходных документов",
+      "objection": "List применяет CEL чтения после выборки, ListIDs возвращает SQL-идентификаторы напрямую. Маршрут массового действия проверяет права изменения. Гипотеза — отбор по паре может раскрыть ID или количество скрытых документов через результаты массовой обработки, даже если последующая операция отклонена.",
+      "proposal": "Проверить пользователем с разрешённым действием и запрещённым чтением отдельных документов. Гарантировать одинаковую видимость кандидатов списка и массового действия до формирования результатов и SSE. Если это отдельный существующий дефект, зарегистрировать его явно.",
+      "evidence": "internal/domain/header_document_service.go:610-629; internal/domain/document_service.go:721-742; internal/infrastructure/http/v1/route_helpers.go:307-310,323-340; internal/infrastructure/http/v1/handlers/document.go:770,809-825,862-866."
+    },
+    {
+      "id": "N9",
+      "severity": "major",
+      "category": "security",
+      "topic": "Авторизация синтетических полей отчёта и проекция",
+      "objection": "RequireFields проверяет переданное имя буквально. Access на физических <col>_type и <col>_id способен обойти исключение логического <col>. Resolver ищет Name, дерево публикует OutputName, а сканер помещает в результат все SQL-колонки. Не определены коллизии Alias, служебных колонок и …Display.",
+      "proposal": "Разрешать пару и вид через одно поле с Access на логическое имя. Ограничить _type контекстом AdvancedFilters. Проверять коллизии при регистрации, корректно поддержать Alias и удалять служебные колонки при сборке результата. Отклонять неполную пару и запрещённый тип из результата SQL. Проверить отказ для скрытого поля во всех путях запроса.",
+      "evidence": "internal/application/readaccess/sql.go:12-29; internal/domain/reports/schema/types.go:212-218,253-258; internal/infrastructure/reporting/compiler/resolver.go:104-127; internal/infrastructure/reporting/compiler/compiler.go:215-243,412-429; internal/infrastructure/reporting/compiler/validation.go:59-73."
+    },
+    {
+      "id": "N10",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Группировка и сортировка отчётов",
+      "objection": "Клиент группирует через String(item[key]), что объединит объекты в [object Object]. Сервер использует строку одновременно как ключ и подпись. Группировка по представлению также объединит разные пары с одинаковой подписью. Sortable не проверяется в пути OrderBy и отдельном sortBy для /grouped, а ExportGroupBy сам порождает ORDER BY.",
+      "proposal": "Разделить ключ пары и отображаемую подпись в Go и TypeScript. Разрешить техническое упорядочивание по двум колонкам для экспорта, отклонять пользовательскую сортировку и DefaultSort. Проверить одинаковые подписи, две недоступные цели одного вида, пустую группу, итоги, клиентскую и серверную группировку, XLSX и CSV.",
+      "evidence": "frontend/lib/report-grouping.ts:81-88,112-121; internal/domain/reports/tabular/grouping.go:141-155; internal/infrastructure/reporting/compiler/compiler.go:305-340; internal/infrastructure/http/v1/handlers/dataset_handler.go:144-177; internal/domain/reports/tabular/money.go:120-138; internal/infrastructure/reporting/export/export.go:23,101,173."
+    },
+    {
+      "id": "N11",
+      "severity": "major",
+      "category": "architecture",
+      "topic": "Фоновый отчёт и контекст RefResolver",
+      "objection": "RefResolverRepo требует readaccess.Service в context. HTTP его устанавливает, PrincipalLoader фонового отчёта собирает только пользователя и политики. Compiler.Execute сейчас не открывает ReadSnapshot. Гипотеза — прямое добавление ResolveRefs в Execute сломает отчёт по расписанию с непустыми парами.",
+      "proposal": "Подключить авторизованный reader компилятора в общем пути HTTP и worker, явно определить границу снимка. После закрытия rows разрешать пары под текущим исполнителем. Проверить сохранённый вариант с AdvancedFilters через GenerateAndStore, изменение прав исполнителя и содержимое XLSX. Добавить пакет автоматизации в integration.",
+      "evidence": "internal/infrastructure/storage/postgres/ref_resolver_repo.go:38-41; internal/infrastructure/http/v1/router.go:207; internal/application/readaccess/principal.go:94-98; internal/infrastructure/automation/reporting/generator.go:92,122,140,232-242; internal/infrastructure/reporting/compiler/compiler.go:394-401; .agents/consensus/tasks/029-typed-ref-queries/integration:1."
+    },
+    {
+      "id": "N12",
+      "severity": "major",
+      "category": "performance",
+      "topic": "Размер пакета разрешения ссылок",
+      "objection": "Экспорт допускает 100000 строк. AuthorizedRead строит IN с параметром на каждый уникальный ID. Гипотеза — при более чем 65535 разных целях одного вида будет превышен предел PostgreSQL. Обещание одного запроса на вид также не учитывает PreviewData и ReadMoney.",
+      "proposal": "Дедуплицировать пары по всем полям результата, использовать ограниченные пакеты либо массив UUID с ANY. Для отчёта возвращать минимальное представление. Проверить большой экспорт и число запросов независимо от числа строк.",
+      "evidence": "internal/infrastructure/reporting/compiler/compiler.go:51-55; internal/application/readaccess/service.go:124-135; internal/infrastructure/storage/postgres/authorized_read.go:97-99; internal/infrastructure/storage/postgres/ref_resolver_repo.go:62-70; [ограничения PostgreSQL](https://www.postgresql.org/docs/current/limits.html); [Инфостарт о стоимости составных ссылок](https://infostart.ru/1c/articles/184361/)."
+    },
+    {
+      "id": "N13",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Контракты фронтенда и восстановление отбора",
+      "objection": "FilterValueSchema не принимает пару. Этой схемой проверяются представления, настройки и __advancedState вариантов. ReportMetadataSchema исключает typed_ref и теряет allowedRefTypes. Виджет фактически находится в FilterValueControl, а отбор из ячейки отбрасывает объекты. URL списка сейчас читается для around, URL отчёта хранит только параметры f.*.",
+      "proposal": "Расширить Go-контракты дерева и колонок, генерацию TS/Zod, схемы состояния и общий FilterValueControl. Передавать категорию цели для маршрута документа или справочника. Определить формат URL и восстановление синтетического ключа. Проверить Alt+F, сохранение и повторное открытие списка и варианта, смену вида, очистку и скрытую цель без сохранения её представления.",
+      "evidence": "internal/domain/reports/contract/types.go:35-54,74-89; frontend/lib/schemas/filters.ts:4-11; frontend/lib/schemas/report-metadata.ts:8-21; frontend/lib/schemas/report-variants.ts:6-9,30-34; frontend/components/shared/filter-value-control.tsx:304-330; frontend/lib/list-column-filter.ts:137-141; frontend/hooks/useEntityListPage.ts:166-170; frontend/hooks/useReportPage.ts:347-363,431-443,645-646."
+    },
+    {
+      "id": "N14",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Реализуемость фикстур и полнота критериев 3, 5, 9, 13",
+      "objection": "Фикстура 028 монтирует только документ без ExportList и BatchActionByFilter. У справочника нет части. Измерения остатков обязательны, поэтому проверка null на остатках не доказывает чтение пустой пары. В рабочей конфигурации потребителя 029 пока нет.",
+      "proposal": "Расширить newPairFixture маршрутами справочника, экспорта, массовых действий и представлений. Части проверять только для документов. Для положительного null использовать nullable-проекцию шапки, для остатков проверить пустой результат. В compiler_test создать собственную фикстуру с реальными политиками. Playwright запускать с подменой API по образцу 028 и проверять отправленные фильтры.",
+      "evidence": "internal/infrastructure/http/v1/typed_ref_integration_test.go:40-73,103-141; internal/infrastructure/storage/postgres/migration/accumulation_ddl.go:46-55; internal/infrastructure/reporting/compiler/security_fixture_test.go:45-70; frontend/tests/typed-ref-field.spec.ts:15,85; .agents/consensus/tasks/029-typed-ref-queries/spec.md:187-197."
+    },
+    {
+      "id": "N15",
+      "severity": "major",
+      "category": "domain",
+      "topic": "Граница применимости для открытых позиций 027",
+      "objection": "В 027 предусмотрены долг без документа и аванс без заказа. Составное измерение 028 запрещает пустую пару. Отборы 029 эту несовместимость не устраняют.",
+      "proposal": "Зафиксировать перед возобновлением 027 способ представления позиций без документа. Сохранить обязательность измерения 028 и выделить такие позиции отдельно либо спроектировать полноценный платформенный механизм пустого измерения с правилами уникальности, блокировок и итогов. Не использовать фиктивный UUID.",
+      "evidence": ".agents/consensus/tasks/027-open-items/spec.md:19-22,30-34; internal/domain/registers/accumulation/register.go:134-138; internal/infrastructure/storage/postgres/migration/accumulation_ddl.go:48-55."
+    },
+    {
+      "id": "N16",
+      "severity": "minor",
+      "category": "architecture",
+      "topic": "Используемость публичного SDK",
+      "objection": "Фасад filter публикует Resolve с параметром внутреннего FieldSpec, но не публикует сам FieldSpec. Одних констант TypedRefValue и RefTypeValue недостаточно для ручного объявления разрешённых типов конфигурацией.",
+      "proposal": "Если ручное объявление входит в публичный контракт, добавить алиасы FieldSpec и ValueKind и тест использования только через SDK. Иначе оставить получение доверенного описания через платформенную фабрику и не публиковать лишние константы. Сохранить существующий вызов портала с явным белым списком.",
+      "evidence": "pkg/sdk/filter/filter.go:7-25; pkg/sdk/postgres/postgres.go:102-106; configurations/crypto/infrastructure/storage/postgres/portal_repo/portal_withdrawal_list.go:110-122; docs/sdk/README.md:68-76."
+    }
+  ]
+}

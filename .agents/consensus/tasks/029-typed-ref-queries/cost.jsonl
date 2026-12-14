@@ -1,0 +1,3 @@
+{"ts": "2026-12-14T11:32:55+00:00", "agent": "astra", "call": "astra-design-1", "status": "ok", "seconds": 334, "input_tokens": 4723136, "cached_input_tokens": 4520832, "cache_write_input_tokens": 0, "output_tokens": 11358, "reasoning_output_tokens": 572}
+{"ts": "2026-12-14T11:41:11+00:00", "agent": "astra", "call": "astra-design-2", "status": "ok", "seconds": 288, "input_tokens": 6725196, "cached_input_tokens": 6265694, "cache_write_input_tokens": 0, "output_tokens": 18745, "reasoning_output_tokens": 965}
+{"ts": "2026-12-14T12:12:59+00:00", "agent": "sol", "call": "r1", "status": "ok", "seconds": 1821, "input_tokens": 21225012, "cached_input_tokens": 20871918, "cache_write_input_tokens": 0, "output_tokens": 61551, "reasoning_output_tokens": 3091}
