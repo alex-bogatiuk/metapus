@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/cursor"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/extension_repo"
 	pgfilter "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/filter"
@@ -102,7 +102,7 @@ func NewBaseDocumentRepo[T any](
 
 	filterFields := postgres.ExtractFilterFields[T](selectCols...)
 	for _, col := range selectCols {
-		if _, ok := filterFields[col]; !ok {
+		if spec, ok := filterFields[col]; !ok || spec.IsReferencePair() {
 			delete(validCols, col)
 			delete(orderCols, col)
 		}
@@ -152,9 +152,7 @@ func (r *BaseDocumentRepo[T]) RegisterTablePart(partName, childTable, foreignKey
 		panic(fmt.Sprintf("document %q: %v", r.tableName, err))
 	}
 	r.tableParts[partName] = filter.TablePartInfo{
-		TableName:  childTable,
-		ForeignKey: foreignKey,
-		Fields:     fields,
+		TableName: childTable, ForeignKey: foreignKey, Fields: postgres.PartFilterFields[T](partName, fields),
 	}
 }
 
@@ -614,7 +612,7 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 					continue
 				}
 
-				return nil, fmt.Errorf("invalid dot-notation field: %s", item.Field)
+				return nil, apperror.NewValidation("invalid related filter field").WithDetail("field", item.Field)
 			} else if r.extensions.Has(item.Field) {
 				cond, err := r.extensions.FilterCondition(item)
 				if err != nil {
@@ -642,7 +640,7 @@ func (r *BaseDocumentRepo[T]) List(ctx context.Context, f domain.ListFilter) (do
 	var result domain.CursorListResult[T]
 
 	// Parse sort spec (documents default to date DESC)
-	spec, err := keyset.ParseOrderBy(f.OrderBy, "date", "DESC", r.orderCols)
+	spec, err := r.parseOrder(f.OrderBy)
 	if err != nil {
 		return result, err
 	}
@@ -920,6 +918,9 @@ func reverseSlice[T any](s []T) {
 // SELECT id only — no JOINs, no full rows. Used for filter-based batch operations.
 // maxIDs is a safety limit: if more rows match, returns apperror.
 func (r *BaseDocumentRepo[T]) ListIDs(ctx context.Context, f domain.ListFilter, maxIDs int) ([]id.ID, error) {
+	if _, err := r.parseOrder(f.OrderBy); err != nil {
+		return nil, err
+	}
 	conditions, err := r.buildWhereConditions(ctx, f)
 	if err != nil {
 		return nil, err
@@ -966,4 +967,8 @@ func (r *BaseDocumentRepo[T]) ListIDs(ctx context.Context, f domain.ListFilter, 
 	}
 
 	return ids, nil
+}
+
+func (r *BaseDocumentRepo[T]) parseOrder(order string) (keyset.SortSpec, error) {
+	return keyset.ParseOrderBy(order, "date", "DESC", r.orderCols)
 }

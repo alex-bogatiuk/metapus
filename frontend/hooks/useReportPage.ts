@@ -95,6 +95,7 @@ function mapFieldType(type?: string): ReportColumnDef["type"] {
         case "money": return "money"
         case "date": case "datetime": return "date"
         case "boolean": return "boolean"
+        case "typed_ref": return "typed_ref"
         case "ref": return "reference"
         default: return "string"
     }
@@ -336,6 +337,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                     align: (node?.type === "quantity" || node?.type === "money" || node?.type === "number") ? "right" : undefined,
                     refIdKey: refIdKey,
                     refRoute: refRoute,
+                    allowedRefTypes: node?.allowedRefTypes,
                 })
             }
         }
@@ -499,7 +501,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                 orderBy: sortColumn ? sortColumn.replace(/__/g, ".") : undefined,
                 orderDir: sortDirection,
                 filters: filterValues,
-                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta),
+                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta, undefined, true),
                 limit: MAX_INTERACTIVE_ROWS + 1,
             })
             const result = reportResultSchema.parse(await apiFetch<JsonObject>(
@@ -643,7 +645,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                 sortColumn,
                 sortDirection,
                 filters: { ...filterValues, __advancedState: advancedFilterValues },
-                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta),
+                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta, undefined, true),
             }
 
             const newVariant = await api.reports.variants.create({
@@ -706,7 +708,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                 sortColumn,
                 sortDirection,
                 filters: { ...filterValues, __advancedState: advancedFilterValues },
-                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta),
+                advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta, undefined, true),
             }
 
             await api.reports.variants.update(id, {

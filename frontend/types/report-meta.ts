@@ -43,6 +43,7 @@ export interface FieldTreeNode {
   sortable?: boolean
   /** Route prefix for navigation (only for type="ref") */
   refRoute?: string
+  allowedRefTypes?: import("@/types/generated/http-contracts").EntityRefOption[]
   /** Allowed options for type="enum" fields (dropdown values) */
   enumValues?: { value: string; label: string }[]
 }
@@ -64,7 +65,7 @@ export interface ReportColumnDef {
   money?: MoneySources
   key: string
   label: string
-  type: "string" | "quantity" | "money" | "date" | "reference" | "boolean"
+  type: "string" | "quantity" | "money" | "date" | "typed_ref" | "reference" | "boolean"
   align?: "left" | "center" | "right"
   sortable?: boolean
   defaultHidden?: boolean
@@ -73,6 +74,7 @@ export interface ReportColumnDef {
   refIdKey?: string
   /** For reference columns: entity route prefix for navigation (e.g. "counterparties") */
   refRoute?: string
+  allowedRefTypes?: import("@/types/generated/http-contracts").EntityRefOption[]
 }
 
 export interface ReportGroupByDef {

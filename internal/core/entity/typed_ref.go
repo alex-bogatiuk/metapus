@@ -33,6 +33,7 @@ func (r TypedRef) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(refJSON(r))
 }
+
 func (r *TypedRef) UnmarshalJSON(data []byte) error {
 	var value refJSON
 	if err := json.Unmarshal(data, &value); err != nil {
@@ -47,4 +48,12 @@ func (r *TypedRef) UnmarshalJSON(data []byte) error {
 	}
 	*r = ref
 	return nil
+}
+
+// RefOption describes a permitted target in a filter or report.
+type RefOption struct {
+	Name     string `json:"name"`
+	Label    string `json:"label"`
+	Category string `json:"category"`
+	Route    string `json:"route"`
 }

@@ -115,6 +115,7 @@ const ENUM_OPERATORS: OperatorOption[] = [
 /** Get available operators for a field type. */
 export function getOperatorsForType(fieldType: FieldType): OperatorOption[] {
     switch (fieldType) {
+        case "typed_ref":
         case "reference": return REF_OPERATORS
         case "string": return STRING_OPERATORS
         case "number": return NUMBER_OPERATORS
@@ -129,6 +130,7 @@ export function getOperatorsForType(fieldType: FieldType): OperatorOption[] {
 /** Get the default operator for a field type. */
 export function getDefaultOperator(fieldType: FieldType): ComparisonOperator {
     switch (fieldType) {
+        case "typed_ref":
         case "reference": return "eq"
         case "string": return "contains"
         case "number": return "eq"
@@ -204,18 +206,19 @@ export function valueAfterOperatorChange(
 export function buildFilterItems(
     values: FilterValues,
     _fieldsMeta: FilterFieldMeta[],
-    periodField?: string
+    periodField?: string,
+    report = false,
 ): AdvancedFilterItem[] {
     const items: AdvancedFilterItem[] = []
 
-    for (const [key, entry] of Object.entries(values)) {
+    for (const [key, entry] of Object.entries(restoreTypedFilters(values, _fieldsMeta))) {
         if (!entry) continue
         const { operator, value } = entry
 
         // Map the reserved period key to the actual DB column
         const dbField = key === PERIOD_FILTER_KEY
             ? (periodField ?? "date")
-            : camelToSnake(key)
+            : report ? key : camelToSnake(key)
 
         // Look up the field type from metadata
         let fieldType: string | undefined
@@ -236,14 +239,20 @@ export function buildFilterItems(
 
         // Nullary operators — no value required
         if (isNullaryOperator(operator)) {
-            items.push({ field: dbField, fieldType, operator })
+            items.push(fieldType === "typed_ref" ? { field: dbField, operator } : { field: dbField, fieldType, operator })
             continue
         }
 
         // Skip empty values
         if (value === undefined || value === null || value === "") continue
 
-        // Between operator — value is { from?, to? }, emit two items (gte + lte)
+        if (fieldType === "typed_ref") {
+            if (Array.isArray(value) && !value.length) continue
+            const byType = typeof value === "string" || (Array.isArray(value) && typeof value[0] === "string")
+            items.push({ field: byType ? dbField + "_type" : dbField, operator, value })
+            continue
+        }
+
         if (isBetweenOperator(operator)) {
             const range = value as { from?: string | number; to?: string | number }
             if (range.from !== undefined && range.from !== null && range.from !== "") {
@@ -311,3 +320,27 @@ export function buildFilterItems(
     return items
 }
 
+
+// The picker stores a type name or a pair under the same logical field.
+export function restoreTypedFilters(values: FilterValues, fields: FilterFieldMeta[]): FilterValues {
+    let next = values
+    for (const field of fields) {
+        if (field.fieldType !== "typed_ref" || next[field.key]) continue
+        const synthetic = [field.key, camelToSnake(field.key)]
+            .map(key => key + "_type")
+            .find(key => next[key] && !fields.some(other => other.key === key))
+        if (!synthetic) continue
+        if (next === values) next = { ...values }
+        next[field.key] = next[synthetic]
+        delete next[synthetic]
+    }
+    return next
+}
+
+export function typedFilterLabel(label: string, presentation?: string) {
+    return presentation || "объект типа «" + label + "»"
+}
+
+export function selectTypedFilter(refType: string, refId?: string) {
+    return refId ? { refType, refId } : refType
+}

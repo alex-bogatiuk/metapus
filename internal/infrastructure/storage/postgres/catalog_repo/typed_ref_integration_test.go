@@ -3,9 +3,9 @@
 package catalog_repo_test
 
 import (
-	"github.com/jackc/pgx/v5/pgconn"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -59,9 +59,9 @@ func TestTypedRefRoundTrip(t *testing.T) {
 	for _, column := range []string{"a", "a_type", "a_id"} {
 		_, err = repo.List(ctx, domain.ListFilter{OrderBy: column})
 		require.Equal(t, 400, apperror.GetHTTPStatus(err))
-		_, err = repo.List(ctx, domain.ListFilter{AdvancedFilters: []filter.Item{{Field: column, Operator: "eq", Value: "x"}}})
-		require.Equal(t, 400, apperror.GetHTTPStatus(err))
 	}
+	_, err = repo.List(ctx, domain.ListFilter{AdvancedFilters: []filter.Item{{Field: "a_id", Operator: "eq", Value: "x"}}})
+	require.Equal(t, 400, apperror.GetHTTPStatus(err))
 	_, err = tenant.Pool.Exec(ctx, `UPDATE cat_pairs SET a_type='Bad' WHERE id=$1`, empty.ID)
 	var violation *pgconn.PgError
 	require.ErrorAs(t, err, &violation)

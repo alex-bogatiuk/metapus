@@ -110,6 +110,7 @@ export function extractFilterValue(
     field: FilterFieldMeta,
 ): FilterValue {
     switch (field.fieldType) {
+        case "typed_ref": return extractScalar(item, columnKey, field.key)
         case "reference":
             return extractReferenceValue(item, columnKey, field)
         case "boolean": {

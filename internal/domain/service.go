@@ -434,7 +434,7 @@ func (s *CatalogService[T]) completeMutation(ctx context.Context, ent T, phase, 
 // than the requested limit. Clients should rely on HasMore/HasPrev for navigation.
 func (s *CatalogService[T]) List(ctx context.Context, filter ListFilter) (CursorListResult[T], error) {
 	if readPolicy := security.GetFieldPolicy(ctx, s.entityName, "read"); readPolicy != nil {
-		fields := filterFieldNames(filter)
+		fields := filterFieldNames[T](filter)
 		if s.ownerKey != "" {
 			for i, name := range fields {
 				if name == "ownerId" {

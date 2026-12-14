@@ -161,7 +161,7 @@ func (h *BaseHandler) ParseListFilter(c *gin.Context, defaultOrderBy string) (do
 			return filter, apperror.NewValidation("invalid filter format (json expected)").WithCause(err)
 		}
 		if err := domainFilter.ValidateItems(advFilters); err != nil {
-			return filter, apperror.NewValidation("invalid filter").WithCause(err)
+			return filter, err
 		}
 		filter.AdvancedFilters = advFilters
 	}

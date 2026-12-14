@@ -119,7 +119,7 @@ func (g *ReportGenerator) GenerateAndStore(
 	// A delivered report holds every row or is not sent: a file with the
 	// first rows only would pass for the whole period.
 	req.Limit = compiler.MaxExportReportLimit
-	result, err := g.compiler.Execute(ctx, req)
+	result, err := g.compiler.Execute(g.compiler.WithReader(ctx), req)
 	if err != nil {
 		return nil, fmt.Errorf("execute report %q: %w", config.DatasetKey, err)
 	}
@@ -219,7 +219,7 @@ func (g *ReportGenerator) buildQueryRequest(
 	period automation.ResolvedPeriod,
 ) (compiler.QueryRequest, string, error) {
 	req := compiler.QueryRequest{
-		Dataset: config.DatasetKey,
+		Dataset: config.DatasetKey, Export: true,
 	}
 	var variantName string
 
@@ -230,7 +230,6 @@ func (g *ReportGenerator) buildQueryRequest(
 		}
 		variantName = variant.Name
 		req.Select = variant.Config.SelectedFields
-		req.GroupBy = variant.Config.GroupBy
 		req.ExportColumns = variant.Config.VisibleColumns
 		req.ExportGroupBy = variant.Config.GroupBy
 		if variant.Config.SortColumn != nil {

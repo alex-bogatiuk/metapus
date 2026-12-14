@@ -1,5 +1,5 @@
 import { fieldSummaryExtractor } from "@/lib/selection-summary"
-import { amountUnitPairs } from "@/lib/form-layout"
+import { amountUnitPairs, displayValue } from "@/lib/form-layout"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 /**
  * metadata-columns.ts — shared utility for auto-generating table columns
@@ -208,6 +208,11 @@ function columnFromField(field: MetadataField, entityName: string, unit?: Metada
         sortable: !isRef,
         enumEntity: field.type === "enum" ? entityName : undefined,
         filterKey: field.name,
+        ...(field.type === "typed_ref" && {
+            render: (item: JsonObject) => item[key]
+                ? formatCellValue(item[key], "reference")
+                : displayValue({ name: field.name, type: "typed_ref" }, item[field.name]),
+        }),
     }
 }
 

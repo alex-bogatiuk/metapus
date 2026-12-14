@@ -2,11 +2,13 @@ package postgres
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 )
 
@@ -21,6 +23,7 @@ func ExtractFilterFields[T any](columns ...string) map[string]filter.FieldSpec {
 // such as the line type of a table part.
 func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]filter.FieldSpec {
 	refs := getOrCreateFlatMetadata(model).refs
+	owner := model
 	fields := make(map[string]filter.FieldSpec)
 	var inspect func(reflect.Type)
 	inspect = func(model reflect.Type) {
@@ -40,6 +43,8 @@ func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]fil
 				continue
 			}
 			if refs[column] {
+				fields[column] = referenceSpec(owner, column, filter.TypedRefValue)
+				fields[column+"_type"] = referenceSpec(owner, column, filter.RefTypeValue)
 				continue
 			}
 			fieldType := field.Type
@@ -64,7 +69,17 @@ func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]fil
 	}
 	selected := make(map[string]filter.FieldSpec, len(columns))
 	for _, column := range columns {
-		if refs[column] || refs[strings.TrimSuffix(column, "_type")] || refs[strings.TrimSuffix(column, "_id")] {
+		base := column
+		if !refs[base] {
+			if name, ok := strings.CutSuffix(column, "_id"); ok {
+				base = name
+			} else {
+				base = strings.TrimSuffix(column, "_type")
+			}
+		}
+		if refs[base] {
+			selected[base] = fields[base]
+			selected[base+"_type"] = fields[base+"_type"]
 			continue
 		}
 		spec, ok := fields[column]
@@ -74,4 +89,23 @@ func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]fil
 		selected[column] = spec
 	}
 	return selected
+}
+
+func referenceSpec(owner reflect.Type, path string, kind filter.ValueKind) filter.FieldSpec {
+	return filter.FieldSpec{Kind: kind, LookupTypes: func() []string { return domain.TypedFilterTypes(owner, path) }}
+}
+
+func PartFilterFields[T any](part string, fields map[string]filter.FieldSpec) map[string]filter.FieldSpec {
+	out := maps.Clone(fields)
+	for col, spec := range fields {
+		if spec.IsReferencePair() {
+			outKey := col
+			if spec.Kind == filter.RefTypeValue {
+				col = strings.TrimSuffix(col, "_type")
+			}
+
+			out[outKey] = referenceSpec(reflect.TypeFor[T](), part+"."+col, spec.Kind)
+		}
+	}
+	return out
 }

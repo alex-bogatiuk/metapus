@@ -1,3 +1,4 @@
+import { pairSchema } from "@/lib/schemas/filters"
 import type { JsonObject } from "@/lib/json-value"
 /**
  * report-grouping.ts — Pure functions for frontend grouping & totals.
@@ -85,7 +86,7 @@ function buildGroupLevel(
         rows.push({
             kind: "group",
             depth,
-            label: String(label),
+            label: reportReferenceLabel(groupItems[0], key) ?? String(label),
             count: groupItems.length,
             totals: subtotals,
         })
@@ -115,7 +116,8 @@ function groupBy(
 ): Map<string, JsonObject[]> {
     const map = new Map<string, JsonObject[]>()
     for (const item of items) {
-        const val = String(item[key] ?? "—")
+        const pair = pairSchema.safeParse(item[key]).data
+        const val = pair ? pair.refType + ":" + pair.refId : String(item[key] ?? "—")
         let group = map.get(val)
         if (!group) {
             group = []
@@ -199,4 +201,10 @@ export function sortItems(
         }
         return direction === "desc" ? -cmp : cmp
     })
+}
+
+export function reportReferenceLabel(item: JsonObject, key: string) {
+    if (!pairSchema.safeParse(item[key]).success) return
+    const display = item[key + "Display"]
+    if (typeof display === "object" && display && "name" in display && typeof display.name === "string") return display.name
 }

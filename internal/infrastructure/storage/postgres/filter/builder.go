@@ -8,6 +8,7 @@ import (
 	"github.com/Masterminds/squirrel"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 )
 
@@ -55,6 +56,9 @@ func escapeLikePattern(s string) string {
 //   - "j1.name"                     (joined reference attribute)
 //   - "DATE(base.date)"             (date-wrapped)
 func BuildSingleCondition(item filter.ResolvedItem, sqlExpr string) (squirrel.Sqlizer, error) {
+	if item.Kind() == filter.TypedRefValue || item.Kind() == filter.RefTypeValue {
+		return referenceCondition(item, sqlExpr), nil
+	}
 	val := item.Value()
 	if item.Kind() == filter.DateValue {
 		sqlExpr = "DATE(" + sqlExpr + ")"
@@ -117,7 +121,7 @@ func BuildConditions(items []filter.Item, fields map[string]filter.FieldSpec, ta
 		}
 		resolved, err := filter.Resolve(item, spec)
 		if err != nil {
-			return nil, fmt.Errorf("filter %s: %w", item.Field, err)
+			return nil, err
 		}
 		if resolved.Operator() == filter.InHierarchy || resolved.Operator() == filter.NotInHierarchy {
 			conditions = append(conditions, buildHierarchyCondition(resolved, tableName))
@@ -169,6 +173,9 @@ func BuildTablePartCondition(item filter.Item, parentTable string, tp filter.Tab
 
 // BuildReferenceFieldCondition filters a parent by a registered reference column.
 func BuildReferenceFieldCondition(item filter.Item, parentTable string, ref filter.ReferenceFieldInfo, column string) (squirrel.Sqlizer, error) {
+	if ref.Fields[column].IsReferencePair() {
+		return nil, apperror.NewValidation("invalid related filter column").WithDetail("field", item.Field)
+	}
 	return buildRelatedCondition(item, ref.Fields, ref.TableName, column,
 		ref.TableName+".id = "+parentTable+"."+ref.ForeignKey, false)
 }
@@ -187,7 +194,7 @@ func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec,
 	}
 	resolved, err := filter.Resolve(item, spec)
 	if err != nil {
-		return nil, fmt.Errorf("filter %s: %w", item.Field, err)
+		return nil, err
 	}
 	negate := true
 	op := resolved.Operator()
@@ -222,4 +229,47 @@ func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec,
 		return squirrel.Expr("NOT EXISTS (?)", query), nil
 	}
 	return squirrel.Expr("EXISTS (?)", query), nil
+}
+
+func referenceCondition(item filter.ResolvedItem, col string) squirrel.Sqlizer {
+	op := item.Operator()
+	list := op == filter.InList || op == filter.NotInList
+	nullable := col
+	var positive squirrel.Sqlizer
+	if item.Kind() == filter.RefTypeValue {
+		if list {
+			values := item.Value().([]any)
+			names := make([]string, len(values))
+			for j, v := range values {
+				names[j] = v.(string)
+			}
+			positive = squirrel.Expr(col+" = ANY(?)", names)
+		} else {
+			positive = squirrel.Expr(col+" = ?", item.Value())
+		}
+	} else {
+		nullable = col + "_id"
+		pair := "(" + col + "_type, " + nullable + ")"
+		switch op {
+		case filter.IsNull:
+			return squirrel.Eq{nullable: nil}
+		case filter.IsNotNull:
+			return squirrel.NotEq{nullable: nil}
+		case filter.InList, filter.NotInList:
+			values := item.Value().([]any)
+			args := make([]any, 0, len(values)*2)
+			for _, v := range values {
+				ref := v.(entity.TypedRef)
+				args = append(args, ref.Type, ref.ID)
+			}
+			positive = squirrel.Expr(pair+" IN ((?, ?)"+strings.Repeat(", (?, ?)", len(values)-1)+")", args...)
+		default:
+			ref := item.Value().(entity.TypedRef)
+			positive = squirrel.Expr(pair+" = (?, ?)", ref.Type, ref.ID)
+		}
+	}
+	if op == filter.NotEqual || op == filter.NotInList {
+		return squirrel.Expr("(NOT (?) OR "+nullable+" IS NULL)", positive)
+	}
+	return positive
 }

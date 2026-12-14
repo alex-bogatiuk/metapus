@@ -1,8 +1,9 @@
 package filter
 
 import (
-	"fmt"
 	"strings"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 )
 
 // ExtractSearchQuery removes the __search pseudo-item from a filter slice,
@@ -43,19 +44,19 @@ func BuildOrderCols(selectCols []string, extra ...string) map[string]struct{} {
 // ValidateItems checks that all filter items have valid structure
 // before they are processed. Fails fast on first error.
 func ValidateItems(items []Item) error {
-	for i, item := range items {
+	for _, item := range items {
 		if item.Field == "" {
-			return fmt.Errorf("filter[%d]: field is empty", i)
+			return invalidValue(item.Field)
 		}
 		if !isValidOperator(item.Operator) {
-			return fmt.Errorf("filter[%d]: unknown operator %q", i, item.Operator)
+			return invalidValue(item.Field)
 		}
 		// Operators that don't require a value
 		if item.Operator == IsNull || item.Operator == IsNotNull {
 			continue
 		}
 		if item.Value == nil {
-			return fmt.Errorf("filter[%d]: value is required for operator %q", i, item.Operator)
+			return invalidValue(item.Field)
 		}
 	}
 	return nil
@@ -71,4 +72,8 @@ func isValidOperator(op ComparisonType) bool {
 	default:
 		return false
 	}
+}
+
+func invalidValue(field string) error {
+	return apperror.NewValidation("invalid filter").WithDetail("field", field)
 }

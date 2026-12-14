@@ -49,6 +49,7 @@ type pairDoc struct {
 	OrdinaryID *id.ID          `db:"ordinary_id" json:"ordinaryId" meta:"ref:pair_cat"`
 	Target     entity.TypedRef `db:"target" json:"target" meta:"refs:pair_doc|pair_cat"`
 	Other      entity.TypedRef `db:"other" json:"other" meta:"refs:pair_doc"`
+	More       []pairLine      `db:"-" json:"moreLines"`
 	Lines      []pairLine      `db:"-" json:"lines"`
 	register   *accumulation.Register[pairEntry]
 	move       entity.TypedRef
@@ -59,11 +60,13 @@ type pairCat struct {
 }
 
 func (pairCat) EntityDefinition() entity.Definition {
-	return entity.Definition{Kind: entity.CatalogKind, Key: "pair_cat", Name: "PairCat", Table: "cat_pair", Route: "pair-cats"}
+	return entity.Definition{Kind: entity.CatalogKind, Key: "pair_cat", Name: "PairCat", Table: "cat_pair", Route: "pair-cats", RLSDimensions: map[string]string{"organization": "parent_id"}}
 }
+
 func (pairDoc) EntityDefinition() entity.Definition {
-	return entity.Definition{Kind: entity.DocumentKind, Key: "pair_doc", Name: "PairDoc", Table: "doc_pair", Route: "pair-docs", Parts: []entity.Part{{Key: "lines", Field: "lines"}}}
+	return entity.Definition{Kind: entity.DocumentKind, Key: "pair_doc", Name: "PairDoc", Table: "doc_pair", Route: "pair-docs", Parts: []entity.Part{{Key: "lines", Field: "lines"}, {Key: "more_lines", Field: "moreLines"}}}
 }
+
 func (*pairDoc) GetDocumentType() string { return "PairDoc" }
 
 type pairEntry struct {
@@ -116,7 +119,7 @@ func newPairFixture(t *testing.T) *pairFixture {
 	factories.ResolveTypedRefs()
 	f.meta = factories.typedRegistry
 	accumulation.Install(f.engine, f.reg, f.turnover)
-	catalog.Build(CatalogDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.New()})
+	catHandler := catalog.Build(CatalogDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.New()})
 	handler := auto.Build(DocumentDeps{BaseHandler: handlers.NewBaseHandler(), PostingEngine: f.engine, Numerator: numerator.New()})
 	user := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Permissions: []string{"doc:read", "doc:create", "doc:update", "doc:delete", "doc:post", "catalog:pair_cat:read", "document:pair_doc:read"}}
 	f.ctx = readaccess.WithService(f.db.Context(user), postgres.NewAuthorizedReadService(factories.typedRegistry, nil))
@@ -124,6 +127,7 @@ func newPairFixture(t *testing.T) *pairFixture {
  basis_type text, basis_id uuid, description text, created_by uuid, updated_by uuid, created_at timestamptz, updated_at timestamptz,
  deletion_mark bool, version int, attributes jsonb, _txid bigint default 0, _deleted_at timestamptz,ordinary_id uuid,other_type text,other_id uuid,CHECK ((other_type IS NULL)=(other_id IS NULL)),target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));
  CREATE TABLE doc_pair__lines(document_id uuid REFERENCES doc_pair ON DELETE CASCADE,line_id uuid PRIMARY KEY,line_no integer,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));
+ CREATE TABLE doc_pair__more_lines(LIKE doc_pair__lines INCLUDING ALL);
  CREATE TABLE cat_pair(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_txid bigint default 0,_deleted_at timestamptz,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));`+migration.AccumulationDDL(f.reg.Schema())+migration.AccumulationDDL(f.turnover.Schema()))
 	require.NoError(t, err)
 	_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO auth_users(id,email,password_hash) VALUES ($1,'pair@test','fixture')", user.UserID)
@@ -138,9 +142,11 @@ func newPairFixture(t *testing.T) *pairFixture {
 		c.Set("permissions_set", permissions)
 		c.Next()
 	})
-	RegisterDocumentRoutes(f.router.Group("/docs"), handler, "doc", metadata.DocumentCapabilities{List: true, Create: true, Read: true, Update: true, Post: true})
+	RegisterCatalogRoutes(f.router.Group("/cats"), catHandler, "catalog:pair_cat")
+	RegisterDocumentRoutes(f.router.Group("/docs"), handler, "doc", metadata.DocumentCapabilities{List: true, Create: true, Read: true, Update: true, Post: true, ExportList: true, BatchActionByFilter: true, SetDeletionMark: true})
 	return f
 }
+
 func TestTypedRefRecorderRule(t *testing.T) {
 	f := newPairFixture(t)
 	doc := &pairDoc{Document: entity.NewDocument(), Target: f.target, Lines: []pairLine{{Target: f.target}}, register: f.reg}
@@ -174,6 +180,7 @@ func TestTypedRefRecorderRule(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, rows)
 }
+
 func TestTypedRefOverHTTP(t *testing.T) {
 	f := newPairFixture(t)
 	call := func(method, path, key, body string, want int) string {
@@ -292,6 +299,7 @@ func TestTypedRefShortageMessage(t *testing.T) {
 		require.NotContains(t, string(raw), target.ID.String())
 	}
 }
+
 func TestTypedRefMovementsView(t *testing.T) {
 	f := newPairFixture(t)
 	doc := &pairDoc{Document: entity.NewDocument(), register: f.reg, move: f.target, Target: f.target}
@@ -715,6 +723,7 @@ func (r pairRepo) GetLines(ctx context.Context, key id.ID) ([]pairLine, error) {
 	err := r.parts.LoadParts(ctx, d)
 	return d.Lines, err
 }
+
 func (r pairRepo) SaveLines(ctx context.Context, key id.ID, lines []pairLine) error {
 	d := &pairDoc{Lines: lines}
 	d.ID = key
@@ -738,6 +747,7 @@ func (f *pairFixture) manual(header bool) manualPairService {
 	}
 	return sdk.NewBaseDocumentService(sdk.BaseDocumentServiceConfig[*pairDoc, pairLine]{Definition: &d, Repo: repo, PostingEngine: f.engine, Numerator: numerator.New()})
 }
+
 func TestTypedRefManualServices(t *testing.T) {
 	for _, header := range []bool{false, true} {
 		t.Run(fmt.Sprintf("header=%t", header), func(t *testing.T) {
@@ -804,6 +814,7 @@ func TestTypedRefManualServices(t *testing.T) {
 		})
 	}
 }
+
 func TestTypedRefInvalidMovementHTTP(t *testing.T) {
 	f := newPairFixture(t)
 	d := &pairDoc{Document: entity.NewDocument()}
@@ -837,6 +848,7 @@ func (v pairVisitor) CollectMovements(_ context.Context, doc posting.Postable, s
 	}
 	return nil
 }
+
 func TestTypedRefFinalMovements(t *testing.T) {
 	f := newPairFixture(t)
 	d := &pairDoc{Document: entity.NewDocument(), register: f.turnover, Target: f.target, move: entity.NewTypedRef("PairCat", id.New())}
@@ -887,9 +899,11 @@ type orderSource struct {
 func (orderA) EntityDefinition() entity.Definition {
 	return entity.Definition{Kind: entity.CatalogKind, Key: "order_a", Name: "OrderA", Table: "cat_order_a", Route: "order-a"}
 }
+
 func (orderB) EntityDefinition() entity.Definition {
 	return entity.Definition{Kind: entity.CatalogKind, Key: "order_b", Name: "OrderB", Table: "cat_order_b", Route: "order-b"}
 }
+
 func (orderSource) EntityDefinition() entity.Definition {
 	return entity.Definition{Kind: entity.CatalogKind, Key: "order_source", Name: "OrderSource", Table: "cat_order_source", Route: "order-source"}
 }

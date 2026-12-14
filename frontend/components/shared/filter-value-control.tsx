@@ -1,5 +1,9 @@
 "use client"
 
+import { useState } from "react"
+import { useResolvedRef } from "@/lib/ref-resolver"
+import { selectTypedFilter, typedFilterLabel } from "@/lib/filter-utils"
+import { pairSchema } from "@/lib/schemas/filters"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -322,6 +326,9 @@ export function FilterValueControl({
             ? <BetweenDateValue entry={entry} onChange={onChange} className={className} />
             : <DateValue entry={entry} onChange={onChange} className={className} />
     }
+    if (field.fieldType === "typed_ref") {
+        return <TypedFilter key={list ? "list" : "one"} field={field} entry={entry} onChange={onChange} />
+    }
     if (field.fieldType === "reference") {
         return list
             ? <ReferenceList field={field} entry={entry} onChange={onChange} className={className} />
@@ -333,4 +340,105 @@ export function FilterValueControl({
             : <EnumValue field={field} entry={entry} onChange={onChange} className={className} />
     }
     return <StringValue field={field} entry={entry} onChange={onChange} className={className} autoFocus={autoFocus} />
+}
+
+function TypedFilter({ field, entry, onChange }: FilterValueControlProps) {
+    const options = field.allowedRefTypes ?? []
+    const [pending, setPending] = useState("")
+    const list = isListOperator(entry.operator)
+    const pairs = pairSchema.array().safeParse(entry.value).data ?? []
+    const pair = pairSchema.safeParse(entry.value).data
+    const { presentation } = useResolvedRef(pair)
+    const selected =
+        pair?.refType ??
+        (typeof entry.value === "string" ? entry.value : options.length === 1 ? options[0].name : pending)
+    const target = options.find(option => option.name === selected)
+    const change = (value: FilterValue) => onChange(setValue(entry, value))
+    if (!options.length) return <span role="alert">Не заданы допустимые типы ссылки</span>
+    return (
+        <div className="flex flex-col gap-1">
+            {list &&
+                pairs.map((ref, index) => (
+                    <PairChip
+                        key={ref.refType + ref.refId}
+                        pair={ref}
+                        label={options.find(o => o.name === ref.refType)?.label ?? ref.refType}
+                        remove={() => change(pairs.filter((_, i) => i !== index))}
+                    />
+                ))}
+            {options.length > 1 && (
+                <Select
+                    value={selected}
+                    onValueChange={name => {
+                        setPending(name)
+                        if (!list) change(selectTypedFilter(name))
+                    }}
+                >
+                    <SelectTrigger aria-label="Вид объекта" className="w-full text-xs">
+                        <SelectValue placeholder="Выберите вид" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {options.map(o => (
+                            <SelectItem key={o.name} value={o.name}>
+                                {o.label}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            )}
+            {target && (
+                <ReferenceField
+                    key={target.name}
+                    compact
+                    apiEndpoint={"/" + target.category + "/" + target.route}
+                    value={pair?.refId ?? ""}
+                    displayName={pair ? typedFilterLabel(target.label, presentation) : undefined}
+                    placeholder={list ? "Добавить объект" : "Любой объект вида"}
+                    onChange={id => {
+                        if (!id) {
+                            if (!list) {
+                                setPending("")
+                                change(undefined)
+                            }
+                            return
+                        }
+                        const next = { refType: target.name, refId: id }
+                        if (!list) change(selectTypedFilter(target.name, id))
+                        else if (!pairs.some(p => p.refType === next.refType && p.refId === id))
+                            change([...pairs, next])
+                    }}
+                />
+            )}
+            {!list && target && !pair && (
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                        setPending("")
+                        change(entry.value ? undefined : target.name)
+                    }}
+                >
+                    {entry.value ? "Очистить" : "Любой объект вида"}
+                </Button>
+            )}
+        </div>
+    )
+}
+
+function PairChip({
+    pair,
+    label,
+    remove,
+}: {
+    pair: { refType: string; refId: string }
+    label: string
+    remove: () => void
+}) {
+    const { presentation } = useResolvedRef(pair)
+    return (
+        <Button variant="secondary" size="sm" onClick={remove}>
+            {typedFilterLabel(label, presentation)}
+            <X />
+        </Button>
+    )
 }

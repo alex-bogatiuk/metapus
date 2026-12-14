@@ -66,6 +66,7 @@ function fieldTreeNodeToFilterMeta(
         key: node.key,
         label: node.label,
         fieldType,
+        allowedRefTypes: node.allowedRefTypes,
         ...(node.type === "quantity" ? { valueScale: 10000 } : {}),
     }
 
@@ -123,6 +124,7 @@ function mapReportTypeToFieldType(type: string): FieldType | null {
         case "bool":
         case "boolean":
             return "boolean"
+        case "typed_ref": return "typed_ref"
         case "ref":
         case "uuid":
             return "reference"

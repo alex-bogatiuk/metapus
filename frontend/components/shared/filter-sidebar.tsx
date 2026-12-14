@@ -41,6 +41,7 @@ import {
   isNullaryOperator,
   valueAfterOperatorChange,
   indexFilterFields,
+  restoreTypedFilters,
   formatLocalYYYYMMDD,
 } from "@/lib/filter-utils"
 import type { ComparisonOperator } from "@/types/common"
@@ -139,16 +140,26 @@ export function FilterSidebar({
   const [deletingViewId, setDeletingViewId] = useState<string | null>(null)
 
   // ── Filter values state (FilterEntry per key) ───────────────────────
-  const [filterValues, setFilterValues] = useState<FilterValues>(() => initialFilterValues ?? {})
+  const [filterValues, setFilterValues] = useState<FilterValues>(() => restoreTypedFilters(initialFilterValues ?? {}, fieldsMeta))
 
   const [selectedFilterKeys, setSelectedFilterKeys] = useState<string[]>(
     () => {
       if (initialFilterValues && Object.keys(initialFilterValues).length > 0) {
-        return Object.keys(initialFilterValues).filter(k => k !== PERIOD_FILTER_KEY)
+        return Object.keys(filterValues).filter(k => k !== PERIOD_FILTER_KEY)
       }
       return defaultSelectedKeys ?? []
     }
   )
+
+  // Preferences can arrive before field metadata. Normalize once the typed fields are known.
+  const restored = useMemo(() => restoreTypedFilters(filterValues, fieldsMeta), [filterValues, fieldsMeta])
+  if (restored !== filterValues) {
+    setFilterValues(restored)
+    setSelectedFilterKeys(keys => [
+      ...keys.filter(key => !filterValues[key] || restored[key]),
+      ...Object.keys(restored).filter(key => !filterValues[key] && !keys.includes(key)),
+    ])
+  }
 
   const [hasPendingChanges, setHasPendingChanges] = useState(false)
   const filterValuesRef = useRef<FilterValues>(filterValues)
@@ -403,7 +414,16 @@ export function FilterSidebar({
           field={meta}
           entry={entry}
           className={accentCls}
-          onChange={(next) => updateFilterEntry(meta.key, next)}
+          onChange={(next) => {
+            if (meta.fieldType === "typed_ref" && (next.value === undefined || (Array.isArray(next.value) && !next.value.length))) {
+              setFilterValues(prev => {
+                const remaining = { ...prev }
+                delete remaining[meta.key]
+                return remaining
+              })
+              setHasPendingChanges(true)
+            } else updateFilterEntry(meta.key, next)
+          }}
         />
       </div>
     )
@@ -527,7 +547,7 @@ export function FilterSidebar({
                     {/* Save / Actions menu */}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="outline" size="icon" className="h-7 w-7 shrink-0">
+                        <Button aria-label="Действия с видом" variant="outline" size="icon" className="h-7 w-7 shrink-0">
                           <Bookmark className="h-3.5 w-3.5" />
                         </Button>
                       </DropdownMenuTrigger>

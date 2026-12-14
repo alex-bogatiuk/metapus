@@ -48,12 +48,13 @@ func fieldToTreeNode(f schema.Field, prefix string, reg *metadata.Registry, maxD
 	}
 
 	node := reportcontract.FieldTreeNode{
-		Key:      key,
-		Name:     f.OutputName(),
-		Label:    f.Label,
-		Type:     string(f.Type),
-		Kind:     string(f.Kind),
-		Sortable: f.Sortable,
+		AllowedRefTypes: reg.RefOptions(schema.RefTypes(&f)),
+		Key:             key,
+		Name:            f.OutputName(),
+		Label:           f.Label,
+		Type:            string(f.Type),
+		Kind:            string(f.Kind),
+		Sortable:        f.Sortable,
 	}
 
 	// Propagate enum options for dropdown rendering

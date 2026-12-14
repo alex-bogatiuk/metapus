@@ -284,6 +284,7 @@ export const ContractEnumValueSchema: z.ZodType<Wire.ContractEnumValue> = z.lazy
 }))
 
 export const ContractFieldTreeNodeSchema: z.ZodType<Wire.ContractFieldTreeNode> = z.lazy(() => z.object({
+  "allowedRefTypes": z.array(EntityRefOptionSchema).optional(),
   "key": z.string(),
   "name": z.string(),
   "label": z.string(),
@@ -303,6 +304,7 @@ export const ContractMoneySourcesSchema: z.ZodType<Wire.ContractMoneySources> = 
 }))
 
 export const ContractReportColumnSchema: z.ZodType<Wire.ContractReportColumn> = z.lazy(() => z.object({
+  "allowedRefTypes": z.array(EntityRefOptionSchema).optional(),
   "money": ContractMoneySourcesSchema.optional(),
   "key": z.string(),
   "label": z.string(),
@@ -892,6 +894,13 @@ export const EntityMovementColumnDefSchema: z.ZodType<Wire.EntityMovementColumnD
   "type": z.string(),
 }))
 
+export const EntityRefOptionSchema: z.ZodType<Wire.EntityRefOption> = z.lazy(() => z.object({
+  "name": z.string(),
+  "label": z.string(),
+  "category": z.string(),
+  "route": z.string(),
+}))
+
 export const EntitySummaryListResponseSchema: z.ZodType<Wire.EntitySummaryListResponse> = z.lazy(() => z.array(EntitySummaryResponseSchema))
 
 export const EntitySummaryResponseSchema: z.ZodType<Wire.EntitySummaryResponse> = z.lazy(() => z.object({
@@ -1082,6 +1091,7 @@ export const FieldPolicyResponseSchema: z.ZodType<Wire.FieldPolicyResponse> = z.
 }))
 
 export const FilterFieldMetadataResponseSchema: z.ZodType<Wire.FilterFieldMetadataResponse> = z.lazy(() => z.object({
+  "allowedRefTypes": z.array(EntityRefOptionSchema).optional(),
   "key": z.string(),
   "label": z.string(),
   "fieldType": z.string(),

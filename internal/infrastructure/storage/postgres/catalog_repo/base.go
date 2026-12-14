@@ -108,7 +108,7 @@ func NewBaseCatalogRepo[T any](
 
 	filterFields := postgres.ExtractFilterFields[T](selectCols...)
 	for _, col := range selectCols {
-		if _, ok := filterFields[col]; !ok {
+		if spec, ok := filterFields[col]; !ok || spec.IsReferencePair() {
 			delete(validCols, col)
 			delete(orderCols, col)
 		}
@@ -730,7 +730,7 @@ func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(filters []filterPkg.I
 				}
 				conditions = append(conditions, cond)
 			} else {
-				return nil, fmt.Errorf("invalid dot-notation field or unknown reference prefix: %s", item.Field)
+				return nil, apperror.NewValidation("invalid related filter field").WithDetail("field", item.Field)
 			}
 		} else if r.extensions.Has(item.Field) {
 			cond, err := r.extensions.FilterCondition(item)

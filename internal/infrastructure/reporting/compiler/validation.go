@@ -57,7 +57,7 @@ func (c *Compiler) validateParameters(ctx context.Context, ds *schema.Dataset, p
 			continue
 		}
 		field := ds.FindField(key)
-		if field == nil {
+		if field == nil || field.Type == schema.TypeTypedRef {
 			return apperror.NewValidation("unknown report parameter").WithDetail("field", key)
 		}
 		if len(field.Access) == 0 {

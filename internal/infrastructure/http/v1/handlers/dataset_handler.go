@@ -3,13 +3,13 @@ package handlers
 import (
 	"bytes"
 	"fmt"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/export"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
@@ -65,7 +65,7 @@ func (h *DatasetReportHandler) HandleExecute(datasetKey string) gin.HandlerFunc 
 			return
 		}
 		req.Limit = min(compiler.EffectiveLimit(req.Limit), compiler.MaxReportLimit)
-		result, err := h.compiler.Execute(ctx, req)
+		result, err := h.compiler.Execute(h.compiler.WithReader(ctx), req)
 		if err != nil {
 			h.Error(c, err)
 			return
@@ -88,9 +88,10 @@ func (h *DatasetReportHandler) HandleExport(datasetKey string) gin.HandlerFunc {
 		if !bindDatasetKey(c, &req, datasetKey) {
 			return
 		}
+		req.Export = true
 		req.Limit = compiler.MaxExportReportLimit // bounded export ceiling
 
-		result, err := h.compiler.Execute(ctx, req)
+		result, err := h.compiler.Execute(h.compiler.WithReader(ctx), req)
 		if err != nil {
 			h.Error(c, err)
 			return
@@ -143,10 +144,11 @@ func (h *DatasetReportHandler) HandleGrouped(datasetKey string) gin.HandlerFunc 
 
 		req.DisplayFields = append(req.DisplayFields, c.QueryArray("groupBy")...)
 		if sort := c.Query("sortBy"); sort != "" {
+			req.DisplaySort = sort
 			req.DisplayFields = append(req.DisplayFields, sort)
 		}
 
-		result, err := h.compiler.Execute(ctx, req)
+		result, err := h.compiler.Execute(h.compiler.WithReader(ctx), req)
 		if err != nil {
 			h.Error(c, err)
 			return

@@ -2,6 +2,8 @@ package metadata
 
 import (
 	"strings"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 )
 
 // EntityType defines the category of the entity.
@@ -282,15 +284,16 @@ type ExtensionColumn struct {
 // FilterFieldMeta is a flat, frontend-compatible representation of a filterable field.
 // Matches the frontend FilterFieldMeta interface in filter-config-dialog.tsx.
 type FilterFieldMeta struct {
-	Key           string            `json:"key"`
-	Label         string            `json:"label"`
-	FieldType     string            `json:"fieldType"` // string | number | date | boolean | reference | enum
-	Group         string            `json:"group,omitempty"`
-	RefEndpoint   string            `json:"refEndpoint,omitempty"`   // API path for reference fields
-	RefEntityName string            `json:"refEntityName,omitempty"` // referenced entity name, e.g. "Counterparty"
-	RefFields     []FilterFieldMeta `json:"refFields,omitempty"`     // filterable fields of the referenced entity
-	ValueScale    int               `json:"valueScale,omitzero"`     // storage multiplier
-	EnumValues    []EnumValue       `json:"enumValues,omitempty"`
+	AllowedRefTypes []entity.RefOption `json:"allowedRefTypes,omitempty"`
+	Key             string             `json:"key"`
+	Label           string             `json:"label"`
+	FieldType       string             `json:"fieldType"` // string | number | date | boolean | reference | enum
+	Group           string             `json:"group,omitempty"`
+	RefEndpoint     string             `json:"refEndpoint,omitempty"`   // API path for reference fields
+	RefEntityName   string             `json:"refEntityName,omitempty"` // referenced entity name, e.g. "Counterparty"
+	RefFields       []FilterFieldMeta  `json:"refFields,omitempty"`     // filterable fields of the referenced entity
+	ValueScale      int                `json:"valueScale,omitzero"`     // storage multiplier
+	EnumValues      []EnumValue        `json:"enumValues,omitempty"`
 }
 
 // filterFieldType maps internal FieldType to the simplified frontend filter types.
@@ -335,13 +338,13 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 
 	// Header fields (no group)
 	for _, f := range d.Fields {
-		if f.Type == TypeTypedRef || skipFilterFields[f.Name] || f.WriteOnly {
+		if skipFilterFields[f.Name] || f.WriteOnly {
 			continue
 		}
 		meta := FilterFieldMeta{
-			Key:        f.Name,
-			Label:      f.Label,
-			FieldType:  filterFieldType(f.Type),
+			Key:       f.Name,
+			Label:     f.Label,
+			FieldType: filterFieldType(f.Type), AllowedRefTypes: reg.RefOptions(f.AllowedRefTypes),
 			ValueScale: f.ValueScale,
 			EnumValues: f.EnumValues,
 		}
@@ -359,13 +362,13 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 	for _, tp := range d.TableParts {
 		groupLabel := tp.Label
 		for _, col := range tp.Columns {
-			if col.Type == TypeTypedRef || skipFilterFields[col.Name] || col.WriteOnly || col.Extension != nil {
+			if skipFilterFields[col.Name] || col.WriteOnly || col.Extension != nil {
 				continue
 			}
 			meta := FilterFieldMeta{
-				Key:        tp.Name + "." + col.Name,
-				Label:      col.Label,
-				FieldType:  filterFieldType(col.Type),
+				Key:       tp.Name + "." + col.Name,
+				Label:     col.Label,
+				FieldType: filterFieldType(col.Type), AllowedRefTypes: reg.RefOptions(col.AllowedRefTypes),
 				Group:      groupLabel,
 				ValueScale: col.ValueScale,
 			}
@@ -407,9 +410,9 @@ func (m *FilterFieldMeta) enrichRefFields(refType string, reg *Registry) {
 			continue
 		}
 		refFields = append(refFields, FilterFieldMeta{
-			Key:        f.Name,
-			Label:      f.Label,
-			FieldType:  filterFieldType(f.Type),
+			Key:       f.Name,
+			Label:     f.Label,
+			FieldType: filterFieldType(f.Type), AllowedRefTypes: reg.RefOptions(f.AllowedRefTypes),
 			ValueScale: f.ValueScale,
 		})
 	}
@@ -539,4 +542,21 @@ func (r *Registry) List() []EntityDef {
 func (r *Registry) GetEntityByRefType(refType string) (string, bool) {
 	name, ok := r.refMappings[refType]
 	return name, ok
+}
+
+func (r *Registry) RefOptions(names []string) []entity.RefOption {
+	if r == nil || len(names) == 0 {
+		return nil
+	}
+	out := make([]entity.RefOption, 0, len(names))
+	for _, name := range names {
+		if def, ok := r.Get(name); ok {
+			label := def.Presentation.Singular
+			if label == "" {
+				label = def.Name
+			}
+			out = append(out, entity.RefOption{Name: def.Name, Label: label, Category: string(def.Type), Route: def.RoutePrefix})
+		}
+	}
+	return out
 }

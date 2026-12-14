@@ -3,23 +3,28 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
-	"net/http"
-	"strings"
-	"time"
 )
 
 // RefResolverRepo presents only authorized fields and independently checks
 // related entities. Missing and forbidden references are both omitted.
-type RefResolverRepo struct{ registry *metadata.Registry }
+type RefResolverRepo struct {
+	registry         *metadata.Registry
+	presentationOnly bool
+}
 
 func NewRefResolverRepo(registry *metadata.Registry) *RefResolverRepo {
-	return &RefResolverRepo{registry}
+	return &RefResolverRepo{registry: registry}
 }
+
 func (r *RefResolverRepo) ResolveRefs(ctx context.Context, refs []domain.RefResolveRequest) ([]domain.RefResolveResult, error) {
 	return r.resolveRefs(ctx, refs, false)
 }
@@ -56,24 +61,30 @@ func (r *RefResolverRepo) resolveRefs(ctx context.Context, refs []domain.RefReso
 			return nil, err
 		}
 		read := reads.ReadIDs
-		if includeMarked {
+		if r.presentationOnly {
+			read = reads.ReadPresentations
+		} else if includeMarked {
 			read = reads.ReadIDsWithDeletionMarked
 		}
 		rows, err := read(ctx, def.Key, ids)
 		if err != nil {
 			return nil, err
 		}
-		previews, err := AuthorizedPreviewData(ctx, r.registry, reads, def, rows)
-		if err != nil {
-			return nil, err
-		}
-		money, err := reads.ReadMoney(ctx, rows, readaccess.MoneyFields{Amount: "totalAmount", CurrencyID: "currencyId", CurrencyEntity: "currency"})
-		if err != nil {
-			return nil, err
+		var previews map[id.ID]map[string]string
+		var money map[id.ID]readaccess.MoneyProjection
+		if !r.presentationOnly {
+			previews, err = AuthorizedPreviewData(ctx, r.registry, reads, def, rows)
+			if err != nil {
+				return nil, err
+			}
+			money, err = reads.ReadMoney(ctx, rows, readaccess.MoneyFields{Amount: "totalAmount", CurrencyID: "currencyId", CurrencyEntity: "currency"})
+			if err != nil {
+				return nil, err
+			}
 		}
 		for _, row := range rows {
 			result := domain.RefResolveResult{RefType: key, RefID: row.ID, EntityType: string(def.Type), Route: def.RoutePrefix, PreviewData: previews[row.ID]}
-			if def.Key == "currency" {
+			if !r.presentationOnly && def.Key == "currency" {
 				if unit, ok := readaccess.CurrencyUnitFromProjection(row); ok {
 					result.CurrencyCode = unit.Code
 					result.DecimalPlaces = &unit.DecimalPlaces
@@ -102,7 +113,7 @@ func (r *RefResolverRepo) resolveRefs(ctx context.Context, refs []domain.RefReso
 				}
 			} else {
 				result.Presentation, _ = row.Fields["name"].(string)
-				if code, ok := row.Fields["code"].(string); ok && code != "" {
+				if code, ok := row.Fields["code"].(string); !r.presentationOnly && ok && code != "" {
 					result.Presentation = strings.TrimSpace(result.Presentation + " (" + code + ")")
 				}
 				if result.Presentation == "" {
@@ -166,4 +177,8 @@ func pluralizeKey(key string) string {
 		}
 	}
 	return key + "s"
+}
+
+func NewPresentationResolver(reg *metadata.Registry) domain.RefResolver {
+	return &RefResolverRepo{registry: reg, presentationOnly: true}
 }

@@ -595,7 +595,7 @@ func (s *BaseHeaderDocumentService[T]) UpdateAndRepost(ctx context.Context, doc 
 // List retrieves documents with cursor-based pagination.
 func (s *BaseHeaderDocumentService[T]) List(ctx context.Context, filter ListFilter) (CursorListResult[T], error) {
 	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter), s.partNames...); err != nil {
+		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames[T](filter), s.partNames...); err != nil {
 			return CursorListResult[T]{}, err
 		}
 	}
@@ -619,7 +619,7 @@ func (s *BaseHeaderDocumentService[T]) List(ctx context.Context, filter ListFilt
 // ListIDs returns all document IDs matching the filter.
 func (s *BaseHeaderDocumentService[T]) ListIDs(ctx context.Context, filter ListFilter, maxIDs int) ([]id.ID, error) {
 	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter), s.partNames...); err != nil {
+		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames[T](filter), s.partNames...); err != nil {
 			return nil, err
 		}
 	}

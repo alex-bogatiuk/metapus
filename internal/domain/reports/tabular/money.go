@@ -7,10 +7,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
-	"github.com/shopspring/decimal"
 )
 
 type MoneyUnit struct {
@@ -122,6 +123,9 @@ func FormatCell(row map[string]any, col reportcontract.ReportColumn) (string, er
 	if value == nil {
 		return "", nil
 	}
+	if col.Type == "typed_ref" {
+		return referenceLabel(row, col.Key), nil
+	}
 	if col.Type == "money" {
 		unit, err := ReadMoneyUnit(row, col.Money)
 		if err != nil {
@@ -156,4 +160,11 @@ func ExcelDecimal(text string) (any, error) {
 		return nil, err
 	}
 	return number, nil
+}
+
+func referenceLabel(row map[string]any, key string) string {
+	if display, ok := row[key+"Display"].(interface{ DisplayName() string }); ok {
+		return display.DisplayName()
+	}
+	return ""
 }

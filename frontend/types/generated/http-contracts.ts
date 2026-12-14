@@ -280,6 +280,7 @@ export type ContractEnumValue = {
 }
 
 export type ContractFieldTreeNode = {
+  "allowedRefTypes"?: Array<EntityRefOption>
   "key": string
   "name": string
   "label": string
@@ -299,6 +300,7 @@ export type ContractMoneySources = {
 }
 
 export type ContractReportColumn = {
+  "allowedRefTypes"?: Array<EntityRefOption>
   "money"?: ContractMoneySources
   "key": string
   "label": string
@@ -888,6 +890,13 @@ export type EntityMovementColumnDef = {
   "type": string
 }
 
+export type EntityRefOption = {
+  "name": string
+  "label": string
+  "category": string
+  "route": string
+}
+
 export type EntitySummaryListResponse = Array<EntitySummaryResponse>
 
 export type EntitySummaryResponse = {
@@ -1078,6 +1087,7 @@ export type FieldPolicyResponse = {
 }
 
 export type FilterFieldMetadataResponse = {
+  "allowedRefTypes"?: Array<EntityRefOption>
   "key": string
   "label": string
   "fieldType": string

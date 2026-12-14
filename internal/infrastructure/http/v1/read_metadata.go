@@ -8,6 +8,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/internal/platform"
@@ -176,15 +177,38 @@ func (r *FactoryRegistry) ResolveTypedRefs() {
 			}
 		}
 	}
-	if hasRefs {
-		r.typedRegistry = BuildReadRegistry(r)
-		for _, d := range r.typedRegistry.List() {
-			if d.ReadModel != nil && (d.Type == metadata.TypeCatalog || d.Type == metadata.TypeDocument) {
-				domain.BindTypedReferenceGuard(d.ReadModel, postgres.NewTypedGuard(r.typedRegistry, d.Name))
+	if hasRefs || len(r.datasets) > 0 {
+		registry := BuildReadRegistry(r)
+		for j, ds := range r.datasets {
+			r.datasets[j] = compiler.BindDataset(registry, ds)
+		}
+		if hasRefs {
+			r.typedRegistry = registry
+			for _, d := range r.typedRegistry.List() {
+				if d.ReadModel != nil && (d.Type == metadata.TypeCatalog || d.Type == metadata.TypeDocument) {
+					domain.BindTypedReferenceGuard(d.ReadModel, postgres.NewTypedGuard(r.typedRegistry, d.Name), typedFilterIndex(d))
+				}
 			}
 		}
 	}
 	for _, reg := range r.accumulation {
 		reg.Schema().BindTypedRefs(func(path string, keys []string) []string { return metadata.ResolveRefNames(path, keys, r.refNames) }, labels)
 	}
+}
+
+func typedFilterIndex(d metadata.EntityDef) map[string][]string {
+	fields := map[string][]string{}
+	register := func(prefix string, columns []metadata.FieldDef) {
+		for _, field := range columns {
+			if field.Type == metadata.TypeTypedRef {
+				fields[prefix+field.DBColumn] = field.AllowedRefTypes
+			}
+		}
+	}
+	register("", d.Fields)
+	for _, part := range d.TableParts {
+		register(part.Name+".", part.Columns)
+		register(entity.SnakeCase(part.Name)+".", part.Columns)
+	}
+	return fields
 }

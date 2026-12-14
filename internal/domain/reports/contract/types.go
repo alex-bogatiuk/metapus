@@ -4,6 +4,8 @@
 // Used by both the Compiler (Dataset-based Query Engine) and the frontend.
 package contract
 
+import "github.com/alex-bogatiuk/metapus/internal/core/entity"
+
 // ---------------------------------------------------------------------------
 // Report Metadata (returned by GET /reports/{key}/metadata)
 // ---------------------------------------------------------------------------
@@ -33,6 +35,7 @@ type ReportMeta struct {
 // Root nodes represent dataset fields. For reference (ref) fields, Children contains
 // the attributes of the referenced entity, resolved recursively up to MaxJoinDepth.
 type FieldTreeNode struct {
+	AllowedRefTypes []entity.RefOption `json:"allowedRefTypes,omitempty"`
 	// Key is the full dot-separated path, e.g. "product_id.brand_id.name".
 	Key string `json:"key"`
 	// Name is the short field name, e.g. "name".
@@ -72,14 +75,15 @@ type ReportFilter struct {
 
 // ReportColumn describes a single column in the report table.
 type ReportColumn struct {
-	Money         *MoneySources `json:"money,omitempty"`
-	Key           string        `json:"key"`
-	Label         string        `json:"label"`
-	Type          string        `json:"type"`            // "string", "quantity", "money", "date", "reference", "boolean"
-	Align         string        `json:"align,omitempty"` // "left", "center", "right"
-	Sortable      bool          `json:"sortable,omitzero"`
-	DefaultHidden bool          `json:"defaultHidden,omitzero"` // hidden by default, user can show via column chooser
-	Format        string        `json:"format,omitempty"`       // "number", "currency", "percent"
+	AllowedRefTypes []entity.RefOption `json:"allowedRefTypes,omitempty"`
+	Money           *MoneySources      `json:"money,omitempty"`
+	Key             string             `json:"key"`
+	Label           string             `json:"label"`
+	Type            string             `json:"type"`            // "string", "quantity", "money", "date", "reference", "boolean"
+	Align           string             `json:"align,omitempty"` // "left", "center", "right"
+	Sortable        bool               `json:"sortable,omitzero"`
+	DefaultHidden   bool               `json:"defaultHidden,omitzero"` // hidden by default, user can show via column chooser
+	Format          string             `json:"format,omitempty"`       // "number", "currency", "percent"
 	// RefIdKey is the column key containing the raw UUID for reference columns.
 	// E.g. for column "merchant_id__name", RefIdKey = "merchant_id".
 	RefIdKey string `json:"refIdKey,omitempty"`

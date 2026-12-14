@@ -1,10 +1,11 @@
 package compiler
 
 import (
+	"slices"
+
 	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
-	"slices"
 )
 
 // DatasetToMeta converts a schema.Dataset into a reportcontract.ReportMeta
@@ -36,8 +37,8 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
 		// For ref fields, the default SELECT auto-dereferences to ".name",
 		// producing SQL alias "merchant_id__name". Match the column key to that.
 		if f.Type == schema.TypeRef && f.RefEntity != "" {
-			refIdKey = f.Name // raw UUID column
-			key = f.Name + "__name"
+			refIdKey = f.OutputName() // raw UUID column
+			key = f.OutputName() + "__name"
 			colType = "reference" // keep as reference so frontend knows it's navigable
 
 			// Resolve route prefix for navigation
@@ -53,14 +54,15 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
 		}
 
 		col := reportcontract.ReportColumn{
-			Key:           key,
-			Money:         f.Money,
-			Label:         f.Label,
-			Type:          colType,
-			Sortable:      f.Sortable,
-			DefaultHidden: f.Hidden,
-			RefIdKey:      refIdKey,
-			RefRoute:      refRoute,
+			AllowedRefTypes: reg.RefOptions(schema.RefTypes(&f)),
+			Key:             key,
+			Money:           f.Money,
+			Label:           f.Label,
+			Type:            colType,
+			Sortable:        f.Sortable,
+			DefaultHidden:   f.Hidden,
+			RefIdKey:        refIdKey,
+			RefRoute:        refRoute,
 		}
 		if f.Type == schema.TypeQuantity || f.Type == schema.TypeMoney || f.Type == schema.TypeNumber {
 			col.Align = "right"
@@ -86,7 +88,7 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
 	for _, f := range ds.Fields {
 		if f.Kind == schema.FieldDimension && f.Type == schema.TypeRef && f.RefEntity != "" {
 			filters = append(filters, reportcontract.ReportFilter{
-				Key:   f.Name,
+				Key:   f.OutputName(),
 				Type:  "reference",
 				Label: f.Label,
 				Ref:   f.RefEntity,
@@ -140,6 +142,8 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
 // fieldTypeToColumnType maps schema.FieldType → reportcontract.ReportColumn.Type.
 func fieldTypeToColumnType(ft schema.FieldType) string {
 	switch ft {
+	case schema.TypeTypedRef:
+		return "typed_ref"
 	case schema.TypeQuantity:
 		return "quantity"
 	case schema.TypeMoney:

@@ -705,7 +705,7 @@ func (s *BaseDocumentService[T, L]) UpdateAndRepost(ctx context.Context, doc T) 
 // than the requested limit. Clients should rely on HasMore/HasPrev for navigation.
 func (s *BaseDocumentService[T, L]) List(ctx context.Context, filter ListFilter) (CursorListResult[T], error) {
 	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter)); err != nil {
+		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames[T](filter)); err != nil {
 			return CursorListResult[T]{}, err
 		}
 	}
@@ -732,7 +732,7 @@ func (s *BaseDocumentService[T, L]) List(ctx context.Context, filter ListFilter)
 // Used for filter-based batch operations (virtual "select all").
 func (s *BaseDocumentService[T, L]) ListIDs(ctx context.Context, filter ListFilter, maxIDs int) ([]id.ID, error) {
 	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames(filter)); err != nil {
+		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames[T](filter)); err != nil {
 			return nil, err
 		}
 	}
@@ -742,13 +742,13 @@ func (s *BaseDocumentService[T, L]) ListIDs(ctx context.Context, filter ListFilt
 	return s.Repo.ListIDs(ctx, filter, maxIDs)
 }
 
-func filterFieldNames(f ListFilter) []string {
+func filterFieldNames[T any](f ListFilter) []string {
 	if len(f.AdvancedFilters) == 0 {
 		return nil
 	}
 	names := make([]string, len(f.AdvancedFilters))
 	for i, item := range f.AdvancedFilters {
-		names[i] = item.Field
+		names[i] = filterPolicyName[T](item.Field)
 	}
 	return names
 }

@@ -34,6 +34,7 @@ const (
 	TypeNumber   FieldType = "number"   // plain float
 	TypeInteger  FieldType = "integer"
 	TypeBoolean  FieldType = "boolean"
+	TypeTypedRef FieldType = "typed_ref"
 	TypeRef      FieldType = "ref" // FK reference to a catalog — enables auto-discovery
 	TypeEnum     FieldType = "enum"
 )
@@ -64,6 +65,10 @@ type Field struct {
 
 	// Type defines the data type for rendering and validation.
 	Type FieldType `json:"type"`
+
+	// RefEntities holds the registration keys of targets allowed for TypeTypedRef.
+	RefEntities   []string `json:"refEntities,omitempty"`
+	resolvedTypes []string
 
 	// RefEntity is the entity key in metadata.Registry for Type==TypeRef.
 	// E.g. "merchant", "counterparty", "token". Used by Auto-Discovery to resolve
@@ -97,6 +102,12 @@ type Field struct {
 	// so the frontend can render a <Select> dropdown instead of a text input.
 	EnumValues []EnumValue `json:"enumValues,omitempty"`
 }
+
+// BindRefTypes stores resolved names on a compiler-owned field copy.
+func BindRefTypes(field *Field, names []string) { field.resolvedTypes = names }
+
+// RefTypes returns the bound names for read-only use by the query compiler.
+func RefTypes(field *Field) []string { return field.resolvedTypes }
 
 // EnumValue represents a single enum option with backend value and display label.
 // Mirrors metadata.EnumValue for cross-layer propagation.
@@ -208,10 +219,10 @@ func (ds *Dataset) GetExportFormats() []string {
 	return []string{"csv", "xlsx"}
 }
 
-// FindField returns a field by name, or nil if not found.
+// FindField returns a field by output name, or nil if not found.
 func (ds *Dataset) FindField(name string) *Field {
 	for i := range ds.Fields {
-		if ds.Fields[i].Name == name {
+		if ds.Fields[i].OutputName() == name {
 			return &ds.Fields[i]
 		}
 	}
@@ -241,7 +252,7 @@ func (ds *Dataset) DefaultSelectedFields() []string {
 		}
 		if f.Type == TypeRef && f.RefEntity != "" {
 			// Auto-dereference: wallet_id → wallet_id.name
-			result = append(result, f.Name+".name")
+			result = append(result, f.OutputName()+".name")
 		} else {
 			result = append(result, f.OutputName())
 		}

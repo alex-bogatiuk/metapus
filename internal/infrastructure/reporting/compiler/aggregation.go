@@ -88,6 +88,12 @@ func (g *queryGrouping) expression(path string, selectAlias bool) (string, error
 			g.add(expr)
 		}
 	}
+	if f := g.resolver.dataset.FindField(path); f != nil && f.Type == schema.TypeTypedRef {
+		if selectAlias {
+			return fmt.Sprintf(`%s_type AS "%s_type", %s_id AS "%s_id"`, expr, alias, expr, alias), nil
+		}
+		return expr + "_type, " + expr + "_id", nil
+	}
 	if selectAlias {
 		return fmt.Sprintf(`%s AS "%s"`, expr, alias), nil
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
 )
 
@@ -144,11 +145,16 @@ func groupByKey(items []map[string]any, key string) []group {
 
 	for _, item := range items {
 		val := ToString(item[key])
+		label := val
+		if pair, ok := item[key].(entity.TypedRef); ok {
+			val = pair.Type + ":" + pair.ID.String()
+			label = referenceLabel(item, key)
+		}
 		idx, exists := orderMap[val]
 		if !exists {
 			idx = len(groups)
 			orderMap[val] = idx
-			groups = append(groups, group{label: val})
+			groups = append(groups, group{label: label})
 		}
 		groups[idx].items = append(groups[idx].items, item)
 	}

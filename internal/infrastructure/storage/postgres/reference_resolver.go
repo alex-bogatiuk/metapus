@@ -8,11 +8,11 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"net/http"
 	"strings"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
@@ -141,6 +141,7 @@ func referenceRows(ctx context.Context, table string, ids []id.ID) ([]readaccess
 	}
 	return reads.ReadIDs(ctx, table, ids)
 }
+
 func batchResolveName(ctx context.Context, table string, ids []id.ID) (map[string]RefDisplay, error) {
 	rows, err := referenceRows(ctx, table, ids)
 	if err != nil {
@@ -162,3 +163,5 @@ func batchResolveName(ctx context.Context, table string, ids []id.ID) (map[strin
 	}
 	return result, nil
 }
+
+func (d RefDisplay) DisplayName() string { return d.Name }

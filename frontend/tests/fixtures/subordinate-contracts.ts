@@ -33,6 +33,7 @@ export function registerSubordinateTestContracts() {
         { ...read, method: "PUT", path: orderPath + "/:id", request: orderDraft, response: order,
             requestFields: ["version", "description", "target", "lines"], requestParts: { lines: ["lineId", "target"] },
             nullablePartFields: { lines: ["target"] } },
+        { ...read, path: "/catalog/typed-pairs", response: z.object({items:z.array(pairRow.extend({targetDisplay:display})), totalCount:z.int(), hasMore:z.boolean(), hasPrev:z.boolean()}) },
         { ...read, path: "/catalog/typed-pairs/:id", response: pairRow },
         { ...read, method: "PUT", path: "/catalog/typed-pairs/:id", request: pairDraft,
             requestFields: ["name", "code", "target", "single", "version"], response: pairRow },

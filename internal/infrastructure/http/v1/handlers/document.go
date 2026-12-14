@@ -758,7 +758,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) BatchActionByFilter(c *gi
 	}
 
 	if err := domainFilter.ValidateItems(req.Filter); err != nil {
-		h.Error(c, apperror.NewValidation("invalid filter").WithCause(err))
+		h.Error(c, err)
 		return
 	}
 	listFilter.AdvancedFilters = req.Filter

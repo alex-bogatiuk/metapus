@@ -96,7 +96,7 @@ func TestScheduledReportAppliesSavedVariant(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "По складам", name)
 	require.Equal(t, []string{"warehouse_id", "amount"}, req.Select)
-	require.Equal(t, []string{"warehouse_id"}, req.GroupBy)
+	require.Empty(t, req.GroupBy)
 	require.Equal(t, []string{"amount"}, req.ExportColumns)
 	require.Equal(t, []string{"warehouse_id"}, req.ExportGroupBy)
 	require.Equal(t, "amount", req.OrderBy)

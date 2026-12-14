@@ -48,7 +48,7 @@ func ParseExportRequest(c *gin.Context) (dto.ExportListRequest, domain.ListFilte
 	// No cursor — export always from the beginning
 
 	if err := domainFilter.ValidateItems(req.Filter); err != nil {
-		return req, filter, apperror.NewValidation("invalid filter").WithCause(err)
+		return req, filter, err
 	}
 	filter.AdvancedFilters = req.Filter
 

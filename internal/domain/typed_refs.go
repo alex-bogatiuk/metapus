@@ -3,10 +3,11 @@ package domain
 import (
 	"context"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
-
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
@@ -19,14 +20,40 @@ type TypedReferenceGuard interface {
 // Service constructors, including SDK factories, receive a Go model, not an
 // HTTP registry. Compose binds the immutable guard before constructing services.
 // No connection or tenant state belongs to this index.
-var serviceGuards sync.Map // reflect.Type -> TypedReferenceGuard
+var serviceGuards sync.Map // reflect.Type -> referenceBinding
 
-func BindTypedReferenceGuard(model any, guard TypedReferenceGuard) {
+type referenceBinding struct {
+	guard  TypedReferenceGuard
+	fields map[string][]string
+}
+
+func TypedFilterTypes(t reflect.Type, field string) []string {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if binding, ok := serviceGuards.Load(t); ok {
+		return slices.Clone(binding.(referenceBinding).fields[field])
+	}
+	return nil
+}
+
+func filterPolicyName[T any](field string) string {
+	if name, ok := strings.CutSuffix(field, "_type"); ok && len(TypedFilterTypes(reflect.TypeFor[T](), name)) > 0 {
+		return name
+	}
+	return field
+}
+
+func BindTypedReferenceGuard(model any, guard TypedReferenceGuard, fields map[string][]string) {
 	t := reflect.TypeOf(model)
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	serviceGuards.Store(t, guard)
+	index := make(map[string][]string, len(fields))
+	for key, names := range fields {
+		index[key] = slices.Clone(names)
+	}
+	serviceGuards.Store(t, referenceBinding{guard, index})
 }
 
 func serviceGuard[T any]() TypedReferenceGuard {
@@ -35,7 +62,7 @@ func serviceGuard[T any]() TypedReferenceGuard {
 		t = t.Elem()
 	}
 	if guard, ok := serviceGuards.Load(t); ok {
-		return guard.(TypedReferenceGuard)
+		return guard.(referenceBinding).guard
 	}
 	if containsTypedRef(t, map[reflect.Type]bool{}) {
 		panic(t.String() + ": missing typed reference registration")

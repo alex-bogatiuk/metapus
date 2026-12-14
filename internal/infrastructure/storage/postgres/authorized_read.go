@@ -3,17 +3,19 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/Masterminds/squirrel"
+	"github.com/georgysavva/scany/v2/pgxscan"
+
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
-	"github.com/georgysavva/scany/v2/pgxscan"
 )
 
 type authorizedReadAdapter struct{ registry *metadata.Registry }
@@ -41,6 +43,7 @@ func (a *authorizedReadAdapter) model(key string) (metadata.EntityDef, bool) {
 	}
 	return referenceMetadata(a.registry, key)
 }
+
 func (a *authorizedReadAdapter) Definition(key string) (readaccess.Definition, bool) {
 	def, ok := a.model(key)
 	if !ok {
@@ -84,7 +87,24 @@ func (a *authorizedReadAdapter) Read(ctx context.Context, d readaccess.Definitio
 		modelType = modelType.Elem()
 	}
 	columns := extractColumnsFromType(modelType)
-	q := squirrel.Select(columns...).From(d.Table).OrderBy("id ASC")
+	projection := columns
+	if request.PresentationOnly {
+		projection = make([]string, 0, 4+len(d.Dimensions))
+		dimensions := slices.Collect(maps.Values(d.Dimensions))
+		refs := getOrCreateFlatMetadata(modelType).refs
+		for _, col := range columns {
+			logical := col
+			for _, suffix := range []string{"_type", "_id"} {
+				if base, ok := strings.CutSuffix(col, suffix); ok && refs[base] {
+					logical = base
+				}
+			}
+			if request.PolicyColumns[logical] || col == "id" || col == "name" || col == "number" || col == "date" || slices.Contains(dimensions, col) {
+				projection = append(projection, col)
+			}
+		}
+	}
+	q := squirrel.Select(projection...).From(d.Table).OrderBy("id ASC")
 	if slices.Contains(columns, "_deleted_at") && !request.IncludeDeletionMarked {
 		q = q.Where(squirrel.Eq{"_deleted_at": nil})
 	}
@@ -95,7 +115,7 @@ func (a *authorizedReadAdapter) Read(ctx context.Context, d readaccess.Definitio
 		q = q.Where(condition)
 	}
 	if len(request.IDs) > 0 {
-		q = q.Where(squirrel.Eq{"id": request.IDs})
+		q = q.Where(squirrel.Expr("id = ANY(?::uuid[])", request.IDs))
 	}
 	if !id.IsNil(request.After) {
 		q = q.Where(squirrel.Gt{"id": request.After})

@@ -2,12 +2,12 @@ package compiler
 
 import (
 	"fmt"
-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
-	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
 	"strings"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
+	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -28,6 +28,7 @@ type JoinStep struct {
 // resolver tracks JOIN deduplication and field path validation.
 // Created per-request — not safe for concurrent use.
 type resolver struct {
+	typedOutputs          map[string]bool
 	moneyOutputs          map[string]bool
 	rawOutputs            map[string]bool
 	filterFields          map[string]filter.FieldSpec
@@ -47,7 +48,7 @@ type resolver struct {
 
 // newResolver creates a resolver for a single query compilation.
 func newResolver(reg *metadata.Registry, ds *schema.Dataset, maxDepth int) *resolver {
-	return &resolver{
+	return &resolver{typedOutputs: map[string]bool{},
 		registry:     reg,
 		moneyOutputs: make(map[string]bool),
 		rawOutputs:   make(map[string]bool),
@@ -82,6 +83,9 @@ func (r *resolver) Resolve(path string) (string, error) {
 // Returns the raw column expression without alias.
 func (r *resolver) ResolveForGroupBy(path string) (string, error) {
 	expr, _, err := r.resolvePath(path, true)
+	if f := r.dataset.FindField(path); err == nil && f != nil && f.Type == schema.TypeTypedRef {
+		return expr + "_type, " + expr + "_id", nil
+	}
 	return expr, err
 }
 
@@ -95,6 +99,12 @@ func (r *resolver) ResolveForOrderBy(path string) (string, error) {
 // Returns the bare SQL expression (no alias) and registers necessary JOINs.
 // Used by applyAdvancedFilters to compile FilterSidebar conditions into SQL.
 func (r *resolver) ResolveForWhere(path string) (string, filter.FieldSpec, error) {
+	if key, ok := strings.CutSuffix(path, "_type"); ok {
+		if f := r.dataset.FindField(key); f != nil && f.Type == schema.TypeTypedRef {
+			expr, _, err := r.resolvePath(key, true)
+			return expr + "_type", filter.FieldSpec{Kind: filter.RefTypeValue, AllowedTypes: schema.RefTypes(f)}, err
+		}
+	}
 	expr, _, err := r.resolvePath(path, true)
 	return expr, r.filterFields[path], err
 }
@@ -121,6 +131,9 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 		expr := "base." + field.Name
 		if !bare && field.Alias != "" {
 			expr += " AS \"" + field.Alias + "\""
+		}
+		if field.Type == schema.TypeTypedRef {
+			r.typedOutputs[field.OutputName()] = true
 		}
 		r.moneyOutputs[field.OutputName()] = field.Type == schema.TypeMoney
 		r.rawOutputs[field.OutputName()] = field.Type == schema.TypeMoney && field.Money != nil && field.Money.AmountType == reportcontract.AmountTypeRaw
@@ -173,7 +186,7 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 			}
 
 			// Register JOIN
-			joinAlias := r.ensureJoin(currentAlias, segName, r.entityTable(currentEntityDef), currentEntityDef.Key)
+			joinAlias := r.ensureJoin(currentAlias, field.Name, r.entityTable(currentEntityDef), currentEntityDef.Key)
 			currentAlias = joinAlias
 		} else {
 			// Subsequent segments: find in the resolved entity's fields
@@ -266,6 +279,9 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 }
 
 func datasetFilterSpec(field *schema.Field) filter.FieldSpec {
+	if field.Type == schema.TypeTypedRef {
+		return filter.FieldSpec{Kind: filter.TypedRefValue, AllowedTypes: schema.RefTypes(field)}
+	}
 	kind := filter.NativeValue
 	switch field.Type {
 	case schema.TypeMoney:

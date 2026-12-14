@@ -1,5 +1,9 @@
 "use client"
 
+import Link from "next/link"
+import { pairSchema } from "@/lib/schemas/filters"
+import { reportReferenceLabel } from "@/lib/report-grouping"
+import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import { useAuthStore, isSystemAdmin } from "@/stores/useAuthStore"
 import { canEditSavedView } from "@/lib/saved-view-policy"
 
@@ -211,7 +215,7 @@ export function ReportPage({ report, filterSlot, headerSlot }: ReportPageProps) 
 
                 {/* Right sidebar: FilterSidebar (reused from entity lists) */}
                 {report.filterFieldsMeta.length > 0 && (
-                    <FilterSidebar
+                    <FilterSidebar key={report.activeVariantId ?? "default"}
                         showGroups={false}
                         showDetails={false}
                         fieldsMeta={report.filterFieldsMeta}
@@ -660,6 +664,10 @@ function ReportRow({
                 <tr className="border-b transition-colors cursor-cell hover:bg-muted/30">
                     {columns.map((col, colIndex) => {
                         const isSelected = rowIndex >= minR && rowIndex <= maxR && colIndex >= minC && colIndex <= maxC
+                        const pair = col.type === "typed_ref" ? pairSchema.safeParse(row.item[col.key]).data : undefined
+                        const target = col.allowedRefTypes?.find(option => option.name === pair?.refType)
+                        const href = pair && target && (target.category === "catalog" || target.category === "document")
+                            ? buildEntityUrlByRoute(target.route, target.category, pair.refId) : null
                         const isRef = col.type === "reference" && col.refRoute
                         return (
                             <td
@@ -682,7 +690,8 @@ function ReportRow({
                                 } ${isRef ? "hover:underline decoration-primary/50 cursor-pointer" : ""}`}
                                 style={{ paddingLeft: col === columns[0] ? `${12 + row.depth * 20}px` : undefined }}
                             >
-                                {formatCellValue(row.item[col.key], col, row.item)}
+                                {href ? <Link className="text-primary hover:underline" href={href}>{reportReferenceLabel(row.item, col.key)}</Link>
+                                    : formatCellValue(row.item[col.key], col, row.item)}
                             </td>
                         )
                     })}

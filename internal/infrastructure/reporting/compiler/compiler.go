@@ -20,21 +20,21 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Masterminds/squirrel"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/shopspring/decimal"
-	"strconv"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	pgfilter "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/filter"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
@@ -57,6 +57,8 @@ const (
 
 // QueryRequest is the JSON body sent by the frontend to execute a report.
 type QueryRequest struct {
+	Export      bool   `json:"-"`
+	DisplaySort string `json:"-"`
 	// DisplayFields are grouping/sorting keys validated before SQL, supplied by the grouped handler.
 	DisplayFields []string `json:"-"`
 	// Dataset is the dataset key, e.g. "document-journal".
@@ -151,7 +153,7 @@ type Compiler struct {
 func NewCompiler(reg *metadata.Registry, datasets []*schema.Dataset, reads *readaccess.Service, bindings ...map[string]readpolicy.DatasetExecutor) *Compiler {
 	dsMap := make(map[string]*schema.Dataset, len(datasets))
 	for _, ds := range datasets {
-		dsMap[ds.Key] = ds
+		dsMap[ds.Key] = BindDataset(reg, ds)
 	}
 	executors := make(map[string]readpolicy.DatasetExecutor)
 	for _, binding := range bindings {
@@ -200,6 +202,11 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 		return squirrel.SelectBuilder{}, err
 	}
 
+	for _, key := range []string{req.OrderBy, req.DisplaySort} {
+		if field := ds.FindField(key); field != nil && field.Type == schema.TypeTypedRef {
+			return squirrel.SelectBuilder{}, apperror.NewValidation("reference sorting is unavailable").WithDetail("field", key)
+		}
+	}
 	// 1. Determine selected fields (default to all non-hidden)
 	selectPaths := req.Select
 	if len(selectPaths) == 0 {
@@ -309,6 +316,9 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 		for _, gPath := range req.ExportGroupBy {
 			// Frontend sends display keys with __, resolver expects dot notation
 			sqlPath := strings.ReplaceAll(gPath, "__", ".")
+			if field := ds.FindField(sqlPath); field != nil && field.Type == schema.TypeTypedRef && !req.Export {
+				return squirrel.SelectBuilder{}, apperror.NewValidation("export grouping requires export").WithDetail("field", gPath)
+			}
 			orderExpr, err := grouping.expression(sqlPath, false)
 			if err != nil {
 				return squirrel.SelectBuilder{}, reportPathError("invalid report export grouping", gPath, err)
@@ -436,6 +446,10 @@ func (c *Compiler) Execute(ctx context.Context, req QueryRequest) (*QueryResult,
 	if limit := EffectiveLimit(req.Limit); len(items) > limit {
 		items, truncated = items[:limit], true
 	}
+	rows.Close()
+	if err := resolveReportRefs(ctx, c.registry, postgres.NewPresentationResolver(c.registry), ds, items, outputs.typedOutputs); err != nil {
+		return nil, err
+	}
 	return &QueryResult{
 		Items:      items,
 		TotalItems: len(items),
@@ -458,7 +472,7 @@ func (c *Compiler) applyAdvancedFilters(
 	items []filter.Item,
 ) (squirrel.SelectBuilder, error) {
 	if err := filter.ValidateItems(items); err != nil {
-		return qb, apperror.NewValidation("invalid report filter").WithCause(err)
+		return qb, err
 	}
 
 	for _, item := range items {
@@ -470,7 +484,7 @@ func (c *Compiler) applyAdvancedFilters(
 
 		resolved, err := filter.Resolve(item, spec)
 		if err != nil {
-			return qb, apperror.NewValidation("invalid report filter").WithDetail("field", item.Field).WithCause(err)
+			return qb, err
 		}
 
 		// Delegate operator→SQL to the shared filter package
@@ -505,7 +519,7 @@ func (c *Compiler) applySimpleFilters(qb squirrel.SelectBuilder, ds *schema.Data
 		}
 		resolved, err := filter.Resolve(item, datasetFilterSpec(field))
 		if err != nil {
-			return qb, apperror.NewValidation("invalid report parameter").WithDetail("field", key).WithCause(err)
+			return qb, err
 		}
 		condition, err := pgfilter.BuildSingleCondition(resolved, "base."+field.Name)
 		if err != nil {

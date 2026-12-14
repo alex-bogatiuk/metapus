@@ -35,13 +35,18 @@ type Definition struct {
 type Registry interface {
 	Definition(string) (Definition, bool)
 }
+
+const IDBatchSize = 1000
+
 type Query struct {
-	IDs           []id.ID
-	After         id.ID
-	Limit         uint64
-	Search        string
-	SearchColumns []string
-	Scope         *security.DataScope
+	PresentationOnly bool
+	PolicyColumns    map[string]bool
+	IDs              []id.ID
+	After            id.ID
+	Limit            uint64
+	Search           string
+	SearchColumns    []string
+	Scope            *security.DataScope
 	// IncludeDeletionMarked also returns rows hidden by the soft-delete
 	// filter. Setting a deletion mark fills _deleted_at, so ordinary reads
 	// never see marked objects; tools that work on them (the deletion plan,
@@ -108,15 +113,15 @@ func FieldAllowed(ctx context.Context, d Definition, field Field) bool {
 }
 
 func (s *Service) ReadIDs(ctx context.Context, key string, ids []id.ID) ([]Projection, error) {
-	return s.readIDs(ctx, key, ids, false)
+	return s.readIDs(ctx, key, ids, false, false)
 }
 
 // ReadIDsWithDeletionMarked is ReadIDs that also returns deletion-marked rows.
 func (s *Service) ReadIDsWithDeletionMarked(ctx context.Context, key string, ids []id.ID) ([]Projection, error) {
-	return s.readIDs(ctx, key, ids, true)
+	return s.readIDs(ctx, key, ids, true, false)
 }
 
-func (s *Service) readIDs(ctx context.Context, key string, ids []id.ID, includeMarked bool) ([]Projection, error) {
+func (s *Service) readIDs(ctx context.Context, key string, ids []id.ID, includeMarked, presentationOnly bool) ([]Projection, error) {
 	d, err := s.Require(ctx, key)
 	if err != nil {
 		return nil, err
@@ -132,11 +137,15 @@ func (s *Service) readIDs(ctx context.Context, key string, ids []id.ID, includeM
 	if len(unique) == 0 {
 		return []Projection{}, nil
 	}
-	rows, err := s.read(ctx, d, Query{IDs: unique, IncludeDeletionMarked: includeMarked})
-	if err != nil {
-		return nil, err
+	result := make([]Projection, 0, len(unique))
+	for batch := range slices.Chunk(unique, IDBatchSize) {
+		rows, err := s.read(ctx, d, Query{IDs: batch, IncludeDeletionMarked: includeMarked, PresentationOnly: presentationOnly})
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, s.project(ctx, d, rows)...)
 	}
-	return s.project(ctx, d, rows), nil
+	return result, nil
 }
 
 func (s *Service) ReadOne(ctx context.Context, key string, uid id.ID) (Projection, error) {
@@ -199,6 +208,10 @@ func (s *Service) read(ctx context.Context, d Definition, q Query) ([]Record, er
 	q.Scope = security.GetDataScope(ctx)
 	rules := security.GetApplicableRules(ctx, d.Key, "read")
 	if len(rules) > 0 {
+		var used map[string]bool
+		if q.PresentationOnly {
+			used = map[string]bool{}
+		}
 		if s.policies == nil {
 			return nil, apperror.NewForbidden("policy evaluator is unavailable")
 		}
@@ -209,8 +222,16 @@ func (s *Service) read(ctx context.Context, d Definition, q Query) ([]Record, er
 				available[f.Column] = true
 			}
 		}
-		if err := s.policies.RequireAvailableFields(rules, available); err != nil {
+		if err := s.policies.CheckProjection(rules, available, used); err != nil {
 			return []Record{}, nil
+		}
+		if q.PresentationOnly {
+			q.PolicyColumns = map[string]bool{}
+			for _, f := range d.Fields {
+				if used[f.Name] || used[f.Column] {
+					q.PolicyColumns[f.Column] = true
+				}
+			}
 		}
 	}
 	rows, err := s.repo.Read(ctx, d, q)
@@ -248,6 +269,7 @@ type contextKey struct{}
 func WithService(ctx context.Context, s *Service) context.Context {
 	return context.WithValue(ctx, contextKey{}, s)
 }
+
 func FromContext(ctx context.Context) (*Service, bool) {
 	s, ok := ctx.Value(contextKey{}).(*Service)
 	return s, ok && s != nil
@@ -257,3 +279,7 @@ func FromContext(ctx context.Context) (*Service, bool) {
 // query adapters. Application never receives their SQL representation.
 func (s *Service) Definitions() Registry                { return s.registry }
 func (s *Service) PolicyEngine() *security.PolicyEngine { return s.policies }
+
+func (s *Service) ReadPresentations(ctx context.Context, key string, ids []id.ID) ([]Projection, error) {
+	return s.readIDs(ctx, key, ids, false, true)
+}

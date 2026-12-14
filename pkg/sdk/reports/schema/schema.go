@@ -41,4 +41,5 @@ const (
 	TypeInteger   = core.TypeInteger
 	TypeMoney     = core.TypeMoney
 	TypeString    = core.TypeString
+	TypeTypedRef  = core.TypeTypedRef
 )
