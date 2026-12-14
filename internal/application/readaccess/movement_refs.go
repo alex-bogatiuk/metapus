@@ -43,13 +43,16 @@ func EnrichMovementRefs(ctx context.Context, movements []entity.DocumentMovement
 
 	for _, m := range movements {
 		for _, col := range m.Columns {
-			if col.Type != "ref" {
+			if col.Type != "ref" && col.Type != "typed_ref" {
 				continue
 			}
 			refVal, ok := m.Data[col.Key].(entity.MovementRefValue)
 			if !ok {
 				delete(m.Data, col.Key)
 				continue
+			}
+			if col.Type == "typed_ref" {
+				col.RefEntity = refVal.RefType
 			}
 			if col.RefEntity == "" {
 				delete(m.Data, col.Key)
@@ -96,13 +99,16 @@ func EnrichMovementRefs(ctx context.Context, movements []entity.DocumentMovement
 	// Enrich movement data in-place
 	for i, m := range movements {
 		for _, col := range m.Columns {
-			if col.Type != "ref" {
+			if col.Type != "ref" && col.Type != "typed_ref" {
 				continue
 			}
 			refVal, ok := m.Data[col.Key].(entity.MovementRefValue)
 			if !ok {
 				delete(m.Data, col.Key)
 				continue
+			}
+			if col.Type == "typed_ref" {
+				col.RefEntity = refVal.RefType
 			}
 			if col.RefEntity == "" {
 				delete(m.Data, col.Key)

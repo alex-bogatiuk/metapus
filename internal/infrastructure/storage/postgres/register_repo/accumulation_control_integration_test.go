@@ -114,7 +114,7 @@ func (f *controlFixture) document(lines ...stockLine) *stockDocument {
 
 func (f *controlFixture) post(doc *stockDocument) error {
 	return f.tenant.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
-		return f.engine.Post(ctx, doc, func(context.Context) error { return nil })
+		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil })
 	})
 }
 

@@ -52,6 +52,7 @@ type DocumentPartsRestorer[T any] interface {
 //
 // Implements DocumentService[T] — handlers and decorators are agnostic to this distinction.
 type BaseHeaderDocumentService[T HeaderDocumentEntity] struct {
+	typedRefs        TypedReferenceGuard
 	Repo             HeaderDocumentRepository[T]
 	PostingEngine    *posting.Engine
 	Numerator        numerator.Generator
@@ -84,6 +85,7 @@ func NewBaseHeaderDocumentService[T HeaderDocumentEntity](cfg BaseHeaderDocument
 	}
 
 	return &BaseHeaderDocumentService[T]{
+		typedRefs:        serviceGuard[T](),
 		Repo:             cfg.Repo,
 		PostingEngine:    cfg.PostingEngine,
 		Numerator:        cfg.Numerator,
@@ -199,6 +201,11 @@ func (s *BaseHeaderDocumentService[T]) Create(ctx context.Context, doc T) error 
 		if err := s.hooks.RunBeforeCreate(ctx, doc); err != nil {
 			return err
 		}
+		if s.typedRefs != nil {
+			if err := s.typedRefs.CheckWrite(ctx, doc, false); err != nil {
+				return err
+			}
+		}
 		if err := s.ResolveCurrency(ctx, doc); err != nil {
 			return err
 		}
@@ -303,6 +310,11 @@ func (s *BaseHeaderDocumentService[T]) Update(ctx context.Context, doc T) error 
 		}
 		if err := s.hooks.RunBeforeUpdate(ctx, doc); err != nil {
 			return err
+		}
+		if s.typedRefs != nil {
+			if err := s.typedRefs.CheckWrite(ctx, doc, true); err != nil {
+				return err
+			}
 		}
 		if err := s.checkRLSAccess(ctx, doc); err != nil {
 			return err
@@ -417,7 +429,7 @@ func (s *BaseHeaderDocumentService[T]) Post(ctx context.Context, docID id.ID) er
 	updateDoc := func(ctx context.Context) error {
 		return s.Repo.Update(ctx, doc)
 	}
-	return s.PostingEngine.Post(ctx, doc, updateDoc)
+	return s.postStored(ctx, doc, updateDoc)
 }
 
 // Unpost reverses document movements.
@@ -512,7 +524,7 @@ func (s *BaseHeaderDocumentService[T]) PostAndSave(ctx context.Context, doc T) e
 			}
 			return completeDocumentMutation(ctx, s.hooks, doc, TransactionUpdate, AfterUpdate)
 		}
-		return s.PostingEngine.Post(ctx, doc, updateDoc)
+		return s.postStored(ctx, doc, updateDoc)
 	})
 }
 
@@ -576,7 +588,7 @@ func (s *BaseHeaderDocumentService[T]) UpdateAndRepost(ctx context.Context, doc 
 			}
 			return completeDocumentMutation(ctx, s.hooks, doc, TransactionUpdate, AfterUpdate)
 		}
-		return s.PostingEngine.Post(ctx, doc, updateDoc)
+		return s.postStored(ctx, doc, updateDoc)
 	})
 }
 
@@ -615,4 +627,13 @@ func (s *BaseHeaderDocumentService[T]) ListIDs(ctx context.Context, filter ListF
 		filter.DataScope = security.GetDataScope(ctx)
 	}
 	return s.Repo.ListIDs(ctx, filter, maxIDs)
+}
+
+func (s *BaseHeaderDocumentService[T]) postStored(ctx context.Context, doc T, save func(context.Context) error) error {
+	return s.PostingEngine.PostStored(ctx, doc, save, func(ctx context.Context) (posting.Postable, error) { return s.getStored(ctx, doc.GetID()) }, func(ctx context.Context, existing bool) error {
+		if s.typedRefs == nil {
+			return nil
+		}
+		return s.typedRefs.CheckWrite(ctx, doc, existing)
+	})
 }

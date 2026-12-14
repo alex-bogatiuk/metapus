@@ -7,6 +7,7 @@ import (
 
 	"github.com/Masterminds/squirrel"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 )
 
@@ -112,7 +113,7 @@ func BuildConditions(items []filter.Item, fields map[string]filter.FieldSpec, ta
 	for _, item := range items {
 		spec, ok := fields[item.Field]
 		if !ok {
-			return nil, fmt.Errorf("invalid filter column: %s", item.Field)
+			return nil, apperror.NewValidation("invalid filter column: "+item.Field).WithDetail("field", item.Field)
 		}
 		resolved, err := filter.Resolve(item, spec)
 		if err != nil {
@@ -182,7 +183,7 @@ func BuildExtensionCondition(item filter.Item, parentTable, extensionTable strin
 func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec, table, column, link string, missingIsNull bool) (squirrel.Sqlizer, error) {
 	spec, ok := fields[column]
 	if !ok {
-		return nil, fmt.Errorf("invalid related filter column: %s", item.Field)
+		return nil, apperror.NewValidation("invalid related filter column: "+item.Field).WithDetail("field", item.Field)
 	}
 	resolved, err := filter.Resolve(item, spec)
 	if err != nil {

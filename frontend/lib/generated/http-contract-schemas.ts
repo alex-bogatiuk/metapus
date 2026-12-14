@@ -885,6 +885,7 @@ export const EntityMetadataResponseSchema: z.ZodType<Wire.EntityMetadataResponse
 export const EntityMockResponseSchema: z.ZodType<Wire.EntityMockResponse> = z.lazy(() => z.record(z.string(), jsonValueSchema))
 
 export const EntityMovementColumnDefSchema: z.ZodType<Wire.EntityMovementColumnDef> = z.lazy(() => z.object({
+  "allowedRefTypes": z.array(z.string()).optional(),
   "currencyRef": z.string().optional(),
   "key": z.string(),
   "label": z.string(),
@@ -1687,6 +1688,7 @@ export const PoolStatsResponseSchema: z.ZodType<Wire.PoolStatsResponse> = z.lazy
 }))
 
 export const PostgresRefDisplaySchema: z.ZodType<Wire.PostgresRefDisplay> = z.lazy(() => z.object({
+  "typeLabel": z.string().optional(),
   "id": z.string(),
   "name": z.string(),
   "code": z.string().optional(),

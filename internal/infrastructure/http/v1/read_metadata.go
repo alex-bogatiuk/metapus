@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/internal/platform"
 )
@@ -48,6 +50,9 @@ func InspectReadMetadata(factory ReadMetadataRegistration, kind metadata.EntityT
 	}
 	if inspector, ok := factory.(platform.Inspectable); ok && len(def.RLSDimensions) > 0 {
 		mustValidateRLSDimensions(factory.EntityName(), inspector.EntityStruct(), def.RLSDimensions)
+	}
+	if pres, ok := factory.(platform.Presentable); ok {
+		def.Presentation = pres.EntityPresentation()
 	}
 	bindMovementSources(&def, factory)
 	return def
@@ -105,6 +110,8 @@ func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
 		if kind == metadata.TypeDocument {
 			def.AddOnMovementSources = factories.addOnMovementColumns(def.Key, def.MovementSources)
 		}
+		appendExtensionMetadata(&def, factory)
+		def.ResolveTypedRefs(factories.refNames)
 		registry.Register(def)
 		if refs, ok := factory.(platform.ReferenceProvider); ok {
 			for _, ref := range refs.ReferenceTypes() {
@@ -128,4 +135,56 @@ func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
 	}
 	factories.bindOwnerReferenceMappings(registry)
 	return registry
+}
+
+func (r *FactoryRegistry) ResolveTypedRefs() {
+	r.refNames = map[string]string{}
+	labels := map[string]string{}
+	hasRefs := false
+	var models []ReadMetadataRegistration
+	add := func(f ReadMetadataRegistration) {
+		d := f.(entity.DefinitionProvider).EntityDefinition()
+		r.refNames[d.Key] = f.EntityName()
+		if pres, ok := f.(platform.Presentable); ok {
+			labels[d.Name] = pres.EntityPresentation().Singular
+		}
+		models = append(models, f)
+	}
+	for _, f := range r.catalogs {
+		add(f)
+	}
+	for _, f := range r.documents {
+		add(f)
+	}
+	for _, f := range r.customDocuments {
+		add(f)
+	}
+	for _, f := range models {
+		if inspector, ok := f.(platform.Inspectable); ok {
+			identity := f.(entity.DefinitionProvider).EntityDefinition()
+			d := metadata.Inspect(inspector.EntityStruct(), f.EntityName(), metadata.TypeDocument)
+			d.TableName = identity.Table
+			metadata.MustBindParts(&d, identity)
+			d.ResolveTypedRefs(r.refNames)
+			for _, field := range d.Fields {
+				hasRefs = hasRefs || field.Type == metadata.TypeTypedRef
+			}
+			for _, part := range d.TableParts {
+				for _, field := range part.Columns {
+					hasRefs = hasRefs || field.Type == metadata.TypeTypedRef
+				}
+			}
+		}
+	}
+	if hasRefs {
+		r.typedRegistry = BuildReadRegistry(r)
+		for _, d := range r.typedRegistry.List() {
+			if d.ReadModel != nil && (d.Type == metadata.TypeCatalog || d.Type == metadata.TypeDocument) {
+				domain.BindTypedReferenceGuard(d.ReadModel, postgres.NewTypedGuard(r.typedRegistry, d.Name))
+			}
+		}
+	}
+	for _, reg := range r.accumulation {
+		reg.Schema().BindTypedRefs(func(path string, keys []string) []string { return metadata.ResolveRefNames(path, keys, r.refNames) }, labels)
+	}
 }

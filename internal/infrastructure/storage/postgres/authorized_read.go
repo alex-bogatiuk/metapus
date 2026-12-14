@@ -121,7 +121,7 @@ func (a *authorizedReadAdapter) Read(ctx context.Context, d readaccess.Definitio
 	}
 	defer rows.Close()
 	destination := reflect.New(reflect.SliceOf(reflect.PointerTo(modelType)))
-	if err := pgxscan.ScanAll(destination.Interface(), rows); err != nil {
+	if err := pgxscan.ScanAll(destination.Interface(), ModelRows(rows, modelType, d.Table)); err != nil {
 		return nil, err
 	}
 	values := destination.Elem()
@@ -132,7 +132,10 @@ func (a *authorizedReadAdapter) Read(ctx context.Context, d readaccess.Definitio
 		if !ok {
 			return nil, fmt.Errorf("read model has no identity")
 		}
-		dbFields := StructToMap(entity)
+		dbFields := make(map[string]any, len(columns))
+		for _, field := range getOrCreateFlatMetadata(modelType).fields {
+			dbFields[field.dbTag] = values.Index(i).Elem().FieldByIndex(field.indexPath).Interface()
+		}
 		fields := make(map[string]any, len(d.Fields))
 		dimensions := make(map[string]string, len(d.Dimensions))
 		for _, field := range d.Fields {

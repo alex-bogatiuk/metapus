@@ -135,3 +135,9 @@ func (d *Document) CanPost(ctx context.Context) error {
 	}
 	return d.Validate(ctx)
 }
+
+// RestorePostingState synchronizes a posting request with the stored header.
+func (d *Document) RestorePostingState(posted bool, version int) {
+	d.Posted = posted
+	d.PostedVersion = version
+}

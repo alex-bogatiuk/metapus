@@ -881,6 +881,7 @@ export type EntityMetadataResponse = {
 export type EntityMockResponse = Record<string, JsonValue>
 
 export type EntityMovementColumnDef = {
+  "allowedRefTypes"?: Array<string>
   "currencyRef"?: string
   "key": string
   "label": string
@@ -1683,6 +1684,7 @@ export type PoolStatsResponse = {
 }
 
 export type PostgresRefDisplay = {
+  "typeLabel"?: string
   "id": string
   "name": string
   "code"?: string

@@ -10,6 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tx"
 )
 
@@ -114,7 +115,7 @@ func (s *PlatformFundingService) Approve(ctx context.Context, cmd DecidePlatform
 		if err := doc.Approve(cmd.Actor, s.now()); err != nil {
 			return err
 		}
-		if err := s.posting.Post(ctx, doc, func(ctx context.Context) error { return s.repo.Update(ctx, doc) }); err != nil {
+		if err := s.posting.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return s.repo.GetByID(ctx, doc.ID) }, func(ctx context.Context) error { return s.repo.Update(ctx, doc) }); err != nil {
 			return err
 		}
 		return s.publish(ctx, doc, "posted")

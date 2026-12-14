@@ -98,7 +98,7 @@ func (f *informationFixture) check(t *testing.T) error {
 
 func (f *informationFixture) post(doc *priceDocument) error {
 	return f.tenant.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
-		return f.engine.Post(ctx, doc, func(context.Context) error { return nil })
+		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil })
 	})
 }
 

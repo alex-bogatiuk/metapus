@@ -118,7 +118,7 @@ func resolveRefChildren(refEntity, parentKey string, reg *metadata.Registry, max
 
 	children := make([]reportcontract.FieldTreeNode, 0, len(entityDef.Fields))
 	for _, ef := range entityDef.Fields {
-		if skipFields[ef.Name] {
+		if ef.Type == metadata.TypeTypedRef || skipFields[ef.Name] {
 			continue
 		}
 

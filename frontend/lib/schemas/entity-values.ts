@@ -7,7 +7,11 @@ import type { EntityMetadata, MetadataField } from "./metadata"
 const integerValue = z.union([z.number().int().safe(), z.string().regex(/^(?:0|-[1-9]\d*|[1-9]\d*)$/)])
 const decimalValue = z.union([z.number().finite(), z.string().regex(/^-?\d+(?:\.\d+)?$/)])
 const recordIdentity = z.object({ id: z.string().min(1), version: z.number().int().safe() })
-const typedRef = z.object({ refType: z.string(), refId: z.string() })
+const typedRef = z.object({ refType: z.string().min(1), refId: z.guid() })
+
+export function typedRefValue(value: JsonValue | undefined) {
+  return typedRef.safeParse(value).data ?? null
+}
 
 // Metadata describes display types, not concrete DTO codecs: integer also covers
 // string RawAmount, and number covers custom decimals. This validator checks

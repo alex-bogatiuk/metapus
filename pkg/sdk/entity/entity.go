@@ -4,6 +4,7 @@ package entity
 
 import (
 	core "github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
 // Definitions.
@@ -84,3 +85,7 @@ const (
 // NewCatalog creates a new Catalog with generated ID.
 // In Database-per-Tenant architecture, tenantID is not required.
 func NewCatalog(code string, name string) core.Catalog { return core.NewCatalog(code, name) }
+
+type TypedRef = core.TypedRef
+
+func NewTypedRef(name string, target id.ID) TypedRef { return core.NewTypedRef(name, target) }

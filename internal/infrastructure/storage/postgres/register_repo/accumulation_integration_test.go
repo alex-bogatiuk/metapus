@@ -98,7 +98,7 @@ func (f *accumulationFixture) document(date time.Time, lines ...salesLine) *sale
 func (f *accumulationFixture) post(t *testing.T, doc *salesDocument) {
 	t.Helper()
 	require.NoError(t, f.tenant.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
-		return f.engine.Post(ctx, doc, func(context.Context) error { return nil })
+		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil })
 	}))
 }
 

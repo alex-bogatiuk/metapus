@@ -25,8 +25,8 @@ func AccumulationDDL(schema *accumulation.Schema) string {
 	fmt.Fprintf(&b, " period           TIMESTAMPTZ NOT NULL,\n")
 	fmt.Fprintf(&b, " record_type      TEXT        NOT NULL CHECK (record_type IN ('receipt', 'expense')),\n")
 	fmt.Fprintf(&b, " created_at       TIMESTAMPTZ NOT NULL,\n")
-	for _, f := range schema.Dimensions {
-		fmt.Fprintf(&b, " %s %s NOT NULL,\n", f.Column, strings.ToUpper(f.Type.SQLType()))
+	for _, f := range schema.PhysicalDimensions() {
+		fmt.Fprintf(&b, " %s %s NOT NULL,\n", f.Column, strings.ToUpper(f.SQLType))
 	}
 	for i, f := range schema.Resources {
 		sep := ","
@@ -45,8 +45,8 @@ func AccumulationDDL(schema *accumulation.Schema) string {
 	}
 	balances := schema.BalancesTable()
 	fmt.Fprintf(&b, "\nCREATE TABLE %s (\n", balances)
-	for _, f := range schema.Dimensions {
-		fmt.Fprintf(&b, " %s %s NOT NULL,\n", f.Column, strings.ToUpper(f.Type.SQLType()))
+	for _, f := range schema.PhysicalDimensions() {
+		fmt.Fprintf(&b, " %s %s NOT NULL,\n", f.Column, strings.ToUpper(f.SQLType))
 	}
 	for _, f := range schema.Resources {
 		fmt.Fprintf(&b, " %s BIGINT NOT NULL DEFAULT 0,\n", f.Column)
@@ -56,16 +56,20 @@ func AccumulationDDL(schema *accumulation.Schema) string {
 	fmt.Fprintf(&b, "COMMENT ON TABLE %s IS '%s — остатки, ведутся триггерами движений';\n", balances, escapeLiteral(schema.Label))
 	args := TriggerArguments(schema)
 	for _, op := range []struct{ name, event, transition string }{{"insert", "INSERT", "NEW TABLE AS new_rows"}, {"delete", "DELETE", "OLD TABLE AS old_rows"}} {
-		fmt.Fprintf(&b, "CREATE TRIGGER trg_%s_balances_%s\n    AFTER %s ON %s\n    REFERENCING %s\n    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('%s', '%s', '%s');\n",
-			schema.Table, op.name, op.event, movements, op.transition, args[0], args[1], args[2])
+		fmt.Fprintf(&b, "CREATE TRIGGER trg_%s_balances_%s\n    AFTER %s ON %s\n    REFERENCING %s\n    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('%s');\n",
+			schema.Table, op.name, op.event, movements, op.transition, strings.Join(args, "', '"))
 	}
 	return b.String()
 }
 
 // TriggerArguments are the arguments of the register's balance triggers:
 // the balances table, the dimension columns and the resource columns.
-func TriggerArguments(schema *accumulation.Schema) [3]string {
-	return [3]string{schema.BalancesTable(), strings.Join(schema.DimensionColumns(), ","), strings.Join(schema.ResourceColumns(), ",")}
+func TriggerArguments(schema *accumulation.Schema) []string {
+	args := []string{schema.BalancesTable(), strings.Join(schema.DimensionColumns(), ","), strings.Join(schema.ResourceColumns(), ",")}
+	if schema.HasTypedRefs() {
+		args = append(args, "drop_zero")
+	}
+	return args
 }
 
 func escapeLiteral(s string) string { return strings.ReplaceAll(s, "'", "''") }

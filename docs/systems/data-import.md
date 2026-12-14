@@ -95,3 +95,7 @@ internal/infrastructure/http/v1/dto/import.go
 internal/infrastructure/storage/postgres/catalog_repo/lock.go
 frontend/components/shared/catalog-import-dialog.tsx
 ```
+
+## Составные ссылки
+
+Предпросмотр пропускает составные поля. Явное сопоставление отклоняется. При обновлении по коду сохранённая пара остаётся прежней. Вставка текста в составную ячейку табличной части не поддерживается. Выгрузка списка использует представление.

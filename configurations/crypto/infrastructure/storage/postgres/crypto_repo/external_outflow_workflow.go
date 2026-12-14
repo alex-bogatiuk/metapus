@@ -477,3 +477,9 @@ func scanExternalOutflow(row externalOutflowRowScanner) (*crypto.ExternalOutflow
 }
 
 var _ cryptoapp.ExternalOutflowRepository = (*ExternalOutflowWorkflowRepo)(nil)
+
+func (r *ExternalOutflowWorkflowRepo) LoadCustodyAdjustment(ctx context.Context, key id.ID) (*crypto.CryptoCustodyAdjustment, error) {
+	var d crypto.CryptoCustodyAdjustment
+	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, "SELECT id,status,posted_version FROM doc_crypto_custody_adjustments WHERE id=$1", key).Scan(&d.ID, &d.Status, &d.PostedVersion)
+	return &d, err
+}

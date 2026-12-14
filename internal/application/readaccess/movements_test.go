@@ -176,3 +176,24 @@ func TestMovementRefURLFollowsEntityKindAndRoute(t *testing.T) {
 	require.Equal(t, "/catalogs/fixtures/2", movementRefURL(domain.RefResolveResult{EntityType: "catalog", Route: "fixtures"}, "2"))
 	require.Empty(t, movementRefURL(domain.RefResolveResult{EntityType: "catalog"}, "3"), "no route, no link")
 }
+
+func TestTypedRefMovementsView(t *testing.T) {
+	ctx := appctx.WithUser(t.Context(), &appctx.UserContext{Permissions: []string{"document:read"}})
+	service := New(movementRegistry{}, nil, nil)
+	snapshot := func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+	uid := id.New()
+	row := entity.DocumentMovement{PolicyEntity: "fixture_register", Columns: []entity.MovementColumnDef{{Key: "target", Type: "typed_ref", PolicyField: "target"}}, Data: map[string]any{"target": entity.MovementRefValue{RefType: "Doc", ID: uid.String(), RefID: uid.String()}}}
+	provider := movementProvider{load: func(context.Context) ([]entity.DocumentMovement, error) { return []entity.DocumentMovement{row}, nil }}
+	for _, resolver := range []domain.RefResolver{nil, movementResolver{resolve: func([]domain.RefResolveRequest) ([]domain.RefResolveResult, error) { return nil, nil }}} {
+		rows, err := service.ReadMovements(ctx, "fixture_doc", uid, snapshot, func(context.Context, id.ID) error { return nil }, []entity.MovementProvider{provider}, resolver)
+		require.NoError(t, err)
+		require.NotContains(t, rows[0].Data, "target")
+	}
+	source := Definition{Key: "fixture_doc", MovementSources: map[string][]string{"target": {"origin"}}}
+	for _, policy := range []map[string]*security.FieldPolicy{
+		{"fixture_doc:read": {AllowedFields: []string{"*", "-origin"}}}, {"fixture_register:read": {AllowedFields: []string{"*", "-target"}}},
+	} {
+		_, ok := projectMovement(security.WithFieldPolicies(ctx, policy), source, row)
+		require.False(t, ok)
+	}
+}

@@ -5,7 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
+	"strings"
+
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -68,7 +69,7 @@ type referenceSource struct {
 	column                     string
 	field                      string // field shown to the user
 	registerKey, registerLabel string
-	// typedRef sources keep the target type in ref_type next to ref_id.
+	// typedRef sources keep the target type next to the target ID.
 	typedRef bool
 	// owner is the entity whose objects hold the reference; nil for tables
 	// the registry does not describe.
@@ -149,7 +150,7 @@ func (r *MarkedObjectsRepo) referenceSources(ctx context.Context, target metadat
 		owner := spec.entityDef
 		source := referenceSource{table: spec.tableName, column: spec.dbColumn, field: spec.fieldName, typedRef: spec.isTypedRef, owner: &owner}
 		if spec.isTypedRef {
-			source.column = "ref_id"
+			source.column += "_id"
 		}
 		if spec.isTablePart {
 			source.header, source.ownerColumn = deriveTableName(owner), "document_id"
@@ -307,7 +308,7 @@ func incomingQuery(cols schemaColumns, source referenceSource, targetName string
 	args := []any{ids}
 	typeFilter := ""
 	if source.typedRef {
-		typeFilter = " AND s.ref_type = $2"
+		typeFilter = " AND s." + pgx.Identifier{strings.TrimSuffix(source.column, "_id") + "_type"}.Sanitize() + " = $2"
 		args = append(args, targetName)
 	}
 	if source.owner == nil || !cols.deletionMark[ownerTable(source)] {
@@ -718,7 +719,7 @@ func (r *MarkedObjectsRepo) lockMarked(ctx context.Context, cols schemaColumns, 
 // come last.
 func (r *MarkedObjectsRepo) lockSequence(markable map[string]metadata.EntityDef, requested map[string][]id.ID) []string {
 	names := make([]string, 0, len(requested))
-	for _, name := range r.lockOrder(slices.Collect(maps.Keys(markable))) {
+	for _, name := range r.globalOrder() {
 		if _, ok := requested[name]; ok {
 			names = append(names, name)
 		}

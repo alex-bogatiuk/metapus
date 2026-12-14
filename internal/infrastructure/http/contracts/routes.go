@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 )
 
@@ -123,12 +124,15 @@ func generateRoutes(base *Layer, modules Modules, contracts []Contract, routes [
 		}
 		fields := "null"
 		names := slices.Clone(route.AddedRequestFields)
-		var partFields []string
+		var partFields, nullable []string
 		if route.Request != "" {
 			requestType := shapeOf(route.Request)
 			names = append(requestFieldNames(requestType), names...)
 			for _, row := range requestRowFields(requestType) {
 				partFields = append(partFields, strconv.Quote(row.name)+": "+quotedList(row.fields))
+				if len(row.nullable) > 0 {
+					nullable = append(nullable, strconv.Quote(row.name)+": "+quotedList(row.nullable))
+				}
 			}
 		}
 		if names != nil {
@@ -165,6 +169,9 @@ func generateRoutes(base *Layer, modules Modules, contracts []Contract, routes [
 		}
 		if len(partFields) != 0 {
 			parts += ", requestParts: { " + strings.Join(partFields, ", ") + " }"
+		}
+		if len(nullable) > 0 {
+			parts += ", nullablePartFields: { " + strings.Join(nullable, ", ") + " }"
 		}
 		extends := ""
 		if route.Extends {
@@ -205,8 +212,9 @@ func quotedList(names []string) string {
 }
 
 type requestRows struct {
-	name   string
-	fields []string
+	nullable []string
+	name     string
+	fields   []string
 }
 
 // requestRowFields lists, for each request field that is an array of objects
@@ -229,7 +237,18 @@ func requestRowFields(t reflect.Type) []requestRows {
 			continue
 		}
 		if names := requestFieldNames(field.Type.Elem()); len(names) != 0 {
-			rows = append(rows, requestRows{name: name, fields: names})
+			row := requestRows{name: name, fields: names}
+			elem := field.Type.Elem()
+			if elem.Kind() == reflect.Pointer {
+				elem = elem.Elem()
+			}
+			for _, col := range reflect.VisibleFields(elem) {
+				key, _, _ := strings.Cut(col.Tag.Get("json"), ",")
+				if col.Type == reflect.TypeFor[entity.TypedRef]() && slices.Contains(names, key) {
+					row.nullable = append(row.nullable, key)
+				}
+			}
+			rows = append(rows, row)
 		}
 	}
 	return rows

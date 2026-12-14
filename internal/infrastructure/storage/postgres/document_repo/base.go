@@ -100,8 +100,15 @@ func NewBaseDocumentRepo[T any](
 	extraOrderCols := []string{"id", "number", "date", "created_at", "updated_at", "version"}
 	orderCols := filter.BuildOrderCols(selectCols, extraOrderCols...)
 
+	filterFields := postgres.ExtractFilterFields[T](selectCols...)
+	for _, col := range selectCols {
+		if _, ok := filterFields[col]; !ok {
+			delete(validCols, col)
+			delete(orderCols, col)
+		}
+	}
 	return &BaseDocumentRepo[T]{
-		filterFields: postgres.ExtractFilterFields[T](selectCols...),
+		filterFields: filterFields,
 		tableName:    tableName,
 		selectCols:   selectCols,
 		newFn:        newFn,
@@ -486,7 +493,7 @@ func (r *BaseDocumentRepo[T]) GetByID(ctx context.Context, entityID id.ID) (T, e
 	}
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	if err := pgxscan.Get(ctx, querier, entity, sql, args...); err != nil {
+	if err := postgres.ReadModel(ctx, querier, r.tableName, entity, sql, args...); err != nil {
 		if pgxscan.NotFound(err) {
 			return entity, apperror.NewNotFound(r.tableName, entityID.String())
 		}
@@ -509,7 +516,7 @@ func (r *BaseDocumentRepo[T]) GetByIDForUpdate(ctx context.Context, entityID id.
 	}
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	if err := pgxscan.Get(ctx, querier, entity, sql, args...); err != nil {
+	if err := postgres.ReadModel(ctx, querier, r.tableName, entity, sql, args...); err != nil {
 		if pgxscan.NotFound(err) {
 			return entity, apperror.NewNotFound(r.tableName, entityID.String())
 		}
@@ -531,7 +538,7 @@ func (r *BaseDocumentRepo[T]) GetByNumber(ctx context.Context, number string) (T
 	}
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	if err := pgxscan.Get(ctx, querier, entity, sql, args...); err != nil {
+	if err := postgres.ReadModel(ctx, querier, r.tableName, entity, sql, args...); err != nil {
 		if pgxscan.NotFound(err) {
 			return entity, apperror.NewNotFound(r.tableName, number)
 		}
@@ -699,7 +706,7 @@ func (r *BaseDocumentRepo[T]) List(ctx context.Context, f domain.ListFilter) (do
 		return result, fmt.Errorf("build query: %w", err)
 	}
 	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.newFn, spec, sql, args...)
+	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
 	if err != nil {
 		return result, fmt.Errorf("list: %w", err)
 	}
@@ -741,7 +748,7 @@ func (r *BaseDocumentRepo[T]) listForward(ctx context.Context, spec keyset.SortS
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
 	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.newFn, spec, sql, args...)
+	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
 	if err != nil {
 		return result, fmt.Errorf("list forward: %w", err)
 	}
@@ -783,7 +790,7 @@ func (r *BaseDocumentRepo[T]) listBackward(ctx context.Context, spec keyset.Sort
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
 	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.newFn, spec, sql, args...)
+	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
 	if err != nil {
 		return result, fmt.Errorf("list backward: %w", err)
 	}
@@ -845,7 +852,7 @@ func (r *BaseDocumentRepo[T]) listAround(ctx context.Context, f domain.ListFilte
 	if err != nil {
 		return result, fmt.Errorf("build around-before query: %w", err)
 	}
-	beforeItems, pageCursors, err := postgres.ScanCursorPage(ctx, querier, r.newFn, spec, sqlBefore, argsBefore...)
+	beforeItems, pageCursors, err := postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sqlBefore, argsBefore...)
 	if err != nil {
 		return result, fmt.Errorf("around before: %w", err)
 	}
@@ -869,7 +876,7 @@ func (r *BaseDocumentRepo[T]) listAround(ctx context.Context, f domain.ListFilte
 	if err != nil {
 		return result, fmt.Errorf("build around-after query: %w", err)
 	}
-	afterItems, afterCursors, err := postgres.ScanCursorPage(ctx, querier, r.newFn, spec, sqlAfter, argsAfter...)
+	afterItems, afterCursors, err := postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sqlAfter, argsAfter...)
 	if err != nil {
 		return result, fmt.Errorf("around after: %w", err)
 	}

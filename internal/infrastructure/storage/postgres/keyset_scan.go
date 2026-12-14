@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
@@ -41,7 +42,7 @@ func (r *cursorScanRows) FieldDescriptions() []pgconn.FieldDescription {
 func (r *cursorScanRows) Scan(dest ...any) error { return r.Rows.Scan(append(dest, &r.value)...) }
 
 // ScanCursorPage expects one trailing column: sort_field::text AS __cursor_sort.
-func ScanCursorPage[T any](ctx context.Context, querier Querier, newFn func() T, spec keyset.SortSpec, query string, args ...any) ([]T, map[id.ID]string, error) {
+func ScanCursorPage[T any](ctx context.Context, querier Querier, table string, newFn func() T, spec keyset.SortSpec, query string, args ...any) ([]T, map[id.ID]string, error) {
 	rows, err := querier.Query(ctx, query, args...)
 	if err != nil {
 		return nil, nil, err
@@ -52,7 +53,7 @@ func ScanCursorPage[T any](ctx context.Context, querier Querier, newFn func() T,
 		return nil, nil, fmt.Errorf("missing cursor sort projection")
 	}
 	wrapper := &cursorScanRows{Rows: rows}
-	scanner := pgxscan.NewRowScanner(wrapper)
+	scanner := pgxscan.NewRowScanner(ModelRows(wrapper, reflect.TypeFor[T](), table))
 	items := make([]T, 0)
 	cursors := map[id.ID]string{}
 	for rows.Next() {

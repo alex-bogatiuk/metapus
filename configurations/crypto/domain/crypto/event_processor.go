@@ -646,7 +646,9 @@ func (p *EventProcessor) processConfirmations(
 		// The engine internally sets payment.Posted = true and increments PostedVersion.
 		// We pass fsm.Transition as the update callback to eliminate double-writes:
 		// the FSM transition will persist the new Status and the updated Posted fields in one UPDATE.
-		if err := p.postingEngine.Post(ctx, payment, func(ctx context.Context) error {
+		if err := p.postingEngine.Post(ctx, payment, func(ctx context.Context) (posting.Postable, error) {
+			return p.paymentRepo.GetByIDForUpdate(ctx, payment.ID)
+		}, func(ctx context.Context) error {
 			return p.fsm.Transition(ctx, payment, crypto_payment.PaymentStatusConfirmed,
 				"confirmed", TransitionMetadata{
 					Confirmations:  event.Confirmations,

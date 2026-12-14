@@ -147,7 +147,7 @@ func TestCustodyLossV2IncompleteFinancialSetRollsBack(t *testing.T) {
 	for _, component := range []string{"principal", "cost", "outbox", "audit", "reconciliation"} {
 		t.Run(component, func(t *testing.T) {
 			f := newCustodyLossFixture(t, "")
-			f.engine.PrepareMovementsInTransaction(func(ctx context.Context, _ posting.Postable, set *posting.MovementSet) error {
+			f.engine.AddVisitor(incompleteMovements(func(ctx context.Context, _ posting.Postable, set *posting.MovementSet) error {
 				if component == "principal" {
 					set.SetMovements("crypto_balance", []crypto_balance.CryptoBalanceMovement{})
 					return nil
@@ -161,7 +161,7 @@ func TestCustodyLossV2IncompleteFinancialSetRollsBack(t *testing.T) {
 					return err
 				}
 				return nil
-			})
+			}))
 			if component == "audit" || component == "reconciliation" {
 				tm := postgres.MustGetTxManager(f.ctx)
 				err := tm.RunInTransaction(f.ctx, func(ctx context.Context) error {
@@ -170,7 +170,7 @@ func TestCustodyLossV2IncompleteFinancialSetRollsBack(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					return f.engine.Post(ctx, a, func(ctx context.Context) error {
+					return f.engine.Post(ctx, a, func(ctx context.Context) (posting.Postable, error) { return repo.LoadCustodyAdjustment(ctx, a.ID) }, func(ctx context.Context) error {
 						if component == "audit" {
 							q := tm.GetQuerier(ctx)
 							if _, err := q.Exec(ctx, `ALTER TABLE doc_crypto_custody_adjustments DISABLE TRIGGER trg_crypto_custody_decision_audit`); err != nil {
@@ -256,4 +256,11 @@ func TestCustodyLossV2RecognizesProvenLossWhileIntakeIsPaused(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.approve())
 	require.Equal(t, []int{1, 1, 1, 1}, f.counts(t))
+}
+
+type incompleteMovements func(context.Context, posting.Postable, *posting.MovementSet) error
+
+func (incompleteMovements) Name() string { return "incomplete_test" }
+func (v incompleteMovements) CollectMovements(ctx context.Context, d posting.Postable, set *posting.MovementSet) error {
+	return v(ctx, d, set)
 }

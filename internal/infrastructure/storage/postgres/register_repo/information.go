@@ -186,7 +186,7 @@ func (s *InformationStore) exec(ctx context.Context, q squirrel.Sqlizer) error {
 }
 
 func (s *InformationStore) selectInto(ctx context.Context, q squirrel.SelectBuilder, dst any) error {
-	return (&AccumulationStore{builder: s.builder}).selectInto(ctx, q, dst)
+	return (&AccumulationStore{builder: s.builder}).selectInto(ctx, "information", q, dst)
 }
 
 var _ information.Store = (*InformationStore)(nil)

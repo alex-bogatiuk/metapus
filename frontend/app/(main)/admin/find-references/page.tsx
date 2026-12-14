@@ -37,6 +37,7 @@ function FindReferencesPageContent() {
     const router = useRouter()
     const searchParams = useSearchParams()
     const openTab = useTabsStore((s) => s.openTab)
+    const entities = useMetadataStore(s => s.entities)
     const getEntityByName = useMetadataStore((s) => s.getEntityByName)
     const getLabel = useMetadataStore((s) => s.getLabel)
 
@@ -53,8 +54,8 @@ function FindReferencesPageContent() {
     const [searched, setSearched] = useState(false)
 
     // ── Handlers ─────────────────────────────────────────────────────────
-    const handleRefChange = useCallback((ref: TypedRef, presentation: string) => {
-        setTargetRef(ref)
+    const handleRefChange = useCallback((ref: TypedRef | null, presentation: string) => {
+        setTargetRef(ref ?? { refType: "", refId: "" })
         setTargetPresentation(presentation)
         setResults([])
         setRegisters([])
@@ -136,7 +137,8 @@ function FindReferencesPageContent() {
                     <div className="flex gap-3 items-end">
                         <div className="flex-1">
                             <CompoundReferenceField
-                                value={targetRef}
+                                value={targetRef.refId ? targetRef : null}
+                                allowedRefTypes={entities.filter(e => e.type === "catalog" || e.type === "document").map(e => e.name)}
                                 onChange={handleRefChange}
                                 placeholder="Тип объекта…"
                             />

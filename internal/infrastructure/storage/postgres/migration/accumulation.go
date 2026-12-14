@@ -51,8 +51,8 @@ func accumulationProblems(ctx context.Context, db *sql.DB, schema *accumulation.
 		{"line_id", "uuid"}, {"recorder_id", "uuid"}, {"recorder_type", "text"}, {"recorder_version", "integer"},
 		{"period", "timestamp with time zone"}, {"record_type", "text"}, {"created_at", "timestamp with time zone"},
 	}
-	for _, f := range schema.Dimensions {
-		movements = append(movements, column{f.Column, f.Type.SQLType()})
+	for _, f := range schema.PhysicalDimensions() {
+		movements = append(movements, column{f.Column, f.SQLType})
 	}
 	for _, f := range schema.Resources {
 		movements = append(movements, column{f.Column, "bigint"})
@@ -77,8 +77,8 @@ func accumulationProblems(ctx context.Context, db *sql.DB, schema *accumulation.
 	}
 
 	balances := make([]column, 0, len(schema.Dimensions)+len(schema.Resources)+1)
-	for _, f := range schema.Dimensions {
-		balances = append(balances, column{f.Column, f.Type.SQLType()})
+	for _, f := range schema.PhysicalDimensions() {
+		balances = append(balances, column{f.Column, f.SQLType})
 	}
 	for _, f := range schema.Resources {
 		balances = append(balances, column{f.Column, "bigint"})
@@ -105,8 +105,8 @@ func accumulationProblems(ctx context.Context, db *sql.DB, schema *accumulation.
 		if !slices.ContainsFunc(triggers, func(t trigger) bool {
 			return t.function == "sys_accumulation_balances" && t.on(event.bit) && !t.before() && !t.row() && slices.Equal(t.args, args[:])
 		}) {
-			problems = append(problems, fmt.Sprintf("%s has no AFTER %s statement trigger calling sys_accumulation_balances('%s', '%s', '%s')",
-				schema.MovementsTable(), event.name, args[0], args[1], args[2]))
+			problems = append(problems, fmt.Sprintf("%s has no AFTER %s statement trigger calling sys_accumulation_balances('%s')",
+				schema.MovementsTable(), event.name, strings.Join(args, "', '")))
 		}
 	}
 	return problems, nil

@@ -108,11 +108,12 @@ type DocumentMovement struct {
 // MovementColumnDef describes a single column in the movements table.
 // Used by the frontend to render sortable headers with correct labels.
 type MovementColumnDef struct {
-	CurrencyRef string `json:"currencyRef,omitempty"`
-	PolicyField string `json:"-"`     // Explicit register field, independent of UI key.
-	Key         string `json:"key"`   // Field key in Data map, e.g. "product"
-	Label       string `json:"label"` // Human-readable, e.g. "Товар"
-	Type        string `json:"type"`  // "ref" | "amount" | "quantity" | "text"
+	AllowedRefTypes []string `json:"allowedRefTypes,omitempty"`
+	CurrencyRef     string   `json:"currencyRef,omitempty"`
+	PolicyField     string   `json:"-"`     // Explicit register field, independent of UI key.
+	Key             string   `json:"key"`   // Field key in Data map, e.g. "product"
+	Label           string   `json:"label"` // Human-readable, e.g. "Товар"
+	Type            string   `json:"type"`  // "ref" | "amount" | "quantity" | "text"
 	// RefEntity names the metadata entity a "ref" column points to, e.g.
 	// "Counterparty". Readers resolve the reference and its link through it;
 	// a ref column without it is not shown.
@@ -122,6 +123,8 @@ type MovementColumnDef struct {
 // MovementRefValue is the enriched value for ref-type columns.
 // Frontend renders it as a clickable link with human-readable name.
 type MovementRefValue struct {
+	RefID         string `json:"refId,omitempty"`
+	RefType       string `json:"refType,omitempty"`
 	CurrencyCode  string `json:"currencyCode,omitempty"`
 	DecimalPlaces *int   `json:"decimalPlaces,omitempty"`
 	ID            string `json:"id"`

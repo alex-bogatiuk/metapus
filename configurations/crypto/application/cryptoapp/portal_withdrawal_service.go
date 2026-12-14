@@ -33,6 +33,7 @@ type PortalWithdrawalToken struct {
 }
 
 type PortalWithdrawalRepository interface {
+	LoadWithdrawalRequest(context.Context, id.ID) (*withdrawal_request.WithdrawalRequest, error)
 	AddWithdrawalAddress(context.Context, id.ID, id.ID, string, string, string) (id.ID, error)
 	RemoveWithdrawalAddress(context.Context, id.ID, id.ID) error
 	GetWithdrawalAddressContext(context.Context, id.ID, id.ID) (PortalWithdrawalAddress, error)
@@ -47,7 +48,7 @@ type PortalWithdrawalRepository interface {
 }
 
 type FinancialPostingEngine interface {
-	Post(context.Context, posting.Postable, func(context.Context) error) error
+	Post(context.Context, posting.Postable, func(context.Context) (posting.Postable, error), func(context.Context) error) error
 }
 
 type MerchantBalanceCompensator interface {
@@ -235,7 +236,7 @@ func (s *PortalWithdrawalService) Create(ctx context.Context, input CreatePortal
 		} else if input.RiskClass != "" || input.RiskAccepted {
 			return apperror.NewValidation("risk-class withdrawals are not enabled for this asset")
 		}
-		return s.posting.Post(ctx, doc, func(txCtx context.Context) error {
+		return s.posting.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return s.repo.LoadWithdrawalRequest(ctx, doc.ID) }, func(txCtx context.Context) error {
 			if err := s.repo.CreateWithdrawalRequest(txCtx, doc, input.RiskClass); err != nil {
 				return err
 			}

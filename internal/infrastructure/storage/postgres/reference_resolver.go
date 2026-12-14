@@ -19,9 +19,10 @@ import (
 // RefDisplay is a lightweight representation of a referenced catalog entity.
 // Sent alongside the raw ID so the frontend can display human-readable names.
 type RefDisplay struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Code string `json:"code,omitempty"`
+	TypeLabel string `json:"typeLabel,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Code      string `json:"code,omitempty"`
 }
 
 // ReferenceResolver batch-resolves catalog IDs to display names.

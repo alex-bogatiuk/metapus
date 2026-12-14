@@ -222,3 +222,7 @@ Runner используется tenant CLI и provisioning-контуром. HTT
 - [naming-conventions.md](../../docs/reference/naming-conventions.md) — правила именования
 - [development-rules.md](../../docs/reference/development-rules.md) — правила разработки
 - [operational-modes.md](../../docs/systems/operational-modes.md) — процедура развёртывания и обновления
+
+## Составные ссылки
+
+Для поля `db:"target"` создайте `target_type TEXT`, `target_id UUID` и `CHECK ((target_type IS NULL) = (target_id IS NULL))` в таблице справочника, документа или части. Для измерения регистра обе колонки обязательны (`NOT NULL`). Внешнего ключа нет. Имена с суффиксами должны быть уникальны в таблице и занимать до 63 байт каждое.

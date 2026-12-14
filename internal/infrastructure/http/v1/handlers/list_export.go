@@ -129,6 +129,11 @@ func markMoneyFields(value reflect.Value, row map[string]any) {
 
 func resolveExportValues(row map[string]any, columnKeys []string) error {
 	for _, key := range columnKeys {
+		if pair, ok := row[key].(map[string]any); ok && pair["refType"] != nil && pair["refId"] != nil {
+			display, _ := row[key+"Display"].(map[string]any)
+			row[key] = display["name"]
+			continue
+		}
 		if strings.HasSuffix(key, "Id") {
 			ref, ok := row[strings.TrimSuffix(key, "Id")].(map[string]any)
 			if ok {

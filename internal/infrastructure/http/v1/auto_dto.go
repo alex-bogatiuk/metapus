@@ -77,6 +77,7 @@ type autoPart struct {
 
 // autoRef is a reference field of the model and its display in the response.
 type autoRef struct {
+	typed     bool
 	field     string // model field holding the id.ID or *id.ID
 	display   string // response field holding *postgres.RefDisplay
 	key       string // referenced entity key (meta ref)
@@ -250,17 +251,12 @@ func (a *autoFields) add(list *[]reflect.StructField, f reflect.StructField, jso
 
 // addColumns adds the exported fields of t that have a db column and a json
 // name, read-only ones apart; skip names columns the caller maps itself.
-// Embedded structs are taken as declared (flattened) only for lines.
+// Header base fields are mapped separately. Promoted TypedRefs are business fields.
 func (a *autoFields) addColumns(t reflect.Type, flatten bool, skip map[string]bool) error {
-	var candidates []reflect.StructField
-	if flatten {
-		candidates = reflect.VisibleFields(t)
-	} else {
-		for i := 0; i < t.NumField(); i++ {
-			candidates = append(candidates, t.Field(i))
+	for _, f := range reflect.VisibleFields(t) {
+		if !flatten && len(f.Index) > 1 && f.Type != reflect.TypeFor[entity.TypedRef]() {
+			continue
 		}
-	}
-	for _, f := range candidates {
 		if f.Anonymous || !f.IsExported() {
 			continue
 		}
@@ -292,17 +288,21 @@ func (a *autoFields) refDisplays(model reflect.Type, owner string) ([]reflect.St
 			key = owner
 		}
 		jsonName, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if key == "" || (f.Type != reflect.TypeFor[id.ID]() && f.Type != reflect.TypeFor[*id.ID]()) || !strings.HasSuffix(jsonName, "Id") {
+		typed := f.Type == reflect.TypeFor[entity.TypedRef]()
+		if !typed && (key == "" || (f.Type != reflect.TypeFor[id.ID]() && f.Type != reflect.TypeFor[*id.ID]()) || !strings.HasSuffix(jsonName, "Id")) {
 			continue
 		}
 		displayJSON := strings.TrimSuffix(jsonName, "Id")
+		if typed {
+			displayJSON = jsonName + "Display"
+		}
 		if other, taken := a.names[displayJSON]; taken {
 			return nil, nil, fmt.Errorf("reference display %q of %s is already used by %s", displayJSON, f.Name, other)
 		}
 		a.names[displayJSON] = f.Name
 		display := strings.TrimSuffix(f.Name, "ID") + "Ref"
 		displays = append(displays, reflect.StructField{Name: display, Type: reflect.TypeFor[*postgres.RefDisplay](), Tag: reflect.StructTag(`json:"` + displayJSON + `,omitempty"`)})
-		refs = append(refs, autoRef{field: f.Name, display: display, key: key})
+		refs = append(refs, autoRef{field: f.Name, display: display, key: key, typed: typed})
 	}
 	return displays, refs, nil
 }
@@ -549,10 +549,15 @@ func setRefDisplays(list []autoRef, model any, source, out reflect.Value, tables
 		return
 	}
 	for _, ref := range list {
-		if target, ok := ref.value(model, source); ok {
-			if display := refs.Get(tables[ref.key], target); display.ID != "" {
-				out.FieldByName(ref.display).Set(reflect.ValueOf(&display))
-			}
+		var display postgres.RefDisplay
+		if ref.typed {
+			pair := source.FieldByName(ref.field).Interface().(entity.TypedRef)
+			display = refs.Get(pair.Type, pair.ID)
+		} else if target, ok := ref.value(model, source); ok {
+			display = refs.Get(tables[ref.key], target)
+		}
+		if display.ID != "" {
+			out.FieldByName(ref.display).Set(reflect.ValueOf(&display))
 		}
 	}
 }
@@ -568,10 +573,18 @@ func (s *autoShape) allRefs() []autoRef {
 
 // collectRefs registers the model's references, its lines' included, with
 // the resolver.
-func (s *autoShape) collectRefs(resolver *postgres.ReferenceResolver, tables map[string]string, model any) {
+func (s *autoShape) collectRefs(resolver *postgres.ReferenceResolver, tables map[string]string, model any) []entity.TypedRef {
+	var pairs []entity.TypedRef
 	source := reflect.ValueOf(model).Elem()
 	add := func(list []autoRef, v reflect.Value) {
 		for _, ref := range list {
+			if ref.typed {
+				pair := v.FieldByName(ref.field).Interface().(entity.TypedRef)
+				if !pair.IsZero() {
+					pairs = append(pairs, pair)
+				}
+				continue
+			}
 			if target, ok := ref.value(model, v); ok {
 				resolver.Add(tables[ref.key], target)
 			}
@@ -587,6 +600,7 @@ func (s *autoShape) collectRefs(resolver *postgres.ReferenceResolver, tables map
 			add(part.refs, lines.Index(i))
 		}
 	}
+	return pairs
 }
 
 func autoRefID(v reflect.Value) (id.ID, bool) {

@@ -17,7 +17,7 @@
 
 `OrganizationID` не входит в базовый документ: конкретная модель добавляет его при необходимости. Иерархия справочника включается его metadata. `Attributes` хранится в JSONB и содержит дополнительные реквизиты.
 
-Конструкторы `NewBaseEntity`, `NewCatalog`, `NewDocument` выделяют UUIDv7 через `id.New()`. `TypedRef` хранит полиморфную ссылку (`RefType`, `RefID`); traits в `entity/traits.go` добавляют общие возможности через embedding.
+Конструкторы `NewBaseEntity`, `NewCatalog`, `NewDocument` выделяют UUIDv7 через `id.New()`. `TypedRef{Type, ID}` хранит точное имя сущности и UUID. `IsZero()` распознаёт пустое значение, `Validate()` отклоняет половину пары. В JSON передаётся `{"refType":"GoodsIssue","refId":"…"}` или `null`; traits в `entity/traits.go` добавляют общие возможности через embedding.
 
 ## Ошибки и транзакционный context
 

@@ -15,7 +15,7 @@ export function referenceDisplayKey(column: string): string | null {
 /** The display name the server resolved for a reference cell, if any. */
 export function referenceDisplayName(row: JsonObject, column: string): string | undefined {
     const key = referenceDisplayKey(column)
-    const display = key ? row[key] : undefined
+    const display = row[column + "Display"] ?? (key ? row[key] : undefined)
     if (display && typeof display === "object" && !Array.isArray(display) && typeof display.name === "string") {
         return display.name
     }
@@ -36,7 +36,9 @@ export function setCell(rows: JsonObject[], index: number, column: string, value
         if (i !== index) return row
         const next: JsonObject = { ...row, [column]: value }
         const key = referenceDisplayKey(column)
-        if (key && display !== undefined) {
+        if (display !== undefined && ((value && typeof value === "object" && "refId" in value) || (value === null && column + "Display" in row))) {
+            next[column + "Display"] = value ? { name: display } : null
+        } else if (key && display !== undefined) {
             next[key] = typeof value === "string" && value ? { id: value, name: display } : null
         }
         return next
@@ -71,6 +73,8 @@ export function fillColumn(rows: JsonObject[], keys: ReadonlySet<string>, source
         if (!keys.has(rowKey(row, index))) return row
         const next: JsonObject = { ...row, [column]: source[column] ?? null }
         if (display && display in source) next[display] = source[display]
+        const typedDisplay = column + "Display"
+        if (typedDisplay in source || typedDisplay in row) next[typedDisplay] = source[column] ? source[typedDisplay] ?? null : null
         return next
     })
 }
@@ -140,6 +144,8 @@ export function copyRows(rows: JsonObject[], keys: ReadonlySet<string>, writable
             copy[field] = source[field]
             const display = referenceDisplayKey(field)
             if (display && display in source) copy[display] = source[display]
+            const typedDisplay = field + "Display"
+            if (typedDisplay in source) copy[typedDisplay] = source[field] ? source[typedDisplay] : null
         }
         return copy
     })

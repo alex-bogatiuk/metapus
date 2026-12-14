@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
@@ -125,7 +126,6 @@ type Engine struct {
 	beforePost            []PostHook
 	afterPost             []PostHook
 	transactionValidators []PostHook
-	movementPreparers     []MovementPreparationHook
 }
 
 // PostHook is called during the posting lifecycle.
@@ -140,10 +140,6 @@ type Engine struct {
 // For logic that MUST run within the posting transaction, use RegisterRecorder
 // (RecordFromSet/ReverseForDocument are called inside the transaction).
 type PostHook func(ctx context.Context, doc Postable) error
-
-// MovementPreparationHook binds durable evidence to the exact generated line
-// identities before any recorder writes. It shares the posting transaction.
-type MovementPreparationHook func(context.Context, Postable, *MovementSet) error
 
 // NewEngine creates a new posting engine.
 // In Database-per-Tenant, TxManager is obtained from context.
@@ -227,10 +223,6 @@ func (e *Engine) ValidateInTransaction(hook PostHook) {
 	e.transactionValidators = append(e.transactionValidators, hook)
 }
 
-func (e *Engine) PrepareMovementsInTransaction(hook MovementPreparationHook) {
-	e.movementPreparers = append(e.movementPreparers, hook)
-}
-
 // OnAfterPost registers a hook to run AFTER successful posting commit.
 // Suitable for: notifications, cache invalidation, audit logging.
 // NOT suitable for: database writes that must be atomic with posting.
@@ -247,15 +239,24 @@ func (e *Engine) OnAfterPost(hook PostHook) {
 // 5. Updates document posted state
 //
 // If the document is already posted, it will be re-posted (like 1C behavior).
-func (e *Engine) Post(ctx context.Context, doc Postable, updateDoc func(context.Context) error) error {
-	return e.doPost(ctx, doc, updateDoc)
+func (e *Engine) Post(ctx context.Context, doc Postable, load func(context.Context) (Postable, error), updateDoc func(context.Context) error) error {
+	return e.PostStored(ctx, doc, updateDoc, load, nil)
 }
 
-// doPost is the unified posting implementation.
+type RecorderCheck interface {
+	HasTypedRefs() bool
+	CheckRecorder(context.Context, Postable) error
+}
+
+// PostStored is the unified posting implementation.
 // Handles both first-time posting and re-posting.
 // If the document is already posted, old movements are reversed before recording new ones.
-func (e *Engine) doPost(ctx context.Context, doc Postable, updateDoc func(context.Context) error) error {
-	isRepost := doc.IsPosted()
+func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(context.Context) error, load func(context.Context) (Postable, error), checkWrite func(context.Context, bool) error) error {
+	if load == nil {
+		return fmt.Errorf("posting requires a document loader")
+	}
+	recorderID, recorderType := doc.GetID(), doc.GetDocumentType()
+	var isRepost bool
 
 	// Validate document can be posted
 	if err := doc.CanPost(ctx); err != nil {
@@ -282,6 +283,29 @@ func (e *Engine) doPost(ctx context.Context, doc Postable, updateDoc func(contex
 			}
 		}
 
+		stored, err := load(ctx)
+		if err != nil && !apperror.IsNotFound(err) {
+			return fmt.Errorf("load posting state: %w", err)
+		}
+		exists := err == nil && stored != nil
+		oldVersion := 0
+		isRepost = false
+		if exists {
+			if stored.GetID() != recorderID || stored.GetDocumentType() != recorderType {
+				return fmt.Errorf("unexpected stored recorder")
+			}
+			isRepost, oldVersion = stored.IsPosted(), stored.GetPostedVersion()
+		}
+		if state, ok := doc.(interface{ RestorePostingState(bool, int) }); ok {
+			state.RestorePostingState(isRepost, oldVersion)
+		} else if doc.IsPosted() != isRepost || doc.GetPostedVersion() != oldVersion {
+			return fmt.Errorf("inconsistent posting state")
+		}
+		if checkWrite != nil {
+			if err := checkWrite(ctx, exists); err != nil {
+				return err
+			}
+		}
 		// Lock the union of old/new resources before any validator can lock a
 		// balance/effect and before an old movement can allocate a reversal.
 		for _, recorder := range e.recorders {
@@ -297,6 +321,7 @@ func (e *Engine) doPost(ctx context.Context, doc Postable, updateDoc func(contex
 				return fmt.Errorf("visitor %s: %w", e.planningVisitor.Name(), err)
 			}
 		}
+		planned := movements.snapshot()
 		checks, err := e.beginControls(ctx, doc, movements)
 		if err != nil {
 			return err
@@ -308,7 +333,6 @@ func (e *Engine) doPost(ctx context.Context, doc Postable, updateDoc func(contex
 			}
 		}
 		if isRepost {
-			oldVersion := doc.GetPostedVersion()
 			if err := e.reverseAllMovements(ctx, doc.GetID(), oldVersion+1); err != nil {
 				return fmt.Errorf("reverse old movements: %w", err)
 			}
@@ -324,11 +348,6 @@ func (e *Engine) doPost(ctx context.Context, doc Postable, updateDoc func(contex
 				"document_id", doc.GetID(),
 				"document_type", doc.GetDocumentType())
 		}
-		for _, prepare := range e.movementPreparers {
-			if err := prepare(ctx, doc, movements); err != nil {
-				return fmt.Errorf("prepare movement evidence: %w", err)
-			}
-		}
 
 		// Run pre-post validators (e.g., balance availability check)
 		for _, rec := range e.recorders {
@@ -339,6 +358,12 @@ func (e *Engine) doPost(ctx context.Context, doc Postable, updateDoc func(contex
 			}
 		}
 
+		if doc.GetID() != recorderID || doc.GetDocumentType() != recorderType || doc.GetPostedVersion() != oldVersion {
+			return fmt.Errorf("recorder changed during posting")
+		}
+		if err := movements.validate(planned, recorderID, recorderType, oldVersion+1); err != nil {
+			return err
+		}
 		// Record movements to registers via recorders
 		for _, rec := range e.recorders {
 			if err := rec.RecordFromSet(ctx, movements); err != nil {
@@ -353,6 +378,28 @@ func (e *Engine) doPost(ctx context.Context, doc Postable, updateDoc func(contex
 		doc.MarkPosted()
 		if err := updateDoc(ctx); err != nil {
 			return fmt.Errorf("update document: %w", err)
+		}
+		var saved Postable
+		for _, rec := range e.recorders {
+			check, ok := rec.(RecorderCheck)
+			if !ok || !check.HasTypedRefs() {
+				continue
+			}
+			if _, moved := movements.Movements(rec.Name()); !moved {
+				continue
+			}
+			if saved == nil {
+				saved, err = load(ctx)
+				if saved == nil && err == nil {
+					return fmt.Errorf("%s: stored recorder required", rec.Name())
+				}
+				if err != nil {
+					return err
+				}
+			}
+			if err := check.CheckRecorder(ctx, saved); err != nil {
+				return err
+			}
 		}
 		if len(e.afterPost) == 0 {
 			return nil
@@ -496,6 +543,46 @@ func (e *Engine) reverseAllMovements(ctx context.Context, recorderID id.ID, befo
 	for _, rec := range e.recorders {
 		if err := rec.ReverseMovements(ctx, recorderID, beforeVersion); err != nil {
 			return fmt.Errorf("reverse %s: %w", rec.Name(), err)
+		}
+	}
+	return nil
+}
+
+// The planning visitor supplies value slices. Copy their backing arrays so
+// later visitors cannot silently change a combination already under control.
+func (m *MovementSet) snapshot() map[string]any {
+	plan := maps.Clone(m.byRegister)
+	for key, raw := range plan {
+		rows := reflect.ValueOf(raw)
+		if rows.Kind() == reflect.Slice {
+			plan[key] = reflect.AppendSlice(reflect.Zero(rows.Type()), rows).Interface()
+		}
+	}
+	return plan
+}
+
+func (m *MovementSet) validate(plan map[string]any, uid id.ID, name string, version int) error {
+	for key, want := range plan {
+		if !reflect.DeepEqual(want, m.byRegister[key]) {
+			return fmt.Errorf("%s: planned movements changed", key)
+		}
+	}
+	for key, raw := range m.byRegister {
+		rows := reflect.ValueOf(raw)
+		if rows.Kind() != reflect.Slice {
+			continue
+		}
+		for i := 0; i < rows.Len(); i++ {
+			row := rows.Index(i)
+			if row.Kind() != reflect.Pointer {
+				row = row.Addr()
+			}
+			if movement, ok := row.Interface().(interface{ Header() *entity.MovementBase }); ok {
+				h := movement.Header()
+				if h.RecorderID != uid || h.RecorderType != name || h.RecorderVersion != version {
+					return fmt.Errorf("%s: unexpected movement recorder", key)
+				}
+			}
 		}
 	}
 	return nil

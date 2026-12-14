@@ -186,6 +186,7 @@ func registerDocumentMetadata(factory documentMetadataRegistration, factories *F
 			SubtitleCol: fields.SubtitleCol,
 		}
 	}
+	def.ResolveTypedRefs(factories.refNames)
 	reg.Register(def)
 }
 

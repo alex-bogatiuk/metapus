@@ -198,7 +198,7 @@ func (e *SweepExecutor) ExecuteGroup(ctx context.Context, group []SweepTask) err
 	if doc.Posted {
 		return nil
 	}
-	if err := e.postingEngine.Post(ctx, doc, func(txCtx context.Context) error {
+	if err := e.postingEngine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return e.sweepRepo.GetByID(ctx, doc.ID) }, func(txCtx context.Context) error {
 		if err := e.sweepRepo.Update(txCtx, doc); err != nil {
 			return fmt.Errorf("update crypto sweep: %w", err)
 		}

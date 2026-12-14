@@ -13,6 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tx"
 )
 
@@ -22,6 +23,7 @@ type ReceiptAdmissionContext struct {
 }
 
 type ReceiptIntakeRepository interface {
+	GetByID(context.Context, id.ID) (*crypto_custody_receipt.CryptoCustodyReceipt, error)
 	LockAdmission(context.Context, crypto.AccountingTransferBasis) error
 	// FindByEffect returns the receipt of the logical effect of an occurrence.
 	FindByEffect(context.Context, id.ID) (*crypto_custody_receipt.CryptoCustodyReceipt, error)
@@ -132,7 +134,7 @@ func (s *ReceiptIntakeService) Record(ctx context.Context, req RecordCustodyRece
 		if err := s.repo.Create(ctx, doc); err != nil {
 			return err
 		}
-		if err := s.posting.Post(ctx, doc, func(ctx context.Context) error { return s.repo.Update(ctx, doc) }); err != nil {
+		if err := s.posting.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return s.repo.GetByID(ctx, doc.ID) }, func(ctx context.Context) error { return s.repo.Update(ctx, doc) }); err != nil {
 			return err
 		}
 		if err := s.repo.AppendIntakeAudit(ctx, doc); err != nil {

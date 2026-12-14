@@ -91,7 +91,7 @@ func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Def
 	for i := range shape.create.NumField() {
 		f := shape.create.Field(i)
 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if name == "" || name == "-" || name == "attributes" {
+		if f.Type == reflect.TypeFor[entity.TypedRef]() || name == "" || name == "-" || name == "attributes" {
 			continue
 		}
 		field := importField{name: name, label: name, field: f, required: strings.Contains(f.Tag.Get("binding"), "required")}

@@ -313,11 +313,14 @@ export interface DocumentMovement {
 export interface MovementColumnDef {
   key: string
   label: string
-  type: "ref" | "amount" | "quantity" | "text"
+  allowedRefTypes?: string[]
+  type: "ref" | "typed_ref" | "amount" | "quantity" | "text"
   currencyRef?: string
 }
 
 export interface MovementRefValue {
+  refId?: string
+  refType?: string
   id: string
   name: string
   url?: string

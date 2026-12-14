@@ -280,7 +280,7 @@ function RegisterGroupTable({
                 return sort.dir === "asc" ? compare : -compare
             }
 
-            if (colDef.type === "ref") {
+            if (colDef.type === "ref" || colDef.type === "typed_ref") {
                 const sa = (typeof va === "object" && va !== null && "name" in va) ? (va as MovementRefValue).name : ""
                 const sb = (typeof vb === "object" && vb !== null && "name" in vb) ? (vb as MovementRefValue).name : ""
                 return sort.dir === "asc" ? sa.localeCompare(sb) : sb.localeCompare(sa)
@@ -556,7 +556,7 @@ function CellValue({ row, val, col }: {
         return <span className="text-muted-foreground">—</span>
     }
 
-    if (col.type === "ref") {
+    if (col.type === "ref" || col.type === "typed_ref") {
         const refVal = val as { id: string; name: string; url?: string }
         if (refVal.url) {
             return (
@@ -645,7 +645,7 @@ function formatCellRaw(
 ): string {
     const val = row.data[col.key]
     if (val === undefined || val === null) return ""
-    if (col.type === "ref") {
+    if (col.type === "ref" || col.type === "typed_ref") {
         const r = val as MovementRefValue
         return r.name || r.id || ""
     }

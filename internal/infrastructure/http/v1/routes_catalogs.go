@@ -108,6 +108,7 @@ func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fa
 				SubtitleCol: fields.SubtitleCol,
 			}
 		}
+		def.ResolveTypedRefs(factoryReg.refNames)
 		reg.Register(def)
 	}
 	factoryReg.bindOwnerReferenceMappings(reg)

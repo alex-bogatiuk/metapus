@@ -124,6 +124,7 @@ func Compose(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) *v1.Fac
 		v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerExtensions}, register)
 	}
 	v1.ResolvePoints(reg)
+	reg.ResolveTypedRefs()
 	return reg
 }
 

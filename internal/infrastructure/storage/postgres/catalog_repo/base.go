@@ -106,8 +106,15 @@ func NewBaseCatalogRepo[T any](
 	orderCols["created_at"] = struct{}{}
 	orderCols["updated_at"] = struct{}{}
 
+	filterFields := postgres.ExtractFilterFields[T](selectCols...)
+	for _, col := range selectCols {
+		if _, ok := filterFields[col]; !ok {
+			delete(validCols, col)
+			delete(orderCols, col)
+		}
+	}
 	return &BaseCatalogRepo[T]{
-		filterFields: postgres.ExtractFilterFields[T](selectCols...),
+		filterFields: filterFields,
 		tableName:    tableName,
 		selectCols:   selectCols,
 		newFn:        newFn,
@@ -364,7 +371,7 @@ func (r *BaseCatalogRepo[T]) GetByID(ctx context.Context, entityID id.ID) (T, er
 	}
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	if err := pgxscan.Get(ctx, querier, entity, sql, args...); err != nil {
+	if err := postgres.ReadModel(ctx, querier, r.tableName, entity, sql, args...); err != nil {
 		if pgxscan.NotFound(err) {
 			return entity, apperror.NewNotFound(r.tableName, entityID.String())
 		}
@@ -396,7 +403,7 @@ func (r *BaseCatalogRepo[T]) getByCode(ctx context.Context, owner id.ID, code st
 	}
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	if err := pgxscan.Get(ctx, querier, entity, sql, args...); err != nil {
+	if err := postgres.ReadModel(ctx, querier, r.tableName, entity, sql, args...); err != nil {
 		if pgxscan.NotFound(err) {
 			return entity, apperror.NewNotFound(r.tableName, code)
 		}
@@ -474,7 +481,7 @@ func (r *BaseCatalogRepo[T]) List(ctx context.Context, f domain.ListFilter) (dom
 		return result, fmt.Errorf("build query: %w", err)
 	}
 	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.newFn, spec, sql, args...)
+	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
 	if err != nil {
 		return result, fmt.Errorf("list: %w", err)
 	}
@@ -519,7 +526,7 @@ func (r *BaseCatalogRepo[T]) listForward(ctx context.Context, spec keyset.SortSp
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
 	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.newFn, spec, sql, args...)
+	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
 	if err != nil {
 		return result, fmt.Errorf("list forward: %w", err)
 	}
@@ -562,7 +569,7 @@ func (r *BaseCatalogRepo[T]) listBackward(ctx context.Context, spec keyset.SortS
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
 	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.newFn, spec, sql, args...)
+	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
 	if err != nil {
 		return result, fmt.Errorf("list backward: %w", err)
 	}
@@ -631,7 +638,7 @@ func (r *BaseCatalogRepo[T]) listAround(ctx context.Context, f domain.ListFilter
 	if err != nil {
 		return result, fmt.Errorf("build around-before query: %w", err)
 	}
-	beforeItems, pageCursors, err := postgres.ScanCursorPage(ctx, querier, r.newFn, spec, sqlBefore, argsBefore...)
+	beforeItems, pageCursors, err := postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sqlBefore, argsBefore...)
 	if err != nil {
 		return result, fmt.Errorf("around before: %w", err)
 	}
@@ -655,7 +662,7 @@ func (r *BaseCatalogRepo[T]) listAround(ctx context.Context, f domain.ListFilter
 	if err != nil {
 		return result, fmt.Errorf("build around-after query: %w", err)
 	}
-	afterItems, afterCursors, err := postgres.ScanCursorPage(ctx, querier, r.newFn, spec, sqlAfter, argsAfter...)
+	afterItems, afterCursors, err := postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sqlAfter, argsAfter...)
 	if err != nil {
 		return result, fmt.Errorf("around after: %w", err)
 	}
@@ -920,7 +927,7 @@ func (r *BaseCatalogRepo[T]) readTree(ctx context.Context, rootID *id.ID, includ
 	`, cteCols, r.tableName, rootCond, rootVisible, childCols, r.tableName, childVisible, strings.Join(r.selectCols, ", "))
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	if err := pgxscan.Select(ctx, querier, &items, cteSQL, args...); err != nil {
+	if err := postgres.ReadModel(ctx, querier, r.tableName, &items, cteSQL, args...); err != nil {
 		return nil, fmt.Errorf("get tree: %w", err)
 	}
 
@@ -970,7 +977,7 @@ func (r *BaseCatalogRepo[T]) GetPath(ctx context.Context, entityID id.ID) ([]T, 
 	`, cteCols, r.tableName, childCols, r.tableName, strings.Join(r.selectCols, ", "))
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	if err := pgxscan.Select(ctx, querier, &items, cteSQL, args...); err != nil {
+	if err := postgres.ReadModel(ctx, querier, r.tableName, &items, cteSQL, args...); err != nil {
 		return nil, fmt.Errorf("get path: %w", err)
 	}
 
@@ -999,7 +1006,7 @@ func (r *BaseCatalogRepo[T]) FindOne(ctx context.Context, q squirrel.SelectBuild
 	}
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	if err := pgxscan.Get(ctx, querier, entity, sql, args...); err != nil {
+	if err := postgres.ReadModel(ctx, querier, r.tableName, entity, sql, args...); err != nil {
 		if pgxscan.NotFound(err) {
 			return entity, apperror.NewNotFound(r.tableName, "matching query")
 		}

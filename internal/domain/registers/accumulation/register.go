@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -129,6 +130,15 @@ func (r *Register[M]) Expense(out *Movements, m M) {
 func (r *Register[M]) Turnover(out *Movements, m M) { r.add(out, entity.RecordTypeReceipt, m) }
 
 func (r *Register[M]) add(out *Movements, recordType entity.RecordType, m M) {
+	for _, f := range r.schema.Dimensions {
+		if f.Type == FieldTypedRef {
+			ref := reflect.ValueOf(m).FieldByIndex(f.index).Interface().(entity.TypedRef)
+			if ref.IsZero() || ref.Validate() != nil || !slices.Contains(f.AllowedRefTypes, ref.Type) {
+				out.fail(apperror.NewValidation(fmt.Sprintf("%s.%s: недопустимая ссылка", r.schema.Key, f.Column)))
+				return
+			}
+		}
+	}
 	h := any(&m).(Movement).Header()
 	period := h.Period
 	if period.IsZero() {
@@ -259,7 +269,7 @@ func (r *Register[M]) GetDocumentMovements(ctx context.Context, recorderID id.ID
 	columns := make([]entity.MovementColumnDef, 0, len(r.schema.Dimensions)+len(r.schema.Resources))
 	for _, f := range append(append([]Field(nil), r.schema.Dimensions...), r.schema.Resources...) {
 		columns = append(columns, entity.MovementColumnDef{
-			Key: f.Column, PolicyField: f.Column, Label: f.Label, Type: string(f.Type), RefEntity: f.Ref, CurrencyRef: f.Currency,
+			AllowedRefTypes: slices.Clone(f.AllowedRefTypes), Key: f.Column, PolicyField: f.Column, Label: f.Label, Type: string(f.Type), RefEntity: f.Ref, CurrencyRef: f.Currency,
 		})
 	}
 	result := make([]entity.DocumentMovement, 0, len(movements))
@@ -269,6 +279,10 @@ func (r *Register[M]) GetDocumentMovements(ctx context.Context, recorderID id.ID
 		data := make(map[string]any, len(columns))
 		for _, f := range r.schema.Dimensions {
 			value := v.FieldByIndex(f.index).Interface()
+			if f.Type == FieldTypedRef {
+				ref := value.(entity.TypedRef)
+				value = entity.MovementRefValue{RefType: ref.Type, RefID: ref.ID.String(), ID: ref.ID.String()}
+			}
 			if f.Type == FieldRef {
 				ref := value.(id.ID).String()
 				value = entity.MovementRefValue{ID: ref, Name: ref}
@@ -295,3 +309,45 @@ var (
 	_ entity.MovementProvider  = (*Register[entity.MovementBase])(nil)
 	_ Declared                 = (*Register[entity.MovementBase])(nil)
 )
+
+func (r *Register[M]) HasTypedRefs() bool { return r.schema.HasTypedRefs() }
+
+// CheckRecorder reads the final rows, after both the movements and the document were saved.
+func (r *Register[M]) CheckRecorder(ctx context.Context, stored posting.Postable) error {
+	allowed := map[entity.TypedRef]bool{entity.NewTypedRef(stored.GetDocumentType(), stored.GetID()): true}
+	collectStoredRefs(reflect.Indirect(reflect.ValueOf(stored)), allowed)
+	rows, err := r.Movements(ctx, stored.GetID())
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		for _, field := range r.schema.Dimensions {
+			if field.Type != FieldTypedRef {
+				continue
+			}
+			ref := reflect.ValueOf(row).FieldByIndex(field.index).Interface().(entity.TypedRef)
+			if !allowed[ref] || !slices.Contains(field.AllowedRefTypes, ref.Type) {
+				return apperror.NewValidation(fmt.Sprintf("%s.%s: ссылка отсутствует в документе", r.schema.Key, field.Column))
+			}
+		}
+	}
+	return nil
+}
+func collectStoredRefs(v reflect.Value, allowed map[entity.TypedRef]bool) {
+	for f := range v.Type().Fields() {
+		if !f.IsExported() {
+			continue
+		}
+		value := v.FieldByIndex(f.Index)
+		switch {
+		case f.Type == reflect.TypeFor[entity.TypedRef]() && f.Tag.Get("db") != "" && f.Tag.Get("db") != "-":
+			allowed[value.Interface().(entity.TypedRef)] = true
+		case f.Anonymous && value.Kind() == reflect.Struct:
+			collectStoredRefs(value, allowed)
+		case value.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct:
+			for i := 0; i < value.Len(); i++ {
+				collectStoredRefs(value.Index(i), allowed)
+			}
+		}
+	}
+}

@@ -3,6 +3,7 @@ package postgres
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
@@ -19,6 +20,7 @@ func ExtractFilterFields[T any](columns ...string) map[string]filter.FieldSpec {
 // ExtractFilterFieldsOf is ExtractFilterFields for a type known at run time,
 // such as the line type of a table part.
 func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]filter.FieldSpec {
+	refs := getOrCreateFlatMetadata(model).refs
 	fields := make(map[string]filter.FieldSpec)
 	var inspect func(reflect.Type)
 	inspect = func(model reflect.Type) {
@@ -35,6 +37,9 @@ func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]fil
 			}
 			column := field.Tag.Get("db")
 			if column == "" || column == "-" {
+				continue
+			}
+			if refs[column] {
 				continue
 			}
 			fieldType := field.Type
@@ -59,6 +64,9 @@ func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]fil
 	}
 	selected := make(map[string]filter.FieldSpec, len(columns))
 	for _, column := range columns {
+		if refs[column] || refs[strings.TrimSuffix(column, "_type")] || refs[strings.TrimSuffix(column, "_id")] {
+			continue
+		}
 		spec, ok := fields[column]
 		if !ok {
 			panic(fmt.Sprintf("filter column %q is not declared by %v", column, model))

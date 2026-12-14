@@ -706,3 +706,12 @@ func derefString(value *string) string {
 	}
 	return *value
 }
+
+func (r *DashboardRepo) LoadWithdrawalRequest(ctx context.Context, key id.ID) (*withdrawal_request.WithdrawalRequest, error) {
+	var d withdrawal_request.WithdrawalRequest
+	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, "SELECT id,posted,posted_version FROM doc_withdrawal_requests WHERE id=$1", key).Scan(&d.ID, &d.Posted, &d.PostedVersion)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, apperror.NewNotFound("withdrawal_request", key.String())
+	}
+	return &d, err
+}

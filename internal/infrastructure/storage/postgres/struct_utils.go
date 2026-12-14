@@ -4,6 +4,8 @@ import (
 	"iter"
 	"reflect"
 	"sync"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 )
 
 // ExtractDBColumns extracts all column names from struct "db" tags.
@@ -46,6 +48,10 @@ func extractColumnsFromType(t reflect.Type) []string {
 			continue
 		}
 
+		if field.Type == reflect.TypeFor[entity.TypedRef]() {
+			cols = append(cols, tag+"_type", tag+"_id")
+			continue
+		}
 		cols = append(cols, tag)
 	}
 
@@ -65,6 +71,7 @@ type flatFieldInfo struct {
 // computed once and cached for all subsequent StructToMap calls.
 type flatTypeMetadata struct {
 	fields []flatFieldInfo
+	refs   map[string]bool
 }
 
 // Global cache for flattened type metadata (thread-safe).
@@ -87,6 +94,14 @@ func getOrCreateFlatMetadata(t reflect.Type) *flatTypeMetadata {
 	meta := &flatTypeMetadata{}
 	if t.Kind() == reflect.Struct {
 		meta.fields = flattenFields(t)
+		for _, f := range meta.fields {
+			if t.FieldByIndex(f.indexPath).Type == reflect.TypeFor[entity.TypedRef]() {
+				if meta.refs == nil {
+					meta.refs = map[string]bool{}
+				}
+				meta.refs[f.dbTag] = true
+			}
+		}
 	}
 
 	flatTypeCache.Store(t, meta)
@@ -163,7 +178,16 @@ func StructToMap(v any) map[string]any {
 
 	// Single flat loop — no recursion, no intermediate maps
 	for _, fi := range meta.fields {
-		res[fi.dbTag] = rv.FieldByIndex(fi.indexPath).Interface()
+		value := rv.FieldByIndex(fi.indexPath).Interface()
+		if ref, ok := value.(entity.TypedRef); ok {
+			var name, target any
+			if !ref.IsZero() {
+				name, target = ref.Type, ref.ID
+			}
+			res[fi.dbTag+"_type"], res[fi.dbTag+"_id"] = name, target
+			continue
+		}
+		res[fi.dbTag] = value
 	}
 
 	return res
@@ -173,7 +197,7 @@ func StructToMap(v any) map[string]any {
 // column, and whether v has one.
 func StringField(v any, column string) (string, bool) {
 	field, ok := fieldByDBTag(v, column)
-	if !ok {
+	if !ok || field.Kind() != reflect.String {
 		return "", false
 	}
 	return field.String(), true
@@ -183,7 +207,7 @@ func StringField(v any, column string) (string, bool) {
 // v must be a pointer to a struct. It reports whether v has the field.
 func SetStringField(v any, column, value string) bool {
 	field, ok := fieldByDBTag(v, column)
-	if !ok || !field.CanSet() {
+	if !ok || field.Kind() != reflect.String || !field.CanSet() {
 		return false
 	}
 	field.SetString(value)
@@ -201,7 +225,7 @@ func fieldByDBTag(v any, column string) (reflect.Value, bool) {
 	for _, fi := range getOrCreateFlatMetadata(rv.Type()).fields {
 		if fi.dbTag == column {
 			field := rv.FieldByIndex(fi.indexPath)
-			return field, field.Kind() == reflect.String
+			return field, true
 		}
 	}
 	return reflect.Value{}, false

@@ -15,6 +15,8 @@ import {
 import { TablePartLinePanel } from "@/components/shared/table-part-line-panel"
 import { useRowMotion } from "@/hooks/useRowMotion"
 import { SCAN_TARGET_ATTR, useBarcodeScan } from "@/hooks/useBarcodeScan"
+import { CompoundReferenceField } from "@/components/shared/compound-reference-field"
+import { typedRefValue } from "@/lib/schemas/entity-values"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { OVERLAY_SELECTOR } from "@/components/shared/data-table"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
@@ -251,6 +253,7 @@ function NumberCellInput({ value, integer, disabled, money = null, onValue }: {
 }
 
 function cellText(row: JsonObject, column: MetadataField, currency?: DocumentCurrency | null): string {
+    if (column.type === "typed_ref") return referenceDisplayName(row, column.name) ?? (row[column.name] ? "Объект недоступен" : "")
     if (column.type === "reference") return referenceDisplayName(row, column.name) ?? String(row[column.name] ?? "")
     if (column.type === "money" && currency) {
         // "1 999,00": major units of the document's currency, grouped like the totals.
@@ -1052,6 +1055,11 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
 
     /** The editor of a cell: a picker, the number editor or the form's input. Shared by the grid and the line panel. */
     const renderEditor = (column: MetadataField, row: JsonObject, index: number, options: { compact: boolean; isEditing?: boolean; isGhost?: boolean }) => {
+        if (column.type === "typed_ref") {
+            return <CompoundReferenceField value={typedRefValue(row[column.name])} allowedRefTypes={column.allowedRefTypes}
+                compact={options.compact} disabled={disabled || !editableColumn(column)}
+                onChange={(ref, display) => updateCell(index, column.name, ref ? { ...ref } : null, display)} />
+        }
         const endpoint = column.type === "reference" && column.referenceType ? resolveRefEndpoint(column.referenceType) : null
         if (endpoint) {
             return (

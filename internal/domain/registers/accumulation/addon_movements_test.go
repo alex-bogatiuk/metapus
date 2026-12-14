@@ -66,7 +66,7 @@ func TestAddOnSourcesAreCollectedOnce(t *testing.T) {
 	Install(engine, base, addOn)
 	posting.InstallRegistryPlanningVisitor(engine, visitor)
 	ctx := tenant.WithTxManager(t.Context(), controlTestTx{})
-	require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
+	require.NoError(t, engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil }))
 	require.Equal(t, []string{"base", "first", "second"}, order)
 	require.Len(t, store.rows, 2)
 	for _, tt := range []struct {
@@ -226,7 +226,7 @@ func TestControlPlansAddOnMovements(t *testing.T) {
 	}
 	posting.InstallDefaultPlanningVisitor(engine, visitor)
 	ctx := tenant.WithTxManager(t.Context(), controlTestTx{})
-	require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
+	require.NoError(t, engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil }))
 	require.Equal(t, 1, baseCalls)
 	require.Equal(t, 1, addOnCalls)
 	require.Equal(t, want, store.locks)

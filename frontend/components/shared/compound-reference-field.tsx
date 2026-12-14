@@ -1,19 +1,6 @@
 "use client"
 
-/**
- * CompoundReferenceField — compound reference field for TypedRef.
- *
- * Two-step picker:
- * 1. Type selector (dropdown): choose entity type from allowedRefTypes or all registered entities
- * 2. Entity picker (ReferenceField): standard combobox for the selected entity type
- *
- * Analogous to:
- * - 1C: «Поле ввода» with «ОписаниеТипов» — кнопка «T» для выбора типа
- * - ERPNext: Dynamic Link — link_doctype select + link_name search
- * - Odoo: fields.Reference — model dropdown + record picker
- */
-
-import { useState, useCallback, useMemo, useEffect } from "react"
+import { useState } from "react"
 import {
     Select,
     SelectContent,
@@ -32,10 +19,10 @@ import type { EntityMeta } from "@/types/metadata"
 
 export interface CompoundReferenceFieldProps {
     /** Current TypedRef value */
-    value: TypedRef
+    value: TypedRef | null
     /** Called when user selects type + entity */
-    onChange: (ref: TypedRef, presentation: string) => void
-    /** Allowed entity types (from metadata field.allowedRefTypes). Empty/undefined = any type. */
+    onChange: (ref: TypedRef | null, presentation: string) => void
+    /** Allowed entity types (from metadata field.allowedRefTypes). Required. */
     allowedRefTypes?: string[]
     /** Compact mode for table cells */
     compact?: boolean
@@ -65,62 +52,32 @@ export function CompoundReferenceField({
     placeholder = "Выберите тип…",
 }: CompoundReferenceFieldProps) {
     const entities = useMetadataStore((s) => s.entities)
-    const getEntityByName = useMetadataStore((s) => s.getEntityByName)
+    const [pending, setPending] = useState("")
+    const types = allowedRefTypes ?? []
+    const selected = value?.refType || (types.length === 1 ? types[0] : pending)
+    const availableTypes = entities.filter(entity => types.includes(entity.name))
+    const target = availableTypes.find(entity => entity.name === selected)
+    const apiEndpoint = target ? deriveApiEndpoint(target) : ""
+    const { presentation, error, retry, loading } = useResolvedRef(value)
+    if (!types.length) return <span role="alert">Не заданы допустимые типы ссылки</span>
+    const handleTypeChange = (next: string) => {
+        if (next === selected) return
+        setPending(next)
+        if (value) onChange(null, "")
+    }
+    const handleEntityChange = (id: string, display: string) => {
+        setPending(selected)
+        onChange(id ? { refType: selected, refId: id } : null, display)
+    }
 
-    // ── Available entity types ──────────────────────────────────────────
-    const availableTypes: EntityMeta[] = useMemo(() => {
-        if (!allowedRefTypes || allowedRefTypes.length === 0) {
-            // Universal mode: show ALL registered entities
-            return entities
-        }
-        // Restricted mode: only allowed types
-        return allowedRefTypes
-            .map((name) => getEntityByName(name))
-            .filter((e): e is EntityMeta => !!e)
-    }, [entities, allowedRefTypes, getEntityByName])
-
-    // ── Selected type entity ────────────────────────────────────────────
-    const selectedEntity = useMemo(
-        () => (value.refType ? getEntityByName(value.refType) : undefined),
-        [value.refType, getEntityByName],
-    )
-
-    // ── Resolve current presentation ────────────────────────────────────
-    const { presentation, error, retry, loading } = useResolvedRef(
-        value.refType && value.refId ? value : null,
-    )
-
-    // ── API endpoint for the ReferenceField ─────────────────────────────
-    const apiEndpoint = useMemo(
-        () => (selectedEntity ? deriveApiEndpoint(selectedEntity) : ""),
-        [selectedEntity],
-    )
-
-    // ── Handlers ────────────────────────────────────────────────────────
-    const handleTypeChange = useCallback(
-        (newType: string) => {
-            // Reset refId when type changes
-            onChange({ refType: newType, refId: "" }, "")
-        },
-        [onChange],
-    )
-
-    const handleEntityChange = useCallback(
-        (id: string, display: string) => {
-            onChange({ refType: value.refType, refId: id }, display)
-        },
-        [value.refType, onChange],
-    )
-
-    // ── Layout ──────────────────────────────────────────────────────────
     const height = compact ? "h-7" : "h-9"
     const textSize = compact ? "text-xs" : "text-sm"
 
     return (
         <div className={cn("flex gap-1 items-center w-full", compact && "gap-0.5")}>
             {/* Step 1: Type selector */}
-            <Select
-                value={value.refType || undefined}
+            {types.length > 1 && <Select
+                value={selected || undefined}
                 onValueChange={handleTypeChange}
                 disabled={disabled}
             >
@@ -143,15 +100,16 @@ export function CompoundReferenceField({
                     ))}
                     </SelectGroup>
                 </SelectContent>
-            </Select>
+            </Select>}
 
             {/* Step 2: Entity picker (only when type is selected) */}
-            {value.refType && apiEndpoint ? (
+            {selected && !target && value ? <span>Объект недоступен</span> : selected && apiEndpoint ? (
                 <div className="flex-1 min-w-0">
                     <ReferenceField
                         compact={compact}
-                        value={value.refId}
-                        displayName={presentation || undefined}
+                        key={selected}
+                        value={value?.refId ?? ""}
+                        displayName={presentation || (value ? "Объект недоступен" : undefined)}
                         onChange={handleEntityChange}
                         apiEndpoint={apiEndpoint}
                         placeholder="Выберите…"

@@ -17,7 +17,25 @@ const list = (item: typeof make | typeof model) => z.object({
 
 export function registerSubordinateTestContracts() {
     const read = { scope: "api", method: "GET", request: null, requestFields: null, optionalRequest: false } as const
+    const pair = z.object({ refType: z.string(), refId: z.uuid() }).nullable()
+    const pairDraft = draft.extend({ target: pair, single: pair, version: z.int() })
+    const pairRow = pairDraft.extend({ id: z.uuid(), deletionMark: z.boolean() })
+    const display = z.object({ id: z.uuid(), name: z.string(), typeLabel: z.string() }).optional()
+    const line = z.object({ lineId: z.uuid(), target: pair })
+    const orderDraft = z.object({ version: z.int(), description: z.string(), target: pair, lines: z.array(line) })
+    const order = orderDraft.extend({ id: z.uuid(), number: z.string(), date: z.string(), posted: z.boolean(), deletionMark: z.boolean(),
+        targetDisplay: display, lines: z.array(line.extend({ lineNo: z.int(), targetDisplay: display })) })
+    const orderPath = "/document/typed-order"
     const routes: HTTPRouteContract[] = [
+        { ...read, path: orderPath, response: z.object({ items: z.array(order), totalCount: z.int(), hasMore: z.boolean(), hasPrev: z.boolean() }) },
+        { ...read, path: orderPath + "/:id", response: order },
+        { ...read, path: orderPath + "/:id/movements", response: z.object({ count: z.int(), movements: z.array(z.json()) }) },
+        { ...read, method: "PUT", path: orderPath + "/:id", request: orderDraft, response: order,
+            requestFields: ["version", "description", "target", "lines"], requestParts: { lines: ["lineId", "target"] },
+            nullablePartFields: { lines: ["target"] } },
+        { ...read, path: "/catalog/typed-pairs/:id", response: pairRow },
+        { ...read, method: "PUT", path: "/catalog/typed-pairs/:id", request: pairDraft,
+            requestFields: ["name", "code", "target", "single", "version"], response: pairRow },
         { ...read, path: `/catalog/${makeRoute}`, response: list(make) },
         { ...read, path: `/catalog/${makeRoute}/:id`, response: make },
         { ...read, path: `/catalog/${modelRoute}`, response: list(model) },

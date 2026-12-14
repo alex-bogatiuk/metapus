@@ -3,9 +3,7 @@ import { httpRoutes } from "@/lib/generated/http-contract-routes"
 import type { HTTPRouteContract } from "@/lib/http-contract-types"
 import { jsonObjectSchema, type JsonObject, type JsonValue } from "@/lib/json-value"
 
-type RegisteredRoute = HTTPRouteContract & {
-  nullablePartFields?: Readonly<Record<string, readonly string[]>>
-}
+type RegisteredRoute = HTTPRouteContract
 type IndexedRoute = { contract: RegisteredRoute; segments: string[] }
 
 // Literal segments precede parameters regardless of declaration order.

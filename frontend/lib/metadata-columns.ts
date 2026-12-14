@@ -122,6 +122,7 @@ export function buildColumnsFromFields(
 
 /** List JSON key for a metadata field (reference `fooId` → nested `foo`). */
 export function listKeyForField(field: MetadataField): string {
+    if (field.type === "typed_ref") return field.name + "Display"
     const type = mapFieldType(field.type)
     if (type === "reference" && field.name.endsWith("Id")) {
         return field.name.slice(0, -2)

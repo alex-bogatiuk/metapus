@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/Masterminds/squirrel"
-	"github.com/georgysavva/scany/v2/pgxscan"
+
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -117,6 +117,10 @@ func deriveStoredPart(name, table string, model reflect.Type) (storedPart, error
 				return storedPart{}, fmt.Errorf("line_no of %v must be int", p.elem)
 			}
 			p.lineNo = lf.Index
+		}
+		if lf.Type == reflect.TypeFor[entity.TypedRef]() {
+			p.columns = append(p.columns, column+"_type", column+"_id")
+			continue
 		}
 		p.columns = append(p.columns, column)
 	}
@@ -232,7 +236,7 @@ func (p storedPart) load(ctx context.Context, docID id.ID) (reflect.Value, error
 	slice := reflect.SliceOf(p.elem)
 	lines := reflect.New(slice)
 	lines.Elem().Set(reflect.MakeSlice(slice, 0, 0))
-	if err := pgxscan.Select(ctx, querier, lines.Interface(), query, args...); err != nil {
+	if err := postgres.ReadModel(ctx, querier, p.table, lines.Interface(), query, args...); err != nil {
 		return reflect.Value{}, fmt.Errorf("load %s: %w", p.table, err)
 	}
 	return lines, nil

@@ -61,6 +61,7 @@ const MONEY_UNIT_REFS = new Set(["currency", "token"])
 /** A server-owned value as text: dates in Russian locale, enum labels, Да/Нет, "—" when empty. */
 export function displayValue(field: MetadataField, value: JsonValue | undefined): string {
     if (value === undefined || value === null || value === "") return "—"
+    if (field.type === "typed_ref") return "Объект недоступен"
     if (field.type === "boolean") return value ? "Да" : "Нет"
     if ((field.type === "date" || field.type === "datetime") && typeof value === "string") {
         const date = new Date(value)

@@ -71,7 +71,9 @@ func (f paymentAttributionFixture) engineWith(merchant, fee bool) *posting.Engin
 }
 
 func (f paymentAttributionFixture) post(p *crypto_payment.CryptoPayment, e *posting.Engine) error {
-	return e.Post(f.ctx, p, func(ctx context.Context) error {
+	return e.Post(f.ctx, p, func(ctx context.Context) (posting.Postable, error) {
+		return crypto_document_repo.NewCryptoPaymentRepo().GetByID(ctx, p.ID)
+	}, func(ctx context.Context) error {
 		p.Status = crypto_payment.PaymentStatusConfirmed
 		return crypto_document_repo.NewCryptoPaymentRepo().Update(ctx, p)
 	})

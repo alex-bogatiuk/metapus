@@ -200,7 +200,7 @@ func newExternalOutflowServiceForTest(txm *immediateTxManager, repo *externalOut
 
 type immediatePostingEngine struct{ calls *int }
 
-func (e immediatePostingEngine) Post(ctx context.Context, document posting.Postable, update func(context.Context) error) error {
+func (e immediatePostingEngine) Post(ctx context.Context, document posting.Postable, _ func(context.Context) (posting.Postable, error), update func(context.Context) error) error {
 	if e.calls != nil {
 		*e.calls++
 	}
@@ -409,4 +409,8 @@ func TestExternalOutflowResolutionReadinessReturnsAllOperationalBlockers(t *test
 	if readiness.CanResolve || len(readiness.Blockers) != 3 {
 		t.Fatalf("expected maker-checker, adjustment and reconciliation blockers, got %#v", readiness)
 	}
+}
+
+func (r *externalOutflowRepoStub) LoadCustodyAdjustment(_ context.Context, key id.ID) (*crypto.CryptoCustodyAdjustment, error) {
+	return &crypto.CryptoCustodyAdjustment{ID: key}, nil
 }

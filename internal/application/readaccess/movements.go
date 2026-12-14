@@ -42,7 +42,7 @@ func (s *Service) ReadMovements(ctx context.Context, key string, uid id.ID, snap
 		}
 		for _, row := range result {
 			for _, column := range row.Columns {
-				if column.Type == "ref" || column.Type == "amount" {
+				if column.Type == "typed_ref" || column.Type == "ref" || column.Type == "amount" {
 					delete(row.Data, column.Key)
 				}
 			}

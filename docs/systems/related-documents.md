@@ -42,3 +42,7 @@ frontend/components/shared/related-documents-page.tsx
 frontend/app/(main)/documents/[routePrefix]/[id]/related/page.tsx
 frontend/types/common.ts
 ```
+
+## Составные ссылки
+
+Общая группа обратных ссылок включает документы, чья шапка или строка ссылается на выбранную пару типа и ID. Своя таблица тоже участвует. Скрытые политикой поля связи не показываются.

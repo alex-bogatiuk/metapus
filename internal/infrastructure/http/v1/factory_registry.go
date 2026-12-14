@@ -5,6 +5,7 @@ package v1
 
 import (
 	"fmt"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"slices"
 	"strings"
 
@@ -42,6 +43,8 @@ type RouteRegistration interface {
 //	    // ...
 //	})
 type FactoryRegistry struct {
+	typedRegistry      *metadata.Registry
+	refNames           map[string]string
 	datasetExecutors   map[string]readpolicy.DatasetExecutor
 	catalogs           []CatalogRegistration
 	documents          []DocumentRegistration

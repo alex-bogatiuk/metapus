@@ -335,7 +335,7 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 
 	// Header fields (no group)
 	for _, f := range d.Fields {
-		if skipFilterFields[f.Name] || f.WriteOnly {
+		if f.Type == TypeTypedRef || skipFilterFields[f.Name] || f.WriteOnly {
 			continue
 		}
 		meta := FilterFieldMeta{
@@ -359,7 +359,7 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 	for _, tp := range d.TableParts {
 		groupLabel := tp.Label
 		for _, col := range tp.Columns {
-			if skipFilterFields[col.Name] || col.WriteOnly || col.Extension != nil {
+			if col.Type == TypeTypedRef || skipFilterFields[col.Name] || col.WriteOnly || col.Extension != nil {
 				continue
 			}
 			meta := FilterFieldMeta{
@@ -399,7 +399,7 @@ func (m *FilterFieldMeta) enrichRefFields(refType string, reg *Registry) {
 	m.RefEntityName = entityName
 	refFields := make([]FilterFieldMeta, 0)
 	for _, f := range refDef.Fields {
-		if skipFilterFields[f.Name] || f.WriteOnly || f.Extension != nil {
+		if f.Type == TypeTypedRef || skipFilterFields[f.Name] || f.WriteOnly || f.Extension != nil {
 			continue
 		}
 		// Only include scalar fields (not references — no recursive nesting)

@@ -59,10 +59,10 @@
 ## 2. Транзакционная граница
 
 1. `CanPost` и before-post hooks выполняются перед локальным `RunInTransaction`; вызывающий service уже может держать внешнюю транзакцию. В before hooks нельзя помещать внешние side effects, которые невозможно откатить.
-2. Engine получает `tx.Manager` из context, открывает/переиспользует транзакцию и берёт document advisory lock.
+2. Engine получает `tx.Manager` из context, открывает/переиспользует транзакцию и берёт document advisory lock. Затем он загружает сохранённый документ через `load` вызывающего: признак перепроведения и прошлая posted version берутся из базы, а не из переданной модели.
 3. `PostingResourceLocker` recorders выполняется до evidence validators и reversal. CryptoBalanceRecorder через storage port блокирует объединение исходных и новых wallets; PostgreSQL adapter берёт все owner/network AML scopes по merchant/network/token, затем catalog wallets по ID. Source generators вызываются для планирования ресурсов без записи и должны быть чистыми. Декларативный visitor собирает движения с датой документа, контролёр по этому набору блокирует комбинации остатков. После этого `ValidateInTransaction` проверяет durable evidence.
 4. При repost вызываются `ReverseMovements` всех recorders. Остальные visitors дополняют собранный декларативный набор.
-5. `PrepareMovementsInTransaction` получает собранный `MovementSet` до проверки и записи recorders. CryptoPayment recognition выделяет physical line ID в общем slice, связывает его с registry и сохраняет snapshot/outbox в этой же транзакции. Ошибка откатывает также предшествующее сторно.
+5. Перед записью движок сверяет окончательный набор: движения регистров, собранные планирующим visitor, не должны измениться после планирования контроля. У каждого движения должны совпадать `recorder_id`, `recorder_type` и новая posted version. Подготовки движений между сбором и записью нет.
 6. `PostingValidator.ValidateBeforePost` проверяет balance constraints. Crypto register repositories сортируют ключи и берут resource locks; crypto balance — wallet/token, merchant balance — merchant/token.
 7. Recorders сохраняют движения; `MarkPosted` увеличивает posted version, callback repository сохраняет документ. Ошибка откатывает всю операцию.
 8. After-post hooks регистрируются через `tx.OnCommit`, выполняются после внешнего коммита и логируют ошибки. Обязательный аудит/outbox должен сохраняться до коммита; after-post hook не обеспечивает его атомарность с ledger.
@@ -151,3 +151,11 @@ CryptoCustodyAdjustment сохраняет maker/checker и PostingEngine visito
 ## Network fee recognition
 
 При независимом fee recognition CryptoNetworkOperation использует stable expense/cost IDs, общий FinalizedAt и reservation reference. FeeBudget сохраняет proof/binding/normalized components/outbox в transaction координатора; PostingEngine записывает единственную пару native expense/platform cost. При нуле денежных строк нет. Generic unpost и reversal признанной комиссии закрыты до отдельной compensation-команды. Legacy документы без fee reservation reference сохраняют прежние generators и workflow.
+
+## Составные ссылки
+
+Измерение `entity.TypedRef` с тегом `meta:"refs:goods_issue|cash_receipt"` занимает две колонки `<col>_type TEXT NOT NULL` и `<col>_id UUID NOT NULL`. В `accumulation.Filter` передайте по имени поля пару или срез пар. Фильтр по `<col>_type` принимает имя сущности. Пары сравниваются целиком.
+
+При проведении сервис читает сохранённые `posted` и `posted_version` в транзакции. При перепроведении движок снимает прежние движения. После сохранения он сверяет записанные движения с сохранённой шапкой и строками. Разрешены ссылки на сам регистратор и значения его составных полей. Регистратор определяется по `recorder_id`. Сервер выдаёт UUIDv7 через `id.New()` независимо от типа документа, клиент не назначает ID.
+
+Для таких регистров генератор передаёт триггеру четвёртый аргумент `drop_zero`. После вставки или удаления движений исчезают затронутые итоги с нулём по всем ресурсам. Отсутствие строки означает ноль. Обычные регистры сохраняют нулевые строки.

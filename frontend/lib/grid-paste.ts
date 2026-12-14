@@ -124,6 +124,7 @@ export type CellConversion = { value: JsonValue; display?: string } | null
 export function convertCellText(column: MetadataField, text: string, resolve: (column: string, text: string) => { id: string; name: string } | null, moneyScale: number | null = null): CellConversion {
     const value = text.trim()
     switch (column.type) {
+        case "typed_ref": return null
         case "reference": {
             const found = resolve(column.name, value)
             return found ? { value: found.id, display: found.name } : null

@@ -64,6 +64,7 @@ type BaseDocumentServiceConfig[T DocumentEntity[L], L any] struct {
 // Implements the Template Method pattern: common operations are defined here,
 // document-specific behaviour is provided via interfaces on T.
 type BaseDocumentService[T DocumentEntity[L], L any] struct {
+	typedRefs        TypedReferenceGuard
 	Repo             DocumentRepository[T, L]
 	PostingEngine    *posting.Engine
 	Numerator        numerator.Generator
@@ -94,6 +95,7 @@ func NewBaseDocumentService[T DocumentEntity[L], L any](cfg BaseDocumentServiceC
 	}
 
 	return &BaseDocumentService[T, L]{
+		typedRefs:        serviceGuard[T](),
 		Repo:             cfg.Repo,
 		PostingEngine:    cfg.PostingEngine,
 		Numerator:        cfg.Numerator,
@@ -186,6 +188,11 @@ func (s *BaseDocumentService[T, L]) Create(ctx context.Context, doc T) error {
 		// Run before-create hooks (for enrichment, validation, etc.)
 		if err := s.hooks.RunBeforeCreate(ctx, doc); err != nil {
 			return err
+		}
+		if s.typedRefs != nil {
+			if err := s.typedRefs.CheckWrite(ctx, doc, false); err != nil {
+				return err
+			}
 		}
 
 		// Resolve currency
@@ -329,6 +336,11 @@ func (s *BaseDocumentService[T, L]) Update(ctx context.Context, doc T) error {
 		if err := s.hooks.RunBeforeUpdate(ctx, doc); err != nil {
 			return err
 		}
+		if s.typedRefs != nil {
+			if err := s.typedRefs.CheckWrite(ctx, doc, true); err != nil {
+				return err
+			}
+		}
 
 		// Re-check RLS and CEL against the target document state after hooks.
 		if err := s.checkRLSAccess(ctx, doc); err != nil {
@@ -470,7 +482,7 @@ func (s *BaseDocumentService[T, L]) Post(ctx context.Context, docID id.ID) error
 		return s.Repo.Update(ctx, doc)
 	}
 
-	return s.PostingEngine.Post(ctx, doc, updateDoc)
+	return s.postStored(ctx, doc, updateDoc)
 }
 
 // Unpost reverses document movements.
@@ -586,7 +598,7 @@ func (s *BaseDocumentService[T, L]) PostAndSave(ctx context.Context, doc T) erro
 			return completeDocumentMutation(ctx, s.hooks, doc, TransactionUpdate, AfterUpdate)
 		}
 
-		return s.PostingEngine.Post(ctx, doc, updateDoc)
+		return s.postStored(ctx, doc, updateDoc)
 	})
 }
 
@@ -679,7 +691,7 @@ func (s *BaseDocumentService[T, L]) UpdateAndRepost(ctx context.Context, doc T) 
 			return completeDocumentMutation(ctx, s.hooks, doc, TransactionUpdate, AfterUpdate)
 		}
 
-		return s.PostingEngine.Post(ctx, doc, updateDoc)
+		return s.postStored(ctx, doc, updateDoc)
 	})
 }
 
@@ -739,4 +751,24 @@ func filterFieldNames(f ListFilter) []string {
 		names[i] = item.Field
 	}
 	return names
+}
+
+func (s *BaseDocumentService[T, L]) postStored(ctx context.Context, doc T, save func(context.Context) error) error {
+	return s.PostingEngine.PostStored(ctx, doc, save, func(ctx context.Context) (posting.Postable, error) {
+		stored, err := s.Repo.GetByID(ctx, doc.GetID())
+		if err != nil {
+			return nil, err
+		}
+		lines, err := s.Repo.GetLines(ctx, doc.GetID())
+		if err != nil {
+			return nil, err
+		}
+		stored.SetLines(lines)
+		return stored, nil
+	}, func(ctx context.Context, existing bool) error {
+		if s.typedRefs == nil {
+			return nil
+		}
+		return s.typedRefs.CheckWrite(ctx, doc, existing)
+	})
 }

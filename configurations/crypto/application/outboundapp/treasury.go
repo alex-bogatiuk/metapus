@@ -338,7 +338,7 @@ func (e *TreasuryExecutor) completeTreasuryBroadcast(ctx context.Context, task T
 		doc.Number = number
 	}
 
-	if err := e.postingEngine.Post(ctx, doc, func(txCtx context.Context) error {
+	if err := e.postingEngine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return e.treasuryRepo.GetByID(ctx, doc.ID) }, func(txCtx context.Context) error {
 		if err := e.treasuryRepo.Update(txCtx, doc); err != nil {
 			return fmt.Errorf("update treasury withdrawal: %w", err)
 		}

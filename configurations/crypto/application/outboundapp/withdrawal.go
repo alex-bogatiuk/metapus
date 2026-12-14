@@ -475,7 +475,7 @@ func (e *WithdrawalExecutor) completeWithdrawalBroadcast(ctx context.Context, ta
 			return HoldExecution(err)
 		}
 		doc.Status, doc.TxHash, doc.SettlementStatus = crypto_withdrawal.WithdrawalStatusBroadcast, txHash, outbound_settlement.StatusUnknown
-		if err := e.postingEngine.Post(ctx, doc, func(ctx context.Context) error {
+		if err := e.postingEngine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return e.withdrawalRepo.GetByID(ctx, doc.ID) }, func(ctx context.Context) error {
 			if err := e.withdrawalRepo.Update(ctx, doc); err != nil {
 				return err
 			}

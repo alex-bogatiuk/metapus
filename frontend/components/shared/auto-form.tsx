@@ -47,6 +47,8 @@ import { ReasonedDecisionDialog } from "@/components/shared/reasoned-decision-di
 import { decisionUnavailableReason, useReasonedDecision } from "@/hooks/useReasonedDecision"
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { CompoundReferenceField } from "@/components/shared/compound-reference-field"
+import { typedRefValue } from "@/lib/schemas/entity-values"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { UserPicker } from "@/components/shared/user-picker"
 import { DateTimePicker } from "@/components/ui/date-time-picker"
@@ -313,6 +315,9 @@ function fieldToInput(
                     autoFocus={isFirstEditable}
                 />
             )
+        case "typed_ref":
+            return <CompoundReferenceField value={typedRefValue(value)} allowedRefTypes={field.allowedRefTypes}
+                disabled={disabled || effectiveReadOnly} onChange={ref => handleChange(ref ? { ...ref } : null)} />
         case "reference": {
             const changeReference = (id: string) => handleChange(id === "" && !field.required ? null : id)
             if (field.referenceType === "user") {
@@ -962,7 +967,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             : undefined
         const value = formData[field.name]
         const emptyReference = field.type === "reference" && (value === undefined || value === null || value === "")
-        if (forceReadOnly && ownReadOnly === undefined && (field.type !== "reference" || emptyReference)) {
+        if (forceReadOnly && ownReadOnly === undefined && (field.type !== "reference" && field.type !== "typed_ref" || emptyReference)) {
             return (
                 <div key={field.name} data-field={field.name}>
                     <p className="text-xs text-muted-foreground" title={field.calc ? `Рассчитывается: ${formulaLabel(field.calc, meta?.fields ?? [], meta?.tableParts ?? [])}` : undefined}>

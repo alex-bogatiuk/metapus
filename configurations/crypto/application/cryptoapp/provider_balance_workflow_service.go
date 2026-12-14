@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/eventlog"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
@@ -192,7 +193,7 @@ func (s *ProviderBalanceWorkflowService) decide(ctx context.Context, req Provide
 			if err = s.recheck(txCtx, action, req); err != nil {
 				return nil, err
 			}
-			err = s.posting.Post(txCtx, doc, func(postCtx context.Context) error { return s.repo.Update(postCtx, doc) })
+			err = s.posting.Post(txCtx, doc, func(ctx context.Context) (posting.Postable, error) { return s.repo.GetByID(ctx, doc.ID) }, func(postCtx context.Context) error { return s.repo.Update(postCtx, doc) })
 			// Only a subsequent provider observation can prove the new ledger reconciles.
 		} else {
 			if err = doc.Reject(authorization, req.Version, req.Reason, s.now().UTC()); err != nil {

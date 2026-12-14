@@ -8,10 +8,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tx"
 )
 
 type ExternalOutflowRepository interface {
+	LoadCustodyAdjustment(context.Context, id.ID) (*crypto.CryptoCustodyAdjustment, error)
 	ListExternalOutflows(context.Context, string, int) ([]crypto.ExternalOutflow, error)
 	GetExternalOutflow(context.Context, id.ID, bool) (*crypto.ExternalOutflow, error)
 	ReplayClassification(context.Context, *crypto.ExternalOutflow, ClassifyExternalOutflowCommand, id.ID) (bool, error)
@@ -241,7 +243,9 @@ func (s *ExternalOutflowService) ApproveAdjustment(ctx context.Context, adjustme
 		if err != nil {
 			return err
 		}
-		if err := s.posting.Post(txCtx, adjustment, func(postCtx context.Context) error {
+		if err := s.posting.Post(txCtx, adjustment, func(ctx context.Context) (posting.Postable, error) {
+			return s.repo.LoadCustodyAdjustment(ctx, adjustment.ID)
+		}, func(postCtx context.Context) error {
 			return s.repo.MarkCustodyAdjustmentPosted(postCtx, adjustment, actorID, reason)
 		}); err != nil {
 			return err

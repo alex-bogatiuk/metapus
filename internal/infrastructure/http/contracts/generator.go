@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding"
 	"fmt"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"path"
 	"reflect"
 	"regexp"
@@ -233,6 +234,15 @@ func (g *generator) describe(t reflect.Type, direction Direction, inline bool) (
 	}
 	if t == reflect.TypeFor[httpvalue.StringDictionary]() {
 		return g.representation("Record<string, string>", "z.record(z.string(), z.string())"), nil
+	}
+	if t == reflect.TypeFor[entity.TypedRef]() {
+		if inline {
+			return g.representation(`{ "refType": string, "refId": string }`, `z.object({refType:z.string().min(1),refId:z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000")})`), nil
+		}
+		if err := g.register(Contract{Name: "TypedRef", Type: t, Direction: Output}); err != nil {
+			return "", err
+		}
+		return g.representation("TypedRef", "TypedRefSchema"), nil
 	}
 	if t == reflect.TypeFor[httpvalue.BusinessReference]() {
 		return g.representation("string", "z.string().min(1)"), nil
@@ -470,7 +480,7 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error) 
 		if err != nil {
 			return "", fmt.Errorf("field %s: %w", field.name, err)
 		}
-		if nullable {
+		if nullable || target == reflect.TypeFor[entity.TypedRef]() {
 			wire += g.representation(" | null", ".nullable()")
 		}
 		mark := ""

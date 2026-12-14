@@ -54,7 +54,7 @@ func newCostFixture(t *testing.T) *costFixture {
 func store[T posting.Postable](f *costFixture, repo *document_repo.BaseDocumentRepo[T], doc T) error {
 	return f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
 		created := doc.IsPosted()
-		return f.engine.Post(ctx, doc, func(ctx context.Context) error {
+		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return repo.GetByID(ctx, doc.GetID()) }, func(ctx context.Context) error {
 			if created {
 				return repo.Update(ctx, doc)
 			}

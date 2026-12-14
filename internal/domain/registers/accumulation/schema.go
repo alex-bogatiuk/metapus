@@ -72,7 +72,8 @@ type FieldType string
 
 const (
 	// FieldRef is a reference to a catalog or document (id.ID, uuid).
-	FieldRef FieldType = "ref"
+	FieldRef      FieldType = "ref"
+	FieldTypedRef FieldType = "typed_ref"
 	// FieldText is a string dimension (text).
 	FieldText FieldType = "text"
 	// FieldQuantity is a types.Quantity resource (bigint, 4 decimal places).
@@ -103,7 +104,10 @@ type Field struct {
 	// Type is how the field is stored and shown.
 	Type FieldType
 	// Ref is the entity a FieldRef dimension refers to, from meta:"ref:…".
-	Ref string
+	Ref             string
+	AllowedRefTypes []string
+	refKeys         []string
+	typeLabels      map[string]string
 	// Currency is, for a FieldAmount resource, the column of the dimension
 	// that holds the amount's currency (register:"resource,currency=…").
 	Currency string
@@ -157,16 +161,18 @@ func (s *Schema) DimensionColumns() []string { return columnsOf(s.Dimensions) }
 func (s *Schema) ResourceColumns() []string { return columnsOf(s.Resources) }
 
 func columnsOf(fields []Field) []string {
-	columns := make([]string, len(fields))
-	for i, f := range fields {
-		columns[i] = f.Column
+	columns := make([]string, 0, len(fields))
+	for _, f := range fields {
+		for _, c := range f.PhysicalColumns() {
+			columns = append(columns, c.Column)
+		}
 	}
 	return columns
 }
 
 // IsDimension reports whether column is a dimension of the register.
 func (s *Schema) IsDimension(column string) bool {
-	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.Column == column })
+	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.Column == column || f.Type == FieldTypedRef && column == f.Column+"_type" })
 }
 
 // Values flattens movement, a pointer to the register's movement type, into
@@ -175,9 +181,7 @@ func (s *Schema) Values(movement Movement) []any {
 	v := reflect.ValueOf(movement).Elem()
 	h := movement.Header()
 	values := []any{h.LineID, h.RecorderID, h.RecorderType, h.RecorderVersion, h.Period, h.RecordType, h.CreatedAt}
-	for _, f := range s.Dimensions {
-		values = append(values, v.FieldByIndex(f.index).Interface())
-	}
+	values = append(values, ExpandDimensions(s.dimensionValues(v))...)
 	for _, f := range s.Resources {
 		values = append(values, v.FieldByIndex(f.index).Interface())
 	}
@@ -284,6 +288,19 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 		switch role {
 		case "dimension":
 			switch {
+			case field.Type == reflect.TypeFor[entity.TypedRef]():
+				f.Type = FieldTypedRef
+				f.refKeys = strings.Split(metaValue(field, "refs"), "|")
+				f.AllowedRefTypes = slices.Clone(f.refKeys)
+				if f.AllowedRefTypes[0] == "" {
+					add("dimension %s needs refs", field.Name)
+				}
+				for _, physical := range []string{column + "_type", column + "_id"} {
+					if seen[physical] || len(physical) > 63 {
+						add("field %s: invalid or duplicate column %s", field.Name, physical)
+					}
+					seen[physical] = true
+				}
 			case field.Type == idType:
 				f.Type = FieldRef
 				if f.Ref == "" {
@@ -371,4 +388,57 @@ func metaValue(field reflect.StructField, key string) string {
 		}
 	}
 	return ""
+}
+
+type PhysicalColumn struct{ Column, SQLType string }
+
+func (f Field) PhysicalColumns() []PhysicalColumn {
+	if f.Type == FieldTypedRef {
+		return []PhysicalColumn{{f.Column + "_type", "text"}, {f.Column + "_id", "uuid"}}
+	}
+	return []PhysicalColumn{{f.Column, f.Type.SQLType()}}
+}
+func (s *Schema) PhysicalDimensions() []PhysicalColumn {
+	cols := make([]PhysicalColumn, 0, len(s.Dimensions))
+	for _, f := range s.Dimensions {
+		cols = append(cols, f.PhysicalColumns()...)
+	}
+	return cols
+}
+
+// BindTypedRefs resolves the original keys even when a configuration is assembled more than once.
+func (s *Schema) BindTypedRefs(resolve func(path string, keys []string) []string, labels map[string]string) {
+	for i := range s.Dimensions {
+		f := &s.Dimensions[i]
+		if f.Type != FieldTypedRef {
+			continue
+		}
+		names := resolve(s.Key+"."+f.Column, slices.Clone(f.refKeys))
+		if f.typeLabels != nil {
+			if !slices.Equal(names, f.AllowedRefTypes) {
+				panic(s.Key + "." + f.Column + ": inconsistent reference types")
+			}
+			continue
+		}
+		f.AllowedRefTypes = slices.Clone(names)
+		f.typeLabels = make(map[string]string, len(names))
+		for _, name := range names {
+			f.typeLabels[name] = labels[name]
+		}
+	}
+}
+
+func (s *Schema) HasTypedRefs() bool {
+	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.Type == FieldTypedRef })
+}
+func ExpandDimensions(values []any) []any {
+	out := make([]any, 0, len(values))
+	for _, v := range values {
+		if ref, ok := v.(entity.TypedRef); ok {
+			out = append(out, ref.Type, ref.ID)
+		} else {
+			out = append(out, v)
+		}
+	}
+	return out
 }

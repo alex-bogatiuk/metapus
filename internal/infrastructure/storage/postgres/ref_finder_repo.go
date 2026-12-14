@@ -83,7 +83,7 @@ func (r *RefFinderRepo) RegisterReferences(ctx context.Context, req domain.FindR
 type refFieldSpec struct {
 	tableName   string // SQL table name
 	fieldName   string // JSON field name for display
-	isTypedRef  bool   // true = TypedRef (ref_type + ref_id), false = FK (xxx_id)
+	isTypedRef  bool   // true = TypedRef (<field>_type + <field>_id), false = FK (xxx_id)
 	dbColumn    string // DB column name for FK references (e.g. "counterparty_id")
 	isTablePart bool   // true when field lives in a lines table (PK = line_id, parent = document_id)
 	isExtension bool   // true when the table belongs to the owner and shares its id
@@ -107,9 +107,7 @@ func (r *RefFinderRepo) FindReferences(ctx context.Context, req domain.FindRefer
 		}
 		if policy := security.GetFieldPolicy(ctx, spec.entityDef.Key, "read"); policy != nil {
 			fields := []string{spec.dbColumn}
-			if spec.isTypedRef {
-				fields = []string{"basis_type", "basis_id"}
-			}
+
 			allowed := true
 			for _, field := range fields {
 				if part, _, found := strings.Cut(spec.fieldName, "."); found {
@@ -256,13 +254,13 @@ func (r *RefFinderRepo) CountReferencesBatch(ctx context.Context, targetEntityNa
 	for _, spec := range specs {
 		var sql, countExpr, groupCol string
 		if spec.isTypedRef {
-			groupCol = "ref_id"
+			groupCol = spec.dbColumn + "_id"
 			if spec.isTablePart {
 				countExpr = "COUNT(DISTINCT document_id)"
 			} else {
 				countExpr = "COUNT(*)"
 			}
-			sql = fmt.Sprintf(`SELECT %s, %s FROM %s WHERE ref_type = $1 AND ref_id = ANY($2) GROUP BY %s`, groupCol, countExpr, spec.tableName, groupCol)
+			sql = fmt.Sprintf(`SELECT %s, %s FROM %s WHERE %s_type = $1 AND %s = ANY($2) GROUP BY %s`, groupCol, countExpr, spec.tableName, spec.dbColumn, groupCol, groupCol)
 			b.Queue(sql, targetEntityName, targetIDs)
 		} else {
 			groupCol = spec.dbColumn
@@ -319,7 +317,7 @@ func (r *RefFinderRepo) buildRefSpecs(targetEntityName string) []refFieldSpec {
 
 		for _, field := range def.Fields {
 			// Within the target's main table only the hierarchy is scanned for self-references.
-			if def.Name == targetEntityName && field.Extension == nil {
+			if def.Name == targetEntityName && field.Extension == nil && field.Type != metadata.TypeTypedRef {
 				if field.Type == metadata.TypeReference && field.ReferenceType == "parent" {
 					specs = append(specs, refFieldSpec{
 						tableName: tableName,
@@ -334,9 +332,6 @@ func (r *RefFinderRepo) buildRefSpecs(targetEntityName string) []refFieldSpec {
 				specs = append(specs, *spec)
 			}
 		}
-		if def.Name == targetEntityName {
-			continue
-		}
 
 		// Only declared SQL parts are scanned; derived collections have no table.
 		for _, tp := range def.TableParts {
@@ -344,6 +339,9 @@ func (r *RefFinderRepo) buildRefSpecs(targetEntityName string) []refFieldSpec {
 				continue
 			}
 			for _, col := range tp.Columns {
+				if def.Name == targetEntityName && col.Type != metadata.TypeTypedRef {
+					continue
+				}
 				if spec := r.fieldToSpec(col, tp.SQLTable, tp.Name+".", def, targetEntityName); spec != nil {
 					spec.isTablePart = true
 					specs = append(specs, *spec)
@@ -364,12 +362,14 @@ func (r *RefFinderRepo) fieldToSpec(
 ) *refFieldSpec {
 	switch field.Type {
 	case metadata.TypeTypedRef:
-		// TypedRef can reference any type — always include
+		if !slices.Contains(field.AllowedRefTypes, targetEntityName) {
+			return nil
+		}
 		return &refFieldSpec{
 			tableName:  tableName,
 			fieldName:  fieldPrefix + field.Name,
-			isTypedRef: true,
-			entityDef:  entityDef,
+			isTypedRef: true, dbColumn: field.DBColumn,
+			entityDef: entityDef,
 		}
 
 	case metadata.TypeReference:
@@ -414,8 +414,8 @@ func (r *RefFinderRepo) buildFindQuery(spec refFieldSpec, req domain.FindReferen
 
 	if spec.isTypedRef {
 		sql = fmt.Sprintf(
-			`SELECT DISTINCT %s FROM %s WHERE ref_type = $1 AND ref_id = $2 LIMIT 100`,
-			selectCol, spec.tableName,
+			`SELECT DISTINCT %s FROM %s WHERE %s_type = $1 AND %s_id = $2 LIMIT 100`,
+			selectCol, spec.tableName, spec.dbColumn, spec.dbColumn,
 		)
 		args = []any{req.EntityName, req.EntityID}
 	} else {
@@ -442,8 +442,8 @@ func (r *RefFinderRepo) buildCountQuery(spec refFieldSpec, req domain.FindRefere
 
 	if spec.isTypedRef {
 		sql = fmt.Sprintf(
-			`SELECT %s FROM %s WHERE ref_type = $1 AND ref_id = $2`,
-			countExpr, spec.tableName,
+			`SELECT %s FROM %s WHERE %s_type = $1 AND %s_id = $2`,
+			countExpr, spec.tableName, spec.dbColumn, spec.dbColumn,
 		)
 		args = []any{req.EntityName, req.EntityID}
 	} else {

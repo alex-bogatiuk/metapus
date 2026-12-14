@@ -153,7 +153,9 @@ func (f *stockFixture) awaited(t *testing.T, item, order id.ID) types.Quantity {
 }
 
 func (f *stockFixture) post(doc posting.Postable) error {
-	return f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.engine.Post(ctx, doc, noUpdate) })
+	return f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
+		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, noUpdate)
+	})
 }
 
 func (f *stockFixture) stock(t *testing.T, item id.ID) types.Quantity {
@@ -180,7 +182,9 @@ func TestGoodsReceiptMovesWarehouseStock(t *testing.T) {
 		goods_receipt.GoodsLine{ItemID: f.pads, Quantity: pieces(2), Price: 350000, Amount: 700000},
 		goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(5), Price: 90000, Amount: 450000},
 	)
-	require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.engine.Post(ctx, doc, noUpdate) }))
+	require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
+		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, noUpdate)
+	}))
 	require.True(t, doc.IsPosted())
 	require.Equal(t, pieces(15), f.stock(t, f.oil))
 	require.Equal(t, pieces(2), f.stock(t, f.pads))
@@ -198,7 +202,9 @@ func TestGoodsReceiptMovesWarehouseStock(t *testing.T) {
 	// the movements instead of adding to them.
 	doc.Goods = doc.Goods[:2]
 	doc.Goods[0].Quantity = pieces(8)
-	require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.engine.Post(ctx, doc, noUpdate) }))
+	require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
+		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, noUpdate)
+	}))
 	require.Equal(t, pieces(8), f.stock(t, f.oil))
 	require.Equal(t, pieces(2), f.stock(t, f.pads))
 
@@ -215,9 +221,13 @@ func TestGoodsReceiptMovesWarehouseStock(t *testing.T) {
 func TestGoodsReceiptWithoutLinesIsNotPosted(t *testing.T) {
 	f := newStockFixture(t)
 	empty := f.receipt()
-	require.Error(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.engine.Post(ctx, empty, noUpdate) }))
+	require.Error(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
+		return f.engine.Post(ctx, empty, func(ctx context.Context) (posting.Postable, error) { return empty, nil }, noUpdate)
+	}))
 	negative := f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(-1)})
-	require.Error(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.engine.Post(ctx, negative, noUpdate) }))
+	require.Error(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
+		return f.engine.Post(ctx, negative, func(ctx context.Context) (posting.Postable, error) { return negative, nil }, noUpdate)
+	}))
 	require.Zero(t, f.stock(t, f.oil))
 }
 

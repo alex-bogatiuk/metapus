@@ -181,7 +181,7 @@ func TestRegisteredMovementSourceRunsOncePerPost(t *testing.T) {
 			engine := posting.NewEngine(nil)
 			require.Len(t, InstallRegisters(engine, reg), tt.wantProviders)
 			ctx := tenant.WithTxManager(t.Context(), movementsTestTx{})
-			require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
+			require.NoError(t, engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil }))
 			require.Equal(t, 1, calls)
 			require.Equal(t, 1, doc.GetPostedVersion())
 		})
@@ -270,7 +270,7 @@ func TestRegistryPlanningVisitorTakesPrecedence(t *testing.T) {
 					})
 					ctx := tenant.WithTxManager(t.Context(), movementsTestTx{})
 					doc := &partOrder{Document: entity.NewDocument()}
-					require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
+					require.NoError(t, engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil }))
 					require.Equal(t, 1, calls)
 				})
 			}
@@ -347,7 +347,7 @@ func TestLowLevelRegisterInstallersSharePlanningVisitor(t *testing.T) {
 				info.Record(out, movementRegistrationRecord{Code: "record", Note: "posted"})
 			}
 			ctx := tenant.WithTxManager(t.Context(), movementsTestTx{})
-			require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
+			require.NoError(t, engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil }))
 			require.Equal(t, 1, calls)
 			require.Len(t, accStore.rows, 1)
 			require.Equal(t, doc.GetID(), accStore.rows[0].Header().RecorderID)

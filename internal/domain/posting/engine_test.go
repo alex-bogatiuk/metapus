@@ -34,36 +34,18 @@ func TestNewEngineHasNoBuiltInRegisters(t *testing.T) {
 				engine.AddVisitor(register)
 				engine.AddRecorder(register)
 			}
-			var collectedVersions []int
-			engine.PrepareMovementsInTransaction(func(_ context.Context, doc Postable, set *MovementSet) error {
-				nextVersion := doc.GetPostedVersion() + 1
-				movements, ok := set.Movements(register.Name())
-				if tt.giveRegister && !tt.giveEmpty {
-					require.False(t, set.IsEmpty())
-					require.Equal(t, []string{register.Name()}, set.Registers())
-					require.True(t, ok)
-					require.Equal(t, []int{nextVersion}, movements)
-				} else {
-					require.True(t, set.IsEmpty())
-					require.Nil(t, set.Registers())
-					require.False(t, ok)
-					require.Nil(t, movements)
-				}
-				collectedVersions = append(collectedVersions, nextVersion)
-				return nil
-			})
-
-			persist := func(context.Context) error { return nil }
-			require.NoError(t, engine.Post(ctx, doc, persist))
+			saved := *doc
+			load := func(context.Context) (Postable, error) { return &saved, nil }
+			persist := func(context.Context) error { saved = *doc; return nil }
+			require.NoError(t, engine.Post(ctx, doc, load, persist))
 			require.True(t, doc.IsPosted())
 			require.Equal(t, 1, doc.GetPostedVersion())
-			require.NoError(t, engine.Post(ctx, doc, persist))
+			require.NoError(t, engine.Post(ctx, doc, load, persist))
 			require.True(t, doc.IsPosted())
 			require.Equal(t, 2, doc.GetPostedVersion())
 			require.NoError(t, engine.Unpost(ctx, doc, persist))
 			require.False(t, doc.IsPosted())
 			require.Equal(t, 2, doc.GetPostedVersion())
-			require.Equal(t, []int{1, 2}, collectedVersions)
 
 			if tt.giveRegister {
 				want := []registerCall{
@@ -217,4 +199,61 @@ func (r *postingTestRegister) RecordFromSet(_ context.Context, set *MovementSet)
 func (r *postingTestRegister) ReverseMovements(_ context.Context, recorderID id.ID, beforeVersion int) error {
 	r.calls = append(r.calls, registerCall{operation: "reverse", documentID: recorderID, version: beforeVersion})
 	return nil
+}
+
+type recorderProbe struct {
+	postingTestRegister
+	saved Postable
+}
+
+func (*recorderProbe) HasTypedRefs() bool { return true }
+func (r *recorderProbe) CheckRecorder(_ context.Context, saved Postable) error {
+	r.saved = saved
+	return nil
+}
+func TestTypedRefRecorderRule(t *testing.T) {
+	for _, posted := range []bool{false, true} {
+		ctx := tenant.WithTxManager(t.Context(), postingTestTxManager{})
+		doc := &postingTestDocument{entity.NewDocument()}
+		stored := *doc
+		stored.RestorePostingState(posted, 7)
+		doc.RestorePostingState(!posted, 0)
+		reg := &recorderProbe{postingTestRegister: postingTestRegister{name: "pairs"}}
+		engine := NewEngine(nil, reg)
+		engine.AddVisitor(reg)
+		err := engine.PostStored(ctx, doc, func(context.Context) error {
+			require.Nil(t, reg.saved)
+			stored.RestorePostingState(doc.Posted, doc.PostedVersion)
+			return nil
+		}, func(context.Context) (Postable, error) { return &stored, nil }, nil)
+		require.NoError(t, err)
+		require.Same(t, &stored, reg.saved)
+		require.Equal(t, 8, stored.PostedVersion)
+		if posted {
+			require.Len(t, reg.calls, 2)
+			require.Equal(t, "reverse", reg.calls[0].operation)
+			require.Equal(t, 8, reg.calls[0].version)
+		} else {
+			require.Len(t, reg.calls, 1)
+		}
+		require.Equal(t, []int{8}, reg.calls[len(reg.calls)-1].movements)
+	}
+}
+
+func TestPostRequiresStoredState(t *testing.T) {
+	ctx := tenant.WithTxManager(t.Context(), postingTestTxManager{})
+	doc := &postingTestDocument{entity.NewDocument()}
+	saved := *doc
+	saved.RestorePostingState(true, 5)
+	ordinary := &postingTestRegister{name: "ordinary"}
+	unrelated := &recorderProbe{postingTestRegister: postingTestRegister{name: "unrelated"}}
+	engine := NewEngine(nil, ordinary, unrelated)
+	engine.AddVisitor(ordinary)
+	persist := func(context.Context) error { return nil }
+	require.Error(t, engine.Post(ctx, doc, nil, persist))
+	require.NoError(t, engine.Post(ctx, doc, func(context.Context) (Postable, error) { return &saved, nil }, persist))
+	require.Equal(t, 6, doc.GetPostedVersion())
+	require.Equal(t, "reverse", ordinary.calls[0].operation)
+	require.Equal(t, 6, ordinary.calls[0].version)
+	require.Nil(t, unrelated.saved)
 }

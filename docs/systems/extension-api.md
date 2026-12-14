@@ -196,7 +196,7 @@ myExtension.Register(factoryReg)
 Во фронтенде код конфигурации лежит в `frontend/configuration/<имя>/` (`components`, `lib`, `hooks`, `types`, `stores` с той же структурой, что у платформы), платформенный — в `frontend/components`, `lib`, `hooks`, `stores`, `types`. Страницы и layout конфигурации лежат в `frontend/configuration/<имя>/pages/` по структуре `app/`, вместе с группами маршрутов: `pages/(portal)/layout.tsx` становится `app/(portal)/layout.tsx`.
 
 `frontend/app/` — точка сборки, и её конфигурационная часть генерируется: `npm run configure -- <имя>` (`frontend/scripts/configure.cjs`) собирает `app/` для одной конфигурации, `none` — для платформы без конфигурации.
-- Для каждого `page.tsx` и `layout.tsx` из `pages/` генератор пишет в `app/` по тому же пути однострочную обёртку `export { default } from "@/configuration/<имя>/pages/…"`. Next.js маршрутизирует её как обычную страницу и выделяет в отдельный чанк.
+- Для каждого `page.tsx` и `layout.tsx` из `pages/` генератор пишет в `app/` по тому же пути однострочную обёртку `export { default } from "github.com/alex-bogatiuk/metapus/internal/configuration/<имя>/pages/…"`. Next.js маршрутизирует её как обычную страницу и выделяет в отдельный чанк.
 - `app/configuration.ts` вызывает функцию регистрации, которую называет манифест конфигурации `frontend/configuration/<имя>/manifest.json` (`{ "register": "registerCryptoConfiguration" }`).
 - Сгенерированные файлы не коммитятся. Генератор перечисляет их в `app/.gitignore`, удаляет при сборке другой конфигурации вместе с устаревшими типами маршрутов в `.next` и отказывает, если страница конфигурации заняла бы платформенный файл.
 - Имя берётся из аргумента, затем из `METAPUS_CONFIGURATION`, затем из прошлой сборки; по умолчанию `none`. Скрипты `dev`, `build`, `lint`, `typecheck` и тестов сначала запускают генератор с этим выбором.
@@ -255,3 +255,9 @@ Catalog service и repository читают hierarchy из Definition, включ
 ## Extension API 2.0
 
 Добавлены обязательные Definition и HTTPContracts у factory registrations. CatalogServiceConfig принимает Definition вместо строкового EntityName; глобальные GetCatalogMeta/RegisterCatalogMeta удалены. Внешний модуль на прежнем API должен перейти на EntityDefinition, typed registration и Definition-based repository/service constructors. Новые scaffold-модули сразу используют API 2.0.
+
+## Составные ссылки
+
+Объявите именованное поле `SettlementDocument entity.TypedRef` с тегами `db:"settlement_document" json:"settlementDocument" meta:"refs:goods_issue|cash_receipt"`. Ключи разрешаются после сборки всех слоёв. В значении хранится точное имя сущности. Поле допустимо в шапке справочника или документа, строке части и измерении регистра накопления. Ресурсы, регистры сведений и поля надстройки через Extend, ExtendPart, AddPart его не принимают.
+
+Пишите составные поля через сервис. Прямая запись через репозиторий SDK пропускает проверку допустимости и существования целей и может оставить висячую ссылку. В ответе рядом с парой приходит `settlementDocumentDisplay` при доступности цели. Пропуск поля шапки в PUT очищает его, пропуск всей части сохраняет строки.

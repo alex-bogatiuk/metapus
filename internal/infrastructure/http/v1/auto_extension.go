@@ -119,6 +119,9 @@ func deriveExtensionSpec(owner, group string, target entity.Definition, model re
 }
 
 func deriveExtension(owner, group string, target entity.Definition, model reflect.Type, linePart *entity.Part) (*extensionSpec, error) {
+	if containsCompoundReference(model, map[reflect.Type]bool{}) {
+		return nil, fmt.Errorf("%s.%s: compound references are not supported", target.Name, model.Name())
+	}
 	if !extensionOwner.MatchString(owner) {
 		return nil, fmt.Errorf("add-on name %q must be a lowercase identifier", owner)
 	}

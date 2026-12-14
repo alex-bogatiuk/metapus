@@ -148,7 +148,7 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 	r.installExtensions(service)
 	domain.NewEventLogCatalogService(service, def.Key, deps.EventWriter)
 	tables := r.referenceTables(shape)
-	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables)
+	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables, r.registry)
 	resolveRefs, mapWithRefs = maskedExtensionMappers(def.Key, specs, shape, tables, resolveRefs, mapWithRefs)
 	handler := handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[PT, AutoCreate[T], AutoUpdate[T]]{
 		Service:          service,
@@ -290,7 +290,7 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 	r.installAddedParts(service, repo)
 	decorated := domain.WithEventLog[PT](def.Key, deps.EventWriter)(service)
 	tables := r.referenceTables(shape)
-	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables)
+	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables, r.registry)
 	resolveRefs, mapWithRefs = maskedExtensionMappers(def.Key, specs, shape, tables, resolveRefs, mapWithRefs)
 	r.storeBasisReader(service.GetByID, specs)
 	handler := handlers.NewBaseDocumentHandler(deps.BaseHandler, handlers.BaseDocumentHandlerConfig[PT, AutoCreate[T], AutoUpdate[T]]{
@@ -366,6 +366,9 @@ func (a *autoRegistry) referenceTables(shape *autoShape) map[string]string {
 	}
 	known := a.knownReferences()
 	for _, ref := range refs {
+		if ref.typed {
+			continue
+		}
 		target, ok := known[ref.key]
 		if !ok && ref.extension != nil && a.registry != nil {
 			for _, d := range a.registry.customDocuments {
@@ -413,16 +416,42 @@ func (a *autoRegistry) knownReferences() map[string]entity.Definition {
 
 // autoReferenceMappers resolves the shape's references for a page of models
 // through the authorized reference reader; nil when it has none.
-func autoReferenceMappers[PT any](shape *autoShape, tables map[string]string) (func(context.Context, ...PT) (any, error), func(PT, any) any) {
+func autoReferenceMappers[PT any](shape *autoShape, tables map[string]string, factories *FactoryRegistry) (func(context.Context, ...PT) (any, error), func(PT, any) any) {
 	if len(shape.allRefs()) == 0 {
 		return nil, nil
 	}
 	resolve := func(ctx context.Context, models ...PT) (any, error) {
 		resolver := postgres.NewReferenceResolver()
+		seen := map[entity.TypedRef]bool{}
+		var requests []domain.RefResolveRequest
 		for _, model := range models {
-			shape.collectRefs(resolver, tables, model)
+			for _, pair := range shape.collectRefs(resolver, tables, model) {
+				if !seen[pair] {
+					seen[pair] = true
+					requests = append(requests, domain.RefResolveRequest{RefType: pair.Type, RefID: pair.ID})
+				}
+			}
 		}
-		return resolver.Resolve(ctx)
+		result, err := resolver.Resolve(ctx)
+		if err != nil || len(requests) == 0 {
+			return result, err
+		}
+		if factories == nil || factories.typedRegistry == nil {
+			return nil, fmt.Errorf("unresolved typed reference metadata")
+		}
+		reg := factories.typedRegistry
+		resolved, err := postgres.NewRefResolverRepo(reg).ResolveRefs(ctx, requests)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range resolved {
+			if result[r.RefType] == nil {
+				result[r.RefType] = map[string]postgres.RefDisplay{}
+			}
+			d, _ := reg.Get(r.RefType)
+			result[r.RefType][r.RefID.String()] = postgres.RefDisplay{ID: r.RefID.String(), Name: r.Presentation, TypeLabel: d.Presentation.Singular}
+		}
+		return result, nil
 	}
 	mapWithRefs := func(model PT, refs any) any {
 		resolved, _ := refs.(postgres.ResolvedRefs)

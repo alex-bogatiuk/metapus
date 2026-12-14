@@ -1,8 +1,8 @@
 package metadata
 
 import (
+	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -44,6 +44,7 @@ func Inspect(entity any, name string, entityType EntityType) EntityDef {
 		PreviewFields: make([]PreviewFieldDef, 0),
 	}
 
+	validateTypedColumns(t, name)
 	inspectStruct(t, &def, true) // topLevel=true for preview field collection
 
 	return def
@@ -63,16 +64,12 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 
 		// Handle embedded structs (flattening)
 		if field.Anonymous {
-			// Special case: TypedRef emits a single compound field
 			if field.Type == typedRefType {
-				def.Fields = append(def.Fields, FieldDef{
-					Name:  "typedRef",
-					Label: "Документ-основание",
-					Type:  TypeTypedRef,
-				})
-				continue
+				panic(def.Name + "." + field.Name + ": embedded TypedRef")
 			}
-			inspectStruct(field.Type, def, topLevel)
+			if field.Type.Kind() == reflect.Struct {
+				inspectStruct(field.Type, def, topLevel)
+			}
 			continue
 		}
 
@@ -89,7 +86,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 				tp := TablePartDef{
 					Name:    partName,
 					Label:   label,
-					Columns: inspectColumns(elemType, false),
+					Columns: inspectColumns(elemType, def.Name+"."+partName),
 				}
 				def.TableParts = append(def.TableParts, tp)
 				continue
@@ -115,7 +112,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 		}
 
 		// Type mapping
-		mapFieldType(&fDef, field)
+		mapFieldType(&fDef, field, def.Name)
 
 		// Filter out ignored fields (json:"-") unless needed
 		if fDef.Name == "-" {
@@ -142,7 +139,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 			}
 
 			// Case 2: Scalar fields with explicit meta:"preview:true" — any entity type.
-			if fDef.Type != TypeReference && metaHasPreviewTrue(field) {
+			if fDef.Type != TypeReference && fDef.Type != TypeTypedRef && metaHasPreviewTrue(field) {
 				def.PreviewFields = append(def.PreviewFields, PreviewFieldDef{
 					Name:   fDef.Name,
 					Label:  label,
@@ -156,30 +153,25 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 
 // InspectTablePart describes a collection already bound to its storage table.
 func InspectTablePart(name, table, label string, line reflect.Type) TablePartDef {
-	return TablePartDef{Name: name, SQLTable: table, Label: label, Columns: inspectColumns(line, true)}
+	return TablePartDef{Name: name, SQLTable: table, Label: label, Columns: inspectColumns(line, name)}
 }
 
-func inspectColumns(t reflect.Type, flatten bool) []FieldDef {
-	fields := t.Fields()
-	if flatten {
-		fields = slices.Values(reflect.VisibleFields(t))
-	}
+func inspectColumns(t reflect.Type, owner string) []FieldDef {
+	validateTypedColumns(t, owner)
 	cols := make([]FieldDef, 0, t.NumField())
-	for field := range fields {
-		if !field.IsExported() || (flatten && field.Anonymous) {
+	for field := range t.Fields() {
+		if !field.IsExported() {
 			continue
 		}
-
-		// Special case: embedded TypedRef → single compound column
-		if field.Anonymous && field.Type == typedRefType {
-			cols = append(cols, FieldDef{
-				Name:  "typedRef",
-				Label: "Документ-основание",
-				Type:  TypeTypedRef,
-			})
+		if field.Anonymous {
+			if field.Type == typedRefType {
+				panic(owner + "." + field.Name + ": embedded TypedRef")
+			}
+			if field.Type.Kind() == reflect.Struct {
+				cols = append(cols, inspectColumns(field.Type, owner)...)
+			}
 			continue
 		}
-
 		label := metaLabel(field)
 		if label == "" {
 			label = guessLabel(field.Name)
@@ -193,7 +185,7 @@ func inspectColumns(t reflect.Type, flatten bool) []FieldDef {
 			ListHidden: metaHasListFalse(field),
 			Calc:       metaValue(field, "calc"),
 		}
-		mapFieldType(&fDef, field)
+		mapFieldType(&fDef, field, owner)
 		if fDef.Name == "-" {
 			continue
 		}
@@ -251,7 +243,17 @@ func metaFieldType(field reflect.StructField) FieldType {
 	return ""
 }
 
-func mapFieldType(def *FieldDef, field reflect.StructField) {
+func mapFieldType(def *FieldDef, field reflect.StructField, owner string) {
+	if field.Type == typedRefType || (field.Type.Kind() == reflect.Pointer && field.Type.Elem() == typedRefType) {
+		jsonKey, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if field.Type != typedRefType || jsonKey == "" || jsonKey != def.Name || def.Name == "-" || def.DBColumn == "" || metaValue(field, "refs") == "" {
+			panic(fmt.Sprintf("%s.%s: expected named TypedRef with db, json and refs", owner, field.Name))
+		}
+		def.Type = TypeTypedRef
+		def.Nullable = true
+		def.AllowedRefTypes = strings.Split(metaValue(field, "refs"), "|")
+		return
+	}
 	if explicit := metaFieldType(field); explicit != "" {
 		def.Type = explicit
 		return
@@ -514,4 +516,37 @@ func toSnakeCase(s string) string {
 		}
 	}
 	return string(result)
+}
+
+// Include physical columns hidden from JSON. A reference reached through an
+// unsupported embedding must never be persisted outside the inspected model.
+func validateTypedColumns(t reflect.Type, owner string) {
+	columns := map[string]bool{}
+	var refs []reflect.StructField
+	for _, f := range reflect.VisibleFields(t) {
+		if f.Anonymous {
+			continue
+		}
+		col, _, _ := strings.Cut(f.Tag.Get("db"), ",")
+		columns[col] = true
+		if f.Type != typedRefType || (!f.IsExported() && col == "") {
+			continue
+		}
+
+		refs = append(refs, f)
+	}
+	for _, ref := range refs {
+		current := t
+		for _, i := range ref.Index[:len(ref.Index)-1] {
+			parent := current.Field(i)
+			if !parent.IsExported() || parent.Type.Kind() != reflect.Struct {
+				panic(owner + "." + ref.Name + ": unsupported embedding " + parent.Name)
+			}
+			current = parent.Type
+		}
+		col := dbColumnName(ref)
+		if !ref.IsExported() || columns[col+"_type"] || columns[col+"_id"] {
+			panic(owner + "." + ref.Name + ": invalid or duplicate typed reference column")
+		}
+	}
 }

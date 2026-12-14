@@ -7,7 +7,7 @@ import { ResolveRefsRequestSchema } from "@/lib/generated/http-contract-schemas"
 import type { TypedRef, ResolvedRef } from "@/types/common"
 
 const resolveCache = new Map<string, ResolvedRef>()
-const cacheKey = (refType: string, refId: string) => `${refType}:${refId}`
+export const cacheKey = (refType: string, refId: string) => `${refType}:${refId}`
 
 /** Resolves references atomically across chunks. A valid empty response means
  * unavailable references; transport/contract failures reject the operation. */
@@ -20,7 +20,7 @@ export async function resolveRefs(refs: TypedRef[]): Promise<Map<string, Resolve
     if (!ref.refType || !ref.refId) continue
     const key = cacheKey(ref.refType, ref.refId)
     const cached = resolveCache.get(key)
-    if (cached) result.set(ref.refId, cached)
+    if (cached) result.set(key, cached)
     else if (!requested.has(key)) {
       requested.add(key)
       uncached.push(ref)
@@ -41,7 +41,7 @@ export async function resolveRefs(refs: TypedRef[]): Promise<Map<string, Resolve
   // Publish only after every chunk has succeeded in the same session.
   for (const ref of resolved) {
     resolveCache.set(cacheKey(ref.refType, ref.refId), ref)
-    result.set(ref.refId, ref)
+    result.set(cacheKey(ref.refType, ref.refId), ref)
   }
   return result
 }
@@ -49,7 +49,7 @@ export async function resolveRefs(refs: TypedRef[]): Promise<Map<string, Resolve
 export async function resolveSingleRef(ref: TypedRef): Promise<ResolvedRef | null> {
   if (!ref.refType || !ref.refId) return null
   const map = await resolveRefs([ref])
-  return map.get(ref.refId) ?? null
+  return map.get(cacheKey(ref.refType, ref.refId)) ?? null
 }
 
 interface ResolutionState {

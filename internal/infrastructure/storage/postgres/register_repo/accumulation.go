@@ -7,9 +7,10 @@ import (
 	"time"
 
 	"github.com/Masterminds/squirrel"
-	"github.com/georgysavva/scany/v2/pgxscan"
+
 	"github.com/jackc/pgx/v5"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
@@ -81,33 +82,33 @@ func (s *AccumulationStore) DeleteMovements(ctx context.Context, schema *accumul
 func (s *AccumulationStore) SelectMovements(ctx context.Context, schema *accumulation.Schema, recorderID id.ID, dst any) error {
 	q := s.builder.Select(quoted(schema.MovementColumns())...).From(schema.MovementsTable()).
 		Where(squirrel.Eq{"recorder_id": recorderID}).OrderBy("created_at", "line_id")
-	return s.selectInto(ctx, q, dst)
+	return s.selectInto(ctx, schema.Table, q, dst)
 }
 
 // SelectBalances reads the balances table: the current balance of every
 // combination the filter selects whose resources are not all zero.
 func (s *AccumulationStore) SelectBalances(ctx context.Context, schema *accumulation.Schema, filter accumulation.Filter, dst any) error {
 	q := s.builder.Select(quoted(schema.FieldColumns())...).From(schema.BalancesTable()).
-		Where(squirrel.Eq(filter)).Where(nonZero(schema, "")).OrderBy(quoted(schema.DimensionColumns())...)
-	return s.selectInto(ctx, q, dst)
+		Where(dimensionFilter(filter)).Where(nonZero(schema, "")).OrderBy(quoted(schema.DimensionColumns())...)
+	return s.selectInto(ctx, schema.Table, q, dst)
 }
 
 // SelectBalancesAt sums the movements before at.
 func (s *AccumulationStore) SelectBalancesAt(ctx context.Context, schema *accumulation.Schema, at time.Time, filter accumulation.Filter, dst any) error {
-	q := s.sums(schema).Where(squirrel.Lt{"period": at}).Where(squirrel.Eq(filter))
-	return s.selectInto(ctx, s.grouped(schema, q), dst)
+	q := s.sums(schema).Where(squirrel.Lt{"period": at}).Where(dimensionFilter(filter))
+	return s.selectInto(ctx, schema.Table, s.grouped(schema, q), dst)
 }
 
 // SelectTurnovers sums the movements of [from, to).
 func (s *AccumulationStore) SelectTurnovers(ctx context.Context, schema *accumulation.Schema, from, to time.Time, filter accumulation.Filter, dst any) error {
-	q := s.sums(schema).Where(squirrel.GtOrEq{"period": from}).Where(squirrel.Lt{"period": to}).Where(squirrel.Eq(filter))
-	return s.selectInto(ctx, s.grouped(schema, q), dst)
+	q := s.sums(schema).Where(squirrel.GtOrEq{"period": from}).Where(squirrel.Lt{"period": to}).Where(dimensionFilter(filter))
+	return s.selectInto(ctx, schema.Table, s.grouped(schema, q), dst)
 }
 
 // SelectRecorderTotals sums the document's movements per combination.
 func (s *AccumulationStore) SelectRecorderTotals(ctx context.Context, schema *accumulation.Schema, recorderID id.ID, dst any) error {
 	q := s.sums(schema).Where(squirrel.Eq{"recorder_id": recorderID}).GroupBy(quoted(schema.DimensionColumns())...)
-	return s.selectInto(ctx, q, dst)
+	return s.selectInto(ctx, schema.Table, q, dst)
 }
 
 // SelectBalancesOf reads the balances rows of the combinations, joined with
@@ -117,20 +118,24 @@ func (s *AccumulationStore) SelectBalancesOf(ctx context.Context, schema *accumu
 		return nil
 	}
 	dimensions := quoted(schema.DimensionColumns())
-	arrays := make([]string, len(schema.Dimensions))
-	args := make([]any, len(schema.Dimensions))
-	for i, f := range schema.Dimensions {
+	arrays := make([]string, len(dimensions))
+	args := make([]any, len(dimensions))
+	expanded := make([][]any, len(combinations))
+	for i, c := range combinations {
+		expanded[i] = accumulation.ExpandDimensions(c)
+	}
+	for i, f := range schema.PhysicalDimensions() {
 		values := make([]string, len(combinations))
-		for j, c := range combinations {
+		for j, c := range expanded {
 			values[j] = fmt.Sprint(c[i])
 		}
-		arrays[i] = fmt.Sprintf("$%d::text[]::%s[]", i+1, f.Type.SQLType())
+		arrays[i] = fmt.Sprintf("$%d::text[]::%s[]", i+1, f.SQLType)
 		args[i] = values
 	}
 	sql := fmt.Sprintf("SELECT %s FROM %s JOIN unnest(%s) AS k(%s) USING (%s)",
 		strings.Join(quoted(schema.FieldColumns()), ", "), quote(schema.BalancesTable()),
 		strings.Join(arrays, ", "), strings.Join(dimensions, ", "), strings.Join(dimensions, ", "))
-	return pgxscan.Select(ctx, postgres.MustGetTxManager(ctx).GetQuerier(ctx), dst, sql, args...)
+	return postgres.ReadModel(ctx, postgres.MustGetTxManager(ctx).GetQuerier(ctx), schema.BalancesTable(), dst, sql, args...)
 }
 
 // LockCombinations takes a transaction-scoped advisory lock on each key, in
@@ -189,12 +194,12 @@ func nonZero(schema *accumulation.Schema, aggregate string) squirrel.Sqlizer {
 	return squirrel.Expr("(" + strings.Join(parts, " OR ") + ")")
 }
 
-func (s *AccumulationStore) selectInto(ctx context.Context, q squirrel.SelectBuilder, dst any) error {
+func (s *AccumulationStore) selectInto(ctx context.Context, table string, q squirrel.SelectBuilder, dst any) error {
 	sql, args, err := q.ToSql()
 	if err != nil {
 		return fmt.Errorf("build query: %w", err)
 	}
-	return pgxscan.Select(ctx, postgres.MustGetTxManager(ctx).GetQuerier(ctx), dst, sql, args...)
+	return postgres.ReadModel(ctx, postgres.MustGetTxManager(ctx).GetQuerier(ctx), table, dst, sql, args...)
 }
 
 func quote(column string) string { return pgx.Identifier{column}.Sanitize() }
@@ -208,3 +213,25 @@ func quoted(columns []string) []string {
 }
 
 var _ accumulation.Store = (*AccumulationStore)(nil)
+
+func dimensionFilter(filter accumulation.Filter) squirrel.Sqlizer {
+	conditions := squirrel.And{}
+	for column, value := range filter {
+		pair := func(ref entity.TypedRef) squirrel.Eq {
+			return squirrel.Eq{column + "_type": ref.Type, column + "_id": ref.ID}
+		}
+		switch v := value.(type) {
+		case entity.TypedRef:
+			conditions = append(conditions, pair(v))
+		case []entity.TypedRef:
+			pairs := make(squirrel.Or, 0, len(v))
+			for _, ref := range v {
+				pairs = append(pairs, pair(ref))
+			}
+			conditions = append(conditions, pairs)
+		default:
+			conditions = append(conditions, squirrel.Eq{column: value})
+		}
+	}
+	return conditions
+}

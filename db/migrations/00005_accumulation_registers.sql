@@ -12,8 +12,9 @@ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 -- sys_accumulation_balances keeps a register's balances in step with its
 -- movements. It is the statement trigger AFTER INSERT (REFERENCING NEW TABLE
 -- AS new_rows) and AFTER DELETE (REFERENCING OLD TABLE AS old_rows) of the
--- movements table, with three arguments: the balances table, its dimension
--- columns and its resource columns, comma-separated. A receipt adds its
+-- movements table. The three required arguments are the balances table,
+-- its dimension columns and its resource columns (comma-separated lists).
+-- The optional fourth argument is drop_zero. A receipt adds its
 -- resources to the balance of its dimensions, an expense takes them away,
 -- and deleting a movement undoes it.
 CREATE FUNCTION sys_accumulation_balances()
@@ -28,6 +29,8 @@ DECLARE
     resource_list  TEXT;
     sums           TEXT;
     additions      TEXT;
+    zero_test TEXT;
+    same_key TEXT;
 BEGIN
     SELECT string_agg(format('%I', d), ', ') INTO dimension_list FROM unnest(dimensions) AS d;
     SELECT string_agg(format('%I', r), ', ') INTO resource_list FROM unnest(resources) AS r;
@@ -39,6 +42,11 @@ BEGIN
         'ON CONFLICT (%s) DO UPDATE SET %s, updated_at = NOW()',
         balances, dimension_list, resource_list, dimension_list, sums, source, dimension_list,
         dimension_list, additions);
+    IF TG_ARGV[3] = 'drop_zero' THEN
+        SELECT string_agg(format('b.%I = 0', r), ' AND ') INTO zero_test FROM unnest(resources) AS r;
+        SELECT string_agg(format('b.%1$I = t.%1$I', d), ' AND ') INTO same_key FROM unnest(dimensions) AS d;
+        EXECUTE format('DELETE FROM %I b USING %I t WHERE %s AND %s', balances, source, same_key, zero_test);
+    END IF;
     RETURN NULL;
 END;
 $func$ LANGUAGE plpgsql;

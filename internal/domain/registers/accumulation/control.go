@@ -148,6 +148,8 @@ func combinationKey(dims []any) string {
 	parts := make([]string, len(dims))
 	for i, d := range dims {
 		switch value := d.(type) {
+		case entity.TypedRef:
+			parts[i] = strconv.Quote(value.Type) + ":" + value.ID.String()
 		case id.ID:
 			parts[i] = value.String()
 		case string:
@@ -303,7 +305,10 @@ func presentations(ctx context.Context, found []shortage) map[domain.RefResolveR
 		}
 		for j, f := range s.plan.schema.Dimensions {
 			ref, ok := s.combination.dimensions[j].(id.ID)
-			if f.Type != FieldRef || !ok || id.IsNil(ref) {
+			if typed, yes := s.combination.dimensions[j].(entity.TypedRef); yes {
+				ref, ok, f.Ref = typed.ID, true, typed.Type
+			}
+			if !ok || id.IsNil(ref) {
 				continue
 			}
 			req := domain.RefResolveRequest{RefType: f.Ref, RefID: ref}
@@ -329,6 +334,15 @@ func presentations(ctx context.Context, found []shortage) map[domain.RefResolveR
 
 func presentDimension(f Field, value any, names map[domain.RefResolveRequest]domain.RefResolveResult) string {
 	switch v := value.(type) {
+	case entity.TypedRef:
+		if r, ok := names[domain.RefResolveRequest{RefType: v.Type, RefID: v.ID}]; ok && r.Presentation != "" && !strings.Contains(r.Presentation, v.ID.String()) {
+			return r.Presentation
+		}
+		label := f.typeLabels[v.Type]
+		if label == "" {
+			label = v.Type
+		}
+		return "объект типа «" + label + "»"
 	case id.ID:
 		if id.IsNil(v) {
 			return "—"

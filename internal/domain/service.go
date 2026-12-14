@@ -20,6 +20,7 @@ import (
 // CatalogService provides business logic for catalog entities.
 // In Database-per-Tenant architecture, TxManager can be nil - it will be obtained from context.
 type CatalogService[T entity.CatalogEntity] struct {
+	typedRefs    TypedReferenceGuard
 	repo         CatalogRepository[T]
 	txManager    tx.Manager // Optional - if nil, obtained from context
 	numerator    numerator.Generator
@@ -74,6 +75,7 @@ func NewCatalogService[T entity.CatalogEntity](cfg CatalogServiceConfig[T]) *Cat
 	}
 
 	return &CatalogService[T]{
+		typedRefs:          serviceGuard[T](),
 		repo:               cfg.Repo,
 		txManager:          cfg.TxManager,
 		numerator:          cfg.Numerator,
@@ -181,6 +183,11 @@ func (s *CatalogService[T]) Create(ctx context.Context, ent T) error {
 		if err := s.hooks.RunBeforeCreate(ctx, ent); err != nil {
 			return err
 		}
+		if s.typedRefs != nil {
+			if err := s.typedRefs.CheckWrite(ctx, ent, false); err != nil {
+				return err
+			}
+		}
 		if err := s.validateHierarchy(ctx, ent); err != nil {
 			return err
 		}
@@ -279,6 +286,11 @@ func (s *CatalogService[T]) Update(ctx context.Context, ent T) error {
 		if err := s.hooks.RunBeforeUpdate(ctx, ent); err != nil {
 			return err
 		}
+		if s.typedRefs != nil {
+			if err := s.typedRefs.CheckWrite(ctx, ent, true); err != nil {
+				return err
+			}
+		}
 		if err := s.validateHierarchy(ctx, ent); err != nil {
 			return err
 		}
@@ -304,6 +316,11 @@ func (s *CatalogService[T]) Delete(ctx context.Context, uid id.ID) error {
 		}
 		if err := s.hooks.RunBeforeDelete(ctx, ent); err != nil {
 			return err
+		}
+		if s.typedRefs != nil {
+			if err := s.typedRefs.CheckDelete(ctx, uid); err != nil {
+				return err
+			}
 		}
 		if err := s.repo.Delete(ctx, uid); err != nil {
 			return fmt.Errorf("delete %s: %w", s.entityName, err)
