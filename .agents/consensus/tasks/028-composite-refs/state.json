@@ -1,0 +1,12 @@
+{
+  "id": "028-composite-refs",
+  "plan_ref": ".agents/consensus/tasks/027-open-items/design-discussion.md",
+  "stage": "approved",
+  "design_round": 2,
+  "review_cycle": 2,
+  "gates_failures": 0,
+  "status": "approved",
+  "commit": "Add composite references (TypedRef) to the platform",
+  "architect": "astra",
+  "note": "Committed bd626734."
+}

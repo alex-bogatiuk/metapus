@@ -1,0 +1,44 @@
+Изменённых строк с операторами: 863, без покрытия: 106
+Профили: cover-unit-r2.out, cover-int-r2.out
+
+configurations/crypto/application/cryptoapp/external_outflow_service.go  ExternalOutflowService.ApproveAdjustment  не покрыто 2 из 3 изменённых строк: 247-248
+configurations/crypto/application/cryptoapp/merchant_credit_service.go  MerchantCreditService.post  не покрыто 1 из 1 изменённых строк: 201
+configurations/crypto/application/cryptoapp/platform_funding_service.go  PlatformFundingService.Approve  не покрыто 1 из 1 изменённых строк: 118
+configurations/crypto/application/cryptoapp/portal_withdrawal_service.go  PortalWithdrawalService.Create  не покрыто 1 из 1 изменённых строк: 239
+configurations/crypto/application/cryptoapp/provider_balance_workflow_service.go  ProviderBalanceWorkflowService.decide  не покрыто 1 из 1 изменённых строк: 196
+configurations/crypto/application/cryptoapp/receipt_intake_service.go  ReceiptIntakeService.Record  не покрыто 1 из 1 изменённых строк: 137
+configurations/crypto/application/outboundapp/sweep.go  SweepExecutor.ExecuteGroup  не покрыто 1 из 1 изменённых строк: 201
+configurations/crypto/application/outboundapp/treasury.go  TreasuryExecutor.completeTreasuryBroadcast  не покрыто 1 из 1 изменённых строк: 341
+configurations/crypto/application/outboundapp/withdrawal.go  WithdrawalExecutor.completeWithdrawalBroadcast  не покрыто 1 из 1 изменённых строк: 478
+configurations/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_workflow.go  ExternalOutflowWorkflowRepo.LoadCustodyAdjustment  не покрыто 4 из 4 изменённых строк: 482-485
+configurations/crypto/infrastructure/storage/postgres/portal_repo/portal_withdrawal.go  DashboardRepo.LoadWithdrawalRequest  не покрыто 6 из 6 изменённых строк: 711-716
+internal/core/entity/typed_ref.go  TypedRef.MarshalJSON  не покрыто 1 из 5 изменённых строк: 32
+internal/core/entity/typed_ref.go  TypedRef.UnmarshalJSON  не покрыто 2 из 13 изменённых строк: 39-40
+internal/domain/document_service.go  BaseDocumentService.Post  не покрыто 1 из 1 изменённых строк: 485
+internal/domain/document_service.go  BaseDocumentService.Update  не покрыто 3 из 4 изменённых строк: 340-342
+internal/domain/document_service.go  BaseDocumentService.postStored  не покрыто 2 из 15 изменённых строк: 764-765
+internal/domain/posting/engine.go  Engine.PostStored  не покрыто 14 из 51 изменённых строк: 288-289,295-296,302-303,306-307,362-363,394-395,397-398
+internal/domain/posting/engine.go  MovementSet.validate  не покрыто 3 из 19 изменённых строк: 573,583-584
+internal/domain/registers/accumulation/control.go  presentDimension  не покрыто 2 из 8 изменённых строк: 343-344
+internal/domain/registers/accumulation/register.go  Register.CheckRecorder  не покрыто 3 из 15 изменённых строк: 321-322,326
+internal/domain/registers/accumulation/schema.go  NewSchema  не покрыто 4 из 11 изменённых строк: 296-297,300-301
+internal/domain/registers/accumulation/schema.go  Schema.BindTypedRefs  не покрыто 3 из 14 изменённых строк: 418-419,421
+internal/domain/service.go  CatalogService.Create  не покрыто 3 из 4 изменённых строк: 187-189
+internal/domain/typed_refs.go  BindTypedReferenceGuard  не покрыто 2 из 5 изменённых строк: 27-28
+internal/domain/typed_refs.go  containsTypedRef  не покрыто 3 из 17 изменённых строк: 53,62-63
+internal/infrastructure/http/contracts/generator.go  generator.describe  не покрыто 2 из 8 изменённых строк: 243-244
+internal/infrastructure/http/contracts/routes.go  requestRowFields  не покрыто 2 из 11 изменённых строк: 243-244
+internal/infrastructure/http/v1/auto_registration.go  autoReferenceMappers  не покрыто 4 из 26 изменённых строк: 440-441,445-446
+internal/infrastructure/http/v1/read_metadata.go  FactoryRegistry.ResolveTypedRefs  не покрыто 2 из 42 изменённых строк: 160-161
+internal/infrastructure/storage/postgres/catalog_repo/base.go  BaseCatalogRepo.FindOne  не покрыто 1 из 1 изменённых строк: 1009
+internal/infrastructure/storage/postgres/filter/builder.go  buildRelatedCondition  не покрыто 1 из 1 изменённых строк: 186
+internal/infrastructure/storage/postgres/ref_finder_repo.go  RefFinderRepo.CountReferencesBatch  не покрыто 2 из 2 изменённых строк: 257,263
+internal/infrastructure/storage/postgres/struct_utils.go  SetStringField  не покрыто 1 из 1 изменённых строк: 210
+internal/infrastructure/storage/postgres/typed_guard.go  NewTypedGuard  не покрыто 1 из 10 изменённых строк: 38
+internal/infrastructure/storage/postgres/typed_guard.go  typedGuard.CheckDelete  не покрыто 6 из 17 изменённых строк: 52-53,56-57,62-63
+internal/infrastructure/storage/postgres/typed_guard.go  typedGuard.CheckWrite  не покрыто 12 из 81 изменённых строк: 87-88,109,143-144,148-149,153-155,160-161
+internal/infrastructure/storage/postgres/typed_rows.go  typedRows.Scan  не покрыто 2 из 28 изменённых строк: 64-65
+internal/metadata/inspector.go  inspectColumns  не покрыто 1 из 10 изменённых строк: 168
+internal/metadata/typed_ref.go  EntityDef.ResolveTypedRefs  не покрыто 1 из 23 изменённых строк: 28
+internal/metadata/typed_ref.go  ResolveRefNames  не покрыто 1 из 8 изменённых строк: 47
+pkg/sdk/entity/entity.go  NewTypedRef  не покрыто 1 из 1 изменённых строк: 91

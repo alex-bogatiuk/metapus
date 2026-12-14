@@ -57,6 +57,8 @@ go test -short <пакеты среза>
 golangci-lint run <пакеты среза>
 ```
 
+Браузерные сценарии Playwright, если срез меняет фронтенд, — в файл `e2e` задачи (пути от `frontend/`), иначе gates их не запустят.
+
 Интеграционные тесты (файл `integration` задачи, его запускают gates):
 ```bash
 METAPUS_TEST_ADMIN_DSN=postgres://postgres:postgres@localhost:55432/postgres?sslmode=disable \

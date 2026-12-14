@@ -1,0 +1,2619 @@
+diff --git a/configurations/automotive/content/configuration.go b/configurations/automotive/content/configuration.go
+index 4c25d9f9..a8d2c49e 100644
+--- a/configurations/automotive/content/configuration.go
++++ b/configurations/automotive/content/configuration.go
+@@ -38,7 +38,7 @@ type automotive struct{}
+ func (automotive) Name() string { return Name }
+ 
+ // APIVersion declares the platform SDK version used by Automotive.
+-func (automotive) APIVersion() string { return "5.0.0" }
++func (automotive) APIVersion() string { return "6.0.0" }
+ 
+ func (automotive) Base() configuration.Configuration { return trade.Trade() }
+ 
+diff --git a/configurations/automotive/content/configuration_test.go b/configurations/automotive/content/configuration_test.go
+index ec83493b..9234ff21 100644
+--- a/configurations/automotive/content/configuration_test.go
++++ b/configurations/automotive/content/configuration_test.go
+@@ -15,8 +15,8 @@ import (
+ func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Automotive()
+-	require.Equal(t, "5.0.0", cfg.APIVersion())
+-	require.Equal(t, "5.6.0", cfg.Base().APIVersion())
++	require.Equal(t, "6.0.0", cfg.APIVersion())
++	require.Equal(t, "6.0.0", cfg.Base().APIVersion())
+ 	require.Equal(t, "5.0.0", cfg.BaseVersion())
+ 	base, ok := cfg.Base().(configuration.Versioned)
+ 	require.True(t, ok)
+diff --git a/configurations/crypto/application/cryptoapp/external_outflow_service.go b/configurations/crypto/application/cryptoapp/external_outflow_service.go
+index fd111722..326a137e 100644
+--- a/configurations/crypto/application/cryptoapp/external_outflow_service.go
++++ b/configurations/crypto/application/cryptoapp/external_outflow_service.go
+@@ -8,10 +8,12 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tx"
+ )
+ 
+ type ExternalOutflowRepository interface {
++	LoadCustodyAdjustment(context.Context, id.ID) (*crypto.CryptoCustodyAdjustment, error)
+ 	ListExternalOutflows(context.Context, string, int) ([]crypto.ExternalOutflow, error)
+ 	GetExternalOutflow(context.Context, id.ID, bool) (*crypto.ExternalOutflow, error)
+ 	ReplayClassification(context.Context, *crypto.ExternalOutflow, ClassifyExternalOutflowCommand, id.ID) (bool, error)
+@@ -241,7 +243,9 @@ func (s *ExternalOutflowService) ApproveAdjustment(ctx context.Context, adjustme
+ 		if err != nil {
+ 			return err
+ 		}
+-		if err := s.posting.Post(txCtx, adjustment, func(postCtx context.Context) error {
++		if err := s.posting.Post(txCtx, adjustment, func(ctx context.Context) (posting.Postable, error) {
++			return s.repo.LoadCustodyAdjustment(ctx, adjustment.ID)
++		}, func(postCtx context.Context) error {
+ 			return s.repo.MarkCustodyAdjustmentPosted(postCtx, adjustment, actorID, reason)
+ 		}); err != nil {
+ 			return err
+diff --git a/configurations/crypto/application/cryptoapp/external_outflow_service_test.go b/configurations/crypto/application/cryptoapp/external_outflow_service_test.go
+index 813475ef..a85e43aa 100644
+--- a/configurations/crypto/application/cryptoapp/external_outflow_service_test.go
++++ b/configurations/crypto/application/cryptoapp/external_outflow_service_test.go
+@@ -200,7 +200,7 @@ func newExternalOutflowServiceForTest(txm *immediateTxManager, repo *externalOut
+ 
+ type immediatePostingEngine struct{ calls *int }
+ 
+-func (e immediatePostingEngine) Post(ctx context.Context, document posting.Postable, update func(context.Context) error) error {
++func (e immediatePostingEngine) Post(ctx context.Context, document posting.Postable, _ func(context.Context) (posting.Postable, error), update func(context.Context) error) error {
+ 	if e.calls != nil {
+ 		*e.calls++
+ 	}
+@@ -410,3 +410,7 @@ func TestExternalOutflowResolutionReadinessReturnsAllOperationalBlockers(t *test
+ 		t.Fatalf("expected maker-checker, adjustment and reconciliation blockers, got %#v", readiness)
+ 	}
+ }
++
++func (r *externalOutflowRepoStub) LoadCustodyAdjustment(_ context.Context, key id.ID) (*crypto.CryptoCustodyAdjustment, error) {
++	return &crypto.CryptoCustodyAdjustment{ID: key}, nil
++}
+diff --git a/configurations/crypto/application/cryptoapp/merchant_credit_service.go b/configurations/crypto/application/cryptoapp/merchant_credit_service.go
+index c79d2088..2ba356cb 100644
+--- a/configurations/crypto/application/cryptoapp/merchant_credit_service.go
++++ b/configurations/crypto/application/cryptoapp/merchant_credit_service.go
+@@ -11,6 +11,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tx"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+ )
+@@ -197,7 +198,7 @@ func (s *MerchantCreditService) post(ctx context.Context, doc *crypto_merchant_c
+ 	if err := doc.Approve(actor, s.now()); err != nil {
+ 		return err
+ 	}
+-	if err := s.posting.Post(ctx, doc, func(ctx context.Context) error { return s.repo.Update(ctx, doc) }); err != nil {
++	if err := s.posting.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return s.repo.GetByID(ctx, doc.ID) }, func(ctx context.Context) error { return s.repo.Update(ctx, doc) }); err != nil {
+ 		return err
+ 	}
+ 	return s.publish(ctx, doc, "posted")
+diff --git a/configurations/crypto/application/cryptoapp/platform_funding_service.go b/configurations/crypto/application/cryptoapp/platform_funding_service.go
+index 78525961..25170c1d 100644
+--- a/configurations/crypto/application/cryptoapp/platform_funding_service.go
++++ b/configurations/crypto/application/cryptoapp/platform_funding_service.go
+@@ -10,6 +10,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tx"
+ )
+ 
+@@ -114,7 +115,7 @@ func (s *PlatformFundingService) Approve(ctx context.Context, cmd DecidePlatform
+ 		if err := doc.Approve(cmd.Actor, s.now()); err != nil {
+ 			return err
+ 		}
+-		if err := s.posting.Post(ctx, doc, func(ctx context.Context) error { return s.repo.Update(ctx, doc) }); err != nil {
++		if err := s.posting.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return s.repo.GetByID(ctx, doc.ID) }, func(ctx context.Context) error { return s.repo.Update(ctx, doc) }); err != nil {
+ 			return err
+ 		}
+ 		return s.publish(ctx, doc, "posted")
+diff --git a/configurations/crypto/application/cryptoapp/portal_withdrawal_service.go b/configurations/crypto/application/cryptoapp/portal_withdrawal_service.go
+index 25c7866e..dc5a040b 100644
+--- a/configurations/crypto/application/cryptoapp/portal_withdrawal_service.go
++++ b/configurations/crypto/application/cryptoapp/portal_withdrawal_service.go
+@@ -33,6 +33,7 @@ type PortalWithdrawalToken struct {
+ }
+ 
+ type PortalWithdrawalRepository interface {
++	LoadWithdrawalRequest(context.Context, id.ID) (*withdrawal_request.WithdrawalRequest, error)
+ 	AddWithdrawalAddress(context.Context, id.ID, id.ID, string, string, string) (id.ID, error)
+ 	RemoveWithdrawalAddress(context.Context, id.ID, id.ID) error
+ 	GetWithdrawalAddressContext(context.Context, id.ID, id.ID) (PortalWithdrawalAddress, error)
+@@ -47,7 +48,7 @@ type PortalWithdrawalRepository interface {
+ }
+ 
+ type FinancialPostingEngine interface {
+-	Post(context.Context, posting.Postable, func(context.Context) error) error
++	Post(context.Context, posting.Postable, func(context.Context) (posting.Postable, error), func(context.Context) error) error
+ }
+ 
+ type MerchantBalanceCompensator interface {
+@@ -235,7 +236,7 @@ func (s *PortalWithdrawalService) Create(ctx context.Context, input CreatePortal
+ 		} else if input.RiskClass != "" || input.RiskAccepted {
+ 			return apperror.NewValidation("risk-class withdrawals are not enabled for this asset")
+ 		}
+-		return s.posting.Post(ctx, doc, func(txCtx context.Context) error {
++		return s.posting.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return s.repo.LoadWithdrawalRequest(ctx, doc.ID) }, func(txCtx context.Context) error {
+ 			if err := s.repo.CreateWithdrawalRequest(txCtx, doc, input.RiskClass); err != nil {
+ 				return err
+ 			}
+diff --git a/configurations/crypto/application/cryptoapp/provider_balance_workflow_service.go b/configurations/crypto/application/cryptoapp/provider_balance_workflow_service.go
+index fc010f1f..36d23002 100644
+--- a/configurations/crypto/application/cryptoapp/provider_balance_workflow_service.go
++++ b/configurations/crypto/application/cryptoapp/provider_balance_workflow_service.go
+@@ -15,6 +15,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/eventlog"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+ )
+@@ -192,7 +193,7 @@ func (s *ProviderBalanceWorkflowService) decide(ctx context.Context, req Provide
+ 			if err = s.recheck(txCtx, action, req); err != nil {
+ 				return nil, err
+ 			}
+-			err = s.posting.Post(txCtx, doc, func(postCtx context.Context) error { return s.repo.Update(postCtx, doc) })
++			err = s.posting.Post(txCtx, doc, func(ctx context.Context) (posting.Postable, error) { return s.repo.GetByID(ctx, doc.ID) }, func(postCtx context.Context) error { return s.repo.Update(postCtx, doc) })
+ 			// Only a subsequent provider observation can prove the new ledger reconciles.
+ 		} else {
+ 			if err = doc.Reject(authorization, req.Version, req.Reason, s.now().UTC()); err != nil {
+diff --git a/configurations/crypto/application/cryptoapp/receipt_intake_service.go b/configurations/crypto/application/cryptoapp/receipt_intake_service.go
+index 4fb2f7b2..65eb47da 100644
+--- a/configurations/crypto/application/cryptoapp/receipt_intake_service.go
++++ b/configurations/crypto/application/cryptoapp/receipt_intake_service.go
+@@ -13,6 +13,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tx"
+ )
+ 
+@@ -22,6 +23,7 @@ type ReceiptAdmissionContext struct {
+ }
+ 
+ type ReceiptIntakeRepository interface {
++	GetByID(context.Context, id.ID) (*crypto_custody_receipt.CryptoCustodyReceipt, error)
+ 	LockAdmission(context.Context, crypto.AccountingTransferBasis) error
+ 	// FindByEffect returns the receipt of the logical effect of an occurrence.
+ 	FindByEffect(context.Context, id.ID) (*crypto_custody_receipt.CryptoCustodyReceipt, error)
+@@ -132,7 +134,7 @@ func (s *ReceiptIntakeService) Record(ctx context.Context, req RecordCustodyRece
+ 		if err := s.repo.Create(ctx, doc); err != nil {
+ 			return err
+ 		}
+-		if err := s.posting.Post(ctx, doc, func(ctx context.Context) error { return s.repo.Update(ctx, doc) }); err != nil {
++		if err := s.posting.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return s.repo.GetByID(ctx, doc.ID) }, func(ctx context.Context) error { return s.repo.Update(ctx, doc) }); err != nil {
+ 			return err
+ 		}
+ 		if err := s.repo.AppendIntakeAudit(ctx, doc); err != nil {
+diff --git a/configurations/crypto/application/outboundapp/sweep.go b/configurations/crypto/application/outboundapp/sweep.go
+index cf84bce9..acf20d9b 100644
+--- a/configurations/crypto/application/outboundapp/sweep.go
++++ b/configurations/crypto/application/outboundapp/sweep.go
+@@ -198,7 +198,7 @@ func (e *SweepExecutor) ExecuteGroup(ctx context.Context, group []SweepTask) err
+ 	if doc.Posted {
+ 		return nil
+ 	}
+-	if err := e.postingEngine.Post(ctx, doc, func(txCtx context.Context) error {
++	if err := e.postingEngine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return e.sweepRepo.GetByID(ctx, doc.ID) }, func(txCtx context.Context) error {
+ 		if err := e.sweepRepo.Update(txCtx, doc); err != nil {
+ 			return fmt.Errorf("update crypto sweep: %w", err)
+ 		}
+diff --git a/configurations/crypto/application/outboundapp/treasury.go b/configurations/crypto/application/outboundapp/treasury.go
+index fd332e8a..a3b70a7d 100644
+--- a/configurations/crypto/application/outboundapp/treasury.go
++++ b/configurations/crypto/application/outboundapp/treasury.go
+@@ -338,7 +338,7 @@ func (e *TreasuryExecutor) completeTreasuryBroadcast(ctx context.Context, task T
+ 		doc.Number = number
+ 	}
+ 
+-	if err := e.postingEngine.Post(ctx, doc, func(txCtx context.Context) error {
++	if err := e.postingEngine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return e.treasuryRepo.GetByID(ctx, doc.ID) }, func(txCtx context.Context) error {
+ 		if err := e.treasuryRepo.Update(txCtx, doc); err != nil {
+ 			return fmt.Errorf("update treasury withdrawal: %w", err)
+ 		}
+diff --git a/configurations/crypto/application/outboundapp/withdrawal.go b/configurations/crypto/application/outboundapp/withdrawal.go
+index 244fecfc..6d697dc0 100644
+--- a/configurations/crypto/application/outboundapp/withdrawal.go
++++ b/configurations/crypto/application/outboundapp/withdrawal.go
+@@ -475,7 +475,7 @@ func (e *WithdrawalExecutor) completeWithdrawalBroadcast(ctx context.Context, ta
+ 			return HoldExecution(err)
+ 		}
+ 		doc.Status, doc.TxHash, doc.SettlementStatus = crypto_withdrawal.WithdrawalStatusBroadcast, txHash, outbound_settlement.StatusUnknown
+-		if err := e.postingEngine.Post(ctx, doc, func(ctx context.Context) error {
++		if err := e.postingEngine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return e.withdrawalRepo.GetByID(ctx, doc.ID) }, func(ctx context.Context) error {
+ 			if err := e.withdrawalRepo.Update(ctx, doc); err != nil {
+ 				return err
+ 			}
+diff --git a/configurations/crypto/content/configuration.go b/configurations/crypto/content/configuration.go
+index 9e515bdd..0fee781a 100644
+--- a/configurations/crypto/content/configuration.go
++++ b/configurations/crypto/content/configuration.go
+@@ -26,7 +26,7 @@ type cryptoConfiguration struct{ services Services }
+ func (cryptoConfiguration) Name() string { return CryptoName }
+ 
+ // APIVersion declares the platform SDK version used by the crypto configuration.
+-func (cryptoConfiguration) APIVersion() string { return "5.1.0" }
++func (cryptoConfiguration) APIVersion() string { return "6.0.0" }
+ 
+ func (c cryptoConfiguration) Register(reg *v1.FactoryRegistry) { register(reg, c.services) }
+ 
+diff --git a/configurations/crypto/content/configuration_test.go b/configurations/crypto/content/configuration_test.go
+index 89fbb789..4b6d4876 100644
+--- a/configurations/crypto/content/configuration_test.go
++++ b/configurations/crypto/content/configuration_test.go
+@@ -12,6 +12,6 @@ import (
+ func TestCryptoKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Crypto(content.Services{})
+-	require.Equal(t, "5.1.0", cfg.APIVersion())
++	require.Equal(t, "6.0.0", cfg.APIVersion())
+ 	sdktest.Check(t, cfg)
+ }
+diff --git a/configurations/crypto/domain/crypto/event_processor.go b/configurations/crypto/domain/crypto/event_processor.go
+index 018e8c03..c1ea9eff 100644
+--- a/configurations/crypto/domain/crypto/event_processor.go
++++ b/configurations/crypto/domain/crypto/event_processor.go
+@@ -646,7 +646,9 @@ func (p *EventProcessor) processConfirmations(
+ 		// The engine internally sets payment.Posted = true and increments PostedVersion.
+ 		// We pass fsm.Transition as the update callback to eliminate double-writes:
+ 		// the FSM transition will persist the new Status and the updated Posted fields in one UPDATE.
+-		if err := p.postingEngine.Post(ctx, payment, func(ctx context.Context) error {
++		if err := p.postingEngine.Post(ctx, payment, func(ctx context.Context) (posting.Postable, error) {
++			return p.paymentRepo.GetByIDForUpdate(ctx, payment.ID)
++		}, func(ctx context.Context) error {
+ 			return p.fsm.Transition(ctx, payment, crypto_payment.PaymentStatusConfirmed,
+ 				"confirmed", TransitionMetadata{
+ 					Confirmations:  event.Confirmations,
+diff --git a/configurations/crypto/infrastructure/storage/postgres/crypto_repo/custody_loss_recognition_integration_test.go b/configurations/crypto/infrastructure/storage/postgres/crypto_repo/custody_loss_recognition_integration_test.go
+index 8e884cfc..8faab322 100644
+--- a/configurations/crypto/infrastructure/storage/postgres/crypto_repo/custody_loss_recognition_integration_test.go
++++ b/configurations/crypto/infrastructure/storage/postgres/crypto_repo/custody_loss_recognition_integration_test.go
+@@ -147,7 +147,7 @@ func TestCustodyLossV2IncompleteFinancialSetRollsBack(t *testing.T) {
+ 	for _, component := range []string{"principal", "cost", "outbox", "audit", "reconciliation"} {
+ 		t.Run(component, func(t *testing.T) {
+ 			f := newCustodyLossFixture(t, "")
+-			f.engine.PrepareMovementsInTransaction(func(ctx context.Context, _ posting.Postable, set *posting.MovementSet) error {
++			f.engine.AddVisitor(incompleteMovements(func(ctx context.Context, _ posting.Postable, set *posting.MovementSet) error {
+ 				if component == "principal" {
+ 					set.SetMovements("crypto_balance", []crypto_balance.CryptoBalanceMovement{})
+ 					return nil
+@@ -161,7 +161,7 @@ func TestCustodyLossV2IncompleteFinancialSetRollsBack(t *testing.T) {
+ 					return err
+ 				}
+ 				return nil
+-			})
++			}))
+ 			if component == "audit" || component == "reconciliation" {
+ 				tm := postgres.MustGetTxManager(f.ctx)
+ 				err := tm.RunInTransaction(f.ctx, func(ctx context.Context) error {
+@@ -170,7 +170,7 @@ func TestCustodyLossV2IncompleteFinancialSetRollsBack(t *testing.T) {
+ 					if err != nil {
+ 						return err
+ 					}
+-					return f.engine.Post(ctx, a, func(ctx context.Context) error {
++					return f.engine.Post(ctx, a, func(ctx context.Context) (posting.Postable, error) { return repo.LoadCustodyAdjustment(ctx, a.ID) }, func(ctx context.Context) error {
+ 						if component == "audit" {
+ 							q := tm.GetQuerier(ctx)
+ 							if _, err := q.Exec(ctx, `ALTER TABLE doc_crypto_custody_adjustments DISABLE TRIGGER trg_crypto_custody_decision_audit`); err != nil {
+@@ -257,3 +257,10 @@ func TestCustodyLossV2RecognizesProvenLossWhileIntakeIsPaused(t *testing.T) {
+ 	require.NoError(t, f.approve())
+ 	require.Equal(t, []int{1, 1, 1, 1}, f.counts(t))
+ }
++
++type incompleteMovements func(context.Context, posting.Postable, *posting.MovementSet) error
++
++func (incompleteMovements) Name() string { return "incomplete_test" }
++func (v incompleteMovements) CollectMovements(ctx context.Context, d posting.Postable, set *posting.MovementSet) error {
++	return v(ctx, d, set)
++}
+diff --git a/configurations/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_workflow.go b/configurations/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_workflow.go
+index 29f5b73b..5037a524 100644
+--- a/configurations/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_workflow.go
++++ b/configurations/crypto/infrastructure/storage/postgres/crypto_repo/external_outflow_workflow.go
+@@ -477,3 +477,9 @@ func scanExternalOutflow(row externalOutflowRowScanner) (*crypto.ExternalOutflow
+ }
+ 
+ var _ cryptoapp.ExternalOutflowRepository = (*ExternalOutflowWorkflowRepo)(nil)
++
++func (r *ExternalOutflowWorkflowRepo) LoadCustodyAdjustment(ctx context.Context, key id.ID) (*crypto.CryptoCustodyAdjustment, error) {
++	var d crypto.CryptoCustodyAdjustment
++	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, "SELECT id,status,posted_version FROM doc_crypto_custody_adjustments WHERE id=$1", key).Scan(&d.ID, &d.Status, &d.PostedVersion)
++	return &d, err
++}
+diff --git a/configurations/crypto/infrastructure/storage/postgres/crypto_repo/payment_attribution_integration_test.go b/configurations/crypto/infrastructure/storage/postgres/crypto_repo/payment_attribution_integration_test.go
+index 0cd2fb96..f6fce7b8 100644
+--- a/configurations/crypto/infrastructure/storage/postgres/crypto_repo/payment_attribution_integration_test.go
++++ b/configurations/crypto/infrastructure/storage/postgres/crypto_repo/payment_attribution_integration_test.go
+@@ -71,7 +71,9 @@ func (f paymentAttributionFixture) engineWith(merchant, fee bool) *posting.Engin
+ }
+ 
+ func (f paymentAttributionFixture) post(p *crypto_payment.CryptoPayment, e *posting.Engine) error {
+-	return e.Post(f.ctx, p, func(ctx context.Context) error {
++	return e.Post(f.ctx, p, func(ctx context.Context) (posting.Postable, error) {
++		return crypto_document_repo.NewCryptoPaymentRepo().GetByID(ctx, p.ID)
++	}, func(ctx context.Context) error {
+ 		p.Status = crypto_payment.PaymentStatusConfirmed
+ 		return crypto_document_repo.NewCryptoPaymentRepo().Update(ctx, p)
+ 	})
+diff --git a/configurations/crypto/infrastructure/storage/postgres/portal_repo/portal_withdrawal.go b/configurations/crypto/infrastructure/storage/postgres/portal_repo/portal_withdrawal.go
+index a4a24a84..1ae043aa 100644
+--- a/configurations/crypto/infrastructure/storage/postgres/portal_repo/portal_withdrawal.go
++++ b/configurations/crypto/infrastructure/storage/postgres/portal_repo/portal_withdrawal.go
+@@ -706,3 +706,12 @@ func derefString(value *string) string {
+ 	}
+ 	return *value
+ }
++
++func (r *DashboardRepo) LoadWithdrawalRequest(ctx context.Context, key id.ID) (*withdrawal_request.WithdrawalRequest, error) {
++	var d withdrawal_request.WithdrawalRequest
++	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, "SELECT id,posted,posted_version FROM doc_withdrawal_requests WHERE id=$1", key).Scan(&d.ID, &d.Posted, &d.PostedVersion)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return nil, apperror.NewNotFound("withdrawal_request", key.String())
++	}
++	return &d, err
++}
+diff --git a/configurations/trade/content/configuration.go b/configurations/trade/content/configuration.go
+index 994ea138..9f5e9f6b 100644
+--- a/configurations/trade/content/configuration.go
++++ b/configurations/trade/content/configuration.go
+@@ -41,7 +41,7 @@ func (trade) Name() string { return Name }
+ func (trade) Version() string { return Version }
+ 
+ // APIVersion declares the platform SDK version used by Trade.
+-func (trade) APIVersion() string { return "5.6.0" }
++func (trade) APIVersion() string { return "6.0.0" }
+ 
+ func (trade) Register(reg *registry.Registry) { register(reg) }
+ 
+diff --git a/configurations/trade/content/configuration_test.go b/configurations/trade/content/configuration_test.go
+index b71de912..98a63e6b 100644
+--- a/configurations/trade/content/configuration_test.go
++++ b/configurations/trade/content/configuration_test.go
+@@ -13,7 +13,7 @@ import (
+ func TestTradeKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Trade()
+-	require.Equal(t, "5.6.0", cfg.APIVersion())
++	require.Equal(t, "6.0.0", cfg.APIVersion())
+ 	require.Equal(t, "5.1.0", cfg.(configuration.Versioned).Version())
+ 	sdktest.Check(t, cfg)
+ }
+diff --git a/configurations/trade/content/cost_integration_test.go b/configurations/trade/content/cost_integration_test.go
+index c108c850..c7fdb2a8 100644
+--- a/configurations/trade/content/cost_integration_test.go
++++ b/configurations/trade/content/cost_integration_test.go
+@@ -54,7 +54,7 @@ func newCostFixture(t *testing.T) *costFixture {
+ func store[T posting.Postable](f *costFixture, repo *document_repo.BaseDocumentRepo[T], doc T) error {
+ 	return f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
+ 		created := doc.IsPosted()
+-		return f.engine.Post(ctx, doc, func(ctx context.Context) error {
++		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return repo.GetByID(ctx, doc.GetID()) }, func(ctx context.Context) error {
+ 			if created {
+ 				return repo.Update(ctx, doc)
+ 			}
+diff --git a/configurations/trade/content/stock_integration_test.go b/configurations/trade/content/stock_integration_test.go
+index 613565f2..0fa8512d 100644
+--- a/configurations/trade/content/stock_integration_test.go
++++ b/configurations/trade/content/stock_integration_test.go
+@@ -153,7 +153,9 @@ func (f *stockFixture) awaited(t *testing.T, item, order id.ID) types.Quantity {
+ }
+ 
+ func (f *stockFixture) post(doc posting.Postable) error {
+-	return f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.engine.Post(ctx, doc, noUpdate) })
++	return f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
++		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, noUpdate)
++	})
+ }
+ 
+ func (f *stockFixture) stock(t *testing.T, item id.ID) types.Quantity {
+@@ -180,7 +182,9 @@ func TestGoodsReceiptMovesWarehouseStock(t *testing.T) {
+ 		goods_receipt.GoodsLine{ItemID: f.pads, Quantity: pieces(2), Price: 350000, Amount: 700000},
+ 		goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(5), Price: 90000, Amount: 450000},
+ 	)
+-	require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.engine.Post(ctx, doc, noUpdate) }))
++	require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
++		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, noUpdate)
++	}))
+ 	require.True(t, doc.IsPosted())
+ 	require.Equal(t, pieces(15), f.stock(t, f.oil))
+ 	require.Equal(t, pieces(2), f.stock(t, f.pads))
+@@ -198,7 +202,9 @@ func TestGoodsReceiptMovesWarehouseStock(t *testing.T) {
+ 	// the movements instead of adding to them.
+ 	doc.Goods = doc.Goods[:2]
+ 	doc.Goods[0].Quantity = pieces(8)
+-	require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.engine.Post(ctx, doc, noUpdate) }))
++	require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
++		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, noUpdate)
++	}))
+ 	require.Equal(t, pieces(8), f.stock(t, f.oil))
+ 	require.Equal(t, pieces(2), f.stock(t, f.pads))
+ 
+@@ -215,9 +221,13 @@ func TestGoodsReceiptMovesWarehouseStock(t *testing.T) {
+ func TestGoodsReceiptWithoutLinesIsNotPosted(t *testing.T) {
+ 	f := newStockFixture(t)
+ 	empty := f.receipt()
+-	require.Error(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.engine.Post(ctx, empty, noUpdate) }))
++	require.Error(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
++		return f.engine.Post(ctx, empty, func(ctx context.Context) (posting.Postable, error) { return empty, nil }, noUpdate)
++	}))
+ 	negative := f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(-1)})
+-	require.Error(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.engine.Post(ctx, negative, noUpdate) }))
++	require.Error(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
++		return f.engine.Post(ctx, negative, func(ctx context.Context) (posting.Postable, error) { return negative, nil }, noUpdate)
++	}))
+ 	require.Zero(t, f.stock(t, f.oil))
+ }
+ 
+diff --git a/db/migrations/00005_accumulation_registers.sql b/db/migrations/00005_accumulation_registers.sql
+index 2cee30ff..469891ac 100644
+--- a/db/migrations/00005_accumulation_registers.sql
++++ b/db/migrations/00005_accumulation_registers.sql
+@@ -12,8 +12,9 @@ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+ -- sys_accumulation_balances keeps a register's balances in step with its
+ -- movements. It is the statement trigger AFTER INSERT (REFERENCING NEW TABLE
+ -- AS new_rows) and AFTER DELETE (REFERENCING OLD TABLE AS old_rows) of the
+--- movements table, with an optional fourth argument drop_zero and three required arguments: the balances table, its dimension
+--- columns and its resource columns, comma-separated. A receipt adds its
++-- movements table. The three required arguments are the balances table,
++-- its dimension columns and its resource columns (comma-separated lists).
++-- The optional fourth argument is drop_zero. A receipt adds its
+ -- resources to the balance of its dimensions, an expense takes them away,
+ -- and deleting a movement undoes it.
+ CREATE FUNCTION sys_accumulation_balances()
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 12ea9f74..845fc052 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,9 +2,13 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
+-## 5.11.0 — 2026-12-13
++## 6.0.0 — 2026-12-13
+ 
+-- В `pkg/sdk/entity` добавлены `TypedRef` и `NewTypedRef(name, id)`. Именованное поле задаёт допустимые типы тегом `meta:"refs:ключ|ключ"`. Из платформы удалены встраиваемая заготовка и `ValidateRef`.
++- В `pkg/sdk/entity` добавлены `TypedRef` и `NewTypedRef(name, id)`. Допустимые типы именованного поля задаёт тег `meta:"refs:ключ|ключ"`. Встраиваемая заготовка и `ValidateRef` удалены из платформы.
++- `posting.Engine.Post(ctx, doc, load, updateDoc)` принимает загрузчик сохранённого документа. Признак перепроведения и прошлая версия берутся из базы, а не из переданной модели. Удалены `Engine.PrepareMovementsInTransaction` и `posting.MovementPreparationHook`. Движок отклоняет проведение, если после планирования изменились движения запланированных регистров или заголовок регистратора у любого движения.
++- `NewCatalogService` и `NewBaseDocumentService` подключают проверку составных ссылок сами. Сервис модели с составным полем, собранный до `Compose`, вызывает панику.
++
++Все конфигурации репозитория объявляют SDK 6.0.0. Изменения публичного API вошли сразу в мажорную версию по дорелизному правилу. [Версионирование SDK](README.md#версионирование)
+ 
+ ## 5.10.0 — 2026-12-13
+ 
+diff --git a/docs/systems/posting-engine.md b/docs/systems/posting-engine.md
+index a581e953..d853de5b 100644
+--- a/docs/systems/posting-engine.md
++++ b/docs/systems/posting-engine.md
+@@ -59,10 +59,10 @@
+ ## 2. Транзакционная граница
+ 
+ 1. `CanPost` и before-post hooks выполняются перед локальным `RunInTransaction`; вызывающий service уже может держать внешнюю транзакцию. В before hooks нельзя помещать внешние side effects, которые невозможно откатить.
+-2. Engine получает `tx.Manager` из context, открывает/переиспользует транзакцию и берёт document advisory lock.
++2. Engine получает `tx.Manager` из context, открывает/переиспользует транзакцию и берёт document advisory lock. Затем он загружает сохранённый документ через `load` вызывающего: признак перепроведения и прошлая posted version берутся из базы, а не из переданной модели.
+ 3. `PostingResourceLocker` recorders выполняется до evidence validators и reversal. CryptoBalanceRecorder через storage port блокирует объединение исходных и новых wallets; PostgreSQL adapter берёт все owner/network AML scopes по merchant/network/token, затем catalog wallets по ID. Source generators вызываются для планирования ресурсов без записи и должны быть чистыми. Декларативный visitor собирает движения с датой документа, контролёр по этому набору блокирует комбинации остатков. После этого `ValidateInTransaction` проверяет durable evidence.
+ 4. При repost вызываются `ReverseMovements` всех recorders. Остальные visitors дополняют собранный декларативный набор.
+-5. `PrepareMovementsInTransaction` получает собранный `MovementSet` до проверки и записи recorders. CryptoPayment recognition выделяет physical line ID в общем slice, связывает его с registry и сохраняет snapshot/outbox в этой же транзакции. Ошибка откатывает также предшествующее сторно.
++5. Перед записью движок сверяет окончательный набор: движения регистров, собранные планирующим visitor, не должны измениться после планирования контроля. У каждого движения должны совпадать `recorder_id`, `recorder_type` и новая posted version. Подготовки движений между сбором и записью нет.
+ 6. `PostingValidator.ValidateBeforePost` проверяет balance constraints. Crypto register repositories сортируют ключи и берут resource locks; crypto balance — wallet/token, merchant balance — merchant/token.
+ 7. Recorders сохраняют движения; `MarkPosted` увеличивает posted version, callback repository сохраняет документ. Ошибка откатывает всю операцию.
+ 8. After-post hooks регистрируются через `tx.OnCommit`, выполняются после внешнего коммита и логируют ошибки. Обязательный аудит/outbox должен сохраняться до коммита; after-post hook не обеспечивает его атомарность с ledger.
+diff --git a/docs/trade/README.md b/docs/trade/README.md
+index c997b4ca..3aa68f65 100644
+--- a/docs/trade/README.md
++++ b/docs/trade/README.md
+@@ -130,7 +130,7 @@ RLS ограничивает доступ по организации. Поли
+ 
+ Миграции лежат в [`db/configuration/trade/`](../../db/configuration/trade), их история — `goose_db_version_trade`. Свои страницы фронтенду не нужны: справочники и документы показываются универсальными списками и формами платформы. `frontend/configuration/trade` регистрирует только контракты и навигацию.
+ 
+-Версия конфигурации для надстроек — `content.Version` (сейчас 5.1.0). В 5.1.0 добавились пакеты денежных документов, касс, банковских счетов и регистров денег. Для подчинённых справочников нужен SDK 5.6.0. В 5.0.0 функции `customer_order.BeforeSave` и `customer_order.FillPrices` принимают `pricing.LinePricer`. В 4.0.0 порт видов цен разделён на `price_type.Reader` и `price_type.Writer`. В 3.1.0 добавились `contract_trade` и `customer_order.ApplyContractPriceType`. В 3.0.0 изменились сигнатура `customer_order.BeforeSave` и ключ регистра `item_prices`, а вид цен стал обязательным полем установки цен. Пакеты `configurations/trade/domain` — её публичный API для надстроек. Добавления поднимают минорную версию, несовместимые изменения — мажорную.
++Версия конфигурации для надстроек — `content.Version` (сейчас 5.1.0). В 5.1.0 добавились пакеты денежных документов, касс, банковских счетов и регистров денег. Сейчас «Торговля» собрана для SDK 6.0.0. В 5.0.0 функции `customer_order.BeforeSave` и `customer_order.FillPrices` принимают `pricing.LinePricer`. В 4.0.0 порт видов цен разделён на `price_type.Reader` и `price_type.Writer`. В 3.1.0 добавились `contract_trade` и `customer_order.ApplyContractPriceType`. В 3.0.0 изменились сигнатура `customer_order.BeforeSave` и ключ регистра `item_prices`, а вид цен стал обязательным полем установки цен. Пакеты `configurations/trade/domain` — её публичный API для надстроек. Добавления поднимают минорную версию, несовместимые изменения — мажорную.
+ 
+ Интеграционные тесты [`stock_integration_test.go`](../../configurations/trade/content/stock_integration_test.go) создают тенанта с миграциями конфигурации и проверяют проведение, перепроведение и отмену, контроль остатков при продаже, сценарий заказа с резервом и приходом под заказ, заполнение документов на основании заказа, а также что в базе нет крипто-таблиц.
+ 
+diff --git a/frontend/lib/http-contract-types.ts b/frontend/lib/http-contract-types.ts
+index 942031ad..ac12c67e 100644
+--- a/frontend/lib/http-contract-types.ts
++++ b/frontend/lib/http-contract-types.ts
+@@ -8,6 +8,7 @@ export interface HTTPRouteContract {
+   requestFields: readonly string[] | null
+   /** Fields one element of each array-of-objects request field accepts (document table parts). */
+   requestParts?: Readonly<Record<string, readonly string[]>>
++  nullablePartFields?: Readonly<Record<string, readonly string[]>>
+   response: z.ZodType | null
+   /** Table parts declared by this route, including collections owned by an add-on. */
+   responseParts?: readonly string[]
+diff --git a/frontend/lib/http-contracts.ts b/frontend/lib/http-contracts.ts
+index eaf0f438..6f5100c1 100644
+--- a/frontend/lib/http-contracts.ts
++++ b/frontend/lib/http-contracts.ts
+@@ -3,9 +3,7 @@ import { httpRoutes } from "@/lib/generated/http-contract-routes"
+ import type { HTTPRouteContract } from "@/lib/http-contract-types"
+ import { jsonObjectSchema, type JsonObject, type JsonValue } from "@/lib/json-value"
+ 
+-type RegisteredRoute = HTTPRouteContract & {
+-  nullablePartFields?: Readonly<Record<string, readonly string[]>>
+-}
++type RegisteredRoute = HTTPRouteContract
+ type IndexedRoute = { contract: RegisteredRoute; segments: string[] }
+ 
+ // Literal segments precede parameters regardless of declaration order.
+diff --git a/frontend/lib/table-part-rows.ts b/frontend/lib/table-part-rows.ts
+index dc5dda9d..fabfc4d9 100644
+--- a/frontend/lib/table-part-rows.ts
++++ b/frontend/lib/table-part-rows.ts
+@@ -73,6 +73,8 @@ export function fillColumn(rows: JsonObject[], keys: ReadonlySet<string>, source
+         if (!keys.has(rowKey(row, index))) return row
+         const next: JsonObject = { ...row, [column]: source[column] ?? null }
+         if (display && display in source) next[display] = source[display]
++        const typedDisplay = column + "Display"
++        if (typedDisplay in source || typedDisplay in row) next[typedDisplay] = source[column] ? source[typedDisplay] ?? null : null
+         return next
+     })
+ }
+@@ -142,6 +144,8 @@ export function copyRows(rows: JsonObject[], keys: ReadonlySet<string>, writable
+             copy[field] = source[field]
+             const display = referenceDisplayKey(field)
+             if (display && display in source) copy[display] = source[display]
++            const typedDisplay = field + "Display"
++            if (typedDisplay in source) copy[typedDisplay] = source[field] ? source[typedDisplay] : null
+         }
+         return copy
+     })
+diff --git a/frontend/tests/fixtures/subordinate-contracts.ts b/frontend/tests/fixtures/subordinate-contracts.ts
+index dee90b7b..4f8e2f1f 100644
+--- a/frontend/tests/fixtures/subordinate-contracts.ts
++++ b/frontend/tests/fixtures/subordinate-contracts.ts
+@@ -20,7 +20,19 @@ export function registerSubordinateTestContracts() {
+     const pair = z.object({ refType: z.string(), refId: z.uuid() }).nullable()
+     const pairDraft = draft.extend({ target: pair, single: pair, version: z.int() })
+     const pairRow = pairDraft.extend({ id: z.uuid(), deletionMark: z.boolean() })
++    const display = z.object({ id: z.uuid(), name: z.string(), typeLabel: z.string() }).optional()
++    const line = z.object({ lineId: z.uuid(), target: pair })
++    const orderDraft = z.object({ version: z.int(), description: z.string(), target: pair, lines: z.array(line) })
++    const order = orderDraft.extend({ id: z.uuid(), number: z.string(), date: z.string(), posted: z.boolean(), deletionMark: z.boolean(),
++        targetDisplay: display, lines: z.array(line.extend({ lineNo: z.int(), targetDisplay: display })) })
++    const orderPath = "/document/typed-order"
+     const routes: HTTPRouteContract[] = [
++        { ...read, path: orderPath, response: z.object({ items: z.array(order), totalCount: z.int(), hasMore: z.boolean(), hasPrev: z.boolean() }) },
++        { ...read, path: orderPath + "/:id", response: order },
++        { ...read, path: orderPath + "/:id/movements", response: z.object({ count: z.int(), movements: z.array(z.json()) }) },
++        { ...read, method: "PUT", path: orderPath + "/:id", request: orderDraft, response: order,
++            requestFields: ["version", "description", "target", "lines"], requestParts: { lines: ["lineId", "target"] },
++            nullablePartFields: { lines: ["target"] } },
+         { ...read, path: "/catalog/typed-pairs/:id", response: pairRow },
+         { ...read, method: "PUT", path: "/catalog/typed-pairs/:id", request: pairDraft,
+             requestFields: ["name", "code", "target", "single", "version"], response: pairRow },
+diff --git a/frontend/tests/typed-ref-field.spec.ts b/frontend/tests/typed-ref-field.spec.ts
+index 8f289f17..9dff9de1 100644
+--- a/frontend/tests/typed-ref-field.spec.ts
++++ b/frontend/tests/typed-ref-field.spec.ts
+@@ -58,3 +58,105 @@ test("typed reference preserves an unavailable object and clears only on user ac
+     await expect.poll(() => writes.length).toBe(4)
+     expect(writes[3].target).toBeNull()
+ })
++
++test("document pair in list, draft, line request, read mode and movements", async ({ page }) => {
++    await installSession(page)
++    const api = "/document/typed-order"
++    const path = "/documents/typed-orders"
++    const card = path + "/" + ids.outflow
++    const make = { refType: "Make", refId: ids.token }
++    const model = { refType: "Model", refId: ids.token }
++    const target = { name: "target", type: "typed_ref", label: "Объект", allowedRefTypes: ["Make", "Model"] }
++    const meta = { key: "typed_order", name: "TypedOrder", type: "document", routePrefix: "typed-order",
++        presentation: { singular: "Заказ", plural: "Заказы" },
++        fields: [target, { name: "description", label: "Описание", type: "string" }],
++        tableParts: [{ name: "lines", label: "Строки", columns: [target] }] }
++    const capabilities = { list: true, read: true, create: false, update: true, delete: false, setDeletionMark: false,
++        post: false, unpost: false, repost: false, copy: false, batchAction: false, batchActionByFilter: false,
++        exportList: false, printForms: false, relatedDocuments: false, movements: true }
++    const date = "2026-01-02T10:00:00Z"
++    const names: Record<string, string> = { Make: "Марка А", Model: "Модель Б" }
++    const display = (ref: typeof make) => ({ id: ref.refId, name: names[ref.refType], typeLabel: ref.refType })
++    const item = { id: ids.outflow, version: 1, deletionMark: false, number: "T-1", posted: false, date, description: "Заказ",
++        target: make, targetDisplay: display(make), lines: [{ lineId: ids.wallet, lineNo: 1, target: model, targetDisplay: display(model) }] }
++    const link = "/catalogs/" + makeRoute + "/" + ids.token
++    const writes: { lines: { target: typeof make | null }[] }[] = []
++    const list = (items: object[]) => ({ items, hasMore: false, hasPrev: false, totalCount: items.length })
++    await page.route("**/api/v1/**", async route => {
++        const request = route.request()
++        const url = new URL(request.url()).pathname.slice(7)
++        if (url === "/auth/me/permissions") return json(route, { items: ["document:typed_order:read", "document:typed_order:update", "catalog:make:read", "catalog:model:read"] })
++        if (url === "/meta/entities") return json(route, [{ ...meta, capabilities },
++            { key: "make", name: "Make", type: "catalog", routePrefix: makeRoute, presentation: { singular: "Марка", plural: "Марки" } },
++            { key: "model", name: "Model", type: "catalog", routePrefix: modelRoute, presentation: { singular: "Модель", plural: "Модели" } }])
++        if (url.endsWith("/filters")) return json(route, [])
++        if (url.startsWith("/meta/")) return json(route, { ...meta, capabilities })
++        if (url === "/resolve-refs") {
++            const refs: (typeof make)[] = request.postDataJSON().refs
++            return json(route, refs.map(ref => ({ ...ref, presentation: names[ref.refType], number: "1", date,
++                entityType: "catalog", posted: false, deletionMark: false })))
++        }
++        if (url === "/catalog/" + makeRoute) return json(route, list([{ id: ids.token, name: names.Make, code: "A", version: 1, deletionMark: false }]))
++        if (url === api) return json(route, list([item]))
++        if (url === api + "/" + item.id) {
++            if (request.method() === "PUT") {
++                const body = request.postDataJSON()
++                writes.push(body)
++                const pair = body.lines[0].target
++                Object.assign(item, body, { version: item.version + 1,
++                    lines: [{ ...body.lines[0], lineNo: 1, targetDisplay: pair ? display(pair) : undefined }] })
++            }
++            return json(route, item)
++        }
++        if (url.endsWith("/movements")) return json(route, { count: 1, movements: [{ registerName: "Пары", period: date,
++            recordType: "receipt", columns: [{ key: "target", type: "typed_ref", label: "Объект" }],
++            data: { target: { ...make, ...display(make), url: link } } }] })
++        return json(route, commonAPIResponse("/api/v1" + url) ?? list([]))
++    })
++    await page.goto(path)
++    await expect(page.getByText(names.Make, { exact: true }).first()).toBeVisible()
++    await page.goto(card)
++    const header = page.locator('[data-field="target"]').first()
++    const cell = page.locator('td[data-field="lines.0.target"]')
++    await expect(header).toContainText(names.Make)
++    await expect(cell).toContainText(names.Model)
++    await cell.evaluate(element => {
++        const clipboardData = new DataTransfer()
++        clipboardData.setData("text/plain", "Ошибка-вставки")
++        element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
++    })
++    await expect(page.getByText(/Не распознано:.*Ошибка-вставки/).first()).toBeVisible()
++    await expect(cell).toContainText(names.Model)
++    const edit = async () => {
++        if (!await cell.getByRole("combobox").count()) await cell.dblclick()
++        await expect(cell.getByRole("combobox").first()).toBeVisible()
++    }
++    await edit()
++    await cell.getByRole("combobox").first().click()
++    await page.getByRole("option", { name: "Марка" }).click()
++    await cell.getByRole("combobox").last().click()
++    await page.getByRole("option", { name: /Марка А/ }).click()
++    await expect(cell).toContainText(names.Make)
++    await page.locator('[data-tab-id="/"]').click()
++    await expect(page).toHaveURL(/\/$/)
++    await page.locator(`[data-tab-id="${card}"]`).click()
++    await expect(cell).toContainText(names.Make)
++    const save = page.getByRole("button", { name: "Записать", exact: true })
++    await save.click()
++    await expect.poll(() => writes.length).toBe(1)
++    expect(writes[0].lines[0].target).toEqual(make)
++    await edit()
++    await cell.getByRole("combobox").last().getByRole("button").last().click()
++    await save.click()
++    await expect.poll(() => writes.length).toBe(2)
++    expect(writes[1].lines[0]).toHaveProperty("target", null)
++    capabilities.update = false
++    await page.reload()
++    await expect(header).toContainText(names.Make)
++    await expect(header.getByRole("combobox").first()).toBeDisabled()
++    await page.goto(card + "/movements")
++    const movement = page.getByRole("link", { name: names.Make, exact: true }).first()
++    await expect(movement).toHaveAttribute("href", link)
++    await movement.click()
++    await expect(page).toHaveURL(link)
++})
+diff --git a/frontend/tests/unit/typed-ref.spec.ts b/frontend/tests/unit/typed-ref.spec.ts
+index 4daceb9b..8459ddb7 100644
+--- a/frontend/tests/unit/typed-ref.spec.ts
++++ b/frontend/tests/unit/typed-ref.spec.ts
+@@ -1,6 +1,8 @@
+ import { test, expect } from "@playwright/test"
+ import { editForm, emptyForm, saveTicket } from "../../lib/form-draft"
+-import { isEditableColumn, referenceDisplayName, setCell } from "../../lib/table-part-rows"
++import { projectFormRequest, registerHTTPRoutes } from "../../lib/http-contracts"
++import { z } from "zod"
++import { copyRows, fillColumn, isEditableColumn, referenceDisplayName, setCell } from "../../lib/table-part-rows"
+ import { parseEntityValues } from "../../lib/schemas/entity-values"
+ import { ids } from "../helpers"
+ import { cacheKey, invalidateResolveCache, resolveRefs } from "../../lib/ref-resolver"
+@@ -43,3 +45,24 @@ test("typed references survive draft edits, read-only rows and explicit clearing
+     expect(setCell(rows, 0, "target", null, "")).toEqual([{ target: null, targetDisplay: null }])
+     expect(() => parseEntityValues(meta, { lines: [{ target: { refType: "Second" } }] }, "request")).toThrow()
+ })
++
++test("Ctrl+D and F9 move the typed display and PUT preserves an explicit clear", () => {
++    const a = { refType: "A", refId: ids.token }
++    const b = { refType: "B", refId: ids.token }
++    const rows = [a, b].map(target => ({ target, targetDisplay: { name: target.refType } }))
++    const keys = new Set(["row-1"])
++    const filled = fillColumn(rows, keys, rows[0], "target")
++    expect(filled[1]).toEqual(rows[0])
++    const copied = copyRows(rows, keys, ["target"])
++    expect(copied.rows[2]).toMatchObject(rows[1])
++    const cleared = fillColumn(rows, keys, { target: null }, "target")
++    expect(cleared[1]).toEqual({ target: null, targetDisplay: null })
++    expect(copyRows(cleared, keys, ["target"]).rows[2]).toMatchObject(cleared[1])
++    const path = "/document/typed-test/:id"
++    const pair = z.object({ refType: z.string(), refId: z.uuid() })
++    registerHTTPRoutes([{ scope: "api", method: "PUT", path, optionalRequest: false, response: null,
++        requestFields: ["lines"], requestParts: { lines: ["target", "note"] }, nullablePartFields: { lines: ["target"] },
++        request: z.object({ lines: z.array(z.object({ target: pair.nullable(), note: z.string().optional() })) }) }])
++    const body = projectFormRequest("PUT", "/document/typed-test/42", { lines: [rows[0], { ...cleared[1], note: null }] })
++    expect(JSON.parse(JSON.stringify(body))).toEqual({ lines: [{ target: a }, { target: null }] })
++})
+diff --git a/internal/configuration/stack_test.go b/internal/configuration/stack_test.go
+index dbd5725c..a43611e0 100644
+--- a/internal/configuration/stack_test.go
++++ b/internal/configuration/stack_test.go
+@@ -167,12 +167,12 @@ func TestAnAddOnRunsOnlyOnACompatibleBase(t *testing.T) {
+ 		addOnAPI    string
+ 		wantError   string
+ 	}{
+-		{name: "both layers are compatible", baseVersion: "2.0.0", baseAPI: "5.0.0", addOnAPI: "5.0.0"},
+-		{name: "base on SDK 4", baseVersion: "2.0.0", baseAPI: "4.2.0", addOnAPI: "5.0.0",
+-			wantError: "configuration store: the platform serves API " + sdk.APIVersion + ", the configuration needs 4.2.0"},
+-		{name: "add-on on SDK 4", baseVersion: "2.0.0", baseAPI: "5.0.0", addOnAPI: "4.2.0",
+-			wantError: "configuration shop: the platform serves API " + sdk.APIVersion + ", the configuration needs 4.2.0"},
+-		{name: "add-on for base 2 on base 1", baseVersion: "1.4.0", baseAPI: "5.0.0", addOnAPI: "5.0.0",
++		{name: "both layers are compatible", baseVersion: "2.0.0", baseAPI: "6.0.0", addOnAPI: "6.0.0"},
++		{name: "base on SDK 5", baseVersion: "2.0.0", baseAPI: "5.11.0", addOnAPI: "6.0.0",
++			wantError: "configuration store: the platform serves API " + sdk.APIVersion + ", the configuration needs 5.11.0"},
++		{name: "add-on on SDK 5", baseVersion: "2.0.0", baseAPI: "6.0.0", addOnAPI: "5.11.0",
++			wantError: "configuration shop: the platform serves API " + sdk.APIVersion + ", the configuration needs 5.11.0"},
++		{name: "add-on for base 2 on base 1", baseVersion: "1.4.0", baseAPI: "6.0.0", addOnAPI: "6.0.0",
+ 			wantError: "version 1.4.0 cannot run what was built for 2.0.0"},
+ 	}
+ 	for _, tt := range tests {
+diff --git a/internal/domain/document_service.go b/internal/domain/document_service.go
+index 0bc542a3..6cca1c9b 100644
+--- a/internal/domain/document_service.go
++++ b/internal/domain/document_service.go
+@@ -64,7 +64,7 @@ type BaseDocumentServiceConfig[T DocumentEntity[L], L any] struct {
+ // Implements the Template Method pattern: common operations are defined here,
+ // document-specific behaviour is provided via interfaces on T.
+ type BaseDocumentService[T DocumentEntity[L], L any] struct {
+-	TypedRefs        TypedReferenceGuard
++	typedRefs        TypedReferenceGuard
+ 	Repo             DocumentRepository[T, L]
+ 	PostingEngine    *posting.Engine
+ 	Numerator        numerator.Generator
+@@ -95,6 +95,7 @@ func NewBaseDocumentService[T DocumentEntity[L], L any](cfg BaseDocumentServiceC
+ 	}
+ 
+ 	return &BaseDocumentService[T, L]{
++		typedRefs:        serviceGuard[T](),
+ 		Repo:             cfg.Repo,
+ 		PostingEngine:    cfg.PostingEngine,
+ 		Numerator:        cfg.Numerator,
+@@ -188,8 +189,8 @@ func (s *BaseDocumentService[T, L]) Create(ctx context.Context, doc T) error {
+ 		if err := s.hooks.RunBeforeCreate(ctx, doc); err != nil {
+ 			return err
+ 		}
+-		if s.TypedRefs != nil {
+-			if err := s.TypedRefs.CheckWrite(ctx, doc, false); err != nil {
++		if s.typedRefs != nil {
++			if err := s.typedRefs.CheckWrite(ctx, doc, false); err != nil {
+ 				return err
+ 			}
+ 		}
+@@ -335,8 +336,8 @@ func (s *BaseDocumentService[T, L]) Update(ctx context.Context, doc T) error {
+ 		if err := s.hooks.RunBeforeUpdate(ctx, doc); err != nil {
+ 			return err
+ 		}
+-		if s.TypedRefs != nil {
+-			if err := s.TypedRefs.CheckWrite(ctx, doc, true); err != nil {
++		if s.typedRefs != nil {
++			if err := s.typedRefs.CheckWrite(ctx, doc, true); err != nil {
+ 				return err
+ 			}
+ 		}
+@@ -481,7 +482,7 @@ func (s *BaseDocumentService[T, L]) Post(ctx context.Context, docID id.ID) error
+ 		return s.Repo.Update(ctx, doc)
+ 	}
+ 
+-	return s.postStored(ctx, doc, updateDoc, false)
++	return s.postStored(ctx, doc, updateDoc)
+ }
+ 
+ // Unpost reverses document movements.
+@@ -597,7 +598,7 @@ func (s *BaseDocumentService[T, L]) PostAndSave(ctx context.Context, doc T) erro
+ 			return completeDocumentMutation(ctx, s.hooks, doc, TransactionUpdate, AfterUpdate)
+ 		}
+ 
+-		return s.postStored(ctx, doc, updateDoc, doc.GetVersion() == 1)
++		return s.postStored(ctx, doc, updateDoc)
+ 	})
+ }
+ 
+@@ -690,7 +691,7 @@ func (s *BaseDocumentService[T, L]) UpdateAndRepost(ctx context.Context, doc T)
+ 			return completeDocumentMutation(ctx, s.hooks, doc, TransactionUpdate, AfterUpdate)
+ 		}
+ 
+-		return s.postStored(ctx, doc, updateDoc, false)
++		return s.postStored(ctx, doc, updateDoc)
+ 	})
+ }
+ 
+@@ -752,7 +753,7 @@ func filterFieldNames(f ListFilter) []string {
+ 	return names
+ }
+ 
+-func (s *BaseDocumentService[T, L]) postStored(ctx context.Context, doc T, save func(context.Context) error, creating bool) error {
++func (s *BaseDocumentService[T, L]) postStored(ctx context.Context, doc T, save func(context.Context) error) error {
+ 	return s.PostingEngine.PostStored(ctx, doc, save, func(ctx context.Context) (posting.Postable, error) {
+ 		stored, err := s.Repo.GetByID(ctx, doc.GetID())
+ 		if err != nil {
+@@ -764,10 +765,10 @@ func (s *BaseDocumentService[T, L]) postStored(ctx context.Context, doc T, save
+ 		}
+ 		stored.SetLines(lines)
+ 		return stored, nil
+-	}, creating, func(ctx context.Context) error {
+-		if s.TypedRefs == nil {
++	}, func(ctx context.Context, existing bool) error {
++		if s.typedRefs == nil {
+ 			return nil
+ 		}
+-		return s.TypedRefs.CheckWrite(ctx, doc, !creating)
++		return s.typedRefs.CheckWrite(ctx, doc, existing)
+ 	})
+ }
+diff --git a/internal/domain/header_document_service.go b/internal/domain/header_document_service.go
+index d50e2da0..68b561e2 100644
+--- a/internal/domain/header_document_service.go
++++ b/internal/domain/header_document_service.go
+@@ -52,7 +52,7 @@ type DocumentPartsRestorer[T any] interface {
+ //
+ // Implements DocumentService[T] — handlers and decorators are agnostic to this distinction.
+ type BaseHeaderDocumentService[T HeaderDocumentEntity] struct {
+-	TypedRefs        TypedReferenceGuard
++	typedRefs        TypedReferenceGuard
+ 	Repo             HeaderDocumentRepository[T]
+ 	PostingEngine    *posting.Engine
+ 	Numerator        numerator.Generator
+@@ -85,6 +85,7 @@ func NewBaseHeaderDocumentService[T HeaderDocumentEntity](cfg BaseHeaderDocument
+ 	}
+ 
+ 	return &BaseHeaderDocumentService[T]{
++		typedRefs:        serviceGuard[T](),
+ 		Repo:             cfg.Repo,
+ 		PostingEngine:    cfg.PostingEngine,
+ 		Numerator:        cfg.Numerator,
+@@ -200,8 +201,8 @@ func (s *BaseHeaderDocumentService[T]) Create(ctx context.Context, doc T) error
+ 		if err := s.hooks.RunBeforeCreate(ctx, doc); err != nil {
+ 			return err
+ 		}
+-		if s.TypedRefs != nil {
+-			if err := s.TypedRefs.CheckWrite(ctx, doc, false); err != nil {
++		if s.typedRefs != nil {
++			if err := s.typedRefs.CheckWrite(ctx, doc, false); err != nil {
+ 				return err
+ 			}
+ 		}
+@@ -310,8 +311,8 @@ func (s *BaseHeaderDocumentService[T]) Update(ctx context.Context, doc T) error
+ 		if err := s.hooks.RunBeforeUpdate(ctx, doc); err != nil {
+ 			return err
+ 		}
+-		if s.TypedRefs != nil {
+-			if err := s.TypedRefs.CheckWrite(ctx, doc, true); err != nil {
++		if s.typedRefs != nil {
++			if err := s.typedRefs.CheckWrite(ctx, doc, true); err != nil {
+ 				return err
+ 			}
+ 		}
+@@ -428,7 +429,7 @@ func (s *BaseHeaderDocumentService[T]) Post(ctx context.Context, docID id.ID) er
+ 	updateDoc := func(ctx context.Context) error {
+ 		return s.Repo.Update(ctx, doc)
+ 	}
+-	return s.postStored(ctx, doc, updateDoc, false)
++	return s.postStored(ctx, doc, updateDoc)
+ }
+ 
+ // Unpost reverses document movements.
+@@ -523,7 +524,7 @@ func (s *BaseHeaderDocumentService[T]) PostAndSave(ctx context.Context, doc T) e
+ 			}
+ 			return completeDocumentMutation(ctx, s.hooks, doc, TransactionUpdate, AfterUpdate)
+ 		}
+-		return s.postStored(ctx, doc, updateDoc, doc.GetVersion() == 1)
++		return s.postStored(ctx, doc, updateDoc)
+ 	})
+ }
+ 
+@@ -587,7 +588,7 @@ func (s *BaseHeaderDocumentService[T]) UpdateAndRepost(ctx context.Context, doc
+ 			}
+ 			return completeDocumentMutation(ctx, s.hooks, doc, TransactionUpdate, AfterUpdate)
+ 		}
+-		return s.postStored(ctx, doc, updateDoc, false)
++		return s.postStored(ctx, doc, updateDoc)
+ 	})
+ }
+ 
+@@ -628,11 +629,11 @@ func (s *BaseHeaderDocumentService[T]) ListIDs(ctx context.Context, filter ListF
+ 	return s.Repo.ListIDs(ctx, filter, maxIDs)
+ }
+ 
+-func (s *BaseHeaderDocumentService[T]) postStored(ctx context.Context, doc T, save func(context.Context) error, creating bool) error {
+-	return s.PostingEngine.PostStored(ctx, doc, save, func(ctx context.Context) (posting.Postable, error) { return s.getStored(ctx, doc.GetID()) }, creating, func(ctx context.Context) error {
+-		if s.TypedRefs == nil {
++func (s *BaseHeaderDocumentService[T]) postStored(ctx context.Context, doc T, save func(context.Context) error) error {
++	return s.PostingEngine.PostStored(ctx, doc, save, func(ctx context.Context) (posting.Postable, error) { return s.getStored(ctx, doc.GetID()) }, func(ctx context.Context, existing bool) error {
++		if s.typedRefs == nil {
+ 			return nil
+ 		}
+-		return s.TypedRefs.CheckWrite(ctx, doc, !creating)
++		return s.typedRefs.CheckWrite(ctx, doc, existing)
+ 	})
+ }
+diff --git a/internal/domain/posting/engine.go b/internal/domain/posting/engine.go
+index 452b8bc3..548df0e6 100644
+--- a/internal/domain/posting/engine.go
++++ b/internal/domain/posting/engine.go
+@@ -10,6 +10,7 @@ import (
+ 	"slices"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+@@ -125,7 +126,6 @@ type Engine struct {
+ 	beforePost            []PostHook
+ 	afterPost             []PostHook
+ 	transactionValidators []PostHook
+-	movementPreparers     []MovementPreparationHook
+ }
+ 
+ // PostHook is called during the posting lifecycle.
+@@ -141,10 +141,6 @@ type Engine struct {
+ // (RecordFromSet/ReverseForDocument are called inside the transaction).
+ type PostHook func(ctx context.Context, doc Postable) error
+ 
+-// MovementPreparationHook binds durable evidence to the exact generated line
+-// identities before any recorder writes. It shares the posting transaction.
+-type MovementPreparationHook func(context.Context, Postable, *MovementSet) error
+-
+ // NewEngine creates a new posting engine.
+ // In Database-per-Tenant, TxManager is obtained from context.
+ // docLocker is optional — pass nil to skip advisory locking (e.g. in tests).
+@@ -227,10 +223,6 @@ func (e *Engine) ValidateInTransaction(hook PostHook) {
+ 	e.transactionValidators = append(e.transactionValidators, hook)
+ }
+ 
+-func (e *Engine) PrepareMovementsInTransaction(hook MovementPreparationHook) {
+-	e.movementPreparers = append(e.movementPreparers, hook)
+-}
+-
+ // OnAfterPost registers a hook to run AFTER successful posting commit.
+ // Suitable for: notifications, cache invalidation, audit logging.
+ // NOT suitable for: database writes that must be atomic with posting.
+@@ -247,8 +239,8 @@ func (e *Engine) OnAfterPost(hook PostHook) {
+ // 5. Updates document posted state
+ //
+ // If the document is already posted, it will be re-posted (like 1C behavior).
+-func (e *Engine) Post(ctx context.Context, doc Postable, updateDoc func(context.Context) error) error {
+-	return e.PostStored(ctx, doc, updateDoc, nil, false, nil)
++func (e *Engine) Post(ctx context.Context, doc Postable, load func(context.Context) (Postable, error), updateDoc func(context.Context) error) error {
++	return e.PostStored(ctx, doc, updateDoc, load, nil)
+ }
+ 
+ type RecorderCheck interface {
+@@ -259,8 +251,12 @@ type RecorderCheck interface {
+ // PostStored is the unified posting implementation.
+ // Handles both first-time posting and re-posting.
+ // If the document is already posted, old movements are reversed before recording new ones.
+-func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(context.Context) error, load func(context.Context) (Postable, error), creating bool, checkWrite func(context.Context) error) error {
+-	isRepost := doc.IsPosted()
++func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(context.Context) error, load func(context.Context) (Postable, error), checkWrite func(context.Context, bool) error) error {
++	if load == nil {
++		return fmt.Errorf("posting requires a document loader")
++	}
++	recorderID, recorderType := doc.GetID(), doc.GetDocumentType()
++	var isRepost bool
+ 
+ 	// Validate document can be posted
+ 	if err := doc.CanPost(ctx); err != nil {
+@@ -287,25 +283,27 @@ func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(co
+ 			}
+ 		}
+ 
+-		// Hooks can change the reference set. Lock the final source and
+-		// targets in deletion order before locking register combinations.
+-		if checkWrite != nil {
+-			if err := checkWrite(ctx); err != nil {
+-				return err
+-			}
++		stored, err := load(ctx)
++		if err != nil && !apperror.IsNotFound(err) {
++			return fmt.Errorf("load posting state: %w", err)
+ 		}
+-		oldVersion := doc.GetPostedVersion()
+-		if load != nil {
+-			isRepost, oldVersion = false, 0
+-			if !creating {
+-				stored, err := load(ctx)
+-				if err != nil {
+-					return fmt.Errorf("load posting state: %w", err)
+-				}
+-				isRepost, oldVersion = stored.IsPosted(), stored.GetPostedVersion()
++		exists := err == nil && stored != nil
++		oldVersion := 0
++		isRepost = false
++		if exists {
++			if stored.GetID() != recorderID || stored.GetDocumentType() != recorderType {
++				return fmt.Errorf("unexpected stored recorder")
+ 			}
+-			if state, ok := doc.(interface{ RestorePostingState(bool, int) }); ok {
+-				state.RestorePostingState(isRepost, oldVersion)
++			isRepost, oldVersion = stored.IsPosted(), stored.GetPostedVersion()
++		}
++		if state, ok := doc.(interface{ RestorePostingState(bool, int) }); ok {
++			state.RestorePostingState(isRepost, oldVersion)
++		} else if doc.IsPosted() != isRepost || doc.GetPostedVersion() != oldVersion {
++			return fmt.Errorf("inconsistent posting state")
++		}
++		if checkWrite != nil {
++			if err := checkWrite(ctx, exists); err != nil {
++				return err
+ 			}
+ 		}
+ 		// Lock the union of old/new resources before any validator can lock a
+@@ -323,6 +321,7 @@ func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(co
+ 				return fmt.Errorf("visitor %s: %w", e.planningVisitor.Name(), err)
+ 			}
+ 		}
++		planned := movements.snapshot()
+ 		checks, err := e.beginControls(ctx, doc, movements)
+ 		if err != nil {
+ 			return err
+@@ -334,7 +333,6 @@ func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(co
+ 			}
+ 		}
+ 		if isRepost {
+-
+ 			if err := e.reverseAllMovements(ctx, doc.GetID(), oldVersion+1); err != nil {
+ 				return fmt.Errorf("reverse old movements: %w", err)
+ 			}
+@@ -350,11 +348,6 @@ func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(co
+ 				"document_id", doc.GetID(),
+ 				"document_type", doc.GetDocumentType())
+ 		}
+-		for _, prepare := range e.movementPreparers {
+-			if err := prepare(ctx, doc, movements); err != nil {
+-				return fmt.Errorf("prepare movement evidence: %w", err)
+-			}
+-		}
+ 
+ 		// Run pre-post validators (e.g., balance availability check)
+ 		for _, rec := range e.recorders {
+@@ -365,6 +358,12 @@ func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(co
+ 			}
+ 		}
+ 
++		if doc.GetID() != recorderID || doc.GetDocumentType() != recorderType || doc.GetPostedVersion() != oldVersion {
++			return fmt.Errorf("recorder changed during posting")
++		}
++		if err := movements.validate(planned, recorderID, recorderType, oldVersion+1); err != nil {
++			return err
++		}
+ 		// Record movements to registers via recorders
+ 		for _, rec := range e.recorders {
+ 			if err := rec.RecordFromSet(ctx, movements); err != nil {
+@@ -386,11 +385,14 @@ func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(co
+ 			if !ok || !check.HasTypedRefs() {
+ 				continue
+ 			}
+-			if load == nil {
+-				return fmt.Errorf("%s: stored recorder required", rec.Name())
++			if _, moved := movements.Movements(rec.Name()); !moved {
++				continue
+ 			}
+ 			if saved == nil {
+ 				saved, err = load(ctx)
++				if saved == nil && err == nil {
++					return fmt.Errorf("%s: stored recorder required", rec.Name())
++				}
+ 				if err != nil {
+ 					return err
+ 				}
+@@ -545,3 +547,43 @@ func (e *Engine) reverseAllMovements(ctx context.Context, recorderID id.ID, befo
+ 	}
+ 	return nil
+ }
++
++// The planning visitor supplies value slices. Copy their backing arrays so
++// later visitors cannot silently change a combination already under control.
++func (m *MovementSet) snapshot() map[string]any {
++	plan := maps.Clone(m.byRegister)
++	for key, raw := range plan {
++		rows := reflect.ValueOf(raw)
++		if rows.Kind() == reflect.Slice {
++			plan[key] = reflect.AppendSlice(reflect.Zero(rows.Type()), rows).Interface()
++		}
++	}
++	return plan
++}
++
++func (m *MovementSet) validate(plan map[string]any, uid id.ID, name string, version int) error {
++	for key, want := range plan {
++		if !reflect.DeepEqual(want, m.byRegister[key]) {
++			return fmt.Errorf("%s: planned movements changed", key)
++		}
++	}
++	for key, raw := range m.byRegister {
++		rows := reflect.ValueOf(raw)
++		if rows.Kind() != reflect.Slice {
++			continue
++		}
++		for i := 0; i < rows.Len(); i++ {
++			row := rows.Index(i)
++			if row.Kind() != reflect.Pointer {
++				row = row.Addr()
++			}
++			if movement, ok := row.Interface().(interface{ Header() *entity.MovementBase }); ok {
++				h := movement.Header()
++				if h.RecorderID != uid || h.RecorderType != name || h.RecorderVersion != version {
++					return fmt.Errorf("%s: unexpected movement recorder", key)
++				}
++			}
++		}
++	}
++	return nil
++}
+diff --git a/internal/domain/posting/engine_test.go b/internal/domain/posting/engine_test.go
+index 8ef1c204..12973bf9 100644
+--- a/internal/domain/posting/engine_test.go
++++ b/internal/domain/posting/engine_test.go
+@@ -34,36 +34,18 @@ func TestNewEngineHasNoBuiltInRegisters(t *testing.T) {
+ 				engine.AddVisitor(register)
+ 				engine.AddRecorder(register)
+ 			}
+-			var collectedVersions []int
+-			engine.PrepareMovementsInTransaction(func(_ context.Context, doc Postable, set *MovementSet) error {
+-				nextVersion := doc.GetPostedVersion() + 1
+-				movements, ok := set.Movements(register.Name())
+-				if tt.giveRegister && !tt.giveEmpty {
+-					require.False(t, set.IsEmpty())
+-					require.Equal(t, []string{register.Name()}, set.Registers())
+-					require.True(t, ok)
+-					require.Equal(t, []int{nextVersion}, movements)
+-				} else {
+-					require.True(t, set.IsEmpty())
+-					require.Nil(t, set.Registers())
+-					require.False(t, ok)
+-					require.Nil(t, movements)
+-				}
+-				collectedVersions = append(collectedVersions, nextVersion)
+-				return nil
+-			})
+-
+-			persist := func(context.Context) error { return nil }
+-			require.NoError(t, engine.Post(ctx, doc, persist))
++			saved := *doc
++			load := func(context.Context) (Postable, error) { return &saved, nil }
++			persist := func(context.Context) error { saved = *doc; return nil }
++			require.NoError(t, engine.Post(ctx, doc, load, persist))
+ 			require.True(t, doc.IsPosted())
+ 			require.Equal(t, 1, doc.GetPostedVersion())
+-			require.NoError(t, engine.Post(ctx, doc, persist))
++			require.NoError(t, engine.Post(ctx, doc, load, persist))
+ 			require.True(t, doc.IsPosted())
+ 			require.Equal(t, 2, doc.GetPostedVersion())
+ 			require.NoError(t, engine.Unpost(ctx, doc, persist))
+ 			require.False(t, doc.IsPosted())
+ 			require.Equal(t, 2, doc.GetPostedVersion())
+-			require.Equal(t, []int{1, 2}, collectedVersions)
+ 
+ 			if tt.giveRegister {
+ 				want := []registerCall{
+@@ -243,7 +225,7 @@ func TestTypedRefRecorderRule(t *testing.T) {
+ 			require.Nil(t, reg.saved)
+ 			stored.RestorePostingState(doc.Posted, doc.PostedVersion)
+ 			return nil
+-		}, func(context.Context) (Postable, error) { return &stored, nil }, false, nil)
++		}, func(context.Context) (Postable, error) { return &stored, nil }, nil)
+ 		require.NoError(t, err)
+ 		require.Same(t, &stored, reg.saved)
+ 		require.Equal(t, 8, stored.PostedVersion)
+@@ -257,3 +239,21 @@ func TestTypedRefRecorderRule(t *testing.T) {
+ 		require.Equal(t, []int{8}, reg.calls[len(reg.calls)-1].movements)
+ 	}
+ }
++
++func TestPostRequiresStoredState(t *testing.T) {
++	ctx := tenant.WithTxManager(t.Context(), postingTestTxManager{})
++	doc := &postingTestDocument{entity.NewDocument()}
++	saved := *doc
++	saved.RestorePostingState(true, 5)
++	ordinary := &postingTestRegister{name: "ordinary"}
++	unrelated := &recorderProbe{postingTestRegister: postingTestRegister{name: "unrelated"}}
++	engine := NewEngine(nil, ordinary, unrelated)
++	engine.AddVisitor(ordinary)
++	persist := func(context.Context) error { return nil }
++	require.Error(t, engine.Post(ctx, doc, nil, persist))
++	require.NoError(t, engine.Post(ctx, doc, func(context.Context) (Postable, error) { return &saved, nil }, persist))
++	require.Equal(t, 6, doc.GetPostedVersion())
++	require.Equal(t, "reverse", ordinary.calls[0].operation)
++	require.Equal(t, 6, ordinary.calls[0].version)
++	require.Nil(t, unrelated.saved)
++}
+diff --git a/internal/domain/registers/accumulation/addon_movements_test.go b/internal/domain/registers/accumulation/addon_movements_test.go
+index 62123657..d09932a7 100644
+--- a/internal/domain/registers/accumulation/addon_movements_test.go
++++ b/internal/domain/registers/accumulation/addon_movements_test.go
+@@ -66,7 +66,7 @@ func TestAddOnSourcesAreCollectedOnce(t *testing.T) {
+ 	Install(engine, base, addOn)
+ 	posting.InstallRegistryPlanningVisitor(engine, visitor)
+ 	ctx := tenant.WithTxManager(t.Context(), controlTestTx{})
+-	require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
++	require.NoError(t, engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil }))
+ 	require.Equal(t, []string{"base", "first", "second"}, order)
+ 	require.Len(t, store.rows, 2)
+ 	for _, tt := range []struct {
+@@ -226,7 +226,7 @@ func TestControlPlansAddOnMovements(t *testing.T) {
+ 	}
+ 	posting.InstallDefaultPlanningVisitor(engine, visitor)
+ 	ctx := tenant.WithTxManager(t.Context(), controlTestTx{})
+-	require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
++	require.NoError(t, engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil }))
+ 	require.Equal(t, 1, baseCalls)
+ 	require.Equal(t, 1, addOnCalls)
+ 	require.Equal(t, want, store.locks)
+diff --git a/internal/domain/registers/accumulation/register.go b/internal/domain/registers/accumulation/register.go
+index 244ae45d..ec5a9655 100644
+--- a/internal/domain/registers/accumulation/register.go
++++ b/internal/domain/registers/accumulation/register.go
+@@ -134,7 +134,7 @@ func (r *Register[M]) add(out *Movements, recordType entity.RecordType, m M) {
+ 		if f.Type == FieldTypedRef {
+ 			ref := reflect.ValueOf(m).FieldByIndex(f.index).Interface().(entity.TypedRef)
+ 			if ref.IsZero() || ref.Validate() != nil || !slices.Contains(f.AllowedRefTypes, ref.Type) {
+-				out.fail(fmt.Errorf("%s.%s: invalid reference", r.schema.Key, f.Column))
++				out.fail(apperror.NewValidation(fmt.Sprintf("%s.%s: недопустимая ссылка", r.schema.Key, f.Column)))
+ 				return
+ 			}
+ 		}
+diff --git a/internal/domain/service.go b/internal/domain/service.go
+index b9482020..78903868 100644
+--- a/internal/domain/service.go
++++ b/internal/domain/service.go
+@@ -20,7 +20,7 @@ import (
+ // CatalogService provides business logic for catalog entities.
+ // In Database-per-Tenant architecture, TxManager can be nil - it will be obtained from context.
+ type CatalogService[T entity.CatalogEntity] struct {
+-	TypedRefs    TypedReferenceGuard
++	typedRefs    TypedReferenceGuard
+ 	repo         CatalogRepository[T]
+ 	txManager    tx.Manager // Optional - if nil, obtained from context
+ 	numerator    numerator.Generator
+@@ -75,6 +75,7 @@ func NewCatalogService[T entity.CatalogEntity](cfg CatalogServiceConfig[T]) *Cat
+ 	}
+ 
+ 	return &CatalogService[T]{
++		typedRefs:          serviceGuard[T](),
+ 		repo:               cfg.Repo,
+ 		txManager:          cfg.TxManager,
+ 		numerator:          cfg.Numerator,
+@@ -182,8 +183,8 @@ func (s *CatalogService[T]) Create(ctx context.Context, ent T) error {
+ 		if err := s.hooks.RunBeforeCreate(ctx, ent); err != nil {
+ 			return err
+ 		}
+-		if s.TypedRefs != nil {
+-			if err := s.TypedRefs.CheckWrite(ctx, ent, false); err != nil {
++		if s.typedRefs != nil {
++			if err := s.typedRefs.CheckWrite(ctx, ent, false); err != nil {
+ 				return err
+ 			}
+ 		}
+@@ -285,8 +286,8 @@ func (s *CatalogService[T]) Update(ctx context.Context, ent T) error {
+ 		if err := s.hooks.RunBeforeUpdate(ctx, ent); err != nil {
+ 			return err
+ 		}
+-		if s.TypedRefs != nil {
+-			if err := s.TypedRefs.CheckWrite(ctx, ent, true); err != nil {
++		if s.typedRefs != nil {
++			if err := s.typedRefs.CheckWrite(ctx, ent, true); err != nil {
+ 				return err
+ 			}
+ 		}
+@@ -316,8 +317,8 @@ func (s *CatalogService[T]) Delete(ctx context.Context, uid id.ID) error {
+ 		if err := s.hooks.RunBeforeDelete(ctx, ent); err != nil {
+ 			return err
+ 		}
+-		if s.TypedRefs != nil {
+-			if err := s.TypedRefs.CheckDelete(ctx, uid); err != nil {
++		if s.typedRefs != nil {
++			if err := s.typedRefs.CheckDelete(ctx, uid); err != nil {
+ 				return err
+ 			}
+ 		}
+diff --git a/internal/domain/typed_refs.go b/internal/domain/typed_refs.go
+index 26863e29..188fcffd 100644
+--- a/internal/domain/typed_refs.go
++++ b/internal/domain/typed_refs.go
+@@ -2,6 +2,10 @@ package domain
+ 
+ import (
+ 	"context"
++	"reflect"
++	"sync"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ )
+@@ -11,3 +15,52 @@ type TypedReferenceGuard interface {
+ 	CheckWrite(context.Context, any, bool) error
+ 	CheckDelete(context.Context, id.ID) error
+ }
++
++// Service constructors, including SDK factories, receive a Go model, not an
++// HTTP registry. Compose binds the immutable guard before constructing services.
++// No connection or tenant state belongs to this index.
++var serviceGuards sync.Map // reflect.Type -> TypedReferenceGuard
++
++func BindTypedReferenceGuard(model any, guard TypedReferenceGuard) {
++	t := reflect.TypeOf(model)
++	for t.Kind() == reflect.Pointer {
++		t = t.Elem()
++	}
++	serviceGuards.Store(t, guard)
++}
++
++func serviceGuard[T any]() TypedReferenceGuard {
++	t := reflect.TypeFor[T]()
++	for t.Kind() == reflect.Pointer {
++		t = t.Elem()
++	}
++	if guard, ok := serviceGuards.Load(t); ok {
++		return guard.(TypedReferenceGuard)
++	}
++	if containsTypedRef(t, map[reflect.Type]bool{}) {
++		panic(t.String() + ": missing typed reference registration")
++	}
++	return nil
++}
++
++func containsTypedRef(t reflect.Type, seen map[reflect.Type]bool) bool {
++	if t.Kind() != reflect.Struct || seen[t] {
++		return false
++	}
++	seen[t] = true
++	for field := range t.Fields() {
++		if !field.IsExported() {
++			continue
++		}
++		if field.Type == reflect.TypeFor[entity.TypedRef]() {
++			return true
++		}
++		if field.Anonymous && containsTypedRef(field.Type, seen) {
++			return true
++		}
++		if field.Type.Kind() == reflect.Slice && containsTypedRef(field.Type.Elem(), seen) {
++			return true
++		}
++	}
++	return false
++}
+diff --git a/internal/infrastructure/http/contracts/routes.go b/internal/infrastructure/http/contracts/routes.go
+index c5d5d9d1..5e7db099 100644
+--- a/internal/infrastructure/http/contracts/routes.go
++++ b/internal/infrastructure/http/contracts/routes.go
+@@ -10,6 +10,7 @@ import (
+ 	"strconv"
+ 	"strings"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
+ )
+ 
+@@ -123,12 +124,15 @@ func generateRoutes(base *Layer, modules Modules, contracts []Contract, routes [
+ 		}
+ 		fields := "null"
+ 		names := slices.Clone(route.AddedRequestFields)
+-		var partFields []string
++		var partFields, nullable []string
+ 		if route.Request != "" {
+ 			requestType := shapeOf(route.Request)
+ 			names = append(requestFieldNames(requestType), names...)
+ 			for _, row := range requestRowFields(requestType) {
+ 				partFields = append(partFields, strconv.Quote(row.name)+": "+quotedList(row.fields))
++				if len(row.nullable) > 0 {
++					nullable = append(nullable, strconv.Quote(row.name)+": "+quotedList(row.nullable))
++				}
+ 			}
+ 		}
+ 		if names != nil {
+@@ -166,6 +170,9 @@ func generateRoutes(base *Layer, modules Modules, contracts []Contract, routes [
+ 		if len(partFields) != 0 {
+ 			parts += ", requestParts: { " + strings.Join(partFields, ", ") + " }"
+ 		}
++		if len(nullable) > 0 {
++			parts += ", nullablePartFields: { " + strings.Join(nullable, ", ") + " }"
++		}
+ 		extends := ""
+ 		if route.Extends {
+ 			extends = ", extends: true"
+@@ -205,8 +212,9 @@ func quotedList(names []string) string {
+ }
+ 
+ type requestRows struct {
+-	name   string
+-	fields []string
++	nullable []string
++	name     string
++	fields   []string
+ }
+ 
+ // requestRowFields lists, for each request field that is an array of objects
+@@ -229,7 +237,18 @@ func requestRowFields(t reflect.Type) []requestRows {
+ 			continue
+ 		}
+ 		if names := requestFieldNames(field.Type.Elem()); len(names) != 0 {
+-			rows = append(rows, requestRows{name: name, fields: names})
++			row := requestRows{name: name, fields: names}
++			elem := field.Type.Elem()
++			if elem.Kind() == reflect.Pointer {
++				elem = elem.Elem()
++			}
++			for _, col := range reflect.VisibleFields(elem) {
++				key, _, _ := strings.Cut(col.Tag.Get("json"), ",")
++				if col.Type == reflect.TypeFor[entity.TypedRef]() && slices.Contains(names, key) {
++					row.nullable = append(row.nullable, key)
++				}
++			}
++			rows = append(rows, row)
+ 		}
+ 	}
+ 	return rows
+diff --git a/internal/infrastructure/http/contracts/typed_ref_test.go b/internal/infrastructure/http/contracts/typed_ref_test.go
+index 8abda408..b7741e9d 100644
+--- a/internal/infrastructure/http/contracts/typed_ref_test.go
++++ b/internal/infrastructure/http/contracts/typed_ref_test.go
+@@ -14,6 +14,12 @@ func TestTypedRefContract(t *testing.T) {
+ 		Target  entity.TypedRef      `json:"target"`
+ 		Display *postgres.RefDisplay `json:"targetDisplay,omitempty"`
+ 	}
++	type document struct {
++		Lines []wire `json:"lines"`
++	}
++	routes, err := GenerateRoutes([]Contract{Request[document]("PairDocument")}, []RouteContract{{Scope: "api", Method: "PUT", Path: "/pairs/:id", Request: "PairDocument"}})
++	require.NoError(t, err)
++	require.Contains(t, string(routes), `nullablePartFields: { "lines": ["target"] }`)
+ 	roots := []Contract{Request[wire]("InputPair"), Response[wire]("OutputPair")}
+ 	ts, err := Generate(roots)
+ 	require.NoError(t, err)
+diff --git a/internal/infrastructure/http/v1/auto_dto.go b/internal/infrastructure/http/v1/auto_dto.go
+index 163118eb..6b4ca67d 100644
+--- a/internal/infrastructure/http/v1/auto_dto.go
++++ b/internal/infrastructure/http/v1/auto_dto.go
+@@ -251,17 +251,12 @@ func (a *autoFields) add(list *[]reflect.StructField, f reflect.StructField, jso
+ 
+ // addColumns adds the exported fields of t that have a db column and a json
+ // name, read-only ones apart; skip names columns the caller maps itself.
+-// Embedded structs are taken as declared (flattened) only for lines.
++// Header base fields are mapped separately. Promoted TypedRefs are business fields.
+ func (a *autoFields) addColumns(t reflect.Type, flatten bool, skip map[string]bool) error {
+-	var candidates []reflect.StructField
+-	if flatten {
+-		candidates = reflect.VisibleFields(t)
+-	} else {
+-		for i := 0; i < t.NumField(); i++ {
+-			candidates = append(candidates, t.Field(i))
++	for _, f := range reflect.VisibleFields(t) {
++		if !flatten && len(f.Index) > 1 && f.Type != reflect.TypeFor[entity.TypedRef]() {
++			continue
+ 		}
+-	}
+-	for _, f := range candidates {
+ 		if f.Anonymous || !f.IsExported() {
+ 			continue
+ 		}
+diff --git a/internal/infrastructure/http/v1/auto_movements_test.go b/internal/infrastructure/http/v1/auto_movements_test.go
+index 9a09cf5b..eccb014d 100644
+--- a/internal/infrastructure/http/v1/auto_movements_test.go
++++ b/internal/infrastructure/http/v1/auto_movements_test.go
+@@ -181,7 +181,7 @@ func TestRegisteredMovementSourceRunsOncePerPost(t *testing.T) {
+ 			engine := posting.NewEngine(nil)
+ 			require.Len(t, InstallRegisters(engine, reg), tt.wantProviders)
+ 			ctx := tenant.WithTxManager(t.Context(), movementsTestTx{})
+-			require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
++			require.NoError(t, engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil }))
+ 			require.Equal(t, 1, calls)
+ 			require.Equal(t, 1, doc.GetPostedVersion())
+ 		})
+@@ -270,7 +270,7 @@ func TestRegistryPlanningVisitorTakesPrecedence(t *testing.T) {
+ 					})
+ 					ctx := tenant.WithTxManager(t.Context(), movementsTestTx{})
+ 					doc := &partOrder{Document: entity.NewDocument()}
+-					require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
++					require.NoError(t, engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil }))
+ 					require.Equal(t, 1, calls)
+ 				})
+ 			}
+@@ -347,7 +347,7 @@ func TestLowLevelRegisterInstallersSharePlanningVisitor(t *testing.T) {
+ 				info.Record(out, movementRegistrationRecord{Code: "record", Note: "posted"})
+ 			}
+ 			ctx := tenant.WithTxManager(t.Context(), movementsTestTx{})
+-			require.NoError(t, engine.Post(ctx, doc, func(context.Context) error { return nil }))
++			require.NoError(t, engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil }))
+ 			require.Equal(t, 1, calls)
+ 			require.Len(t, accStore.rows, 1)
+ 			require.Equal(t, doc.GetID(), accStore.rows[0].Header().RecorderID)
+diff --git a/internal/infrastructure/http/v1/auto_registration.go b/internal/infrastructure/http/v1/auto_registration.go
+index 0ba05c0b..aa615b45 100644
+--- a/internal/infrastructure/http/v1/auto_registration.go
++++ b/internal/infrastructure/http/v1/auto_registration.go
+@@ -140,9 +140,6 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
+ 		repo := catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[T](), func() PT { return new(T) })
+ 		service = domain.NewCatalogService(domain.CatalogServiceConfig[PT]{Definition: &def, Repo: repo, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine})
+ 	}
+-	if r.registry != nil && r.registry.typedRegistry != nil {
+-		service.TypedRefs = postgres.NewTypedGuard(r.registry.typedRegistry, def.Name)
+-	}
+ 	gate := r.optionGate(r.presentation.Singular)
+ 	installOptionHook(service.Hooks(), gate)
+ 	for _, fn := range r.configure {
+@@ -283,9 +280,6 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
+ 		Parts:      autoDocumentParts(def, repo),
+ 		PartNames:  partNames,
+ 	})
+-	if r.registry != nil && r.registry.typedRegistry != nil {
+-		service.TypedRefs = postgres.NewTypedGuard(r.registry.typedRegistry, def.Name)
+-	}
+ 	gate := r.optionGate(r.presentation.Singular)
+ 	installOptionHook(service.GetHooks(), gate)
+ 	for _, fn := range r.configure {
+diff --git a/internal/infrastructure/http/v1/read_metadata.go b/internal/infrastructure/http/v1/read_metadata.go
+index d76be4c0..dbe2e1b6 100644
+--- a/internal/infrastructure/http/v1/read_metadata.go
++++ b/internal/infrastructure/http/v1/read_metadata.go
+@@ -7,6 +7,8 @@ import (
+ 	"strings"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ 	"github.com/alex-bogatiuk/metapus/internal/platform"
+ )
+@@ -108,6 +110,7 @@ func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
+ 		if kind == metadata.TypeDocument {
+ 			def.AddOnMovementSources = factories.addOnMovementColumns(def.Key, def.MovementSources)
+ 		}
++		appendExtensionMetadata(&def, factory)
+ 		def.ResolveTypedRefs(factories.refNames)
+ 		registry.Register(def)
+ 		if refs, ok := factory.(platform.ReferenceProvider); ok {
+@@ -175,6 +178,11 @@ func (r *FactoryRegistry) ResolveTypedRefs() {
+ 	}
+ 	if hasRefs {
+ 		r.typedRegistry = BuildReadRegistry(r)
++		for _, d := range r.typedRegistry.List() {
++			if d.ReadModel != nil && (d.Type == metadata.TypeCatalog || d.Type == metadata.TypeDocument) {
++				domain.BindTypedReferenceGuard(d.ReadModel, postgres.NewTypedGuard(r.typedRegistry, d.Name))
++			}
++		}
+ 	}
+ 	for _, reg := range r.accumulation {
+ 		reg.Schema().BindTypedRefs(func(path string, keys []string) []string { return metadata.ResolveRefNames(path, keys, r.refNames) }, labels)
+diff --git a/internal/infrastructure/http/v1/typed_ref_integration_test.go b/internal/infrastructure/http/v1/typed_ref_integration_test.go
+index cbbaa200..530adf5e 100644
+--- a/internal/infrastructure/http/v1/typed_ref_integration_test.go
++++ b/internal/infrastructure/http/v1/typed_ref_integration_test.go
+@@ -29,9 +29,12 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/numerator"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/document_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
++	sdk "github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
+ )
+ 
+ type pairLine struct {
+@@ -41,6 +44,7 @@ type pairLine struct {
+ }
+ type pairDoc struct {
+ 	expense bool
++	invalid bool
+ 	entity.Document
+ 	OrdinaryID *id.ID          `db:"ordinary_id" json:"ordinaryId" meta:"ref:pair_cat"`
+ 	Target     entity.TypedRef `db:"target" json:"target" meta:"refs:pair_doc|pair_cat"`
+@@ -70,10 +74,12 @@ type pairEntry struct {
+ 
+ func (d *pairDoc) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
+ 	ref := d.move
+-	if ref.IsZero() {
++	if ref.IsZero() && !d.invalid {
+ 		ref = entity.NewTypedRef("PairDoc", d.ID)
+ 	}
+-	if d.expense {
++	if d.register.Schema().Kind == accumulation.Turnovers {
++		d.register.Turnover(out, pairEntry{Target: ref, Units: 1})
++	} else if d.expense {
+ 		d.register.Expense(out, pairEntry{Target: ref, Units: 1})
+ 	} else {
+ 		d.register.Receipt(out, pairEntry{Target: ref, Units: 1})
+@@ -82,40 +88,43 @@ func (d *pairDoc) RegisterMovements(_ context.Context, out *accumulation.Movemen
+ }
+ 
+ type pairFixture struct {
+-	cat    *domain.CatalogService[*pairCat]
+-	ctx    context.Context
+-	db     *testsupport.SecurityTenant
+-	svc    *domain.BaseHeaderDocumentService[*pairDoc]
+-	engine *posting.Engine
+-	reg    *accumulation.Register[pairEntry]
+-	router *gin.Engine
+-	meta   *metadata.Registry
+-	target entity.TypedRef
++	cat      *domain.CatalogService[*pairCat]
++	ctx      context.Context
++	db       *testsupport.SecurityTenant
++	svc      *domain.BaseHeaderDocumentService[*pairDoc]
++	engine   *posting.Engine
++	reg      *accumulation.Register[pairEntry]
++	turnover *accumulation.Register[pairEntry]
++	router   *gin.Engine
++	meta     *metadata.Registry
++	target   entity.TypedRef
+ }
+ 
+ func newPairFixture(t *testing.T) *pairFixture {
+ 	t.Helper()
+ 	f := &pairFixture{db: testsupport.NewSecurityTenants(t)[0], router: gin.New(), engine: posting.NewEngine(postgres.NewDocLocker()), target: entity.NewTypedRef("PairCat", id.New())}
+ 	f.reg = accumulation.New[pairEntry](accumulation.Definition{Key: "pair_register", Label: "Пары", Table: "reg_pair", Kind: accumulation.Balances, NonNegative: true})
++	f.turnover = accumulation.New[pairEntry](accumulation.Definition{Key: "pair_turn", Label: "Turn", Table: "reg_pair_turn", Kind: accumulation.Turnovers})
+ 	factories := NewFactoryRegistry()
+ 	auto := Document[pairDoc](metadata.Presentation{Singular: "Документ", Plural: "Документы"}).Configure(func(s *domain.BaseHeaderDocumentService[*pairDoc]) { f.svc = s })
+ 	factories.RegisterDocument(auto)
+ 	catalog := Catalog[pairCat](metadata.Presentation{Singular: "Цель", Plural: "Цели"}).Configure(func(s *domain.CatalogService[*pairCat]) { f.cat = s })
+ 	factories.RegisterCatalog(catalog)
+ 	factories.RegisterAccumulation(f.reg)
++	factories.RegisterAccumulation(f.turnover)
+ 	ResolvePoints(factories)
+ 	factories.ResolveTypedRefs()
+ 	f.meta = factories.typedRegistry
+-	accumulation.Install(f.engine, f.reg)
++	accumulation.Install(f.engine, f.reg, f.turnover)
+ 	catalog.Build(CatalogDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.New()})
+ 	handler := auto.Build(DocumentDeps{BaseHandler: handlers.NewBaseHandler(), PostingEngine: f.engine, Numerator: numerator.New()})
+-	user := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Permissions: []string{"doc:read", "doc:create", "doc:update", "doc:delete", "catalog:pair_cat:read", "document:pair_doc:read"}}
++	user := appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Permissions: []string{"doc:read", "doc:create", "doc:update", "doc:delete", "doc:post", "catalog:pair_cat:read", "document:pair_doc:read"}}
+ 	f.ctx = readaccess.WithService(f.db.Context(user), postgres.NewAuthorizedReadService(factories.typedRegistry, nil))
+ 	_, err := f.db.Pool.Exec(f.ctx, `CREATE TABLE doc_pair(id uuid PRIMARY KEY, number text UNIQUE, date timestamptz, posted bool, posted_version int,
+  basis_type text, basis_id uuid, description text, created_by uuid, updated_by uuid, created_at timestamptz, updated_at timestamptz,
+  deletion_mark bool, version int, attributes jsonb, _txid bigint default 0, _deleted_at timestamptz,ordinary_id uuid,other_type text,other_id uuid,CHECK ((other_type IS NULL)=(other_id IS NULL)),target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));
+  CREATE TABLE doc_pair__lines(document_id uuid REFERENCES doc_pair ON DELETE CASCADE,line_id uuid PRIMARY KEY,line_no integer,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));
+- CREATE TABLE cat_pair(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_txid bigint default 0,_deleted_at timestamptz,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));`+migration.AccumulationDDL(f.reg.Schema()))
++ CREATE TABLE cat_pair(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_txid bigint default 0,_deleted_at timestamptz,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));`+migration.AccumulationDDL(f.reg.Schema())+migration.AccumulationDDL(f.turnover.Schema()))
+ 	require.NoError(t, err)
+ 	_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO auth_users(id,email,password_hash) VALUES ($1,'pair@test','fixture')", user.UserID)
+ 	require.NoError(t, err)
+@@ -129,7 +138,7 @@ func newPairFixture(t *testing.T) *pairFixture {
+ 		c.Set("permissions_set", permissions)
+ 		c.Next()
+ 	})
+-	RegisterDocumentRoutes(f.router.Group("/docs"), handler, "doc", metadata.DocumentCapabilities{List: true, Create: true, Read: true, Update: true})
++	RegisterDocumentRoutes(f.router.Group("/docs"), handler, "doc", metadata.DocumentCapabilities{List: true, Create: true, Read: true, Update: true, Post: true})
+ 	return f
+ }
+ func TestTypedRefRecorderRule(t *testing.T) {
+@@ -181,6 +190,9 @@ func TestTypedRefOverHTTP(t *testing.T) {
+ 	body := `{"description":"original","ordinaryId":"` + f.target.ID.String() + `","number":"P1","date":"2026-10-10T00:00:00Z","id":"` + clientID.String() + `","target":` + string(pair) + `,"lines":[{"target":` + string(pair) + `}]}`
+ 	key := id.New().String()
+ 	call("POST", "/docs", id.New().String(), body, 400)
++	var created int
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM doc_pair").Scan(&created))
++	require.Zero(t, created)
+ 	body = strings.Replace(body, `"id":"`+clientID.String()+`",`, "", 1)
+ 	result := call("POST", "/docs", key, body, 201)
+ 	require.Contains(t, call("GET", "/docs", "", "", 200), "targetDisplay")
+@@ -224,7 +236,7 @@ func TestTypedRefReferences(t *testing.T) {
+ 	doc.Number = "P2"
+ 	require.NoError(t, f.svc.Create(f.ctx, doc))
+ 	finder := postgres.NewRefFinderRepo(f.meta)
+-	hidden := security.WithFieldPolicies(f.ctx, map[string]*security.FieldPolicy{"pair_doc:read": {AllowedFields: []string{"*", "-target", "-lines"}}})
++	hidden := security.WithFieldPolicies(f.ctx, map[string]*security.FieldPolicy{"pair_doc:read": {AllowedFields: []string{"*", "-target"}, TableParts: map[string][]string{"lines": {"*", "-target"}}}})
+ 	invisible, err := finder.FindReferences(hidden, domain.FindReferencesRequest{EntityName: "PairCat", EntityID: f.target.ID})
+ 	require.NoError(t, err)
+ 	require.Empty(t, invisible)
+@@ -238,12 +250,19 @@ func TestTypedRefReferences(t *testing.T) {
+ 	require.NoError(t, err)
+ 	deleter := postgres.NewMarkedObjectsRepo(f.meta, nil)
+ 	items := []domain.MarkedObjectRef{{EntityName: "PairCat", EntityID: f.target.ID}}
++	plan, err := deleter.PlanDeletion(hidden, items)
++	require.NoError(t, err)
++	require.Equal(t, 1, plan.Blocked)
+ 	result, err := deleter.DeleteMarked(hidden, items)
+ 	require.NoError(t, err)
+ 	require.Equal(t, 1, result.Skipped)
+ 	require.Zero(t, result.Errors)
+ 	require.NoError(t, f.svc.SetDeletionMark(f.ctx, doc.ID, true))
+-	result, err = deleter.DeleteMarked(f.ctx, append(items, domain.MarkedObjectRef{EntityName: "PairDoc", EntityID: doc.ID}))
++	items = append(items, domain.MarkedObjectRef{EntityName: "PairDoc", EntityID: doc.ID})
++	plan, err = deleter.PlanDeletion(f.ctx, items)
++	require.NoError(t, err)
++	require.Equal(t, 2, plan.Deletable)
++	result, err = deleter.DeleteMarked(f.ctx, items)
+ 	require.NoError(t, err)
+ 	require.Equal(t, 2, result.Deleted)
+ 	require.Zero(t, result.Errors)
+@@ -350,37 +369,93 @@ func TestTypedRefWriteValidation(t *testing.T) {
+ 				}
+ 				ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+ 				defer cancel()
+-				done := make(chan error, 1)
+-				// Keep the first transaction open until the other backend waits on it.
+-				err = f.db.Tx.RunInTransaction(ctx, func(tx context.Context) error {
+-					if err := one(tx); err != nil {
+-						return err
+-					}
+-					var pid int
+-					if err := f.db.Tx.GetQuerier(tx).QueryRow(tx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+-						return err
++				// A separate transaction holds the second row. The first
++				// contender must already own the first row while waiting for it.
++				start := func(op func(context.Context) error, hold <-chan struct{}) (int, <-chan error) {
++					pid := make(chan int, 1)
++					done := make(chan error, 1)
++					go func() {
++						done <- f.db.Tx.RunInTransaction(ctx, func(tx context.Context) error {
++							var backend int
++							if err := f.db.Tx.GetQuerier(tx).QueryRow(tx, "SELECT pg_backend_pid()").Scan(&backend); err != nil {
++								return err
++							}
++							pid <- backend
++							if err := op(tx); err != nil {
++								return err
++							}
++							if hold != nil {
++								select {
++								case <-hold:
++								case <-ctx.Done():
++									return ctx.Err()
++								}
++							}
++							return nil
++						})
++					}()
++					select {
++					case n := <-pid:
++						return n, done
++					case err := <-done:
++						t.Fatalf("before barrier: %v", err)
++						return 0, nil
+ 					}
+-					go func() { done <- two(ctx) }()
+-					for {
++				}
++				waits := func(waiter, owner int) {
++					require.Eventually(t, func() bool {
+ 						var blocked bool
+-						if err := f.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))", pid).Scan(&blocked); err != nil {
++						err := f.db.Pool.QueryRow(ctx, "SELECT $1::integer=ANY(pg_blocking_pids($2))", owner, waiter).Scan(&blocked)
++						return err == nil && blocked
++					}, 3*time.Second, 10*time.Millisecond, "backend %d must wait for %d", waiter, owner)
++				}
++				var barrier int
++				release := make(chan struct{})
++				if mode != "delete" {
++					lock, beginErr := f.db.Pool.Begin(ctx)
++					require.NoError(t, beginErr)
++					defer lock.Rollback(ctx)
++					table := "cat_pair"
++					if mode == "marked_source" {
++						table = "doc_pair"
++					}
++					require.NoError(t, lock.QueryRow(ctx, "SELECT pg_backend_pid() FROM "+table+" WHERE id=$1 FOR UPDATE", items[1].EntityID).Scan(&barrier))
++					pid, done := start(one, nil)
++					waits(pid, barrier)
++					pid2, done2 := start(two, nil)
++					waits(pid2, pid)
++					require.NoError(t, lock.Commit(ctx))
++					require.NoError(t, <-done)
++					err = <-done2
++				} else {
++					ready := make(chan struct{})
++					pid, done := start(func(ctx context.Context) error {
++						if err := one(ctx); err != nil {
+ 							return err
+ 						}
+-						if blocked {
+-							return nil
+-						}
+-						select {
+-						case early := <-done:
+-							return fmt.Errorf("operation completed before barrier: %v", early)
+-						case <-time.After(5 * time.Millisecond):
+-						}
++						close(ready)
++						return nil
++					}, release)
++					select {
++					case <-ready:
++					case <-ctx.Done():
++						t.Fatal(ctx.Err())
+ 					}
+-				})
+-				require.NoError(t, err)
+-				other := <-done
++					pid2, done2 := start(two, nil)
++					waits(pid2, pid)
++					close(release)
++					require.NoError(t, <-done)
++					err = <-done2
++				}
++				other := err
++				require.NoError(t, ctx.Err())
+ 				if first == "delete" || mode == "delete" {
+ 					require.Error(t, other)
+-					require.NotContains(t, other.Error(), "40P01")
++					want := 400
++					if first == "write" {
++						want = 409
++					}
++					require.Equal(t, want, apperror.GetHTTPStatus(other), other)
+ 				} else {
+ 					require.NoError(t, other)
+ 				}
+@@ -397,6 +472,12 @@ func TestTypedRefWriteValidation(t *testing.T) {
+ 				var dangling int
+ 				require.NoError(t, f.db.Pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT target_id FROM doc_pair UNION ALL SELECT target_id FROM doc_pair__lines) s LEFT JOIN cat_pair c ON c.id=s.target_id WHERE s.target_id IS NOT NULL AND c.id IS NULL`).Scan(&dangling))
+ 				require.Zero(t, dangling)
++				var hasSource, hasFirst, hasSecond bool
++				require.NoError(t, f.db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM doc_pair WHERE id=$1 AND target_id=$2),EXISTS(SELECT FROM cat_pair WHERE id=$2),EXISTS(SELECT FROM cat_pair WHERE id=$3)`, doc.ID, f.target.ID, second).Scan(&hasSource, &hasFirst, &hasSecond))
++				survives := first == "write" && mode != "marked_source"
++				require.Equal(t, survives, hasSource)
++				require.Equal(t, survives, hasFirst)
++				require.Equal(t, mode != "two_targets" || survives, hasSecond)
+ 			})
+ 		}
+ 	}
+@@ -450,10 +531,22 @@ func TestTypedRefReferencesSameTable(t *testing.T) {
+ 		return result
+ 	}
+ 	require.ElementsMatch(t, []id.ID{a.ID, b.ID, c.ID}, find(b.ID))
++	selfDoc := makeDoc("Self")
++	selfDoc.Target = entity.NewTypedRef("PairDoc", selfDoc.ID)
++	require.NoError(t, f.svc.Create(f.ctx, selfDoc))
++	require.NoError(t, f.svc.SetDeletionMark(f.ctx, selfDoc.ID, true))
++	selfOnly := []domain.MarkedObjectRef{{EntityName: "PairDoc", EntityID: selfDoc.ID}}
++	selfRepo := postgres.NewMarkedObjectsRepo(f.meta, nil)
++	selfPlan, err := selfRepo.PlanDeletion(f.ctx, selfOnly)
++	require.NoError(t, err)
++	require.Equal(t, 1, selfPlan.Deletable)
++	selfResult, err := selfRepo.DeleteMarked(f.ctx, selfOnly)
++	require.NoError(t, err)
++	require.Equal(t, 1, selfResult.Deleted)
+ 	b.Target = entity.NewTypedRef("PairDoc", a.ID)
+ 	require.NoError(t, f.svc.Update(f.ctx, b))
+ 	require.Equal(t, []id.ID{b.ID}, find(a.ID))
+-	_, err := f.db.Pool.Exec(f.ctx, "UPDATE doc_pair SET other_type='PairCat',other_id=$1 WHERE id=$2", f.target.ID, b.ID)
++	_, err = f.db.Pool.Exec(f.ctx, "UPDATE doc_pair SET other_type='PairCat',other_id=$1 WHERE id=$2", f.target.ID, b.ID)
+ 	require.NoError(t, err)
+ 	outside, err := finder.FindReferences(f.ctx, domain.FindReferencesRequest{EntityName: "PairCat", EntityID: f.target.ID})
+ 	require.NoError(t, err)
+@@ -471,7 +564,7 @@ func TestTypedRefReferencesSameTable(t *testing.T) {
+ 	visible := get(f.ctx)
+ 	require.Contains(t, visible, a.ID.String())
+ 	require.Contains(t, visible, c.ID.String())
+-	hidden := get(security.WithFieldPolicies(f.ctx, map[string]*security.FieldPolicy{"pair_doc:read": {AllowedFields: []string{"*", "-target", "-lines"}}}))
++	hidden := get(security.WithFieldPolicies(f.ctx, map[string]*security.FieldPolicy{"pair_doc:read": {AllowedFields: []string{"*", "-target"}, TableParts: map[string][]string{"lines": {"*", "-target"}}}}))
+ 	require.NotContains(t, hidden, a.ID.String())
+ 	require.NotContains(t, hidden, c.ID.String())
+ 	_, err = f.db.Pool.Exec(f.ctx, "UPDATE doc_pair SET deletion_mark=true")
+@@ -480,6 +573,14 @@ func TestTypedRefReferencesSameTable(t *testing.T) {
+ 	require.NoError(t, err)
+ 	require.Equal(t, 1, blocked.Skipped)
+ 	require.Zero(t, blocked.Deleted)
++	all := []domain.MarkedObjectRef{{EntityName: "PairDoc", EntityID: a.ID}, {EntityName: "PairDoc", EntityID: b.ID}, {EntityName: "PairDoc", EntityID: c.ID}}
++	deleter := postgres.NewMarkedObjectsRepo(f.meta, nil)
++	plan, err := deleter.PlanDeletion(f.ctx, all)
++	require.NoError(t, err)
++	require.Equal(t, 3, plan.Deletable)
++	deleted, err := deleter.DeleteMarked(f.ctx, all)
++	require.NoError(t, err)
++	require.Equal(t, 3, deleted.Deleted)
+ }
+ 
+ func TestTypedRefRoundTrip(t *testing.T) {
+@@ -499,6 +600,17 @@ func TestTypedRefRoundTrip(t *testing.T) {
+ 		require.Equal(t, d.Other, got.Lines[1].Target)
+ 	}
+ 	check(f.svc.GetByID(f.ctx, d.ID))
++	numbered, err := f.svc.Repo.GetByNumber(f.ctx, d.Number)
++	require.NoError(t, err)
++	require.Equal(t, d.Target, numbered.Target)
++	require.Equal(t, d.Other, numbered.Other)
++	d.Target = entity.TypedRef{}
++	require.NoError(t, f.svc.Update(f.ctx, d))
++	var cleared bool
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT target_id IS NULL AND target_type IS NULL FROM doc_pair WHERE id=$1", d.ID).Scan(&cleared))
++	require.True(t, cleared)
++	d.Target = f.target
++	require.NoError(t, f.svc.Update(f.ctx, d))
+ 	require.NoError(t, f.db.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
+ 		check(f.svc.GetByIDForUpdate(ctx, d.ID))
+ 		return nil
+@@ -547,6 +659,21 @@ func TestTypedRefRecorderRuleStored(t *testing.T) {
+ 		}
+ 		counts(1)
+ 		exec := func(query string) { _, err := f.db.Pool.Exec(f.ctx, query); require.NoError(t, err) }
++		spent := &pairDoc{Document: entity.NewDocument(), Target: f.target, register: f.reg, move: f.target, expense: true}
++		spent.Number = "Spent"
++		require.NoError(t, f.svc.PostAndSave(f.ctx, spent))
++		refusal := f.svc.SetDeletionMark(f.ctx, d.ID, true)
++		app, ok := apperror.AsAppError(refusal)
++		require.True(t, ok, "%v", refusal)
++		require.Equal(t, "INSUFFICIENT_BALANCE", app.Code)
++		var n int
++		require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_pair_movements").Scan(&n))
++		require.Equal(t, 2, n)
++		require.NoError(t, f.svc.Unpost(f.ctx, spent.ID))
++		spent, err := f.svc.GetByID(f.ctx, spent.ID)
++		require.NoError(t, err)
++		spent.Target = entity.TypedRef{}
++		require.NoError(t, f.svc.Update(f.ctx, spent))
+ 		exec("ALTER TABLE doc_pair ADD CONSTRAINT block_mark CHECK (NOT deletion_mark)")
+ 		require.Error(t, f.svc.SetDeletionMark(f.ctx, d.ID, true))
+ 		counts(1)
+@@ -573,3 +700,267 @@ func TestTypedRefRecorderRuleStored(t *testing.T) {
+ 		counts(0)
+ 	})
+ }
++
++func (d *pairDoc) GetLines() []pairLine      { return d.Lines }
++func (d *pairDoc) SetLines(lines []pairLine) { d.Lines = lines }
++
++type pairRepo struct {
++	*document_repo.BaseDocumentRepo[*pairDoc]
++	parts *document_repo.PartStore[*pairDoc]
++}
++
++func (r pairRepo) GetLines(ctx context.Context, key id.ID) ([]pairLine, error) {
++	d := &pairDoc{}
++	d.ID = key
++	err := r.parts.LoadParts(ctx, d)
++	return d.Lines, err
++}
++func (r pairRepo) SaveLines(ctx context.Context, key id.ID, lines []pairLine) error {
++	d := &pairDoc{Lines: lines}
++	d.ID = key
++	return r.parts.SaveParts(ctx, d)
++}
++
++type manualPairService interface {
++	Create(context.Context, *pairDoc) error
++	GetByID(context.Context, id.ID) (*pairDoc, error)
++	PostAndSave(context.Context, *pairDoc) error
++	UpdateAndRepost(context.Context, *pairDoc) error
++	Unpost(context.Context, id.ID) error
++	SetDeletionMark(context.Context, id.ID, bool) error
++}
++
++func (f *pairFixture) manual(header bool) manualPairService {
++	d := pairDoc{}.EntityDefinition()
++	repo := pairRepo{document_repo.NewDocumentRepoForDefinition(d, postgres.ExtractDBColumns[pairDoc](), func() *pairDoc { return &pairDoc{} }), document_repo.NewPartStore[*pairDoc](d)}
++	if header {
++		return sdk.NewBaseHeaderDocumentService(sdk.BaseHeaderDocumentServiceConfig[*pairDoc]{Definition: &d, Repo: repo, Parts: repo.parts, PostingEngine: f.engine, Numerator: numerator.New()})
++	}
++	return sdk.NewBaseDocumentService(sdk.BaseDocumentServiceConfig[*pairDoc, pairLine]{Definition: &d, Repo: repo, PostingEngine: f.engine, Numerator: numerator.New()})
++}
++func TestTypedRefManualServices(t *testing.T) {
++	for _, header := range []bool{false, true} {
++		t.Run(fmt.Sprintf("header=%t", header), func(t *testing.T) {
++			f := newPairFixture(t)
++			svc := f.manual(header)
++			def := pairCat{}.EntityDefinition()
++			repo := catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[pairCat](), func() *pairCat { return &pairCat{} })
++			cat := sdk.NewCatalogService(sdk.CatalogServiceConfig[*pairCat]{Definition: &def, Repo: repo, Numerator: numerator.New()})
++			missing := entity.NewTypedRef("PairCat", id.New())
++			target, err := cat.GetByID(f.ctx, f.target.ID)
++			require.NoError(t, err)
++			target.Target = missing
++			require.ErrorContains(t, cat.Update(f.ctx, target), "Объект не найден")
++			d := &pairDoc{Document: entity.NewDocument(), Target: f.target, Lines: []pairLine{{Target: missing}}, register: f.reg, move: f.target}
++			d.Number = "Manual"
++			require.ErrorContains(t, svc.Create(f.ctx, d), "Объект не найден")
++			b := entity.NewTypedRef("PairCat", id.New())
++			_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO cat_pair(id,name,code) VALUES ($1,'B','B')", b.ID)
++			require.NoError(t, err)
++			d.Lines[0].Target = b
++			require.NoError(t, svc.PostAndSave(f.ctx, d))
++			require.Equal(t, 409, apperror.GetHTTPStatus(cat.Delete(f.ctx, f.target.ID)))
++			check := func(want entity.TypedRef, version int) {
++				t.Helper()
++				var n int
++				require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_pair_movements WHERE recorder_id=$1", d.ID).Scan(&n))
++				if version == 0 {
++					require.Zero(t, n)
++				} else {
++					require.Equal(t, 1, n)
++					require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_pair_movements WHERE recorder_id=$1 AND recorder_type='PairDoc' AND recorder_version=$2 AND target_type=$3 AND target_id=$4 AND units=1", d.ID, version, want.Type, want.ID).Scan(&n))
++					require.Equal(t, 1, n)
++				}
++				for _, ref := range []entity.TypedRef{f.target, b} {
++					var units int
++					require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*),coalesce(sum(units),0) FROM reg_pair_balances WHERE target_type=$1 AND target_id=$2", ref.Type, ref.ID).Scan(&n, &units))
++					require.Equal(t, n, units)
++					if ref == want {
++						require.Equal(t, 1, n)
++					} else {
++						require.Zero(t, n)
++					}
++				}
++			}
++			check(f.target, 1)
++			for i, ref := range []entity.TypedRef{b, f.target, missing} {
++				saved, err := svc.GetByID(f.ctx, d.ID)
++				require.NoError(t, err)
++				saved.Posted = false
++				saved.PostedVersion = 0
++				saved.register = f.reg
++				saved.move = ref
++				err = svc.UpdateAndRepost(f.ctx, saved)
++				if i == 2 {
++					require.ErrorContains(t, err, "pair_register.target")
++					check(f.target, 3)
++				} else {
++					require.NoError(t, err)
++					check(ref, i+2)
++				}
++			}
++			require.NoError(t, svc.Unpost(f.ctx, d.ID))
++			check(entity.TypedRef{}, 0)
++		})
++	}
++}
++func TestTypedRefInvalidMovementHTTP(t *testing.T) {
++	f := newPairFixture(t)
++	d := &pairDoc{Document: entity.NewDocument()}
++	d.Number = "Invalid"
++	require.NoError(t, f.svc.Create(f.ctx, d))
++	var ref entity.TypedRef
++	f.engine.OnBeforePost(func(_ context.Context, doc posting.Postable) error {
++		m := doc.(*pairDoc)
++		m.register = f.reg
++		m.invalid = true
++		m.move = ref
++		return nil
++	})
++	for _, ref = range []entity.TypedRef{{}, entity.NewTypedRef("Forbidden", id.New())} {
++		req := httptest.NewRequestWithContext(f.ctx, "POST", "/docs/"+d.ID.String()+"/post", nil)
++		req.Header.Set("Idempotency-Key", id.New().String())
++		w := httptest.NewRecorder()
++		f.router.ServeHTTP(w, req)
++		require.Equal(t, 400, w.Code, w.Body.String())
++		require.Contains(t, w.Body.String(), "pair_register.target")
++	}
++}
++
++type pairVisitor func(*pairDoc, *pairEntry)
++
++func (pairVisitor) Name() string { return "change_pair" }
++func (v pairVisitor) CollectMovements(_ context.Context, doc posting.Postable, set *posting.MovementSet) error {
++	rows, ok := set.Movements("pair_register")
++	if ok {
++		v(doc.(*pairDoc), &rows.([]pairEntry)[0])
++	}
++	return nil
++}
++func TestTypedRefFinalMovements(t *testing.T) {
++	f := newPairFixture(t)
++	d := &pairDoc{Document: entity.NewDocument(), register: f.turnover, Target: f.target, move: entity.NewTypedRef("PairCat", id.New())}
++	d.Number = "Turnover"
++	require.ErrorContains(t, f.svc.PostAndSave(f.ctx, d), "pair_turn.target")
++	var count int
++	require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_pair_turn_movements").Scan(&count))
++	require.Zero(t, count)
++	other := entity.NewTypedRef("PairCat", id.New())
++	_, err := f.db.Pool.Exec(f.ctx, "INSERT INTO cat_pair(id,name,code) VALUES ($1,'B','B')", other.ID)
++	require.NoError(t, err)
++	receipt := &pairDoc{Document: entity.NewDocument(), Target: f.target, register: f.reg, move: f.target}
++	receipt.Number = "Start"
++	require.NoError(t, f.svc.PostAndSave(f.ctx, receipt))
++	var mutate pairVisitor
++	f.engine.AddVisitor(pairVisitor(func(doc *pairDoc, m *pairEntry) { mutate(doc, m) }))
++	for name, change := range map[string]pairVisitor{
++		"id":        func(_ *pairDoc, m *pairEntry) { m.RecorderID = id.New() },
++		"type":      func(_ *pairDoc, m *pairEntry) { m.RecorderType = "Other" },
++		"version":   func(_ *pairDoc, m *pairEntry) { m.RecorderVersion = 99 },
++		"dimension": func(_ *pairDoc, m *pairEntry) { m.Target = other },
++		"resource":  func(_ *pairDoc, m *pairEntry) { m.Units = 2 },
++		"both": func(doc *pairDoc, m *pairEntry) {
++			doc.Target = entity.NewTypedRef("PairCat", id.New())
++			m.Target = doc.Target
++		},
++	} {
++		t.Run(name, func(t *testing.T) {
++			mutate = change
++			expense := &pairDoc{Document: entity.NewDocument(), Target: f.target, Lines: []pairLine{{Target: other}}, register: f.reg, move: f.target, expense: true}
++			expense.Number = "Attempt"
++			require.ErrorContains(t, f.svc.PostAndSave(f.ctx, expense), "planned movements changed")
++			var rows, units, docs int
++			require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT (SELECT count(*) FROM reg_pair_movements),(SELECT units FROM reg_pair_balances WHERE target_id=$1),(SELECT count(*) FROM doc_pair)", f.target.ID).Scan(&rows, &units, &docs))
++			require.Equal(t, []int{1, 1, 1}, []int{rows, units, docs})
++		})
++	}
++}
++
++type orderA struct{ entity.Catalog }
++type orderB struct{ entity.Catalog }
++type orderSource struct {
++	entity.Catalog
++	First  entity.TypedRef `json:"first" db:"first" meta:"refs:order_a"`
++	Second entity.TypedRef `json:"second" db:"second" meta:"refs:order_b"`
++}
++
++func (orderA) EntityDefinition() entity.Definition {
++	return entity.Definition{Kind: entity.CatalogKind, Key: "order_a", Name: "OrderA", Table: "cat_order_a", Route: "order-a"}
++}
++func (orderB) EntityDefinition() entity.Definition {
++	return entity.Definition{Kind: entity.CatalogKind, Key: "order_b", Name: "OrderB", Table: "cat_order_b", Route: "order-b"}
++}
++func (orderSource) EntityDefinition() entity.Definition {
++	return entity.Definition{Kind: entity.CatalogKind, Key: "order_source", Name: "OrderSource", Table: "cat_order_source", Route: "order-source"}
++}
++
++func TestTypedRefExtensionOrder(t *testing.T) {
++	factories := NewFactoryRegistry()
++	factories.RegisterCatalog(Catalog[orderA](metadata.Presentation{}))
++	factories.RegisterCatalog(Catalog[orderB](metadata.Presentation{}))
++	factories.RegisterCatalog(Catalog[orderSource](metadata.Presentation{}))
++	factories.RegisterExtension(Extend[orderA, struct {
++		LinkID *id.ID `json:"linkId" db:"link_id" meta:"ref:order_b"`
++	}]("shop", "Shop"))
++	ResolvePoints(factories)
++	factories.ResolveTypedRefs()
++	httpReg := metadata.NewRegistry()
++	registerCatalogRoutes(gin.New().Group("/api"), RouterConfig{Numerator: numerator.New()}, factories, httpReg, nil, nil)
++	db := testsupport.NewSecurityTenants(t)[0]
++	ctx, cancel := context.WithTimeout(db.Context(appctx.UserContext{IsAdmin: true}), 10*time.Second)
++	defer cancel()
++	a, b := id.New(), id.New()
++	_, err := db.Pool.Exec(ctx, `CREATE TABLE cat_order_a(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT true,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_txid bigint default 0,_deleted_at timestamptz);
++ CREATE TABLE cat_order_b(LIKE cat_order_a INCLUDING ALL);
++ CREATE TABLE cat_order_a__shop(id uuid PRIMARY KEY,link_id uuid);
++ CREATE TABLE cat_order_source(LIKE cat_order_a INCLUDING ALL,first_type text,first_id uuid,second_type text,second_id uuid);`)
++	require.NoError(t, err)
++	for table, key := range map[string]id.ID{"cat_order_a": a, "cat_order_b": b} {
++		_, err = db.Pool.Exec(ctx, "INSERT INTO "+table+"(id,name,code) VALUES($1,'X','X')", key)
++		require.NoError(t, err)
++	}
++	// The extension A -> B requires both registries to lock B before A.
++	lock, err := db.Pool.Begin(ctx)
++	require.NoError(t, err)
++	defer lock.Rollback(ctx)
++	var blocker int
++	require.NoError(t, lock.QueryRow(ctx, "SELECT pg_backend_pid() FROM cat_order_a FOR UPDATE").Scan(&blocker))
++	src := &orderSource{First: entity.NewTypedRef("OrderA", a), Second: entity.NewTypedRef("OrderB", b)}
++	src.ID = id.New()
++	done := make(chan error, 1)
++	go func() {
++		done <- db.Tx.RunInTransaction(ctx, func(tx context.Context) error {
++			if err := postgres.NewTypedGuard(factories.typedRegistry, "OrderSource").CheckWrite(tx, src, false); err != nil {
++				return err
++			}
++			_, err := db.Tx.GetQuerier(tx).Exec(tx, "INSERT INTO cat_order_source(id,name,code,deletion_mark,first_type,first_id,second_type,second_id) VALUES($1,'Source','S',false,'OrderA',$2,'OrderB',$3)", src.ID, a, b)
++			return err
++		})
++	}()
++	waiting := func(owner int) int {
++		var pid int
++		require.Eventually(t, func() bool {
++			return db.Pool.QueryRow(ctx, "SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))", owner).Scan(&pid) == nil
++		}, 3*time.Second, 10*time.Millisecond)
++		return pid
++	}
++	writer := waiting(blocker)
++	removed := make(chan error, 1)
++	var result domain.DeleteMarkedResult
++	go func() {
++		var err error
++		result, err = postgres.NewMarkedObjectsRepo(httpReg, nil).DeleteMarked(ctx, []domain.MarkedObjectRef{{EntityName: "OrderA", EntityID: a}, {EntityName: "OrderB", EntityID: b}})
++		removed <- err
++	}()
++	waiting(writer)
++	require.NoError(t, lock.Commit(ctx))
++	require.NoError(t, <-done)
++	require.NoError(t, <-removed)
++	require.Equal(t, 2, result.Skipped)
++	require.Zero(t, result.Deleted)
++	require.Zero(t, result.Errors)
++	def := orderB{}.EntityDefinition()
++	cat := sdk.NewCatalogService(sdk.CatalogServiceConfig[*orderB]{Definition: &def, Repo: catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[orderB](), func() *orderB { return &orderB{} })})
++	delErr := cat.Delete(ctx, b)
++	require.Equal(t, 409, apperror.GetHTTPStatus(delErr), "%v", delErr)
++}
+diff --git a/internal/infrastructure/http/v1/typed_ref_test.go b/internal/infrastructure/http/v1/typed_ref_test.go
+index 51aa153f..026c0aaf 100644
+--- a/internal/infrastructure/http/v1/typed_ref_test.go
++++ b/internal/infrastructure/http/v1/typed_ref_test.go
+@@ -1,6 +1,8 @@
+ package v1
+ 
+ import (
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"reflect"
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/require"
+@@ -20,3 +22,19 @@ func TestTypedRefDeclaration(t *testing.T) {
+ 	require.Panics(t, func() { ExtendPart[autoReceipt, autoReceiptItem, extra]("addon", "goods") })
+ 	require.Panics(t, func() { AddPart[autoReceipt, line]("addon", "pairs", "Pairs") })
+ }
++
++func TestTypedRefEmbeddedHeader(t *testing.T) {
++	type Embedded struct {
++		Target entity.TypedRef `db:"target" json:"target" meta:"refs:pair_cat"`
++	}
++	type model struct {
++		entity.Catalog
++		Embedded
++	}
++	fields := newAutoFields()
++	require.NoError(t, fields.addColumns(reflect.TypeFor[model](), false, nil))
++	require.Equal(t, "Target", fields.names["target"])
++	require.PanicsWithValue(t, "v1.model: missing typed reference registration", func() {
++		domain.NewCatalogService(domain.CatalogServiceConfig[*model]{Definition: &extensionPartDefinition})
++	})
++}
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/typed_ref_integration_test.go b/internal/infrastructure/storage/postgres/catalog_repo/typed_ref_integration_test.go
+index 0e562ddf..0f22fd28 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/typed_ref_integration_test.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/typed_ref_integration_test.go
+@@ -3,6 +3,7 @@
+ package catalog_repo_test
+ 
+ import (
++	"github.com/jackc/pgx/v5/pgconn"
+ 	"testing"
+ 
+ 	"github.com/stretchr/testify/require"
+@@ -62,7 +63,15 @@ func TestTypedRefRoundTrip(t *testing.T) {
+ 		require.Equal(t, 400, apperror.GetHTTPStatus(err))
+ 	}
+ 	_, err = tenant.Pool.Exec(ctx, `UPDATE cat_pairs SET a_type='Bad' WHERE id=$1`, empty.ID)
+-	require.Error(t, err)
++	var violation *pgconn.PgError
++	require.ErrorAs(t, err, &violation)
++	require.Equal(t, "23514", violation.Code)
++	_, err = tenant.Pool.Exec(ctx, "ALTER TABLE cat_pairs DROP CONSTRAINT "+violation.ConstraintName)
++	require.NoError(t, err)
++	_, err = tenant.Pool.Exec(ctx, "UPDATE cat_pairs SET a_type='Broken' WHERE id=$1", empty.ID)
++	require.NoError(t, err)
++	_, err = repo.GetByID(ctx, empty.ID)
++	require.ErrorContains(t, err, "cat_pairs.a")
+ }
+ 
+ func TestTypedRefWriteValidation(t *testing.T) {
+diff --git a/internal/infrastructure/storage/postgres/register_repo/accumulation_control_integration_test.go b/internal/infrastructure/storage/postgres/register_repo/accumulation_control_integration_test.go
+index b6fbe938..7905b263 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/accumulation_control_integration_test.go
++++ b/internal/infrastructure/storage/postgres/register_repo/accumulation_control_integration_test.go
+@@ -114,7 +114,7 @@ func (f *controlFixture) document(lines ...stockLine) *stockDocument {
+ 
+ func (f *controlFixture) post(doc *stockDocument) error {
+ 	return f.tenant.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
+-		return f.engine.Post(ctx, doc, func(context.Context) error { return nil })
++		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil })
+ 	})
+ }
+ 
+diff --git a/internal/infrastructure/storage/postgres/register_repo/accumulation_integration_test.go b/internal/infrastructure/storage/postgres/register_repo/accumulation_integration_test.go
+index c53d5a21..d7d8377f 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/accumulation_integration_test.go
++++ b/internal/infrastructure/storage/postgres/register_repo/accumulation_integration_test.go
+@@ -98,7 +98,7 @@ func (f *accumulationFixture) document(date time.Time, lines ...salesLine) *sale
+ func (f *accumulationFixture) post(t *testing.T, doc *salesDocument) {
+ 	t.Helper()
+ 	require.NoError(t, f.tenant.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
+-		return f.engine.Post(ctx, doc, func(context.Context) error { return nil })
++		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil })
+ 	}))
+ }
+ 
+diff --git a/internal/infrastructure/storage/postgres/register_repo/information_integration_test.go b/internal/infrastructure/storage/postgres/register_repo/information_integration_test.go
+index 79bb03e6..ece1a332 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/information_integration_test.go
++++ b/internal/infrastructure/storage/postgres/register_repo/information_integration_test.go
+@@ -98,7 +98,7 @@ func (f *informationFixture) check(t *testing.T) error {
+ 
+ func (f *informationFixture) post(doc *priceDocument) error {
+ 	return f.tenant.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
+-		return f.engine.Post(ctx, doc, func(context.Context) error { return nil })
++		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil })
+ 	})
+ }
+ 
+diff --git a/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go b/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go
+index 750640a2..0a55f265 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go
++++ b/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go
+@@ -3,6 +3,7 @@
+ package register_repo_test
+ 
+ import (
++	"strings"
+ 	"testing"
+ 	"time"
+ 
+@@ -48,13 +49,31 @@ func TestTypedRefDimension(t *testing.T) {
+ 		rows = append(rows, &pairMovement{MovementBase: entity.NewMovementBase(recorder, "Owner", 1, now, entity.RecordTypeReceipt), Target: ref, Units: types.Quantity(i + 1), Weight: 1})
+ 	}
+ 	require.NoError(t, store.CreateMovements(ctx, schema, rows))
++	assertRows := func(got []pairMovement, indices ...int) {
++		t.Helper()
++		var want, actual []pairMovement
++		for _, i := range indices {
++			want = append(want, pairMovement{Target: refs[i], Units: types.Quantity(i + 1), Weight: 1})
++		}
++		for _, r := range got {
++			r.MovementBase = entity.MovementBase{}
++			actual = append(actual, r)
++		}
++		require.ElementsMatch(t, want, actual)
++	}
+ 	for _, tt := range []struct {
+ 		give accumulation.Filter
+ 		want int
+ 	}{{accumulation.Filter{"target": refs[0]}, 1}, {accumulation.Filter{"target": refs[:2]}, 2}, {accumulation.Filter{"target_type": "A"}, 2}} {
+ 		got, err := reg.Balances(ctx, tt.give)
+ 		require.NoError(t, err)
+-		require.Len(t, got, tt.want)
++		if _, byType := tt.give["target_type"]; byType {
++			assertRows(got, 0, 2)
++		} else if tt.want == 1 {
++			assertRows(got, 0)
++		} else {
++			assertRows(got, 0, 1)
++		}
+ 		if _, ok := tt.give["target"]; ok {
+ 			for _, row := range got {
+ 				require.Contains(t, refs[:tt.want], row.Target)
+@@ -63,18 +82,18 @@ func TestTypedRefDimension(t *testing.T) {
+ 	}
+ 	got, err := reg.Movements(ctx, recorder)
+ 	require.NoError(t, err)
+-	require.Len(t, got, 4)
++	assertRows(got, 0, 1, 2, 3)
+ 	got, err = reg.BalancesAt(ctx, now.Add(time.Hour), nil)
+ 	require.NoError(t, err)
+-	require.Len(t, got, 4)
++	assertRows(got, 0, 1, 2, 3)
+ 	got, err = reg.Turnovers(ctx, now.Add(-time.Hour), now.Add(time.Hour), nil)
+ 	require.NoError(t, err)
+-	require.Len(t, got, 4)
++	assertRows(got, 0, 1, 2, 3)
+ 	require.NoError(t, store.SelectRecorderTotals(ctx, schema, recorder, &got))
+-	require.Len(t, got, 4)
++	assertRows(got, 0, 1, 2, 3)
+ 	require.NoError(t, store.SelectBalancesOf(ctx, schema, [][]any{{refs[0]}}, &got))
+ 	require.Len(t, got, 1)
+-	require.Equal(t, refs[0], got[0].Target)
++	assertRows(got, 0)
+ 	t.Run("TestZeroBalancesAreRemoved", func(t *testing.T) {
+ 		count := func(want int) {
+ 			var n int
+@@ -115,15 +134,22 @@ func TestTypedRefDimension(t *testing.T) {
+ 		require.NoError(t, store.DeleteMovements(ctx, schema, recorder, 2))
+ 		count(0)
+ 	})
+-	_, err = tenant.Pool.Exec(ctx, `DROP TRIGGER trg_reg_pairs_balances_insert ON reg_pairs_movements;
++	for _, tc := range []struct{ damage, want string }{
++		{`DROP TRIGGER trg_reg_pairs_balances_insert ON reg_pairs_movements;
+  CREATE TRIGGER trg_reg_pairs_balances_insert AFTER INSERT ON reg_pairs_movements REFERENCING NEW TABLE AS new_rows
+- FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_pairs_balances','target_type,target_id','units,weight')`)
+-	require.NoError(t, err)
+-	require.ErrorContains(t, check(), "drop_zero")
+-	_, err = tenant.Pool.Exec(ctx, "ALTER TABLE reg_pairs_balances ALTER COLUMN target_type TYPE integer USING 1")
+-	require.NoError(t, err)
+-	require.ErrorContains(t, check(), "target_type")
+-	_, err = tenant.Pool.Exec(ctx, "ALTER TABLE reg_pairs_movements DROP COLUMN target_id")
+-	require.NoError(t, err)
+-	require.ErrorContains(t, check(), "target_id")
++ FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_pairs_balances','target_type,target_id','units,weight')`, "no AFTER INSERT statement trigger"},
++		{"ALTER TABLE reg_pairs_balances ALTER COLUMN target_type TYPE integer USING 1", "reg_pairs_balances.target_type is integer, not text"},
++		{"ALTER TABLE reg_pairs_movements DROP COLUMN target_id", "reg_pairs_movements has no column target_id"},
++	} {
++		require.NoError(t, check())
++		_, err = tenant.Pool.Exec(ctx, tc.damage)
++		require.NoError(t, err)
++		err = check()
++		require.Error(t, err)
++		diagnosis, _, _ := strings.Cut(err.Error(), "expected:")
++		require.Contains(t, diagnosis, tc.want)
++		_, err = tenant.Pool.Exec(ctx, "DROP TABLE reg_pairs_movements, reg_pairs_balances;"+migration.AccumulationDDL(schema))
++		require.NoError(t, err)
++		require.NoError(t, check())
++	}
+ }
+diff --git a/internal/metadata/inspector.go b/internal/metadata/inspector.go
+index 47d2d6eb..9229763f 100644
+--- a/internal/metadata/inspector.go
++++ b/internal/metadata/inspector.go
+@@ -44,6 +44,7 @@ func Inspect(entity any, name string, entityType EntityType) EntityDef {
+ 		PreviewFields: make([]PreviewFieldDef, 0),
+ 	}
+ 
++	validateTypedColumns(t, name)
+ 	inspectStruct(t, &def, true) // topLevel=true for preview field collection
+ 
+ 	return def
+@@ -66,7 +67,9 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
+ 			if field.Type == typedRefType {
+ 				panic(def.Name + "." + field.Name + ": embedded TypedRef")
+ 			}
+-			inspectStruct(field.Type, def, topLevel)
++			if field.Type.Kind() == reflect.Struct {
++				inspectStruct(field.Type, def, topLevel)
++			}
+ 			continue
+ 		}
+ 
+@@ -154,6 +157,7 @@ func InspectTablePart(name, table, label string, line reflect.Type) TablePartDef
+ }
+ 
+ func inspectColumns(t reflect.Type, owner string) []FieldDef {
++	validateTypedColumns(t, owner)
+ 	cols := make([]FieldDef, 0, t.NumField())
+ 	for field := range t.Fields() {
+ 		if !field.IsExported() {
+@@ -513,3 +517,36 @@ func toSnakeCase(s string) string {
+ 	}
+ 	return string(result)
+ }
++
++// Include physical columns hidden from JSON. A reference reached through an
++// unsupported embedding must never be persisted outside the inspected model.
++func validateTypedColumns(t reflect.Type, owner string) {
++	columns := map[string]bool{}
++	var refs []reflect.StructField
++	for _, f := range reflect.VisibleFields(t) {
++		if f.Anonymous {
++			continue
++		}
++		col, _, _ := strings.Cut(f.Tag.Get("db"), ",")
++		columns[col] = true
++		if f.Type != typedRefType || (!f.IsExported() && col == "") {
++			continue
++		}
++
++		refs = append(refs, f)
++	}
++	for _, ref := range refs {
++		current := t
++		for _, i := range ref.Index[:len(ref.Index)-1] {
++			parent := current.Field(i)
++			if !parent.IsExported() || parent.Type.Kind() != reflect.Struct {
++				panic(owner + "." + ref.Name + ": unsupported embedding " + parent.Name)
++			}
++			current = parent.Type
++		}
++		col := dbColumnName(ref)
++		if !ref.IsExported() || columns[col+"_type"] || columns[col+"_id"] {
++			panic(owner + "." + ref.Name + ": invalid or duplicate typed reference column")
++		}
++	}
++}
+diff --git a/internal/metadata/typed_ref_test.go b/internal/metadata/typed_ref_test.go
+index 0210cf17..7abc4e64 100644
+--- a/internal/metadata/typed_ref_test.go
++++ b/internal/metadata/typed_ref_test.go
+@@ -11,6 +11,9 @@ func TestTypedRefDeclaration(t *testing.T) {
+ 	type Embedded struct {
+ 		Target entity.TypedRef `json:"target" db:"target" meta:"refs:a|b"`
+ 	}
++	type hidden struct {
++		Target entity.TypedRef `json:"target" db:"target" meta:"refs:a|b"`
++	}
+ 	type line struct{ Embedded }
+ 	type model struct {
+ 		Embedded
+@@ -25,16 +28,26 @@ func TestTypedRefDeclaration(t *testing.T) {
+ 			t.Fatal(f)
+ 		}
+ 	}
+-	for _, give := range []any{struct{ entity.TypedRef }{}, struct {
+-		Target entity.TypedRef `db:"target"`
+-	}{}, struct {
+-		Target entity.TypedRef `json:"target" db:"target" meta:"refs:missing"`
+-	}{}, struct {
+-		Target entity.TypedRef `json:"target" db:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" meta:"refs:a"`
+-	}{}, struct {
+-		Embedded
+-		Other string `db:"target_type"`
+-	}{}} {
++	for _, give := range []any{struct{ entity.TypedRef }{},
++		struct {
++			Lines []struct{ hidden } `json:"lines"`
++		}{},
++		struct {
++			Lines []struct{ *Embedded } `json:"lines"`
++		}{},
++		struct {
++			Embedded
++			Hidden string `db:"target_type" json:"-"`
++		}{}, struct {
++			Target entity.TypedRef `db:"target"`
++		}{}, struct {
++			Target entity.TypedRef `json:"target" db:"target" meta:"refs:missing"`
++		}{}, struct {
++			Target entity.TypedRef `json:"target" db:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" meta:"refs:a"`
++		}{}, struct {
++			Embedded
++			Other string `db:"target_type"`
++		}{}} {
+ 		func() {
+ 			defer func() {
+ 				if recover() == nil {
+diff --git a/pkg/sdk/registry/ownership_test.go b/pkg/sdk/registry/ownership_test.go
+index 05f476a4..8b5fe979 100644
+--- a/pkg/sdk/registry/ownership_test.go
++++ b/pkg/sdk/registry/ownership_test.go
+@@ -30,7 +30,7 @@ func (ownedPartModel) EntityDefinition() entity.Definition {
+ type ownedBase struct{ configuration.Configuration }
+ 
+ func (ownedBase) Name() string       { return "owned_base" }
+-func (ownedBase) APIVersion() string { return "5.6.0" }
++func (ownedBase) APIVersion() string { return "6.0.0" }
+ func (ownedBase) Version() string    { return "1.0.0" }
+ func (ownedBase) Register(reg *registry.Registry) {
+ 	reg.RegisterCatalog(registry.Catalog[ownedPartMake](metadata.Presentation{Singular: "Марка"}))
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index 846f4a9a..a8a6b075 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "5.11.0"
++const APIVersion = "6.0.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index f4a0eab9..d26d2ae5 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -4,28 +4,18 @@ import "testing"
+ 
+ func TestCompatible(t *testing.T) {
+ 	t.Parallel()
+-	if APIVersion != "5.11.0" {
+-		t.Fatalf("APIVersion = %q, want 5.11.0", APIVersion)
++	if APIVersion != "6.0.0" {
++		t.Fatalf("APIVersion = %q, want 6.0.0", APIVersion)
+ 	}
+ 	tests := []struct {
+ 		give string
+ 		want bool
+ 	}{
+-		{"5.0.0", true},
+-		{"5.1.0", true},
+-		{"v5.1.7", true},
+-		{"4.2.0", false},
+-		{"5.2.0", true},
+-		{"5.3.0", true},
+-		{"5.4.0", true},
+-		{"5.5.0", true},
+-		{"5.6.0", true},
+-		{"5.7.0", true},
+-		{"5.8.0", true},
+-		{"5.9.0", true},
+-		{"5.10.0", true},
+-		{"5.11.0", true}, {"5.12.0", false},
+-		{"6.0.0", false},
++		{"6.0.0", true},
++		{"v6.0.3", true},
++		{"6.1.0", false},
++		{"5.11.0", false},
++		{"7.0.0", false},
+ 		{"5.0", false},
+ 		{"five", false},
+ 	}

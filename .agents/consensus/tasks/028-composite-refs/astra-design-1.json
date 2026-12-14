@@ -1,0 +1,177 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "Две колонки, каноническое имя сущности и закрытый список допустимых типов подходят для 027. Ближайшие аналоги — [Dynamic Link в ERPNext](https://docs.frappe.io/erpnext/dynamic-link-fields) и [Many2oneReference в Odoo](https://www.odoo.com/documentation/13.0/developer/reference/addons/orm.html). До реализации нужно закрыть целостность движений, поиск однотипных ссылок, физическую схему регистра и противоречия HTTP-контракта. Интеграционные фикстуры реализуемы на платформе. Проверка статическая, тесты не запускал, отчёта Sol и coverage для этого черновика ещё нет.",
+  "objections": [
+    {
+      "id": "N1",
+      "severity": "blocker",
+      "category": "correctness",
+      "topic": "Существование цели движения и собственный регистратор",
+      "objection": "Пункт 6 проверяет только заполненность и допустимость типа. Движение может ссылаться на отсутствующий документ, даже если такого реквизита нет в модели регистратора. Применить п. 5 буквально тоже нельзя. При первом PostAndSave накладная создаёт долг по самой себе до INSERT своей шапки.",
+      "proposal": "Проверять и блокировать цели всех новых движений в транзакции проведения, включая оборотные регистры. Для точного совпадения пары с текущим регистратором разрешить отложенную проверку после updateDoc до фиксации. Добавить тесты первого проведения, отсутствующей сторонней цели, ошибки сохранения шапки и полного отката.",
+      "evidence": ".agents/consensus/tasks/028-composite-refs/spec.md:57-69,175. internal/domain/posting/engine.go:294-354. internal/domain/header_document_service.go:495-515. internal/domain/document_service.go:562-589. internal/domain/registers/accumulation/control.go:73-76."
+    },
+    {
+      "id": "N2",
+      "severity": "blocker",
+      "category": "correctness",
+      "topic": "Удаление цели того же типа, что источник",
+      "objection": "buildRefSpecs пропускает собственную таблицу, кроме parent, и все её части. Если два документа одного типа ссылаются друг на друга или один на другой, замена имён колонок в существующих ветках оставит ссылку за пределами графа удаления. FK её не подстрахует.",
+      "proposal": "Включать именованные TypedRef собственной таблицы и её частей по AllowedRefTypes. Проверить A→B одного типа отдельно для шапки и строки, A→A, взаимную ссылку, удаление только B и совместное удаление. Обычные FK оставить с прежней семантикой.",
+      "evidence": "internal/infrastructure/storage/postgres/ref_finder_repo.go:320-350. internal/infrastructure/storage/postgres/ref_deleter_repo.go:148-166,400-412. .agents/consensus/tasks/028-composite-refs/spec.md:180."
+    },
+    {
+      "id": "N3",
+      "severity": "blocker",
+      "category": "architecture",
+      "topic": "Схемы регистров не доходят до поиска и удаления",
+      "objection": "Декларативные регистры накопления хранятся отдельно от HTTP-регистраций регистров. В поиск и удаление передаются только регистры сведений. RelatedDocRepo создаёт ещё один finder без регистров. Для движения владелец определяется динамической парой recorder_type и recorder_id, тогда как текущий referenceSource предполагает одну известную таблицу владельца.",
+      "proposal": "Передавать описание составных измерений из собранного FactoryRegistry всем трём потребителям. Учитывать пару регистратора в поиске, подсчётах, графе и связанных документах. Неизвестный или отсутствующий регистратор считать блокирующим источником. Проверить через реальные маршруты случай, когда единственная ссылка находится в движении.",
+      "evidence": "internal/infrastructure/http/v1/factory_registry.go:187-200,238-241. internal/infrastructure/http/v1/routes_system.go:143-152. internal/infrastructure/http/v1/routes_documents.go:69,192-198. internal/infrastructure/storage/postgres/related_doc_repo.go:40-43. internal/infrastructure/storage/postgres/ref_deleter_repo.go:66-78,323-337."
+    },
+    {
+      "id": "N4",
+      "severity": "blocker",
+      "category": "correctness",
+      "topic": "DDL и проверка схемы регистра",
+      "objection": "В перечне работ отсутствуют генератор DDL и проверка миграций. Оба выводят ровно одну колонку и один SQLType на измерение. Раскрытие DimensionColumns изменит PK и аргументы триггера, но оставит объявления колонок и проверку схемы несогласованными.",
+      "proposal": "Ввести единое описание физических колонок поля с именами и SQL-типами. Использовать его в AccumulationDDL, CheckAccumulationRegisters, Values, COPY и SelectBalancesOf. Проверять коллизии раскрытых имён с другими полями, служебными колонками и предел 63 байта. Критерий 5 должен создать схему генератором, проверить её и обнаружить намеренно неверный тип или отсутствующую колонку.",
+      "evidence": "internal/infrastructure/storage/postgres/migration/accumulation_ddl.go:28-30,48-55. internal/infrastructure/storage/postgres/migration/accumulation.go:54-56,79-96. internal/domain/registers/accumulation/schema.go:174-183,275-280. internal/infrastructure/storage/postgres/register_repo/accumulation.go:119-133."
+    },
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Порядок блокировок и момент проверки",
+      "objection": "FOR KEY SHARE защищает существование строки при согласованном протоколе удаления. Порядок захвата нескольких целей, место относительно хуков и блокировок комбинаций не определены. Гипотеза — запись с двумя целями в обратном порядке и DeleteMarked обеих целей могут получить 40P01. Проверка до Before-хука пропустит ссылку, заполненную самим хуком.",
+      "proposal": "Собирать итоговые пары после заполнения модели, дедуплицировать и блокировать пакетно в согласованном с lockOrder порядке до блокировок комбинаций. Определить поведение прямой записи через SDK-репозиторий и записи вне транзакции. Проверить обе очередности гонки через барьер, включая строки, движения и перепроведение. Ошибка взаимоблокировки не должна засчитываться допустимым исходом.",
+      "evidence": "internal/infrastructure/storage/postgres/ref_deleter_repo.go:582-600,693-695,734-755. internal/domain/header_document_service.go:471-515,554-579. internal/domain/posting/engine.go:277-314. internal/infrastructure/storage/postgres/register_repo/accumulation.go:42-50. [Блокировки строк PostgreSQL](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS)."
+    },
+    {
+      "id": "N6",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Нулевые остатки после отмены проведения",
+      "objection": "Триггер делает UPSERT и оставляет строку с нулевыми ресурсами после удаления последнего движения. Поиск только в движениях разрешит физическое удаление цели при оставшейся паре в таблице остатков. Публичный Balances отфильтрует такую строку и скроет проблему от критерия 5.",
+      "proposal": "Определить жизненный цикл нулевой комбинации. При физическом удалении цели очищать соответствующие нулевые итоги в той же транзакции, ненулевые итоги без движений считать нарушением целостности. Проверить SQL после отмены последнего проведения и удаления цели. Отдельно проверить нулевой итог при существующих приходе и расходе, когда удаление всё ещё запрещено.",
+      "evidence": "db/migrations/00005_accumulation_registers.sql:32-42. internal/infrastructure/storage/postgres/register_repo/accumulation.go:89-91,179-190. internal/infrastructure/storage/postgres/ref_deleter_repo.go:784-821. .agents/consensus/tasks/028-composite-refs/spec.md:74,86."
+    },
+    {
+      "id": "N7",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Пропуск, null и замена строки при PUT",
+      "objection": "Критерий 8 требует сохранения при пропуске. Пункт 7 отсылает к обычным скалярным полям, которые applyAutoRequest безусловно перезаписывает нулевым значением. В переданном массиве строк аналогично перезаписываются все writable-поля, даже при сохранённом lineId.",
+      "proposal": "Зафиксировать три состояния именно для TypedRef. При PUT шапки пропуск сохраняет, null очищает, объект заменяет. Отдельно определить пропуск поля в переданной строке с известным lineId, новой строке и пропуск всей части. Использовать механизм присутствия поля в DTO. Добавить контрольный тест прежней семантики обычного скаляра и обычной ссылки.",
+      "evidence": ".agents/consensus/tasks/028-composite-refs/spec.md:78,138,178. internal/infrastructure/http/v1/auto_dto.go:425-440,470-497,634-644. internal/infrastructure/http/contracts/generator.go:240-247."
+    },
+    {
+      "id": "N8",
+      "severity": "major",
+      "category": "architecture",
+      "topic": "Фактический контракт представления ссылки",
+      "objection": "В автоматическом ответе нет общего JSON-поля refs. Обычная ссылка fooId получает соседнее foo типа RefDisplay. Автоматический ReferenceResolver работает по таблице и ID, извлекает name/code. Доменный RefResolver работает по типу и ID и формирует номер и дату документа. Черновик смешивает эти механизмы.",
+      "proposal": "Указать точный JSON ответа шапки и строки, например settlementDocument и settlementDocumentDisplay, а также ответ при недоступной цели. Разрешать пары пакетно через авторизованный доменный resolver. Проверить список, карточку, ответ записи, черновик на основании и повтор команды. Сохранить существующий формат fooId/foo.",
+      "evidence": "internal/infrastructure/http/v1/auto_dto.go:285-305,515-557. internal/infrastructure/http/v1/auto_registration.go:416-431. internal/infrastructure/storage/postgres/reference_resolver.go:143-160. internal/infrastructure/storage/postgres/ref_resolver_repo.go:75-112. internal/infrastructure/http/v1/basis.go:267-277."
+    },
+    {
+      "id": "N9",
+      "severity": "major",
+      "category": "security",
+      "topic": "Политика поля и доступность представлений",
+      "objection": "Критерий 7 проверяет только MovementSources. Текущий finder для TypedRef проверяет basis_type/basis_id. Обогащение движений и ветка без resolver обрабатывают только ref. В сообщении контроля неизвестное значение форматируется через fmt.Sprintf, что для новой структуры выведет тип и UUID. Не определено поведение при запрете чтения цели или исходного поля.",
+      "proposal": "Проверять логическое имя поля шапки и пути части, отдельно политику регистра и источники движения. Для недоступной цели исключать значение движения и ссылку перехода по правилам обычных движений, в сообщении контроля использовать нейтральное представление без UUID. Добавить отрицательные проверки HTTP, связанных документов, FLS записи и details.shortages. Граф физического удаления должен видеть и скрытые ссылки.",
+      "evidence": "internal/infrastructure/storage/postgres/ref_finder_repo.go:108-122. internal/application/readaccess/movements.go:33-48,94-114. internal/application/readaccess/movement_refs.go:43-59,98-120. internal/domain/registers/accumulation/control.go:297-310,330-347. docs/systems/auth-security.md:182-186."
+    },
+    {
+      "id": "N10",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Логическое поле и физические колонки хранения",
+      "objection": "При раскрытии ExtractDBColumns конструктор репозитория передаёт физические имена в ExtractFilterFieldsOf, где неизвестное имя вызывает panic. Из тех же имён строится разрешённая сортировка. authorized_read после StructToMap ищет значение по базовому имени, которого в карте SQL-колонок уже не будет. Одной настройки scany недостаточно.",
+      "proposal": "Разделить SQL-проекцию и логические поля фильтрации, сортировки и авторизованного чтения. Проверить две составные ссылки в одной модели, соседние обычные поля, GetByIDForUpdate, GetByNumber/GetByCode, keyset в обе стороны, проекцию Fields и строки PartStore. Запретить сортировку и прямые фильтры по обеим физическим колонкам списков.",
+      "evidence": "internal/infrastructure/storage/postgres/filter_fields.go:21-65. internal/infrastructure/storage/postgres/document_repo/base.go:96-108,489-534. internal/infrastructure/storage/postgres/catalog_repo/base.go:86-110,367-399. internal/infrastructure/storage/postgres/authorized_read.go:69-72,124-140. internal/infrastructure/storage/postgres/keyset_scan.go:44-60."
+    },
+    {
+      "id": "N11",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Операторы фильтра и точное сравнение пар",
+      "objection": "В HTTP-контракте уже существуют null и not_null. Имена isNull и isNotNull из черновика отклоняются. Resolve отвергает объект для скалярного оператора. FilterFieldMeta не передаёт список допустимых типов. Тест с одним UUID у двух типов не обнаружит ошибочное разложение IN на два независимых множества.",
+      "proposal": "Использовать существующие null/not_null. Добавить серверный вид поля и строгий разбор допустимых форм eq/in, включая фильтр только по типу. В списках и регистрах проверить набор (A,1),(B,2) при наличии (A,2),(B,1), который должен исключаться. Для частей проверить EXISTS и документ без строк. Передать allowedRefTypes в метаданные фильтра и поддержать пары в Zod и сериализации фильтра.",
+      "evidence": "internal/domain/filter/types.go:23-24. internal/domain/filter/resolved.go:48-90. internal/metadata/registry.go:284-294,341-378. internal/infrastructure/storage/postgres/register_repo/accumulation.go:89-104. frontend/lib/schemas/filters.ts:3-10. frontend/lib/filter-utils.ts:116-145,259-298."
+    },
+    {
+      "id": "N12",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Единая регистрация и закрытый список типов",
+      "objection": "NewSchema создаётся до сборки реестра, а RegisterAccumulation сразу привязывает хранилище. Проверка только в HTTP Build оставит без неё миграции и другие процессы. Дополнительно инспектор обычной части не раскрывает встроенные структуры строк, хотя PartStore и DTO их раскрывают. Сохранённое поле может отсутствовать в метаданных поиска.",
+      "proposal": "Разрешать ключи после регистрации всех слоёв в общей точке сборки. Хранить неизменяемое описание разрешённых целей для записи, метаданных и поиска. В данных принимать только точные EntityName. Согласовать обход полей частей и отклонять сохраняемый TypedRef, который нельзя обнаружить в метаданных. Проверить прямую и обратную очередность регистрации, неизвестный ключ, ресурс, регистр сведений и все три формы расширения.",
+      "evidence": "internal/configuration/configuration.go:112-130. internal/configuration/migrations.go:36-42. internal/domain/registers/accumulation/register.go:85-97. internal/infrastructure/http/v1/factory_registry.go:187-200. internal/metadata/inspector.go:89-93,162-170. internal/infrastructure/storage/postgres/document_repo/parts.go:97-105."
+    },
+    {
+      "id": "N13",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Удаление прежнего TypedRef и запрет в AddPart",
+      "objection": "Строка 137 auto_added_part.go относится к действующему рекурсивному запрету составных ссылок в добавленных частях. Её удаление противоречит п. 2 и ломает шесть существующих проверок. Старые тесты entity также вызывают удаляемые методы и разрешают произвольный тип.",
+      "proposal": "Сохранить рекурсивную проверку AddPart и распространить проверку неподдерживаемых объявлений на Extend и ExtendPart. Заменить тесты прежнего API тестами нового значения, обновить core-layer.md. Критерий 14 ограничить специальной обработкой прежнего встраивания, сохранив настоящие basis_type/basis_id и защитные проверки.",
+      "evidence": ".agents/consensus/tasks/028-composite-refs/spec.md:27,39,184. internal/infrastructure/http/v1/auto_added_part.go:82-85,134-157. internal/infrastructure/http/v1/auto_added_part_test.go:127-132. internal/core/entity/typed_ref_test.go:51-81,92-116. docs/systems/core-layer.md:20."
+    },
+    {
+      "id": "N14",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "Фронтенд теряет тип и может очистить существующую ссылку",
+      "objection": "resolveRefs возвращает Map по одному refId, хотя внутренний кеш учитывает тип. CompoundReferenceField отправляет наружу незавершённую пару при смене типа и при отсутствии списка показывает все сущности. ReferenceField при 404 вызывает очистку. Гипотеза — открытие записи с помеченной или недоступной целью приведёт к потере ссылки при следующем сохранении.",
+      "proposal": "Индексировать результат разрешения по паре, включая попадания в кеш. Выбор типа до выбора объекта держать внутри редактора. Очистку выполнять только по действию пользователя. Проверить одинаковый UUID двух типов, смену типа, недоступную цель, сохранение без правки ссылки, черновик и режим чтения. Обновить типы движения и редакторы значений фильтра и формы.",
+      "evidence": "frontend/lib/ref-resolver.ts:21-26,42-52. frontend/components/shared/compound-reference-field.tsx:71-81,100-113. frontend/components/shared/reference-field.tsx:218-236. frontend/components/shared/auto-form.tsx:260-316,964-975. frontend/types/common.ts:305-326. frontend/components/shared/filter-value-control.tsx:325."
+    },
+    {
+      "id": "N15",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Матрица приёмки и платформенные фикстуры",
+      "objection": "Тестовый регистр реализуем, но существующая фикстура вызывает Engine.Post с пустым сохранением документа. Она не докажет целостность регистратора. Списки не загружают части. Критерии 3–8 не требуют отдельного справочника, перепроведения со сменой пары, отмены и отката, а http-contracts -check без потребителя не докажет генерацию нового поля.",
+      "proposal": "Собрать фикстуру на testsupport.NewSecurityTenants с двумя таблицами целей, справочником, настоящим документом, частью и регистром. Использовать AutoDocument.Build и реальное сохранение через сервис. В списке проверять шапку, в GetByID — строки. Добавить перепроведение A→B, отказ с восстановлением A, Unpost и SelectRecorderTotals. Для синтетического HTTPContracts отдельно сгенерировать TS и Zod с проверкой nullability.",
+      "evidence": "internal/infrastructure/storage/postgres/testsupport/security.go:29-54. internal/infrastructure/storage/postgres/register_repo/accumulation_integration_test.go:72-109. internal/infrastructure/http/v1/handlers/document_presenter_integration_test.go:98-113. internal/infrastructure/http/v1/v1test/router.go:18-30. internal/infrastructure/http/v1/auto_registration_test.go:131-148. internal/infrastructure/http/v1/auto_dto.go:524-528. internal/infrastructure/http/contracts/generator.go:263-265."
+    },
+    {
+      "id": "N16",
+      "severity": "major",
+      "category": "tests",
+      "topic": "tooling_gap — регрессии не попадают в интеграционный запуск",
+      "objection": "Регулярное выражение integration не выбирает TestDeclarativeRegisterKeepsBalances, TestDeclarativeRegisterCheckFindsDrift и TestNonNegativeRegister*. Конфигурационные тесты вообще не входят в выбранные пакеты. Критерий 13 называет отсутствующий TestAPIVersion, тогда как TestCompatible явно считает 5.11.0 несовместимой.",
+      "proposal": "Расширить integration существующими тестами декларативных регистров, контроля, авторизованного чтения, keyset и хотя бы регрессиями проведения и удаления trade. Назвать реальные пакеты вместо многоточий в матрице. Обновить TestCompatible с границей 5.11.0/5.12.0. В отчёте сопоставить фактически выполненные тесты каждому критерию.",
+      "evidence": ".agents/consensus/tasks/028-composite-refs/integration:1. .agents/consensus/tasks/028-composite-refs/spec.md:173-184. internal/infrastructure/storage/postgres/register_repo/accumulation_integration_test.go:123,176. internal/infrastructure/storage/postgres/register_repo/accumulation_control_integration_test.go:151,218. configurations/trade/content/payments_integration_test.go:206,732,769. pkg/sdk/sdk_test.go:5-8,25-28."
+    },
+    {
+      "id": "N17",
+      "severity": "minor",
+      "category": "scope",
+      "topic": "Отчёты, импорт, экспорт и вставка из Excel",
+      "objection": "Компилятор запрещает конечный typed_ref, но discovery публикует неизвестный тип как строку. Импорт справочника строится по полям create DTO, у него есть предпросмотр и mapping. Выгрузка списка и вставка в часть используют отдельные механизмы. Критерий 11 их не различает.",
+      "proposal": "Проверить дерево через обычную ссылку на сущность с TypedRef и принудительный запрос запрещённого пути. Проверить отсутствие поля в preview, отказ явного mapping, сохранение старого значения при matchByCode и отказ вставки текста в составную ячейку. Определить поведение выгрузки явно. Печать оставить за BuildPrintData конфигурации с обычной проекцией прав.",
+      "evidence": "internal/infrastructure/reporting/compiler/resolver.go:247. internal/infrastructure/reporting/compiler/discovery.go:119-128,172-174. internal/infrastructure/http/v1/auto_import.go:91-125,303-322,398-412. internal/infrastructure/http/v1/handlers/list_export.go:130-139. frontend/lib/grid-paste.ts:126-156. internal/infrastructure/http/v1/handlers/print.go:95-105."
+    },
+    {
+      "id": "N18",
+      "severity": "minor",
+      "category": "domain",
+      "topic": "Граница применимости модели для 027 и надстройки",
+      "objection": "Обязательное измерение подходит для долга по накладной и аванса по платежу-источнику. Старая модель 027 агрегирует авансы без документа. Кроме того, закрытый тег базы не сможет назвать будущий заказ-наряд надстройки без зависимости базы от надстройки.",
+      "proposal": "Записать предпосылку перепроектирования 027 — каждая позиция получает реальный документ расчётов, включая свободный аванс и возврат. Отдельно зафиксировать, что подключение нового типа надстройки к полю базы потребует объявленной базой точки расширения списка с проверкой при сборке. Не вводить произвольный тип ради этого сценария.",
+      "evidence": ".agents/consensus/tasks/027-open-items/spec.md:20-34,43-59. .agents/consensus/tasks/028-composite-refs/spec.md:9-10,29-39,43. internal/configuration/configuration.go:112-130. [ERPNext Payment Entry](https://docs.frappe.io/erpnext/payment-entry)."
+    },
+    {
+      "id": "N19",
+      "severity": "minor",
+      "category": "docs",
+      "topic": "Физическая модель 1С и Odoo",
+      "objection": "Обоснование двух колонок неточно описывает аналоги. У составной ссылки 1С тип значения и идентификатор таблицы различаются. Odoo fields.Reference хранит строку, отдельное поле модели использует Many2oneReference.",
+      "proposal": "Описать аналогию на уровне идентичности объекта. Для 1С назвать _TYPE, _RTRef и _RRRef, для Odoo — Many2oneReference с model_field. Уточнить, что Metapus хранит имя сущности вместо внутреннего номера таблицы и ограничивается ссылочными значениями.",
+      "evidence": ".agents/consensus/tasks/028-composite-refs/spec.md:6,123-129. [Инфостарт — Физическая модель данных 1С](https://infostart.ru/1c/articles/2825458/). [Odoo ORM — Pseudo-relational fields](https://www.odoo.com/documentation/13.0/developer/reference/addons/orm.html)."
+    }
+  ]
+}

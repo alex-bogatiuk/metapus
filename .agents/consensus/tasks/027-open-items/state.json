@@ -1,0 +1,12 @@
+{
+ "id": "027-open-items",
+ "plan_ref": "docs/automotive/architecture.md#7-этапы",
+ "stage": "design",
+ "design_round": 2,
+ "review_cycle": 0,
+ "gates_failures": 0,
+ "status": "paused",
+ "commit": null,
+ "architect": "astra",
+ "note": "Срез 027 из плана. Astra gpt-6.3-astra high, Sol gpt-6.3-astra medium. Приостановлена по решению пользователя: сначала платформенная составная ссылка (задача 028), затем 027 перепроектируется на неё"
+}

@@ -42,6 +42,7 @@
 | `design-discussion.md` | Lead | черновик, раунды Neon, ответы Lead, решение и отклонённые возражения |
 | `sol-rN.md` | Sol | отчёт исполнителя по циклу N |
 | `integration` | Lead | аргументы `go test` интеграционных тестов среза, например `-run Extension ./cmd/scaffold/...` |
+| `e2e` | Lead | браузерные сценарии Playwright среза (пути от `frontend/`, по одному на строку; префикс `trade:` — сборка `trade`). Без файла gates браузерных тестов не запускают |
 | `gates-rN.log` | `bin/gates` | вывод автоматических проверок |
 | `coverage-rN.txt` | `bin/gates` | изменённые строки Go без покрытия тестами, по функциям |
 | `diff-rN.patch` | `bin/snapshot` | diff цикла N от `HEAD`, который смотрят архитекторы |
