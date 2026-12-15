@@ -20,11 +20,14 @@ type SecurityProfileHandler struct {
 	repo            security_profile.Repository
 	audit           *postgres.AuditService
 	profileProvider security_profile.ProfileProvider
+	fields          security_profile.FieldVocabulary
 }
 
-// NewSecurityProfileHandler creates a new SecurityProfileHandler.
-func NewSecurityProfileHandler(repo security_profile.Repository, audit *postgres.AuditService, provider security_profile.ProfileProvider) *SecurityProfileHandler {
-	return &SecurityProfileHandler{repo: repo, audit: audit, profileProvider: provider}
+// NewSecurityProfileHandler creates a new SecurityProfileHandler. fields
+// (the metadata registry) checks that field policies name what the server
+// checks.
+func NewSecurityProfileHandler(repo security_profile.Repository, audit *postgres.AuditService, provider security_profile.ProfileProvider, fields security_profile.FieldVocabulary) *SecurityProfileHandler {
+	return &SecurityProfileHandler{repo: repo, audit: audit, profileProvider: provider, fields: fields}
 }
 
 // List returns all security profiles.
@@ -69,6 +72,10 @@ func (h *SecurityProfileHandler) Create(c *gin.Context) {
 	profile := req.ToDomain()
 
 	if err := profile.Validate(c.Request.Context()); err != nil {
+		h.Error(c, err)
+		return
+	}
+	if err := profile.ValidateFieldPolicies(h.fields); err != nil {
 		h.Error(c, err)
 		return
 	}
@@ -125,6 +132,10 @@ func (h *SecurityProfileHandler) Update(c *gin.Context) {
 	req.ApplyTo(oldProfile)
 
 	if err := oldProfile.Validate(c.Request.Context()); err != nil {
+		h.Error(c, err)
+		return
+	}
+	if err := oldProfile.ValidateFieldPolicies(h.fields); err != nil {
 		h.Error(c, err)
 		return
 	}

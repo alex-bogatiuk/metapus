@@ -1539,6 +1539,7 @@ export type MetadataFieldDef = {
   "listHidden"?: boolean
   "widget"?: string
   "group"?: string
+  "policyKey"?: string
 }
 
 export type MetadataPresentation = {
@@ -2453,6 +2454,7 @@ export type UserprefInterfacePrefs = {
 
 export type ValidateExpressionRequest = {
   "expression": string
+  "entityName"?: string
 }
 
 export type ValidateExpressionResponse = {

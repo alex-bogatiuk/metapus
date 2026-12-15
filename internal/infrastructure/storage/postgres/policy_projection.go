@@ -62,8 +62,11 @@ func (a *authorizedReadAdapter) PolicyProjection(key, alias string) (map[string]
 					continue
 				}
 			}
-			fields[column] = field
-			if name := strings.Split(f.Tag.Get("json"), ",")[0]; name != "" && name != "-" {
+			// A field has the one name /meta gives it (security.DocFields):
+			// a register's column, any other entity's JSON name.
+			if def.Register != nil {
+				fields[column] = field
+			} else if name := strings.Split(f.Tag.Get("json"), ",")[0]; name != "" && name != "-" {
 				fields[name] = field
 			}
 		}

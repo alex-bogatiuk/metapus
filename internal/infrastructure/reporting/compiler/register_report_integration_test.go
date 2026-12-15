@@ -375,10 +375,10 @@ func TestRegisterAmountsKeepTheirCurrency(t *testing.T) {
 	negative.AdvancedFilters = []filter.Item{{Field: "amount", Operator: filter.Less, Value: "0"}}
 	require.Equal(t, []string{"L6"}, lots(r.Context(), negative), "and its euros are negative")
 
-	noEuro := security.WithPolicyRules(r.Context(), []security.PolicyRule{readRule("currency", "doc.iso_code == 'EUR'", "deny")})
+	noEuro := security.WithPolicyRules(r.Context(), []security.PolicyRule{readRule("currency", "doc.isoCode == 'EUR'", "deny")})
 	require.Empty(t, lots(noEuro, negative), "a filter cannot reach the amounts of a hidden currency")
 	require.ElementsMatch(t, []string{"L1", "L5", "L6", "L8"}, lots(noEuro, balances), "L6 still holds dollars; a hidden currency hides amounts, not L8's quantity")
-	onlyEuro := security.WithPolicyRules(r.Context(), []security.PolicyRule{readRule("currency", "doc.iso_code == 'USD'", "deny")})
+	onlyEuro := security.WithPolicyRules(r.Context(), []security.PolicyRule{readRule("currency", "doc.isoCode == 'USD'", "deny")})
 	require.ElementsMatch(t, []string{"L1", "L6", "L8"}, lots(onlyEuro, balances), "L5, held by hidden dollars alone, is dropped; L1 holds a quantity")
 
 	// Grouped and sorted by an amount: each currency's sum is its own key.

@@ -1543,6 +1543,7 @@ export const MetadataFieldDefSchema: z.ZodType<Wire.MetadataFieldDef> = z.lazy((
   "listHidden": z.boolean().optional(),
   "widget": z.string().optional(),
   "group": z.string().optional(),
+  "policyKey": z.string().optional(),
 }))
 
 export const MetadataPresentationSchema: z.ZodType<Wire.MetadataPresentation> = z.lazy(() => z.object({
@@ -2457,6 +2458,7 @@ export const UserprefInterfacePrefsSchema: z.ZodType<Wire.UserprefInterfacePrefs
 
 export const ValidateExpressionRequestSchema: z.ZodType<Wire.ValidateExpressionRequest> = z.lazy(() => z.strictObject({
   "expression": z.string(),
+  "entityName": z.string().optional(),
 }))
 
 export const ValidateExpressionResponseSchema: z.ZodType<Wire.ValidateExpressionResponse> = z.lazy(() => z.object({

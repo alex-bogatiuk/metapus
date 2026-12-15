@@ -67,10 +67,11 @@ export const securityApi = {
             apiFetch<void>(`/security/profiles/${profileId}/rules/${ruleId}`, {
                 method: "DELETE",
             }),
-        validate: async (expression: string) =>
+        /** With entityName, also checks the doc. fields against that entity. */
+        validate: async (expression: string, entityName?: string) =>
             checkedJSON("/security/rules/validate", wireSchemas.ValidateExpressionResponseSchema, {
                 method: "POST",
-                body: JSON.stringify(wireSchemas.ValidateExpressionRequestSchema.parse({ expression })),
+                body: JSON.stringify(wireSchemas.ValidateExpressionRequestSchema.parse({ expression, entityName })),
             }),
         test: async (expression: string, doc?: JsonObject, action?: string) =>
             checkedJSON("/security/rules/test", wireSchemas.TestExpressionResponseSchema, {

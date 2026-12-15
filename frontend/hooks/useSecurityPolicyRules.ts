@@ -102,7 +102,7 @@ export function useSecurityPolicyRules({
   const validateExpression = async (expr: string) => {
     if (!expr.trim()) { setValidationResult(null); return }
     try {
-      const res = await api.security.rules.validate(expr)
+      const res = await api.security.rules.validate(expr, newRule.entityName || undefined)
       setValidationResult(res)
     } catch {
       setValidationResult({ valid: false, error: "Ошибка валидации" })

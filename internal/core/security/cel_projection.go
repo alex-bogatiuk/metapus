@@ -2,6 +2,10 @@ package security
 
 import (
 	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 
 	"github.com/google/cel-go/cel"
 	exprpb "google.golang.org/genproto/googleapis/api/expr/v1alpha1"
@@ -12,6 +16,32 @@ import (
 // by zero values and then accidentally authorize a row.
 func (e *PolicyEngine) RequireAvailableFields(rules []PolicyRule, available map[string]bool) error {
 	return e.CheckProjection(rules, available, nil)
+}
+
+// CheckDocFields refuses an expression that names a document field outside
+// fields (DocFields of the rule's entity), reads doc as a whole or by a
+// computed key. At run time such a field is missing, and a rule failing to
+// evaluate denies (fail-closed), so the mistake must surface when it is saved.
+func (e *PolicyEngine) CheckDocFields(expression string, fields map[string]bool) error {
+	ast, issues := e.env.Compile(expression)
+	if issues != nil && issues.Err() != nil {
+		return apperror.NewValidation(fmt.Sprintf("invalid CEL expression: %s", issues.Err())).WithDetail("field", "expression")
+	}
+	checked, err := cel.AstToCheckedExpr(ast)
+	if err != nil {
+		return apperror.NewValidation(fmt.Sprintf("invalid CEL expression: %s", err)).WithDetail("field", "expression")
+	}
+	used := map[string]bool{}
+	if err := availableExpression(checked.GetExpr(), fields, used); err != nil {
+		for _, name := range slices.Sorted(maps.Keys(used)) {
+			if !fields[name] {
+				return apperror.NewValidation(fmt.Sprintf("unknown document field doc.%s: rules name fields by their API (JSON) names", name)).
+					WithDetail("field", "expression").WithDetail("docField", name)
+			}
+		}
+		return apperror.NewValidation(fmt.Sprintf("invalid CEL expression: %s", err)).WithDetail("field", "expression")
+	}
+	return nil
 }
 
 // CheckProjection also records fields required to evaluate the read rules.

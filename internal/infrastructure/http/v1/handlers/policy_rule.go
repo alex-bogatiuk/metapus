@@ -12,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
 // PolicyRuleHandler handles CRUD operations for CEL policy rules.
@@ -22,6 +23,7 @@ type PolicyRuleHandler struct {
 	profileProvider security_profile.ProfileProvider
 	// readOnly reports an entity that is only read: a register.
 	readOnly func(entity string) bool
+	registry *metadata.Registry
 }
 
 // WithReadOnlyEntities names the entities whose rules apply to reading
@@ -42,13 +44,57 @@ func (h *PolicyRuleHandler) validate(c *gin.Context, rule *security_profile.Poli
 	return nil
 }
 
-// NewPolicyRuleHandler creates a new PolicyRuleHandler.
-func NewPolicyRuleHandler(repo security_profile.PolicyRuleRepository, engine *security.PolicyEngine, provider security_profile.ProfileProvider) *PolicyRuleHandler {
+// NewPolicyRuleHandler creates a new PolicyRuleHandler. registry tells the
+// document fields a rule's expression may name.
+func NewPolicyRuleHandler(repo security_profile.PolicyRuleRepository, engine *security.PolicyEngine, provider security_profile.ProfileProvider, registry *metadata.Registry) *PolicyRuleHandler {
 	return &PolicyRuleHandler{
 		repo:            repo,
 		policyEngine:    engine,
 		profileProvider: provider,
+		registry:        registry,
 	}
+}
+
+// checkExpression refuses an expression that does not compile to bool or
+// names a doc. field the rule's entity does not give it: such a rule would
+// fail to evaluate and deny every matching action.
+func (h *PolicyRuleHandler) checkExpression(entityName, expression string) error {
+	if err := h.policyEngine.Compile(expression); err != nil {
+		return err
+	}
+	fields, err := h.docFields(entityName)
+	if err != nil {
+		return err
+	}
+	return h.policyEngine.CheckDocFields(expression, fields)
+}
+
+// docFields lists the doc. names of an entity, by its exact key; for "*"
+// (every entity), those of any entity.
+func (h *PolicyRuleHandler) docFields(entityName string) (map[string]bool, error) {
+	if entityName == "*" {
+		fields := map[string]bool{}
+		for _, def := range h.registry.List() {
+			for name := range docFieldsOf(def) {
+				fields[name] = true
+			}
+		}
+		return fields, nil
+	}
+	def, ok := h.registry.ByKey(entityName)
+	if !ok {
+		return nil, apperror.NewValidation("policy rule names an unknown entity").WithDetail("field", "entityName").WithDetail("entity", entityName)
+	}
+	return docFieldsOf(def), nil
+}
+
+// docFieldsOf names fields as /meta does: a register by column, any other
+// entity by JSON name.
+func docFieldsOf(def metadata.EntityDef) map[string]bool {
+	if def.Register != nil {
+		return security.DocFields(security.ByColumn{Entity: def.ReadModel})
+	}
+	return security.DocFields(def.ReadModel)
 }
 
 // Create creates a new policy rule for a profile.
@@ -73,8 +119,7 @@ func (h *PolicyRuleHandler) Create(c *gin.Context) {
 		return
 	}
 
-	// Validate CEL expression compiles and returns bool
-	if err := h.policyEngine.Compile(rule.Expression); err != nil {
+	if err := h.checkExpression(rule.EntityName, rule.Expression); err != nil {
 		h.Error(c, err)
 		return
 	}
@@ -156,8 +201,7 @@ func (h *PolicyRuleHandler) Update(c *gin.Context) {
 		return
 	}
 
-	// Validate CEL expression
-	if err := h.policyEngine.Compile(rule.Expression); err != nil {
+	if err := h.checkExpression(rule.EntityName, rule.Expression); err != nil {
 		h.Error(c, err)
 		return
 	}
@@ -208,6 +252,9 @@ func (h *PolicyRuleHandler) ValidateExpression(c *gin.Context) {
 	}
 
 	err := h.policyEngine.Compile(req.Expression)
+	if err == nil && req.EntityName != "" {
+		err = h.checkExpression(req.EntityName, req.Expression)
+	}
 	if err != nil {
 		c.JSON(http.StatusOK, dto.ValidateExpressionResponse{
 			Valid: false,

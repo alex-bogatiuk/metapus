@@ -355,9 +355,11 @@ func filterAndSort(rules []PolicyRule, action string) []PolicyRule {
 	return applicable
 }
 
-// entityToCELMap converts an entity struct to map[string]any using json/db tags.
-// Both camelCase (json) and snake_case (db) keys are added so CEL rules can
-// reference fields in either convention — e.g. doc.totalAmount or doc.total_amount.
+// entityToCELMap converts an entity struct to the doc map of CEL rules. A
+// field has one name there, the one /meta gives it: its JSON name
+// (doc.totalAmount, never doc.total_amount), or, for an entity wrapped in
+// ByColumn, its DB column. DocFields lists the names for checking a rule
+// when it is saved.
 // Reuses the globalFieldCache from field_masker.go.
 func entityToCELMap(entity any) map[string]any {
 	if entity == nil {
@@ -369,17 +371,25 @@ func entityToCELMap(entity any) map[string]any {
 	return result
 }
 
+// ByColumn names the fields of Entity in a CEL doc by DB column: an
+// accumulation register's fields are named so everywhere (/meta, reports).
+type ByColumn struct{ Entity any }
+
+// docNaming unwraps ByColumn and returns how the doc names a field.
+func docNaming(entity any) (any, func(fieldMeta) string) {
+	if byColumn, ok := entity.(ByColumn); ok {
+		return byColumn.Entity, func(fm fieldMeta) string { return fm.DBName }
+	}
+	return entity, func(fm fieldMeta) string { return fm.JSONName }
+}
+
 // entityToCELMapReuse populates an existing map, clearing it first, to avoid map allocations.
 func entityToCELMapReuse(entity any, result map[string]any) {
-	// Clear the map (Go 1.21+ clear(result) or fallback to loop)
-	for k := range result {
-		delete(result, k)
-	}
-
+	clear(result)
+	entity, name := docNaming(entity)
 	if entity == nil {
 		return
 	}
-
 	v := reflect.ValueOf(entity)
 	if v.Kind() == reflect.Pointer {
 		v = v.Elem()
@@ -387,26 +397,32 @@ func entityToCELMapReuse(entity any, result map[string]any) {
 	if v.Kind() != reflect.Struct {
 		return
 	}
-
-	fields := globalFieldCache.getFields(v.Type())
-
-	for _, fm := range fields {
-		if fm.JSONName == "" && fm.DBName == "" {
-			continue
-		}
-
-		field := v.FieldByIndex(fm.Index)
-		val := toCELValue(field)
-
-		// Add camelCase key (json tag) — primary for user-facing CEL rules
-		if fm.JSONName != "" {
-			result[fm.JSONName] = val
-		}
-		// Add snake_case key (db tag) as alias, if different from json
-		if fm.DBName != "" && fm.DBName != fm.JSONName {
-			result[fm.DBName] = val
+	for _, fm := range globalFieldCache.getFields(v.Type()) {
+		if key := name(fm); key != "" {
+			result[key] = toCELValue(v.FieldByIndex(fm.Index))
 		}
 	}
+}
+
+// DocFields lists the names a CEL rule may use after doc. for an entity of
+// sample's type (wrapped in ByColumn for a register): the names
+// entityToCELMap gives its fields.
+func DocFields(sample any) map[string]bool {
+	fields := map[string]bool{}
+	sample, name := docNaming(sample)
+	t := reflect.TypeOf(sample)
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() != reflect.Struct {
+		return fields
+	}
+	for _, fm := range globalFieldCache.getFields(t) {
+		if key := name(fm); key != "" {
+			fields[key] = true
+		}
+	}
+	return fields
 }
 
 // toCELValue converts a reflect.Value to a CEL-friendly Go value.

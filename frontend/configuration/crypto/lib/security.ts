@@ -18,8 +18,8 @@ export function registerCryptoSecurity(): void {
   registerProfilePreset({
     code: "viewer",
     fieldPolicies: [
-      { entityName: "CryptoInvoice", action: "read", allowedFields: ["*", "-expected_amount", "-received_amount"] },
-      { entityName: "CryptoPayment", action: "read", allowedFields: ["*", "-amount", "-fee_amount"] },
+      { entityName: "crypto_invoice", action: "read", allowedFields: ["*", "-expected_amount", "-received_amount"] },
+      { entityName: "crypto_payment", action: "read", allowedFields: ["*", "-amount"] },
     ],
   })
   registerProfilePreset({

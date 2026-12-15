@@ -246,43 +246,54 @@ func TestPolicyEngine_Evaluate_CamelCaseKey(t *testing.T) {
 	}
 }
 
-func TestPolicyEngine_Evaluate_SnakeCaseKey(t *testing.T) {
+func TestPolicyEngine_Evaluate_ColumnNameIsNotADocField(t *testing.T) {
 	engine := newTestEngine(t)
 	ctx := context.Background()
 
-	rule := makeRule("r1", "doc.total_amount > 500", "deny", 10)
-	entity := &celTestEntityDualKeys{TotalAmount: 1000, DocStatus: "draft"}
-
-	err := engine.Evaluate(ctx, []PolicyRule{rule}, "create", entity)
+	// doc carries JSON names only: doc.total_amount is missing, the rule
+	// fails to evaluate and denies (fail-closed). Saving such a rule is
+	// refused (CheckDocFields), so this is only reached by stale rules.
+	rule := makeRule("r1", "doc.total_amount > 500", "allow", 10)
+	err := engine.Evaluate(ctx, []PolicyRule{rule}, "create", &celTestEntityDualKeys{TotalAmount: 1000})
 	if err == nil {
-		t.Fatal("expected deny for snake_case key total_amount > 500 with value 1000")
+		t.Fatal("a rule naming a column must not evaluate")
+	}
+	if doc := entityToCELMap(&celTestEntityDualKeys{TotalAmount: 1}); len(doc) != 2 || doc["totalAmount"] != int64(1) {
+		t.Fatalf("doc must hold JSON names only, got %v", doc)
 	}
 }
 
-func TestPolicyEngine_Evaluate_BothKeysConsistent(t *testing.T) {
+func TestPolicyEngine_RegisterDocNamesColumns(t *testing.T) {
 	engine := newTestEngine(t)
-	ctx := context.Background()
-
-	// Both camelCase and snake_case should resolve to the same value
-	camelRule := makeRule("r1", "doc.totalAmount > 500", "deny", 10)
-	snakeRule := makeRule("r2", "doc.total_amount > 500", "deny", 10)
-
-	entityOver := &celTestEntityDualKeys{TotalAmount: 1000}
-	entityUnder := &celTestEntityDualKeys{TotalAmount: 100}
-
-	// Both should deny when over threshold
-	if err := engine.Evaluate(ctx, []PolicyRule{camelRule}, "create", entityOver); err == nil {
-		t.Fatal("camelCase key should deny when over threshold")
+	movement := ByColumn{Entity: &celTestEntityDualKeys{TotalAmount: 1000}}
+	if doc := entityToCELMap(movement); len(doc) != 2 || doc["total_amount"] != int64(1000) {
+		t.Fatalf("a register's doc must hold columns only, got %v", doc)
 	}
-	if err := engine.Evaluate(ctx, []PolicyRule{snakeRule}, "create", entityOver); err == nil {
-		t.Fatal("snake_case key should deny when over threshold")
+	if fields := DocFields(ByColumn{Entity: celTestEntityDualKeys{}}); len(fields) != 2 || !fields["total_amount"] || !fields["doc_status"] {
+		t.Fatalf("DocFields(ByColumn) = %v", fields)
 	}
+	if err := engine.Evaluate(context.Background(), []PolicyRule{makeRule("r1", "doc.total_amount > 500", "deny", 10)}, "create", movement); err == nil {
+		t.Fatal("expected deny by the column name")
+	}
+	if err := engine.Evaluate(context.Background(), []PolicyRule{makeRule("r2", "doc.totalAmount > 500", "allow", 10)}, "create", movement); err == nil {
+		t.Fatal("a register's doc has no JSON names: the rule must not evaluate")
+	}
+}
 
-	// Both should allow when under threshold
-	if err := engine.Evaluate(ctx, []PolicyRule{camelRule}, "create", entityUnder); err != nil {
-		t.Fatalf("camelCase key should allow when under threshold: %v", err)
+func TestPolicyEngine_CheckDocFields(t *testing.T) {
+	engine := newTestEngine(t)
+	fields := DocFields(&celTestEntityDualKeys{})
+	if len(fields) != 2 || !fields["totalAmount"] || !fields["docStatus"] {
+		t.Fatalf("DocFields = %v", fields)
 	}
-	if err := engine.Evaluate(ctx, []PolicyRule{snakeRule}, "create", entityUnder); err != nil {
-		t.Fatalf("snake_case key should allow when under threshold: %v", err)
+	for _, expression := range []string{"doc.totalAmount > 500", "has(doc.docStatus) && doc.docStatus == 'draft'", "user.isAdmin"} {
+		if err := engine.CheckDocFields(expression, fields); err != nil {
+			t.Errorf("%s: %v", expression, err)
+		}
+	}
+	for _, expression := range []string{"doc.total_amount > 500", "doc.docStatus == 'x' || doc.doc_status == 'x'", "doc[action] == 1", "size(doc) > 0"} {
+		if err := engine.CheckDocFields(expression, fields); err == nil {
+			t.Errorf("%s: must be refused", expression)
+		}
 	}
 }

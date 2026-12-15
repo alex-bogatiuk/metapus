@@ -61,7 +61,7 @@ func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig, reg *metadata
 	// Audit service (best-effort — handler works without it)
 	auditSvc, _ := postgres.NewAuditService()
 
-	profileHandler := handlers.NewSecurityProfileHandler(profileRepo, auditSvc, cfg.ProfileProvider)
+	profileHandler := handlers.NewSecurityProfileHandler(profileRepo, auditSvc, cfg.ProfileProvider, reg)
 
 	secGroup := rg.Group("/security")
 	secGroup.Use(middleware.RequirePermissionOrSystemAdmin(auth.PermissionSystemAdmin))
@@ -87,7 +87,7 @@ func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig, reg *metadata
 		// CEL policy rules (require PolicyEngine)
 		if cfg.PolicyEngine != nil {
 			policyRuleRepo := security_repo.NewPolicyRuleRepo()
-			policyRuleHandler := handlers.NewPolicyRuleHandler(policyRuleRepo, cfg.PolicyEngine, cfg.ProfileProvider).WithReadOnlyEntities(func(entity string) bool {
+			policyRuleHandler := handlers.NewPolicyRuleHandler(policyRuleRepo, cfg.PolicyEngine, cfg.ProfileProvider, reg).WithReadOnlyEntities(func(entity string) bool {
 				def, ok := reg.Get(entity)
 				return ok && def.Register != nil
 			})

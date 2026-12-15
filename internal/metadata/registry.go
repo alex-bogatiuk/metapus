@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
@@ -277,6 +278,12 @@ type FieldDef struct {
 
 	// Extension is set for fields stored outside the entity's own table.
 	Extension *ExtensionColumn `json:"-"`
+
+	// PolicyKey is the identifier field-level security checks the field by
+	// (security.FieldPolicy): its column in the entity's table, else its
+	// column in an add-on's table, else its JSON name. Register sets it; the
+	// security profile editor writes it into profiles.
+	PolicyKey string `json:"policyKey,omitempty"`
 }
 
 // ExtensionColumn identifies a column in an add-on's one-to-one table.
@@ -485,6 +492,51 @@ func mockValue(f FieldDef) any {
 	}
 }
 
+func policyKey(f FieldDef) string {
+	switch {
+	case f.DBColumn != "":
+		return f.DBColumn
+	case f.Extension != nil && f.Extension.Column != "":
+		return f.Extension.Column
+	default:
+		return f.Name
+	}
+}
+
+func bindPolicyKeys(fields []FieldDef) []FieldDef {
+	bound := slices.Clone(fields)
+	for i := range bound {
+		bound[i].PolicyKey = policyKey(bound[i])
+	}
+	return bound
+}
+
+// FieldPolicyVocabulary returns what a field policy of the entity with
+// exactly this key may name: header fields (by PolicyKey) and table-part
+// names, which gate whole parts in the header list, and the columns of each
+// table part. ok is false for an unknown key: a policy is looked up by the
+// exact key, so another spelling of the entity would never apply.
+func (r *Registry) FieldPolicyVocabulary(key string) (fields map[string]bool, parts map[string]map[string]bool, ok bool) {
+	def, ok := r.ByKey(key)
+	if !ok {
+		return nil, nil, false
+	}
+	fields = make(map[string]bool, len(def.Fields)+len(def.TableParts))
+	for _, f := range def.Fields {
+		fields[f.PolicyKey] = true
+	}
+	parts = make(map[string]map[string]bool, len(def.TableParts))
+	for _, tp := range def.TableParts {
+		fields[tp.Name] = true
+		columns := make(map[string]bool, len(tp.Columns))
+		for _, c := range tp.Columns {
+			columns[c.PolicyKey] = true
+		}
+		parts[tp.Name] = columns
+	}
+	return fields, parts, true
+}
+
 // Registry stores entity definitions and reference type mappings.
 type Registry struct {
 	entities    map[string]EntityDef
@@ -501,6 +553,13 @@ func NewRegistry() *Registry {
 }
 
 func (r *Registry) Register(def EntityDef) {
+	def.Fields = bindPolicyKeys(def.Fields)
+	if def.TableParts != nil {
+		def.TableParts = slices.Clone(def.TableParts)
+		for i := range def.TableParts {
+			def.TableParts[i].Columns = bindPolicyKeys(def.TableParts[i].Columns)
+		}
+	}
 	r.entities[def.Name] = def
 	if def.Key != "" {
 		r.byKey[def.Key] = def
@@ -512,6 +571,13 @@ func (r *Registry) Register(def EntityDef) {
 // This is used by ToFilterMeta() to eagerly inline ref entity fields.
 func (r *Registry) RegisterReferenceMapping(refType, entityName string) {
 	r.refMappings[refType] = entityName
+}
+
+// ByKey returns the entity with exactly this key. Security profiles name
+// entities so (field policies, rules): unlike Get, no other spelling matches.
+func (r *Registry) ByKey(key string) (EntityDef, bool) {
+	def, ok := r.byKey[key]
+	return def, ok
 }
 
 func (r *Registry) Get(name string) (EntityDef, bool) {

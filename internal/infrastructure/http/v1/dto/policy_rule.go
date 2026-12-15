@@ -126,6 +126,9 @@ func (r *UpdatePolicyRuleRequest) ApplyTo(rule *security_profile.PolicyRule) {
 // ValidateExpressionRequest is the request body for validating a CEL expression.
 type ValidateExpressionRequest struct {
 	Expression string `json:"expression" binding:"required"`
+	// EntityName, when given, also checks the doc. fields the expression
+	// names against that entity ("*" for every entity).
+	EntityName string `json:"entityName,omitempty"`
 }
 
 // ValidateExpressionResponse is the response for CEL expression validation.

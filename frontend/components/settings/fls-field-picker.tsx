@@ -6,28 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { api } from "@/lib/api"
 import type { FieldPolicyItem } from "@/types/security"
-
-// ── Types ────────────────────────────────────────────────────────────
-
-interface FieldMeta {
-  name: string
-  label?: string
-  type: string
-}
-
-interface TablePartMeta {
-  name: string
-  label?: string
-  columns: FieldMeta[]
-}
-
-interface EntityMeta {
-  name: string
-  label?: string
-  type: string
-  fields: FieldMeta[]
-  tableParts?: TablePartMeta[]
-}
+import { buildDsl, type EntityMeta, headerDsl, isChecked, isCheckedTp, isEnvelope, policyKey } from "@/components/settings/fls-dsl"
 
 // ── Props ────────────────────────────────────────────────────────────
 
@@ -39,48 +18,6 @@ interface FlsFieldMatrixProps {
   onChange: (read: FieldPolicyItem | undefined, write: FieldPolicyItem | undefined) => void
   /** A register is only read: the matrix offers no write column. */
   readOnly?: boolean
-}
-
-// ── DSL Helpers ─────────────────────────────────────────────────────
-
-function parseDsl(dsl: string[]): { allAllowed: boolean; excluded: Set<string>; included: Set<string> } {
-  const hasWildcard = dsl.includes("*")
-  const excluded = new Set<string>()
-  const included = new Set<string>()
-
-  for (const token of dsl) {
-    if (token === "*") continue
-    if (token.startsWith("-")) {
-      excluded.add(token.slice(1))
-    } else {
-      included.add(token)
-    }
-  }
-
-  return { allAllowed: hasWildcard, excluded, included }
-}
-
-function buildDsl(allFields: string[], checkedFields: Set<string>): string[] {
-  if (checkedFields.size === allFields.length) return ["*"]
-  if (checkedFields.size === 0) return []
-
-  const unchecked = allFields.filter((f) => !checkedFields.has(f))
-  if (checkedFields.size > allFields.length / 2) {
-    return ["*", ...unchecked.map((f) => `-${f}`)]
-  }
-  return [...checkedFields]
-}
-
-function isChecked(dsl: string[] | undefined, fieldName: string): boolean {
-  if (!dsl || dsl.length === 0) return true // no policy = all allowed
-  const { allAllowed, excluded, included } = parseDsl(dsl)
-  if (allAllowed) return !excluded.has(fieldName)
-  return included.has(fieldName)
-}
-
-function isCheckedTp(policy: FieldPolicyItem | undefined, partName: string, colName: string): boolean {
-  const partDsl = policy?.tableParts?.[partName] ?? ["*"]
-  return isChecked(partDsl, colName)
 }
 
 // ── Component ────────────────────────────────────────────────────────
@@ -124,20 +61,20 @@ export function FlsFieldMatrix({
     )
   }
 
-  const headerFields = meta.fields.filter((f) => f.name !== "id" && f.name !== "version")
+  const headerFields = meta.fields.filter((f) => !isEnvelope(f))
   const tablePartMeta = meta.tableParts ?? []
-  const allFieldNames = headerFields.map((f) => f.name)
+  const allFieldKeys = headerFields.map(policyKey)
 
-  const toggleHeader = (fieldName: string, action: "read" | "write") => {
+  const toggleHeader = (fieldKey: string, action: "read" | "write") => {
     const policy = action === "read" ? readPolicy : writePolicy
     const dsl = policy?.allowedFields ?? ["*"]
-    const checkedSet = new Set(allFieldNames.filter((f) => isChecked(dsl, f)))
-    if (checkedSet.has(fieldName)) {
-      checkedSet.delete(fieldName)
+    const checkedSet = new Set(allFieldKeys.filter((f) => isChecked(dsl, f)))
+    if (checkedSet.has(fieldKey)) {
+      checkedSet.delete(fieldKey)
     } else {
-      checkedSet.add(fieldName)
+      checkedSet.add(fieldKey)
     }
-    const newDsl = buildDsl(allFieldNames, checkedSet)
+    const newDsl = headerDsl(meta, checkedSet)
     const allAllowed = newDsl.length === 1 && newDsl[0] === "*"
     const tpUnchanged = !policy?.tableParts || Object.keys(policy.tableParts).length === 0
     const noRestriction = allAllowed && tpUnchanged
@@ -157,7 +94,7 @@ export function FlsFieldMatrix({
     const policy = action === "read" ? readPolicy : writePolicy
     const part = tablePartMeta.find((tp) => tp.name === partName)
     if (!part) return
-    const allCols = part.columns.filter((c) => c.name !== "id").map((c) => c.name)
+    const allCols = part.columns.filter((c) => c.name !== "id").map(policyKey)
     const partDsl = policy?.tableParts?.[partName] ?? ["*"]
     const checkedSet = new Set(allCols.filter((c) => isChecked(partDsl, c)))
     if (checkedSet.has(colName)) {
@@ -173,15 +110,15 @@ export function FlsFieldMatrix({
     for (const [k, v] of Object.entries(newTp)) {
       if (v.length === 1 && v[0] === "*") delete newTp[k]
     }
-    const headerDsl = policy?.allowedFields ?? ["*"]
-    const allHeaderAllowed = headerDsl.length === 1 && headerDsl[0] === "*"
+    const currentHeader = policy?.allowedFields ?? ["*"]
+    const allHeaderAllowed = currentHeader.length === 1 && currentHeader[0] === "*"
     const noRestriction = allHeaderAllowed && Object.keys(newTp).length === 0
     const newPolicy: FieldPolicyItem | undefined = noRestriction
       ? undefined
       : {
           entityName,
           action,
-          allowedFields: headerDsl,
+          allowedFields: currentHeader,
           tableParts: newTp,
         }
     if (action === "read") onChange(newPolicy, writePolicy)
@@ -210,10 +147,11 @@ export function FlsFieldMatrix({
           </thead>
           <tbody>
             {headerFields.map((field) => {
-              const readOk = isChecked(readPolicy?.allowedFields, field.name)
-              const writeOk = isChecked(writePolicy?.allowedFields, field.name)
+              const key = policyKey(field)
+              const readOk = isChecked(readPolicy?.allowedFields, key)
+              const writeOk = isChecked(writePolicy?.allowedFields, key)
               return (
-                <tr key={field.name} className="border-b last:border-b-0 hover:bg-muted/20">
+                <tr key={key} className="border-b last:border-b-0 hover:bg-muted/20">
                   <td className="px-3 py-1.5">
                     <span className={!readOk && (readOnly || !writeOk) ? "text-muted-foreground line-through" : "text-foreground"}>
                       {field.label || field.name}
@@ -223,7 +161,7 @@ export function FlsFieldMatrix({
                   <td className="px-3 py-1.5 text-center">
                     <Checkbox
                       checked={readOk}
-                      onCheckedChange={() => toggleHeader(field.name, "read")}
+                      onCheckedChange={() => toggleHeader(key, "read")}
                       className="h-3.5 w-3.5"
                     />
                   </td>
@@ -231,7 +169,7 @@ export function FlsFieldMatrix({
                     <td className="px-3 py-1.5 text-center">
                       <Checkbox
                         checked={writeOk}
-                        onCheckedChange={() => toggleHeader(field.name, "write")}
+                        onCheckedChange={() => toggleHeader(key, "write")}
                         className="h-3.5 w-3.5"
                       />
                     </td>
@@ -262,10 +200,11 @@ export function FlsFieldMatrix({
               </thead>
               <tbody>
                 {cols.map((col) => {
-                  const readOk = isCheckedTp(readPolicy, tp.name, col.name)
-                  const writeOk = isCheckedTp(writePolicy, tp.name, col.name)
+                  const key = policyKey(col)
+                  const readOk = isCheckedTp(readPolicy, tp.name, key)
+                  const writeOk = isCheckedTp(writePolicy, tp.name, key)
                   return (
-                    <tr key={col.name} className="border-b last:border-b-0 hover:bg-muted/20">
+                    <tr key={key} className="border-b last:border-b-0 hover:bg-muted/20">
                       <td className="px-3 py-1">
                         <span className={!readOk && !writeOk ? "text-muted-foreground line-through" : "text-foreground"}>
                           {col.label || col.name}
@@ -274,14 +213,14 @@ export function FlsFieldMatrix({
                       <td className="px-3 py-1 text-center">
                         <Checkbox
                           checked={readOk}
-                          onCheckedChange={() => toggleTp(tp.name, col.name, "read")}
+                          onCheckedChange={() => toggleTp(tp.name, key, "read")}
                           className="h-3.5 w-3.5"
                         />
                       </td>
                       <td className="px-3 py-1 text-center">
                         <Checkbox
                           checked={writeOk}
-                          onCheckedChange={() => toggleTp(tp.name, col.name, "write")}
+                          onCheckedChange={() => toggleTp(tp.name, key, "write")}
                           className="h-3.5 w-3.5"
                         />
                       </td>

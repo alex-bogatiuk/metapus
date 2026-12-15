@@ -2678,10 +2678,11 @@ ON CONFLICT (code) WHERE deletion_mark=FALSE DO NOTHING;
 
 -- Permissions and field policies of this configuration's entities, granted to
 -- the platform roles. The platform seed (00002) holds only platform permissions.
--- Viewer FLS: hide crypto amounts (allowed_fields with '-' prefix = hidden)
+-- Viewer FLS: hide crypto amounts. Fields are named by DB column; '*' admits
+-- all others, a '-' prefix hides one (without '*' the list is a whitelist).
 INSERT INTO auth_security_profile_field_policies (profile_id, entity_name, action, allowed_fields) VALUES
-    ('a0000000-0000-0000-0000-000000000002', 'crypto_invoice', 'read', ARRAY['-expected_amount', '-received_amount']),
-    ('a0000000-0000-0000-0000-000000000002', 'crypto_payment', 'read', ARRAY['-amount']);
+    ('a0000000-0000-0000-0000-000000000002', 'crypto_invoice', 'read', ARRAY['*', '-expected_amount', '-received_amount']),
+    ('a0000000-0000-0000-0000-000000000002', 'crypto_payment', 'read', ARRAY['*', '-amount']);
 
 INSERT INTO auth_permissions(code,name,description,resource,action) SELECT 'catalog:crypto_rpc_endpoint:'||action,'Подключения RPC: '||action,'Настройки RPC','crypto_rpc_endpoint',action FROM (VALUES ('read'),('create'),('update'),('delete')) AS a(action);
 

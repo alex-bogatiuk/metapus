@@ -231,11 +231,10 @@ func (s *Service) read(ctx context.Context, d Definition, q Query) ([]Record, er
 		if s.policies == nil {
 			return nil, apperror.NewForbidden("policy evaluator is unavailable")
 		}
-		available := make(map[string]bool, len(d.Fields)*2)
+		available := make(map[string]bool, len(d.Fields))
 		for _, f := range d.Fields {
 			if f.Column != "" {
 				available[f.Name] = true
-				available[f.Column] = true
 			}
 		}
 		if err := s.policies.CheckProjection(rules, available, used); err != nil {
@@ -244,7 +243,7 @@ func (s *Service) read(ctx context.Context, d Definition, q Query) ([]Record, er
 		if q.PresentationOnly {
 			q.PolicyColumns = map[string]bool{}
 			for _, f := range d.Fields {
-				if used[f.Name] || used[f.Column] {
+				if used[f.Name] {
 					q.PolicyColumns[f.Column] = true
 				}
 			}
