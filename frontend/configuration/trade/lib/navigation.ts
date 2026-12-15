@@ -87,6 +87,19 @@ export function registerTradeNavigation(): void {
         ],
       },
       {
+        section: "Отчёты",
+        groups: [
+          {
+            label: "Склад, продажи и расчёты",
+            items: [
+              { entityKey: "report-trade-stock-balances", fallback: "Остатки и обороты запасов", url: "/reports/trade-stock-balances", permission: "report:trade-stock-balances:read" },
+              { entityKey: "report-trade-sales", fallback: "Продажи", url: "/reports/trade-sales", permission: "report:trade-sales:read" },
+              { entityKey: "report-trade-customer-settlements", fallback: "Расчёты с покупателями", url: "/reports/trade-customer-settlements", permission: "report:trade-customer-settlements:read" },
+            ],
+          },
+        ],
+      },
+      {
         section: "Справочники",
         groups: [
           {
@@ -120,6 +133,9 @@ export function registerTradeNavigation(): void {
       { id: "nav:goods-issues", label: "Расходные накладные", url: "/documents/goods-issues", keywords: "расходная накладная продажа отгрузка покупатель goods issue", section: "navigate" },
       { id: "create:goods-issue", label: "Создать расходную накладную", url: "/documents/goods-issues/new", icon: Plus, keywords: "создать расходная накладная продажа отгрузка", section: "create" },
       { id: "nav:month-closings", label: "Закрытия месяца", url: "/documents/month-closings", keywords: "закрытие месяца себестоимость средняя валовая прибыль month closing cost", section: "navigate" },
+      { id: "report:trade-stock-balances", label: "Остатки и обороты запасов", url: "/reports/trade-stock-balances", keywords: "остатки обороты запасы склад ведомость stock balances", section: "report", permission: "report:trade-stock-balances:read" },
+      { id: "report:trade-sales", label: "Продажи", url: "/reports/trade-sales", keywords: "продажи выручка себестоимость sales", section: "report", permission: "report:trade-sales:read" },
+      { id: "report:trade-customer-settlements", label: "Расчёты с покупателями", url: "/reports/trade-customer-settlements", keywords: "расчёты покупатели долг задолженность дебиторка settlements", section: "report", permission: "report:trade-customer-settlements:read" },
       { id: "create:goods-receipt", label: "Создать приходную накладную", url: "/documents/goods-receipts/new", icon: Plus, keywords: "создать приходная накладная поступление", section: "create" },
     ],
   })

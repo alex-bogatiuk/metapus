@@ -20,6 +20,9 @@ func (r *MarkedObjectsRepo) globalOrder() []string {
 	defs := r.registry.List()
 	names := make([]string, 0, len(defs))
 	for _, d := range defs {
+		if d.Register != nil {
+			continue
+		}
 		names = append(names, d.Name)
 	}
 	return r.lockOrder(names)

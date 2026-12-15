@@ -26,7 +26,7 @@ func (s *Service) ReadMovements(ctx context.Context, key string, uid id.ID, snap
 			return err
 		}
 		for _, provider := range providers {
-			rows, err := provider.GetDocumentMovements(ctx, uid)
+			rows, err := s.providerMovements(ctx, provider, uid)
 			if err != nil {
 				return err
 			}
@@ -53,6 +53,51 @@ func (s *Service) ReadMovements(ctx context.Context, key string, uid id.ID, snap
 		return nil, err
 	}
 	return result, nil
+}
+
+// ReadableMovementProvider is a register whose document movements are read
+// under its own permission, RLS and read rules (a declarative accumulation
+// register).
+type ReadableMovementProvider interface {
+	entity.MovementProvider
+	Key() string
+	ReadableDocumentMovements(ctx context.Context, recorderID id.ID, keep func(movement any, references map[string]string) bool) ([]entity.DocumentMovement, error)
+}
+
+// providerMovements reads a provider's movements of the document. A
+// registered accumulation register shows nothing to a reader without its
+// read permission, and only the movements its RLS and read rules admit; the
+// check uses the stored values, before columns are hidden. Other registers
+// show their movements under the document's permission alone.
+func (s *Service) providerMovements(ctx context.Context, provider entity.MovementProvider, uid id.ID) ([]entity.DocumentMovement, error) {
+	register, ok := provider.(ReadableMovementProvider)
+	if !ok {
+		return provider.GetDocumentMovements(ctx, uid)
+	}
+	key := register.Key()
+	definition, known := s.registry.Definition(key)
+	if !known || !definition.Register {
+		return provider.GetDocumentMovements(ctx, uid)
+	}
+	if _, err := s.Require(ctx, key); err != nil {
+		return nil, nil
+	}
+	scope := security.GetDataScope(ctx)
+	rules := security.GetApplicableRules(ctx, key, "read")
+	return register.ReadableDocumentMovements(ctx, uid, func(movement any, references map[string]string) bool {
+		dimensions := make(map[string]string, len(definition.Dimensions))
+		for dimension, column := range definition.Dimensions {
+			value := references[column]
+			if value == "" {
+				return false
+			}
+			dimensions[dimension] = value
+		}
+		if !scope.CanAccessRecord(key, dimensions) {
+			return false
+		}
+		return len(rules) == 0 || (s.policies != nil && s.policies.Evaluate(ctx, rules, "read", movement) == nil)
+	})
 }
 
 func sourceFieldAllowed(policy *security.FieldPolicy, path string) bool {

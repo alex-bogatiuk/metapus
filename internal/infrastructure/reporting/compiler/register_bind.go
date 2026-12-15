@@ -1,0 +1,187 @@
+package compiler
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
+)
+
+// validateRegisterSources checks a dataset over an accumulation register at
+// registration: the register and its view exist, the dataset's only source
+// is the view, every field is a column of the view whose policy names the
+// register (or the currency of its unit), and its parameters are the
+// view's period. A register is never a table source or a joined relation.
+func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
+	if reg == nil {
+		return
+	}
+	fail := func(format string, args ...any) { panic(ds.Key + ": " + fmt.Sprintf(format, args...)) }
+	var view *schema.Source
+	var meta *metadata.RegisterMeta
+	for i, source := range ds.Sources {
+		def, known := reg.Get(source.Entity)
+		isRegister := known && def.Register != nil
+		if physical, ok := registerTable(reg, source.Entity); ok {
+			fail("register %s is read through its key %s", source.Entity, physical)
+		}
+		for _, relation := range source.Relations {
+			if related, ok := reg.Get(relation.Entity); ok && related.Register != nil {
+				fail("register %s cannot be joined", relation.Entity)
+			}
+			if _, ok := registerTable(reg, relation.Entity); ok {
+				fail("register %s cannot be joined", relation.Entity)
+			}
+		}
+		switch {
+		case source.View == "" && isRegister:
+			fail("register source %s has no view", source.Entity)
+		case source.View == "":
+			continue
+		case !isRegister:
+			fail("source %s is no accumulation register", source.Entity)
+		case !schema.ViewAllowed(source.View, def.Register.Balances):
+			fail("register %s has no view %q", source.Entity, source.View)
+		case source.Key != "base" || source.Alias != "base" || len(ds.Sources) != 1 || len(source.Relations) > 0:
+			fail("a register view is the dataset's only source, base")
+		case ds.ExecutorKey != "":
+			fail("a register view has no executor")
+		}
+		view, meta = &ds.Sources[i], def.Register
+	}
+	for _, field := range ds.Fields {
+		if field.Type == schema.TypeRef {
+			if target, ok := reg.Get(field.RefEntity); ok && target.Register != nil {
+				fail("field %s refers to register %s", field.Name, field.RefEntity)
+			}
+		}
+	}
+	if view == nil {
+		return
+	}
+	// required is what reading each column of the view discloses: the
+	// register's fields it is computed from and, for an amount or a unit,
+	// its currency's units. A declared policy names at least that.
+	required := map[string][]schema.FieldAccess{}
+	entities := map[string]bool{view.Entity: true}
+	own := func(fields ...string) schema.FieldAccess {
+		return schema.FieldAccess{Entity: view.Entity, Fields: fields}
+	}
+	for _, column := range schema.ViewHeaderColumns(view.View, meta.Balances) {
+		required[column] = []schema.FieldAccess{own(column)}
+	}
+	for _, d := range meta.Dimensions {
+		required[d.Column] = []schema.FieldAccess{own(d.Column)}
+	}
+	money := map[string]metadata.RegisterField{}
+	for _, r := range meta.Resources {
+		var units schema.FieldAccess
+		if r.Type == metadata.RegisterAmount {
+			currency, _ := meta.Dimension(r.Currency)
+			target, ok := reg.Get(currency.Ref)
+			if currency.Type != metadata.RegisterRef || !ok || target.Type != metadata.TypeCatalog || !hasColumns(target, "iso_code", "decimal_places") {
+				fail("amount %s needs a currency catalog with iso_code and decimal_places", r.Column)
+			}
+			units = schema.FieldAccess{Entity: currency.Ref, Fields: []string{"iso_code", "decimal_places"}}
+			code, decimals := schema.CurrencyUnitColumns(r.Currency)
+			required[code] = []schema.FieldAccess{own(r.Currency), units}
+			required[decimals] = required[code]
+			entities[currency.Ref] = true
+		}
+		for _, c := range schema.ViewResourceColumns(view.View, meta.Balances, r.Column) {
+			disclosed := own(r.Column)
+			if schema.PartNeedsRecordType(view.View, meta.Balances, c.Part) {
+				disclosed.Fields = append(disclosed.Fields, schema.ColumnRecordType)
+			}
+			required[c.Name] = []schema.FieldAccess{disclosed}
+			if r.Type == metadata.RegisterAmount {
+				required[c.Name] = append(required[c.Name], own(r.Currency), units)
+				money[c.Name] = r
+			}
+		}
+	}
+	for _, field := range ds.Fields {
+		need, ok := required[field.Name]
+		if !ok {
+			fail("field %s is no column of view %s", field.Name, view.View)
+		}
+		for _, access := range field.Access {
+			if !entities[access.Entity] {
+				fail("field %s names entity %s outside the register view", field.Name, access.Entity)
+			}
+		}
+		if missing, ok := uncovered(field.Access, need); ok {
+			fail("field %s must be read under %s.%s", field.Name, missing.Entity, missing.Fields[0])
+		}
+		if r, isMoney := money[field.Name]; isMoney {
+			code, decimals := schema.CurrencyUnitColumns(r.Currency)
+			if field.Type != schema.TypeMoney || field.Money == nil || field.Money.CurrencyID != r.Currency || field.Money.CurrencyCode != code || field.Money.DecimalPlaces != decimals {
+				fail("amount %s is read in its currency %s", field.Name, r.Currency)
+			}
+		}
+	}
+	params := schema.PeriodParameters(view.View)
+	for _, param := range ds.Filters {
+		if !slices.Contains(params, param.Key) || param.Type != schema.FilterDate {
+			fail("parameter %s is not a period of view %s", param.Key, view.View)
+		}
+		if missing, ok := uncovered(param.Access, []schema.FieldAccess{own(schema.ColumnPeriod)}); ok {
+			fail("parameter %s must be read under %s.%s", param.Key, missing.Entity, missing.Fields[0])
+		}
+	}
+}
+
+// uncovered is the first entity field of need that no policy of access
+// names.
+func uncovered(access, need []schema.FieldAccess) (schema.FieldAccess, bool) {
+	for _, n := range need {
+		for _, field := range n.Fields {
+			covered := slices.ContainsFunc(access, func(a schema.FieldAccess) bool {
+				return a.Entity == n.Entity && slices.Contains(a.Fields, field)
+			})
+			if !covered {
+				return schema.FieldAccess{Entity: n.Entity, Fields: []string{field}}, true
+			}
+		}
+	}
+	return schema.FieldAccess{}, false
+}
+
+// registerRecorder is the documents the recorder of a register view may
+// hold, when field is that recorder declared without targets.
+func registerRecorder(reg *metadata.Registry, ds *schema.Dataset, field schema.Field) ([]string, bool) {
+	if field.Name != schema.ColumnRecorder || len(field.RefEntities) > 0 || len(ds.Sources) != 1 || ds.Sources[0].View == "" {
+		return nil, false
+	}
+	def, ok := reg.Get(ds.Sources[0].Entity)
+	if !ok || def.Register == nil {
+		return nil, false
+	}
+	for _, f := range def.Fields {
+		if f.DBColumn == schema.ColumnRecorder {
+			return slices.Clone(f.AllowedRefTypes), true
+		}
+	}
+	return nil, false
+}
+
+// registerTable is the key of the register whose table name is name: a
+// register is named by its key, never by a table.
+func registerTable(reg *metadata.Registry, name string) (string, bool) {
+	for _, def := range reg.List() {
+		if def.Register != nil && def.Key != name && (def.TableName == name || def.Register.MovementsTable == name || def.Register.BalancesTable == name) {
+			return def.Key, true
+		}
+	}
+	return "", false
+}
+
+func hasColumns(def metadata.EntityDef, columns ...string) bool {
+	for _, column := range columns {
+		if !slices.ContainsFunc(def.Fields, func(f metadata.FieldDef) bool { return f.DBColumn == column }) {
+			return false
+		}
+	}
+	return true
+}

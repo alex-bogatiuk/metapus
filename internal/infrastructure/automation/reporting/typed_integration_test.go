@@ -22,7 +22,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
 
-type executorDirectory struct{ permissions []string }
+// executorDirectory is the executor's account: its permissions and security
+// profile.
+type executorDirectory struct {
+	permissions []string
+	profile     *security_profile.SecurityProfile
+}
 
 func (*executorDirectory) GetByID(context.Context, id.ID) (*auth.User, error) {
 	return &auth.User{IsActive: true}, nil
@@ -33,8 +38,8 @@ func (d *executorDirectory) LoadPermissions(context.Context, id.ID) ([]string, e
 	return d.permissions, nil
 }
 
-func (*executorDirectory) GetUserProfile(context.Context, id.ID) (*security_profile.SecurityProfile, error) {
-	return nil, nil
+func (d *executorDirectory) GetUserProfile(context.Context, id.ID) (*security_profile.SecurityProfile, error) {
+	return d.profile, nil
 }
 
 func TestTypedRefScheduledReport(t *testing.T) {
@@ -45,7 +50,7 @@ func TestTypedRefScheduledReport(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, 500, apperror.GetHTTPStatus(err))
 	require.ErrorContains(t, err, "reader")
-	directory := &executorDirectory{j.User.Permissions}
+	directory := &executorDirectory{permissions: j.User.Permissions}
 	files := postgres.NewAutomationFileRepo()
 	store := postgres.NewReportVariantRepo()
 	gen := NewReportGenerator(j.Compiler, store, files, nil, readaccess.NewPrincipalLoader(directory, directory))

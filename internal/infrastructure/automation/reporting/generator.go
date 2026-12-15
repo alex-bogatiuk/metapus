@@ -14,8 +14,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
-	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
-	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/variants"
 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/domain/viewpolicy"
@@ -133,7 +131,10 @@ func (g *ReportGenerator) GenerateAndStore(
 	}
 
 	// 7. Build ReportMeta for XLSX export
-	meta := g.buildReportMeta(ds, req)
+	meta, err := g.compiler.ReadableMeta(ctx, ds.Key)
+	if err != nil {
+		return nil, fmt.Errorf("report %q metadata: %w", config.DatasetKey, err)
+	}
 
 	// 8. Export to XLSX
 	var buf bytes.Buffer
@@ -289,7 +290,3 @@ func (g *ReportGenerator) loadVariant(ctx context.Context, config *automations.R
 	return variant, nil
 }
 
-// buildReportMeta constructs the ReportMeta needed by export.XLSX.
-func (g *ReportGenerator) buildReportMeta(ds *schema.Dataset, req compiler.QueryRequest) reportcontract.ReportMeta {
-	return g.compiler.DatasetMeta(ds.Key)
-}

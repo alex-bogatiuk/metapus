@@ -59,13 +59,18 @@ type DefaultOrganizationDocument interface {
 	SetOrganizationID(id.ID)
 }
 
+// OrganizationDimension is the security dimension of an organization: a
+// profile limits the documents and the settlement and money registers of the
+// organizations it lists.
+const OrganizationDimension = "organization"
+
 // OrganizationDimensions leaves the organization unscoped until the document
 // service has a value, including when a hidden field is restored on update.
 func OrganizationDimensions(organization *id.ID) map[string]string {
 	if organization == nil || id.IsNil(*organization) {
 		return map[string]string{}
 	}
-	return map[string]string{"organization": organization.String()}
+	return map[string]string{OrganizationDimension: organization.String()}
 }
 
 // ValidateReferences checks the document's references without reading storage.

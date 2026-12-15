@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import { pairSchema } from "@/lib/schemas/filters"
+import { refPagePath, refPresentationPath } from "@/lib/report-ref"
 import { reportReferenceLabel } from "@/lib/report-grouping"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import { useAuthStore, isSystemAdmin } from "@/stores/useAuthStore"
@@ -680,8 +681,9 @@ function ReportRow({
                                 onDoubleClick={() => {
                                     if (isRef) {
                                         const uuid = row.item[col.refIdKey ?? ""] as string | undefined
-                                        if (uuid) {
-                                            router.push(`/catalogs/${col.refRoute}/${uuid}`)
+                                        const page = refPagePath(col.refRoute, uuid, col.refCategory)
+                                        if (page) {
+                                            router.push(page)
                                         }
                                     }
                                 }}
@@ -833,7 +835,9 @@ function ReportStatusBar({
                 avg: formatReportTotal(moneyTotals(selectedItems, { column: col.key, func: "avg", money: col.money })),
             }
         }
-        const values = selectedItems.map(item => item[col.key]).filter((value): value is number => typeof value === "number")
+        // Quantities arrive as exact decimal text, other numbers as numbers.
+        const values = selectedItems.map(item => item[col.key])
+            .filter((value): value is number | string => typeof value === "number" || (typeof value === "string" && value !== "" && Number.isFinite(Number(value))))
         const sum = values.reduce((total, value) => total.plus(value), new Decimal(0))
         return { col, count: values.length, sum: sum.toFixed(), avg: values.length ? sum.div(values.length).toFixed(4) : "0" }
     }).filter(agg => agg.count > 0)
@@ -878,10 +882,13 @@ function formatCellValue<T>(value: T, col: ReportColumnDef, row?: object): React
 
     switch (col.type) {
         case "money": return row ? formatReportMoney(row, col) : "—"
-        case "quantity":
-            return typeof value === "number"
-                ? value.toLocaleString("ru-RU", { maximumFractionDigits: 4 })
+        case "quantity": {
+            // Quantities arrive as exact decimal text ("1.25").
+            const quantity = typeof value === "number" ? value : Number(value)
+            return Number.isFinite(quantity)
+                ? quantity.toLocaleString("ru-RU", { maximumFractionDigits: 4 })
                 : String(value)
+        }
         case "boolean":
             return value ? "✓" : "—"
         case "date":
@@ -1234,10 +1241,10 @@ function FieldTreeItem({
 }) {
     const [expanded, setExpanded] = useState(false)
     const hasChildren = node.children && node.children.length > 0
-    // For root ref nodes, "selected" means the .name path is in selectedFields
-    // (e.g. node.key="counterparty_id" → check for "counterparty_id.name")
-    const effectiveKey = (node.type === "ref" && !node.key.includes("."))
-        ? node.key + ".name"
+    // A ref node at any depth is selected when its presentation path is
+    // (e.g. node.key="counterparty_id" → "counterparty_id.name")
+    const effectiveKey = node.type === "ref"
+        ? refPresentationPath(node.key, node)
         : node.key
     const isSelected = selectedFields.includes(effectiveKey)
 

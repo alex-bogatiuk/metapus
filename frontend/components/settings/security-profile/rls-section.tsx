@@ -27,6 +27,7 @@ import {
   X
 } from "lucide-react"
 import { useMemo, useState } from "react"
+import { groupSecurityEntities } from "@/lib/security-entities"
 
 export function RlsSection({
   form,
@@ -44,21 +45,9 @@ export function RlsSection({
   )
 
   // Build entity options for per-entity overrides
-  const { entityCatalogs, entityDocuments, allEntityMap } = useMemo(() => {
-    const cats: { value: string; label: string }[] = []
-    const docs: { value: string; label: string }[] = []
-    const labelMap: Record<string, string> = {}
-    for (const e of metaEntities) {
-      const label = e.presentation.singular ?? e.name
-      const item = { value: e.key, label }
-      labelMap[e.key] = label
-      if (e.type === "catalog") cats.push(item)
-      else docs.push(item)
-    }
-    const byLabel = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label, "ru")
-    cats.sort(byLabel)
-    docs.sort(byLabel)
-    return { entityCatalogs: cats, entityDocuments: docs, allEntityMap: labelMap }
+  const { entityCatalogs, entityDocuments, entityRegisters, allEntityMap } = useMemo(() => {
+    const groups = groupSecurityEntities(metaEntities)
+    return { entityCatalogs: groups.catalogs, entityDocuments: groups.documents, entityRegisters: groups.registers, allEntityMap: groups.labels }
   }, [metaEntities])
 
   // ── Global dimensions ─────────────────────────────────────────────
@@ -142,7 +131,7 @@ export function RlsSection({
     }))
   }
 
-  const availableEntitiesForOverride = [...entityDocuments, ...entityCatalogs].filter(
+  const availableEntitiesForOverride = [...entityDocuments, ...entityCatalogs, ...entityRegisters].filter(
     (e) => !entityDimKeys.includes(e.value)
   )
 
@@ -302,6 +291,7 @@ export function RlsSection({
           <EntityOverrideAdder
             documents={entityDocuments.filter((e) => !entityDimKeys.includes(e.value))}
             catalogs={entityCatalogs.filter((e) => !entityDimKeys.includes(e.value))}
+            registers={entityRegisters.filter((e) => !entityDimKeys.includes(e.value))}
             onAdd={addEntityOverride}
           />
         )}
@@ -328,15 +318,17 @@ export function RlsSection({
 export function EntityOverrideAdder({
   documents,
   catalogs,
+  registers = [],
   onAdd,
 }: {
   documents: { value: string; label: string }[]
   catalogs: { value: string; label: string }[]
+  registers?: { value: string; label: string }[]
   onAdd: (entityKey: string) => void
 }) {
   const [open, setOpen] = useState(false)
 
-  if (documents.length === 0 && catalogs.length === 0) return null
+  if (documents.length === 0 && catalogs.length === 0 && registers.length === 0) return null
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -351,9 +343,13 @@ export function EntityOverrideAdder({
           <CommandInput placeholder="Поиск…" className="h-8 text-xs" />
           <CommandList>
             <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">Не найдено</CommandEmpty>
-            {documents.length > 0 && (
-              <CommandGroup heading="Документы">
-                {documents.map((e) => (
+            {[
+              { heading: "Документы", items: documents },
+              { heading: "Справочники", items: catalogs },
+              { heading: "Регистры", items: registers },
+            ].filter((group) => group.items.length > 0).map((group) => (
+              <CommandGroup key={group.heading} heading={group.heading}>
+                {group.items.map((e) => (
                   <CommandItem
                     key={e.value}
                     value={e.label}
@@ -364,21 +360,7 @@ export function EntityOverrideAdder({
                   </CommandItem>
                 ))}
               </CommandGroup>
-            )}
-            {catalogs.length > 0 && (
-              <CommandGroup heading="Справочники">
-                {catalogs.map((e) => (
-                  <CommandItem
-                    key={e.value}
-                    value={e.label}
-                    onSelect={() => { onAdd(e.value); setOpen(false) }}
-                    className="text-xs"
-                  >
-                    {e.label}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
+            ))}
           </CommandList>
         </Command>
       </PopoverContent>

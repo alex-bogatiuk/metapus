@@ -3,7 +3,10 @@ package readpolicy
 import (
 	"context"
 	"fmt"
+
 	"github.com/Masterminds/squirrel"
+
+	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 )
 
 type DatasetExecutor interface {
@@ -15,6 +18,10 @@ type DatasetExecutor interface {
 // executor can only add its business filters and aggregates to these builders.
 type ReadConstraints struct {
 	Sources map[string]squirrel.SelectBuilder
+	// registers are authorized register views: their SQL depends on the
+	// report's period and columns (RegisterSource).
+	registers map[string]registerSource
+	reads     *readaccess.Service
 }
 
 func (r ReadConstraints) Source(key string) (squirrel.SelectBuilder, error) {

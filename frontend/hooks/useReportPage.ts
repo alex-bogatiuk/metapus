@@ -119,6 +119,7 @@ const MAX_INTERACTIVE_ROWS = 50000
 
 import type { ReportVariant } from "@/types/report-variant"
 import { downloadBlob } from "@/lib/download"
+import { refPresentationPath } from "@/lib/report-ref"
 
 /** View mode for report display. */
 export type ReportViewMode = "table" | "chart"
@@ -260,12 +261,12 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
 
 
     const toggleField = useCallback((fieldKey: string) => {
-        // For root ref fields (e.g. "counterparty_id"), toggling means toggling
-        // "counterparty_id.name" — the default human-readable representation.
-        // This matches 1C behavior: selecting a ref field = show its Представление().
+        // A ref field at any depth (e.g. "counterparty_id"), toggles its
+        // presentation ("counterparty_id.name", a document's ".number"), as
+        // selecting a ref in 1C shows its Представление().
         const node = findFieldNode(availableFields, fieldKey)
-        const effectiveFieldKey = (node?.type === "ref" && !fieldKey.includes("."))
-            ? fieldKey + ".name"
+        const effectiveFieldKey = node?.type === "ref"
+            ? refPresentationPath(fieldKey, node)
             : fieldKey
 
         const colKey = effectiveFieldKey.replaceAll(".", "__")
@@ -316,16 +317,20 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                 let type = mapFieldType(node?.type)
                 let refIdKey = type === "reference" ? colKey : undefined
                 let refRoute = node?.refRoute
+                let refCategory = node?.refCategory
 
-                // If this is a ".name" field of a reference, map it as a reference
-                // so the user can double-click it to open the entity.
-                if (fieldKey.endsWith(".name")) {
-                    const parentKey = fieldKey.slice(0, -5)
+                // If this is the presentation of a reference (".name", or a
+                // document's ".number"), map it as a reference so the user
+                // can double-click it to open the entity.
+                const dot = fieldKey.lastIndexOf(".")
+                if (dot > 0) {
+                    const parentKey = fieldKey.slice(0, dot)
                     const parentNode = findFieldNode(availableFields, parentKey)
-                    if (parentNode?.type === "ref") {
+                    if (parentNode?.type === "ref" && fieldKey === refPresentationPath(parentKey, parentNode)) {
                         type = "reference"
                         refIdKey = parentKey.replaceAll(".", "__")
                         refRoute = parentNode.refRoute
+                        refCategory = parentNode.refCategory
                     }
                 }
 
@@ -337,6 +342,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                     align: (node?.type === "quantity" || node?.type === "money" || node?.type === "number") ? "right" : undefined,
                     refIdKey: refIdKey,
                     refRoute: refRoute,
+                    refCategory: refCategory,
                     allowedRefTypes: node?.allowedRefTypes,
                 })
             }
@@ -477,19 +483,19 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
         try {
             // POST with QueryRequest body
             // selectedFields stores dot-separated paths (e.g. "counterparty_id.name")
-            // For ref .name fields, also include the parent UUID field for dblclick navigation.
+            // The presentation of a reference (a catalog's ".name", a document's
+            // ".number") also selects the reference itself for dblclick navigation.
             let selectPaths: string[] | undefined
             if (selectedFields.length > 0) {
                 const expanded = new Set<string>()
                 for (const fieldKey of selectedFields) {
                     expanded.add(fieldKey)
-                    // If field ends with ".name" and the parent is a ref field,
-                    // also include the UUID field for navigation
-                    if (fieldKey.endsWith(".name")) {
-                        const parentKey = fieldKey.slice(0, -5) // remove ".name"
+                    const dot = fieldKey.lastIndexOf(".")
+                    if (dot > 0) {
+                        const parentKey = fieldKey.slice(0, dot)
                         const parentNode = findFieldNode(availableFields, parentKey)
-                        if (parentNode?.type === "ref") {
-                            expanded.add(parentKey) // add UUID field
+                        if (parentNode?.type === "ref" && fieldKey === refPresentationPath(parentKey, parentNode)) {
+                            expanded.add(parentKey)
                         }
                     }
                 }
@@ -817,18 +823,11 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
             sorted = sortItems(items, sortColumn, sortDirection)
         }
 
-        const groupByDataKeys = activeGroupBy.map((groupKey) => {
-            // First check if a dynamic column explicitly matches the path (e.g. counterparty_id)
-            const dynamicCol = effectiveColumns.find((c) => c.key === groupKey)
-            if (dynamicCol && dynamicCol.key) return dynamicCol.key
-
-            // If it's a base column, the backend appends __name to references
-            const baseCol = meta?.columns.find((c) => c.key === groupKey || c.key === `${groupKey}__name`)
-            return baseCol ? baseCol.key : groupKey
-        })
+        // A reference groups by its ID, labelled by its presentation, in every path.
+        const groupByDataKeys = activeGroupBy
 
         return buildDisplayRows(sorted, groupByDataKeys, meta?.totals ?? [])
-    }, [items, sortColumn, sortDirection, activeGroupBy, meta?.totals, serverDisplayRows, effectiveColumns, meta?.columns])
+    }, [items, sortColumn, sortDirection, activeGroupBy, meta?.totals, serverDisplayRows])
 
     return {
         meta,
@@ -844,12 +843,8 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
         generate,
         exportReport: async () => {
             if (!generatedQuery) return
-            const groupByDataKeys = activeGroupBy.map((groupKey) => {
-                const dynamicCol = effectiveColumns.find((c) => c.key === groupKey)
-                if (dynamicCol && dynamicCol.key) return dynamicCol.key
-                const baseCol = meta?.columns.find((c) => c.key === groupKey || c.key === `${groupKey}__name`)
-                return baseCol ? baseCol.key : groupKey
-            })
+            // A reference groups by its ID, labelled by its presentation, in every path.
+            const groupByDataKeys = activeGroupBy
 
             const body = DatasetQueryRequestSchema.parse({
                 ...generatedQuery,

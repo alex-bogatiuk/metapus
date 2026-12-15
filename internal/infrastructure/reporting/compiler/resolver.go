@@ -30,6 +30,7 @@ type JoinStep struct {
 type resolver struct {
 	typedOutputs          map[string]bool
 	moneyOutputs          map[string]bool
+	quantityOutputs       map[string]bool
 	rawOutputs            map[string]bool
 	filterFields          map[string]filter.FieldSpec
 	authorizeField        func(entity, field string) error
@@ -49,14 +50,15 @@ type resolver struct {
 // newResolver creates a resolver for a single query compilation.
 func newResolver(reg *metadata.Registry, ds *schema.Dataset, maxDepth int) *resolver {
 	return &resolver{typedOutputs: map[string]bool{},
-		registry:     reg,
-		moneyOutputs: make(map[string]bool),
-		rawOutputs:   make(map[string]bool),
-		filterFields: make(map[string]filter.FieldSpec),
-		dataset:      ds,
-		maxDepth:     maxDepth,
-		joins:        make([]JoinStep, 0),
-		joinIndex:    make(map[string]string),
+		registry:        reg,
+		moneyOutputs:    make(map[string]bool),
+		quantityOutputs: make(map[string]bool),
+		rawOutputs:      make(map[string]bool),
+		filterFields:    make(map[string]filter.FieldSpec),
+		dataset:         ds,
+		maxDepth:        maxDepth,
+		joins:           make([]JoinStep, 0),
+		joinIndex:       make(map[string]string),
 	}
 }
 
@@ -136,6 +138,7 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 			r.typedOutputs[field.OutputName()] = true
 		}
 		r.moneyOutputs[field.OutputName()] = field.Type == schema.TypeMoney
+		r.quantityOutputs[field.OutputName()] = field.Type == schema.TypeQuantity
 		r.rawOutputs[field.OutputName()] = field.Type == schema.TypeMoney && field.Money != nil && field.Money.AmountType == reportcontract.AmountTypeRaw
 		r.filterFields[path] = datasetFilterSpec(field)
 		return expr, field.OutputName(), nil
@@ -274,6 +277,7 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 	}
 
 	r.moneyOutputs[outputAlias] = finalField.Type == metadata.TypeMoney
+	r.quantityOutputs[outputAlias] = finalField.Type == metadata.TypeNumber && finalField.ValueScale == int(types.QuantityScale)
 	r.filterFields[path] = referenceFilterSpec(finalField)
 	return expr, outputAlias, nil
 }

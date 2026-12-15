@@ -22,6 +22,7 @@ package accumulation
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -65,6 +66,12 @@ type Definition struct {
 	// combination the document leaves below zero without lowering it, such
 	// as a receipt into a balance that is already negative, passes.
 	NonNegative bool
+	// RLSDimensions limits who reads the register's rows (RLS): each security
+	// dimension of a profile (for example "organization") names the column of
+	// a reference dimension that holds it. Reports and the document's
+	// movements show only the rows the reader's profile allows. A register
+	// without it is limited by its read permission alone.
+	RLSDimensions map[string]string
 }
 
 // FieldType is how a dimension or resource is stored and shown.
@@ -355,11 +362,24 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			add("currency %s of resource %s is not a dimension", r.Currency, r.Column)
 		}
 	}
+	schema.RLSDimensions = maps.Clone(def.RLSDimensions)
+	for dimension, column := range def.RLSDimensions {
+		if strings.TrimSpace(dimension) == "" {
+			add("an RLS dimension has no name")
+		}
+		if !slices.ContainsFunc(schema.Dimensions, func(f Field) bool { return f.Column == column && f.Type == FieldRef }) {
+			add("RLS dimension %q names %q, which is not a reference dimension", dimension, column)
+		}
+	}
 	if len(problems) > 0 {
 		return nil, describe(def, problems)
 	}
 	return schema, nil
 }
+
+// MovementZero is a pointer to a zero movement of the register's type: the
+// model the platform's read policies inspect.
+func (s *Schema) MovementZero() any { return reflect.New(s.movement).Interface() }
 
 func describe(def Definition, problems []string) error {
 	return fmt.Errorf("accumulation register %q: %s", def.Key, strings.Join(problems, "; "))
@@ -389,6 +409,10 @@ func metaValue(field reflect.StructField, key string) string {
 	}
 	return ""
 }
+
+// RefKeys are the entity keys a composite dimension declares
+// (meta:"refs:goods_issue|cash_receipt"), before they are resolved to names.
+func (f Field) RefKeys() []string { return slices.Clone(f.refKeys) }
 
 type PhysicalColumn struct{ Column, SQLType string }
 

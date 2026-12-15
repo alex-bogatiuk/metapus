@@ -3,6 +3,7 @@
 package supplier_settlements
 
 import (
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
@@ -23,4 +24,5 @@ type Movement struct {
 // Register holds debts as positive balances and advances as negative balances.
 var Register = accumulation.New[Movement](accumulation.Definition{
 	Key: "supplier_settlements", Label: "Расчёты с поставщиками", Table: "reg_supplier_settlements", Kind: accumulation.Balances,
+	RLSDimensions: map[string]string{settlement_parties.OrganizationDimension: "organization_id"},
 })

@@ -11,6 +11,7 @@
 
 import type { ReportMeta, FieldTreeNode, ReportFilterDef } from "@/types/report-meta"
 import type { FilterFieldMeta, FieldType } from "@/types/filter"
+import { refListEndpoint } from "@/lib/report-ref"
 
 // ── Public API ──────────────────────────────────────────────────────────
 
@@ -152,7 +153,7 @@ function resolveRefEndpoint(
 ): string | undefined {
     // Prefer refRoute from Auto-Discovery (always matches real RoutePrefix)
     if (node.type === "ref" && node.refRoute) {
-        return `/catalog/${node.refRoute}`
+        return refListEndpoint(node.refRoute, node.refCategory)
     }
 
     // Fallback: explicit filter def with ref entity name

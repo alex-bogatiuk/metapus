@@ -43,6 +43,10 @@ export interface FieldTreeNode {
   sortable?: boolean
   /** Route prefix for navigation (only for type="ref") */
   refRoute?: string
+  /** Kind of the referenced entity: "catalog" or "document" (root ref nodes) */
+  refCategory?: "catalog" | "document"
+  /** Field that presents the referenced entity: "name" or "number" */
+  refPresentation?: string
   allowedRefTypes?: import("@/types/generated/http-contracts").EntityRefOption[]
   /** Allowed options for type="enum" fields (dropdown values) */
   enumValues?: { value: string; label: string }[]
@@ -74,6 +78,8 @@ export interface ReportColumnDef {
   refIdKey?: string
   /** For reference columns: entity route prefix for navigation (e.g. "counterparties") */
   refRoute?: string
+  /** For reference columns: "catalog" or "document" */
+  refCategory?: "catalog" | "document"
   allowedRefTypes?: import("@/types/generated/http-contracts").EntityRefOption[]
 }
 

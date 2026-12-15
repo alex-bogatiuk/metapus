@@ -4,10 +4,12 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
+	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/variants"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
@@ -199,6 +201,7 @@ func registerRegisterRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 		}
 		reg.RegisterRoutes(registers.Group("/"+reg.RoutePrefix()), cfg)
 	}
+	registerAccumulationMetadata(factoryReg, metadataReg)
 }
 
 // registerReportRoutes registers report endpoints via the factory registry.
@@ -213,7 +216,7 @@ func registerReportRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fac
 
 	baseHandler := handlers.NewBaseHandler()
 	comp := NewReportCompiler(factoryReg, reg, cfg.PolicyEngine)
-	dsHandler := handlers.NewDatasetReportHandler(baseHandler, comp, reg)
+	dsHandler := mountDatasetReports(reportsGroup, comp, reg, datasets)
 
 	variantRepo := postgres.NewReportVariantRepo()
 	datasetPermissions := make(map[string]string, len(datasets))
@@ -224,16 +227,7 @@ func registerReportRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fac
 	variantHandler := handlers.NewReportVariantHandler(baseHandler, variantSvc)
 
 	for _, ds := range datasets {
-		group := reportsGroup.Group("/" + ds.Key)
-		group.Use(middleware.RequirePermission(ds.Permission))
-		{
-			group.GET("/metadata", dsHandler.HandleMeta(ds.Key))
-			group.POST("", dsHandler.HandleExecute(ds.Key))
-			group.POST("/export", dsHandler.HandleExport(ds.Key))
-			group.POST("/grouped", dsHandler.HandleGrouped(ds.Key))
-
-			group.GET("/variants", variantHandler.GetList(ds.Key))
-		}
+		reportsGroup.GET("/"+ds.Key+"/variants", middleware.RequirePermission(ds.Permission), variantHandler.GetList(ds.Key))
 	}
 
 	reportsGroup.POST("/variants", variantHandler.Create)
@@ -247,6 +241,30 @@ func registerReportRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fac
 	}
 
 	return comp
+}
+
+// MountReportRoutes mounts the report of every dataset of factories under
+// group as the server does: its metadata, query, export and grouping behind
+// the dataset's permission, run by the server's compiler. Tests of a
+// configuration call it to reach the server's report handlers.
+func MountReportRoutes(group *gin.RouterGroup, factories *FactoryRegistry, reg *metadata.Registry, policies *security.PolicyEngine) *compiler.Compiler {
+	comp := NewReportCompiler(factories, reg, policies)
+	mountDatasetReports(group, comp, reg, factories.Datasets())
+	return comp
+}
+
+// mountDatasetReports mounts the report endpoints of datasets under group.
+func mountDatasetReports(group *gin.RouterGroup, comp *compiler.Compiler, reg *metadata.Registry, datasets []*schema.Dataset) *handlers.DatasetReportHandler {
+	dsHandler := handlers.NewDatasetReportHandler(handlers.NewBaseHandler(), comp, reg)
+	for _, ds := range datasets {
+		report := group.Group("/" + ds.Key)
+		report.Use(middleware.RequirePermission(ds.Permission))
+		report.GET("/metadata", dsHandler.HandleMeta(ds.Key))
+		report.POST("", dsHandler.HandleExecute(ds.Key))
+		report.POST("/export", dsHandler.HandleExport(ds.Key))
+		report.POST("/grouped", dsHandler.HandleGrouped(ds.Key))
+	}
+	return dsHandler
 }
 
 // documentPrintForms collects the print forms that document registrations

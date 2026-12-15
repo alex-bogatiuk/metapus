@@ -20,6 +20,26 @@ type PolicyRuleHandler struct {
 	repo            security_profile.PolicyRuleRepository
 	policyEngine    *security.PolicyEngine
 	profileProvider security_profile.ProfileProvider
+	// readOnly reports an entity that is only read: a register.
+	readOnly func(entity string) bool
+}
+
+// WithReadOnlyEntities names the entities whose rules apply to reading
+// only, such as accumulation registers.
+func (h *PolicyRuleHandler) WithReadOnlyEntities(readOnly func(entity string) bool) *PolicyRuleHandler {
+	h.readOnly = readOnly
+	return h
+}
+
+// validate checks a rule's invariants and its entity's actions.
+func (h *PolicyRuleHandler) validate(c *gin.Context, rule *security_profile.PolicyRule) error {
+	if err := rule.Validate(c.Request.Context()); err != nil {
+		return err
+	}
+	if h.readOnly != nil && h.readOnly(rule.EntityName) {
+		return rule.ValidateReadOnly()
+	}
+	return nil
 }
 
 // NewPolicyRuleHandler creates a new PolicyRuleHandler.
@@ -48,7 +68,7 @@ func (h *PolicyRuleHandler) Create(c *gin.Context) {
 	rule := req.ToDomain(profileID)
 
 	// Validate domain invariants
-	if err := rule.Validate(c.Request.Context()); err != nil {
+	if err := h.validate(c, rule); err != nil {
 		h.Error(c, err)
 		return
 	}
@@ -131,7 +151,7 @@ func (h *PolicyRuleHandler) Update(c *gin.Context) {
 	req.ApplyTo(rule)
 
 	// Validate domain invariants
-	if err := rule.Validate(c.Request.Context()); err != nil {
+	if err := h.validate(c, rule); err != nil {
 		h.Error(c, err)
 		return
 	}

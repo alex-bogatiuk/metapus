@@ -157,7 +157,15 @@ func TestTypedRefReportAccess(t *testing.T) {
 	}
 	require.Equal(t, 2, hidden)
 	denied := security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"payment:read": {AllowedFields: []string{"*", "-target"}}})
-	_, err = j.Compiler.Execute(denied, q)
+	// The default report leaves the hidden reference out; naming it is refused.
+	visible, err := j.Compiler.Execute(denied, q)
+	require.NoError(t, err)
+	for _, item := range visible.Items {
+		require.NotContains(t, item, "settlementDoc")
+	}
+	named := q
+	named.Select = []string{"settlementDoc", "units"}
+	_, err = j.Compiler.Execute(denied, named)
 	require.Equal(t, 403, apperror.GetHTTPStatus(err))
 	q.Select = []string{"units"}
 	q.AdvancedFilters = []filter.Item{{Field: "settlementDoc_type", Operator: "eq", Value: "Order"}}

@@ -262,6 +262,14 @@ func (r *Register[M]) RegisterName() string { return r.schema.Label }
 
 // GetDocumentMovements shows the document's movements in the register.
 func (r *Register[M]) GetDocumentMovements(ctx context.Context, recorderID id.ID) ([]entity.DocumentMovement, error) {
+	return r.ReadableDocumentMovements(ctx, recorderID, nil)
+}
+
+// ReadableDocumentMovements shows the document's movements that keep
+// admits; nil keeps all. keep sees the movement (a pointer to the register's
+// movement type) and the IDs of its reference dimensions by column, before
+// any column is hidden from the reader.
+func (r *Register[M]) ReadableDocumentMovements(ctx context.Context, recorderID id.ID, keep func(movement any, references map[string]string) bool) ([]entity.DocumentMovement, error) {
 	movements, err := r.Movements(ctx, recorderID)
 	if err != nil {
 		return nil, err
@@ -275,6 +283,17 @@ func (r *Register[M]) GetDocumentMovements(ctx context.Context, recorderID id.ID
 	result := make([]entity.DocumentMovement, 0, len(movements))
 	for i := range movements {
 		v := reflect.ValueOf(&movements[i]).Elem()
+		if keep != nil {
+			references := map[string]string{}
+			for _, f := range r.schema.Dimensions {
+				if f.Type == FieldRef {
+					references[f.Column] = v.FieldByIndex(f.index).Interface().(id.ID).String()
+				}
+			}
+			if !keep(&movements[i], references) {
+				continue
+			}
+		}
 		h := any(&movements[i]).(Movement).Header()
 		data := make(map[string]any, len(columns))
 		for _, f := range r.schema.Dimensions {

@@ -35,7 +35,8 @@ export function RulesSection({
   rules,
   setRules,
 }: SecurityPolicyRulesProps) {
-  const { entityCatalogs, entityDocuments, entityLabelMap, adding, setAdding, editingRuleId, setEditingRuleId, saving, validationResult, setValidationResult, ruleFields, newRule, setNewRule, sandboxOpen, setSandboxOpen, sandboxEntity, sandboxExpr, setSandboxExpr, sandboxDoc, setSandboxDoc, sandboxAction, setSandboxAction, sandboxResult, setSandboxResult, sandboxTesting, sandboxMockLoading, sandboxFields, sandboxCheatOpen, setSandboxCheatOpen, handleSandboxEntityChange, handleEditRule, handleSaveRule, handleDeleteRule, handleToggleRule, handleTestExpression } = useSecurityPolicyRules({ profileId, rules, setRules })
+  const { entityCatalogs, entityDocuments, entityRegisters, entityLabelMap, adding, setAdding, editingRuleId, setEditingRuleId, saving, validationResult, setValidationResult, ruleFields, newRule, setNewRule, sandboxOpen, setSandboxOpen, sandboxEntity, sandboxExpr, setSandboxExpr, sandboxDoc, setSandboxDoc, sandboxAction, setSandboxAction, sandboxResult, setSandboxResult, sandboxTesting, sandboxMockLoading, sandboxFields, sandboxCheatOpen, setSandboxCheatOpen, handleSandboxEntityChange, handleEditRule, handleSaveRule, handleDeleteRule, handleToggleRule, handleTestExpression } = useSecurityPolicyRules({ profileId, rules, setRules })
+  const ruleOnRegister = entityRegisters.some((e) => e.value === newRule.entityName)
 
   return (
     <div className="max-w-3xl space-y-4">
@@ -64,6 +65,7 @@ export function RulesSection({
                   onChange={handleSandboxEntityChange}
                   documents={entityDocuments}
                   catalogs={entityCatalogs}
+                  registers={entityRegisters}
                   placeholder="Выберите сущность…"
                   className="w-full"
                 />
@@ -262,9 +264,15 @@ export function RulesSection({
               <Label className="text-xs text-muted-foreground mb-1">Сущность</Label>
               <EntityCombobox
                 value={newRule.entityName}
-                onChange={(v) => setNewRule((r) => ({ ...r, entityName: v }))}
+                onChange={(v) => setNewRule((r) => ({
+                  ...r,
+                  entityName: v,
+                  // A register is only read: its rule applies to reading.
+                  actions: entityRegisters.some((e) => e.value === v) ? ["read"] : r.actions,
+                }))}
                 documents={entityDocuments}
                 catalogs={entityCatalogs}
+                registers={entityRegisters}
                 withWildcard
                 className="w-full"
               />
@@ -274,7 +282,7 @@ export function RulesSection({
           <div className="space-y-2">
             <Label className="text-xs text-muted-foreground">Действия</Label>
             <div className="flex flex-wrap gap-1.5">
-              {RULE_ACTIONS.map((a) => {
+              {RULE_ACTIONS.filter((a) => !ruleOnRegister || a.value === "read").map((a) => {
                 const selected = newRule.actions.includes(a.value)
                 return (
                   <button

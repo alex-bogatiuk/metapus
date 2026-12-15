@@ -134,6 +134,7 @@ func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
 			register(readable, metadata.TypeRegister)
 		}
 	}
+	registerAccumulationMetadata(factories, registry)
 	factories.bindOwnerReferenceMappings(registry)
 	return registry
 }
@@ -177,6 +178,11 @@ func (r *FactoryRegistry) ResolveTypedRefs() {
 			}
 		}
 	}
+	// Registers resolve their composite dimensions before any registry
+	// describes them: report datasets bind against the resolved names.
+	for _, reg := range r.accumulation {
+		reg.Schema().BindTypedRefs(func(path string, keys []string) []string { return metadata.ResolveRefNames(path, keys, r.refNames) }, labels)
+	}
 	if hasRefs || len(r.datasets) > 0 {
 		registry := BuildReadRegistry(r)
 		for j, ds := range r.datasets {
@@ -190,9 +196,6 @@ func (r *FactoryRegistry) ResolveTypedRefs() {
 				}
 			}
 		}
-	}
-	for _, reg := range r.accumulation {
-		reg.Schema().BindTypedRefs(func(path string, keys []string) []string { return metadata.ResolveRefNames(path, keys, r.refNames) }, labels)
 	}
 }
 

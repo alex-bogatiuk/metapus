@@ -13,9 +13,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/extensions"
 	"github.com/alex-bogatiuk/metapus/internal/configuration"
+	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
@@ -38,7 +41,12 @@ func servedMetadataRouter(factories *v1.FactoryRegistry) *gin.Engine {
 	cfg.MFARepo = auth_repo.NewMFARepo()
 	server := v1.NewRouter(cfg)
 	// Exercise the exact registered handlers without the tenant database and session middleware.
+	// The reader is an administrator, so that a report's metadata is served in full.
 	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Request = c.Request.WithContext(appctx.WithUser(c.Request.Context(), &appctx.UserContext{UserID: id.New().String(), IsAdmin: true}))
+		c.Next()
+	}, middleware.ErrorHandler())
 	for _, route := range server.Routes() {
 		if route.Method == http.MethodGet && (strings.HasPrefix(route.Path, "/api/v1/meta/") ||
 			strings.HasPrefix(route.Path, "/api/v1/reports/") && strings.HasSuffix(route.Path, "/metadata")) {

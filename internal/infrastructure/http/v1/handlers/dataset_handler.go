@@ -40,12 +40,11 @@ func NewDatasetReportHandler(base *BaseHandler, comp *compiler.Compiler, reg *me
 // HandleMeta returns a gin.HandlerFunc that serves GET /reports/{key}/metadata.
 func (h *DatasetReportHandler) HandleMeta(datasetKey string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		ds := h.compiler.GetDataset(datasetKey)
-		if ds == nil {
-			h.Error(c, apperror.NewNotFound("dataset", datasetKey))
+		meta, err := h.compiler.ReadableMeta(c.Request.Context(), datasetKey)
+		if err != nil {
+			h.Error(c, err)
 			return
 		}
-		meta := compiler.DatasetToMeta(ds, h.registry)
 		c.JSON(http.StatusOK, meta)
 	}
 }
@@ -102,8 +101,12 @@ func (h *DatasetReportHandler) HandleExport(datasetKey string) gin.HandlerFunc {
 			return
 		}
 
-		ds := h.compiler.GetDataset(datasetKey)
-		meta := compiler.DatasetToMeta(ds, h.registry)
+		// The reader's metadata: columns and totals it may not see stay out.
+		meta, err := h.compiler.ReadableMeta(ctx, datasetKey)
+		if err != nil {
+			h.Error(c, err)
+			return
+		}
 
 		format := c.DefaultQuery("format", "xlsx")
 		var buffer bytes.Buffer
@@ -160,8 +163,12 @@ func (h *DatasetReportHandler) HandleGrouped(datasetKey string) gin.HandlerFunc 
 			return
 		}
 
-		ds := h.compiler.GetDataset(datasetKey)
-		meta := compiler.DatasetToMeta(ds, h.registry)
+		// The reader's metadata: columns and totals it may not see stay out.
+		meta, err := h.compiler.ReadableMeta(ctx, datasetKey)
+		if err != nil {
+			h.Error(c, err)
+			return
+		}
 
 		// Parse groupBy and sort from query params
 		groupByKeys := c.QueryArray("groupBy")

@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
 const configuration = process.env.E2E_CONFIGURATION === 'trade' ? 'trade' : 'crypto'
-const tradeSpecs = ['**/functional-options-basis.spec.ts', '**/money-currency-scale.spec.ts']
+const tradeSpecs = ['**/functional-options-basis.spec.ts', '**/money-currency-scale.spec.ts', '**/trade-register-reports.spec.ts']
 const port = process.env.E2E_FRONTEND_PORT ?? (configuration === 'crypto' ? '3101' : '3000')
 const baseURL = `http://localhost:${port}`
 

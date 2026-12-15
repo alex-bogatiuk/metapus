@@ -57,7 +57,7 @@ func (a *authorizedReadAdapter) Definition(key string) (readaccess.Definition, b
 	if !ok || def.ReadModel == nil || def.TableName == "" {
 		return readaccess.Definition{}, false
 	}
-	d := readaccess.Definition{Key: def.Key, Permission: def.ReadPermission, Table: def.TableName, Dimensions: def.RLSDimensions, MovementSources: def.MovementSources, AddOnMovementSources: def.AddOnMovementSources}
+	d := readaccess.Definition{Key: def.Key, Permission: def.ReadPermission, Table: def.TableName, Dimensions: def.RLSDimensions, MovementSources: def.MovementSources, AddOnMovementSources: def.AddOnMovementSources, Register: def.Register != nil}
 	t := reflect.TypeOf(def.ReadModel)
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -81,6 +81,9 @@ func (a *authorizedReadAdapter) Read(ctx context.Context, d readaccess.Definitio
 	def, ok := a.model(d.Key)
 	if !ok {
 		return nil, fmt.Errorf("read entity is no longer registered")
+	}
+	if def.Register != nil {
+		return nil, fmt.Errorf("register %s is read through its report views", d.Key)
 	}
 	modelType := reflect.TypeOf(def.ReadModel)
 	for modelType.Kind() == reflect.Pointer {
@@ -186,4 +189,13 @@ func readFieldValue(value any) any {
 		v = v.Elem()
 	}
 	return v.Interface()
+}
+
+// RegisterMeta describes the accumulation register key for its report views.
+func (a *authorizedReadAdapter) RegisterMeta(key string) (*metadata.RegisterMeta, bool) {
+	def, ok := a.registry.Get(key)
+	if !ok || def.Register == nil || def.Key != key {
+		return nil, false
+	}
+	return def.Register, true
 }

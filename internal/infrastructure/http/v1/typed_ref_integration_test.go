@@ -75,6 +75,15 @@ type pairEntry struct {
 	Units  types.Quantity  `db:"units" register:"resource"`
 }
 
+// scopedEntry is a register row restricted by organization (RLS) and holding a
+// text dimension the read rules test.
+type scopedEntry struct {
+	entity.MovementBase
+	OrgID id.ID          `db:"org_id" meta:"ref:pair_cat" register:"dimension"`
+	Note  string         `db:"note" register:"dimension"`
+	Units types.Quantity `db:"units" register:"resource"`
+}
+
 func (d *pairDoc) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
 	ref := d.move
 	if ref.IsZero() && !d.invalid {
@@ -98,6 +107,7 @@ type pairFixture struct {
 	engine   *posting.Engine
 	reg      *accumulation.Register[pairEntry]
 	turnover *accumulation.Register[pairEntry]
+	scoped   *accumulation.Register[scopedEntry]
 	router   *gin.Engine
 	meta     *metadata.Registry
 	target   entity.TypedRef
@@ -108,6 +118,8 @@ func newPairFixture(t *testing.T) *pairFixture {
 	f := &pairFixture{db: testsupport.NewSecurityTenants(t)[0], router: gin.New(), engine: posting.NewEngine(postgres.NewDocLocker()), target: entity.NewTypedRef("PairCat", id.New())}
 	f.reg = accumulation.New[pairEntry](accumulation.Definition{Key: "pair_register", Label: "Пары", Table: "reg_pair", Kind: accumulation.Balances, NonNegative: true})
 	f.turnover = accumulation.New[pairEntry](accumulation.Definition{Key: "pair_turn", Label: "Turn", Table: "reg_pair_turn", Kind: accumulation.Turnovers})
+	f.scoped = accumulation.New[scopedEntry](accumulation.Definition{Key: "pair_scoped", Label: "Scoped", Table: "reg_pair_scoped", Kind: accumulation.Turnovers,
+		RLSDimensions: map[string]string{"organization": "org_id"}})
 	factories := NewFactoryRegistry()
 	auto := Document[pairDoc](metadata.Presentation{Singular: "Документ", Plural: "Документы"}).Configure(func(s *domain.BaseHeaderDocumentService[*pairDoc]) { f.svc = s })
 	factories.RegisterDocument(auto)
@@ -115,6 +127,7 @@ func newPairFixture(t *testing.T) *pairFixture {
 	factories.RegisterCatalog(catalog)
 	factories.RegisterAccumulation(f.reg)
 	factories.RegisterAccumulation(f.turnover)
+	factories.RegisterAccumulation(f.scoped)
 	ResolvePoints(factories)
 	factories.ResolveTypedRefs()
 	f.meta = factories.typedRegistry
@@ -128,7 +141,7 @@ func newPairFixture(t *testing.T) *pairFixture {
  deletion_mark bool, version int, attributes jsonb, _txid bigint default 0, _deleted_at timestamptz,ordinary_id uuid,other_type text,other_id uuid,CHECK ((other_type IS NULL)=(other_id IS NULL)),target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));
  CREATE TABLE doc_pair__lines(document_id uuid REFERENCES doc_pair ON DELETE CASCADE,line_id uuid PRIMARY KEY,line_no integer,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));
  CREATE TABLE doc_pair__more_lines(LIKE doc_pair__lines INCLUDING ALL);
- CREATE TABLE cat_pair(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_txid bigint default 0,_deleted_at timestamptz,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));`+migration.AccumulationDDL(f.reg.Schema())+migration.AccumulationDDL(f.turnover.Schema()))
+ CREATE TABLE cat_pair(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_txid bigint default 0,_deleted_at timestamptz,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));`+migration.AccumulationDDL(f.reg.Schema())+migration.AccumulationDDL(f.turnover.Schema())+migration.AccumulationDDL(f.scoped.Schema()))
 	require.NoError(t, err)
 	_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO auth_users(id,email,password_hash) VALUES ($1,'pair@test','fixture')", user.UserID)
 	require.NoError(t, err)

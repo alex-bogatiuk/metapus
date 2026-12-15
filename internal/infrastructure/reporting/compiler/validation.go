@@ -3,6 +3,8 @@ package compiler
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -28,14 +30,28 @@ func (c *Compiler) validateParameters(ctx context.Context, ds *schema.Dataset, p
 			}
 		}
 	}
-	for key, value := range params {
+	// Rights first, over every parameter, so that the answer never depends
+	// on the order of the map: a hidden field is refused before any format.
+	keys := slices.Sorted(maps.Keys(params))
+	for _, key := range keys {
+		var access []schema.FieldAccess
 		if definition, ok := definitions[key]; ok {
-			if len(definition.Access) == 0 {
-				return apperror.NewForbidden("report parameter policy is not registered")
-			}
-			if err := c.reads.RequireReportFields(ctx, definition.Access); err != nil {
-				return err
-			}
+			access = definition.Access
+		} else if field := ds.FindField(key); field != nil && field.Type != schema.TypeTypedRef {
+			access = field.Access
+		} else {
+			continue
+		}
+		if len(access) == 0 {
+			return apperror.NewForbidden("report parameter policy is not registered")
+		}
+		if err := c.reads.RequireReportFields(ctx, access); err != nil {
+			return err
+		}
+	}
+	for _, key := range keys {
+		value := params[key]
+		if definition, ok := definitions[key]; ok {
 			valid := false
 			switch definition.Type {
 			case schema.FilterDate:
@@ -59,12 +75,6 @@ func (c *Compiler) validateParameters(ctx context.Context, ds *schema.Dataset, p
 		field := ds.FindField(key)
 		if field == nil || field.Type == schema.TypeTypedRef {
 			return apperror.NewValidation("unknown report parameter").WithDetail("field", key)
-		}
-		if len(field.Access) == 0 {
-			return apperror.NewForbidden("report field policy is not registered")
-		}
-		if err := c.reads.RequireReportFields(ctx, field.Access); err != nil {
-			return err
 		}
 		// Executors declare their parameter contract through Filters. Their only
 		// direct field parameters are lists of reference IDs (scope dimensions).

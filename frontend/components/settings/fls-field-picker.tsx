@@ -37,6 +37,8 @@ interface FlsFieldMatrixProps {
   readPolicy?: FieldPolicyItem
   writePolicy?: FieldPolicyItem
   onChange: (read: FieldPolicyItem | undefined, write: FieldPolicyItem | undefined) => void
+  /** A register is only read: the matrix offers no write column. */
+  readOnly?: boolean
 }
 
 // ── DSL Helpers ─────────────────────────────────────────────────────
@@ -88,6 +90,7 @@ export function FlsFieldMatrix({
   readPolicy,
   writePolicy,
   onChange,
+  readOnly = false,
 }: FlsFieldMatrixProps) {
   const [meta, setMeta] = useState<EntityMeta | null>(null)
   const [loadState, setLoadState] = useState<"idle" | "loading" | "done">(entityName ? "loading" : "idle")
@@ -198,9 +201,11 @@ export function FlsFieldMatrix({
               <th className="px-3 py-1.5 text-center text-[11px] font-medium text-muted-foreground w-20">
                 Просмотр
               </th>
-              <th className="px-3 py-1.5 text-center text-[11px] font-medium text-muted-foreground w-24">
-                Редактирование
-              </th>
+              {!readOnly && (
+                <th className="px-3 py-1.5 text-center text-[11px] font-medium text-muted-foreground w-24">
+                  Редактирование
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -210,7 +215,7 @@ export function FlsFieldMatrix({
               return (
                 <tr key={field.name} className="border-b last:border-b-0 hover:bg-muted/20">
                   <td className="px-3 py-1.5">
-                    <span className={!readOk && !writeOk ? "text-muted-foreground line-through" : "text-foreground"}>
+                    <span className={!readOk && (readOnly || !writeOk) ? "text-muted-foreground line-through" : "text-foreground"}>
                       {field.label || field.name}
                     </span>
                     <span className="ml-1.5 text-[10px] text-muted-foreground/60 font-mono">{field.type}</span>
@@ -222,13 +227,15 @@ export function FlsFieldMatrix({
                       className="h-3.5 w-3.5"
                     />
                   </td>
-                  <td className="px-3 py-1.5 text-center">
-                    <Checkbox
-                      checked={writeOk}
-                      onCheckedChange={() => toggleHeader(field.name, "write")}
-                      className="h-3.5 w-3.5"
-                    />
-                  </td>
+                  {!readOnly && (
+                    <td className="px-3 py-1.5 text-center">
+                      <Checkbox
+                        checked={writeOk}
+                        onCheckedChange={() => toggleHeader(field.name, "write")}
+                        className="h-3.5 w-3.5"
+                      />
+                    </td>
+                  )}
                 </tr>
               )
             })}

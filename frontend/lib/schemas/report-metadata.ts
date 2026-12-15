@@ -8,7 +8,7 @@ const moneySources = z.object({ amountType: z.literal("raw").optional(), currenc
 const enumValue = z.object({ value: z.string(), label: z.string() })
 const fieldTreeNode: z.ZodType<FieldTreeNode> = z.lazy(() => z.object({
     key: z.string(), name: z.string(), label: z.string(), type: z.string(), kind: z.string(),
-    children: z.array(fieldTreeNode).optional(), sortable: z.boolean().optional(), refRoute: z.string().optional(), allowedRefTypes, enumValues: z.array(enumValue).optional(),
+    children: z.array(fieldTreeNode).optional(), sortable: z.boolean().optional(), refRoute: z.string().optional(), refCategory: z.enum(["catalog", "document"]).optional(), refPresentation: z.string().optional(), allowedRefTypes, enumValues: z.array(enumValue).optional(),
 }))
 
 // Empty metadata collections are omitted by Go JSON v2. Normalize them before
@@ -19,7 +19,7 @@ export const reportMetadataSchema = z.object({
     columns: z.array(z.object({
         key: z.string(), label: z.string(), type: z.enum(["string", "quantity", "money", "date", "typed_ref", "reference", "boolean"]), money: moneySources.optional(),
         align: z.enum(["left", "center", "right"]).optional(), sortable: z.boolean().optional(), defaultHidden: z.boolean().optional(),
-        format: z.enum(["number", "currency", "percent"]).optional(), refIdKey: z.string().optional(), refRoute: z.string().optional(), allowedRefTypes,
+        format: z.enum(["number", "currency", "percent"]).optional(), refIdKey: z.string().optional(), refRoute: z.string().optional(), refCategory: z.enum(["catalog", "document"]).optional(), allowedRefTypes,
     })),
     groupBy: z.array(z.object({ key: z.string(), label: z.string(), defaultActive: z.boolean().optional() })).default([]),
     totals: z.array(z.object({ column: z.string(), func: z.enum(["sum", "count", "avg", "min", "max"]), label: z.string().optional(), money: moneySources.optional() })).default([]),

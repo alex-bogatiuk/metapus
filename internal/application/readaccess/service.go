@@ -31,6 +31,9 @@ type Definition struct {
 	// AddOnMovementSources selects column dependencies by register key. An
 	// empty entry hides all columns of that register under a document policy.
 	AddOnMovementSources map[string]map[string][]string
+	// Register marks a declarative accumulation register: it has no rows by
+	// id; its movements are read with its own permission, RLS and rules.
+	Register bool
 }
 type Registry interface {
 	Definition(string) (Definition, bool)
@@ -122,7 +125,7 @@ func (s *Service) ReadIDsWithDeletionMarked(ctx context.Context, key string, ids
 }
 
 func (s *Service) readIDs(ctx context.Context, key string, ids []id.ID, includeMarked, presentationOnly bool) ([]Projection, error) {
-	d, err := s.Require(ctx, key)
+	d, err := s.requireRows(ctx, key)
 	if err != nil {
 		return nil, err
 	}
@@ -148,6 +151,19 @@ func (s *Service) readIDs(ctx context.Context, key string, ids []id.ID, includeM
 	return result, nil
 }
 
+// requireRows is Require for an entity read as rows by ID: a register is
+// read only through its report views and document movements.
+func (s *Service) requireRows(ctx context.Context, key string) (Definition, error) {
+	d, err := s.Require(ctx, key)
+	if err != nil {
+		return Definition{}, err
+	}
+	if d.Register {
+		return Definition{}, apperror.NewForbidden("a register is read through its reports")
+	}
+	return d, nil
+}
+
 func (s *Service) ReadOne(ctx context.Context, key string, uid id.ID) (Projection, error) {
 	rows, err := s.ReadIDs(ctx, key, []id.ID{uid})
 	if err != nil {
@@ -162,7 +178,7 @@ func (s *Service) ReadOne(ctx context.Context, key string, uid id.ID) (Projectio
 // Search checks fields before building predicates. Candidate batches are
 // exhausted until enough allowed rows are found, without exposing raw totals.
 func (s *Service) Search(ctx context.Context, key, query string, columns []string, limit int) ([]Projection, error) {
-	d, err := s.Require(ctx, key)
+	d, err := s.requireRows(ctx, key)
 	if err != nil {
 		return nil, err
 	}

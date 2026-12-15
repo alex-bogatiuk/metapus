@@ -293,6 +293,8 @@ export const ContractFieldTreeNodeSchema: z.ZodType<Wire.ContractFieldTreeNode> 
   "children": z.array(ContractFieldTreeNodeSchema).optional(),
   "sortable": z.boolean().optional(),
   "refRoute": z.string().optional(),
+  "refCategory": z.string().optional(),
+  "refPresentation": z.string().optional(),
   "enumValues": z.array(ContractEnumValueSchema).optional(),
 }))
 
@@ -315,6 +317,7 @@ export const ContractReportColumnSchema: z.ZodType<Wire.ContractReportColumn> = 
   "format": z.string().optional(),
   "refIdKey": z.string().optional(),
   "refRoute": z.string().optional(),
+  "refCategory": z.string().optional(),
 }))
 
 export const ContractReportFilterSchema: z.ZodType<Wire.ContractReportFilter> = z.lazy(() => z.object({

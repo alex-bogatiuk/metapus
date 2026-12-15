@@ -96,6 +96,13 @@ func XLSX(w io.Writer, meta reportcontract.ReportMeta, items []map[string]any, e
 					format = moneyFormat(unit.DecimalPlaces)
 				case "quantity", "number":
 					value = row.Item[col.Key]
+					// An exact decimal ("1.25") is written as a number cell, so
+					// that Excel formats and sums it.
+					if text, ok := value.(string); ok && text != "" {
+						if value, err = tabular.ExcelDecimal(text); err != nil {
+							return err
+						}
+					}
 					format = "#,##0.####"
 				default:
 					value, err = tabular.FormatCell(row.Item, col)

@@ -9,6 +9,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/registermeta"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/internal/platform"
 )
@@ -70,6 +71,10 @@ func (r *FactoryRegistry) Permissions() []auth.Permission {
 		if ds.Permission != "" {
 			set.add(ds.Permission, ds.Name, "")
 		}
+	}
+	for _, register := range r.accumulation {
+		schema := register.Schema()
+		set.add(registermeta.ReadPermission(schema.Key), schema.Label, "")
 	}
 	for _, register := range r.InformationRegisters() {
 		if schema := register.Schema(); schema.Import {

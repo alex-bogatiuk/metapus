@@ -10,6 +10,7 @@ import type {
 } from "@/types/security"
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
+import { groupSecurityEntities } from "@/lib/security-entities"
 
 export interface SecurityPolicyRulesProps {
   profileId?: string
@@ -24,25 +25,14 @@ export function useSecurityPolicyRules({
 }: SecurityPolicyRulesProps) {
   const metaEntities = useMetadataStore((s) => s.entities)
 
-  const { entityCatalogs, entityDocuments, allEntities, entityLabelMap } = useMemo(() => {
-    const cats: { value: string; label: string }[] = []
-    const docs: { value: string; label: string }[] = []
-    const labelMap: Record<string, string> = { "*": "Все сущности" }
-    for (const e of metaEntities) {
-      const label = e.presentation.singular ?? e.name
-      const item = { value: e.key, label }
-      labelMap[e.key] = label
-      if (e.type === "catalog") cats.push(item)
-      else docs.push(item)
-    }
-    const byLabel = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label, "ru")
-    cats.sort(byLabel)
-    docs.sort(byLabel)
+  const { entityCatalogs, entityDocuments, entityRegisters, allEntities, entityLabelMap } = useMemo(() => {
+    const groups = groupSecurityEntities(metaEntities)
     return {
-      entityCatalogs: cats,
-      entityDocuments: docs,
-      allEntities: [...docs, ...cats],
-      entityLabelMap: labelMap,
+      entityCatalogs: groups.catalogs,
+      entityDocuments: groups.documents,
+      entityRegisters: groups.registers,
+      allEntities: [...groups.documents, ...groups.catalogs, ...groups.registers],
+      entityLabelMap: { "*": "Все сущности", ...groups.labels } as Record<string, string>,
     }
   }, [metaEntities])
 
@@ -239,5 +229,5 @@ export function useSecurityPolicyRules({
       setSandboxTesting(false)
     }
   }
-  return { entityCatalogs, entityDocuments, entityLabelMap, adding, setAdding, editingRuleId, setEditingRuleId, saving, validationResult, setValidationResult, ruleFields, newRule, setNewRule, sandboxOpen, setSandboxOpen, sandboxEntity, sandboxExpr, setSandboxExpr, sandboxDoc, setSandboxDoc, sandboxAction, setSandboxAction, sandboxResult, setSandboxResult, sandboxTesting, sandboxMockLoading, sandboxFields, sandboxCheatOpen, setSandboxCheatOpen, handleSandboxEntityChange, handleEditRule, handleSaveRule, handleDeleteRule, handleToggleRule, handleTestExpression }
+  return { entityCatalogs, entityDocuments, entityRegisters, entityLabelMap, adding, setAdding, editingRuleId, setEditingRuleId, saving, validationResult, setValidationResult, ruleFields, newRule, setNewRule, sandboxOpen, setSandboxOpen, sandboxEntity, sandboxExpr, setSandboxExpr, sandboxDoc, setSandboxDoc, sandboxAction, setSandboxAction, sandboxResult, setSandboxResult, sandboxTesting, sandboxMockLoading, sandboxFields, sandboxCheatOpen, setSandboxCheatOpen, handleSandboxEntityChange, handleEditRule, handleSaveRule, handleDeleteRule, handleToggleRule, handleTestExpression }
 }

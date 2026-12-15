@@ -26,6 +26,7 @@ export function EntityCombobox({
   onChange,
   documents,
   catalogs,
+  registers = [],
   placeholder = "Выберите сущность…",
   withWildcard = false,
   className,
@@ -34,6 +35,7 @@ export function EntityCombobox({
   onChange: (v: string) => void
   documents: { value: string; label: string }[]
   catalogs: { value: string; label: string }[]
+  registers?: { value: string; label: string }[]
   placeholder?: string
   withWildcard?: boolean
   className?: string
@@ -44,6 +46,7 @@ export function EntityCombobox({
     ...(withWildcard ? [{ value: "*", label: "Все сущности" }] : []),
     ...documents,
     ...catalogs,
+    ...registers,
   ]
   const selectedLabel = allItems.find((e) => e.value === value)?.label
 
@@ -95,6 +98,21 @@ export function EntityCombobox({
             {catalogs.length > 0 && (
               <CommandGroup heading="Справочники">
                 {catalogs.map((e) => (
+                  <CommandItem
+                    key={e.value}
+                    value={e.label}
+                    onSelect={() => { onChange(e.value); setOpen(false) }}
+                    className="text-xs"
+                  >
+                    <Check className={cn("mr-2 h-3 w-3", value === e.value ? "opacity-100" : "opacity-0")} />
+                    {e.label}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            {registers.length > 0 && (
+              <CommandGroup heading="Регистры">
+                {registers.map((e) => (
                   <CommandItem
                     key={e.value}
                     value={e.label}

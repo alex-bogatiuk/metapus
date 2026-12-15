@@ -18,6 +18,7 @@ import (
 // BindDataset validates the SQL source and resolves keys on a private copy.
 func BindDataset(reg *metadata.Registry, ds *schema.Dataset) *schema.Dataset {
 	validatePhysicalFields(reg, ds)
+	validateRegisterSources(reg, ds)
 	var bound *schema.Dataset
 	for j, field := range ds.Fields {
 		if field.Type != schema.TypeTypedRef {
@@ -57,7 +58,13 @@ func BindDataset(reg *metadata.Registry, ds *schema.Dataset) *schema.Dataset {
 				names[def.Key] = def.Name
 			}
 		}
-		refs := metadata.ResolveRefNames(path, field.RefEntities, names)
+		var refs []string
+		if recorder, ok := registerRecorder(reg, ds, field); ok {
+			// The recorder of a register view may be any document.
+			refs = recorder
+		} else {
+			refs = metadata.ResolveRefNames(path, field.RefEntities, names)
+		}
 		schema.BindRefTypes(&bound.Fields[j], refs)
 		found := false
 		for _, source := range ds.Sources {

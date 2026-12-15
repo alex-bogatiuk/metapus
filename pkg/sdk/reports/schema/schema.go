@@ -24,6 +24,19 @@ type (
 	// are fixed by the dataset registration, never accepted from HTTP parameters.
 	Source         = core.Source
 	SourceRelation = core.SourceRelation
+	// RegisterView is a virtual table of an accumulation register.
+	RegisterView = core.RegisterView
+)
+
+// Virtual tables of an accumulation register and their period parameters.
+const (
+	ViewMovements            = core.ViewMovements
+	ViewBalances             = core.ViewBalances
+	ViewTurnovers            = core.ViewTurnovers
+	ViewBalancesAndTurnovers = core.ViewBalancesAndTurnovers
+	ParamFromDate            = core.ParamFromDate
+	ParamToDate              = core.ParamToDate
+	ParamAsOfDate            = core.ParamAsOfDate
 )
 
 const (

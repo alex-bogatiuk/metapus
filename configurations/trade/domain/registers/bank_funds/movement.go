@@ -2,6 +2,7 @@
 package bank_funds
 
 import (
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
@@ -18,4 +19,6 @@ type Movement struct {
 	Amount         types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
 }
 
-var Register = accumulation.New[Movement](accumulation.Definition{Key: "bank_funds", Table: "reg_bank_funds", Label: "Деньги на счетах", Kind: accumulation.Balances, NonNegative: true})
+var Register = accumulation.New[Movement](accumulation.Definition{Key: "bank_funds", Table: "reg_bank_funds", Label: "Деньги на счетах", Kind: accumulation.Balances, NonNegative: true,
+	RLSDimensions: map[string]string{settlement_parties.OrganizationDimension: "organization_id"},
+})

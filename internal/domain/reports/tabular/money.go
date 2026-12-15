@@ -162,6 +162,17 @@ func ExcelDecimal(text string) (any, error) {
 	return number, nil
 }
 
+// presentationLabel is the presentation selected next to the reference
+// key: a catalog's name, a document's number.
+func presentationLabel(row map[string]any, key string) string {
+	for _, suffix := range []string{"__name", "__number"} {
+		if value, ok := row[key+suffix].(string); ok && value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func referenceLabel(row map[string]any, key string) string {
 	if display, ok := row[key+"Display"].(interface{ DisplayName() string }); ok {
 		return display.DisplayName()

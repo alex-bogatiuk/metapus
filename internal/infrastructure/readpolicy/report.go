@@ -12,7 +12,7 @@ import (
 // AuthorizeReport builds sources before the executor can add SUM, UNION, or
 // grouping. No SQL is executed until all source and reference policies compile.
 func AuthorizeReport(ctx context.Context, s *readaccess.Service, ds *schema.Dataset) (ReadConstraints, error) {
-	plan := ReadConstraints{Sources: make(map[string]squirrel.SelectBuilder)}
+	plan := ReadConstraints{Sources: make(map[string]squirrel.SelectBuilder), registers: map[string]registerSource{}, reads: s}
 	if err := s.RequireReport(ctx, ds); err != nil {
 		return plan, err
 	}
@@ -27,6 +27,22 @@ func AuthorizeReport(ctx context.Context, s *readaccess.Service, ds *schema.Data
 		if err != nil {
 			return plan, err
 		}
+		if source.View != "" {
+			register, err := authorizeRegister(s, source)
+			if err != nil {
+				return plan, err
+			}
+			if _, duplicate := plan.registers[source.Key]; duplicate {
+				return plan, apperror.NewInternal(fmt.Errorf("duplicate report source"))
+			}
+			plan.registers[source.Key] = register
+			continue
+		}
+		// The definition resolved for the source, so that a register named
+		// by its table is refused as well.
+		if definition.Register {
+			return plan, apperror.NewInternal(fmt.Errorf("register source %s has no view", source.Key))
+		}
 		constraints, err := SQLConstraints(ctx, s, source.Entity, source.Alias)
 		if err != nil {
 			return plan, err
@@ -36,6 +52,9 @@ func AuthorizeReport(ctx context.Context, s *readaccess.Service, ds *schema.Data
 			related, err := s.Require(ctx, relation.Entity)
 			if err != nil {
 				return plan, err
+			}
+			if related.Register {
+				return plan, apperror.NewInternal(fmt.Errorf("register %s cannot be joined", relation.Entity))
 			}
 			predicate, err := SQLConstraints(ctx, s, relation.Entity, relation.Alias)
 			if err != nil {
@@ -55,3 +74,4 @@ func AuthorizeReport(ctx context.Context, s *readaccess.Service, ds *schema.Data
 	}
 	return plan, nil
 }
+

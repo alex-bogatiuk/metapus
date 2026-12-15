@@ -203,6 +203,10 @@ type EntityDef struct {
 	// If nil, defaults are used: catalogs → name+code, documents → number.
 	// Populated via platform.SearchFieldsProvider during factory registration.
 	SearchColumns *SearchColumns `json:"-"`
+
+	// Register describes a declarative accumulation register (Type ==
+	// TypeRegister); report views read it. Nil for every other entity.
+	Register *RegisterMeta `json:"-"`
 }
 
 // SearchColumns mirrors platform.SearchFields for storage in EntityDef.

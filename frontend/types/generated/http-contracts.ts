@@ -289,6 +289,8 @@ export type ContractFieldTreeNode = {
   "children"?: Array<ContractFieldTreeNode>
   "sortable"?: boolean
   "refRoute"?: string
+  "refCategory"?: string
+  "refPresentation"?: string
   "enumValues"?: Array<ContractEnumValue>
 }
 
@@ -311,6 +313,7 @@ export type ContractReportColumn = {
   "format"?: string
   "refIdKey"?: string
   "refRoute"?: string
+  "refCategory"?: string
 }
 
 export type ContractReportFilter = {

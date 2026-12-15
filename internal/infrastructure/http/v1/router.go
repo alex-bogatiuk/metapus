@@ -238,7 +238,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		registerSettingsRoutes(protected, cfg)
 		optionService := options.NewService(factoryReg.DeclaredOptions(), postgres.NewOptionsRepo(), eventLogRepo)
 		RegisterOptionsRoutes(protected, cfg, optionService)
-		registerSecurityRoutes(protected, cfg)
+		registerSecurityRoutes(protected, cfg, reg)
 
 		// WebSocket group — TenantDB only, no JWT (ticket-based auth in handler).
 		// Must be separate from `protected` to avoid Auth middleware blocking the upgrade.

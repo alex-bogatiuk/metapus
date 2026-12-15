@@ -696,6 +696,7 @@ func TestMoneyAccountsBelongToAnOrganization(t *testing.T) {
 
 func (m *moneyFixture) user() context.Context {
 	permissions := []string{"catalog:cash_desk:read", "catalog:bank_account:read", "catalog:currency:read", "catalog:organization:read", "catalog:contract:read", "catalog:counterparty:read"}
+	permissions = append(permissions, registerReadPermissions(m.reg)...)
 	for _, def := range []entity.Definition{cash_receipt.Definition, bank_payment.Definition} {
 		for _, action := range []string{"read", "create", "update"} {
 			permissions = append(permissions, def.Permission()+":"+action)

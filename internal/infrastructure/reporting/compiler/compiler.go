@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -147,6 +148,25 @@ type Compiler struct {
 	datasets  map[string]*schema.Dataset
 	executors map[string]readpolicy.DatasetExecutor
 	builder   squirrel.StatementBuilderType
+	// location is the tenant's time zone: a date parameter of a register
+	// view is a day in it.
+	location func(context.Context) *time.Location
+}
+
+// SetLocation sets how the compiler finds the tenant's time zone, in which a
+// date parameter (YYYY-MM-DD) of a register view names a day. Without it
+// days are in UTC.
+func (c *Compiler) SetLocation(location func(context.Context) *time.Location) {
+	c.location = location
+}
+
+func (c *Compiler) tenantLocation(ctx context.Context) *time.Location {
+	if c.location != nil {
+		if loc := c.location(ctx); loc != nil {
+			return loc
+		}
+	}
+	return time.UTC
 }
 
 // NewCompiler creates a Compiler with the given metadata registry and datasets.
@@ -210,7 +230,7 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 	// 1. Determine selected fields (default to all non-hidden)
 	selectPaths := req.Select
 	if len(selectPaths) == 0 {
-		selectPaths = ds.DefaultSelectedFields()
+		selectPaths = c.defaultSelect(ctx, ds)
 	}
 
 	// Fields requested by export/grouped views must be present in their data.
@@ -251,7 +271,8 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 		}
 	}
 
-	grouping, err := newQueryGrouping(resolver, req.GroupBy, selectPaths)
+	// A sorted amount is aggregated in its currency as a selected one is.
+	grouping, err := newQueryGrouping(resolver, req.GroupBy, slices.Concat(selectPaths, []string{strings.ReplaceAll(req.OrderBy, "__", ".")}))
 	if err != nil {
 		return squirrel.SelectBuilder{}, err
 	}
@@ -281,6 +302,20 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 		qb, err = executor.BuildQuery(ctx, req.Filters, access)
 		if err != nil {
 			return squirrel.SelectBuilder{}, fmt.Errorf("dataset executor %q: %w", ds.Key, err)
+		}
+	} else if _, _, register := access.RegisterView("base"); register {
+		// Register view — its SQL depends on the columns the report reads.
+		query, err := c.registerQuery(ctx, ds, req, selectPaths)
+		if err != nil {
+			return squirrel.SelectBuilder{}, err
+		}
+		qb, err = access.RegisterSource(ctx, "base", query)
+		if err != nil {
+			return squirrel.SelectBuilder{}, err
+		}
+		qb, err = c.applySimpleFilters(qb, ds, req.Filters)
+		if err != nil {
+			return squirrel.SelectBuilder{}, err
 		}
 	} else {
 		// Simple dataset — SELECT from BaseTable
@@ -338,14 +373,16 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 			dir = "DESC"
 		}
 		qb = qb.OrderBy(orderExpr + " " + dir)
-	} else if ds.DefaultSort != nil && !grouping.enabled {
+	} else if sort := c.readableDataset(ctx, ds).DefaultSort; sort != nil && !grouping.enabled {
+		// The default sort is a convenience: over a field the reader may not
+		// read it is dropped, not refused.
 		dir := "ASC"
-		if strings.EqualFold(ds.DefaultSort.Direction, "desc") {
+		if strings.EqualFold(sort.Direction, "desc") {
 			dir = "DESC"
 		}
-		orderExpr, err := resolver.ResolveForOrderBy(ds.DefaultSort.Column)
+		orderExpr, err := resolver.ResolveForOrderBy(sort.Column)
 		if err != nil {
-			return squirrel.SelectBuilder{}, reportPathError("invalid default ordering", ds.DefaultSort.Column, err)
+			return squirrel.SelectBuilder{}, reportPathError("invalid default ordering", sort.Column, err)
 		}
 		qb = qb.OrderBy(orderExpr + " " + dir)
 	}
@@ -356,6 +393,9 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 
 	// Resolve every SELECT/filter/group/order/export path before collecting joins.
 	for _, join := range resolver.Joins() {
+		if def, ok := c.registry.Get(join.Entity); ok && def.Register != nil {
+			return squirrel.SelectBuilder{}, apperror.NewForbidden("a register is no reference target")
+		}
 		predicate, err := readpolicy.SQLConstraints(ctx, c.reads, join.Entity, join.Alias)
 		if err != nil {
 			return squirrel.SelectBuilder{}, err
@@ -386,7 +426,7 @@ func (c *Compiler) Execute(ctx context.Context, req QueryRequest) (*QueryResult,
 	outputs := newResolver(c.registry, ds, MaxJoinDepth)
 	paths := req.Select
 	if len(paths) == 0 {
-		paths = ds.DefaultSelectedFields()
+		paths = c.defaultSelect(ctx, ds)
 	}
 	paths = append(append(append(append([]string{}, paths...), req.ExportColumns...), req.ExportGroupBy...), req.DisplayFields...)
 	for _, path := range paths {
@@ -423,7 +463,13 @@ func (c *Compiler) Execute(ctx context.Context, req QueryRequest) (*QueryResult,
 		for i, fd := range fieldDescs {
 			key := string(fd.Name)
 			val := values[i]
-			if outputs.moneyOutputs[key] && val != nil {
+			if outputs.quantityOutputs[key] && val != nil {
+				quantity, err := normalizeQuantity(val)
+				if err != nil {
+					return nil, apperror.NewInternal(fmt.Errorf("report quantity %s: %w", key, err))
+				}
+				row[key] = quantity
+			} else if outputs.moneyOutputs[key] && val != nil {
 				amount, err := normalizeMoney(val)
 				if outputs.rawOutputs[key] {
 					amount, err = normalizeRawMoney(val)
@@ -567,6 +613,26 @@ func formatUUID(b [16]byte) string {
 		hex.EncodeToString(b[8:10]),
 		hex.EncodeToString(b[10:16]),
 	)
+}
+
+// normalizeQuantity turns a stored quantity (×10000, types.QuantityScale)
+// into its decimal text, without narrowing a SUM to int64.
+func normalizeQuantity(value any) (string, error) {
+	var stored decimal.Decimal
+	switch v := value.(type) {
+	case int64:
+		stored = decimal.NewFromInt(v)
+	case int32:
+		stored = decimal.NewFromInt(int64(v))
+	case pgtype.Numeric:
+		if !v.Valid || v.NaN || v.InfinityModifier != pgtype.Finite || v.Int == nil {
+			return "", fmt.Errorf("non-finite quantity")
+		}
+		stored = decimal.NewFromBigInt(v.Int, v.Exp)
+	default:
+		return "", fmt.Errorf("unexpected quantity SQL type %T", value)
+	}
+	return stored.Div(decimal.NewFromInt(types.QuantityScale)).String(), nil
 }
 
 // normalizeRawMoney preserves raw integer NUMERIC values without narrowing.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security_profile"
 )
@@ -26,7 +28,20 @@ func (f *stockFixture) documentUser(def entity.Definition) context.Context {
 		"catalog:item:read", "catalog:warehouse:read",
 		def.Permission() + ":read", def.Permission() + ":create", def.Permission() + ":update",
 	}
+	permissions = append(permissions, registerReadPermissions(f.reg)...)
 	return f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: permissions})
+}
+
+// registerReadPermissions are the rights to read every register of reg: the
+// document's movements show a register only to its readers.
+func registerReadPermissions(reg *registry.Registry) []string {
+	var permissions []string
+	for _, p := range reg.Permissions() {
+		if strings.HasPrefix(p.Code, "register:") && strings.HasSuffix(p.Code, ":read") {
+			permissions = append(permissions, p.Code)
+		}
+	}
+	return permissions
 }
 
 func withSecurityProfile(ctx context.Context, dimensions map[string][]string, fields map[string]*security.FieldPolicy) context.Context {

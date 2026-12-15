@@ -59,6 +59,15 @@ func (r *PolicyRule) Validate(_ context.Context) error {
 	return nil
 }
 
+// ValidateReadOnly checks a rule over an entity that is only read, such as
+// an accumulation register: any other action would never apply.
+func (r *PolicyRule) ValidateReadOnly() error {
+	if len(r.Actions) != 1 || r.Actions[0] != "read" {
+		return apperror.NewValidation("a register rule applies to reading only").WithDetail("field", "actions")
+	}
+	return nil
+}
+
 // MatchesAction returns true if the rule applies to the given action.
 // Wildcard "*" matches all actions.
 func (r *PolicyRule) MatchesAction(action string) bool {

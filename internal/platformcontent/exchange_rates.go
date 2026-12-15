@@ -70,12 +70,19 @@ func exchangeRatesHandler() *handlers.ExchangeRatesHandler {
 
 type ExchangeRateRegisterRegistration struct{}
 
+// exchangeRateRead is the permission to read the exchange rate register.
+const exchangeRateRead = "register:exchange_rate:read"
+
 func (*ExchangeRateRegisterRegistration) RoutePrefix() string { return "exchange-rates" }
+
+// RegisterKey is the key of the register's permissions: no accumulation
+// register may take it.
+func (*ExchangeRateRegisterRegistration) RegisterKey() string { return "exchange_rate" }
 func (*ExchangeRateRegisterRegistration) RegisterRoutes(group *gin.RouterGroup, _ v1.RouterConfig) {
 	h := exchangeRatesHandler()
-	group.GET("/current", middleware.RequirePermission("register:exchange_rate:read"), h.Current)
-	group.GET("/history", middleware.RequirePermission("register:exchange_rate:read"), h.History)
-	group.GET("/:id", middleware.RequirePermission("register:exchange_rate:read"), h.Quote)
+	group.GET("/current", middleware.RequirePermission(exchangeRateRead), h.Current)
+	group.GET("/history", middleware.RequirePermission(exchangeRateRead), h.History)
+	group.GET("/:id", middleware.RequirePermission(exchangeRateRead), h.Quote)
 }
 func (*RateSourceRegistration) RegisterSubresourceRoutes(group *gin.RouterGroup, _ v1.RouterConfig) {
 	h := exchangeRatesHandler()

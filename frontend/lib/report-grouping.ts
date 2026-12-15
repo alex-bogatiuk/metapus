@@ -86,7 +86,7 @@ function buildGroupLevel(
         rows.push({
             kind: "group",
             depth,
-            label: reportReferenceLabel(groupItems[0], key) ?? String(label),
+            label: reportReferenceLabel(groupItems[0], key) ?? presentationLabel(groupItems[0], key) ?? String(label),
             count: groupItems.length,
             totals: subtotals,
         })
@@ -192,7 +192,7 @@ export function sortItems(
         const va = a[column]
         const vb = b[column]
         let cmp = 0
-        if (typeof va === "string" && typeof vb === "string" && /^-?\d+$/.test(va) && /^-?\d+$/.test(vb)) {
+        if (typeof va === "string" && typeof vb === "string" && /^-?\d+(\.\d+)?$/.test(va) && /^-?\d+(\.\d+)?$/.test(vb)) {
             cmp = new MoneyDecimal(va).cmp(vb)
         } else if (typeof va === "number" && typeof vb === "number") {
             cmp = va - vb
@@ -201,6 +201,17 @@ export function sortItems(
         }
         return direction === "desc" ? -cmp : cmp
     })
+}
+
+/**
+ * A reference is grouped by its ID and labelled by its presentation: a
+ * catalog's name, a document's number.
+ */
+export function presentationLabel(item: JsonObject, key: string) {
+    for (const suffix of ["__name", "__number"]) {
+        const value = item[key + suffix]
+        if (typeof value === "string" && value !== "") return value
+    }
 }
 
 export function reportReferenceLabel(item: JsonObject, key: string) {

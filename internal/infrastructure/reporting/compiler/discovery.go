@@ -84,9 +84,26 @@ func fieldToTreeNode(f schema.Field, prefix string, reg *metadata.Registry, maxD
 				node.RefRoute = entityDef.RoutePrefix
 			}
 		}
+		// At any depth, so that a nested document opens and shows its number.
+		node.RefCategory, node.RefPresentation = refTarget(reg, f.RefEntity)
 	}
 
 	return node
+}
+
+// refTarget names the kind of entity refEntity is and the field that
+// presents it: a document by its number, a catalog by its name.
+func refTarget(reg *metadata.Registry, refEntity string) (category, presentation string) {
+	if reg != nil {
+		name, ok := reg.GetEntityByRefType(refEntity)
+		if !ok {
+			name = refEntity
+		}
+		if def, found := reg.Get(name); found && def.Type == metadata.TypeDocument {
+			return string(metadata.TypeDocument), "number"
+		}
+	}
+	return string(metadata.TypeCatalog), "name"
 }
 
 // resolveRefChildren looks up a referenced entity in the registry and

@@ -52,6 +52,12 @@ type FieldTreeNode struct {
 	Sortable bool `json:"sortable,omitzero"`
 	// RefRoute is the route prefix for navigation (only for type="ref").
 	RefRoute string `json:"refRoute,omitempty"`
+	// RefCategory is "catalog" or "document": the kind of entity a ref
+	// node refers to, which decides its route.
+	RefCategory string `json:"refCategory,omitempty"`
+	// RefPresentation is the target field that names it: "name" for a
+	// catalog, "number" for a document.
+	RefPresentation string `json:"refPresentation,omitempty"`
 	// EnumValues holds allowed options for type="enum" fields.
 	EnumValues []EnumValue `json:"enumValues,omitempty"`
 }
@@ -90,6 +96,8 @@ type ReportColumn struct {
 	// RefRoute is the frontend route prefix for navigating to the referenced entity.
 	// E.g. "merchants" → /catalogs/merchants/{id}.
 	RefRoute string `json:"refRoute,omitempty"`
+	// RefCategory is "catalog" or "document" for reference columns.
+	RefCategory string `json:"refCategory,omitempty"`
 }
 
 // ReportGroupBy describes a grouping option available to the user.

@@ -149,6 +149,9 @@ func groupByKey(items []map[string]any, key string) []group {
 		if pair, ok := item[key].(entity.TypedRef); ok {
 			val = pair.Type + ":" + pair.ID.String()
 			label = referenceLabel(item, key)
+		} else if presentation := presentationLabel(item, key); presentation != "" {
+			// A reference groups by its ID and is labelled by its presentation.
+			label = presentation
 		}
 		idx, exists := orderMap[val]
 		if !exists {

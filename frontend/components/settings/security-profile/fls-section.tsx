@@ -12,6 +12,7 @@ import {
   Trash2
 } from "lucide-react"
 import { useMemo } from "react"
+import { groupSecurityEntities } from "@/lib/security-entities"
 
 export function FlsSection({
   form,
@@ -24,21 +25,10 @@ export function FlsSection({
 
   // Build grouped entity options using e.key (snake_case) — matches DB format
   // Sorted alphabetically within each group
-  const { catalogs, documents } = useMemo(() => {
-    const cats: { value: string; label: string }[] = []
-    const docs: { value: string; label: string }[] = []
-    for (const e of metaEntities) {
-      const item = { value: e.key, label: e.presentation.singular ?? e.name }
-      if (e.type === "catalog") cats.push(item)
-      else docs.push(item)
-    }
-    const byLabel = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label, "ru")
-    cats.sort(byLabel)
-    docs.sort(byLabel)
-    return { catalogs: cats, documents: docs }
-  }, [metaEntities])
+  const { catalogs, documents, registers } = useMemo(() => groupSecurityEntities(metaEntities), [metaEntities])
 
-  const allEntities = useMemo(() => [...catalogs, ...documents], [catalogs, documents])
+  const allEntities = useMemo(() => [...catalogs, ...documents, ...registers], [catalogs, documents, registers])
+  const registerKeys = useMemo(() => new Set(registers.map((e) => e.value)), [registers])
 
   // Group policies by entity
   const entityNames = [...new Set(form.fieldPolicies.map((p) => p.entityName))]
@@ -79,6 +69,12 @@ export function FlsSection({
 
   const availableCatalogs = catalogs.filter((e) => !entityNames.includes(e.value))
   const availableDocuments = documents.filter((e) => !entityNames.includes(e.value))
+  const availableRegisters = registers.filter((e) => !entityNames.includes(e.value))
+  const groups = [
+    { title: "Документы", items: availableDocuments },
+    { title: "Справочники", items: availableCatalogs },
+    { title: "Регистры", items: availableRegisters },
+  ].filter((group) => group.items.length > 0)
 
   return (
     <div className="max-w-3xl space-y-4">
@@ -107,19 +103,20 @@ export function FlsSection({
               readPolicy={getPolicy(entity, "read")}
               writePolicy={getPolicy(entity, "write")}
               onChange={(r, w) => handleEntityChange(entity, r, w)}
+              readOnly={registerKeys.has(entity)}
             />
           </div>
         )
       })}
 
       {/* Grouped "Add entity" buttons */}
-      {(availableDocuments.length > 0 || availableCatalogs.length > 0) && (
+      {groups.length > 0 && (
         <div className="space-y-3">
-          {availableDocuments.length > 0 && (
-            <div>
-              <p className="text-[11px] font-medium text-muted-foreground mb-1.5">Документы</p>
+          {groups.map((group) => (
+            <div key={group.title}>
+              <p className="text-[11px] font-medium text-muted-foreground mb-1.5">{group.title}</p>
               <div className="flex flex-wrap gap-2">
-                {availableDocuments.map((e) => (
+                {group.items.map((e) => (
                   <Button
                     key={e.value}
                     variant="outline"
@@ -133,26 +130,7 @@ export function FlsSection({
                 ))}
               </div>
             </div>
-          )}
-          {availableCatalogs.length > 0 && (
-            <div>
-              <p className="text-[11px] font-medium text-muted-foreground mb-1.5">Справочники</p>
-              <div className="flex flex-wrap gap-2">
-                {availableCatalogs.map((e) => (
-                  <Button
-                    key={e.value}
-                    variant="outline"
-                    size="sm"
-                    className="h-8 text-xs"
-                    onClick={() => addEntity(e.value)}
-                  >
-                    <Plus className="mr-1.5 h-3 w-3" />
-                    {e.label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          )}
+          ))}
         </div>
       )}
 

@@ -55,7 +55,7 @@ func registerRefResolverRoutes(rg *gin.RouterGroup, reg *metadata.Registry) {
 }
 
 // registerSecurityRoutes registers security profile and CEL policy rule management endpoints.
-func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig) {
+func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig, reg *metadata.Registry) {
 	profileRepo := security_repo.NewProfileRepo()
 
 	// Audit service (best-effort — handler works without it)
@@ -87,7 +87,10 @@ func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig) {
 		// CEL policy rules (require PolicyEngine)
 		if cfg.PolicyEngine != nil {
 			policyRuleRepo := security_repo.NewPolicyRuleRepo()
-			policyRuleHandler := handlers.NewPolicyRuleHandler(policyRuleRepo, cfg.PolicyEngine, cfg.ProfileProvider)
+			policyRuleHandler := handlers.NewPolicyRuleHandler(policyRuleRepo, cfg.PolicyEngine, cfg.ProfileProvider).WithReadOnlyEntities(func(entity string) bool {
+				def, ok := reg.Get(entity)
+				return ok && def.Register != nil
+			})
 
 			// CEL expression validation and testing (no profile context needed)
 			secGroup.POST("/rules/validate", policyRuleHandler.ValidateExpression)
