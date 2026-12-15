@@ -1,0 +1,4 @@
+interface:
+  display_name: "Metapus UX"
+  short_description: "Проектирование и ревью ERP-интерфейсов и текстов"
+  default_prompt: "Используй $metapus-ux для ревью этого экрана и предложи улучшения, если найдёшь проблемы."
