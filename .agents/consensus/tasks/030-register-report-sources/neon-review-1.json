@@ -1,0 +1,136 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "Критерии 6, 7, 8 (права валюты, RLS до агрегации, FLS валюты) и решение N1/N8",
+      "category": "security",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/readpolicy/register.go:95-114",
+      "fix": "1) В registerreport.Fields (registerreport.go:100-110) добавить {Entity: d.Ref, Fields: [\"iso_code\", \"decimal_places\"]} в Access каждого денежного поля (FieldAmount), чтобы RequireReportFields проверял право и FLS валюты в любых клаузах запроса. 2) В buildRegisterView (readpolicy/register.go:95-114) выполнять JOIN валюты (с s.Require и SQLConstraints) и добавлять f.Column в groups не только при wanted[code] || wanted[decimals], но и при наличии в wanted любой колонки денежного ресурса этой валюты. 3) В readable() проверять s.RequireFields(ctx, currencyDim.Ref, \"iso_code\", \"decimal_places\") == nil; для fallback HAVING по денежному ресурсу применять JOIN валюты с её RLS/CEL и проверку ненулевого остатка в разрезе валюты, не складывая разные валюты. Добавить тесты на фильтр/сортировку по amount без currency:read и на две валюты с противоположными суммами.",
+      "id": "N1",
+      "remark": "Обход права catalog:currency:read, RLS/CEL и FLS справочника валют, а также сложение сумм в разных валютах при использовании денежного ресурса вне Select (в AdvancedFilters, Filters, OrderBy) и в fallback HAVING. В registerreport.Fields (internal/domain/reports/registerreport/registerreport.go:100-110) Access поля FieldAmount содержит только колонки регистра без {Entity: d.Ref, Fields: [\"iso_code\", \"decimal_places\"]}; проверка валюты срабатывает только когда moneyProjectionFields (compiler.go:252) добавляет currency_code/currency_decimal_places к Select. В buildRegisterView (register.go:95-114) JOIN валюты (s.Require + SQLConstraints) и добавление r.currency_id в GROUP BY выполняются только при wanted[code] || wanted[decimals]. Поэтому запрос Select: [\"lot\"] с AdvancedFilters: [{Field: \"amount\", Operator: gt, Value: \"100\"}] (или OrderBy: \"amount\", или Filters: {\"amount\": \"500\"}) от пользователя без currency:read, со скрытым FLS полем валюты или с RLS/CEL по валюте: (1) не получает 403 и не отсекает запрещённые валюты (суммы можно восстановить бинарным поиском); (2) вычисляет SUM(r.amount) без r.currency_id в GROUP BY, складывая минорные единицы разных валют. В ветке fallback HAVING (register.go:193-200, 213-225) при Select: [\"counterparty_id\"] без ресурсов readable() также проверяет только FLS регистра (не currency:read, не FLS и не RLS/CEL валюты), а SUM(r.amount) без currency_id обнуляет +100 USD и -100 RUB (прямо описано в N8(3)). Гипотеза для проверки опытом: в TestRegisterReportPermissions выполнить QueryRequest{Dataset: \"debts-balances\", Select: [\"lot\"], AdvancedFilters: [{Field: \"amount\", Operator: filter.Greater, Value: \"100\"}]} (и с OrderBy: \"amount\") под without(\"currency:read\") — вернёт 200 вместо 403.",
+      "severity": "blocker"
+    },
+    {
+      "acceptance_criterion": "Критерий 8 (FLS — скрытый ресурс не держит строку) и решение N8",
+      "category": "security",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/readpolicy/register.go:198-207",
+      "fix": "Для агрегированных видов (view != schema.ViewMovements), если len(having) == 0 после подстановки fallback (пользователь не может читать ни один ресурс), добавлять b = b.Having(squirrel.Expr(\"FALSE\")) (fail-closed: 0 строк). Покрыть кейсом hide(\"quantity\", \"amount\") в TestRegisterReportFieldPolicyAndCEL.",
+      "id": "N2",
+      "remark": "Если FLS скрывает все ресурсы регистра (например, -amount в customer_settlements или -quantity и -amount в debts) и запрос выбирает только измерения (Select: [\"lot\"]), оба списка having и fallback оказываются пустыми, и условие if len(having) > 0 (register.go:205) полностью опускает HAVING. В ViewBalances (из _balances, где нет нулевых строк) это раскрывает факт наличия ненулевого скрытого остатка, а в ViewBalancesAndTurnovers / ViewTurnovers возвращает все комбинации с прошлыми движениями (включая полностью нулевые, как L4). Нарушает spec.md §5 (скрытый ресурс не удерживает строку). Гипотеза для проверки опытом: вызвать shown(hide(\"quantity\", \"amount\")) в TestRegisterReportFieldPolicyAndCEL — вернутся строки вместо пустого результата.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерии 8, 9 (FLS в метаданных, /grouped, /export и регламентной выгрузке)",
+      "category": "security",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/handlers/dataset_handler.go:104-105",
+      "fix": "Использовать h.compiler.ReadableMeta(ctx, datasetKey) в HandleExport и HandleGrouped (dataset_handler.go:105,163) и g.compiler.ReadableMeta(ctx, ds.Key) в ReportGenerator.buildReportMeta (generator.go:294). В ReadableMeta (meta_builder.go:184) заменить len(access) == 0 || ... на len(access) > 0 && ... (fail-closed). Добавить проверку /grouped и /export со скрытым FLS полем.",
+      "id": "N3",
+      "remark": "HandleExport (dataset_handler.go:105), HandleGrouped (dataset_handler.go:163) и ReportGenerator.buildReportMeta (internal/infrastructure/automation/reporting/generator.go:294) строят ReportMeta через DatasetToMeta/DatasetMeta вместо ReadableMeta(ctx, ...). Если FLS скрывает поле (например, -cost в «Продажах»): (1) POST /reports/{key}/export с явным Select без скрытого поля и пустым ExportColumns выводит скрытую колонку в заголовки XLSX/CSV; (2) POST /reports/{key}/grouped прогоняет скрытые ресурсы через Aggregate(items, meta.Totals) и возвращает их ключи в totals групп, подитогов и футера; (3) то же происходит в плановой выгрузке при пустом VisibleColumns варианта. Дополнительно в internal/infrastructure/reporting/compiler/meta_builder.go:184 условие len(access) == 0 || ... трактует поле без Access как читаемое, расходясь с fail-closed проверкой в compiler.go:261 и validation.go:33.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерий 4 (коллизия ключа регистра с маршрутным регистром exchange_rate) и решение N4",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/register_metadata.go:20-26",
+      "fix": "Объявить у маршрутных регистров явный ключ (например, метод RegisterKey() string на ExchangeRateRegisterRegistration со значением \"exchange_rate\") и проверять в registerAccumulationMetadata совпадение и с явным ключом, и со snake_case-формой RoutePrefix(). В TestRegisterKeyCollision проверить именно коллизию ключа \"exchange_rate\" с маршрутом \"exchange-rates\".",
+      "id": "N4",
+      "remark": "Проверка коллизии ключа декларативного регистра с маршрутным регистром (register_metadata.go:23) сравнивает strings.ReplaceAll(route.RoutePrefix(), \"-\", \"_\") == def.Key. У ExchangeRateRegisterRegistration (internal/platformcontent/exchange_rates.go:73-78) RoutePrefix() равен \"exchange-rates\" (множественное число), а проверяемое право — register:exchange_rate:read (ключ \"exchange_rate\"). Несмотря на комментарий в register_metadata.go:22 и требование spec.md:22, регистрация декларативного регистра с ключом \"exchange_rate\" не вызывает панику и делит право register:exchange_rate:read с курсами валют. Тест TestRegisterKeyCollision/register_route (register_metadata_test.go:40-41) проверял \"fixture-rates\" против \"fixture_rates\" и не поймал расхождение. Гипотеза для проверки опытом: зарегистрировать маршрут с RoutePrefix() == \"exchange-rates\" (или ExchangeRateRegisterRegistration) и регистр с ключом \"exchange_rate\" — BuildReadRegistry не запаникует.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерий 14 (дробное количество 1.25 в XLSX) и решение N2",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/reporting/export/export.go:97-99",
+      "fix": "В export.XLSX для case \"quantity\", \"number\" преобразовывать строковые значения через tabular.ExcelDecimal (как в case \"money\" на строке 92), чтобы ячейки данных в XLSX имели числовой тип и поддерживали формулы Excel. Проверить в тесте XLSX, что ячейка количества — числовая.",
+      "id": "N5",
+      "remark": "После N2 compiler.Execute возвращает TypeQuantity строкой (\"1.25\"), но export.XLSX (export.go:97-99) передаёт row.Item[col.Key] в excelize.Cell напрямую, не вызывая tabular.ExcelDecimal (в отличие от case \"money\" на строке 92 и итогов на строке 132, где пишется float64). Excel сохраняет ячейки данных количества как текст: формат #,##0.#### не применяется, появляется предупреждение «Число хранится как текст», а формулы =SUM(...) по столбцу количества дают 0 — типовая боль внедрения выгрузок ERP (в 1С, SAP ALV и ERPNext количества в XLSX пишутся числовыми ячейками).",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерий 15 и решение N3 (группировка и ссылка на документ в отчёте)",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "frontend/hooks/useReportPage.ts:854-859",
+      "fix": "Вынести общий хелпер разрешения groupKey в ключ колонки (через c.type === \"reference\" && c.refIdKey === groupKey) и использовать его в displayRows и exportReport. Покрыть unit-тестом или e2e-проверкой запроса /export при группировке по customer_order_id.",
+      "id": "N6",
+      "remark": "При самопроверке r1 клиентская группировка в displayRows (useReportPage.ts:833) была исправлена на поиск базовой колонки через c.type === \"reference\" && c.refIdKey === groupKey, но такой же маппинг в exportReport (useReportPage.ts:857) остался со старым условием c.key === `${groupKey}__name`. При группировке «Остатков и оборотов запасов» по «Заказу покупателя» (customer_order_id) и экспорте фронтенд отправляет exportGroupBy: [\"customer_order_id\"] вместо [\"customer_order_id__number\"], из-за чего в XLSX заголовками групп становятся сырые UUID вместо номеров заказов.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерий 14 («Торговля» через роутер) и решение N12",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "configurations/trade/content/register_reports_integration_test.go:28-92",
+      "fix": "Прогнать TestTradeRegisterReports через реальный HTTP-роутер (sdktest.NewRouter / v1.NewRouter): создать движения до периода и заказ покупателя с дробным количеством 1.25, выполнить GET /reports/{key}/metadata, POST с пустым Select для всех трёх наборов (проверив customer_order_id__number и ненулевой начальный остаток), POST /grouped и POST /export?format=xlsx (проверив 1.25 в JSON и XLSX), долг на дату и RLS организации A/B.",
+      "id": "N7",
+      "remark": "TestTradeRegisterReports не доказывает ключевые части критерия 14 (spec.md:188, принято по N12): (1) вместо HTTP-роутера NewRouter вызывает compiler.NewCompiler напрямую (поэтому в coverage-r2.txt остались непокрытыми HandleMeta в dataset_handler.go:43-44 и NewReportCompiler с часовым поясом тенанта в report_compiler.go:22-33); (2) не проверяет GET /metadata, POST /grouped и POST /export?format=xlsx; (3) не выполняет POST с пустым Select ни по одному из трёх наборов (ветка TypeRef в defaultSelectedFields, discovery.go:119-121, не покрыта в coverage-r2.txt); (4) не проверяет дробное количество 1.25 (только целые 10, 5, 4), раскрытие заказа покупателя номером (заказ не создаётся) и ненулевой начальный остаток (quantity_opening равен только \"0\").",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерий 9 (регламентный отчёт с профилем «A»)",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/automation/reporting/register_integration_test.go:22-63",
+      "fix": "Назначить исполнителю в TestScheduledRegisterReport (или в отдельном подтесте) SecurityProfile с Dimensions: {\"organization\": [r.OrgA.String()]} и проверить, что в итоговом XLSX для L1 приход равен \"5\", а конечный остаток — \"12\" (без 7 организации B), при отсечении движений вне периода расписания.",
+      "id": "N8",
+      "remark": "TestScheduledRegisterReport проверяет только период расписания (PeriodLastMonth и PeriodAsOfNow), но вообще не проверяет обязательную часть критерия 9 (spec.md:183): «исполнитель с профилем «A»: только A». В тесте executorDirectory не задаёт SecurityProfile, и строка 52 утверждает quantity_receipt == \"12\" (5 организации A + 7 организации B). В review-r1-lead.md:17 это требование также опущено.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерий 13 («Движения» документа) и решение N7",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/register_access_integration_test.go:76-143",
+      "fix": "Добавить в TestDocumentMovementsRegisterAccess: проброс FieldPolicies в read() и кейс «FLS -org_id + RLS OrgA» (строки OrgB скрыты, колонка org_id скрыта); провайдер регистра сведений (проверить, что его движения видны по праву документа без register:*:read); проверку пользователя с IsAdmin: true.",
+      "id": "N9",
+      "remark": "TestDocumentMovementsRegisterAccess не проверяет три обязательных состояния из критерия 13 (spec.md:187, принято по N7): (1) FLS скрывает RLS-измерение (org_id), а RLS всё равно отсекает чужие строки — хелпер read() (строки 98-107) даже не пробрасывает security.GetFieldPolicies(ctx); (2) регистр сведений сохраняет прежнее поведение (виден по праву документа) — в providers (строка 93) переданы только два регистра накопления, а ветка movements.go:80-81 не покрыта в coverage-r2.txt; (3) администратор (IsAdmin: true) видит движения всех регистров.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерий 11 (параметры периода) и свёртка измерений",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/reporting/compiler/register.go:75-95",
+      "fix": "В registerPeriod для to_date-даты проверять !from.Before(to) (поскольку to — начало следующего дня, исключительная граница), а для to_date-момента — from.After(to); добавить тест в TestRegisterPeriod. В registerQuery (строки 38-40) пропускать ключи req.Filters с пустым срезом/массивом (как в applySimpleFilters).",
+      "id": "N10",
+      "remark": "Два краевых дефекта в compiler/register.go: (1) В registerPeriod (строки 75-95) переменная end запоминается до to = t.AddDate(0, 0, 1). При смешении момента RFC3339 в from_date и даты YYYY-MM-DD в to_date того же дня (например, from_date=\"2026-02-15T10:00:00Z\", to_date=\"2026-02-15\" в UTC) start.After(end) ошибочно возвращает 400, хотя интервал [10:00, след. день 00:00) корректен. (2) В registerQuery (строки 38-40) каждый ключ req.Filters добавляется в query.Columns даже при пустом срезе [] (который applySimpleFilters на compiler.go:557 игнорирует), что включает невыбранное и нефильтрованное измерение в GROUP BY и ломает свёртку.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "Критерий 12 (ReadIDs/Search — ошибка без SQL)",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/application/readaccess/service.go:127-142",
+      "fix": "Отклонять d.Register сразу после s.Require в readIDs и Search (readaccess/service.go) и добавить вызов reads.Search(ctx, \"debts\", ...) в TestRuntimeRefusesRegisterTables.",
+      "id": "N11",
+      "remark": "Запрет чтения регистра по ID стоит только в authorizedReadAdapter.Read (authorized_read.go:85), поэтому при пустом списке IDs (service.go:140) или несовпадении колонок поиска (service.go:181) вызовы ReadIDs(ctx, \"debts\", nil) и Search(ctx, \"debts\", \"q\", []string{\"unknown\"}, 10) молча возвращают пустой срез вместо ошибки. В TestRuntimeRefusesRegisterTables (register_authorize_test.go:54-55) проверяется только ReadOne, но не Search (критерий 12: ReadIDs/Search — ошибка без SQL).",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "Критерий 15 / N3 (ссылки на документы в дереве полей)",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/reporting/compiler/discovery.go:87-89",
+      "fix": "Убрать условие if prefix == \"\" в discovery.go:87, чтобы RefCategory и RefPresentation выставлялись на любом уровне дерева полей.",
+      "id": "N12",
+      "remark": "В fieldToTreeNode (discovery.go:87-89) поля RefCategory и RefPresentation заполняются только при prefix == \"\". Для вложенных ссылок на документ (глубина ≥ 1) RefCategory будет пустым, и report-filter-adapter.ts:156 построит маршрут /catalog/... вместо /document/..., а useReportPage.ts:329 — путь .name вместо .number.",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "Документация (решение N10)",
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "docs/systems/reporting-system.md:91,105",
+      "fix": "Явно указать в подразделе «Права» / «Остатки» (reporting-system.md:105), что ViewBalances без as_of_date читает таблицу остатков, включая движения будущими датами (как Остатки() в 1С без параметра).",
+      "id": "N13",
+      "remark": "В reporting-system.md:91,105 отмечено, что без as_of_date остатки читаются из таблицы остатков и период не ограничен, но не сказано прямо (как принято в N10 и spec.md:57), что туда попадают движения будущими датами. На внедрении пользователи часто ожидают остатки «на сегодня».",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Основа среза 030 реализована качественно: слои и границы pkg/sdk (6.2.0) соблюдены чисто, RegisterMeta отделён от домена, формулы остатков/оборотов и микросекундная логика периода точны, RLS и CEL встроены в подзапрос до агрегации, UI профилей безопасности дополнен группой «Регистры». Однако ревью выявило 1 блокер и 8 серьёзных замечаний, требующих доработки: (1) обход права, FLS и RLS/CEL справочника валют плюс межвалютное суммирование при использовании денежного поля в AdvancedFilters/Filters/OrderBy или fallback HAVING (N1); (2) пропуск HAVING и утечка факта ненулевых остатков, когда FLS скрывает все ресурсы (N2); (3) использование DatasetToMeta вместо ReadableMeta в HandleExport, HandleGrouped и ReportGenerator (N3); (4) незамеченная коллизия ключа \"exchange_rate\" с маршрутным регистром \"exchange-rates\" (N4); (5) запись количеств строками вместо числовых ячеек в XLSX (N5); (6) незаменённый маппинг `${groupKey}__name` в exportReport на фронтенде (N6); (7) невыполненные проверки критериев приёмки 14, 9 и 13 в тестах TestTradeRegisterReports (нет NewRouter, /metadata, пустого Select, /grouped, /export, 1.25 и заказа покупателя), TestScheduledRegisterReport (нет профиля RLS «A») и TestDocumentMovementsRegisterAccess (нет FLS+RLS, регистра сведений и админа) (N7–N9). Вердикт: rework.",
+  "verdict": "rework"
+}

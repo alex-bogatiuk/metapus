@@ -1,0 +1,36 @@
+Изменённых строк с операторами: 834, без покрытия: 74
+Профили: cover-unit-r2.out, cover-int-r2.out
+
+internal/application/readaccess/movements.go  Service.providerMovements  не покрыто 4 из 26 изменённых строк: 80-81,92-93
+internal/domain/reports/schema/register_view.go  ViewAggregates  не покрыто 1 из 1 изменённых строк: 47
+internal/infrastructure/http/v1/handlers/dataset_handler.go  DatasetReportHandler.HandleMeta  не покрыто 2 из 2 изменённых строк: 43-44
+internal/infrastructure/http/v1/register_metadata.go  FactoryRegistry.documentNames  не покрыто 2 из 9 изменённых строк: 42-43
+internal/infrastructure/http/v1/report_compiler.go  NewReportCompiler  не покрыто 12 из 16 изменённых строк: 22-33
+internal/infrastructure/readpolicy/register.go  ReadConstraints.RegisterSource  не покрыто 2 из 9 изменённых строк: 57-58
+internal/infrastructure/readpolicy/register.go  authorizeRegister  не покрыто 2 из 9 изменённых строк: 239-240
+internal/infrastructure/readpolicy/register.go  buildRegisterView  не покрыто 6 из 114 изменённых строк: 102-103,107-108,169,187
+internal/infrastructure/readpolicy/report.go  AuthorizeReport  не покрыто 2 из 17 изменённых строк: 55-56
+internal/infrastructure/readpolicy/report.go  isRegister  не покрыто 2 из 6 изменённых строк: 81-82
+internal/infrastructure/reporting/compiler/compiler.go  Compiler.BuildQuery  не покрыто 4 из 17 изменённых строк: 316-317,393-394
+internal/infrastructure/reporting/compiler/compiler.go  Compiler.Execute  не покрыто 2 из 8 изменённых строк: 465-466
+internal/infrastructure/reporting/compiler/compiler.go  Compiler.tenantLocation  не покрыто 1 из 5 изменённых строк: 168
+internal/infrastructure/reporting/compiler/compiler.go  normalizeQuantity  не покрыто 4 из 10 изменённых строк: 622,625-626,629
+internal/infrastructure/reporting/compiler/discovery.go  defaultSelectedFields  не покрыто 3 из 11 изменённых строк: 119-121
+internal/infrastructure/reporting/compiler/meta_builder.go  Compiler.ReadableMeta  не покрыто 6 из 30 изменённых строк: 178-179,181-182,206-207
+internal/infrastructure/reporting/compiler/register.go  Compiler.registerQuery  не покрыто 2 из 36 изменённых строк: 47-48
+internal/infrastructure/reporting/compiler/register_bind.go  registerRecorder  не покрыто 3 из 12 изменённых строк: 110-111,117
+internal/infrastructure/reporting/compiler/register_bind.go  validateRegisterSources  не покрыто 2 из 67 изменённых строк: 18-19
+internal/infrastructure/reporting/reporttest/registers.go  reportInvoice.GetID  не покрыто 1 из 5 изменённых строк: 78
+internal/metadata/register.go  RegisterMeta.Dimension  не покрыто 1 из 5 изменённых строк: 49
+internal/metadata/register.go  RegisterMeta.Resource  не покрыто 5 из 5 изменённых строк: 54-57,59
+pkg/sdk/reports/registerreport/registerreport.go  Fields  не покрыто 2 из 2 изменённых строк: 28-29
+pkg/sdk/reports/registerreport/registerreport.go  Filters  не покрыто 2 из 2 изменённых строк: 33-34
+pkg/sdk/reports/registerreport/registerreport.go  Source  не покрыто 1 из 1 изменённых строк: 24
+
+Нет в профилях покрытия (пакет не тестировался):
+  configurations/trade/domain/registers/bank_funds/movement.go
+  configurations/trade/domain/registers/cash_funds/movement.go
+  configurations/trade/domain/registers/supplier_settlements/movement.go
+  internal/domain/reports/contract/types.go
+  internal/domain/reports/schema/security.go
+  pkg/sdk/reports/schema/schema.go

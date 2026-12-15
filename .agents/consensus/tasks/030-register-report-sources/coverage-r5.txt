@@ -1,0 +1,43 @@
+Изменённых строк с операторами: 1073, без покрытия: 88
+Профили: cover-unit-r5.out, cover-int-r5.out
+
+internal/application/readaccess/movements.go  Service.providerMovements  не покрыто 4 из 26 изменённых строк: 80-81,92-93
+internal/application/readaccess/service.go  Service.requireRows  не покрыто 2 из 8 изменённых строк: 159-160
+internal/domain/reports/registerreport/registerreport.go  currencyRef  не покрыто 1 из 5 изменённых строк: 139
+internal/domain/reports/schema/register_view.go  ViewAggregates  не покрыто 1 из 1 изменённых строк: 47
+internal/infrastructure/automation/reporting/generator.go  ReportGenerator.GenerateAndStore  не покрыто 2 из 4 изменённых строк: 136-137
+internal/infrastructure/http/v1/handlers/dataset_handler.go  DatasetReportHandler.HandleExport  не покрыто 3 из 5 изменённых строк: 107-109
+internal/infrastructure/http/v1/handlers/dataset_handler.go  DatasetReportHandler.HandleGrouped  не покрыто 3 из 5 изменённых строк: 169-171
+internal/infrastructure/http/v1/handlers/policy_rule.go  PolicyRuleHandler.Create  не покрыто 1 из 1 изменённых строк: 71
+internal/infrastructure/http/v1/handlers/policy_rule.go  PolicyRuleHandler.Update  не покрыто 1 из 1 изменённых строк: 154
+internal/infrastructure/http/v1/handlers/policy_rule.go  PolicyRuleHandler.validate  не покрыто 2 из 7 изменённых строк: 37-38
+internal/infrastructure/http/v1/report_compiler.go  NewReportCompiler  не покрыто 6 из 16 изменённых строк: 23-24,27-28,31-32
+internal/infrastructure/http/v1/routes_system.go  registerSecurityRoutes  не покрыто 4 из 4 изменённых строк: 90-93
+internal/infrastructure/readpolicy/register.go  ReadConstraints.RegisterSource  не покрыто 2 из 9 изменённых строк: 58-59
+internal/infrastructure/readpolicy/register.go  authorizeRegister  не покрыто 2 из 9 изменённых строк: 340-341
+internal/infrastructure/readpolicy/register.go  buildRegisterView  не покрыто 8 из 136 изменённых строк: 112-113,182,200,239-240,244-245
+internal/infrastructure/readpolicy/register.go  physicalNames  не покрыто 2 из 4 изменённых строк: 323-324
+internal/infrastructure/reporting/compiler/compiler.go  Compiler.BuildQuery  не покрыто 5 из 22 изменённых строк: 318-319,385,397-398
+internal/infrastructure/reporting/compiler/compiler.go  Compiler.Execute  не покрыто 2 из 8 изменённых строк: 469-470
+internal/infrastructure/reporting/compiler/compiler.go  normalizeQuantity  не покрыто 4 из 10 изменённых строк: 626,629-630,633
+internal/infrastructure/reporting/compiler/meta_builder.go  Compiler.ReadableMeta  не покрыто 6 из 23 изменённых строк: 179-180,182-183,187-188
+internal/infrastructure/reporting/compiler/meta_builder.go  Compiler.presentable  не покрыто 4 из 13 изменённых строк: 246-247,254-255
+internal/infrastructure/reporting/compiler/register_bind.go  registerRecorder  не покрыто 3 из 12 изменённых строк: 159-160,166
+internal/infrastructure/reporting/compiler/register_bind.go  validateRegisterSources  не покрыто 2 из 95 изменённых строк: 18-19
+internal/infrastructure/reporting/compiler/validation.go  Compiler.validateParameters  не покрыто 2 из 17 изменённых строк: 46-47
+internal/infrastructure/reporting/reporttest/registers.go  reportInvoice.GetID  не покрыто 1 из 5 изменённых строк: 84
+internal/infrastructure/storage/postgres/authorized_read.go  authorizedReadAdapter.Read  не покрыто 2 из 3 изменённых строк: 86-87
+internal/infrastructure/storage/postgres/authorized_read.go  authorizedReadAdapter.RegisterMeta  не покрыто 2 из 5 изменённых строк: 198-199
+internal/metadata/register.go  RegisterMeta.Dimension  не покрыто 1 из 5 изменённых строк: 49
+internal/metadata/register.go  RegisterMeta.Resource  не покрыто 5 из 5 изменённых строк: 54-57,59
+pkg/sdk/reports/registerreport/registerreport.go  Fields  не покрыто 2 из 2 изменённых строк: 28-29
+pkg/sdk/reports/registerreport/registerreport.go  Filters  не покрыто 2 из 2 изменённых строк: 33-34
+pkg/sdk/reports/registerreport/registerreport.go  Source  не покрыто 1 из 1 изменённых строк: 24
+
+Нет в профилях покрытия (пакет не тестировался):
+  configurations/trade/domain/registers/bank_funds/movement.go
+  configurations/trade/domain/registers/cash_funds/movement.go
+  configurations/trade/domain/registers/supplier_settlements/movement.go
+  internal/domain/reports/contract/types.go
+  internal/domain/reports/schema/security.go
+  pkg/sdk/reports/schema/schema.go

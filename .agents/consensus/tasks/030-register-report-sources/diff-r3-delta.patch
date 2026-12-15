@@ -1,0 +1,1555 @@
+diff --git a/cmd/http-contracts/served_metadata_test.go b/cmd/http-contracts/served_metadata_test.go
+index 5cfea0e5..2d837ac8 100644
+--- a/cmd/http-contracts/served_metadata_test.go
++++ b/cmd/http-contracts/served_metadata_test.go
+@@ -13,9 +13,12 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
+ 	"github.com/alex-bogatiuk/metapus/extensions"
+ 	"github.com/alex-bogatiuk/metapus/internal/configuration"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+@@ -38,7 +41,12 @@ func servedMetadataRouter(factories *v1.FactoryRegistry) *gin.Engine {
+ 	cfg.MFARepo = auth_repo.NewMFARepo()
+ 	server := v1.NewRouter(cfg)
+ 	// Exercise the exact registered handlers without the tenant database and session middleware.
++	// The reader is an administrator, so that a report's metadata is served in full.
+ 	router := gin.New()
++	router.Use(func(c *gin.Context) {
++		c.Request = c.Request.WithContext(appctx.WithUser(c.Request.Context(), &appctx.UserContext{UserID: id.New().String(), IsAdmin: true}))
++		c.Next()
++	}, middleware.ErrorHandler())
+ 	for _, route := range server.Routes() {
+ 		if route.Method == http.MethodGet && (strings.HasPrefix(route.Path, "/api/v1/meta/") ||
+ 			strings.HasPrefix(route.Path, "/api/v1/reports/") && strings.HasSuffix(route.Path, "/metadata")) {
+diff --git a/configurations/trade/content/register_reports_integration_test.go b/configurations/trade/content/register_reports_integration_test.go
+index e398267b..caafce6e 100644
+--- a/configurations/trade/content/register_reports_integration_test.go
++++ b/configurations/trade/content/register_reports_integration_test.go
+@@ -150,6 +150,7 @@ func TestTradeRegisterReports(t *testing.T) {
+ 	require.Contains(t, columns, "quantity_opening")
+ 	require.Equal(t, []string{schema.ParamFromDate, schema.ParamToDate}, []string{meta.Filters[0].Key, meta.Filters[1].Key})
+ 	callReport(t, router, reader(), http.MethodGet, stockPath+"/metadata", nil, 403)
++	callReport(t, router, reader("report:"+content.StockBalancesReport+":read"), http.MethodGet, stockPath+"/metadata", nil, 403)
+ 	callReport(t, router, reader("report:"+content.StockBalancesReport+":read"), http.MethodPost, stockPath, map[string]any{"filters": november}, 403)
+ 
+ 	// The default report: every field, references by their presentation.
+@@ -172,9 +173,28 @@ func TestTradeRegisterReports(t *testing.T) {
+ 		"the order's row opens the order")
+ 	require.Equal(t, "5", byLine["Колодки|"]["quantity_closing"])
+ 
+-	grouped := callReport(t, router, stock, http.MethodPost, stockPath+"/grouped?groupBy=item_id__name",
+-		map[string]any{"select": []string{"item_id.name", "quantity_closing"}, "filters": november}, 200)
+-	require.Contains(t, string(grouped), `"6"`, "the oil's group sums its free and reserved stock: %s", grouped)
++	var grouped struct {
++		Rows []struct {
++			Kind   string         `json:"kind"`
++			Label  string         `json:"label"`
++			Count  int            `json:"count"`
++			Totals map[string]any `json:"totals"`
++			Item   map[string]any `json:"item"`
++		} `json:"rows"`
++	}
++	require.NoError(t, json.Unmarshal(callReport(t, router, stock, http.MethodPost, stockPath+"/grouped?groupBy=item_id__name",
++		map[string]any{"select": []string{"item_id.name", "customer_order_id.number", "quantity_closing"}, "filters": november}, 200), &grouped))
++	var oil []string
++	for i, row := range grouped.Rows {
++		if row.Kind == "group" && row.Label == "Масло 5W-30" {
++			require.Equal(t, 2, row.Count, "the free and the reserved stock")
++			require.EqualValues(t, 6, row.Totals["quantity_closing"], "4.75 + 1.25")
++			for _, line := range grouped.Rows[i+1 : i+1+row.Count] {
++				oil = append(oil, fmt.Sprint(line.Item["quantity_closing"]))
++			}
++		}
++	}
++	require.ElementsMatch(t, []string{"4.75", "1.25"}, oil, "%+v", grouped.Rows)
+ 
+ 	workbook := workbookRows(t, callReport(t, router, stock, http.MethodPost, stockPath+"/export?format=xlsx",
+ 		map[string]any{"select": []string{"item_id.name", "customer_order_id.number", "quantity_closing"}, "filters": november}, 200))
+diff --git a/docs/systems/auth-security.md b/docs/systems/auth-security.md
+index ba4cc09d..1359814f 100644
+--- a/docs/systems/auth-security.md
++++ b/docs/systems/auth-security.md
+@@ -195,8 +195,8 @@ Security Profile — это набор тонких политик безопа
+   - Право документа не даёт права на его движения, и наоборот.
+ - **RLS.** Регистр ограничивается измерениями из `accumulation.Definition.RLSDimensions` ([проведение](posting-engine.md#декларативные-регистры)).
+   - Отчёт проверяет их в SQL до суммирования.
+-  - Вкладка «Движения» проверяет хранимые значения до того, как скрыть колонки. Пустое значение скрывает движение.
+-- **Профиль.** Редактор профиля показывает регистры отдельной группой «Регистры». Для них задаются права на поля только для чтения, переопределения RLS и правила CEL. Чтение регистра применяет только правила с действием `read`. Поля в выражении называются колонками регистра, например `doc.lot`.
++  - Вкладка «Движения» проверяет хранимые значения до того, как скрыть колонки, так что скрытое правом на поля измерение RLS всё равно ограничивает. Пустая ссылка без ограничения видна, при ограничении скрыта, как в SQL отчёта.
++- **Профиль.** Редактор профиля показывает регистры отдельной группой «Регистры». Для них задаются права на поля только для чтения, переопределения RLS и правила CEL. Чтение регистра применяет только правила с действием `read`, поэтому редактор предлагает для регистра только его, а сервер отклоняет правило регистра с другим действием. Поля в выражении называются колонками регистра, например `doc.lot`.
+ - **Без организации.** В «Торговле» организация есть у регистров расчётов и денежных средств. У `stock` и `sales` её нет: их движения ограничиваются только правом регистра. Ограничение по организации или складу для них — задача конфигурации.
+ 
+ ## 4. CEL Policy Engine (Кастомные правила)
+diff --git a/docs/systems/reporting-system.md b/docs/systems/reporting-system.md
+index 0e2d9894..39693a2c 100644
+--- a/docs/systems/reporting-system.md
++++ b/docs/systems/reporting-system.md
+@@ -96,7 +96,7 @@ registerreport.Dataset("trade-stock-balances", "Остатки и обороты
+   - `report:<ключ>:read` — право отчёта;
+   - `register:<ключ регистра>:read` — право регистра.
+ 
+-  Без права регистра сервер отвечает 403 до проверки параметров.
++  Без права регистра сервер отвечает 403 до проверки параметров. Метаданные отчёта (`GET /metadata`) требуют тех же прав.
+ - **Строки ограничиваются до суммирования**, внутри подзапроса:
+   - RLS по `RLSDimensions` регистра ([проведение](posting-engine.md));
+   - CEL-правила чтения регистра.
+@@ -108,11 +108,17 @@ registerreport.Dataset("trade-stock-balances", "Остатки и обороты
+   - `r_turnover` в виде оборотов регистра остатков требует `r` и `record_type`;
+   - остатки требуют только `r`.
+ 
+-  Поле, скрытое правом, нельзя выбрать, сгруппировать, отсортировать или отобрать. Метаданные отчёта его не показывают.
++  Поле, скрытое правом, нельзя выбрать, сгруппировать, отсортировать или отобрать. Метаданные отчёта его не показывают. Права на поля проверяются раньше формата параметров, поэтому скрытое поле всегда даёт 403, а не 400.
++- **Отчёт по умолчанию.** Запрос без `select` читает только видимые читателю поля. Ссылка без права на представление (`name` справочника, `number` документа) выводится своим ID. Сортировка по умолчанию по скрытому полю не применяется. Метаданные предлагают те же колонки.
++- **Набор проверяется при регистрации.** Поле вида объявляет хотя бы те права, которые раскрывает: колонки регистра, из которых оно считается, и единицы валюты для суммы. Параметр периода требует `period`. Регистр в источнике или соединении называется только ключом, не таблицей.
+ 
+ ### Свёртка и нулевые строки
+ 
+-Группировка идёт только по измерениям, которые запрос читает: выбранным, сгруппированным, отобранным или упорядоченным. Остальные свёртываются в сумму. Строка, у которой все запрошенные ресурсы равны нулю, отбрасывается, как в 1С. Если запрос не читает ни одного ресурса, строку оставляет любой видимый читателю ресурс с ненулевой суммой. Сумма при этом считается в своей валюте, так что +100 USD и −100 EUR не взаимоуничтожаются. Повторы строк по невыбранной валюте сворачиваются. Если читателю не видно ни одного ресурса, строк нет.
++Группировка идёт только по измерениям, которые запрос читает: выбранным, сгруппированным, отобранным или упорядоченным. Остальные свёртываются в сумму. Строка, у которой все запрошенные ресурсы равны нулю, отбрасывается, как в 1С. Если запрос не читает ни одного ресурса, строку оставляет любой видимый читателю ресурс с ненулевой суммой. Сумма при этом считается в своей валюте, так что +100 USD и −100 EUR не взаимоуничтожаются. Остальные ресурсы складываются по всей строке, через все валюты. Скрытая валюта скрывает только свои суммы, а не количество строки. Если читателю не видно ни одного ресурса, строк нет. При группировке и сортировке по сумме строки тоже делятся по валюте.
++
++### Группировка по ссылке
++
++Ссылка группируется по ID, а подписью группы служит её представление: имя справочника или номер документа. Так два объекта с одним именем остаются двумя группами. Правило одно для группировки в браузере, на сервере (больше 5000 строк), в выгрузке и в плановой отправке.
+ 
+ ### Пример
+ 
+diff --git a/frontend/components/settings/security-profile/rules-section.tsx b/frontend/components/settings/security-profile/rules-section.tsx
+index 09627a6f..558f86e4 100644
+--- a/frontend/components/settings/security-profile/rules-section.tsx
++++ b/frontend/components/settings/security-profile/rules-section.tsx
+@@ -36,6 +36,7 @@ export function RulesSection({
+   setRules,
+ }: SecurityPolicyRulesProps) {
+   const { entityCatalogs, entityDocuments, entityRegisters, entityLabelMap, adding, setAdding, editingRuleId, setEditingRuleId, saving, validationResult, setValidationResult, ruleFields, newRule, setNewRule, sandboxOpen, setSandboxOpen, sandboxEntity, sandboxExpr, setSandboxExpr, sandboxDoc, setSandboxDoc, sandboxAction, setSandboxAction, sandboxResult, setSandboxResult, sandboxTesting, sandboxMockLoading, sandboxFields, sandboxCheatOpen, setSandboxCheatOpen, handleSandboxEntityChange, handleEditRule, handleSaveRule, handleDeleteRule, handleToggleRule, handleTestExpression } = useSecurityPolicyRules({ profileId, rules, setRules })
++  const ruleOnRegister = entityRegisters.some((e) => e.value === newRule.entityName)
+ 
+   return (
+     <div className="max-w-3xl space-y-4">
+@@ -263,7 +264,12 @@ export function RulesSection({
+               <Label className="text-xs text-muted-foreground mb-1">Сущность</Label>
+               <EntityCombobox
+                 value={newRule.entityName}
+-                onChange={(v) => setNewRule((r) => ({ ...r, entityName: v }))}
++                onChange={(v) => setNewRule((r) => ({
++                  ...r,
++                  entityName: v,
++                  // A register is only read: its rule applies to reading.
++                  actions: entityRegisters.some((e) => e.value === v) ? ["read"] : r.actions,
++                }))}
+                 documents={entityDocuments}
+                 catalogs={entityCatalogs}
+                 registers={entityRegisters}
+@@ -276,7 +282,7 @@ export function RulesSection({
+           <div className="space-y-2">
+             <Label className="text-xs text-muted-foreground">Действия</Label>
+             <div className="flex flex-wrap gap-1.5">
+-              {RULE_ACTIONS.map((a) => {
++              {RULE_ACTIONS.filter((a) => !ruleOnRegister || a.value === "read").map((a) => {
+                 const selected = newRule.actions.includes(a.value)
+                 return (
+                   <button
+diff --git a/frontend/components/shared/report-page.tsx b/frontend/components/shared/report-page.tsx
+index 92072155..55ef72c6 100644
+--- a/frontend/components/shared/report-page.tsx
++++ b/frontend/components/shared/report-page.tsx
+@@ -1241,9 +1241,9 @@ function FieldTreeItem({
+ }) {
+     const [expanded, setExpanded] = useState(false)
+     const hasChildren = node.children && node.children.length > 0
+-    // For root ref nodes, "selected" means the .name path is in selectedFields
+-    // (e.g. node.key="counterparty_id" → check for "counterparty_id.name")
+-    const effectiveKey = (node.type === "ref" && !node.key.includes("."))
++    // A ref node at any depth is selected when its presentation path is
++    // (e.g. node.key="counterparty_id" → "counterparty_id.name")
++    const effectiveKey = node.type === "ref"
+         ? refPresentationPath(node.key, node)
+         : node.key
+     const isSelected = selectedFields.includes(effectiveKey)
+diff --git a/frontend/hooks/useReportPage.ts b/frontend/hooks/useReportPage.ts
+index 68b5c916..2e28b6d7 100644
+--- a/frontend/hooks/useReportPage.ts
++++ b/frontend/hooks/useReportPage.ts
+@@ -119,7 +119,7 @@ const MAX_INTERACTIVE_ROWS = 50000
+ 
+ import type { ReportVariant } from "@/types/report-variant"
+ import { downloadBlob } from "@/lib/download"
+-import { groupColumnKey, refPresentationPath } from "@/lib/report-ref"
++import { refPresentationPath } from "@/lib/report-ref"
+ 
+ /** View mode for report display. */
+ export type ReportViewMode = "table" | "chart"
+@@ -261,11 +261,11 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
+ 
+ 
+     const toggleField = useCallback((fieldKey: string) => {
+-        // For root ref fields (e.g. "counterparty_id"), toggling means toggling
+-        // "counterparty_id.name" — the default human-readable representation.
+-        // This matches 1C behavior: selecting a ref field = show its Представление().
++        // A ref field at any depth (e.g. "counterparty_id"), toggles its
++        // presentation ("counterparty_id.name", a document's ".number"), as
++        // selecting a ref in 1C shows its Представление().
+         const node = findFieldNode(availableFields, fieldKey)
+-        const effectiveFieldKey = (node?.type === "ref" && !fieldKey.includes("."))
++        const effectiveFieldKey = node?.type === "ref"
+             ? refPresentationPath(fieldKey, node)
+             : fieldKey
+ 
+@@ -823,10 +823,11 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
+             sorted = sortItems(items, sortColumn, sortDirection)
+         }
+ 
+-        const groupByDataKeys = activeGroupBy.map((groupKey) => groupColumnKey(groupKey, effectiveColumns, meta?.columns))
++        // A reference groups by its ID, labelled by its presentation, in every path.
++        const groupByDataKeys = activeGroupBy
+ 
+         return buildDisplayRows(sorted, groupByDataKeys, meta?.totals ?? [])
+-    }, [items, sortColumn, sortDirection, activeGroupBy, meta?.totals, serverDisplayRows, effectiveColumns, meta?.columns])
++    }, [items, sortColumn, sortDirection, activeGroupBy, meta?.totals, serverDisplayRows])
+ 
+     return {
+         meta,
+@@ -842,7 +843,8 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
+         generate,
+         exportReport: async () => {
+             if (!generatedQuery) return
+-            const groupByDataKeys = activeGroupBy.map((groupKey) => groupColumnKey(groupKey, effectiveColumns, meta?.columns))
++            // A reference groups by its ID, labelled by its presentation, in every path.
++            const groupByDataKeys = activeGroupBy
+ 
+             const body = DatasetQueryRequestSchema.parse({
+                 ...generatedQuery,
+diff --git a/frontend/lib/report-grouping.ts b/frontend/lib/report-grouping.ts
+index 287a9697..78e025fe 100644
+--- a/frontend/lib/report-grouping.ts
++++ b/frontend/lib/report-grouping.ts
+@@ -86,7 +86,7 @@ function buildGroupLevel(
+         rows.push({
+             kind: "group",
+             depth,
+-            label: reportReferenceLabel(groupItems[0], key) ?? String(label),
++            label: reportReferenceLabel(groupItems[0], key) ?? presentationLabel(groupItems[0], key) ?? String(label),
+             count: groupItems.length,
+             totals: subtotals,
+         })
+@@ -203,6 +203,17 @@ export function sortItems(
+     })
+ }
+ 
++/**
++ * A reference is grouped by its ID and labelled by its presentation: a
++ * catalog's name, a document's number.
++ */
++export function presentationLabel(item: JsonObject, key: string) {
++    for (const suffix of ["__name", "__number"]) {
++        const value = item[key + suffix]
++        if (typeof value === "string" && value !== "") return value
++    }
++}
++
+ export function reportReferenceLabel(item: JsonObject, key: string) {
+     if (!pairSchema.safeParse(item[key]).success) return
+     const display = item[key + "Display"]
+diff --git a/frontend/lib/report-ref.ts b/frontend/lib/report-ref.ts
+index 15a70ad2..11aa8a50 100644
+--- a/frontend/lib/report-ref.ts
++++ b/frontend/lib/report-ref.ts
+@@ -33,20 +33,3 @@ export function refPagePath(route: string | undefined, uuid: string | undefined,
+ export function refListEndpoint(route: string, category?: string): string {
+   return `/${category === "document" ? "document" : "catalog"}/${route}`
+ }
+-
+-interface GroupColumn {
+-  key: string
+-  type?: string
+-  refIdKey?: string
+-}
+-
+-/**
+- * The column a grouping key groups by: a selected column of that key, or
+- * the base column presenting the reference (its catalog's __name, its
+- * document's __number), which names the reference in refIdKey.
+- */
+-export function groupColumnKey(groupKey: string, selected: readonly GroupColumn[], base: readonly GroupColumn[] = []): string {
+-  if (selected.some((c) => c.key === groupKey)) return groupKey
+-  const column = base.find((c) => c.key === groupKey || (c.type === "reference" && c.refIdKey === groupKey))
+-  return column ? column.key : groupKey
+-}
+diff --git a/frontend/tests/trade-register-reports.spec.ts b/frontend/tests/trade-register-reports.spec.ts
+index 582b54dd..7debaacb 100644
+--- a/frontend/tests/trade-register-reports.spec.ts
++++ b/frontend/tests/trade-register-reports.spec.ts
+@@ -99,7 +99,7 @@ test("a register report shows presentations and exact quantities and opens the o
+   const download = page.waitForEvent("download")
+   await page.getByRole("button", { name: "Экспорт", exact: true }).click()
+   await download
+-  expect(exported?.exportGroupBy).toEqual(["customer_order_id__number"])
++  expect(exported?.exportGroupBy).toEqual(["customer_order_id"])
+ 
+   await oil.getByRole("cell", { name: "ЗК-020" }).dblclick()
+   // The development server compiles the document page on first use.
+diff --git a/frontend/tests/unit/report-ref.spec.ts b/frontend/tests/unit/report-ref.spec.ts
+index 394d9bb9..aedcf382 100644
+--- a/frontend/tests/unit/report-ref.spec.ts
++++ b/frontend/tests/unit/report-ref.spec.ts
+@@ -1,5 +1,6 @@
+ import { expect, test } from "@playwright/test"
+-import { groupColumnKey, refListEndpoint, refPagePath, refPresentationPath } from "../../lib/report-ref"
++import { buildDisplayRows } from "../../lib/report-grouping"
++import { refListEndpoint, refPagePath, refPresentationPath } from "../../lib/report-ref"
+ import { groupSecurityEntities } from "../../lib/security-entities"
+ 
+ const id = "10000000-0000-4000-8000-000000000008"
+@@ -30,15 +31,12 @@ test("security entities are grouped into catalogs, documents and registers", ()
+   expect(groups.labels.stock).toBe("Запасы")
+ })
+ 
+-test("a grouping by a reference groups by the column presenting it, on screen and in the export", () => {
+-  const base = [
+-    { key: "item_id__name", type: "reference", refIdKey: "item_id" },
+-    { key: "customer_order_id__number", type: "reference", refIdKey: "customer_order_id" },
+-    { key: "warehouse_name", type: "string" },
+-  ]
+-  expect(groupColumnKey("customer_order_id", [], base)).toBe("customer_order_id__number")
+-  expect(groupColumnKey("item_id", [], base)).toBe("item_id__name")
+-  expect(groupColumnKey("item_id", [{ key: "item_id" }], base)).toBe("item_id")
+-  expect(groupColumnKey("warehouse_name", [], base)).toBe("warehouse_name")
+-  expect(groupColumnKey("unknown", [], base)).toBe("unknown")
++test("a reference groups by its ID and is labelled by its presentation", () => {
++  const rows = buildDisplayRows([
++    { customer_order_id: "a", customer_order_id__number: "ЗК-1", quantity: "1" },
++    { customer_order_id: "b", customer_order_id__number: "ЗК-1", quantity: "2" },
++    { customer_order_id: "a", customer_order_id__number: "ЗК-1", quantity: "3" },
++  ], ["customer_order_id"], [])
++  const groups = rows.filter((row) => row.kind === "group")
++  expect(groups.map((row) => [row.label, row.count])).toEqual([["ЗК-1", 2], ["ЗК-1", 1]])
+ })
+diff --git a/internal/domain/reports/tabular/grouping.go b/internal/domain/reports/tabular/grouping.go
+index b7c99810..68e7d000 100644
+--- a/internal/domain/reports/tabular/grouping.go
++++ b/internal/domain/reports/tabular/grouping.go
+@@ -149,6 +149,9 @@ func groupByKey(items []map[string]any, key string) []group {
+ 		if pair, ok := item[key].(entity.TypedRef); ok {
+ 			val = pair.Type + ":" + pair.ID.String()
+ 			label = referenceLabel(item, key)
++		} else if presentation := presentationLabel(item, key); presentation != "" {
++			// A reference groups by its ID and is labelled by its presentation.
++			label = presentation
+ 		}
+ 		idx, exists := orderMap[val]
+ 		if !exists {
+diff --git a/internal/domain/reports/tabular/money.go b/internal/domain/reports/tabular/money.go
+index ecb6c8c2..49b6ee6d 100644
+--- a/internal/domain/reports/tabular/money.go
++++ b/internal/domain/reports/tabular/money.go
+@@ -162,6 +162,17 @@ func ExcelDecimal(text string) (any, error) {
+ 	return number, nil
+ }
+ 
++// presentationLabel is the presentation selected next to the reference
++// key: a catalog's name, a document's number.
++func presentationLabel(row map[string]any, key string) string {
++	for _, suffix := range []string{"__name", "__number"} {
++		if value, ok := row[key+suffix].(string); ok && value != "" {
++			return value
++		}
++	}
++	return ""
++}
++
+ func referenceLabel(row map[string]any, key string) string {
+ 	if display, ok := row[key+"Display"].(interface{ DisplayName() string }); ok {
+ 		return display.DisplayName()
+diff --git a/internal/domain/reports/tabular/reference_group_test.go b/internal/domain/reports/tabular/reference_group_test.go
+new file mode 100644
+index 00000000..31840930
+--- /dev/null
++++ b/internal/domain/reports/tabular/reference_group_test.go
+@@ -0,0 +1,27 @@
++package tabular_test
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/domain/reports/tabular"
++)
++
++// A reference groups by its ID and is labelled by its presentation: two
++// orders with one number stay two groups.
++func TestReferenceGroupsByIDLabelledByPresentation(t *testing.T) {
++	rows, err := tabular.BuildDisplayRows([]map[string]any{
++		{"customer_order_id": "a", "customer_order_id__number": "ЗК-1"},
++		{"customer_order_id": "b", "customer_order_id__number": "ЗК-1"},
++		{"customer_order_id": "a", "customer_order_id__number": "ЗК-1"},
++	}, []string{"customer_order_id"}, nil)
++	require.NoError(t, err)
++	var groups [][2]any
++	for _, row := range rows {
++		if row.Kind == "group" {
++			groups = append(groups, [2]any{row.Label, row.Count})
++		}
++	}
++	require.Equal(t, [][2]any{{"ЗК-1", 2}, {"ЗК-1", 1}}, groups)
++}
+diff --git a/internal/domain/security_profile/policy_rule.go b/internal/domain/security_profile/policy_rule.go
+index b38400a7..abb035c4 100644
+--- a/internal/domain/security_profile/policy_rule.go
++++ b/internal/domain/security_profile/policy_rule.go
+@@ -59,6 +59,15 @@ func (r *PolicyRule) Validate(_ context.Context) error {
+ 	return nil
+ }
+ 
++// ValidateReadOnly checks a rule over an entity that is only read, such as
++// an accumulation register: any other action would never apply.
++func (r *PolicyRule) ValidateReadOnly() error {
++	if len(r.Actions) != 1 || r.Actions[0] != "read" {
++		return apperror.NewValidation("a register rule applies to reading only").WithDetail("field", "actions")
++	}
++	return nil
++}
++
+ // MatchesAction returns true if the rule applies to the given action.
+ // Wildcard "*" matches all actions.
+ func (r *PolicyRule) MatchesAction(action string) bool {
+diff --git a/internal/infrastructure/automation/reporting/generator.go b/internal/infrastructure/automation/reporting/generator.go
+index bab116c8..febe848d 100644
+--- a/internal/infrastructure/automation/reporting/generator.go
++++ b/internal/infrastructure/automation/reporting/generator.go
+@@ -14,8 +14,6 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
+-	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
+-	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/variants"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/viewpolicy"
+@@ -133,7 +131,10 @@ func (g *ReportGenerator) GenerateAndStore(
+ 	}
+ 
+ 	// 7. Build ReportMeta for XLSX export
+-	meta := g.buildReportMeta(ctx, ds)
++	meta, err := g.compiler.ReadableMeta(ctx, ds.Key)
++	if err != nil {
++		return nil, fmt.Errorf("report %q metadata: %w", config.DatasetKey, err)
++	}
+ 
+ 	// 8. Export to XLSX
+ 	var buf bytes.Buffer
+@@ -289,9 +290,3 @@ func (g *ReportGenerator) loadVariant(ctx context.Context, config *automations.R
+ 	return variant, nil
+ }
+ 
+-// buildReportMeta constructs the ReportMeta needed by export.XLSX as the
+-// executor may read it: columns and totals it may not see stay out.
+-func (g *ReportGenerator) buildReportMeta(ctx context.Context, ds *schema.Dataset) reportcontract.ReportMeta {
+-	meta, _ := g.compiler.ReadableMeta(ctx, ds.Key)
+-	return meta
+-}
+diff --git a/internal/infrastructure/http/v1/handlers/dataset_handler.go b/internal/infrastructure/http/v1/handlers/dataset_handler.go
+index f4395d38..40318fe8 100644
+--- a/internal/infrastructure/http/v1/handlers/dataset_handler.go
++++ b/internal/infrastructure/http/v1/handlers/dataset_handler.go
+@@ -40,9 +40,9 @@ func NewDatasetReportHandler(base *BaseHandler, comp *compiler.Compiler, reg *me
+ // HandleMeta returns a gin.HandlerFunc that serves GET /reports/{key}/metadata.
+ func (h *DatasetReportHandler) HandleMeta(datasetKey string) gin.HandlerFunc {
+ 	return func(c *gin.Context) {
+-		meta, ok := h.compiler.ReadableMeta(c.Request.Context(), datasetKey)
+-		if !ok {
+-			h.Error(c, apperror.NewNotFound("dataset", datasetKey))
++		meta, err := h.compiler.ReadableMeta(c.Request.Context(), datasetKey)
++		if err != nil {
++			h.Error(c, err)
+ 			return
+ 		}
+ 		c.JSON(http.StatusOK, meta)
+@@ -102,9 +102,9 @@ func (h *DatasetReportHandler) HandleExport(datasetKey string) gin.HandlerFunc {
+ 		}
+ 
+ 		// The reader's metadata: columns and totals it may not see stay out.
+-		meta, ok := h.compiler.ReadableMeta(ctx, datasetKey)
+-		if !ok {
+-			h.Error(c, apperror.NewNotFound("report", datasetKey))
++		meta, err := h.compiler.ReadableMeta(ctx, datasetKey)
++		if err != nil {
++			h.Error(c, err)
+ 			return
+ 		}
+ 
+@@ -164,9 +164,9 @@ func (h *DatasetReportHandler) HandleGrouped(datasetKey string) gin.HandlerFunc
+ 		}
+ 
+ 		// The reader's metadata: columns and totals it may not see stay out.
+-		meta, ok := h.compiler.ReadableMeta(ctx, datasetKey)
+-		if !ok {
+-			h.Error(c, apperror.NewNotFound("report", datasetKey))
++		meta, err := h.compiler.ReadableMeta(ctx, datasetKey)
++		if err != nil {
++			h.Error(c, err)
+ 			return
+ 		}
+ 
+diff --git a/internal/infrastructure/http/v1/handlers/policy_rule.go b/internal/infrastructure/http/v1/handlers/policy_rule.go
+index 618dadca..2f180984 100644
+--- a/internal/infrastructure/http/v1/handlers/policy_rule.go
++++ b/internal/infrastructure/http/v1/handlers/policy_rule.go
+@@ -20,6 +20,26 @@ type PolicyRuleHandler struct {
+ 	repo            security_profile.PolicyRuleRepository
+ 	policyEngine    *security.PolicyEngine
+ 	profileProvider security_profile.ProfileProvider
++	// readOnly reports an entity that is only read: a register.
++	readOnly func(entity string) bool
++}
++
++// WithReadOnlyEntities names the entities whose rules apply to reading
++// only, such as accumulation registers.
++func (h *PolicyRuleHandler) WithReadOnlyEntities(readOnly func(entity string) bool) *PolicyRuleHandler {
++	h.readOnly = readOnly
++	return h
++}
++
++// validate checks a rule's invariants and its entity's actions.
++func (h *PolicyRuleHandler) validate(c *gin.Context, rule *security_profile.PolicyRule) error {
++	if err := rule.Validate(c.Request.Context()); err != nil {
++		return err
++	}
++	if h.readOnly != nil && h.readOnly(rule.EntityName) {
++		return rule.ValidateReadOnly()
++	}
++	return nil
+ }
+ 
+ // NewPolicyRuleHandler creates a new PolicyRuleHandler.
+@@ -48,7 +68,7 @@ func (h *PolicyRuleHandler) Create(c *gin.Context) {
+ 	rule := req.ToDomain(profileID)
+ 
+ 	// Validate domain invariants
+-	if err := rule.Validate(c.Request.Context()); err != nil {
++	if err := h.validate(c, rule); err != nil {
+ 		h.Error(c, err)
+ 		return
+ 	}
+@@ -131,7 +151,7 @@ func (h *PolicyRuleHandler) Update(c *gin.Context) {
+ 	req.ApplyTo(rule)
+ 
+ 	// Validate domain invariants
+-	if err := rule.Validate(c.Request.Context()); err != nil {
++	if err := h.validate(c, rule); err != nil {
+ 		h.Error(c, err)
+ 		return
+ 	}
+diff --git a/internal/infrastructure/http/v1/handlers/policy_rule_register_test.go b/internal/infrastructure/http/v1/handlers/policy_rule_register_test.go
+new file mode 100644
+index 00000000..6c75e1e9
+--- /dev/null
++++ b/internal/infrastructure/http/v1/handlers/policy_rule_register_test.go
+@@ -0,0 +1,27 @@
++package handlers
++
++import (
++	"net/http/httptest"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
++)
++
++// A rule over a register applies to reading only: one that names another
++// action would never apply, so it is refused when saved.
++func TestRegisterRuleIsReadOnly(t *testing.T) {
++	h := (&PolicyRuleHandler{}).WithReadOnlyEntities(func(entity string) bool { return entity == "stock" })
++	c, _ := gin.CreateTestContext(httptest.NewRecorder())
++	c.Request = httptest.NewRequest("POST", "/", nil)
++	rule := func(entity string, actions ...string) *security_profile.PolicyRule {
++		return &security_profile.PolicyRule{Name: "r", EntityName: entity, Expression: "true", Effect: "deny", Actions: actions}
++	}
++	require.NoError(t, h.validate(c, rule("stock", "read")))
++	require.Error(t, h.validate(c, rule("stock", "update")))
++	require.Error(t, h.validate(c, rule("stock", "read", "update")))
++	require.Error(t, h.validate(c, rule("stock", "*")))
++	require.NoError(t, h.validate(c, rule("customer_order", "update")), "a document keeps every action")
++}
+diff --git a/internal/infrastructure/http/v1/register_access_integration_test.go b/internal/infrastructure/http/v1/register_access_integration_test.go
+index d4bb3567..d541a0fd 100644
+--- a/internal/infrastructure/http/v1/register_access_integration_test.go
++++ b/internal/infrastructure/http/v1/register_access_integration_test.go
+@@ -84,7 +84,7 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
+ 	for _, row := range []struct {
+ 		org  id.ID
+ 		note string
+-	}{{orgA, "open"}, {orgB, "open"}, {orgA, "secret"}} {
++	}{{orgA, "open"}, {orgB, "open"}, {orgA, "secret"}, {id.Nil(), "open"}} {
+ 		_, err := f.db.Pool.Exec(f.ctx, `INSERT INTO reg_pair_scoped_movements(line_id, recorder_id, recorder_type, recorder_version, period, record_type, created_at, org_id, note, units)
+ 			VALUES($1,$2,'PairDoc',1,now(),'receipt',now(),$3,$4,10000)`, id.New(), doc.ID, row.org, row.note)
+ 		require.NoError(t, err)
+@@ -125,7 +125,7 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
+ 
+ 	all := read(context.Background(), both...)
+ 	require.Len(t, all["pair_register"], 1)
+-	require.Len(t, all["pair_scoped"], 3)
++	require.Len(t, all["pair_scoped"], 4, "without a restriction a movement without an organization is shown, as in the report")
+ 
+ 	withoutScoped := read(context.Background(), "register:pair_register:read")
+ 	require.Len(t, withoutScoped["pair_register"], 1)
+@@ -136,14 +136,14 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
+ 	_, readable := any(newRegistrationInformation("pair_info")).(readaccess.ReadableMovementProvider)
+ 	require.False(t, readable, "an information register has no rights of its own")
+ 	admin := readAs(context.Background(), appctx.UserContext{UserID: id.New().String(), IsAdmin: true})
+-	require.Len(t, admin["pair_scoped"], 3, "an administrator sees every movement")
++	require.Len(t, admin["pair_scoped"], 4, "an administrator sees every movement")
+ 	require.Len(t, admin["pair_register"], 1)
+ 
+ 	scope := func(orgs ...string) context.Context {
+ 		return security.WithDataScope(context.Background(), &security.DataScope{Dimensions: map[string][]string{"organization": orgs}})
+ 	}
+ 	onlyA := read(scope(orgA.String()), both...)
+-	require.Len(t, onlyA["pair_scoped"], 2)
++	require.Len(t, onlyA["pair_scoped"], 2, "organization A's: a movement without an organization is not one")
+ 	require.Len(t, onlyA["pair_register"], 1, "a register without RLS dimensions is not limited by them")
+ 	require.Empty(t, read(scope(), both...)["pair_scoped"])
+ 
+@@ -160,7 +160,7 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
+ 
+ 	rule := &security_profile.PolicyRule{ID: id.New(), EntityName: "pair_scoped", Expression: "doc.note == 'secret'", Effect: "deny", Actions: []string{"read"}, Enabled: true}
+ 	ruled := read(security.WithPolicyRules(context.Background(), []security.PolicyRule{rule}), both...)
+-	require.Len(t, ruled["pair_scoped"], 2)
++	require.Len(t, ruled["pair_scoped"], 3)
+ 	for _, row := range ruled["pair_scoped"] {
+ 		require.Equal(t, "open", row.Data["note"])
+ 	}
+diff --git a/internal/infrastructure/http/v1/router.go b/internal/infrastructure/http/v1/router.go
+index d690eda3..2cf73396 100644
+--- a/internal/infrastructure/http/v1/router.go
++++ b/internal/infrastructure/http/v1/router.go
+@@ -238,7 +238,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
+ 		registerSettingsRoutes(protected, cfg)
+ 		optionService := options.NewService(factoryReg.DeclaredOptions(), postgres.NewOptionsRepo(), eventLogRepo)
+ 		RegisterOptionsRoutes(protected, cfg, optionService)
+-		registerSecurityRoutes(protected, cfg)
++		registerSecurityRoutes(protected, cfg, reg)
+ 
+ 		// WebSocket group — TenantDB only, no JWT (ticket-based auth in handler).
+ 		// Must be separate from `protected` to avoid Auth middleware blocking the upgrade.
+diff --git a/internal/infrastructure/http/v1/routes_system.go b/internal/infrastructure/http/v1/routes_system.go
+index 7cab6ae6..e969b8b9 100644
+--- a/internal/infrastructure/http/v1/routes_system.go
++++ b/internal/infrastructure/http/v1/routes_system.go
+@@ -55,7 +55,7 @@ func registerRefResolverRoutes(rg *gin.RouterGroup, reg *metadata.Registry) {
+ }
+ 
+ // registerSecurityRoutes registers security profile and CEL policy rule management endpoints.
+-func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig) {
++func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig, reg *metadata.Registry) {
+ 	profileRepo := security_repo.NewProfileRepo()
+ 
+ 	// Audit service (best-effort — handler works without it)
+@@ -87,7 +87,10 @@ func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig) {
+ 		// CEL policy rules (require PolicyEngine)
+ 		if cfg.PolicyEngine != nil {
+ 			policyRuleRepo := security_repo.NewPolicyRuleRepo()
+-			policyRuleHandler := handlers.NewPolicyRuleHandler(policyRuleRepo, cfg.PolicyEngine, cfg.ProfileProvider)
++			policyRuleHandler := handlers.NewPolicyRuleHandler(policyRuleRepo, cfg.PolicyEngine, cfg.ProfileProvider).WithReadOnlyEntities(func(entity string) bool {
++				def, ok := reg.Get(entity)
++				return ok && def.Register != nil
++			})
+ 
+ 			// CEL expression validation and testing (no profile context needed)
+ 			secGroup.POST("/rules/validate", policyRuleHandler.ValidateExpression)
+diff --git a/internal/infrastructure/readpolicy/register.go b/internal/infrastructure/readpolicy/register.go
+index c66b17d8..7330ed49 100644
+--- a/internal/infrastructure/readpolicy/register.go
++++ b/internal/infrastructure/readpolicy/register.go
+@@ -96,6 +96,7 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
+ 	// Currencies of the amounts the report reads: a unit column needs its
+ 	// currency's row, read under the currency's own policies.
+ 	var columns, groups []string
++	visible := map[string]string{}
+ 	for _, f := range meta.Dimensions {
+ 		code, decimals := schema.CurrencyUnitColumns(f.Column)
+ 		if f.Type != metadata.RegisterRef || (!wanted[code] && !wanted[decimals] && !plan.currencies[f.Column]) {
+@@ -110,10 +111,20 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
+ 		if err != nil {
+ 			return squirrel.SelectBuilder{}, err
+ 		}
++		if plan.split && !wanted[code] && !wanted[decimals] {
++			// Only keeping rows: a hidden currency hides its amounts, not
++			// the row's other sums.
++			b = b.JoinClause(squirrel.Expr(fmt.Sprintf("LEFT JOIN %s AS %s ON %s.id = r.%s AND ?", currency.Table, alias, alias, f.Column), predicate))
++			groups = append(groups, alias+".id")
++			visible[f.Column] = alias + ".id IS NOT NULL"
++			wanted[f.Column] = true
++			continue
++		}
+ 		b = b.JoinClause(squirrel.Expr(fmt.Sprintf("JOIN %s AS %s ON %s.id = r.%s AND ?", currency.Table, alias, alias, f.Column), predicate))
+ 		unit := []string{alias + ".iso_code", alias + ".decimal_places"}
+ 		columns = append(columns, unit[0]+" AS "+code, unit[1]+" AS "+decimals)
+ 		groups = append(groups, unit...)
++		visible[f.Column] = "TRUE"
+ 		wanted[f.Column] = true
+ 	}
+ 
+@@ -158,7 +169,7 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
+ 	if !q.From.IsZero() {
+ 		inPeriod = "r.period >= ?"
+ 	}
+-	var having []squirrel.Sqlizer
++	var having, outer []squirrel.Sqlizer
+ 	for _, f := range meta.Resources {
+ 		for _, c := range schema.ViewResourceColumns(view, meta.Balances, f.Column) {
+ 			var expr squirrel.Sqlizer
+@@ -189,8 +200,18 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
+ 				return squirrel.SelectBuilder{}, apperror.NewInternal(fmt.Errorf("register view %s has no column %s", view, c.Name))
+ 			}
+ 			b = b.Column(squirrel.Alias(expr, c.Name))
+-			if plan.keep[c.Name] {
++			switch {
++			case !plan.keep[c.Name]:
++			case !plan.split:
+ 				having = append(having, squirrel.Expr("? <> 0", expr))
++			case f.Currency != "":
++				// An amount keeps the row in its own currency, if visible.
++				flag := "keep_" + c.Name
++				b = b.Column(squirrel.Alias(squirrel.Expr("("+visible[f.Currency]+" AND ? <> 0)", expr), flag))
++				outer = append(outer, squirrel.Expr("bool_or(z."+flag+")"))
++			default:
++				// Other sums keep it over every currency together.
++				outer = append(outer, squirrel.Expr("SUM(z."+c.Name+") <> 0"))
+ 			}
+ 		}
+ 	}
+@@ -198,16 +219,15 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
+ 	if len(groups) > 0 {
+ 		b = b.GroupBy(groups...)
+ 	}
+-	if len(having) == 0 {
+-		// The reader sees none of the sums: no row may stand for them.
+-		return b.Having("FALSE"), nil
+-	}
+-	b = b.Having(squirrel.Or(having))
+ 	if !plan.split {
+-		return b, nil
++		if len(having) == 0 {
++			// The reader sees none of the sums: no row may stand for them.
++			return b.Having("FALSE"), nil
++		}
++		return b.Having(squirrel.Or(having)), nil
+ 	}
+-	// The sums kept a row per currency the report does not read: one row
+-	// per combination it reads.
++	// The sums were split by currencies the report does not read: one row
++	// per combination it reads, kept by its sums over them.
+ 	var outputs []string
+ 	for _, f := range meta.Dimensions {
+ 		if requested[f.Column] {
+@@ -221,9 +241,9 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
+ 		}
+ 	}
+ 	if len(outputs) == 0 {
+-		return squirrel.Select("1 AS present").FromSelect(b, "z").Limit(1), nil
++		return squirrel.Select("1 AS present").FromSelect(b, "z").Having(squirrel.Or(outer)), nil
+ 	}
+-	return squirrel.Select(outputs...).Distinct().FromSelect(b, "z"), nil
++	return squirrel.Select(outputs...).FromSelect(b, "z").GroupBy(outputs...).Having(squirrel.Or(outer)), nil
+ }
+ 
+ // resourcePlan is how a view reads its sums: the currencies its amounts
+diff --git a/internal/infrastructure/readpolicy/report.go b/internal/infrastructure/readpolicy/report.go
+index a791afac..4a73c9d2 100644
+--- a/internal/infrastructure/readpolicy/report.go
++++ b/internal/infrastructure/readpolicy/report.go
+@@ -38,7 +38,9 @@ func AuthorizeReport(ctx context.Context, s *readaccess.Service, ds *schema.Data
+ 			plan.registers[source.Key] = register
+ 			continue
+ 		}
+-		if isRegister(s, source.Entity) {
++		// The definition resolved for the source, so that a register named
++		// by its table is refused as well.
++		if definition.Register {
+ 			return plan, apperror.NewInternal(fmt.Errorf("register source %s has no view", source.Key))
+ 		}
+ 		constraints, err := SQLConstraints(ctx, s, source.Entity, source.Alias)
+@@ -51,7 +53,7 @@ func AuthorizeReport(ctx context.Context, s *readaccess.Service, ds *schema.Data
+ 			if err != nil {
+ 				return plan, err
+ 			}
+-			if isRegister(s, relation.Entity) {
++			if related.Register {
+ 				return plan, apperror.NewInternal(fmt.Errorf("register %s cannot be joined", relation.Entity))
+ 			}
+ 			predicate, err := SQLConstraints(ctx, s, relation.Entity, relation.Alias)
+@@ -73,13 +75,3 @@ func AuthorizeReport(ctx context.Context, s *readaccess.Service, ds *schema.Data
+ 	return plan, nil
+ }
+ 
+-// isRegister reports whether key names an accumulation register: it is read
+-// only through its views, never as a table.
+-func isRegister(s *readaccess.Service, key string) bool {
+-	registry, ok := s.Definitions().(RegisterRegistry)
+-	if !ok {
+-		return false
+-	}
+-	_, register := registry.RegisterMeta(key)
+-	return register
+-}
+diff --git a/internal/infrastructure/reporting/compiler/compiler.go b/internal/infrastructure/reporting/compiler/compiler.go
+index 30af158b..7b93fa91 100644
+--- a/internal/infrastructure/reporting/compiler/compiler.go
++++ b/internal/infrastructure/reporting/compiler/compiler.go
+@@ -21,6 +21,7 @@ import (
+ 	"encoding/hex"
+ 	"fmt"
+ 	"reflect"
++	"slices"
+ 	"strconv"
+ 	"strings"
+ 	"time"
+@@ -229,7 +230,7 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
+ 	// 1. Determine selected fields (default to all non-hidden)
+ 	selectPaths := req.Select
+ 	if len(selectPaths) == 0 {
+-		selectPaths = defaultSelectedFields(ds, c.registry)
++		selectPaths = c.defaultSelect(ctx, ds)
+ 	}
+ 
+ 	// Fields requested by export/grouped views must be present in their data.
+@@ -270,7 +271,8 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
+ 		}
+ 	}
+ 
+-	grouping, err := newQueryGrouping(resolver, req.GroupBy, selectPaths)
++	// A sorted amount is aggregated in its currency as a selected one is.
++	grouping, err := newQueryGrouping(resolver, req.GroupBy, slices.Concat(selectPaths, []string{strings.ReplaceAll(req.OrderBy, "__", ".")}))
+ 	if err != nil {
+ 		return squirrel.SelectBuilder{}, err
+ 	}
+@@ -371,14 +373,16 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
+ 			dir = "DESC"
+ 		}
+ 		qb = qb.OrderBy(orderExpr + " " + dir)
+-	} else if ds.DefaultSort != nil && !grouping.enabled {
++	} else if sort := c.readableDataset(ctx, ds).DefaultSort; sort != nil && !grouping.enabled {
++		// The default sort is a convenience: over a field the reader may not
++		// read it is dropped, not refused.
+ 		dir := "ASC"
+-		if strings.EqualFold(ds.DefaultSort.Direction, "desc") {
++		if strings.EqualFold(sort.Direction, "desc") {
+ 			dir = "DESC"
+ 		}
+-		orderExpr, err := resolver.ResolveForOrderBy(ds.DefaultSort.Column)
++		orderExpr, err := resolver.ResolveForOrderBy(sort.Column)
+ 		if err != nil {
+-			return squirrel.SelectBuilder{}, reportPathError("invalid default ordering", ds.DefaultSort.Column, err)
++			return squirrel.SelectBuilder{}, reportPathError("invalid default ordering", sort.Column, err)
+ 		}
+ 		qb = qb.OrderBy(orderExpr + " " + dir)
+ 	}
+@@ -422,7 +426,7 @@ func (c *Compiler) Execute(ctx context.Context, req QueryRequest) (*QueryResult,
+ 	outputs := newResolver(c.registry, ds, MaxJoinDepth)
+ 	paths := req.Select
+ 	if len(paths) == 0 {
+-		paths = defaultSelectedFields(ds, c.registry)
++		paths = c.defaultSelect(ctx, ds)
+ 	}
+ 	paths = append(append(append(append([]string{}, paths...), req.ExportColumns...), req.ExportGroupBy...), req.DisplayFields...)
+ 	for _, path := range paths {
+diff --git a/internal/infrastructure/reporting/compiler/discovery.go b/internal/infrastructure/reporting/compiler/discovery.go
+index 4a014a56..2460b539 100644
+--- a/internal/infrastructure/reporting/compiler/discovery.go
++++ b/internal/infrastructure/reporting/compiler/discovery.go
+@@ -106,24 +106,6 @@ func refTarget(reg *metadata.Registry, refEntity string) (category, presentation
+ 	return string(metadata.TypeCatalog), "name"
+ }
+ 
+-// defaultSelectedFields are the fields a report shows when the request
+-// selects none: every visible field, a reference by its presentation.
+-func defaultSelectedFields(ds *schema.Dataset, reg *metadata.Registry) []string {
+-	result := make([]string, 0, len(ds.Fields))
+-	for _, f := range ds.Fields {
+-		if f.Hidden || f.FilterOnly {
+-			continue
+-		}
+-		if f.Type == schema.TypeRef && f.RefEntity != "" {
+-			_, presentation := refTarget(reg, f.RefEntity)
+-			result = append(result, f.OutputName()+"."+presentation)
+-		} else {
+-			result = append(result, f.OutputName())
+-		}
+-	}
+-	return result
+-}
+-
+ // resolveRefChildren looks up a referenced entity in the registry and
+ // converts its fields into child FieldTreeNodes.
+ func resolveRefChildren(refEntity, parentKey string, reg *metadata.Registry, maxDepth, currentDepth int) []reportcontract.FieldTreeNode {
+diff --git a/internal/infrastructure/reporting/compiler/meta_builder.go b/internal/infrastructure/reporting/compiler/meta_builder.go
+index 0a6eb9d7..d95309e7 100644
+--- a/internal/infrastructure/reporting/compiler/meta_builder.go
++++ b/internal/infrastructure/reporting/compiler/meta_builder.go
+@@ -2,6 +2,7 @@ package compiler
+ 
+ import (
+ 	"context"
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"slices"
+ 
+ 	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
+@@ -172,13 +173,43 @@ func (c *Compiler) DatasetMeta(key string) reportcontract.ReportMeta {
+ // fields, parameters, groupings and totals whose field policy the reader's
+ // profile hides are left out, so the default report asks for none of them.
+ // A request naming a hidden field is still refused when it runs.
+-func (c *Compiler) ReadableMeta(ctx context.Context, key string) (reportcontract.ReportMeta, bool) {
++func (c *Compiler) ReadableMeta(ctx context.Context, key string) (reportcontract.ReportMeta, error) {
+ 	ds, ok := c.datasets[key]
+ 	if !ok {
+-		return reportcontract.ReportMeta{}, false
++		return reportcontract.ReportMeta{}, apperror.NewNotFound("report", key)
+ 	}
+ 	if c.reads == nil {
+-		return DatasetToMeta(ds, c.registry), true
++		return DatasetToMeta(ds, c.registry), nil
++	}
++	// The metadata describes a report its reader may run: its right and the
++	// rights of every source, a register's included.
++	if err := c.reads.RequireReport(ctx, ds); err != nil {
++		return reportcontract.ReportMeta{}, err
++	}
++	for _, source := range ds.Sources {
++		if _, err := c.reads.Require(ctx, source.Entity); err != nil {
++			return reportcontract.ReportMeta{}, err
++		}
++	}
++	meta := DatasetToMeta(c.readableDataset(ctx, ds), c.registry)
++	// A reference whose presentation the reader may not see is shown by its ID.
++	for i, column := range meta.Columns {
++		if column.RefIdKey == "" || column.Key == column.RefIdKey {
++			continue
++		}
++		if field := ds.FindField(column.RefIdKey); field != nil && !c.presentable(ctx, field.RefEntity) {
++			meta.Columns[i].Key = column.RefIdKey
++		}
++	}
++	return meta, nil
++}
++
++// readableDataset is the dataset as the reader may use it: the fields and
++// parameters whose policies it passes (a monetary field with every source
++// of its units) and the default sort over a field it keeps.
++func (c *Compiler) readableDataset(ctx context.Context, ds *schema.Dataset) *schema.Dataset {
++	if c.reads == nil {
++		return ds
+ 	}
+ 	// A field without a policy cannot be queried, so it is not offered.
+ 	readable := func(access []schema.FieldAccess) bool {
+@@ -193,7 +224,6 @@ func (c *Compiler) ReadableMeta(ctx context.Context, key string) (reportcontract
+ 			kept[field.OutputName()] = true
+ 		}
+ 	}
+-	// A monetary field is usable only with every source of its units.
+ 	visible.Fields = slices.DeleteFunc(visible.Fields, func(f schema.Field) bool {
+ 		return f.Money != nil && (!kept[f.Money.CurrencyID] || !kept[f.Money.CurrencyCode] || !kept[f.Money.DecimalPlaces])
+ 	})
+@@ -206,5 +236,43 @@ func (c *Compiler) ReadableMeta(ctx context.Context, key string) (reportcontract
+ 	if visible.DefaultSort != nil && visible.FindField(visible.DefaultSort.Column) == nil {
+ 		visible.DefaultSort = nil
+ 	}
+-	return DatasetToMeta(&visible, c.registry), true
++	return &visible
++}
++
++// presentable reports whether the reader may read the presentation of the
++// entity a reference names: a catalog's name, a document's number.
++func (c *Compiler) presentable(ctx context.Context, refEntity string) bool {
++	if c.reads == nil || c.registry == nil {
++		return true
++	}
++	name, ok := c.registry.GetEntityByRefType(refEntity)
++	if !ok {
++		name = refEntity
++	}
++	def, ok := c.registry.Get(name)
++	if !ok {
++		return false
++	}
++	_, presentation := refTarget(c.registry, refEntity)
++	return c.reads.RequireFields(ctx, def.Key, presentation) == nil
++}
++
++// defaultSelect is what a request that selects nothing reads: every
++// visible field the reader may use, a reference by its presentation when
++// the reader may read it and by its ID otherwise.
++func (c *Compiler) defaultSelect(ctx context.Context, ds *schema.Dataset) []string {
++	visible := c.readableDataset(ctx, ds)
++	result := make([]string, 0, len(visible.Fields))
++	for _, f := range visible.Fields {
++		if f.Hidden || f.FilterOnly {
++			continue
++		}
++		if f.Type == schema.TypeRef && f.RefEntity != "" && c.presentable(ctx, f.RefEntity) {
++			_, presentation := refTarget(c.registry, f.RefEntity)
++			result = append(result, f.OutputName()+"."+presentation)
++			continue
++		}
++		result = append(result, f.OutputName())
++	}
++	return result
+ }
+diff --git a/internal/infrastructure/reporting/compiler/register.go b/internal/infrastructure/reporting/compiler/register.go
+index 6e062bfa..b822b82b 100644
+--- a/internal/infrastructure/reporting/compiler/register.go
++++ b/internal/infrastructure/reporting/compiler/register.go
+@@ -30,8 +30,9 @@ func (c *Compiler) registerQuery(ctx context.Context, ds *schema.Dataset, req Qu
+ 	paths = append(paths, req.DisplayFields...)
+ 	if req.OrderBy != "" {
+ 		paths = append(paths, req.OrderBy)
+-	} else if ds.DefaultSort != nil {
+-		paths = append(paths, ds.DefaultSort.Column)
++	} else if sort := c.readableDataset(ctx, ds).DefaultSort; sort != nil && len(req.GroupBy) == 0 {
++		// The sort BuildQuery applies: none when grouped or unreadable.
++		paths = append(paths, sort.Column)
+ 	}
+ 	for _, item := range req.AdvancedFilters {
+ 		paths = append(paths, item.Field)
+diff --git a/internal/infrastructure/reporting/compiler/register_authorize_test.go b/internal/infrastructure/reporting/compiler/register_authorize_test.go
+index 2d9da24b..5dd0c7a1 100644
+--- a/internal/infrastructure/reporting/compiler/register_authorize_test.go
++++ b/internal/infrastructure/reporting/compiler/register_authorize_test.go
+@@ -33,6 +33,10 @@ func TestRuntimeRefusesRegisterTables(t *testing.T) {
+ 	require.Equal(t, schema.ViewBalances, view)
+ 
+ 	for name, mutate := range map[string]func(*schema.Dataset){
++		"by table": func(ds *schema.Dataset) { ds.Sources[0].Entity, ds.Sources[0].View = "reg_debts_movements", "" },
++		"table joined": func(ds *schema.Dataset) {
++			ds.Sources = []schema.Source{{Key: "base", Entity: "invoice", Alias: "base", Relations: []schema.SourceRelation{{Entity: "reg_debts_movements", Alias: "d", Column: "id"}}}}
++		},
+ 		"no view":      func(ds *schema.Dataset) { ds.Sources[0].View = "" },
+ 		"unknown view": func(ds *schema.Dataset) { ds.Sources[0].View = "totals" },
+ 		"relation": func(ds *schema.Dataset) {
+@@ -49,6 +53,9 @@ func TestRuntimeRefusesRegisterTables(t *testing.T) {
+ 			mutate(ds)
+ 			_, err := readpolicy.AuthorizeReport(ctx, reads, ds)
+ 			require.Error(t, err)
++			if name == "by table" || name == "table joined" || name == "joined register" || name == "no view" {
++				require.ErrorContains(t, err, "register", "refused as a register, not for lack of rights")
++			}
+ 		})
+ 	}
+ 
+diff --git a/internal/infrastructure/reporting/compiler/register_bind.go b/internal/infrastructure/reporting/compiler/register_bind.go
+index 07878c1b..3cf9fe99 100644
+--- a/internal/infrastructure/reporting/compiler/register_bind.go
++++ b/internal/infrastructure/reporting/compiler/register_bind.go
+@@ -23,10 +23,16 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
+ 	for i, source := range ds.Sources {
+ 		def, known := reg.Get(source.Entity)
+ 		isRegister := known && def.Register != nil
++		if physical, ok := registerTable(reg, source.Entity); ok {
++			fail("register %s is read through its key %s", source.Entity, physical)
++		}
+ 		for _, relation := range source.Relations {
+ 			if related, ok := reg.Get(relation.Entity); ok && related.Register != nil {
+ 				fail("register %s cannot be joined", relation.Entity)
+ 			}
++			if _, ok := registerTable(reg, relation.Entity); ok {
++				fail("register %s cannot be joined", relation.Entity)
++			}
+ 		}
+ 		switch {
+ 		case source.View == "" && isRegister:
+@@ -54,49 +60,92 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
+ 	if view == nil {
+ 		return
+ 	}
+-	columns := map[string]bool{}
++	// required is what reading each column of the view discloses: the
++	// register's fields it is computed from and, for an amount or a unit,
++	// its currency's units. A declared policy names at least that.
++	required := map[string][]schema.FieldAccess{}
+ 	entities := map[string]bool{view.Entity: true}
++	own := func(fields ...string) schema.FieldAccess {
++		return schema.FieldAccess{Entity: view.Entity, Fields: fields}
++	}
+ 	for _, column := range schema.ViewHeaderColumns(view.View, meta.Balances) {
+-		columns[column] = true
++		required[column] = []schema.FieldAccess{own(column)}
+ 	}
+ 	for _, d := range meta.Dimensions {
+-		columns[d.Column] = true
++		required[d.Column] = []schema.FieldAccess{own(d.Column)}
+ 	}
++	money := map[string]metadata.RegisterField{}
+ 	for _, r := range meta.Resources {
+-		for _, c := range schema.ViewResourceColumns(view.View, meta.Balances, r.Column) {
+-			columns[c.Name] = true
+-		}
+-		if r.Type != metadata.RegisterAmount {
+-			continue
++		var units schema.FieldAccess
++		if r.Type == metadata.RegisterAmount {
++			currency, _ := meta.Dimension(r.Currency)
++			target, ok := reg.Get(currency.Ref)
++			if currency.Type != metadata.RegisterRef || !ok || target.Type != metadata.TypeCatalog || !hasColumns(target, "iso_code", "decimal_places") {
++				fail("amount %s needs a currency catalog with iso_code and decimal_places", r.Column)
++			}
++			units = schema.FieldAccess{Entity: currency.Ref, Fields: []string{"iso_code", "decimal_places"}}
++			code, decimals := schema.CurrencyUnitColumns(r.Currency)
++			required[code] = []schema.FieldAccess{own(r.Currency), units}
++			required[decimals] = required[code]
++			entities[currency.Ref] = true
+ 		}
+-		currency, _ := meta.Dimension(r.Currency)
+-		target, ok := reg.Get(currency.Ref)
+-		if currency.Type != metadata.RegisterRef || !ok || !hasColumns(target, "iso_code", "decimal_places") {
+-			fail("amount %s needs a currency catalog with iso_code and decimal_places", r.Column)
++		for _, c := range schema.ViewResourceColumns(view.View, meta.Balances, r.Column) {
++			disclosed := own(r.Column)
++			if schema.PartNeedsRecordType(view.View, meta.Balances, c.Part) {
++				disclosed.Fields = append(disclosed.Fields, schema.ColumnRecordType)
++			}
++			required[c.Name] = []schema.FieldAccess{disclosed}
++			if r.Type == metadata.RegisterAmount {
++				required[c.Name] = append(required[c.Name], own(r.Currency), units)
++				money[c.Name] = r
++			}
+ 		}
+-		code, decimals := schema.CurrencyUnitColumns(r.Currency)
+-		columns[code], columns[decimals] = true, true
+-		entities[currency.Ref] = true
+ 	}
+ 	for _, field := range ds.Fields {
+-		if !columns[field.Name] {
++		need, ok := required[field.Name]
++		if !ok {
+ 			fail("field %s is no column of view %s", field.Name, view.View)
+ 		}
+-		if len(field.Access) == 0 {
+-			fail("field %s has no policy", field.Name)
+-		}
+ 		for _, access := range field.Access {
+ 			if !entities[access.Entity] {
+ 				fail("field %s names entity %s outside the register view", field.Name, access.Entity)
+ 			}
+ 		}
++		if missing, ok := uncovered(field.Access, need); ok {
++			fail("field %s must be read under %s.%s", field.Name, missing.Entity, missing.Fields[0])
++		}
++		if r, isMoney := money[field.Name]; isMoney {
++			code, decimals := schema.CurrencyUnitColumns(r.Currency)
++			if field.Type != schema.TypeMoney || field.Money == nil || field.Money.CurrencyID != r.Currency || field.Money.CurrencyCode != code || field.Money.DecimalPlaces != decimals {
++				fail("amount %s is read in its currency %s", field.Name, r.Currency)
++			}
++		}
+ 	}
+ 	params := schema.PeriodParameters(view.View)
+ 	for _, param := range ds.Filters {
+ 		if !slices.Contains(params, param.Key) || param.Type != schema.FilterDate {
+ 			fail("parameter %s is not a period of view %s", param.Key, view.View)
+ 		}
++		if missing, ok := uncovered(param.Access, []schema.FieldAccess{own(schema.ColumnPeriod)}); ok {
++			fail("parameter %s must be read under %s.%s", param.Key, missing.Entity, missing.Fields[0])
++		}
++	}
++}
++
++// uncovered is the first entity field of need that no policy of access
++// names.
++func uncovered(access, need []schema.FieldAccess) (schema.FieldAccess, bool) {
++	for _, n := range need {
++		for _, field := range n.Fields {
++			covered := slices.ContainsFunc(access, func(a schema.FieldAccess) bool {
++				return a.Entity == n.Entity && slices.Contains(a.Fields, field)
++			})
++			if !covered {
++				return schema.FieldAccess{Entity: n.Entity, Fields: []string{field}}, true
++			}
++		}
+ 	}
++	return schema.FieldAccess{}, false
+ }
+ 
+ // registerRecorder is the documents the recorder of a register view may
+@@ -117,6 +166,17 @@ func registerRecorder(reg *metadata.Registry, ds *schema.Dataset, field schema.F
+ 	return nil, false
+ }
+ 
++// registerTable is the key of the register whose table name is name: a
++// register is named by its key, never by a table.
++func registerTable(reg *metadata.Registry, name string) (string, bool) {
++	for _, def := range reg.List() {
++		if def.Register != nil && def.Key != name && (def.TableName == name || def.Register.MovementsTable == name || def.Register.BalancesTable == name) {
++			return def.Key, true
++		}
++	}
++	return "", false
++}
++
+ func hasColumns(def metadata.EntityDef, columns ...string) bool {
+ 	for _, column := range columns {
+ 		if !slices.ContainsFunc(def.Fields, func(f metadata.FieldDef) bool { return f.DBColumn == column }) {
+diff --git a/internal/infrastructure/reporting/compiler/register_bind_test.go b/internal/infrastructure/reporting/compiler/register_bind_test.go
+index 6011e628..7a3c7088 100644
+--- a/internal/infrastructure/reporting/compiler/register_bind_test.go
++++ b/internal/infrastructure/reporting/compiler/register_bind_test.go
+@@ -15,6 +15,17 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ )
+ 
++type bindInvoice struct {
++	ID     id.ID  `db:"id"`
++	Number string `db:"number"`
++}
++
++type bindCurrency struct {
++	ID            id.ID  `db:"id"`
++	ISOCode       string `db:"iso_code"`
++	DecimalPlaces int    `db:"decimal_places"`
++}
++
+ type bindMovement struct {
+ 	entity.MovementBase
+ 	CounterpartyID id.ID            `db:"counterparty_id" meta:"label:Контрагент,ref:counterparty" register:"dimension"`
+@@ -35,12 +46,13 @@ func registerFixture(t *testing.T) (*metadata.Registry, *accumulation.Register[b
+ 	names := map[string]string{"invoice": "Invoice"}
+ 	debts.Schema().BindTypedRefs(func(path string, keys []string) []string { return metadata.ResolveRefNames(path, keys, names) }, map[string]string{"Invoice": "Счёт"})
+ 	reg := metadata.NewRegistry()
+-	reg.Register(metadata.EntityDef{Name: "Invoice", Key: "invoice", TableName: "doc_invoices", Type: metadata.TypeDocument})
+-	reg.Register(metadata.EntityDef{Name: "Order", Key: "order", TableName: "doc_orders", Type: metadata.TypeDocument})
+-	reg.Register(metadata.EntityDef{Name: "Counterparty", Key: "counterparty", TableName: "cat_counterparties", Type: metadata.TypeCatalog})
+-	reg.Register(metadata.EntityDef{Name: "Currency", Key: "currency", TableName: "cat_currencies", Type: metadata.TypeCatalog, Fields: []metadata.FieldDef{
++	reg.Register(metadata.EntityDef{Name: "Invoice", Key: "invoice", TableName: "doc_invoices", Type: metadata.TypeDocument, ReadPermission: "document:invoice:read", ReadModel: bindInvoice{},
++		Fields: []metadata.FieldDef{{Name: "number", DBColumn: "number", Type: metadata.TypeString}}})
++	reg.Register(metadata.EntityDef{Name: "Currency", Key: "currency", TableName: "cat_currencies", Type: metadata.TypeCatalog, ReadPermission: "catalog:currency:read", ReadModel: bindCurrency{}, Fields: []metadata.FieldDef{
+ 		{Name: "isoCode", DBColumn: "iso_code", Type: metadata.TypeString}, {Name: "decimalPlaces", DBColumn: "decimal_places", Type: metadata.TypeInteger},
+ 	}})
++	reg.Register(metadata.EntityDef{Name: "Order", Key: "order", TableName: "doc_orders", Type: metadata.TypeDocument})
++	reg.Register(metadata.EntityDef{Name: "Counterparty", Key: "counterparty", TableName: "cat_counterparties", Type: metadata.TypeCatalog})
+ 	reg.Register(registermeta.Describe(debts.Schema(), []string{"Invoice", "Order"}))
+ 	return reg, debts
+ }
+@@ -86,6 +98,43 @@ func TestBindDatasetRegisterSource(t *testing.T) {
+ 		"joined register": func(ds *schema.Dataset) {
+ 			ds.Sources = []schema.Source{{Key: "base", Entity: "invoice", Alias: "base", Relations: []schema.SourceRelation{{Entity: "debts", Alias: "d", Column: "id"}}}}
+ 		},
++		"register by table": func(ds *schema.Dataset) { ds.Sources[0].Entity, ds.Sources[0].View = "reg_debts_movements", "" },
++		"register table joined": func(ds *schema.Dataset) {
++			ds.Sources = []schema.Source{{Key: "base", Entity: "invoice", Alias: "base", Relations: []schema.SourceRelation{{Entity: "reg_debts_movements", Alias: "d", Column: "id"}}}}
++		},
++		"receipt without record type": func(ds *schema.Dataset) {
++			for i := range ds.Fields {
++				if ds.Fields[i].Name == "amount_receipt" {
++					ds.Fields[i].Access = []schema.FieldAccess{{Entity: "debts", Fields: []string{"amount", "currency_id"}}, {Entity: "currency", Fields: []string{"iso_code", "decimal_places"}}}
++				}
++			}
++		},
++		"amount without currency": func(ds *schema.Dataset) {
++			for i := range ds.Fields {
++				if ds.Fields[i].Name == "amount_receipt" {
++					ds.Fields[i].Access = []schema.FieldAccess{{Entity: "debts", Fields: []string{"amount", "record_type", "currency_id"}}}
++				}
++			}
++		},
++		"amount under another field": func(ds *schema.Dataset) {
++			for i := range ds.Fields {
++				if ds.Fields[i].Name == "amount_receipt" {
++					ds.Fields[i].Access = []schema.FieldAccess{{Entity: "debts", Fields: []string{"lot"}}}
++				}
++			}
++		},
++		"amount in another currency": func(ds *schema.Dataset) {
++			for i := range ds.Fields {
++				if ds.Fields[i].Name == "amount_receipt" {
++					money := *ds.Fields[i].Money
++					money.CurrencyID = "counterparty_id"
++					ds.Fields[i].Money = &money
++				}
++			}
++		},
++		"parameter without period": func(ds *schema.Dataset) {
++			ds.Filters[0].Access = []schema.FieldAccess{{Entity: "debts", Fields: []string{"lot"}}}
++		},
+ 		"register reference": func(ds *schema.Dataset) {
+ 			ds.Fields = append(ds.Fields, schema.Field{Name: "counterparty_id", Type: schema.TypeRef, RefEntity: "debts", Access: ds.Fields[0].Access})
+ 		},
+diff --git a/internal/infrastructure/reporting/compiler/register_report_integration_test.go b/internal/infrastructure/reporting/compiler/register_report_integration_test.go
+index 53f5c1b1..6bdfe2be 100644
+--- a/internal/infrastructure/reporting/compiler/register_report_integration_test.go
++++ b/internal/infrastructure/reporting/compiler/register_report_integration_test.go
+@@ -238,8 +238,8 @@ func TestRegisterReportFieldPolicyAndCEL(t *testing.T) {
+ 	folded, err := r.Compiler.Execute(noLot, compiler.QueryRequest{Dataset: "debts-balances_and_turnovers", Select: []string{"quantity_closing"}, Filters: period})
+ 	require.NoError(t, err)
+ 	require.Equal(t, []map[string]any{{"quantity_closing": "19"}}, folded.Items)
+-	meta, ok := r.Compiler.ReadableMeta(noLot, "debts-balances_and_turnovers")
+-	require.True(t, ok)
++	meta, err := r.Compiler.ReadableMeta(noLot, "debts-balances_and_turnovers")
++	require.NoError(t, err)
+ 	for _, column := range meta.Columns {
+ 		require.NotEqual(t, "lot", column.Key, "metadata leaves out what the reader may not see")
+ 	}
+@@ -334,6 +334,17 @@ func TestRegisterAmountsKeepTheirCurrency(t *testing.T) {
+ 			id.New(), r.Invoice, m.kind, r.OrgA, m.currency)
+ 		require.NoError(t, err)
+ 	}
++	// L7: +1 in dollars, −1 in euros, no amounts — nothing is held. L8: a
++	// quantity in euros without an amount.
++	for _, m := range []struct {
++		lot, kind string
++		currency  id.ID
++	}{{"L7", "receipt", r.USD}, {"L7", "expense", eur}, {"L8", "receipt", eur}} {
++		_, err := r.DB.Pool.Exec(context.Background(), `INSERT INTO reg_report_debts_movements(line_id, recorder_id, recorder_type, recorder_version, period, record_type, created_at,
++			organization_id, lot, basis_type, basis_id, currency_id, quantity, amount) VALUES($1,$2,'Invoice',1,'2026-01-21T12:00:00Z',$3,now(),$4,$5,'Invoice',$2,$6,10000,0)`,
++			id.New(), r.Invoice, m.kind, r.OrgA, m.lot, m.currency)
++		require.NoError(t, err)
++	}
+ 	withoutCurrency := r.Context(withoutPermission("currency:read")...)
+ 	for name, q := range map[string]compiler.QueryRequest{
+ 		"filter":    {Dataset: "debts-balances", Select: []string{"lot"}, AdvancedFilters: []filter.Item{{Field: "amount", Operator: filter.Greater, Value: "100"}}},
+@@ -356,7 +367,7 @@ func TestRegisterAmountsKeepTheirCurrency(t *testing.T) {
+ 		return out
+ 	}
+ 	balances := compiler.QueryRequest{Dataset: "debts-balances", Select: []string{"lot"}}
+-	require.ElementsMatch(t, []string{"L1", "L5", "L6"}, lots(r.Context(), balances), "+100 USD and −100 EUR do not cancel out, and L6 is listed once")
++	require.ElementsMatch(t, []string{"L1", "L5", "L6", "L8"}, lots(r.Context(), balances), "+100 USD and −100 EUR do not cancel out, and L6 is listed once; L7 holds nothing")
+ 	positive := balances
+ 	positive.AdvancedFilters = []filter.Item{{Field: "amount", Operator: filter.Greater, Value: "0"}}
+ 	require.ElementsMatch(t, []string{"L1", "L5", "L6"}, lots(r.Context(), positive), "the dollars of L6 are positive in their own currency")
+@@ -366,14 +377,19 @@ func TestRegisterAmountsKeepTheirCurrency(t *testing.T) {
+ 
+ 	noEuro := security.WithPolicyRules(r.Context(), []security.PolicyRule{readRule("currency", "doc.iso_code == 'EUR'", "deny")})
+ 	require.Empty(t, lots(noEuro, negative), "a filter cannot reach the amounts of a hidden currency")
+-	require.ElementsMatch(t, []string{"L1", "L5", "L6"}, lots(noEuro, balances), "L6 still holds dollars")
++	require.ElementsMatch(t, []string{"L1", "L5", "L6", "L8"}, lots(noEuro, balances), "L6 still holds dollars; a hidden currency hides amounts, not L8's quantity")
+ 	onlyEuro := security.WithPolicyRules(r.Context(), []security.PolicyRule{readRule("currency", "doc.iso_code == 'USD'", "deny")})
+-	require.Equal(t, []string{"L6"}, lots(onlyEuro, balances), "rows held by hidden dollars are dropped")
++	require.ElementsMatch(t, []string{"L1", "L6", "L8"}, lots(onlyEuro, balances), "L5, held by hidden dollars alone, is dropped; L1 holds a quantity")
++
++	// Grouped and sorted by an amount: each currency's sum is its own key.
++	ordered, err := r.Compiler.Execute(r.Context(), compiler.QueryRequest{Dataset: "debts-balances", Select: []string{"lot"}, GroupBy: []string{"lot"}, OrderBy: "amount", OrderDir: "asc"})
++	require.NoError(t, err)
++	require.Equal(t, "L6", ordered.Items[0]["lot"], "−100 EUR sorts first, not a mixed 0: %v", ordered.Items)
+ 
+ 	hidden := security.WithFieldPolicies(r.Context(), map[string]*security.FieldPolicy{"debts:read": {AllowedFields: []string{"*", "-quantity", "-amount"}}})
+ 	require.Empty(t, lots(hidden, balances), "no visible sum keeps a row")
+ 	require.Empty(t, lots(hidden, compiler.QueryRequest{Dataset: "debts-balances_and_turnovers", Select: []string{"lot"}, Filters: map[string]any{schema.ParamFromDate: "2026-02-01"}}))
+-	require.Equal(t, []string{"L1"}, lots(r.Context(withoutPermission("currency:read")...), balances), "without the currency's right only quantities keep rows")
++	require.ElementsMatch(t, []string{"L1", "L8"}, lots(r.Context(withoutPermission("currency:read")...), balances), "without the currency's right only quantities keep rows")
+ }
+ 
+ func withoutPermission(permission string) []string {
+@@ -385,3 +401,68 @@ func withoutPermission(permission string) []string {
+ 	}
+ 	return kept
+ }
++
++// TestRegisterDefaultsFollowTheReader: a report that selects nothing reads
++// what its reader may see, a reference whose presentation is hidden by its
++// ID, and the default sort over a hidden field is dropped; the metadata
++// offers the same columns.
++func TestRegisterDefaultsFollowTheReader(t *testing.T) {
++	r := reporttest.NewRegisters(t)
++	keysOf := func(items []map[string]any) []string {
++		var out []string
++		for key := range items[0] {
++			out = append(out, key)
++		}
++		return out
++	}
++	full, err := r.Compiler.Execute(r.Context(), compiler.QueryRequest{Dataset: "debts-balances"})
++	require.NoError(t, err)
++	require.Contains(t, keysOf(full.Items), "organization_id__name")
++	require.Contains(t, keysOf(full.Items), "amount")
++
++	restricted := security.WithFieldPolicies(r.Context(), map[string]*security.FieldPolicy{
++		"debts:read":        {AllowedFields: []string{"*", "-amount"}},
++		"organization:read": {AllowedFields: []string{"*", "-name"}},
++	})
++	result, err := r.Compiler.Execute(restricted, compiler.QueryRequest{Dataset: "debts-balances"})
++	require.NoError(t, err, "the default report reads only what its reader may see")
++	keys := keysOf(result.Items)
++	require.NotContains(t, keys, "amount")
++	require.NotContains(t, keys, "organization_id__name")
++	require.Contains(t, keys, "organization_id", "a hidden presentation leaves the ID")
++	meta, err := r.Compiler.ReadableMeta(restricted, "debts-balances")
++	require.NoError(t, err)
++	var columns []string
++	for _, c := range meta.Columns {
++		columns = append(columns, c.Key)
++	}
++	require.Contains(t, columns, "organization_id")
++	require.NotContains(t, columns, "organization_id__name")
++	require.NotContains(t, columns, "amount")
++
++	noPeriod := security.WithFieldPolicies(r.Context(), map[string]*security.FieldPolicy{"debts:read": {AllowedFields: []string{"*", "-period"}}})
++	_, err = r.Compiler.Execute(noPeriod, compiler.QueryRequest{Dataset: "debts-movements", Select: []string{"lot", "quantity_receipt"}})
++	require.NoError(t, err, "the default sort by a hidden period is dropped, not refused")
++	_, err = r.Compiler.Execute(noPeriod, compiler.QueryRequest{Dataset: "debts-movements", Select: []string{"lot"}, OrderBy: "period"})
++	requireCode(t, err, 403)
++}
++
++// TestRegisterParameterRightsComeFirst: a hidden field is refused before a
++// malformed period, whatever the map order, and a hidden period refuses each
++// of its parameters.
++func TestRegisterParameterRightsComeFirst(t *testing.T) {
++	r := reporttest.NewRegisters(t)
++	noLot := security.WithFieldPolicies(r.Context(), map[string]*security.FieldPolicy{"debts:read": {AllowedFields: []string{"*", "-lot"}}})
++	for range 20 {
++		_, err := r.Compiler.Execute(noLot, compiler.QueryRequest{Dataset: "debts-balances_and_turnovers", Select: []string{"quantity_closing"},
++			Filters: map[string]any{"lot": "L1", schema.ParamFromDate: "февраль"}})
++		requireCode(t, err, 403)
++	}
++	noPeriod := security.WithFieldPolicies(r.Context(), map[string]*security.FieldPolicy{"debts:read": {AllowedFields: []string{"*", "-period"}}})
++	for dataset, param := range map[string]string{
++		"debts-turnovers": schema.ParamFromDate, "debts-balances_and_turnovers": schema.ParamToDate, "debts-balances": schema.ParamAsOfDate,
++	} {
++		_, err := r.Compiler.Execute(noPeriod, compiler.QueryRequest{Dataset: dataset, Select: []string{"lot"}, Filters: map[string]any{param: "2026-02-01"}})
++		requireCode(t, err, 403)
++	}
++}
+diff --git a/internal/infrastructure/reporting/compiler/typed_report_integration_test.go b/internal/infrastructure/reporting/compiler/typed_report_integration_test.go
+index 3550c576..ab619d63 100644
+--- a/internal/infrastructure/reporting/compiler/typed_report_integration_test.go
++++ b/internal/infrastructure/reporting/compiler/typed_report_integration_test.go
+@@ -157,7 +157,15 @@ func TestTypedRefReportAccess(t *testing.T) {
+ 	}
+ 	require.Equal(t, 2, hidden)
+ 	denied := security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"payment:read": {AllowedFields: []string{"*", "-target"}}})
+-	_, err = j.Compiler.Execute(denied, q)
++	// The default report leaves the hidden reference out; naming it is refused.
++	visible, err := j.Compiler.Execute(denied, q)
++	require.NoError(t, err)
++	for _, item := range visible.Items {
++		require.NotContains(t, item, "settlementDoc")
++	}
++	named := q
++	named.Select = []string{"settlementDoc", "units"}
++	_, err = j.Compiler.Execute(denied, named)
+ 	require.Equal(t, 403, apperror.GetHTTPStatus(err))
+ 	q.Select = []string{"units"}
+ 	q.AdvancedFilters = []filter.Item{{Field: "settlementDoc_type", Operator: "eq", Value: "Order"}}
+diff --git a/internal/infrastructure/reporting/compiler/validation.go b/internal/infrastructure/reporting/compiler/validation.go
+index 4dd4acd3..2af3ace2 100644
+--- a/internal/infrastructure/reporting/compiler/validation.go
++++ b/internal/infrastructure/reporting/compiler/validation.go
+@@ -3,6 +3,8 @@ package compiler
+ import (
+ 	"context"
+ 	"errors"
++	"maps"
++	"slices"
+ 	"time"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+@@ -28,14 +30,28 @@ func (c *Compiler) validateParameters(ctx context.Context, ds *schema.Dataset, p
+ 			}
+ 		}
+ 	}
+-	for key, value := range params {
++	// Rights first, over every parameter, so that the answer never depends
++	// on the order of the map: a hidden field is refused before any format.
++	keys := slices.Sorted(maps.Keys(params))
++	for _, key := range keys {
++		var access []schema.FieldAccess
++		if definition, ok := definitions[key]; ok {
++			access = definition.Access
++		} else if field := ds.FindField(key); field != nil && field.Type != schema.TypeTypedRef {
++			access = field.Access
++		} else {
++			continue
++		}
++		if len(access) == 0 {
++			return apperror.NewForbidden("report parameter policy is not registered")
++		}
++		if err := c.reads.RequireReportFields(ctx, access); err != nil {
++			return err
++		}
++	}
++	for _, key := range keys {
++		value := params[key]
+ 		if definition, ok := definitions[key]; ok {
+-			if len(definition.Access) == 0 {
+-				return apperror.NewForbidden("report parameter policy is not registered")
+-			}
+-			if err := c.reads.RequireReportFields(ctx, definition.Access); err != nil {
+-				return err
+-			}
+ 			valid := false
+ 			switch definition.Type {
+ 			case schema.FilterDate:
+@@ -60,12 +76,6 @@ func (c *Compiler) validateParameters(ctx context.Context, ds *schema.Dataset, p
+ 		if field == nil || field.Type == schema.TypeTypedRef {
+ 			return apperror.NewValidation("unknown report parameter").WithDetail("field", key)
+ 		}
+-		if len(field.Access) == 0 {
+-			return apperror.NewForbidden("report field policy is not registered")
+-		}
+-		if err := c.reads.RequireReportFields(ctx, field.Access); err != nil {
+-			return err
+-		}
+ 		// Executors declare their parameter contract through Filters. Their only
+ 		// direct field parameters are lists of reference IDs (scope dimensions).
+ 		if ds.ExecutorKey != "" && (field.Type != schema.TypeRef || !validReferenceParameter(value)) {
+diff --git a/internal/infrastructure/reporting/reporttest/registers.go b/internal/infrastructure/reporting/reporttest/registers.go
+index 5c940036..3546a5b1 100644
+--- a/internal/infrastructure/reporting/reporttest/registers.go
++++ b/internal/infrastructure/reporting/reporttest/registers.go
+@@ -41,10 +41,16 @@ type soldMovement struct {
+ 	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+ }
+ 
++type reportOrganization struct {
++	ID   id.ID  `db:"id"`
++	Name string `db:"name"`
++}
++
+ type reportCurrency struct {
+ 	ID            id.ID  `db:"id" json:"id"`
+ 	ISOCode       string `db:"iso_code" json:"isoCode"`
+ 	DecimalPlaces int    `db:"decimal_places" json:"decimalPlaces"`
++	Name          string `db:"name" json:"name"`
+ }
+ 
+ type reportInvoice struct {
+@@ -96,11 +102,13 @@ func NewRegisters(t *testing.T) Registers {
+ 	}
+ 	exec(migration.AccumulationDDL(debtsRegister.Schema()))
+ 	exec(migration.AccumulationDDL(soldRegister.Schema()))
+-	exec(`CREATE TABLE report_currency(id uuid PRIMARY KEY, iso_code text, decimal_places int);
+-CREATE TABLE report_invoice(id uuid PRIMARY KEY, number text, date timestamptz)`)
++	exec(`CREATE TABLE report_currency(id uuid PRIMARY KEY, iso_code text, decimal_places int, name text NOT NULL DEFAULT 'Валюта');
++CREATE TABLE report_invoice(id uuid PRIMARY KEY, number text, date timestamptz);
++CREATE TABLE report_organization(id uuid PRIMARY KEY, name text)`)
+ 	r := Registers{DB: db, OrgA: id.New(), OrgB: id.New(), Invoice: id.New(), USD: id.New()}
+ 	exec(`INSERT INTO report_currency VALUES($1,'USD',2)`, r.USD)
+ 	exec(`INSERT INTO report_invoice VALUES($1,'N-1','2026-01-05')`, r.Invoice)
++	exec(`INSERT INTO report_organization VALUES($1,'Организация A'),($2,'Организация B')`, r.OrgA, r.OrgB)
+ 
+ 	at := func(text string) time.Time {
+ 		v, err := time.ParseInLocation("2006-01-02 15:04:05.999999", text, Moscow)
+@@ -135,7 +143,9 @@ CREATE TABLE report_invoice(id uuid PRIMARY KEY, number text, date timestamptz)`
+ 
+ 	reg := metadata.NewRegistry()
+ 	reg.Register(metadata.EntityDef{Name: "Currency", Key: "currency", Type: metadata.TypeCatalog, TableName: "report_currency", ReadPermission: "currency:read", ReadModel: reportCurrency{},
+-		Fields: []metadata.FieldDef{{Name: "isoCode", DBColumn: "iso_code", Type: metadata.TypeString}, {Name: "decimalPlaces", DBColumn: "decimal_places", Type: metadata.TypeInteger}}})
++		Fields: []metadata.FieldDef{{Name: "isoCode", DBColumn: "iso_code", Type: metadata.TypeString}, {Name: "decimalPlaces", DBColumn: "decimal_places", Type: metadata.TypeInteger}, {Name: "name", DBColumn: "name", Type: metadata.TypeString}}})
++	reg.Register(metadata.EntityDef{Name: "Organization", Key: "organization", Type: metadata.TypeCatalog, TableName: "report_organization", ReadPermission: "organization:read", ReadModel: reportOrganization{},
++		Fields: []metadata.FieldDef{{Name: "name", DBColumn: "name", Type: metadata.TypeString}}})
+ 	invoice := metadata.Inspect(reportInvoice{}, "Invoice", metadata.TypeDocument)
+ 	invoice.Key, invoice.TableName, invoice.ReadPermission, invoice.RoutePrefix = "invoice", "report_invoice", "invoice:read", "invoices"
+ 	invoice.Presentation.Singular = "Счёт"
+@@ -162,7 +172,7 @@ CREATE TABLE report_invoice(id uuid PRIMARY KEY, number text, date timestamptz)`
+ var RegisterPermissions = []string{
+ 	"report:debts-movements:read", "report:debts-balances:read", "report:debts-turnovers:read", "report:debts-balances_and_turnovers:read",
+ 	"report:sold-turnovers:read", "report:sold-movements:read",
+-	"register:debts:read", "register:sold:read", "currency:read", "invoice:read",
++	"register:debts:read", "register:sold:read", "currency:read", "invoice:read", "organization:read",
+ }
+ 
+ // RegisterUser is a reader with every right of RegisterPermissions.
