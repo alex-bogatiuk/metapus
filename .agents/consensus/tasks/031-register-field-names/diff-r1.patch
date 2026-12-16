@@ -1,0 +1,1863 @@
+diff --git a/cmd/scaffold/addon_movements_integration_test.go b/cmd/scaffold/addon_movements_integration_test.go
+index 930ce9c6..e974855f 100644
+--- a/cmd/scaffold/addon_movements_integration_test.go
++++ b/cmd/scaffold/addon_movements_integration_test.go
+@@ -94,8 +94,8 @@ func (movementOrderRegistration) MovementSources() map[string][]string {
+ 
+ type movementRegisterRow struct {
+ 	entity.MovementBase
+-	ItemID   string         `db:"item_id" register:"dimension"`
+-	Quantity types.Quantity `db:"quantity" register:"resource"`
++	ItemID   string         `db:"item_id" json:"itemId" register:"dimension"`
++	Quantity types.Quantity `db:"quantity" json:"quantity" register:"resource"`
+ }
+ 
+ type movementRecord struct {
+diff --git a/configurations/automotive/content/configuration.go b/configurations/automotive/content/configuration.go
+index a8d2c49e..325ebd1f 100644
+--- a/configurations/automotive/content/configuration.go
++++ b/configurations/automotive/content/configuration.go
+@@ -38,7 +38,7 @@ type automotive struct{}
+ func (automotive) Name() string { return Name }
+ 
+ // APIVersion declares the platform SDK version used by Automotive.
+-func (automotive) APIVersion() string { return "6.0.0" }
++func (automotive) APIVersion() string { return "7.0.0" }
+ 
+ func (automotive) Base() configuration.Configuration { return trade.Trade() }
+ 
+diff --git a/configurations/automotive/content/configuration_test.go b/configurations/automotive/content/configuration_test.go
+index 77dbfeca..d1b26e99 100644
+--- a/configurations/automotive/content/configuration_test.go
++++ b/configurations/automotive/content/configuration_test.go
+@@ -15,8 +15,8 @@ import (
+ func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Automotive()
+-	require.Equal(t, "6.0.0", cfg.APIVersion())
+-	require.Equal(t, "6.2.0", cfg.Base().APIVersion())
++	require.Equal(t, "7.0.0", cfg.APIVersion())
++	require.Equal(t, "7.0.0", cfg.Base().APIVersion())
+ 	require.Equal(t, "5.0.0", cfg.BaseVersion())
+ 	base, ok := cfg.Base().(configuration.Versioned)
+ 	require.True(t, ok)
+diff --git a/configurations/crypto/content/configuration.go b/configurations/crypto/content/configuration.go
+index 0fee781a..59623b8a 100644
+--- a/configurations/crypto/content/configuration.go
++++ b/configurations/crypto/content/configuration.go
+@@ -26,7 +26,7 @@ type cryptoConfiguration struct{ services Services }
+ func (cryptoConfiguration) Name() string { return CryptoName }
+ 
+ // APIVersion declares the platform SDK version used by the crypto configuration.
+-func (cryptoConfiguration) APIVersion() string { return "6.0.0" }
++func (cryptoConfiguration) APIVersion() string { return "7.0.0" }
+ 
+ func (c cryptoConfiguration) Register(reg *v1.FactoryRegistry) { register(reg, c.services) }
+ 
+diff --git a/configurations/crypto/content/configuration_test.go b/configurations/crypto/content/configuration_test.go
+index 4b6d4876..b9b83353 100644
+--- a/configurations/crypto/content/configuration_test.go
++++ b/configurations/crypto/content/configuration_test.go
+@@ -12,6 +12,6 @@ import (
+ func TestCryptoKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Crypto(content.Services{})
+-	require.Equal(t, "6.0.0", cfg.APIVersion())
++	require.Equal(t, "7.0.0", cfg.APIVersion())
+ 	sdktest.Check(t, cfg)
+ }
+diff --git a/configurations/trade/content/configuration.go b/configurations/trade/content/configuration.go
+index 87fd73f5..c8d62081 100644
+--- a/configurations/trade/content/configuration.go
++++ b/configurations/trade/content/configuration.go
+@@ -41,7 +41,7 @@ func (trade) Name() string { return Name }
+ func (trade) Version() string { return Version }
+ 
+ // APIVersion declares the platform SDK version used by Trade.
+-func (trade) APIVersion() string { return "6.2.0" }
++func (trade) APIVersion() string { return "7.0.0" }
+ 
+ func (trade) Register(reg *registry.Registry) { register(reg) }
+ 
+diff --git a/configurations/trade/content/configuration_test.go b/configurations/trade/content/configuration_test.go
+index cf572223..36f5e907 100644
+--- a/configurations/trade/content/configuration_test.go
++++ b/configurations/trade/content/configuration_test.go
+@@ -13,7 +13,7 @@ import (
+ func TestTradeKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Trade()
+-	require.Equal(t, "6.2.0", cfg.APIVersion())
++	require.Equal(t, "7.0.0", cfg.APIVersion())
+ 	require.Equal(t, "5.1.0", cfg.(configuration.Versioned).Version())
+ 	sdktest.Check(t, cfg)
+ }
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 4532814c..9ba85cd6 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
++## 7.0.0 — 2026-12-16
++
++- Несовместимое изменение в `accumulation.New`. Каждое измерение и ресурс движения требует явного имени в теге `json`. Отсутствие имени, `-`, повтор или совпадение с JSON-именем поля `MovementBase` вызывает панику при объявлении регистра. Имя `recorder` зарезервировано для JSON и колонки.
++- `accumulation.Field.JSON`, имена полей регистра в `/meta` и CEL используют имя из тега. Поддержка имён колонок в CEL регистров удалена. Права на поля и ключи полей отчётов остаются по колонкам.
++- «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 7.0.0.
++
+ ## 6.2.0 — 2026-12-14
+ 
+ - Регистр накопления стал источником отчётов. Пакет `pkg/sdk/reports/registerreport` объявляет набор над виртуальной таблицей регистра: `Dataset(key, name, register, view)`. Поля, их права и параметры периода платформа выводит сама. В `pkg/sdk/reports/schema` добавлены `RegisterView`, виды `ViewMovements`, `ViewBalances`, `ViewTurnovers` и `ViewBalancesAndTurnovers` и параметры `ParamFromDate`, `ParamToDate` и `ParamAsOfDate`.
+diff --git a/docs/systems/auth-security.md b/docs/systems/auth-security.md
+index a4b598bb..dc9f58f2 100644
+--- a/docs/systems/auth-security.md
++++ b/docs/systems/auth-security.md
+@@ -194,7 +194,7 @@ Security Profile — это набор тонких политик безопа
+ 
+ Редактор профиля берёт идентификатор поля из `GET /meta/:name`: атрибут `policyKey` поля и колонки табличной части (его заполняет `metadata.Registry.Register`). Сохранение профиля (`POST`/`PUT /security/profiles`) отклоняет с 400 политику, в которой сущность, действие, поле, табличная часть или её колонка не совпадают с тем, что проверяет сервер (`SecurityProfile.ValidateFieldPolicies` по `metadata.Registry.FieldPolicyVocabulary`): такая политика молча ничего бы не делала — исключение `-isoCode` оставило бы поле видимым, белый список скрыл бы нужные поля. Это проверяет `TestFieldPolicyFromEditorHidesMultiWordFields`. Политики, которые миграции вставляют SQL-ом, этот шаг минуют, поэтому называют те же колонки (`TestCryptoViewerFieldPoliciesNameCheckedColumns`).
+ 
+-CEL-правила (раздел 4) называют поля иначе — так, как их показывает `/meta`, потому что их пишет человек; см. там.
++CEL-правила (раздел 4) называют поля иначе — JSON-именами, у всех сущностей; см. там.
+ 
+ ### Регистры накопления
+ 
+@@ -207,7 +207,7 @@ CEL-правила (раздел 4) называют поля иначе — т
+ - **RLS.** Регистр ограничивается измерениями из `accumulation.Definition.RLSDimensions` ([проведение](posting-engine.md#декларативные-регистры)).
+   - Отчёт проверяет их в SQL до суммирования.
+   - Вкладка «Движения» проверяет хранимые значения до того, как скрыть колонки, так что скрытое правом на поля измерение RLS всё равно ограничивает. Пустая ссылка без ограничения видна, при ограничении скрыта, как в SQL отчёта.
+-- **Профиль.** Редактор профиля показывает регистры отдельной группой «Регистры». Для них задаются права на поля только для чтения, переопределения RLS и правила CEL. Чтение регистра применяет только правила с действием `read`, поэтому редактор предлагает для регистра только его, а сервер отклоняет правило регистра с другим действием. Поля в выражении называются колонками регистра, например `doc.lot`.
++- **Профиль.** Редактор профиля показывает регистры отдельной группой «Регистры». Для них задаются права на поля только для чтения, переопределения RLS и правила CEL. Чтение регистра применяет только правила с действием `read`, поэтому редактор предлагает для регистра только его, а сервер отклоняет правило регистра с другим действием. Поля в выражении называются JSON-именами движения, например `doc.organizationId` и `doc.recordType`. Регистратор в CEL доступен через `doc.recorderId` и `doc.recorderType`. Логическое поле `recorder` служит для отчётов и прав на поля. Сохранение правила с `doc.recorder` отклоняется.
+ - **Без организации.** В «Торговле» организация есть у регистров расчётов и денежных средств. У `stock` и `sales` её нет: их движения ограничиваются только правом регистра. Ограничение по организации или складу для них — задача конфигурации.
+ 
+ ## 4. CEL Policy Engine (Кастомные правила)
+@@ -220,9 +220,11 @@ CEL-правила (раздел 4) называют поля иначе — т
+ 2. Перед любой бизнес-операцией (`Create`, `Post`) Сервис передаёт сущность (структуру Go) в PolicyEngine.
+ 3. Если выражение (эффект `deny`) возвращает `true` — операция прерывается (403).
+ 
+-Поле в правиле называется одним именем — тем, которое даёт ему `/meta` (его показывают формы, подсказки редактора правил и отчёты). У справочника и документа это JSON-имя API: `doc.isoCode`, а не `doc.iso_code`; так же поля называют правила автоматизации (`doc.overpaidAmount`). У регистра накопления это колонка: `doc.counterparty_id`, `doc.record_type` (см. «Регистры накопления» выше). Второе имя не работает нигде: ни в `doc` правила в памяти (`security.entityToCELMap`; движение регистра передаётся как `security.ByColumn`), ни в SQL отчётов (`PolicyProjection`), ни в авторизованном чтении.
++В правилах всех сущностей `doc.<поле>` использует JSON-имя поля модели Go. Примеры — `doc.isoCode` у справочника и `doc.recordType` у регистра. Это правило действует в памяти, при авторизованном чтении и в SQL отчётов. Имена колонок сохраняются в правах на поля (`policyKey`) и ключах полей отчётов.
+ 
+-Поле, которого в `doc` нет, при выполнении правила не находится, а правило, которое не вычислилось, запрещает (fail-closed). Поэтому сохранение правила (`POST`/`PUT .../rules`) отклоняет с 400 выражение, где после `doc.` стоит не имя поля сущности из `/meta`, а также обращение к `doc` целиком или по вычисляемому ключу (`doc[...]`): такое имя нельзя проверить. Правило задаётся на сущность по точному ключу; для `*` (все сущности) допустимо поле любой из них. Проверка — `PolicyEngine.CheckDocFields` по `security.DocFields` модели сущности; её же выполняет `POST /security/rules/validate`, если передан `entityName`. Это проверяет `TestPolicyRuleNamesDocumentFieldsByJSONName`.
++Редактор и песочница получают словарь через `GET /api/v1/security/rules/fields/:entity` с правами администратора безопасности. В `fields` перечислены имена и типы полей модели в порядке объявления, с подписями из `/meta` при совпадении имён. В `sample` передаётся образец `doc` из нулевой модели. Вычисляемые поля метаданных без поля модели в словарь не входят. У оборотного регистра в словаре есть `recordType`, поскольку он входит в `MovementBase`. Для `*` и неизвестного ключа маршрут возвращает 400.
++
++Поле, которого в `doc` нет, при выполнении правила не находится, а правило, которое не вычислилось, запрещает (fail-closed). Поэтому сохранение правила (`POST`/`PUT .../rules`) отклоняет с 400 выражение, где после `doc.` стоит неизвестное модели JSON-имя, а также обращение к `doc` целиком или по вычисляемому ключу (`doc[...]`): такое имя нельзя проверить. Правило задаётся на сущность по точному ключу; для `*` (все сущности) допустимо поле любой из них. Проверка — `PolicyEngine.CheckDocFields` по `security.DocFields` модели сущности; её же выполняет `POST /security/rules/validate`, если передан `entityName`. Это проверяет `TestPolicyRuleNamesDocumentFieldsByJSONName`.
+ 
+ ---
+ 
+diff --git a/docs/systems/posting-engine.md b/docs/systems/posting-engine.md
+index 0731aa6c..0bd016a6 100644
+--- a/docs/systems/posting-engine.md
++++ b/docs/systems/posting-engine.md
+@@ -13,7 +13,7 @@
+ 
+ ### Декларативные регистры
+ 
+-Регистр, которому хватает измерений, ресурсов и остатков, объявляется без visitor, recorder и репозитория ([`internal/domain/registers/accumulation`](../../internal/domain/registers/accumulation/schema.go)). Конфигурация описывает структуру движения: она встраивает `entity.MovementBase`, а поля помечены `register:"dimension"` (`id.ID` со ссылкой `meta:"ref:…"` или строка) и `register:"resource"` (`types.Quantity` или `types.MinorUnits` с `currency=<колонка валюты>`). `accumulation.New[M](Definition{Key, Label, Table, Kind})` проверяет описание при старте, `Registry.RegisterAccumulation` привязывает регистр к хранилищу PostgreSQL. Документ реализует `accumulation.Source`: `RegisterMovements(ctx, out)` вызывает `Receipt`, `Expense` или `Turnover` регистра.
++Регистр, которому хватает измерений, ресурсов и остатков, объявляется без visitor, recorder и репозитория ([`internal/domain/registers/accumulation`](../../internal/domain/registers/accumulation/schema.go)). Конфигурация описывает структуру движения: она встраивает `entity.MovementBase`, а поля помечены `register:"dimension"` (`id.ID` со ссылкой `meta:"ref:…"` или строка) и `register:"resource"` (`types.Quantity` или `types.MinorUnits` с `currency=<колонка валюты>`). Каждому измерению и ресурсу нужны теги `db` и `json` с явным именем, например `db:"organization_id" json:"organizationId,omitempty"`. JSON-имя до запятой используется в метаданных и CEL. Оно должно быть уникальным среди всех измерений и ресурсов и не совпадать с JSON-именами полей `entity.MovementBase`. Имя `recorder` зарезервировано и для JSON, и для колонки. `accumulation.New[M](Definition{Key, Label, Table, Kind})` проверяет описание при старте, `Registry.RegisterAccumulation` привязывает регистр к хранилищу PostgreSQL. Документ реализует `accumulation.Source`: `RegisterMovements(ctx, out)` вызывает `Receipt`, `Expense` или `Turnover` регистра.
+ 
+ - Один `accumulation.Visitor` собирает движения всех декларативных регистров документа и раскладывает их по ключам регистров в `MovementSet`. Установщики подключают его в планирующий слот движка, где он вызывается один раз за проведение. Ставить его через `AddVisitor` нельзя: `AddVisitor` — для отдельных регистров со своим visitor, а дубликат имени вызывает панику при сборке движка. После модели документа общий visitor вызывает источники надстройки и на каждой записи проверяет владельца регистра. Платформа заполняет регистратор, версию `PostedVersion+1` для движений накопления и период (дату документа, если движение не задало свой).
+ - Каждый регистр — свой `RegisterRecorder` и `MovementProvider`. Перепроведение удаляет движения прежних версий, остатки ведут общие statement-триггеры `sys_accumulation_balances` (платформенная миграция `00005`); UPDATE движений запрещён.
+diff --git a/frontend/hooks/useSecurityPolicyRules.ts b/frontend/hooks/useSecurityPolicyRules.ts
+index 48520109..bd9aa3c4 100644
+--- a/frontend/hooks/useSecurityPolicyRules.ts
++++ b/frontend/hooks/useSecurityPolicyRules.ts
+@@ -8,7 +8,8 @@ import { useMetadataStore } from "@/stores/useMetadataStore"
+ import type {
+   PolicyRuleResponse
+ } from "@/types/security"
+-import { useEffect, useMemo, useState } from "react"
++import type { PolicyRuleFieldsResponse } from "@/types/generated/http-contracts"
++import { useEffect, useMemo, useRef, useState } from "react"
+ import { toast } from "sonner"
+ import { groupSecurityEntities } from "@/lib/security-entities"
+ 
+@@ -18,6 +19,11 @@ export interface SecurityPolicyRulesProps {
+   setRules: React.Dispatch<React.SetStateAction<PolicyRuleResponse[]>>
+ }
+ 
++export async function loadRuleFields(entity: string) {
++  const { fields, sample } = await api.security.rules.fields(entity)
++  return { fields, sandboxDoc: JSON.stringify(sample, null, 2) }
++}
++
+ export function useSecurityPolicyRules({
+   profileId,
+   rules,
+@@ -46,7 +52,7 @@ export function useSecurityPolicyRules({
+ 
+   const [validationResult, setValidationResult] = useState<{ valid: boolean; error?: string } | null>(null)
+ 
+-  const [ruleFields, setRuleFields] = useState<{ name: string; label?: string; type: string }[]>([])
++  const [ruleFields, setRuleFields] = useState<PolicyRuleFieldsResponse["fields"]>([])
+ 
+   const [newRule, setNewRule] = useTabState(tabStateKeys.celNewRule, {
+     name: "",
+@@ -73,32 +79,33 @@ export function useSecurityPolicyRules({
+ 
+   const [sandboxMockLoading, setSandboxMockLoading] = useState(false)
+ 
+-  const [sandboxFields, setSandboxFields] = useState<{ name: string; label?: string; type: string }[]>([])
++  const [sandboxFields, setSandboxFields] = useState<PolicyRuleFieldsResponse["fields"]>([])
+ 
+   const [sandboxCheatOpen, setSandboxCheatOpen] = useState(false)
+ 
+-  const handleLoadMock = async (entity: string) => {
+-    setSandboxMockLoading(true)
++  const sandboxRequest = useRef(0)
++
++  const handleSandboxEntityChange = async (entity: string) => {
++    const request = ++sandboxRequest.current
++    setSandboxEntity(entity)
++    setSandboxFields([])
++    setSandboxDoc("{}")
++    setSandboxResult(null)
++    const hasFields = Boolean(entity && entity !== "*")
++    setSandboxMockLoading(hasFields)
++    if (!hasFields) return
+     try {
+-      const [mock, meta] = await Promise.all([
+-        api.meta.getMock(entity),
+-        api.meta.getEntity(entity),
+-      ])
+-      setSandboxDoc(JSON.stringify(mock, null, 2))
+-      setSandboxFields(meta.fields ?? [])
+-      setSandboxResult(null)
++      const { fields, sandboxDoc } = await loadRuleFields(entity)
++      if (request !== sandboxRequest.current) return
++      setSandboxDoc(sandboxDoc)
++      setSandboxFields(fields)
+     } catch {
+-      // fallback — keep current doc
++      if (request === sandboxRequest.current) toast.error("Не удалось загрузить поля правила")
+     } finally {
+-      setSandboxMockLoading(false)
++      if (request === sandboxRequest.current) setSandboxMockLoading(false)
+     }
+   }
+ 
+-  const handleSandboxEntityChange = (entity: string) => {
+-    setSandboxEntity(entity)
+-    if (entity) handleLoadMock(entity)
+-  }
+-
+   const validateExpression = async (expr: string) => {
+     if (!expr.trim()) { setValidationResult(null); return }
+     try {
+@@ -116,8 +123,9 @@ export function useSecurityPolicyRules({
+       return
+     }
+     let cancelled = false
+-    api.meta.getEntity(entity).then((meta) => {
+-      if (!cancelled) setRuleFields(meta.fields ?? [])
++    setRuleFields([])
++    loadRuleFields(entity).then(({ fields }) => {
++      if (!cancelled) setRuleFields(fields)
+     }).catch(() => {
+       if (!cancelled) setRuleFields([])
+     })
+diff --git a/frontend/lib/api/meta.ts b/frontend/lib/api/meta.ts
+index 1f000724..24b8c4fe 100644
+--- a/frontend/lib/api/meta.ts
++++ b/frontend/lib/api/meta.ts
+@@ -1,6 +1,6 @@
+ import { z } from "zod"
+ import * as wireSchemas from "@/lib/generated/http-contract-schemas"
+-import { jsonObjectSchema, type JsonObject, type JsonValue } from "@/lib/json-value"
++import { type JsonObject, type JsonValue } from "@/lib/json-value"
+ import { assertCurrentSession, getSessionGeneration, onScopeReset } from "@/lib/auth-scope"
+ import { entitySummarySchema, entityMetadataSchema, filterFieldMetadataSchema, type EntityMetadata } from "@/lib/schemas/metadata"
+ import { preferencesSchema } from "@/lib/schemas/preferences"
+@@ -210,10 +210,6 @@ export const metaApi = {
+         apiFetch<JsonValue>("/meta/entities").then(value => z.array(entitySummarySchema).parse(value)),
+     getFilters: getCachedMetaFilters,
+     getEntity: getCachedMetaEntity,
+-    getMock: (entityName: string) =>
+-        apiFetch<JsonValue>(
+-            `/meta/${encodeURIComponent(entityName)}/mock`
+-        ).then(value => jsonObjectSchema.parse(value)),
+ }
+ 
+ export const preferencesApi = {
+diff --git a/frontend/lib/api/security.ts b/frontend/lib/api/security.ts
+index c212a4f1..57ef1905 100644
+--- a/frontend/lib/api/security.ts
++++ b/frontend/lib/api/security.ts
+@@ -51,6 +51,8 @@ export const securityApi = {
+             checkedJSON(`/security/profiles/${profileId}/audit${limit ? `?limit=${limit}` : ""}`, wireSchemas.SecurityAuditListResponseSchema),
+     },
+     rules: {
++        fields: (entity: string) =>
++            checkedJSON(`/security/rules/fields/${encodeURIComponent(entity)}`, wireSchemas.PolicyRuleFieldsResponseSchema),
+         list: (profileId: string) =>
+             checkedJSON(`/security/profiles/${profileId}/rules`, z.array(policyRuleSchema)),
+         create: async (profileId: string, data: import("@/types/security").CreatePolicyRuleRequest) =>
+diff --git a/frontend/lib/generated/http-contract-routes.ts b/frontend/lib/generated/http-contract-routes.ts
+index c18674b8..053c9a89 100644
+--- a/frontend/lib/generated/http-contract-routes.ts
++++ b/frontend/lib/generated/http-contract-routes.ts
+@@ -111,6 +111,7 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/security/profiles/:id/rules", request: Wire.CreatePolicyRuleRequestSchema, requestFields: ["name", "description", "entityName", "actions", "expression", "effect", "priority", "enabled"], response: Wire.PolicyRuleResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/security/profiles/:id/rules/:ruleId", request: Wire.UpdatePolicyRuleRequestSchema, requestFields: ["name", "description", "entityName", "actions", "expression", "effect", "priority", "enabled"], response: Wire.PolicyRuleResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/security/profiles/:id/rules/:ruleId", request: null, requestFields: null, response: Wire.SuccessResponseSchema, optionalRequest: false },
++  { scope: "api", method: "GET", path: "/security/rules/fields/:entity", request: null, requestFields: null, response: Wire.PolicyRuleFieldsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/security/rules/validate", request: Wire.ValidateExpressionRequestSchema, requestFields: ["expression", "entityName"], response: Wire.ValidateExpressionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/security/rules/test", request: Wire.TestExpressionRequestSchema, requestFields: ["expression", "doc", "action"], response: Wire.TestExpressionResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/search", request: null, requestFields: null, response: Wire.SearchResponseSchema, optionalRequest: false },
+@@ -119,7 +120,6 @@ export const httpRoutes = [
+   { scope: "api", method: "GET", path: "/meta/entities", request: null, requestFields: null, response: Wire.EntitySummaryListResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/meta/:name", request: null, requestFields: null, response: Wire.EntityMetadataResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/meta/:name/filters", request: null, requestFields: null, response: Wire.FilterFieldsMetadataResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/meta/:name/mock", request: null, requestFields: null, response: Wire.EntityMockResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/resolve-refs", request: Wire.ResolveRefsRequestSchema, requestFields: ["refs"], requestParts: { "refs": ["refType", "refId"] }, response: Wire.ResolvedRefsResponseSchema, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/me/preferences/list-filters/:entityType", request: Wire.UpdateJSONPreferencesRequestSchema, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/me/preferences/list-columns/:entityType", request: Wire.UpdateJSONPreferencesRequestSchema, requestFields: null, response: null, optionalRequest: false },
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index da7595b9..a8fd344d 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -887,8 +887,6 @@ export const EntityMetadataResponseSchema: z.ZodType<Wire.EntityMetadataResponse
+   "previewFields": z.array(MetadataPreviewFieldDefSchema).optional(),
+ }))
+ 
+-export const EntityMockResponseSchema: z.ZodType<Wire.EntityMockResponse> = z.lazy(() => z.record(z.string(), jsonValueSchema))
+-
+ export const EntityMovementColumnDefSchema: z.ZodType<Wire.EntityMovementColumnDef> = z.lazy(() => z.object({
+   "allowedRefTypes": z.array(z.string()).optional(),
+   "currencyRef": z.string().optional(),
+@@ -1677,6 +1675,17 @@ export const PlanMarkedRequestSchema: z.ZodType<Wire.PlanMarkedRequest> = z.lazy
+   "items": z.array(DomainMarkedObjectRefInputSchema).optional(),
+ }))
+ 
++export const PolicyRuleFieldSchema: z.ZodType<Wire.PolicyRuleField> = z.lazy(() => z.object({
++  "name": z.string(),
++  "type": z.string(),
++  "label": z.string(),
++}))
++
++export const PolicyRuleFieldsResponseSchema: z.ZodType<Wire.PolicyRuleFieldsResponse> = z.lazy(() => z.object({
++  "fields": z.array(PolicyRuleFieldSchema),
++  "sample": z.record(z.string(), jsonValueSchema),
++}))
++
+ export const PolicyRuleListResponseSchema: z.ZodType<Wire.PolicyRuleListResponse> = z.lazy(() => z.array(PolicyRuleResponseSchema))
+ 
+ export const PolicyRuleResponseSchema: z.ZodType<Wire.PolicyRuleResponse> = z.lazy(() => z.object({
+diff --git a/frontend/tests/unit/security-rule-fields.spec.ts b/frontend/tests/unit/security-rule-fields.spec.ts
+new file mode 100644
+index 00000000..89068a9c
+--- /dev/null
++++ b/frontend/tests/unit/security-rule-fields.spec.ts
+@@ -0,0 +1,28 @@
++import { expect, test } from "@playwright/test"
++import { loadRuleFields } from "../../hooks/useSecurityPolicyRules"
++import { api } from "../../lib/api"
++
++test("rule hints and sandbox use the validated server dictionary", async () => {
++  const nativeFetch = globalThis.fetch
++  const fields = [
++    { name: "recorderId", type: "string", label: "" },
++    { name: "recordType", type: "string", label: "Вид движения" },
++  ]
++  const sample = { recorderId: "", recordType: "expense" }
++  try {
++    globalThis.fetch = async (url) => {
++      expect(String(url)).toMatch(/\/security\/rules\/fields\/probe$/)
++      return Response.json({ fields, sample })
++    }
++    expect(await api.security.rules.fields("probe")).toEqual({ fields, sample })
++    const editor = await loadRuleFields("probe")
++    expect(editor.fields).toEqual(fields)
++    expect(JSON.parse(editor.sandboxDoc)).toEqual(sample)
++    for (const invalid of [{ fields: [{ name: "recordType" }], sample }, { fields, sample: [] }]) {
++      globalThis.fetch = async () => Response.json(invalid)
++      await expect(api.security.rules.fields("probe")).rejects.toThrow()
++    }
++  } finally {
++    globalThis.fetch = nativeFetch
++  }
++})
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index af72d1e0..188973ec 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -883,8 +883,6 @@ export type EntityMetadataResponse = {
+   "previewFields"?: Array<MetadataPreviewFieldDef>
+ }
+ 
+-export type EntityMockResponse = Record<string, JsonValue>
+-
+ export type EntityMovementColumnDef = {
+   "allowedRefTypes"?: Array<string>
+   "currencyRef"?: string
+@@ -1673,6 +1671,17 @@ export type PlanMarkedRequest = {
+   "items"?: Array<DomainMarkedObjectRefInput>
+ }
+ 
++export type PolicyRuleField = {
++  "name": string
++  "type": string
++  "label": string
++}
++
++export type PolicyRuleFieldsResponse = {
++  "fields": Array<PolicyRuleField>
++  "sample": Record<string, JsonValue>
++}
++
+ export type PolicyRuleListResponse = Array<PolicyRuleResponse>
+ 
+ export type PolicyRuleResponse = {
+diff --git a/internal/application/readaccess/movements.go b/internal/application/readaccess/movements.go
+index b6405405..6fc69775 100644
+--- a/internal/application/readaccess/movements.go
++++ b/internal/application/readaccess/movements.go
+@@ -96,7 +96,7 @@ func (s *Service) providerMovements(ctx context.Context, provider entity.Movemen
+ 		if !scope.CanAccessRecord(key, dimensions) {
+ 			return false
+ 		}
+-		return len(rules) == 0 || (s.policies != nil && s.policies.Evaluate(ctx, rules, "read", security.ByColumn{Entity: movement}) == nil)
++		return len(rules) == 0 || (s.policies != nil && s.policies.Evaluate(ctx, rules, "read", movement) == nil)
+ 	})
+ }
+ 
+diff --git a/internal/configuration/stack_test.go b/internal/configuration/stack_test.go
+index a43611e0..e21ff3a3 100644
+--- a/internal/configuration/stack_test.go
++++ b/internal/configuration/stack_test.go
+@@ -167,12 +167,12 @@ func TestAnAddOnRunsOnlyOnACompatibleBase(t *testing.T) {
+ 		addOnAPI    string
+ 		wantError   string
+ 	}{
+-		{name: "both layers are compatible", baseVersion: "2.0.0", baseAPI: "6.0.0", addOnAPI: "6.0.0"},
+-		{name: "base on SDK 5", baseVersion: "2.0.0", baseAPI: "5.11.0", addOnAPI: "6.0.0",
++		{name: "both layers are compatible", baseVersion: "2.0.0", baseAPI: "7.0.0", addOnAPI: "7.0.0"},
++		{name: "base on SDK 5", baseVersion: "2.0.0", baseAPI: "5.11.0", addOnAPI: "7.0.0",
+ 			wantError: "configuration store: the platform serves API " + sdk.APIVersion + ", the configuration needs 5.11.0"},
+-		{name: "add-on on SDK 5", baseVersion: "2.0.0", baseAPI: "6.0.0", addOnAPI: "5.11.0",
++		{name: "add-on on SDK 5", baseVersion: "2.0.0", baseAPI: "7.0.0", addOnAPI: "5.11.0",
+ 			wantError: "configuration shop: the platform serves API " + sdk.APIVersion + ", the configuration needs 5.11.0"},
+-		{name: "add-on for base 2 on base 1", baseVersion: "1.4.0", baseAPI: "6.0.0", addOnAPI: "6.0.0",
++		{name: "add-on for base 2 on base 1", baseVersion: "1.4.0", baseAPI: "7.0.0", addOnAPI: "7.0.0",
+ 			wantError: "version 1.4.0 cannot run what was built for 2.0.0"},
+ 	}
+ 	for _, tt := range tests {
+diff --git a/internal/configuration/typed_ref_test.go b/internal/configuration/typed_ref_test.go
+index f2b3efb8..80eeafe9 100644
+--- a/internal/configuration/typed_ref_test.go
++++ b/internal/configuration/typed_ref_test.go
+@@ -30,8 +30,8 @@ func (targetPair) EntityDefinition() entity.Definition {
+ func TestTypedRefDeclaration(t *testing.T) {
+ 	type badMovement struct {
+ 		entity.MovementBase
+-		Category string          `db:"category" register:"dimension"`
+-		Target   entity.TypedRef `db:"target" register:"resource" meta:"refs:pair_target"`
++		Category string          `db:"category" json:"category" register:"dimension"`
++		Target   entity.TypedRef `db:"target" json:"target" register:"resource" meta:"refs:pair_target"`
+ 	}
+ 	type badRecord struct {
+ 		information.RecordBase
+diff --git a/internal/core/security/cel_engine.go b/internal/core/security/cel_engine.go
+index e668cddd..0c100de8 100644
+--- a/internal/core/security/cel_engine.go
++++ b/internal/core/security/cel_engine.go
+@@ -3,6 +3,7 @@ package security
+ import (
+ 	"context"
+ 	"fmt"
++	"iter"
+ 	"reflect"
+ 	"sort"
+ 	"sync"
+@@ -355,12 +356,7 @@ func filterAndSort(rules []PolicyRule, action string) []PolicyRule {
+ 	return applicable
+ }
+ 
+-// entityToCELMap converts an entity struct to the doc map of CEL rules. A
+-// field has one name there, the one /meta gives it: its JSON name
+-// (doc.totalAmount, never doc.total_amount), or, for an entity wrapped in
+-// ByColumn, its DB column. DocFields lists the names for checking a rule
+-// when it is saved.
+-// Reuses the globalFieldCache from field_masker.go.
++// entityToCELMap names every doc field by its JSON name.
+ func entityToCELMap(entity any) map[string]any {
+ 	if entity == nil {
+ 		return map[string]any{}
+@@ -371,22 +367,9 @@ func entityToCELMap(entity any) map[string]any {
+ 	return result
+ }
+ 
+-// ByColumn names the fields of Entity in a CEL doc by DB column: an
+-// accumulation register's fields are named so everywhere (/meta, reports).
+-type ByColumn struct{ Entity any }
+-
+-// docNaming unwraps ByColumn and returns how the doc names a field.
+-func docNaming(entity any) (any, func(fieldMeta) string) {
+-	if byColumn, ok := entity.(ByColumn); ok {
+-		return byColumn.Entity, func(fm fieldMeta) string { return fm.DBName }
+-	}
+-	return entity, func(fm fieldMeta) string { return fm.JSONName }
+-}
+-
+ // entityToCELMapReuse populates an existing map, clearing it first, to avoid map allocations.
+ func entityToCELMapReuse(entity any, result map[string]any) {
+ 	clear(result)
+-	entity, name := docNaming(entity)
+ 	if entity == nil {
+ 		return
+ 	}
+@@ -398,31 +381,78 @@ func entityToCELMapReuse(entity any, result map[string]any) {
+ 		return
+ 	}
+ 	for _, fm := range globalFieldCache.getFields(v.Type()) {
+-		if key := name(fm); key != "" {
++		if key := fm.JSONName; key != "" {
+ 			result[key] = toCELValue(v.FieldByIndex(fm.Index))
+ 		}
+ 	}
+ }
+ 
+-// DocFields lists the names a CEL rule may use after doc. for an entity of
+-// sample's type (wrapped in ByColumn for a register): the names
+-// entityToCELMap gives its fields.
+-func DocFields(sample any) map[string]bool {
++// DocFields lists the JSON names a rule may use after doc.
++func DocFields(model any) map[string]bool {
+ 	fields := map[string]bool{}
+-	sample, name := docNaming(sample)
+-	t := reflect.TypeOf(sample)
++	for name := range DocFieldTypes(model) {
++		fields[name] = true
++	}
++	return fields
++}
++
++// DocFieldTypes yields the fields of doc in model order.
++func DocFieldTypes(model any) iter.Seq2[string, string] {
++	return func(yield func(string, string) bool) {
++		t := docType(model)
++		if t == nil {
++			return
++		}
++		for _, fm := range globalFieldCache.getFields(t) {
++			if fm.JSONName != "" && !yield(fm.JSONName, docFieldType(t.FieldByIndex(fm.Index).Type)) {
++				return
++			}
++		}
++	}
++}
++
++func docType(model any) reflect.Type {
++	t := reflect.TypeOf(model)
+ 	for t != nil && t.Kind() == reflect.Pointer {
+ 		t = t.Elem()
+ 	}
+ 	if t == nil || t.Kind() != reflect.Struct {
+-		return fields
++		return nil
+ 	}
+-	for _, fm := range globalFieldCache.getFields(t) {
+-		if key := name(fm); key != "" {
+-			fields[key] = true
+-		}
++	return t
++}
++
++// DocSample builds a sandbox document without copying any actual model data.
++func DocSample(model any) map[string]any {
++	if t := docType(model); t != nil {
++		return entityToCELMap(reflect.New(t).Interface())
++	}
++	return entityToCELMap(nil)
++}
++
++func docFieldType(t reflect.Type) string {
++	for t.Kind() == reflect.Pointer {
++		t = t.Elem()
++	}
++	if t == reflect.TypeFor[time.Time]() {
++		return "timestamp"
++	}
++	if t.Implements(reflect.TypeFor[fmt.Stringer]()) {
++		return "string"
++	}
++	switch t.Kind() {
++	case reflect.Bool:
++		return "bool"
++	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
++		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
++		return "int"
++	case reflect.Float32, reflect.Float64:
++		return "double"
++	case reflect.Slice:
++		return "list"
++	default:
++		return "string"
+ 	}
+-	return fields
+ }
+ 
+ // toCELValue converts a reflect.Value to a CEL-friendly Go value.
+diff --git a/internal/core/security/cel_engine_test.go b/internal/core/security/cel_engine_test.go
+index ed7fe30a..62a20100 100644
+--- a/internal/core/security/cel_engine_test.go
++++ b/internal/core/security/cel_engine_test.go
+@@ -2,8 +2,13 @@ package security
+ 
+ import (
+ 	"context"
++	"reflect"
+ 	"testing"
+ 	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ )
+ 
+ // --- helpers ---
+@@ -263,20 +268,26 @@ func TestPolicyEngine_Evaluate_ColumnNameIsNotADocField(t *testing.T) {
+ 	}
+ }
+ 
+-func TestPolicyEngine_RegisterDocNamesColumns(t *testing.T) {
++func TestPolicyEngine_RegisterMovementDocNamesJSON(t *testing.T) {
+ 	engine := newTestEngine(t)
+-	movement := ByColumn{Entity: &celTestEntityDualKeys{TotalAmount: 1000}}
+-	if doc := entityToCELMap(movement); len(doc) != 2 || doc["total_amount"] != int64(1000) {
+-		t.Fatalf("a register's doc must hold columns only, got %v", doc)
+-	}
+-	if fields := DocFields(ByColumn{Entity: celTestEntityDualKeys{}}); len(fields) != 2 || !fields["total_amount"] || !fields["doc_status"] {
+-		t.Fatalf("DocFields(ByColumn) = %v", fields)
++	t.Cleanup(engine.Stop)
++	type movement struct {
++		entity.MovementBase
++		OrganizationID string `db:"organization_id" json:"organizationId"`
+ 	}
+-	if err := engine.Evaluate(context.Background(), []PolicyRule{makeRule("r1", "doc.total_amount > 500", "deny", 10)}, "create", movement); err == nil {
+-		t.Fatal("expected deny by the column name")
+-	}
+-	if err := engine.Evaluate(context.Background(), []PolicyRule{makeRule("r2", "doc.totalAmount > 500", "allow", 10)}, "create", movement); err == nil {
+-		t.Fatal("a register's doc has no JSON names: the rule must not evaluate")
++	require.Equal(t, map[string]bool{"lineId": true, "recorderId": true, "recorderType": true, "recorderVersion": true, "period": true, "recordType": true, "createdAt": true, "organizationId": true}, DocFields(movement{}))
++	tests := []struct {
++		give entity.RecordType
++		want bool
++	}{{entity.RecordTypeExpense, true}, {entity.RecordTypeReceipt, false}}
++	for _, tt := range tests {
++		m := movement{MovementBase: entity.MovementBase{RecordType: tt.give}, OrganizationID: "A"}
++		activation := map[string]any{"doc": entityToCELMap(&m)}
++		got, err := engine.EvalExpression("doc.recordType == 'expense'", activation)
++		require.NoError(t, err)
++		require.Equal(t, tt.want, got)
++		_, err = engine.EvalExpression("doc.record_type == 'expense'", activation)
++		require.ErrorContains(t, err, "record_type")
+ 	}
+ }
+ 
+@@ -297,3 +308,31 @@ func TestPolicyEngine_CheckDocFields(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestDocSampleUsesZeroModel(t *testing.T) {
++	type model struct {
++		Active bool     `json:"active"`
++		Rate   *float64 `json:"rate,omitempty"`
++		Tags   []string `json:"tags"`
++	}
++	rate := 2.5
++	given := &model{Active: true, Rate: &rate, Tags: []string{"private"}}
++	got := map[string]string{}
++	for name, typ := range DocFieldTypes(given) {
++		got[name] = typ
++	}
++	require.Equal(t, map[string]string{"active": "bool", "rate": "double", "tags": "list"}, got)
++	require.Equal(t, map[string]any{"active": false, "rate": nil, "tags": []any{}}, DocSample(given))
++
++	for _, none := range []any{nil, "not a struct", (*model)(nil)} {
++		if none != nil && reflect.TypeOf(none).Kind() == reflect.Pointer {
++			require.Len(t, DocFields(none), 3, "a nil pointer still has its model's fields")
++			continue
++		}
++		require.Empty(t, DocFields(none))
++		require.Empty(t, DocSample(none))
++	}
++	for range DocFieldTypes(given) {
++		break // stopping early ends the sequence
++	}
++}
+diff --git a/internal/domain/registers/accumulation/accumulation_test.go b/internal/domain/registers/accumulation/accumulation_test.go
+index e48230df..aa654546 100644
+--- a/internal/domain/registers/accumulation/accumulation_test.go
++++ b/internal/domain/registers/accumulation/accumulation_test.go
+@@ -17,11 +17,11 @@ import (
+ 
+ type stockMovement struct {
+ 	entity.MovementBase
+-	WarehouseID id.ID            `db:"warehouse_id" meta:"label:Склад,ref:warehouse" register:"dimension"`
+-	Lot         string           `db:"lot" register:"dimension"`
+-	Quantity    types.Quantity   `db:"quantity" meta:"label:Количество" register:"resource"`
+-	Cost        types.MinorUnits `db:"cost" meta:"label:Себестоимость" register:"resource,currency=currency_id"`
+-	CurrencyID  id.ID            `db:"currency_id" meta:"ref:currency" register:"dimension"`
++	WarehouseID id.ID            `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
++	Lot         string           `db:"lot" json:"lot" register:"dimension"`
++	Quantity    types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
++	Cost        types.MinorUnits `db:"cost" json:"cost" meta:"label:Себестоимость" register:"resource,currency=currency_id"`
++	CurrencyID  id.ID            `db:"currency_id" json:"currencyId" meta:"ref:currency" register:"dimension"`
+ }
+ 
+ var stockDefinition = accumulation.Definition{Key: "stock", Label: "Запасы", Table: "reg_stock", Kind: accumulation.Balances}
+@@ -51,11 +51,11 @@ func TestSchemaFollowsTheMovementType(t *testing.T) {
+ }
+ 
+ type wrongMovement struct {
+-	Warehouse id.ID            `db:"warehouse" register:"dimension"`
+-	Price     float64          `db:"price" register:"resource"`
+-	Amount    types.MinorUnits `db:"amount" register:"resource"`
+-	Note      string           `db:"note"`
+-	Period    string           `db:"period" register:"dimension"`
++	Warehouse id.ID            `db:"warehouse" json:"warehouse" register:"dimension"`
++	Price     float64          `db:"price" json:"price" register:"resource"`
++	Amount    types.MinorUnits `db:"amount" json:"amount" register:"resource"`
++	Note      string           `db:"note" json:"note"`
++	Period    string           `db:"period" json:"movementPeriod" register:"dimension"`
+ }
+ 
+ func TestSchemaNamesEveryMistake(t *testing.T) {
+@@ -155,3 +155,40 @@ func TestOnlyBalancesAreKeptNonNegative(t *testing.T) {
+ 	_, err := accumulation.NewSchema(def, reflect.TypeFor[stockMovement]())
+ 	require.ErrorContains(t, err, "a turnovers register has no balances to keep non-negative")
+ }
++
++func TestSchemaFieldJSONNames(t *testing.T) {
++	type movement struct {
++		entity.MovementBase
++		Lot   string          `db:"lot" json:"x,omitempty" register:"dimension"`
++		Basis entity.TypedRef `db:"basis" json:"sourceDoc" meta:"refs:invoice" register:"dimension"`
++		Units types.Quantity  `db:"units" json:"unitCount" register:"resource"`
++	}
++	model := reflect.TypeFor[movement]()
++	schema, err := accumulation.NewSchema(stockDefinition, model)
++	require.NoError(t, err)
++	require.Equal(t, "x", schema.Dimensions[0].JSON)
++	require.Equal(t, "sourceDoc", schema.Dimensions[1].JSON)
++	require.Equal(t, "unitCount", schema.Resources[0].JSON)
++	tests := []struct {
++		name       string
++		index      int
++		give, want string
++	}{
++		{"missing", 1, `db:"lot" register:"dimension"`, "field Lot has no json tag"},
++		{"excluded", 3, `db:"units" json:"-" register:"resource"`, "field Units is excluded"},
++		{"empty", 1, `db:"lot" json:",omitempty" register:"dimension"`, "field Lot has an empty JSON name"},
++		{"duplicate", 3, `db:"units" json:"x" register:"resource"`, `JSON name "x" of field Units is taken`},
++		{"recordType", 1, `db:"lot" json:"recordType" register:"dimension"`, `JSON name "recordType" of field Lot is taken`},
++		{"recorderId", 1, `db:"lot" json:"recorderId" register:"dimension"`, `JSON name "recorderId" of field Lot is taken`},
++		{"recorder", 1, `db:"lot" json:"recorder" register:"dimension"`, `JSON name "recorder" of field Lot is taken`},
++		{"column", 1, `db:"recorder" json:"x" register:"dimension"`, "column recorder of field Lot is taken"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			fields := []reflect.StructField{model.Field(0), model.Field(1), model.Field(2), model.Field(3)}
++			fields[tt.index].Tag = reflect.StructTag(tt.give)
++			_, err := accumulation.NewSchema(stockDefinition, reflect.StructOf(fields))
++			require.ErrorContains(t, err, tt.want)
++		})
++	}
++}
+diff --git a/internal/domain/registers/accumulation/addon_movements_test.go b/internal/domain/registers/accumulation/addon_movements_test.go
+index d09932a7..35ebd0f1 100644
+--- a/internal/domain/registers/accumulation/addon_movements_test.go
++++ b/internal/domain/registers/accumulation/addon_movements_test.go
+@@ -19,8 +19,8 @@ import (
+ 
+ type addOnMovement struct {
+ 	entity.MovementBase
+-	Code     string         `db:"code" register:"dimension"`
+-	Quantity types.Quantity `db:"quantity" register:"resource"`
++	Code     string         `db:"code" json:"code" register:"dimension"`
++	Quantity types.Quantity `db:"quantity" json:"quantity" register:"resource"`
+ }
+ 
+ type addOnPostingDocument struct {
+diff --git a/internal/domain/registers/accumulation/rls_test.go b/internal/domain/registers/accumulation/rls_test.go
+index 316e927a..1dffa78a 100644
+--- a/internal/domain/registers/accumulation/rls_test.go
++++ b/internal/domain/registers/accumulation/rls_test.go
+@@ -14,10 +14,10 @@ import (
+ 
+ type rlsMovement struct {
+ 	entity.MovementBase
+-	OrganizationID id.ID           `db:"organization_id" meta:"ref:organization" register:"dimension"`
+-	Lot            string          `db:"lot" register:"dimension"`
+-	Basis          entity.TypedRef `db:"basis" meta:"refs:goods_issue" register:"dimension"`
+-	Quantity       types.Quantity  `db:"quantity" register:"resource"`
++	OrganizationID id.ID           `db:"organization_id" json:"organizationId" meta:"ref:organization" register:"dimension"`
++	Lot            string          `db:"lot" json:"lot" register:"dimension"`
++	Basis          entity.TypedRef `db:"basis" json:"basis" meta:"refs:goods_issue" register:"dimension"`
++	Quantity       types.Quantity  `db:"quantity" json:"quantity" register:"resource"`
+ }
+ 
+ func TestDefinitionRLSDimensions(t *testing.T) {
+diff --git a/internal/domain/registers/accumulation/schema.go b/internal/domain/registers/accumulation/schema.go
+index 37f2ba93..e69e0d35 100644
+--- a/internal/domain/registers/accumulation/schema.go
++++ b/internal/domain/registers/accumulation/schema.go
+@@ -10,9 +10,9 @@
+ //
+ //	type Movement struct {
+ //		entity.MovementBase
+-//		WarehouseID id.ID          `db:"warehouse_id" meta:"label:Склад,ref:warehouse" register:"dimension"`
+-//		ItemID      id.ID          `db:"item_id" meta:"label:Номенклатура,ref:item" register:"dimension"`
+-//		Quantity    types.Quantity `db:"quantity" meta:"label:Количество" register:"resource"`
++//		WarehouseID id.ID          `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
++//		ItemID      id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
++//		Quantity    types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+ //	}
+ //
+ //	var Register = accumulation.New[Movement](accumulation.Definition{
+@@ -106,6 +106,8 @@ func (t FieldType) SQLType() string {
+ type Field struct {
+ 	// Column is the field's column, from its db tag.
+ 	Column string
++	// JSON is the field name in metadata and CEL.
++	JSON string
+ 	// Label is the field's name for people, from meta:"label:…".
+ 	Label string
+ 	// Type is how the field is stored and shown.
+@@ -257,7 +259,12 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
+ 		return nil, describe(def, problems)
+ 	}
+ 	embedsBase := false
+-	seen := map[string]bool{}
++	seen := map[string]bool{"recorder": true}
++	names := map[string]bool{"recorder": true}
++	for field := range baseType.Fields() {
++		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
++		names[name] = true
++	}
+ 	for _, c := range headerColumns {
+ 		seen[c] = true
+ 	}
+@@ -279,6 +286,20 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
+ 			add("field %s is not exported", field.Name)
+ 			continue
+ 		}
++		tag, present := field.Tag.Lookup("json")
++		name, _, _ := strings.Cut(tag, ",")
++		switch {
++		case !present:
++			add("field %s has no json tag", field.Name)
++		case name == "-":
++			add("field %s is excluded from JSON", field.Name)
++		case name == "":
++			add("field %s has an empty JSON name", field.Name)
++		case names[name]:
++			add("JSON name %q of field %s is taken", name, field.Name)
++		default:
++			names[name] = true
++		}
+ 		if !columnPattern.MatchString(column) {
+ 			add("field %s has no db column", field.Name)
+ 			continue
+@@ -288,7 +309,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
+ 			continue
+ 		}
+ 		seen[column] = true
+-		f := Field{Column: column, Label: metaValue(field, "label"), Ref: metaValue(field, "ref"), index: field.Index}
++		f := Field{Column: column, JSON: name, Label: metaValue(field, "label"), Ref: metaValue(field, "ref"), index: field.Index}
+ 		if f.Label == "" {
+ 			f.Label = field.Name
+ 		}
+diff --git a/internal/domain/registers/accumulation/typed_ref_test.go b/internal/domain/registers/accumulation/typed_ref_test.go
+index 91454fe2..1f36c7c3 100644
+--- a/internal/domain/registers/accumulation/typed_ref_test.go
++++ b/internal/domain/registers/accumulation/typed_ref_test.go
+@@ -23,8 +23,8 @@ func (*typedRecorder) GetDocumentType() string { return "owner" }
+ 
+ type typedEntry struct {
+ 	entity.MovementBase
+-	Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:owner|other"`
+-	Units  types.Quantity  `db:"units" register:"resource"`
++	Target entity.TypedRef `db:"target" json:"target" register:"dimension" meta:"refs:owner|other"`
++	Units  types.Quantity  `db:"units" json:"units" register:"resource"`
+ }
+ type typedStore struct {
+ 	Store
+diff --git a/internal/domain/reports/registerreport/registerreport_test.go b/internal/domain/reports/registerreport/registerreport_test.go
+index e78320dc..c841b058 100644
+--- a/internal/domain/reports/registerreport/registerreport_test.go
++++ b/internal/domain/reports/registerreport/registerreport_test.go
+@@ -16,11 +16,11 @@ import (
+ 
+ type debtMovement struct {
+ 	entity.MovementBase
+-	CounterpartyID id.ID            `db:"counterparty_id" meta:"label:Контрагент,ref:counterparty" register:"dimension"`
+-	Basis          entity.TypedRef  `db:"basis" meta:"label:Основание,refs:goods_issue" register:"dimension"`
+-	CurrencyID     id.ID            `db:"currency_id" meta:"label:Валюта,ref:currency" register:"dimension"`
+-	Quantity       types.Quantity   `db:"quantity" meta:"label:Количество" register:"resource"`
+-	Amount         types.MinorUnits `db:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
++	CounterpartyID id.ID            `db:"counterparty_id" json:"counterpartyId" meta:"label:Контрагент,ref:counterparty" register:"dimension"`
++	Basis          entity.TypedRef  `db:"basis" json:"basis" meta:"label:Основание,refs:goods_issue" register:"dimension"`
++	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
++	Quantity       types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
++	Amount         types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
+ }
+ 
+ var debts = accumulation.New[debtMovement](accumulation.Definition{Key: "debts", Label: "Долги", Table: "reg_debts", Kind: accumulation.Balances})
+diff --git a/internal/infrastructure/http/contracts/registry.go b/internal/infrastructure/http/contracts/registry.go
+index 183f6b68..64b81219 100644
+--- a/internal/infrastructure/http/contracts/registry.go
++++ b/internal/infrastructure/http/contracts/registry.go
+@@ -110,6 +110,8 @@ func Registry(bundles ...spec.Bundle) []Contract {
+ 		Request[dto.MFAVerifyRequest]("MFAVerifyRequest"),
+ 		Response[dto.PaginationResponse]("PaginationResponse"),
+ 		Response[dto.PermissionResponse]("PermissionResponse"),
++		Response[dto.PolicyRuleField]("PolicyRuleField"),
++		Response[dto.PolicyRuleFieldsResponse]("PolicyRuleFieldsResponse"),
+ 		Response[dto.PolicyRuleResponse]("PolicyRuleResponse"),
+ 		Response[dto.ProfileUserItem]("ProfileUserItem"),
+ 		Response[dto.RLSDimensionItem]("RLSDimensionItem"),
+diff --git a/internal/infrastructure/http/contracts/security_routes.go b/internal/infrastructure/http/contracts/security_routes.go
+index cbbf2fa9..5c28071d 100644
+--- a/internal/infrastructure/http/contracts/security_routes.go
++++ b/internal/infrastructure/http/contracts/security_routes.go
+@@ -47,6 +47,7 @@ func securityRoutes() []RouteContract {
+ 	add("POST", "/security/profiles/:id/rules", "CreatePolicyRuleRequest", "PolicyRuleResponse")
+ 	add("PUT", "/security/profiles/:id/rules/:ruleId", "UpdatePolicyRuleRequest", "PolicyRuleResponse")
+ 	add("DELETE", "/security/profiles/:id/rules/:ruleId", "", "SuccessResponse")
++	add("GET", "/security/rules/fields/:entity", "", "PolicyRuleFieldsResponse")
+ 	add("POST", "/security/rules/validate", "ValidateExpressionRequest", "ValidateExpressionResponse")
+ 	add("POST", "/security/rules/test", "TestExpressionRequest", "TestExpressionResponse")
+ 	add("GET", "/search", "", "SearchResponse")
+diff --git a/internal/infrastructure/http/contracts/service_operations.go b/internal/infrastructure/http/contracts/service_operations.go
+index ff638771..5a7e0010 100644
+--- a/internal/infrastructure/http/contracts/service_operations.go
++++ b/internal/infrastructure/http/contracts/service_operations.go
+@@ -14,7 +14,6 @@ func serviceOperationContracts() []Contract {
+ 		Response[[]dto.EntitySummaryResponse]("EntitySummaryListResponse"),
+ 		Response[[]metadata.EntityDef]("EntityMetadataListResponse"),
+ 		Response[[]metadata.FilterFieldMeta]("FilterFieldsMetadataResponse"),
+-		Response[map[string]any]("EntityMockResponse"),
+ 		Response[[]domain.RefResolveResult]("ResolvedRefsResponse"),
+ 		// These preferences are opaque JSON to the server; frontend-owned
+ 		// schemas validate filters, columns, favorites and widget configuration.
+@@ -44,7 +43,6 @@ func serviceOperationRoutes() []RouteContract {
+ 	add("GET", "/meta/entities", "", "EntitySummaryListResponse")
+ 	add("GET", "/meta/:name", "", "EntityMetadataResponse")
+ 	add("GET", "/meta/:name/filters", "", "FilterFieldsMetadataResponse")
+-	add("GET", "/meta/:name/mock", "", "EntityMockResponse")
+ 	add("POST", "/resolve-refs", "ResolveRefsRequest", "ResolvedRefsResponse")
+ 	for _, path := range []string{"/me/preferences/list-filters/:entityType", "/me/preferences/list-columns/:entityType", "/me/preferences/dashboard-layout", "/me/preferences/favorites"} {
+ 		add("PUT", path, "UpdateJSONPreferencesRequest", "")
+diff --git a/internal/infrastructure/http/v1/auto_movements_test.go b/internal/infrastructure/http/v1/auto_movements_test.go
+index eccb014d..9e8250cf 100644
+--- a/internal/infrastructure/http/v1/auto_movements_test.go
++++ b/internal/infrastructure/http/v1/auto_movements_test.go
+@@ -26,8 +26,8 @@ func (*otherPartOrder) GetDocumentType() string            { return "PartOrder"
+ 
+ type movementRegistrationRow struct {
+ 	entity.MovementBase
+-	Code string         `db:"code" register:"dimension"`
+-	Qty  types.Quantity `db:"qty" register:"resource"`
++	Code string         `db:"code" json:"code" register:"dimension"`
++	Qty  types.Quantity `db:"qty" json:"qty" register:"resource"`
+ }
+ 
+ type movementRegistrationRecord struct {
+diff --git a/internal/infrastructure/http/v1/dto/policy_rule.go b/internal/infrastructure/http/v1/dto/policy_rule.go
+index 88408449..95f21bf5 100644
+--- a/internal/infrastructure/http/v1/dto/policy_rule.go
++++ b/internal/infrastructure/http/v1/dto/policy_rule.go
+@@ -150,3 +150,18 @@ type TestExpressionResponse struct {
+ 	Error   string `json:"error,omitempty"`
+ 	Elapsed string `json:"elapsed"` // human-readable duration
+ }
++
++// PolicyRuleField is a field a rule may name after doc.: its JSON name, the
++// CEL type of its value and its label in /meta, if it has one there.
++type PolicyRuleField struct {
++	Name  string `json:"name"`
++	Type  string `json:"type"`
++	Label string `json:"label"`
++}
++
++// PolicyRuleFieldsResponse is the vocabulary of rules on an entity — the
++// fields saving a rule accepts — and a sample doc with exactly those keys.
++type PolicyRuleFieldsResponse struct {
++	Fields []PolicyRuleField `json:"fields"`
++	Sample map[string]any    `json:"sample"`
++}
+diff --git a/internal/infrastructure/http/v1/handlers/metadata.go b/internal/infrastructure/http/v1/handlers/metadata.go
+index 2d5c17a1..3e74bbe6 100644
+--- a/internal/infrastructure/http/v1/handlers/metadata.go
++++ b/internal/infrastructure/http/v1/handlers/metadata.go
+@@ -63,19 +63,6 @@ func (h *MetadataHandler) GetEntity(c *gin.Context) {
+ 	}
+ }
+ 
+-// GetEntityMock returns a sample JSON document for a specific entity.
+-// Used by the CEL sandbox to auto-populate sample data.
+-// GET /api/v1/meta/:name/mock
+-func (h *MetadataHandler) GetEntityMock(c *gin.Context) {
+-	name := c.Param("name")
+-	def, ok := h.registry.Get(name)
+-	if !ok {
+-		c.Status(http.StatusNotFound)
+-		return
+-	}
+-	c.JSON(http.StatusOK, def.GenerateMock())
+-}
+-
+ // GetEntityFilters returns a flat list of FilterFieldMeta for a specific entity.
+ // This is the contract between backend and frontend for the filter configuration dialog.
+ // GET /api/v1/meta/:name/filters
+diff --git a/internal/infrastructure/http/v1/handlers/policy_rule.go b/internal/infrastructure/http/v1/handlers/policy_rule.go
+index db2cc772..bdc9a886 100644
+--- a/internal/infrastructure/http/v1/handlers/policy_rule.go
++++ b/internal/infrastructure/http/v1/handlers/policy_rule.go
+@@ -75,7 +75,7 @@ func (h *PolicyRuleHandler) docFields(entityName string) (map[string]bool, error
+ 	if entityName == "*" {
+ 		fields := map[string]bool{}
+ 		for _, def := range h.registry.List() {
+-			for name := range docFieldsOf(def) {
++			for name := range security.DocFields(def.ReadModel) {
+ 				fields[name] = true
+ 			}
+ 		}
+@@ -85,16 +85,27 @@ func (h *PolicyRuleHandler) docFields(entityName string) (map[string]bool, error
+ 	if !ok {
+ 		return nil, apperror.NewValidation("policy rule names an unknown entity").WithDetail("field", "entityName").WithDetail("entity", entityName)
+ 	}
+-	return docFieldsOf(def), nil
++	return security.DocFields(def.ReadModel), nil
+ }
+ 
+-// docFieldsOf names fields as /meta does: a register by column, any other
+-// entity by JSON name.
+-func docFieldsOf(def metadata.EntityDef) map[string]bool {
+-	if def.Register != nil {
+-		return security.DocFields(security.ByColumn{Entity: def.ReadModel})
++// Fields returns the same doc vocabulary used to validate saved rules.
++func (h *PolicyRuleHandler) Fields(c *gin.Context) {
++	key := c.Param("entity")
++	def, ok := h.registry.ByKey(key)
++	if key == "*" || !ok {
++		h.Error(c, apperror.NewValidation("policy rule fields require a known entity"))
++		return
++	}
++	labels := make(map[string]string, len(def.Fields))
++	for _, field := range def.Fields {
++		labels[field.Name] = field.Label
++	}
++	sample := security.DocSample(def.ReadModel)
++	fields := make([]dto.PolicyRuleField, 0, len(sample))
++	for name, typ := range security.DocFieldTypes(def.ReadModel) {
++		fields = append(fields, dto.PolicyRuleField{Name: name, Type: typ, Label: labels[name]})
+ 	}
+-	return security.DocFields(def.ReadModel)
++	c.JSON(http.StatusOK, dto.PolicyRuleFieldsResponse{Fields: fields, Sample: sample})
+ }
+ 
+ // Create creates a new policy rule for a profile.
+diff --git a/internal/infrastructure/http/v1/handlers/policy_rule_fields_test.go b/internal/infrastructure/http/v1/handlers/policy_rule_fields_test.go
+index adaf365c..600c919e 100644
+--- a/internal/infrastructure/http/v1/handlers/policy_rule_fields_test.go
++++ b/internal/infrastructure/http/v1/handlers/policy_rule_fields_test.go
+@@ -1,6 +1,7 @@
+ package handlers_test
+ 
+ import (
++	"context"
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"strings"
+@@ -9,42 +10,81 @@ import (
+ 	"github.com/gin-gonic/gin"
+ 	"github.com/stretchr/testify/require"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/core/types"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/currency"
++	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
++	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/registermeta"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ )
+ 
+-// A rule names document fields by their API (JSON) names only. Any other
+-// name would be missing when the rule runs, and a rule that fails to
+-// evaluate denies, so saving it is refused.
+-func TestPolicyRuleNamesDocumentFieldsByJSONName(t *testing.T) {
+-	gin.SetMode(gin.TestMode)
++type probeMovement struct {
++	entity.MovementBase
++	OrganizationID id.ID          `db:"organization_id" json:"organizationId" register:"dimension" meta:"label:Организация,ref:organization"`
++	Units          types.Quantity `db:"units" json:"units" register:"resource" meta:"label:Количество"`
++}
++
++func probeRegister() metadata.EntityDef {
++	register := accumulation.New[probeMovement](accumulation.Definition{Key: "probe_debts", Table: "reg_probe", Kind: accumulation.Balances, Label: "Probe"})
++	return registermeta.Describe(register.Schema(), nil)
++}
++
++type ruleStore struct {
++	security_profile.PolicyRuleRepository
++	saved security_profile.PolicyRule
++}
++
++func (s *ruleStore) Create(_ context.Context, rule *security_profile.PolicyRule) error {
++	s.saved = *rule
++	return nil
++}
++
++func (s *ruleStore) GetByID(context.Context, id.ID) (*security_profile.PolicyRule, error) {
++	rule := s.saved
++	return &rule, nil
++}
++
++func ruleRouter(t *testing.T) *gin.Engine {
++	t.Helper()
+ 	reg := metadata.NewRegistry()
+ 	def := metadata.Inspect(currency.Currency{}, "Currency", metadata.TypeCatalog)
+ 	def.Key = "currency"
++	def.Fields = append(def.Fields, metadata.FieldDef{Name: "computed", Label: "Computed"})
+ 	reg.Register(def)
+-	// A register's fields are named by column in /meta and reports.
+-	reg.Register(metadata.EntityDef{Name: "probe_debts", Key: "probe_debts", Type: metadata.TypeRegister,
+-		Register: &metadata.RegisterMeta{}, ReadModel: probeMovement{}})
++	reg.Register(probeRegister())
+ 	engine, err := security.NewPolicyEngine()
+ 	require.NoError(t, err)
+-	defer engine.Stop()
+-	// No repository: a refused rule never reaches it.
+-	h := handlers.NewPolicyRuleHandler(nil, engine, nil, reg)
++	t.Cleanup(engine.Stop)
++	h := handlers.NewPolicyRuleHandler(&ruleStore{}, engine, nil, reg).WithReadOnlyEntities(func(key string) bool { return key == "probe_debts" })
+ 	router := gin.New()
+ 	router.Use(middleware.ErrorHandler())
+-	router.POST("/rules/validate", h.ValidateExpression)
+-	router.POST("/profiles/:profileId/rules", h.Create)
++	group := router.Group("/security")
++	group.GET("/rules/fields/:entity", h.Fields)
++	group.POST("/rules/validate", h.ValidateExpression)
++	group.POST("/profiles/:profileId/rules", h.Create)
++	group.PUT("/profiles/:profileId/rules/:ruleId", h.Update)
++	return router
++}
++
++func ruleRequest(router *gin.Engine, method, path, body string) *httptest.ResponseRecorder {
++	response := httptest.NewRecorder()
++	request := httptest.NewRequest(method, "/security"+path, strings.NewReader(body))
++	request.Header.Set("Content-Type", "application/json")
++	router.ServeHTTP(response, request)
++	return response
++}
++
++func TestPolicyRuleNamesDocumentFieldsByJSONName(t *testing.T) {
++	router := ruleRouter(t)
+ 	post := func(path, body string) *httptest.ResponseRecorder {
+-		response := httptest.NewRecorder()
+-		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+-		request.Header.Set("Content-Type", "application/json")
+-		router.ServeHTTP(response, request)
+-		return response
++		return ruleRequest(router, http.MethodPost, path, body)
+ 	}
+ 	validate := func(entity, expression string) (bool, string) {
+ 		t.Helper()
+@@ -62,12 +102,16 @@ func TestPolicyRuleNamesDocumentFieldsByJSONName(t *testing.T) {
+ 		valid, message := validate("currency", expression)
+ 		require.True(t, valid, "%s: %s", expression, message)
+ 	}
+-	valid, message := validate("probe_debts", "doc.counterparty_id != '' && doc.record_type == 'expense'")
+-	require.True(t, valid, message)
+-	valid, _ = validate("probe_debts", "doc.counterpartyId != ''")
+-	require.False(t, valid, "a register's field is named by its column")
+-
+-	valid, _ = validate("*", "doc.isoCode == 'USD'")
++	for _, name := range []string{"organizationId", "recordType", "recorderType"} {
++		valid, message := validate("probe_debts", "doc."+name+" != ''")
++		require.True(t, valid, message)
++	}
++	for _, name := range []string{"organization_id", "record_type", "recorder"} {
++		valid, message := validate("probe_debts", "doc."+name+" != ''")
++		require.False(t, valid, name)
++		require.Contains(t, message, name)
++	}
++	valid, _ := validate("*", "doc.isoCode == 'USD'")
+ 	require.True(t, valid, "a rule on every entity may name any entity's field")
+ 
+ 	for _, expression := range []string{"doc.iso_code == 'USD'", "doc.decimal_places > 2", "doc.missing == 1"} {
+@@ -83,20 +127,68 @@ func TestPolicyRuleNamesDocumentFieldsByJSONName(t *testing.T) {
+ 	require.False(t, valid, "no entity has a field named iso_code")
+ 	valid, _ = validate("Currency", "doc.isoCode == 'USD'")
+ 	require.False(t, valid, "rules apply to the exact entity key")
+-	valid, message = validate("", "doc.iso_code == 'USD'")
++	valid, message := validate("", "doc.iso_code == 'USD'")
+ 	require.True(t, valid, "without an entity only the syntax is checked: %s", message)
+ 
+-	rule := func(expression string) string {
+-		return `{"name":"r","entityName":"currency","actions":["read"],"effect":"deny","expression":` + quote(expression) + `}`
++	rule := func(key, expression string) string {
++		return `{"name":"r","entityName":"` + key + `","actions":["read"],"effect":"deny","expression":` + quote(expression) + `}`
+ 	}
+-	refused := post("/profiles/"+id.New().String()+"/rules", rule("doc.iso_code == 'USD'"))
++	refused := post("/profiles/"+id.New().String()+"/rules", rule("currency", "doc.iso_code == 'USD'"))
+ 	require.Equal(t, http.StatusBadRequest, refused.Code, refused.Body.String())
+ 	require.Contains(t, refused.Body.String(), "iso_code")
++	path := "/profiles/" + id.New().String() + "/rules"
++	registerRule := func(name string) string {
++		return rule("probe_debts", "doc."+name+" != ''")
++	}
++	bad := post(path, registerRule("organization_id"))
++	require.Equal(t, 400, bad.Code)
++	require.Contains(t, bad.Body.String(), "organization_id")
++	created := post(path, registerRule("organizationId"))
++	require.Equal(t, 201, created.Code, created.Body.String())
++	updated := ruleRequest(router, http.MethodPut, path+"/"+id.New().String(), `{"expression":"doc.record_type == 'expense'"}`)
++	require.Equal(t, 400, updated.Code)
++	require.Contains(t, updated.Body.String(), "record_type")
+ }
+ 
+-type probeMovement struct {
+-	RecordType     string `db:"record_type" json:"recordType"`
+-	CounterpartyID string `db:"counterparty_id" json:"counterpartyId"`
++func TestPolicyRuleFieldsEndpoint(t *testing.T) {
++	router := ruleRouter(t)
++	get := func(key string, model any) dto.PolicyRuleFieldsResponse {
++		t.Helper()
++		rec := ruleRequest(router, http.MethodGet, "/rules/fields/"+key, "")
++		require.Equal(t, 200, rec.Code, rec.Body.String())
++		var got dto.PolicyRuleFieldsResponse
++		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
++		names := security.DocFields(model)
++		require.Len(t, got.Fields, len(names))
++		require.Len(t, got.Sample, len(names))
++		for _, field := range got.Fields {
++			require.True(t, names[field.Name], field.Name)
++			delete(names, field.Name)
++			require.Contains(t, got.Sample, field.Name)
++			res := ruleRequest(router, http.MethodPost, "/rules/validate", `{"entityName":"`+key+`","expression":"has(doc.`+field.Name+`)"}`)
++			require.Equal(t, 200, res.Code)
++			var validation dto.ValidateExpressionResponse
++			require.NoError(t, json.Unmarshal(res.Body.Bytes(), &validation))
++			require.True(t, validation.Valid, validation.Error)
++		}
++		return got
++	}
++	got := get("probe_debts", probeMovement{})
++	require.Equal(t, []dto.PolicyRuleField{
++		{Name: "lineId", Type: "string"}, {Name: "recorderId", Type: "string"}, {Name: "recorderType", Type: "string"},
++		{Name: "recorderVersion", Type: "int"}, {Name: "period", Type: "timestamp", Label: "Период"},
++		{Name: "recordType", Type: "string", Label: "Вид движения"}, {Name: "createdAt", Type: "timestamp"},
++		{Name: "organizationId", Type: "string", Label: "Организация"}, {Name: "units", Type: "string", Label: "Количество"},
++	}, got.Fields)
++	require.Equal(t, "", got.Sample["organizationId"])
++	require.Equal(t, "0.0000", got.Sample["units"])
++	catalog := get("currency", currency.Currency{})
++	require.Contains(t, catalog.Sample, "isoCode")
++	require.NotContains(t, catalog.Sample, "iso_code")
++	require.NotContains(t, catalog.Sample, "computed")
++	for _, key := range []string{"*", "missing"} {
++		require.Equal(t, 400, ruleRequest(router, http.MethodGet, "/rules/fields/"+key, "").Code)
++	}
+ }
+ 
+ func quote(s string) string {
+diff --git a/internal/infrastructure/http/v1/handlers/security_profile_fls_integration_test.go b/internal/infrastructure/http/v1/handlers/security_profile_fls_integration_test.go
+index 3a475b13..f3a5754b 100644
+--- a/internal/infrastructure/http/v1/handlers/security_profile_fls_integration_test.go
++++ b/internal/infrastructure/http/v1/handlers/security_profile_fls_integration_test.go
+@@ -56,6 +56,7 @@ func TestFieldPolicyFromEditorHidesMultiWordFields(t *testing.T) {
+ 	probe := metadata.Inspect(flsProbe{}, "FlsProbe", metadata.TypeDocument)
+ 	probe.Key = "fls_probe"
+ 	reg.Register(probe)
++	reg.Register(probeRegister())
+ 
+ 	engine, err := security.NewPolicyEngine()
+ 	require.NoError(t, err)
+@@ -135,6 +136,11 @@ func TestFieldPolicyFromEditorHidesMultiWordFields(t *testing.T) {
+ 	require.Len(t, metaEntity.TableParts, 1)
+ 	part := metaEntity.TableParts[0].Name
+ 	priceKey := editorKey(metaEntity.TableParts[0].Columns, "unitPrice")
++	loaded = request(base, http.MethodGet, "/meta/probe_debts", "")
++	require.Equal(t, http.StatusOK, loaded.Code)
++	require.NoError(t, json.Unmarshal(loaded.Body.Bytes(), &metaEntity))
++	orgKey := editorKey(metaEntity.Fields, "organizationId")
++	require.Equal(t, "organization_id", orgKey)
+ 
+ 	save := func(code, body string) *httptest.ResponseRecorder {
+ 		t.Helper()
+@@ -144,6 +150,7 @@ func TestFieldPolicyFromEditorHidesMultiWordFields(t *testing.T) {
+ 
+ 	t.Run("editor policy hides the fields", func(t *testing.T) {
+ 		created := save("FLS_EDITOR", `[
++			{"entityName":"probe_debts","action":"read","allowedFields":["*","-`+orgKey+`"]},
+ 			{"entityName":"currency","action":"read","allowedFields":["*","-`+isoKey+`"]},
+ 			{"entityName":"fls_probe","action":"read","allowedFields":["*"],"tableParts":{"`+part+`":["*","-`+priceKey+`"]}}]`)
+ 		require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+@@ -171,6 +178,11 @@ func TestFieldPolicyFromEditorHidesMultiWordFields(t *testing.T) {
+ 		err = reads.RequireFields(ctx, "currency", "iso_code")
+ 		require.Equal(t, http.StatusForbidden, apperror.GetHTTPStatus(err), "a report needing iso_code runs for a profile hiding it")
+ 
++		registerPolicy := security.GetFieldPolicy(ctx, "probe_debts", "read")
++		require.NotNil(t, registerPolicy)
++		require.False(t, registerPolicy.IsFieldAllowed("organization_id"))
++		require.True(t, registerPolicy.IsFieldAllowed("units"))
++
+ 		policy := security.GetFieldPolicy(ctx, "fls_probe", "read")
+ 		require.False(t, policy.IsTablePartFieldAllowed(part, "unit_price"), "table-part column stays readable")
+ 		doc := flsProbe{Lines: []flsProbeLine{{LineNo: 1, UnitPrice: 4200}}}
+@@ -181,6 +193,7 @@ func TestFieldPolicyFromEditorHidesMultiWordFields(t *testing.T) {
+ 
+ 	t.Run("fields the server does not check are refused", func(t *testing.T) {
+ 		for name, body := range map[string]string{
++			"register JSON name":   `[{"entityName":"probe_debts","action":"read","allowedFields":["*","-organizationId"]}]`,
+ 			"JSON name":            `[{"entityName":"currency","action":"read","allowedFields":["*","-isoCode"]}]`,
+ 			"JSON name whitelist":  `[{"entityName":"currency","action":"read","allowedFields":["code","isoCode"]}]`,
+ 			"table-part JSON name": `[{"entityName":"fls_probe","action":"read","allowedFields":["*"],"tableParts":{"lines":["*","-unitPrice"]}}]`,
+diff --git a/internal/infrastructure/http/v1/register_access_integration_test.go b/internal/infrastructure/http/v1/register_access_integration_test.go
+index d541a0fd..a13ba0f7 100644
+--- a/internal/infrastructure/http/v1/register_access_integration_test.go
++++ b/internal/infrastructure/http/v1/register_access_integration_test.go
+@@ -84,7 +84,7 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
+ 	for _, row := range []struct {
+ 		org  id.ID
+ 		note string
+-	}{{orgA, "open"}, {orgB, "open"}, {orgA, "secret"}, {id.Nil(), "open"}} {
++	}{{orgA, "open"}, {orgB, "open B"}, {orgA, "secret"}, {id.Nil(), "open"}} {
+ 		_, err := f.db.Pool.Exec(f.ctx, `INSERT INTO reg_pair_scoped_movements(line_id, recorder_id, recorder_type, recorder_version, period, record_type, created_at, org_id, note, units)
+ 			VALUES($1,$2,'PairDoc',1,now(),'receipt',now(),$3,$4,10000)`, id.New(), doc.ID, row.org, row.note)
+ 		require.NoError(t, err)
+@@ -158,12 +158,21 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
+ 		}
+ 	}
+ 
++	denyA := &security_profile.PolicyRule{ID: id.New(), EntityName: "pair_scoped", Expression: "doc.organizationId == '" + orgA.String() + "'", Effect: "deny", Actions: []string{"read"}, Enabled: true}
++	scoped := scope(orgA.String(), orgB.String())
++	require.Len(t, read(scoped, both...)["pair_scoped"], 3)
++	visible := read(security.WithPolicyRules(scoped, []security.PolicyRule{denyA}), both...)["pair_scoped"]
++	require.Len(t, visible, 1)
++	require.Equal(t, "open B", visible[0].Data["note"])
++
+ 	rule := &security_profile.PolicyRule{ID: id.New(), EntityName: "pair_scoped", Expression: "doc.note == 'secret'", Effect: "deny", Actions: []string{"read"}, Enabled: true}
+ 	ruled := read(security.WithPolicyRules(context.Background(), []security.PolicyRule{rule}), both...)
+ 	require.Len(t, ruled["pair_scoped"], 3)
++	notes := make([]string, 0, 3)
+ 	for _, row := range ruled["pair_scoped"] {
+-		require.Equal(t, "open", row.Data["note"])
++		notes = append(notes, row.Data["note"].(string))
+ 	}
++	require.ElementsMatch(t, []string{"open", "open B", "open"}, notes)
+ }
+ 
+ // infoMovements stands for an information register in the movements tab: a
+diff --git a/internal/infrastructure/http/v1/register_metadata_test.go b/internal/infrastructure/http/v1/register_metadata_test.go
+index ee4ccf02..71399a1f 100644
+--- a/internal/infrastructure/http/v1/register_metadata_test.go
++++ b/internal/infrastructure/http/v1/register_metadata_test.go
+@@ -1,11 +1,23 @@
+ package v1
+ 
+ import (
++	"context"
++	"net/http/httptest"
++	"strings"
+ 	"testing"
+ 
+ 	"github.com/gin-gonic/gin"
+ 	"github.com/stretchr/testify/require"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/types"
++	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
++	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/registermeta"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ )
+ 
+@@ -74,3 +86,71 @@ func TestServerRegistryHasAccumulationRegisters(t *testing.T) {
+ 	registerRegisterRoutes(gin.New().Group("/api"), RouterConfig{}, reg, server)
+ 	check(server)
+ }
++
++type registerProfiles struct {
++	security_profile.Repository
++	saved *security_profile.SecurityProfile
++}
++
++func (r *registerProfiles) Create(_ context.Context, p *security_profile.SecurityProfile) error {
++	r.saved = p
++	return nil
++}
++
++func (r *registerProfiles) GetByID(context.Context, id.ID) (*security_profile.SecurityProfile, error) {
++	return r.saved, nil
++}
++
++func TestRegisterMetadataContract(t *testing.T) {
++	type movement struct {
++		entity.MovementBase
++		OrganizationID id.ID          `db:"organization_id" json:"organizationId" register:"dimension" meta:"ref:organization"`
++		Units          types.Quantity `db:"units" json:"units" register:"resource"`
++	}
++	register := accumulation.New[movement](accumulation.Definition{Key: "probe", Table: "reg_probe", Kind: accumulation.Balances, Label: "Probe"})
++	reg := metadata.NewRegistry()
++	reg.Register(registermeta.Describe(register.Schema(), nil))
++	router := gin.New()
++	router.Use(middleware.ErrorHandler())
++	registerMetaRoutes(router.Group(""), reg)
++	profiles := &registerProfiles{}
++	router.POST("/security/profiles", handlers.NewSecurityProfileHandler(profiles, nil, nil, reg).Create)
++	request := func(method, path, body string, want int) []byte {
++		t.Helper()
++		rec := httptest.NewRecorder()
++		req := httptest.NewRequest(method, path, strings.NewReader(body))
++		req.Header.Set("Content-Type", "application/json")
++		router.ServeHTTP(rec, req)
++		require.Equal(t, want, rec.Code, rec.Body.String())
++		return rec.Body.Bytes()
++	}
++	var wire struct {
++		Fields []map[string]any `json:"fields"`
++	}
++	require.NoError(t, json.Unmarshal(request("GET", "/meta/probe", "", 200), &wire))
++	keys := map[string]any{}
++	for _, field := range wire.Fields {
++		require.NotContains(t, field, "column")
++		require.NotContains(t, field, "DBColumn")
++		require.NotContains(t, field, "dbColumn")
++		keys[field["name"].(string)] = field["policyKey"]
++	}
++	require.Equal(t, "organization_id", keys["organizationId"])
++	require.NotContains(t, keys, "organization_id")
++	var filters []metadata.FilterFieldMeta
++	require.NoError(t, json.Unmarshal(request("GET", "/meta/probe/filters", "", 200), &filters))
++	names := make([]string, 0, len(filters))
++	for _, f := range filters {
++		names = append(names, f.Key)
++	}
++	require.Contains(t, names, "organizationId")
++	require.NotContains(t, names, "organization_id")
++	save := func(key string, want int) {
++		request("POST", "/security/profiles", `{"code":"PROBE","name":"Probe","fieldPolicies":[{"entityName":"probe","action":"read","allowedFields":["*","-`+key+`"]}]}`, want)
++	}
++	save("organization_id", 201)
++	require.NotNil(t, profiles.saved)
++	profiles.saved = nil
++	save("organizationId", 400)
++	require.Nil(t, profiles.saved)
++}
+diff --git a/internal/infrastructure/http/v1/routes_system.go b/internal/infrastructure/http/v1/routes_system.go
+index 3e524dde..f23223ad 100644
+--- a/internal/infrastructure/http/v1/routes_system.go
++++ b/internal/infrastructure/http/v1/routes_system.go
+@@ -40,7 +40,6 @@ func registerMetaRoutes(rg *gin.RouterGroup, reg *metadata.Registry) {
+ 		meta.GET("", handler.ListEntities)
+ 		meta.GET("/entities", handler.ListEntitiesSummary)
+ 		meta.GET("/:name", handler.GetEntity)
+-		meta.GET("/:name/mock", handler.GetEntityMock)
+ 		meta.GET("/:name/filters", handler.GetEntityFilters)
+ 	}
+ }
+@@ -93,6 +92,7 @@ func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig, reg *metadata
+ 			})
+ 
+ 			// CEL expression validation and testing (no profile context needed)
++			secGroup.GET("/rules/fields/:entity", policyRuleHandler.Fields)
+ 			secGroup.POST("/rules/validate", policyRuleHandler.ValidateExpression)
+ 			secGroup.POST("/rules/test", policyRuleHandler.TestExpression)
+ 
+diff --git a/internal/infrastructure/http/v1/typed_ref_integration_test.go b/internal/infrastructure/http/v1/typed_ref_integration_test.go
+index 73bca3fe..5a1c0bf7 100644
+--- a/internal/infrastructure/http/v1/typed_ref_integration_test.go
++++ b/internal/infrastructure/http/v1/typed_ref_integration_test.go
+@@ -71,17 +71,17 @@ func (*pairDoc) GetDocumentType() string { return "PairDoc" }
+ 
+ type pairEntry struct {
+ 	entity.MovementBase
+-	Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:pair_cat|pair_doc"`
+-	Units  types.Quantity  `db:"units" register:"resource"`
++	Target entity.TypedRef `db:"target" json:"target" register:"dimension" meta:"refs:pair_cat|pair_doc"`
++	Units  types.Quantity  `db:"units" json:"units" register:"resource"`
+ }
+ 
+ // scopedEntry is a register row restricted by organization (RLS) and holding a
+ // text dimension the read rules test.
+ type scopedEntry struct {
+ 	entity.MovementBase
+-	OrgID id.ID          `db:"org_id" meta:"ref:pair_cat" register:"dimension"`
+-	Note  string         `db:"note" register:"dimension"`
+-	Units types.Quantity `db:"units" register:"resource"`
++	OrgID id.ID          `db:"org_id" json:"organizationId" meta:"ref:pair_cat" register:"dimension"`
++	Note  string         `db:"note" json:"note" register:"dimension"`
++	Units types.Quantity `db:"units" json:"units" register:"resource"`
+ }
+ 
+ func (d *pairDoc) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
+diff --git a/internal/infrastructure/reporting/compiler/register_bind_test.go b/internal/infrastructure/reporting/compiler/register_bind_test.go
+index 7a3c7088..2ae9d1d1 100644
+--- a/internal/infrastructure/reporting/compiler/register_bind_test.go
++++ b/internal/infrastructure/reporting/compiler/register_bind_test.go
+@@ -28,16 +28,16 @@ type bindCurrency struct {
+ 
+ type bindMovement struct {
+ 	entity.MovementBase
+-	CounterpartyID id.ID            `db:"counterparty_id" meta:"label:Контрагент,ref:counterparty" register:"dimension"`
+-	Basis          entity.TypedRef  `db:"basis" meta:"label:Основание,refs:invoice" register:"dimension"`
+-	CurrencyID     id.ID            `db:"currency_id" meta:"label:Валюта,ref:currency" register:"dimension"`
+-	Amount         types.MinorUnits `db:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
++	CounterpartyID id.ID            `db:"counterparty_id" json:"counterpartyId" meta:"label:Контрагент,ref:counterparty" register:"dimension"`
++	Basis          entity.TypedRef  `db:"basis" json:"basis" meta:"label:Основание,refs:invoice" register:"dimension"`
++	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
++	Amount         types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
+ }
+ 
+ type bindLotMovement struct {
+ 	entity.MovementBase
+-	Lot      string         `db:"lot" register:"dimension"`
+-	Quantity types.Quantity `db:"quantity" register:"resource"`
++	Lot      string         `db:"lot" json:"lot" register:"dimension"`
++	Quantity types.Quantity `db:"quantity" json:"quantity" register:"resource"`
+ }
+ 
+ func registerFixture(t *testing.T) (*metadata.Registry, *accumulation.Register[bindMovement]) {
+diff --git a/internal/infrastructure/reporting/compiler/register_report_integration_test.go b/internal/infrastructure/reporting/compiler/register_report_integration_test.go
+index 54a340b8..81717cfc 100644
+--- a/internal/infrastructure/reporting/compiler/register_report_integration_test.go
++++ b/internal/infrastructure/reporting/compiler/register_report_integration_test.go
+@@ -261,9 +261,30 @@ func TestRegisterReportFieldPolicyAndCEL(t *testing.T) {
+ 		return security.WithPolicyRules(r.Context(), []security.PolicyRule{readRule("debts", expression, "deny")})
+ 	}
+ 	denyL1 := rule("doc.lot == 'L1'")
+-	require.NotContains(t, shown(denyL1), "L1", "a rule on movements limits the balances table too")
++	require.ElementsMatch(t, []string{"L5"}, shown(denyL1), "a rule on movements limits the balances table too")
+ 	require.NotContains(t, byLot(t, denyL1, r, february("balances_and_turnovers", "quantity_closing")), "L1")
+-	expenses := rule("doc.record_type == 'expense'")
++	expenses := rule("doc.recordType == 'expense'")
++	movements := func(ctx context.Context) []map[string]any {
++		t.Helper()
++		result, err := r.Compiler.Execute(ctx, february("movements", "quantity", "record_type"))
++		require.NoError(t, err)
++		return result.Items
++	}
++	require.ElementsMatch(t, []map[string]any{
++		{"lot": "L1", "quantity": "5", "record_type": "receipt"},
++		{"lot": "L1", "quantity": "7", "record_type": "receipt"},
++		{"lot": "L3", "quantity": "10", "record_type": "receipt"},
++	}, movements(expenses))
++	require.ElementsMatch(t, []map[string]any{
++		{"lot": "L2", "quantity": "1.25", "record_type": "expense"},
++		{"lot": "L3", "quantity": "10", "record_type": "receipt"},
++		{"lot": "L3", "quantity": "10", "record_type": "expense"},
++	}, movements(denyL1))
++	_, err = r.Compiler.Execute(rule("doc.record_type == 'expense'"), february("movements", "quantity"))
++	requireCode(t, err, 403)
++	var unsupported *apperror.AppError
++	require.ErrorAs(t, err, &unsupported)
++	require.Equal(t, "REPORT_POLICY_UNSUPPORTED", unsupported.Code)
+ 	require.Equal(t, "22", byLot(t, expenses, r, february("balances_and_turnovers", "quantity_opening", "quantity_closing"))["L1"]["quantity_closing"])
+ 
+ 	_, err = r.Compiler.Execute(rule("doc.quantity > 0"), compiler.QueryRequest{Dataset: "debts-balances", Select: []string{"lot", "quantity"}})
+diff --git a/internal/infrastructure/reporting/registermeta/registermeta.go b/internal/infrastructure/reporting/registermeta/registermeta.go
+index 66696b8b..67751d7f 100644
+--- a/internal/infrastructure/reporting/registermeta/registermeta.go
++++ b/internal/infrastructure/reporting/registermeta/registermeta.go
+@@ -18,7 +18,7 @@ import (
+ func ReadPermission(key string) string { return "register:" + key + ":read" }
+ 
+ // Describe describes the register s for reads. Its fields
+-// are named by column, as its field policies are; recorder is one logical
++// use JSON names and column-based policies; recorder is one logical
+ // composite reference over documents.
+ func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
+ 	meta := &metadata.RegisterMeta{
+@@ -42,11 +42,11 @@ func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
+ 		metadata.FieldDef{Name: "recorder", DBColumn: "recorder", Label: "Регистратор", Type: metadata.TypeTypedRef, AllowedRefTypes: slices.Clone(documents)},
+ 	)
+ 	if meta.Balances {
+-		def.Fields = append(def.Fields, metadata.FieldDef{Name: "record_type", DBColumn: "record_type", Label: "Вид движения", Type: metadata.TypeEnum, EnumValues: RecordTypeValues()})
++		def.Fields = append(def.Fields, metadata.FieldDef{Name: "recordType", DBColumn: "record_type", Label: "Вид движения", Type: metadata.TypeEnum, EnumValues: RecordTypeValues()})
+ 	}
+ 	for _, f := range s.Dimensions {
+ 		field := metadata.RegisterField{Column: f.Column, Label: f.Label, Ref: f.Ref, Currency: f.Currency}
+-		fd := metadata.FieldDef{Name: f.Column, DBColumn: f.Column, Label: f.Label}
++		fd := metadata.FieldDef{Name: f.JSON, DBColumn: f.Column, Label: f.Label}
+ 		switch f.Type {
+ 		case accumulation.FieldRef:
+ 			field.Type = metadata.RegisterRef
+@@ -64,7 +64,7 @@ func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
+ 	}
+ 	for _, f := range s.Resources {
+ 		field := metadata.RegisterField{Column: f.Column, Label: f.Label, Currency: f.Currency}
+-		fd := metadata.FieldDef{Name: f.Column, DBColumn: f.Column, Label: f.Label}
++		fd := metadata.FieldDef{Name: f.JSON, DBColumn: f.Column, Label: f.Label}
+ 		if f.Type == accumulation.FieldAmount {
+ 			field.Type = metadata.RegisterAmount
+ 			fd.Type = metadata.TypeMoney
+diff --git a/internal/infrastructure/reporting/registermeta/registermeta_test.go b/internal/infrastructure/reporting/registermeta/registermeta_test.go
+new file mode 100644
+index 00000000..67d4eaf6
+--- /dev/null
++++ b/internal/infrastructure/reporting/registermeta/registermeta_test.go
+@@ -0,0 +1,44 @@
++package registermeta_test
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/types"
++	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/registermeta"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++func TestDescribeNamesFieldsByJSON(t *testing.T) {
++	type movement struct {
++		entity.MovementBase
++		OrganizationID id.ID          `db:"organization_id" json:"organizationId" register:"dimension" meta:"ref:organization"`
++		Units          types.Quantity `db:"total_units" json:"units" register:"resource"`
++	}
++	register := accumulation.New[movement](accumulation.Definition{Key: "probe", Table: "reg_probe", Kind: accumulation.Balances, Label: "Probe"})
++	reg := metadata.NewRegistry()
++	reg.Register(registermeta.Describe(register.Schema(), []string{"invoice"}))
++	def, ok := reg.ByKey("probe")
++	require.True(t, ok)
++	want := map[string]string{"period": "period", "recorder": "recorder", "recordType": "record_type", "organizationId": "organization_id", "units": "total_units"}
++	require.Len(t, def.Fields, len(want))
++	columns := map[string]bool{}
++	for name, column := range want {
++		columns[column] = true
++		var got metadata.FieldDef
++		for _, field := range def.Fields {
++			if field.Name == name {
++				got = field
++			}
++		}
++		require.Equal(t, column, got.DBColumn, name)
++		require.Equal(t, column, got.PolicyKey, name)
++	}
++	fields, _, ok := reg.FieldPolicyVocabulary("probe")
++	require.True(t, ok)
++	require.Equal(t, columns, fields)
++}
+diff --git a/internal/infrastructure/storage/postgres/policy_projection.go b/internal/infrastructure/storage/postgres/policy_projection.go
+index 4c1e8129..682eefd1 100644
+--- a/internal/infrastructure/storage/postgres/policy_projection.go
++++ b/internal/infrastructure/storage/postgres/policy_projection.go
+@@ -2,11 +2,11 @@ package postgres
+ 
+ import (
+ 	"fmt"
+-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
+ 	"reflect"
+ 	"strings"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
+ )
+ 
+ func (a *authorizedReadAdapter) PolicyProjection(key, alias string) (map[string]readpolicy.SQLPolicyField, error) {
+@@ -62,11 +62,7 @@ func (a *authorizedReadAdapter) PolicyProjection(key, alias string) (map[string]
+ 					continue
+ 				}
+ 			}
+-			// A field has the one name /meta gives it (security.DocFields):
+-			// a register's column, any other entity's JSON name.
+-			if def.Register != nil {
+-				fields[column] = field
+-			} else if name := strings.Split(f.Tag.Get("json"), ",")[0]; name != "" && name != "-" {
++			if name := strings.Split(f.Tag.Get("json"), ",")[0]; name != "" && name != "-" {
+ 				fields[name] = field
+ 			}
+ 		}
+diff --git a/internal/infrastructure/storage/postgres/register_repo/accumulation_control_integration_test.go b/internal/infrastructure/storage/postgres/register_repo/accumulation_control_integration_test.go
+index 7905b263..c9f1982a 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/accumulation_control_integration_test.go
++++ b/internal/infrastructure/storage/postgres/register_repo/accumulation_control_integration_test.go
+@@ -28,9 +28,9 @@ import (
+ // order a reserve is held for.
+ type stockMovement struct {
+ 	entity.MovementBase
+-	ItemID   id.ID          `db:"item_id" meta:"label:Номенклатура,ref:item" register:"dimension"`
+-	OrderID  id.ID          `db:"order_id" meta:"label:Заказ покупателя,ref:customer_order" register:"dimension"`
+-	Quantity types.Quantity `db:"quantity" meta:"label:Количество" register:"resource"`
++	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
++	OrderID  id.ID          `db:"order_id" json:"orderId" meta:"label:Заказ покупателя,ref:customer_order" register:"dimension"`
++	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+ }
+ 
+ // stockLine moves quantity of the item under order; expense takes it away.
+diff --git a/internal/infrastructure/storage/postgres/register_repo/accumulation_integration_test.go b/internal/infrastructure/storage/postgres/register_repo/accumulation_integration_test.go
+index d7d8377f..4aa7e290 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/accumulation_integration_test.go
++++ b/internal/infrastructure/storage/postgres/register_repo/accumulation_integration_test.go
+@@ -26,10 +26,10 @@ import (
+ // dimension and resource of the reference configuration.
+ type salesMovement struct {
+ 	entity.MovementBase
+-	CurrencyID id.ID            `db:"currency_id" meta:"label:Валюта,ref:currency" register:"dimension"`
+-	Channel    string           `db:"channel" meta:"label:Канал" register:"dimension"`
+-	Quantity   types.Quantity   `db:"quantity" meta:"label:Количество" register:"resource"`
+-	Amount     types.MinorUnits `db:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
++	CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
++	Channel    string           `db:"channel" json:"channel" meta:"label:Канал" register:"dimension"`
++	Quantity   types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
++	Amount     types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
+ }
+ 
+ type salesLine struct {
+diff --git a/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go b/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go
+index 0a55f265..a3044b51 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go
++++ b/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go
+@@ -23,9 +23,9 @@ import (
+ 
+ type pairMovement struct {
+ 	entity.MovementBase
+-	Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:a|b"`
+-	Units  types.Quantity  `db:"units" register:"resource"`
+-	Weight types.Quantity  `db:"weight" register:"resource"`
++	Target entity.TypedRef `db:"target" json:"target" register:"dimension" meta:"refs:a|b"`
++	Units  types.Quantity  `db:"units" json:"units" register:"resource"`
++	Weight types.Quantity  `db:"weight" json:"weight" register:"resource"`
+ }
+ 
+ func TestTypedRefDimension(t *testing.T) {
+diff --git a/internal/metadata/registry.go b/internal/metadata/registry.go
+index acc3d8b3..f422c04b 100644
+--- a/internal/metadata/registry.go
++++ b/internal/metadata/registry.go
+@@ -438,60 +438,6 @@ func (d *EntityDef) SetRefEndpoints(endpoints map[string]string) {
+ 	d.RefEndpoints = endpoints
+ }
+ 
+-// GenerateMock builds a sample JSON-compatible map with realistic placeholder values
+-// for each field based on its FieldType. Used by the CEL sandbox to auto-populate
+-// sample documents so users don't have to write JSON manually.
+-func (d *EntityDef) GenerateMock() map[string]any {
+-	mock := make(map[string]any)
+-	for _, f := range d.Fields {
+-		mock[f.Name] = mockValue(f)
+-	}
+-	for _, tp := range d.TableParts {
+-		row := make(map[string]any)
+-		for _, col := range tp.Columns {
+-			row[col.Name] = mockValue(col)
+-		}
+-		mock[tp.Name] = []any{row}
+-	}
+-	return mock
+-}
+-
+-func mockValue(f FieldDef) any {
+-	switch f.Type {
+-	case TypeString:
+-		if f.Name == "code" || f.Name == "number" {
+-			return "DOC-001"
+-		}
+-		if f.Name == "name" {
+-			return "Example"
+-		}
+-		if f.Name == "status" {
+-			return "draft"
+-		}
+-		return "example"
+-	case TypeInteger:
+-		return 1
+-	case TypeNumber:
+-		return 100.50
+-	case TypeMoney:
+-		return 5000000
+-	case TypeBoolean:
+-		if f.Name == "posted" || f.Name == "deletionMark" {
+-			return false
+-		}
+-		if f.Name == "isActive" {
+-			return true
+-		}
+-		return false
+-	case TypeDate:
+-		return "2025-01-15T10:00:00Z"
+-	case TypeReference:
+-		return "00000000-0000-0000-0000-000000000001"
+-	default:
+-		return nil
+-	}
+-}
+-
+ func policyKey(f FieldDef) string {
+ 	switch {
+ 	case f.DBColumn != "":
+diff --git a/pkg/sdk/registry/ownership_test.go b/pkg/sdk/registry/ownership_test.go
+index 8b5fe979..baf7198f 100644
+--- a/pkg/sdk/registry/ownership_test.go
++++ b/pkg/sdk/registry/ownership_test.go
+@@ -30,7 +30,7 @@ func (ownedPartModel) EntityDefinition() entity.Definition {
+ type ownedBase struct{ configuration.Configuration }
+ 
+ func (ownedBase) Name() string       { return "owned_base" }
+-func (ownedBase) APIVersion() string { return "6.0.0" }
++func (ownedBase) APIVersion() string { return "7.0.0" }
+ func (ownedBase) Version() string    { return "1.0.0" }
+ func (ownedBase) Register(reg *registry.Registry) {
+ 	reg.RegisterCatalog(registry.Catalog[ownedPartMake](metadata.Presentation{Singular: "Марка"}))
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index 5d69f2e2..0fe73896 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "6.2.0"
++const APIVersion = "7.0.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index 89ed65a4..dabc9444 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -4,18 +4,18 @@ import "testing"
+ 
+ func TestCompatible(t *testing.T) {
+ 	t.Parallel()
+-	if APIVersion != "6.2.0" {
+-		t.Fatalf("APIVersion = %q, want 6.2.0", APIVersion)
++	if APIVersion != "7.0.0" {
++		t.Fatalf("APIVersion = %q, want 7.0.0", APIVersion)
+ 	}
+ 	tests := []struct {
+ 		give string
+ 		want bool
+ 	}{
+-		{"6.2.0", true},
+-		{"v6.0.3", true},
+-		{"6.3.0", false},
+-		{"5.11.0", false},
+-		{"7.0.0", false},
++		{"7.0.0", true},
++		{"v7.0.3", true},
++		{"7.1.0", false},
++		{"6.2.0", false},
++		{"8.0.0", false},
+ 		{"5.0", false},
+ 		{"five", false},
+ 	}

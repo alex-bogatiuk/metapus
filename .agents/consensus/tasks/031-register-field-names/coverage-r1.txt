@@ -1,0 +1,6 @@
+Изменённых строк с операторами: 80, без покрытия: 6
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+internal/core/security/cel_engine.go  DocFieldTypes  не покрыто 4 из 9 изменённых строк: 404-405,408-409
+internal/core/security/cel_engine.go  DocSample  не покрыто 1 из 4 изменённых строк: 430
+internal/core/security/cel_engine.go  docType  не покрыто 1 из 3 изменённых строк: 420

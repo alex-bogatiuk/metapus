@@ -1,0 +1,60 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "Матрица приёмки неполна по критериям 1, 2, 5–8. Основное решение с JSON-именами из тегов и удалением ByColumn верное. Дополнительных зависимостей от равенства Name и DBColumn в отчётах, XLSX и на фронтенде не обнаружил. До реализации нужно закрыть коллизии имён, несовместимость SDK и расхождение подсказок CEL с моделью движения. Проверка статическая, тесты не запускал.",
+  "objections": [
+    {
+      "id": "N1",
+      "severity": "blocker",
+      "category": "correctness",
+      "topic": "Уникальность JSON-имён движения",
+      "objection": "Критерий 1 запрещает только отсутствующее имя. Два поля с разными колонками могут получить одинаковый JSON-тег, включая recordType или recorderType. CEL и SQL складывают поля в карты по имени, поэтому одно поле заместит другое. Правило доступа сможет проверять чужое значение.",
+      "proposal": "В NewSchema проверять уникальность разобранных JSON-имён измерений и ресурсов между собой и относительно всех тегов MovementBase. Зарезервировать также логическое имя recorder и колонку recorder. Добавить отрицательные тесты на каждую группу коллизий и положительный тест с json-тегом, содержащим omitempty.",
+      "evidence": "internal/domain/registers/accumulation/schema.go:126,260-291 проверяет только колонки. internal/core/entity/register.go:33-55 задаёт имена шапки. internal/core/security/cel_engine.go:400-403 и internal/infrastructure/storage/postgres/policy_projection.go:65-70 записывают поля по ключу без проверки дубликатов. internal/infrastructure/reporting/registermeta/registermeta.go:42 добавляет recorder."
+    },
+    {
+      "id": "N2",
+      "severity": "major",
+      "category": "architecture",
+      "topic": "Несовместимое изменение публичного SDK",
+      "objection": "В разделе сквозных механизмов оставлена условная минорная версия. Field уже реэкспортирован. Обязательный json-тег меняет контракт публичного New — ранее допустимое объявление регистра теперь вызывает панику при инициализации.",
+      "proposal": "Зафиксировать несовместимое изменение SDK, поднять APIVersion до 7.0.0, обновить APIVersion() всех конфигураций, тесты совместимости и docs/sdk/CHANGELOG.md. Включить go test -short ./pkg/sdk/... и make check-configurations в проверки. Новых типов в фасаде не требуется.",
+      "evidence": ".agents/consensus/tasks/031-register-field-names/spec.md:45,75-79. pkg/sdk/registers/accumulation/accumulation.go:39-41,71-73. internal/domain/registers/accumulation/register.go:86-94. docs/sdk/README.md:70-76. pkg/sdk/sdk.go:30 и pkg/sdk/sdk_test.go:7-18 фиксируют текущую версию 6.2.0."
+    },
+    {
+      "id": "N3",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерий 8 и пропущенные фикстуры регистров",
+      "objection": "Гипотеза для проверки Lead — после ужесточения NewSchema часть интеграционных тестов упадёт ещё при инициализации. В частности, cmd/scaffold объявляет два регистра переменными пакета без json-тегов. Пакет отсутствует в integration задачи, а TestTypedRefDimension не попадает под её -run. Сборка и vet эту проблему не доказывают. Причина — tooling_gap.",
+      "proposal": "Явно включить обновление всех положительных фикстур accumulation и примеров объявления движения. Сохранить изолированные причины ошибок в отрицательных фикстурах. Добавить ./cmd/scaffold и шаблоны AddOnMovements|TypedRef в integration либо прогнать полную интеграционную сборку с -list '^Test' и целевые тесты.",
+      "evidence": "cmd/scaffold/addon_movements_integration_test.go:95-122,349. internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go:24-34. internal/infrastructure/http/v1/typed_ref_integration_test.go:72-85. internal/infrastructure/reporting/compiler/register_bind_test.go:29-40. internal/domain/registers/accumulation/schema.go:11-15. .agents/consensus/tasks/031-register-field-names/integration:1."
+    },
+    {
+      "id": "N4",
+      "severity": "major",
+      "category": "domain",
+      "topic": "Регистратор в редакторе и песочнице CEL",
+      "objection": "Расхождение recorder уже подтверждается кодом. Редактор предлагает doc.recorder, мок содержит recorder со значением null, а сохранение проверяет recorderId и recorderType. Кроме того, мок даёт null для recordType и period. Проверка выражения в песочнице использует переданный JSON без проверки полей модели. У оборотного регистра MovementBase содержит recordType, хотя Describe его не публикует.",
+      "proposal": "Сохранить единый recorder для отчётов и FLS. Для подсказок и мока CEL использовать общий серверный словарь допустимых полей модели, производный от DocFields, с явными примерами значений шапки. Не вводить специальное преобразование имён на фронтенде. Зафиксировать поведение оборотного регистра и проверить, что все предлагаемые имена проходят validate. Если меняется DTO, обновить раздел контрактов и генерацию.",
+      "evidence": "internal/infrastructure/reporting/registermeta/registermeta.go:36-46. internal/metadata/registry.go:444-447,459-492. frontend/hooks/useSecurityPolicyRules.ts:80-89,119-120. frontend/components/settings/cel-editor.tsx:152-159. internal/infrastructure/http/v1/handlers/policy_rule.go:286-305. Аналоги — единый [Регистратор в 1С](https://1c-dn.com/download-trial/hello1c.pdf#page=52) и пара voucher_type/voucher_no в [ERPNext Stock Ledger Entry](https://github.com/frappe/erpnext/blob/develop/erpnext/stock/spec/README.md)."
+    },
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "tests",
+      "topic": "Критерии 3, 5 и 6 не различают корректный отказ и ошибку CEL",
+      "objection": "Одного скрытого движения недостаточно для доказательства корректного имени — ошибка вычисления тоже запрещает доступ. TestDocumentMovementsRegisterAccess устанавливает правила непосредственно в контекст и не проверяет сохранение. В TestPolicyRuleNamesDocumentFieldsByJSONName отсутствует recorderType, репозиторий равен nil, а validate возвращает HTTP 200 даже для ошибочного выражения.",
+      "proposal": "Для doc.orgId проверить точный набор оставшихся движений среди разных организаций, включая разрешённую строку. В тесте движка проверить успешное вычисление и отказ отдельно. Для обработчика использовать настоящую модель с MovementBase, проверить validate через valid и отдельно POST/PUT с ответом 400 для старого имени и успешным сохранением нового через тестовый репозиторий.",
+      "evidence": ".agents/consensus/tasks/031-register-field-names/spec.md:66-69. internal/infrastructure/http/v1/register_access_integration_test.go:83-89,161-166. internal/infrastructure/http/v1/handlers/policy_rule_fields_test.go:30-41,49-58,89-100. internal/infrastructure/http/v1/handlers/policy_rule.go:122-127,204-209,254-266."
+    },
+    {
+      "id": "N6",
+      "severity": "minor",
+      "category": "tests",
+      "topic": "HTTP-контракт метаданных и FLS регистра",
+      "objection": "Критерии 2 и 7 не проверяют сериализованную связь имени с policyKey у регистра. TestFieldPolicyFromEditorHidesMultiWordFields работает только со справочником и документом. Для filters меняется key, для mock — ключ объекта. Эти поверхности отсутствуют в матрице. Причина — tooling_gap.",
+      "proposal": "Добавить один контрактный тест зарегистрированного движения с многословным измерением. Проверить GET /meta/:name с name=organizationId и policyKey=organization_id, отсутствие DBColumn в JSON, ключи filters и mock, сохранение политики по policyKey и отказ для JSON-имени. Привязать к матрице существующий TestTradeRegisterReports для проверки колонок и XLSX.",
+      "evidence": "internal/metadata/registry.go:232-234,352-358,444-447,495-509. internal/infrastructure/http/v1/handlers/security_profile_fls_integration_test.go:50-58,128-137. frontend/components/settings/fls-dsl.ts:34-35. configurations/trade/content/register_reports_integration_test.go:143-151,199-200."
+    }
+  ]
+}

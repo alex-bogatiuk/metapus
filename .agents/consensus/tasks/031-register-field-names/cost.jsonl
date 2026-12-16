@@ -1,0 +1,2 @@
+{"ts": "2026-12-16T10:47:54+00:00", "agent": "astra", "call": "astra-design-1", "status": "ok", "seconds": 274, "input_tokens": 2927013, "cached_input_tokens": 2793059, "cache_write_input_tokens": 0, "output_tokens": 8425, "reasoning_output_tokens": 698}
+{"ts": "2026-12-16T11:26:11+00:00", "agent": "sol", "call": "r1", "status": "ok", "seconds": 2168, "input_tokens": 11568985, "cached_input_tokens": 11428365, "cache_write_input_tokens": 0, "output_tokens": 24299, "reasoning_output_tokens": 1902}

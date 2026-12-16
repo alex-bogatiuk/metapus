@@ -1,0 +1,12 @@
+{
+ "id": "031-register-field-names",
+ "plan_ref": "docs/systems/auth-security.md#4-cel-policy-engine-кастомные-правила",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 1,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Name register fields by JSON name in metadata and CEL",
+ "architect": "astra",
+ "note": "User: no Astra review; Lead reviewed and fixed L1-L4; awaiting commit approval"
+}
