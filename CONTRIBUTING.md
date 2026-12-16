@@ -77,6 +77,10 @@ npm run dev
    go vet ./...
    go test ./...
 
+   # Integration tests: a disposable in-memory PostgreSQL on port 55432
+   make test-db            # recreates it; every database in it is dropped
+   make test-integration   # full gate; pass packages to go run ./cmd/integration-test for a subset
+
    # Frontend
    cd frontend
    npm run typecheck

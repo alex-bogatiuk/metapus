@@ -1,4 +1,4 @@
-.PHONY: check-configurations build lint lint-go lint-frontend typecheck test-unit test-integration test migrate migrate-extensions seed server frontend check check-extensions check-all changelog
+.PHONY: check-configurations build lint lint-go lint-frontend typecheck test-unit test-db test-integration test migrate migrate-extensions seed server frontend check check-extensions check-all changelog
 
 # Default environment variables for local development
 export TENANT_DB_USER ?= metapus
@@ -29,6 +29,11 @@ typecheck:
 test-unit:
 	go test -short -race ./...
 
+# Disposable in-memory PostgreSQL for integration tests (drops every database in it)
+test-db:
+	bash scripts/dev/test-postgres.sh
+
+test-integration: export METAPUS_TEST_ADMIN_DSN ?= postgres://postgres:postgres@localhost:55432/postgres?sslmode=disable
 test-integration:
 	go run ./cmd/integration-test
 
