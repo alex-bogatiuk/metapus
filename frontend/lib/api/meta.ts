@@ -1,6 +1,6 @@
 import { z } from "zod"
 import * as wireSchemas from "@/lib/generated/http-contract-schemas"
-import { jsonObjectSchema, type JsonObject, type JsonValue } from "@/lib/json-value"
+import { type JsonObject, type JsonValue } from "@/lib/json-value"
 import { assertCurrentSession, getSessionGeneration, onScopeReset } from "@/lib/auth-scope"
 import { entitySummarySchema, entityMetadataSchema, filterFieldMetadataSchema, type EntityMetadata } from "@/lib/schemas/metadata"
 import { preferencesSchema } from "@/lib/schemas/preferences"
@@ -210,10 +210,6 @@ export const metaApi = {
         apiFetch<JsonValue>("/meta/entities").then(value => z.array(entitySummarySchema).parse(value)),
     getFilters: getCachedMetaFilters,
     getEntity: getCachedMetaEntity,
-    getMock: (entityName: string) =>
-        apiFetch<JsonValue>(
-            `/meta/${encodeURIComponent(entityName)}/mock`
-        ).then(value => jsonObjectSchema.parse(value)),
 }
 
 export const preferencesApi = {

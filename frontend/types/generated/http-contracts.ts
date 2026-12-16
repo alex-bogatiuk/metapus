@@ -883,8 +883,6 @@ export type EntityMetadataResponse = {
   "previewFields"?: Array<MetadataPreviewFieldDef>
 }
 
-export type EntityMockResponse = Record<string, JsonValue>
-
 export type EntityMovementColumnDef = {
   "allowedRefTypes"?: Array<string>
   "currencyRef"?: string
@@ -1671,6 +1669,17 @@ export type PermissionResponse = {
 
 export type PlanMarkedRequest = {
   "items"?: Array<DomainMarkedObjectRefInput>
+}
+
+export type PolicyRuleField = {
+  "name": string
+  "type": string
+  "label": string
+}
+
+export type PolicyRuleFieldsResponse = {
+  "fields": Array<PolicyRuleField>
+  "sample": Record<string, JsonValue>
 }
 
 export type PolicyRuleListResponse = Array<PolicyRuleResponse>

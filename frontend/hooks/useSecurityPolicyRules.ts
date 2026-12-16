@@ -8,7 +8,8 @@ import { useMetadataStore } from "@/stores/useMetadataStore"
 import type {
   PolicyRuleResponse
 } from "@/types/security"
-import { useEffect, useMemo, useState } from "react"
+import type { PolicyRuleFieldsResponse } from "@/types/generated/http-contracts"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { groupSecurityEntities } from "@/lib/security-entities"
 
@@ -16,6 +17,11 @@ export interface SecurityPolicyRulesProps {
   profileId?: string
   rules: PolicyRuleResponse[]
   setRules: React.Dispatch<React.SetStateAction<PolicyRuleResponse[]>>
+}
+
+export async function loadRuleFields(entity: string) {
+  const { fields, sample } = await api.security.rules.fields(entity)
+  return { fields, sandboxDoc: JSON.stringify(sample, null, 2) }
 }
 
 export function useSecurityPolicyRules({
@@ -46,7 +52,7 @@ export function useSecurityPolicyRules({
 
   const [validationResult, setValidationResult] = useState<{ valid: boolean; error?: string } | null>(null)
 
-  const [ruleFields, setRuleFields] = useState<{ name: string; label?: string; type: string }[]>([])
+  const [ruleFields, setRuleFields] = useState<PolicyRuleFieldsResponse["fields"]>([])
 
   const [newRule, setNewRule] = useTabState(tabStateKeys.celNewRule, {
     name: "",
@@ -73,30 +79,31 @@ export function useSecurityPolicyRules({
 
   const [sandboxMockLoading, setSandboxMockLoading] = useState(false)
 
-  const [sandboxFields, setSandboxFields] = useState<{ name: string; label?: string; type: string }[]>([])
+  const [sandboxFields, setSandboxFields] = useState<PolicyRuleFieldsResponse["fields"]>([])
 
   const [sandboxCheatOpen, setSandboxCheatOpen] = useState(false)
 
-  const handleLoadMock = async (entity: string) => {
-    setSandboxMockLoading(true)
-    try {
-      const [mock, meta] = await Promise.all([
-        api.meta.getMock(entity),
-        api.meta.getEntity(entity),
-      ])
-      setSandboxDoc(JSON.stringify(mock, null, 2))
-      setSandboxFields(meta.fields ?? [])
-      setSandboxResult(null)
-    } catch {
-      // fallback — keep current doc
-    } finally {
-      setSandboxMockLoading(false)
-    }
-  }
+  const sandboxRequest = useRef(0)
 
-  const handleSandboxEntityChange = (entity: string) => {
+  const handleSandboxEntityChange = async (entity: string) => {
+    const request = ++sandboxRequest.current
     setSandboxEntity(entity)
-    if (entity) handleLoadMock(entity)
+    setSandboxFields([])
+    setSandboxDoc("{}")
+    setSandboxResult(null)
+    const hasFields = Boolean(entity && entity !== "*")
+    setSandboxMockLoading(hasFields)
+    if (!hasFields) return
+    try {
+      const { fields, sandboxDoc } = await loadRuleFields(entity)
+      if (request !== sandboxRequest.current) return
+      setSandboxDoc(sandboxDoc)
+      setSandboxFields(fields)
+    } catch {
+      if (request === sandboxRequest.current) toast.error("Не удалось загрузить поля правила")
+    } finally {
+      if (request === sandboxRequest.current) setSandboxMockLoading(false)
+    }
   }
 
   const validateExpression = async (expr: string) => {
@@ -116,8 +123,9 @@ export function useSecurityPolicyRules({
       return
     }
     let cancelled = false
-    api.meta.getEntity(entity).then((meta) => {
-      if (!cancelled) setRuleFields(meta.fields ?? [])
+    setRuleFields([])
+    loadRuleFields(entity).then(({ fields }) => {
+      if (!cancelled) setRuleFields(fields)
     }).catch(() => {
       if (!cancelled) setRuleFields([])
     })

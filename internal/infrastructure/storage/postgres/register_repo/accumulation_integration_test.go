@@ -26,10 +26,10 @@ import (
 // dimension and resource of the reference configuration.
 type salesMovement struct {
 	entity.MovementBase
-	CurrencyID id.ID            `db:"currency_id" meta:"label:Валюта,ref:currency" register:"dimension"`
-	Channel    string           `db:"channel" meta:"label:Канал" register:"dimension"`
-	Quantity   types.Quantity   `db:"quantity" meta:"label:Количество" register:"resource"`
-	Amount     types.MinorUnits `db:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
+	CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
+	Channel    string           `db:"channel" json:"channel" meta:"label:Канал" register:"dimension"`
+	Quantity   types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+	Amount     types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
 }
 
 type salesLine struct {

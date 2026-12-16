@@ -14,10 +14,10 @@ import (
 
 type rlsMovement struct {
 	entity.MovementBase
-	OrganizationID id.ID           `db:"organization_id" meta:"ref:organization" register:"dimension"`
-	Lot            string          `db:"lot" register:"dimension"`
-	Basis          entity.TypedRef `db:"basis" meta:"refs:goods_issue" register:"dimension"`
-	Quantity       types.Quantity  `db:"quantity" register:"resource"`
+	OrganizationID id.ID           `db:"organization_id" json:"organizationId" meta:"ref:organization" register:"dimension"`
+	Lot            string          `db:"lot" json:"lot" register:"dimension"`
+	Basis          entity.TypedRef `db:"basis" json:"basis" meta:"refs:goods_issue" register:"dimension"`
+	Quantity       types.Quantity  `db:"quantity" json:"quantity" register:"resource"`
 }
 
 func TestDefinitionRLSDimensions(t *testing.T) {

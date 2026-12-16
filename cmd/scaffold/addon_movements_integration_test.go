@@ -94,8 +94,8 @@ func (movementOrderRegistration) MovementSources() map[string][]string {
 
 type movementRegisterRow struct {
 	entity.MovementBase
-	ItemID   string         `db:"item_id" register:"dimension"`
-	Quantity types.Quantity `db:"quantity" register:"resource"`
+	ItemID   string         `db:"item_id" json:"itemId" register:"dimension"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" register:"resource"`
 }
 
 type movementRecord struct {

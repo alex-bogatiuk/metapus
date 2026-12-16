@@ -84,7 +84,7 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
 	for _, row := range []struct {
 		org  id.ID
 		note string
-	}{{orgA, "open"}, {orgB, "open"}, {orgA, "secret"}, {id.Nil(), "open"}} {
+	}{{orgA, "open"}, {orgB, "open B"}, {orgA, "secret"}, {id.Nil(), "open"}} {
 		_, err := f.db.Pool.Exec(f.ctx, `INSERT INTO reg_pair_scoped_movements(line_id, recorder_id, recorder_type, recorder_version, period, record_type, created_at, org_id, note, units)
 			VALUES($1,$2,'PairDoc',1,now(),'receipt',now(),$3,$4,10000)`, id.New(), doc.ID, row.org, row.note)
 		require.NoError(t, err)
@@ -158,12 +158,21 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
 		}
 	}
 
+	denyA := &security_profile.PolicyRule{ID: id.New(), EntityName: "pair_scoped", Expression: "doc.organizationId == '" + orgA.String() + "'", Effect: "deny", Actions: []string{"read"}, Enabled: true}
+	scoped := scope(orgA.String(), orgB.String())
+	require.Len(t, read(scoped, both...)["pair_scoped"], 3)
+	visible := read(security.WithPolicyRules(scoped, []security.PolicyRule{denyA}), both...)["pair_scoped"]
+	require.Len(t, visible, 1)
+	require.Equal(t, "open B", visible[0].Data["note"])
+
 	rule := &security_profile.PolicyRule{ID: id.New(), EntityName: "pair_scoped", Expression: "doc.note == 'secret'", Effect: "deny", Actions: []string{"read"}, Enabled: true}
 	ruled := read(security.WithPolicyRules(context.Background(), []security.PolicyRule{rule}), both...)
 	require.Len(t, ruled["pair_scoped"], 3)
+	notes := make([]string, 0, 3)
 	for _, row := range ruled["pair_scoped"] {
-		require.Equal(t, "open", row.Data["note"])
+		notes = append(notes, row.Data["note"].(string))
 	}
+	require.ElementsMatch(t, []string{"open", "open B", "open"}, notes)
 }
 
 // infoMovements stands for an information register in the movements tab: a

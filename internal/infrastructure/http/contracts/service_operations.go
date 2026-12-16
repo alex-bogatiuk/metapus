@@ -14,7 +14,6 @@ func serviceOperationContracts() []Contract {
 		Response[[]dto.EntitySummaryResponse]("EntitySummaryListResponse"),
 		Response[[]metadata.EntityDef]("EntityMetadataListResponse"),
 		Response[[]metadata.FilterFieldMeta]("FilterFieldsMetadataResponse"),
-		Response[map[string]any]("EntityMockResponse"),
 		Response[[]domain.RefResolveResult]("ResolvedRefsResponse"),
 		// These preferences are opaque JSON to the server; frontend-owned
 		// schemas validate filters, columns, favorites and widget configuration.
@@ -44,7 +43,6 @@ func serviceOperationRoutes() []RouteContract {
 	add("GET", "/meta/entities", "", "EntitySummaryListResponse")
 	add("GET", "/meta/:name", "", "EntityMetadataResponse")
 	add("GET", "/meta/:name/filters", "", "FilterFieldsMetadataResponse")
-	add("GET", "/meta/:name/mock", "", "EntityMockResponse")
 	add("POST", "/resolve-refs", "ResolveRefsRequest", "ResolvedRefsResponse")
 	for _, path := range []string{"/me/preferences/list-filters/:entityType", "/me/preferences/list-columns/:entityType", "/me/preferences/dashboard-layout", "/me/preferences/favorites"} {
 		add("PUT", path, "UpdateJSONPreferencesRequest", "")

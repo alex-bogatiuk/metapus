@@ -28,9 +28,9 @@ import (
 // order a reserve is held for.
 type stockMovement struct {
 	entity.MovementBase
-	ItemID   id.ID          `db:"item_id" meta:"label:Номенклатура,ref:item" register:"dimension"`
-	OrderID  id.ID          `db:"order_id" meta:"label:Заказ покупателя,ref:customer_order" register:"dimension"`
-	Quantity types.Quantity `db:"quantity" meta:"label:Количество" register:"resource"`
+	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	OrderID  id.ID          `db:"order_id" json:"orderId" meta:"label:Заказ покупателя,ref:customer_order" register:"dimension"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
 }
 
 // stockLine moves quantity of the item under order; expense takes it away.

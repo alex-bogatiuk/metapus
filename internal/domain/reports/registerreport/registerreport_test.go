@@ -16,11 +16,11 @@ import (
 
 type debtMovement struct {
 	entity.MovementBase
-	CounterpartyID id.ID            `db:"counterparty_id" meta:"label:Контрагент,ref:counterparty" register:"dimension"`
-	Basis          entity.TypedRef  `db:"basis" meta:"label:Основание,refs:goods_issue" register:"dimension"`
-	CurrencyID     id.ID            `db:"currency_id" meta:"label:Валюта,ref:currency" register:"dimension"`
-	Quantity       types.Quantity   `db:"quantity" meta:"label:Количество" register:"resource"`
-	Amount         types.MinorUnits `db:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
+	CounterpartyID id.ID            `db:"counterparty_id" json:"counterpartyId" meta:"label:Контрагент,ref:counterparty" register:"dimension"`
+	Basis          entity.TypedRef  `db:"basis" json:"basis" meta:"label:Основание,refs:goods_issue" register:"dimension"`
+	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
+	Quantity       types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+	Amount         types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
 }
 
 var debts = accumulation.New[debtMovement](accumulation.Definition{Key: "debts", Label: "Долги", Table: "reg_debts", Kind: accumulation.Balances})

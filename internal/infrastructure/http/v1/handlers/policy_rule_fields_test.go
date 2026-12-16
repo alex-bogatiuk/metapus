@@ -1,6 +1,7 @@
 package handlers_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,42 +10,81 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/currency"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
+	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/registermeta"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
-// A rule names document fields by their API (JSON) names only. Any other
-// name would be missing when the rule runs, and a rule that fails to
-// evaluate denies, so saving it is refused.
-func TestPolicyRuleNamesDocumentFieldsByJSONName(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+type probeMovement struct {
+	entity.MovementBase
+	OrganizationID id.ID          `db:"organization_id" json:"organizationId" register:"dimension" meta:"label:Организация,ref:organization"`
+	Units          types.Quantity `db:"units" json:"units" register:"resource" meta:"label:Количество"`
+}
+
+func probeRegister() metadata.EntityDef {
+	register := accumulation.New[probeMovement](accumulation.Definition{Key: "probe_debts", Table: "reg_probe", Kind: accumulation.Balances, Label: "Probe"})
+	return registermeta.Describe(register.Schema(), nil)
+}
+
+type ruleStore struct {
+	security_profile.PolicyRuleRepository
+	saved security_profile.PolicyRule
+}
+
+func (s *ruleStore) Create(_ context.Context, rule *security_profile.PolicyRule) error {
+	s.saved = *rule
+	return nil
+}
+
+func (s *ruleStore) GetByID(context.Context, id.ID) (*security_profile.PolicyRule, error) {
+	rule := s.saved
+	return &rule, nil
+}
+
+func ruleRouter(t *testing.T) *gin.Engine {
+	t.Helper()
 	reg := metadata.NewRegistry()
 	def := metadata.Inspect(currency.Currency{}, "Currency", metadata.TypeCatalog)
 	def.Key = "currency"
+	def.Fields = append(def.Fields, metadata.FieldDef{Name: "computed", Label: "Computed"})
 	reg.Register(def)
-	// A register's fields are named by column in /meta and reports.
-	reg.Register(metadata.EntityDef{Name: "probe_debts", Key: "probe_debts", Type: metadata.TypeRegister,
-		Register: &metadata.RegisterMeta{}, ReadModel: probeMovement{}})
+	reg.Register(probeRegister())
 	engine, err := security.NewPolicyEngine()
 	require.NoError(t, err)
-	defer engine.Stop()
-	// No repository: a refused rule never reaches it.
-	h := handlers.NewPolicyRuleHandler(nil, engine, nil, reg)
+	t.Cleanup(engine.Stop)
+	h := handlers.NewPolicyRuleHandler(&ruleStore{}, engine, nil, reg).WithReadOnlyEntities(func(key string) bool { return key == "probe_debts" })
 	router := gin.New()
 	router.Use(middleware.ErrorHandler())
-	router.POST("/rules/validate", h.ValidateExpression)
-	router.POST("/profiles/:profileId/rules", h.Create)
+	group := router.Group("/security")
+	group.GET("/rules/fields/:entity", h.Fields)
+	group.POST("/rules/validate", h.ValidateExpression)
+	group.POST("/profiles/:profileId/rules", h.Create)
+	group.PUT("/profiles/:profileId/rules/:ruleId", h.Update)
+	return router
+}
+
+func ruleRequest(router *gin.Engine, method, path, body string) *httptest.ResponseRecorder {
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(method, "/security"+path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(response, request)
+	return response
+}
+
+func TestPolicyRuleNamesDocumentFieldsByJSONName(t *testing.T) {
+	router := ruleRouter(t)
 	post := func(path, body string) *httptest.ResponseRecorder {
-		response := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-		request.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(response, request)
-		return response
+		return ruleRequest(router, http.MethodPost, path, body)
 	}
 	validate := func(entity, expression string) (bool, string) {
 		t.Helper()
@@ -62,12 +102,16 @@ func TestPolicyRuleNamesDocumentFieldsByJSONName(t *testing.T) {
 		valid, message := validate("currency", expression)
 		require.True(t, valid, "%s: %s", expression, message)
 	}
-	valid, message := validate("probe_debts", "doc.counterparty_id != '' && doc.record_type == 'expense'")
-	require.True(t, valid, message)
-	valid, _ = validate("probe_debts", "doc.counterpartyId != ''")
-	require.False(t, valid, "a register's field is named by its column")
-
-	valid, _ = validate("*", "doc.isoCode == 'USD'")
+	for _, name := range []string{"organizationId", "recordType", "recorderType"} {
+		valid, message := validate("probe_debts", "doc."+name+" != ''")
+		require.True(t, valid, message)
+	}
+	for _, name := range []string{"organization_id", "record_type", "recorder"} {
+		valid, message := validate("probe_debts", "doc."+name+" != ''")
+		require.False(t, valid, name)
+		require.Contains(t, message, name)
+	}
+	valid, _ := validate("*", "doc.isoCode == 'USD'")
 	require.True(t, valid, "a rule on every entity may name any entity's field")
 
 	for _, expression := range []string{"doc.iso_code == 'USD'", "doc.decimal_places > 2", "doc.missing == 1"} {
@@ -83,20 +127,68 @@ func TestPolicyRuleNamesDocumentFieldsByJSONName(t *testing.T) {
 	require.False(t, valid, "no entity has a field named iso_code")
 	valid, _ = validate("Currency", "doc.isoCode == 'USD'")
 	require.False(t, valid, "rules apply to the exact entity key")
-	valid, message = validate("", "doc.iso_code == 'USD'")
+	valid, message := validate("", "doc.iso_code == 'USD'")
 	require.True(t, valid, "without an entity only the syntax is checked: %s", message)
 
-	rule := func(expression string) string {
-		return `{"name":"r","entityName":"currency","actions":["read"],"effect":"deny","expression":` + quote(expression) + `}`
+	rule := func(key, expression string) string {
+		return `{"name":"r","entityName":"` + key + `","actions":["read"],"effect":"deny","expression":` + quote(expression) + `}`
 	}
-	refused := post("/profiles/"+id.New().String()+"/rules", rule("doc.iso_code == 'USD'"))
+	refused := post("/profiles/"+id.New().String()+"/rules", rule("currency", "doc.iso_code == 'USD'"))
 	require.Equal(t, http.StatusBadRequest, refused.Code, refused.Body.String())
 	require.Contains(t, refused.Body.String(), "iso_code")
+	path := "/profiles/" + id.New().String() + "/rules"
+	registerRule := func(name string) string {
+		return rule("probe_debts", "doc."+name+" != ''")
+	}
+	bad := post(path, registerRule("organization_id"))
+	require.Equal(t, 400, bad.Code)
+	require.Contains(t, bad.Body.String(), "organization_id")
+	created := post(path, registerRule("organizationId"))
+	require.Equal(t, 201, created.Code, created.Body.String())
+	updated := ruleRequest(router, http.MethodPut, path+"/"+id.New().String(), `{"expression":"doc.record_type == 'expense'"}`)
+	require.Equal(t, 400, updated.Code)
+	require.Contains(t, updated.Body.String(), "record_type")
 }
 
-type probeMovement struct {
-	RecordType     string `db:"record_type" json:"recordType"`
-	CounterpartyID string `db:"counterparty_id" json:"counterpartyId"`
+func TestPolicyRuleFieldsEndpoint(t *testing.T) {
+	router := ruleRouter(t)
+	get := func(key string, model any) dto.PolicyRuleFieldsResponse {
+		t.Helper()
+		rec := ruleRequest(router, http.MethodGet, "/rules/fields/"+key, "")
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		var got dto.PolicyRuleFieldsResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		names := security.DocFields(model)
+		require.Len(t, got.Fields, len(names))
+		require.Len(t, got.Sample, len(names))
+		for _, field := range got.Fields {
+			require.True(t, names[field.Name], field.Name)
+			delete(names, field.Name)
+			require.Contains(t, got.Sample, field.Name)
+			res := ruleRequest(router, http.MethodPost, "/rules/validate", `{"entityName":"`+key+`","expression":"has(doc.`+field.Name+`)"}`)
+			require.Equal(t, 200, res.Code)
+			var validation dto.ValidateExpressionResponse
+			require.NoError(t, json.Unmarshal(res.Body.Bytes(), &validation))
+			require.True(t, validation.Valid, validation.Error)
+		}
+		return got
+	}
+	got := get("probe_debts", probeMovement{})
+	require.Equal(t, []dto.PolicyRuleField{
+		{Name: "lineId", Type: "string"}, {Name: "recorderId", Type: "string"}, {Name: "recorderType", Type: "string"},
+		{Name: "recorderVersion", Type: "int"}, {Name: "period", Type: "timestamp", Label: "Период"},
+		{Name: "recordType", Type: "string", Label: "Вид движения"}, {Name: "createdAt", Type: "timestamp"},
+		{Name: "organizationId", Type: "string", Label: "Организация"}, {Name: "units", Type: "string", Label: "Количество"},
+	}, got.Fields)
+	require.Equal(t, "", got.Sample["organizationId"])
+	require.Equal(t, "0.0000", got.Sample["units"])
+	catalog := get("currency", currency.Currency{})
+	require.Contains(t, catalog.Sample, "isoCode")
+	require.NotContains(t, catalog.Sample, "iso_code")
+	require.NotContains(t, catalog.Sample, "computed")
+	for _, key := range []string{"*", "missing"} {
+		require.Equal(t, 400, ruleRequest(router, http.MethodGet, "/rules/fields/"+key, "").Code)
+	}
 }
 
 func quote(s string) string {

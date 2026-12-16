@@ -28,16 +28,16 @@ type bindCurrency struct {
 
 type bindMovement struct {
 	entity.MovementBase
-	CounterpartyID id.ID            `db:"counterparty_id" meta:"label:Контрагент,ref:counterparty" register:"dimension"`
-	Basis          entity.TypedRef  `db:"basis" meta:"label:Основание,refs:invoice" register:"dimension"`
-	CurrencyID     id.ID            `db:"currency_id" meta:"label:Валюта,ref:currency" register:"dimension"`
-	Amount         types.MinorUnits `db:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
+	CounterpartyID id.ID            `db:"counterparty_id" json:"counterpartyId" meta:"label:Контрагент,ref:counterparty" register:"dimension"`
+	Basis          entity.TypedRef  `db:"basis" json:"basis" meta:"label:Основание,refs:invoice" register:"dimension"`
+	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
+	Amount         types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
 }
 
 type bindLotMovement struct {
 	entity.MovementBase
-	Lot      string         `db:"lot" register:"dimension"`
-	Quantity types.Quantity `db:"quantity" register:"resource"`
+	Lot      string         `db:"lot" json:"lot" register:"dimension"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" register:"resource"`
 }
 
 func registerFixture(t *testing.T) (*metadata.Registry, *accumulation.Register[bindMovement]) {

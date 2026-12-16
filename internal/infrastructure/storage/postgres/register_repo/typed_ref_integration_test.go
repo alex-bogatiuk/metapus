@@ -23,9 +23,9 @@ import (
 
 type pairMovement struct {
 	entity.MovementBase
-	Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:a|b"`
-	Units  types.Quantity  `db:"units" register:"resource"`
-	Weight types.Quantity  `db:"weight" register:"resource"`
+	Target entity.TypedRef `db:"target" json:"target" register:"dimension" meta:"refs:a|b"`
+	Units  types.Quantity  `db:"units" json:"units" register:"resource"`
+	Weight types.Quantity  `db:"weight" json:"weight" register:"resource"`
 }
 
 func TestTypedRefDimension(t *testing.T) {

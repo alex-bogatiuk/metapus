@@ -96,7 +96,7 @@ func (s *Service) providerMovements(ctx context.Context, provider entity.Movemen
 		if !scope.CanAccessRecord(key, dimensions) {
 			return false
 		}
-		return len(rules) == 0 || (s.policies != nil && s.policies.Evaluate(ctx, rules, "read", security.ByColumn{Entity: movement}) == nil)
+		return len(rules) == 0 || (s.policies != nil && s.policies.Evaluate(ctx, rules, "read", movement) == nil)
 	})
 }
 

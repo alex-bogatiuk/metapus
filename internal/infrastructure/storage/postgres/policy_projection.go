@@ -2,11 +2,11 @@ package postgres
 
 import (
 	"fmt"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"reflect"
 	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 )
 
 func (a *authorizedReadAdapter) PolicyProjection(key, alias string) (map[string]readpolicy.SQLPolicyField, error) {
@@ -62,11 +62,7 @@ func (a *authorizedReadAdapter) PolicyProjection(key, alias string) (map[string]
 					continue
 				}
 			}
-			// A field has the one name /meta gives it (security.DocFields):
-			// a register's column, any other entity's JSON name.
-			if def.Register != nil {
-				fields[column] = field
-			} else if name := strings.Split(f.Tag.Get("json"), ",")[0]; name != "" && name != "-" {
+			if name := strings.Split(f.Tag.Get("json"), ",")[0]; name != "" && name != "-" {
 				fields[name] = field
 			}
 		}

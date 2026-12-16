@@ -150,3 +150,18 @@ type TestExpressionResponse struct {
 	Error   string `json:"error,omitempty"`
 	Elapsed string `json:"elapsed"` // human-readable duration
 }
+
+// PolicyRuleField is a field a rule may name after doc.: its JSON name, the
+// CEL type of its value and its label in /meta, if it has one there.
+type PolicyRuleField struct {
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	Label string `json:"label"`
+}
+
+// PolicyRuleFieldsResponse is the vocabulary of rules on an entity — the
+// fields saving a rule accepts — and a sample doc with exactly those keys.
+type PolicyRuleFieldsResponse struct {
+	Fields []PolicyRuleField `json:"fields"`
+	Sample map[string]any    `json:"sample"`
+}

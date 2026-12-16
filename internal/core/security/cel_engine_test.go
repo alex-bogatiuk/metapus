@@ -2,8 +2,13 @@ package security
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 )
 
 // --- helpers ---
@@ -263,20 +268,26 @@ func TestPolicyEngine_Evaluate_ColumnNameIsNotADocField(t *testing.T) {
 	}
 }
 
-func TestPolicyEngine_RegisterDocNamesColumns(t *testing.T) {
+func TestPolicyEngine_RegisterMovementDocNamesJSON(t *testing.T) {
 	engine := newTestEngine(t)
-	movement := ByColumn{Entity: &celTestEntityDualKeys{TotalAmount: 1000}}
-	if doc := entityToCELMap(movement); len(doc) != 2 || doc["total_amount"] != int64(1000) {
-		t.Fatalf("a register's doc must hold columns only, got %v", doc)
+	t.Cleanup(engine.Stop)
+	type movement struct {
+		entity.MovementBase
+		OrganizationID string `db:"organization_id" json:"organizationId"`
 	}
-	if fields := DocFields(ByColumn{Entity: celTestEntityDualKeys{}}); len(fields) != 2 || !fields["total_amount"] || !fields["doc_status"] {
-		t.Fatalf("DocFields(ByColumn) = %v", fields)
-	}
-	if err := engine.Evaluate(context.Background(), []PolicyRule{makeRule("r1", "doc.total_amount > 500", "deny", 10)}, "create", movement); err == nil {
-		t.Fatal("expected deny by the column name")
-	}
-	if err := engine.Evaluate(context.Background(), []PolicyRule{makeRule("r2", "doc.totalAmount > 500", "allow", 10)}, "create", movement); err == nil {
-		t.Fatal("a register's doc has no JSON names: the rule must not evaluate")
+	require.Equal(t, map[string]bool{"lineId": true, "recorderId": true, "recorderType": true, "recorderVersion": true, "period": true, "recordType": true, "createdAt": true, "organizationId": true}, DocFields(movement{}))
+	tests := []struct {
+		give entity.RecordType
+		want bool
+	}{{entity.RecordTypeExpense, true}, {entity.RecordTypeReceipt, false}}
+	for _, tt := range tests {
+		m := movement{MovementBase: entity.MovementBase{RecordType: tt.give}, OrganizationID: "A"}
+		activation := map[string]any{"doc": entityToCELMap(&m)}
+		got, err := engine.EvalExpression("doc.recordType == 'expense'", activation)
+		require.NoError(t, err)
+		require.Equal(t, tt.want, got)
+		_, err = engine.EvalExpression("doc.record_type == 'expense'", activation)
+		require.ErrorContains(t, err, "record_type")
 	}
 }
 
@@ -295,5 +306,33 @@ func TestPolicyEngine_CheckDocFields(t *testing.T) {
 		if err := engine.CheckDocFields(expression, fields); err == nil {
 			t.Errorf("%s: must be refused", expression)
 		}
+	}
+}
+
+func TestDocSampleUsesZeroModel(t *testing.T) {
+	type model struct {
+		Active bool     `json:"active"`
+		Rate   *float64 `json:"rate,omitempty"`
+		Tags   []string `json:"tags"`
+	}
+	rate := 2.5
+	given := &model{Active: true, Rate: &rate, Tags: []string{"private"}}
+	got := map[string]string{}
+	for name, typ := range DocFieldTypes(given) {
+		got[name] = typ
+	}
+	require.Equal(t, map[string]string{"active": "bool", "rate": "double", "tags": "list"}, got)
+	require.Equal(t, map[string]any{"active": false, "rate": nil, "tags": []any{}}, DocSample(given))
+
+	for _, none := range []any{nil, "not a struct", (*model)(nil)} {
+		if none != nil && reflect.TypeOf(none).Kind() == reflect.Pointer {
+			require.Len(t, DocFields(none), 3, "a nil pointer still has its model's fields")
+			continue
+		}
+		require.Empty(t, DocFields(none))
+		require.Empty(t, DocSample(none))
+	}
+	for range DocFieldTypes(given) {
+		break // stopping early ends the sequence
 	}
 }

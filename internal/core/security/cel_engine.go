@@ -3,6 +3,7 @@ package security
 import (
 	"context"
 	"fmt"
+	"iter"
 	"reflect"
 	"sort"
 	"sync"
@@ -355,12 +356,7 @@ func filterAndSort(rules []PolicyRule, action string) []PolicyRule {
 	return applicable
 }
 
-// entityToCELMap converts an entity struct to the doc map of CEL rules. A
-// field has one name there, the one /meta gives it: its JSON name
-// (doc.totalAmount, never doc.total_amount), or, for an entity wrapped in
-// ByColumn, its DB column. DocFields lists the names for checking a rule
-// when it is saved.
-// Reuses the globalFieldCache from field_masker.go.
+// entityToCELMap names every doc field by its JSON name.
 func entityToCELMap(entity any) map[string]any {
 	if entity == nil {
 		return map[string]any{}
@@ -371,22 +367,9 @@ func entityToCELMap(entity any) map[string]any {
 	return result
 }
 
-// ByColumn names the fields of Entity in a CEL doc by DB column: an
-// accumulation register's fields are named so everywhere (/meta, reports).
-type ByColumn struct{ Entity any }
-
-// docNaming unwraps ByColumn and returns how the doc names a field.
-func docNaming(entity any) (any, func(fieldMeta) string) {
-	if byColumn, ok := entity.(ByColumn); ok {
-		return byColumn.Entity, func(fm fieldMeta) string { return fm.DBName }
-	}
-	return entity, func(fm fieldMeta) string { return fm.JSONName }
-}
-
 // entityToCELMapReuse populates an existing map, clearing it first, to avoid map allocations.
 func entityToCELMapReuse(entity any, result map[string]any) {
 	clear(result)
-	entity, name := docNaming(entity)
 	if entity == nil {
 		return
 	}
@@ -398,31 +381,78 @@ func entityToCELMapReuse(entity any, result map[string]any) {
 		return
 	}
 	for _, fm := range globalFieldCache.getFields(v.Type()) {
-		if key := name(fm); key != "" {
+		if key := fm.JSONName; key != "" {
 			result[key] = toCELValue(v.FieldByIndex(fm.Index))
 		}
 	}
 }
 
-// DocFields lists the names a CEL rule may use after doc. for an entity of
-// sample's type (wrapped in ByColumn for a register): the names
-// entityToCELMap gives its fields.
-func DocFields(sample any) map[string]bool {
+// DocFields lists the JSON names a rule may use after doc.
+func DocFields(model any) map[string]bool {
 	fields := map[string]bool{}
-	sample, name := docNaming(sample)
-	t := reflect.TypeOf(sample)
+	for name := range DocFieldTypes(model) {
+		fields[name] = true
+	}
+	return fields
+}
+
+// DocFieldTypes yields the fields of doc in model order.
+func DocFieldTypes(model any) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		t := docType(model)
+		if t == nil {
+			return
+		}
+		for _, fm := range globalFieldCache.getFields(t) {
+			if fm.JSONName != "" && !yield(fm.JSONName, docFieldType(t.FieldByIndex(fm.Index).Type)) {
+				return
+			}
+		}
+	}
+}
+
+func docType(model any) reflect.Type {
+	t := reflect.TypeOf(model)
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t == nil || t.Kind() != reflect.Struct {
-		return fields
+		return nil
 	}
-	for _, fm := range globalFieldCache.getFields(t) {
-		if key := name(fm); key != "" {
-			fields[key] = true
-		}
+	return t
+}
+
+// DocSample builds a sandbox document without copying any actual model data.
+func DocSample(model any) map[string]any {
+	if t := docType(model); t != nil {
+		return entityToCELMap(reflect.New(t).Interface())
 	}
-	return fields
+	return entityToCELMap(nil)
+}
+
+func docFieldType(t reflect.Type) string {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == reflect.TypeFor[time.Time]() {
+		return "timestamp"
+	}
+	if t.Implements(reflect.TypeFor[fmt.Stringer]()) {
+		return "string"
+	}
+	switch t.Kind() {
+	case reflect.Bool:
+		return "bool"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "int"
+	case reflect.Float32, reflect.Float64:
+		return "double"
+	case reflect.Slice:
+		return "list"
+	default:
+		return "string"
+	}
 }
 
 // toCELValue converts a reflect.Value to a CEL-friendly Go value.

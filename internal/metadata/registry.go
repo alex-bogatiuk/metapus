@@ -438,60 +438,6 @@ func (d *EntityDef) SetRefEndpoints(endpoints map[string]string) {
 	d.RefEndpoints = endpoints
 }
 
-// GenerateMock builds a sample JSON-compatible map with realistic placeholder values
-// for each field based on its FieldType. Used by the CEL sandbox to auto-populate
-// sample documents so users don't have to write JSON manually.
-func (d *EntityDef) GenerateMock() map[string]any {
-	mock := make(map[string]any)
-	for _, f := range d.Fields {
-		mock[f.Name] = mockValue(f)
-	}
-	for _, tp := range d.TableParts {
-		row := make(map[string]any)
-		for _, col := range tp.Columns {
-			row[col.Name] = mockValue(col)
-		}
-		mock[tp.Name] = []any{row}
-	}
-	return mock
-}
-
-func mockValue(f FieldDef) any {
-	switch f.Type {
-	case TypeString:
-		if f.Name == "code" || f.Name == "number" {
-			return "DOC-001"
-		}
-		if f.Name == "name" {
-			return "Example"
-		}
-		if f.Name == "status" {
-			return "draft"
-		}
-		return "example"
-	case TypeInteger:
-		return 1
-	case TypeNumber:
-		return 100.50
-	case TypeMoney:
-		return 5000000
-	case TypeBoolean:
-		if f.Name == "posted" || f.Name == "deletionMark" {
-			return false
-		}
-		if f.Name == "isActive" {
-			return true
-		}
-		return false
-	case TypeDate:
-		return "2025-01-15T10:00:00Z"
-	case TypeReference:
-		return "00000000-0000-0000-0000-000000000001"
-	default:
-		return nil
-	}
-}
-
 func policyKey(f FieldDef) string {
 	switch {
 	case f.DBColumn != "":

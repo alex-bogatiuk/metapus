@@ -30,8 +30,8 @@ func (targetPair) EntityDefinition() entity.Definition {
 func TestTypedRefDeclaration(t *testing.T) {
 	type badMovement struct {
 		entity.MovementBase
-		Category string          `db:"category" register:"dimension"`
-		Target   entity.TypedRef `db:"target" register:"resource" meta:"refs:pair_target"`
+		Category string          `db:"category" json:"category" register:"dimension"`
+		Target   entity.TypedRef `db:"target" json:"target" register:"resource" meta:"refs:pair_target"`
 	}
 	type badRecord struct {
 		information.RecordBase

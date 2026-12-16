@@ -23,8 +23,8 @@ func (*typedRecorder) GetDocumentType() string { return "owner" }
 
 type typedEntry struct {
 	entity.MovementBase
-	Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:owner|other"`
-	Units  types.Quantity  `db:"units" register:"resource"`
+	Target entity.TypedRef `db:"target" json:"target" register:"dimension" meta:"refs:owner|other"`
+	Units  types.Quantity  `db:"units" json:"units" register:"resource"`
 }
 type typedStore struct {
 	Store

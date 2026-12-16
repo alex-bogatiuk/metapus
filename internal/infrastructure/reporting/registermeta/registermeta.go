@@ -18,7 +18,7 @@ import (
 func ReadPermission(key string) string { return "register:" + key + ":read" }
 
 // Describe describes the register s for reads. Its fields
-// are named by column, as its field policies are; recorder is one logical
+// use JSON names and column-based policies; recorder is one logical
 // composite reference over documents.
 func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
 	meta := &metadata.RegisterMeta{
@@ -42,11 +42,11 @@ func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
 		metadata.FieldDef{Name: "recorder", DBColumn: "recorder", Label: "Регистратор", Type: metadata.TypeTypedRef, AllowedRefTypes: slices.Clone(documents)},
 	)
 	if meta.Balances {
-		def.Fields = append(def.Fields, metadata.FieldDef{Name: "record_type", DBColumn: "record_type", Label: "Вид движения", Type: metadata.TypeEnum, EnumValues: RecordTypeValues()})
+		def.Fields = append(def.Fields, metadata.FieldDef{Name: "recordType", DBColumn: "record_type", Label: "Вид движения", Type: metadata.TypeEnum, EnumValues: RecordTypeValues()})
 	}
 	for _, f := range s.Dimensions {
 		field := metadata.RegisterField{Column: f.Column, Label: f.Label, Ref: f.Ref, Currency: f.Currency}
-		fd := metadata.FieldDef{Name: f.Column, DBColumn: f.Column, Label: f.Label}
+		fd := metadata.FieldDef{Name: f.JSON, DBColumn: f.Column, Label: f.Label}
 		switch f.Type {
 		case accumulation.FieldRef:
 			field.Type = metadata.RegisterRef
@@ -64,7 +64,7 @@ func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
 	}
 	for _, f := range s.Resources {
 		field := metadata.RegisterField{Column: f.Column, Label: f.Label, Currency: f.Currency}
-		fd := metadata.FieldDef{Name: f.Column, DBColumn: f.Column, Label: f.Label}
+		fd := metadata.FieldDef{Name: f.JSON, DBColumn: f.Column, Label: f.Label}
 		if f.Type == accumulation.FieldAmount {
 			field.Type = metadata.RegisterAmount
 			fd.Type = metadata.TypeMoney

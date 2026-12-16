@@ -51,6 +51,8 @@ export const securityApi = {
             checkedJSON(`/security/profiles/${profileId}/audit${limit ? `?limit=${limit}` : ""}`, wireSchemas.SecurityAuditListResponseSchema),
     },
     rules: {
+        fields: (entity: string) =>
+            checkedJSON(`/security/rules/fields/${encodeURIComponent(entity)}`, wireSchemas.PolicyRuleFieldsResponseSchema),
         list: (profileId: string) =>
             checkedJSON(`/security/profiles/${profileId}/rules`, z.array(policyRuleSchema)),
         create: async (profileId: string, data: import("@/types/security").CreatePolicyRuleRequest) =>

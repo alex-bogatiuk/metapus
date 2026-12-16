@@ -10,9 +10,9 @@
 //
 //	type Movement struct {
 //		entity.MovementBase
-//		WarehouseID id.ID          `db:"warehouse_id" meta:"label:Склад,ref:warehouse" register:"dimension"`
-//		ItemID      id.ID          `db:"item_id" meta:"label:Номенклатура,ref:item" register:"dimension"`
-//		Quantity    types.Quantity `db:"quantity" meta:"label:Количество" register:"resource"`
+//		WarehouseID id.ID          `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
+//		ItemID      id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+//		Quantity    types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
 //	}
 //
 //	var Register = accumulation.New[Movement](accumulation.Definition{
@@ -106,6 +106,8 @@ func (t FieldType) SQLType() string {
 type Field struct {
 	// Column is the field's column, from its db tag.
 	Column string
+	// JSON is the field name in metadata and CEL.
+	JSON string
 	// Label is the field's name for people, from meta:"label:…".
 	Label string
 	// Type is how the field is stored and shown.
@@ -257,7 +259,12 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 		return nil, describe(def, problems)
 	}
 	embedsBase := false
-	seen := map[string]bool{}
+	seen := map[string]bool{"recorder": true}
+	names := map[string]bool{"recorder": true}
+	for field := range baseType.Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		names[name] = true
+	}
 	for _, c := range headerColumns {
 		seen[c] = true
 	}
@@ -279,6 +286,20 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			add("field %s is not exported", field.Name)
 			continue
 		}
+		tag, present := field.Tag.Lookup("json")
+		name, _, _ := strings.Cut(tag, ",")
+		switch {
+		case !present:
+			add("field %s has no json tag", field.Name)
+		case name == "-":
+			add("field %s is excluded from JSON", field.Name)
+		case name == "":
+			add("field %s has an empty JSON name", field.Name)
+		case names[name]:
+			add("JSON name %q of field %s is taken", name, field.Name)
+		default:
+			names[name] = true
+		}
 		if !columnPattern.MatchString(column) {
 			add("field %s has no db column", field.Name)
 			continue
@@ -288,7 +309,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			continue
 		}
 		seen[column] = true
-		f := Field{Column: column, Label: metaValue(field, "label"), Ref: metaValue(field, "ref"), index: field.Index}
+		f := Field{Column: column, JSON: name, Label: metaValue(field, "label"), Ref: metaValue(field, "ref"), index: field.Index}
 		if f.Label == "" {
 			f.Label = field.Name
 		}

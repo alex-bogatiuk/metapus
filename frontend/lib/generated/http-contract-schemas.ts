@@ -887,8 +887,6 @@ export const EntityMetadataResponseSchema: z.ZodType<Wire.EntityMetadataResponse
   "previewFields": z.array(MetadataPreviewFieldDefSchema).optional(),
 }))
 
-export const EntityMockResponseSchema: z.ZodType<Wire.EntityMockResponse> = z.lazy(() => z.record(z.string(), jsonValueSchema))
-
 export const EntityMovementColumnDefSchema: z.ZodType<Wire.EntityMovementColumnDef> = z.lazy(() => z.object({
   "allowedRefTypes": z.array(z.string()).optional(),
   "currencyRef": z.string().optional(),
@@ -1675,6 +1673,17 @@ export const PermissionResponseSchema: z.ZodType<Wire.PermissionResponse> = z.la
 
 export const PlanMarkedRequestSchema: z.ZodType<Wire.PlanMarkedRequest> = z.lazy(() => z.strictObject({
   "items": z.array(DomainMarkedObjectRefInputSchema).optional(),
+}))
+
+export const PolicyRuleFieldSchema: z.ZodType<Wire.PolicyRuleField> = z.lazy(() => z.object({
+  "name": z.string(),
+  "type": z.string(),
+  "label": z.string(),
+}))
+
+export const PolicyRuleFieldsResponseSchema: z.ZodType<Wire.PolicyRuleFieldsResponse> = z.lazy(() => z.object({
+  "fields": z.array(PolicyRuleFieldSchema),
+  "sample": z.record(z.string(), jsonValueSchema),
 }))
 
 export const PolicyRuleListResponseSchema: z.ZodType<Wire.PolicyRuleListResponse> = z.lazy(() => z.array(PolicyRuleResponseSchema))

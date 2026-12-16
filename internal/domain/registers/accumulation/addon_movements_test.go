@@ -19,8 +19,8 @@ import (
 
 type addOnMovement struct {
 	entity.MovementBase
-	Code     string         `db:"code" register:"dimension"`
-	Quantity types.Quantity `db:"quantity" register:"resource"`
+	Code     string         `db:"code" json:"code" register:"dimension"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" register:"resource"`
 }
 
 type addOnPostingDocument struct {

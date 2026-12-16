@@ -71,17 +71,17 @@ func (*pairDoc) GetDocumentType() string { return "PairDoc" }
 
 type pairEntry struct {
 	entity.MovementBase
-	Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:pair_cat|pair_doc"`
-	Units  types.Quantity  `db:"units" register:"resource"`
+	Target entity.TypedRef `db:"target" json:"target" register:"dimension" meta:"refs:pair_cat|pair_doc"`
+	Units  types.Quantity  `db:"units" json:"units" register:"resource"`
 }
 
 // scopedEntry is a register row restricted by organization (RLS) and holding a
 // text dimension the read rules test.
 type scopedEntry struct {
 	entity.MovementBase
-	OrgID id.ID          `db:"org_id" meta:"ref:pair_cat" register:"dimension"`
-	Note  string         `db:"note" register:"dimension"`
-	Units types.Quantity `db:"units" register:"resource"`
+	OrgID id.ID          `db:"org_id" json:"organizationId" meta:"ref:pair_cat" register:"dimension"`
+	Note  string         `db:"note" json:"note" register:"dimension"`
+	Units types.Quantity `db:"units" json:"units" register:"resource"`
 }
 
 func (d *pairDoc) RegisterMovements(_ context.Context, out *accumulation.Movements) error {

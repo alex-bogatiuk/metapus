@@ -47,6 +47,7 @@ func securityRoutes() []RouteContract {
 	add("POST", "/security/profiles/:id/rules", "CreatePolicyRuleRequest", "PolicyRuleResponse")
 	add("PUT", "/security/profiles/:id/rules/:ruleId", "UpdatePolicyRuleRequest", "PolicyRuleResponse")
 	add("DELETE", "/security/profiles/:id/rules/:ruleId", "", "SuccessResponse")
+	add("GET", "/security/rules/fields/:entity", "", "PolicyRuleFieldsResponse")
 	add("POST", "/security/rules/validate", "ValidateExpressionRequest", "ValidateExpressionResponse")
 	add("POST", "/security/rules/test", "TestExpressionRequest", "TestExpressionResponse")
 	add("GET", "/search", "", "SearchResponse")

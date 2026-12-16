@@ -17,11 +17,11 @@ import (
 
 type stockMovement struct {
 	entity.MovementBase
-	WarehouseID id.ID            `db:"warehouse_id" meta:"label:Склад,ref:warehouse" register:"dimension"`
-	Lot         string           `db:"lot" register:"dimension"`
-	Quantity    types.Quantity   `db:"quantity" meta:"label:Количество" register:"resource"`
-	Cost        types.MinorUnits `db:"cost" meta:"label:Себестоимость" register:"resource,currency=currency_id"`
-	CurrencyID  id.ID            `db:"currency_id" meta:"ref:currency" register:"dimension"`
+	WarehouseID id.ID            `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
+	Lot         string           `db:"lot" json:"lot" register:"dimension"`
+	Quantity    types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+	Cost        types.MinorUnits `db:"cost" json:"cost" meta:"label:Себестоимость" register:"resource,currency=currency_id"`
+	CurrencyID  id.ID            `db:"currency_id" json:"currencyId" meta:"ref:currency" register:"dimension"`
 }
 
 var stockDefinition = accumulation.Definition{Key: "stock", Label: "Запасы", Table: "reg_stock", Kind: accumulation.Balances}
@@ -51,11 +51,11 @@ func TestSchemaFollowsTheMovementType(t *testing.T) {
 }
 
 type wrongMovement struct {
-	Warehouse id.ID            `db:"warehouse" register:"dimension"`
-	Price     float64          `db:"price" register:"resource"`
-	Amount    types.MinorUnits `db:"amount" register:"resource"`
-	Note      string           `db:"note"`
-	Period    string           `db:"period" register:"dimension"`
+	Warehouse id.ID            `db:"warehouse" json:"warehouse" register:"dimension"`
+	Price     float64          `db:"price" json:"price" register:"resource"`
+	Amount    types.MinorUnits `db:"amount" json:"amount" register:"resource"`
+	Note      string           `db:"note" json:"note"`
+	Period    string           `db:"period" json:"movementPeriod" register:"dimension"`
 }
 
 func TestSchemaNamesEveryMistake(t *testing.T) {
@@ -154,4 +154,41 @@ func TestOnlyBalancesAreKeptNonNegative(t *testing.T) {
 	def.Kind, def.NonNegative = accumulation.Turnovers, true
 	_, err := accumulation.NewSchema(def, reflect.TypeFor[stockMovement]())
 	require.ErrorContains(t, err, "a turnovers register has no balances to keep non-negative")
+}
+
+func TestSchemaFieldJSONNames(t *testing.T) {
+	type movement struct {
+		entity.MovementBase
+		Lot   string          `db:"lot" json:"x,omitempty" register:"dimension"`
+		Basis entity.TypedRef `db:"basis" json:"sourceDoc" meta:"refs:invoice" register:"dimension"`
+		Units types.Quantity  `db:"units" json:"unitCount" register:"resource"`
+	}
+	model := reflect.TypeFor[movement]()
+	schema, err := accumulation.NewSchema(stockDefinition, model)
+	require.NoError(t, err)
+	require.Equal(t, "x", schema.Dimensions[0].JSON)
+	require.Equal(t, "sourceDoc", schema.Dimensions[1].JSON)
+	require.Equal(t, "unitCount", schema.Resources[0].JSON)
+	tests := []struct {
+		name       string
+		index      int
+		give, want string
+	}{
+		{"missing", 1, `db:"lot" register:"dimension"`, "field Lot has no json tag"},
+		{"excluded", 3, `db:"units" json:"-" register:"resource"`, "field Units is excluded"},
+		{"empty", 1, `db:"lot" json:",omitempty" register:"dimension"`, "field Lot has an empty JSON name"},
+		{"duplicate", 3, `db:"units" json:"x" register:"resource"`, `JSON name "x" of field Units is taken`},
+		{"recordType", 1, `db:"lot" json:"recordType" register:"dimension"`, `JSON name "recordType" of field Lot is taken`},
+		{"recorderId", 1, `db:"lot" json:"recorderId" register:"dimension"`, `JSON name "recorderId" of field Lot is taken`},
+		{"recorder", 1, `db:"lot" json:"recorder" register:"dimension"`, `JSON name "recorder" of field Lot is taken`},
+		{"column", 1, `db:"recorder" json:"x" register:"dimension"`, "column recorder of field Lot is taken"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fields := []reflect.StructField{model.Field(0), model.Field(1), model.Field(2), model.Field(3)}
+			fields[tt.index].Tag = reflect.StructTag(tt.give)
+			_, err := accumulation.NewSchema(stockDefinition, reflect.StructOf(fields))
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
 }

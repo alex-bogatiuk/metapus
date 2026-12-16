@@ -56,6 +56,7 @@ func TestFieldPolicyFromEditorHidesMultiWordFields(t *testing.T) {
 	probe := metadata.Inspect(flsProbe{}, "FlsProbe", metadata.TypeDocument)
 	probe.Key = "fls_probe"
 	reg.Register(probe)
+	reg.Register(probeRegister())
 
 	engine, err := security.NewPolicyEngine()
 	require.NoError(t, err)
@@ -135,6 +136,11 @@ func TestFieldPolicyFromEditorHidesMultiWordFields(t *testing.T) {
 	require.Len(t, metaEntity.TableParts, 1)
 	part := metaEntity.TableParts[0].Name
 	priceKey := editorKey(metaEntity.TableParts[0].Columns, "unitPrice")
+	loaded = request(base, http.MethodGet, "/meta/probe_debts", "")
+	require.Equal(t, http.StatusOK, loaded.Code)
+	require.NoError(t, json.Unmarshal(loaded.Body.Bytes(), &metaEntity))
+	orgKey := editorKey(metaEntity.Fields, "organizationId")
+	require.Equal(t, "organization_id", orgKey)
 
 	save := func(code, body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -144,6 +150,7 @@ func TestFieldPolicyFromEditorHidesMultiWordFields(t *testing.T) {
 
 	t.Run("editor policy hides the fields", func(t *testing.T) {
 		created := save("FLS_EDITOR", `[
+			{"entityName":"probe_debts","action":"read","allowedFields":["*","-`+orgKey+`"]},
 			{"entityName":"currency","action":"read","allowedFields":["*","-`+isoKey+`"]},
 			{"entityName":"fls_probe","action":"read","allowedFields":["*"],"tableParts":{"`+part+`":["*","-`+priceKey+`"]}}]`)
 		require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
@@ -171,6 +178,11 @@ func TestFieldPolicyFromEditorHidesMultiWordFields(t *testing.T) {
 		err = reads.RequireFields(ctx, "currency", "iso_code")
 		require.Equal(t, http.StatusForbidden, apperror.GetHTTPStatus(err), "a report needing iso_code runs for a profile hiding it")
 
+		registerPolicy := security.GetFieldPolicy(ctx, "probe_debts", "read")
+		require.NotNil(t, registerPolicy)
+		require.False(t, registerPolicy.IsFieldAllowed("organization_id"))
+		require.True(t, registerPolicy.IsFieldAllowed("units"))
+
 		policy := security.GetFieldPolicy(ctx, "fls_probe", "read")
 		require.False(t, policy.IsTablePartFieldAllowed(part, "unit_price"), "table-part column stays readable")
 		doc := flsProbe{Lines: []flsProbeLine{{LineNo: 1, UnitPrice: 4200}}}
@@ -181,6 +193,7 @@ func TestFieldPolicyFromEditorHidesMultiWordFields(t *testing.T) {
 
 	t.Run("fields the server does not check are refused", func(t *testing.T) {
 		for name, body := range map[string]string{
+			"register JSON name":   `[{"entityName":"probe_debts","action":"read","allowedFields":["*","-organizationId"]}]`,
 			"JSON name":            `[{"entityName":"currency","action":"read","allowedFields":["*","-isoCode"]}]`,
 			"JSON name whitelist":  `[{"entityName":"currency","action":"read","allowedFields":["code","isoCode"]}]`,
 			"table-part JSON name": `[{"entityName":"fls_probe","action":"read","allowedFields":["*"],"tableParts":{"lines":["*","-unitPrice"]}}]`,

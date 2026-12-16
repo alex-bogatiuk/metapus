@@ -26,8 +26,8 @@ func (*otherPartOrder) GetDocumentType() string            { return "PartOrder" 
 
 type movementRegistrationRow struct {
 	entity.MovementBase
-	Code string         `db:"code" register:"dimension"`
-	Qty  types.Quantity `db:"qty" register:"resource"`
+	Code string         `db:"code" json:"code" register:"dimension"`
+	Qty  types.Quantity `db:"qty" json:"qty" register:"resource"`
 }
 
 type movementRegistrationRecord struct {

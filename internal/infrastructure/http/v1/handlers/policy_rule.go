@@ -75,7 +75,7 @@ func (h *PolicyRuleHandler) docFields(entityName string) (map[string]bool, error
 	if entityName == "*" {
 		fields := map[string]bool{}
 		for _, def := range h.registry.List() {
-			for name := range docFieldsOf(def) {
+			for name := range security.DocFields(def.ReadModel) {
 				fields[name] = true
 			}
 		}
@@ -85,16 +85,27 @@ func (h *PolicyRuleHandler) docFields(entityName string) (map[string]bool, error
 	if !ok {
 		return nil, apperror.NewValidation("policy rule names an unknown entity").WithDetail("field", "entityName").WithDetail("entity", entityName)
 	}
-	return docFieldsOf(def), nil
+	return security.DocFields(def.ReadModel), nil
 }
 
-// docFieldsOf names fields as /meta does: a register by column, any other
-// entity by JSON name.
-func docFieldsOf(def metadata.EntityDef) map[string]bool {
-	if def.Register != nil {
-		return security.DocFields(security.ByColumn{Entity: def.ReadModel})
+// Fields returns the same doc vocabulary used to validate saved rules.
+func (h *PolicyRuleHandler) Fields(c *gin.Context) {
+	key := c.Param("entity")
+	def, ok := h.registry.ByKey(key)
+	if key == "*" || !ok {
+		h.Error(c, apperror.NewValidation("policy rule fields require a known entity"))
+		return
 	}
-	return security.DocFields(def.ReadModel)
+	labels := make(map[string]string, len(def.Fields))
+	for _, field := range def.Fields {
+		labels[field.Name] = field.Label
+	}
+	sample := security.DocSample(def.ReadModel)
+	fields := make([]dto.PolicyRuleField, 0, len(sample))
+	for name, typ := range security.DocFieldTypes(def.ReadModel) {
+		fields = append(fields, dto.PolicyRuleField{Name: name, Type: typ, Label: labels[name]})
+	}
+	c.JSON(http.StatusOK, dto.PolicyRuleFieldsResponse{Fields: fields, Sample: sample})
 }
 
 // Create creates a new policy rule for a profile.

@@ -40,7 +40,6 @@ func registerMetaRoutes(rg *gin.RouterGroup, reg *metadata.Registry) {
 		meta.GET("", handler.ListEntities)
 		meta.GET("/entities", handler.ListEntitiesSummary)
 		meta.GET("/:name", handler.GetEntity)
-		meta.GET("/:name/mock", handler.GetEntityMock)
 		meta.GET("/:name/filters", handler.GetEntityFilters)
 	}
 }
@@ -93,6 +92,7 @@ func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig, reg *metadata
 			})
 
 			// CEL expression validation and testing (no profile context needed)
+			secGroup.GET("/rules/fields/:entity", policyRuleHandler.Fields)
 			secGroup.POST("/rules/validate", policyRuleHandler.ValidateExpression)
 			secGroup.POST("/rules/test", policyRuleHandler.TestExpression)
 

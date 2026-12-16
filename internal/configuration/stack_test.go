@@ -167,12 +167,12 @@ func TestAnAddOnRunsOnlyOnACompatibleBase(t *testing.T) {
 		addOnAPI    string
 		wantError   string
 	}{
-		{name: "both layers are compatible", baseVersion: "2.0.0", baseAPI: "6.0.0", addOnAPI: "6.0.0"},
-		{name: "base on SDK 5", baseVersion: "2.0.0", baseAPI: "5.11.0", addOnAPI: "6.0.0",
+		{name: "both layers are compatible", baseVersion: "2.0.0", baseAPI: "7.0.0", addOnAPI: "7.0.0"},
+		{name: "base on SDK 5", baseVersion: "2.0.0", baseAPI: "5.11.0", addOnAPI: "7.0.0",
 			wantError: "configuration store: the platform serves API " + sdk.APIVersion + ", the configuration needs 5.11.0"},
-		{name: "add-on on SDK 5", baseVersion: "2.0.0", baseAPI: "6.0.0", addOnAPI: "5.11.0",
+		{name: "add-on on SDK 5", baseVersion: "2.0.0", baseAPI: "7.0.0", addOnAPI: "5.11.0",
 			wantError: "configuration shop: the platform serves API " + sdk.APIVersion + ", the configuration needs 5.11.0"},
-		{name: "add-on for base 2 on base 1", baseVersion: "1.4.0", baseAPI: "6.0.0", addOnAPI: "6.0.0",
+		{name: "add-on for base 2 on base 1", baseVersion: "1.4.0", baseAPI: "7.0.0", addOnAPI: "7.0.0",
 			wantError: "version 1.4.0 cannot run what was built for 2.0.0"},
 	}
 	for _, tt := range tests {

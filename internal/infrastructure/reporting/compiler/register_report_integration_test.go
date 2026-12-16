@@ -261,9 +261,30 @@ func TestRegisterReportFieldPolicyAndCEL(t *testing.T) {
 		return security.WithPolicyRules(r.Context(), []security.PolicyRule{readRule("debts", expression, "deny")})
 	}
 	denyL1 := rule("doc.lot == 'L1'")
-	require.NotContains(t, shown(denyL1), "L1", "a rule on movements limits the balances table too")
+	require.ElementsMatch(t, []string{"L5"}, shown(denyL1), "a rule on movements limits the balances table too")
 	require.NotContains(t, byLot(t, denyL1, r, february("balances_and_turnovers", "quantity_closing")), "L1")
-	expenses := rule("doc.record_type == 'expense'")
+	expenses := rule("doc.recordType == 'expense'")
+	movements := func(ctx context.Context) []map[string]any {
+		t.Helper()
+		result, err := r.Compiler.Execute(ctx, february("movements", "quantity", "record_type"))
+		require.NoError(t, err)
+		return result.Items
+	}
+	require.ElementsMatch(t, []map[string]any{
+		{"lot": "L1", "quantity": "5", "record_type": "receipt"},
+		{"lot": "L1", "quantity": "7", "record_type": "receipt"},
+		{"lot": "L3", "quantity": "10", "record_type": "receipt"},
+	}, movements(expenses))
+	require.ElementsMatch(t, []map[string]any{
+		{"lot": "L2", "quantity": "1.25", "record_type": "expense"},
+		{"lot": "L3", "quantity": "10", "record_type": "receipt"},
+		{"lot": "L3", "quantity": "10", "record_type": "expense"},
+	}, movements(denyL1))
+	_, err = r.Compiler.Execute(rule("doc.record_type == 'expense'"), february("movements", "quantity"))
+	requireCode(t, err, 403)
+	var unsupported *apperror.AppError
+	require.ErrorAs(t, err, &unsupported)
+	require.Equal(t, "REPORT_POLICY_UNSUPPORTED", unsupported.Code)
 	require.Equal(t, "22", byLot(t, expenses, r, february("balances_and_turnovers", "quantity_opening", "quantity_closing"))["L1"]["quantity_closing"])
 
 	_, err = r.Compiler.Execute(rule("doc.quantity > 0"), compiler.QueryRequest{Dataset: "debts-balances", Select: []string{"lot", "quantity"}})

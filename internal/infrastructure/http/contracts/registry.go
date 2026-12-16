@@ -110,6 +110,8 @@ func Registry(bundles ...spec.Bundle) []Contract {
 		Request[dto.MFAVerifyRequest]("MFAVerifyRequest"),
 		Response[dto.PaginationResponse]("PaginationResponse"),
 		Response[dto.PermissionResponse]("PermissionResponse"),
+		Response[dto.PolicyRuleField]("PolicyRuleField"),
+		Response[dto.PolicyRuleFieldsResponse]("PolicyRuleFieldsResponse"),
 		Response[dto.PolicyRuleResponse]("PolicyRuleResponse"),
 		Response[dto.ProfileUserItem]("ProfileUserItem"),
 		Response[dto.RLSDimensionItem]("RLSDimensionItem"),
