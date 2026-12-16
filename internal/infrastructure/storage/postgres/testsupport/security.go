@@ -45,6 +45,7 @@ func NewSecurityTenants(t *testing.T, opts ...migration.Option) [2]*SecurityTena
 		name := "metapus_security_" + id.Compact(id.New())
 		_, err := cluster.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize())
 		require.NoError(t, err)
+		DropUnlessFailed(t, dsn, name)
 		target.Path = "/" + name
 		output, err := migration.RunAll(target.String(), opts...)
 		require.NoError(t, err, output)

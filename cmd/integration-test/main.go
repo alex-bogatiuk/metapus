@@ -63,8 +63,9 @@ func run(ctx context.Context, goTestArgs ...string) error {
 	if _, err := conn.Exec(probeCtx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
 		return fmt.Errorf("create isolated integration database: %w", err)
 	}
-	// Leave the generated database for failed-test inspection. The caller owns
-	// the disposable cluster; this runner never drops or resets an input DB.
+	// A failed run leaves the generated databases for inspection; a passing
+	// one drops them. The runner never drops or resets a database it did not
+	// create.
 	target.Path = "/" + name
 	dsn := target.String()
 	env := integrationEnv(os.Environ(), adminDSN, dsn)
@@ -158,7 +159,18 @@ func run(ctx context.Context, goTestArgs ...string) error {
 	if evidenceDir != "" {
 		testErr = errors.Join(testErr, financialSnapshot(ctx, env, evidenceDir, "after"))
 	}
-	return testErr
+	if testErr != nil {
+		return testErr
+	}
+	// The test binaries have exited, so FORCE only ends connections that the
+	// runner's own sql.DB still holds.
+	_ = db.Close()
+	for _, database := range []string{name, migrationName} {
+		if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{database}.Sanitize()+" WITH (FORCE)"); err != nil {
+			return fmt.Errorf("drop integration database %s: %w", database, err)
+		}
+	}
+	return nil
 }
 
 // Evidence always describes the same generated DB that the test process used.

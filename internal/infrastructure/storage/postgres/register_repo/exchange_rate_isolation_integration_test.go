@@ -9,10 +9,12 @@ import (
 	er "github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"net/url"
+	"os"
 	"testing"
 	"time"
 )
@@ -32,6 +34,7 @@ func TestExchangeRateTenantDatabaseIsolation(t *testing.T) {
 	name := "exchange_isolation_" + id.Compact(id.New())
 	_, err = pool.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize())
 	require.NoError(t, err)
+	testsupport.DropUnlessFailed(t, os.Getenv("METAPUS_TEST_ADMIN_DSN"), name)
 	target, err := url.Parse(pool.Config().ConnString())
 	require.NoError(t, err)
 	target.Path = "/" + name

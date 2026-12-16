@@ -15,7 +15,7 @@ import (
 )
 
 // ExchangeRateDSN creates a fresh database in the explicitly configured test cluster.
-// Databases remain available for inspecting failed tests until the test container is removed.
+// A failed test keeps its database for inspection; a passing one drops it.
 func ExchangeRateDSN(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv("METAPUS_TEST_ADMIN_DSN")
@@ -30,6 +30,7 @@ func ExchangeRateDSN(t *testing.T) string {
 	name := "exchange_rates_" + id.Compact(id.New())
 	_, err = pool.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize())
 	require.NoError(t, err)
+	DropUnlessFailed(t, dsn, name)
 	target.Path = "/" + name
 	return target.String()
 }
