@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -154,6 +153,25 @@ func (r *BaseDocumentRepo[T]) RegisterTablePart(partName, childTable, foreignKey
 	r.tableParts[partName] = filter.TablePartInfo{
 		TableName: childTable, ForeignKey: foreignKey, Fields: postgres.PartFilterFields[T](partName, fields),
 	}
+}
+
+// RegisterPartReferences exposes only declared composite fields from the extension.
+func (r *BaseDocumentRepo[T]) RegisterPartReferences(part, table string, fields map[string]filter.FieldSpec) {
+	tp := r.tableParts[part]
+	for column, spec := range postgres.PartFilterFields[T](part, fields) {
+		if !spec.IsReferencePair() {
+			continue
+		}
+		if _, exists := tp.Fields[column]; exists {
+			panic(fmt.Sprintf("duplicate filter field %s.%s", part, column))
+		}
+		if tp.ExtensionTables == nil {
+			tp.ExtensionTables = map[string]string{}
+		}
+		tp.Fields[column] = spec
+		tp.ExtensionTables[column] = table
+	}
+	r.tableParts[part] = tp
 }
 
 // RegisterReferenceField registers a reference field (e.g., counterparty_id)
@@ -960,10 +978,7 @@ func (r *BaseDocumentRepo[T]) ListIDs(ctx context.Context, f domain.ListFilter, 
 	}
 
 	if len(ids) > maxIDs {
-		return nil, apperror.NewBusinessRule(
-			"TOO_MANY_RESULTS",
-			fmt.Sprintf("Filter matches more than %d documents. Narrow your selection.", maxIDs),
-		).WithDetail("limit", strconv.Itoa(maxIDs))
+		return nil, domain.TooManyDocuments(maxIDs)
 	}
 
 	return ids, nil

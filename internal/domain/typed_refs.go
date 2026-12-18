@@ -9,11 +9,13 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 )
 
 // TypedReferenceGuard participates in the service's write transaction.
 type TypedReferenceGuard interface {
 	CheckWrite(context.Context, any, bool) error
+	CheckWriteWithRefs(context.Context, any, bool, []posting.PlannedTypedRef) (context.Context, error)
 	CheckDelete(context.Context, id.ID) error
 }
 

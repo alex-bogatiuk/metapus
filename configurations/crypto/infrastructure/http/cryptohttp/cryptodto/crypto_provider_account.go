@@ -7,7 +7,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/crypto_provider_account"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/dto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/secretbox"
@@ -141,8 +140,6 @@ type CryptoProviderAccountResponse struct {
 	CredentialsVersion   int               `json:"credentialsVersion"`
 	CredentialsUpdatedAt *time.Time        `json:"credentialsUpdatedAt,omitempty"`
 	IsActive             bool              `json:"isActive"`
-	ParentID             *string           `json:"parentId,omitempty"`
-	IsFolder             bool              `json:"isFolder"`
 	DeletionMark         bool              `json:"deletionMark"`
 	Version              int               `json:"version"`
 	Attributes           entity.Attributes `json:"attributes,omitempty"`
@@ -160,8 +157,6 @@ func FromCryptoProviderAccount(account *crypto_provider_account.CryptoProviderAc
 		CredentialsVersion:   account.CredentialsVersion,
 		CredentialsUpdatedAt: account.CredentialsUpdatedAt,
 		IsActive:             account.IsActive,
-		ParentID:             dto.IDToStringPtr(account.ParentID),
-		IsFolder:             account.IsFolder,
 		DeletionMark:         account.DeletionMark,
 		Version:              account.Version,
 		Attributes:           account.Attributes,

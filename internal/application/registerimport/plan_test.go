@@ -1,12 +1,16 @@
 package registerimport
 
 import (
+	"context"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 )
 
@@ -20,6 +24,7 @@ func TestPlanRequiresCatalogReference(t *testing.T) {
 	register := information.New[importReferenceRow](information.Definition{
 		Key: "probe", Table: "reg_probe", Label: "Проверка", Mode: information.Independent, Periodicity: information.NonPeriodic, Import: true,
 	})
+	ctx := appctx.WithUser(t.Context(), &appctx.UserContext{UserID: id.New().String(), IsAdmin: true})
 	tests := []struct {
 		name    string
 		give    string
@@ -35,7 +40,7 @@ func TestPlanRequiresCatalogReference(t *testing.T) {
 			job := Job{Key: register.Key(), Options: Options{
 				Mode: Upsert, Mapping: map[string]string{"Цель": "target_id"},
 			}}
-			plan, err := service.plan(job)
+			plan, err := service.plan(ctx, job)
 			if tt.want != 0 {
 				require.Equal(t, tt.want, apperror.GetHTTPStatus(err))
 				return
@@ -44,4 +49,41 @@ func TestPlanRequiresCatalogReference(t *testing.T) {
 			require.Equal(t, "cat_targets", plan.Fields[0].RefTable)
 		})
 	}
+}
+
+type stubOptionsRepo struct{ stored map[string]bool }
+
+func (r stubOptionsRepo) Stored(context.Context) (map[string]bool, error) { return r.stored, nil }
+func (r stubOptionsRepo) WithWriteLock(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+func (r stubOptionsRepo) Set(context.Context, string, bool, *id.ID) error { return nil }
+
+func TestPlanRejectsHiddenDimensionOption(t *testing.T) {
+	register := information.New[importReferenceRow](information.Definition{
+		Key: "probe", Table: "reg_probe", Label: "Проверка", Mode: information.Independent, Periodicity: information.NonPeriodic, Import: true,
+	})
+	opt := options.NewOption("probe_target", "Цель")
+	repo := &stubOptionsRepo{stored: map[string]bool{"probe_target": false}}
+	fields := options.NewFields(options.NewService([]options.Declared{{Option: opt, Layer: options.LayerBase}}, repo, nil), []options.Field{
+		{Entity: register.Key(), Name: "target_id", Column: "target_id", Option: opt.Key()},
+	})
+	base := appctx.WithUser(t.Context(), &appctx.UserContext{UserID: id.New().String(), IsAdmin: true})
+	ctx, err := fields.Bind(base)
+	require.NoError(t, err)
+
+	service := NewService(nil, nil, nil, func(string) (string, bool) { return "cat_targets", true }, []information.Declared{register})
+	job := Job{Key: register.Key(), Options: Options{
+		Mode: Upsert, Mapping: map[string]string{"Цель": "target_id"},
+	}}
+	_, err = service.plan(ctx, job)
+	require.Equal(t, http.StatusBadRequest, apperror.GetHTTPStatus(err))
+	require.ErrorContains(t, err, "Для загрузки нужны все измерения регистра")
+
+	repo.stored["probe_target"] = true
+	rebound, err := fields.Rebind(ctx)
+	require.NoError(t, err)
+	plan, err := service.plan(rebound, job)
+	require.NoError(t, err)
+	require.Equal(t, "cat_targets", plan.Fields[0].RefTable)
 }

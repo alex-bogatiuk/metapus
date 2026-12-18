@@ -16,7 +16,9 @@
 package json
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io"
 
 	jsonv1 "encoding/json"
@@ -119,6 +121,20 @@ func UnmarshalRead(r io.Reader, v any) error {
 // any other map[string]any that must not lose integer precision to float64.
 func UnmarshalPreserveNumbers(data []byte, v any) error {
 	return jsonv2.Unmarshal(data, v, preserveNumberOpts)
+}
+
+// Canonicalize returns the canonical form of one JSON value for hashing and
+// signing (RFC 8785): object names sorted, no insignificant whitespace,
+// minimal string escaping. Integer literals keep their digits, so amounts
+// beyond 2^53 survive; other numbers take their RFC 8785 form. Duplicate
+// object names, invalid UTF-8 and trailing data are rejected, so two parsers
+// cannot read different values from bytes that hash alike.
+func Canonicalize(in []byte) ([]byte, error) {
+	value := jsontext.Value(bytes.Clone(in))
+	if err := value.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
+		return nil, fmt.Errorf("canonicalize JSON: %w", err)
+	}
+	return value, nil
 }
 
 // Valid reports whether data is a single JSON value under v2 rules

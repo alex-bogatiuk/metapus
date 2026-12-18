@@ -45,10 +45,23 @@ import (
 const _optionAction = "system.options.update"
 
 type optionWaybillRegistration struct {
-	*v1.AutoDocument[declaredWaybill, *declaredWaybill]
+	*v1.AutoDocument[optionWaybill, *optionWaybill]
 }
 
-type optionSource struct{ entity.Document }
+type optionWaybill struct {
+	entity.Document
+	Basis entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:option_source"`
+
+	Distance int `db:"distance" json:"distance"`
+}
+
+func (optionWaybill) EntityDefinition() entity.Definition { return declaredDocumentDefinition }
+func (*optionWaybill) GetDocumentType() string            { return declaredDocumentDefinition.Name }
+
+type optionSource struct {
+	entity.Document
+	Basis entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:fleet_waybill"`
+}
 
 var _optionSourceDef = entity.Definition{
 	Kind: entity.DocumentKind, Key: "option_source", Name: "OptionSource", Route: "option-source", Table: "doc_option_sources",
@@ -71,7 +84,8 @@ func migrateOptionModels(t *testing.T, db *testsupport.SecurityTenant) {
 		_, err = provider.Up(t.Context())
 		require.NoError(t, err)
 	}
-	_, err = db.Pool.Exec(t.Context(), `ALTER TABLE doc_fleet_waybills ADD COLUMN distance INT NOT NULL DEFAULT 0`)
+	_, err = db.Pool.Exec(t.Context(), `ALTER TABLE doc_option_sources ADD COLUMN basis_type TEXT, ADD COLUMN basis_id UUID, ADD CHECK ((basis_type IS NULL) = (basis_id IS NULL));
+ ALTER TABLE doc_fleet_waybills ADD COLUMN basis_type TEXT, ADD COLUMN basis_id UUID, ADD CHECK ((basis_type IS NULL) = (basis_id IS NULL)), ADD COLUMN distance INT NOT NULL DEFAULT 0`)
 	require.NoError(t, err)
 }
 
@@ -129,7 +143,7 @@ func TestFunctionalOptionGatesCreation(t *testing.T) {
 	presentation := metadata.Presentation{Singular: "Путевой лист", Plural: "Путевые листы"}
 	reg := v1.NewFactoryRegistry()
 	var catalogHooks, documentHooks, basisFills int
-	var waybills *domain.BaseHeaderDocumentService[*declaredWaybill]
+	var waybills *domain.BaseDocumentService[*optionWaybill]
 	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerBase}, func(reg *v1.FactoryRegistry) {
 		v1.DeclareOption(reg, optional)
 		v1.DeclareOption(reg, alwaysOn)
@@ -138,26 +152,27 @@ func TestFunctionalOptionGatesCreation(t *testing.T) {
 			// An early hook of the configuration still runs after the option check.
 			s.Hooks().OnWithPriority(domain.BeforeCreate, -100, "test_early", func(context.Context, *importUnit) error { catalogHooks++; return nil })
 		}))
-		reg.RegisterDocument(optionWaybillRegistration{v1.Document[declaredWaybill](presentation).Option(optional).
-			Configure(func(s *domain.BaseHeaderDocumentService[*declaredWaybill]) {
+		reg.RegisterDocument(optionWaybillRegistration{v1.Document[optionWaybill](presentation).Option(optional).
+			Configure(func(s *domain.BaseDocumentService[*optionWaybill]) {
 				waybills = s
-				s.GetHooks().OnWithPriority(domain.BeforeCreate, -100, "test_early", func(context.Context, *declaredWaybill) error { documentHooks++; return nil })
+				s.GetHooks().OnWithPriority(domain.BeforeCreate, -100, "test_early", func(context.Context, *optionWaybill) error { documentHooks++; return nil })
 			})})
 		reg.RegisterDocument(v1.Document[optionSource](metadata.Presentation{Singular: "Заявка", Plural: "Заявки"}).Option(alwaysOn))
-		reg.RegisterBasis(v1.Basis("Путевой лист", func(_ context.Context, _ *optionSource, doc *declaredWaybill) error {
+		reg.RegisterBasis(v1.Basis("Путевой лист", func(_ context.Context, _ *optionSource, doc *optionWaybill) error {
 			basisFills++
 			doc.Distance = 25
 			return nil
 		}))
-		reg.RegisterBasis(v1.Basis("Заявка", func(_ context.Context, doc *declaredWaybill, target *optionSource) error {
+		reg.RegisterBasis(v1.Basis("Заявка", func(_ context.Context, doc *optionWaybill, target *optionSource) error {
 			target.Description = fmt.Sprintf("Расстояние %d", doc.Distance)
 			return nil
 		}))
 	})
 	v1.ResolvePoints(reg)
+	reg.ResolveMetadata()
 
 	principal := appctx.UserContext{UserID: id.New().String(), SessionID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}}
-	models := []declaredModel{{importUnit{}, importUnitDefinition}, {declaredWaybill{}, declaredDocumentDefinition}, {optionSource{}, _optionSourceDef}}
+	models := []declaredModel{{importUnit{}, importUnitDefinition}, {optionWaybill{}, declaredDocumentDefinition}, {optionSource{}, _optionSourceDef}}
 	router := newDeclaredRouter(t, db, reg, models, principal)
 	mfa := auth_repo.NewMFARepo()
 	insertOptionSession(t, db, principal, mfa, true)
@@ -276,7 +291,7 @@ func TestFunctionalOptionGatesCreation(t *testing.T) {
 	require.Equal(t, false, object("POST", docPath+"/unpost", "", 200)["posted"])
 	require.Equal(t, true, object("POST", docPath+"/post", "", 200)["posted"])
 	basedOn := object("GET", source+"/based-on/fleet_waybill/"+docID.String(), "", 200)
-	require.Equal(t, docID.String(), basedOn["basisId"])
+	require.Equal(t, docID.String(), basedOn["basis"].(map[string]any)["refId"])
 	require.Equal(t, "Расстояние 45", basedOn["description"])
 	object("POST", docPath+"/deletion-mark", `{"marked":true}`, 200)
 	require.Equal(t, true, object("GET", docPath, "", 200)["deletionMark"])
@@ -329,6 +344,7 @@ func TestFunctionalOptionAPI(t *testing.T) {
 	})
 	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerAddOn}, func(reg *v1.FactoryRegistry) { v1.DeclareOption(reg, b) })
 	v1.ResolvePoints(reg)
+	reg.ResolveMetadata()
 	router := gin.New()
 	router.Use(middleware.ErrorHandler())
 	const route = "/api/v1/options"

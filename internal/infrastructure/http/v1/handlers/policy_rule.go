@@ -75,7 +75,7 @@ func (h *PolicyRuleHandler) docFields(entityName string) (map[string]bool, error
 	if entityName == "*" {
 		fields := map[string]bool{}
 		for _, def := range h.registry.List() {
-			for name := range security.DocFields(def.ReadModel) {
+			for name := range ruleFields(&def) {
 				fields[name] = true
 			}
 		}
@@ -85,7 +85,17 @@ func (h *PolicyRuleHandler) docFields(entityName string) (map[string]bool, error
 	if !ok {
 		return nil, apperror.NewValidation("policy rule names an unknown entity").WithDetail("field", "entityName").WithDetail("entity", entityName)
 	}
-	return security.DocFields(def.ReadModel), nil
+	return ruleFields(&def), nil
+}
+
+// ruleFields is the doc. vocabulary of an entity: the fields of its read
+// model, without the hierarchy fields its metadata leaves out.
+func ruleFields(def *metadata.EntityDef) map[string]bool {
+	fields := security.DocFields(def.ReadModel)
+	for name := range def.AbsentHierarchyFields() {
+		delete(fields, name)
+	}
+	return fields
 }
 
 // Fields returns the same doc vocabulary used to validate saved rules.
@@ -100,10 +110,16 @@ func (h *PolicyRuleHandler) Fields(c *gin.Context) {
 	for _, field := range def.Fields {
 		labels[field.Name] = field.Label
 	}
+	absent := def.AbsentHierarchyFields()
 	sample := security.DocSample(def.ReadModel)
+	for name := range absent {
+		delete(sample, name)
+	}
 	fields := make([]dto.PolicyRuleField, 0, len(sample))
 	for name, typ := range security.DocFieldTypes(def.ReadModel) {
-		fields = append(fields, dto.PolicyRuleField{Name: name, Type: typ, Label: labels[name]})
+		if !absent[name] {
+			fields = append(fields, dto.PolicyRuleField{Name: name, Type: typ, Label: labels[name]})
+		}
 	}
 	c.JSON(http.StatusOK, dto.PolicyRuleFieldsResponse{Fields: fields, Sample: sample})
 }

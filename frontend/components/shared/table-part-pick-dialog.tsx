@@ -110,6 +110,8 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
     const resolved = useMemo(() => resolveEntityFromEndpoint(endpoint), [endpoint])
     const catalogTitle = resolved?.entity.presentation.plural ?? target.item.label ?? "Справочник"
     const entityName = resolved?.entityName ?? ""
+    // Only a catalog of groups and items has a tree of groups to load.
+    const hasGroups = resolved?.entity.hierarchy?.type === "groups_and_items"
 
     // ── Catalog columns from metadata (cached per entity) ───────────────
     const [loadedColumns, setLoadedColumns] = useState<Record<string, AutoColumn[]>>({})
@@ -129,14 +131,15 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
     }, [open, entityName])
 
     // ── Group tree (hierarchical catalogs) ───────────────────────────────
-    // The catalog's folders, loaded once per opening; none means a flat
-    // catalog (or one without groups), and then there is no tree.
+    // The catalog's folders, loaded once per opening; none means a catalog
+    // without groups yet, and then there is no tree. A flat catalog has none
+    // to load.
     const [folders, setFolders] = useState<GroupFolder[] | null>(null)
     const [group, setGroup] = useState<string | null>(null)
     const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
     const treeRef = useRef<HTMLDivElement>(null)
     useEffect(() => {
-        if (!open) return
+        if (!open || !hasGroups) return
         let cancelled = false
         const filter: AdvancedFilterItem[] = [{ field: "is_folder", operator: "eq", value: true }]
         const load = async () => {
@@ -166,8 +169,8 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
             })
             .catch(() => { if (!cancelled) setFolders([]) })
         return () => { cancelled = true }
-    }, [open, endpoint])
-    const hasTree = !!folders && folders.length > 0
+    }, [open, endpoint, hasGroups])
+    const hasTree = hasGroups && !!folders && folders.length > 0
     const tree = useMemo(() => buildGroupTree(folders ?? []), [folders])
     const treeRows = visibleGroups(tree, expanded)
     const groupName = group ? folders?.find((folder) => folder.id === group)?.name : undefined

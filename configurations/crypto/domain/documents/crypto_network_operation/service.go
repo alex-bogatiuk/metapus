@@ -13,13 +13,13 @@ import (
 // Service records network operations for the activation workflow. HTTP only
 // reads them; no user command creates, changes, unposts or deletes one.
 type Service struct {
-	*domain.BaseHeaderDocumentService[*CryptoNetworkOperation]
+	*domain.BaseDocumentService[*CryptoNetworkOperation]
 	repo Repository
 }
 
 func NewService(repo Repository, engine *posting.Engine, num numerator.Generator, txm tx.Manager) *Service {
 	return &Service{
-		BaseHeaderDocumentService: domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*CryptoNetworkOperation]{
+		BaseDocumentService: domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*CryptoNetworkOperation]{
 			Repo: repo, PostingEngine: engine, Numerator: num, TxManager: txm,
 			Definition: &Definition,
 		}),
@@ -38,7 +38,7 @@ func (s *Service) Post(ctx context.Context, docID id.ID) error {
 		if err := s.repo.ValidatePostingReferences(txCtx, doc); err != nil {
 			return err
 		}
-		return s.BaseHeaderDocumentService.Post(txCtx, docID)
+		return s.BaseDocumentService.Post(txCtx, docID)
 	})
 }
 

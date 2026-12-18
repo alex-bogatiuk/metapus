@@ -3,7 +3,6 @@ package cryptodto
 import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/merchant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/dto"
 )
 
 // --- Request DTOs ---
@@ -15,8 +14,6 @@ type CreateMerchantRequest struct {
 	LegalName  string            `json:"legalName"`
 	WebhookURL string            `json:"webhookUrl"`
 	IsActive   bool              `json:"isActive"`
-	ParentID   *string           `json:"parentId"`
-	IsFolder   bool              `json:"isFolder"`
 	Attributes entity.Attributes `json:"attributes"`
 }
 
@@ -26,8 +23,6 @@ func (r *CreateMerchantRequest) ToEntity() *merchant.Merchant {
 	m.LegalName = r.LegalName
 	m.WebhookURL = r.WebhookURL
 	m.IsActive = r.IsActive
-	m.ParentID = dto.StringPtrToIDPtr(r.ParentID)
-	m.IsFolder = r.IsFolder
 	m.Attributes = r.Attributes
 	return m
 }
@@ -40,8 +35,6 @@ type UpdateMerchantRequest struct {
 	WebhookURL string            `json:"webhookUrl"`
 	IsActive   bool              `json:"isActive"`
 	KYBStatus  string            `json:"kybStatus"`
-	ParentID   *string           `json:"parentId"`
-	IsFolder   bool              `json:"isFolder"`
 	Attributes entity.Attributes `json:"attributes"`
 	Version    int               `json:"version" binding:"required"`
 }
@@ -54,8 +47,6 @@ func (r *UpdateMerchantRequest) ApplyTo(m *merchant.Merchant) {
 	m.WebhookURL = r.WebhookURL
 	m.IsActive = r.IsActive
 	m.KYBStatus = merchant.KYBStatus(r.KYBStatus)
-	m.ParentID = dto.StringPtrToIDPtr(r.ParentID)
-	m.IsFolder = r.IsFolder
 	m.Attributes = r.Attributes
 	m.Version = r.Version
 }
@@ -72,8 +63,6 @@ type MerchantResponse struct {
 	IsActive      bool              `json:"isActive"`
 	KYBStatus     string            `json:"kybStatus"`
 	KYBStatusName string            `json:"kybStatusName"`
-	ParentID      *string           `json:"parentId,omitempty"`
-	IsFolder      bool              `json:"isFolder"`
 	DeletionMark  bool              `json:"deletionMark"`
 	Version       int               `json:"version"`
 	Attributes    entity.Attributes `json:"attributes,omitempty"`
@@ -90,8 +79,6 @@ func FromMerchant(m *merchant.Merchant) *MerchantResponse {
 		IsActive:      m.IsActive,
 		KYBStatus:     string(m.KYBStatus),
 		KYBStatusName: string(m.KYBStatus),
-		ParentID:      dto.IDToStringPtr(m.ParentID),
-		IsFolder:      m.IsFolder,
 		DeletionMark:  m.DeletionMark,
 		Version:       m.Version,
 		Attributes:    m.Attributes,

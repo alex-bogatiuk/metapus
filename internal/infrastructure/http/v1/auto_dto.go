@@ -57,6 +57,8 @@ type autoShape struct {
 	calcs                autoCalcs // calculated header fields (meta:"calc:..."), in order
 	model                reflect.Type
 	extensions           []autoExtension // fields add-ons declare for the catalog (extendAutoShape)
+	// self is a hierarchical catalog, whose parent references the catalog itself.
+	self entity.Definition
 }
 
 // autoPart is the wire projection of one table part.
@@ -82,6 +84,21 @@ type autoRef struct {
 	display   string // response field holding *postgres.RefDisplay
 	key       string // referenced entity key (meta ref)
 	extension *extensionSpec
+}
+
+func (ref autoRef) pair(model any, source reflect.Value) entity.TypedRef {
+	if s := ref.extension; s != nil {
+		if s.part == nil {
+			source = s.valueOf(model, false)
+		} else {
+			lineID := source.FieldByName(s.line.lineID).Interface().(id.ID)
+			source = s.lineValue(s.lineValues(model.(entity.Extensible), false), lineID, false)
+		}
+		if !source.IsValid() {
+			return entity.TypedRef{}
+		}
+	}
+	return source.FieldByName(ref.field).Interface().(entity.TypedRef)
 }
 
 func (ref autoRef) value(model any, source reflect.Value) (id.ID, bool) {
@@ -132,16 +149,16 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 			base = append(base, autoField{"OwnerID", "ownerId", "required"})
 		}
 		if def.Hierarchy.Hierarchical {
-			base = append(base, autoField{"ParentID", "parentId", ""}, autoField{"IsFolder", "isFolder", ""})
+			base = append(base, autoField{"ParentID", "parentId", ""})
+		}
+		if def.Hierarchy.HierarchyType == entity.HierarchyGroupsAndItems {
+			base = append(base, autoField{"IsFolder", "isFolder", ""})
 		}
 	case entity.DocumentKind:
 		if !embeds(model, reflect.TypeFor[entity.Document]()) {
 			return nil, fmt.Errorf("a document model must embed entity.Document")
 		}
-		// The basis (документ-основание) is the document this one was filled
-		// from; the form keeps it from the draft to the save.
-		base = []autoField{{"Number", "number", ""}, {"Date", "date", "required"}, {"Description", "description", ""},
-			{"BasisType", "basisType", ""}, {"BasisID", "basisId", ""}}
+		base = []autoField{{"Number", "number", ""}, {"Date", "date", "required"}, {"Description", "description", ""}}
 		serverRead = []autoField{{"Posted", "posted", ""}, {"PostedVersion", "postedVersion", ""}}
 	default:
 		return nil, fmt.Errorf("unsupported kind %q", def.Kind)
@@ -149,6 +166,10 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 	base = append(base, autoField{"Attributes", "attributes", ""})
 
 	shape := &autoShape{model: model, hasOwner: hasOwner}
+	parentKey := ""
+	if def.Kind == entity.CatalogKind && def.Hierarchy.Hierarchical {
+		parentKey, shape.self = def.Key, def
+	}
 	fields := newAutoFields()
 	for _, b := range base {
 		f, ok := model.FieldByName(b.name)
@@ -205,7 +226,7 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 	for _, f := range read[1:] {
 		shape.readable = append(shape.readable, f.Name)
 	}
-	displays, refs, err := fields.refDisplays(model, def.Owner)
+	displays, refs, err := fields.refDisplays(model, def.Owner, parentKey)
 	if err != nil {
 		return nil, err
 	}
@@ -277,8 +298,9 @@ func (a *autoFields) addColumns(t reflect.Type, flatten bool, skip map[string]bo
 }
 
 // refDisplays derives the response display of every reference field among
-// the collected fields of model.
-func (a *autoFields) refDisplays(model reflect.Type, owner string) ([]reflect.StructField, []autoRef, error) {
+// the collected fields of model. owner and parent are the keys the owner and
+// the hierarchy's parent reference, "" when the model has none.
+func (a *autoFields) refDisplays(model reflect.Type, owner, parent string) ([]reflect.StructField, []autoRef, error) {
 	var displays []reflect.StructField
 	var refs []autoRef
 	for _, f := range append(append([]reflect.StructField(nil), a.writable...), a.readOnly...) {
@@ -286,6 +308,9 @@ func (a *autoFields) refDisplays(model reflect.Type, owner string) ([]reflect.St
 		key := autoRefKey(original)
 		if f.Name == "OwnerID" && owner != "" {
 			key = owner
+		}
+		if f.Name == "ParentID" && parent != "" {
+			key = parent
 		}
 		jsonName, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		typed := f.Type == reflect.TypeFor[entity.TypedRef]()
@@ -336,7 +361,7 @@ func deriveAutoLine(field, name string, elem reflect.Type) (autoPart, error) {
 	if err := fields.addColumns(p.elem, true, map[string]bool{"line_id": true, "line_no": true, "document_id": true}); err != nil {
 		return autoPart{}, err
 	}
-	displays, refs, err := fields.refDisplays(p.elem, "")
+	displays, refs, err := fields.refDisplays(p.elem, "", "")
 	if err != nil {
 		return autoPart{}, err
 	}
@@ -534,7 +559,7 @@ func (s *autoShape) response(model any, tables map[string]string, refs postgres.
 			for _, name := range part.readable {
 				into.FieldByName(name).Set(line.FieldByName(name))
 			}
-			setRefDisplays(part.refs, nil, line, into, tables, refs)
+			setRefDisplays(part.refs, model, line, into, tables, refs)
 			if len(part.extensions) != 0 {
 				part.respondExtensions(model, line.FieldByName(part.lineID).Interface().(id.ID), into)
 			}
@@ -551,7 +576,7 @@ func setRefDisplays(list []autoRef, model any, source, out reflect.Value, tables
 	for _, ref := range list {
 		var display postgres.RefDisplay
 		if ref.typed {
-			pair := source.FieldByName(ref.field).Interface().(entity.TypedRef)
+			pair := ref.pair(model, source)
 			display = refs.Get(pair.Type, pair.ID)
 		} else if target, ok := ref.value(model, source); ok {
 			display = refs.Get(tables[ref.key], target)
@@ -579,7 +604,7 @@ func (s *autoShape) collectRefs(resolver *postgres.ReferenceResolver, tables map
 	add := func(list []autoRef, v reflect.Value) {
 		for _, ref := range list {
 			if ref.typed {
-				pair := v.FieldByName(ref.field).Interface().(entity.TypedRef)
+				pair := ref.pair(model, v)
 				if !pair.IsZero() {
 					pairs = append(pairs, pair)
 				}

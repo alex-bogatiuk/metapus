@@ -138,8 +138,8 @@ func TestDocumentLineExtension(t *testing.T) {
 	}
 
 	reg := v1.NewFactoryRegistry()
-	var service *domain.BaseHeaderDocumentService[*lineOrder]
-	document := v1.Document[lineOrder](metadata.Presentation{}).Configure(func(s *domain.BaseHeaderDocumentService[*lineOrder]) { service = s })
+	var service *domain.BaseDocumentService[*lineOrder]
+	document := v1.Document[lineOrder](metadata.Presentation{}).Configure(func(s *domain.BaseDocumentService[*lineOrder]) { service = s })
 	reg.RegisterDocument(document)
 	beforeAddon := serveExtended(t, tenant, reg, models, admin(), nil)
 	legacy := write(t, beforeAddon, "POST", base, 201, body{"number": "legacy", "goods": []body{{"qty": 9}}})

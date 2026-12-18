@@ -110,7 +110,7 @@ func newDocumentFixture(t *testing.T) *documentFixture {
  deletion_mark bool, version int, attributes jsonb, _txid bigint default 0, _deleted_at timestamptz)`)
 	f.exec(t, "INSERT INTO auth_users(id,email,password_hash) VALUES ($1,'replay@test','fixture')", principal.UserID)
 	repo := document_repo.NewDocumentRepoForDefinition(def, postgres.ExtractDBColumns[replayDocument](), func() *replayDocument { return new(replayDocument) })
-	service := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*replayDocument]{Definition: &def, Repo: repo, Numerator: numerator.New()})
+	service := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*replayDocument]{Definition: &def, Repo: repo, Numerator: numerator.New()})
 	service.GetHooks().On(domain.TransactionCreate, func(ctx context.Context, d *replayDocument) error {
 		_, err := f.db.Tx.GetQuerier(ctx).Exec(ctx, "INSERT INTO sys_outbox(id,aggregate_type,aggregate_id,event_type,payload) VALUES ($1,'document',$2,'create','{}')", id.New(), d.ID)
 		if err != nil {

@@ -33,9 +33,6 @@ type CatalogService[T entity.CatalogEntity] struct {
 	// meta contains hierarchy and other metadata configuration
 	meta entity.CatalogMeta
 
-	// hierarchyValidator validates hierarchy constraints (nil for flat catalogs)
-	hierarchyValidator *HierarchyValidator
-
 	// codeSource and codeSeries are the Definition's rule for the item code.
 	codeSource entity.CodeSource
 	codeSeries numerator.Config
@@ -69,24 +66,18 @@ func NewCatalogService[T entity.CatalogEntity](cfg CatalogServiceConfig[T]) *Cat
 	}
 	meta := cfg.Definition.Hierarchy
 
-	var hv *HierarchyValidator
-	if meta.Hierarchical {
-		hv = NewHierarchyValidator(meta)
-	}
-
 	return &CatalogService[T]{
-		typedRefs:          serviceGuard[T](),
-		repo:               cfg.Repo,
-		txManager:          cfg.TxManager,
-		numerator:          cfg.Numerator,
-		policyEngine:       cfg.PolicyEngine,
-		hooks:              NewHookRegistry[T](),
-		entityName:         cfg.Definition.Key,
-		meta:               meta,
-		hierarchyValidator: hv,
-		codeSource:         cfg.Definition.CodeSource(),
-		codeSeries:         numerator.CatalogSeries(cfg.Definition.CodeSeries()),
-		ownerKey:           cfg.Definition.Owner,
+		typedRefs:    serviceGuard[T](),
+		repo:         cfg.Repo,
+		txManager:    cfg.TxManager,
+		numerator:    cfg.Numerator,
+		policyEngine: cfg.PolicyEngine,
+		hooks:        NewHookRegistry[T](),
+		entityName:   cfg.Definition.Key,
+		meta:         meta,
+		codeSource:   cfg.Definition.CodeSource(),
+		codeSeries:   numerator.CatalogSeries(cfg.Definition.CodeSeries()),
+		ownerKey:     cfg.Definition.Owner,
 	}
 }
 
@@ -188,7 +179,7 @@ func (s *CatalogService[T]) Create(ctx context.Context, ent T) error {
 				return err
 			}
 		}
-		if err := s.validateHierarchy(ctx, ent); err != nil {
+		if err := s.authorizeParent(ctx, ent, nil); err != nil {
 			return err
 		}
 		if err := s.assignCode(ctx, ent, ""); err != nil {
@@ -291,7 +282,7 @@ func (s *CatalogService[T]) Update(ctx context.Context, ent T) error {
 				return err
 			}
 		}
-		if err := s.validateHierarchy(ctx, ent); err != nil {
+		if err := s.authorizeParent(ctx, ent, parentOf(current)); err != nil {
 			return err
 		}
 		if err := s.assignCode(ctx, ent, storedCode(current)); err != nil {
@@ -442,6 +433,13 @@ func (s *CatalogService[T]) List(ctx context.Context, filter ListFilter) (Cursor
 				}
 			}
 		}
+		// The query parameters parentId and isFolder filter by these columns too.
+		if filter.ParentID != nil && s.meta.Hierarchical {
+			fields = append(fields, "parent_id")
+		}
+		if filter.IsFolder != nil && s.meta.HierarchyType == entity.HierarchyGroupsAndItems {
+			fields = append(fields, "is_folder")
+		}
 		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "name", filter.Search, []string{"name", "code"}, fields); err != nil {
 			return CursorListResult[T]{}, err
 		}
@@ -470,6 +468,9 @@ func (s *CatalogService[T]) Exists(ctx context.Context, entityID id.ID) (bool, e
 	return s.repo.Exists(ctx, entityID)
 }
 
+// Hierarchical tells whether the catalog's Definition declares a hierarchy.
+func (s *CatalogService[T]) Hierarchical() bool { return s.meta.Hierarchical }
+
 // GetTree retrieves hierarchical structure.
 // Returns error for flat (non-hierarchical) catalogs.
 // Applies RLS point-check and CEL read rules as post-filter on the result set.
@@ -478,6 +479,24 @@ func (s *CatalogService[T]) GetTree(ctx context.Context, rootID *id.ID) ([]T, er
 		return nil, apperror.NewValidation(
 			fmt.Sprintf("%s is a flat catalog and does not support hierarchy", s.entityName),
 		)
+	}
+	// The tree is the parent_id of every row it returns.
+	if policy := security.GetFieldPolicy(ctx, s.entityName, "read"); policy != nil && !policy.IsFieldAllowed("parent_id") {
+		return nil, apperror.NewForbidden("чтение поля «Родитель» запрещено профилем безопасности").WithDetail("field", "parentId")
+	}
+	// A subtree of a hidden root would tell that the root exists: it answers
+	// as a missing one.
+	if rootID != nil {
+		root, err := s.repo.GetByID(ctx, *rootID)
+		if err == nil {
+			err = s.AuthorizeRead(ctx, root)
+		}
+		if apperror.IsNotFound(err) || apperror.IsForbidden(err) {
+			return nil, apperror.NewNotFound(s.entityName, rootID.String())
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	items, err := s.repo.GetTree(ctx, rootID)
 	if err != nil {
@@ -559,32 +578,36 @@ func (s *CatalogService[T]) Meta() entity.CatalogMeta {
 	return s.meta
 }
 
-// validateHierarchy checks hierarchy constraints if the entity implements ParentAccessor.
-func (s *CatalogService[T]) validateHierarchy(ctx context.Context, ent T) error {
-	if s.hierarchyValidator == nil {
-		return nil
-	}
-
+// authorizeParent answers a newly assigned parent the user may not read as a
+// missing one, so a hidden group neither takes items nor reveals itself. The
+// repository checks the rest of the hierarchy under its lock; previous is the
+// stored parent, which an unchanged parent keeps without a check.
+func (s *CatalogService[T]) authorizeParent(ctx context.Context, ent T, previous *id.ID) error {
 	accessor, ok := any(ent).(ParentAccessor)
-	if !ok {
-		// Entity doesn't implement ParentAccessor — skip hierarchy validation
+	if !s.meta.Hierarchical || !ok {
 		return nil
 	}
-
-	// Adapter: bridge repo.GetByID to ParentAccessor
-	getByID := func(ctx context.Context, entID id.ID) (ParentAccessor, error) {
-		result, err := s.repo.GetByID(ctx, entID)
-		if err != nil {
-			return nil, err
-		}
-		pa, ok := any(result).(ParentAccessor)
-		if !ok {
-			return nil, fmt.Errorf("entity does not implement ParentAccessor")
-		}
-		return pa, nil
+	parentID := accessor.GetParentID()
+	if parentID == nil || id.IsNil(*parentID) || (previous != nil && *previous == *parentID) {
+		return nil
 	}
+	parent, err := s.repo.GetByID(ctx, *parentID)
+	if err == nil {
+		err = s.AuthorizeRead(ctx, parent)
+	}
+	if apperror.IsNotFound(err) || apperror.IsForbidden(err) {
+		return ParentNotFound(*parentID)
+	}
+	return err
+}
 
-	return s.hierarchyValidator.ValidateHierarchy(ctx, accessor, getByID)
+// parentOf is the stored parent of an item, nil for a root or a model
+// without a hierarchy.
+func parentOf(item any) *id.ID {
+	if accessor, ok := item.(ParentAccessor); ok {
+		return accessor.GetParentID()
+	}
+	return nil
 }
 
 // maxTakenCodes bounds how many codes of a series taken by hand are skipped

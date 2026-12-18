@@ -8,11 +8,11 @@ import (
 )
 
 type Service struct {
-	*domain.BaseHeaderDocumentService[*CryptoResourceRental]
+	*domain.BaseDocumentService[*CryptoResourceRental]
 }
 
 func NewService(repo Repository, engine *posting.Engine, num numerator.Generator, txm tx.Manager) *Service {
-	return &Service{BaseHeaderDocumentService: domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*CryptoResourceRental]{
+	return &Service{BaseDocumentService: domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*CryptoResourceRental]{
 		Repo: repo, PostingEngine: engine, Numerator: num, TxManager: txm,
 		Definition: &Definition,
 	})}

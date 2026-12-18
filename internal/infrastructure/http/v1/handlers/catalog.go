@@ -341,9 +341,13 @@ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) SetDeletionMark(c *gin.Context
 	h.Success(c, "deletion mark updated")
 }
 
+// Hierarchical tells whether the catalog serves a tree (see RegisterCatalogRoutes).
+func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) Hierarchical() bool { return h.service.Hierarchical() }
+
 // GetTree handles GET /{entity}/tree - get hierarchical structure.
 // Returns a nested tree with "children" arrays for frontend consumption.
-// For flat catalogs, returns 400 Bad Request (handled by CatalogService).
+// The route is mounted for hierarchical catalogs only; a direct call for a
+// flat one gets 400 from CatalogService.
 func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) GetTree(c *gin.Context) {
 	ctx := c.Request.Context()
 

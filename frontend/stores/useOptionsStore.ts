@@ -1,11 +1,13 @@
 import { create } from "zustand"
 import { useShallow } from "zustand/react/shallow"
 import { toast } from "sonner"
+import { clearFieldMetadata } from "@/lib/api/meta"
 import { apiFetch, ApiError } from "@/lib/api"
 import { getSessionGeneration, isCurrentSession, registerScopedStore } from "@/lib/auth-scope"
 import type { OptionListResponse, OptionResponse, UpdateOptionRequest } from "@/types/generated/http-contracts"
 
 interface OptionsState {
+  metadataRevision: number
   status: "idle" | "loading" | "loaded" | "error"
   options: OptionResponse[]
   byKey: ReadonlyMap<string, OptionResponse>
@@ -18,12 +20,19 @@ interface OptionsState {
 const loadError = "Не удалось загрузить функциональные опции."
 
 export const useOptionsStore = create<OptionsState>()((set, get) => {
-  const replaceOptions = (options: OptionListResponse) => set({
-    options,
-    byKey: new Map(options.map((option) => [option.key, option])),
-    status: "loaded",
-    error: null,
-  })
+  const replaceOptions = (options: OptionListResponse) => {
+    const { byKey, metadataRevision } = get()
+    const changed = byKey.size > 0 && (options.length !== byKey.size ||
+      options.some((option) => byKey.get(option.key)?.enabled !== option.enabled))
+    if (changed) clearFieldMetadata()
+    set({
+      options,
+      byKey: new Map(options.map((option) => [option.key, option])),
+      status: "loaded",
+      error: null,
+      metadataRevision: changed ? metadataRevision + 1 : metadataRevision,
+    })
+  }
 
   const readOptions = async (generation: number) => {
     try {
@@ -36,6 +45,7 @@ export const useOptionsStore = create<OptionsState>()((set, get) => {
 
   return {
     status: "idle",
+    metadataRevision: 0,
     options: [],
     byKey: new Map(),
     error: null,
@@ -81,4 +91,8 @@ export type OptionAccessState = Pick<OptionsState, "status" | "byKey">
 
 export function useOptionAccess(): OptionAccessState {
   return useOptionsStore(useShallow((state) => ({ status: state.status, byKey: state.byKey })))
+}
+
+export function useFieldMetadataRevision() {
+  return useOptionsStore((state) => state.metadataRevision)
 }

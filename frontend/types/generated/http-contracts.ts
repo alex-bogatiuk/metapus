@@ -251,19 +251,6 @@ export type BatchActionResult = {
   "error"?: string
 }
 
-export type CatalogResponse = {
-  "id": string
-  "deletionMark": boolean
-  "version": number
-  "attributes"?: Record<string, JsonValue>
-  "createdAt": string
-  "updatedAt": string
-  "code": string
-  "name": string
-  "parentId"?: string
-  "isFolder": boolean
-}
-
 export type ContractCursorResponse = {
   "items": Array<ContractResponse>
   "nextCursor"?: string
@@ -362,8 +349,6 @@ export type ContractResponse = {
   "currency"?: PostgresRefDisplay
 }
 
-export type ContractTreeResponse = Array<ContractResponse>
-
 export type CounterpartyCursorResponse = {
   "items": Array<CounterpartyResponse>
   "nextCursor"?: string
@@ -395,6 +380,7 @@ export type CounterpartyResponse = {
   "email"?: string
   "contactPerson"?: string
   "comment"?: string
+  "parent"?: PostgresRefDisplay
 }
 
 export type CounterpartyTreeResponse = Array<CounterpartyResponse>
@@ -433,14 +419,6 @@ export type CreateAutomationRuleRequest = {
   "organizationId"?: string | null
   "isActive"?: boolean
   "subscribers"?: Array<AutomationsSubscriberInputInput>
-}
-
-export type CreateCatalogRequest = {
-  "code"?: string
-  "name": string
-  "parentId"?: string | null
-  "isFolder"?: boolean
-  "attributes"?: Record<string, JsonValue>
 }
 
 export type CreateContractRequest = {
@@ -557,8 +535,6 @@ export type CreateRateSourceRequest = {
   "sourceType": string
   "rateLimitRpm"?: number
   "isActive"?: boolean
-  "parentId"?: string | null
-  "isFolder"?: boolean
   "attributes"?: Record<string, JsonValue>
 }
 
@@ -623,8 +599,6 @@ export type CurrencyResponse = {
   "isBase": boolean
   "country"?: string
 }
-
-export type CurrencyTreeResponse = Array<CurrencyResponse>
 
 export type CurrentExchangeRatesResponse = {
   "feedHealth": ExchangerateappFeedHealth | null
@@ -873,6 +847,7 @@ export type EntityMetadataResponse = {
   "presentation": MetadataPresentation
   "routePrefix"?: string
   "fields": Array<MetadataFieldDef>
+  "disabledFields"?: Array<string>
   "tableParts"?: Array<MetadataTablePartDef>
   "capabilities"?: MetadataDocumentCapabilities
   "actions"?: Array<MetadataEntityActionDef>
@@ -880,6 +855,7 @@ export type EntityMetadataResponse = {
   "statuses"?: MetadataStatusModelDef
   "restoresSequence"?: string
   "code"?: MetadataCodeAssignment
+  "hierarchy"?: MetadataHierarchyRule
   "previewFields"?: Array<MetadataPreviewFieldDef>
 }
 
@@ -911,6 +887,7 @@ export type EntitySummaryResponse = {
   "capabilities"?: MetadataDocumentCapabilities
   "actions"?: Array<MetadataEntityActionDef>
   "code"?: MetadataCodeAssignment
+  "hierarchy"?: MetadataHierarchyRule
   "readPermission"?: string
 }
 
@@ -1218,13 +1195,11 @@ export type IntegrationAccountFields = {
 
 export type IntegrationAccountResponse = {
   "id": string
-  "deletionMark": boolean
   "version": number
-  "attributes"?: Record<string, JsonValue>
+  "deletionMark": boolean
   "code": string
   "name": string
-  "parentId"?: string
-  "isFolder": boolean
+  "attributes"?: Record<string, JsonValue>
   "provider": string
   "externalAccountRef": string
   "isActive": boolean
@@ -1254,8 +1229,6 @@ export type IntegrationAccountStatus = {
   "lastError": string
   "nextResetAt": string | null
 }
-
-export type IntegrationAccountTreeResponse = Array<IntegrationAccountResponse>
 
 export type IntegrationConnectionTestResponse = {
   "ready": boolean
@@ -1318,13 +1291,11 @@ export type IntegrationPoolFields = {
 
 export type IntegrationPoolResponse = {
   "id": string
-  "deletionMark": boolean
   "version": number
-  "attributes"?: Record<string, JsonValue>
+  "deletionMark": boolean
   "code": string
   "name": string
-  "parentId"?: string
-  "isFolder": boolean
+  "attributes"?: Record<string, JsonValue>
   "provider": string
   "isActive": boolean
   "accountIds": Array<string>
@@ -1337,8 +1308,6 @@ export type IntegrationPoolStatusResponse = {
   "reason": string
   "accounts": Array<IntegrationAccountStatus>
 }
-
-export type IntegrationPoolTreeResponse = Array<IntegrationPoolResponse>
 
 export type IntegrationProviderResponse = {
   "id": string
@@ -1540,6 +1509,11 @@ export type MetadataFieldDef = {
   "policyKey"?: string
 }
 
+export type MetadataHierarchyRule = {
+  "type": string
+  "folderParentOnly": boolean
+}
+
 export type MetadataPresentation = {
   "singular": string
   "plural": string
@@ -1639,15 +1613,6 @@ export type OrganizationResponse = {
   "vatPayer": boolean
   "fiscalYearStart": string
   "baseCurrency"?: PostgresRefDisplay
-}
-
-export type OrganizationTreeResponse = Array<OrganizationResponse>
-
-export type PaginationResponse = {
-  "page": number
-  "pageSize": number
-  "totalItems": number
-  "totalPages": number
 }
 
 export type PermissionCodesResponse = {
@@ -1772,14 +1737,10 @@ export type RateSourceResponse = {
   "rateLimitRpm": number
   "priority": number
   "isActive": boolean
-  "parentId"?: string
-  "isFolder": boolean
   "deletionMark": boolean
   "version": number
   "attributes"?: Record<string, JsonValue>
 }
-
-export type RateSourceTreeResponse = Array<RateSourceResponse>
 
 export type RefreshTokenRequest = {
   "refreshToken": string
@@ -2186,15 +2147,6 @@ export type UpdateAutomationRuleRequest = {
   "subscribers"?: Array<AutomationsSubscriberInputInput>
 }
 
-export type UpdateCatalogRequest = {
-  "code"?: string | null
-  "name"?: string | null
-  "parentId"?: string | null
-  "isFolder"?: boolean | null
-  "attributes"?: Record<string, JsonValue>
-  "version": number
-}
-
 export type UpdateContractRequest = {
   "code"?: string
   "name": string
@@ -2365,8 +2317,6 @@ export type UpdateRateSourceRequest = {
   "sourceType": string
   "rateLimitRpm"?: number
   "isActive"?: boolean
-  "parentId"?: string | null
-  "isFolder"?: boolean
   "attributes"?: Record<string, JsonValue>
   "version": number
 }

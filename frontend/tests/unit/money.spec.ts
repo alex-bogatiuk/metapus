@@ -83,3 +83,22 @@ test("report cells and totals keep separate currencies and exact large sums", ()
   expect(() => moneyTotals([...rows, { ...rows[0], dp: 3 }], { column: "amount", func: "sum", money })).toThrow()
   expect(formatReportMoney({ amount: null }, column)).toBe("—")
 })
+
+test("transaction and accounting resources use their own scales and totals in the same movements", () => {
+  const amount: MovementColumnDef = { key: "amount", label: "Сумма", type: "amount", currencyRef: "currency_id" }
+  const accounted: MovementColumnDef = { key: "accounted", label: "Сумма учёта", type: "amount", currencyRef: "accounting_currency_id" }
+  const row = (code: string, scale: number, original: string, value: string): DocumentMovement => ({
+    registerName: "cost", recordType: "receipt", period: "2026-01-01", columns: [amount, accounted],
+    data: {
+      amount: original, currency_id: { id: code, name: code, currencyCode: code, decimalPlaces: scale },
+      accounted: value, accounting_currency_id: { id: "c", name: "C", currencyCode: "ZZC", decimalPlaces: 3 },
+    },
+  })
+  const rows = [row("ZZA", 2, "10000", "92000"), row("ZZB", 0, "50", "58500")]
+  validateMovementMoney(rows)
+  expect(formatMovementMoney(rows[1], amount)).toBe("50 ZZB")
+  expect(formatMovementMoney(rows[1], accounted)).toBe("58,500 ZZC")
+  expect(movementMoneyTotal(rows, amount, "sum")).toContain("100,00 ZZA")
+  expect(movementMoneyTotal(rows, amount, "sum")).toContain("50 ZZB")
+  expect(movementMoneyTotal(rows, accounted, "sum")).toBe("150,500 ZZC")
+})

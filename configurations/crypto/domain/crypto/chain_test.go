@@ -223,10 +223,48 @@ func TestCanonicalUnsignedFingerprintKeepsSchemaV1BytesFrozen(t *testing.T) {
 		json.RawMessage(`{"text":"<>&\u2028\u2029","n":9007199254740993}`),
 	)
 	require.NoError(t, err)
-	require.Equal(t, "8ce61cebcca58a4d62169ad0ddb311760beb83d63e53b78e5e42bf4ee7173c28", fingerprint)
+	require.Equal(t, "ce6c4960c6d4e28efaaf96e16bbfca972512b2d819fdb4c2ee1b113a27371483", fingerprint)
 
 	_, err = CanonicalUnsignedFingerprint(ChainFamilyTRON, 2, json.RawMessage(`{}`))
 	require.ErrorContains(t, err, "unsupported unsigned fingerprint schema version")
+}
+
+// The signing plugins hash the payload they sign and compare the result with
+// the authorized fingerprint, so both sides must produce the same bytes. The
+// same vectors and hashes are asserted in vault-sign-plugins/evm/internal/evm
+// and vault-sign-plugins/tron/internal/tron (TestUnsignedFingerprintMatchesMetapus).
+func TestCanonicalUnsignedFingerprintMatchesSigningPlugins(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		family  ChainFamily
+		payload string
+		want    string
+	}{
+		{ChainFamilyEVM, `{"chainId":"1","nonce":"7","maxPriorityFeePerGasWei":"1000000000","maxFeePerGasWei":"30000000000","gasLimit":21000,
+			"to":"0x1111111111111111111111111111111111111111","valueWei":"1000000000000000000","data":"0x","accessList":[]}`,
+			"c1fff96b0318888be344f00eef9cdc71e69d12773582cfa5a11e5c7a5991ca71"},
+		{ChainFamilyTRON, `{"txID":"9f1c0b6c1c1d4f6f8a2e5b7c3d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f80910","raw_data_hex":"0a02abcd",
+			"raw_data":{"contract":[{"parameter":{"value":{"amount":100000000000000000,"owner_address":"TQrY8tryqsYVCYS3MFbtffiPp2ccyn4STm",
+			"to_address":"TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH"},"type_url":"type.googleapis.com/protocol.TransferContract"},"type":"TransferContract"}],
+			"ref_block_bytes":"abcd","ref_block_hash":"0011223344556677","expiration":1700000060000,"timestamp":1700000000000},"visible":true}`,
+			"4022b1557e1f80442fbde377686cc1aa51193db7f4e26b14a5de531e5e60c42a"},
+	} {
+		got, err := CanonicalUnsignedFingerprint(tt.family, 1, json.RawMessage(tt.payload))
+		require.NoError(t, err, tt.family)
+		require.Equal(t, tt.want, got, tt.family)
+	}
+}
+
+func TestCanonicalUnsignedFingerprintRejectsAmbiguousPayload(t *testing.T) {
+	t.Parallel()
+	for name, payload := range map[string]string{
+		"duplicate name": `{"to":"TA","to":"TB"}`,
+		"invalid UTF-8":  "{\"to\":\"\xff\"}",
+		"trailing value": `{"to":"TA"}{"to":"TB"}`,
+	} {
+		_, err := CanonicalUnsignedFingerprint(ChainFamilyTRON, 1, json.RawMessage(payload))
+		require.Error(t, err, name)
+	}
 }
 
 func FuzzCanonicalUnsignedFingerprint(f *testing.F) {

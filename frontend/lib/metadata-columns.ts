@@ -87,6 +87,8 @@ export interface AutoColumn {
     type: ColumnDisplayType
     /** Text alignment */
     align?: "left" | "right" | "center"
+    /** False when the list cannot be ordered by the column */
+    sortable?: boolean
 }
 
 /**
@@ -116,6 +118,8 @@ export function buildColumnsFromFields(
                 label: f.label ?? f.name,
                 type,
                 align: (type === "number" || type === "money") ? "right" as const : undefined,
+                // A reference column has no sortable key of its own (its key is `foo`, not a column).
+                sortable: type !== "reference" && f.type !== "typed_ref",
             }
         })
 }
@@ -182,6 +186,7 @@ export function resolveDefaultVisibleKeys(
 }
 
 export interface MergeListColumnsOptions {
+    disabledFields?: readonly string[]
     fields: MetadataField[]
     overlay?: AutoListColumn[]
     entityName: string
@@ -255,6 +260,11 @@ export function mergeListColumns(options: MergeListColumnsOptions): AutoListColu
     const used = new Set<string>()
     const result: AutoListColumn[] = []
 
+    const disabled = new Set(options.disabledFields)
+    for (const path of options.disabledFields ?? []) {
+        if (path.endsWith("Id")) disabled.add(path.slice(0, -2))
+        disabled.add(path + "Display")
+    }
     for (const overlayCol of overlay ?? []) {
         const canonical = canonicalizeColumnKey(overlayCol.key, metaByKey.keys())
         const metaCol = metaByKey.get(canonical)
@@ -264,7 +274,7 @@ export function mergeListColumns(options: MergeListColumnsOptions): AutoListColu
             used.add(canonical)
             continue
         }
-        if (used.has(overlayCol.key)) continue
+        if (used.has(overlayCol.key) || disabled.has(canonicalizeColumnKey(overlayCol.key, disabled))) continue
         result.push(overlayCol)
         used.add(overlayCol.key)
     }

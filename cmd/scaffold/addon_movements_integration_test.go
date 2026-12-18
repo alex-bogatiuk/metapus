@@ -165,7 +165,7 @@ type movementBody = map[string]any
 type movementFixture struct {
 	ctx      context.Context
 	db       *testsupport.SecurityTenant
-	service  *domain.BaseHeaderDocumentService[*movementOrder]
+	service  *domain.BaseDocumentService[*movementOrder]
 	router   *gin.Engine
 	policies map[string]*security.FieldPolicy
 	logs     *observer.ObservedLogs
@@ -211,7 +211,7 @@ func newMovementFixture(t *testing.T) *movementFixture {
 
 	reg := v1.NewFactoryRegistry()
 	doc := movementOrderRegistration{v1.Document[movementOrder](metadata.Presentation{}).Configure(
-		func(s *domain.BaseHeaderDocumentService[*movementOrder]) { f.service = s })}
+		func(s *domain.BaseDocumentService[*movementOrder]) { f.service = s })}
 	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerBase, Name: "store"}, func(r *v1.FactoryRegistry) {
 		r.RegisterDocument(doc)
 		r.RegisterAccumulation(_baseMovementRegister)

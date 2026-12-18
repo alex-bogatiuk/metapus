@@ -36,7 +36,7 @@ func TestTypedRefRoundTrip(t *testing.T) {
 	ctx := tenant.Context(appctx.UserContext{})
 	_, err := tenant.Pool.Exec(ctx, `CREATE TABLE cat_pairs(id uuid PRIMARY KEY,a_type text,a_id uuid,name text,b_type text,b_id uuid,code text,deletion_mark boolean, CHECK ((a_type IS NULL)=(a_id IS NULL)),CHECK ((b_type IS NULL)=(b_id IS NULL)))`)
 	require.NoError(t, err)
-	repo := catalog_repo.NewBaseCatalogRepo("cat_pairs", postgres.ExtractDBColumns[refRow](), func() *refRow { return &refRow{} }, false)
+	repo := catalog_repo.NewBaseCatalogRepo("cat_pairs", postgres.ExtractDBColumns[refRow](), func() *refRow { return &refRow{} }, entity.CatalogMeta{})
 	row := &refRow{ID: id.New(), A: entity.NewTypedRef("Doc", id.New()), Name: "Alpha", B: entity.NewTypedRef("Cat", id.New()), Code: "1"}
 	require.NoError(t, repo.Create(ctx, row))
 	got, err := repo.GetByID(ctx, row.ID)

@@ -8,9 +8,9 @@ import (
 )
 
 // Service provides business operations for crypto payment documents.
-// Embeds BaseHeaderDocumentService — no line items (header-only).
+// Embeds BaseDocumentService — no line items (header-only).
 type Service struct {
-	*domain.BaseHeaderDocumentService[*CryptoPayment]
+	*domain.BaseDocumentService[*CryptoPayment]
 }
 
 // NewService creates a new crypto payment service.
@@ -20,14 +20,14 @@ func NewService(
 	num numerator.Generator,
 	txManager tx.Manager,
 ) *Service {
-	base := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*CryptoPayment]{
+	base := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*CryptoPayment]{
 		Repo:          repo,
 		PostingEngine: postingEngine,
 		Numerator:     num,
 		TxManager:     txManager,
 		Definition:    &Definition,
 	})
-	return &Service{BaseHeaderDocumentService: base}
+	return &Service{BaseDocumentService: base}
 }
 
 // Hooks returns the hook registry for registering callbacks.

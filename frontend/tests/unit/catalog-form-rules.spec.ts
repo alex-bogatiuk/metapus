@@ -2,7 +2,6 @@ import { expect, test } from "@playwright/test"
 import type { useCatalogForm } from "../../hooks/useCatalogForm"
 import type { FieldRule } from "../../hooks/useFormValidation"
 import { INITIAL_RULE_STATE, automationRuleFieldRules } from "../../lib/automation-rule-form"
-import { INITIAL_COUNTERPARTY_STATE, counterpartyFieldRules } from "../../lib/counterparty-form"
 import { integrationCredentialFieldRules, prepareCredentialKeys } from "../../lib/integrations/account-settings"
 import { integrationPoolFieldRules } from "../../lib/integrations/pool-form-rules"
 import definitions from "../fixtures/integration-providers.json"
@@ -13,13 +12,6 @@ function errorsFor<T>(rules: FieldRule<T>[], state: T) {
     return error ? [[rule.field, error]] : []
   }))
 }
-
-test("the counterparty name rule checks blank and whitespace-only names", () => {
-  for (const name of ["", " "]) {
-    expect(errorsFor(counterpartyFieldRules, { ...INITIAL_COUNTERPARTY_STATE, name })).toEqual({ name: "Укажите наименование" })
-  }
-  expect(errorsFor(counterpartyFieldRules, { ...INITIAL_COUNTERPARTY_STATE, name: "Компания" })).toEqual({})
-})
 
 test("automation validation preserves trigger, action, report and subscriber messages at their fields", () => {
   const valid = { ...INITIAL_RULE_STATE, name: "Правило", eventType: "posted", subscribers: [{

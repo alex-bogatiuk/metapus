@@ -46,7 +46,7 @@ func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
 	}
 	for _, f := range s.Dimensions {
 		field := metadata.RegisterField{Column: f.Column, Label: f.Label, Ref: f.Ref, Currency: f.Currency}
-		fd := metadata.FieldDef{Name: f.JSON, DBColumn: f.Column, Label: f.Label}
+		fd := metadata.FieldDef{Option: f.Option, Name: f.JSON, DBColumn: f.Column, Label: f.Label}
 		switch f.Type {
 		case accumulation.FieldRef:
 			field.Type = metadata.RegisterRef

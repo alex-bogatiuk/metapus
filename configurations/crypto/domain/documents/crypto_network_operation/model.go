@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_balance"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_platform_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/cryptoposting"
@@ -57,6 +58,7 @@ func (s Status) Final() bool { return s == StatusSucceeded || s == StatusReverte
 // posts it once at finality together with its recognized network fee.
 type CryptoNetworkOperation struct {
 	entity.Document
+	documents.Origin
 
 	OperationType           OperationType   `db:"operation_type" json:"operationType" meta:"label:Операция"`
 	Status                  Status          `db:"status" json:"status" meta:"label:Статус"`

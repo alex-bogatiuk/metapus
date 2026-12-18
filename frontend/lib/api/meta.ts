@@ -76,9 +76,15 @@ const metaFiltersValueCache = new Map<string, FilterFieldMeta[]>()
 const listViewsCache = new Map<string, Promise<ListView[]>>()
 const listViewsValueCache = new Map<string, ListView[]>()
 
+export function clearFieldMetadata() {
+    metaEntityCache.clear()
+    metaEntityValueCache.clear()
+    metaFiltersCache.clear()
+    metaFiltersValueCache.clear()
+}
+
 onScopeReset(() => {
-    metaEntityCache.clear(); metaEntityValueCache.clear()
-    metaFiltersCache.clear(); metaFiltersValueCache.clear()
+    clearFieldMetadata()
     listViewsCache.clear(); listViewsValueCache.clear()
 })
 
@@ -111,11 +117,11 @@ export function getCachedMetaEntity(entityName: string): Promise<MetadataEntityR
         `/meta/${encodeURIComponent(normalized)}`
     ).then(val => entityMetadataSchema.parse(val)).then((data) => {
         assertCurrentSession(generation)
-        metaEntityValueCache.set(normalized, data)
+        if (metaEntityCache.get(normalized) === request) metaEntityValueCache.set(normalized, data)
         return data
     }).catch((err) => {
         assertCurrentSession(generation)
-        metaEntityCache.delete(normalized)
+        if (metaEntityCache.get(normalized) === request) metaEntityCache.delete(normalized)
         throw err
     })
 
@@ -136,11 +142,11 @@ export function getCachedMetaFilters(entityName: string): Promise<FilterFieldMet
         `/meta/${encodeURIComponent(normalized)}/filters`
     ).then(val => z.array(filterFieldMetadataSchema).parse(val)).then((data) => {
         assertCurrentSession(generation)
-        metaFiltersValueCache.set(normalized, data)
+        if (metaFiltersCache.get(normalized) === request) metaFiltersValueCache.set(normalized, data)
         return data
     }).catch((err) => {
         assertCurrentSession(generation)
-        metaFiltersCache.delete(normalized)
+        if (metaFiltersCache.get(normalized) === request) metaFiltersCache.delete(normalized)
         throw err
     })
 

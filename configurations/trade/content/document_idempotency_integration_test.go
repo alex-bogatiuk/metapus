@@ -46,8 +46,8 @@ func commandFixture(t *testing.T) *commandMoney {
 	for _, d := range f.reg.Documents() {
 		if d.RoutePrefix() == "cash-receipt" {
 			d.(interface {
-				Configure(func(*domain.BaseHeaderDocumentService[*cash_receipt.CashReceipt])) *registry.AutoDocument[cash_receipt.CashReceipt, *cash_receipt.CashReceipt]
-			}).Configure(func(s *domain.BaseHeaderDocumentService[*cash_receipt.CashReceipt]) {
+				Configure(func(*domain.BaseDocumentService[*cash_receipt.CashReceipt])) *registry.AutoDocument[cash_receipt.CashReceipt, *cash_receipt.CashReceipt]
+			}).Configure(func(s *domain.BaseDocumentService[*cash_receipt.CashReceipt]) {
 				s.GetHooks().OnBeforeCreate(func(context.Context, *cash_receipt.CashReceipt) error {
 					if m.beforeCreate != nil {
 						return m.beforeCreate()

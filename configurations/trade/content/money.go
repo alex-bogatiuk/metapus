@@ -81,7 +81,7 @@ func paymentDocument[T entity.DefinitionProvider, PT interface {
 func configurePayment[T entity.DefinitionProvider, PT interface {
 	registry.DocumentModel[T]
 	payments.Document
-}](s *domain.BaseHeaderDocumentService[PT]) {
+}](s *domain.BaseDocumentService[PT]) {
 	check := func(ctx context.Context, d PT) error { return payments.Check(ctx, payments_repo.Reader{}, d) }
 	s.GetHooks().OnBeforeCreate(check)
 	s.GetHooks().OnBeforeUpdate(check)

@@ -26,7 +26,6 @@ type DocumentDeps struct {
 	BaseHandler              *handlers.BaseHandler
 	PostingEngine            *posting.Engine
 	Numerator                numerator.Generator
-	CurrencyResolver         domain.CurrencyResolveStrategy
 	CurrencyMetadataResolver domain.CurrencyMetadataResolver // Added for automation outbox
 	PolicyEngine             *security.PolicyEngine
 	EventWriter              eventlog.Writer        // optional — nil disables event logging

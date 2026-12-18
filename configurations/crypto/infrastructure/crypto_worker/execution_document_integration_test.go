@@ -85,12 +85,10 @@ func TestExecutionDraftsAreIdempotent(t *testing.T) {
 		secondSweep, err := outbound.EnsureSweepExecutionDocument(txCtx, []id.ID{attemptID}, nil, sweepRepo)
 		require.NoError(t, err)
 		require.Equal(t, firstSweep.ID, secondSweep.ID)
-		require.Empty(t, firstSweep.BasisType)
-		require.Nil(t, firstSweep.BasisID)
 
 		var withdrawalCount, sweepCount, sweepLineCount int
 		require.NoError(t, q.QueryRow(txCtx, `SELECT COUNT(*) FROM doc_crypto_withdrawals WHERE basis_type=$2 AND basis_id=$1`, requestID, withdrawal_request.DocumentType).Scan(&withdrawalCount))
-		require.NoError(t, q.QueryRow(txCtx, `SELECT COUNT(*) FROM doc_crypto_sweeps WHERE id=$1`, firstSweep.ID).Scan(&sweepCount))
+		require.NoError(t, q.QueryRow(txCtx, `SELECT COUNT(*) FROM doc_crypto_sweeps WHERE id=$1 AND basis_type='' AND basis_id IS NULL`, firstSweep.ID).Scan(&sweepCount))
 		require.NoError(t, q.QueryRow(txCtx, `SELECT COUNT(*) FROM doc_crypto_sweeps__lines WHERE document_id=$1`, firstSweep.ID).Scan(&sweepLineCount))
 		require.Equal(t, 1, withdrawalCount)
 		require.Equal(t, 1, sweepCount)

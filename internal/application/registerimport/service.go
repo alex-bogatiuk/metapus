@@ -14,6 +14,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 )
 
@@ -66,7 +67,7 @@ func CanSeeDetails(ctx context.Context, job Job) bool {
 func (s *Service) Registers(ctx context.Context) []Register {
 	registers := make([]Register, 0, len(s.schemas))
 	for key, schema := range s.schemas {
-		if Allowed(ctx, key) {
+		if Allowed(ctx, key) && !options.HasHidden(ctx, key) {
 			registers = append(registers, Register{Key: key, Label: schema.Label, Periodicity: schema.Periodicity})
 		}
 	}
@@ -83,6 +84,10 @@ func (s *Service) schema(ctx context.Context, key string) (*information.Schema, 
 	schema, ok := s.schemas[key]
 	if !ok {
 		return nil, apperror.NewNotFound("register", key)
+	}
+	// Every dimension is part of the import key. Never infer a missing key component.
+	if options.HasHidden(ctx, key) {
+		return nil, apperror.NewValidation("Для загрузки нужны все измерения регистра")
 	}
 	return schema, nil
 }
@@ -144,6 +149,9 @@ func (s *Service) job(ctx context.Context, uid id.ID, lock, author bool) (Job, e
 
 func (s *Service) uploading(ctx context.Context, uid id.ID, lock bool) (Job, error) {
 	job, err := s.job(ctx, uid, lock, true)
+	if err == nil {
+		_, err = s.schema(ctx, job.Key)
+	}
 	if err == nil && job.Status != Uploading {
 		err = apperror.NewConflict("Приём частей файла завершён")
 	}
@@ -220,7 +228,7 @@ func (s *Service) Start(ctx context.Context, uid id.ID, opts Options) error {
 			return err
 		}
 		job.Options = opts
-		if _, err := s.plan(job); err != nil {
+		if _, err := s.plan(ctx, job); err != nil {
 			return err
 		}
 		if err := s.requireChunks(ctx, job); err != nil {

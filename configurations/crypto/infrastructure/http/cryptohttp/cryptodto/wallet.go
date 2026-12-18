@@ -24,8 +24,6 @@ type CreateWalletRequest struct {
 	VaultKeyID     string            `json:"vaultKeyId" binding:"required"`
 	Tier           string            `json:"tier" binding:"required"`
 	IsActive       bool              `json:"isActive"`
-	ParentID       *string           `json:"parentId"`
-	IsFolder       bool              `json:"isFolder"`
 	Attributes     entity.Attributes `json:"attributes"`
 }
 
@@ -39,8 +37,6 @@ func (r *CreateWalletRequest) ToEntity() *wallet.Wallet {
 	}
 	w.IsActive = r.IsActive
 	w.MerchantID = stringPtrToID(r.MerchantID)
-	w.ParentID = dto.StringPtrToIDPtr(r.ParentID)
-	w.IsFolder = r.IsFolder
 	w.Attributes = r.Attributes
 	return w
 }
@@ -61,8 +57,6 @@ type UpdateWalletRequest struct {
 	IsActive              bool              `json:"isActive"`
 	LastSweptAt           *time.Time        `json:"lastSweptAt,omitempty"`
 	ChainActivationStatus string            `json:"chainActivationStatus"`
-	ParentID              *string           `json:"parentId"`
-	IsFolder              bool              `json:"isFolder"`
 	Attributes            entity.Attributes `json:"attributes"`
 	Version               int               `json:"version" binding:"required"`
 }
@@ -90,8 +84,6 @@ func (r *UpdateWalletRequest) ApplyTo(w *wallet.Wallet) {
 	if r.ChainActivationStatus != "" {
 		w.ChainActivationStatus = wallet.ChainActivationStatus(r.ChainActivationStatus)
 	}
-	w.ParentID = dto.StringPtrToIDPtr(r.ParentID)
-	w.IsFolder = r.IsFolder
 	if r.Attributes != nil {
 		w.Attributes = r.Attributes
 	} else if w.Attributes == nil {
@@ -137,8 +129,6 @@ type WalletResponse struct {
 	AllocationHeld        bool              `json:"allocationHeld"`
 	AllocationHoldReasons []string          `json:"allocationHoldReasons,omitempty"`
 	IsActive              bool              `json:"isActive"`
-	ParentID              *string           `json:"parentId,omitempty"`
-	IsFolder              bool              `json:"isFolder"`
 	DeletionMark          bool              `json:"deletionMark"`
 	Version               int               `json:"version"`
 	Attributes            entity.Attributes `json:"attributes,omitempty"`
@@ -173,8 +163,6 @@ func FromWallet(w *wallet.Wallet, refs ...postgres.ResolvedRefs) *WalletResponse
 		AllocationHeld:        w.AllocationHeld,
 		AllocationHoldReasons: w.AllocationHoldReasons,
 		IsActive:              w.IsActive,
-		ParentID:              dto.IDToStringPtr(w.ParentID),
-		IsFolder:              w.IsFolder,
 		DeletionMark:          w.DeletionMark,
 		Version:               w.Version,
 		Attributes:            w.Attributes,

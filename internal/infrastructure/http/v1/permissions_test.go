@@ -22,6 +22,7 @@ import (
 type testCatalogRouteHandler struct{ testDocumentRouteHandler }
 
 func (testCatalogRouteHandler) GetTree(c *gin.Context) { c.Status(http.StatusOK) }
+func (testCatalogRouteHandler) Hierarchical() bool     { return true }
 
 // requiredPermissions calls every route mounted by mount as a user without
 // permissions and collects the permission each route refuses with.

@@ -1,3 +1,4 @@
+import { useFieldMetadataRevision } from "@/stores/useOptionsStore"
 import { useState, useEffect } from "react"
 import { api, readCachedMetaFilters } from "@/lib/api"
 import type { FilterFieldMeta } from "@/components/shared/filter-config-dialog"
@@ -11,6 +12,7 @@ import type { FilterFieldMeta } from "@/components/shared/filter-config-dialog"
  * @param entityName - metadata registry name, e.g. "GoodsReceipt"
  */
 export function useEntityFiltersMeta(entityName: string) {
+    const metadataRevision = useFieldMetadataRevision()
     const initialEntityName = entityName.trim()
     const initialFieldsMeta = initialEntityName
         ? readCachedMetaFilters(initialEntityName)
@@ -61,7 +63,7 @@ export function useEntityFiltersMeta(entityName: string) {
 
         fetchMeta()
         return () => { cancelled = true }
-    }, [entityName])
+    }, [entityName, metadataRevision])
 
     return { fieldsMeta, loading, error }
 }

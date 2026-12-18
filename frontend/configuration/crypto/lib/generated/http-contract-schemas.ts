@@ -203,14 +203,10 @@ export const BlockchainNetworkResponseSchema: z.ZodType<Wire.BlockchainNetworkRe
   "explorerUrl": z.string().optional(),
   "color": z.string(),
   "isActive": z.boolean(),
-  "parentId": z.string().optional(),
-  "isFolder": z.boolean(),
   "deletionMark": z.boolean(),
   "version": z.number().int(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
-
-export const BlockchainNetworkTreeResponseSchema: z.ZodType<Wire.BlockchainNetworkTreeResponse> = z.lazy(() => z.array(BlockchainNetworkResponseSchema))
 
 export const ClassifyExternalOutflowRequestSchema: z.ZodType<Wire.ClassifyExternalOutflowRequest> = z.lazy(() => z.strictObject({
   "classification": z.string(),
@@ -233,8 +229,6 @@ export const CreateBlockchainNetworkRequestSchema: z.ZodType<Wire.CreateBlockcha
   "explorerUrl": z.string().optional(),
   "color": z.string().optional(),
   "isActive": z.boolean().optional(),
-  "parentId": z.string().nullable().optional(),
-  "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
 
@@ -339,8 +333,6 @@ export const CreateMerchantRequestSchema: z.ZodType<Wire.CreateMerchantRequest> 
   "legalName": z.string().optional(),
   "webhookUrl": z.string().optional(),
   "isActive": z.boolean().optional(),
-  "parentId": z.string().nullable().optional(),
-  "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
 
@@ -405,8 +397,6 @@ export const CreateWalletRequestSchema: z.ZodType<Wire.CreateWalletRequest> = z.
   "vaultKeyId": z.string(),
   "tier": z.string(),
   "isActive": z.boolean().optional(),
-  "parentId": z.string().nullable().optional(),
-  "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
 
@@ -778,14 +768,10 @@ export const CryptoProviderAccountResponseSchema: z.ZodType<Wire.CryptoProviderA
   "credentialsVersion": z.number().int(),
   "credentialsUpdatedAt": z.string().optional(),
   "isActive": z.boolean(),
-  "parentId": z.string().optional(),
-  "isFolder": z.boolean(),
   "deletionMark": z.boolean(),
   "version": z.number().int(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
-
-export const CryptoProviderAccountTreeResponseSchema: z.ZodType<Wire.CryptoProviderAccountTreeResponse> = z.lazy(() => z.array(CryptoProviderAccountResponseSchema))
 
 export const CryptoProviderBalanceOperationCursorResponseSchema: z.ZodType<Wire.CryptoProviderBalanceOperationCursorResponse> = z.lazy(() => z.object({
   "items": z.array(CryptoProviderBalanceOperationResponseSchema),
@@ -930,13 +916,11 @@ export const CryptoRPCEndpointFieldsSchema: z.ZodType<Wire.CryptoRPCEndpointFiel
 
 export const CryptoRPCEndpointResponseSchema: z.ZodType<Wire.CryptoRPCEndpointResponse> = z.lazy(() => z.object({
   "id": z.string(),
-  "deletionMark": z.boolean(),
   "version": z.number().int(),
-  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "deletionMark": z.boolean(),
   "code": z.string(),
   "name": z.string(),
-  "parentId": z.string().optional(),
-  "isFolder": z.boolean(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "networkId": z.string(),
   "role": z.string(),
   "providerId": z.string(),
@@ -949,8 +933,6 @@ export const CryptoRPCEndpointResponseSchema: z.ZodType<Wire.CryptoRPCEndpointRe
   "disableKeepAlives": z.boolean(),
   "isActive": z.boolean(),
 }))
-
-export const CryptoRPCEndpointTreeResponseSchema: z.ZodType<Wire.CryptoRPCEndpointTreeResponse> = z.lazy(() => z.array(CryptoRPCEndpointResponseSchema))
 
 export const CryptoResourceRentalCursorResponseSchema: z.ZodType<Wire.CryptoResourceRentalCursorResponse> = z.lazy(() => z.object({
   "items": z.array(CryptoResourceRentalResponseSchema),
@@ -1170,8 +1152,6 @@ export const CryptoTokenResponseSchema: z.ZodType<Wire.CryptoTokenResponse> = z.
   "network": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
 }))
-
-export const CryptoTokenTreeResponseSchema: z.ZodType<Wire.CryptoTokenTreeResponse> = z.lazy(() => z.array(CryptoTokenResponseSchema))
 
 export const CryptoTokenValuationSchema: z.ZodType<Wire.CryptoTokenValuation> = z.lazy(() => z.object({
   "status": z.string(),
@@ -1807,14 +1787,10 @@ export const MerchantResponseSchema: z.ZodType<Wire.MerchantResponse> = z.lazy((
   "isActive": z.boolean(),
   "kybStatus": z.string(),
   "kybStatusName": z.string(),
-  "parentId": z.string().optional(),
-  "isFolder": z.boolean(),
   "deletionMark": z.boolean(),
   "version": z.number().int(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
-
-export const MerchantTreeResponseSchema: z.ZodType<Wire.MerchantTreeResponse> = z.lazy(() => z.array(MerchantResponseSchema))
 
 export const MerchantUserItemSchema: z.ZodType<Wire.MerchantUserItem> = z.lazy(() => z.object({
   "userId": z.string(),
@@ -2745,8 +2721,6 @@ export const UpdateBlockchainNetworkRequestSchema: z.ZodType<Wire.UpdateBlockcha
   "explorerUrl": z.string().optional(),
   "color": z.string().optional(),
   "isActive": z.boolean().optional(),
-  "parentId": z.string().nullable().optional(),
-  "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "version": z.number().int(),
 }))
@@ -2852,8 +2826,6 @@ export const UpdateMerchantRequestSchema: z.ZodType<Wire.UpdateMerchantRequest> 
   "webhookUrl": z.string().optional(),
   "isActive": z.boolean().optional(),
   "kybStatus": z.string().optional(),
-  "parentId": z.string().nullable().optional(),
-  "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "version": z.number().int(),
 }))
@@ -2934,8 +2906,6 @@ export const UpdateWalletRequestSchema: z.ZodType<Wire.UpdateWalletRequest> = z.
   "isActive": z.boolean().optional(),
   "lastSweptAt": z.string().nullable().optional(),
   "chainActivationStatus": z.string().optional(),
-  "parentId": z.string().nullable().optional(),
-  "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "version": z.number().int(),
 }))
@@ -3100,16 +3070,12 @@ export const WalletResponseSchema: z.ZodType<Wire.WalletResponse> = z.lazy(() =>
   "allocationHeld": z.boolean(),
   "allocationHoldReasons": z.array(z.string()).optional(),
   "isActive": z.boolean(),
-  "parentId": z.string().optional(),
-  "isFolder": z.boolean(),
   "deletionMark": z.boolean(),
   "version": z.number().int(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "network": Platform.PostgresRefDisplaySchema.optional(),
   "merchant": Platform.PostgresRefDisplaySchema.optional(),
 }))
-
-export const WalletTreeResponseSchema: z.ZodType<Wire.WalletTreeResponse> = z.lazy(() => z.array(WalletResponseSchema))
 
 export const WebhookEndpointListResponseSchema: z.ZodType<Wire.WebhookEndpointListResponse> = z.lazy(() => z.object({
   "object": z.string(),

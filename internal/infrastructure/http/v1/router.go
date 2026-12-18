@@ -20,7 +20,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
-	"github.com/alex-bogatiuk/metapus/internal/domain/documents"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
@@ -30,7 +29,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/search"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
@@ -103,10 +101,6 @@ type RouterConfig struct {
 	// IntegrationConnectionTests tests provider connections from the
 	// integrations admin API. Nil disables connection tests.
 	IntegrationConnectionTests *integrationapp.ConnectionTestService
-
-	// CurrencyResolver resolves document currency (optional).
-	// If nil, the default 1C-style chain resolver is created (Document → Contract → Org → System).
-	CurrencyResolver domain.CurrencyResolveStrategy
 
 	// CurrencyMetadataResolver resolves currency metadata (decimalPlaces, symbol).
 	// Used by outbox decorators to enrich automation events.
@@ -203,30 +197,14 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 			panic("v1.NewRouter: cfg.ProfileProvider must not be nil — security profiles are required for DataScope")
 		}
 		reads := postgres.NewAuthorizedReadService(reg, cfg.PolicyEngine)
-		protectedChain := append(slices.Clone(authenticated), middleware.SecurityContext(cfg.ProfileProvider), func(c *gin.Context) {
+		protectedChain := append(slices.Clone(authenticated), middleware.SecurityContext(cfg.ProfileProvider), factoryReg.applyFieldOptions, func(c *gin.Context) {
 			c.Request = c.Request.WithContext(readaccess.WithService(c.Request.Context(), reads))
 			c.Next()
 		})
 		protected := v1.Group("", protectedChain...)
 
-		// Pre-create CurrencyResolver so catalog hooks can register invalidation,
-		// and document services can use it for resolution. This must happen BEFORE
-		// registerCatalogRoutes so Contract/Organization hooks wire up correctly.
-		if cfg.CurrencyResolver == nil {
-			contractRepo := catalog_repo.NewContractRepo()
-			orgRepo := catalog_repo.NewOrganizationRepo()
-			curRepo := catalog_repo.NewCurrencyRepo()
-			cfg.CurrencyResolver = documents.NewCurrencyResolver(contractRepo, orgRepo, curRepo)
-		}
-
-		// Extract optional cache invalidator for catalog hooks
-		var currencyInvalidator domain.CurrencyCacheInvalidator
-		if inv, ok := cfg.CurrencyResolver.(domain.CurrencyCacheInvalidator); ok {
-			currencyInvalidator = inv
-		}
-
 		// Register entity routes (also populates metadata registry)
-		registerCatalogRoutes(protected, cfg, factoryReg, reg, eventLogRepo, currencyInvalidator)
+		registerCatalogRoutes(protected, cfg, factoryReg, reg, eventLogRepo)
 		registerDocumentRoutes(protected, cfg, factoryReg, reg, eventLogRepo)
 		registerRegisterRoutes(protected, cfg, factoryReg, reg)
 		RegisterInformationImportRoutes(protected, factoryReg, reg)

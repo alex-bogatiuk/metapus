@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 
@@ -145,17 +146,19 @@ type PreviewFieldDef struct {
 
 // EntityDef describes a business entity.
 type EntityDef struct {
-	Option         string         `json:"option,omitempty"`
-	Owner          string         `json:"owner,omitempty"`
-	Name           string         `json:"name"`
-	Key            string         `json:"key"` // snake_case identifier, e.g. "counterparty", "crypto_invoice"
-	Type           EntityType     `json:"type"`
-	Presentation   Presentation   `json:"presentation"`          // rich display names
-	RoutePrefix    string         `json:"routePrefix,omitempty"` // URL path segment, e.g. "counterparties"
-	TableName      string         `json:"-"`
-	ReadPermission string         `json:"-"`
-	ReadModel      any            `json:"-"`
-	Fields         []FieldDef     `json:"fields"`
+	Option         string       `json:"option,omitempty"`
+	Owner          string       `json:"owner,omitempty"`
+	Name           string       `json:"name"`
+	Key            string       `json:"key"` // snake_case identifier, e.g. "counterparty", "crypto_invoice"
+	Type           EntityType   `json:"type"`
+	Presentation   Presentation `json:"presentation"`          // rich display names
+	RoutePrefix    string       `json:"routePrefix,omitempty"` // URL path segment, e.g. "counterparties"
+	TableName      string       `json:"-"`
+	ReadPermission string       `json:"-"`
+	ReadModel      any          `json:"-"`
+	Fields         []FieldDef   `json:"fields"`
+	// JSON paths excluded from drafts and list overlays by functional options.
+	DisabledFields []string       `json:"disabledFields,omitempty"`
 	TableParts     []TablePartDef `json:"tableParts,omitempty"`
 
 	// Capabilities and Actions are populated for document entities. Catalogs
@@ -176,6 +179,10 @@ type EntityDef struct {
 	// Code is how the server fills a catalog's code (see BindCode); nil for
 	// documents.
 	Code *CodeAssignment `json:"code,omitempty"`
+
+	// Hierarchy is how the items of a hierarchical catalog nest (see
+	// BindHierarchy); nil for flat catalogs and documents.
+	Hierarchy *HierarchyRule `json:"hierarchy,omitempty"`
 
 	// PreviewFields defines which fields appear in hover preview cards.
 	// Auto-populated by Inspect(): all reference fields from document header
@@ -219,7 +226,8 @@ type SearchColumns struct {
 
 // TablePartDef describes a nested collection (lines).
 type TablePartDef struct {
-	Name string `json:"name"`
+	AddedModel reflect.Type `json:"-"`
+	Name       string       `json:"name"`
 	// SQLTable is the physical table of a declared entity.Part; empty for a
 	// derived collection that has no table of its own.
 	SQLTable string     `json:"-"`
@@ -229,6 +237,7 @@ type TablePartDef struct {
 
 // FieldDef describes a field.
 type FieldDef struct {
+	Option        string    `json:"-"` // resolved by tenant before exposing metadata
 	DBColumn      string    `json:"-"`
 	Nullable      bool      `json:"-"`
 	Name          string    `json:"name"`
@@ -288,6 +297,7 @@ type FieldDef struct {
 
 // ExtensionColumn identifies a column in an add-on's one-to-one table.
 type ExtensionColumn struct {
+	Model  reflect.Type
 	Table  string
 	Column string
 }
@@ -373,7 +383,7 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 	for _, tp := range d.TableParts {
 		groupLabel := tp.Label
 		for _, col := range tp.Columns {
-			if skipFilterFields[col.Name] || col.WriteOnly || col.Extension != nil {
+			if skipFilterFields[col.Name] || col.WriteOnly || (col.Extension != nil && col.Type != TypeTypedRef) {
 				continue
 			}
 			meta := FilterFieldMeta{
@@ -405,7 +415,7 @@ func (m *FilterFieldMeta) enrichRefFields(refType string, reg *Registry) {
 		return
 	}
 
-	refDef, ok := reg.entities[entityName]
+	refDef, ok := reg.Get(entityName)
 	if !ok {
 		return
 	}
@@ -485,6 +495,7 @@ func (r *Registry) FieldPolicyVocabulary(key string) (fields map[string]bool, pa
 
 // Registry stores entity definitions and reference type mappings.
 type Registry struct {
+	hidden      func(entity, part, name string) bool
 	entities    map[string]EntityDef
 	byKey       map[string]EntityDef // key (snake_case) → EntityDef for lookup by key
 	refMappings map[string]string    // refType → entityName, e.g. "supplier" → "Counterparty"
@@ -523,22 +534,22 @@ func (r *Registry) RegisterReferenceMapping(refType, entityName string) {
 // entities so (field policies, rules): unlike Get, no other spelling matches.
 func (r *Registry) ByKey(key string) (EntityDef, bool) {
 	def, ok := r.byKey[key]
-	return def, ok
+	return r.project(def), ok
 }
 
 func (r *Registry) Get(name string) (EntityDef, bool) {
 	if d, ok := r.entities[name]; ok {
-		return d, true
+		return r.project(d), true
 	}
 	// Fallback: lookup by key (snake_case, e.g. "crypto_invoice")
 	if d, ok := r.byKey[name]; ok {
-		return d, true
+		return r.project(d), true
 	}
 	// Fallback: case-insensitive lookup
 	lower := strings.ToLower(name)
 	for k, d := range r.entities {
 		if strings.ToLower(k) == lower {
-			return d, true
+			return r.project(d), true
 		}
 	}
 	return EntityDef{}, false
@@ -547,7 +558,7 @@ func (r *Registry) Get(name string) (EntityDef, bool) {
 func (r *Registry) List() []EntityDef {
 	list := make([]EntityDef, 0, len(r.entities))
 	for _, def := range r.entities {
-		list = append(list, def)
+		list = append(list, r.project(def))
 	}
 	return list
 }
@@ -575,4 +586,43 @@ func (r *Registry) RefOptions(names []string) []entity.RefOption {
 		}
 	}
 	return out
+}
+
+// VisibleFields is a request-local view of the shared registry. Project on
+// lookup, including nested reference filters and report field discovery.
+func (r *Registry) VisibleFields(hidden func(entity, part, name string) bool) *Registry {
+	if hidden == nil || r == nil {
+		return r
+	}
+	view := *r
+	view.hidden = hidden
+	return &view
+}
+
+func (r *Registry) project(d EntityDef) EntityDef {
+	if r.hidden == nil {
+		return d
+	}
+	keep := func(part string, fields []FieldDef) []FieldDef {
+		return slices.DeleteFunc(slices.Clone(fields), func(f FieldDef) bool {
+			if !r.hidden(d.Key, part, f.Name) {
+				return false
+			}
+			if d.Type != TypeRegister {
+				path := f.Name
+				if part != "" {
+					path = part + "." + path
+				}
+				d.DisabledFields = append(d.DisabledFields, path)
+			}
+			return true
+		})
+	}
+	d.Fields = keep("", d.Fields)
+	d.PreviewFields = slices.DeleteFunc(slices.Clone(d.PreviewFields), func(f PreviewFieldDef) bool { return r.hidden(d.Key, "", f.Name) })
+	d.TableParts = slices.Clone(d.TableParts)
+	for i, part := range d.TableParts {
+		d.TableParts[i].Columns = keep(part.Name, part.Columns)
+	}
+	return d
 }

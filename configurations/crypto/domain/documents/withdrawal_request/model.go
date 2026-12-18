@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_merchant_balance"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/cryptoposting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -59,6 +60,7 @@ func (s Status) NeedsBalanceRestore() bool {
 //   - Unposted → Engine.Unpost() → linked compensating movements
 type WithdrawalRequest struct {
 	entity.Document
+	documents.Origin
 
 	// MerchantID — who is requesting the withdrawal
 	MerchantID id.ID `db:"merchant_id" json:"merchantId" meta:"label:Мерчант,ref:merchant"`

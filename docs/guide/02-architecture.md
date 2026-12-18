@@ -29,7 +29,7 @@
 
 - **BaseEntity**: Базовые типы `BaseCatalog`, `BaseDocument` с общими полями (ID, CreatedAt, Version).
 - **AppError**: Структурированные ошибки системы (`code`, `message`, `details`, HTTP status). Это собственный JSON-контракт, не RFC 7807 Problem Details.
-- **Трейты**: Интерфейсы типа `CurrencyAware` или типы данных `MinorUnits`.
+- **Типы значений**: например, `MinorUnits` и `RawAmount`.
 - **Tenant Context**: Утилиты для работы с Multi-tenancy без привязки к СУБД.
 
 ## 3. Domain (Бизнес-логика)

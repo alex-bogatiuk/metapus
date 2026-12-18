@@ -130,6 +130,10 @@ func (r *Register[M]) Expense(out *Movements, m M) {
 func (r *Register[M]) Turnover(out *Movements, m M) { r.add(out, entity.RecordTypeReceipt, m) }
 
 func (r *Register[M]) add(out *Movements, recordType entity.RecordType, m M) {
+	if err := r.schema.declaration.ValidateUnit(reflect.ValueOf(m)); err != nil {
+		out.fail(err)
+		return
+	}
 	for _, f := range r.schema.Dimensions {
 		if f.Type == FieldTypedRef {
 			ref := reflect.ValueOf(m).FieldByIndex(f.index).Interface().(entity.TypedRef)
@@ -173,6 +177,9 @@ func (r *Register[M]) RecordFromSet(ctx context.Context, set *posting.MovementSe
 	copy(rows, plan)
 	movements := make([]Movement, len(rows))
 	for i := range rows {
+		if err := r.schema.declaration.ValidateUnit(reflect.ValueOf(&rows[i]).Elem()); err != nil {
+			return err
+		}
 		movements[i] = any(&rows[i]).(Movement)
 	}
 	if err := store.CreateMovements(ctx, r.schema, movements); err != nil {
@@ -331,10 +338,70 @@ var (
 
 func (r *Register[M]) HasTypedRefs() bool { return r.schema.HasTypedRefs() }
 
+type typedRefStoreLocker interface {
+	LockTypedRefs(
+		ctx context.Context,
+		order func(map[string]map[id.ID]string) []string,
+		source entity.TypedRef,
+		exists bool,
+		refs []posting.PlannedTypedRef,
+	) (context.Context, error)
+}
+
+// PlannedTypedRefs collects polymorphic reference targets from the planned
+// movements of an accumulation register.
+func (r *Register[M]) PlannedTypedRefs(set *posting.MovementSet) ([]posting.PlannedTypedRef, error) {
+	if !r.schema.HasTypedRefs() {
+		return nil, nil
+	}
+	raw, ok := set.Movements(r.schema.Key)
+	if !ok {
+		return nil, nil
+	}
+	plan, ok := raw.([]M)
+	if !ok {
+		return nil, fmt.Errorf("register %s movements have type %T", r.schema.Key, raw)
+	}
+	if len(plan) == 0 {
+		return nil, nil
+	}
+	var refs []posting.PlannedTypedRef
+	for _, f := range r.schema.Dimensions {
+		if f.Type != FieldTypedRef {
+			continue
+		}
+		for i := range plan {
+			ref := reflect.ValueOf(&plan[i]).Elem().FieldByIndex(f.index).Interface().(entity.TypedRef)
+			if ref.IsZero() || ref.Validate() != nil || !slices.Contains(f.AllowedRefTypes, ref.Type) {
+				return nil, apperror.NewValidation(fmt.Sprintf("%s.%s: недопустимая ссылка", r.schema.Key, f.Column))
+			}
+			refs = append(refs, posting.PlannedTypedRef{
+				Ref:   ref,
+				Table: r.schema.refTables[ref.Type],
+				Field: f.Column,
+			})
+		}
+	}
+	return refs, nil
+}
+
+// LockPlannedTypedRefs locks planned polymorphic reference targets in global
+// entity lock order through the bound store.
+func (r *Register[M]) LockPlannedTypedRefs(ctx context.Context, source entity.TypedRef, exists bool, refs []posting.PlannedTypedRef) (context.Context, error) {
+	store, err := r.storage()
+	if err != nil {
+		return ctx, err
+	}
+	locker, ok := store.(typedRefStoreLocker)
+	if !ok {
+		return ctx, nil
+	}
+	return locker.LockTypedRefs(ctx, r.schema.OrderedTables, source, exists, refs)
+}
+
 // CheckRecorder reads the final rows, after both the movements and the document were saved.
 func (r *Register[M]) CheckRecorder(ctx context.Context, stored posting.Postable) error {
-	allowed := map[entity.TypedRef]bool{entity.NewTypedRef(stored.GetDocumentType(), stored.GetID()): true}
-	collectStoredRefs(reflect.Indirect(reflect.ValueOf(stored)), allowed)
+	allowed := posting.StoredReferences(stored, r.schema.refNames)
 	rows, err := r.Movements(ctx, stored.GetID())
 	if err != nil {
 		return err
@@ -351,22 +418,4 @@ func (r *Register[M]) CheckRecorder(ctx context.Context, stored posting.Postable
 		}
 	}
 	return nil
-}
-func collectStoredRefs(v reflect.Value, allowed map[entity.TypedRef]bool) {
-	for f := range v.Type().Fields() {
-		if !f.IsExported() {
-			continue
-		}
-		value := v.FieldByIndex(f.Index)
-		switch {
-		case f.Type == reflect.TypeFor[entity.TypedRef]() && f.Tag.Get("db") != "" && f.Tag.Get("db") != "-":
-			allowed[value.Interface().(entity.TypedRef)] = true
-		case f.Anonymous && value.Kind() == reflect.Struct:
-			collectStoredRefs(value, allowed)
-		case value.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct:
-			for i := 0; i < value.Len(); i++ {
-				collectStoredRefs(value.Index(i), allowed)
-			}
-		}
-	}
 }

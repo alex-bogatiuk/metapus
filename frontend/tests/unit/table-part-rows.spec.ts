@@ -13,8 +13,8 @@ const line = z.object({ lineId: z.string().nullable().optional(), productId: z.s
 const receiptRoutes: HTTPRouteContract[] = [
   {
     scope: "api", method: "POST", path: "/document/probe-receipts",
-    request: z.object({ date: z.string(), items: z.array(line).optional() }).strict(),
-    requestFields: ["date", "items"], requestParts: { items: ["lineId", "productId", "quantity"] },
+    request: z.object({ date: z.string(), memo: z.string().optional(), items: z.array(line).optional() }).strict(),
+    requestFields: ["date", "memo", "items"], requestParts: { items: ["lineId", "productId", "quantity"] },
     response: null, optionalRequest: false,
   },
   {
@@ -40,6 +40,14 @@ test("a form request sends each line with the fields its line contract accepts",
   })
   expect(formRequestParts("POST", "/document/probe-receipts")).toEqual({ items: ["lineId", "productId", "quantity"] })
   expect(formRequestParts("PUT", "/document/unknown/1")).toEqual({})
+})
+
+test("drafts omit disabled requisites and part columns without discarding local edits", () => {
+  const draft = { date: "2026-12-17", memo: "old", items: [{ productId: "p", quantity: 3 }] }
+  expect(projectFormRequest("POST", "/document/probe-receipts", draft, ["memo", "items.quantity"])).toEqual({
+    date: draft.date, items: [{ productId: "p" }],
+  })
+  expect(projectFormRequest("POST", "/document/probe-receipts", draft)).toEqual(draft)
 })
 
 test("only accepted, writable line fields are editable", () => {

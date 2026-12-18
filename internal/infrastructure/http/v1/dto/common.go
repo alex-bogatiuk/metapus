@@ -13,22 +13,6 @@ type StatusResponse struct {
 	Status string `json:"status"`
 }
 
-// --- Pagination ---
-
-// PaginationRequest contains pagination parameters.
-type PaginationRequest struct {
-	Page     int `form:"page" binding:"min=1"`
-	PageSize int `form:"pageSize" binding:"min=1,max=100"`
-}
-
-// PaginationResponse contains pagination metadata.
-type PaginationResponse struct {
-	Page       int   `json:"page"`
-	PageSize   int   `json:"pageSize"`
-	TotalItems int64 `json:"totalItems"`
-	TotalPages int   `json:"totalPages"`
-}
-
 // --- List Response ---
 
 // CursorListResponse wraps cursor-paginated list results.
@@ -42,23 +26,6 @@ type CursorListResponse struct {
 	TotalCount  *int64 `json:"totalCount"`
 }
 
-// GenericListResponse wraps list results with pagination (generic version).
-type GenericListResponse[T any] struct {
-	Data       []T                `json:"data"`
-	Pagination PaginationResponse `json:"pagination"`
-}
-
-// --- Common Filters ---
-
-// BaseFilter contains common filter parameters.
-type BaseFilter struct {
-	Search       string     `form:"search"`
-	IDs          []string   `form:"ids"`
-	DeletionMark *bool      `form:"deletionMark"`
-	CreatedFrom  *time.Time `form:"createdFrom"`
-	CreatedTo    *time.Time `form:"createdTo"`
-}
-
 // --- Base DTOs ---
 
 // BaseResponse contains common response fields.
@@ -69,36 +36,6 @@ type BaseResponse struct {
 	Attributes   entity.Attributes `json:"attributes,omitempty"`
 	CreatedAt    time.Time         `json:"createdAt"`
 	UpdatedAt    time.Time         `json:"updatedAt"`
-}
-
-// --- Catalog DTOs ---
-
-// CatalogResponse contains catalog fields.
-type CatalogResponse struct {
-	BaseResponse
-	Code     string  `json:"code"`
-	Name     string  `json:"name"`
-	ParentID *string `json:"parentId,omitempty"`
-	IsFolder bool    `json:"isFolder"`
-}
-
-// CreateCatalogRequest for creating catalogs.
-type CreateCatalogRequest struct {
-	Code       string            `json:"code"`
-	Name       string            `json:"name" binding:"required"`
-	ParentID   *string           `json:"parentId"`
-	IsFolder   bool              `json:"isFolder"`
-	Attributes entity.Attributes `json:"attributes"`
-}
-
-// UpdateCatalogRequest for updating catalogs.
-type UpdateCatalogRequest struct {
-	Code       *string           `json:"code"`
-	Name       *string           `json:"name"`
-	ParentID   *string           `json:"parentId"`
-	IsFolder   *bool             `json:"isFolder"`
-	Attributes entity.Attributes `json:"attributes"`
-	Version    int               `json:"version" binding:"required,min=1"`
 }
 
 // --- Document DTOs ---
@@ -147,14 +84,8 @@ type SetDeletionMarkRequest struct {
 // Used by CollectXxxRefs and FromXxx functions across all entity DTOs.
 
 const (
-	// Core catalogs
-	TableOrganizations  = "cat_organizations"
-	TableCounterparties = "cat_counterparties"
-	TableCurrencies     = "cat_currencies"
-	TableContracts      = "cat_contracts"
-
-	// System
-	TableUsers = "users"
+	TableOrganizations = "cat_organizations"
+	TableCurrencies    = "cat_currencies"
 )
 
 // --- ID Conversion Helpers ---

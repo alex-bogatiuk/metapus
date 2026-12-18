@@ -73,6 +73,10 @@ func deriveAddedPart(def entity.Definition, model, line reflect.Type, owner, key
 	return s, nil
 }
 
+func declaredTypedRef(f reflect.StructField) bool {
+	return f.Type == reflect.TypeFor[entity.TypedRef]() && !f.Anonymous && autoMetaValue(f, "refs") != "" && autoRefKey(f) == ""
+}
+
 func checkAddedLine(line reflect.Type) error {
 	if line.Kind() != reflect.Struct {
 		return fmt.Errorf("line %v must be a struct", line)
@@ -80,7 +84,7 @@ func checkAddedLine(line reflect.Type) error {
 	columns := make(map[string]bool, line.NumField())
 	seenTypes := make(map[reflect.Type]bool)
 	for field := range postgres.StructFieldsWithEmbedded(line) {
-		if containsCompoundReference(field.Type, seenTypes) {
+		if !declaredTypedRef(field) && containsCompoundReference(field.Type, seenTypes) {
 			return fmt.Errorf("line field %s: compound references are not allowed", field.Name)
 		}
 		if field.Anonymous {
@@ -185,7 +189,9 @@ func (x *AddedPart[T, L, PT]) HTTPContracts() spec.Bundle {
 }
 
 func (s *extensionSpec) addedMetadata() metadata.TablePartDef {
-	return metadata.InspectTablePart(s.added.Field, s.table(), s.group, s.model)
+	part := metadata.InspectTablePart(s.added.Field, s.table(), s.group, s.model)
+	part.AddedModel = s.model
+	return part
 }
 
 func (s *extensionSpec) checkAddedOverlap(other *extensionSpec) {
@@ -201,7 +207,7 @@ func (s *extensionSpec) checkAddedOverlap(other *extensionSpec) {
 		}
 	} else if other.part == nil {
 		for _, f := range other.fields {
-			if name == f.json || f.refKey != "" && name == f.displayJSON() {
+			if name == f.json || f.hasDisplay() && name == f.displayJSON() {
 				panic(fmt.Sprintf("document %s: json name %q is already a header extension field", s.target.Key, name))
 			}
 		}
@@ -236,6 +242,9 @@ func (s *extensionSpec) checkAddedTarget(a *autoRegistry, base *autoShape) error
 	}
 	known := a.knownReferences()
 	for _, ref := range s.line.refs {
+		if ref.typed {
+			continue
+		}
 		target, exists := known[ref.key]
 		if !exists {
 			for _, doc := range a.registry.customDocuments {
@@ -374,7 +383,7 @@ func (s *extensionSpec) restrictedLineColumns(policy *security.FieldPolicy) []re
 	return fields
 }
 
-func (r *AutoDocument[T, PT]) installAddedParts(service *domain.BaseHeaderDocumentService[PT], repo *document_repo.BaseDocumentRepo[PT]) {
+func (r *AutoDocument[T, PT]) installAddedParts(service *domain.BaseDocumentService[PT], repo *document_repo.BaseDocumentRepo[PT]) {
 	if r.registry == nil {
 		return
 	}

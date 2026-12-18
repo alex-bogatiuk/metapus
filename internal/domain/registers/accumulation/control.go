@@ -13,6 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
@@ -268,17 +269,26 @@ func shortageError(ctx context.Context, found []shortage) error {
 		if required > 0 {
 			sh.Required = format(required)
 		}
-		dims := make([]string, len(schema.Dimensions))
+		policy := security.GetFieldPolicy(ctx, schema.Key, "read")
+		dims := make([]string, 0, len(schema.Dimensions))
 		for j, f := range schema.Dimensions {
+			if policy != nil && !policy.IsFieldAllowed(f.Column) {
+				continue
+			}
 			value := presentDimension(f, s.combination.dimensions[j], names)
 			sh.Dimensions = append(sh.Dimensions, DimensionValue{Label: f.Label, Value: value})
-			dims[j] = fmt.Sprintf("%s «%s»", f.Label, value)
+			dims = append(dims, fmt.Sprintf("%s «%s»", f.Label, value))
 		}
 		shortages[i] = sh
 		if i >= maxShortagesInMessage {
 			continue
 		}
-		line := fmt.Sprintf("«%s», %s: %s — ", sh.Register, strings.Join(dims, ", "), sh.Resource)
+		var line string
+		if len(dims) > 0 {
+			line = fmt.Sprintf("«%s», %s: %s — ", sh.Register, strings.Join(dims, ", "), sh.Resource)
+		} else {
+			line = fmt.Sprintf("«%s»: %s — ", sh.Register, sh.Resource)
+		}
 		if sh.Required != "" {
 			line += fmt.Sprintf("в наличии %s, требуется %s, не хватает %s", sh.Available, sh.Required, format(-s.after))
 		} else {
@@ -303,7 +313,12 @@ func presentations(ctx context.Context, found []shortage) map[domain.RefResolveR
 		if s.plan.names == nil {
 			continue
 		}
+		policy := security.GetFieldPolicy(ctx, s.plan.schema.Key, "read")
+		amountCurrency := s.plan.schema.Resources[s.resource].Currency
 		for j, f := range s.plan.schema.Dimensions {
+			if policy != nil && !policy.IsFieldAllowed(f.Column) && f.Column != amountCurrency {
+				continue
+			}
 			ref, ok := s.combination.dimensions[j].(id.ID)
 			if typed, yes := s.combination.dimensions[j].(entity.TypedRef); yes {
 				ref, ok, f.Ref = typed.ID, true, typed.Type

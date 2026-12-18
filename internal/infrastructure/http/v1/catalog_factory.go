@@ -7,7 +7,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
-	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
@@ -16,12 +15,11 @@ import (
 
 // CatalogDeps holds shared dependencies injected into every catalog factory.
 type CatalogDeps struct {
-	BaseHandler              *handlers.BaseHandler
-	Numerator                numerator.Generator
-	PolicyEngine             *security.PolicyEngine
-	EventWriter              eventlog.Writer                 // optional — nil disables event logging
-	CurrencyCacheInvalidator domain.CurrencyCacheInvalidator // optional — nil when no currency caching
-	ownership                *catalogOwnership
+	BaseHandler  *handlers.BaseHandler
+	Numerator    numerator.Generator
+	PolicyEngine *security.PolicyEngine
+	EventWriter  eventlog.Writer // optional — nil disables event logging
+	ownership    *catalogOwnership
 }
 
 // CatalogRegistration is the Abstract Factory interface for catalog types.

@@ -91,8 +91,56 @@ func (r *FactoryRegistry) checkCatalogOwnership() {
 		}
 	}
 	for _, catalog := range r.catalogs {
-		if def := catalog.EntityDefinition(); def.Owner != "" {
+		def := catalog.EntityDefinition()
+		if def.Owner != "" {
 			checkOwnerContracts(catalog, def)
+		}
+		checkHierarchyContracts(catalog, def)
+	}
+}
+
+// checkHierarchyContracts refuses a catalog whose create, update or read DTO
+// declares a hierarchy field its Definition does not have: parentId of a flat
+// catalog, isFolder of one without groups. A DTO that embeds the model would
+// otherwise publish them (see metadata.BindHierarchy).
+func checkHierarchyContracts(catalog CatalogRegistration, def entity.Definition) {
+	absent := []string{}
+	if !def.Hierarchy.Hierarchical {
+		absent = append(absent, "parentId")
+	}
+	if def.Hierarchy.HierarchyType != entity.HierarchyGroupsAndItems {
+		absent = append(absent, "isFolder")
+	}
+	if len(absent) == 0 {
+		return
+	}
+	bundle := catalog.HTTPContracts()
+	types := make(map[string]contracts.Contract, len(bundle.Contracts))
+	for _, contract := range bundle.Contracts {
+		types[contract.Name] = contract
+	}
+	base := "/catalog/" + def.Route
+	for _, route := range bundle.Routes {
+		name, direction := route.Request, contracts.Input
+		switch route.Method + " " + route.Path {
+		case "POST " + base, "PUT " + base + "/:id":
+		case "GET " + base + "/:id":
+			name, direction = route.Response, contracts.Output
+		default:
+			continue
+		}
+		contract, ok := types[name]
+		if !ok {
+			continue
+		}
+		for _, field := range absent {
+			found, _, err := contracts.LookupJSONField(contract.Type, field, direction)
+			if err != nil {
+				panic(fmt.Sprintf("catalog %q: %s %s DTO: %v", def.Key, route.Method, route.Path, err))
+			}
+			if found.Type != nil {
+				panic(fmt.Sprintf("catalog %q: %s %s DTO declares %s, which its hierarchy does not have", def.Key, route.Method, route.Path, field))
+			}
 		}
 	}
 }

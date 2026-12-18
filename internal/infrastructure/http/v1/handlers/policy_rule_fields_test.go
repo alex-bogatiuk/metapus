@@ -58,6 +58,11 @@ func ruleRouter(t *testing.T) *gin.Engine {
 	def.Key = "currency"
 	def.Fields = append(def.Fields, metadata.FieldDef{Name: "computed", Label: "Computed"})
 	reg.Register(def)
+	// An items_only catalog: items hold items, there are no groups.
+	items := metadata.Inspect(currency.Currency{}, "RegionItems", metadata.TypeCatalog)
+	items.Key = "region_items"
+	items.Hierarchy = &metadata.HierarchyRule{Type: entity.HierarchyItemsOnly}
+	reg.Register(items)
 	reg.Register(probeRegister())
 	engine, err := security.NewPolicyEngine()
 	require.NoError(t, err)
@@ -152,13 +157,17 @@ func TestPolicyRuleNamesDocumentFieldsByJSONName(t *testing.T) {
 
 func TestPolicyRuleFieldsEndpoint(t *testing.T) {
 	router := ruleRouter(t)
-	get := func(key string, model any) dto.PolicyRuleFieldsResponse {
+	get := func(key string, model any, absent ...string) dto.PolicyRuleFieldsResponse {
 		t.Helper()
 		rec := ruleRequest(router, http.MethodGet, "/rules/fields/"+key, "")
 		require.Equal(t, 200, rec.Code, rec.Body.String())
 		var got dto.PolicyRuleFieldsResponse
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 		names := security.DocFields(model)
+		for _, name := range absent {
+			require.True(t, names[name], name)
+			delete(names, name)
+		}
 		require.Len(t, got.Fields, len(names))
 		require.Len(t, got.Sample, len(names))
 		for _, field := range got.Fields {
@@ -182,7 +191,32 @@ func TestPolicyRuleFieldsEndpoint(t *testing.T) {
 	}, got.Fields)
 	require.Equal(t, "", got.Sample["organizationId"])
 	require.Equal(t, "0.0000", got.Sample["units"])
-	catalog := get("currency", currency.Currency{})
+	// A flat catalog's doc. has no hierarchy fields: its metadata leaves them out.
+	catalog := get("currency", currency.Currency{}, "parentId", "isFolder")
+	for _, name := range []string{"parentId", "isFolder"} {
+		require.NotContains(t, catalog.Sample, name)
+		res := ruleRequest(router, http.MethodPost, "/rules/validate", `{"entityName":"currency","expression":"has(doc.`+name+`)"}`)
+		require.Equal(t, 200, res.Code)
+		var validation dto.ValidateExpressionResponse
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &validation))
+		require.False(t, validation.Valid, name)
+	}
+	valid := func(entityName, expression string) bool {
+		t.Helper()
+		res := ruleRequest(router, http.MethodPost, "/rules/validate", `{"entityName":"`+entityName+`","expression":"`+expression+`"}`)
+		require.Equal(t, 200, res.Code)
+		var validation dto.ValidateExpressionResponse
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &validation))
+		return validation.Valid
+	}
+	// items_only keeps parentId and has no isFolder.
+	items := get("region_items", currency.Currency{}, "isFolder")
+	require.Contains(t, items.Sample, "parentId")
+	require.True(t, valid("region_items", "has(doc.parentId)"))
+	require.False(t, valid("region_items", "has(doc.isFolder)"))
+	// A rule for every entity knows a field some entity has, and no field none has.
+	require.True(t, valid("*", "has(doc.parentId)"))
+	require.False(t, valid("*", "has(doc.isFolder)"), "no registered catalog has groups")
 	require.Contains(t, catalog.Sample, "isoCode")
 	require.NotContains(t, catalog.Sample, "iso_code")
 	require.NotContains(t, catalog.Sample, "computed")

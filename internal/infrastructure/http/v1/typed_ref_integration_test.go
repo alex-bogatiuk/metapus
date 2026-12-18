@@ -4,7 +4,6 @@ package v1
 
 import (
 	"context"
-	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -24,6 +23,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
@@ -32,6 +32,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/document_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	sdk "github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
@@ -46,6 +47,7 @@ type pairDoc struct {
 	expense bool
 	invalid bool
 	entity.Document
+	Basis      entity.TypedRef `db:"basis" json:"basis" meta:"refs:pair_doc"`
 	OrdinaryID *id.ID          `db:"ordinary_id" json:"ordinaryId" meta:"ref:pair_cat"`
 	Target     entity.TypedRef `db:"target" json:"target" meta:"refs:pair_doc|pair_cat"`
 	Other      entity.TypedRef `db:"other" json:"other" meta:"refs:pair_doc"`
@@ -103,7 +105,7 @@ type pairFixture struct {
 	cat      *domain.CatalogService[*pairCat]
 	ctx      context.Context
 	db       *testsupport.SecurityTenant
-	svc      *domain.BaseHeaderDocumentService[*pairDoc]
+	svc      *domain.BaseDocumentService[*pairDoc]
 	engine   *posting.Engine
 	reg      *accumulation.Register[pairEntry]
 	turnover *accumulation.Register[pairEntry]
@@ -113,7 +115,7 @@ type pairFixture struct {
 	target   entity.TypedRef
 }
 
-func newPairFixture(t *testing.T) *pairFixture {
+func newPairFixture(t *testing.T, configure ...func(*FactoryRegistry)) *pairFixture {
 	t.Helper()
 	f := &pairFixture{db: testsupport.NewSecurityTenants(t)[0], router: gin.New(), engine: posting.NewEngine(postgres.NewDocLocker()), target: entity.NewTypedRef("PairCat", id.New())}
 	f.reg = accumulation.New[pairEntry](accumulation.Definition{Key: "pair_register", Label: "Пары", Table: "reg_pair", Kind: accumulation.Balances, NonNegative: true})
@@ -121,15 +123,18 @@ func newPairFixture(t *testing.T) *pairFixture {
 	f.scoped = accumulation.New[scopedEntry](accumulation.Definition{Key: "pair_scoped", Label: "Scoped", Table: "reg_pair_scoped", Kind: accumulation.Turnovers,
 		RLSDimensions: map[string]string{"organization": "org_id"}})
 	factories := NewFactoryRegistry()
-	auto := Document[pairDoc](metadata.Presentation{Singular: "Документ", Plural: "Документы"}).Configure(func(s *domain.BaseHeaderDocumentService[*pairDoc]) { f.svc = s })
+	auto := Document[pairDoc](metadata.Presentation{Singular: "Документ", Plural: "Документы"}).Configure(func(s *domain.BaseDocumentService[*pairDoc]) { f.svc = s })
 	factories.RegisterDocument(auto)
 	catalog := Catalog[pairCat](metadata.Presentation{Singular: "Цель", Plural: "Цели"}).Configure(func(s *domain.CatalogService[*pairCat]) { f.cat = s })
 	factories.RegisterCatalog(catalog)
 	factories.RegisterAccumulation(f.reg)
 	factories.RegisterAccumulation(f.turnover)
 	factories.RegisterAccumulation(f.scoped)
+	for _, fn := range configure {
+		fn(factories)
+	}
 	ResolvePoints(factories)
-	factories.ResolveTypedRefs()
+	factories.ResolveMetadata()
 	f.meta = factories.typedRegistry
 	accumulation.Install(f.engine, f.reg, f.turnover)
 	catHandler := catalog.Build(CatalogDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.New()})
@@ -147,7 +152,7 @@ func newPairFixture(t *testing.T) *pairFixture {
 	require.NoError(t, err)
 	_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO cat_pair(id,name,code) VALUES ($1,'Объект','CAT')", f.target.ID)
 	require.NoError(t, err)
-	f.router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
+	f.router.Use(middleware.ErrorHandler(), factories.applyFieldOptions, func(c *gin.Context) {
 		permissions := map[string]struct{}{}
 		for _, p := range user.Permissions {
 			permissions[p] = struct{}{}
@@ -722,27 +727,6 @@ func TestTypedRefRecorderRuleStored(t *testing.T) {
 	})
 }
 
-func (d *pairDoc) GetLines() []pairLine      { return d.Lines }
-func (d *pairDoc) SetLines(lines []pairLine) { d.Lines = lines }
-
-type pairRepo struct {
-	*document_repo.BaseDocumentRepo[*pairDoc]
-	parts *document_repo.PartStore[*pairDoc]
-}
-
-func (r pairRepo) GetLines(ctx context.Context, key id.ID) ([]pairLine, error) {
-	d := &pairDoc{}
-	d.ID = key
-	err := r.parts.LoadParts(ctx, d)
-	return d.Lines, err
-}
-
-func (r pairRepo) SaveLines(ctx context.Context, key id.ID, lines []pairLine) error {
-	d := &pairDoc{Lines: lines}
-	d.ID = key
-	return r.parts.SaveParts(ctx, d)
-}
-
 type manualPairService interface {
 	Create(context.Context, *pairDoc) error
 	GetByID(context.Context, id.ID) (*pairDoc, error)
@@ -752,80 +736,73 @@ type manualPairService interface {
 	SetDeletionMark(context.Context, id.ID, bool) error
 }
 
-func (f *pairFixture) manual(header bool) manualPairService {
+func (f *pairFixture) manual() manualPairService {
 	d := pairDoc{}.EntityDefinition()
-	repo := pairRepo{document_repo.NewDocumentRepoForDefinition(d, postgres.ExtractDBColumns[pairDoc](), func() *pairDoc { return &pairDoc{} }), document_repo.NewPartStore[*pairDoc](d)}
-	if header {
-		return sdk.NewBaseHeaderDocumentService(sdk.BaseHeaderDocumentServiceConfig[*pairDoc]{Definition: &d, Repo: repo, Parts: repo.parts, PostingEngine: f.engine, Numerator: numerator.New()})
-	}
-	return sdk.NewBaseDocumentService(sdk.BaseDocumentServiceConfig[*pairDoc, pairLine]{Definition: &d, Repo: repo, PostingEngine: f.engine, Numerator: numerator.New()})
+	repo := document_repo.NewDocumentRepoForDefinition(d, postgres.ExtractDBColumns[pairDoc](), func() *pairDoc { return &pairDoc{} })
+	return sdk.NewBaseDocumentService(sdk.BaseDocumentServiceConfig[*pairDoc]{Definition: &d, Repo: repo, Parts: document_repo.NewPartStore[*pairDoc](d), PostingEngine: f.engine, Numerator: numerator.New()})
 }
 
 func TestTypedRefManualServices(t *testing.T) {
-	for _, header := range []bool{false, true} {
-		t.Run(fmt.Sprintf("header=%t", header), func(t *testing.T) {
-			f := newPairFixture(t)
-			svc := f.manual(header)
-			def := pairCat{}.EntityDefinition()
-			repo := catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[pairCat](), func() *pairCat { return &pairCat{} })
-			cat := sdk.NewCatalogService(sdk.CatalogServiceConfig[*pairCat]{Definition: &def, Repo: repo, Numerator: numerator.New()})
-			missing := entity.NewTypedRef("PairCat", id.New())
-			target, err := cat.GetByID(f.ctx, f.target.ID)
-			require.NoError(t, err)
-			target.Target = missing
-			require.ErrorContains(t, cat.Update(f.ctx, target), "Объект не найден")
-			d := &pairDoc{Document: entity.NewDocument(), Target: f.target, Lines: []pairLine{{Target: missing}}, register: f.reg, move: f.target}
-			d.Number = "Manual"
-			require.ErrorContains(t, svc.Create(f.ctx, d), "Объект не найден")
-			b := entity.NewTypedRef("PairCat", id.New())
-			_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO cat_pair(id,name,code) VALUES ($1,'B','B')", b.ID)
-			require.NoError(t, err)
-			d.Lines[0].Target = b
-			require.NoError(t, svc.PostAndSave(f.ctx, d))
-			require.Equal(t, 409, apperror.GetHTTPStatus(cat.Delete(f.ctx, f.target.ID)))
-			check := func(want entity.TypedRef, version int) {
-				t.Helper()
-				var n int
-				require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_pair_movements WHERE recorder_id=$1", d.ID).Scan(&n))
-				if version == 0 {
-					require.Zero(t, n)
-				} else {
-					require.Equal(t, 1, n)
-					require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_pair_movements WHERE recorder_id=$1 AND recorder_type='PairDoc' AND recorder_version=$2 AND target_type=$3 AND target_id=$4 AND units=1", d.ID, version, want.Type, want.ID).Scan(&n))
-					require.Equal(t, 1, n)
-				}
-				for _, ref := range []entity.TypedRef{f.target, b} {
-					var units int
-					require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*),coalesce(sum(units),0) FROM reg_pair_balances WHERE target_type=$1 AND target_id=$2", ref.Type, ref.ID).Scan(&n, &units))
-					require.Equal(t, n, units)
-					if ref == want {
-						require.Equal(t, 1, n)
-					} else {
-						require.Zero(t, n)
-					}
-				}
+	f := newPairFixture(t)
+	svc := f.manual()
+	def := pairCat{}.EntityDefinition()
+	repo := catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[pairCat](), func() *pairCat { return &pairCat{} })
+	cat := sdk.NewCatalogService(sdk.CatalogServiceConfig[*pairCat]{Definition: &def, Repo: repo, Numerator: numerator.New()})
+	missing := entity.NewTypedRef("PairCat", id.New())
+	target, err := cat.GetByID(f.ctx, f.target.ID)
+	require.NoError(t, err)
+	target.Target = missing
+	require.ErrorContains(t, cat.Update(f.ctx, target), "Объект не найден")
+	d := &pairDoc{Document: entity.NewDocument(), Target: f.target, Lines: []pairLine{{Target: missing}}, register: f.reg, move: f.target}
+	d.Number = "Manual"
+	require.ErrorContains(t, svc.Create(f.ctx, d), "Объект не найден")
+	b := entity.NewTypedRef("PairCat", id.New())
+	_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO cat_pair(id,name,code) VALUES ($1,'B','B')", b.ID)
+	require.NoError(t, err)
+	d.Lines[0].Target = b
+	require.NoError(t, svc.PostAndSave(f.ctx, d))
+	require.Equal(t, 409, apperror.GetHTTPStatus(cat.Delete(f.ctx, f.target.ID)))
+	check := func(want entity.TypedRef, version int) {
+		t.Helper()
+		var n int
+		require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_pair_movements WHERE recorder_id=$1", d.ID).Scan(&n))
+		if version == 0 {
+			require.Zero(t, n)
+		} else {
+			require.Equal(t, 1, n)
+			require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_pair_movements WHERE recorder_id=$1 AND recorder_type='PairDoc' AND recorder_version=$2 AND target_type=$3 AND target_id=$4 AND units=1", d.ID, version, want.Type, want.ID).Scan(&n))
+			require.Equal(t, 1, n)
+		}
+		for _, ref := range []entity.TypedRef{f.target, b} {
+			var units int
+			require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*),coalesce(sum(units),0) FROM reg_pair_balances WHERE target_type=$1 AND target_id=$2", ref.Type, ref.ID).Scan(&n, &units))
+			require.Equal(t, n, units)
+			if ref == want {
+				require.Equal(t, 1, n)
+			} else {
+				require.Zero(t, n)
 			}
-			check(f.target, 1)
-			for i, ref := range []entity.TypedRef{b, f.target, missing} {
-				saved, err := svc.GetByID(f.ctx, d.ID)
-				require.NoError(t, err)
-				saved.Posted = false
-				saved.PostedVersion = 0
-				saved.register = f.reg
-				saved.move = ref
-				err = svc.UpdateAndRepost(f.ctx, saved)
-				if i == 2 {
-					require.ErrorContains(t, err, "pair_register.target")
-					check(f.target, 3)
-				} else {
-					require.NoError(t, err)
-					check(ref, i+2)
-				}
-			}
-			require.NoError(t, svc.Unpost(f.ctx, d.ID))
-			check(entity.TypedRef{}, 0)
-		})
+		}
 	}
+	check(f.target, 1)
+	for i, ref := range []entity.TypedRef{b, f.target, missing} {
+		saved, err := svc.GetByID(f.ctx, d.ID)
+		require.NoError(t, err)
+		saved.Posted = false
+		saved.PostedVersion = 0
+		saved.register = f.reg
+		saved.move = ref
+		err = svc.UpdateAndRepost(f.ctx, saved)
+		if i == 2 {
+			require.ErrorContains(t, err, "pair_register.target")
+			check(f.target, 3)
+		} else {
+			require.NoError(t, err)
+			check(ref, i+2)
+		}
+	}
+	require.NoError(t, svc.Unpost(f.ctx, d.ID))
+	check(entity.TypedRef{}, 0)
 }
 
 func TestTypedRefInvalidMovementHTTP(t *testing.T) {
@@ -930,9 +907,9 @@ func TestTypedRefExtensionOrder(t *testing.T) {
 		LinkID *id.ID `json:"linkId" db:"link_id" meta:"ref:order_b"`
 	}]("shop", "Shop"))
 	ResolvePoints(factories)
-	factories.ResolveTypedRefs()
+	factories.ResolveMetadata()
 	httpReg := metadata.NewRegistry()
-	registerCatalogRoutes(gin.New().Group("/api"), RouterConfig{Numerator: numerator.New()}, factories, httpReg, nil, nil)
+	registerCatalogRoutes(gin.New().Group("/api"), RouterConfig{Numerator: numerator.New()}, factories, httpReg, nil)
 	db := testsupport.NewSecurityTenants(t)[0]
 	ctx, cancel := context.WithTimeout(db.Context(appctx.UserContext{IsAdmin: true}), 10*time.Second)
 	defer cancel()
@@ -990,4 +967,289 @@ func TestTypedRefExtensionOrder(t *testing.T) {
 	cat := sdk.NewCatalogService(sdk.CatalogServiceConfig[*orderB]{Definition: &def, Repo: catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[orderB](), func() *orderB { return &orderB{} })})
 	delErr := cat.Delete(ctx, b)
 	require.Equal(t, 409, apperror.GetHTTPStatus(delErr), "%v", delErr)
+}
+
+type orderInfoRow struct {
+	information.RecordBase
+	First  entity.TypedRef `db:"first" register:"dimension" meta:"refs:order_a"`
+	Second entity.TypedRef `db:"second" register:"resource" meta:"refs:order_b"`
+}
+
+type orderPostingDoc struct {
+	entity.Document
+	OrderAID id.ID `db:"order_a_id" json:"orderAId" meta:"ref:order_a"`
+	OrderBID id.ID `db:"order_b_id" json:"orderBId" meta:"ref:order_b"`
+	reg      *information.Register[orderInfoRow]
+}
+
+func (orderPostingDoc) EntityDefinition() entity.Definition {
+	return entity.Definition{Kind: entity.DocumentKind, Key: "order_posting_doc", Name: "OrderPostingDoc", Table: "doc_order_posting", Route: "order-posting-docs"}
+}
+
+func (*orderPostingDoc) GetDocumentType() string { return "OrderPostingDoc" }
+
+func (d *orderPostingDoc) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
+	if d.reg != nil {
+		d.reg.Record(out, orderInfoRow{
+			First:  entity.NewTypedRef("OrderA", d.OrderAID),
+			Second: entity.NewTypedRef("OrderB", d.OrderBID),
+		})
+	}
+	return nil
+}
+
+func TestTypedRefRegisterLockOrder(t *testing.T) {
+	setupOrderFixture := func(t *testing.T, mode information.Mode) (
+		context.Context, *testsupport.SecurityTenant, *FactoryRegistry, *metadata.Registry, *information.Register[orderInfoRow], *domain.BaseDocumentService[*orderPostingDoc], *posting.Engine, id.ID, id.ID,
+	) {
+		t.Helper()
+		reg := information.New[orderInfoRow](information.Definition{
+			Key: "order_links_" + string(mode), Label: "Order Links", Table: "reg_order_links",
+			Mode: mode, Periodicity: information.NonPeriodic,
+		})
+		engine := posting.NewEngine(postgres.NewDocLocker())
+		var docSvc *domain.BaseDocumentService[*orderPostingDoc]
+		factories := NewFactoryRegistry()
+		factories.RegisterCatalog(Catalog[orderA](metadata.Presentation{}))
+		factories.RegisterCatalog(Catalog[orderB](metadata.Presentation{}))
+		docAuto := Document[orderPostingDoc](metadata.Presentation{}).Configure(func(s *domain.BaseDocumentService[*orderPostingDoc]) { docSvc = s })
+		factories.RegisterDocument(docAuto)
+		factories.RegisterInformation(reg)
+		factories.RegisterExtension(Extend[orderA, struct {
+			LinkID *id.ID `json:"linkId" db:"link_id" meta:"ref:order_b"`
+		}]("shop", "Shop"))
+		ResolvePoints(factories)
+		factories.ResolveMetadata()
+		reg.Bind(register_repo.NewInformationStore())
+		if mode == information.Recorder {
+			information.Install(engine, reg)
+		}
+		httpReg := metadata.NewRegistry()
+		registerCatalogRoutes(gin.New().Group("/api"), RouterConfig{Numerator: numerator.New()}, factories, httpReg, nil)
+		_ = docAuto.Build(DocumentDeps{BaseHandler: handlers.NewBaseHandler(), PostingEngine: engine, Numerator: numerator.New()})
+		db := testsupport.NewSecurityTenants(t)[0]
+		ctx, cancel := context.WithTimeout(db.Context(appctx.UserContext{IsAdmin: true}), 10*time.Second)
+		t.Cleanup(cancel)
+		a, b := id.New(), id.New()
+		_, err := db.Pool.Exec(ctx, `
+			CREATE TABLE cat_order_a(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT true,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_txid bigint default 0,_deleted_at timestamptz);
+			CREATE TABLE cat_order_b(LIKE cat_order_a INCLUDING ALL);
+			CREATE TABLE cat_order_a__shop(id uuid PRIMARY KEY,link_id uuid);
+			CREATE TABLE doc_order_posting(id uuid PRIMARY KEY,number text UNIQUE,date timestamptz,posted bool DEFAULT false,posted_version int DEFAULT 0,description text,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,deletion_mark bool DEFAULT false,version int DEFAULT 1,attributes jsonb,_txid bigint default 0,_deleted_at timestamptz,order_a_id uuid NOT NULL,order_b_id uuid NOT NULL);
+		`+migration.InformationDDL(reg.Schema()))
+		require.NoError(t, err)
+		for table, key := range map[string]id.ID{"cat_order_a": a, "cat_order_b": b} {
+			_, err = db.Pool.Exec(ctx, "INSERT INTO "+table+"(id,name,code) VALUES($1,'X','X')", key)
+			require.NoError(t, err)
+		}
+		return ctx, db, factories, httpReg, reg, docSvc, engine, a, b
+	}
+
+	t.Run("independent_information_vs_delete_marked", func(t *testing.T) {
+		ctx, db, _, httpReg, reg, _, _, a, b := setupOrderFixture(t, information.Independent)
+		// Extension orderA -> orderB puts cat_order_b before cat_order_a in globalOrder(),
+		// opposite to alphabetical order. Hold cat_order_a so reg.Set must lock cat_order_b
+		// first and wait on cat_order_a while DeleteMarked waits on cat_order_b (no deadlock).
+		lock, err := db.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer lock.Rollback(ctx)
+		var blocker int
+		require.NoError(t, lock.QueryRow(ctx, "SELECT pg_backend_pid() FROM cat_order_a FOR UPDATE").Scan(&blocker))
+
+		setDone := make(chan error, 1)
+		go func() {
+			setDone <- reg.Set(ctx, orderInfoRow{
+				First:  entity.NewTypedRef("OrderA", a),
+				Second: entity.NewTypedRef("OrderB", b),
+			})
+		}()
+		waiting := func(owner int) int {
+			var pid int
+			require.Eventually(t, func() bool {
+				return db.Pool.QueryRow(ctx, "SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))", owner).Scan(&pid) == nil
+			}, 3*time.Second, 10*time.Millisecond)
+			return pid
+		}
+		writer := waiting(blocker)
+		delDone := make(chan error, 1)
+		var delRes domain.DeleteMarkedResult
+		go func() {
+			var err error
+			delRes, err = postgres.NewMarkedObjectsRepo(httpReg, nil, reg).DeleteMarked(ctx, []domain.MarkedObjectRef{
+				{EntityName: "OrderA", EntityID: a},
+				{EntityName: "OrderB", EntityID: b},
+			})
+			delDone <- err
+		}()
+		waiting(writer)
+		require.NoError(t, lock.Commit(ctx))
+		require.NoError(t, <-setDone)
+		require.NoError(t, <-delDone)
+		require.Equal(t, 2, delRes.Skipped)
+		require.Zero(t, delRes.Deleted)
+		require.Zero(t, delRes.Errors)
+	})
+
+	t.Run("recorder_posting_vs_delete_marked", func(t *testing.T) {
+		ctx, db, _, httpReg, reg, docSvc, engine, a, b := setupOrderFixture(t, information.Recorder)
+		lock, err := db.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer lock.Rollback(ctx)
+		var blocker int
+		require.NoError(t, lock.QueryRow(ctx, "SELECT pg_backend_pid() FROM cat_order_a FOR UPDATE").Scan(&blocker))
+
+		doc := &orderPostingDoc{
+			Document: entity.NewDocument(),
+			OrderAID: a,
+			OrderBID: b,
+			reg:      reg,
+		}
+		doc.Number = "OP-1"
+
+		postDone := make(chan error, 1)
+		go func() { postDone <- docSvc.PostAndSave(ctx, doc) }()
+		waiting := func(owner int) int {
+			var pid int
+			require.Eventually(t, func() bool {
+				return db.Pool.QueryRow(ctx, "SELECT pid FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))", owner).Scan(&pid) == nil
+			}, 3*time.Second, 10*time.Millisecond)
+			return pid
+		}
+		writer := waiting(blocker)
+		delDone := make(chan error, 1)
+		var delRes domain.DeleteMarkedResult
+		go func() {
+			var err error
+			delRes, err = postgres.NewMarkedObjectsRepo(httpReg, nil, reg).DeleteMarked(ctx, []domain.MarkedObjectRef{
+				{EntityName: "OrderA", EntityID: a},
+				{EntityName: "OrderB", EntityID: b},
+			})
+			delDone <- err
+		}()
+		waiting(writer)
+		require.NoError(t, lock.Commit(ctx))
+		require.NoError(t, <-postDone)
+		require.NoError(t, <-delDone)
+		require.Equal(t, 2, delRes.Skipped)
+		require.Zero(t, delRes.Deleted)
+		require.Zero(t, delRes.Errors)
+
+		rows, err := reg.RecordsOf(ctx, doc.ID)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+
+		// Also verify direct Engine.Post (without typedGuard checkWrite) locks targets in globalOrder().
+		require.NoError(t, docSvc.Unpost(ctx, doc.ID))
+		saved, err := docSvc.GetByID(ctx, doc.ID)
+		require.NoError(t, err)
+		saved.reg = reg
+		require.NoError(t, engine.Post(ctx, saved,
+			func(tx context.Context) (posting.Postable, error) { return docSvc.GetByID(tx, saved.ID) },
+			func(tx context.Context) error { return docSvc.Repo.Update(tx, saved) },
+		))
+		rows, err = reg.RecordsOf(ctx, doc.ID)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+	})
+
+	t.Run("post_and_save_self_confirmed_refs_and_delete_guard", func(t *testing.T) {
+		type extHeader struct {
+			ExtCatID *id.ID `db:"ext_cat_id" json:"extCatId" meta:"ref:pair_cat"`
+		}
+		type extPart struct {
+			PartCatID *id.ID `db:"part_cat_id" json:"partCatId" meta:"ref:pair_cat"`
+		}
+		type addedNote struct {
+			LineID    id.ID  `db:"line_id" json:"lineId"`
+			LineNo    int    `db:"line_no" json:"lineNo"`
+			NoteCatID *id.ID `db:"note_cat_id" json:"noteCatId" meta:"ref:pair_cat"`
+		}
+		recReg := information.New[confirmedInfoRow](information.Definition{
+			Key: "confirmed_links", Label: "Confirmed", Table: "reg_confirmed_links",
+			Mode: information.Recorder, Periodicity: information.NonPeriodic,
+		})
+		var unrelatedSvc *domain.CatalogService[*orderB]
+		f := newPairFixture(t, func(r *FactoryRegistry) {
+			r.RegisterCatalog(Catalog[orderB](metadata.Presentation{}).Configure(func(s *domain.CatalogService[*orderB]) { unrelatedSvc = s }))
+			r.RegisterInformation(recReg)
+			r.RegisterExtension(Extend[pairDoc, extHeader]("shop", "Shop"))
+			r.RegisterExtension(ExtendPart[pairDoc, pairLine, extPart]("shop", "lines"))
+			r.RegisterExtension(AddPart[pairDoc, addedNote]("shop", "notes", "Notes"))
+		})
+		recReg.Bind(register_repo.NewInformationStore())
+		information.Install(f.engine, recReg)
+		_, err := f.db.Pool.Exec(f.ctx, `
+			CREATE TABLE cat_order_b(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_txid bigint default 0,_deleted_at timestamptz);
+			CREATE TABLE doc_pair__shop(id uuid PRIMARY KEY REFERENCES doc_pair ON DELETE CASCADE,ext_cat_id uuid);
+			CREATE TABLE doc_pair__lines__shop(line_id uuid PRIMARY KEY REFERENCES doc_pair__lines ON DELETE CASCADE,part_cat_id uuid);
+			CREATE TABLE doc_pair__shop__notes(document_id uuid REFERENCES doc_pair ON DELETE CASCADE,line_id uuid PRIMARY KEY,line_no integer,note_cat_id uuid);
+		`+migration.InformationDDL(recReg.Schema()))
+		require.NoError(t, err)
+
+		ordCat, extCat, partCat, noteCat, unrelatedID := id.New(), id.New(), id.New(), id.New(), id.New()
+		for code, key := range map[string]id.ID{"ORD": ordCat, "EXT": extCat, "PRT": partCat, "NTE": noteCat} {
+			_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO cat_pair(id,name,code) VALUES($1,$2,$2)", key, code)
+			require.NoError(t, err)
+		}
+		_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO cat_order_b(id,name,code) VALUES($1,'Other','OTH')", unrelatedID)
+		require.NoError(t, err)
+
+		doc := &pairDoc{
+			Document:   entity.NewDocument(),
+			OrdinaryID: &ordCat,
+			Lines:      []pairLine{{LineID: id.New(), LineNo: 1}},
+			register:   f.reg,
+			move:       entity.NewTypedRef("PairCat", ordCat),
+		}
+		doc.Number = "CONF-1"
+		entity.ExtensionOf[extHeader](doc).ExtCatID = &extCat
+		*entity.ExtensionOf[map[id.ID]*extPart](doc) = map[id.ID]*extPart{doc.Lines[0].LineID: {PartCatID: &partCat}}
+		*entity.ExtensionOf[[]addedNote](doc) = []addedNote{{LineID: id.New(), LineNo: 1, NoteCatID: &noteCat}}
+
+		// Record movements referencing self (new doc!), header regular ref, Extend, ExtendPart, and AddPart regular refs.
+		f.engine.AddVisitor(recordPairInfoVisitor{reg: recReg, ord: ordCat, ext: extCat, part: partCat, note: noteCat})
+		require.NoError(t, f.svc.PostAndSave(f.ctx, doc))
+
+		accRows, err := f.reg.Movements(f.ctx, doc.ID)
+		require.NoError(t, err)
+		require.Len(t, accRows, 1)
+		require.Equal(t, entity.NewTypedRef("PairCat", ordCat), accRows[0].Target)
+
+		infoRows, err := recReg.RecordsOf(f.ctx, doc.ID)
+		require.NoError(t, err)
+		require.Len(t, infoRows, 4)
+
+		// CatalogService.Delete is blocked on a catalog referenced only by information register FieldTypedRef.
+		require.Equal(t, 409, apperror.GetHTTPStatus(f.cat.Delete(f.ctx, extCat)))
+		// CatalogService.Delete on an entity type not in AllowedRefTypes succeeds without blocking (#3).
+		require.NoError(t, unrelatedSvc.Delete(f.ctx, unrelatedID))
+	})
+}
+
+type confirmedInfoRow struct {
+	information.RecordBase
+	Subject entity.TypedRef `db:"subject" register:"dimension" meta:"refs:pair_doc|pair_cat"`
+	Owner   entity.TypedRef `db:"owner" register:"resource" meta:"refs:pair_cat"`
+}
+
+type recordPairInfoVisitor struct {
+	reg                  *information.Register[confirmedInfoRow]
+	ord, ext, part, note id.ID
+}
+
+func (recordPairInfoVisitor) Name() string { return "record_confirmed_info" }
+
+func (v recordPairInfoVisitor) CollectMovements(_ context.Context, doc posting.Postable, set *posting.MovementSet) error {
+	d, ok := doc.(*pairDoc)
+	if !ok {
+		return nil
+	}
+	base := information.RecordBase{Period: d.Date, RecorderID: d.ID, RecorderType: d.GetDocumentType()}
+	set.SetMovements(v.reg.Key(), []confirmedInfoRow{
+		{RecordBase: base, Subject: entity.NewTypedRef("PairDoc", d.ID), Owner: entity.NewTypedRef("PairCat", v.ord)},
+		{RecordBase: base, Subject: entity.NewTypedRef("PairCat", v.ext), Owner: entity.NewTypedRef("PairCat", v.ext)},
+		{RecordBase: base, Subject: entity.NewTypedRef("PairCat", v.part), Owner: entity.NewTypedRef("PairCat", v.part)},
+		{RecordBase: base, Subject: entity.NewTypedRef("PairCat", v.note), Owner: entity.NewTypedRef("PairCat", v.note)},
+	})
+	return nil
 }

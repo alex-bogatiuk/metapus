@@ -52,7 +52,7 @@ func Inspect(entity any, name string, entityType EntityType) EntityDef {
 
 // previewSkipFields are fields that should NOT appear in preview cards.
 var previewSkipFields = map[string]bool{
-	"id": true, "organizationId": true, "basisId": true, "basisType": true,
+	"id": true, "organizationId": true, "basis": true,
 	"createdBy": true, "updatedBy": true, "parentId": true,
 }
 
@@ -99,6 +99,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 			label = guessLabel(field.Name)
 		}
 		fDef := FieldDef{
+			Option:     metaValue(field, "option"),
 			DBColumn:   dbColumnName(field),
 			Nullable:   field.Type.Kind() == reflect.Pointer,
 			Name:       jsonName(field),
@@ -177,7 +178,9 @@ func inspectColumns(t reflect.Type, owner string) []FieldDef {
 			label = guessLabel(field.Name)
 		}
 		fDef := FieldDef{
+			Option:     metaValue(field, "option"),
 			DBColumn:   dbColumnName(field),
+			Nullable:   field.Type.Kind() == reflect.Pointer,
 			Name:       jsonName(field),
 			Label:      label,
 			Required:   isRequired(field),

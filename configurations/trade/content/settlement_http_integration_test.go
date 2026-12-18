@@ -277,15 +277,15 @@ func checkOrganizationService[T entity.DefinitionProvider, PT registry.DocumentM
 	deps v1.DocumentDeps, def entity.Definition, doc PT, organization **id.ID, other id.ID,
 ) {
 	t.Helper()
-	var service *domain.BaseHeaderDocumentService[PT]
+	var service *domain.BaseDocumentService[PT]
 	for _, registration := range f.reg.Documents() {
 		if registration.EntityDefinition().Key != def.Key {
 			continue
 		}
 		configurable := registration.(interface {
-			Configure(func(*domain.BaseHeaderDocumentService[PT])) *registry.AutoDocument[T, PT]
+			Configure(func(*domain.BaseDocumentService[PT])) *registry.AutoDocument[T, PT]
 		})
-		configurable.Configure(func(s *domain.BaseHeaderDocumentService[PT]) { service = s })
+		configurable.Configure(func(s *domain.BaseDocumentService[PT]) { service = s })
 		registration.Build(deps)
 		break
 	}

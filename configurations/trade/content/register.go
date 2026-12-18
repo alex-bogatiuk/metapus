@@ -81,7 +81,7 @@ func register(reg *registry.Registry) {
 	prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.RegisterPrices{})
 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
-	}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
+	}).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
 		// Settlement validation locks the contract before ApplyContractPriceType
 		// reads its extension. BeforeSave then checks the price type and fills lines.
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
@@ -98,17 +98,17 @@ func register(reg *registry.Registry) {
 	})})
 	reg.RegisterDocument(goodsReceiptRegistration{registry.Document[goods_receipt.GoodsReceipt](registry.Presentation{
 		Singular: "Приходная накладная", Plural: "Приходные накладные", NewLabel: "Новая приходная накладная", Genitive: "приходную накладную",
-	}).Configure(func(s *domain.BaseHeaderDocumentService[*goods_receipt.GoodsReceipt]) {
+	}).Configure(func(s *domain.BaseDocumentService[*goods_receipt.GoodsReceipt]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 	})})
 	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
-	}).Configure(func(s *domain.BaseHeaderDocumentService[*goods_issue.GoodsIssue]) {
+	}).Configure(func(s *domain.BaseDocumentService[*goods_issue.GoodsIssue]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 	})})
 	reg.RegisterDocument(priceSettingRegistration{registry.Document[price_setting.PriceSetting](registry.Presentation{
 		Singular: "Установка цен", Plural: "Установки цен номенклатуры", NewLabel: "Новая установка цен", Genitive: "установку цен",
-	}).Configure(func(s *domain.BaseHeaderDocumentService[*price_setting.PriceSetting]) {
+	}).Configure(func(s *domain.BaseDocumentService[*price_setting.PriceSetting]) {
 		hook := price_setting.BeforeSave(priceTypes)
 		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *price_setting.PriceSetting) error {
 			previous := id.Nil()
@@ -125,7 +125,7 @@ func register(reg *registry.Registry) {
 	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder))
 }
 
-func configurePriceTypeHooks[T any, PT registry.DocumentModel[T]](s *domain.BaseHeaderDocumentService[PT], hook func(context.Context, PT, PT) error) {
+func configurePriceTypeHooks[T any, PT registry.DocumentModel[T]](s *domain.BaseDocumentService[PT], hook func(context.Context, PT, PT) error) {
 	s.GetHooks().OnBeforeCreate(func(ctx context.Context, doc PT) error {
 		// PostAndSave also runs BeforeCreate, including for a draft at version 1.
 		stored, err := s.Repo.GetByID(ctx, doc.GetID())

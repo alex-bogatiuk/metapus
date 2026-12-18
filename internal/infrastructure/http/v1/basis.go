@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -41,10 +43,15 @@ type basisRule[S, T entity.DefinitionProvider, PS documentModel[S], PT documentM
 // Basis declares that a document T is filled from a document S. fill copies
 // what the new document takes from the source; it may read registers (what
 // an order still awaits, say) but writes nothing. The platform has already
-// set the target's basis (BasisType, BasisID) and date, and the source is
+// set the target's Basis (entity.TypedRef) and date, and the source is
 // read as its GET reads it: with the user's record and field policies.
 func Basis[S, T entity.DefinitionProvider, PS documentModel[S], PT documentModel[T]](label string, fill func(ctx context.Context, source PS, target PT) error) BasisRule {
-	return basisRule[S, T, PS, PT]{label: label, filler: fill}
+	rule := basisRule[S, T, PS, PT]{label: label, filler: fill}
+	f, ok := reflect.TypeFor[T]().FieldByName("Basis")
+	if !ok || f.Type != reflect.TypeFor[entity.TypedRef]() || f.Tag.Get("db") != "basis" || strings.Split(f.Tag.Get("json"), ",")[0] != "basis" || !slices.Contains(strings.Split(autoMetaValue(f, "refs"), "|"), rule.SourceKey()) || autoReadOnly(f) {
+		panic(fmt.Sprintf("basis %s → %s: declare a writable Basis entity.TypedRef with db and json name basis and the source key in refs", rule.SourceKey(), rule.TargetKey()))
+	}
+	return rule
 }
 
 func (b basisRule[S, T, PS, PT]) SourceKey() string { return b.source().Key }
@@ -252,8 +259,7 @@ func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, Au
 				}
 				draft := PT(newAutoModel[T](reflect.Value{}, entity.DocumentKind))
 				v := reflect.ValueOf(draft).Elem()
-				v.FieldByName("BasisType").SetString(source.EntityName())
-				v.FieldByName("BasisID").Set(reflect.ValueOf(&sourceID))
+				v.FieldByName("Basis").Set(reflect.ValueOf(entity.NewTypedRef(source.EntityName(), sourceID)))
 				v.FieldByName("Date").Set(reflect.ValueOf(time.Now().UTC()))
 				if err := rule.fill(ctx, doc, draft); err != nil {
 					h.Error(c, err)

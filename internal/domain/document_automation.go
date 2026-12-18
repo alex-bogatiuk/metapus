@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 
-	core_entity "github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/tx"
@@ -25,6 +24,12 @@ type CurrencyInfo struct {
 // Used by DocumentOutboxDecorator to enrich event payloads.
 type CurrencyMetadataResolver interface {
 	ResolveCurrency(ctx context.Context, currencyID id.ID) (*CurrencyInfo, error)
+}
+
+// currencyBearing is a document with one currency, whose metadata enriches
+// its outbox events.
+type currencyBearing interface {
+	GetCurrencyID() id.ID
 }
 
 // DomainEvent represents an event to be published via outbox.
@@ -78,9 +83,9 @@ func (d *DocumentOutboxDecorator[T]) buildEvent(ctx context.Context, action stri
 		"doc":        entity,
 	}
 
-	// Enrich with currency metadata if the entity is CurrencyAware
+	// Enrich with currency metadata if the document carries a currency
 	var currencyInfo *CurrencyInfo
-	if currAware, ok := any(entity).(core_entity.ICurrencyAware); ok && d.currencyResolver != nil {
+	if currAware, ok := any(entity).(currencyBearing); ok && d.currencyResolver != nil {
 		currID := currAware.GetCurrencyID()
 		if !id.IsNil(currID) {
 			if info, err := d.currencyResolver.ResolveCurrency(ctx, currID); err == nil {

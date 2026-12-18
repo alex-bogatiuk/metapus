@@ -1,6 +1,7 @@
 package dto
 
 import (
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	"time"
@@ -44,13 +45,35 @@ func (f *UpdateIntegrationAccountRequest) ApplyTo(a *integrations.Account) {
 	a.Version = f.Version
 }
 
+// IntegrationAccountResponse lists the account's fields: a flat catalog has
+// no parentId or isFolder, so it does not embed the model.
 type IntegrationAccountResponse struct {
-	integrations.Account
-	HasCredentials bool `json:"hasCredentials"`
+	ID                    id.ID                 `json:"id"`
+	Version               int                   `json:"version"`
+	DeletionMark          bool                  `json:"deletionMark"`
+	Code                  string                `json:"code"`
+	Name                  string                `json:"name"`
+	Attributes            entity.Attributes     `json:"attributes,omitempty"`
+	Provider              integrations.Provider `json:"provider"`
+	ExternalAccountRef    string                `json:"externalAccountRef"`
+	IsActive              bool                  `json:"isActive"`
+	ResetDay              int                   `json:"resetDay"`
+	ResetTimezone         string                `json:"resetTimezone"`
+	CredentialsVersion    int                   `json:"credentialsVersion"`
+	CredentialsUpdatedAt  *time.Time            `json:"credentialsUpdatedAt,omitempty"`
+	CredentialsExpiresAt  *time.Time            `json:"credentialsExpiresAt"`
+	ManualPeriodStartedAt *time.Time            `json:"manualPeriodStartedAt"`
+	ManualPeriodVersion   int64                 `json:"manualPeriodVersion"`
+	HasCredentials        bool                  `json:"hasCredentials"`
 }
 
 func FromIntegrationAccount(a *integrations.Account) *IntegrationAccountResponse {
-	return &IntegrationAccountResponse{Account: *a, HasCredentials: len(a.CredentialsEnc) > 0}
+	return &IntegrationAccountResponse{
+		ID: a.ID, Version: a.Version, DeletionMark: a.DeletionMark, Code: a.Code, Name: a.Name, Attributes: a.Attributes,
+		Provider: a.Provider, ExternalAccountRef: a.ExternalAccountRef, IsActive: a.IsActive, ResetDay: a.ResetDay, ResetTimezone: a.ResetTimezone,
+		CredentialsVersion: a.CredentialsVersion, CredentialsUpdatedAt: a.CredentialsUpdatedAt, CredentialsExpiresAt: a.CredentialsExpiresAt,
+		ManualPeriodStartedAt: a.ManualPeriodStartedAt, ManualPeriodVersion: a.ManualPeriodVersion, HasCredentials: len(a.CredentialsEnc) > 0,
+	}
 }
 
 type IntegrationPoolFields struct {
@@ -83,8 +106,23 @@ func (f *UpdateIntegrationPoolRequest) ApplyTo(p *integrations.Pool) {
 	p.Version = f.Version
 }
 
-type IntegrationPoolResponse struct{ integrations.Pool }
+// IntegrationPoolResponse lists the pool's fields: a flat catalog has no
+// parentId or isFolder, so it does not embed the model.
+type IntegrationPoolResponse struct {
+	ID           id.ID                 `json:"id"`
+	Version      int                   `json:"version"`
+	DeletionMark bool                  `json:"deletionMark"`
+	Code         string                `json:"code"`
+	Name         string                `json:"name"`
+	Attributes   entity.Attributes     `json:"attributes,omitempty"`
+	Provider     integrations.Provider `json:"provider"`
+	IsActive     bool                  `json:"isActive"`
+	AccountIDs   []id.ID               `json:"accountIds"`
+}
 
 func FromIntegrationPool(p *integrations.Pool) *IntegrationPoolResponse {
-	return &IntegrationPoolResponse{Pool: *p}
+	return &IntegrationPoolResponse{
+		ID: p.ID, Version: p.Version, DeletionMark: p.DeletionMark, Code: p.Code, Name: p.Name, Attributes: p.Attributes,
+		Provider: p.Provider, IsActive: p.IsActive, AccountIDs: p.AccountIDs,
+	}
 }

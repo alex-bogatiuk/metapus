@@ -61,7 +61,7 @@ type CatalogModel[T any] interface {
 // DocumentModel is satisfied by *T for a document model T.
 type DocumentModel[T any] interface {
 	*T
-	domain.HeaderDocumentEntity
+	domain.DocumentEntity
 }
 
 type (

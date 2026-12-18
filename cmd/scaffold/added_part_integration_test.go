@@ -97,7 +97,10 @@ func (c *visitPartReads) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query
 
 func (*visitPartReads) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-type visitNote struct{ entity.Document }
+type visitNote struct {
+	entity.Document
+	Basis entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:visit_order"`
+}
 
 func (visitNote) EntityDefinition() entity.Definition {
 	return entity.Definition{Kind: entity.DocumentKind, Key: "visit_note", Name: "VisitNote", Route: "visit-notes", Table: "doc_visit_notes"}
@@ -194,6 +197,7 @@ func TestAddOnPartExtension(t *testing.T) {
    document_id UUID NOT NULL REFERENCES doc_visit_orders(id) ON DELETE CASCADE,
    id TEXT NOT NULL
   );
+  ALTER TABLE doc_visit_notes ADD COLUMN basis_type TEXT, ADD COLUMN basis_id UUID, ADD CHECK ((basis_type IS NULL) = (basis_id IS NULL));
   CREATE TABLE doc_visit_notes__shop__visit_reasons (LIKE doc_visit_orders__shop__visit_reasons INCLUDING ALL);
   ALTER TABLE doc_visit_notes__shop__visit_reasons ADD FOREIGN KEY (document_id) REFERENCES doc_visit_notes(id) ON DELETE CASCADE;
   CREATE TABLE reg_visit_goods (document_id UUID NOT NULL, qty INT NOT NULL);
@@ -238,13 +242,13 @@ func TestAddOnPartExtension(t *testing.T) {
 		return result
 	}
 
-	var service *domain.BaseHeaderDocumentService[*visitOrder]
+	var service *domain.BaseDocumentService[*visitOrder]
 	var readPartInBaseHook func(*visitOrder)
 	reg := v1.NewFactoryRegistry()
 	reg.RegisterCatalog(v1.Catalog[extBrand](metadata.Presentation{}))
 	engine := posting.NewEngine(nil, visitMovements{})
 	engine.AddVisitor(visitMovements{})
-	reg.RegisterDocument(v1.Document[visitOrder](metadata.Presentation{}).Configure(func(s *domain.BaseHeaderDocumentService[*visitOrder]) {
+	reg.RegisterDocument(v1.Document[visitOrder](metadata.Presentation{}).Configure(func(s *domain.BaseDocumentService[*visitOrder]) {
 		service = s
 		s.PostingEngine = engine
 		readPart := func(_ context.Context, doc *visitOrder) error {
@@ -303,6 +307,7 @@ func TestAddOnPartExtension(t *testing.T) {
 		target.Description = basisNote
 		return nil
 	}))
+	reg.ResolveMetadata()
 	capture := &captureExtensionMetadata{}
 	routerConfig := v1test.RouterConfig(reg, capture)
 	v1.NewRouter(routerConfig)

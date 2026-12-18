@@ -1,6 +1,7 @@
 package registerimport
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strconv"
@@ -60,10 +61,10 @@ func suggest(headers []string, fields []Field) map[string]string {
 	return mapping
 }
 
-func (s *Service) plan(job Job) (Plan, error) {
-	schema, ok := s.schemas[job.Key]
-	if !ok {
-		return Plan{}, apperror.NewNotFound("register", job.Key)
+func (s *Service) plan(ctx context.Context, job Job) (Plan, error) {
+	schema, err := s.schema(ctx, job.Key)
+	if err != nil {
+		return Plan{}, err
 	}
 	opt := job.Options
 	plan := Plan{Schema: schema, Fields: s.fields(schema).Columns, Mode: opt.Mode, Scope: opt.Scope, Mapping: opt.Mapping}

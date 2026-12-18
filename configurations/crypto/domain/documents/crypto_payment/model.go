@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto/aml"
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_fee"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_merchant_balance"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_receipt_suspense"
@@ -37,6 +38,7 @@ const (
 type CryptoPayment struct {
 	RiskDisplay aml.AssessmentDisplay `db:"-" json:"-"`
 	entity.Document
+	documents.Origin
 
 	// InvoiceID references the invoice being paid (FK → doc_crypto_invoices)
 	InvoiceID id.ID `db:"invoice_id" json:"invoiceId" meta:"label:Инвойс,ref:crypto_invoice"`
@@ -126,11 +128,11 @@ func NewCryptoPayment(
 	requiredConfs int,
 ) *CryptoPayment {
 	doc := entity.NewDocument()
-	doc.BasisType = "CryptoInvoice"
-	doc.BasisID = &invoiceID
+
 	detectedAt := time.Now().UTC()
 
 	return &CryptoPayment{
+		Origin:                  documents.Origin{BasisType: "CryptoInvoice", BasisID: &invoiceID},
 		Document:                doc,
 		InvoiceID:               invoiceID,
 		MerchantID:              merchantID,

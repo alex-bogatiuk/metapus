@@ -17,6 +17,7 @@ import (
 // executors, and read a date parameter as a day in the tenant's time zone.
 func NewReportCompiler(factories *FactoryRegistry, reg *metadata.Registry, policies *security.PolicyEngine) *compiler.Compiler {
 	c := compiler.NewCompiler(reg, factories.Datasets(), postgres.NewAuthorizedReadService(reg, policies), factories.DatasetExecutors())
+	c.SetFieldOptions(factories.fieldOptions)
 	settings := postgres.NewSettingsRepo()
 	c.SetLocation(func(ctx context.Context) *time.Location {
 		if _, err := tenant.GetTxManager(ctx); err != nil {

@@ -26,12 +26,6 @@ type Document struct {
 	// Incremented each time document is posted/modified while posted
 	PostedVersion int `db:"posted_version" json:"postedVersion"`
 
-	// Basis document reference ("документ-основание" in 1C terms).
-	// Stores a polymorphic reference to the parent document this one was created from.
-	// E.g. a CryptoPayment created from a CryptoInvoice: BasisType="CryptoInvoice", BasisID=<uuid>.
-	BasisType string `db:"basis_type" json:"basisType,omitempty" meta:"label:Тип основания"`
-	BasisID   *id.ID `db:"basis_id"   json:"basisId,omitempty"   meta:"label:Основание"`
-
 	// Description is an optional user comment
 	Description string `db:"description" json:"description,omitempty" meta:"label:Комментарий"`
 }

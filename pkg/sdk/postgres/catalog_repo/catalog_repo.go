@@ -7,6 +7,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
 	core "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
 )
 
@@ -132,4 +133,10 @@ func LockUsableAccount(ctx context.Context, accountID id.ID, provider integratio
 // provider the configuration serves itself, such as an emulator.
 func CreateKeylessAccount(ctx context.Context, accountID id.ID, code, name string, provider integrations.Provider) error {
 	return core.CreateKeylessAccount(ctx, accountID, code, name, provider)
+}
+
+// AccountingCurrency reads the tenant's current default for a new document.
+// Reposting uses the document's saved currency instead.
+func AccountingCurrency(ctx context.Context) (exchange_rate.CurrencyRef, error) {
+	return core.AccountingCurrency(ctx)
 }

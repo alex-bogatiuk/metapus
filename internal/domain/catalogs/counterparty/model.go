@@ -52,28 +52,28 @@ type Counterparty struct {
 	FullName *string `db:"full_name" json:"fullName" meta:"label:Полное наименование"`
 
 	// INN - Tax Identification Number
-	INN *string `db:"inn" json:"inn" meta:"label:ИНН,preview:true"`
+	INN *string `db:"inn" json:"inn" meta:"label:ИНН,preview:true,group:Реквизиты"`
 
 	// KPP - Tax Registration Reason Code (for companies)
-	KPP *string `db:"kpp" json:"kpp,omitempty" meta:"label:КПП"`
+	KPP *string `db:"kpp" json:"kpp,omitempty" meta:"label:КПП,group:Реквизиты"`
 
 	// OGRN - Primary State Registration Number
-	OGRN *string `db:"ogrn" json:"ogrn,omitempty" meta:"label:ОГРН"`
+	OGRN *string `db:"ogrn" json:"ogrn,omitempty" meta:"label:ОГРН,group:Реквизиты"`
 
 	// LegalAddress is the registered address
-	LegalAddress *string `db:"legal_address" json:"legalAddress,omitempty" meta:"label:Юр. адрес"`
+	LegalAddress *string `db:"legal_address" json:"legalAddress,omitempty" meta:"label:Юр. адрес,group:Реквизиты"`
 
 	// ActualAddress is the actual/physical address
-	ActualAddress *string `db:"actual_address" json:"actualAddress,omitempty" meta:"label:Факт. адрес"`
+	ActualAddress *string `db:"actual_address" json:"actualAddress,omitempty" meta:"label:Факт. адрес,group:Реквизиты"`
 
 	// Phone is the primary contact phone
-	Phone *string `db:"phone" json:"phone,omitempty" meta:"label:Телефон,preview:true"`
+	Phone *string `db:"phone" json:"phone,omitempty" meta:"label:Телефон,preview:true,group:Контакты"`
 
 	// Email is the primary contact email
-	Email *string `db:"email" json:"email,omitempty" meta:"label:Email,preview:true"`
+	Email *string `db:"email" json:"email,omitempty" meta:"label:Email,preview:true,group:Контакты"`
 
 	// ContactPerson is the primary contact name
-	ContactPerson *string `db:"contact_person" json:"contactPerson,omitempty" meta:"label:Контактное лицо"`
+	ContactPerson *string `db:"contact_person" json:"contactPerson,omitempty" meta:"label:Контактное лицо,group:Контакты"`
 
 	// Comment is a free-form note
 	Comment *string `db:"comment" json:"comment,omitempty" meta:"label:Комментарий"`

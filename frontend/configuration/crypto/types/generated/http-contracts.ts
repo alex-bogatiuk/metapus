@@ -201,14 +201,10 @@ export type BlockchainNetworkResponse = {
   "explorerUrl"?: string
   "color": string
   "isActive": boolean
-  "parentId"?: string
-  "isFolder": boolean
   "deletionMark": boolean
   "version": number
   "attributes"?: Record<string, JsonValue>
 }
-
-export type BlockchainNetworkTreeResponse = Array<BlockchainNetworkResponse>
 
 export type ClassifyExternalOutflowRequest = {
   "classification": string
@@ -231,8 +227,6 @@ export type CreateBlockchainNetworkRequest = {
   "explorerUrl"?: string
   "color"?: string
   "isActive"?: boolean
-  "parentId"?: string | null
-  "isFolder"?: boolean
   "attributes"?: Record<string, JsonValue>
 }
 
@@ -337,8 +331,6 @@ export type CreateMerchantRequest = {
   "legalName"?: string
   "webhookUrl"?: string
   "isActive"?: boolean
-  "parentId"?: string | null
-  "isFolder"?: boolean
   "attributes"?: Record<string, JsonValue>
 }
 
@@ -403,8 +395,6 @@ export type CreateWalletRequest = {
   "vaultKeyId": string
   "tier": string
   "isActive"?: boolean
-  "parentId"?: string | null
-  "isFolder"?: boolean
   "attributes"?: Record<string, JsonValue>
 }
 
@@ -776,14 +766,10 @@ export type CryptoProviderAccountResponse = {
   "credentialsVersion": number
   "credentialsUpdatedAt"?: string
   "isActive": boolean
-  "parentId"?: string
-  "isFolder": boolean
   "deletionMark": boolean
   "version": number
   "attributes"?: Record<string, JsonValue>
 }
-
-export type CryptoProviderAccountTreeResponse = Array<CryptoProviderAccountResponse>
 
 export type CryptoProviderBalanceOperationCursorResponse = {
   "items": Array<CryptoProviderBalanceOperationResponse>
@@ -928,13 +914,11 @@ export type CryptoRPCEndpointFields = {
 
 export type CryptoRPCEndpointResponse = {
   "id": string
-  "deletionMark": boolean
   "version": number
-  "attributes"?: Record<string, JsonValue>
+  "deletionMark": boolean
   "code": string
   "name": string
-  "parentId"?: string
-  "isFolder": boolean
+  "attributes"?: Record<string, JsonValue>
   "networkId": string
   "role": string
   "providerId": string
@@ -947,8 +931,6 @@ export type CryptoRPCEndpointResponse = {
   "disableKeepAlives": boolean
   "isActive": boolean
 }
-
-export type CryptoRPCEndpointTreeResponse = Array<CryptoRPCEndpointResponse>
 
 export type CryptoResourceRentalCursorResponse = {
   "items": Array<CryptoResourceRentalResponse>
@@ -1168,8 +1150,6 @@ export type CryptoTokenResponse = {
   "network"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
 }
-
-export type CryptoTokenTreeResponse = Array<CryptoTokenResponse>
 
 export type CryptoTokenValuation = {
   "status": string
@@ -1805,14 +1785,10 @@ export type MerchantResponse = {
   "isActive": boolean
   "kybStatus": string
   "kybStatusName": string
-  "parentId"?: string
-  "isFolder": boolean
   "deletionMark": boolean
   "version": number
   "attributes"?: Record<string, JsonValue>
 }
-
-export type MerchantTreeResponse = Array<MerchantResponse>
 
 export type MerchantUserItem = {
   "userId": string
@@ -2743,8 +2719,6 @@ export type UpdateBlockchainNetworkRequest = {
   "explorerUrl"?: string
   "color"?: string
   "isActive"?: boolean
-  "parentId"?: string | null
-  "isFolder"?: boolean
   "attributes"?: Record<string, JsonValue>
   "version": number
 }
@@ -2850,8 +2824,6 @@ export type UpdateMerchantRequest = {
   "webhookUrl"?: string
   "isActive"?: boolean
   "kybStatus"?: string
-  "parentId"?: string | null
-  "isFolder"?: boolean
   "attributes"?: Record<string, JsonValue>
   "version": number
 }
@@ -2932,8 +2904,6 @@ export type UpdateWalletRequest = {
   "isActive"?: boolean
   "lastSweptAt"?: string | null
   "chainActivationStatus"?: string
-  "parentId"?: string | null
-  "isFolder"?: boolean
   "attributes"?: Record<string, JsonValue>
   "version": number
 }
@@ -3098,16 +3068,12 @@ export type WalletResponse = {
   "allocationHeld": boolean
   "allocationHoldReasons"?: Array<string>
   "isActive": boolean
-  "parentId"?: string
-  "isFolder": boolean
   "deletionMark": boolean
   "version": number
   "attributes"?: Record<string, JsonValue>
   "network"?: Platform.PostgresRefDisplay
   "merchant"?: Platform.PostgresRefDisplay
 }
-
-export type WalletTreeResponse = Array<WalletResponse>
 
 export type WebhookEndpointListResponse = {
   "object": string

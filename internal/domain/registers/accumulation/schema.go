@@ -21,6 +21,7 @@
 package accumulation
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"reflect"
@@ -31,6 +32,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 )
 
 // Kind is what a register keeps.
@@ -104,6 +106,7 @@ func (t FieldType) SQLType() string {
 
 // Field is a dimension or resource of a register.
 type Field struct {
+	Option string // functional option of a dimension
 	// Column is the field's column, from its db tag.
 	Column string
 	// JSON is the field name in metadata and CEL.
@@ -131,9 +134,13 @@ var headerColumns = []string{"line_id", "recorder_id", "recorder_type", "recorde
 // movement type.
 type Schema struct {
 	Definition
-	Dimensions []Field
-	Resources  []Field
-	movement   reflect.Type
+	declaration registers.Declaration
+	Dimensions  []Field
+	Resources   []Field
+	movement    reflect.Type
+	lockRank    map[string]int
+	refTables   map[string]string
+	refNames    map[string]string
 }
 
 // MovementsTable is the table of the register's movements.
@@ -274,7 +281,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			embedsBase = true
 			continue
 		}
-		role, options := parseRegisterTag(field.Tag.Get("register"))
+		field, role, options := schema.declaration.Field(field, "dimension", add)
 		column := strings.Split(field.Tag.Get("db"), ",")[0]
 		if role == "" {
 			if field.IsExported() && column != "" && column != "-" {
@@ -309,7 +316,10 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			continue
 		}
 		seen[column] = true
-		f := Field{Column: column, JSON: name, Label: metaValue(field, "label"), Ref: metaValue(field, "ref"), index: field.Index}
+		f := Field{Option: registers.Meta(field, "option"), Column: column, JSON: name, Label: registers.Meta(field, "label"), Ref: registers.Meta(field, "ref"), index: field.Index}
+		if f.Option != "" && role != "dimension" {
+			add("field %s: only dimensions accept a functional option", field.Name)
+		}
 		if f.Label == "" {
 			f.Label = field.Name
 		}
@@ -318,7 +328,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			switch {
 			case field.Type == reflect.TypeFor[entity.TypedRef]():
 				f.Type = FieldTypedRef
-				f.refKeys = strings.Split(metaValue(field, "refs"), "|")
+				f.refKeys = strings.Split(registers.Meta(field, "refs"), "|")
 				f.AllowedRefTypes = slices.Clone(f.refKeys)
 				if f.AllowedRefTypes[0] == "" {
 					add("dimension %s needs refs", field.Name)
@@ -364,6 +374,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			add("field %s has register tag %q; it is dimension or resource", field.Name, role)
 		}
 	}
+	schema.declaration.Check(add)
 	if !embedsBase {
 		add("movement type %s does not embed entity.MovementBase", movement)
 	}
@@ -402,33 +413,11 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 // model the platform's read policies inspect.
 func (s *Schema) MovementZero() any { return reflect.New(s.movement).Interface() }
 
+// AccountingColumn names the shared accounting currency reference, if present.
+func (s *Schema) AccountingColumn() string { return s.declaration.AccountingColumn() }
+
 func describe(def Definition, problems []string) error {
 	return fmt.Errorf("accumulation register %q: %s", def.Key, strings.Join(problems, "; "))
-}
-
-// parseRegisterTag splits register:"resource,currency=currency_id" into the
-// role and its options.
-func parseRegisterTag(tag string) (role string, options map[string]string) {
-	parts := strings.Split(tag, ",")
-	role = strings.TrimSpace(parts[0])
-	for _, part := range parts[1:] {
-		name, value, _ := strings.Cut(strings.TrimSpace(part), "=")
-		if options == nil {
-			options = map[string]string{}
-		}
-		options[name] = value
-	}
-	return role, options
-}
-
-// metaValue reads key from meta:"label:Склад,ref:warehouse".
-func metaValue(field reflect.StructField, key string) string {
-	for _, part := range strings.Split(field.Tag.Get("meta"), ",") {
-		if value, ok := strings.CutPrefix(strings.TrimSpace(part), key+":"); ok {
-			return value
-		}
-	}
-	return ""
 }
 
 // RefKeys are the entity keys a composite dimension declares
@@ -475,6 +464,45 @@ func (s *Schema) BindTypedRefs(resolve func(path string, keys []string) []string
 
 func (s *Schema) HasTypedRefs() bool {
 	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.Type == FieldTypedRef })
+}
+
+// SetLockOrder records the platform's global table lock order (targets before
+// sources) and entity-to-table mapping for polymorphic reference locking.
+func (s *Schema) SetLockOrder(tables []string, entityTables map[string]string) {
+	rank := make(map[string]int, len(tables))
+	for i, table := range tables {
+		if _, ok := rank[table]; !ok {
+			rank[table] = i
+		}
+	}
+	s.lockRank = rank
+	s.refTables = maps.Clone(entityTables)
+}
+
+// SetRefNames records the entity key/alias to entity name mapping used when
+// validating recorder references against regular meta:"ref:<key>" fields.
+func (s *Schema) SetRefNames(names map[string]string) {
+	s.refNames = maps.Clone(names)
+}
+
+// OrderedTables returns the target tables sorted in global reference lock order.
+func (s *Schema) OrderedTables(targets map[string]map[id.ID]string) []string {
+	tables := slices.Collect(maps.Keys(targets))
+	slices.SortFunc(tables, func(a, b string) int {
+		ra, oka := s.lockRank[a]
+		rb, okb := s.lockRank[b]
+		switch {
+		case oka && okb:
+			return cmp.Compare(ra, rb)
+		case oka:
+			return -1
+		case okb:
+			return 1
+		default:
+			return strings.Compare(a, b)
+		}
+	})
+	return tables
 }
 func ExpandDimensions(values []any) []any {
 	out := make([]any, 0, len(values))

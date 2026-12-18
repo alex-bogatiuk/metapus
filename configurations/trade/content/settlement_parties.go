@@ -18,7 +18,7 @@ import (
 func configureSettlementHooks[T any, PT interface {
 	registry.DocumentModel[T]
 	settlement_parties.DefaultOrganizationDocument
-}](service *domain.BaseHeaderDocumentService[PT], reader settlement_parties.Reader) {
+}](service *domain.BaseDocumentService[PT], reader settlement_parties.Reader) {
 	service.GetHooks().OnBeforeCreate(func(ctx context.Context, doc PT) error {
 		parties := doc.SettlementParties()
 		if err := settlement_parties.ValidateOptionalReferences(parties.PayerID, parties.ContractID); err != nil {

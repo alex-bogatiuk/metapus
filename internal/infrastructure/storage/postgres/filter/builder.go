@@ -167,7 +167,12 @@ func buildHierarchyCondition(item filter.ResolvedItem, tableName string) squirre
 
 // BuildTablePartCondition filters a parent by an authorized child column.
 func BuildTablePartCondition(item filter.Item, parentTable string, tp filter.TablePartInfo, column string) (squirrel.Sqlizer, error) {
-	return buildRelatedCondition(item, tp.Fields, tp.TableName, column,
+	from, table := tp.TableName, tp.TableName
+	if ext := tp.ExtensionTables[column]; ext != "" {
+		from += " LEFT JOIN " + ext + " USING(line_id)"
+		table = ext
+	}
+	return buildRelatedCondition(item, tp.Fields, from, table, column,
 		tp.TableName+"."+tp.ForeignKey+" = "+parentTable+".id", false)
 }
 
@@ -176,18 +181,18 @@ func BuildReferenceFieldCondition(item filter.Item, parentTable string, ref filt
 	if ref.Fields[column].IsReferencePair() {
 		return nil, apperror.NewValidation("invalid related filter column").WithDetail("field", item.Field)
 	}
-	return buildRelatedCondition(item, ref.Fields, ref.TableName, column,
+	return buildRelatedCondition(item, ref.Fields, ref.TableName, ref.TableName, column,
 		ref.TableName+".id = "+parentTable+"."+ref.ForeignKey, false)
 }
 
 // BuildExtensionCondition filters a one-to-one extension whose missing row reads as null.
 func BuildExtensionCondition(item filter.Item, parentTable, extensionTable string, fields map[string]filter.FieldSpec) (squirrel.Sqlizer, error) {
-	return buildRelatedCondition(item, fields, extensionTable, item.Field, extensionTable+".id = "+parentTable+".id", true)
+	return buildRelatedCondition(item, fields, extensionTable, extensionTable, item.Field, extensionTable+".id = "+parentTable+".id", true)
 }
 
 // Negative related filters mean that no matching child exists. This preserves
 // the same NOT EXISTS semantics for table parts and nullable references.
-func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec, table, column, link string, missingIsNull bool) (squirrel.Sqlizer, error) {
+func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec, from, table, column, link string, missingIsNull bool) (squirrel.Sqlizer, error) {
 	spec, ok := fields[column]
 	if !ok {
 		return nil, apperror.NewValidation("invalid related filter column: "+item.Field).WithDetail("field", item.Field)
@@ -224,7 +229,7 @@ func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec,
 	if err != nil {
 		return nil, err
 	}
-	query := squirrel.Select("1").From(table).Where(squirrel.Expr(link)).Where(condition)
+	query := squirrel.Select("1").From(from).Where(squirrel.Expr(link)).Where(condition)
 	if negate {
 		return squirrel.Expr("NOT EXISTS (?)", query), nil
 	}

@@ -27,7 +27,6 @@ const metadata = {
     { name: "explorerUrl", type: "string" },
     { name: "color", label: "Цвет", type: "enum", widget: "color", enumValues: palette },
     { name: "isActive", type: "boolean", readOnly: true },
-    { name: "isFolder", type: "boolean" },
   ],
 }
 
@@ -37,7 +36,7 @@ test("a network colour is picked from swatches with the pointer or the keyboard 
   let network: import("../configuration/crypto/types/generated/http-contracts").BlockchainNetworkResponse = {
     id: networkId, code: "ETHEREUM-SEPOLIA", name: "Ethereum Sepolia", rpcConfigSource: "file", chainFamily: "evm",
     networkIdentifier: "11155111", nativeTokenSymbol: "ETH", nativeDecimals: 18, confirmationsNeeded: 12, blockTimeSeconds: 12,
-    explorerUrl: "", color: "", isActive: false, isFolder: false, deletionMark: false, version: 3,
+    explorerUrl: "", color: "", isActive: false, deletionMark: false, version: 3,
   }
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request()

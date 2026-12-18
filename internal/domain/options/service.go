@@ -46,6 +46,9 @@ func (s *Service) List(ctx context.Context) ([]State, error) {
 
 // EnabledKeys reads the effective state of all declared options in one lookup.
 func (s *Service) EnabledKeys(ctx context.Context) (map[string]bool, error) {
+	if snapshot, ok := ctx.Value(snapshotKey{}).(*snapshot); ok && snapshot != nil && slices.Equal(snapshot.fields.service.declared, s.declared) {
+		return maps.Clone(snapshot.enabled), nil
+	}
 	if len(s.declared) == 0 {
 		return map[string]bool{}, nil
 	}

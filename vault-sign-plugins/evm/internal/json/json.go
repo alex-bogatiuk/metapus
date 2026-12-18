@@ -1,12 +1,15 @@
 // Package json is encoding/json/v2 with historical v1 semantics.
-// Vault signing fingerprints and JWS payloads must stay byte-stable.
+// JWS payloads must stay byte-stable; unsigned fingerprints hash the strict
+// canonical form from Canonicalize.
 package json
 
 import (
+	"bytes"
 	jsonv1 "encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -87,4 +90,16 @@ func UnmarshalStrict(data []byte, v any) error {
 // JSON.stringify. Maps are written with sorted keys.
 func MarshalNoHTMLEscape(v any) ([]byte, error) {
 	return jsonv2.Marshal(v, jsonv2.JoinOptions(opts, jsontext.EscapeForHTML(false), jsonv2.Deterministic(true)))
+}
+
+// Canonicalize returns the canonical form of one JSON value for hashing
+// (RFC 8785, integer literals kept as written). Duplicate object names,
+// invalid UTF-8 and trailing data are rejected. Metapus hashes unsigned
+// payloads with the same form (pkg/sdk/json.Canonicalize).
+func Canonicalize(in []byte) ([]byte, error) {
+	value := jsontext.Value(bytes.Clone(in))
+	if err := value.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
+		return nil, fmt.Errorf("canonicalize JSON: %w", err)
+	}
+	return value, nil
 }

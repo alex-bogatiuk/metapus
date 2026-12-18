@@ -4,9 +4,9 @@ import { commonAPIResponse, ids, installSession, json } from "./helpers"
 
 import definitions from "./fixtures/integration-providers.json"
 
-const accountA = { id: ids.user, code: "ALCHEMY-A", name: "Alchemy A", isFolder: false, deletionMark: false, version: 1, attributes: {}, createdAt: "2026-10-19T10:00:00Z", updatedAt: "2026-10-19T10:00:00Z", provider: "alchemy", externalAccountRef: "account-a", isActive: true, resetDay: 1, resetTimezone: "UTC", credentialsVersion: 1, hasCredentials: true, credentialsExpiresAt: null as string | null, manualPeriodStartedAt: null as string | null, manualPeriodVersion: 0 }
+const accountA = { id: ids.user, code: "ALCHEMY-A", name: "Alchemy A", deletionMark: false, version: 1, attributes: {}, createdAt: "2026-10-19T10:00:00Z", updatedAt: "2026-10-19T10:00:00Z", provider: "alchemy", externalAccountRef: "account-a", isActive: true, resetDay: 1, resetTimezone: "UTC", credentialsVersion: 1, hasCredentials: true, credentialsExpiresAt: null as string | null, manualPeriodStartedAt: null as string | null, manualPeriodVersion: 0 }
 const accountB = { ...accountA, id: ids.merchant, code: "ALCHEMY-B", name: "Alchemy B", externalAccountRef: "account-b" }
-const pool = { id: ids.wallet, code: "RPC", name: "Alchemy RPC", isFolder: false, deletionMark: false, version: 1, attributes: {}, createdAt: accountA.createdAt, updatedAt: accountA.updatedAt, provider: "alchemy", isActive: true, accountIds: [accountA.id, accountB.id] }
+const pool = { id: ids.wallet, code: "RPC", name: "Alchemy RPC", deletionMark: false, version: 1, attributes: {}, createdAt: accountA.createdAt, updatedAt: accountA.updatedAt, provider: "alchemy", isActive: true, accountIds: [accountA.id, accountB.id] }
 const listFields = [
   { name: "code", label: "Код", type: "string" },
   { name: "name", label: "Наименование", type: "string" },

@@ -97,6 +97,7 @@ func TestEntityOptionMustBeDeclared(t *testing.T) {
 	reg.RegisterDocument(document)
 	reg.RegisterDocument(Document[autoReceipt](presentation))
 	reg.RegisterBasis(Basis("Путевой лист", func(context.Context, *autoReceipt, *autoWaybill) error { return nil }))
+	reg.ResolveMetadata()
 	require.PanicsWithValue(t, `entity "auto_probe": cannot set option "optional" after registration`, func() { catalog.Option(opt) })
 	require.PanicsWithValue(t, `entity "auto_waybill": cannot set option "optional" after registration`, func() { document.Option(opt) })
 	plain := NewFactoryRegistry()
@@ -106,7 +107,7 @@ func TestEntityOptionMustBeDeclared(t *testing.T) {
 
 	group := gin.New().Group("/api/v1")
 	meta := metadata.NewRegistry()
-	registerCatalogRoutes(group, RouterConfig{}, reg, meta, nil, nil)
+	registerCatalogRoutes(group, RouterConfig{}, reg, meta, nil)
 	registerDocumentRoutes(group, RouterConfig{}, reg, meta, nil)
 	catalogMeta, ok := meta.Get(catalog.EntityName())
 	require.True(t, ok)

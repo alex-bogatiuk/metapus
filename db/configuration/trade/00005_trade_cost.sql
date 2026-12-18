@@ -97,8 +97,6 @@ CREATE TABLE doc_month_closings (
  date TIMESTAMPTZ NOT NULL,
  posted BOOLEAN NOT NULL DEFAULT FALSE,
  posted_version INT NOT NULL DEFAULT 0,
- basis_type TEXT NOT NULL DEFAULT '',
- basis_id UUID,
  description TEXT NOT NULL DEFAULT '',
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  created_by UUID,

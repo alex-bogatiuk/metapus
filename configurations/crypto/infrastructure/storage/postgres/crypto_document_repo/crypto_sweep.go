@@ -91,6 +91,21 @@ func (r *CryptoSweepRepo) SaveLines(ctx context.Context, docID id.ID, lines []cr
 	return nil
 }
 
+// LoadParts fills the sweep lines of a document read with its header.
+func (r *CryptoSweepRepo) LoadParts(ctx context.Context, doc *crypto_sweep.CryptoSweep) error {
+	lines, err := r.GetLines(ctx, doc.ID)
+	if err != nil {
+		return err
+	}
+	doc.SetLines(lines)
+	return nil
+}
+
+// SaveParts replaces the stored sweep lines with the document's own.
+func (r *CryptoSweepRepo) SaveParts(ctx context.Context, doc *crypto_sweep.CryptoSweep) error {
+	return r.SaveLines(ctx, doc.ID, doc.Lines)
+}
+
 // ListByStatus returns sweeps with the specified lifecycle status and loads their lines.
 func (r *CryptoSweepRepo) ListByStatus(ctx context.Context, status crypto_sweep.SweepStatus, limit int) ([]*crypto_sweep.CryptoSweep, error) {
 	q := r.Builder().Select("*").

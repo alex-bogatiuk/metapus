@@ -9,9 +9,9 @@ import (
 )
 
 // Service provides business operations for crypto invoice documents.
-// Embeds BaseHeaderDocumentService — no line items (header-only).
+// Embeds BaseDocumentService — no line items (header-only).
 type Service struct {
-	*domain.BaseHeaderDocumentService[*CryptoInvoice]
+	*domain.BaseDocumentService[*CryptoInvoice]
 }
 
 // OnCreatedInTransaction uses the shared document lifecycle.
@@ -26,14 +26,14 @@ func NewService(
 	num numerator.Generator,
 	txManager tx.Manager,
 ) *Service {
-	base := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*CryptoInvoice]{
+	base := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*CryptoInvoice]{
 		Repo:          repo,
 		PostingEngine: postingEngine,
 		Numerator:     num,
 		TxManager:     txManager,
 		Definition:    &Definition,
 	})
-	return &Service{BaseHeaderDocumentService: base}
+	return &Service{BaseDocumentService: base}
 }
 
 // Hooks returns the hook registry for registering callbacks.

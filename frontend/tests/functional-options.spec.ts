@@ -3,7 +3,7 @@ import type {
   CounterpartyResponse, CurrencyResponse, EntityMetadataResponse, EntitySummaryResponse, ImportCatalogRequest,
   MetadataDocumentCapabilities, OptionResponse, RelatedDocumentsResponse, SystemSettingsResponse,
 } from "@/types/generated/http-contracts"
-import type { CryptoInvoiceCursorResponse, CryptoInvoiceResponse } from "@/configuration/crypto/types/generated/http-contracts"
+import type { CryptoInvoiceCursorResponse, CryptoInvoiceResponse, UpdateCryptoInvoiceRequest } from "@/configuration/crypto/types/generated/http-contracts"
 import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
 
 const fleet: OptionResponse = {
@@ -102,7 +102,7 @@ const currencyName = (page: Page) => page.locator('[data-field="name"] input')
 
 async function fixture(page: Page, config: {
   entities?: EntityFixture[]; options?: OptionResponse[]; admin?: boolean; hold?: string;
-  permissions?: string[];
+  permissions?: string[]; invoiceOptionField?: boolean;
 } = {}) {
   const user = { ...erpUser, isAdmin: config.admin ?? true }
   await installSession(page, user)
@@ -130,6 +130,7 @@ async function fixture(page: Page, config: {
   const entities: EntityFixture[] = config.entities ?? [currencyMeta, counterpartyMeta, organizationMeta]
   const requests: string[] = []
   const mutations: { path: string; enabled: boolean }[] = []
+  const invoiceUpdates: UpdateCryptoInvoiceRequest[] = []
   const imports: ImportCatalogRequest[] = []
   const challenges: object[] = []
   const response = Promise.withResolvers<void>()
@@ -180,6 +181,17 @@ async function fixture(page: Page, config: {
       if (path.endsWith("/filters")) return json(route, [])
       if (meta) {
         const { readPermission: _permission, ...full } = meta
+        const option = current.find(item => item.key === independent.key)
+        if (meta.key === "currency" && option) {
+          return json(route, option.enabled
+            ? { ...full, fields: [...full.fields, { name: "isoCode", label: "ISO", type: "string" }] }
+            : { ...full, disabledFields: ["isoCode"] })
+        }
+        if (meta.key === "crypto_invoice" && config.invoiceOptionField && option) {
+          return json(route, option.enabled
+            ? { ...full, fields: [...full.fields, { name: "externalId", label: "Внешний код", type: "string" }] }
+            : { ...full, disabledFields: ["externalId"] })
+        }
         return json(route, full)
       }
     }
@@ -199,13 +211,20 @@ async function fixture(page: Page, config: {
       })
     }
     if (path === "/document/crypto-invoice") return json(route, invoiceList)
-    if (path === `/document/crypto-invoice/${invoice.id}`) return json(route, invoice)
+    if (path === `/document/crypto-invoice/${invoice.id}`) {
+      if (request.method() === "PUT") {
+        const body = request.postDataJSON() as UpdateCryptoInvoiceRequest
+        invoiceUpdates.push(body)
+        return json(route, { ...invoice, ...body, version: invoice.version + 1 })
+      }
+      return json(route, invoice)
+    }
     if (path === `/document/crypto-invoice/${invoice.id}/related-documents`) return json(route, related)
     if (path.startsWith("/me/list-views/")) return json(route, [])
     return json(route, commonAPIResponse(pathname, user) ?? { items: [], totalCount: 0, hasMore: false, hasPrev: false })
   })
   return {
-    requests, mutations, imports, challenges,
+    requests, mutations, invoiceUpdates, imports, challenges,
     release: response.resolve, releasePut: putResponse.resolve,
     holdPut: () => { holdPut = true },
     failList: (fail: boolean) => { failList = fail },
@@ -686,4 +705,86 @@ test("disabled-option import fixes matchByCode and reports the rejected new row"
   expect(server.imports.map(({ matchByCode, dryRun }) => ({ matchByCode, dryRun }))).toEqual([
     { matchByCode: true, dryRun: true }, { matchByCode: true, dryRun: false },
   ])
+})
+
+test("changing a field option refreshes an open form and preserves the draft", async ({ page }) => {
+  await fixture(page, { options: [{ ...fleet, enabled: true }, independent] })
+  await page.goto(`${currencies}/new`)
+  await currencyName(page).fill("Черновик")
+  const field = page.locator('[data-field="isoCode"] input')
+  await expect(field).toHaveCount(0)
+  for (const enabled of [true, false]) {
+    await openViaPalette(page, settingsHref)
+    const toggle = page.getByRole("switch", { name: independent.label })
+    await toggle.click()
+    await expect(toggle).toBeChecked({ checked: enabled })
+    await page.locator(`[data-tab-id="${currencies}/new"]`).click()
+    await expect(currencyName(page)).toHaveValue("Черновик")
+    if (enabled) await expect(field).toBeVisible()
+    else await expect(field).toHaveCount(0)
+  }
+})
+
+test("hiding a report dimension discards previously grouped rows and updates the next query", async ({ page }) => {
+  const server = await fixture(page, { options: [{ ...independent, enabled: true }] })
+  const report = "/reports/document-journal"
+  const selections: string[][] = []
+  await page.route("**/api/v1/reports/document-journal**", async route => {
+    const path = new URL(route.request().url()).pathname
+    const detailed = server.mutations.at(-1)?.enabled ?? true
+    if (path.endsWith("/metadata")) {
+      const columns = [{ key: "number", label: "Документ", type: "string" }]
+      if (detailed) columns.push({ key: "lot", label: "Партия", type: "string" })
+      return json(route, {
+        key: "document-journal", name: "Проверка детализации", filters: [], columns,
+        availableFields: columns.map(col => ({ ...col, name: col.key, kind: "dimension" })),
+      })
+    }
+    if (path.includes("variants")) return json(route, [])
+    selections.push(route.request().postDataJSON().select)
+    const row = detailed ? { number: "Старая строка", lot: "L1" } : { number: "Новая строка" }
+    return json(route, { items: [row], totalItems: 1, truncated: false })
+  })
+  await page.goto(report)
+  const generate = page.getByRole("button", { name: "Сформировать", exact: true })
+  await generate.click()
+  await expect(page.getByText("Старая строка")).toBeVisible()
+  await openViaPalette(page, settingsHref)
+  const toggle = page.getByRole("switch", { name: independent.label })
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await page.locator(`[data-tab-id="${report}"]`).click()
+  await expect(page.getByText("Старая строка")).toHaveCount(0)
+  await generate.click()
+  await expect(page.getByText("Новая строка")).toBeVisible()
+  expect(selections).toEqual([["number", "lot"], ["number"]])
+})
+
+test("disabling a field option on a dirty form strips the hidden field and saves cleanly", async ({ page }) => {
+  const server = await fixture(page, {
+    entities: [currencyMeta, counterpartyMeta, organizationMeta, ...documents],
+    options: [{ ...fleet, enabled: true }, { ...independent, enabled: true }],
+    invoiceOptionField: true,
+  })
+  await page.goto(invoicePath)
+  const description = page.locator('[data-field="description"] input')
+  const externalId = page.locator('[data-field="externalId"] input')
+  await expect(externalId).toBeVisible()
+  await description.fill("Обновлённый инвойс")
+  await externalId.fill("EXT-99")
+
+  await openViaPalette(page, settingsHref)
+  const toggle = page.getByRole("switch", { name: independent.label })
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+
+  await page.locator(`[data-tab-id="${invoicePath}"]`).click()
+  await expect(externalId).toHaveCount(0)
+  await expect(description).toHaveValue("Обновлённый инвойс")
+
+  await page.getByRole("button", { name: "Записать", exact: true }).click()
+  await expect.poll(() => server.invoiceUpdates).toHaveLength(1)
+  expect(server.invoiceUpdates[0]).toMatchObject({ description: "Обновлённый инвойс" })
+  expect(server.invoiceUpdates[0]).not.toHaveProperty("externalId")
 })

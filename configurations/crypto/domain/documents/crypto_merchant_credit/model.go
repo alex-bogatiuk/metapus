@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_fee"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_merchant_balance"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_receipt_suspense"
@@ -29,6 +30,7 @@ const (
 
 type CryptoMerchantCredit struct {
 	entity.Document
+	documents.Origin
 	ReceiptID        id.ID           `db:"receipt_id" json:"receiptId" meta:"label:Поступление,ref:crypto_custody_receipt"`
 	MerchantID       id.ID           `db:"merchant_id" json:"merchantId" meta:"label:Мерчант,ref:merchant"`
 	InvoiceID        *id.ID          `db:"invoice_id" json:"invoiceId,omitempty" meta:"label:Счёт,ref:crypto_invoice"`

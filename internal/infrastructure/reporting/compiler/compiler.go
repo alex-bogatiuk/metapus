@@ -34,6 +34,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
@@ -143,15 +144,19 @@ func EffectiveLimit(requested int) int {
 // Compiler is the core Query Engine.
 // Thread-safe after construction — all mutable state is per-request.
 type Compiler struct {
-	reads     *readaccess.Service
-	registry  *metadata.Registry
-	datasets  map[string]*schema.Dataset
-	executors map[string]readpolicy.DatasetExecutor
-	builder   squirrel.StatementBuilderType
+	fieldOptions *options.Fields
+	reads        *readaccess.Service
+	registry     *metadata.Registry
+	datasets     map[string]*schema.Dataset
+	executors    map[string]readpolicy.DatasetExecutor
+	builder      squirrel.StatementBuilderType
 	// location is the tenant's time zone: a date parameter of a register
 	// view is a day in it.
 	location func(context.Context) *time.Location
 }
+
+// SetFieldOptions applies the same tenant snapshot to interactive and scheduled reports.
+func (c *Compiler) SetFieldOptions(f *options.Fields) { c.fieldOptions = f }
 
 // SetLocation sets how the compiler finds the tenant's time zone, in which a
 // date parameter (YYYY-MM-DD) of a register view names a day. Without it
@@ -206,6 +211,10 @@ func (c *Compiler) AllDatasets() []*schema.Dataset {
 
 // BuildQuery authorizes every source and field before composing SQL. It never executes SQL.
 func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.SelectBuilder, error) {
+	ctx, err := c.fieldOptions.Bind(ctx)
+	if err != nil {
+		return squirrel.SelectBuilder{}, err
+	}
 	ds, ok := c.datasets[req.Dataset]
 	if !ok {
 		return squirrel.SelectBuilder{}, apperror.NewNotFound("dataset", req.Dataset)
@@ -416,6 +425,10 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 
 // Execute only obtains a database connection after all policies compile.
 func (c *Compiler) Execute(ctx context.Context, req QueryRequest) (*QueryResult, error) {
+	ctx, err := c.fieldOptions.Bind(ctx)
+	if err != nil {
+		return nil, err
+	}
 	qb, err := c.BuildQuery(ctx, req)
 	if err != nil {
 		return nil, err

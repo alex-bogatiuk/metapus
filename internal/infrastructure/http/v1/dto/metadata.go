@@ -16,6 +16,9 @@ type EntitySummaryResponse struct {
 	// Code is how the server fills a catalog's code; forms show it on an
 	// empty code field.
 	Code *metadata.CodeAssignment `json:"code,omitempty"`
+	// Hierarchy is how the items of a hierarchical catalog nest; pickers load
+	// a tree of groups only for a catalog that has them.
+	Hierarchy *metadata.HierarchyRule `json:"hierarchy,omitempty"`
 	// ReadPermission is the permission that opens the entity's list and
 	// records; navigation hides the entity from users without it.
 	ReadPermission string `json:"readPermission,omitempty"`

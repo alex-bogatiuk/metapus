@@ -12,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/currency"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
 
@@ -122,4 +123,17 @@ func (r *CurrencyRepo) GetBaseCurrency(ctx context.Context) (*currency.Currency,
 	}
 
 	return c, nil
+}
+
+// AccountingCurrency reads the tenant's current default for a new document.
+// Reposting uses the document's saved currency instead.
+func AccountingCurrency(ctx context.Context) (exchange_rate.CurrencyRef, error) {
+	c, err := NewCurrencyRepo().GetBaseCurrency(ctx)
+	if err != nil {
+		return exchange_rate.CurrencyRef{}, err
+	}
+	if c.ISOCode == nil || *c.ISOCode == "" || c.IsFolder {
+		return exchange_rate.CurrencyRef{}, apperror.NewValidation("Проверьте базовую валюту")
+	}
+	return exchange_rate.CurrencyRef{ID: c.ID, Name: c.Name, Code: *c.ISOCode, DecimalPlaces: c.DecimalPlaces}, nil
 }

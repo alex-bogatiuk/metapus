@@ -87,7 +87,7 @@ export interface BaseEntity {
   updatedAt: string
 }
 
-/** Fields common to all catalog entity responses (mirrors CatalogResponse). */
+/** Fields common to all catalog entity responses. */
 export interface BaseCatalogEntity extends BaseEntity {
   code: string
   name: string

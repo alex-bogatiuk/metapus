@@ -138,13 +138,13 @@ func TestPriceTypeMainFillsANewOrder(t *testing.T) {
 		// The HTTP create body cannot address a stored ID. Observe the actual
 		// PostAndSave hook chain before the version-1 INSERT would run.
 		stop := errors.New("observed price type after BeforeCreate")
-		var service *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]
+		var service *domain.BaseDocumentService[*customer_order.CustomerOrder]
 		deps, _ := f.documentDeps(t)
 		for _, document := range f.reg.Documents() {
 			if document.EntityDefinition().Key == customer_order.Definition.Key {
 				document.(interface {
-					Configure(func(*domain.BaseHeaderDocumentService[*customer_order.CustomerOrder])) *registry.AutoDocument[customer_order.CustomerOrder, *customer_order.CustomerOrder]
-				}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
+					Configure(func(*domain.BaseDocumentService[*customer_order.CustomerOrder])) *registry.AutoDocument[customer_order.CustomerOrder, *customer_order.CustomerOrder]
+				}).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
 					service = s
 					s.GetHooks().OnBeforeCreate(func(_ context.Context, doc *customer_order.CustomerOrder) error {
 						require.Nil(t, doc.PriceTypeID)

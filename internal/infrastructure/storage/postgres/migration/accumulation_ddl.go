@@ -7,13 +7,22 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 )
 
+// The platform owns the currency catalog. Preserve the historical unit even
+// if another currency becomes the default or the original is marked for deletion.
+func accountingReference(unit, column string) string {
+	if unit != "" && column == unit {
+		return " REFERENCES cat_currencies(id)"
+	}
+	return ""
+}
+
 // AccumulationDDL is the SQL that creates a declarative register's tables in
 // a configuration's migration: the movements table, its indexes and the
 // triggers that keep the balances table, for a Balances register. The tenant
 // migration checks the tables against the same schema
 // (CheckAccumulationRegisters), so a migration that starts from
-// this text passes the check. Foreign keys of reference dimensions are left
-// for the author to add, since only they know the referenced table.
+// this text passes the check. Only the accounting currency foreign key is
+// supplied. The author knows the remaining referenced tables.
 func AccumulationDDL(schema *accumulation.Schema) string {
 	var b strings.Builder
 	movements := schema.MovementsTable()
@@ -26,7 +35,7 @@ func AccumulationDDL(schema *accumulation.Schema) string {
 	fmt.Fprintf(&b, " record_type      TEXT        NOT NULL CHECK (record_type IN ('receipt', 'expense')),\n")
 	fmt.Fprintf(&b, " created_at       TIMESTAMPTZ NOT NULL,\n")
 	for _, f := range schema.PhysicalDimensions() {
-		fmt.Fprintf(&b, " %s %s NOT NULL,\n", f.Column, strings.ToUpper(f.SQLType))
+		fmt.Fprintf(&b, " %s %s NOT NULL%s,\n", f.Column, strings.ToUpper(f.SQLType), accountingReference(schema.AccountingColumn(), f.Column))
 	}
 	for i, f := range schema.Resources {
 		sep := ","
@@ -46,7 +55,7 @@ func AccumulationDDL(schema *accumulation.Schema) string {
 	balances := schema.BalancesTable()
 	fmt.Fprintf(&b, "\nCREATE TABLE %s (\n", balances)
 	for _, f := range schema.PhysicalDimensions() {
-		fmt.Fprintf(&b, " %s %s NOT NULL,\n", f.Column, strings.ToUpper(f.SQLType))
+		fmt.Fprintf(&b, " %s %s NOT NULL%s,\n", f.Column, strings.ToUpper(f.SQLType), accountingReference(schema.AccountingColumn(), f.Column))
 	}
 	for _, f := range schema.Resources {
 		fmt.Fprintf(&b, " %s BIGINT NOT NULL DEFAULT 0,\n", f.Column)

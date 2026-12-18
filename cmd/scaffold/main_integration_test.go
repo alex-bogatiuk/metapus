@@ -77,7 +77,7 @@ func TestGeneratedMigrationsRoundTripAndDocumentHooksRollback(t *testing.T) {
 	_, err = tenant.Pool.Exec(ctx, "CREATE TABLE probe_hook_effects (id UUID PRIMARY KEY)")
 	require.NoError(t, err)
 	repo := document_repo.NewBaseDocumentRepo("doc_probe_documents", postgres.ExtractDBColumns[migrationDocument](), func() *migrationDocument { return &migrationDocument{} })
-	svc := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*migrationDocument]{Repo: repo, TxManager: tenant.Tx, Numerator: numerator.Noop(), EntityName: "probe_document"})
+	svc := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*migrationDocument]{Repo: repo, TxManager: tenant.Tx, Numerator: numerator.Noop(), EntityName: "probe_document"})
 	svc.GetHooks().OnBeforeCreate(func(ctx context.Context, doc *migrationDocument) error {
 		_, err := tenant.Tx.GetQuerier(ctx).Exec(ctx, "INSERT INTO probe_hook_effects(id) VALUES($1)", doc.ID)
 		return err
@@ -218,9 +218,9 @@ func serveDeclared(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.Fac
 
 // serveDeclaredAs is serveDeclared for the user principal, who holds the
 // permissions of principal.Permissions.
-func serveDeclaredAs(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext) func(method, path, body string) (int, map[string]any) {
+func serveDeclaredAs(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext, secure ...func(context.Context) context.Context) func(method, path, body string) (int, map[string]any) {
 	t.Helper()
-	router := newDeclaredRouter(t, tenant, reg, models, principal)
+	router := newDeclaredRouter(t, tenant, reg, models, principal, secure...)
 	return func(method, path, body string) (int, map[string]any) {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -235,9 +235,13 @@ func serveDeclaredAs(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.F
 	}
 }
 
-func newDeclaredRouter(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext) *gin.Engine {
+// newDeclaredRouter serves the declared models to principal; each secure
+// adds to a request's context what a security profile would (field
+// policies, CEL rules).
+func newDeclaredRouter(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext, secure ...func(context.Context) context.Context) *gin.Engine {
 	t.Helper()
 	ctx := context.Background()
+	reg.ResolveMetadata()
 	metaReg := metadata.NewRegistry()
 	for _, entry := range models {
 		kind := metadata.TypeCatalog
@@ -260,7 +264,11 @@ func newDeclaredRouter(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1
 		granted[permission] = struct{}{}
 	}
 	router.Use(func(c *gin.Context) {
-		c.Request = c.Request.WithContext(readaccess.WithService(tenant.Context(principal), reads))
+		ctx := readaccess.WithService(tenant.Context(principal), reads)
+		for _, add := range secure {
+			ctx = add(ctx)
+		}
+		c.Request = c.Request.WithContext(ctx)
 		c.Set("permissions_set", granted)
 		c.Next()
 	})
@@ -565,6 +573,8 @@ type returnItem struct {
 
 type declaredReturn struct {
 	entity.Document
+	Basis entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:goods_receipt"`
+
 	Warehouse string       `db:"warehouse" json:"warehouse"`
 	Items     []returnItem `db:"-" json:"items" meta:"label:Товары"`
 }
@@ -593,7 +603,7 @@ func TestDeclaredBasisFillsADraftFromAnotherDocument(t *testing.T) {
 	_, err = tenant.Pool.Exec(ctx, `ALTER TABLE doc_goods_receipts ADD COLUMN warehouse TEXT NOT NULL DEFAULT '';
 		ALTER TABLE doc_goods_receipts__goods ADD COLUMN product_id UUID NOT NULL REFERENCES cat_goods_products(id), ADD COLUMN quantity INT NOT NULL, ADD COLUMN batch TEXT NOT NULL DEFAULT '';
 		ALTER TABLE doc_goods_receipts__services ADD COLUMN title TEXT NOT NULL;
-		ALTER TABLE doc_goods_returns ADD COLUMN warehouse TEXT NOT NULL DEFAULT '';
+		ALTER TABLE doc_goods_returns ADD COLUMN basis_type TEXT, ADD COLUMN basis_id UUID, ADD CHECK ((basis_type IS NULL) = (basis_id IS NULL)), ADD COLUMN warehouse TEXT NOT NULL DEFAULT '';
 		ALTER TABLE doc_goods_returns__goods ADD COLUMN product_id UUID NOT NULL REFERENCES cat_goods_products(id), ADD COLUMN quantity INT NOT NULL`)
 	require.NoError(t, err)
 
@@ -622,8 +632,7 @@ func TestDeclaredBasisFillsADraftFromAnotherDocument(t *testing.T) {
 
 	status, draft := call("GET", "/document/goods-return/based-on/goods_receipt/"+receiptID, "")
 	require.Equal(t, 200, status, draft)
-	require.Equal(t, "GoodsReceipt", draft["basisType"])
-	require.Equal(t, receiptID, draft["basisId"])
+	require.Equal(t, map[string]any{"refType": "GoodsReceipt", "refId": receiptID}, draft["basis"])
 	require.Equal(t, "Основной", draft["warehouse"])
 	require.Equal(t, "", draft["number"], "the draft is numbered when saved")
 	items := draft["items"].([]any)
@@ -640,7 +649,7 @@ func TestDeclaredBasisFillsADraftFromAnotherDocument(t *testing.T) {
 
 	// The form saves the draft as it came, basis included.
 	body, err := json.Marshal(map[string]any{
-		"number": "RT-" + id.New().String()[:8], "date": "2026-11-18T09:00:00Z", "warehouse": draft["warehouse"], "basisType": draft["basisType"], "basisId": draft["basisId"],
+		"number": "RT-" + id.New().String()[:8], "date": "2026-11-18T09:00:00Z", "warehouse": draft["warehouse"], "basis": draft["basis"],
 		"items": []any{map[string]any{"productId": product["id"], "quantity": 10}},
 	})
 	require.NoError(t, err)
@@ -874,7 +883,7 @@ func TestPeriodLockRefusesChangesInTheClosedPeriod(t *testing.T) {
 	require.NoError(t, err)
 
 	repo := document_repo.NewBaseDocumentRepo("doc_probe_documents", postgres.ExtractDBColumns[migrationDocument](), func() *migrationDocument { return &migrationDocument{} })
-	svc := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*migrationDocument]{
+	svc := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*migrationDocument]{
 		Repo: repo, TxManager: tenant.Tx, Numerator: numerator.Noop(), EntityName: "probe_document", PostingEngine: posting.NewEngine(nil),
 	})
 	clerk := tenant.Context(appctx.UserContext{UserID: id.New().String()})
@@ -944,7 +953,7 @@ func TestPeriodLockRefusesChangesInTheClosedPeriod(t *testing.T) {
 var (
 	importUnitDefinition = entity.Definition{Kind: entity.CatalogKind, Key: "import_unit", Name: "ImportUnit", Route: "import-units", Table: "cat_import_units"}
 	importItemDefinition = entity.Definition{Kind: entity.CatalogKind, Key: "import_item", Name: "ImportItem", Route: "import-items", Table: "cat_import_items",
-		Hierarchy: entity.CatalogMeta{Hierarchical: true}}
+		Hierarchy: entity.CatalogMeta{Hierarchical: true, HierarchyType: entity.HierarchyGroupsAndItems, FolderAsParentOnly: true}}
 )
 
 type importUnit struct{ entity.Catalog }

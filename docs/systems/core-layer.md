@@ -13,7 +13,7 @@
 | `BaseCatalog` | Встраивает `BaseEntity`; не добавляет code/name или audit timestamps |
 | `Catalog` | Встраивает `BaseCatalog`, добавляет `Code`, `Name`, `ParentID`, `IsFolder` |
 | `BaseDocument` | Встраивает `BaseEntity`, добавляет `CreatedAt`, `UpdatedAt`, `CreatedBy`, `UpdatedBy` |
-| `Document` | Встраивает `BaseDocument`, добавляет `Number`, `Date`, `Posted`, `PostedVersion`, `BasisType`, `BasisID`, `Description` |
+| `Document` | Встраивает `BaseDocument`, добавляет `Number`, `Date`, `Posted`, `PostedVersion`, `Description` |
 
 `OrganizationID` не входит в базовый документ: конкретная модель добавляет его при необходимости. Иерархия справочника включается его metadata. `Attributes` хранится в JSONB и содержит дополнительные реквизиты.
 

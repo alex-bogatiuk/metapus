@@ -12,6 +12,15 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useCompactMode } from "@/hooks/useCompactMode"
 import { apiFetch } from "@/lib/api"
+import {
+  getRecentSelections,
+  offeredRecents,
+  pushRecentSelection,
+  RECENT_STORAGE_PREFIX,
+  recentsStorageKey,
+  referenceRequestFilter,
+  type ReferenceOption,
+} from "@/lib/reference-recents"
 import { resolveReferenceUrl, withReferenceListParams } from "@/lib/reference-utils"
 import { resolveTitleFromUrl } from "@/lib/tab-utils"
 import { advanceToNextField } from "@/lib/table-field-navigation"
@@ -23,17 +32,7 @@ import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ReferencePickerDialog } from "./reference-picker-dialog"
 
-/**
- * Option item for the reference field dropdown.
- * Matches the {id, name} shape returned by catalog list endpoints.
- */
-export interface ReferenceOption {
-  id: string
-  name: string
-  code?: string
-  /** Documents use `number` instead of `name` */
-  number?: string
-}
+export type { ReferenceOption }
 
 /** Returns display text for a reference option: name ?? number ?? id */
 function getOptionDisplay(opt: ReferenceOption): string {
@@ -53,6 +52,12 @@ interface ReferenceFieldProps {
   apiEndpoint: string
   /** Optional list filters, applied only to search/list requests */
   filter?: AdvancedFilterItem[]
+  /**
+   * A record of the same catalog whose subtree is not offered: a record's own
+   * parent cannot be the record or its descendant. Not part of the key of
+   * recent selections.
+   */
+  excludeSubtreeOf?: string
   /** Placeholder text */
   placeholder?: string
   /** Additional CSS classes for the trigger button */
@@ -85,38 +90,6 @@ function cacheKey(endpoint: string, id: string): string {
   return `${endpoint}:${id}`
 }
 
-// ── Recent selections: last 5 per apiEndpoint (like 1C) ────────────────
-// Stored in localStorage to persist across sessions.
-const RECENT_STORAGE_PREFIX = "metapus-ref-recent:"
-const RECENT_MAX = 5
-
-function recentsStorageKey(apiEndpoint: string, filter?: AdvancedFilterItem[]): string {
-  if (!filter?.length) return apiEndpoint
-  return `${apiEndpoint}::${JSON.stringify(filter)}`
-}
-
-function getRecentSelections(apiEndpoint: string, filter?: AdvancedFilterItem[]): ReferenceOption[] {
-  if (typeof window === "undefined") return []
-  try {
-    const raw = localStorage.getItem(RECENT_STORAGE_PREFIX + recentsStorageKey(apiEndpoint, filter))
-    return raw ? JSON.parse(raw) as ReferenceOption[] : []
-  } catch {
-    return []
-  }
-}
-
-function pushRecentSelection(apiEndpoint: string, item: ReferenceOption, filter?: AdvancedFilterItem[]): void {
-  if (typeof window === "undefined" || !item.id) return
-  try {
-    const prev = getRecentSelections(apiEndpoint, filter)
-    // Remove duplicate, prepend new, cap at RECENT_MAX
-    const next = [item, ...prev.filter((r) => r.id !== item.id)].slice(0, RECENT_MAX)
-    localStorage.setItem(RECENT_STORAGE_PREFIX + recentsStorageKey(apiEndpoint, filter), JSON.stringify(next))
-  } catch {
-    // ignore quota errors
-  }
-}
-
 /**
  * ReferenceField — combobox with search for selecting catalog references.
  *
@@ -143,6 +116,7 @@ export function ReferenceField({
   onChange,
   apiEndpoint,
   filter,
+  excludeSubtreeOf,
   placeholder = "Выберите…",
   className,
   compact = false,
@@ -159,6 +133,7 @@ export function ReferenceField({
   const [options, setOptions] = useState<ReferenceOption[]>([])
   const [loading, setLoading] = useState(false)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const requestFilter = useMemo(() => referenceRequestFilter(filter, excludeSubtreeOf), [filter, excludeSubtreeOf])
 
   // ── Reference navigation ──────────────────────────────────────────────
   const router = useRouter()
@@ -293,7 +268,7 @@ export function ReferenceField({
       // When search is empty — show recent selections if available,
       // otherwise fetch first 5 items as initial suggestions (like 1C)
       if (!query.trim()) {
-        const recent = getRecentSelections(apiEndpoint, filter)
+        const recent = offeredRecents(getRecentSelections(apiEndpoint, filter), excludeSubtreeOf)
         if (recent.length > 0) {
           // Recent history exists — show it directly, no API call
           setOptions([])
@@ -304,7 +279,7 @@ export function ReferenceField({
         setLoading(true)
         try {
           const data = await apiFetch<CursorListResponse<ReferenceOption>>(
-            withReferenceListParams(apiEndpoint, { limit: 5, filter })
+            withReferenceListParams(apiEndpoint, { limit: 5, filter: requestFilter })
           )
           setOptions(data.items ?? [])
         } catch {
@@ -317,7 +292,7 @@ export function ReferenceField({
       setLoading(true)
       try {
         const data = await apiFetch<CursorListResponse<ReferenceOption>>(
-          withReferenceListParams(apiEndpoint, { limit: 20, search: query.trim(), filter })
+          withReferenceListParams(apiEndpoint, { limit: 20, search: query.trim(), filter: requestFilter })
         )
         setOptions(data.items ?? [])
       } catch {
@@ -326,7 +301,7 @@ export function ReferenceField({
         setLoading(false)
       }
     },
-    [apiEndpoint, filter]
+    [apiEndpoint, filter, requestFilter, excludeSubtreeOf]
   )
 
   // Single merged effect replaces two separate effects that both fired on open,
@@ -451,6 +426,7 @@ export function ReferenceField({
             {value && !disabled && !readOnly && (
               <div
                 role="button"
+                aria-label="Очистить"
                 tabIndex={-1}
                 className="flex items-center justify-center p-1 -mr-1 rounded-sm hover:bg-muted/50 cursor-pointer"
                 onClick={handleClear}
@@ -486,7 +462,7 @@ export function ReferenceField({
             ) : !search.trim() ? (
               /* No search text — show recent selections or initial suggestions */
               (() => {
-                const recent = getRecentSelections(apiEndpoint, filter)
+                const recent = offeredRecents(getRecentSelections(apiEndpoint, filter), excludeSubtreeOf)
                 if (recent.length > 0) {
                   return (
                     <CommandGroup heading="Недавние">
@@ -591,7 +567,7 @@ export function ReferenceField({
       open={pickerOpen}
       onOpenChange={setPickerOpen}
       apiEndpoint={apiEndpoint}
-      filter={filter}
+      filter={requestFilter}
       onSelect={(id, name) => {
         handleSelect({ id, name })
         setPickerOpen(false)

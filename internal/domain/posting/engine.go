@@ -251,7 +251,13 @@ type RecorderCheck interface {
 // PostStored is the unified posting implementation.
 // Handles both first-time posting and re-posting.
 // If the document is already posted, old movements are reversed before recording new ones.
-func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(context.Context) error, load func(context.Context) (Postable, error), checkWrite func(context.Context, bool) error) error {
+func (e *Engine) PostStored(
+	ctx context.Context,
+	doc Postable,
+	updateDoc func(context.Context) error,
+	load func(context.Context) (Postable, error),
+	checkWrite func(context.Context, bool, []PlannedTypedRef) (context.Context, error),
+) error {
 	if load == nil {
 		return fmt.Errorf("posting requires a document loader")
 	}
@@ -301,11 +307,6 @@ func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(co
 		} else if doc.IsPosted() != isRepost || doc.GetPostedVersion() != oldVersion {
 			return fmt.Errorf("inconsistent posting state")
 		}
-		if checkWrite != nil {
-			if err := checkWrite(ctx, exists); err != nil {
-				return err
-			}
-		}
 		// Lock the union of old/new resources before any validator can lock a
 		// balance/effect and before an old movement can allocate a reversal.
 		for _, recorder := range e.recorders {
@@ -322,6 +323,10 @@ func (e *Engine) PostStored(ctx context.Context, doc Postable, updateDoc func(co
 			}
 		}
 		planned := movements.snapshot()
+		ctx, err = e.lockPlannedReferences(ctx, doc, exists, movements, checkWrite)
+		if err != nil {
+			return err
+		}
 		checks, err := e.beginControls(ctx, doc, movements)
 		if err != nil {
 			return err
@@ -505,6 +510,45 @@ func (e *Engine) collectMovements(ctx context.Context, doc Postable, set *Moveme
 		}
 	}
 	return nil
+}
+
+// lockPlannedReferences validates and locks all polymorphic TypedRef targets
+// carried by the document and its planned register movements in one global
+// entity lock order before balance controls run.
+func (e *Engine) lockPlannedReferences(
+	ctx context.Context,
+	doc Postable,
+	exists bool,
+	movements *MovementSet,
+	checkWrite func(context.Context, bool, []PlannedTypedRef) (context.Context, error),
+) (context.Context, error) {
+	var extra []PlannedTypedRef
+	var locker PlannedReferenceLocker
+	for _, rec := range e.recorders {
+		collector, ok := rec.(PlannedReferenceCollector)
+		if !ok {
+			continue
+		}
+		refs, err := collector.PlannedTypedRefs(movements)
+		if err != nil {
+			return ctx, err
+		}
+		if len(refs) == 0 {
+			continue
+		}
+		if l, ok := rec.(PlannedReferenceLocker); ok && locker == nil {
+			locker = l
+		}
+		extra = append(extra, refs...)
+	}
+	if checkWrite != nil {
+		return checkWrite(ctx, exists, extra)
+	}
+	if len(extra) == 0 || locker == nil {
+		return ctx, nil
+	}
+	source := entity.NewTypedRef(doc.GetDocumentType(), doc.GetID())
+	return locker.LockPlannedTypedRefs(ctx, source, exists, extra)
 }
 
 // beginControls starts the controls of the recorders that check a posting's

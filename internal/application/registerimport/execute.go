@@ -15,7 +15,13 @@ func (w *Worker) runData(ctx context.Context, job Job, p *attemptProgress, stopM
 	if err != nil || !Allowed(principal, job.Key) {
 		return Outcome{}, apperror.NewForbidden("У автора нет права на загрузку регистра")
 	}
-	plan, err := w.Service.plan(job)
+	if w.FieldOptions != nil {
+		principal, err = w.FieldOptions.Rebind(principal)
+		if err != nil {
+			return Outcome{}, err
+		}
+	}
+	plan, err := w.Service.plan(principal, job)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -74,6 +80,16 @@ func (w *Worker) runData(ctx context.Context, job Job, p *attemptProgress, stopM
 		}
 		if err := stage.Lock(txCtx); err != nil {
 			return err
+		}
+		if w.FieldOptions != nil {
+			applyCtx, err := w.FieldOptions.Rebind(txCtx)
+			if err != nil {
+				return err
+			}
+			if _, err := w.Service.schema(applyCtx, job.Key); err != nil {
+				return err
+			}
+			txCtx = applyCtx
 		}
 		if err := stage.Recheck(txCtx, checkpoint); err != nil {
 			return err

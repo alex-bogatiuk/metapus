@@ -307,9 +307,11 @@ func (r ChainReceipt) FinanciallyFinal() bool {
 }
 
 // CanonicalUnsignedFingerprint binds the family and schema version to the
-// frozen schema-v1 encoding/json representation. Callers must compare it again
-// after persistence and before signing/broadcasting. A future schema version
-// must select its canonicalization explicitly instead of changing v1 bytes.
+// canonical form of the unsigned payload (json.Canonicalize: RFC 8785 with
+// integer literals kept). The signing plugins compute the same hash from the
+// payload they sign. Callers must compare it again after persistence and
+// before signing/broadcasting. A future schema version must select its
+// canonicalization explicitly instead of changing schema-1 bytes.
 func CanonicalUnsignedFingerprint(family ChainFamily, schemaVersion int, payload json.RawMessage) (string, error) {
 	if !family.Valid() || schemaVersion <= 0 {
 		return "", errors.New("valid family and schema version are required")
@@ -317,7 +319,7 @@ func CanonicalUnsignedFingerprint(family ChainFamily, schemaVersion int, payload
 	if schemaVersion != 1 {
 		return "", fmt.Errorf("unsupported unsigned fingerprint schema version: %d", schemaVersion)
 	}
-	canonical, err := json.CanonicalizeLegacyV1(payload)
+	canonical, err := json.Canonicalize(payload)
 	if err != nil {
 		return "", fmt.Errorf("canonicalize unsigned payload: %w", err)
 	}

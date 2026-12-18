@@ -54,7 +54,7 @@ import { UserPicker } from "@/components/shared/user-picker"
 import { DateTimePicker } from "@/components/ui/date-time-picker"
 import { usePermissions } from "@/hooks/use-permissions"
 import { availableBasisTargets } from "@/lib/option-access"
-import { useOptionAccess } from "@/stores/useOptionsStore"
+import { useFieldMetadataRevision, useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { codePlaceholder } from "@/lib/catalog-code"
 import { Save, ArrowLeft, ArrowRightLeft, ChevronRight, History, Network } from "lucide-react"
@@ -77,6 +77,7 @@ import { isSystemAdmin, useAuthStore } from "@/stores/useAuthStore"
 import { createTabStateKey } from "@/stores/useTabStateStore"
 import { majorToMinor, minorUnitsSchema } from "@/lib/money"
 import type { EntityMetadata, MetadataField } from "@/lib/schemas/metadata"
+import type { AdvancedFilterItem } from "@/types/common"
 import { withReachableStatuses } from "@/lib/document-status"
 import { formRequestErrorMessage } from "@/lib/form-request-error"
 import { DocumentStatusHistoryDialog } from "@/components/shared/document-status-history-dialog"
@@ -162,7 +163,6 @@ const HIDDEN_FIELDS = new Set([
     "id", "version", "deletionMark", "attributes",
     "createdAt", "updatedAt", "createdBy", "updatedBy",
     "posted", "postedVersion", "txid", "deletedAt",
-    "basisType", "basisId",
 ])
 
 function isRenderableItemAction(action: EntityActionDef, placement: "formToolbar" | "toolbarMenu"): boolean {
@@ -228,6 +228,17 @@ function MajorMoneyInput({ value, currency, disabled, readOnly, autoFocus, onCha
     )
 }
 
+/** Where the parentId of a hierarchical catalog picks its parent. */
+interface ParentPicker {
+    endpoint: string
+    /** Set when only a group may be a parent. */
+    filter?: AdvancedFilterItem[]
+    /** The stored record: neither it nor its descendants may be its parent. */
+    exclude?: string
+}
+
+const FOLDERS_ONLY: AdvancedFilterItem[] = [{ field: "is_folder", operator: "eq", value: true }]
+
 function fieldToInput(
     field: FieldDef,
     value: JsonValue | undefined,
@@ -238,6 +249,7 @@ function fieldToInput(
     writeOnlyConfigured = false,
     currency: DocumentCurrency | null = null,
     placeholder?: string,
+    parent?: ParentPicker,
 ) {
     const v = value ?? ""
     const handleChange = (val: JsonValue) => onChange(field.name, val)
@@ -326,6 +338,20 @@ function fieldToInput(
                         value={typeof v === "string" ? v : ""}
                         onChange={changeReference}
                         disabled={disabled || effectiveReadOnly}
+                    />
+                )
+            }
+            if (field.referenceType === "parent" && parent) {
+                return (
+                    <ReferenceField
+                        value={typeof v === "string" ? v : ""}
+                        onChange={changeReference}
+                        apiEndpoint={parent.endpoint}
+                        filter={parent.filter}
+                        excludeSubtreeOf={parent.exclude}
+                        placeholder={parent.filter ? "Выберите группу…" : "Выберите…"}
+                        disabled={disabled}
+                        readOnly={effectiveReadOnly}
                     />
                 )
             }
@@ -420,6 +446,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const pathname = usePathname()
     const searchParams = useSearchParams()
     const options = useOptionAccess()
+    const metadataRevision = useFieldMetadataRevision()
     const permissions = usePermissions()
     const copyFromId = searchParams?.get("copyFrom")
     const ownerFromURL = tabId !== pathname ? searchParams.get("ownerId") : null
@@ -464,6 +491,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
 
     const basePath = entityType === "catalog" ? `/catalog/${routePrefix}` : `/document/${routePrefix}`
     const listPath = buildEntityUrlByRoute(routePrefix, entityType)
+    const hierarchy = meta?.hierarchy
+    const parentPicker = React.useMemo<ParentPicker | undefined>(() => hierarchy
+        ? { endpoint: basePath, filter: hierarchy.folderParentOnly ? FOLDERS_ONLY : undefined, exclude: !isNew && id ? id : undefined }
+        : undefined, [hierarchy, basePath, isNew, id])
 
     const closeCurrentTabOrGoToList = useCallback((savedId: string) => {
         closeAndShowInList(tabId, listPath, savedId)
@@ -512,6 +543,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     delete copiedData.updatedBy
                     delete copiedData.code
                     delete copiedData.number
+                    if (!hasBasis) {
+                        delete copiedData.basis
+                        delete copiedData.basisDisplay
+                    }
                     if ("posted" in copiedData) {
                         copiedData.posted = false
                     }
@@ -537,7 +572,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         }
         load()
         return () => { cancelled = true }
-    }, [entityName, id, isNew, isDocument, copyFromId, ownerFromURL, basisType, basisId, basePath, hasCachedContent, hasCachedFormData, setMeta, startRead, finishRead])
+    }, [entityName, metadataRevision, id, isNew, isDocument, copyFromId, ownerFromURL, basisType, basisId, hasBasis, basePath, hasCachedContent, hasCachedFormData, setMeta, startRead, finishRead])
 
     // Update tab title when entity data loads (e.g. "CP-001 (Крипто-платежи)")
     // entityName may be PascalCase (from registry) or snake_case (from metadata key) —
@@ -711,7 +746,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             const requisites = entityType === "catalog" ? buildCatalogFormPayload(meta.fields, data, isNew, hiddenFields) : data
             const repost = !isNew && isDocument && ticket.draft.posted
             const target = isNew ? basePath : `${basePath}/${id}${repost ? "/repost" : ""}`
-            const payload = projectFormRequest(isNew ? "POST" : "PUT", target, requisites)
+            const payload = projectFormRequest(isNew ? "POST" : "PUT", target, requisites, meta.disabledFields)
             parseEntityValues(meta, payload, "request")
             const response = await apiFetch<Record<string, JsonValue>>(target, { method: isNew ? "POST" : "PUT", body: JSON.stringify(payload) })
             const next = finishSave(parseEntityValues(meta, response), ticket)
@@ -767,7 +802,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             if (canRepost && !formReadOnly) {
                 const target = `${basePath}/${id}/repost`
                 checkRequiredCells(meta.tableParts ?? [], ticket.draft, tablePartFields)
-                const payload = projectFormRequest("PUT", target, ticket.draft)
+                const payload = projectFormRequest("PUT", target, ticket.draft, meta.disabledFields)
                 parseEntityValues(meta, payload, "request")
                 const updated = await apiFetch<Record<string, JsonValue>>(target, { method: "PUT", body: JSON.stringify(payload) })
                 finishSave(parseEntityValues(meta, updated), ticket)
@@ -780,7 +815,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     const target = `${basePath}/${id}`
                     const data = snapshot.baseVersion !== null ? { ...ticket.draft, version: snapshot.baseVersion } : ticket.draft
                     checkRequiredCells(meta.tableParts ?? [], data, tablePartFields)
-                    const payload = projectFormRequest("PUT", target, data)
+                    const payload = projectFormRequest("PUT", target, data, meta.disabledFields)
                     parseEntityValues(meta, payload, "request")
                     const updated = await apiFetch<Record<string, JsonValue>>(target, { method: "PUT", body: JSON.stringify(payload) })
                     finishSave(parseEntityValues(meta, updated), ticket)
@@ -947,8 +982,12 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
 
     // The status field offers the statuses a transition from the stored one reaches.
     const storedStatus = !isNew && meta.statuses ? formState.serverSnapshot?.[meta.statuses.field] : undefined
+    // A stored record stays a group or an item: the switch is offered only when
+    // creating, and a stored group shows a badge. isFolder stays in the payload.
+    const storedGroupOrItem = !isNew && !!meta.hierarchy
     const editableFields = meta.fields
         .filter((f) => !HIDDEN_FIELDS.has(f.name) && !hiddenFields.includes(f.name))
+        .filter((f) => !(storedGroupOrItem && f.name === "isFolder"))
         .map((f) => withReachableStatuses(f, meta.statuses, typeof storedStatus === "string" ? storedStatus : undefined))
     const tableParts = meta.tableParts ?? []
     const layout = planFormLayout({ kind: entityType, fields: editableFields, partCount: tableParts.length, accepted: formRequestFields })
@@ -1010,6 +1049,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                         writeOnlyConfigured,
                         currency,
                         field.name === "code" ? codePlaceholder(meta?.code) : undefined,
+                        parentPicker,
                     )}
                 </div>
                 {currencyError && field.name === currencyField?.name && (
@@ -1089,7 +1129,9 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             : formData.deletionMark
                 ? { label: "Помечен на удаление", variant: "destructive" as const }
                 : { label: "Черновик", variant: "outline" as const }
-        : undefined
+        : storedGroupOrItem && formData.isFolder === true
+            ? { label: "Группа", variant: "outline" as const }
+            : undefined
 
     const customFormActions = (meta.actions ?? [])
         .filter((action) => isRenderableItemAction(action, "formToolbar"))

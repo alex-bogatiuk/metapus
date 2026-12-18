@@ -33,15 +33,15 @@ func TestTypedRefDeclaration(t *testing.T) {
 		Category string          `db:"category" json:"category" register:"dimension"`
 		Target   entity.TypedRef `db:"target" json:"target" register:"resource" meta:"refs:pair_target"`
 	}
-	type badRecord struct {
+	type pairRecord struct {
 		information.RecordBase
 		Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:pair_target"`
 		Label  string          `db:"label" register:"resource"`
 	}
 	_, err := accumulation.NewSchema(accumulation.Definition{Key: "pairs", Table: "reg_pairs", Label: "Pairs", Kind: accumulation.Balances}, reflect.TypeFor[badMovement]())
 	require.ErrorContains(t, err, "resource Target has type")
-	_, err = information.NewSchema(information.Definition{Key: "pairs", Table: "reg_pairs", Label: "Pairs", Periodicity: information.Day, Mode: information.Recorder}, reflect.TypeFor[badRecord]())
-	require.ErrorContains(t, err, "field Target has type")
+	_, err = information.NewSchema(information.Definition{Key: "pairs", Table: "reg_pairs", Label: "Pairs", Periodicity: information.Day, Mode: information.Recorder}, reflect.TypeFor[pairRecord]())
+	require.NoError(t, err)
 	for _, first := range []bool{false, true} {
 		factories := configuration.Compose(none.New(), func(r *v1.FactoryRegistry) {
 			target := v1.Catalog[targetPair](metadata.Presentation{})

@@ -17,17 +17,17 @@ func (d *EntityDef) ResolveTypedRefs(names map[string]string) {
 			used["document_id"] = true
 		}
 		for _, f := range fields {
-			used[f.DBColumn] = true
+			used[policyKey(f)] = true
 		}
 		for i, f := range fields {
 			if f.Type != TypeTypedRef {
 				continue
 			}
 			path := d.Name + "." + part + f.Name
-			if table == "" || d.Type == TypeRegister || !_typedColumn.MatchString(f.DBColumn) {
+			if table == "" || d.Type == TypeRegister || !_typedColumn.MatchString(policyKey(f)) {
 				panic(path + ": unsupported TypedRef")
 			}
-			for _, column := range []string{f.DBColumn + "_type", f.DBColumn + "_id"} {
+			for _, column := range []string{policyKey(f) + "_type", policyKey(f) + "_id"} {
 				if len(column) > entity.MaxIdentifierBytes || used[column] {
 					panic(path + ": duplicate or invalid column " + column)
 				}

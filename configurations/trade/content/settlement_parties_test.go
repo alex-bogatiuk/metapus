@@ -9,6 +9,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -39,6 +40,7 @@ func (missingGoodsIssueRepo) GetByID(_ context.Context, document id.ID) (*goods_
 }
 
 func TestSettlementBeforeCreateRejectsZeroReferencesBeforeReading(t *testing.T) {
+	configuration.Compose(Trade())
 	tests := []struct {
 		name string
 		give goods_issue.GoodsIssue
@@ -47,7 +49,7 @@ func TestSettlementBeforeCreateRejectsZeroReferencesBeforeReading(t *testing.T) 
 		{name: "zero contract without an organization", give: goods_issue.GoodsIssue{ContractID: new(id.Nil())}, want: "contract_id"},
 		{name: "zero payer without an organization", give: goods_issue.GoodsIssue{PayerID: new(id.Nil())}, want: "payer_id"},
 	}
-	svc := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*goods_issue.GoodsIssue]{})
+	svc := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*goods_issue.GoodsIssue]{})
 	configureSettlementHooks(svc, settlementReaderStub{})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -64,6 +66,7 @@ func TestSettlementBeforeCreateRejectsZeroReferencesBeforeReading(t *testing.T) 
 }
 
 func TestSettlementBeforeCreateReadsTheDefaultOrganizationOnce(t *testing.T) {
+	configuration.Compose(Trade())
 	organization, customer, contractID := id.New(), id.New(), id.New()
 	var reads []string
 	reader := settlementReaderStub{
@@ -77,7 +80,7 @@ func TestSettlementBeforeCreateReadsTheDefaultOrganizationOnce(t *testing.T) {
 			return &settlement_parties.Contract{CounterpartyID: customer, Kind: settlement_parties.Sale}
 		},
 	}
-	svc := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*goods_issue.GoodsIssue]{
+	svc := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*goods_issue.GoodsIssue]{
 		Repo: missingGoodsIssueRepo{},
 	})
 	configureSettlementHooks(svc, reader)

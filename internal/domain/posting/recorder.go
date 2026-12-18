@@ -6,6 +6,7 @@ package posting
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
@@ -55,3 +56,23 @@ type PostingController interface {
 
 // PostingCheck checks the outcome of a posting; a nil check checks nothing.
 type PostingCheck func(ctx context.Context) error
+
+// PlannedTypedRef is a polymorphic reference target carried by a planned
+// register movement that must be validated and locked before balance controls.
+type PlannedTypedRef struct {
+	Ref   entity.TypedRef
+	Table string
+	Field string
+}
+
+// PlannedReferenceCollector is implemented by recorders whose planned
+// movements may contain polymorphic TypedRef targets.
+type PlannedReferenceCollector interface {
+	PlannedTypedRefs(set *MovementSet) ([]PlannedTypedRef, error)
+}
+
+// PlannedReferenceLocker validates and locks polymorphic reference targets
+// in the platform's global reference lock order and marks them locked in ctx.
+type PlannedReferenceLocker interface {
+	LockPlannedTypedRefs(ctx context.Context, source entity.TypedRef, exists bool, refs []PlannedTypedRef) (context.Context, error)
+}

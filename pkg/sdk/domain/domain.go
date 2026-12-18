@@ -10,21 +10,12 @@ import (
 )
 
 type (
-	// BaseDocumentService provides generic business logic for document entities.
-	// Implements the Template Method pattern: common operations are defined here,
-	// document-specific behaviour is provided via interfaces on T.
-	BaseDocumentService[T core.DocumentEntity[L], L any] = core.BaseDocumentService[T, L]
+	// BaseDocumentService provides generic business logic for documents. The
+	// header is one row; table parts, any number of them, are loaded and stored
+	// with it through Parts.
+	BaseDocumentService[T core.DocumentEntity] = core.BaseDocumentService[T]
 	// BaseDocumentServiceConfig configures the BaseDocumentService.
-	BaseDocumentServiceConfig[T core.DocumentEntity[L], L any] = core.BaseDocumentServiceConfig[T, L]
-	// BaseHeaderDocumentService provides generic business logic for documents
-	// whose header is one row (e.g., CryptoInvoice, CryptoPayment). Unlike
-	// BaseDocumentService it is not generic over one line type: table parts, any
-	// number of them, are loaded and stored with the header through Parts.
-	//
-	// Implements DocumentService[T] — handlers and decorators are agnostic to this distinction.
-	BaseHeaderDocumentService[T core.HeaderDocumentEntity] = core.BaseHeaderDocumentService[T]
-	// BaseHeaderDocumentServiceConfig configures the BaseHeaderDocumentService.
-	BaseHeaderDocumentServiceConfig[T core.HeaderDocumentEntity] = core.BaseHeaderDocumentServiceConfig[T]
+	BaseDocumentServiceConfig[T core.DocumentEntity] = core.BaseDocumentServiceConfig[T]
 	// CatalogRepository defines CRUD operations for catalog entities.
 	CatalogRepository[T entity.CatalogEntity] = core.CatalogRepository[T]
 	// CatalogService provides business logic for catalog entities.
@@ -115,13 +106,8 @@ func Chain[T any](middlewares ...core.ServiceMiddleware[T]) core.ServiceMiddlewa
 }
 
 // NewBaseDocumentService creates a new BaseDocumentService.
-func NewBaseDocumentService[T core.DocumentEntity[L], L any](cfg core.BaseDocumentServiceConfig[T, L]) *core.BaseDocumentService[T, L] {
-	return core.NewBaseDocumentService[T, L](cfg)
-}
-
-// NewBaseHeaderDocumentService creates a new BaseHeaderDocumentService.
-func NewBaseHeaderDocumentService[T core.HeaderDocumentEntity](cfg core.BaseHeaderDocumentServiceConfig[T]) *core.BaseHeaderDocumentService[T] {
-	return core.NewBaseHeaderDocumentService[T](cfg)
+func NewBaseDocumentService[T core.DocumentEntity](cfg core.BaseDocumentServiceConfig[T]) *core.BaseDocumentService[T] {
+	return core.NewBaseDocumentService[T](cfg)
 }
 
 // NewCatalogService creates a new catalog service.

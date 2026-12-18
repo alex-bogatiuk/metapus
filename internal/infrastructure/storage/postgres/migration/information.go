@@ -20,20 +20,23 @@ func WithInformationRegisters(schemas []*information.Schema) Option {
 
 // InformationDDL is the SQL that creates an information register's table in
 // a configuration's migration; the tenant migration checks the table against
-// the same schema. Foreign keys of references are left for the author.
+// the same schema. The platform owns the accounting currency foreign key.
+// Other foreign keys are left for the author.
 func InformationDDL(schema *information.Schema) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "CREATE TABLE %s (\n", schema.Table)
 	for _, c := range informationColumns(schema) {
-		fmt.Fprintf(&b, " %s %s NOT NULL,\n", c.name, strings.ToUpper(sqlName(c.dataType)))
+		fmt.Fprintf(&b, " %s %s NOT NULL%s,\n", c.name, strings.ToUpper(sqlName(c.dataType)), accountingReference(schema.AccountingColumn(), c.name))
 	}
 	fmt.Fprintf(&b, " PRIMARY KEY (%s)\n);\n", strings.Join(schema.KeyColumns(), ", "))
 	fmt.Fprintf(&b, "COMMENT ON TABLE %s IS '%s';\n", schema.Table, escapeLiteral(schema.Label))
 	if schema.Mode == information.Recorder {
 		fmt.Fprintf(&b, "CREATE INDEX idx_%s_recorder ON %s (recorder_id);\n", schema.Table, schema.Table)
 	}
-	for _, column := range schema.IndexedColumns() {
-		fmt.Fprintf(&b, "CREATE INDEX idx_%s_%s ON %s (%s);\n", schema.Table, column, schema.Table, column)
+	for _, f := range slices.Concat(schema.Dimensions, schema.Resources) {
+		if f.Indexed {
+			fmt.Fprintf(&b, "CREATE INDEX idx_%s_%s ON %s (%s);\n", schema.Table, f.Column, schema.Table, strings.Join(f.Columns(), ", "))
+		}
 	}
 	return b.String()
 }
@@ -55,7 +58,11 @@ func informationColumns(schema *information.Schema) []column {
 		columns = append(columns, column{"recorder_id", "uuid"}, column{"recorder_type", "text"})
 	}
 	for _, f := range append(append([]information.Field(nil), schema.Dimensions...), schema.Resources...) {
-		columns = append(columns, column{f.Column, f.Type.SQLType()})
+		if f.Type == information.FieldTypedRef {
+			columns = append(columns, column{f.Column + "_type", "text"}, column{f.Column + "_id", "uuid"})
+		} else {
+			columns = append(columns, column{f.Column, f.Type.SQLType()})
+		}
 	}
 	return columns
 }
@@ -67,7 +74,7 @@ func informationColumns(schema *information.Schema) []column {
 func CheckInformationRegisters(ctx context.Context, db *sql.DB, schemas []*information.Schema) error {
 	var errs []error
 	for _, schema := range schemas {
-		problems, err := tableProblems(ctx, db, schema.Table, informationColumns(schema))
+		problems, err := tableProblems(ctx, db, schema.Table, informationColumns(schema), schema.AccountingColumn())
 		if err != nil {
 			return fmt.Errorf("check register %s: %w", schema.Key, err)
 		}
@@ -84,7 +91,11 @@ func CheckInformationRegisters(ctx context.Context, db *sql.DB, schemas []*infor
 			if err != nil {
 				return fmt.Errorf("check register %s: %w", schema.Key, err)
 			}
-			for _, column := range schema.IndexedColumns() {
+			for _, field := range slices.Concat(schema.Dimensions, schema.Resources) {
+				if !field.Indexed {
+					continue
+				}
+				column := strings.Join(field.Columns(), ", ")
 				if !slices.Contains(leading, column) {
 					problems = append(problems, fmt.Sprintf("no index of %s starts with the indexed field %s", schema.Table, column))
 				}
@@ -102,21 +113,25 @@ func CheckInformationRegisters(ctx context.Context, db *sql.DB, schemas []*infor
 // a partial or expression index does not serve every query of the field.
 func indexedColumns(ctx context.Context, db *sql.DB, table string) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT a.attname
+		SELECT a.attname, COALESCE(b.attname,'')
 		FROM pg_index i
 		JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+		LEFT JOIN pg_attribute b ON b.attrelid=i.indrelid AND i.indnkeyatts >= 2 AND b.attnum=i.indkey[1]
 		WHERE i.indrelid = to_regclass($1) AND i.indisvalid AND i.indpred IS NULL`, table)
 	if err != nil {
 		return nil, err
 	}
 	var columns []string
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+		var name, second string
+		if err := rows.Scan(&name, &second); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
 		columns = append(columns, name)
+		if second != "" {
+			columns = append(columns, name+", "+second)
+		}
 	}
 	return columns, errors.Join(rows.Err(), rows.Close())
 }

@@ -147,7 +147,7 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 
 **Когда.** У записи есть последствие: проверка уникальности, нумерация, аудит, событие во внешнюю систему, уведомление.
 
-**Как.** `CatalogService`, `BaseHeaderDocumentService`, `BaseDocumentService` дают три фазы:
+**Как.** `CatalogService` и `BaseDocumentService` дают три фазы:
 
 | Фаза | Где выполняется | Ошибка | Для чего |
 |---|---|---|---|

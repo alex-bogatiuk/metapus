@@ -99,27 +99,34 @@ func TestUnmarshalPreserveNumbers(t *testing.T) {
 	require.Equal(t, true, obj["ok"])
 }
 
-func TestLegacyV1CanonicalizationIgnoresFormattingAndKeyOrder(t *testing.T) {
+func TestCanonicalizeIgnoresFormattingAndKeyOrder(t *testing.T) {
 	t.Parallel()
-	a, err := CanonicalizeLegacyV1([]byte(`{"amount":1,"to":"T"}`))
+	a, err := Canonicalize([]byte(`{"amount":1,"to":"T"}`))
 	require.NoError(t, err)
-	b, err := CanonicalizeLegacyV1([]byte("{\n  \"to\": \"T\", \"amount\": 1\n}"))
+	b, err := Canonicalize([]byte("{\n  \"to\": \"T\", \"amount\": 1\n}"))
 	require.NoError(t, err)
 	require.Equal(t, a, b)
 	require.Equal(t, `{"amount":1,"to":"T"}`, string(a))
 }
 
-func TestLegacyV1CanonicalizationPreservesIntegerPrecisionAndEscaping(t *testing.T) {
+func TestCanonicalizeKeepsIntegerDigitsAndEscapesMinimally(t *testing.T) {
 	t.Parallel()
-	got, err := CanonicalizeLegacyV1([]byte(`{"text":"<>&\u2028\u2029","n":9007199254740993}`))
+	got, err := Canonicalize([]byte(` {"text":"<>&\u2028\u2029\u0008","n":9007199254740993,"big":123456789012345678901234567890,"f":1.50} `))
 	require.NoError(t, err)
-	require.Equal(t, `{"n":9007199254740993,"text":"\u003c\u003e\u0026\u2028\u2029"}`, string(got))
+	require.Equal(t, "{\"big\":123456789012345678901234567890,\"f\":1.5,\"n\":9007199254740993,\"text\":\"<>&\u2028\u2029\\b\"}", string(got))
 }
 
-func TestLegacyV1CanonicalizationRejectsTrailingValue(t *testing.T) {
+func TestCanonicalizeRejectsAmbiguousInput(t *testing.T) {
 	t.Parallel()
-	_, err := CanonicalizeLegacyV1([]byte(`{"a":1}{"b":2}`))
-	require.Error(t, err)
+	for name, in := range map[string]string{
+		"duplicate name": `{"to":"A","to":"B"}`,
+		"invalid UTF-8":  "{\"to\":\"\xff\"}",
+		"trailing value": `{"a":1}{"b":2}`,
+		"no value":       ``,
+	} {
+		_, err := Canonicalize([]byte(in))
+		require.Error(t, err, name)
+	}
 }
 
 func TestValid(t *testing.T) {

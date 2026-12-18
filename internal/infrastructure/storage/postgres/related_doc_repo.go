@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -57,6 +58,12 @@ type rawTreeNode struct {
 	children []*rawTreeNode
 }
 
+func hasDocumentBasis(def metadata.EntityDef) bool {
+	return def.Type == metadata.TypeDocument && slices.ContainsFunc(def.Fields, func(f metadata.FieldDef) bool {
+		return f.Type == metadata.TypeTypedRef && f.DBColumn == "basis" && f.Extension == nil
+	})
+}
+
 // FindRelatedDocuments returns the full subordination tree plus flat FK-references.
 func (r *RelatedDocRepo) FindRelatedDocuments(ctx context.Context, req domain.RelatedDocumentsRequest) (*domain.RelatedDocumentsResult, error) {
 	querier := MustGetTxManager(ctx).GetQuerier(ctx)
@@ -70,7 +77,7 @@ func (r *RelatedDocRepo) FindRelatedDocuments(ctx context.Context, req domain.Re
 
 	for range _maxTreeDepth {
 		def, ok := r.registry.Get(rootKey.entityName)
-		if !ok || def.Type != metadata.TypeDocument {
+		if !ok || !hasDocumentBasis(def) {
 			break
 		}
 		tableName := deriveTableName(def)
@@ -78,18 +85,18 @@ func (r *RelatedDocRepo) FindRelatedDocuments(ctx context.Context, req domain.Re
 			break
 		}
 
-		var basisType string
+		var basisType *string
 		var basisID *id.ID
 		query := fmt.Sprintf(`SELECT basis_type, basis_id FROM %s WHERE id = $1`, tableName)
 		row := querier.QueryRow(ctx, query, rootKey.entityID)
 		if err := row.Scan(&basisType, &basisID); err != nil {
 			return nil, fmt.Errorf("read document basis for %s %s: %w", rootKey.entityName, rootKey.entityID, err)
 		}
-		if basisType == "" || basisID == nil {
+		if basisType == nil || basisID == nil {
 			break // no parent — this is the root
 		}
 
-		parentKey := treeKey{entityName: basisType, entityID: *basisID}
+		parentKey := treeKey{entityName: *basisType, entityID: *basisID}
 		parentDef, ok := r.registry.Get(parentKey.entityName)
 		if !ok || parentDef.Type != metadata.TypeDocument || deriveTableName(parentDef) == "" {
 			break // internal or stale basis types are not part of the document tree
@@ -149,7 +156,7 @@ func (r *RelatedDocRepo) FindRelatedDocuments(ctx context.Context, req domain.Re
 		// Single UNION ALL query per BFS level (eliminates N+1 queries)
 		var unionQueries []string
 		for _, def := range r.registry.List() {
-			if def.Type != metadata.TypeDocument || totalNodes >= _maxTreeNodes {
+			if !hasDocumentBasis(def) || totalNodes >= _maxTreeNodes {
 				continue
 			}
 			tableName := deriveTableName(def)

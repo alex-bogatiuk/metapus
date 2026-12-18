@@ -18,6 +18,9 @@ type Repository interface {
 
 	GetLines(ctx context.Context, docID id.ID) ([]CryptoSweepLine, error)
 	SaveLines(ctx context.Context, docID id.ID, lines []CryptoSweepLine) error
+	// LoadParts and SaveParts persist the sweep lines with the header.
+	LoadParts(ctx context.Context, doc *CryptoSweep) error
+	SaveParts(ctx context.Context, doc *CryptoSweep) error
 
 	List(ctx context.Context, filter domain.ListFilter) (domain.CursorListResult[*CryptoSweep], error)
 	ListIDs(ctx context.Context, filter domain.ListFilter, maxIDs int) ([]id.ID, error)

@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -19,12 +20,16 @@ func NewMetadataHandler(registry *metadata.Registry) *MetadataHandler {
 	return &MetadataHandler{registry: registry}
 }
 
+func (h *MetadataHandler) visible(c *gin.Context) *metadata.Registry {
+	return h.registry.VisibleFields(options.HiddenFields(c.Request.Context()))
+}
+
 // ListEntities returns a list of all registered entities (summarized).
 // GET /api/v1/meta
 func (h *MetadataHandler) ListEntities(c *gin.Context) {
 	// We might want to return a simplified list (names/types/labels) only,
 	// but for now returning full definitions is fine for MVP.
-	entities := h.registry.List()
+	entities := h.visible(c).List()
 	c.JSON(http.StatusOK, entities)
 }
 
@@ -46,6 +51,7 @@ func (h *MetadataHandler) ListEntitiesSummary(c *gin.Context) {
 			Owner:          e.Owner,
 			Actions:        e.Actions,
 			Code:           e.Code,
+			Hierarchy:      e.Hierarchy,
 			ReadPermission: e.ReadPermission,
 		})
 	}
@@ -56,7 +62,7 @@ func (h *MetadataHandler) ListEntitiesSummary(c *gin.Context) {
 // GET /api/v1/meta/:name
 func (h *MetadataHandler) GetEntity(c *gin.Context) {
 	name := c.Param("name")
-	if def, ok := h.registry.Get(name); ok {
+	if def, ok := h.visible(c).Get(name); ok {
 		c.JSON(http.StatusOK, def)
 	} else {
 		c.Status(http.StatusNotFound)
@@ -68,12 +74,13 @@ func (h *MetadataHandler) GetEntity(c *gin.Context) {
 // GET /api/v1/meta/:name/filters
 func (h *MetadataHandler) GetEntityFilters(c *gin.Context) {
 	name := c.Param("name")
-	def, ok := h.registry.Get(name)
+	visible := h.visible(c)
+	def, ok := visible.Get(name)
 	if !ok {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	fields := def.ToFilterMeta(h.registry)
+	fields := def.ToFilterMeta(visible)
 	if def.Owner != "" {
 		policy := security.GetFieldPolicy(c.Request.Context(), def.Key, "read")
 		if policy != nil && !policy.IsFieldAllowed("owner_id") {

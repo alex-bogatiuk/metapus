@@ -43,6 +43,7 @@ type RouteRegistration interface {
 //	    // ...
 //	})
 type FactoryRegistry struct {
+	fieldOptions       *options.Fields
 	typedRegistry      *metadata.Registry
 	refNames           map[string]string
 	datasetExecutors   map[string]readpolicy.DatasetExecutor

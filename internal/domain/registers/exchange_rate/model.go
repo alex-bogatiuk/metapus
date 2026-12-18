@@ -11,6 +11,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/types"
 )
 
 const (
@@ -69,6 +70,23 @@ func ConvertExact(amount, rate decimal.Decimal, multiplier int) *big.Rat {
 
 // RoundAmount uses half away from zero, including for negative values.
 func RoundAmount(value *big.Rat, places int) string {
+	return decimal.NewFromBigInt(roundScaled(value, places), -int32(places)).StringFixed(int32(places))
+}
+
+// RoundMinorUnits uses the same rounding as RoundAmount, with a checked
+// int64 boundary for stored register amounts.
+func RoundMinorUnits(value *big.Rat, places int) (types.MinorUnits, error) {
+	if places < 0 || places > 18 {
+		return 0, apperror.NewValidation("Недопустимая точность валюты")
+	}
+	scaled := roundScaled(value, places)
+	if !scaled.IsInt64() {
+		return 0, apperror.NewValidation("Сумма в валюте учёта выходит за допустимые пределы")
+	}
+	return types.MinorUnits(scaled.Int64()), nil
+}
+
+func roundScaled(value *big.Rat, places int) *big.Int {
 	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(places)), nil)
 	n := new(big.Int).Mul(value.Num(), scale)
 	sign := n.Sign()
@@ -81,7 +99,7 @@ func RoundAmount(value *big.Rat, places int) string {
 	if sign < 0 {
 		q.Neg(q)
 	}
-	return decimal.NewFromBigInt(q, -int32(places)).StringFixed(int32(places))
+	return q
 }
 
 type Mapping struct {

@@ -1,13 +1,14 @@
 package v1
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"context"
 	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/domain"
 )
 
 func TestTypedRefDeclaration(t *testing.T) {
@@ -16,11 +17,11 @@ func TestTypedRefDeclaration(t *testing.T) {
 	}
 	type line struct {
 		autoReceiptItem
-		extra
+		Target entity.TypedRef `db:"target" json:"target" meta:"refs:auto_probe"`
 	}
-	require.Panics(t, func() { Extend[autoReceipt, extra]("addon", "group") })
-	require.Panics(t, func() { ExtendPart[autoReceipt, autoReceiptItem, extra]("addon", "goods") })
-	require.Panics(t, func() { AddPart[autoReceipt, line]("addon", "pairs", "Pairs") })
+	require.NotPanics(t, func() { Extend[autoReceipt, extra]("addon", "group") })
+	require.NotPanics(t, func() { ExtendPart[autoReceipt, autoReceiptItem, extra]("addon", "goods") })
+	require.NotPanics(t, func() { AddPart[autoReceipt, line]("addon", "pairs", "Pairs") })
 }
 
 func TestTypedRefEmbeddedHeader(t *testing.T) {
@@ -36,5 +37,14 @@ func TestTypedRefEmbeddedHeader(t *testing.T) {
 	require.Equal(t, "Target", fields.names["target"])
 	require.PanicsWithValue(t, "v1.model: missing typed reference registration", func() {
 		domain.NewCatalogService(domain.CatalogServiceConfig[*model]{Definition: &extensionPartDefinition})
+	})
+}
+
+func TestTypedRefBasisRequiresDeclaredSource(t *testing.T) {
+	require.Panics(t, func() {
+		Basis("missing basis", func(context.Context, *autoWaybill, *autoReceipt) error { return nil })
+	})
+	require.Panics(t, func() {
+		Basis("undeclared source", func(context.Context, *autoWaybill, *autoWaybill) error { return nil })
 	})
 }

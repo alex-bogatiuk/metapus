@@ -48,9 +48,6 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 		register.BindNames(postgres.NewRefResolverRepo(reg))
 	}
 
-	// CurrencyResolver is guaranteed non-nil here — created in NewRouter before catalog/document registration.
-	currencyResolver := cfg.CurrencyResolver
-
 	printRegistry := documentPrintForms(factoryReg)
 	printRenderer, printErr := printadapter.NewRenderer()
 	if printErr != nil {
@@ -61,7 +58,6 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 		BaseHandler:      handlers.NewBaseHandler(),
 		PostingEngine:    postingEngine,
 		Numerator:        cfg.Numerator,
-		CurrencyResolver: currencyResolver,
 		PolicyEngine:     cfg.PolicyEngine,
 		EventWriter:      eventWriter,
 		OutboxPublisher:  postgres.NewOutboxPublisher(),

@@ -14,7 +14,7 @@ import (
 
 // Service provides business operations for crypto sweep documents.
 type Service struct {
-	*domain.BaseDocumentService[*CryptoSweep, CryptoSweepLine]
+	*domain.BaseDocumentService[*CryptoSweep]
 	repo Repository
 }
 
@@ -25,12 +25,14 @@ func NewService(
 	num numerator.Generator,
 	txManager tx.Manager,
 ) *Service {
-	base := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*CryptoSweep, CryptoSweepLine]{
+	base := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*CryptoSweep]{
 		Repo:          repo,
 		PostingEngine: postingEngine,
 		Numerator:     num,
 		TxManager:     txManager,
 		Definition:    &Definition,
+		Parts:         repo,
+		PartNames:     []string{LinesPart},
 	})
 	return &Service{BaseDocumentService: base, repo: repo}
 }

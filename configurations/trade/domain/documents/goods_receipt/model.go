@@ -36,6 +36,8 @@ var Definition = entity.Definition{
 // GoodsReceipt is one delivery from a supplier.
 type GoodsReceipt struct {
 	entity.Document
+	Basis entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:customer_order"`
+
 	OrganizationID *id.ID      `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
 	ContractID     *id.ID      `db:"contract_id" json:"contractId,omitempty" meta:"label:Договор,ref:contract"`
 	SupplierID     id.ID       `db:"supplier_id" json:"supplierId" meta:"label:Поставщик,ref:counterparty" binding:"required"`

@@ -7,6 +7,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/outbound_settlement"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -31,6 +32,7 @@ const (
 // CryptoWithdrawal represents a merchant withdrawal to an external address.
 type CryptoWithdrawal struct {
 	entity.Document
+	documents.Origin
 
 	// MerchantID — who is withdrawing (DataScope dimension)
 	MerchantID id.ID `db:"merchant_id" json:"merchantId" meta:"label:Мерчант,ref:merchant"`

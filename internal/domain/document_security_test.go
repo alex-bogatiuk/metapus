@@ -22,14 +22,12 @@ type rlsTestDocument struct {
 }
 
 func (*rlsTestDocument) GetDocumentType() string { return "RLSTest" }
-func (d *rlsTestDocument) GetLines() []int       { return d.Lines }
-func (d *rlsTestDocument) SetLines(l []int)      { d.Lines = l }
 func (d *rlsTestDocument) GetRLSDimensions() map[string]string {
 	return map[string]string{"organization": d.OrgID}
 }
 
 type rlsTestDocRepo struct {
-	HeaderDocumentRepository[*rlsTestDocument]
+	DocumentRepository[*rlsTestDocument]
 	stored *rlsTestDocument
 	writes int
 }
@@ -53,8 +51,11 @@ func (r *rlsTestDocRepo) GetByID(context.Context, id.ID) (*rlsTestDocument, erro
 	return &copyDoc, nil
 }
 
-func (r *rlsTestDocRepo) GetLines(context.Context, id.ID) ([]int, error) { return r.stored.Lines, nil }
-func (r *rlsTestDocRepo) SaveLines(context.Context, id.ID, []int) error  { return nil }
+func (r *rlsTestDocRepo) LoadParts(_ context.Context, doc *rlsTestDocument) error {
+	doc.Lines = r.stored.Lines
+	return nil
+}
+func (r *rlsTestDocRepo) SaveParts(context.Context, *rlsTestDocument) error { return nil }
 
 type testPolicyRule struct {
 	id, expr, effect string
@@ -75,11 +76,11 @@ func buildRLSDocServices(t *testing.T, repo *rlsTestDocRepo, engine *security.Po
 } {
 	t.Helper()
 	txm := &outboxTestTx{}
-	linesSvc := NewBaseDocumentService(BaseDocumentServiceConfig[*rlsTestDocument, int]{
-		Repo: repo, TxManager: txm, Numerator: numerator.Noop(),
+	linesSvc := NewBaseDocumentService(BaseDocumentServiceConfig[*rlsTestDocument]{
+		Repo: repo, Parts: repo, TxManager: txm, Numerator: numerator.Noop(),
 		PostingEngine: posting.NewEngine(nil), PolicyEngine: engine, EntityName: "rls_doc",
 	})
-	headerSvc := NewBaseHeaderDocumentService(BaseHeaderDocumentServiceConfig[*rlsTestDocument]{
+	headerSvc := NewBaseDocumentService(BaseDocumentServiceConfig[*rlsTestDocument]{
 		Repo: repo, TxManager: txm, Numerator: numerator.Noop(),
 		PostingEngine: posting.NewEngine(nil), PolicyEngine: engine, EntityName: "rls_doc",
 	})

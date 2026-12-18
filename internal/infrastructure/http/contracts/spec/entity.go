@@ -111,8 +111,10 @@ func entityBundleNamed(def entity.Definition, caps metadata.DocumentCapabilities
 	}
 	if def.Kind == entity.CatalogKind {
 		caps = metadata.DocumentCapabilities{List: true, Read: true, Create: true, Update: true, Delete: true, SetDeletionMark: true, ExportList: true}
-		b.Contracts = append(b.Contracts, Contract{tree, reflect.SliceOf(readType), Output})
-		add(true, "GET", "/tree", "", tree)
+		if def.Hierarchy.Hierarchical {
+			b.Contracts = append(b.Contracts, Contract{tree, reflect.SliceOf(readType), Output})
+			add(true, "GET", "/tree", "", tree)
+		}
 	}
 	add(caps.List, "GET", "", "", cursor)
 	add(caps.Read, "GET", "/:id", "", read)

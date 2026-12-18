@@ -25,32 +25,32 @@ type Organization struct {
 
 	// ── Requisites ──────────────────────────────────────────────────────
 	FullName *string `db:"full_name" json:"fullName,omitempty" meta:"label:Полное наименование"`
-	INN      *string `db:"inn" json:"inn,omitempty" meta:"label:ИНН"`
-	KPP      *string `db:"kpp" json:"kpp,omitempty" meta:"label:КПП"`
-	OGRN     *string `db:"ogrn" json:"ogrn,omitempty" meta:"label:ОГРН"`
+	INN      *string `db:"inn" json:"inn,omitempty" meta:"label:ИНН,group:Реквизиты"`
+	KPP      *string `db:"kpp" json:"kpp,omitempty" meta:"label:КПП,group:Реквизиты"`
+	OGRN     *string `db:"ogrn" json:"ogrn,omitempty" meta:"label:ОГРН,group:Реквизиты"`
 
 	// ── Addresses ──────────────────────────────────────────────────────
-	LegalAddress  *string `db:"legal_address" json:"legalAddress,omitempty" meta:"label:Юридический адрес"`
-	ActualAddress *string `db:"actual_address" json:"actualAddress,omitempty" meta:"label:Фактический адрес"`
+	LegalAddress  *string `db:"legal_address" json:"legalAddress,omitempty" meta:"label:Юридический адрес,group:Реквизиты"`
+	ActualAddress *string `db:"actual_address" json:"actualAddress,omitempty" meta:"label:Фактический адрес,group:Реквизиты"`
 
 	// ── Contacts ────────────────────────────────────────────────────────
-	Phone   *string `db:"phone" json:"phone,omitempty" meta:"label:Телефон"`
-	Email   *string `db:"email" json:"email,omitempty" meta:"label:Email"`
-	Website *string `db:"website" json:"website,omitempty" meta:"label:Вебсайт"`
+	Phone   *string `db:"phone" json:"phone,omitempty" meta:"label:Телефон,group:Контакты"`
+	Email   *string `db:"email" json:"email,omitempty" meta:"label:Email,group:Контакты"`
+	Website *string `db:"website" json:"website,omitempty" meta:"label:Вебсайт,group:Контакты"`
 
 	// ── Currency ────────────────────────────────────────────────────────
 	BaseCurrencyID id.ID `db:"base_currency_id" json:"baseCurrencyId,omitempty" meta:"label:Валюта учёта,ref:currency"`
 	IsDefault      bool  `db:"is_default" json:"isDefault" meta:"label:Основная"`
 
 	// ── Responsible persons ─────────────────────────────────────────────
-	Director   *string `db:"director" json:"director,omitempty" meta:"label:Руководитель"`
-	Accountant *string `db:"accountant" json:"accountant,omitempty" meta:"label:Главный бухгалтер"`
-	LogoURL    *string `db:"logo_url" json:"logoUrl,omitempty" meta:"label:Логотип"`
+	Director   *string `db:"director" json:"director,omitempty" meta:"label:Руководитель,group:Ответственные"`
+	Accountant *string `db:"accountant" json:"accountant,omitempty" meta:"label:Главный бухгалтер,group:Ответственные"`
+	LogoURL    *string `db:"logo_url" json:"logoUrl,omitempty" meta:"label:Логотип,group:Ответственные"`
 
 	// ── Accounting policy ───────────────────────────────────────────────
-	TaxSystem       TaxSystem `db:"tax_system" json:"taxSystem" meta:"label:Система налогообложения"`
-	VatPayer        bool      `db:"vat_payer" json:"vatPayer" meta:"label:Плательщик НДС"`
-	FiscalYearStart string    `db:"fiscal_year_start" json:"fiscalYearStart" meta:"label:Начало фискального года"`
+	TaxSystem       TaxSystem `db:"tax_system" json:"taxSystem" meta:"label:Система налогообложения,group:Учётная политика"`
+	VatPayer        bool      `db:"vat_payer" json:"vatPayer" meta:"label:Плательщик НДС,group:Учётная политика"`
+	FiscalYearStart string    `db:"fiscal_year_start" json:"fiscalYearStart" meta:"label:Начало фискального года,group:Учётная политика"`
 }
 
 // NewOrganization creates a new Organization with required fields.

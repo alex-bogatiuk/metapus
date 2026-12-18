@@ -69,10 +69,19 @@ func (s *Service) prepareForCreate(ctx context.Context, curr *Currency) error {
 	return nil
 }
 
-// prepareForUpdate handles uniqueness checks.
+// prepareForUpdate handles immutability and uniqueness checks.
 func (s *Service) prepareForUpdate(ctx context.Context, curr *Currency) error {
 	if err := s.repo.LockWrites(ctx); err != nil {
 		return err
+	}
+
+	current, err := s.repo.GetByID(ctx, curr.ID)
+	if err != nil {
+		return err
+	}
+	if curr.DecimalPlaces != current.DecimalPlaces {
+		return apperror.NewValidation("Нельзя изменить количество знаков после запятой у существующей валюты").
+			WithDetail("field", "decimalPlaces")
 	}
 
 	if err := s.validateISOCodeUnique(ctx, curr.ISOCode, curr.ID); err != nil {

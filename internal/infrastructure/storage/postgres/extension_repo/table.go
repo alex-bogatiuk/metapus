@@ -53,13 +53,14 @@ type Search struct {
 // NewTable describes the extension table of entityName whose rows hold
 // model (a struct of db-tagged fields); search, when set, is one of its
 // columns.
-func NewTable(entityName, table string, model reflect.Type, search *Search) *Table {
+func NewTable(entityName, table string, model reflect.Type, search *Search, owner reflect.Type) *Table {
 	t := newTable(entityName, table, model)
 	t.search = search
-	t.filter = postgres.ExtractFilterFieldsOf(model, t.Columns()...)
+	t.filter = postgres.OwnedFilterFields(owner, "", postgres.ExtractFilterFieldsOf(model, t.Columns()...))
 	if search != nil {
-		if _, ok := t.filter[search.Column]; !ok {
-			panic(fmt.Sprintf("extension %s: search column %q is not a column of %v", table, search.Column, model))
+		spec, ok := t.filter[search.Column]
+		if !ok || spec.IsReferencePair() {
+			panic(fmt.Sprintf("extension %s: search column %q is not a searchable scalar column of %v", table, search.Column, model))
 		}
 	}
 	return t
@@ -85,9 +86,13 @@ func (t *Table) Model() reflect.Type { return t.model }
 
 // Columns are the extension's columns, without id.
 func (t *Table) Columns() []string {
-	names := make([]string, len(t.columns))
-	for i, c := range t.columns {
-		names[i] = c.name
+	names := make([]string, 0, len(t.columns))
+	for _, c := range t.columns {
+		if t.model.FieldByIndex(c.index).Type == reflect.TypeFor[entity.TypedRef]() {
+			names = append(names, c.name+"_type", c.name+"_id")
+		} else {
+			names = append(names, c.name)
+		}
 	}
 	return names
 }
@@ -105,17 +110,17 @@ func (t *Table) Write(ctx context.Context, entityID id.ID, value any) error {
 	if v.Kind() != reflect.Pointer || v.Type().Elem() != t.model || v.IsNil() {
 		return apperror.NewInternal(fmt.Errorf("extension %s: value %T is not *%v", t.table, value, t.model))
 	}
-	v = v.Elem()
+	values := postgres.StructToMap(value)
 	columns := make([]string, 0, len(t.columns)+1)
 	placeholders := make([]string, 0, len(t.columns)+1)
 	updates := make([]string, 0, len(t.columns))
 	args := make([]any, 0, len(t.columns)+1)
 	columns, placeholders, args = append(columns, "id"), append(placeholders, "$1"), append(args, entityID)
-	for i, c := range t.columns {
-		columns = append(columns, c.name)
+	for i, name := range t.Columns() {
+		columns = append(columns, name)
 		placeholders = append(placeholders, fmt.Sprintf("$%d", i+2))
-		updates = append(updates, c.name+" = EXCLUDED."+c.name)
-		args = append(args, v.FieldByIndex(c.index).Interface())
+		updates = append(updates, name+" = EXCLUDED."+name)
+		args = append(args, values[name])
 	}
 	sql := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) ON CONFLICT (id) DO UPDATE SET %s",
 		t.table, strings.Join(columns, ", "), strings.Join(placeholders, ", "), strings.Join(updates, ", "))
@@ -177,6 +182,7 @@ func (t *Table) load(ctx context.Context, sql string, arg any, result map[id.ID]
 		return nil, fmt.Errorf("read %s: %w", t.table, err)
 	}
 	defer rows.Close()
+	rows = postgres.ModelRows(rows, t.model, t.table)
 	for rows.Next() {
 		var rowID id.ID
 		value := reflect.New(t.model)

@@ -20,11 +20,9 @@ type lifecycleDocument struct {
 }
 
 func (*lifecycleDocument) GetDocumentType() string { return "Lifecycle" }
-func (d *lifecycleDocument) GetLines() []int       { return d.Lines }
-func (d *lifecycleDocument) SetLines(lines []int)  { d.Lines = lines }
 
 type lifecycleRepository struct {
-	HeaderDocumentRepository[*lifecycleDocument]
+	DocumentRepository[*lifecycleDocument]
 	doc                *lifecycleDocument
 	writes, lineWrites int
 }
@@ -42,24 +40,25 @@ func (r *lifecycleRepository) GetByID(context.Context, id.ID) (*lifecycleDocumen
 	copy := *r.doc
 	return &copy, nil
 }
-func (r *lifecycleRepository) GetLines(context.Context, id.ID) ([]int, error) {
-	return r.doc.Lines, nil
+func (r *lifecycleRepository) LoadParts(_ context.Context, doc *lifecycleDocument) error {
+	doc.Lines = r.doc.Lines
+	return nil
 }
-func (r *lifecycleRepository) SaveLines(context.Context, id.ID, []int) error {
+func (r *lifecycleRepository) SaveParts(context.Context, *lifecycleDocument) error {
 	r.lineWrites++
 	return nil
 }
 
 func lifecycleService(lines bool, repo *lifecycleRepository, manager *outboxTestTx) (DocumentService[*lifecycleDocument], *HookRegistry[*lifecycleDocument]) {
+	cfg := BaseDocumentServiceConfig[*lifecycleDocument]{Repo: repo, TxManager: manager, Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil), EntityName: "lifecycle"}
 	if lines {
-		s := NewBaseDocumentService(BaseDocumentServiceConfig[*lifecycleDocument, int]{Repo: repo, TxManager: manager, Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil), EntityName: "lifecycle"})
-		return s, s.GetHooks()
+		cfg.Parts = repo
 	}
-	s := NewBaseHeaderDocumentService(BaseHeaderDocumentServiceConfig[*lifecycleDocument]{Repo: repo, TxManager: manager, Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil), EntityName: "lifecycle"})
+	s := NewBaseDocumentService(cfg)
 	return s, s.GetHooks()
 }
 
-func TestDocumentLifecycleHooksShareTransactionForBothServiceShapes(t *testing.T) {
+func TestDocumentLifecycleHooksShareTransactionWithAndWithoutParts(t *testing.T) {
 	for _, lines := range []bool{false, true} {
 		for _, operation := range []string{"create", "update", "delete", "postAndSave", "repost", "mark", "unmark"} {
 			t.Run(operation+map[bool]string{false: "/header", true: "/lines"}[lines], func(t *testing.T) {

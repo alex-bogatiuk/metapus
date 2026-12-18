@@ -12,7 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
@@ -38,6 +40,9 @@ func (s *InformationStore) Upsert(ctx context.Context, schema *information.Schem
 	}
 	q := s.builder.Insert(quote(schema.Table)).Columns(quoted(columns)...).Values(schema.Values(record)...).
 		Suffix(fmt.Sprintf("ON CONFLICT (%s) DO UPDATE SET %s", strings.Join(quoted(schema.KeyColumns()), ", "), strings.Join(updates, ", ")))
+	if schema.HasTypedRefs() {
+		return s.writeWithReferences(ctx, schema, []information.Record{record}, q)
+	}
 	return s.writeIndependent(ctx, schema, q)
 }
 
@@ -69,7 +74,12 @@ func (s *InformationStore) InsertRecords(ctx context.Context, schema *informatio
 	for _, r := range records {
 		q = q.Values(schema.Values(r)...)
 	}
-	err := s.exec(ctx, q)
+	var err error
+	if schema.HasTypedRefs() {
+		err = s.writeWithReferences(ctx, schema, records, q)
+	} else {
+		err = s.exec(ctx, q)
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return apperror.NewBusinessRule(apperror.CodeDuplicate,
@@ -91,9 +101,9 @@ func (s *InformationStore) DeleteRecorder(ctx context.Context, schema *informati
 func (s *InformationStore) SelectSliceLast(ctx context.Context, schema *information.Schema, at time.Time, filter information.Filter, dst any) error {
 	dims := quoted(schema.DimensionColumns())
 	keys, resources := splitFilter(schema, filter)
-	q := s.builder.Select(quoted(schema.Columns())...).From(quote(schema.Table)).Where(squirrel.Eq(keys))
+	q := s.builder.Select(quoted(schema.Columns())...).From(quote(schema.Table)).Where(keys)
 	if !schema.Periodic() {
-		return s.selectInto(ctx, q.Where(squirrel.Eq(resources)).OrderBy(dims...), dst)
+		return s.selectInto(ctx, q.Where(resources).OrderBy(dims...), dst)
 	}
 	period := squirrel.LtOrEq{"period": schema.PeriodOf(at)}
 	q = q.Where(period)
@@ -103,7 +113,7 @@ func (s *InformationStore) SelectSliceLast(ctx context.Context, schema *informat
 		if len(resources) > 0 {
 			// Nested builders keep "?" placeholders; the outer one numbers them.
 			candidates := squirrel.Select(dims...).From(quote(schema.Table)).
-				Where(squirrel.Eq(keys)).Where(squirrel.Eq(resources)).Where(period)
+				Where(keys).Where(resources).Where(period)
 			q = q.Where(squirrel.Expr("("+strings.Join(dims, ", ")+") IN (?)", candidates))
 		}
 		q = q.Options("DISTINCT ON (" + strings.Join(dims, ", ") + ")").OrderBy(append(dims, "period DESC")...)
@@ -112,19 +122,19 @@ func (s *InformationStore) SelectSliceLast(ctx context.Context, schema *informat
 		return s.selectInto(ctx, q, dst)
 	}
 	inner := q.PlaceholderFormat(squirrel.Question)
-	outer := s.builder.Select(quoted(schema.Columns())...).FromSelect(inner, "slice").Where(squirrel.Eq(resources)).OrderBy(dims...)
+	outer := s.builder.Select(quoted(schema.Columns())...).FromSelect(inner, "slice").Where(resources).OrderBy(dims...)
 	return s.selectInto(ctx, outer, dst)
 }
 
 // splitFilter separates conditions on dimensions from conditions on indexed
 // resources; Register.query admits no other column.
-func splitFilter(schema *information.Schema, filter information.Filter) (keys, resources squirrel.Eq) {
-	keys, resources = squirrel.Eq{}, squirrel.Eq{}
+func splitFilter(schema *information.Schema, filter information.Filter) (keys, resources squirrel.And) {
 	for column, value := range filter {
+		cond := registerCondition(column, value)
 		if schema.IsDimension(column) {
-			keys[quote(column)] = value
+			keys = append(keys, cond)
 		} else {
-			resources[quote(column)] = value
+			resources = append(resources, cond)
 		}
 	}
 	return keys, resources
@@ -190,3 +200,88 @@ func (s *InformationStore) selectInto(ctx context.Context, q squirrel.SelectBuil
 }
 
 var _ information.Store = (*InformationStore)(nil)
+
+// Lock each target until the register write commits. A polymorphic column
+// cannot use a foreign key to a single table.
+func (s *InformationStore) writeWithReferences(ctx context.Context, schema *information.Schema, records []information.Record, stmt squirrel.Sqlizer) error {
+	targets := map[string]map[id.ID]string{}
+	if err := schema.CollectTypedRefTargets(records, targets); err != nil {
+		return err
+	}
+	for table, keys := range targets {
+		for key := range keys {
+			if postgres.IsTypedRefLocked(ctx, table, key) {
+				delete(keys, key)
+			}
+		}
+		if len(keys) == 0 {
+			delete(targets, table)
+		}
+	}
+	if len(targets) == 0 {
+		return s.exec(ctx, stmt)
+	}
+	tx := postgres.MustGetTxManager(ctx)
+	return tx.RunInTransaction(ctx, func(ctx context.Context) error {
+		for _, table := range schema.OrderedTables(targets) {
+			if err := postgres.LockTypedReferences(ctx, table, targets[table], id.ID{}); err != nil {
+				return err
+			}
+		}
+		return s.exec(ctx, stmt)
+	})
+}
+
+// LockTypedRefs validates and locks planned polymorphic targets in global
+// reference lock order and marks them locked in ctx.
+func (s *InformationStore) LockTypedRefs(
+	ctx context.Context,
+	order func(map[string]map[id.ID]string) []string,
+	source entity.TypedRef,
+	exists bool,
+	refs []posting.PlannedTypedRef,
+) (context.Context, error) {
+	return lockPlannedTypedRefs(ctx, order, source, exists, refs)
+}
+
+func lockPlannedTypedRefs(
+	ctx context.Context,
+	order func(map[string]map[id.ID]string) []string,
+	source entity.TypedRef,
+	exists bool,
+	refs []posting.PlannedTypedRef,
+) (context.Context, error) {
+	targets := map[string]map[id.ID]string{}
+	locked := map[string]map[id.ID]bool{}
+	markLocked := func(table string, key id.ID) {
+		if locked[table] == nil {
+			locked[table] = map[id.ID]bool{}
+		}
+		locked[table][key] = true
+	}
+	for _, item := range refs {
+		if item.Ref.Validate() != nil {
+			return ctx, apperror.NewValidation("Недопустимая ссылка").WithDetail("field", item.Field)
+		}
+		if item.Table == "" {
+			continue
+		}
+		markLocked(item.Table, item.Ref.ID)
+		if !exists && item.Ref == source {
+			continue
+		}
+		if postgres.IsTypedRefLocked(ctx, item.Table, item.Ref.ID) {
+			continue
+		}
+		if targets[item.Table] == nil {
+			targets[item.Table] = map[id.ID]string{}
+		}
+		targets[item.Table][item.Ref.ID] = item.Field
+	}
+	for _, table := range order(targets) {
+		if err := postgres.LockTypedReferences(ctx, table, targets[table], id.ID{}); err != nil {
+			return ctx, err
+		}
+	}
+	return postgres.WithLockedTypedRefs(ctx, locked), nil
+}

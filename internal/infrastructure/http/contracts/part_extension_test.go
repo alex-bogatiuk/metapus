@@ -19,6 +19,8 @@ import (
 
 type lineContractOrder struct {
 	entity.Document
+	Basis entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:contract_basis"`
+
 	Goods []contractGoodsLine `db:"-" json:"goods"`
 }
 

@@ -43,7 +43,7 @@ func (r *CryptoCustodyReceiptRegistration) HTTPContracts() contracts.Bundle {
 		r.EntityDefinition(), r.DocumentCapabilities())
 }
 func (r *CryptoCustodyReceiptRegistration) Build(deps v1.DocumentDeps) v1.DocumentRouteHandler {
-	service := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*crypto_custody_receipt.CryptoCustodyReceipt]{
+	service := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*crypto_custody_receipt.CryptoCustodyReceipt]{
 		Definition: &crypto_custody_receipt.Definition, Repo: crypto_document_repo.NewCryptoCustodyReceiptRepo(),
 		PostingEngine: deps.PostingEngine, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
 	})
@@ -76,7 +76,7 @@ func (r *CryptoMerchantCreditRegistration) HTTPContracts() contracts.Bundle {
 		r.EntityDefinition(), r.DocumentCapabilities())
 }
 func (r *CryptoMerchantCreditRegistration) Build(deps v1.DocumentDeps) v1.DocumentRouteHandler {
-	service := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*crypto_merchant_credit.CryptoMerchantCredit]{
+	service := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*crypto_merchant_credit.CryptoMerchantCredit]{
 		Definition: &crypto_merchant_credit.Definition, Repo: crypto_document_repo.NewCryptoMerchantCreditRepo(),
 		PostingEngine: deps.PostingEngine, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
 	})
@@ -112,7 +112,7 @@ func (r *CryptoPlatformFundingRegistration) HTTPContracts() contracts.Bundle {
 		r.EntityDefinition(), r.DocumentCapabilities())
 }
 func (r *CryptoPlatformFundingRegistration) Build(deps v1.DocumentDeps) v1.DocumentRouteHandler {
-	service := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*crypto_platform_funding.CryptoPlatformFunding]{
+	service := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*crypto_platform_funding.CryptoPlatformFunding]{
 		Definition: &crypto_platform_funding.Definition, Repo: crypto_document_repo.NewCryptoPlatformFundingRepo(),
 		PostingEngine: deps.PostingEngine, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
 	})

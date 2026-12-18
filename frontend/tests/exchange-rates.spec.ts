@@ -227,7 +227,7 @@ test("mapping version conflict keeps input and close asks to discard", async ({ 
     const common = commonAPIResponse(path, admin)
     if (common !== undefined) return json(route, common)
     if (path.endsWith(`/rate-sources/${source.id}`))
-      return json(route, { ...source, version: 1, rateLimitRpm: 30, isActive: true, priority: 0, isFolder: false, deletionMark: false })
+      return json(route, { ...source, version: 1, rateLimitRpm: 30, isActive: true, priority: 0, deletionMark: false })
     if (path.endsWith("/mappings"))
       return json(route, {
         baseCurrency: usd,
@@ -298,11 +298,10 @@ test("rate source saves an account pool without an API key field", async ({ page
     priority: 100,
     rateLimitRpm: 30,
     isActive: true,
-    isFolder: false,
     deletionMark: false,
     version
   })
-  const pool = { id: ids.wallet, code: "CG-POOL", name: "CoinGecko accounts", provider: "coingecko_demo", isActive: true, accountIds: [], version: 1, isFolder: false, deletionMark: false, attributes: {}, createdAt: at, updatedAt: at }
+  const pool = { id: ids.wallet, code: "CG-POOL", name: "CoinGecko accounts", provider: "coingecko_demo", isActive: true, accountIds: [], version: 1, deletionMark: false, attributes: {}, createdAt: at, updatedAt: at }
   await page.route("**/api/v1/**", (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname

@@ -1,8 +1,10 @@
 package catalog_repo
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"testing"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
 func TestBaseCatalogRepo_Delete_SQL(t *testing.T) {
@@ -10,7 +12,7 @@ func TestBaseCatalogRepo_Delete_SQL(t *testing.T) {
 		ID   id.ID  `db:"id"`
 		Name string `db:"name"`
 	}
-	repo := NewBaseCatalogRepo[*row]("test_table", []string{"id", "name"}, func() *row { return &row{} }, false)
+	repo := NewBaseCatalogRepo[*row]("test_table", []string{"id", "name"}, func() *row { return &row{} }, entity.CatalogMeta{})
 	entityID := id.New()
 
 	q := repo.Builder().

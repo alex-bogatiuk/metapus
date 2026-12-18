@@ -398,12 +398,12 @@ func TestPaymentsTakeTheOrganizationFromTheAccount(t *testing.T) {
 
 func checkPaymentService[T entity.DefinitionProvider, PT registry.DocumentModel[T]](t *testing.T, m *moneyFixture, def entity.Definition, other, usd id.ID, makeDoc func() PT, refs func(PT) (**id.ID, *id.ID)) {
 	deps, _ := m.documentDeps(t)
-	var s *domain.BaseHeaderDocumentService[PT]
+	var s *domain.BaseDocumentService[PT]
 	for _, r := range m.reg.Documents() {
 		if r.EntityDefinition().Key == def.Key {
 			r.(interface {
-				Configure(func(*domain.BaseHeaderDocumentService[PT])) *registry.AutoDocument[T, PT]
-			}).Configure(func(svc *domain.BaseHeaderDocumentService[PT]) { s = svc })
+				Configure(func(*domain.BaseDocumentService[PT])) *registry.AutoDocument[T, PT]
+			}).Configure(func(svc *domain.BaseDocumentService[PT]) { s = svc })
 			r.Build(deps)
 		}
 	}

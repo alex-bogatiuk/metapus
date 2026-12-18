@@ -16,8 +16,6 @@ type CreateRateSourceRequest struct {
 	SourceType        string               `json:"sourceType" binding:"required"`
 	RateLimitRPM      int                  `json:"rateLimitRpm"`
 	IsActive          bool                 `json:"isActive"`
-	ParentID          *string              `json:"parentId"`
-	IsFolder          bool                 `json:"isFolder"`
 	Attributes        entity.Attributes    `json:"attributes"`
 }
 
@@ -29,8 +27,6 @@ func (r *CreateRateSourceRequest) ToEntity() *rate_source.RateSource {
 	}
 	rs.IntegrationPoolID = r.IntegrationPoolID.Value
 	rs.IsActive = r.IsActive
-	rs.ParentID = StringPtrToIDPtr(r.ParentID)
-	rs.IsFolder = r.IsFolder
 	rs.Attributes = r.Attributes
 	return rs
 }
@@ -43,8 +39,6 @@ type UpdateRateSourceRequest struct {
 	SourceType        string               `json:"sourceType" binding:"required"`
 	RateLimitRPM      int                  `json:"rateLimitRpm"`
 	IsActive          bool                 `json:"isActive"`
-	ParentID          *string              `json:"parentId"`
-	IsFolder          bool                 `json:"isFolder"`
 	Attributes        entity.Attributes    `json:"attributes"`
 	Version           int                  `json:"version" binding:"required"`
 }
@@ -59,8 +53,6 @@ func (r *UpdateRateSourceRequest) ApplyTo(rs *rate_source.RateSource) {
 		rs.IntegrationPoolID = r.IntegrationPoolID.Value
 	}
 	rs.IsActive = r.IsActive
-	rs.ParentID = StringPtrToIDPtr(r.ParentID)
-	rs.IsFolder = r.IsFolder
 	rs.Attributes = r.Attributes
 	rs.Version = r.Version
 }
@@ -78,8 +70,6 @@ type RateSourceResponse struct {
 	RateLimitRPM      int               `json:"rateLimitRpm"`
 	Priority          int               `json:"priority"`
 	IsActive          bool              `json:"isActive"`
-	ParentID          *string           `json:"parentId,omitempty"`
-	IsFolder          bool              `json:"isFolder"`
 	DeletionMark      bool              `json:"deletionMark"`
 	Version           int               `json:"version"`
 	Attributes        entity.Attributes `json:"attributes,omitempty"`
@@ -97,8 +87,6 @@ func FromRateSource(rs *rate_source.RateSource) *RateSourceResponse {
 		RateLimitRPM:      rs.RateLimitRPM,
 		Priority:          rs.Priority,
 		IsActive:          rs.IsActive,
-		ParentID:          IDToStringPtr(rs.ParentID),
-		IsFolder:          rs.IsFolder,
 		DeletionMark:      rs.DeletionMark,
 		Version:           rs.Version,
 		Attributes:        rs.Attributes,

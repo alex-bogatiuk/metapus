@@ -7,126 +7,20 @@ import type * as Wire from "@/types/generated/http-contracts"
 /** Attributes — arbitrary key-value map (mirrors entity.Attributes). */
 export type Attributes = JsonObject
 
-/** Request DTO for setting/clearing deletion mark. Mirrors dto.SetDeletionMarkRequest (json:"marked"). */
-export interface SetDeletionMarkRequest {
-  marked: boolean
-}
+/** Request DTO for setting/clearing deletion mark. */
+export type SetDeletionMarkRequest = Wire.SetDeletionMarkRequest
 
 // ── Counterparty ────────────────────────────────────────────────────────
 
-/** Counterparty type enum — mirrors domain CounterpartyType. */
-export type CounterpartyType = "customer" | "supplier" | "both" | "other"
-
-/** Legal form enum — mirrors domain LegalForm. */
-export type LegalForm = "individual" | "sole_trader" | "company" | "government"
-
-/** Response DTO for a counterparty. */
 export type CounterpartyResponse = Wire.CounterpartyResponse
-
-/** Request DTO for creating a counterparty. */
-export interface CreateCounterpartyRequest {
-  code?: string
-  name: string
-  type: CounterpartyType
-  legalForm: LegalForm
-  fullName?: string | null
-  inn?: string | null
-  kpp?: string | null
-  ogrn?: string | null
-  legalAddress?: string | null
-  actualAddress?: string | null
-  phone?: string | null
-  email?: string | null
-  contactPerson?: string | null
-  comment?: string | null
-  parentId?: string | null
-  isFolder?: boolean
-  attributes?: Attributes | null
-}
-
-/** Request DTO for updating a counterparty. */
-export interface UpdateCounterpartyRequest {
-  code?: string
-  name: string
-  type: CounterpartyType
-  legalForm: LegalForm
-  fullName?: string | null
-  inn?: string | null
-  kpp?: string | null
-  ogrn?: string | null
-  legalAddress?: string | null
-  actualAddress?: string | null
-  phone?: string | null
-  email?: string | null
-  contactPerson?: string | null
-  comment?: string | null
-  parentId?: string | null
-  isFolder?: boolean
-  attributes?: Attributes | null
-  version: number
-}
+export type CreateCounterpartyRequest = Wire.CreateCounterpartyRequest
+export type UpdateCounterpartyRequest = Wire.UpdateCounterpartyRequest
 
 // ── Organization ────────────────────────────────────────────────────────
 
-/** Tax system enum — mirrors domain TaxSystem. */
-export type TaxSystem =
-  | "osno"
-  | "usn_income"
-  | "usn_income_expense"
-  | "envd"
-  | "patent"
-
-/** Response DTO for an organization. */
 export type OrganizationResponse = Wire.OrganizationResponse
-
-/** Request DTO for creating an organization. */
-export interface CreateOrganizationRequest {
-  code?: string
-  name: string
-  fullName?: string
-  inn?: string
-  kpp?: string
-  ogrn?: string
-  legalAddress?: string
-  actualAddress?: string
-  phone?: string
-  email?: string
-  website?: string
-  baseCurrencyId: string
-  isDefault?: boolean
-  director?: string
-  accountant?: string
-  logoUrl?: string
-  taxSystem?: string
-  vatPayer?: boolean
-  fiscalYearStart?: string
-}
-
-/** Request DTO for updating an organization. */
-export interface UpdateOrganizationRequest {
-  id: string
-  version: number
-  code?: string
-  name: string
-  fullName?: string
-  inn?: string
-  kpp?: string
-  ogrn?: string
-  legalAddress?: string
-  actualAddress?: string
-  phone?: string
-  email?: string
-  website?: string
-  baseCurrencyId: string
-  isDefault?: boolean
-  deletionMark?: boolean
-  director?: string
-  accountant?: string
-  logoUrl?: string
-  taxSystem?: string
-  vatPayer?: boolean
-  fiscalYearStart?: string
-}
+export type CreateOrganizationRequest = Wire.CreateOrganizationRequest
+export type UpdateOrganizationRequest = Wire.UpdateOrganizationRequest
 
 // ── Currency ───────────────────────────────────────────────────────────
 

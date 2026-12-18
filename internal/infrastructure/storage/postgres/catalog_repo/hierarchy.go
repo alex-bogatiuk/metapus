@@ -19,22 +19,46 @@ func (r *BaseCatalogRepo[T]) LockHierarchy(ctx context.Context) error {
 }
 
 // Repository-level enforcement also covers imports and batch callers that do
-// not use CatalogService. Every writer of parent_id follows the same protocol.
-func (r *BaseCatalogRepo[T]) withHierarchyWrite(ctx context.Context, value T, write func(context.Context) error) error {
+// not use CatalogService. Every writer of parent_id follows the same protocol:
+// the hierarchy mode bounds what an item holds, a stored item stays a group
+// or an item, and a newly assigned parent is a live group of the catalog.
+func (r *BaseCatalogRepo[T]) withHierarchyWrite(ctx context.Context, value T, isUpdate bool, write func(context.Context) error) error {
+	accessor, ok := any(value).(domain.ParentAccessor)
 	if !r.hierarchical {
+		// Models without a hierarchy (test rows, plain tables) have nothing to check.
+		if ok {
+			if err := domain.ValidateHierarchyShape(r.hierarchyMeta, accessor); err != nil {
+				return err
+			}
+		}
 		return write(ctx)
+	}
+	if !ok {
+		return fmt.Errorf("hierarchical model has no parent accessor")
 	}
 	return r.GetTxManager(ctx).RunInTransaction(ctx, func(ctx context.Context) error {
 		if err := r.LockHierarchy(ctx); err != nil {
 			return err
 		}
 		meta := r.hierarchyMeta
-		if !meta.Hierarchical {
-			return fmt.Errorf("hierarchy definition is missing for %s", r.tableName)
+		if err := domain.ValidateHierarchyShape(meta, accessor); err != nil {
+			return err
 		}
-		accessor, ok := any(value).(domain.ParentAccessor)
-		if !ok {
-			return fmt.Errorf("hierarchical model has no parent accessor")
+		uid := accessor.GetID()
+		parentChanged := true
+		if isUpdate {
+			stored, err := r.GetByID(ctx, uid)
+			if err != nil {
+				return err
+			}
+			previous := any(stored).(domain.ParentAccessor)
+			if err := domain.ValidateFolderFixed(meta, previous, accessor); err != nil {
+				return err
+			}
+			parentChanged = !sameParent(previous.GetParentID(), accessor.GetParentID())
+		}
+		if !parentChanged {
+			return write(ctx)
 		}
 		get := func(ctx context.Context, uid id.ID) (domain.ParentAccessor, error) {
 			parent, err := r.GetByID(ctx, uid)
@@ -46,17 +70,15 @@ func (r *BaseCatalogRepo[T]) withHierarchyWrite(ctx context.Context, value T, wr
 		if err := domain.NewHierarchyValidator(meta).ValidateHierarchy(ctx, accessor, get); err != nil {
 			return err
 		}
-		// Moving a branch must preserve the depth of every descendant, and a
-		// folder with children cannot be converted into an item.
-		uid := accessor.GetID()
-		children, err := r.readTree(ctx, &uid, true)
-		if err != nil {
+		if err := r.requireLiveParent(ctx, accessor.GetParentID()); err != nil {
 			return err
 		}
-		if len(children) > 0 && meta.FolderAsParentOnly && !accessor.GetIsFolder() {
-			return apperror.NewValidation("an element with children must remain a folder")
-		}
-		if meta.MaxDepth > 0 {
+		// Moving a branch must preserve the depth of every descendant.
+		if meta.MaxDepth > 0 && isUpdate {
+			children, err := r.readTree(ctx, &uid, true)
+			if err != nil {
+				return err
+			}
 			parents := map[id.ID]domain.ParentAccessor{uid: accessor}
 			for _, child := range children {
 				p := any(child).(domain.ParentAccessor)
@@ -77,6 +99,32 @@ func (r *BaseCatalogRepo[T]) withHierarchyWrite(ctx context.Context, value T, wr
 		}
 		return write(ctx)
 	})
+}
+
+// requireLiveParent refuses a parent marked for deletion. Items already in a
+// group marked later keep it: only a newly assigned parent is checked.
+func (r *BaseCatalogRepo[T]) requireLiveParent(ctx context.Context, parentID *id.ID) error {
+	if parentID == nil || id.IsNil(*parentID) {
+		return nil
+	}
+	parent, err := r.GetByID(ctx, *parentID)
+	if err != nil {
+		return err
+	}
+	if marked, ok := any(parent).(interface{ IsDeletionMarked() bool }); ok && marked.IsDeletionMarked() {
+		return apperror.NewValidation("parent is marked for deletion").
+			WithDetail("field", "parentId").
+			WithDetail("parentId", parentID.String())
+	}
+	return nil
+}
+
+func sameParent(a, b *id.ID) bool {
+	aRoot, bRoot := a == nil || id.IsNil(*a), b == nil || id.IsNil(*b)
+	if aRoot || bRoot {
+		return aRoot == bRoot
+	}
+	return *a == *b
 }
 
 // Rootless cycles would otherwise disappear from a roots-first recursive read.

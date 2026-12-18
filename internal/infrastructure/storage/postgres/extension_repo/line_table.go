@@ -50,8 +50,9 @@ func (t *LineTable) Replace(ctx context.Context, documentID id.ID, lines []id.ID
 		}
 		args := make([]any, 0, len(columns))
 		args = append(args, lineID)
-		for _, col := range t.table.columns {
-			args = append(args, value.Elem().FieldByIndex(col.index).Interface())
+		row := postgres.StructToMap(value.Interface())
+		for _, col := range columns[1:] {
+			args = append(args, row[col])
 		}
 		insert = insert.Values(args...)
 		pending++

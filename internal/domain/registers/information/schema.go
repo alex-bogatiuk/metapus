@@ -31,8 +31,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 )
 
 // Periodicity is how a register keeps its records in time.
@@ -99,7 +101,8 @@ type FieldType string
 
 const (
 	// FieldRef is a reference (id.ID, uuid).
-	FieldRef FieldType = "ref"
+	FieldRef      FieldType = "ref"
+	FieldTypedRef FieldType = "typed_ref"
 	// FieldText is a string (text).
 	FieldText FieldType = "text"
 	// FieldQuantity is a types.Quantity (bigint).
@@ -126,11 +129,15 @@ func (t FieldType) SQLType() string {
 
 // Field is a dimension or resource of a register.
 type Field struct {
-	Column   string
-	Label    string
-	Type     FieldType
-	Ref      string
-	Currency string
+	Option          string // functional option of a dimension
+	Column          string
+	Label           string
+	Type            FieldType
+	Ref             string
+	Currency        string
+	AllowedRefTypes []string
+	refKeys         []string
+	targets         map[string]string
 	// Indexed fields have an index of their own (register:"...,index").
 	Indexed bool
 	index   []int
@@ -139,8 +146,11 @@ type Field struct {
 // Schema is a register's definition with the fields of its record type.
 type Schema struct {
 	Definition
-	Dimensions []Field
-	Resources  []Field
+	declaration registers.Declaration
+	Dimensions  []Field
+	Resources   []Field
+	lockRank    map[string]int
+	refNames    map[string]string
 }
 
 // Periodic reports whether the register keeps its records in time.
@@ -180,7 +190,7 @@ func (s *Schema) ResourceColumns() []string { return columnsOf(s.Resources) }
 
 // IsDimension reports whether column is a dimension of the register.
 func (s *Schema) IsDimension(column string) bool {
-	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.Column == column })
+	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.matches(column) })
 }
 
 // IndexedColumns are the columns of the fields declared with index, in the
@@ -198,13 +208,13 @@ func (s *Schema) IndexedColumns() []string {
 // Filterable reports whether queries may select records by column: a
 // dimension or an indexed resource.
 func (s *Schema) Filterable(column string) bool {
-	return s.IsDimension(column) || slices.Contains(s.IndexedColumns(), column)
+	return s.IsDimension(column) || slices.ContainsFunc(s.Resources, func(f Field) bool { return f.Indexed && f.matches(column) })
 }
 
 func columnsOf(fields []Field) []string {
-	columns := make([]string, len(fields))
-	for i, f := range fields {
-		columns[i] = f.Column
+	columns := make([]string, 0, len(fields))
+	for _, f := range fields {
+		columns = append(columns, f.Columns()...)
 	}
 	return columns
 }
@@ -221,10 +231,10 @@ func (s *Schema) Values(record Record) []any {
 		values = append(values, h.RecorderID, h.RecorderType)
 	}
 	for _, f := range s.Dimensions {
-		values = append(values, v.FieldByIndex(f.index).Interface())
+		values = f.appendValues(values, v)
 	}
 	for _, f := range s.Resources {
-		values = append(values, v.FieldByIndex(f.index).Interface())
+		values = f.appendValues(values, v)
 	}
 	return values
 }
@@ -237,7 +247,7 @@ func (s *Schema) KeyValues(record Record) []any {
 		values = append(values, record.Header().Period)
 	}
 	for _, f := range s.Dimensions {
-		values = append(values, v.FieldByIndex(f.index).Interface())
+		values = f.appendValues(values, v)
 	}
 	return values
 }
@@ -306,7 +316,7 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 			embedsBase = true
 			continue
 		}
-		role, options := parseRegisterTag(field.Tag.Get("register"))
+		field, role, options := schema.declaration.Field(field, "resource", add)
 		column := strings.Split(field.Tag.Get("db"), ",")[0]
 		if role == "" {
 			if field.IsExported() && column != "" && column != "-" {
@@ -323,11 +333,30 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 			continue
 		}
 		seen[column] = true
-		f := Field{Column: column, Label: metaValue(field, "label"), Ref: metaValue(field, "ref"), index: field.Index}
+		f := Field{Option: registers.Meta(field, "option"), Column: column, Label: registers.Meta(field, "label"), Ref: registers.Meta(field, "ref"), index: field.Index}
+		if f.Option != "" && role != "dimension" {
+			add("field %s: only dimensions accept a functional option", field.Name)
+		}
 		if f.Label == "" {
 			f.Label = field.Name
 		}
 		switch {
+		case field.Type == reflect.TypeFor[entity.TypedRef]():
+			f.Type = FieldTypedRef
+			f.refKeys = strings.Split(registers.Meta(field, "refs"), "|")
+			f.AllowedRefTypes = slices.Clone(f.refKeys)
+			if slices.Contains(f.refKeys, "") || f.Ref != "" {
+				add("field %s needs refs and no ref", field.Name)
+			}
+			if def.Import {
+				add("field %s: file import does not support TypedRef", field.Name)
+			}
+			for _, c := range f.Columns() {
+				if seen[c] || len(c) > entity.MaxIdentifierBytes {
+					add("invalid or duplicate column %s", c)
+				}
+				seen[c] = true
+			}
 		case field.Type == idType:
 			f.Type = FieldRef
 			if f.Ref == "" {
@@ -342,7 +371,7 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 		case field.Type.Kind() == reflect.Bool:
 			f.Type = FieldFlag
 		default:
-			add("field %s has type %s; a field is an id.ID, string, bool, types.Quantity or types.MinorUnits", field.Name, field.Type)
+			add("field %s has type %s; a field is an id.ID, entity.TypedRef, string, bool, types.Quantity or types.MinorUnits", field.Name, field.Type)
 		}
 		for name, value := range options {
 			switch {
@@ -354,13 +383,13 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 				add("field %s: option %s is not known", field.Name, name)
 			}
 		}
-		if f.Indexed && f.Type != FieldRef && f.Type != FieldText {
+		if f.Indexed && f.Type != FieldRef && f.Type != FieldTypedRef && f.Type != FieldText {
 			add("field %s has type %s; only reference and text fields are indexed", field.Name, f.Type)
 		}
 		switch role {
 		case "dimension":
 			if f.Type == FieldAmount || f.Type == FieldQuantity || f.Type == FieldFlag {
-				add("dimension %s has type %s; a dimension is an id.ID or a string", field.Name, field.Type)
+				add("dimension %s has type %s; a dimension is an id.ID, entity.TypedRef or a string", field.Name, field.Type)
 			}
 			schema.Dimensions = append(schema.Dimensions, f)
 		case "resource":
@@ -369,6 +398,7 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 			add("field %s has register tag %q; it is dimension or resource", field.Name, role)
 		}
 	}
+	schema.declaration.Check(add)
 	if !embedsBase {
 		add("record type %s does not embed information.RecordBase", record)
 	}
@@ -395,28 +425,9 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 	return schema, nil
 }
 
+// AccountingColumn names the shared accounting currency reference, if present.
+func (s *Schema) AccountingColumn() string { return s.declaration.AccountingColumn() }
+
 func describe(def Definition, problems []string) error {
 	return fmt.Errorf("information register %q: %s", def.Key, strings.Join(problems, "; "))
-}
-
-func parseRegisterTag(tag string) (role string, options map[string]string) {
-	parts := strings.Split(tag, ",")
-	role = strings.TrimSpace(parts[0])
-	for _, part := range parts[1:] {
-		name, value, _ := strings.Cut(strings.TrimSpace(part), "=")
-		if options == nil {
-			options = map[string]string{}
-		}
-		options[name] = value
-	}
-	return role, options
-}
-
-func metaValue(field reflect.StructField, key string) string {
-	for part := range strings.SplitSeq(field.Tag.Get("meta"), ",") {
-		if value, ok := strings.CutPrefix(strings.TrimSpace(part), key+":"); ok {
-			return value
-		}
-	}
-	return ""
 }

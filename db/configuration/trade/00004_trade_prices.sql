@@ -12,8 +12,6 @@ CREATE TABLE doc_price_settings (
  date TIMESTAMPTZ NOT NULL,
  posted BOOLEAN NOT NULL DEFAULT FALSE,
  posted_version INT NOT NULL DEFAULT 0,
- basis_type TEXT NOT NULL DEFAULT '',
- basis_id UUID,
  description TEXT NOT NULL DEFAULT '',
  price_type_id UUID NOT NULL REFERENCES cat_price_types(id),
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),

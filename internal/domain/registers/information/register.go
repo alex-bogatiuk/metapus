@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -93,7 +94,15 @@ func (r *Register[R]) storage() (Store, error) {
 }
 
 // prepare checks a record's period and keeps it as the register keeps it.
-func (r *Register[R]) prepare(record *R) error {
+func (r *Register[R]) prepare(record *R, keyOnly bool) error {
+	if !keyOnly {
+		if err := r.schema.declaration.ValidateUnit(reflect.ValueOf(record).Elem()); err != nil {
+			return err
+		}
+	}
+	if err := r.schema.validateRefs(any(record).(Record), keyOnly); err != nil {
+		return err
+	}
 	h := any(record).(Record).Header()
 	if !r.schema.Periodic() {
 		h.Period = time.Time{}
@@ -112,7 +121,7 @@ func (r *Register[R]) Set(ctx context.Context, record R) error {
 	if r.schema.Mode != Independent {
 		return apperror.NewInternal(fmt.Errorf("register %s is written by documents, not Set", r.schema.Key))
 	}
-	if err := r.prepare(&record); err != nil {
+	if err := r.prepare(&record, false); err != nil {
 		return err
 	}
 	store, err := r.storage()
@@ -131,7 +140,7 @@ func (r *Register[R]) Delete(ctx context.Context, key R) error {
 	if r.schema.Mode != Independent {
 		return apperror.NewInternal(fmt.Errorf("register %s is written by documents, not Delete", r.schema.Key))
 	}
-	if err := r.prepare(&key); err != nil {
+	if err := r.prepare(&key, true); err != nil {
 		return err
 	}
 	store, err := r.storage()
@@ -147,6 +156,10 @@ func (r *Register[R]) Delete(ctx context.Context, key R) error {
 func (r *Register[R]) Record(out *accumulation.Movements, record R) {
 	if r.schema.Mode != Recorder {
 		out.Fail(fmt.Errorf("register %s is written with Set, not by documents", r.schema.Key))
+		return
+	}
+	if err := r.schema.declaration.ValidateUnit(reflect.ValueOf(record)); err != nil {
+		out.Fail(err)
 		return
 	}
 	recorderID, recorderType, _, period := out.Recorder()
@@ -182,7 +195,7 @@ func (r *Register[R]) RecordFromSet(ctx context.Context, set *posting.MovementSe
 	copy(rows, plan)
 	records := make([]Record, len(rows))
 	for i := range rows {
-		if err := r.prepare(&rows[i]); err != nil {
+		if err := r.prepare(&rows[i], false); err != nil {
 			return err
 		}
 		records[i] = any(&rows[i]).(Record)
@@ -240,7 +253,10 @@ func (r *Register[R]) RecordsOf(ctx context.Context, recorderID id.ID) ([]R, err
 }
 
 func (r *Register[R]) query(ctx context.Context, filter Filter, run func(Store, *[]R) error) ([]R, error) {
-	for column := range filter {
+	for column, value := range filter {
+		if err := r.schema.checkFilter(column, value); err != nil {
+			return nil, err
+		}
 		if !r.schema.Filterable(column) {
 			return nil, apperror.NewValidation(fmt.Sprintf("register %s has no dimension or indexed resource %s", r.schema.Key, column))
 		}
@@ -273,7 +289,7 @@ func (r *Register[R]) GetDocumentMovements(ctx context.Context, recorderID id.ID
 	columns := make([]entity.MovementColumnDef, 0, len(fields))
 	for _, f := range fields {
 		columns = append(columns, entity.MovementColumnDef{
-			Key: f.Column, PolicyField: f.Column, Label: f.Label, Type: string(f.Type), RefEntity: f.Ref, CurrencyRef: f.Currency,
+			AllowedRefTypes: slices.Clone(f.AllowedRefTypes), Key: f.Column, PolicyField: f.Column, Label: f.Label, Type: string(f.Type), RefEntity: f.Ref, CurrencyRef: f.Currency,
 		})
 	}
 	result := make([]entity.DocumentMovement, 0, len(records))
@@ -282,6 +298,10 @@ func (r *Register[R]) GetDocumentMovements(ctx context.Context, recorderID id.ID
 		data := make(map[string]any, len(fields))
 		for _, f := range fields {
 			value := v.FieldByIndex(f.index).Interface()
+			if f.Type == FieldTypedRef {
+				ref := value.(entity.TypedRef)
+				value = entity.MovementRefValue{RefType: ref.Type, RefID: ref.ID.String(), ID: ref.ID.String()}
+			}
 			if f.Type == FieldRef {
 				ref := value.(id.ID).String()
 				value = entity.MovementRefValue{ID: ref, Name: ref}

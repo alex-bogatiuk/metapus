@@ -337,3 +337,15 @@ func TestRestoreMaskedFieldsKeepsHiddenValuesOnSave(t *testing.T) {
 		assert.Zero(t, form.Amount)
 	})
 }
+
+func TestValidateCreateChecksTheGroupFlag(t *testing.T) {
+	type catalogItem struct {
+		Name     string `db:"name" json:"name"`
+		IsFolder bool   `db:"is_folder" json:"isFolder"`
+	}
+	policy := &FieldPolicy{AllowedFields: []string{"*", "-is_folder"}}
+	err := ValidateCreate(&catalogItem{Name: "Поставщики", IsFolder: true}, policy)
+	require.Error(t, err, "creating a group needs write access to is_folder")
+	assert.Contains(t, err.Error(), "is_folder")
+	require.NoError(t, ValidateCreate(&catalogItem{Name: "ООО Ромашка"}, policy), "an item leaves is_folder at its zero value")
+}

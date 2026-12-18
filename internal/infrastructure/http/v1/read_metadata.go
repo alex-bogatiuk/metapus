@@ -8,6 +8,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
@@ -35,6 +36,7 @@ func InspectReadMetadata(factory ReadMetadataRegistration, kind metadata.EntityT
 		def.TableName = identity.Table
 		def.RLSDimensions = maps.Clone(identity.RLSDimensions)
 		metadata.MustBindParts(&def, identity)
+		metadata.BindHierarchy(&def, identity)
 	} else if kind == metadata.TypeRegister {
 		def.Key = deriveEntityKey(factory.Permission())
 		def.ReadPermission = factory.Permission() + ":read"
@@ -139,14 +141,20 @@ func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
 	return registry
 }
 
-func (r *FactoryRegistry) ResolveTypedRefs() {
+// ResolveMetadata binds references, field options and report datasets after all layers have registered.
+func (r *FactoryRegistry) ResolveMetadata() {
+	var fields []options.Field
 	r.refNames = map[string]string{}
+	allRefNames := map[string]string{}
 	labels := map[string]string{}
+	tables := map[string]string{}
 	hasRefs := false
 	var models []ReadMetadataRegistration
 	add := func(f ReadMetadataRegistration) {
 		d := f.(entity.DefinitionProvider).EntityDefinition()
 		r.refNames[d.Key] = f.EntityName()
+		allRefNames[d.Key] = f.EntityName()
+		tables[f.EntityName()] = d.Table
 		if pres, ok := f.(platform.Presentable); ok {
 			labels[d.Name] = pres.EntityPresentation().Singular
 		}
@@ -162,12 +170,27 @@ func (r *FactoryRegistry) ResolveTypedRefs() {
 		add(f)
 	}
 	for _, f := range models {
+		if rp, ok := f.(platform.ReferenceProvider); ok {
+			for _, alias := range rp.ReferenceTypes() {
+				if _, taken := allRefNames[alias]; !taken {
+					allRefNames[alias] = f.EntityName()
+				}
+			}
+		}
+	}
+	for _, f := range models {
 		if inspector, ok := f.(platform.Inspectable); ok {
 			identity := f.(entity.DefinitionProvider).EntityDefinition()
 			d := metadata.Inspect(inspector.EntityStruct(), f.EntityName(), metadata.TypeDocument)
 			d.TableName = identity.Table
+			d.RLSDimensions = maps.Clone(identity.RLSDimensions)
+			if rls, ok := f.(platform.RLSProvider); ok {
+				d.RLSDimensions = rls.RLSDimensions()
+			}
 			metadata.MustBindParts(&d, identity)
+			appendExtensionMetadata(&d, f)
 			d.ResolveTypedRefs(r.refNames)
+			fields = r.bindModelOptions(fields, identity.Key, d)
 			for _, field := range d.Fields {
 				hasRefs = hasRefs || field.Type == metadata.TypeTypedRef
 			}
@@ -180,19 +203,61 @@ func (r *FactoryRegistry) ResolveTypedRefs() {
 	}
 	// Registers resolve their composite dimensions before any registry
 	// describes them: report datasets bind against the resolved names.
+	resolve := func(path string, keys []string) []string { return metadata.ResolveRefNames(path, keys, r.refNames) }
 	for _, reg := range r.accumulation {
-		reg.Schema().BindTypedRefs(func(path string, keys []string) []string { return metadata.ResolveRefNames(path, keys, r.refNames) }, labels)
+		reg.Schema().BindTypedRefs(resolve, labels)
+		currencyCols := map[string]bool{}
+		for _, res := range reg.Schema().Resources {
+			if res.Currency != "" {
+				currencyCols[res.Currency] = true
+			}
+		}
+		rlsCols := map[string]bool{}
+		for _, col := range reg.Schema().RLSDimensions {
+			rlsCols[col] = true
+		}
+		for _, dim := range reg.Schema().Dimensions {
+			fields = r.bindDimension(fields, reg.Schema().Key, dim.Column, dim.JSON, dim.Option, currencyCols[dim.Column], rlsCols[dim.Column])
+		}
+		hasRefs = hasRefs || reg.Schema().HasTypedRefs()
 	}
+	for _, reg := range r.information {
+		reg.Schema().BindTypedRefs(resolve, tables)
+		currencyCols := map[string]bool{}
+		for _, res := range reg.Schema().Resources {
+			if res.Currency != "" {
+				currencyCols[res.Currency] = true
+			}
+		}
+		for _, dim := range reg.Schema().Dimensions {
+			fields = r.bindDimension(fields, reg.Schema().Key, dim.Column, dim.Column, dim.Option, currencyCols[dim.Column], false)
+		}
+		hasRefs = hasRefs || reg.Schema().HasTypedRefs()
+	}
+	r.fieldOptions = options.NewFields(options.NewService(r.options, postgres.NewOptionsRepo(), nil), fields)
 	if hasRefs || len(r.datasets) > 0 {
 		registry := BuildReadRegistry(r)
 		for j, ds := range r.datasets {
 			r.datasets[j] = compiler.BindDataset(registry, ds)
 		}
 		if hasRefs {
+			lockOrder := postgres.TypedLockTableOrder(registry)
+			for _, reg := range r.information {
+				if reg.Schema().HasTypedRefs() {
+					reg.Schema().SetLockOrder(lockOrder)
+					reg.Schema().SetRefNames(allRefNames)
+				}
+			}
+			for _, reg := range r.accumulation {
+				if reg.Schema().HasTypedRefs() {
+					reg.Schema().SetLockOrder(lockOrder, tables)
+					reg.Schema().SetRefNames(allRefNames)
+				}
+			}
 			r.typedRegistry = registry
 			for _, d := range r.typedRegistry.List() {
 				if d.ReadModel != nil && (d.Type == metadata.TypeCatalog || d.Type == metadata.TypeDocument) {
-					domain.BindTypedReferenceGuard(d.ReadModel, postgres.NewTypedGuard(r.typedRegistry, d.Name), typedFilterIndex(d))
+					domain.BindTypedReferenceGuard(d.ReadModel, postgres.NewTypedGuard(r.typedRegistry, d.Name, r.information...), typedFilterIndex(d))
 				}
 			}
 		}
@@ -204,7 +269,11 @@ func typedFilterIndex(d metadata.EntityDef) map[string][]string {
 	register := func(prefix string, columns []metadata.FieldDef) {
 		for _, field := range columns {
 			if field.Type == metadata.TypeTypedRef {
-				fields[prefix+field.DBColumn] = field.AllowedRefTypes
+				col := field.DBColumn
+				if field.Extension != nil {
+					col = field.Extension.Column
+				}
+				fields[prefix+col] = field.AllowedRefTypes
 			}
 		}
 	}

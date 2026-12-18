@@ -12,6 +12,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
@@ -37,6 +38,7 @@ type Worker struct {
 	Open               OpenUpload
 	Stage              OpenStage
 	Principal          func(context.Context, id.ID) (context.Context, error)
+	FieldOptions       *options.Fields
 	ClassifyApplyError func(error) error
 	// Barrier observes a milestone inside the attempt. Production leaves it nil.
 	Barrier      func(context.Context, Job, string) error

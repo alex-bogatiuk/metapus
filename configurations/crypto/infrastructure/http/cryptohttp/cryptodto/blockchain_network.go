@@ -4,7 +4,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/blockchain_network"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/dto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -24,8 +23,6 @@ type CreateBlockchainNetworkRequest struct {
 	ExplorerURL         string             `json:"explorerUrl"`
 	Color               types.PaletteColor `json:"color"`
 	IsActive            bool               `json:"isActive"`
-	ParentID            *string            `json:"parentId"`
-	IsFolder            bool               `json:"isFolder"`
 	Attributes          entity.Attributes  `json:"attributes"`
 }
 
@@ -45,8 +42,6 @@ func (r *CreateBlockchainNetworkRequest) ToEntity() *blockchain_network.Blockcha
 		n.RPCConfigSource = "file"
 	}
 	n.IsActive = r.IsActive
-	n.ParentID = dto.StringPtrToIDPtr(r.ParentID)
-	n.IsFolder = r.IsFolder
 	n.Attributes = r.Attributes
 	return n
 }
@@ -65,8 +60,6 @@ type UpdateBlockchainNetworkRequest struct {
 	ExplorerURL         string             `json:"explorerUrl"`
 	Color               types.PaletteColor `json:"color"`
 	IsActive            bool               `json:"isActive"`
-	ParentID            *string            `json:"parentId"`
-	IsFolder            bool               `json:"isFolder"`
 	Attributes          entity.Attributes  `json:"attributes"`
 	Version             int                `json:"version" binding:"required"`
 }
@@ -87,8 +80,6 @@ func (r *UpdateBlockchainNetworkRequest) ApplyTo(n *blockchain_network.Blockchai
 		n.RPCConfigSource = r.RPCConfigSource
 	}
 	n.IsActive = r.IsActive
-	n.ParentID = dto.StringPtrToIDPtr(r.ParentID)
-	n.IsFolder = r.IsFolder
 	n.Attributes = r.Attributes
 	n.Version = r.Version
 }
@@ -110,8 +101,6 @@ type BlockchainNetworkResponse struct {
 	ExplorerURL         string             `json:"explorerUrl,omitempty"`
 	Color               types.PaletteColor `json:"color"`
 	IsActive            bool               `json:"isActive"`
-	ParentID            *string            `json:"parentId,omitempty"`
-	IsFolder            bool               `json:"isFolder"`
 	DeletionMark        bool               `json:"deletionMark"`
 	Version             int                `json:"version"`
 	Attributes          entity.Attributes  `json:"attributes,omitempty"`
@@ -133,8 +122,6 @@ func FromBlockchainNetwork(n *blockchain_network.BlockchainNetwork) *BlockchainN
 		ExplorerURL:         n.ExplorerURL,
 		Color:               n.Color,
 		IsActive:            n.IsActive,
-		ParentID:            dto.IDToStringPtr(n.ParentID),
-		IsFolder:            n.IsFolder,
 		DeletionMark:        n.DeletionMark,
 		Version:             n.Version,
 		Attributes:          n.Attributes,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
@@ -65,7 +67,8 @@ type importField struct {
 	required    bool
 	refKey      string // entity key of the referenced catalog, "" for none
 	refTable    string // the table a reference is looked up in, "" for none
-	parent      bool   // the hierarchy's parent: looked up among folders
+	parent      bool   // the hierarchy's parent
+	folder      *bool  // is_folder of the looked up item; nil for any item
 }
 
 // importer loads rows of a file into a declared catalog through its service,
@@ -91,6 +94,9 @@ func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Def
 	for i := range shape.create.NumField() {
 		f := shape.create.Field(i)
 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if elem, optional := httpvalue.OptionalElement(f.Type); optional && elem == reflect.TypeFor[entity.TypedRef]() {
+			continue
+		}
 		if f.Type == reflect.TypeFor[entity.TypedRef]() || name == "" || name == "-" || name == "attributes" {
 			continue
 		}
@@ -117,7 +123,11 @@ func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Def
 		case "Name":
 			field.label = "Наименование"
 		case "ParentID":
-			field.label, field.refKey, field.refTable, field.parent = "Группа", def.Key, def.Table, true
+			field.label, field.refKey, field.refTable, field.parent = "Родитель", def.Key, def.Table, true
+			if def.Hierarchy.HierarchyType == entity.HierarchyGroupsAndItems && def.Hierarchy.FolderAsParentOnly {
+				folder := true
+				field.label, field.folder = "Группа", &folder
+			}
 		case "IsFolder":
 			field.label = "Это группа"
 		}
@@ -153,9 +163,19 @@ func readFile(fileName, content string) (*importing.Table, error) {
 	return importing.Read(fileName, data)
 }
 
+func (im *importer[T, PT]) visible(ctx context.Context) *importer[T, PT] {
+	if !options.HasHidden(ctx, im.def.Key) {
+		return im
+	}
+	visible := *im
+	visible.fields = slices.DeleteFunc(slices.Clone(im.fields), func(f importField) bool { return options.Hidden(ctx, im.def.Key, "", f.name) })
+	return &visible
+}
+
 // preview answers the file's columns with the fields they look like, the
 // catalog's fields and the first rows.
 func (im *importer[T, PT]) preview(c *gin.Context) {
+	im = im.visible(c.Request.Context())
 	var req dto.ImportPreviewRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		_ = c.Error(apperror.NewInvalidRequest(err))
@@ -199,6 +219,7 @@ const _importLockTimeout = 10 * time.Second
 // a failed row leaves the others to be checked; the transaction commits only
 // when no row failed and the run is not a dry run.
 func (im *importer[T, PT]) run(c *gin.Context) {
+	im = im.visible(c.Request.Context())
 	ctx := c.Request.Context()
 	var req dto.ImportCatalogRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -464,7 +485,7 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 	if t == reflect.TypeFor[httpvalue.OptionalID]() {
 		change := httpvalue.OptionalID{Set: true}
 		if text != "" {
-			found, err := lookupReference(ctx, f.refKey, f.refTable, text, f.parent, refs)
+			found, err := lookupReference(ctx, f.refKey, f.refTable, text, f.lookupFolder(), refs)
 			if err != nil {
 				return reflect.Value{}, err
 			}
@@ -491,7 +512,7 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 			value = reflect.ValueOf(parsed)
 			break
 		}
-		found, err := lookupReference(ctx, f.refKey, f.refTable, text, f.parent, refs)
+		found, err := lookupReference(ctx, f.refKey, f.refTable, text, f.lookupFolder(), refs)
 		if err != nil {
 			return reflect.Value{}, err
 		}
@@ -554,10 +575,24 @@ func parseImportDate(text string) (time.Time, error) {
 	return time.Time{}, importValueError(fmt.Sprintf("не дата: «%s» (ожидается ДД.ММ.ГГГГ)", text))
 }
 
-// lookupReference finds the item of table whose code or name is text, a
-// folder for a parent and an element otherwise, enforcing RBAC, RLS, FLS and CEL.
-func lookupReference(ctx context.Context, refKey, table, text string, folder bool, cache map[string]id.ID) (id.ID, error) {
-	key := refKey + "\x00" + table + "\x00" + strconv.FormatBool(folder) + "\x00" + strings.ToLower(text)
+// lookupFolder is the is_folder of the item a column names: a parent is
+// looked up as its hierarchy mode allows, any other reference is an element.
+func (f importField) lookupFolder() *bool {
+	if f.parent {
+		return f.folder
+	}
+	element := false
+	return &element
+}
+
+// lookupReference finds the item of table whose code or name is text, with
+// is_folder equal to folder unless it is nil, enforcing RBAC, RLS, FLS and CEL.
+func lookupReference(ctx context.Context, refKey, table, text string, folder *bool, cache map[string]id.ID) (id.ID, error) {
+	kind := "any"
+	if folder != nil {
+		kind = strconv.FormatBool(*folder)
+	}
+	key := refKey + "\x00" + table + "\x00" + kind + "\x00" + strings.ToLower(text)
 	if found, ok := cache[key]; ok {
 		return found, nil
 	}
@@ -565,32 +600,34 @@ func lookupReference(ctx context.Context, refKey, table, text string, folder boo
 		return id.ID{}, importValueError("ссылка на документ из файла не загружается")
 	}
 
-	codeAllowed, nameAllowed := true, true
-	var rlsDims map[string]string
+	// The HTTP chain installs the authorized reader; without it the lookup
+	// would skip RLS and CEL, so it refuses instead.
 	reads, hasReads := readaccess.FromContext(ctx)
-	if hasReads && refKey != "" {
-		refDef, err := reads.Require(ctx, refKey)
-		if err != nil {
-			return id.ID{}, importValueError(fmt.Sprintf("нет прав на чтение справочника для «%s»", text))
-		}
-		rlsDims = refDef.Dimensions
-		codeAllowed, nameAllowed = false, false
-		for _, fld := range refDef.Fields {
-			switch fld.Column {
-			case "code":
-				codeAllowed = readaccess.FieldAllowed(ctx, refDef, fld)
-			case "name":
-				nameAllowed = readaccess.FieldAllowed(ctx, refDef, fld)
-			}
-		}
-	} else if refKey != "" {
-		if fp := security.GetFieldPolicy(ctx, refKey, "read"); fp != nil {
-			codeAllowed = fp.IsFieldAllowed("code")
-			nameAllowed = fp.IsFieldAllowed("name")
+	if !hasReads || refKey == "" {
+		return id.ID{}, apperror.NewForbidden("authorized reader is unavailable")
+	}
+	refDef, err := reads.Require(ctx, refKey)
+	if err != nil {
+		return id.ID{}, importValueError(fmt.Sprintf("нет прав на чтение справочника для «%s»", text))
+	}
+	codeAllowed, nameAllowed, folderAllowed := false, false, true
+	for _, fld := range refDef.Fields {
+		switch fld.Column {
+		case "code":
+			codeAllowed = readaccess.FieldAllowed(ctx, refDef, fld)
+		case "name":
+			nameAllowed = readaccess.FieldAllowed(ctx, refDef, fld)
+		case "is_folder":
+			folderAllowed = readaccess.FieldAllowed(ctx, refDef, fld)
 		}
 	}
 	if !codeAllowed && !nameAllowed {
 		return id.ID{}, importValueError("нет прав на чтение полей поиска справочника")
+	}
+	// Telling groups from items reads is_folder: a profile that hides it
+	// cannot look references up by it either.
+	if folder != nil && !folderAllowed {
+		return id.ID{}, importValueError("нет прав на чтение признака группы справочника")
 	}
 
 	var matchParts squirrel.Or
@@ -601,43 +638,58 @@ func lookupReference(ctx context.Context, refKey, table, text string, folder boo
 		matchParts = append(matchParts, squirrel.Expr("lower(name) = lower(?)", text))
 	}
 
+	// Candidates come in id order, batch by batch, until two of them are
+	// readable: a row CEL hides must not crowd out a visible one.
+	const batchSize = 128
 	qb := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar).
 		Select("id").
 		From(table).
 		Where("_deleted_at IS NULL").
 		Where("NOT deletion_mark").
-		Where(squirrel.Eq{"is_folder": folder}).
 		Where(matchParts).
-		Limit(2)
-	for _, cond := range readpolicy.ApplyConditions(security.GetDataScope(ctx), refKey, rlsDims) {
+		OrderBy("id").
+		Limit(batchSize)
+	if folder != nil {
+		qb = qb.Where(squirrel.Eq{"is_folder": *folder})
+	}
+	for _, cond := range readpolicy.ApplyConditions(security.GetDataScope(ctx), refKey, refDef.Dimensions) {
 		qb = qb.Where(cond)
 	}
-	sqlStr, args, err := qb.ToSql()
-	if err != nil {
-		return id.ID{}, fmt.Errorf("build reference lookup %s: %w", table, err)
-	}
-	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, sqlStr, args...)
-	if err != nil {
-		return id.ID{}, fmt.Errorf("look up %s: %w", table, err)
-	}
-	found, err := pgx.CollectRows(rows, pgx.RowTo[id.ID])
-	if err != nil {
-		return id.ID{}, fmt.Errorf("look up %s: %w", table, err)
-	}
-	if hasReads && refKey != "" && len(found) > 0 {
-		projected, err := reads.ReadIDs(ctx, refKey, found)
+	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+	var found []id.ID
+	var after id.ID
+	for len(found) < 2 {
+		sqlStr, args, err := qb.Where(squirrel.Gt{"id": after}).ToSql()
+		if err != nil {
+			return id.ID{}, fmt.Errorf("build reference lookup %s: %w", table, err)
+		}
+		rows, err := querier.Query(ctx, sqlStr, args...)
+		if err != nil {
+			return id.ID{}, fmt.Errorf("look up %s: %w", table, err)
+		}
+		candidates, err := pgx.CollectRows(rows, pgx.RowTo[id.ID])
+		if err != nil {
+			return id.ID{}, fmt.Errorf("look up %s: %w", table, err)
+		}
+		if len(candidates) == 0 {
+			break
+		}
+		projected, err := reads.ReadIDs(ctx, refKey, candidates)
 		if err != nil {
 			return id.ID{}, fmt.Errorf("authorize reference %s: %w", table, err)
 		}
-		found = make([]id.ID, 0, len(projected))
 		for _, p := range projected {
 			found = append(found, p.ID)
 		}
+		if len(candidates) < batchSize {
+			break
+		}
+		after = candidates[len(candidates)-1]
 	}
 
 	switch len(found) {
 	case 0:
-		if folder {
+		if folder != nil && *folder {
 			return id.ID{}, importValueError(fmt.Sprintf("нет группы «%s»", text))
 		}
 		return id.ID{}, importValueError(fmt.Sprintf("не найдено «%s»", text))

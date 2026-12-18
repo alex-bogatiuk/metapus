@@ -18,6 +18,8 @@ type CatalogRouteHandler interface {
 	Delete(c *gin.Context)
 	SetDeletionMark(c *gin.Context)
 	GetTree(c *gin.Context)
+	// Hierarchical tells whether the catalog has a tree to serve.
+	Hierarchical() bool
 }
 
 // DocumentRouteHandler defines the interface for document handlers.
@@ -125,7 +127,9 @@ func RegisterCatalogRoutes(group *gin.RouterGroup, handler CatalogRouteHandler, 
 	group.PUT("/:id", middleware.RequirePermission(permission+":update"), idempotency, handler.Update)
 	group.DELETE("/:id", middleware.RequirePermission(permission+":delete"), handler.Delete)
 	group.POST("/:id/deletion-mark", middleware.RequirePermission(permission+":delete"), handler.SetDeletionMark)
-	group.GET("/tree", middleware.RequirePermission(permission+":read"), handler.GetTree)
+	if handler.Hierarchical() {
+		group.GET("/tree", middleware.RequirePermission(permission+":read"), handler.GetTree)
+	}
 
 	// Register ExportList route if handler supports it (optional)
 	if exportHandler, ok := handler.(ListExportHandler); ok {

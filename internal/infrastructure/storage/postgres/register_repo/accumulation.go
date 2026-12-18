@@ -12,6 +12,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
@@ -214,24 +215,41 @@ func quoted(columns []string) []string {
 
 var _ accumulation.Store = (*AccumulationStore)(nil)
 
+// LockTypedRefs validates and locks planned polymorphic targets in global
+// reference lock order and marks them locked in ctx.
+func (s *AccumulationStore) LockTypedRefs(
+	ctx context.Context,
+	order func(map[string]map[id.ID]string) []string,
+	source entity.TypedRef,
+	exists bool,
+	refs []posting.PlannedTypedRef,
+) (context.Context, error) {
+	return lockPlannedTypedRefs(ctx, order, source, exists, refs)
+}
+
 func dimensionFilter(filter accumulation.Filter) squirrel.Sqlizer {
 	conditions := squirrel.And{}
 	for column, value := range filter {
-		pair := func(ref entity.TypedRef) squirrel.Eq {
-			return squirrel.Eq{column + "_type": ref.Type, column + "_id": ref.ID}
-		}
-		switch v := value.(type) {
-		case entity.TypedRef:
-			conditions = append(conditions, pair(v))
-		case []entity.TypedRef:
-			pairs := make(squirrel.Or, 0, len(v))
-			for _, ref := range v {
-				pairs = append(pairs, pair(ref))
-			}
-			conditions = append(conditions, pairs)
-		default:
-			conditions = append(conditions, squirrel.Eq{column: value})
-		}
+		conditions = append(conditions, registerCondition(column, value))
 	}
 	return conditions
+}
+
+// registerCondition keeps each type paired with its ID, including in lists.
+func registerCondition(column string, value any) squirrel.Sqlizer {
+	pair := func(ref entity.TypedRef) squirrel.Eq {
+		return squirrel.Eq{quote(column + "_type"): ref.Type, quote(column + "_id"): ref.ID}
+	}
+	switch v := value.(type) {
+	case entity.TypedRef:
+		return pair(v)
+	case []entity.TypedRef:
+		pairs := make(squirrel.Or, 0, len(v))
+		for _, ref := range v {
+			pairs = append(pairs, pair(ref))
+		}
+		return pairs
+	default:
+		return squirrel.Eq{quote(column): value}
+	}
 }

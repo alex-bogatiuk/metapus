@@ -119,8 +119,8 @@ description: Главный инженер и архитектор транза�
   - Хэндлер: `handlers.NewCatalogHandler[Model, CreateDTO, UpdateDTO]`
   - Регистрация: реализовать интерфейс `v1.CatalogRegistration` (`internal/infrastructure/http/v1/catalog_factory.go`) и зарегистрировать: общий справочник платформы — в `platformcontent.Register`, справочник конфигурации — в её `Register` (крипто: `configurations/crypto/content/register.go`).
 - **Документы (Documents)**:
-  - Репозиторий: встроить `*storage.BaseDocumentRepo[DocModel, LineModel]`
-  - Сервис: встроить `*domain.BaseDocumentService[DocModel, LineModel]`
+  - Репозиторий: встроить `*document_repo.BaseDocumentRepo[*DocModel]`
+  - Сервис: встроить `*domain.BaseDocumentService[*DocModel]`, табличные части — через `Parts`
   - Регистрация: реализовать `v1.DocumentRegistration` (`internal/infrastructure/http/v1/document_factory.go`).
 
 ### Фронтенд

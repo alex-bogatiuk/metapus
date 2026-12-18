@@ -31,8 +31,6 @@ export type BankAccountResponse = {
   "currency"?: Platform.PostgresRefDisplay
 }
 
-export type BankAccountTreeResponse = Array<BankAccountResponse>
-
 export type BankPaymentCursorResponse = {
   "items": Array<BankPaymentResponse>
   "nextCursor"?: string
@@ -52,8 +50,6 @@ export type BankPaymentResponse = {
   "number": string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string
@@ -88,8 +84,6 @@ export type BankReceiptResponse = {
   "number": string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string
@@ -128,8 +122,6 @@ export type CashDeskResponse = {
   "currency"?: Platform.PostgresRefDisplay
 }
 
-export type CashDeskTreeResponse = Array<CashDeskResponse>
-
 export type CashPaymentCursorResponse = {
   "items": Array<CashPaymentResponse>
   "nextCursor"?: string
@@ -149,8 +141,6 @@ export type CashPaymentResponse = {
   "number": string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string
@@ -185,8 +175,6 @@ export type CashReceiptResponse = {
   "number": string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string
@@ -227,8 +215,6 @@ export type CreateBankPaymentRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string | null
@@ -244,8 +230,6 @@ export type CreateBankReceiptRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string | null
@@ -269,8 +253,6 @@ export type CreateCashPaymentRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string | null
@@ -286,8 +268,6 @@ export type CreateCashReceiptRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string | null
@@ -303,8 +283,6 @@ export type CreateCustomerOrderRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "organizationId"?: string | null
   "payerId"?: string | null
@@ -329,9 +307,8 @@ export type CreateGoodsIssueRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "organizationId"?: string | null
   "payerId"?: string | null
   "contractId"?: string | null
@@ -347,9 +324,8 @@ export type CreateGoodsReceiptRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "organizationId"?: string | null
   "contractId"?: string | null
   "supplierId": string
@@ -374,8 +350,6 @@ export type CreateMonthClosingRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "currencyId": string
   "postImmediately"?: boolean
@@ -385,8 +359,6 @@ export type CreatePriceSettingRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "priceTypeId": string
   "currencyId": string
@@ -450,8 +422,6 @@ export type CustomerOrderResponse = {
   "number": string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string
   "attributes"?: Record<string, JsonValue>
   "organizationId"?: string
   "payerId"?: string
@@ -493,8 +463,6 @@ export type CustomerOrderStateResponse = {
   "status": string
 }
 
-export type CustomerOrderStateTreeResponse = Array<CustomerOrderStateResponse>
-
 export type GoodsIssueCursorResponse = {
   "items": Array<GoodsIssueResponse>
   "nextCursor"?: string
@@ -534,9 +502,8 @@ export type GoodsIssueResponse = {
   "number": string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis": TypedRef | null
   "organizationId"?: string
   "payerId"?: string
   "contractId"?: string
@@ -544,6 +511,7 @@ export type GoodsIssueResponse = {
   "warehouseId": string
   "currencyId": string
   "customerOrderId"?: string
+  "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
   "payer"?: Platform.PostgresRefDisplay
   "contract"?: Platform.PostgresRefDisplay
@@ -594,14 +562,14 @@ export type GoodsReceiptResponse = {
   "number": string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis": TypedRef | null
   "organizationId"?: string
   "contractId"?: string
   "supplierId": string
   "warehouseId": string
   "currencyId": string
+  "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
   "contract"?: Platform.PostgresRefDisplay
   "supplier"?: Platform.PostgresRefDisplay
@@ -632,6 +600,7 @@ export type ItemResponse = {
   "article": string
   "manufacturer": string
   "unit": string
+  "parent"?: Platform.PostgresRefDisplay
 }
 
 export type ItemTreeResponse = Array<ItemResponse>
@@ -655,8 +624,6 @@ export type MonthClosingResponse = {
   "number": string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string
   "attributes"?: Record<string, JsonValue>
   "currencyId": string
   "currency"?: Platform.PostgresRefDisplay
@@ -695,8 +662,6 @@ export type PriceSettingResponse = {
   "number": string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string
   "attributes"?: Record<string, JsonValue>
   "priceTypeId": string
   "currencyId": string
@@ -727,7 +692,7 @@ export type PriceTypeResponse = {
   "currency"?: Platform.PostgresRefDisplay
 }
 
-export type PriceTypeTreeResponse = Array<PriceTypeResponse>
+export type TypedRef = { "refType": string, "refId": string }
 
 export type UpdateBankAccountRequest = {
   "code"?: string
@@ -746,8 +711,6 @@ export type UpdateBankPaymentRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string | null
@@ -763,8 +726,6 @@ export type UpdateBankReceiptRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string | null
@@ -789,8 +750,6 @@ export type UpdateCashPaymentRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string | null
@@ -806,8 +765,6 @@ export type UpdateCashReceiptRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "operation": string
   "organizationId"?: string | null
@@ -823,8 +780,6 @@ export type UpdateCustomerOrderRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "organizationId"?: string | null
   "payerId"?: string | null
@@ -850,9 +805,8 @@ export type UpdateGoodsIssueRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "organizationId"?: string | null
   "payerId"?: string | null
   "contractId"?: string | null
@@ -868,9 +822,8 @@ export type UpdateGoodsReceiptRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "organizationId"?: string | null
   "contractId"?: string | null
   "supplierId": string
@@ -896,8 +849,6 @@ export type UpdateMonthClosingRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "currencyId": string
   "version": number
@@ -907,8 +858,6 @@ export type UpdatePriceSettingRequest = {
   "number"?: string
   "date": string
   "description"?: string
-  "basisType"?: string
-  "basisId"?: string | null
   "attributes"?: Record<string, JsonValue>
   "priceTypeId": string
   "currencyId": string
@@ -952,6 +901,4 @@ export type WarehouseResponse = {
   "attributes"?: Record<string, JsonValue>
   "address": string
 }
-
-export type WarehouseTreeResponse = Array<WarehouseResponse>
 

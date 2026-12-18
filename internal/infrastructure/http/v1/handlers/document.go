@@ -730,7 +730,7 @@ const DefaultBatchFilterLimit = 100000
 //
 // Virtual "select all" workflow:
 //  1. Client clicks "Select all N by filter" → sends current filters + action
-//  2. Server resolves matching IDs via ListIDs (SELECT id WHERE ...)
+//  2. Server resolves matching IDs via ListIDs with read policies
 //  3. Removes excludeIDs (user manually unchecked individual items)
 //  4. Processes each document independently (partial mode, same as BatchAction)
 //
@@ -766,7 +766,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) BatchActionByFilter(c *gi
 	// Inject RLS DataScope from context
 	listFilter.DataScope = security.GetDataScope(ctx)
 
-	// Resolve matching IDs via service (applies RLS)
+	// Resolve matching IDs via service (applies RLS and CEL read rules)
 	ids, err := h.service.ListIDs(ctx, listFilter, DefaultBatchFilterLimit)
 	if err != nil {
 		h.Error(c, err)

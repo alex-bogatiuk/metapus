@@ -36,9 +36,8 @@ func NewCatalogRepoForDefinition[T any](def entity.Definition, selectCols []stri
 	if def.Kind != entity.CatalogKind {
 		panic("catalog repository requires a catalog definition")
 	}
-	repo := NewBaseCatalogRepo(def.Table, selectCols, newFn, def.Hierarchy.Hierarchical)
+	repo := NewBaseCatalogRepo(def.Table, selectCols, newFn, def.Hierarchy)
 	repo.SetEntityName(def.Key)
-	repo.hierarchyMeta = def.Hierarchy
 	repo.owned = def.Owner != ""
 	for dim, col := range def.RLSDimensions {
 		if !slices.Contains(selectCols, col) {
@@ -82,13 +81,15 @@ type BaseCatalogRepo[T any] struct {
 
 // NewBaseCatalogRepo creates a new base catalog repository.
 // Note: TxManager is obtained from context, not stored in struct.
-// The hierarchical flag controls whether parent_id/is_folder are valid for filtering.
+// The hierarchy declaration decides which of parent_id and is_folder may be
+// filtered and sorted by: a flat catalog has neither, items_only has no groups.
 func NewBaseCatalogRepo[T any](
 	tableName string,
 	selectCols []string,
 	newFn func() T,
-	hierarchical bool,
+	hierarchy entity.CatalogMeta,
 ) *BaseCatalogRepo[T] {
+	hierarchical := hierarchy.Hierarchical
 	validCols := make(map[string]struct{}, len(selectCols)+4)
 	orderCols := make(map[string]struct{}, len(selectCols)+6)
 	for _, col := range selectCols {
@@ -113,14 +114,23 @@ func NewBaseCatalogRepo[T any](
 			delete(orderCols, col)
 		}
 	}
+	unused := map[string]bool{"parent_id": !hierarchical, "is_folder": hierarchy.HierarchyType != entity.HierarchyGroupsAndItems}
+	for col, drop := range unused {
+		if drop {
+			delete(filterFields, col)
+			delete(validCols, col)
+			delete(orderCols, col)
+		}
+	}
 	return &BaseCatalogRepo[T]{
-		filterFields: filterFields,
-		tableName:    tableName,
-		selectCols:   selectCols,
-		newFn:        newFn,
-		validCols:    validCols,
-		orderCols:    orderCols,
-		hierarchical: hierarchical,
+		filterFields:  filterFields,
+		tableName:     tableName,
+		selectCols:    selectCols,
+		newFn:         newFn,
+		validCols:     validCols,
+		orderCols:     orderCols,
+		hierarchical:  hierarchical,
+		hierarchyMeta: hierarchy,
 	}
 }
 
@@ -170,7 +180,7 @@ func (r *BaseCatalogRepo[T]) RegisterReferenceField(fieldName, refTableName, for
 
 // Create inserts a new entity using its "db" tags.
 func (r *BaseCatalogRepo[T]) Create(ctx context.Context, entity T) error {
-	return r.withHierarchyWrite(ctx, entity, func(ctx context.Context) error { return r.create(ctx, entity) })
+	return r.withHierarchyWrite(ctx, entity, false, func(ctx context.Context) error { return r.create(ctx, entity) })
 }
 
 func (r *BaseCatalogRepo[T]) create(ctx context.Context, entity T) error {
@@ -220,7 +230,7 @@ func duplicateCode(err error) error {
 
 // Update modifies an existing entity with optimistic locking.
 func (r *BaseCatalogRepo[T]) Update(ctx context.Context, entity T) error {
-	return r.withHierarchyWrite(ctx, entity, func(ctx context.Context) error { return r.update(ctx, entity) })
+	return r.withHierarchyWrite(ctx, entity, true, func(ctx context.Context) error { return r.update(ctx, entity) })
 }
 
 func (r *BaseCatalogRepo[T]) update(ctx context.Context, entity T) error {
@@ -325,7 +335,7 @@ func (r *BaseCatalogRepo[T]) buildWhereConditions(ctx context.Context, filter do
 		conditions = append(conditions, squirrel.Eq{"parent_id": *filter.ParentID})
 	}
 
-	if filter.IsFolder != nil && r.hierarchical {
+	if filter.IsFolder != nil && r.hierarchyMeta.HierarchyType == entity.HierarchyGroupsAndItems {
 		conditions = append(conditions, squirrel.Eq{"is_folder": *filter.IsFolder})
 	}
 
@@ -856,6 +866,20 @@ func (r *BaseCatalogRepo[T]) Delete(ctx context.Context, entityID id.ID) error {
 
 // SetDeletionMark sets or clears the deletion mark (soft delete).
 func (r *BaseCatalogRepo[T]) SetDeletionMark(ctx context.Context, entityID id.ID, marked bool) error {
+	if !r.hierarchical {
+		return r.setDeletionMark(ctx, entityID, marked)
+	}
+	// A writer assigning this row as a parent checks the mark under the same
+	// lock (requireLiveParent), so marking waits for it and vice versa.
+	return r.GetTxManager(ctx).RunInTransaction(ctx, func(ctx context.Context) error {
+		if err := r.LockHierarchy(ctx); err != nil {
+			return err
+		}
+		return r.setDeletionMark(ctx, entityID, marked)
+	})
+}
+
+func (r *BaseCatalogRepo[T]) setDeletionMark(ctx context.Context, entityID id.ID, marked bool) error {
 	q := r.Builder().
 		Update(r.tableName).
 		Set("deletion_mark", marked).

@@ -57,7 +57,7 @@ func accumulationProblems(ctx context.Context, db *sql.DB, schema *accumulation.
 	for _, f := range schema.Resources {
 		movements = append(movements, column{f.Column, "bigint"})
 	}
-	p, err := tableProblems(ctx, db, schema.MovementsTable(), movements)
+	p, err := tableProblems(ctx, db, schema.MovementsTable(), movements, schema.AccountingColumn())
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func accumulationProblems(ctx context.Context, db *sql.DB, schema *accumulation.
 		balances = append(balances, column{f.Column, "bigint"})
 	}
 	balances = append(balances, column{"updated_at", "timestamp with time zone"})
-	p, err = tableProblems(ctx, db, schema.BalancesTable(), balances)
+	p, err = tableProblems(ctx, db, schema.BalancesTable(), balances, schema.AccountingColumn())
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func accumulationProblems(ctx context.Context, db *sql.DB, schema *accumulation.
 // tableProblems compares the table's columns with want: each wanted column
 // exists, NOT NULL, with its type, and the table has no other column. TEXT
 // and VARCHAR are alike.
-func tableProblems(ctx context.Context, db *sql.DB, table string, want []column) ([]string, error) {
+func tableProblems(ctx context.Context, db *sql.DB, table string, want []column, accountingColumn string) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT column_name, data_type, is_nullable = 'YES'
 		FROM information_schema.columns
@@ -147,6 +147,25 @@ func tableProblems(ctx context.Context, db *sql.DB, table string, want []column)
 		return []string{fmt.Sprintf("table %s does not exist", table)}, nil
 	}
 	var problems []string
+	if accountingColumn != "" {
+		var valid bool
+		err := db.QueryRowContext(ctx, `
+          SELECT EXISTS (
+            SELECT 1 FROM pg_constraint fk
+            JOIN pg_attribute src ON src.attrelid=fk.conrelid AND fk.conkey=ARRAY[src.attnum]
+            JOIN pg_attribute dst ON dst.attrelid=fk.confrelid AND fk.confkey=ARRAY[dst.attnum]
+            WHERE fk.contype='f' AND fk.convalidated
+              AND fk.conrelid=to_regclass($1) AND src.attname=$2
+              AND fk.confrelid='cat_currencies'::regclass AND dst.attname='id'
+              AND fk.confdeltype IN ('a','r') AND fk.confupdtype IN ('a','r')
+          )`, table, accountingColumn).Scan(&valid)
+		if err != nil {
+			return nil, err
+		}
+		if !valid {
+			problems = append(problems, fmt.Sprintf("%s.%s requires a foreign key to cat_currencies(id)", table, accountingColumn))
+		}
+	}
 	for _, c := range want {
 		a, ok := have[c.name]
 		switch {

@@ -44,7 +44,7 @@ type catalogModel[T any] interface {
 // documentModel is satisfied by *T for a document model T.
 type documentModel[T any] interface {
 	*T
-	domain.HeaderDocumentEntity
+	domain.DocumentEntity
 }
 
 // AutoCatalog is a catalog registration derived from its model.
@@ -195,7 +195,7 @@ type AutoDocument[T entity.DefinitionProvider, PT documentModel[T]] struct {
 	EntityRegistration[T]
 	autoRegistry
 	presentation metadata.Presentation
-	configure    []func(*domain.BaseHeaderDocumentService[PT])
+	configure    []func(*domain.BaseDocumentService[PT])
 	reader       atomic.Pointer[basisReader]
 }
 
@@ -213,7 +213,7 @@ func Document[T entity.DefinitionProvider, PT documentModel[T]](presentation met
 func (*AutoDocument[T, PT]) documentModelType() reflect.Type { return reflect.TypeFor[PT]() }
 
 // Configure adds hooks or settings to the document service when it is built.
-func (r *AutoDocument[T, PT]) Configure(fn func(*domain.BaseHeaderDocumentService[PT])) *AutoDocument[T, PT] {
+func (r *AutoDocument[T, PT]) Configure(fn func(*domain.BaseDocumentService[PT])) *AutoDocument[T, PT] {
 	r.configure = append(r.configure, fn)
 	return r
 }
@@ -274,7 +274,7 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 			partNames = append(partNames, s.added.Field)
 		}
 	}
-	service := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[PT]{
+	service := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[PT]{
 		Definition: &def, Repo: repo, PostingEngine: deps.PostingEngine, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
 		EntityName: def.Key,
 		Parts:      autoDocumentParts(def, repo),
@@ -286,6 +286,11 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 		fn(service)
 	}
 	r.installExtensions(service)
+	for _, s := range specs {
+		if s.part != nil {
+			repo.RegisterPartReferences(s.part.Field, s.table(), postgres.ExtractFilterFieldsOf(s.model))
+		}
+	}
 	r.installPartExtensions(service, shape)
 	r.installAddedParts(service, repo)
 	decorated := domain.WithEventLog[PT](def.Key, deps.EventWriter)(service)
@@ -370,6 +375,10 @@ func (a *autoRegistry) referenceTables(shape *autoShape) map[string]string {
 			continue
 		}
 		target, ok := known[ref.key]
+		if !ok && ref.extension == nil && shape.self.Key != "" && ref.key == shape.self.Key {
+			// A hierarchical catalog knows its own table without a registry.
+			target, ok = shape.self, true
+		}
 		if !ok && ref.extension != nil && a.registry != nil {
 			for _, d := range a.registry.customDocuments {
 				if def := d.EntityDefinition(); def.Key == ref.key {

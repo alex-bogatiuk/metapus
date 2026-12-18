@@ -281,15 +281,15 @@ func TestContractPriceTypeFillsANewOrder(t *testing.T) {
 		// Stop PostAndSave after its BeforeCreate hooks so it exercises the
 		// existing-draft branch without attempting a second version-1 INSERT.
 		stop := errors.New("observed PostAndSave hooks")
-		var service *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]
+		var service *domain.BaseDocumentService[*customer_order.CustomerOrder]
 		deps, _ := f.documentDeps(t)
 		for _, document := range f.reg.Documents() {
 			if document.EntityDefinition().Key != customer_order.Definition.Key {
 				continue
 			}
 			document.(interface {
-				Configure(func(*domain.BaseHeaderDocumentService[*customer_order.CustomerOrder])) *registry.AutoDocument[customer_order.CustomerOrder, *customer_order.CustomerOrder]
-			}).Configure(func(s *domain.BaseHeaderDocumentService[*customer_order.CustomerOrder]) {
+				Configure(func(*domain.BaseDocumentService[*customer_order.CustomerOrder])) *registry.AutoDocument[customer_order.CustomerOrder, *customer_order.CustomerOrder]
+			}).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
 				service = s
 				s.GetHooks().OnBeforeCreate(func(_ context.Context, doc *customer_order.CustomerOrder) error {
 					require.Nil(t, doc.PriceTypeID)

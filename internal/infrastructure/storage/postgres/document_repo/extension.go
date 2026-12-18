@@ -37,13 +37,13 @@ type extensionRegistrar interface {
 // status change write the document as it was read, so its extension is
 // written back unchanged.
 type ExtendedRepository[T interface{ GetID() id.ID }] struct {
-	inner domain.HeaderDocumentRepository[T]
+	inner domain.DocumentRepository[T]
 	table *extension_repo.Table
 }
 
 // NewExtendedRepository extends inner, whose list filters and search learn
 // the extension's columns.
-func NewExtendedRepository[T interface{ GetID() id.ID }](inner domain.HeaderDocumentRepository[T], table *extension_repo.Table) *ExtendedRepository[T] {
+func NewExtendedRepository[T interface{ GetID() id.ID }](inner domain.DocumentRepository[T], table *extension_repo.Table) *ExtendedRepository[T] {
 	registrar, ok := inner.(extensionRegistrar)
 	if !ok {
 		panic(fmt.Sprintf("extension %s: the repository %T does not embed BaseDocumentRepo", table.Name(), inner))
@@ -123,4 +123,4 @@ func (r *ExtendedRepository[T]) ListIDs(ctx context.Context, filter domain.ListF
 	return r.inner.ListIDs(ctx, filter, maxIDs)
 }
 
-var _ domain.HeaderDocumentRepository[*entity.Document] = (*ExtendedRepository[*entity.Document])(nil)
+var _ domain.DocumentRepository[*entity.Document] = (*ExtendedRepository[*entity.Document])(nil)

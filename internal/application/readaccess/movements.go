@@ -136,13 +136,16 @@ func projectMovement(ctx context.Context, source Definition, row entity.Document
 	if sourcePolicy != nil && !sourcePolicy.IsFieldAllowed("date") {
 		row.Period = time.Time{}
 	}
+	// Only a role policy requires an explicit source mapping for every
+	// column. Hiding one optional field must not remove unrelated movements.
+	requireMapping := security.GetFieldPolicies(ctx)[source.Key+":read"] != nil
 	columns := make([]entity.MovementColumnDef, 0, len(row.Columns))
 	values := make(map[string]any)
 	for _, column := range row.Columns {
 		paths, mapped := dependencies[column.Key]
 		allowed := true
 		if sourcePolicy != nil {
-			allowed = mapped
+			allowed = mapped || !requireMapping
 			for _, path := range paths {
 				allowed = allowed && sourceFieldAllowed(sourcePolicy, path)
 			}

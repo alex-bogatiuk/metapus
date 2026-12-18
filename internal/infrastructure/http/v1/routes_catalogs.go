@@ -6,7 +6,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
@@ -16,16 +15,15 @@ import (
 
 // registerCatalogRoutes registers catalog (reference) endpoints via the Abstract Factory registry.
 // Also populates the metadata registry and builds refEndpoints map.
-func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry, reg *metadata.Registry, eventWriter eventlog.Writer, currencyInvalidator domain.CurrencyCacheInvalidator) {
+func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry, reg *metadata.Registry, eventWriter eventlog.Writer) {
 	catalogs := rg.Group("/catalog")
 
 	deps := CatalogDeps{
-		BaseHandler:              handlers.NewBaseHandler(),
-		Numerator:                cfg.Numerator,
-		PolicyEngine:             cfg.PolicyEngine,
-		EventWriter:              eventWriter,
-		CurrencyCacheInvalidator: currencyInvalidator,
-		ownership:                newCatalogOwnership(factoryReg),
+		BaseHandler:  handlers.NewBaseHandler(),
+		Numerator:    cfg.Numerator,
+		PolicyEngine: cfg.PolicyEngine,
+		EventWriter:  eventWriter,
+		ownership:    newCatalogOwnership(factoryReg),
 	}
 
 	factoryReg.checkExtensionTargets()
@@ -87,6 +85,7 @@ func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fa
 		def.TableName = identity.Table
 		metadata.MustBindParts(&def, identity)
 		metadata.BindCode(&def, identity)
+		metadata.BindHierarchy(&def, identity)
 		def.Key = identity.Key
 		def.Option = entityOptionKey(factory)
 		def.ReadPermission = identity.Permission() + ":read"

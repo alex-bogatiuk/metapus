@@ -40,7 +40,8 @@ func (w *MultiTenantWorker) registerImportComponent(policies *security.PolicyEng
 		Stage: func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
 			return register_repo.NewImportStage(ctx, plan, reads)
 		},
-		Principal: principals.ContextFor,
+		Principal:    principals.ContextFor,
+		FieldOptions: w.factories.FieldOptions(),
 	}
 	return configuration.Component{Name: "register-import", Supervised: true, Run: executor.Run}
 }

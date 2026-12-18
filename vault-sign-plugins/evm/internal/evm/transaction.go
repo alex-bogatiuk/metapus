@@ -91,13 +91,7 @@ func UnsignedFingerprint(unsigned UnsignedTransaction) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var canonical any
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.UseNumber()
-	if err := decoder.Decode(&canonical); err != nil {
-		return "", err
-	}
-	canonicalPayload, err := json.Marshal(canonical)
+	canonicalPayload, err := json.Canonicalize(payload)
 	if err != nil {
 		return "", err
 	}

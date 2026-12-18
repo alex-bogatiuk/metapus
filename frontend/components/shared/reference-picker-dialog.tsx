@@ -444,19 +444,22 @@ export function ReferencePickerDialog({
                                         <th
                                             key={col.key}
                                             className={cn(
-                                                "relative text-xs font-medium text-muted-foreground select-none cursor-pointer group hover:text-foreground transition-colors",
+                                                "relative text-xs font-medium text-muted-foreground select-none group transition-colors",
+                                                col.sortable !== false && "cursor-pointer hover:text-foreground",
                                                 cellPx, compact ? "py-1" : "py-2",
                                                 col.align === "right" ? "text-right" : "text-left",
                                             )}
-                                            onClick={() => { if (!isResizing) handleSort(col.key) }}
+                                            onClick={() => { if (!isResizing && col.sortable !== false) handleSort(col.key) }}
                                         >
                                             <div className="truncate">
                                                 {col.label}
-                                                <SortIcon
-                                                    colKey={col.key}
-                                                    sortField={sortField}
-                                                    sortDir={sortDir}
-                                                />
+                                                {col.sortable !== false && (
+                                                    <SortIcon
+                                                        colKey={col.key}
+                                                        sortField={sortField}
+                                                        sortDir={sortDir}
+                                                    />
+                                                )}
                                             </div>
 
                                             {/* Resize handle */}

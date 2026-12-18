@@ -139,6 +139,9 @@ func (d Definition) Validate() error {
 	if err := d.validateCode(); err != nil {
 		return err
 	}
+	if err := d.Hierarchy.validate(d.Kind); err != nil {
+		return fmt.Errorf("entity %q: %w", d.Name, err)
+	}
 	if d.Statuses.Declared() && d.Kind != DocumentKind {
 		return fmt.Errorf("entity %q: only documents declare statuses", d.Name)
 	}

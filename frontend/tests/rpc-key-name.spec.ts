@@ -22,7 +22,7 @@ async function setup(page: Page, endpoint: CryptoRPCEndpointResponse, options: I
   await installSession(page, admin)
   const saved: JsonObject[] = []
   const queries: URLSearchParams[] = []
-  const pool = { id: ids.wallet, code: "POOL", name: "Пул", provider: "infura", isActive: true, accountIds: [], version: 1, isFolder: false, deletionMark: false, attributes: {}, createdAt: at, updatedAt: at }
+  const pool = { id: ids.wallet, code: "POOL", name: "Пул", provider: "infura", isActive: true, accountIds: [], version: 1, deletionMark: false, attributes: {}, createdAt: at, updatedAt: at }
   await page.route("**/api/v1/**", route => {
     const request = route.request()
     const url = new URL(request.url())
@@ -44,7 +44,7 @@ async function setup(page: Page, endpoint: CryptoRPCEndpointResponse, options: I
 }
 
 const base: CryptoRPCEndpointResponse = {
-  id: ids.merchant, code: "ETHEREUM-SEPOLIA/rpc/infura-sepolia", name: "ETHEREUM-SEPOLIA/rpc/infura-sepolia", isFolder: false, deletionMark: false, version: 3, attributes: {},
+  id: ids.merchant, code: "ETHEREUM-SEPOLIA/rpc/infura-sepolia", name: "ETHEREUM-SEPOLIA/rpc/infura-sepolia", deletionMark: false, version: 3, attributes: {},
   networkId: network, role: "rpc", providerId: "infura-sepolia", trustGroup: "infura", url: "https://sepolia.infura.io/v3/", poolId: ids.wallet,
   credentialSlot: "default", priority: 5, minRequestIntervalMs: 0, disableKeepAlives: false, isActive: true,
 }

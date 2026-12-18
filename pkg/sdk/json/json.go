@@ -1,5 +1,5 @@
 // Package json is the platform's JSON codec: deterministic marshalling,
-// strict decoding and the legacy wire forms.
+// canonical forms for hashing, strict decoding and the legacy wire forms.
 package json
 
 import (
@@ -14,11 +14,10 @@ type (
 	RawMessage = core.RawMessage
 )
 
-// CanonicalizeLegacyV1 reproduces the encoding/json v1 canonical
-// representation used by schema-version-1 unsigned transaction fingerprints.
-// It intentionally accepts duplicate names and invalid UTF-8 exactly as v1
-// did. Do not use it to define a new protocol.
-func CanonicalizeLegacyV1(in []byte) ([]byte, error) { return core.CanonicalizeLegacyV1(in) }
+// Canonicalize returns the canonical form of one JSON value for hashing and
+// signing (RFC 8785, integer literals kept as written). Duplicate object
+// names, invalid UTF-8 and trailing data are rejected.
+func Canonicalize(in []byte) ([]byte, error) { return core.Canonicalize(in) }
 
 // Marshal serializes v using project defaults.
 func Marshal(v any) ([]byte, error) { return core.Marshal(v) }

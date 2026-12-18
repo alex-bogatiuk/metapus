@@ -96,6 +96,11 @@ func referenceSpec(owner reflect.Type, path string, kind filter.ValueKind) filte
 }
 
 func PartFilterFields[T any](part string, fields map[string]filter.FieldSpec) map[string]filter.FieldSpec {
+	return OwnedFilterFields(reflect.TypeFor[T](), part+".", fields)
+}
+
+// OwnedFilterFields binds fields stored outside the header to their owner’s reference declarations.
+func OwnedFilterFields(owner reflect.Type, prefix string, fields map[string]filter.FieldSpec) map[string]filter.FieldSpec {
 	out := maps.Clone(fields)
 	for col, spec := range fields {
 		if spec.IsReferencePair() {
@@ -104,7 +109,7 @@ func PartFilterFields[T any](part string, fields map[string]filter.FieldSpec) ma
 				col = strings.TrimSuffix(col, "_type")
 			}
 
-			out[outKey] = referenceSpec(reflect.TypeFor[T](), part+"."+col, spec.Kind)
+			out[outKey] = referenceSpec(owner, prefix+col, spec.Kind)
 		}
 	}
 	return out

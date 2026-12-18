@@ -24,6 +24,41 @@ type HierarchyLocker interface {
 	LockHierarchy(context.Context) error
 }
 
+// ValidateHierarchyShape checks what a catalog's hierarchy mode allows an
+// item to hold: a flat catalog has neither parents nor groups, and an
+// items_only catalog has no groups.
+func ValidateHierarchyShape(meta entity.CatalogMeta, item ParentAccessor) error {
+	if !meta.Hierarchical {
+		if parent := item.GetParentID(); parent != nil && !id.IsNil(*parent) {
+			return apperror.NewValidation("flat catalog does not support hierarchy").
+				WithDetail("field", "parentId")
+		}
+	}
+	if item.GetIsFolder() && meta.HierarchyType != entity.HierarchyGroupsAndItems {
+		return apperror.NewValidation("catalog has no groups").
+			WithDetail("field", "isFolder")
+	}
+	return nil
+}
+
+// ValidateFolderFixed keeps a stored item a group or an item for good in a
+// groups_and_items catalog: groups and items are created as such, as in 1C.
+func ValidateFolderFixed(meta entity.CatalogMeta, stored, next ParentAccessor) error {
+	if meta.HierarchyType == entity.HierarchyGroupsAndItems && stored.GetIsFolder() != next.GetIsFolder() {
+		return apperror.NewValidation("a group stays a group and an item stays an item").
+			WithDetail("field", "isFolder")
+	}
+	return nil
+}
+
+// ParentNotFound is the answer for a parent that is missing or hidden from
+// the user: the two cannot be told apart.
+func ParentNotFound(parentID id.ID) error {
+	return apperror.NewValidation("parent not found").
+		WithDetail("field", "parentId").
+		WithDetail("parentId", parentID.String())
+}
+
 // HierarchyValidator validates hierarchy constraints for catalog entities.
 // Checks: cycle detection, depth limits, parent-must-be-folder.
 type HierarchyValidator struct {
@@ -44,12 +79,10 @@ func (v *HierarchyValidator) ValidateHierarchy(
 	accessor ParentAccessor,
 	getByID func(ctx context.Context, id id.ID) (ParentAccessor, error),
 ) error {
+	if err := ValidateHierarchyShape(v.meta, accessor); err != nil {
+		return err
+	}
 	if !v.meta.Hierarchical {
-		// For flat catalogs, parent should be nil
-		if accessor.GetParentID() != nil && !id.IsNil(*accessor.GetParentID()) {
-			return apperror.NewValidation("flat catalog does not support hierarchy").
-				WithDetail("field", "parentId")
-		}
 		return nil
 	}
 
@@ -63,9 +96,7 @@ func (v *HierarchyValidator) ValidateHierarchy(
 	parent, err := getByID(ctx, *parentID)
 	if err != nil {
 		if apperror.IsNotFound(err) {
-			return apperror.NewValidation("parent not found").
-				WithDetail("field", "parentId").
-				WithDetail("parentId", parentID.String())
+			return ParentNotFound(*parentID)
 		}
 		return fmt.Errorf("get parent: %w", err)
 	}

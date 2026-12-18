@@ -1,5 +1,6 @@
 "use client"
 
+import { useFieldMetadataRevision } from "@/stores/useOptionsStore"
 import { hasDocumentCapability } from "@/lib/document-capabilities"
 import type { JsonObject } from "@/lib/json-value"
 
@@ -153,11 +154,13 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
     // Resolve UIRegistry entry (contains column overlays, entityKey, etc.)
     const regEntry = entityRegistry.getByRoute(routePrefix)
     const entityKey = regEntry?.entityKey ?? routePrefix
+    const metadataRevision = useFieldMetadataRevision()
     const owner = useMetadataStore((state) => state.byKey[entityKey]?.owner ?? state.byRoute[routePrefix]?.owner)
 
     const [metadata, setMetadata] = useState<{
         entityName: string
         fields: MetadataField[]
+        disabledFields?: string[]
         failed: boolean
     } | null>(null)
 
@@ -169,6 +172,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
                 setMetadata({
                     entityName,
                     fields: meta.fields ?? [],
+                    disabledFields: meta.disabledFields,
                     failed: false,
                 })
             })
@@ -178,14 +182,15 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
                 }
             })
         return () => { cancelled = true }
-    }, [entityName])
+    }, [entityName, metadataRevision])
 
     const cached = readCachedMetaEntity(entityName)
     const effectiveMetadata = (metadata?.entityName === entityName)
         ? metadata
-        : (cached ? { entityName, fields: cached.fields ?? [], failed: false } : null)
+        : (cached ? { entityName, fields: cached.fields ?? [], disabledFields: cached.disabledFields, failed: false } : null)
 
     const metaFields = effectiveMetadata?.fields ?? null
+    const disabledFields = effectiveMetadata?.disabledFields
     const metaFailed = effectiveMetadata?.failed ?? false
 
     const rawColumns = useMemo<AutoListColumn[]>(() => {
@@ -193,6 +198,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
             return mergeListColumns({
                 pairAnyUnit: entityType === "document",
                 fields: metaFields,
+                disabledFields,
                 overlay: [...(regEntry?.listColumns ?? []), ...(additionalColumns ?? [])],
                 entityName,
             })
@@ -207,7 +213,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
             ]
         }
         return []
-    }, [metaFields, metaFailed, regEntry, entityName, entityType, additionalColumns])
+    }, [metaFields, disabledFields, metaFailed, regEntry, entityName, entityType, additionalColumns])
 
     const defaultVisibleKeys = useMemo(
         () => resolveDefaultVisibleKeys(regEntry?.defaultVisibleKeys, rawColumns, entityType),

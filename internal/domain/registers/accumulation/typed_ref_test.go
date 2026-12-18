@@ -17,7 +17,10 @@ func TestTypedRefDimension(t *testing.T) {
 	require.NotEqual(t, lock("A"), lock("B"))
 }
 
-type typedRecorder struct{ entity.Document }
+type typedRecorder struct {
+	entity.Document
+	OtherID *id.ID `db:"other_id" meta:"ref:other"`
+}
 
 func (*typedRecorder) GetDocumentType() string { return "owner" }
 
@@ -38,12 +41,17 @@ func (s *typedStore) SelectMovements(_ context.Context, _ *Schema, _ id.ID, dst 
 func TestTypedRefRecorderRule(t *testing.T) {
 	for _, kind := range []Kind{Balances, Turnovers} {
 		t.Run(string(kind), func(t *testing.T) {
-			doc := &typedRecorder{entity.NewDocument()}
+			otherID := id.New()
+			doc := &typedRecorder{Document: entity.NewDocument(), OtherID: &otherID}
 			reg := New[typedEntry](Definition{Key: "pairs", Table: "reg_pairs", Label: "Pairs", Kind: kind})
+			reg.Schema().SetRefNames(map[string]string{"owner": "owner", "other": "other"})
 			store := &typedStore{target: entity.NewTypedRef("owner", doc.ID)}
 			reg.Bind(store)
 			require.NoError(t, reg.CheckRecorder(t.Context(), doc))
+			store.target = entity.NewTypedRef("other", otherID)
+			require.NoError(t, reg.CheckRecorder(t.Context(), doc))
 			store.target.Type = "other"
+			store.target.ID = doc.ID
 			require.ErrorContains(t, reg.CheckRecorder(t.Context(), doc), "pairs.target")
 			store.target = entity.NewTypedRef("owner", id.New())
 			require.ErrorContains(t, reg.CheckRecorder(t.Context(), doc), "pairs.target")

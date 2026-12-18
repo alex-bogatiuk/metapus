@@ -2,6 +2,39 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 9.0.0 — 2026-12-18
+
+- Остался один сервис документа. Прежний `domain.BaseDocumentService[T, L]` с одной типизированной частью удалён. `BaseHeaderDocumentService[T]` переименован в `BaseDocumentService[T]`, его конфигурация — в `BaseDocumentServiceConfig[T]`, конструктор — в `NewBaseDocumentService`. Табличные части загружаются и сохраняются вместе с шапкой через `Parts` (`domain.DocumentParts`).
+- Удалено разрешение валюты документа. Его не реализовал ни один документ: `entity.CurrencyAware`, `ICurrencyAware`, `CurrencyAwareDoc`, `CurrencyResolveStrategy`, `documents.CurrencyResolver` и хуки инвалидации кэша у организации и договора. Валюту учёта нового документа даёт `catalog_repo.AccountingCurrency` (8.2.0).
+- `json.CanonicalizeLegacyV1` удалён. `json.Canonicalize` даёт каноническую форму RFC 8785 с сохранением литералов целых и отклоняет дубликаты имён, битый UTF-8 и хвост после значения. Им считается fingerprint неподписанной транзакции (schema 1), синхронно с плагинами подписи.
+- `entity.Definition.Validate` проверяет иерархию справочника и отклоняет:
+  - иерархию у документа;
+  - неизвестный `HierarchyType`;
+  - отрицательный `MaxDepth`;
+  - `FolderAsParentOnly` у `items_only`;
+  - настройки иерархии при `Hierarchical: false`.
+- `catalog_repo.BaseCatalogRepo` держит политику иерархии ([METADATA.md](../METADATA.md#стандартные-реквизиты-справочников)): плоский справочник не пишет `parentId`/`isFolder`, «группа» не меняется после создания, новый родитель не помечен на удаление.
+- `v1.CatalogRouteHandler` требует метод `Hierarchical() bool`; его реализуют `handlers.CatalogHandler` и `domain.CatalogService`. `v1.RegisterCatalogRoutes` монтирует `GET /tree`, а контракты выпускают `<Name>TreeResponse` только у иерархического справочника.
+- Регистрация справочника отклоняет DTO создания, изменения или чтения, где объявлены поля иерархии, которых у справочника нет: `parentId` у плоского и `isFolder` без групп.
+- «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 9.0.0.
+
+## 8.2.0 — 2026-12-17
+
+- [Срез 033](../systems/posting-engine.md#суммы-в-валюте-учёта-срез-033) добавляет `register:"resource,currency=accounting"` и встраиваемую `registers/accounting.Unit` для регистров накопления и сведений.
+- `postgres/catalog_repo.AccountingCurrency(ctx)` возвращает базовую валюту тенанта для нового документа. `registers/accounting.Convert` пересчитывает `types.MinorUnits` по прямой котировке с проверкой валют, точности и переполнения.
+- Переход прикладных регистров и документов выделен в [задачи конфигураций](../automotive/accounting-amount-followups.md).
+
+## 8.1.0 — 2026-12-17
+
+- [Срез 032](../systems/configuration-layers.md#опции-полей-и-измерений-срез-032) добавляет тег `meta:"option:ключ"` для реквизитов, колонок табличных частей и измерений регистров. Привязка использует существующие объявления `registry.DeclareOption`.
+- В метаданных справочников и документов появилось необязательное поле `disabledFields`. Применение механизма в [конфигурациях](../automotive/field-option-followups.md) вынесено в отдельные задачи.
+
+## 8.0.0 — 2026-12-17
+
+- Удалены `BasisType` и `BasisID` из `entity.Document`. Цель `registry.Basis` объявляет [поле Basis](../howto/new-document.md#ввод-на-основании) типа `entity.TypedRef`. Автоматические HTTP-контракты используют `basis` и `basisDisplay`.
+- [Составные ссылки](../systems/extension-api.md#составные-ссылки) доступны в измерениях и ресурсах регистра сведений и в полях `Extend`, `ExtendPart`, `AddPart`.
+- «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 8.0.0. [Отдельные задачи конфигураций](../automotive/typed-ref-followups.md) описывают дальнейший переход прикладных связей.
+
 ## 7.0.0 — 2026-12-16
 
 - Несовместимое изменение в `accumulation.New`. Каждое измерение и ресурс движения требует явного имени в теге `json`. Отсутствие имени, `-`, повтор или совпадение с JSON-именем поля `MovementBase` вызывает панику при объявлении регистра. Имя `recorder` зарезервировано для JSON и колонки.

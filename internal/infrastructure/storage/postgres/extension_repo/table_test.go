@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
@@ -18,7 +19,7 @@ func TestWriteErrorForeignKeyViolation(t *testing.T) {
 	type fields struct {
 		BrandID *id.ID `db:"brand_id" json:"brandId,omitempty"`
 	}
-	table := NewTable("item", "cat_items__shop", reflect.TypeFor[fields](), nil)
+	table := NewTable("item", "cat_items__shop", reflect.TypeFor[fields](), nil, reflect.TypeFor[fields]())
 	tests := []struct {
 		name string
 		give error
@@ -47,6 +48,27 @@ func TestWriteErrorForeignKeyViolation(t *testing.T) {
 			require.True(t, ok)
 			require.Equal(t, "INVALID_REFERENCE", appErr.Code)
 			require.Equal(t, tt.want, appErr.Details)
+		})
+	}
+}
+
+func TestNewTableRejectsTypedRefSearch(t *testing.T) {
+	t.Parallel()
+	type fields struct {
+		Code string          `db:"code" json:"code"`
+		Link entity.TypedRef `db:"link" json:"link" meta:"refs:item"`
+	}
+
+	require.NotPanics(t, func() {
+		NewTable("item", "cat_items__shop", reflect.TypeFor[fields](), &Search{Column: "code"}, reflect.TypeFor[fields]())
+	})
+
+	for _, column := range []string{"link", "link_type", "link_id", "missing"} {
+		t.Run(column, func(t *testing.T) {
+			t.Parallel()
+			require.Panics(t, func() {
+				NewTable("item", "cat_items__shop", reflect.TypeFor[fields](), &Search{Column: column}, reflect.TypeFor[fields]())
+			})
 		})
 	}
 }

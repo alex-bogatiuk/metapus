@@ -64,12 +64,11 @@ func TestPostAndSaveTakesTheNumberAfterTheMovements(t *testing.T) {
 		repo := &orderRepository{lifecycleRepository: lifecycleRepository{doc: doc}, order: &order}
 		engine := posting.NewEngine(nil, orderRecorder{order: &order})
 		manager := &outboxTestTx{}
-		var svc DocumentService[*lifecycleDocument]
+		cfg := BaseDocumentServiceConfig[*lifecycleDocument]{Repo: repo, TxManager: manager, Numerator: numbers, PostingEngine: engine, Definition: &lifecycleDefinition}
 		if lines {
-			svc = NewBaseDocumentService(BaseDocumentServiceConfig[*lifecycleDocument, int]{Repo: repo, TxManager: manager, Numerator: numbers, PostingEngine: engine, Definition: &lifecycleDefinition})
-		} else {
-			svc = NewBaseHeaderDocumentService(BaseHeaderDocumentServiceConfig[*lifecycleDocument]{Repo: repo, TxManager: manager, Numerator: numbers, PostingEngine: engine, Definition: &lifecycleDefinition})
+			cfg.Parts = repo
 		}
+		svc := NewBaseDocumentService(cfg)
 
 		require.NoError(t, svc.PostAndSave(tenant.WithTxManager(context.Background(), manager), doc))
 		require.Equal(t, []string{"movements", "number", "insert L-2026-00001"}, order)

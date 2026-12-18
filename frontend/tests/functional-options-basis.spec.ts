@@ -14,7 +14,7 @@ const order: CustomerOrderResponse = {
 const draft: GoodsIssueResponse = {
   id: ids.token, number: "", date, posted: false, postedVersion: 0, deletionMark: false, version: 0,
   customerId: order.customerId, warehouseId: order.warehouseId, currencyId: order.currencyId,
-  basisType: "customer_order", basisId: order.id, customerOrderId: order.id,
+  basis: { refType: "CustomerOrder", refId: order.id }, customerOrderId: order.id,
   goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.outflow, quantity: 7.25, reserve: 0, price: minorUnitsSchema.parse("1100"), amount: minorUnitsSchema.parse("7975") }],
 }
 const saved = { ...draft, id: ids.outflow, number: "РН-020", version: 1 }
@@ -39,7 +39,7 @@ const orderMeta: EntityMetadataResponse = {
 const issueMeta: EntityMetadataResponse = {
   key: "goods_issue", name: "GoodsIssue", type: "document", routePrefix: "goods-issue", option: shipping.key,
   presentation: { singular: "Расходная накладная", plural: "Расходные накладные" }, capabilities,
-  fields: [{ name: "number", type: "string" }, { name: "date", type: "datetime" }],
+  fields: [{ name: "number", type: "string" }, { name: "date", type: "datetime" }, { name: "basis", type: "typed_ref", allowedRefTypes: ["CustomerOrder"] }],
   tableParts: [{ name: "goods", label: "Товары", columns: [
     { name: "itemId", type: "reference", referenceType: "item", label: "Номенклатура", required: true },
     { name: "quantity", type: "number", valueScale: 10000, label: "Количество" },
@@ -85,7 +85,7 @@ test("trade fills and saves a goods issue based on an order with a disabled opti
   await page.getByRole("button", { name: "Записать", exact: true }).click()
   const payload: CreateGoodsIssueRequest = (await created).request().postDataJSON()
   expect(payload).toMatchObject({
-    basisType: "customer_order", basisId: order.id, customerOrderId: order.id,
+    basis: { refType: "CustomerOrder", refId: order.id }, customerOrderId: order.id,
     goods: [{ itemId: ids.outflow, quantity: 7.25 }],
   })
   await expect(page).toHaveURL(`/documents/goods-issues/${saved.id}`)

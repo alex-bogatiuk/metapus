@@ -5,9 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
-
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -77,6 +76,7 @@ type referenceSource struct {
 	// header and ownerColumn join a part or extension to the owner's table.
 	header      string
 	ownerColumn string
+	lineTable   string
 }
 
 // schemaColumns records which tables carry the columns deletion relies on.
@@ -130,17 +130,14 @@ func (r *MarkedObjectsRepo) referenceSources(ctx context.Context, target metadat
 	covered := make(map[[2]string]bool)
 	for _, register := range r.information {
 		for _, field := range slices.Concat(register.Dimensions, register.Resources) {
-			if field.Type != information.FieldRef {
+			column, typed := registerReferenceColumn(r.registry, field, target)
+			if column == "" {
 				continue
 			}
-			ref, ok := referenceMetadata(r.registry, field.Ref)
-			if !ok || deriveTableName(ref) != deriveTableName(target) {
-				continue
-			}
-			key := [2]string{register.Table, field.Column}
+			key := [2]string{register.Table, column}
 			if !covered[key] {
 				covered[key] = true
-				sources = append(sources, referenceSource{table: register.Table, column: field.Column,
+				sources = append(sources, referenceSource{table: register.Table, column: column, typedRef: typed,
 					field: field.Column, registerKey: register.Key, registerLabel: register.Label})
 			}
 		}
@@ -154,6 +151,7 @@ func (r *MarkedObjectsRepo) referenceSources(ctx context.Context, target metadat
 		}
 		if spec.isTablePart {
 			source.header, source.ownerColumn = deriveTableName(owner), "document_id"
+			source.lineTable = spec.lineTable
 		}
 		if spec.isExtension {
 			source.header, source.ownerColumn = deriveTableName(owner), "id"
@@ -304,6 +302,9 @@ func ownerTable(source referenceSource) string {
 // incomingQuery builds the reference query for one source column.
 func incomingQuery(cols schemaColumns, source referenceSource, targetName string, ids []id.ID) (string, []any) {
 	table := pgx.Identifier{source.table}.Sanitize()
+	if source.lineTable != "" {
+		table = fmt.Sprintf("(SELECT ext.*,part.document_id FROM %s ext JOIN %s part USING(line_id))", table, pgx.Identifier{source.lineTable}.Sanitize())
+	}
 	column := pgx.Identifier{source.column}.Sanitize()
 	args := []any{ids}
 	typeFilter := ""

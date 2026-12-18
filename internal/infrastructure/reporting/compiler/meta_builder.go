@@ -2,8 +2,10 @@ package compiler
 
 import (
 	"context"
-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"slices"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 
 	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
@@ -174,6 +176,10 @@ func (c *Compiler) DatasetMeta(key string) reportcontract.ReportMeta {
 // profile hides are left out, so the default report asks for none of them.
 // A request naming a hidden field is still refused when it runs.
 func (c *Compiler) ReadableMeta(ctx context.Context, key string) (reportcontract.ReportMeta, error) {
+	ctx, err := c.fieldOptions.Bind(ctx)
+	if err != nil {
+		return reportcontract.ReportMeta{}, err
+	}
 	ds, ok := c.datasets[key]
 	if !ok {
 		return reportcontract.ReportMeta{}, apperror.NewNotFound("report", key)
@@ -191,7 +197,7 @@ func (c *Compiler) ReadableMeta(ctx context.Context, key string) (reportcontract
 			return reportcontract.ReportMeta{}, err
 		}
 	}
-	meta := DatasetToMeta(c.readableDataset(ctx, ds), c.registry)
+	meta := DatasetToMeta(c.readableDataset(ctx, ds), c.registry.VisibleFields(options.HiddenFields(ctx)))
 	// A reference whose presentation the reader may not see is shown by its ID.
 	for i, column := range meta.Columns {
 		if column.RefIdKey == "" || column.Key == column.RefIdKey {

@@ -5,6 +5,7 @@ package catalog_repo_test
 import (
 	"context"
 	"fmt"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func TestNullableKeysetEveryDirectionAndExactBoundary(t *testing.T) {
 		_, err := tenant.Pool.Exec(ctx, `INSERT INTO keyset_cases(id,name,score,stamp,ref) VALUES($1,$2,$3,$4,$5)`, id.New(), name, score, stamp, reference)
 		require.NoError(t, err)
 	}
-	repo := catalog_repo.NewBaseCatalogRepo("keyset_cases", []string{"id", "name", "score", "stamp", "ref", "deletion_mark"}, func() *nullableCursorRow { return &nullableCursorRow{} }, false)
+	repo := catalog_repo.NewBaseCatalogRepo("keyset_cases", []string{"id", "name", "score", "stamp", "ref", "deletion_mark"}, func() *nullableCursorRow { return &nullableCursorRow{} }, entity.CatalogMeta{})
 	ids := func(items []*nullableCursorRow) []id.ID {
 		result := make([]id.ID, len(items))
 		for i, row := range items {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
@@ -122,4 +123,38 @@ func TestIndexNeedsAReferenceOrTextAndNotTheKeyHead(t *testing.T) {
 	schema, err := information.NewSchema(def, reflect.TypeFor[periodic]())
 	require.NoError(t, err)
 	require.Equal(t, []string{"supplier_id"}, schema.IndexedColumns())
+}
+
+func TestTypedRefSchemaAndFilters(t *testing.T) {
+	type row struct {
+		information.RecordBase
+		Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:item|order"`
+		Label  string          `db:"label" register:"resource,index"`
+	}
+	def := information.Definition{Key: "links", Label: "Ссылки", Table: "reg_links", Periodicity: information.NonPeriodic, Mode: information.Independent}
+	reg := information.New[row](def)
+	schema := reg.Schema()
+	require.Equal(t, []string{"target_type", "target_id"}, schema.KeyColumns())
+	require.False(t, schema.Filterable("target_id"))
+	target := entity.NewTypedRef("item", id.New())
+	require.Equal(t, []any{target.Type, target.ID}, schema.KeyValues(&row{Target: target}))
+	for _, filter := range []information.Filter{
+		{"target": target.ID},
+		{"target": []entity.TypedRef{target, {Type: "other", ID: target.ID}}},
+		{"target_type": []string{"item", "other"}},
+		{"label": target},
+	} {
+		_, err := reg.SliceLast(t.Context(), time.Now(), filter)
+		require.ErrorContains(t, err, "ссыл")
+	}
+	type conflict struct {
+		information.RecordBase
+		Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:item"`
+		Kind   string          `db:"target_type" register:"resource"`
+	}
+	_, err := information.NewSchema(def, reflect.TypeFor[conflict]())
+	require.ErrorContains(t, err, "column target_type of field Kind is taken")
+	def.Import = true
+	_, err = information.NewSchema(def, reflect.TypeFor[row]())
+	require.ErrorContains(t, err, "file import does not support TypedRef")
 }

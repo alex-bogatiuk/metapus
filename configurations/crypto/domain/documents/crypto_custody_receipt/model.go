@@ -3,6 +3,7 @@ package crypto_custody_receipt
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_balance"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_receipt_suspense"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/cryptoposting"
@@ -41,6 +42,7 @@ func (r Reason) Valid() bool {
 // independently of invoice attribution, merchant credit or risk classification.
 type CryptoCustodyReceipt struct {
 	entity.Document
+	documents.Origin
 	NetworkID         id.ID           `db:"network_id" json:"networkId" meta:"label:Сеть,ref:blockchain_network"`
 	WalletID          id.ID           `db:"wallet_id" json:"walletId" meta:"label:Кошелёк,ref:wallet"`
 	TokenID           id.ID           `db:"token_id" json:"tokenId" meta:"label:Токен,ref:token"`

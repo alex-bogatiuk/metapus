@@ -1,8 +1,6 @@
 package platformcontent
 
 import (
-	"context"
-
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/contract"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/counterparty"
@@ -87,15 +85,7 @@ func organizationRegistration() v1.CatalogRegistration {
 		Singular: "Организация", Plural: "Организации", NewLabel: "Новая организация", Genitive: "организации",
 	}).
 		Service(func(deps v1.CatalogDeps) *domain.CatalogService[*organization.Organization] {
-			service := organization.NewService(catalog_repo.NewOrganizationRepo(), deps.Numerator)
-			// Invalidate CurrencyResolver cache when org's base currency changes
-			if inv := deps.CurrencyCacheInvalidator; inv != nil {
-				service.Hooks().OnAfterUpdate(func(_ context.Context, org *organization.Organization) error {
-					inv.InvalidateOrgCurrency(org.ID)
-					return nil
-				})
-			}
-			return service.CatalogService
+			return organization.NewService(catalog_repo.NewOrganizationRepo(), deps.Numerator).CatalogService
 		})
 }
 
@@ -104,14 +94,6 @@ func contractRegistration() v1.CatalogRegistration {
 		Singular: "Договор", Plural: "Договоры", NewLabel: "Новый договор", Genitive: "договора",
 	}).
 		Service(func(deps v1.CatalogDeps) *domain.CatalogService[*contract.Contract] {
-			service := contract.NewService(catalog_repo.NewContractRepo(), deps.Numerator)
-			// Invalidate CurrencyResolver cache when contract's currency changes
-			if inv := deps.CurrencyCacheInvalidator; inv != nil {
-				service.Hooks().OnAfterUpdate(func(_ context.Context, c *contract.Contract) error {
-					inv.InvalidateContractCurrency(c.ID)
-					return nil
-				})
-			}
-			return service.CatalogService
+			return contract.NewService(catalog_repo.NewContractRepo(), deps.Numerator).CatalogService
 		})
 }

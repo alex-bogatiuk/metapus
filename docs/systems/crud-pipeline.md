@@ -70,11 +70,9 @@
 
 ## 5. Единый lifecycle документов
 
-`BaseHeaderDocumentService[T]` и `BaseDocumentService[T,L]` выполняют `Before*` и обязательные `Transaction*` в одной транзакции/savepoint с записью. Нумерация также входит в эту границу. `After*` получают снимок после успешного внешнего коммита; rollback отменяет callback. Ошибки `Transaction*` откатывают операцию. Внешние RPC внутри этих хуков запрещены: публикуйте durable outbox.
+`BaseDocumentService[T]` выполняет `Before*` и обязательные `Transaction*` в одной транзакции/savepoint с записью. Нумерация также входит в эту границу. `After*` получают снимок после успешного внешнего коммита; rollback отменяет callback. Ошибки `Transaction*` откатывают операцию. Внешние RPC внутри этих хуков запрещены: публикуйте durable outbox.
 
 Граница действует для Create, Update, Delete, PostAndSave, UpdateAndRepost и пометки удаления. Проведение/отмена проведения используют lifecycle Posting Engine; пометка имеет `TransactionSetDeletionMark`/`TransactionClearDeletionMark`.
-
-Валютное разрешение включается только при реализации `CurrencyAwareDoc`. Общий document contract не требует этого интерфейса.
 
 ## 6. Системные документы только для чтения
 

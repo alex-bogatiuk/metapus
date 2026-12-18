@@ -12,11 +12,11 @@ import (
 )
 
 type Service struct {
-	*domain.BaseHeaderDocumentService[*CryptoProviderBalanceOperation]
+	*domain.BaseDocumentService[*CryptoProviderBalanceOperation]
 }
 
 func NewService(repo Repository, engine *posting.Engine, num numerator.Generator, txm tx.Manager) *Service {
-	return &Service{BaseHeaderDocumentService: domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*CryptoProviderBalanceOperation]{
+	return &Service{BaseDocumentService: domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*CryptoProviderBalanceOperation]{
 		Repo: repo, PostingEngine: engine, Numerator: num, TxManager: txm,
 		Definition: &Definition,
 	})}

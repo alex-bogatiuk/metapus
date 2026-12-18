@@ -37,9 +37,9 @@ modules и имеют локальный facade в `internal/json`.
 | Закрытый HTTP request | Gin `jsoncodec` / `json.UnmarshalStrict` | v2 + reject unknown + ровно одно значение |
 | Dynamic `any` | `json.UnmarshalPreserveNumbers` / `Decoder.UseNumber` | number literals не становятся `float64` |
 | PostgreSQL JSON/JSONB | `postgres.ConfigurePool`, `postgres.OpenPool` | те же product v2 defaults |
-| Unsigned fingerprint schema v1 | `json.CanonicalizeLegacyV1` | байты `encoding/json` v1 для действующего контракта подписи |
+| Unsigned fingerprint schema v1 | `json.Canonicalize` | RFC 8785 с сохранением литералов целых; дубликаты имён и битый UTF-8 отклоняются |
 | iTRX HMAC body | `json.MarshalLegacyV1NoHTMLEscape` | байты `encoding/json` v1 с `SetEscapeHTML(false)` для действующего контракта с поставщиком |
-| Vault signing plugins | module-local `internal/json` | полный `DefaultOptionsV1()` |
+| Vault signing plugins | module-local `internal/json` | `DefaultOptionsV1()`; fingerprint — тот же `Canonicalize`, что в Metapus |
 
 `Unmarshal` намеренно не отклоняет unknown fields вне HTTP: JSONB и ответы
 внешних провайдеров должны допускать additive schema evolution. Закрытый
@@ -49,9 +49,11 @@ request DTO, напротив, fail-fast отклоняет опечатки и 
 
 `Deterministic(true)` сам по себе не является межверсионным wire-стандартом:
 Go гарантирует стабильность для одного и того же binary, но не для разных
-build/toolchain. Поэтому generic `Canonical` в проекте отсутствует.
+build/toolchain. Для хешей и подписей используйте `json.Canonicalize`:
+RFC 8785 над уже сериализованным значением, литералы целых сохраняются,
+дубликаты имён, битый UTF-8 и хвост после значения отклоняются.
 
-Существующие fingerprint/HMAC bytes заморожены golden-тестами и названы
+Fingerprint и HMAC bytes заморожены golden-тестами; HMAC поставщика назван
 `LegacyV1`. Новый подписываемый формат обязан:
 
 1. получить новый `schema_version`;
@@ -59,7 +61,10 @@ build/toolchain. Поэтому generic `Canonical` в проекте отсут
 3. передавать финансовые целые значения строками, если они могут превышать
    безопасный IEEE-754 диапазон;
 4. иметь golden vectors, проверяемые всеми производителями и потребителями;
-5. не менять алгоритм существующей версии in-place.
+5. не менять алгоритм существующей версии in-place. До первого production-релиза
+   алгоритм версии можно заменить сразу, синхронно у всех производителей и
+   потребителей и с новыми golden vectors (так fingerprint schema 1 перешёл с
+   v1-канонизации на `Canonicalize`).
 
 ## 4. PostgreSQL pools
 

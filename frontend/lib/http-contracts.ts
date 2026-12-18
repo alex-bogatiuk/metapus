@@ -180,12 +180,18 @@ export function validateHTTPBody(contract: HTTPRouteContract, body: RequestInit[
   }
 }
 
-export function projectFormRequest(method: string, path: string, draft: JsonObject): JsonObject {
+export function projectFormRequest(method: string, path: string, draft: JsonObject, disabledFields: readonly string[] = []): JsonObject {
   const contract = findHTTPContract("api", method, path)
   if (!contract?.request || !contract.requestFields) throw new Error(`No form request contract for ${method} ${path}`)
+  // A draft can outlive a change of functional options in another tab.
+  const disabled = new Set(disabledFields)
   const payload = Object.fromEntries(contract.requestFields
-    .filter(name => Object.prototype.hasOwnProperty.call(draft, name))
-    .map(name => [name, projectRows(contract.requestParts?.[name], draft[name], contract.nullablePartFields?.[name])]))
+    .filter(name => !disabled.has(name) && Object.prototype.hasOwnProperty.call(draft, name))
+    .map(name => {
+      const fields = contract.requestParts?.[name]
+      const visible = disabled.size ? fields?.filter(column => !disabled.has(`${name}.${column}`)) : fields
+      return [name, projectRows(visible, draft[name], contract.nullablePartFields?.[name])]
+    }))
   contract.request.parse(payload)
   return payload
 }

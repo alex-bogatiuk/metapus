@@ -21,7 +21,7 @@ type Tables struct {
 // columns are columns; a column the entity or another extension already
 // has is a declaration error.
 func (s *Tables) Add(parent string, columns map[string]filterPkg.FieldSpec, table *Table) {
-	for _, name := range table.Columns() {
+	for name := range table.filter {
 		if _, taken := columns[name]; taken || name == "id" {
 			panic(fmt.Sprintf("extension %s: column %q is already a column of %s", table.table, name, parent))
 		}

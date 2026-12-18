@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_balance"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_provider_balance"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/cryptoposting"
@@ -30,6 +31,7 @@ const (
 
 type CryptoProviderBalanceOperation struct {
 	entity.Document
+	documents.Origin
 	ProviderAccountID     id.ID             `db:"provider_account_id" json:"providerAccountId" meta:"label:Аккаунт провайдера,ref:crypto_provider_account"`
 	TokenID               id.ID             `db:"token_id" json:"tokenId" meta:"label:Токен,ref:token"`
 	ProviderObservationID *id.ID            `db:"provider_observation_id" json:"providerObservationId,omitempty" meta:"label:Наблюдение баланса"`

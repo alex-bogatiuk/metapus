@@ -49,11 +49,9 @@ ID выделяется в Go до INSERT и проведения. `Validate(ctx
 
 ## 4. Repository и service
 
-Используйте `domain.BaseHeaderDocumentService` и соответствующий repository. Табличные части, сколько бы их ни было, он загружает и сохраняет вместе с шапкой через `Parts` (`document_repo.NewPartStore`, его подключает декларативная регистрация). `BaseDocumentService[T,L]` с одной типизированной частью и своими `GetLines`/`SaveLines` остаётся у существующего `crypto_sweep`. Не добавляйте пустые строки только ради generic-типа.
+Используйте `domain.BaseDocumentService` и соответствующий repository. Табличные части, сколько бы их ни было, он загружает и сохраняет вместе с шапкой через `Parts` (`document_repo.NewPartStore`, его подключает декларативная регистрация; ручной repository может реализовать `domain.DocumentParts` сам, как `crypto_sweep`).
 
-В `Build(deps v1.DocumentDeps)` создайте repository, service и handler; подключите policy engine, audit и outbox decorators по выбранному аналогу. Оба базовых document service используют единый lifecycle: `BeforeCreate/Update/Delete`, разрешение валюты и выдача номера выполняются в транзакции/savepoint; `TransactionCreate/Update/Delete` — после записи и до внешнего коммита; `AfterCreate/Update/Delete` — после успешного внешнего коммита. Ошибка обязательного хука откатывает и запись, и изменения `Before*`, даже если внешний command обработал ошибку. Для пометки удаления доступны `TransactionSetDeletionMark` и `TransactionClearDeletionMark`. `PostAndSave` и `UpdateAndRepost` завершают соответствующие create/update hooks в транзакции проведения.
-
-`CurrencyAwareDoc` — дополнительная возможность: реализуйте её только для документов с валютой. Crypto и не денежные документы не требуют пустых валютных методов. Доступный resolver не вызывается для документа без этого интерфейса.
+В `Build(deps v1.DocumentDeps)` создайте repository, service и handler; подключите policy engine, audit и outbox decorators по выбранному аналогу. Базовый document service задаёт lifecycle: `BeforeCreate/Update/Delete` и выдача номера выполняются в транзакции/savepoint; `TransactionCreate/Update/Delete` — после записи и до внешнего коммита; `AfterCreate/Update/Delete` — после успешного внешнего коммита. Ошибка обязательного хука откатывает и запись, и изменения `Before*`, даже если внешний command обработал ошибку. Для пометки удаления доступны `TransactionSetDeletionMark` и `TransactionClearDeletionMark`. `PostAndSave` и `UpdateAndRepost` завершают соответствующие create/update hooks в транзакции проведения.
 
 Бизнес-изменение, обязательный аудит и enqueue должны быть атомарны. RPC, подпись и доставка выполняются вне короткой DB-транзакции через durable workflow.
 
@@ -76,11 +74,19 @@ go run ./cmd/http-contracts -check
 
 ### Ввод на основании
 
+Добавьте поле в модель цели. В `refs` перечислите через `|` ключи всех разрешённых источников.
+
+```go
+Basis entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:customer_order"`
+```
+
+В миграции цели объявите `basis_type TEXT`, `basis_id UUID` и `CHECK ((basis_type IS NULL) = (basis_id IS NULL))`. Документам без основания эти колонки не нужны. При регистрации правила платформа проверяет, что поле допускает указанный источник.
+
 Документ, который заполняется из другого («Создать на основании»), объявляется правилом рядом с регистрацией: `reg.RegisterBasis(registry.Basis("Расходная накладная", goods_issue.FromCustomerOrder))`. Функция заполнения получает источник и пустой черновик цели: `func(ctx, source *S, target *T) error`. Она копирует, что нужно, может читать регистры (сколько заказ ещё ждёт), но ничего не пишет. Оба документа объявлены через `registry.Document` ([`basis.go`](../../internal/infrastructure/http/v1/basis.go)).
 
-- Маршрут черновика: `GET /document/<цель>/based-on/<ключ источника>/:id`. Право — `<цель>:create` и `<источник>:read`. Источник читается так же, как при `GET`: с политиками записей и полей пользователя. Черновик не сохраняется, у него уже заполнены основание (`basisType` — имя источника, `basisId`) и дата.
+- Маршрут черновика: `GET /document/<цель>/based-on/<ключ источника>/:id`. Право — `<цель>:create` и `<источник>:read`. Источник читается так же, как при `GET`: с политиками записей и полей пользователя. Черновик не сохраняется, у него уже заполнены основание (`basis` с полями `refType` и `refId`) и дата.
 - Контракт маршрута выводится в `HTTPContracts()` цели. Метаданные источника получают `createBasedOn`, и форма показывает пункты «Создать на основании: …». Новая форма с `?basisType=<ключ>&basisId=<id>` загружает черновик, а при сохранении основание уходит вместе с документом.
-- Объявленные документы принимают и возвращают `basisType` и `basisId`. По ним строится «Структура подчинённости».
+- В теле запроса и ответа `basis` содержит пару или `null`. При доступности источника ответ также содержит `basisDisplay`. По полю `basis` строится «Структура подчинённости».
 
 Для денежной команды определите обязательность `Idempotency-Key`, scope, fingerprint и replay; см. [жизненный цикл запроса](../guide/04-request-lifecycle.md).
 

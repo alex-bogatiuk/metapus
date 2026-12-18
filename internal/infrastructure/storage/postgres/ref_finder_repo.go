@@ -57,17 +57,18 @@ func (r *RefFinderRepo) RegisterReferences(ctx context.Context, req domain.FindR
 	querier := MustGetTxManager(ctx).GetQuerier(ctx)
 	for _, register := range r.information {
 		for _, field := range slices.Concat(register.Dimensions, register.Resources) {
-			if field.Type != information.FieldRef {
-				continue
-			}
-			ref, ok := referenceMetadata(r.registry, field.Ref)
-			if !ok || deriveTableName(ref) != table {
+			column, typed := registerReferenceColumn(r.registry, field, target)
+			if column == "" {
 				continue
 			}
 			var count int64
-			query := fmt.Sprintf("SELECT count(*) FROM %s WHERE %s = $1",
-				pgx.Identifier{register.Table}.Sanitize(), pgx.Identifier{field.Column}.Sanitize())
-			if err := querier.QueryRow(ctx, query, req.EntityID).Scan(&count); err != nil {
+			query := fmt.Sprintf("SELECT count(*) FROM %s WHERE %s = $1", pgx.Identifier{register.Table}.Sanitize(), pgx.Identifier{column}.Sanitize())
+			args := []any{req.EntityID}
+			if typed {
+				query += " AND " + pgx.Identifier{field.Column + "_type"}.Sanitize() + " = $2"
+				args = append(args, target.Name)
+			}
+			if err := querier.QueryRow(ctx, query, args...).Scan(&count); err != nil {
 				return nil, fmt.Errorf("count references in %s: %w", register.Table, err)
 			}
 			if count > 0 {
@@ -86,7 +87,8 @@ type refFieldSpec struct {
 	isTypedRef  bool   // true = TypedRef (<field>_type + <field>_id), false = FK (xxx_id)
 	dbColumn    string // DB column name for FK references (e.g. "counterparty_id")
 	isTablePart bool   // true when field lives in a lines table (PK = line_id, parent = document_id)
-	isExtension bool   // true when the table belongs to the owner and shares its id
+	lineTable   string
+	isExtension bool // true when the table belongs to the owner and shares its id
 	entityDef   metadata.EntityDef
 }
 
@@ -260,7 +262,7 @@ func (r *RefFinderRepo) CountReferencesBatch(ctx context.Context, targetEntityNa
 			} else {
 				countExpr = "COUNT(*)"
 			}
-			sql = fmt.Sprintf(`SELECT %s, %s FROM %s WHERE %s_type = $1 AND %s = ANY($2) GROUP BY %s`, groupCol, countExpr, spec.tableName, spec.dbColumn, groupCol, groupCol)
+			sql = fmt.Sprintf(`SELECT %s, %s FROM %s WHERE %s_type = $1 AND %s = ANY($2) GROUP BY %s`, groupCol, countExpr, spec.from(), spec.dbColumn, groupCol, groupCol)
 			b.Queue(sql, targetEntityName, targetIDs)
 		} else {
 			groupCol = spec.dbColumn
@@ -365,13 +367,21 @@ func (r *RefFinderRepo) fieldToSpec(
 		if !slices.Contains(field.AllowedRefTypes, targetEntityName) {
 			return nil
 		}
-		return &refFieldSpec{
+		spec := &refFieldSpec{
 			tableName:  tableName,
 			fieldName:  fieldPrefix + field.Name,
 			isTypedRef: true, dbColumn: field.DBColumn,
 			entityDef: entityDef,
 		}
-
+		if ext := field.Extension; ext != nil {
+			spec.tableName, spec.dbColumn = ext.Table, ext.Column
+			if fieldPrefix == "" {
+				spec.isExtension = true
+			} else {
+				spec.lineTable = tableName
+			}
+		}
+		return spec
 	case metadata.TypeReference:
 		// FK reference — check if the reference type matches target
 		if field.ReferenceType != "" && r.refTypeMatchesEntity(field.ReferenceType, targetEntityName) {
@@ -401,6 +411,14 @@ func (r *RefFinderRepo) refTypeMatchesEntity(refType, targetEntityName string) b
 	return strings.EqualFold(refType, targetEntityName)
 }
 
+// from projects the document owner for fields stored by line ID.
+func (spec refFieldSpec) from() string {
+	if spec.lineTable == "" {
+		return spec.tableName
+	}
+	return fmt.Sprintf("(SELECT ext.*, part.document_id FROM %s ext JOIN %s part USING(line_id)) refs", spec.tableName, spec.lineTable)
+}
+
 // buildFindQuery builds the SQL query for finding references to the target.
 func (r *RefFinderRepo) buildFindQuery(spec refFieldSpec, req domain.FindReferencesRequest) (string, []any) {
 	var sql string
@@ -415,13 +433,13 @@ func (r *RefFinderRepo) buildFindQuery(spec refFieldSpec, req domain.FindReferen
 	if spec.isTypedRef {
 		sql = fmt.Sprintf(
 			`SELECT DISTINCT %s FROM %s WHERE %s_type = $1 AND %s_id = $2 LIMIT 100`,
-			selectCol, spec.tableName, spec.dbColumn, spec.dbColumn,
+			selectCol, spec.from(), spec.dbColumn, spec.dbColumn,
 		)
 		args = []any{req.EntityName, req.EntityID}
 	} else {
 		sql = fmt.Sprintf(
 			`SELECT DISTINCT %s FROM %s WHERE %s = $1 LIMIT 100`,
-			selectCol, spec.tableName, spec.dbColumn,
+			selectCol, spec.from(), spec.dbColumn,
 		)
 		args = []any{req.EntityID}
 	}
@@ -443,13 +461,13 @@ func (r *RefFinderRepo) buildCountQuery(spec refFieldSpec, req domain.FindRefere
 	if spec.isTypedRef {
 		sql = fmt.Sprintf(
 			`SELECT %s FROM %s WHERE %s_type = $1 AND %s_id = $2`,
-			countExpr, spec.tableName, spec.dbColumn, spec.dbColumn,
+			countExpr, spec.from(), spec.dbColumn, spec.dbColumn,
 		)
 		args = []any{req.EntityName, req.EntityID}
 	} else {
 		sql = fmt.Sprintf(
 			`SELECT %s FROM %s WHERE %s = $1`,
-			countExpr, spec.tableName, spec.dbColumn,
+			countExpr, spec.from(), spec.dbColumn,
 		)
 		args = []any{req.EntityID}
 	}
@@ -480,4 +498,18 @@ func toSnakeCase(s string) string {
 		result.WriteRune(r | 0x20) // lowercase
 	}
 	return result.String()
+}
+
+func registerReferenceColumn(reg *metadata.Registry, f information.Field, target metadata.EntityDef) (string, bool) {
+	switch f.Type {
+	case information.FieldTypedRef:
+		if slices.Contains(f.AllowedRefTypes, target.Name) {
+			return f.Column + "_id", true
+		}
+	case information.FieldRef:
+		if ref, ok := referenceMetadata(reg, f.Ref); ok && deriveTableName(ref) == deriveTableName(target) {
+			return f.Column, false
+		}
+	}
+	return "", false
 }

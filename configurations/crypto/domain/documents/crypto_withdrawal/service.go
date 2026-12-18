@@ -8,9 +8,9 @@ import (
 )
 
 // Service provides business operations for crypto withdrawal documents.
-// Embeds BaseHeaderDocumentService — no line items (header-only).
+// Embeds BaseDocumentService — no line items (header-only).
 type Service struct {
-	*domain.BaseHeaderDocumentService[*CryptoWithdrawal]
+	*domain.BaseDocumentService[*CryptoWithdrawal]
 }
 
 // NewService creates a new crypto withdrawal service.
@@ -20,14 +20,14 @@ func NewService(
 	num numerator.Generator,
 	txManager tx.Manager,
 ) *Service {
-	base := domain.NewBaseHeaderDocumentService(domain.BaseHeaderDocumentServiceConfig[*CryptoWithdrawal]{
+	base := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*CryptoWithdrawal]{
 		Repo:          repo,
 		PostingEngine: postingEngine,
 		Numerator:     num,
 		TxManager:     txManager,
 		Definition:    &Definition,
 	})
-	return &Service{BaseHeaderDocumentService: base}
+	return &Service{BaseDocumentService: base}
 }
 
 // Hooks returns the hook registry.

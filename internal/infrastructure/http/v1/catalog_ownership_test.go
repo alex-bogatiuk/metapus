@@ -168,7 +168,7 @@ func TestSubordinateMetadata(t *testing.T) {
 	}
 
 	router, meta := gin.New(), metadata.NewRegistry()
-	registerCatalogRoutes(router.Group(""), RouterConfig{}, reg, meta, nil, nil)
+	registerCatalogRoutes(router.Group(""), RouterConfig{}, reg, meta, nil)
 	registerMetaRoutes(router.Group(""), meta)
 	get := func(path string) []byte {
 		rec := httptest.NewRecorder()

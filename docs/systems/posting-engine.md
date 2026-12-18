@@ -25,6 +25,41 @@
   - Без этого поля RLS регистр не ограничивает.
   - `New` проверяет, что колонка — ссылочное измерение, и паникует, если это не так.
 
+#### Суммы в валюте учёта (срез 033)
+
+Начиная с SDK 8.2.0 в движение регистра накопления или запись регистра сведений можно один раз встроить `accounting.Unit` из `pkg/sdk/registers/accounting`. Все денежные ресурсы с `currency=accounting` в одной строке используют общий `AccountingCurrencyID`.
+
+```go
+type Movement struct {
+    entity.MovementBase
+    accounting.Unit
+    CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
+    Amount     types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
+    Accounted  types.MinorUnits `db:"accounted" json:"accounted" meta:"label:Сумма учёта" register:"resource,currency=accounting"`
+}
+```
+
+**Подготовка документа.** В адаптере конфигурации `catalog_repo.AccountingCurrency(ctx)` из `pkg/sdk/postgres/catalog_repo` читает базовую валюту текущего тенанта. Если она не задана, метод возвращает ошибку. Конфигурация выбирает валюту учёта, источник и дату курса. Для повторяемости проведения сохраните в документе валюты и сумму оценки либо данные для её воспроизведения.
+
+**Пересчёт.** `accounting.Convert(amount, source, target, quote)` принимает минимальные единицы, две `exchange_rate.CurrencyRef` и прямую котировку `*exchange_rate.Quote`. Для одинаковых валют передайте `nil`. Для разных валют должны совпасть направление котировки и точность обеих валют. Умножение на курс и деление на кратность выполняются точно. Результат округляется один раз до минимальной единицы цели, половины от нуля. Метод возвращает ошибку при отсутствии необходимого курса, недопустимой кратности или выходе за границы `int64`. Диапазон точности `accounting.Convert` — `0..18` знаков (покрывает как валюты `cat_currencies`, так и криптотокены `cat_tokens`); в справочнике `cat_currencies` точность ограничена `0..9` (`MinorMultiplier = 10^DecimalPlaces`).
+
+```go
+converted, err := accounting.Convert(amount, source, target, quote)
+if err != nil {
+    return err
+}
+reg.Receipt(out, Movement{
+    Unit:       accounting.Unit{AccountingCurrencyID: target.ID},
+    CurrencyID: source.ID,
+    Amount:     amount,
+    Accounted:  converted,
+})
+```
+
+**Хранение и чтение.** В регистре накопления `accounting_currency_id` входит в измерения и ключ остатка. В регистре сведений это ссылочный ресурс, ключ записи сохраняется. Генератор DDL создаёт внешний ключ на `cat_currencies(id)`, миграция проверяет его. Для импорта регистра сведений передайте валюту учёта и уже рассчитанное значение. Для любого движения с такими ресурсами ID валюты обязателен, включая нулевые суммы.
+
+[Отчёты и итоги](reporting-system.md#свёртка-и-нулевые-строки) используют сохранённую валюту строки. Её код и точность берутся из справочника валют по правилам чтения. Смена базовой валюты не пересчитывает прежние движения. Изменение `DecimalPlaces` существующей валюты запрещено в `currency.Service.Update`, чтобы сохранённые в минимальных единицах суммы не меняли экономический масштаб. Правила перехода на другую валюту, переоценка и курсовые разницы входят в [задачи конфигураций](../automotive/accounting-amount-followups.md).
+
 #### Контроль отрицательных остатков и резервы
 
 `Definition.NonNegative: true` запрещает проведению, перепроведению и отмене проведения уводить ресурс регистра остатков ниже нуля ([`control.go`](../../internal/domain/registers/accumulation/control.go)).

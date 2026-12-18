@@ -124,7 +124,7 @@ func (s *CryptoSweep) Validate(ctx context.Context) error {
 	return nil
 }
 
-// --- LinesAccessor ---
+// --- Lines ---
 
 func (s *CryptoSweep) GetLines() []CryptoSweepLine {
 	out := make([]CryptoSweepLine, len(s.Lines))

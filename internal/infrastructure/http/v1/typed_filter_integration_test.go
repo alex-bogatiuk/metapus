@@ -64,7 +64,7 @@ func seedPairs(t *testing.T) queryPairs {
 			exec("INSERT INTO doc_pair__lines VALUES($1,$2,$3,$4,$5)", key, id.New(), n+1, kind, uid)
 		}
 	}
-	exec("update doc_pair set created_at=now(),updated_at=now(),description='',basis_type=''; update cat_pair set created_at=now(),updated_at=now()")
+	exec("update doc_pair set created_at=now(),updated_at=now(),description=''; update cat_pair set created_at=now(),updated_at=now()")
 	require.NotEqual(t, one, two)
 	return queryPairs{f, a, b, c}
 }
@@ -196,7 +196,7 @@ func TestTypedRefListFilterPolicy(t *testing.T) {
 				f.request(t, policy(all, hidden), path, "", []filter.Item{line}, 403)
 			}
 		}
-		f.request(t, policy([]string{"*", "-basis_type"}, all), path, "", []filter.Item{{Field: "basis_type", Operator: "eq", Value: "foo"}}, 403)
+		f.request(t, policy([]string{"*", "-basis"}, all), path, "", []filter.Item{{Field: "basis_type", Operator: "eq", Value: "foo"}}, 403)
 	}
 	w := f.request(t, policy(all, hidden), "/docs", "", []filter.Item{{Field: "target", Operator: "eq", Value: f.a}}, 200)
 	var result struct {

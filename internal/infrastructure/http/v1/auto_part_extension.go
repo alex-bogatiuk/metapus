@@ -91,7 +91,7 @@ func (s *extensionSpec) checkLineTarget() error {
 		columns[column] = true
 	}
 	for _, field := range s.fields {
-		if names[field.json] {
+		if names[field.json] || field.hasDisplay() && names[field.displayJSON()] {
 			return fmt.Errorf("json name %q is already a field of the line", field.json)
 		}
 		if columns[field.column] {
@@ -247,7 +247,7 @@ func (s *extensionSpec) checkLineWrite(value reflect.Value, stored any, read, wr
 	return nil
 }
 
-func (r *AutoDocument[T, PT]) installPartExtensions(service *domain.BaseHeaderDocumentService[PT], shape *autoShape) {
+func (r *AutoDocument[T, PT]) installPartExtensions(service *domain.BaseDocumentService[PT], shape *autoShape) {
 	if r.registry == nil {
 		return
 	}
@@ -307,6 +307,12 @@ func (s *autoShape) extendPart(extension autoExtension) {
 			continue
 		}
 		part.extensions = append(part.extensions, extension)
+		part.refs = slices.Clone(part.refs)
+		for _, f := range extension.spec.fields {
+			if f.typed() {
+				part.refs = append(part.refs, autoRef{field: f.name, display: extension.wire(f.display), typed: true, extension: extension.spec})
+			}
+		}
 		request := fieldsOf(extension.spec.requestType(extension.wire))
 		for i := range request {
 			// Validate the optional's decoded scalar, not its wrapper.

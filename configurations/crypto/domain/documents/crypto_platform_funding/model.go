@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_receipt_suspense"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -45,6 +46,7 @@ const maxReasonBytes = 2000
 
 type CryptoPlatformFunding struct {
 	entity.Document
+	documents.Origin
 	ReceiptID                id.ID           `db:"receipt_id" json:"receiptId" meta:"label:Поступление,ref:crypto_custody_receipt"`
 	WalletID                 id.ID           `db:"wallet_id" json:"walletId" meta:"label:Кошелёк,ref:wallet"`
 	TokenID                  id.ID           `db:"token_id" json:"tokenId" meta:"label:Токен,ref:token"`
