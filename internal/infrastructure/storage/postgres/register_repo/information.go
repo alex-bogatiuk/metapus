@@ -224,7 +224,7 @@ func (s *InformationStore) writeWithReferences(ctx context.Context, schema *info
 	tx := postgres.MustGetTxManager(ctx)
 	return tx.RunInTransaction(ctx, func(ctx context.Context) error {
 		for _, table := range schema.OrderedTables(targets) {
-			if err := postgres.LockTypedReferences(ctx, table, targets[table], id.ID{}); err != nil {
+			if err := postgres.LockTypedReferences(ctx, table, targets[table], id.ID{}, postgres.MissingObject); err != nil {
 				return err
 			}
 		}
@@ -279,7 +279,7 @@ func lockPlannedTypedRefs(
 		targets[item.Table][item.Ref.ID] = item.Field
 	}
 	for _, table := range order(targets) {
-		if err := postgres.LockTypedReferences(ctx, table, targets[table], id.ID{}); err != nil {
+		if err := postgres.LockTypedReferences(ctx, table, targets[table], id.ID{}, postgres.MissingMovementTarget); err != nil {
 			return ctx, err
 		}
 	}

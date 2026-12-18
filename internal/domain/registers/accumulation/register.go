@@ -378,7 +378,7 @@ func (r *Register[M]) PlannedTypedRefs(set *posting.MovementSet) ([]posting.Plan
 			refs = append(refs, posting.PlannedTypedRef{
 				Ref:   ref,
 				Table: r.schema.refTables[ref.Type],
-				Field: f.Column,
+				Field: r.schema.Key + "." + f.Column,
 			})
 		}
 	}

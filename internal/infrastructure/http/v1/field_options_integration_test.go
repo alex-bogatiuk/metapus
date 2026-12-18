@@ -76,9 +76,12 @@ func TestFieldOptionsHTTP(t *testing.T) {
 	_, err := f.db.Pool.Exec(f.ctx, `
  CREATE TABLE doc_pair__shop(id uuid PRIMARY KEY REFERENCES doc_pair ON DELETE CASCADE,link_type text,link_id uuid);
  CREATE TABLE doc_pair__lines__shop(line_id uuid PRIMARY KEY REFERENCES doc_pair__lines ON DELETE CASCADE,lot text);
- CREATE TABLE doc_pair__shop__notes(document_id uuid REFERENCES doc_pair ON DELETE CASCADE,line_id uuid PRIMARY KEY,line_no integer,comment text);`+migration.AccumulationDDL(reg.Schema())+`
- INSERT INTO reg_lots_movements(line_id, recorder_id, recorder_type, recorder_version, period, record_type, lot, units)
- VALUES ($1,$2,'PairDoc',1,$3,'receipt','L1',10000),($4,$2,'PairDoc',1,$3,'receipt','L2',20000);`,
+ CREATE TABLE doc_pair__shop__notes(document_id uuid REFERENCES doc_pair ON DELETE CASCADE,line_id uuid PRIMARY KEY,line_no integer,comment text);`+migration.AccumulationDDL(reg.Schema()))
+	require.NoError(t, err)
+	// A statement with parameters runs alone: the extended protocol takes one command.
+	_, err = f.db.Pool.Exec(f.ctx, `
+ INSERT INTO reg_lots_movements(line_id, recorder_id, recorder_type, recorder_version, period, record_type, lot, units, created_at)
+ VALUES ($1,$2,'PairDoc',1,$3,'receipt','L1',10000,$3),($4,$2,'PairDoc',1,$3,'receipt','L2',20000,$3);`,
 		id.New(), recID, time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC), id.New())
 	require.NoError(t, err)
 	call := func(method, path, body string, status int) string {

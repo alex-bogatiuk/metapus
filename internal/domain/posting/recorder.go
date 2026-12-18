@@ -62,6 +62,7 @@ type PostingCheck func(ctx context.Context) error
 type PlannedTypedRef struct {
 	Ref   entity.TypedRef
 	Table string
+	// Field names the register field as "<register>.<field>".
 	Field string
 }
 

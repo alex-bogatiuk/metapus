@@ -626,6 +626,10 @@ func (m *MovementSet) validate(plan map[string]any, uid id.ID, name string, vers
 				if h.RecorderID != uid || h.RecorderType != name || h.RecorderVersion != version {
 					return fmt.Errorf("%s: unexpected movement recorder", key)
 				}
+			} else if record, ok := row.Interface().(interface{ RecordedBy() (id.ID, string) }); ok {
+				if recorderID, recorderType := record.RecordedBy(); recorderID != uid || recorderType != name {
+					return fmt.Errorf("%s: unexpected movement recorder", key)
+				}
 			}
 		}
 	}

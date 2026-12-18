@@ -251,6 +251,7 @@ func (g *typedGuard) CheckWriteWithRefs(ctx context.Context, model any, existing
 		}
 		locked[table][key] = true
 	}
+	movements := map[string]bool{}
 	for _, item := range extra {
 		if item.Ref.Validate() != nil {
 			return ctx, apperror.NewValidation("Недопустимая ссылка").WithDetail("field", item.Field)
@@ -268,6 +269,7 @@ func (g *typedGuard) CheckWriteWithRefs(ctx context.Context, model any, existing
 			continue
 		}
 		add(item.Ref, item.Field)
+		movements[item.Field] = true
 	}
 	if existing {
 		add(source, "id")
@@ -286,7 +288,12 @@ func (g *typedGuard) CheckWriteWithRefs(ctx context.Context, model any, existing
 		if existing && name == source.Type {
 			updateID = source.ID
 		}
-		if err := LockTypedReferences(ctx, table, keys, updateID); err != nil {
+		if err := LockTypedReferences(ctx, table, keys, updateID, func(path string) error {
+			if movements[path] {
+				return MissingMovementTarget(path)
+			}
+			return MissingObject(path)
+		}); err != nil {
 			return ctx, err
 		}
 	}
@@ -294,9 +301,10 @@ func (g *typedGuard) CheckWriteWithRefs(ctx context.Context, model any, existing
 }
 
 // LockTypedReferences checks and locks a table's targets for the current
-// transaction. keys maps IDs to field paths and is consumed by the check.
+// transaction. keys maps IDs to field paths and is consumed by the check;
+// missing builds the error for the first path whose target does not exist.
 // Pass the source ID for an update of the same table, otherwise the zero ID.
-func LockTypedReferences(ctx context.Context, table string, keys map[id.ID]string, updateID id.ID) error {
+func LockTypedReferences(ctx context.Context, table string, keys map[id.ID]string, updateID id.ID, missing func(path string) error) error {
 	ids := slices.Collect(maps.Keys(keys))
 	slices.SortFunc(ids, func(a, b id.ID) int { return bytes.Compare(a[:], b[:]) })
 	// Split at the source so all locks, including the stronger source lock, follow ID order.
@@ -330,7 +338,19 @@ func LockTypedReferences(ctx context.Context, table string, keys map[id.ID]strin
 		ids = ids[n:]
 	}
 	for _, path := range keys {
-		return apperror.NewValidation("Объект не найден").WithDetail("field", path)
+		return missing(path)
 	}
 	return nil
+}
+
+// MissingObject rejects a field that refers to an object that does not exist.
+func MissingObject(path string) error {
+	return apperror.NewValidation("Объект не найден").WithDetail("field", path)
+}
+
+// MissingMovementTarget rejects a planned movement whose target does not
+// exist. The message names the register field ("<register>.<field>"), since a
+// movement has no form field for the detail to point at.
+func MissingMovementTarget(path string) error {
+	return apperror.NewValidation(path+": объект не найден").WithDetail("field", path)
 }

@@ -1156,8 +1156,9 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 		type extHeader struct {
 			ExtCatID *id.ID `db:"ext_cat_id" json:"extCatId" meta:"ref:pair_cat"`
 		}
+		// A line extension holds no ordinary references, only composite ones.
 		type extPart struct {
-			PartCatID *id.ID `db:"part_cat_id" json:"partCatId" meta:"ref:pair_cat"`
+			PartCat entity.TypedRef `db:"part_cat" json:"partCat" meta:"refs:pair_cat"`
 		}
 		type addedNote struct {
 			LineID    id.ID  `db:"line_id" json:"lineId"`
@@ -1169,19 +1170,22 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 			Mode: information.Recorder, Periodicity: information.NonPeriodic,
 		})
 		var unrelatedSvc *domain.CatalogService[*orderB]
+		lineExt := ExtendPart[pairDoc, pairLine, extPart]("shop", "lines")
+		unrelated := Catalog[orderB](metadata.Presentation{}).Configure(func(s *domain.CatalogService[*orderB]) { unrelatedSvc = s })
 		f := newPairFixture(t, func(r *FactoryRegistry) {
-			r.RegisterCatalog(Catalog[orderB](metadata.Presentation{}).Configure(func(s *domain.CatalogService[*orderB]) { unrelatedSvc = s }))
+			r.RegisterCatalog(unrelated)
 			r.RegisterInformation(recReg)
 			r.RegisterExtension(Extend[pairDoc, extHeader]("shop", "Shop"))
-			r.RegisterExtension(ExtendPart[pairDoc, pairLine, extPart]("shop", "lines"))
+			r.RegisterExtension(lineExt)
 			r.RegisterExtension(AddPart[pairDoc, addedNote]("shop", "notes", "Notes"))
 		})
+		unrelated.Build(CatalogDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.New()})
 		recReg.Bind(register_repo.NewInformationStore())
 		information.Install(f.engine, recReg)
 		_, err := f.db.Pool.Exec(f.ctx, `
 			CREATE TABLE cat_order_b(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_txid bigint default 0,_deleted_at timestamptz);
 			CREATE TABLE doc_pair__shop(id uuid PRIMARY KEY REFERENCES doc_pair ON DELETE CASCADE,ext_cat_id uuid);
-			CREATE TABLE doc_pair__lines__shop(line_id uuid PRIMARY KEY REFERENCES doc_pair__lines ON DELETE CASCADE,part_cat_id uuid);
+			CREATE TABLE doc_pair__lines__shop(line_id uuid PRIMARY KEY REFERENCES doc_pair__lines ON DELETE CASCADE,part_cat_type text,part_cat_id uuid,CHECK ((part_cat_type IS NULL)=(part_cat_id IS NULL)));
 			CREATE TABLE doc_pair__shop__notes(document_id uuid REFERENCES doc_pair ON DELETE CASCADE,line_id uuid PRIMARY KEY,line_no integer,note_cat_id uuid);
 		`+migration.InformationDDL(recReg.Schema()))
 		require.NoError(t, err)
@@ -1203,10 +1207,10 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 		}
 		doc.Number = "CONF-1"
 		entity.ExtensionOf[extHeader](doc).ExtCatID = &extCat
-		*entity.ExtensionOf[map[id.ID]*extPart](doc) = map[id.ID]*extPart{doc.Lines[0].LineID: {PartCatID: &partCat}}
+		lineExt.OfLine(doc, doc.Lines[0].LineID).PartCat = entity.NewTypedRef("PairCat", partCat)
 		*entity.ExtensionOf[[]addedNote](doc) = []addedNote{{LineID: id.New(), LineNo: 1, NoteCatID: &noteCat}}
 
-		// Record movements referencing self (new doc!), header regular ref, Extend, ExtendPart, and AddPart regular refs.
+		// Record movements referencing self (new doc!), the header and Extend regular refs, the ExtendPart composite ref and the AddPart regular ref.
 		f.engine.AddVisitor(recordPairInfoVisitor{reg: recReg, ord: ordCat, ext: extCat, part: partCat, note: noteCat})
 		require.NoError(t, f.svc.PostAndSave(f.ctx, doc))
 
@@ -1223,7 +1227,38 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 		require.Equal(t, 409, apperror.GetHTTPStatus(f.cat.Delete(f.ctx, extCat)))
 		// CatalogService.Delete on an entity type not in AllowedRefTypes succeeds without blocking (#3).
 		require.NoError(t, unrelatedSvc.Delete(f.ctx, unrelatedID))
+
+		// A record that names another document as its recorder is refused
+		// before the write: the reference to its own recorder is not looked up,
+		// and CheckRecorder reads only the posted document's records.
+		f.engine.AddVisitor(foreignRecorderVisitor{reg: recReg, owner: ordCat})
+		foreign := &pairDoc{Document: entity.NewDocument(), OrdinaryID: &ordCat, register: f.reg, move: entity.NewTypedRef("PairCat", ordCat)}
+		foreign.Number = "FOREIGN"
+		require.ErrorContains(t, f.svc.PostAndSave(f.ctx, foreign), "confirmed_links: unexpected movement recorder")
+		var stray int
+		require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_confirmed_links WHERE recorder_id<>$1", doc.ID).Scan(&stray))
+		require.Zero(t, stray)
 	})
+}
+
+// foreignRecorderVisitor replaces the records of document FOREIGN with one
+// that names a document that does not exist as its recorder and subject.
+type foreignRecorderVisitor struct {
+	reg   *information.Register[confirmedInfoRow]
+	owner id.ID
+}
+
+func (foreignRecorderVisitor) Name() string { return "record_foreign_info" }
+
+func (v foreignRecorderVisitor) CollectMovements(_ context.Context, doc posting.Postable, set *posting.MovementSet) error {
+	d, ok := doc.(*pairDoc)
+	if !ok || d.Number != "FOREIGN" {
+		return nil
+	}
+	other := id.New()
+	base := information.RecordBase{Period: d.Date, RecorderID: other, RecorderType: d.GetDocumentType()}
+	set.SetMovements(v.reg.Key(), []confirmedInfoRow{{RecordBase: base, Subject: entity.NewTypedRef("PairDoc", other), Owner: entity.NewTypedRef("PairCat", v.owner)}})
+	return nil
 }
 
 type confirmedInfoRow struct {

@@ -91,6 +91,10 @@ type RecordBase struct {
 // Header returns the record's common fields.
 func (b *RecordBase) Header() *RecordBase { return b }
 
+// RecordedBy returns the record's recorder; the posting engine checks it
+// against the document it posts.
+func (b *RecordBase) RecordedBy() (id.ID, string) { return b.RecorderID, b.RecorderType }
+
 // Record is a pointer to a register's record: its type embeds RecordBase.
 type Record interface {
 	Header() *RecordBase

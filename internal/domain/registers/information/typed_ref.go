@@ -181,7 +181,7 @@ func (s *Schema) OrderedTables(targets map[string]map[id.ID]string) []string {
 }
 
 // CollectTypedRefTargets validates and collects every polymorphic reference in
-// records into targets[table][id] = fieldColumn.
+// records into targets[table][id] = fieldColumn, except a record's own recorder.
 func (s *Schema) CollectTypedRefTargets(records []Record, targets map[string]map[id.ID]string) error {
 	for _, f := range slices.Concat(s.Dimensions, s.Resources) {
 		if f.Type != FieldTypedRef {
@@ -191,6 +191,12 @@ func (s *Schema) CollectTypedRefTargets(records []Record, targets map[string]map
 			ref, table := f.Reference(record)
 			if table == "" || ref.Validate() != nil {
 				return apperror.NewValidation("Недопустимая ссылка").WithDetail("field", f.Column)
+			}
+			// A record that names its own recorder needs no lookup: the engine
+			// holds the document, a new one is inserted later in the same
+			// transaction, and CheckRecorder reads it back after the save.
+			if h := record.Header(); !id.IsNil(h.RecorderID) && ref == entity.NewTypedRef(h.RecorderType, h.RecorderID) {
+				continue
 			}
 			if targets[table] == nil {
 				targets[table] = map[id.ID]string{}
@@ -241,7 +247,7 @@ func (r *Register[R]) PlannedTypedRefs(set *posting.MovementSet) ([]posting.Plan
 			if table == "" {
 				return nil, apperror.NewValidation("Недопустимая ссылка").WithDetail("field", f.Column)
 			}
-			refs = append(refs, posting.PlannedTypedRef{Ref: ref, Table: table, Field: f.Column})
+			refs = append(refs, posting.PlannedTypedRef{Ref: ref, Table: table, Field: r.schema.Key + "." + f.Column})
 		}
 	}
 	return refs, nil
