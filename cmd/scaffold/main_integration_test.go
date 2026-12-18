@@ -202,6 +202,13 @@ func TestDeclaredEntitiesServeCRUDAndPostingOverTheirGeneratedTables(t *testing.
 	status, posted := call("POST", "/document/fleet-waybill/"+waybill["id"].(string)+"/post", "")
 	require.Equal(t, 200, status, posted)
 	require.Equal(t, true, posted["posted"])
+
+	// A declared document feeds automation rules like a hand-written one:
+	// each committed change leaves its event in the outbox.
+	var events string
+	require.NoError(t, tenant.Pool.QueryRow(ctx, `SELECT string_agg(event_type, ',' ORDER BY created_at, id) FROM sys_outbox
+		WHERE aggregate_type='fleet_waybill' AND aggregate_id=$1`, waybill["id"]).Scan(&events))
+	require.Equal(t, "created,posted", events)
 }
 
 type declaredModel struct {
@@ -278,7 +285,7 @@ func newDeclaredRouter(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1
 		v1.RegisterCatalogRoutes(router.Group("/catalog/"+catalog.RoutePrefix()), catalog.Build(v1.CatalogDeps{BaseHandler: base, Numerator: infranumerator.New()}), catalog.Permission())
 	}
 	for _, document := range reg.Documents() {
-		v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(v1.DocumentDeps{BaseHandler: base, Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil)}),
+		v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(v1.DocumentDeps{BaseHandler: base, Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil), OutboxPublisher: postgres.NewOutboxPublisher()}),
 			document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 	}
 	return router

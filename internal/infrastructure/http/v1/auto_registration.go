@@ -293,7 +293,12 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 	}
 	r.installPartExtensions(service, shape)
 	r.installAddedParts(service, repo)
-	decorated := domain.WithEventLog[PT](def.Key, deps.EventWriter)(service)
+	// Automation rules react to every document: the outbox records each
+	// committed change, as for the hand-written crypto registrations.
+	decorated := domain.Chain[PT](
+		domain.WithEventLog[PT](def.Key, deps.EventWriter),
+		domain.WithOutboxEvents[PT](def.Key, deps.OutboxPublisher),
+	)(service)
 	tables := r.referenceTables(shape)
 	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables, r.registry)
 	resolveRefs, mapWithRefs = maskedExtensionMappers(def.Key, specs, shape, tables, resolveRefs, mapWithRefs)
