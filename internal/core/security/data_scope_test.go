@@ -139,16 +139,3 @@ func TestDataScope_CanMutate(t *testing.T) {
 		assert.Contains(t, err.Error(), "read-only")
 	})
 }
-
-func TestDataScope_SetDimension(t *testing.T) {
-	scope := &DataScope{}
-	scope.SetDimension("cost_article", []string{"ca-1", "ca-2"})
-	scope.SetDimension("organization", []string{"org-1"})
-
-	assert.Equal(t, []string{"ca-1", "ca-2"}, scope.Dimensions["cost_article"])
-	assert.Equal(t, []string{"org-1"}, scope.Dimensions["organization"])
-
-	// Replace existing
-	scope.SetDimension("organization", []string{"org-new"})
-	assert.Equal(t, []string{"org-new"}, scope.Dimensions["organization"])
-}

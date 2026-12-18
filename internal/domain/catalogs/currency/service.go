@@ -107,11 +107,6 @@ func (s *Service) validateBeforeDelete(ctx context.Context, curr *Currency) erro
 
 // --- Entity-specific methods ---
 
-// FindByISOCode retrieves currency by ISO code.
-func (s *Service) FindByISOCode(ctx context.Context, isoCode string) (*Currency, error) {
-	return s.repo.FindByISOCode(ctx, isoCode)
-}
-
 func (s *Service) validateISOCodeUnique(ctx context.Context, isoCode *string, excludeID id.ID) error {
 	if isoCode == nil || *isoCode == "" {
 		return nil

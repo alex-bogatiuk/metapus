@@ -114,25 +114,3 @@ type ProfileBrief struct {
 	Code string `db:"code"`
 	Name string `db:"name"`
 }
-
-// ─── Dimension DB row (for scanning) ────────────────────────────────
-
-// DimensionRow represents a single row from auth_security_profile_dimensions.
-type DimensionRow struct {
-	ID            id.ID    `db:"id"`
-	ProfileID     id.ID    `db:"profile_id"`
-	DimensionName string   `db:"dimension_name"`
-	EntityName    string   `db:"entity_name"`
-	AllowedIDs    []string `db:"allowed_ids"`
-}
-
-// FieldPolicyRow represents a single row from auth_security_profile_field_policies.
-type FieldPolicyRow struct {
-	ID            id.ID               `db:"id"`
-	ProfileID     id.ID               `db:"profile_id"`
-	EntityName    string              `db:"entity_name"`
-	Action        string              `db:"action"`
-	AllowedFields []string            `db:"allowed_fields"`
-	TableParts    map[string][]string `db:"-"` // parsed from JSONB
-	TablePartsRaw []byte              `db:"table_parts"`
-}

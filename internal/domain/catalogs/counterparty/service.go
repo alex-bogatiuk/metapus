@@ -79,11 +79,6 @@ func (s *Service) prepareForUpdate(ctx context.Context, cp *Counterparty) error 
 
 // --- Entity-specific methods (not in base CatalogService) ---
 
-// FindByINN retrieves counterparty by INN.
-func (s *Service) FindByINN(ctx context.Context, inn string) (*Counterparty, error) {
-	return s.repo.FindByINN(ctx, inn)
-}
-
 // checkINNExists checks if INN is already used by another counterparty.
 func (s *Service) checkINNExists(ctx context.Context, inn string, excludeID id.ID) (bool, error) {
 	existing, err := s.repo.FindByINN(ctx, inn)

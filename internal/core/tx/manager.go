@@ -32,13 +32,3 @@ type SavepointManager interface {
 	// the top level, but callers should normally establish the outer boundary.
 	RunInSavepoint(ctx context.Context, fn func(ctx context.Context) error) error
 }
-
-// ReadOnlyManager extends Manager with read-only transaction support.
-// Use for queries that don't modify data (better performance, no locks).
-type ReadOnlyManager interface {
-	Manager
-
-	// ReadOnly executes fn in a read-only transaction.
-	// Attempts to modify data will fail.
-	ReadOnly(ctx context.Context, fn func(ctx context.Context) error) error
-}

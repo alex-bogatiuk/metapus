@@ -30,8 +30,3 @@ func NewService(repo Repository, numerator numerator.Generator) *Service {
 
 	return svc
 }
-
-// GetDefault retrieves the default organization.
-func (s *Service) GetDefault(ctx context.Context) (*Organization, error) {
-	return s.repo.GetDefault(ctx)
-}

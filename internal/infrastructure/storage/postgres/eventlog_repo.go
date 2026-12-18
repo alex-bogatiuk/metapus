@@ -14,7 +14,6 @@ import (
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain/cursor"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/keyset"
@@ -612,10 +611,8 @@ func (r *EventLogRepo) enrichFromContext(ctx context.Context, event *eventlog.Ev
 			event.RequestID = trace.RequestID
 		}
 	}
-	if scope := security.GetScope(ctx); scope != nil {
-		if event.UserID == "" {
-			event.UserID = scope.UserID
-		}
+	if event.UserID == "" {
+		event.UserID = appctx.GetUserID(ctx)
 	}
 	if event.Source == "" {
 		event.Source = "api"

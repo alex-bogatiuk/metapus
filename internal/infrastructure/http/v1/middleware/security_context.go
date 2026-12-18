@@ -8,13 +8,13 @@ import (
 )
 
 // SecurityContext uses the shared application builder for HTTP and scheduled reads.
-func SecurityContext(provider security_profile.ProfileProvider, resolvers ...security_profile.DimensionResolver) gin.HandlerFunc {
+func SecurityContext(provider security_profile.ProfileProvider) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if appctx.GetUser(c.Request.Context()) == nil {
 			c.Next()
 			return
 		}
-		ctx, err := readaccess.BuildSecurityContext(c.Request.Context(), provider, resolvers...)
+		ctx, err := readaccess.BuildSecurityContext(c.Request.Context(), provider)
 		if err != nil {
 			_ = c.Error(err)
 			c.Abort()

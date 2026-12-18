@@ -66,11 +66,9 @@ type Stats struct {
 
 // Repository persists and retrieves worker job records.
 type Repository interface {
-	// Insert creates a new job run (status=running). Best-effort: callers must not fail on error.
+	// Insert records a finished job run with its final status, duration,
+	// items and error. Best-effort: callers must not fail on error.
 	Insert(ctx context.Context, job *Job) error
-
-	// Update finalises a running job (status=success|error|skipped, duration, items, error).
-	Update(ctx context.Context, job *Job) error
 
 	// List returns cursor-paginated job runs matching the filter.
 	List(ctx context.Context, f Filter) (ListResult, error)

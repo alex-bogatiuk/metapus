@@ -13,11 +13,9 @@ const (
 	// Infrastructure errors (5xx)
 	CodeInternal = "INTERNAL_ERROR"
 	CodeDatabase = "DATABASE_ERROR"
-	CodeTimeout  = "TIMEOUT_ERROR"
 
 	// Validation errors (400)
-	CodeValidation   = "VALIDATION_ERROR"
-	CodeInvalidInput = "INVALID_INPUT"
+	CodeValidation = "VALIDATION_ERROR"
 
 	// Business rule violations (422)
 	CodeOptionDisabled           = "OPTION_DISABLED"
@@ -50,7 +48,6 @@ const (
 	// Conflict (409)
 	CodeConflict          = "CONFLICT"
 	CodeDuplicate         = "DUPLICATE_ENTRY"
-	CodeIdempotency       = "IDEMPOTENCY_CONFLICT"
 	CodeImportInProgress  = "IMPORT_IN_PROGRESS"
 	CodeImportInterrupted = "IMPORT_INTERRUPTED"
 

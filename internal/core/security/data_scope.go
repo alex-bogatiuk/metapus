@@ -73,14 +73,6 @@ func NewDataScopeFromContext(ctx context.Context) *DataScope {
 	}
 }
 
-// SetDimension adds or replaces a dimension's allowed values.
-func (ds *DataScope) SetDimension(name string, ids []string) {
-	if ds.Dimensions == nil {
-		ds.Dimensions = make(map[string][]string)
-	}
-	ds.Dimensions[name] = ids
-}
-
 // EffectiveDimensions returns global dimensions merged with per-entity overrides.
 // Per-entity values override global values for the same dimension name.
 func (ds *DataScope) EffectiveDimensions(entityName string) map[string][]string {

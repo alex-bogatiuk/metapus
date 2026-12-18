@@ -1,3 +1,5 @@
+// Package platform declares the optional interfaces catalog and document
+// registrations implement for richer metadata, search and row security.
 package platform
 
 import "github.com/alex-bogatiuk/metapus/internal/metadata"

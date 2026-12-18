@@ -18,7 +18,7 @@ type ProfileReader interface {
 
 // BuildSecurityContext has the same semantics for HTTP and scheduled jobs:
 // nil profile is unassigned, but a failed lookup is never unrestricted access.
-func BuildSecurityContext(ctx context.Context, profiles ProfileReader, resolvers ...security_profile.DimensionResolver) (context.Context, error) {
+func BuildSecurityContext(ctx context.Context, profiles ProfileReader) (context.Context, error) {
 	user := appctx.GetUser(ctx)
 	if user == nil {
 		return nil, apperror.NewUnauthorized("authentication required")
@@ -38,17 +38,6 @@ func BuildSecurityContext(ctx context.Context, profiles ProfileReader, resolvers
 		}
 	}
 	sc := security_profile.BuildSecurityContext(profile, user.IsAdmin)
-	if !user.IsAdmin {
-		for _, resolver := range resolvers {
-			values, err := resolver.Resolve(ctx, uid)
-			if err != nil {
-				return nil, apperror.NewForbidden("security context is unavailable").WithCause(err)
-			}
-			if values != nil {
-				sc.DataScope.SetDimension(resolver.DimensionName(), values)
-			}
-		}
-	}
 	ctx = security.WithDataScope(ctx, sc.DataScope)
 	ctx = security.WithFieldPolicies(ctx, sc.FieldPolicies)
 	return security.WithPolicyRules(ctx, sc.PolicyRules), nil
@@ -61,13 +50,12 @@ type PrincipalUsers interface {
 }
 
 type PrincipalLoader struct {
-	users     PrincipalUsers
-	profiles  ProfileReader
-	resolvers []security_profile.DimensionResolver
+	users    PrincipalUsers
+	profiles ProfileReader
 }
 
-func NewPrincipalLoader(users PrincipalUsers, profiles ProfileReader, resolvers ...security_profile.DimensionResolver) *PrincipalLoader {
-	return &PrincipalLoader{users, profiles, resolvers}
+func NewPrincipalLoader(users PrincipalUsers, profiles ProfileReader) *PrincipalLoader {
+	return &PrincipalLoader{users, profiles}
 }
 
 // ContextFor reloads the explicit executor and current permissions. It never
@@ -95,5 +83,5 @@ func (s *PrincipalLoader) ContextFor(ctx context.Context, uid id.ID) (context.Co
 	for _, role := range roles {
 		principal.Roles = append(principal.Roles, role.Code)
 	}
-	return BuildSecurityContext(appctx.WithUser(ctx, principal), s.profiles, s.resolvers...)
+	return BuildSecurityContext(appctx.WithUser(ctx, principal), s.profiles)
 }

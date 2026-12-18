@@ -58,16 +58,6 @@ type RuleRepository interface {
 	IncrementStats(ctx context.Context, ruleID id.ID, isError bool) error
 }
 
-// SubscriberRepository provides data access for rule subscribers.
-type SubscriberRepository interface {
-	// ListByRuleID returns all subscribers for a given rule.
-	ListByRuleID(ctx context.Context, ruleID id.ID) ([]Subscriber, error)
-
-	// ReplaceForRule deletes all existing subscribers for a rule and inserts new ones.
-	// Must be called within a transaction (managed by RuleRepository.Update).
-	ReplaceForRule(ctx context.Context, ruleID id.ID, subs []SubscriberInput) ([]Subscriber, error)
-}
-
 // CredentialManager handles writing and reading encrypted credentials.
 // Separated from AccountRepository to emphasize the distinct security lifecycle.
 type CredentialManager interface {

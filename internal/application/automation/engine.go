@@ -390,7 +390,6 @@ func (e *Engine) Evaluate(ctx context.Context, eventType string, payload map[str
 		"entityType": entityType,
 	}
 
-
 	var aggregateID *id.ID
 	if eIDStr, ok := payload["entityId"].(string); ok {
 		parsed, parseErr := id.Parse(eIDStr)
@@ -828,16 +827,6 @@ func (e *Engine) getOrCompileCEL(expr string) (cel.Program, error) {
 	e.celLookup[expr] = elem
 
 	return prg, nil
-}
-
-// InvalidateCELCache removes a specific expression from the cache.
-func (e *Engine) InvalidateCELCache(expr string) {
-	e.celMu.Lock()
-	defer e.celMu.Unlock()
-	if elem, ok := e.celLookup[expr]; ok {
-		delete(e.celLookup, expr)
-		e.celOrder.Remove(elem)
-	}
 }
 
 // maxTemplateOutputSize is the maximum rendered output size (64KB).

@@ -14,37 +14,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 )
 
-// Money represents a monetary value with full precision.
-// Uses decimal.Decimal to avoid floating-point errors.
-type Money = decimal.Decimal
-
-// NewMoney creates a Money value from a float.
-// WARNING: Use NewMoneyFromString for precise values.
-func NewMoney(f float64) Money {
-	return decimal.NewFromFloat(f)
-}
-
-// NewMoneyFromString creates a Money value from a string.
-// This is the preferred method for monetary values.
-func NewMoneyFromString(s string) (Money, error) {
-	return decimal.NewFromString(s)
-}
-
-// MustMoney creates a Money value from a string, panics on error.
-// Use only for constants.
-func MustMoney(s string) Money {
-	d, err := decimal.NewFromString(s)
-	if err != nil {
-		panic(err)
-	}
-	return d
-}
-
-// Zero returns zero Money value.
-func Zero() Money {
-	return decimal.Zero
-}
-
 // Quantity is a fixed-point quantity with 4 decimal places (scale = 1e4).
 //
 // Rationale:

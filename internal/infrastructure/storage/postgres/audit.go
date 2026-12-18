@@ -8,9 +8,9 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/core/security"
 )
 
 // AuditAction represents the type of audited operation.
@@ -79,10 +79,8 @@ func NewAuditService() (*AuditService, error) {
 
 // Log records an audit entry.
 func (s *AuditService) Log(ctx context.Context, entry AuditEntry) error {
-	if scope := security.GetScope(ctx); scope != nil {
-		if entry.UserID == "" {
-			entry.UserID = scope.UserID
-		}
+	if entry.UserID == "" {
+		entry.UserID = appctx.GetUserID(ctx)
 	}
 
 	if id.IsNil(entry.ID) {

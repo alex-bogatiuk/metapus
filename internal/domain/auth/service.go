@@ -186,16 +186,6 @@ func normalizeAuthVersion(version int64) int64 {
 	return version
 }
 
-// InvalidateUserAccess bumps a user's auth epoch and clears the in-memory
-// validation cache. Existing access tokens become TOKEN_STALE immediately.
-func (s *Service) InvalidateUserAccess(ctx context.Context, userID id.ID, reason string) error {
-	if err := s.bumpUserAuthVersion(ctx, userID, reason); err != nil {
-		return err
-	}
-	s.invalidateUserAuthCache(ctx, userID)
-	return nil
-}
-
 // BumpUserAuthVersion increments the user's server-side auth epoch.
 // Call InvalidateUserAuthCache after the surrounding transaction commits.
 func (s *Service) BumpUserAuthVersion(ctx context.Context, userID id.ID, reason string) error {

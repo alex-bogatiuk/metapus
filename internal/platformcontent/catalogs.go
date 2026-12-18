@@ -57,7 +57,8 @@ func init() {
 
 // ---------------------------------------------------------------------------
 // Shared catalogs declared from their models: DTOs, routes, contracts,
-// references and permissions are derived; each keeps its domain service.
+// references and permissions are derived. A catalog with its own rules keeps
+// its domain service; the contract uses the standard one.
 // ---------------------------------------------------------------------------
 
 func counterpartyRegistration() v1.CatalogRegistration {
@@ -92,8 +93,5 @@ func organizationRegistration() v1.CatalogRegistration {
 func contractRegistration() v1.CatalogRegistration {
 	return v1.Catalog[contract.Contract](metadata.Presentation{
 		Singular: "Договор", Plural: "Договоры", NewLabel: "Новый договор", Genitive: "договора",
-	}).
-		Service(func(deps v1.CatalogDeps) *domain.CatalogService[*contract.Contract] {
-			return contract.NewService(catalog_repo.NewContractRepo(), deps.Numerator).CatalogService
-		})
+	})
 }

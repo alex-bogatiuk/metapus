@@ -42,7 +42,6 @@ func (r *WorkerJobReadRepo) psql() squirrel.StatementBuilderType {
 }
 
 func (r *WorkerJobReadRepo) Insert(_ context.Context, _ *workerjob.Job) error { return nil }
-func (r *WorkerJobReadRepo) Update(_ context.Context, _ *workerjob.Job) error { return nil }
 
 func (r *WorkerJobReadRepo) List(ctx context.Context, f workerjob.Filter) (workerjob.ListResult, error) {
 	var result workerjob.ListResult
@@ -170,26 +169,6 @@ func (r *WorkerJobRepo) Insert(ctx context.Context, job *workerjob.Job) error {
 	)
 	if err != nil {
 		return fmt.Errorf("workerjob: insert: %w", err)
-	}
-	return nil
-}
-
-// Update finalises an existing running job.
-func (r *WorkerJobRepo) Update(ctx context.Context, job *workerjob.Job) error {
-	_, err := r.pool.Exec(ctx, `
-		UPDATE sys_worker_jobs
-		SET
-			status          = $1,
-			finished_at     = $2,
-			duration_ms     = $3,
-			items_processed = $4,
-			error_message   = $5
-		WHERE id = $6
-	`,
-		string(job.Status), job.FinishedAt, job.DurationMs, job.ItemsProcessed, job.ErrorMessage, job.ID,
-	)
-	if err != nil {
-		return fmt.Errorf("workerjob: update: %w", err)
 	}
 	return nil
 }
