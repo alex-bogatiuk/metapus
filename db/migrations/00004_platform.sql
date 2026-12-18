@@ -12,7 +12,7 @@ SET LOCAL check_function_bodies = off;
 
 
 -- ---- Types ----
-CREATE TYPE worker_job_status AS ENUM ('running', 'success', 'error', 'skipped');
+CREATE TYPE worker_job_status AS ENUM ('success', 'error', 'skipped');
 
 
 -- ---- Tables ----
@@ -468,7 +468,7 @@ CREATE TABLE sys_worker_jobs (
     id              UUID               PRIMARY KEY DEFAULT gen_random_uuid_v7(),
     job_name        VARCHAR(100)       NOT NULL,
     job_category    VARCHAR(50)        NOT NULL,
-    status          worker_job_status  NOT NULL DEFAULT 'running',
+    status          worker_job_status  NOT NULL,
     started_at      TIMESTAMPTZ        NOT NULL DEFAULT NOW(),
     finished_at     TIMESTAMPTZ,
     duration_ms     INTEGER,

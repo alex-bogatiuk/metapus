@@ -11,7 +11,7 @@ export interface WorkerJob {
   errorMessage?: string
 }
 
-export type WorkerJobStatus = "running" | "success" | "error" | "skipped"
+export type WorkerJobStatus = "success" | "error" | "skipped"
 
 /** Aggregated KPI stats for the last 24 hours */
 export interface WorkerJobStats {
@@ -43,7 +43,6 @@ export interface WorkerJobFilter {
 // ── UI Constants ──────────────────────────────────────────────────────────
 
 export const JOB_STATUSES: { value: WorkerJobStatus; label: string; color: string }[] = [
-  { value: "running", label: "Выполняется", color: "text-blue-600" },
   { value: "success", label: "Успешно", color: "text-green-600" },
   { value: "skipped", label: "Пропущено", color: "text-muted-foreground" },
   { value: "error", label: "Ошибка", color: "text-red-600" },

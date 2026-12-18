@@ -13,7 +13,6 @@ import (
 type Status string
 
 const (
-	StatusRunning Status = "running"
 	StatusSuccess Status = "success"
 	StatusError   Status = "error"
 	StatusSkipped Status = "skipped"

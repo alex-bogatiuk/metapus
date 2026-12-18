@@ -52,7 +52,6 @@ import {
 // ---------------------------------------------------------------------------
 
 const STATUS_ROW_STYLES: Record<string, string> = {
-  running: "border-l-2 border-l-blue-400",
   success: "",
   skipped: "opacity-60",
   error: "border-l-2 border-l-red-500 bg-red-50/30 dark:bg-red-950/10",

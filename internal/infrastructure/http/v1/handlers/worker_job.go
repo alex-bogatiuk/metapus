@@ -45,7 +45,7 @@ func (h *WorkerJobHandler) RegisterRoutes(rg *gin.RouterGroup) {
 //	@Produce     json
 //	@Param       jobName     query  string false "Filter by job name (e.g. outbox.relay)"
 //	@Param       jobCategory query  string false "Filter by category (crypto|outbox|cleanup|automation)"
-//	@Param       status      query  string false "Filter by status (running|success|error|skipped)"
+//	@Param       status      query  string false "Filter by status (success|error|skipped)"
 //	@Param       dateFrom    query  string false "ISO8601 start timestamp"
 //	@Param       dateTo      query  string false "ISO8601 end timestamp"
 //	@Param       after       query  string false "Cursor token for next page"
