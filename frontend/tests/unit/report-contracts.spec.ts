@@ -44,7 +44,7 @@ test("report variants validate the complete configuration before restoring a tab
 })
 
 test("the report metadata schema requires an array even when no fields can be selected", () => {
-    const base = { key: "test", name: "Test", filters: [], columns: [], groupBy: [], totals: [], exportFormats: [], scopeDimensions: [] }
+    const base = { key: "test", name: "Test", filters: [], columns: [], groupBy: [], totals: [], exportFormats: [] }
     expect(reportMetadataSchema.safeParse(base).success).toBe(false)
     expect(reportMetadataSchema.safeParse({ ...base, availableFields: null }).success).toBe(false)
     expect(reportMetadataSchema.parse({ ...base, availableFields: [] }).availableFields).toEqual([])

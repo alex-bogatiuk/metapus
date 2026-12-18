@@ -3,34 +3,11 @@ package domain
 import (
 	"context"
 	"fmt"
-	"reflect"
-	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/tx"
-	"github.com/alex-bogatiuk/metapus/internal/core/types"
-	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
-
-// CurrencyInfo holds minimal currency metadata for event enrichment.
-type CurrencyInfo struct {
-	DecimalPlaces int    `json:"decimalPlaces"`
-	Symbol        string `json:"symbol"`
-	Name          string `json:"name"`
-}
-
-// CurrencyMetadataResolver resolves currency metadata by ID.
-// Used by DocumentOutboxDecorator to enrich event payloads.
-type CurrencyMetadataResolver interface {
-	ResolveCurrency(ctx context.Context, currencyID id.ID) (*CurrencyInfo, error)
-}
-
-// currencyBearing is a document with one currency, whose metadata enriches
-// its outbox events.
-type currencyBearing interface {
-	GetCurrencyID() id.ID
-}
 
 // DomainEvent represents an event to be published via outbox.
 type DomainEvent struct {
@@ -50,25 +27,24 @@ type OutboxPublisher interface {
 // to sys_outbox for every successful mutating document operation.
 // Unlike EventLog, we only record successful operations!
 type DocumentOutboxDecorator[T any] struct {
-	next             DocumentService[T]
-	publisher        OutboxPublisher
-	entityName       string
-	currencyResolver CurrencyMetadataResolver
+	next       DocumentService[T]
+	publisher  OutboxPublisher
+	entityName string
 }
 
 // WithOutboxEvents returns a ServiceMiddleware that records successfully completed
 // business operations to the transactional outbox system for automation.
-func WithOutboxEvents[T any](entityName string, publisher OutboxPublisher, currencyResolver CurrencyMetadataResolver) ServiceMiddleware[T] {
+func WithOutboxEvents[T any](entityName string, publisher OutboxPublisher) ServiceMiddleware[T] {
 	return func(next DocumentService[T]) DocumentService[T] {
 		if publisher == nil {
 			return next
 		}
-		return &DocumentOutboxDecorator[T]{next: next, publisher: publisher, entityName: entityName, currencyResolver: currencyResolver}
+		return &DocumentOutboxDecorator[T]{next: next, publisher: publisher, entityName: entityName}
 	}
 }
 
 // buildEvent creates a DomainEvent from the entity and action.
-func (d *DocumentOutboxDecorator[T]) buildEvent(ctx context.Context, action string, entity T) *DomainEvent {
+func (d *DocumentOutboxDecorator[T]) buildEvent(action string, entity T) *DomainEvent {
 	eid := extractID(entity)
 	if eid == nil {
 		return nil
@@ -83,96 +59,12 @@ func (d *DocumentOutboxDecorator[T]) buildEvent(ctx context.Context, action stri
 		"doc":        entity,
 	}
 
-	// Enrich with currency metadata if the document carries a currency
-	var currencyInfo *CurrencyInfo
-	if currAware, ok := any(entity).(currencyBearing); ok && d.currencyResolver != nil {
-		currID := currAware.GetCurrencyID()
-		if !id.IsNil(currID) {
-			if info, err := d.currencyResolver.ResolveCurrency(ctx, currID); err == nil {
-				currencyInfo = info
-				payload["currency"] = info
-			} else {
-				logger.Warn(ctx, "failed to resolve currency metadata for outbox event", "currencyId", currID, "error", err)
-			}
-		}
-	}
-
-	// Human-readable amounts are optional enrichment; raw document amounts remain exact.
-	humanAmounts, err := extractHumanAmounts(entity, currencyInfo)
-	if err != nil {
-		logger.Warn(ctx, "failed to format outbox currency amounts", "error", err)
-	}
-	if len(humanAmounts) > 0 {
-		payload["humanAmounts"] = humanAmounts
-	}
-
 	return &DomainEvent{
 		AggregateType: d.entityName,
 		AggregateID:   *eid,
 		EventType:     eventType,
 		Payload:       payload,
 	}
-}
-
-// extractHumanAmounts uses reflection to find MinorUnits and RawAmount fields
-// on the top-level struct and converts them to transport-safe values.
-//
-// MinorUnits → exact decimal string (divided by currency's decimal places): 150000 → "1500.00"
-// RawAmount → canonical decimal string: 6000000 → "6000000"
-//
-// RawAmount stays in raw units because:
-//   - its asset's scale is not part of the document (no decimalPlaces)
-//   - a string preserves integers larger than JavaScript's safe range
-//   - the divisor varies by asset and is resolved on frontend, not in templates
-func extractHumanAmounts(entity any, currencyInfo *CurrencyInfo) (map[string]any, error) {
-	result := make(map[string]any)
-
-	val := reflect.ValueOf(entity)
-	if val.Kind() == reflect.Pointer {
-		val = val.Elem()
-	}
-
-	if val.Kind() != reflect.Struct {
-		return result, nil
-	}
-
-	typ := val.Type()
-
-	minorUnitsType := reflect.TypeFor[types.MinorUnits]()
-	rawAmountType := reflect.TypeFor[types.RawAmount]()
-
-	for i := 0; i < typ.NumField(); i++ {
-		field := typ.Field(i)
-		fieldVal := val.Field(i)
-
-		// Get JSON tag name for the field
-		jsonTag := field.Tag.Get("json")
-		if jsonTag == "-" || jsonTag == "" {
-			continue
-		}
-
-		// Extract just the name from tag (e.g., "totalAmount,omitempty" -> "totalAmount")
-		name, _, _ := strings.Cut(jsonTag, ",")
-
-		switch field.Type {
-		case minorUnitsType:
-			// Currency scaling preserves every minor unit at the template boundary.
-			if currencyInfo == nil {
-				continue
-			}
-			amount, err := types.FormatMinorUnits(fieldVal.Int(), currencyInfo.DecimalPlaces)
-			if err != nil {
-				return nil, fmt.Errorf("invalid currency metadata: %w", err)
-			}
-			result[name] = amount
-		case rawAmountType:
-			// RawAmount is a struct-backed immutable value object; keep its
-			// canonical string representation at the JSON/template boundary.
-			result[name] = fieldVal.Interface().(types.RawAmount).String()
-		}
-	}
-
-	return result, nil
 }
 
 // mutate keeps the document and every required event in one transaction. A
@@ -190,7 +82,7 @@ func (d *DocumentOutboxDecorator[T]) mutate(ctx context.Context, fn func(context
 }
 
 func (d *DocumentOutboxDecorator[T]) emit(ctx context.Context, action string, entity T) error {
-	event := d.buildEvent(ctx, action, entity)
+	event := d.buildEvent(action, entity)
 	if event == nil {
 		return fmt.Errorf("document outbox: %s entity has no ID", d.entityName)
 	}

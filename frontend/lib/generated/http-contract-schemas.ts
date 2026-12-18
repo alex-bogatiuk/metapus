@@ -177,7 +177,6 @@ export const AutomationsReportActionConfigSchema: z.ZodType<Wire.AutomationsRepo
   "periodType": z.string(),
   "customDays": z.number().int().optional(),
   "extraFilters": z.record(z.string(), jsonValueSchema).optional(),
-  "fileFormat": z.string().optional(),
   "includeEmptyReport": z.boolean().optional(),
   "timezone": z.string().optional(),
 }))
@@ -189,7 +188,6 @@ export const AutomationsReportActionConfigInputSchema: z.ZodType<Wire.Automation
   "periodType": z.string().optional(),
   "customDays": z.number().int().optional(),
   "extraFilters": z.record(z.string(), jsonValueSchema).optional(),
-  "fileFormat": z.string().optional(),
   "includeEmptyReport": z.boolean().optional(),
   "timezone": z.string().nullable().optional(),
 }))
@@ -1503,7 +1501,6 @@ export const MetadataFieldDefSchema: z.ZodType<Wire.MetadataFieldDef> = z.lazy((
   "calc": z.string().optional(),
   "writeOnly": z.boolean().optional(),
   "scale": z.number().int().optional(),
-  "options": z.array(z.string()).optional(),
   "allowedRefTypes": z.array(z.string()).optional(),
   "valueScale": z.number().int().optional(),
   "enumValues": z.array(MetadataEnumValueSchema).optional(),
@@ -1859,7 +1856,6 @@ export const ReportMetadataResponseSchema: z.ZodType<Wire.ReportMetadataResponse
   "groupBy": z.array(ContractReportGroupBySchema).optional(),
   "totals": z.array(ContractReportTotalSchema).optional(),
   "exportFormats": z.array(z.string()).optional(),
-  "scopeDimensions": z.array(z.string()).optional(),
   "defaultSort": ContractReportSortSchema.optional(),
   "availableFields": z.array(ContractFieldTreeNodeSchema),
 }))

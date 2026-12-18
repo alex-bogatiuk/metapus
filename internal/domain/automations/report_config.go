@@ -58,9 +58,6 @@ type ReportActionConfig struct {
 	// E.g. restrict to specific merchant even if variant doesn't filter it.
 	ExtraFilters map[string]any `json:"extraFilters,omitempty"`
 
-	// FileFormat is the export format: "xlsx" (default) or "csv".
-	FileFormat string `json:"fileFormat,omitempty"`
-
 	// IncludeEmptyReport controls whether to send the report if it has 0 rows.
 	IncludeEmptyReport bool `json:"includeEmptyReport,omitzero"`
 
@@ -90,18 +87,5 @@ func (c *ReportActionConfig) Validate() error {
 			WithDetail("field", "reportConfig.customDays")
 	}
 
-	if c.FileFormat != "" && c.FileFormat != "xlsx" && c.FileFormat != "csv" {
-		return apperror.NewValidation("unsupported file format: "+c.FileFormat).
-			WithDetail("field", "reportConfig.fileFormat")
-	}
-
 	return nil
-}
-
-// GetFileFormat returns the effective file format, defaulting to "xlsx".
-func (c *ReportActionConfig) GetFileFormat() string {
-	if c.FileFormat != "" {
-		return c.FileFormat
-	}
-	return "xlsx"
 }

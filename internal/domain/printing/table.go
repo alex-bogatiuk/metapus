@@ -58,14 +58,6 @@ type PrintHeaderField struct {
 // PrintTableRow is a single line item row with pre-formatted cell values.
 type PrintTableRow struct {
 	Values []string
-	// Money retains exact units for spreadsheet cells; Values is the display projection.
-	Money map[int]PrintMoney
-}
-
-type PrintMoney struct {
-	MinorUnits     int64
-	DecimalPlaces  int
-	CurrencySymbol string
 }
 
 // PrintTotalLine is a label-value pair in the totals section.
@@ -73,7 +65,6 @@ type PrintTotalLine struct {
 	Label string
 	Value string
 	Grand bool // if true, render with emphasis (bold / larger font)
-	Money *PrintMoney
 }
 
 // ── Convenience constructors ─────────────────────────────────────────────

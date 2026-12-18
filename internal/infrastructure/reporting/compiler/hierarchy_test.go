@@ -28,7 +28,7 @@ func TestReportPathsFollowCatalogHierarchy(t *testing.T) {
 			def.Key, def.TableName = "org", "cat_orgs"
 			metadata.BindHierarchy(&def, entity.Definition{Kind: entity.CatalogKind, Key: "org", Hierarchy: c.meta})
 			reg.Register(def)
-			ds := &schema.Dataset{BaseTable: "doc_source", Fields: []schema.Field{{Name: "organization_id", Type: schema.TypeRef, RefEntity: "Org"}}}
+			ds := &schema.Dataset{Fields: []schema.Field{{Name: "organization_id", Type: schema.TypeRef, RefEntity: "Org"}}}
 			_, err := newResolver(reg, ds, 3).ResolveForGroupBy("organization_id.name")
 			require.NoError(t, err)
 			_, err = newResolver(reg, ds, 3).ResolveForGroupBy("organization_id.parentId")

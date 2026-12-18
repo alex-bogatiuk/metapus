@@ -265,7 +265,7 @@ func (r *CryptoInvoiceRegistration) Build(deps v1.DocumentDeps) v1.DocumentRoute
 	decorated := domain.Chain[*crypto_invoice.CryptoInvoice](
 		domain.WithLogging[*crypto_invoice.CryptoInvoice]("crypto-invoice"),
 		domain.WithEventLog[*crypto_invoice.CryptoInvoice](crypto_invoice.Definition.Key, deps.EventWriter),
-		domain.WithOutboxEvents[*crypto_invoice.CryptoInvoice](crypto_invoice.Definition.Key, deps.OutboxPublisher, deps.CurrencyMetadataResolver),
+		domain.WithOutboxEvents[*crypto_invoice.CryptoInvoice](crypto_invoice.Definition.Key, deps.OutboxPublisher),
 	)(service)
 	if r.services.CheckoutRefs != nil {
 		decorated = cryptoapp.NewCheckoutInvoiceService(decorated, r.services.CheckoutRefs)
@@ -313,7 +313,7 @@ func (r *CryptoPaymentRegistration) Build(deps v1.DocumentDeps) v1.DocumentRoute
 	decorated := domain.Chain[*crypto_payment.CryptoPayment](
 		domain.WithLogging[*crypto_payment.CryptoPayment]("crypto-payment"),
 		domain.WithEventLog[*crypto_payment.CryptoPayment](crypto_payment.Definition.Key, deps.EventWriter),
-		domain.WithOutboxEvents[*crypto_payment.CryptoPayment](crypto_payment.Definition.Key, deps.OutboxPublisher, deps.CurrencyMetadataResolver),
+		domain.WithOutboxEvents[*crypto_payment.CryptoPayment](crypto_payment.Definition.Key, deps.OutboxPublisher),
 	)(service)
 
 	return cryptohandlers.NewCryptoPaymentHandler(deps.BaseHandler, decorated, deps.RelatedDocFinder, deps.MovementProviders, deps.MovementRefResolver, deps.SettingsRepo)
@@ -357,7 +357,7 @@ func (r *CryptoWithdrawalRegistration) Build(deps v1.DocumentDeps) v1.DocumentRo
 	decorated := domain.Chain[*crypto_withdrawal.CryptoWithdrawal](
 		domain.WithLogging[*crypto_withdrawal.CryptoWithdrawal]("crypto-withdrawal"),
 		domain.WithEventLog[*crypto_withdrawal.CryptoWithdrawal](crypto_withdrawal.Definition.Key, deps.EventWriter),
-		domain.WithOutboxEvents[*crypto_withdrawal.CryptoWithdrawal](crypto_withdrawal.Definition.Key, deps.OutboxPublisher, deps.CurrencyMetadataResolver),
+		domain.WithOutboxEvents[*crypto_withdrawal.CryptoWithdrawal](crypto_withdrawal.Definition.Key, deps.OutboxPublisher),
 	)(service)
 
 	return cryptohandlers.NewCryptoWithdrawalHandler(deps.BaseHandler, decorated, deps.RelatedDocFinder, deps.MovementProviders, deps.MovementRefResolver, deps.SettingsRepo)
@@ -407,7 +407,7 @@ func (r *CryptoSweepRegistration) Build(deps v1.DocumentDeps) v1.DocumentRouteHa
 	decorated := domain.Chain[*crypto_sweep.CryptoSweep](
 		domain.WithLogging[*crypto_sweep.CryptoSweep]("crypto-sweep"),
 		domain.WithEventLog[*crypto_sweep.CryptoSweep](crypto_sweep.Definition.Key, deps.EventWriter),
-		domain.WithOutboxEvents[*crypto_sweep.CryptoSweep](crypto_sweep.Definition.Key, deps.OutboxPublisher, deps.CurrencyMetadataResolver),
+		domain.WithOutboxEvents[*crypto_sweep.CryptoSweep](crypto_sweep.Definition.Key, deps.OutboxPublisher),
 	)(service)
 
 	return cryptohandlers.NewCryptoSweepHandler(deps.BaseHandler, decorated, service, repo, deps.RelatedDocFinder, deps.MovementProviders, deps.MovementRefResolver, deps.SettingsRepo)
@@ -544,7 +544,7 @@ func (r *TreasuryWithdrawalRegistration) Build(deps v1.DocumentDeps) v1.Document
 	decorated := domain.Chain[*treasury_withdrawal.TreasuryWithdrawal](
 		domain.WithLogging[*treasury_withdrawal.TreasuryWithdrawal]("treasury-withdrawal"),
 		domain.WithEventLog[*treasury_withdrawal.TreasuryWithdrawal](treasury_withdrawal.Definition.Key, deps.EventWriter),
-		domain.WithOutboxEvents[*treasury_withdrawal.TreasuryWithdrawal](treasury_withdrawal.Definition.Key, deps.OutboxPublisher, deps.CurrencyMetadataResolver),
+		domain.WithOutboxEvents[*treasury_withdrawal.TreasuryWithdrawal](treasury_withdrawal.Definition.Key, deps.OutboxPublisher),
 	)(service)
 
 	return cryptohandlers.NewTreasuryWithdrawalHandler(deps.BaseHandler, decorated, deps.RelatedDocFinder, deps.MovementProviders, deps.MovementRefResolver, deps.SettingsRepo, money_movement_repo.New(), r.services.MoneyMovementSigners, r.services.PolicyServer, deps.StepUpChecker, deps.PostingEngine, deps.StepUpGuard)

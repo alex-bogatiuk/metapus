@@ -46,8 +46,6 @@ function EditAutomationRulePageContent() {
         doc: f.triggerType === "scheduled"
           ? { ruleName: f.name, ruleId: f.id || "test" }
           : { id: "test-doc-123", number: "ПТ-000042", totalAmount: "150000", docTotal: "150000" },
-        currency: { decimalPlaces: 2, code: "RUB" },
-        humanAmounts: { totalAmount: "1500.00", docTotal: "1500.00" },
       }
       const res = await api.automation.rules.test({
         conditionCel: f.conditionCel || undefined,

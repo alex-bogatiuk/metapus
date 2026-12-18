@@ -254,9 +254,8 @@ type FieldDef struct {
 	// that the current value is returned by read APIs. Typical use: provider
 	// credentials that can be replaced through the ordinary optimistic-locking
 	// catalog update without echoing the stored value.
-	WriteOnly bool     `json:"writeOnly,omitzero"`
-	Scale     int      `json:"scale,omitzero"` // For numbers
-	Options   []string `json:"options,omitempty"`
+	WriteOnly bool `json:"writeOnly,omitzero"`
+	Scale     int  `json:"scale,omitzero"` // For numbers
 
 	// AllowedRefTypes lists permitted entity types for typed_ref fields.
 	// Can include both document types ("CashReceipt") and catalog types ("Counterparty").

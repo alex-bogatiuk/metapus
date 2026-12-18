@@ -5,8 +5,6 @@
  * the selected target entities change, then registers a CompletionItemProvider
  * that suggests:
  *   - `doc.*`          — all fields from the entity schema
- *   - `humanAmounts.*` — MinorUnits fields converted to exact decimal strings
- *   - `currency.*`     — decimalPlaces, symbol, name
  *   - `action`         — string variable
  *   - `entityType`     — string variable
  *
@@ -58,27 +56,6 @@ const BUILTIN_VARIABLES: Omit<languages.CompletionItem, "range">[] = [
     insertText: "entityType",
     documentation: "Ключ сущности, например: goods_receipt.",
   },
-  {
-    label: "humanAmounts",
-    kind: 5,
-    detail: "Суммы в человекочитаемом формате",
-    insertText: "humanAmounts",
-    documentation: "Точные десятичные строки с учётом decimalPlaces валюты. Для числовых условий используйте int(doc.field) в минимальных единицах.",
-  },
-  {
-    label: "currency",
-    kind: 5,
-    detail: "Валюта документа",
-    insertText: "currency",
-    documentation: "Метаданные валюты: decimalPlaces, symbol, name.",
-  },
-]
-
-/** Currency sub-fields (always the same structure). */
-const CURRENCY_FIELDS: EntityField[] = [
-  { name: "decimalPlaces", label: "Количество знаков", type: "integer" },
-  { name: "symbol", label: "Символ валюты (₽, $)", type: "string" },
-  { name: "name", label: "Название валюты", type: "string" },
 ]
 
 /** Maps metadata field type → readable CEL type hint. */
@@ -177,38 +154,6 @@ export function useCelCompletions(
               }
             }
 
-            return { suggestions }
-          }
-
-          // === humanAmounts.* completions ===
-          if (textBefore.endsWith("humanAmounts.")) {
-            const schema = schemaRef.current
-            if (!schema) return { suggestions: [] }
-
-            // humanAmounts contains only money-type fields
-            const moneyFields = schema.fields.filter(f => f.type === "money")
-            const suggestions: languages.CompletionItem[] = moneyFields.map(f => ({
-              label: f.name,
-              kind: monaco.languages.CompletionItemKind.Field,
-              detail: `string (decimal) — ${f.label || f.name}`,
-              insertText: f.name,
-              documentation: `Точная десятичная строка с учётом валюты; используется в шаблонах. Числовые условия: int(doc.field) в минимальных единицах.`,
-              range,
-            }))
-
-            return { suggestions }
-          }
-
-          // === currency.* completions ===
-          if (textBefore.endsWith("currency.")) {
-            const suggestions: languages.CompletionItem[] = CURRENCY_FIELDS.map(f => ({
-              label: f.name,
-              kind: monaco.languages.CompletionItemKind.Field,
-              detail: `${celTypeHint(f.type)} — ${f.label}`,
-              insertText: f.name,
-              documentation: f.label || f.name,
-              range,
-            }))
             return { suggestions }
           }
 

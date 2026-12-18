@@ -18,7 +18,7 @@ func TestNestedReferencesKnowTheirTarget(t *testing.T) {
 		{Name: "orderId", DBColumn: "order_id", Type: metadata.TypeReference, ReferenceType: "order"},
 		{Name: "ownerId", DBColumn: "owner_id", Type: metadata.TypeReference, ReferenceType: "contract"},
 	}})
-	ds := &schema.Dataset{BaseTable: "base", Fields: []schema.Field{{Name: "contract_id", Type: schema.TypeRef, RefEntity: "contract"}}}
+	ds := &schema.Dataset{Fields: []schema.Field{{Name: "contract_id", Type: schema.TypeRef, RefEntity: "contract"}}}
 	nodes := BuildFieldTree(ds, reg, 3)
 	require.Len(t, nodes, 1)
 	require.Equal(t, "catalog", nodes[0].RefCategory)

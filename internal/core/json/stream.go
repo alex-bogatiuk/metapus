@@ -15,8 +15,6 @@ type Encoder struct {
 	options    []Options
 	w          io.Writer
 	escapeHTML bool
-	prefix     string
-	indent     string
 }
 
 // NewEncoder returns an Encoder that writes to w.
@@ -33,21 +31,12 @@ func (e *Encoder) SetEscapeHTML(on bool) {
 	e.escapeHTML = on
 }
 
-// SetIndent matches encoding/json.Encoder.SetIndent.
-func (e *Encoder) SetIndent(prefix, indent string) {
-	e.prefix = prefix
-	e.indent = indent
-}
-
 // Encode writes the JSON encoding of v followed by a newline.
 func (e *Encoder) Encode(v any) error {
 	opts := []jsonv2.Options{defaultOpts}
 	opts = append(opts, e.options...)
 	if e.escapeHTML {
 		opts = append(opts, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))
-	}
-	if e.prefix != "" || e.indent != "" {
-		opts = append(opts, jsontext.WithIndentPrefix(e.prefix), jsontext.WithIndent(e.indent))
 	}
 	if err := jsonv2.MarshalWrite(e.w, v, jsonv2.JoinOptions(opts...)); err != nil {
 		return err

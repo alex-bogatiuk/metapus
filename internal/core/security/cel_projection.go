@@ -11,13 +11,6 @@ import (
 	exprpb "google.golang.org/genproto/googleapis/api/expr/v1alpha1"
 )
 
-// RequireAvailableFields rejects policies that require data outside a loaded
-// projection (for example document lines). Missing data must not be replaced
-// by zero values and then accidentally authorize a row.
-func (e *PolicyEngine) RequireAvailableFields(rules []PolicyRule, available map[string]bool) error {
-	return e.CheckProjection(rules, available, nil)
-}
-
 // CheckDocFields refuses an expression that names a document field outside
 // fields (DocFields of the rule's entity), reads doc as a whole or by a
 // computed key. At run time such a field is missing, and a rule failing to

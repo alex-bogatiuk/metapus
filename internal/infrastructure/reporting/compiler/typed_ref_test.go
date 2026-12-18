@@ -19,7 +19,7 @@ import (
 func TestTypedRefUnsupportedSurfaces(t *testing.T) {
 	reg := metadata.NewRegistry()
 	reg.Register(metadata.EntityDef{Name: "Doc", Key: "doc", TableName: "doc_fixture", Type: metadata.TypeDocument, Fields: []metadata.FieldDef{{Name: "target", DBColumn: "target", Type: metadata.TypeTypedRef}, {Name: "title", DBColumn: "title", Type: metadata.TypeString}}})
-	ds := &schema.Dataset{BaseTable: "doc_source", Fields: []schema.Field{{Name: "owner_id", Type: schema.TypeRef, RefEntity: "Doc"}}}
+	ds := &schema.Dataset{Fields: []schema.Field{{Name: "owner_id", Type: schema.TypeRef, RefEntity: "Doc"}}}
 	nodes := BuildFieldTree(ds, reg, 3)
 	require.Len(t, nodes, 1)
 	require.Len(t, nodes[0].Children, 1)

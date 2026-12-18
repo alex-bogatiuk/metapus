@@ -17,7 +17,4 @@ type Generator interface {
 	// INV-2026-00001, in the transaction of ctx: the number commits or rolls
 	// back with the record that holds it.
 	GetNextNumber(ctx context.Context, cfg Config, period time.Time) (string, error)
-
-	// SetNextNumber sets the next number value (for migration purposes).
-	SetNextNumber(ctx context.Context, cfg Config, period time.Time, value int64) error
 }

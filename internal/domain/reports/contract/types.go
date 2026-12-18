@@ -14,16 +14,15 @@ import "github.com/alex-bogatiuk/metapus/internal/core/entity"
 // to auto-generate the filter sidebar, table columns, grouping controls,
 // and totals footer without any report-specific UI code.
 type ReportMeta struct {
-	Key             string          `json:"key"`
-	Name            string          `json:"name"`
-	Description     string          `json:"description,omitempty"`
-	Filters         []ReportFilter  `json:"filters"`
-	Columns         []ReportColumn  `json:"columns"`
-	GroupBy         []ReportGroupBy `json:"groupBy,omitempty"`
-	Totals          []ReportTotal   `json:"totals,omitempty"`
-	ExportFormats   []string        `json:"exportFormats,omitempty"`
-	ScopeDimensions []string        `json:"scopeDimensions,omitempty"`
-	DefaultSort     *ReportSort     `json:"defaultSort,omitempty"`
+	Key           string          `json:"key"`
+	Name          string          `json:"name"`
+	Description   string          `json:"description,omitempty"`
+	Filters       []ReportFilter  `json:"filters"`
+	Columns       []ReportColumn  `json:"columns"`
+	GroupBy       []ReportGroupBy `json:"groupBy,omitempty"`
+	Totals        []ReportTotal   `json:"totals,omitempty"`
+	ExportFormats []string        `json:"exportFormats,omitempty"`
+	DefaultSort   *ReportSort     `json:"defaultSort,omitempty"`
 
 	// AvailableFields is the auto-discovery tree of selectable fields.
 	// Built by compiler.BuildFieldTree() from Dataset + metadata.Registry.

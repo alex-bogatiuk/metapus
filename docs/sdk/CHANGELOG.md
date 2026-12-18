@@ -2,6 +2,22 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 10.0.0 — 2026-12-18
+
+Удалены остатки механизмов, у которых нет рабочих потребителей (P0 сводного аудита ядра).
+
+- `domain.WithOutboxEvents(entityName, publisher)` больше не принимает резолвер валюты. Его не реализовывал ни один сервис, поэтому `domain.CurrencyMetadataResolver` и `domain.CurrencyInfo` удалены. Вместе с ними из событий outbox и CEL-окружения правил автоматизации ушли `currency` и `humanAmounts`. Шаблон суммы получает масштаб явно: `{{ money .doc.totalAmount 2 }}` ([движок автоматизаций](../systems/automation-engine.md#5-точные-суммы-в-условиях-и-шаблонах)).
+- `numerator.Generator` и `numerator.MockGenerator` потеряли `SetNextNumber` и `SetNextNumberFunc`.
+- `metadata.FieldDef.Options` удалён. Варианты значений перечисления передаёт `EnumValues`.
+- `entity.Catalog` и `entity.Document` больше не продвигают `IsDeleted`, `MarkCDCDeleted` и `ClearCDCDeleted` из `CDCFields`. Поля `DeletedAt` и `TxID` остались.
+- В `reportConfig` правила автоматизации больше нет `fileFormat`: рассылка всегда строит XLSX.
+- `reports/schema.Dataset` потерял `BaseTable`, `ScopeDimensions`, `SelectableFields()` и `DefaultSelectedFields()`. Простой набор данных читает источник `base` из `Sources`. В метаданных отчёта больше нет `scopeDimensions`.
+- `registers/information.Schema.IndexedColumns()` удалён. Индексы строятся по `Field.Indexed` и `Field.Columns()`.
+- `security.PolicyEngine` потерял `EvaluateForList` и `RequireAvailableFields`, `security.FieldPolicy` — `ValidateFieldChanges`, `security_profile.SecurityProfile` — `GetFieldPolicy`. Действуют `CheckProjection`, `ValidateWrite` и `security.GetFieldPolicy(ctx, …)`.
+- `printing.PrintTableRow.Money`, `printing.PrintTotalLine.Money` и тип `PrintMoney` удалены: это остаток XLSX-печати, удалённой раньше.
+- `json.Encoder.SetIndent` удалён. `SetEscapeHTML` остаётся: его требует кодек Gin.
+- «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 10.0.0.
+
 ## 9.0.0 — 2026-12-18
 
 - Остался один сервис документа. Прежний `domain.BaseDocumentService[T, L]` с одной типизированной частью удалён. `BaseHeaderDocumentService[T]` переименован в `BaseDocumentService[T]`, его конфигурация — в `BaseDocumentServiceConfig[T]`, конструктор — в `NewBaseDocumentService`. Табличные части загружаются и сохраняются вместе с шапкой через `Parts` (`domain.DocumentParts`).

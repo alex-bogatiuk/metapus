@@ -18,7 +18,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
-	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
@@ -101,10 +100,6 @@ type RouterConfig struct {
 	// IntegrationConnectionTests tests provider connections from the
 	// integrations admin API. Nil disables connection tests.
 	IntegrationConnectionTests *integrationapp.ConnectionTestService
-
-	// CurrencyMetadataResolver resolves currency metadata (decimalPlaces, symbol).
-	// Used by outbox decorators to enrich automation events.
-	CurrencyMetadataResolver domain.CurrencyMetadataResolver
 
 	// Version is the server binary version (set via ldflags).
 	Version string

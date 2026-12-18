@@ -135,6 +135,6 @@ func WithLogging[T any](entityName string) core.ServiceMiddleware[T] {
 
 // WithOutboxEvents returns a ServiceMiddleware that records successfully completed
 // business operations to the transactional outbox system for automation.
-func WithOutboxEvents[T any](entityName string, publisher core.OutboxPublisher, currencyResolver core.CurrencyMetadataResolver) core.ServiceMiddleware[T] {
-	return core.WithOutboxEvents[T](entityName, publisher, currencyResolver)
+func WithOutboxEvents[T any](entityName string, publisher core.OutboxPublisher) core.ServiceMiddleware[T] {
+	return core.WithOutboxEvents[T](entityName, publisher)
 }

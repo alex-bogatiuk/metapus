@@ -106,39 +106,3 @@ func TestFieldPolicy_IsTablePartFieldAllowed(t *testing.T) {
 		assert.True(t, p.IsTablePartFieldAllowed("items", "qty"))
 	})
 }
-
-func TestFieldPolicy_ValidateFieldChanges(t *testing.T) {
-	policy := &FieldPolicy{
-		AllowedFields: []string{"*", "-organization_id", "-status"},
-	}
-
-	t.Run("no changes — passes", func(t *testing.T) {
-		old := map[string]any{"name": "Test", "status": "draft"}
-		new := map[string]any{"name": "Test", "status": "draft"}
-		err := policy.ValidateFieldChanges(old, new)
-		assert.NoError(t, err)
-	})
-
-	t.Run("allowed field changed — passes", func(t *testing.T) {
-		old := map[string]any{"name": "Old", "status": "draft"}
-		new := map[string]any{"name": "New", "status": "draft"}
-		err := policy.ValidateFieldChanges(old, new)
-		assert.NoError(t, err)
-	})
-
-	t.Run("restricted field changed — blocked", func(t *testing.T) {
-		old := map[string]any{"name": "Test", "status": "draft"}
-		new := map[string]any{"name": "Test", "status": "posted"}
-		err := policy.ValidateFieldChanges(old, new)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "status")
-		assert.Contains(t, err.Error(), "read-only")
-	})
-
-	t.Run("restricted field unchanged — passes", func(t *testing.T) {
-		old := map[string]any{"name": "Old", "organization_id": "org-1"}
-		new := map[string]any{"name": "New", "organization_id": "org-1"}
-		err := policy.ValidateFieldChanges(old, new)
-		assert.NoError(t, err)
-	})
-}

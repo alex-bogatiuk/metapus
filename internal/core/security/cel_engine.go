@@ -178,58 +178,6 @@ func (e *PolicyEngine) Evaluate(ctx context.Context, rules []PolicyRule, action 
 	return nil
 }
 
-// EvaluateForList filters a slice of entities, removing those denied by "read" rules.
-// Entities that cause evaluation errors are also removed (fail-closed).
-// Optimized: user/action/now activation parts and doc map are built once to eliminate O(N) map allocations.
-func (e *PolicyEngine) EvaluateForList(ctx context.Context, rules []PolicyRule, entities []any) []any {
-	applicable := filterAndSort(rules, "read")
-	if len(applicable) == 0 {
-		return entities
-	}
-
-	// Pre-build the activation parts that are the same for every entity
-	userMap := userContextToCELMap(ctx)
-	now := time.Now().UTC()
-
-	// Reuse a single map for the entity fields to avoid allocations per iteration
-	docMap := make(map[string]any, 100)
-	activation := map[string]any{
-		"doc":    docMap,
-		"user":   userMap,
-		"action": "read",
-		"now":    now,
-	}
-
-	result := make([]any, 0, len(entities))
-	for _, ent := range entities {
-		entityToCELMapReuse(ent, docMap)
-		if e.isAllowedByRules(ctx, applicable, activation) {
-			result = append(result, ent)
-		}
-	}
-	return result
-}
-
-// isAllowedByRules checks if the activation is allowed by the given sorted rules.
-func (e *PolicyEngine) isAllowedByRules(ctx context.Context, rules []PolicyRule, activation map[string]any) bool {
-	for _, rule := range rules {
-		result, err := e.evalRule(ctx, rule, activation)
-		if err != nil {
-			return false // fail-closed
-		}
-		if !result {
-			continue
-		}
-		if rule.GetEffect() == "deny" {
-			return false
-		}
-		if rule.GetEffect() == "allow" {
-			return true
-		}
-	}
-	return true // default allow
-}
-
 // buildActivation creates the CEL activation map from context and entity.
 func (e *PolicyEngine) buildActivation(ctx context.Context, action string, entity any) map[string]any {
 	return map[string]any{

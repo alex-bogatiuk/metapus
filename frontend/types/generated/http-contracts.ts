@@ -173,7 +173,6 @@ export type AutomationsReportActionConfig = {
   "periodType": string
   "customDays"?: number
   "extraFilters"?: Record<string, JsonValue>
-  "fileFormat"?: string
   "includeEmptyReport"?: boolean
   "timezone"?: string
 }
@@ -185,7 +184,6 @@ export type AutomationsReportActionConfigInput = {
   "periodType"?: string
   "customDays"?: number
   "extraFilters"?: Record<string, JsonValue>
-  "fileFormat"?: string
   "includeEmptyReport"?: boolean
   "timezone"?: string | null
 }
@@ -1499,7 +1497,6 @@ export type MetadataFieldDef = {
   "calc"?: string
   "writeOnly"?: boolean
   "scale"?: number
-  "options"?: Array<string>
   "allowedRefTypes"?: Array<string>
   "valueScale"?: number
   "enumValues"?: Array<MetadataEnumValue>
@@ -1855,7 +1852,6 @@ export type ReportMetadataResponse = {
   "groupBy"?: Array<ContractReportGroupBy>
   "totals"?: Array<ContractReportTotal>
   "exportFormats"?: Array<string>
-  "scopeDimensions"?: Array<string>
   "defaultSort"?: ContractReportSort
   "availableFields": Array<ContractFieldTreeNode>
 }

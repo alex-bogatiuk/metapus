@@ -124,15 +124,3 @@ func TestGetNextNumberPrefersTransactionAwareQuerier(t *testing.T) {
 		t.Fatalf("transaction querier calls = %d, want 1", txQuerier.calls)
 	}
 }
-
-func TestSetNextNumberMovesTheCounter(t *testing.T) {
-	q := &mockQuerier{}
-	svc := newTestService(q)
-	cfg := corenumerator.DefaultConfig("INV")
-	if err := svc.SetNextNumber(context.Background(), cfg, december, 100); err != nil {
-		t.Fatal(err)
-	}
-	if num, _ := svc.GetNextNumber(context.Background(), cfg, december); num != "INV-2025-00101" {
-		t.Fatalf("got %s", num)
-	}
-}

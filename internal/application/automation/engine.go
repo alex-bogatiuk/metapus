@@ -149,8 +149,6 @@ func NewEngine(
 		cel.Variable("doc", cel.DynType),
 		cel.Variable("action", cel.StringType),
 		cel.Variable("entityType", cel.StringType),
-		cel.Variable("currency", cel.DynType),
-		cel.Variable("humanAmounts", cel.DynType),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create CEL env: %w", err)
@@ -392,12 +390,6 @@ func (e *Engine) Evaluate(ctx context.Context, eventType string, payload map[str
 		"entityType": entityType,
 	}
 
-	if curr, ok := payload["currency"]; ok {
-		vars["currency"] = curr
-	}
-	if ha, ok := payload["humanAmounts"]; ok {
-		vars["humanAmounts"] = ha
-	}
 
 	var aggregateID *id.ID
 	if eIDStr, ok := payload["entityId"].(string); ok {
@@ -879,7 +871,7 @@ var safeFuncMap = template.FuncMap{
 		return s[:maxLen] + "…"
 	},
 	// money converts MinorUnits to human-readable string with proper decimal places and thousand separators.
-	// Usage: {{money .doc.totalAmount .currency.decimalPlaces}}
+	// Usage: {{money .doc.totalAmount 2}}
 	"money": formatMoney,
 	// date formats a time value as DD.MM.YYYY.
 	"date": func(v any) string {

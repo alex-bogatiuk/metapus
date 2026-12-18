@@ -3,16 +3,13 @@ package domain
 import (
 	"context"
 	"errors"
-	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/tx"
-	"github.com/alex-bogatiuk/metapus/internal/core/types"
 )
 
 type outboxTestDocument struct{ ID id.ID }
@@ -123,7 +120,7 @@ func TestDocumentOutboxFailureRollsBackEveryMutation(t *testing.T) {
 			doc := &outboxTestDocument{ID: id.New()}
 			next := &outboxTestService{doc: doc}
 			publisher := &outboxTestPublisher{err: failure}
-			service := WithOutboxEvents[*outboxTestDocument]("test", publisher, nil)(next)
+			service := WithOutboxEvents[*outboxTestDocument]("test", publisher)(next)
 			err := operation(service, tenant.WithTxManager(t.Context(), manager), doc)
 			require.ErrorIs(t, err, failure)
 			require.Equal(t, 1, next.mutations)
@@ -137,33 +134,8 @@ func TestDocumentOutboxRepostCommitsBothEventsTogether(t *testing.T) {
 	manager := &outboxTestTx{}
 	doc := &outboxTestDocument{ID: id.New()}
 	publisher := &outboxTestPublisher{}
-	service := WithOutboxEvents[*outboxTestDocument]("test", publisher, nil)(&outboxTestService{doc: doc})
+	service := WithOutboxEvents[*outboxTestDocument]("test", publisher)(&outboxTestService{doc: doc})
 	require.NoError(t, service.UpdateAndRepost(tenant.WithTxManager(t.Context(), manager), doc))
 	require.Equal(t, []string{"updated", "posted"}, publisher.events)
 	require.Equal(t, 1, manager.committed)
-}
-
-func TestHumanAmountsStayExactThroughOutboxJSON(t *testing.T) {
-	doc := struct {
-		Amount types.MinorUnits `json:"amount"`
-	}{Amount: types.MinorUnits(math.MaxInt64)}
-	amounts, err := extractHumanAmounts(doc, &CurrencyInfo{DecimalPlaces: 2})
-	require.NoError(t, err)
-	require.Equal(t, "92233720368547758.07", amounts["amount"])
-	encoded, err := json.Marshal(amounts)
-	require.NoError(t, err)
-	var decoded map[string]any
-	require.NoError(t, json.UnmarshalPreserveNumbers(encoded, &decoded))
-	require.Equal(t, "92233720368547758.07", decoded["amount"])
-}
-
-func TestHumanAmountsRequireKnownCurrencyScale(t *testing.T) {
-	doc := struct {
-		Amount types.MinorUnits `json:"amount"`
-	}{Amount: 100}
-	amounts, err := extractHumanAmounts(doc, nil)
-	require.NoError(t, err)
-	require.Empty(t, amounts, "a missing unit must not silently become a two-decimal currency")
-	_, err = extractHumanAmounts(doc, &CurrencyInfo{DecimalPlaces: 19})
-	require.Error(t, err)
 }

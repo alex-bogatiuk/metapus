@@ -180,7 +180,7 @@ CREATE TABLE sys_automation_rules (
 
     -- REPORT (only for reaction_type = 'generate_report')
     report_config      JSONB,
-    -- { "datasetKey", "variantId", "periodType", "customDays", "extraFilters", "fileFormat", "includeEmptyReport", "timezone" }
+    -- { "datasetKey", "variantId", "periodType", "customDays", "extraFilters", "includeEmptyReport", "timezone" }
 
 
     -- SETTINGS

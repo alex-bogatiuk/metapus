@@ -83,15 +83,6 @@ func (p *SecurityProfile) BuildDataScope(isAdmin bool) *security.DataScope {
 	}
 }
 
-// GetFieldPolicy returns the FieldPolicy for a given entity and action.
-// Returns nil if no policy is defined (no restrictions).
-func (p *SecurityProfile) GetFieldPolicy(entityName, action string) *security.FieldPolicy {
-	if p == nil || p.FieldPolicies == nil {
-		return nil
-	}
-	return p.FieldPolicies[entityName+":"+action]
-}
-
 // ─── Lightweight types for cross-domain queries ─────────────────────
 
 // ProfileUser represents a user assigned to a security profile (for the Users tab).

@@ -327,7 +327,7 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 			return squirrel.SelectBuilder{}, err
 		}
 	} else {
-		// Simple dataset — SELECT from BaseTable
+		// Simple dataset — SELECT from the base source
 		var err error
 		qb, err = access.Source("base")
 		if err != nil {

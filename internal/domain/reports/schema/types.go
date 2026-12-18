@@ -118,9 +118,10 @@ type EnumValue struct {
 
 // Dataset describes a single data source for the Query Engine.
 //
-// Simple datasets (e.g. a flat table) set BaseTable and leave Executor nil.
-// Complex datasets (CTE, UNION ALL, parametric subqueries) implement Executor
-// and the Query Compiler calls Executor.BuildQuery() instead of selecting from BaseTable.
+// Simple datasets select from their "base" source and leave ExecutorKey empty.
+// Complex datasets (CTE, UNION ALL, parametric subqueries) name an Executor
+// and the Query Compiler calls Executor.BuildQuery() instead of selecting from
+// the base source.
 type Dataset struct {
 	Sources []Source `json:"-"`
 	// ImplicitAccess covers fields used by the dataset regardless of selection
@@ -135,10 +136,6 @@ type Dataset struct {
 	// Description is an optional longer description shown in the UI.
 	Description string `json:"description,omitempty"`
 
-	// BaseTable is the SQL table or view name, e.g. "doc_crypto_invoices".
-	// Ignored when Executor is set.
-	BaseTable string `json:"-"`
-
 	// Permission is the required permission code, e.g. "report:document-journal:read".
 	Permission string `json:"permission"`
 
@@ -149,10 +146,6 @@ type Dataset struct {
 	// These are passed to Executor.BuildQuery() as params but have no SELECT expression.
 	Filters []FilterDef `json:"filters,omitempty"`
 
-	// ScopeDimensions lists RLS dimension keys for DataScope checking.
-	// E.g. ["merchant"] means the user must have access to the merchant dimension.
-	ScopeDimensions []string `json:"scopeDimensions,omitempty"`
-
 	// DefaultGroupBy lists field names that are grouped by default.
 	DefaultGroupBy []string `json:"defaultGroupBy,omitempty"`
 
@@ -162,8 +155,8 @@ type Dataset struct {
 	// ExportFormats lists supported export formats. Default: ["csv", "xlsx"].
 	ExportFormats []string `json:"exportFormats,omitempty"`
 
-	// Executor is an optional custom query builder for complex datasets.
-	// If nil, Query Compiler generates a simple SELECT from BaseTable.
+	// ExecutorKey names an optional custom query builder for complex datasets.
+	// If empty, the Query Compiler selects from the "base" source.
 	ExecutorKey string `json:"-"`
 }
 
@@ -227,37 +220,6 @@ func (ds *Dataset) FindField(name string) *Field {
 		}
 	}
 	return nil
-}
-
-// SelectableFields returns fields that are not filter-only.
-func (ds *Dataset) SelectableFields() []Field {
-	result := make([]Field, 0, len(ds.Fields))
-	for _, f := range ds.Fields {
-		if !f.FilterOnly {
-			result = append(result, f)
-		}
-	}
-	return result
-}
-
-// DefaultSelectedFields returns the names of fields that should be selected by default
-// (non-hidden, non-filter-only).
-// For ref fields (Type==TypeRef), automatically dereferences to ".name" so the user
-// sees human-readable names (e.g. "Основной кошелёк") instead of raw UUIDs.
-func (ds *Dataset) DefaultSelectedFields() []string {
-	result := make([]string, 0, len(ds.Fields))
-	for _, f := range ds.Fields {
-		if f.Hidden || f.FilterOnly {
-			continue
-		}
-		if f.Type == TypeRef && f.RefEntity != "" {
-			// Auto-dereference: wallet_id → wallet_id.name
-			result = append(result, f.OutputName()+".name")
-		} else {
-			result = append(result, f.OutputName())
-		}
-	}
-	return result
 }
 
 // OutputName returns the display name for the field (alias if set, otherwise name).

@@ -2,6 +2,7 @@ package information_test
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -81,13 +82,24 @@ type offer struct {
 	Note       string `db:"note" register:"resource"`
 }
 
+// indexedColumns lists the columns the migration indexes, field by field.
+func indexedColumns(schema *information.Schema) []string {
+	var columns []string
+	for _, f := range slices.Concat(schema.Dimensions, schema.Resources) {
+		if f.Indexed {
+			columns = append(columns, f.Columns()...)
+		}
+	}
+	return columns
+}
+
 func TestIndexedFieldsAreFilters(t *testing.T) {
 	t.Parallel()
 	schema, err := information.NewSchema(information.Definition{
 		Key: "offers", Label: "Предложения", Table: "reg_offers", Periodicity: information.NonPeriodic, Mode: information.Independent,
 	}, reflect.TypeFor[offer]())
 	require.NoError(t, err)
-	require.Equal(t, []string{"article", "normalized", "item_id"}, schema.IndexedColumns())
+	require.Equal(t, []string{"article", "normalized", "item_id"}, indexedColumns(schema))
 	for column, filterable := range map[string]bool{"supplier_id": true, "article": true, "normalized": true, "item_id": true, "note": false, "period": false} {
 		require.Equal(t, filterable, schema.Filterable(column), column)
 	}
@@ -122,7 +134,7 @@ func TestIndexNeedsAReferenceOrTextAndNotTheKeyHead(t *testing.T) {
 	def.Periodicity = information.Day
 	schema, err := information.NewSchema(def, reflect.TypeFor[periodic]())
 	require.NoError(t, err)
-	require.Equal(t, []string{"supplier_id"}, schema.IndexedColumns())
+	require.Equal(t, []string{"supplier_id"}, indexedColumns(schema))
 }
 
 func TestTypedRefSchemaAndFilters(t *testing.T) {

@@ -68,11 +68,10 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 		StepUpGuard: func(actionCode string) gin.HandlerFunc {
 			return middleware.SensitiveActionGuard(cfg.MFARepo, actionCode, cfg.EventLogRepo)
 		},
-		StepUpChecker:            cfg.MFARepo,
-		MovementProviders:        movementProviders,
-		MovementRefResolver:      postgres.NewRefResolverRepo(reg),
-		SettingsRepo:             postgres.NewSettingsRepo(),
-		CurrencyMetadataResolver: cfg.CurrencyMetadataResolver,
+		StepUpChecker:       cfg.MFARepo,
+		MovementProviders:   movementProviders,
+		MovementRefResolver: postgres.NewRefResolverRepo(reg),
+		SettingsRepo:        postgres.NewSettingsRepo(),
 	}
 
 	// Build refEndpoints from catalog factories for document metadata

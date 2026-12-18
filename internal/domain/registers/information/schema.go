@@ -197,18 +197,6 @@ func (s *Schema) IsDimension(column string) bool {
 	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.matches(column) })
 }
 
-// IndexedColumns are the columns of the fields declared with index, in the
-// order of Columns.
-func (s *Schema) IndexedColumns() []string {
-	var columns []string
-	for _, f := range slices.Concat(s.Dimensions, s.Resources) {
-		if f.Indexed {
-			columns = append(columns, f.Column)
-		}
-	}
-	return columns
-}
-
 // Filterable reports whether queries may select records by column: a
 // dimension or an indexed resource.
 func (s *Schema) Filterable(column string) bool {

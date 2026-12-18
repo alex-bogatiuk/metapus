@@ -106,10 +106,6 @@ func (executionNumerator) GetNextNumber(context.Context, numerator.Config, time.
 	// Document numbers are unique, so every document gets its own.
 	return "ACT-RECOVERY-" + id.Compact(id.New()), nil
 }
-func (executionNumerator) SetNextNumber(context.Context, numerator.Config, time.Time, int64) error {
-	return nil
-}
-
 func TestActivationExecutionLateSignedAndBroadcastRecoveryKeepNewLease(t *testing.T) {
 	f := newActivationExecutionFixture(t)
 	r := outbound_repo.NewOutboundRepo()

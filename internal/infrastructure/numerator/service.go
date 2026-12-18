@@ -91,18 +91,6 @@ func seriesName(cfg corenumerator.Config) string {
 	return cfg.Prefix
 }
 
-// SetNextNumber sets the counter of the series for the period (for
-// migration purposes).
-func (s *Service) SetNextNumber(ctx context.Context, cfg corenumerator.Config, period time.Time, value int64) error {
-	var result int64
-	return s.getQuerier(ctx).QueryRow(ctx, `
-		INSERT INTO sys_sequences (key, current_val)
-		VALUES ($1, $2)
-		ON CONFLICT (key) DO UPDATE SET current_val = $2
-		RETURNING current_val
-	`, cfg.SequenceKey(period), value).Scan(&result)
-}
-
 // ParseNumber extracts numeric part from formatted number.
 // Returns -1 if parsing fails.
 func ParseNumber(formatted string) int64 {

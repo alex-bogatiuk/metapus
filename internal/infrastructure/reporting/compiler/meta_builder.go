@@ -20,11 +20,10 @@ import (
 // and the existing frontend contract (useReportPage.ts reads ReportMeta).
 func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.ReportMeta {
 	meta := reportcontract.ReportMeta{
-		Key:             ds.Key,
-		Name:            ds.Name,
-		Description:     ds.Description,
-		ExportFormats:   ds.GetExportFormats(),
-		ScopeDimensions: ds.ScopeDimensions,
+		Key:           ds.Key,
+		Name:          ds.Name,
+		Description:   ds.Description,
+		ExportFormats: ds.GetExportFormats(),
 	}
 
 	// Build columns from fields

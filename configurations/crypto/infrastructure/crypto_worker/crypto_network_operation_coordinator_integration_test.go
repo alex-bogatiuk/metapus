@@ -37,10 +37,6 @@ func (fixedNetworkOperationNumerator) GetNextNumber(context.Context, numerator.C
 	// Document numbers are unique, so every document gets its own.
 	return "CNO-TEST-" + id.Compact(id.New()), nil
 }
-func (fixedNetworkOperationNumerator) SetNextNumber(context.Context, numerator.Config, time.Time, int64) error {
-	return nil
-}
-
 func TestIntegrationActivationFinalityPostsDocumentOnce(t *testing.T) {
 	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
 	if dsn == "" {

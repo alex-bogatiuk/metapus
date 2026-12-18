@@ -18,7 +18,3 @@ func Noop() Generator {
 func (noopGenerator) GetNextNumber(_ context.Context, _ Config, _ time.Time) (string, error) {
 	panic("numerator.Noop: GetNextNumber called — this indicates a bug")
 }
-
-func (noopGenerator) SetNextNumber(_ context.Context, _ Config, _ time.Time, _ int64) error {
-	panic("numerator.Noop: SetNextNumber called — this indicates a bug")
-}

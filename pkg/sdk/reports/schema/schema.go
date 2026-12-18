@@ -8,9 +8,10 @@ import (
 type (
 	// Dataset describes a single data source for the Query Engine.
 	//
-	// Simple datasets (e.g. a flat table) set BaseTable and leave Executor nil.
-	// Complex datasets (CTE, UNION ALL, parametric subqueries) implement Executor
-	// and the Query Compiler calls Executor.BuildQuery() instead of selecting from BaseTable.
+	// Simple datasets select from their "base" source and leave ExecutorKey empty.
+	// Complex datasets (CTE, UNION ALL, parametric subqueries) name an Executor
+	// and the Query Compiler calls Executor.BuildQuery() instead of selecting from
+	// the base source.
 	Dataset = core.Dataset
 	// Field describes a single field in a Dataset.
 	Field       = core.Field

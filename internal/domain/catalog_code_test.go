@@ -66,10 +66,6 @@ func (c *seriesCounter) GetNextNumber(_ context.Context, cfg numerator.Config, _
 	c.next[cfg.Key]++
 	return fmt.Sprintf("%s-%0*d", cfg.Prefix, cfg.PadWidth, c.next[cfg.Key]), nil
 }
-func (c *seriesCounter) SetNextNumber(context.Context, numerator.Config, time.Time, int64) error {
-	return nil
-}
-
 func codeService(t *testing.T, rule entity.CodeRule, gen numerator.Generator) (*CatalogService[*codedItem], *codeRepo) {
 	t.Helper()
 	def := entity.Definition{Kind: entity.CatalogKind, Key: "coded_item", Name: "CodedItem", Route: "coded-items", Table: "cat_coded_items", Code: rule}

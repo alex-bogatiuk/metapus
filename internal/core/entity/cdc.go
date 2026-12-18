@@ -14,19 +14,3 @@ type CDCFields struct {
 	// Used for ordering changes in CDC pipelines (more reliable than xmin)
 	TxID int64 `db:"_txid" json:"-"`
 }
-
-// IsDeleted returns true if entity has been soft-deleted.
-func (c *CDCFields) IsDeleted() bool {
-	return c.DeletedAt != nil
-}
-
-// MarkCDCDeleted sets the deletion timestamp.
-func (c *CDCFields) MarkCDCDeleted() {
-	now := time.Now().UTC()
-	c.DeletedAt = &now
-}
-
-// ClearCDCDeleted removes the deletion timestamp (for undelete).
-func (c *CDCFields) ClearCDCDeleted() {
-	c.DeletedAt = nil
-}

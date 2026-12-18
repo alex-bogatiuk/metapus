@@ -19,7 +19,6 @@ export interface ReportMeta {
   groupBy: ReportGroupByDef[]
   totals: ReportTotalDef[]
   exportFormats: string[]
-  scopeDimensions: string[]
   defaultSort?: ReportSortDef
   /** Auto-discovery tree of selectable fields (from Query Engine). */
   availableFields: FieldTreeNode[]

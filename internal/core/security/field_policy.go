@@ -1,9 +1,6 @@
 package security
 
-import (
-	"fmt"
-	"strings"
-)
+import "strings"
 
 // FieldPolicy describes which fields a role is allowed to read or write
 // for a specific entity and action.
@@ -93,27 +90,4 @@ func (p *FieldPolicy) IsTablePartFieldAllowed(partName, column string) bool {
 
 	_, included := inclusions[column]
 	return included
-}
-
-// ValidateFieldChanges compares two maps of field values (old vs new) and returns
-// an error if any changed field is not allowed by the policy.
-//
-// This implements "Approach B": we only block fields that actually changed,
-// allowing the client to send the full DTO without errors as long as
-// restricted fields remain unchanged.
-func (p *FieldPolicy) ValidateFieldChanges(oldFields, newFields map[string]any) error {
-	for field, newVal := range newFields {
-		oldVal, hadOld := oldFields[field]
-
-		// If field didn't change, skip
-		if hadOld && fmt.Sprintf("%v", oldVal) == fmt.Sprintf("%v", newVal) {
-			continue
-		}
-
-		// Field changed — check if policy allows it
-		if !p.IsFieldAllowed(field) {
-			return fmt.Errorf("field '%s' is read-only", field)
-		}
-	}
-	return nil
 }

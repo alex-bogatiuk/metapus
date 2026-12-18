@@ -248,7 +248,7 @@ func NewCryptoProcessor(cfg CryptoProcessorConfig, log *logger.Logger) *CryptoPr
 	})
 	outboxPublisher := postgres.NewOutboxPublisher()
 	invoiceSvc := domain.Chain[*crypto_invoice.CryptoInvoice](
-		domain.WithOutboxEvents[*crypto_invoice.CryptoInvoice]("crypto_invoice", outboxPublisher, nil),
+		domain.WithOutboxEvents[*crypto_invoice.CryptoInvoice]("crypto_invoice", outboxPublisher),
 	)(invoiceService)
 	txBoundary := contextTxManager{}
 	operationalHolds := cryptoapp.NewOperationalHoldService(txBoundary, crypto_repo.NewOperationalHoldRepo())

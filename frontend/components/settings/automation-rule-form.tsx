@@ -382,7 +382,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
             <p className="text-[10px] text-muted-foreground">
               {f.triggerType === "scheduled"
                 ? <>Доступно: <code>{"{{ .doc.ruleName }}"}</code>, <code>{"{{ .doc.ruleId }}"}</code>. </>
-                : <>Доступно: <code>{"{{ .doc }}"}</code>, <code>{"{{ .action }}"}</code>. Функции: <code>{"{{ .doc | json }}"}</code>, <code>{"{{ money .doc.totalAmount .currency.decimalPlaces }}"}</code></>
+                : <>Доступно: <code>{"{{ .doc }}"}</code>, <code>{"{{ .action }}"}</code>. Функции: <code>{"{{ .doc | json }}"}</code>, <code>{"{{ money .doc.totalAmount 2 }}"}</code></>
               }
             </p>
           </Field>

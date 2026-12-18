@@ -154,37 +154,6 @@ func TestPolicyEngine_Evaluate_PriorityOrder(t *testing.T) {
 	}
 }
 
-// --- EvaluateForList tests ---
-
-func TestPolicyEngine_EvaluateForList_FiltersEntities(t *testing.T) {
-	engine := newTestEngine(t)
-	ctx := context.Background()
-
-	rule := &stubRule{id: "r1", expression: "doc.amount > 500", effect: "deny", priority: 10, enabled: true, entity: "order", actions: []string{"read"}}
-
-	entities := []any{
-		&celTestEntity{Amount: 100},
-		&celTestEntity{Amount: 1000},
-		&celTestEntity{Amount: 200},
-	}
-
-	result := engine.EvaluateForList(ctx, []PolicyRule{rule}, entities)
-	if len(result) != 2 {
-		t.Fatalf("expected 2 entities to pass filter, got %d", len(result))
-	}
-}
-
-func TestPolicyEngine_EvaluateForList_NoRules_ReturnsAll(t *testing.T) {
-	engine := newTestEngine(t)
-	ctx := context.Background()
-
-	entities := []any{&celTestEntity{Amount: 100}, &celTestEntity{Amount: 200}}
-	result := engine.EvaluateForList(ctx, nil, entities)
-	if len(result) != 2 {
-		t.Fatalf("expected all entities when no rules, got %d", len(result))
-	}
-}
-
 // --- InvalidateCache tests ---
 
 func TestPolicyEngine_InvalidateCache(t *testing.T) {

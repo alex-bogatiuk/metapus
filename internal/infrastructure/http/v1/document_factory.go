@@ -23,19 +23,18 @@ import (
 
 // DocumentDeps holds shared dependencies injected into every document factory.
 type DocumentDeps struct {
-	BaseHandler              *handlers.BaseHandler
-	PostingEngine            *posting.Engine
-	Numerator                numerator.Generator
-	CurrencyMetadataResolver domain.CurrencyMetadataResolver // Added for automation outbox
-	PolicyEngine             *security.PolicyEngine
-	EventWriter              eventlog.Writer        // optional — nil disables event logging
-	OutboxPublisher          domain.OutboxPublisher // optional — nil disables outbox events
-	PrintRegistry            *printing.PrintFormRegistry
-	PrintRenderer            *printadapter.Renderer // nil: print requests fail with an internal error
-	PDFRenderer              printing.PDFRenderer
-	RelatedDocFinder         domain.RelatedDocFinder // optional — nil disables related documents route
-	StepUpGuard              func(actionCode string) gin.HandlerFunc
-	StepUpChecker            middleware.StepUpChecker
+	BaseHandler      *handlers.BaseHandler
+	PostingEngine    *posting.Engine
+	Numerator        numerator.Generator
+	PolicyEngine     *security.PolicyEngine
+	EventWriter      eventlog.Writer        // optional — nil disables event logging
+	OutboxPublisher  domain.OutboxPublisher // optional — nil disables outbox events
+	PrintRegistry    *printing.PrintFormRegistry
+	PrintRenderer    *printadapter.Renderer // nil: print requests fail with an internal error
+	PDFRenderer      printing.PDFRenderer
+	RelatedDocFinder domain.RelatedDocFinder // optional — nil disables related documents route
+	StepUpGuard      func(actionCode string) gin.HandlerFunc
+	StepUpChecker    middleware.StepUpChecker
 
 	// MovementProviders allow cross-register movement rendering
 	MovementProviders   []entity.MovementProvider
