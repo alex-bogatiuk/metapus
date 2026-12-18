@@ -1,0 +1,4 @@
+-run HierarchyWritePolicy|HierarchyWriters|CatalogPresenterMasksEveryResponse ./internal/infrastructure/storage/postgres/catalog_repo/ ./internal/infrastructure/http/v1/handlers/
+./cmd/scaffold/
+./configurations/crypto/...
+./configurations/trade/content/

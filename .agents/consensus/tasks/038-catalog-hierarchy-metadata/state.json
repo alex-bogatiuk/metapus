@@ -1,0 +1,13 @@
+{
+ "id": "038-catalog-hierarchy-metadata",
+ "plan_ref": "user-request: проверка иерархии справочников в метаданных и AutoForm после перевода контрагентов и организаций на AutoForm",
+ "stage": "approved",
+ "design_round": 2,
+ "review_cycle": 2,
+ "gates_failures": 1,
+ "status": "approved",
+ "commit": null,
+ "architect": "neon",
+ "executor": "lead",
+ "note": "Срез G0 уже реализован Lead до задачи (вне регламента); задача проверяет его и доводит. Коммит — вместе с незакоммиченной WIP по слову пользователя. Номер 032 заменён на 038: срезы 032–037 заняты планом (docs/automotive/architecture.md). Ревью r1 Neon: rework, N1–N10. Сделано в цикле 2: N2 (явные DTO + checkHierarchyContracts), N3 (lock в SetDeletionMark, тест с контролем), N4 (импорт fail-closed, FLS is_folder, пачки), N5/N6 (List-параметры и GetTree), N7 (тесты), N8 частично (METADATA.md). Осталось: N8 extension-api.md:43,129; N9 /tree у плоских; N10 SortIcon; review-r1.md, remarks r1, gates r2 с ./configurations/crypto/... в integration, review-2 Neon. Цикл 2: Neon approve; N11–N14 исправлены на месте. Коммит не сделан: по слову пользователя срез коммитится вместе с незакоммиченным WIP."
+}

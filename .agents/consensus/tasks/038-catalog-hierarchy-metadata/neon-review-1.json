@@ -1,0 +1,101 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "Критерии 3, 4, 10, 13 и раздел «Проверки»",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": ".agents/consensus/tasks/038-catalog-hierarchy-metadata/gates-r1.log:857-860",
+      "fix": "После исправлений перезапустить gates на финальном рабочем дереве (включая catalog_repo/hierarchy.go и frontend/tests/catalog-hierarchy.spec.ts) и прогнать интеграционные тесты ./configurations/crypto/... с записью результата в лог. Стоит также сверять tree-r1 с рабочим деревом перед передачей на ревью.",
+      "id": "N1",
+      "remark": "Два файла среза изменены после прогона gates-r1.log (13:32): internal/infrastructure/storage/postgres/catalog_repo/hierarchy.go (удалена ветка !meta.Hierarchical — из-за этого номера строк в coverage-r1.txt:109 `55-56,83-84` сдвинулись относительно текущих `51-52,79-80`) и frontend/tests/catalog-hierarchy.spec.ts (13:33; в gates-r1.log:858 выполнен прежний сценарий на строке 153 \"a copy of a group may still become an item before it is written\", а в slice-r1.patch — переписанный на строке 158 \"a copy of a group is written as a new group and may still be made an item\"). Кроме того, spec.md:175 требует «полный прогон интеграционных тестов crypto: H3, W1», но файл integration и integration-r1.log:2 запускали только catalog_repo, cmd/scaffold и http/v1/handlers — интеграционные тесты ./configurations/crypto/... не запускались (гипотеза к проверке запуском: после H3 и W1 все интеграционные тесты crypto зелёные).",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерий 10",
+      "category": "correctness",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/http/v1/dto/integration.go:47-50",
+      "fix": "Заменить встроенные модели в IntegrationAccountResponse, IntegrationPoolResponse и CryptoRPCEndpointResponse явными полями без ParentID/IsFolder (как в RateSourceResponse и MerchantResponse), пересобрать контракты (go run ./cmd/http-contracts) и убрать isFolder из моков exchange-rates.spec.ts:304 и rpc-key-name.spec.ts:46. По образцу checkOwnerContracts (catalog_ownership.go:100) полезно добавить автоматическую проверку контрактов плоских/items_only справочников при регистрации.",
+      "id": "N2",
+      "remark": "Три плоских справочника по-прежнему отдают parentId и isFolder в HTTP-ответах и сгенерированных TS-контрактах, потому что их Response DTO напрямую встраивают доменную модель с entity.Catalog: IntegrationAccountResponse (internal/infrastructure/http/v1/dto/integration.go:47-50 → frontend/types/generated/http-contracts.ts:1207-1208), IntegrationPoolResponse (integration.go:86 → http-contracts.ts:1307-1308) и CryptoRPCEndpointResponse (configurations/crypto/infrastructure/http/cryptohttp/cryptodto/crypto_rpc_endpoint.go:55 → frontend/configuration/crypto/types/generated/http-contracts.ts:926-927). Это противоречит docs/METADATA.md:142 («У плоского справочника ... Реквизитов «Родитель» и «Группа» у него тоже нет — ни в метаданных, ни в API») и удерживает isFolder: false в frontend/tests/exchange-rates.spec.ts:304 и frontend/tests/rpc-key-name.spec.ts:46. Request DTO этих трёх справочников parentId/isFolder не принимают.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерий 6 (W4)",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/storage/postgres/catalog_repo/base.go:868-893",
+      "fix": "При r.hierarchical выполнять BaseCatalogRepo.SetDeletionMark в RunInTransaction с r.LockHierarchy(ctx) (advisory lock PostgreSQL реентерабелен в рамках одной транзакции, поэтому вызовы из CatalogService.SetDeletionMark и markOwnedBranch, уже держащих LockHierarchy, безопасны). Добавить в catalog_repo/hierarchy_policy_integration_test.go конкурентный тест repo.SetDeletionMark против repo.Create/Update с ParentID.",
+      "id": "N3",
+      "remark": "По spec.md:28,36 и docs/systems/extension-api.md:257-261 политику иерархии (включая W4: новый родитель не помечен на удаление) держит BaseCatalogRepo для всех писателей, включая прямые вызовы репозитория. CatalogService.SetDeletionMark берёт LockHierarchy (service.go:379, owned_catalogs.go:206), но BaseCatalogRepo.SetDeletionMark (catalog_repo/base.go:868-893) обновляет deletion_mark без LockHierarchy. Поскольку requireLiveParent (catalog_repo/hierarchy.go:110) читает родителя обычным SELECT без FOR SHARE, параллельный прямой вызов repo.SetDeletionMark(ctx, groupID, true) не сериализуется с withHierarchyWrite: под Read Committed запись нового элемента может увидеть deletion_mark = false и зафиксироваться с ссылкой на уже помеченного родителя (гипотеза к проверке конкурентным тестом).",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерий 12 (H5) и права родителя",
+      "category": "security",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/http/v1/auto_import.go:612-673",
+      "fix": "При folder != nil проверять FLS чтения is_folder у целевого справочника (если is_folder есть в refDef.Fields); заменить Limit(2) до ReadIDs на батчевое чтение с ORDER BY id по образцу import_owner.go:44-82; при !hasReads отказывать fail-closed. Добавить тест импорта с RLS/CEL-скрытой группой и FLS -is_folder.",
+      "id": "N4",
+      "remark": "В lookupReference (изменённой в H5 для поиска родителя по коду/наименованию с параметром folder *bool) три дефекта прав: (1) при folder != nil (колонка «Группа» у groups_and_items + FolderAsParentOnly и обычные ссылки) строки 613-626 проверяют read-FLS только на code и name, не проверяя is_folder, хотя строка 647 фильтрует WHERE is_folder = *folder — пользователь с FLS [\"*\", \"-is_folder\"] может через импорт отличать группы от элементов; (2) строка 645 ставит Limit(2) без ORDER BY до CEL-авторизации reads.ReadIDs (строка 665): если >=2 скрытых CEL записей имеют то же наименование, что видимая группа, LIMIT 2 может вернуть только скрытые строки и ложно отклонить видимую группу (ср. батчевый проход в import_owner.go:44-82); (3) при !hasReads (строка 621) RLS и CEL пропускаются, в отличие от fail-closed в catalog_presenter.go:20-23.",
+      "severity": "major"
+    },
+    {
+      "category": "security",
+      "cause": "pre_existing",
+      "file": "internal/domain/service.go:426-439",
+      "fix": "В CatalogService.List (service.go:428) добавлять \"parent_id\" в fields при filter.ParentID != nil && s.meta.Hierarchical и \"is_folder\" при filter.IsFolder != nil && s.meta.HierarchyType == entity.HierarchyGroupsAndItems до вызова ValidateListQueryReadPolicy.",
+      "id": "N5",
+      "remark": "Обход read-FLS через query-параметры ?parentId= и ?isFolder=: CatalogHandler.List (handlers/catalog.go:166-178) разбирает их в filter.ParentID и filter.IsFolder, а CatalogService.List (service.go:428,436) проверяет read-FLS только по filterFieldNames[T](filter) (document_service.go:635-644), который читает только filter.AdvancedFilters. Пользователь с запретом чтения parent_id или is_folder получает 403 на advanced-фильтр, но свободно фильтрует список через ?parentId=<uuid> и ?isFolder=true.",
+      "severity": "major"
+    },
+    {
+      "category": "security",
+      "cause": "pre_existing",
+      "file": "internal/domain/service.go:467-535",
+      "fix": "В CatalogService.GetTree проверять read-FLS на parent_id (отказывать 403 при запрете), а при rootID != nil предварительно читать и проверять AuthorizeRead для *rootID, возвращая пустой результат или нейтральную ошибку при NotFound/Forbidden без раскрытия существования скрытого узла.",
+      "id": "N6",
+      "remark": "CatalogService.GetTree(ctx, rootID) при rootID != nil не проверяет права чтения (RLS/CEL) на сам узел *rootID, а обрезка сирот останавливается на *rootID (service.go:518-520: if rootID != nil && *currPID == *rootID { break }). Если узел *rootID скрыт по RLS/CEL, но имеет видимого потомка (например, CEL скрывает группу), GET /tree?rootId=<hiddenID> вернёт его детей и раскроет существование скрытого родителя. Кроме того, GetTree не проверяет read-FLS на parent_id, поэтому ?rootId=<id> раскрывает принадлежность записей к группе при запрещённом чтении parent_id.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "Критерии 2, 3, 5, 6, 11, 12",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/auto_hierarchy_test.go:69-122",
+      "fix": "Дополнить перечисленные тесты: добавить Extend, items_only и отказ compiler/resolver.go в Критерий 2; docFields(\"*\") и items_only в policy_rule_fields_test.go; Update с ParentID/IsFolder в Критерий 3; пустую группу в Критерий 5; CEL read-deny и проверку приоритета AuthorizeRead над не-группой/пометкой в Критерий 6; полный набор фильтров/сортировки для плоского и items_only в Критерий 11; проверку column/message, несопоставленную «Это группа» и родителя-не-группу в Критерий 12.",
+      "id": "N7",
+      "remark": "Часть тестов матрицы критериев не доказывает все оговорённые состояния: (1) Критерий 2 (auto_hierarchy_test.go:69-122, policy_rule_fields_test.go:153-205): нет поля надстройки Extend (требуется spec.md:149), не проверен items_only, не проверен отказ compiler/resolver.go на organization_id.parentId (M2, spec.md:22), в policy_rule_fields_test.go не проверены items_only и ветка docFields(\"*\") при плоских справочниках; (2) Критерий 3 (hierarchy_policy_integration_test.go:46-70): в /flat нет Update с ParentID != nil, в /items_only нет Update с IsFolder = true; (3) Критерий 5 (cmd/scaffold/hierarchy_integration_test.go:72-105): PUT без isFolder проверен на непустой группе (в ней лежит IT-1), а не на пустой (исходный баг E1); (4) Критерий 6 (catalog_parent_test.go:51-104): проверен только RLS DataScope, но не CEL read-deny, а со stub-репозиторием не проверено, что скрытый не-группа или скрытый помеченный родитель даёт ParentNotFound; (5) Критерий 11 (hierarchy_policy_integration_test.go:105-114): не проверены parent_id eq и orderBy=is_folder у плоского, а также отказ is_folder и игнорирование filter.IsFolder у items_only (N18); (6) Критерий 12 (cmd/scaffold/hierarchy_integration_test.go:147-160): на пустой ячейке «Это группа» проверяется только row[\"line\"] == 2 без row[\"column\"]/message; не проверено обновление группы по коду без сопоставленной колонки «Это группа» и отказ на родителе-элементе в groups_and_items.",
+      "severity": "major"
+    },
+    {
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "docs/systems/extension-api.md:43",
+      "fix": "Уточнить extension-api.md:43 (isFolder только при groups_and_items), extension-api.md:129 (дерево групп только при groups_and_items) и METADATA.md:142-145 (вынести проверку видимости родителя в предложение о CatalogService).",
+      "id": "N8",
+      "remark": "Три неточности в документации: (1) docs/systems/extension-api.md:43 утверждает «у иерархического parentId и isFolder», хотя после H1 у items_only поля isFolder нет; (2) docs/systems/extension-api.md:129 утверждает «У иерархического справочника (Definition.Hierarchy) слева дерево групп», хотя после M3 (table-part-pick-dialog.tsx:114) дерево строится только при groups_and_items; (3) docs/METADATA.md:142-145 относит проверку «видимая пользователю» к репозиторию («Правила записи держит репозиторий...»), хотя RLS/CEL родителя проверяет CatalogService (service.go:557), как корректно описано в extension-api.md:257-263.",
+      "severity": "minor"
+    },
+    {
+      "category": "architecture",
+      "cause": "pre_existing",
+      "file": "internal/infrastructure/http/contracts/spec/entity.go:112-116",
+      "fix": "Монтировать GET /tree и выпускать <Name>TreeResponse только при def.Hierarchy.Hierarchical (если не входит в этот срез — зафиксировать в списке следующих задач).",
+      "id": "N9",
+      "remark": "Для каждого плоского справочника всё ещё монтируется маршрут GET /catalog/<route>/tree (route_helpers.go:128) и генерируется контракт <Name>TreeResponse (spec/entity.go:114-115, например OrganizationTreeResponse, CurrencyTreeResponse), хотя сервис всегда возвращает 400.",
+      "severity": "minor"
+    },
+    {
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "frontend/components/shared/reference-picker-dialog.tsx:456-460",
+      "fix": "Рендерить <SortIcon ... /> только при col.sortable !== false.",
+      "id": "N10",
+      "remark": "В ReferencePickerDialog клик по несортируемой ссылочной колонке (col.sortable === false) корректно заблокирован, но <SortIcon> всё ещё рендерится и проявляется по наведению (group-hover:opacity-40), создавая ложную подсказку сортировки у колонки «Родитель».",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Основная часть среза 038 реализована чисто и соблюдает слои Metapus и границы pkg/sdk (CHANGELOG 9.0.0, BindHierarchy в HTTP и BuildReadRegistry, /meta/entities, CEL Fields/Sample/docFields(\"*\"), W1–W6 в BaseCatalogRepo/CatalogService/Definition.Validate, H1–H5, AutoForm с бейджем «Группа» и ReferenceField с excludeSubtreeOf). Однако ревью выявило 7 существенных (major) проблем, требующих доработки до приёмки: (1) gates-r1.log устарел после правок в catalog_repo/hierarchy.go и frontend/tests/catalog-hierarchy.spec.ts, а обещанный spec.md:175 прогон интеграционных тестов crypto вообще не выполнялся; (2) три плоских справочника (IntegrationAccountResponse, IntegrationPoolResponse, CryptoRPCEndpointResponse) всё ещё отдают parentId/isFolder через встроенную модель; (3) прямой BaseCatalogRepo.SetDeletionMark не берёт LockHierarchy и может гоняться с requireLiveParent при прямых записях; (4) в auto_import.go:lookupReference нет проверки read-FLS на is_folder, стоит Limit(2) до CEL-фильтрации и fail-open при !hasReads; (5–6) предсуществующие обходы FLS/RLS в CatalogService.List (?parentId/?isFolder) и GetTree(?rootId=); (7) пробелы в доказательстве критериев 2, 3, 5, 6, 11 и 12. Плюс мелкие неточности в документации, лишний маршрут /tree у плоских справочников и ложная иконка сортировки в пикере. Вердикт: rework.",
+  "verdict": "rework"
+}

@@ -1,0 +1,44 @@
+{
+  "remarks": [
+    {
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "docs/sdk/CHANGELOG.md:5-18",
+      "fix": "Добавить в раздел 9.0.0 запись о добавлении метода Hierarchical() bool в v1.CatalogRouteHandler (реализован в domain.CatalogService и handlers.CatalogHandler) и снятии GET /tree и <Name>TreeResponse с плоских справочников.",
+      "id": "N11",
+      "remark": "В рамках N9 в публичный интерфейс pkg/sdk/http/v1.CatalogRouteHandler (pkg/sdk/http/v1/v1.go:38 → internal/infrastructure/http/v1/route_helpers.go:22) добавлен обязательный метод Hierarchical() bool (несовместимое изменение для внешних обработчиков, не встраивающих handlers.CatalogHandler), добавлены CatalogService.Hierarchical() и CatalogHandler.Hierarchical(), а v1.RegisterCatalogRoutes и contracts/spec перестали публиковать GET /tree и <Name>TreeResponse для плоских справочников. В разделе 9.0.0 файла docs/sdk/CHANGELOG.md:5-18 это изменение pkg/sdk не записано (см. docs/sdk/README.md:66,70-76).",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "Критерий 10",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/catalog_ownership.go:106-146",
+      "fix": "Добавить в auto_hierarchy_test.go или catalog_ownership_test.go короткий негативный тест, проверяющий панику ResolvePoints при наличии parentId/isFolder в DTO плоского справочника и isFolder в DTO items_only.",
+      "id": "N12",
+      "remark": "Новая регистрационная проверка checkHierarchyContracts, поймавшая три DTO из N2, не имеет негативного модульного теста на ветку паники (coverage-r2.txt:63 — строка 142 не покрыта). Без такого теста регрессия в самой проверке останется незамеченной.",
+      "severity": "minor"
+    },
+    {
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/handlers/catalog.go:344-350",
+      "fix": "Вынести Hierarchical() со своим doc-комментарием выше блока GetTree и уточнить комментарий GetTree (маршрут монтируется только для иерархических справочников; прямой вызов сервиса на плоском возвращает 400).",
+      "id": "N13",
+      "remark": "Метод Hierarchical() вставлен между doc-комментарием GetTree (строки 344–346) и объявлением func ... GetTree (строка 350), из-за чего комментарий GetTree привязался к Hierarchical().",
+      "severity": "nit"
+    },
+    {
+      "acceptance_criterion": "Критерий 12 (H5)",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": ".agents/consensus/tasks/038-catalog-hierarchy-metadata/integration",
+      "fix": "Перед коммитом выполнить go run ./cmd/integration-test ./configurations/trade/content для подтверждения прохождения импорта trade после fail-closed в lookupReference.",
+      "id": "N14",
+      "remark": "В integration добавлены ./cmd/scaffold/ и ./configurations/crypto/..., но не ./configurations/trade/content, где есть интеграционные тесты импорта справочников (price_type_integration_test.go:466, price_type_import_queue_integration_test.go:134, contract_price_type_integration_test.go:603, payments_integration_test.go:578), проходящие через lookupReference (N4). По коду их тестовые роутеры (settlementRouter, contractPriceRouter) устанавливают readaccess.WithService, поэтому падений не ожидается (гипотеза к проверке запуском).",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Все 10 замечаний первого цикла (N1–N10) закрыты, критерии приёмки 1–13 доказаны, новых дефектов в исправлениях не выявлено. Проверены целевые риски: (1) fail-closed в auto_import.go:lookupReference безопасен на всех производственных маршрутах (router.go:201) и тестовых роутерах (cmd/scaffold прошёл целиком, в trade settlementRouter/contractPriceRouter также ставят readaccess.WithService — гипотеза к запуску, N14), FLS -is_folder не ломает плоские справочники за счёт отсутствия is_folder в refDef.Fields, пагинация по id (batchSize=128) закрывает rows до ReadIDs; (2) BaseCatalogRepo.SetDeletionMark под LockHierarchy реентерабелен при вызове из CatalogService.SetDeletionMark и markOwnedBranch (TxManager.RunInTransaction переиспользует активную транзакцию без savepoint, pg_advisory_xact_lock реентерабелен в рамках транзакции, TestSubordinateCatalogDeletionMark и marking_waits_for_a_writer зелёные); (3) GetTree возвращает 403 при запрете чтения parent_id до проверки rootID, скрытый корень отвечает как несуществующий, а TreeNode строится по projected (не сливает is_folder); (4) /tree и <Name>TreeResponse сняты с плоских справочников и сохранены у иерархических (включая регистрируемые через pkg/sdk/registry.Catalog и v1.CatalogRegistrationFor + handlers.NewCatalogHandler), проверено check-configurations и TestEveryBuiltInEntityDerivesIdentityAndConcreteRoutesFromItsDefinition; (5) во всех сгенерированных TS-контрактах parentId/isFolder остались только у Counterparty и Item, в метаданных, фильтрах, сортировке, FLS, CEL, отчётах и AutoForm/TablePartPickDialog иерархия плоским не видна. Остались только мелкие неблокирующие замечания: дополнить docs/sdk/CHANGELOG.md 9.0.0 про CatalogRouteHandler.Hierarchical() и снятие /tree (N11), добавить негативный тест на checkHierarchyContracts (N12), поправить съехавший комментарий в handlers/catalog.go (N13) и прогнать ./configurations/trade/content (N14). Вердикт: approve.",
+  "verdict": "approve"
+}

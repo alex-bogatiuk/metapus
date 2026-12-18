@@ -1,0 +1,126 @@
+{
+  "objections": [
+    {
+      "category": "correctness",
+      "evidence": "internal/infrastructure/http/v1/auto_registration.go:150,366-402; internal/infrastructure/http/v1/auto_dto.go:293-319; internal/infrastructure/http/v1/handlers/catalog_presenter_integration_test.go:48-52",
+      "id": "N12",
+      "objection": "После H2 autoFields.refDisplays добавит ParentID -> def.Key (например, \"counterparty\") в shape.refs. В AutoCatalog.Build (auto_registration.go:150) вызывается r.referenceTables(shape), который при r.registry == nil получает пустую карту от knownReferences() (auto_registration.go:400-402) и паникует на строке 387: declared reference ParentID → \"counterparty\": no registered entity answers to this key. Существующий интеграционный тест TestCatalogPresenterMasksEveryResponseAndReauthorizesReplay (catalog_presenter_integration_test.go:48-52) собирает v1.Catalog[counterparty.Counterparty](...).Build(...) именно без FactoryRegistry и упадёт с паникой. (Гипотеза для проверки запуском: go test -tags integration -run TestCatalogPresenter ./internal/infrastructure/http/v1/handlers/.)",
+      "proposal": "В AutoCatalog.Build / referenceTables всегда предзаполнять самоссылку каталога known[def.Key] = def (справочник всегда знает собственную таблицу def.Table и без FactoryRegistry). Добавить TestCatalogPresenterMasksEveryResponseAndReauthorizesReplay в список проверок среза.",
+      "severity": "blocker",
+      "topic": "H2: паника AutoCatalog.Build без FactoryRegistry на самоссылке ParentID"
+    },
+    {
+      "category": "correctness",
+      "evidence": "cmd/scaffold/main_integration_test.go:948-949,1013,1040; .agents/consensus/tasks/038-catalog-hierarchy-metadata/spec.md:39-43,50,147-159",
+      "id": "N13",
+      "objection": "В cmd/scaffold/main_integration_test.go:948-949 тестовый справочник importItemDefinition объявлен как Hierarchy: entity.CatalogMeta{Hierarchical: true} — без HierarchyType и без FolderAsParentOnly. После W6 Definition.Validate() отвергнет пустой HierarchyType, и TestDeclaredCatalogLoadsItemsFromAFile упадёт при регистрации; кроме того, строки 1013 и 1040 ожидают подпись «Группа» и ошибку «5 Группа: нет группы «Нет такой»», что после H5 требует ещё и FolderAsParentOnly: true. При этом пакет ./cmd/scaffold/... не включён в раздел «Проверки» (spec.md:147-159). Также W6 (spec.md:39-43) не фиксирует запрет ненулевых полей HierarchyType/MaxDepth/FolderAsParentOnly при Hierarchical == false. (Гипотеза по падению теста — для проверки запуском go test -tags integration -run TestDeclaredCatalogLoadsItemsFromAFile ./cmd/scaffold/.)",
+      "proposal": "Обновить importItemDefinition в cmd/scaffold/main_integration_test.go:949 до entity.CatalogMeta{Hierarchical: true, HierarchyType: entity.HierarchyGroupsAndItems, FolderAsParentOnly: true} и включить ./cmd/scaffold/... в «Проверки». В W6 (entity.Definition.Validate) явно отклонять ненулевые HierarchyType, MaxDepth или FolderAsParentOnly при Hierarchical == false.",
+      "severity": "blocker",
+      "topic": "W6 + H5: поломка cmd/scaffold/main_integration_test.go и незапрещённый полунастроенный CatalogMeta"
+    },
+    {
+      "category": "correctness",
+      "evidence": "internal/domain/service.go:191,294,563-588; internal/domain/hierarchy.go:63,124-129,154-160; internal/infrastructure/storage/postgres/catalog_repo/hierarchy.go:23-78; internal/infrastructure/storage/postgres/catalog_repo/base.go:172-174,222-224; internal/infrastructure/storage/postgres/catalog_repo/hard_delete_test.go:13; internal/infrastructure/storage/postgres/catalog_repo/keyset_integration_test.go:51",
+      "id": "N14",
+      "objection": "В реализации W1–W4 есть три архитектурных риска: (1) Если в CatalogService.validateHierarchy (service.go:575-585) встроить AuthorizeRead прямо в callback getByID, то detectCycle (hierarchy.go:124-129) и calculateDepth (hierarchy.go:154-160) начнут проверять RLS/CEL на всех предках выше родителя: видимый родитель с дедом, скрытым по RLS/CEL, ошибочно вернёт «broken parent reference in hierarchy». Кроме того, validateHierarchy(ctx, ent) в Update (service.go:294) не получает прежний ParentID из current, чтобы пропускать проверку при неизменном родителе (как требует spec.md:35). (2) withHierarchyWrite (catalog_repo/hierarchy.go:23) вызывается и из Create, и из Update без флага isUpdate: без него Create делает лишний GetByID под LockHierarchy, а Update несуществующего id трактуется как создание. Кроме того, после поглощения проверки строки 56 правилом W3 вызов r.readTree (hierarchy.go:52) нужен только при meta.MaxDepth > 0 && isUpdate && parentChanged, а не на каждой записи. (3) В плоской ветке W1 (!r.hierarchical) тестовые модели без entity.Catalog (hard_delete_test.go:13, keyset_integration_test.go:51) не реализуют ParentAccessor — жёсткий отказ при !ok (как в hierarchy.go:36-38) сломает эти тесты.",
+      "proposal": "1) В CatalogService проверять AuthorizeRead только для непосредственного *parentID и только при Create или смене parentId (сравнивая с current), возвращая ту же ошибку «parent not found» (field=parentId, parentId=...), а getByID для detectCycle/calculateDepth оставить на raw s.repo.GetByID; дополнить критерий 6 кейсами «неизменный нечитаемый родитель не мешает Update» и «видимый родитель с нечитаемым дедом разрешён». 2) Передать isUpdate bool в withHierarchyWrite: на Update читать existing под LockHierarchy, проверять W3 до ValidateHierarchy, проверять пометку родителя (W4) при !isUpdate || parentChanged, и вызывать readTree только при meta.MaxDepth > 0 && isUpdate && parentChanged. 3) В плоской ветке W1 делать опциональный type assertion ParentAccessor (пропускать, если модель не реализует его).",
+      "severity": "major",
+      "topic": "W1–W4: RLS в обходе предков, отсутствие isUpdate в withHierarchyWrite и модели без ParentAccessor"
+    },
+    {
+      "category": "correctness",
+      "evidence": "frontend/components/shared/auto-form.tsx:743,982-983; frontend/lib/catalog-form-payload.ts:13-31; .agents/consensus/tasks/038-catalog-hierarchy-metadata/spec.md:60-63,85,144",
+      "id": "N15",
+      "objection": "Спецификация утверждает «AutoForm всегда шлёт isFolder» (spec.md:85) и одновременно требует скрыть переключатель у существующей записи (F3, spec.md:61-62). Но AutoForm собирает тело через buildCatalogFormPayload(meta.fields, data, isNew, hiddenFields) (auto-form.tsx:743), где catalog-form-payload.ts:21 исключает любое поле с field.readOnly или из excludedFields. Если скрыть isFolder в F3 через hiddenFields или readOnly, AutoForm перестанет отправлять isFolder в PUT, и сохранение любой существующей группы сломается с 400 (W3). Критерий 13 (spec.md:144) проверяет только наличие бейджа и очистку родителя, но не проверяет успешное сохранение (PUT) существующей группы.",
+      "proposal": "Явно зафиксировать в F3, что при !isNew поле isFolder скрывается только из отображаемых editableFields (auto-form.tsx:982-983), но остаётся в payload buildCatalogFormPayload (не добавляется в hiddenFields/readOnly или явно сохраняется в catalog-form-payload.ts, как attributes/version). Добавить в E2E критерия 13 проверку: открыть существующую группу, изменить наименование и сохранить → HTTP 200 и бейдж «Группа» остаётся.",
+      "severity": "major",
+      "topic": "F3 + N1: риск потери isFolder в buildCatalogFormPayload при скрытии переключателя в AutoForm"
+    },
+    {
+      "category": "correctness",
+      "evidence": "frontend/components/shared/reference-field.tsx:295-315,488-535; .agents/consensus/tasks/038-catalog-hierarchy-metadata/spec.md:54-59,144",
+      "id": "N16",
+      "objection": "В reference-field.tsx:296-302 fetchOptions при пустом поиске проверяет if (recent.length > 0) { setOptions([]); return } и не обращается к API. Если в F2 исключать excludeSubtreeOf из «Недавних» только при рендере (строка 489), то в сценарии критерия 13 (группа «А» была выбрана родителем в другой карточке и является единственной записью в «Недавних», затем открывается форма группы «А») fetchOptions пропустит серверную загрузку начальных 5 групп, а рендер отфильтрует «А» — выпадающий список покажет «Ничего не найдено.» вместо других доступных групп.",
+      "proposal": "Выделить общий helper фильтрации «Недавних» по excludeSubtreeOf и использовать его и в fetchOptions (строка 296), и при рендере (строка 489), чтобы при пустом остатке «Недавних» выполнялся fallback-запрос первых 5 записей с сервера (с условием id nin_hierarchy). Добавить этот кейс в модульный тест критерия 13.",
+      "severity": "major",
+      "topic": "F2: пустой выпадающий список ReferenceField, если в «Недавних» остался только excludeSubtreeOf"
+    },
+    {
+      "category": "correctness",
+      "evidence": "internal/infrastructure/http/v1/handlers/policy_rule.go:74-109; internal/infrastructure/http/v1/handlers/policy_rule_fields_test.go:57,161-163,185",
+      "id": "N17",
+      "objection": "В PolicyRuleHandler.Fields (policy_rule.go:103-108) карта Sample строится напрямую через security.DocSample(def.ReadModel) отдельно от цикла по Fields: если M4 уберёт parentId/isFolder только из Fields и docFields, они останутся в Sample (рассогласование контракта). Аналогично docFields(\"*\") (policy_rule.go:75-82) должен фильтровать поля каждого def по def.Hierarchy, а не брать сырой security.DocFields(def.ReadModel). Кроме того, существующий тест TestPolicyRuleFieldsEndpoint (policy_rule_fields_test.go:161-163,185) для плоского справочника currency сравнивает длину got.Fields и got.Sample с сырым security.DocFields(currency.Currency{}) и упадёт после M4. (Гипотеза по падению теста — для проверки запуском go test -run TestPolicyRuleFieldsEndpoint ./internal/infrastructure/http/v1/handlers/.)",
+      "proposal": "В M4 явно указать синхронное удаление неприменимых полей иерархии из Fields, Sample и docFields (включая ветку \"*\") по def.Hierarchy, а также обновить TestPolicyRuleFieldsEndpoint (policy_rule_fields_test.go:161-188), проверив отсутствие parentId/isFolder у плоского currency.",
+      "severity": "major",
+      "topic": "M4: рассогласование Sample с Fields и падение TestPolicyRuleFieldsEndpoint"
+    },
+    {
+      "category": "tests",
+      "evidence": "frontend/tests/network-color.spec.ts:30,37-41; frontend/tests/exchange-rates.spec.ts:230,301; internal/infrastructure/storage/postgres/catalog_repo/base.go:39-41,86-125,324-330",
+      "id": "N18",
+      "objection": "Две конкретные детали в H3 и H4: (1) После удаления isFolder из BlockchainNetworkResponse (H3) и пересборки контрактов frontend/tests/network-color.spec.ts:40 (объект строго типизирован как BlockchainNetworkResponse и содержит isFolder: false) сломает npm run typecheck; также устаревшие моки isFolder остаются в network-color.spec.ts:30 и exchange-rates.spec.ts:230,301. В остальном фронтенде crypto (не сгенерированных файлах) обращений к parentId/isFolder нет. (Гипотеза по typecheck — для проверки после пересборки контрактов.) (2) В H4 NewBaseCatalogRepo (base.go:86-125) принимает только hierarchical bool, а repo.hierarchyMeta = def.Hierarchy присваивается позже в NewCatalogRepoForDefinition (base.go:41); чтобы сузить items_only и плоские справочники, нужно чистить все три карты (filterFields, validCols, orderCols) с учётом def.Hierarchy, а также ограничить query-параметр filter.IsFolder (base.go:328) условием r.hierarchyMeta.HierarchyType == entity.HierarchyGroupsAndItems.",
+      "proposal": "В H3 включить обновление frontend/tests/network-color.spec.ts:30,40 (и очистку моков exchange-rates.spec.ts:230,301). В H4 сужать filterFields, validCols и orderCols по entity.CatalogMeta (в NewCatalogRepoForDefinition или передавая CatalogMeta в конструктор) и ограничить filter.IsFolder в base.go:328 режимом HierarchyGroupsAndItems.",
+      "severity": "major",
+      "topic": "H3 и H4: ошибка typecheck в network-color.spec.ts и сужение карт/параметра isFolder в BaseCatalogRepo"
+    }
+  ],
+  "responses_to_lead": [
+    {
+      "argument": "Принимаю: после W3 пропуск isFolder у группы перестаёт молча превращать её в элемент (E1 → явный 400), а в импорте несопоставленная колонка сохраняет прежнее IsFolder (auto_import.go:414-419), тогда как пустая сопоставленная ячейка безопасно даёт ошибку строки вместо порчи группы. Два замечания для точности: (1) тезис «пропущенное поле обнуляется у всех реквизитов» неверен — Code (service.go:614-616), Attributes (auto_dto.go:441), табличные части (auto_dto.go:483) и поля расширений (auto_extension.go:47-48) сохраняют значение при пропуске; (2) при профиле FLS, скрывающем is_folder на чтение без парной политики записи, RestoreMaskedFields (field_masker.go:445) не восстановит true и W3 даст 400 (общее ограничение RestoreMaskedFields). Обязательное условие принятия — не потерять isFolder в payload AutoForm (N15).",
+      "id": "N1",
+      "position": "accept"
+    },
+    {
+      "argument": "Принимаю вынос G4 в отдельную задачу («Что не входит» #2). Срез остаётся самодостаточным: F2 опирается на id nin_hierarchy по иерархическим справочникам (подтверждено опытом Lead в раунде 1), TablePartPickDialog ограничен M3 до groups_and_items, а пустой refEndpoints[\"parent\"] в FilterSidebar существовал и до задачи — новой регрессии нет.",
+      "id": "N2",
+      "position": "accept"
+    },
+    {
+      "argument": "Принимаю дизайн excludeSubtreeOf (вне ключа «Недавних», удаление себя, серверный detectCycle для возможных потомков в «Недавних») и отключение сортировки по ссылкам в ReferencePickerDialog (F4, подтверждено E2). Нужно лишь исправить fallback при пустом остатке «Недавних» в fetchOptions (см. N16).",
+      "id": "N3",
+      "position": "accept"
+    },
+    {
+      "argument": "Принимаю H2 и критерий 9. Нужно дополнительно закрыть панику AutoCatalog.Build без FactoryRegistry на самоссылке ParentID (см. N12).",
+      "id": "N4",
+      "position": "accept"
+    },
+    {
+      "argument": "Принимаю разделение W4 (RLS родителя в CatalogService с ошибкой «parent not found», пометка удаления в репозитории) и W5 (удаление is_folder из _createEnvelopeFields). Уточнение реализации W4 без поломки detectCycle и с учётом неизменного родителя вынесено в N14.",
+      "id": "N5",
+      "position": "accept"
+    },
+    {
+      "argument": "Принимаю перенос W1–W3 в withHierarchyWrite, очистку ручных DTO (H3), сужение фильтров/сортировки плоских репозиториев (H4) и валидацию в Definition.Validate (W6). Обнаруженные регрессии в существующих тестах и детали реализации оформлены в N13, N14 и N18.",
+      "id": "N6",
+      "position": "accept"
+    },
+    {
+      "argument": "Принимаю H5 и критерий 12: привязка подписи «Группа» и фильтра is_folder=true к groups_and_items + FolderAsParentOnly корректно покрывает и items_only, и groups_and_items без FolderAsParentOnly (обновление cmd/scaffold/main_integration_test.go — в N13).",
+      "id": "N7",
+      "position": "accept"
+    },
+    {
+      "argument": "Принимаю M3 (hierarchy в /meta/entities и гейтинг TablePartPickDialog) и вынос «Выбора групп и элементов» (1С ВыборГруппИЭлементов с серверной проверкой ссылок) первой следующей задачей: это сквозной межсущностный механизм, для которого M3 уже готовит основу, и на стадии MVP без прода (GLOBAL.md §0) такое разбиение оправдано.",
+      "id": "N8",
+      "position": "accept"
+    },
+    {
+      "argument": "Принимаю M2 (BindHierarchy в InspectReadMetadata) и M4 (сужение словаря CEL). Необходимая доработка Sample, docFields(\"*\") и теста TestPolicyRuleFieldsEndpoint в M4 оформлена в N17.",
+      "id": "N9",
+      "position": "accept"
+    },
+    {
+      "argument": "Принимаю F3 (бейдж «Группа» у существующей группы, переключатель только в новой форме, перенос isFolder при ?copyFrom) и дополнение «Что не входит» пунктами 3–5. Уточнение по сохранению isFolder в buildCatalogFormPayload и E2E-проверке PUT существующей группы — в N15.",
+      "id": "N10",
+      "position": "accept"
+    },
+    {
+      "argument": "Принимаю: критерии 2–13 закрывают пробелы раунда 1 и используют автотесты Playwright и модульные тесты (точечные дополнения к проверкам — в N12–N18).",
+      "id": "N11",
+      "position": "accept"
+    }
+  ],
+  "summary": "Вторая редакция спецификации архитектурно цельная: все 11 замечаний раунда 1 учтены, границы среза (включая вынос G4 и «Выбора групп и элементов») обоснованы, а модель записи через withHierarchyWrite и публикация в метаданных согласованы. При проверке новых пунктов (H2–H4, W1–W6, M4, F2–F3) найдены два блокера, ломающих существующие тесты (паника AutoCatalog.Build без FactoryRegistry в H2 и поломка cmd/scaffold/main_integration_test.go в W6+H5), и пять существенных дефектов в деталях W1–W4, F2, F3, M4 и H3/H4. После их точечного устранения спецификация готова к реализации.",
+  "verdict": "agree_with_changes"
+}

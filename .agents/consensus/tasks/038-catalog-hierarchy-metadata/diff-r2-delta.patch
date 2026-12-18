@@ -1,0 +1,1743 @@
+diff --git a/cmd/scaffold/hierarchy_integration_test.go b/cmd/scaffold/hierarchy_integration_test.go
+index 3ac9cf92..7e4baa33 100644
+--- a/cmd/scaffold/hierarchy_integration_test.go
++++ b/cmd/scaffold/hierarchy_integration_test.go
+@@ -10,14 +10,19 @@ import (
+ 	"io"
+ 	"os"
+ 	"path/filepath"
++	"strings"
+ 	"testing"
+ 
+ 	"github.com/gin-gonic/gin"
+ 	"github.com/pressly/goose/v3"
+ 	"github.com/stretchr/testify/require"
+ 
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
+ 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
+@@ -35,6 +40,14 @@ func (importRegion) EntityDefinition() entity.Definition { return importRegionDe
+ // serveHierarchy generates the tables of the import catalogs and of an
+ // items_only catalog and serves them.
+ func serveHierarchy(t *testing.T) (*testsupport.SecurityTenant, func(method, path, body string) (int, map[string]any)) {
++	t.Helper()
++	tenant, reg, models := declareHierarchy(t)
++	return tenant, serveDeclared(t, tenant, reg, models)
++}
++
++// declareHierarchy generates and registers the import catalogs and an
++// items_only catalog without serving them.
++func declareHierarchy(t *testing.T) (*testsupport.SecurityTenant, *v1.FactoryRegistry, []declaredModel) {
+ 	t.Helper()
+ 	gin.SetMode(gin.TestMode)
+ 	tenant := testsupport.NewSecurityTenants(t)[0]
+@@ -57,7 +70,7 @@ func serveHierarchy(t *testing.T) (*testsupport.SecurityTenant, func(method, pat
+ 	reg.RegisterCatalog(v1.Catalog[importUnit](metadata.Presentation{Singular: "Единица", Plural: "Единицы"}))
+ 	reg.RegisterCatalog(v1.Catalog[importItem](metadata.Presentation{Singular: "Номенклатура", Plural: "Номенклатура"}))
+ 	reg.RegisterCatalog(v1.Catalog[importRegion](metadata.Presentation{Singular: "Регион", Plural: "Регионы"}))
+-	return tenant, serveDeclared(t, tenant, reg, []declaredModel{{importUnit{}, importUnitDefinition}, {importItem{}, importItemDefinition}, {importRegion{}, importRegionDefinition}})
++	return tenant, reg, []declaredModel{{importUnit{}, importUnitDefinition}, {importItem{}, importItemDefinition}, {importRegion{}, importRegionDefinition}}
+ }
+ 
+ // TestCatalogFolderFlagHTTP: over HTTP a stored group stays a group (an
+@@ -98,6 +111,15 @@ func TestCatalogFolderFlagHTTP(t *testing.T) {
+ 	var folder bool
+ 	require.NoError(t, tenant.Pool.QueryRow(ctx, "SELECT is_folder FROM cat_import_items WHERE id=$1", groupID).Scan(&folder))
+ 	require.True(t, folder, "an omitted isFolder leaves the group a group")
++	// An empty group (the case that used to turn into an item) is refused too.
++	status, empty := call("POST", "/catalog/import-items", `{"code":"G-E","name":"Пустая","isFolder":true,"unitId":"`+unitID+`"}`)
++	require.Equal(t, 201, status, empty)
++	emptyID := empty["id"].(string)
++	status, refused = put("/catalog/import-items/"+emptyID, `{"code":"G-E","name":"Пустая","unitId":"`+unitID+`","version":%v}`)
++	require.Equal(t, 400, status, refused)
++	require.Equal(t, "isFolder", refused["details"].(map[string]any)["field"])
++	require.NoError(t, tenant.Pool.QueryRow(ctx, "SELECT is_folder FROM cat_import_items WHERE id=$1", emptyID).Scan(&folder))
++	require.True(t, folder, "an empty group stays a group")
+ 	status, renamed := put("/catalog/import-items/"+groupID, `{"code":"G-1","name":"Масла и смазки","isFolder":true,"unitId":"`+unitID+`","version":%v}`)
+ 	require.Equal(t, 200, status, renamed)
+ 	status, refused = put("/catalog/import-items/"+itemID, `{"code":"IT-1","name":"Масло","isFolder":true,"parentId":"`+groupID+`","unitId":"`+unitID+`","version":%v}`)
+@@ -157,4 +179,68 @@ func TestCatalogImportHierarchy(t *testing.T) {
+ 	require.Equal(t, false, cleared["applied"], "an empty mapped cell writes «no»: a stored group cannot become an item")
+ 	row := cleared["errors"].([]any)[0].(map[string]any)
+ 	require.Equal(t, float64(2), row["line"])
++	require.Equal(t, "Это группа", row["column"])
++	require.Contains(t, row["message"], "group")
++
++	// Without the column the stored flag is kept.
++	mapping = map[string]string{"Код": "code", "Наименование": "name"}
++	unmapped := load("Код;Наименование\nG-1;Масла\n")
++	require.Equal(t, true, unmapped["applied"], unmapped)
++	require.Equal(t, float64(1), unmapped["updated"])
++
++	// A parent of a catalog of groups is a group: an item named there is not found.
++	status, item := call("POST", "/catalog/import-items", `{"code":"IT-9","name":"Масло 0W-20","unitId":"`+unit["id"].(string)+`"}`)
++	require.Equal(t, 201, status, item)
++	status, intoItem := call("POST", "/catalog/import-items/import", body(map[string]any{"fileName": "rows.csv",
++		"content": file("Код;Наименование;Группа;Единица\nIT-10;Новое;Масло 0W-20;PCS\n"),
++		"mapping": map[string]string{"Код": "code", "Наименование": "name", "Группа": "parentId", "Единица": "unitId"}}))
++	require.Equal(t, 200, status, intoItem)
++	require.Equal(t, false, intoItem["applied"], intoItem)
++	require.Contains(t, fmt.Sprint(intoItem["errors"]), "нет группы «Масло 0W-20»")
++}
++
++// TestCatalogImportParentAccess: a file names a group the way its reader
++// sees the catalog. Groups CEL hides do not crowd out a visible one of the
++// same name, and a profile that hides «Группа» cannot look groups up.
++func TestCatalogImportParentAccess(t *testing.T) {
++	tenant, reg, models := declareHierarchy(t)
++	admin := serveDeclared(t, tenant, reg, models)
++	status, unit := admin("POST", "/catalog/import-units", `{"code":"PCS","name":"шт"}`)
++	require.Equal(t, 201, status, unit)
++	unitID := unit["id"].(string)
++	// Ids are time-ordered: the hidden groups come first in id order.
++	for _, code := range []string{"H-1", "H-2", "G-VIS"} {
++		status, group := admin("POST", "/catalog/import-items", `{"code":"`+code+`","name":"Масла","isFolder":true,"unitId":"`+unitID+`"}`)
++		require.Equal(t, 201, status, group)
++	}
++	reader := appctx.UserContext{UserID: id.New().String(), Permissions: []string{
++		"catalog:import_item:read", "catalog:import_item:create", "catalog:import_item:update", "catalog:import_unit:read"}}
++	hideH := func(ctx context.Context) context.Context {
++		return security.WithPolicyRules(ctx, []security.PolicyRule{&security_profile.PolicyRule{ID: id.New(), EntityName: "import_item",
++			Actions: []string{"read"}, Expression: `doc.code.startsWith("H-")`, Effect: security_profile.EffectDeny, Priority: 100, Enabled: true}})
++	}
++	file := base64.StdEncoding.EncodeToString([]byte("Код;Наименование;Группа;Единица\nN-1;Новое масло;Масла;PCS\n"))
++	body := `{"fileName":"rows.csv","content":"` + file + `","mapping":{"Код":"code","Наименование":"name","Группа":"parentId","Единица":"unitId"}}`
++
++	call := serveDeclaredAs(t, tenant, reg, models, reader, hideH)
++	status, result := call("POST", "/catalog/import-items/import", body)
++	require.Equal(t, 200, status, result)
++	require.Equal(t, true, result["applied"], "the visible group is found past the hidden ones: %v", result)
++	status, list := admin("GET", "/catalog/import-items?search=N-1&limit=5", "")
++	require.Equal(t, 200, status, list)
++	items := list["items"].([]any)
++	require.Len(t, items, 1)
++	require.Equal(t, "G-VIS", items[0].(map[string]any)["parent"].(map[string]any)["code"])
++
++	noFolder := func(ctx context.Context) context.Context {
++		return security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{
++			"import_item:read": {EntityName: "import_item", Action: "read", AllowedFields: []string{"*", "-is_folder"}}})
++	}
++	second := reader
++	second.UserID = id.New().String()
++	call = serveDeclaredAs(t, tenant, reg, models, second, noFolder)
++	status, result = call("POST", "/catalog/import-items/import", strings.Replace(body, file, base64.StdEncoding.EncodeToString([]byte("Код;Наименование;Группа;Единица\nN-2;Другое масло;Масла;PCS\n")), 1))
++	require.Equal(t, 200, status, result)
++	require.Equal(t, false, result["applied"], "a hidden «Группа» does not tell groups from items: %v", result)
++	require.Contains(t, fmt.Sprint(result["errors"]), "признака группы")
+ }
+diff --git a/cmd/scaffold/main_integration_test.go b/cmd/scaffold/main_integration_test.go
+index 0425e876..c7bfb73e 100644
+--- a/cmd/scaffold/main_integration_test.go
++++ b/cmd/scaffold/main_integration_test.go
+@@ -218,9 +218,9 @@ func serveDeclared(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.Fac
+ 
+ // serveDeclaredAs is serveDeclared for the user principal, who holds the
+ // permissions of principal.Permissions.
+-func serveDeclaredAs(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext) func(method, path, body string) (int, map[string]any) {
++func serveDeclaredAs(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext, secure ...func(context.Context) context.Context) func(method, path, body string) (int, map[string]any) {
+ 	t.Helper()
+-	router := newDeclaredRouter(t, tenant, reg, models, principal)
++	router := newDeclaredRouter(t, tenant, reg, models, principal, secure...)
+ 	return func(method, path, body string) (int, map[string]any) {
+ 		t.Helper()
+ 		rec := httptest.NewRecorder()
+@@ -235,7 +235,10 @@ func serveDeclaredAs(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.F
+ 	}
+ }
+ 
+-func newDeclaredRouter(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext) *gin.Engine {
++// newDeclaredRouter serves the declared models to principal; each secure
++// adds to a request's context what a security profile would (field
++// policies, CEL rules).
++func newDeclaredRouter(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1.FactoryRegistry, models []declaredModel, principal appctx.UserContext, secure ...func(context.Context) context.Context) *gin.Engine {
+ 	t.Helper()
+ 	ctx := context.Background()
+ 	reg.ResolveMetadata()
+@@ -261,7 +264,11 @@ func newDeclaredRouter(t *testing.T, tenant *testsupport.SecurityTenant, reg *v1
+ 		granted[permission] = struct{}{}
+ 	}
+ 	router.Use(func(c *gin.Context) {
+-		c.Request = c.Request.WithContext(readaccess.WithService(tenant.Context(principal), reads))
++		ctx := readaccess.WithService(tenant.Context(principal), reads)
++		for _, add := range secure {
++			ctx = add(ctx)
++		}
++		c.Request = c.Request.WithContext(ctx)
+ 		c.Set("permissions_set", granted)
+ 		c.Next()
+ 	})
+diff --git a/configurations/crypto/content/integration_registrations.go b/configurations/crypto/content/integration_registrations.go
+index b9e6d663..dab1a5e7 100644
+--- a/configurations/crypto/content/integration_registrations.go
++++ b/configurations/crypto/content/integration_registrations.go
+@@ -32,5 +32,5 @@ func (*CryptoRPCEndpointRegistration) Build(deps v1.CatalogDeps) v1.CatalogRoute
+ 	return handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[*rpcconfig.RPCEndpoint, cryptodto.CreateCryptoRPCEndpointRequest, cryptodto.UpdateCryptoRPCEndpointRequest]{Service: service, EntityName: rpcconfig.RPCEndpointDefinition.Key, MapCreateDTO: func(r cryptodto.CreateCryptoRPCEndpointRequest) *rpcconfig.RPCEndpoint { return r.ToEntity() }, MapUpdateDTO: func(r cryptodto.UpdateCryptoRPCEndpointRequest, e *rpcconfig.RPCEndpoint) *rpcconfig.RPCEndpoint {
+ 		r.Apply(e)
+ 		return e
+-	}, MapToDTO: func(e *rpcconfig.RPCEndpoint) any { return cryptodto.CryptoRPCEndpointResponse{RPCEndpoint: *e} }})
++	}, MapToDTO: func(e *rpcconfig.RPCEndpoint) any { return cryptodto.FromCryptoRPCEndpoint(e) }})
+ }
+diff --git a/configurations/crypto/infrastructure/http/cryptohttp/cryptodto/crypto_rpc_endpoint.go b/configurations/crypto/infrastructure/http/cryptohttp/cryptodto/crypto_rpc_endpoint.go
+index 2bc87fc4..c96012c8 100644
+--- a/configurations/crypto/infrastructure/http/cryptohttp/cryptodto/crypto_rpc_endpoint.go
++++ b/configurations/crypto/infrastructure/http/cryptohttp/cryptodto/crypto_rpc_endpoint.go
+@@ -2,6 +2,7 @@ package cryptodto
+ 
+ import (
+ 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto/rpcconfig"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/dto"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+ )
+@@ -52,4 +53,32 @@ func (r *UpdateCryptoRPCEndpointRequest) Apply(e *rpcconfig.RPCEndpoint) {
+ 	e.Version = r.Version
+ }
+ 
+-type CryptoRPCEndpointResponse struct{ rpcconfig.RPCEndpoint }
++// CryptoRPCEndpointResponse lists the endpoint's fields: a flat catalog has
++// no parentId or isFolder, so it does not embed the model.
++type CryptoRPCEndpointResponse struct {
++	ID                   id.ID             `json:"id"`
++	Version              int               `json:"version"`
++	DeletionMark         bool              `json:"deletionMark"`
++	Code                 string            `json:"code"`
++	Name                 string            `json:"name"`
++	Attributes           entity.Attributes `json:"attributes,omitempty"`
++	NetworkID            id.ID             `json:"networkId"`
++	Role                 rpcconfig.Role    `json:"role"`
++	ProviderID           string            `json:"providerId"`
++	TrustGroup           string            `json:"trustGroup"`
++	URL                  string            `json:"url"`
++	PoolID               *id.ID            `json:"poolId,omitempty"`
++	Slot                 string            `json:"credentialSlot"`
++	Priority             int               `json:"priority"`
++	MinRequestIntervalMS int               `json:"minRequestIntervalMs"`
++	DisableKeepAlives    bool              `json:"disableKeepAlives"`
++	IsActive             bool              `json:"isActive"`
++}
++
++func FromCryptoRPCEndpoint(e *rpcconfig.RPCEndpoint) CryptoRPCEndpointResponse {
++	return CryptoRPCEndpointResponse{
++		ID: e.ID, Version: e.Version, DeletionMark: e.DeletionMark, Code: e.Code, Name: e.Name, Attributes: e.Attributes,
++		NetworkID: e.NetworkID, Role: e.Role, ProviderID: e.ProviderID, TrustGroup: e.TrustGroup, URL: e.URL, PoolID: e.PoolID,
++		Slot: e.Slot, Priority: e.Priority, MinRequestIntervalMS: e.MinRequestIntervalMS, DisableKeepAlives: e.DisableKeepAlives, IsActive: e.IsActive,
++	}
++}
+diff --git a/docs/METADATA.md b/docs/METADATA.md
+index 17342463..4cb50cbf 100644
+--- a/docs/METADATA.md
++++ b/docs/METADATA.md
+@@ -141,9 +141,11 @@ Metapus
+ 
+ У плоского справочника этого поля нет. Реквизитов «Родитель» и «Группа» у него тоже нет — ни в метаданных, ни в API, ни в словарях FLS и CEL. У `items_only` нет «Группы». Правила записи держит репозиторий, через который пишут сервис, API и загрузка из файла:
+ - «Группа» задаётся при создании и потом не меняется;
+-- новым родителем может стать только запись, видимая пользователю и не помеченная на удаление;
++- новым родителем не может стать запись, помеченная на удаление;
+ - плоский справочник не пишет ни родителя, ни признак группы.
+ 
++Сервис справочника ещё проверяет, что новый родитель виден пользователю (RLS, CEL). Скрытый родитель отвечает так же, как несуществующий.
++
+ | Реквизит | Поле модели / JSON | Тип | Особенности |
+ |---|---|---|---|
+ | Код | `Code` / `code` | Строка | — |
+diff --git a/docs/systems/extension-api.md b/docs/systems/extension-api.md
+index 519255ac..e9477ea0 100644
+--- a/docs/systems/extension-api.md
++++ b/docs/systems/extension-api.md
+@@ -40,7 +40,7 @@ func Register(reg *v1.FactoryRegistry) {
+ 
+ Запросы и ответ строятся по одному правилу (`autoShape`):
+ 
+-- **запись:** стандартные поля вида (справочник: `code`, `name`, у иерархического `parentId` и `isFolder`; документ: `number`, `date`, `description`), `attributes` и каждое экспортируемое поле самой модели с тегами `db` и `json`, кроме `meta:"readOnly:true"`;
++- **запись:** стандартные поля вида (справочник: `code`, `name`, у иерархического `parentId`, при «группах и элементах» ещё `isFolder`; документ: `number`, `date`, `description`), `attributes` и каждое экспортируемое поле самой модели с тегами `db` и `json`, кроме `meta:"readOnly:true"`;
+ - **create** — поля записи (документ — ещё `postImmediately`), **update** — они же и `version`;
+ - **ответ** — `id`, `version`, `deletionMark` (документ — ещё `posted`, `postedVersion`), поля записи и поля модели только для чтения.
+ 
+@@ -126,7 +126,7 @@ myExtension.Register(factoryReg)
+ - **Защита от потери подобранного.** Escape сначала очищает поиск. Закрытие с непустой корзиной (Escape, клик мимо окна) не теряет подобранное: окно спрашивает, перенести или закрыть без переноса.
+ - **После переноса** затронутые строки выделены, в подвале новые итоги, уведомление сообщает, сколько строк добавлено и сколько дополнено.
+ 
+-**Группы.** У иерархического справочника (`Definition.Hierarchy`) слева дерево групп, как в форме подбора 1С. Группы загружаются одним списочным запросом с фильтром `is_folder = true`, дерево собирается на клиенте (`lib/group-tree.ts`). Если групп нет, панели нет. Выбранная группа показывает свои позиции и позиции подгрупп (фильтр `parent_id in_hierarchy`), поиск работает внутри неё, а метка группы у поиска снимает этот фильтр. Сами группы в списке позиций не показываются. С клавиатуры: Shift+Tab из поиска переводит в дерево, ↑/↓ выбирают группу (список меняется сразу), ←/→ сворачивают и разворачивают, Enter возвращает в поиск. Последняя группа запоминается для каждого справочника, и при следующем открытии дерево раскрыто до неё. Без настройки табличная часть работает как раньше: поля ввода в ячейках всегда открыты.
++**Группы.** У справочника с группами (`Definition.Hierarchy`, «группы и элементы») слева дерево групп, как в форме подбора 1С. Группы загружаются одним списочным запросом с фильтром `is_folder = true`, дерево собирается на клиенте (`lib/group-tree.ts`). Если групп нет, панели нет. Выбранная группа показывает свои позиции и позиции подгрупп (фильтр `parent_id in_hierarchy`), поиск работает внутри неё, а метка группы у поиска снимает этот фильтр. Сами группы в списке позиций не показываются. С клавиатуры: Shift+Tab из поиска переводит в дерево, ↑/↓ выбирают группу (список меняется сразу), ←/→ сворачивают и разворачивают, Enter возвращает в поиск. Последняя группа запоминается для каждого справочника, и при следующем открытии дерево раскрыто до неё. Без настройки табличная часть работает как раньше: поля ввода в ячейках всегда открыты.
+ 
+ **Frontend Auto-Discovery:**
+ Платформа генерирует UI для расширений автоматически! Фронтенд получает `/api/v1/meta/entities` и использует generic routes `[routePrefix]` для списка и AutoForm. Запросы/ответы должны быть зарегистрированы в HTTP contracts registry: metadata не разрешает незарегистрированный URL или дополнительное writable поле. Новые сущности автоматически появляются в разделе расширений меню и в палитре команд у пользователей с их правом чтения: `/meta/entities` отдаёт `readPermission` сущности, а `lib/navigation-access` скрывает пункт без него (форма `/new` требует права `create`; пункт с явным `permission` проверяется по нему); custom forms и особое размещение подключаются через frontend registry/navigation. Подробности — [новый справочник](../howto/new-entity.md).
+diff --git a/frontend/components/shared/reference-picker-dialog.tsx b/frontend/components/shared/reference-picker-dialog.tsx
+index cc516552..911338cb 100644
+--- a/frontend/components/shared/reference-picker-dialog.tsx
++++ b/frontend/components/shared/reference-picker-dialog.tsx
+@@ -453,11 +453,13 @@ export function ReferencePickerDialog({
+                                         >
+                                             <div className="truncate">
+                                                 {col.label}
+-                                                <SortIcon
+-                                                    colKey={col.key}
+-                                                    sortField={sortField}
+-                                                    sortDir={sortDir}
+-                                                />
++                                                {col.sortable !== false && (
++                                                    <SortIcon
++                                                        colKey={col.key}
++                                                        sortField={sortField}
++                                                        sortDir={sortDir}
++                                                    />
++                                                )}
+                                             </div>
+ 
+                                             {/* Resize handle */}
+diff --git a/frontend/configuration/crypto/lib/generated/http-contract-routes.ts b/frontend/configuration/crypto/lib/generated/http-contract-routes.ts
+index 90e6c5f4..47c2ba31 100644
+--- a/frontend/configuration/crypto/lib/generated/http-contract-routes.ts
++++ b/frontend/configuration/crypto/lib/generated/http-contract-routes.ts
+@@ -4,7 +4,6 @@ import * as Platform from "@/lib/generated/http-contract-schemas"
+ import type { HTTPRouteContract } from "@/lib/http-contract-types"
+ 
+ export const httpRoutes = [
+-  { scope: "api", method: "GET", path: "/catalog/crypto-rpc-endpoints/tree", request: null, requestFields: null, response: Wire.CryptoRPCEndpointTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/crypto-rpc-endpoints", request: null, requestFields: null, response: Wire.CryptoRPCEndpointCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/crypto-rpc-endpoints/:id", request: null, requestFields: null, response: Wire.CryptoRPCEndpointResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/crypto-rpc-endpoints", request: Wire.CreateCryptoRPCEndpointRequestSchema, requestFields: ["code", "name", "networkId", "role", "providerId", "trustGroup", "url", "poolId", "credentialSlot", "priority", "minRequestIntervalMs", "disableKeepAlives", "isActive"], response: Wire.CryptoRPCEndpointResponseSchema, optionalRequest: false },
+@@ -12,7 +11,6 @@ export const httpRoutes = [
+   { scope: "api", method: "DELETE", path: "/catalog/crypto-rpc-endpoints/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/crypto-rpc-endpoints/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/crypto-rpc-endpoints/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/blockchain-networks/tree", request: null, requestFields: null, response: Wire.BlockchainNetworkTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/blockchain-networks", request: null, requestFields: null, response: Wire.BlockchainNetworkCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/blockchain-networks/:id", request: null, requestFields: null, response: Wire.BlockchainNetworkResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/blockchain-networks", request: Wire.CreateBlockchainNetworkRequestSchema, requestFields: ["rpcConfigSource", "code", "name", "chainFamily", "networkIdentifier", "nativeTokenSymbol", "nativeDecimals", "confirmationsNeeded", "blockTimeSeconds", "explorerUrl", "color", "isActive", "attributes"], response: Wire.BlockchainNetworkResponseSchema, optionalRequest: false },
+@@ -20,7 +18,6 @@ export const httpRoutes = [
+   { scope: "api", method: "DELETE", path: "/catalog/blockchain-networks/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/blockchain-networks/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/blockchain-networks/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/tokens/tree", request: null, requestFields: null, response: Wire.CryptoTokenTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/tokens", request: null, requestFields: null, response: Wire.CryptoTokenCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/tokens/:id", request: null, requestFields: null, response: Wire.CryptoTokenResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/tokens", request: Wire.CreateTokenRequestSchema, requestFields: ["code", "name", "attributes", "networkId", "contractAddress", "symbol", "decimalPlaces", "tokenStandard", "isActive", "currencyId", "sweepThreshold", "sweepMaxAgeHours", "sweepRetainAmount"], response: Wire.CryptoTokenResponseSchema, optionalRequest: false },
+@@ -30,7 +27,6 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/catalog/tokens/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/tokens/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/tokens/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/merchants/tree", request: null, requestFields: null, response: Wire.MerchantTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/merchants", request: null, requestFields: null, response: Wire.MerchantCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/merchants/:id", request: null, requestFields: null, response: Wire.MerchantResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/merchants", request: Wire.CreateMerchantRequestSchema, requestFields: ["code", "name", "legalName", "webhookUrl", "isActive", "attributes"], response: Wire.MerchantResponseSchema, optionalRequest: false },
+@@ -38,7 +34,6 @@ export const httpRoutes = [
+   { scope: "api", method: "DELETE", path: "/catalog/merchants/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/merchants/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/merchants/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/wallets/tree", request: null, requestFields: null, response: Wire.WalletTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/wallets", request: null, requestFields: null, response: Wire.WalletCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/wallets/:id", request: null, requestFields: null, response: Wire.WalletResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/wallets", request: Wire.CreateWalletRequestSchema, requestFields: ["code", "name", "networkId", "merchantId", "address", "derivationPath", "vaultKeyId", "tier", "isActive", "attributes"], response: Wire.WalletResponseSchema, optionalRequest: false },
+@@ -46,7 +41,6 @@ export const httpRoutes = [
+   { scope: "api", method: "DELETE", path: "/catalog/wallets/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/wallets/:id/deletion-mark", request: Platform.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Platform.SuccessResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/wallets/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/crypto-provider-accounts/tree", request: null, requestFields: null, response: Wire.CryptoProviderAccountTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/crypto-provider-accounts", request: null, requestFields: null, response: Wire.CryptoProviderAccountCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/crypto-provider-accounts/:id", request: null, requestFields: null, response: Wire.CryptoProviderAccountResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/crypto-provider-accounts", request: Wire.CreateCryptoProviderAccountRequestSchema, requestFields: ["code", "name", "provider", "networkId", "balanceTokenId", "externalAccountRef", "baseUrl", "apiKey", "apiSecret", "callbackUrl", "isActive"], response: Wire.CryptoProviderAccountResponseSchema, optionalRequest: false },
+diff --git a/frontend/configuration/crypto/lib/generated/http-contract-schemas.ts b/frontend/configuration/crypto/lib/generated/http-contract-schemas.ts
+index 4c082036..7ff1d138 100644
+--- a/frontend/configuration/crypto/lib/generated/http-contract-schemas.ts
++++ b/frontend/configuration/crypto/lib/generated/http-contract-schemas.ts
+@@ -208,8 +208,6 @@ export const BlockchainNetworkResponseSchema: z.ZodType<Wire.BlockchainNetworkRe
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+ }))
+ 
+-export const BlockchainNetworkTreeResponseSchema: z.ZodType<Wire.BlockchainNetworkTreeResponse> = z.lazy(() => z.array(BlockchainNetworkResponseSchema))
+-
+ export const ClassifyExternalOutflowRequestSchema: z.ZodType<Wire.ClassifyExternalOutflowRequest> = z.lazy(() => z.strictObject({
+   "classification": z.string(),
+   "matchedBasisType": z.string().optional(),
+@@ -775,8 +773,6 @@ export const CryptoProviderAccountResponseSchema: z.ZodType<Wire.CryptoProviderA
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+ }))
+ 
+-export const CryptoProviderAccountTreeResponseSchema: z.ZodType<Wire.CryptoProviderAccountTreeResponse> = z.lazy(() => z.array(CryptoProviderAccountResponseSchema))
+-
+ export const CryptoProviderBalanceOperationCursorResponseSchema: z.ZodType<Wire.CryptoProviderBalanceOperationCursorResponse> = z.lazy(() => z.object({
+   "items": z.array(CryptoProviderBalanceOperationResponseSchema),
+   "nextCursor": z.string().optional(),
+@@ -920,13 +916,11 @@ export const CryptoRPCEndpointFieldsSchema: z.ZodType<Wire.CryptoRPCEndpointFiel
+ 
+ export const CryptoRPCEndpointResponseSchema: z.ZodType<Wire.CryptoRPCEndpointResponse> = z.lazy(() => z.object({
+   "id": z.string(),
+-  "deletionMark": z.boolean(),
+   "version": z.number().int(),
+-  "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "deletionMark": z.boolean(),
+   "code": z.string(),
+   "name": z.string(),
+-  "parentId": z.string().optional(),
+-  "isFolder": z.boolean(),
++  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+   "networkId": z.string(),
+   "role": z.string(),
+   "providerId": z.string(),
+@@ -940,8 +934,6 @@ export const CryptoRPCEndpointResponseSchema: z.ZodType<Wire.CryptoRPCEndpointRe
+   "isActive": z.boolean(),
+ }))
+ 
+-export const CryptoRPCEndpointTreeResponseSchema: z.ZodType<Wire.CryptoRPCEndpointTreeResponse> = z.lazy(() => z.array(CryptoRPCEndpointResponseSchema))
+-
+ export const CryptoResourceRentalCursorResponseSchema: z.ZodType<Wire.CryptoResourceRentalCursorResponse> = z.lazy(() => z.object({
+   "items": z.array(CryptoResourceRentalResponseSchema),
+   "nextCursor": z.string().optional(),
+@@ -1161,8 +1153,6 @@ export const CryptoTokenResponseSchema: z.ZodType<Wire.CryptoTokenResponse> = z.
+   "currency": Platform.PostgresRefDisplaySchema.optional(),
+ }))
+ 
+-export const CryptoTokenTreeResponseSchema: z.ZodType<Wire.CryptoTokenTreeResponse> = z.lazy(() => z.array(CryptoTokenResponseSchema))
+-
+ export const CryptoTokenValuationSchema: z.ZodType<Wire.CryptoTokenValuation> = z.lazy(() => z.object({
+   "status": z.string(),
+   "reason": z.string(),
+@@ -1802,8 +1792,6 @@ export const MerchantResponseSchema: z.ZodType<Wire.MerchantResponse> = z.lazy((
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+ }))
+ 
+-export const MerchantTreeResponseSchema: z.ZodType<Wire.MerchantTreeResponse> = z.lazy(() => z.array(MerchantResponseSchema))
+-
+ export const MerchantUserItemSchema: z.ZodType<Wire.MerchantUserItem> = z.lazy(() => z.object({
+   "userId": z.string(),
+   "merchantId": z.string(),
+@@ -3089,8 +3077,6 @@ export const WalletResponseSchema: z.ZodType<Wire.WalletResponse> = z.lazy(() =>
+   "merchant": Platform.PostgresRefDisplaySchema.optional(),
+ }))
+ 
+-export const WalletTreeResponseSchema: z.ZodType<Wire.WalletTreeResponse> = z.lazy(() => z.array(WalletResponseSchema))
+-
+ export const WebhookEndpointListResponseSchema: z.ZodType<Wire.WebhookEndpointListResponse> = z.lazy(() => z.object({
+   "object": z.string(),
+   "items": z.array(WebhookEndpointResponseSchema),
+diff --git a/frontend/configuration/crypto/types/generated/http-contracts.ts b/frontend/configuration/crypto/types/generated/http-contracts.ts
+index 97cdcf5f..6b74e701 100644
+--- a/frontend/configuration/crypto/types/generated/http-contracts.ts
++++ b/frontend/configuration/crypto/types/generated/http-contracts.ts
+@@ -206,8 +206,6 @@ export type BlockchainNetworkResponse = {
+   "attributes"?: Record<string, JsonValue>
+ }
+ 
+-export type BlockchainNetworkTreeResponse = Array<BlockchainNetworkResponse>
+-
+ export type ClassifyExternalOutflowRequest = {
+   "classification": string
+   "matchedBasisType"?: string
+@@ -773,8 +771,6 @@ export type CryptoProviderAccountResponse = {
+   "attributes"?: Record<string, JsonValue>
+ }
+ 
+-export type CryptoProviderAccountTreeResponse = Array<CryptoProviderAccountResponse>
+-
+ export type CryptoProviderBalanceOperationCursorResponse = {
+   "items": Array<CryptoProviderBalanceOperationResponse>
+   "nextCursor"?: string
+@@ -918,13 +914,11 @@ export type CryptoRPCEndpointFields = {
+ 
+ export type CryptoRPCEndpointResponse = {
+   "id": string
+-  "deletionMark": boolean
+   "version": number
+-  "attributes"?: Record<string, JsonValue>
++  "deletionMark": boolean
+   "code": string
+   "name": string
+-  "parentId"?: string
+-  "isFolder": boolean
++  "attributes"?: Record<string, JsonValue>
+   "networkId": string
+   "role": string
+   "providerId": string
+@@ -938,8 +932,6 @@ export type CryptoRPCEndpointResponse = {
+   "isActive": boolean
+ }
+ 
+-export type CryptoRPCEndpointTreeResponse = Array<CryptoRPCEndpointResponse>
+-
+ export type CryptoResourceRentalCursorResponse = {
+   "items": Array<CryptoResourceRentalResponse>
+   "nextCursor"?: string
+@@ -1159,8 +1151,6 @@ export type CryptoTokenResponse = {
+   "currency"?: Platform.PostgresRefDisplay
+ }
+ 
+-export type CryptoTokenTreeResponse = Array<CryptoTokenResponse>
+-
+ export type CryptoTokenValuation = {
+   "status": string
+   "reason": string
+@@ -1800,8 +1790,6 @@ export type MerchantResponse = {
+   "attributes"?: Record<string, JsonValue>
+ }
+ 
+-export type MerchantTreeResponse = Array<MerchantResponse>
+-
+ export type MerchantUserItem = {
+   "userId": string
+   "merchantId": string
+@@ -3087,8 +3075,6 @@ export type WalletResponse = {
+   "merchant"?: Platform.PostgresRefDisplay
+ }
+ 
+-export type WalletTreeResponse = Array<WalletResponse>
+-
+ export type WebhookEndpointListResponse = {
+   "object": string
+   "items": Array<WebhookEndpointResponse>
+diff --git a/frontend/configuration/trade/lib/generated/http-contract-routes.ts b/frontend/configuration/trade/lib/generated/http-contract-routes.ts
+index f17799c7..148b44dd 100644
+--- a/frontend/configuration/trade/lib/generated/http-contract-routes.ts
++++ b/frontend/configuration/trade/lib/generated/http-contract-routes.ts
+@@ -4,7 +4,6 @@ import * as Platform from "@/lib/generated/http-contract-schemas"
+ import type { HTTPRouteContract } from "@/lib/http-contract-types"
+ 
+ export const httpRoutes = [
+-  { scope: "api", method: "GET", path: "/catalog/cash-desks/tree", request: null, requestFields: null, response: Wire.CashDeskTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/cash-desks", request: null, requestFields: null, response: Wire.CashDeskCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/cash-desks/:id", request: null, requestFields: null, response: Wire.CashDeskResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/cash-desks", request: Wire.CreateCashDeskRequestSchema, requestFields: ["code", "name", "ownerId", "attributes", "currencyId"], response: Wire.CashDeskResponseSchema, optionalRequest: false },
+@@ -14,7 +13,6 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/catalog/cash-desks/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/cash-desks/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/cash-desks/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/bank-accounts/tree", request: null, requestFields: null, response: Wire.BankAccountTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/bank-accounts", request: null, requestFields: null, response: Wire.BankAccountCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/bank-accounts/:id", request: null, requestFields: null, response: Wire.BankAccountResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/bank-accounts", request: Wire.CreateBankAccountRequestSchema, requestFields: ["code", "name", "ownerId", "attributes", "currencyId", "accountNumber", "bic", "bankName", "correspondentAccount"], response: Wire.BankAccountResponseSchema, optionalRequest: false },
+@@ -34,7 +32,6 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/catalog/items/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/items/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/items/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/warehouses/tree", request: null, requestFields: null, response: Wire.WarehouseTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/warehouses", request: null, requestFields: null, response: Wire.WarehouseCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/warehouses/:id", request: null, requestFields: null, response: Wire.WarehouseResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/warehouses", request: Wire.CreateWarehouseRequestSchema, requestFields: ["code", "name", "attributes", "address"], response: Wire.WarehouseResponseSchema, optionalRequest: false },
+@@ -44,7 +41,6 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/catalog/warehouses/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/warehouses/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/warehouses/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/customer-order-states/tree", request: null, requestFields: null, response: Wire.CustomerOrderStateTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/customer-order-states", request: null, requestFields: null, response: Wire.CustomerOrderStateCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/customer-order-states/:id", request: null, requestFields: null, response: Wire.CustomerOrderStateResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/customer-order-states", request: Wire.CreateCustomerOrderStateRequestSchema, requestFields: ["code", "name", "attributes", "status"], response: Wire.CustomerOrderStateResponseSchema, optionalRequest: false },
+@@ -54,7 +50,6 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/catalog/customer-order-states/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/customer-order-states/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/customer-order-states/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/price-types/tree", request: null, requestFields: null, response: Wire.PriceTypeTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/price-types", request: null, requestFields: null, response: Wire.PriceTypeCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/price-types/:id", request: null, requestFields: null, response: Wire.PriceTypeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/price-types", request: Wire.CreatePriceTypeRequestSchema, requestFields: ["code", "name", "attributes", "currencyId", "isMain"], response: Wire.PriceTypeResponseSchema, optionalRequest: false },
+diff --git a/frontend/configuration/trade/lib/generated/http-contract-schemas.ts b/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
+index ba08bf09..7f60f461 100644
+--- a/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
++++ b/frontend/configuration/trade/lib/generated/http-contract-schemas.ts
+@@ -34,8 +34,6 @@ export const BankAccountResponseSchema: z.ZodType<Wire.BankAccountResponse> = z.
+   "currency": Platform.PostgresRefDisplaySchema.optional(),
+ }))
+ 
+-export const BankAccountTreeResponseSchema: z.ZodType<Wire.BankAccountTreeResponse> = z.lazy(() => z.array(BankAccountResponseSchema))
+-
+ export const BankPaymentCursorResponseSchema: z.ZodType<Wire.BankPaymentCursorResponse> = z.lazy(() => z.object({
+   "items": z.array(BankPaymentResponseSchema),
+   "nextCursor": z.string().optional(),
+@@ -127,8 +125,6 @@ export const CashDeskResponseSchema: z.ZodType<Wire.CashDeskResponse> = z.lazy((
+   "currency": Platform.PostgresRefDisplaySchema.optional(),
+ }))
+ 
+-export const CashDeskTreeResponseSchema: z.ZodType<Wire.CashDeskTreeResponse> = z.lazy(() => z.array(CashDeskResponseSchema))
+-
+ export const CashPaymentCursorResponseSchema: z.ZodType<Wire.CashPaymentCursorResponse> = z.lazy(() => z.object({
+   "items": z.array(CashPaymentResponseSchema),
+   "nextCursor": z.string().optional(),
+@@ -470,8 +466,6 @@ export const CustomerOrderStateResponseSchema: z.ZodType<Wire.CustomerOrderState
+   "status": z.string(),
+ }))
+ 
+-export const CustomerOrderStateTreeResponseSchema: z.ZodType<Wire.CustomerOrderStateTreeResponse> = z.lazy(() => z.array(CustomerOrderStateResponseSchema))
+-
+ export const GoodsIssueCursorResponseSchema: z.ZodType<Wire.GoodsIssueCursorResponse> = z.lazy(() => z.object({
+   "items": z.array(GoodsIssueResponseSchema),
+   "nextCursor": z.string().optional(),
+@@ -701,8 +695,6 @@ export const PriceTypeResponseSchema: z.ZodType<Wire.PriceTypeResponse> = z.lazy
+   "currency": Platform.PostgresRefDisplaySchema.optional(),
+ }))
+ 
+-export const PriceTypeTreeResponseSchema: z.ZodType<Wire.PriceTypeTreeResponse> = z.lazy(() => z.array(PriceTypeResponseSchema))
+-
+ export const TypedRefSchema: z.ZodType<Wire.TypedRef> = z.lazy(() => z.object({refType:z.string().min(1),refId:z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000")}))
+ 
+ export const UpdateBankAccountRequestSchema: z.ZodType<Wire.UpdateBankAccountRequest> = z.lazy(() => z.strictObject({
+@@ -913,5 +905,3 @@ export const WarehouseResponseSchema: z.ZodType<Wire.WarehouseResponse> = z.lazy
+   "address": z.string(),
+ }))
+ 
+-export const WarehouseTreeResponseSchema: z.ZodType<Wire.WarehouseTreeResponse> = z.lazy(() => z.array(WarehouseResponseSchema))
+-
+diff --git a/frontend/configuration/trade/types/generated/http-contracts.ts b/frontend/configuration/trade/types/generated/http-contracts.ts
+index a1468bac..a3c71369 100644
+--- a/frontend/configuration/trade/types/generated/http-contracts.ts
++++ b/frontend/configuration/trade/types/generated/http-contracts.ts
+@@ -31,8 +31,6 @@ export type BankAccountResponse = {
+   "currency"?: Platform.PostgresRefDisplay
+ }
+ 
+-export type BankAccountTreeResponse = Array<BankAccountResponse>
+-
+ export type BankPaymentCursorResponse = {
+   "items": Array<BankPaymentResponse>
+   "nextCursor"?: string
+@@ -124,8 +122,6 @@ export type CashDeskResponse = {
+   "currency"?: Platform.PostgresRefDisplay
+ }
+ 
+-export type CashDeskTreeResponse = Array<CashDeskResponse>
+-
+ export type CashPaymentCursorResponse = {
+   "items": Array<CashPaymentResponse>
+   "nextCursor"?: string
+@@ -467,8 +463,6 @@ export type CustomerOrderStateResponse = {
+   "status": string
+ }
+ 
+-export type CustomerOrderStateTreeResponse = Array<CustomerOrderStateResponse>
+-
+ export type GoodsIssueCursorResponse = {
+   "items": Array<GoodsIssueResponse>
+   "nextCursor"?: string
+@@ -698,8 +692,6 @@ export type PriceTypeResponse = {
+   "currency"?: Platform.PostgresRefDisplay
+ }
+ 
+-export type PriceTypeTreeResponse = Array<PriceTypeResponse>
+-
+ export type TypedRef = { "refType": string, "refId": string }
+ 
+ export type UpdateBankAccountRequest = {
+@@ -910,5 +902,3 @@ export type WarehouseResponse = {
+   "address": string
+ }
+ 
+-export type WarehouseTreeResponse = Array<WarehouseResponse>
+-
+diff --git a/frontend/lib/generated/http-contract-routes.ts b/frontend/lib/generated/http-contract-routes.ts
+index 2b4f2ae5..31364e51 100644
+--- a/frontend/lib/generated/http-contract-routes.ts
++++ b/frontend/lib/generated/http-contract-routes.ts
+@@ -154,7 +154,6 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/catalog/counterparties/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/counterparties/import/preview", request: Wire.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Wire.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/counterparties/import", request: Wire.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Wire.ImportCatalogResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/currencies/tree", request: null, requestFields: null, response: Wire.CurrencyTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/currencies", request: null, requestFields: null, response: Wire.CurrencyCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/currencies/:id", request: null, requestFields: null, response: Wire.CurrencyResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/currencies", request: Wire.CreateCurrencyRequestSchema, requestFields: ["code", "name", "attributes", "isoCode", "isoNumericCode", "symbol", "decimalPlaces", "isBase", "country"], response: Wire.CurrencyResponseSchema, optionalRequest: false },
+@@ -164,7 +163,6 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/catalog/currencies/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/currencies/import/preview", request: Wire.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Wire.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/currencies/import", request: Wire.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Wire.ImportCatalogResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/organizations/tree", request: null, requestFields: null, response: Wire.OrganizationTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/organizations", request: null, requestFields: null, response: Wire.OrganizationCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/organizations/:id", request: null, requestFields: null, response: Wire.OrganizationResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/organizations", request: Wire.CreateOrganizationRequestSchema, requestFields: ["code", "name", "attributes", "fullName", "inn", "kpp", "ogrn", "legalAddress", "actualAddress", "phone", "email", "website", "baseCurrencyId", "isDefault", "director", "accountant", "logoUrl", "taxSystem", "vatPayer", "fiscalYearStart"], response: Wire.OrganizationResponseSchema, optionalRequest: false },
+@@ -174,7 +172,6 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/catalog/organizations/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/organizations/import/preview", request: Wire.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Wire.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/organizations/import", request: Wire.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Wire.ImportCatalogResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/contracts/tree", request: null, requestFields: null, response: Wire.ContractTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/contracts", request: null, requestFields: null, response: Wire.ContractCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/contracts/:id", request: null, requestFields: null, response: Wire.ContractResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/contracts", request: Wire.CreateContractRequestSchema, requestFields: ["code", "name", "attributes", "counterpartyId", "type", "currencyId", "validFrom", "validTo", "paymentTermDays", "description"], response: Wire.ContractResponseSchema, optionalRequest: false },
+@@ -184,7 +181,6 @@ export const httpRoutes = [
+   { scope: "api", method: "POST", path: "/catalog/contracts/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/contracts/import/preview", request: Wire.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Wire.ImportPreviewResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/contracts/import", request: Wire.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Wire.ImportCatalogResponseSchema, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/integration-accounts/tree", request: null, requestFields: null, response: Wire.IntegrationAccountTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/integration-accounts", request: null, requestFields: null, response: Wire.IntegrationAccountCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/integration-accounts/:id", request: null, requestFields: null, response: Wire.IntegrationAccountResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/integration-accounts", request: Wire.CreateIntegrationAccountRequestSchema, requestFields: ["code", "name", "provider", "externalAccountRef", "isActive", "resetDay", "resetTimezone", "credentialsExpiresAt", "credentials"], response: Wire.IntegrationAccountResponseSchema, optionalRequest: false },
+@@ -192,7 +188,6 @@ export const httpRoutes = [
+   { scope: "api", method: "DELETE", path: "/catalog/integration-accounts/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/integration-accounts/:id/deletion-mark", request: Wire.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.SuccessResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/integration-accounts/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/integration-pools/tree", request: null, requestFields: null, response: Wire.IntegrationPoolTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/integration-pools", request: null, requestFields: null, response: Wire.IntegrationPoolCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/integration-pools/:id", request: null, requestFields: null, response: Wire.IntegrationPoolResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/integration-pools", request: Wire.CreateIntegrationPoolRequestSchema, requestFields: ["code", "name", "provider", "isActive", "accountIds"], response: Wire.IntegrationPoolResponseSchema, optionalRequest: false },
+@@ -200,7 +195,6 @@ export const httpRoutes = [
+   { scope: "api", method: "DELETE", path: "/catalog/integration-pools/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/integration-pools/:id/deletion-mark", request: Wire.SetDeletionMarkRequestSchema, requestFields: ["marked"], response: Wire.SuccessResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/integration-pools/export-list", request: Wire.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null, optionalRequest: false },
+-  { scope: "api", method: "GET", path: "/catalog/rate-sources/tree", request: null, requestFields: null, response: Wire.RateSourceTreeResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/rate-sources", request: null, requestFields: null, response: Wire.RateSourceCursorResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/catalog/rate-sources/:id", request: null, requestFields: null, response: Wire.RateSourceResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/catalog/rate-sources", request: Wire.CreateRateSourceRequestSchema, requestFields: ["integrationPoolId", "code", "name", "sourceType", "rateLimitRpm", "isActive", "attributes"], response: Wire.RateSourceResponseSchema, optionalRequest: false },
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index f7f3eeb5..aa829e62 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -353,8 +353,6 @@ export const ContractResponseSchema: z.ZodType<Wire.ContractResponse> = z.lazy((
+   "currency": PostgresRefDisplaySchema.optional(),
+ }))
+ 
+-export const ContractTreeResponseSchema: z.ZodType<Wire.ContractTreeResponse> = z.lazy(() => z.array(ContractResponseSchema))
+-
+ export const CounterpartyCursorResponseSchema: z.ZodType<Wire.CounterpartyCursorResponse> = z.lazy(() => z.object({
+   "items": z.array(CounterpartyResponseSchema),
+   "nextCursor": z.string().optional(),
+@@ -606,8 +604,6 @@ export const CurrencyResponseSchema: z.ZodType<Wire.CurrencyResponse> = z.lazy((
+   "country": z.string().optional(),
+ }))
+ 
+-export const CurrencyTreeResponseSchema: z.ZodType<Wire.CurrencyTreeResponse> = z.lazy(() => z.array(CurrencyResponseSchema))
+-
+ export const CurrentExchangeRatesResponseSchema: z.ZodType<Wire.CurrentExchangeRatesResponse> = z.lazy(() => z.object({
+   "feedHealth": ExchangerateappFeedHealthSchema.nullable(),
+   "baseCurrency": ExchangerateCurrencyRefSchema,
+@@ -1203,13 +1199,11 @@ export const IntegrationAccountFieldsSchema: z.ZodType<Wire.IntegrationAccountFi
+ 
+ export const IntegrationAccountResponseSchema: z.ZodType<Wire.IntegrationAccountResponse> = z.lazy(() => z.object({
+   "id": z.string(),
+-  "deletionMark": z.boolean(),
+   "version": z.number().int(),
+-  "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "deletionMark": z.boolean(),
+   "code": z.string(),
+   "name": z.string(),
+-  "parentId": z.string().optional(),
+-  "isFolder": z.boolean(),
++  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+   "provider": z.string(),
+   "externalAccountRef": z.string(),
+   "isActive": z.boolean(),
+@@ -1240,8 +1234,6 @@ export const IntegrationAccountStatusSchema: z.ZodType<Wire.IntegrationAccountSt
+   "nextResetAt": z.string().nullable(),
+ }))
+ 
+-export const IntegrationAccountTreeResponseSchema: z.ZodType<Wire.IntegrationAccountTreeResponse> = z.lazy(() => z.array(IntegrationAccountResponseSchema))
+-
+ export const IntegrationConnectionTestResponseSchema: z.ZodType<Wire.IntegrationConnectionTestResponse> = z.lazy(() => z.object({
+   "ready": z.boolean(),
+   "message": z.string(),
+@@ -1303,13 +1295,11 @@ export const IntegrationPoolFieldsSchema: z.ZodType<Wire.IntegrationPoolFields>
+ 
+ export const IntegrationPoolResponseSchema: z.ZodType<Wire.IntegrationPoolResponse> = z.lazy(() => z.object({
+   "id": z.string(),
+-  "deletionMark": z.boolean(),
+   "version": z.number().int(),
+-  "attributes": z.record(z.string(), jsonValueSchema).optional(),
++  "deletionMark": z.boolean(),
+   "code": z.string(),
+   "name": z.string(),
+-  "parentId": z.string().optional(),
+-  "isFolder": z.boolean(),
++  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+   "provider": z.string(),
+   "isActive": z.boolean(),
+   "accountIds": z.array(z.string()),
+@@ -1323,8 +1313,6 @@ export const IntegrationPoolStatusResponseSchema: z.ZodType<Wire.IntegrationPool
+   "accounts": z.array(IntegrationAccountStatusSchema),
+ }))
+ 
+-export const IntegrationPoolTreeResponseSchema: z.ZodType<Wire.IntegrationPoolTreeResponse> = z.lazy(() => z.array(IntegrationPoolResponseSchema))
+-
+ export const IntegrationProviderResponseSchema: z.ZodType<Wire.IntegrationProviderResponse> = z.lazy(() => z.object({
+   "id": z.string(),
+   "label": z.string(),
+@@ -1631,8 +1619,6 @@ export const OrganizationResponseSchema: z.ZodType<Wire.OrganizationResponse> =
+   "baseCurrency": PostgresRefDisplaySchema.optional(),
+ }))
+ 
+-export const OrganizationTreeResponseSchema: z.ZodType<Wire.OrganizationTreeResponse> = z.lazy(() => z.array(OrganizationResponseSchema))
+-
+ export const PermissionCodesResponseSchema: z.ZodType<Wire.PermissionCodesResponse> = z.lazy(() => z.object({
+   "items": z.array(z.string()),
+ }))
+@@ -1760,8 +1746,6 @@ export const RateSourceResponseSchema: z.ZodType<Wire.RateSourceResponse> = z.la
+   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+ }))
+ 
+-export const RateSourceTreeResponseSchema: z.ZodType<Wire.RateSourceTreeResponse> = z.lazy(() => z.array(RateSourceResponseSchema))
+-
+ export const RefreshTokenRequestSchema: z.ZodType<Wire.RefreshTokenRequest> = z.lazy(() => z.strictObject({
+   "refreshToken": z.string(),
+ }))
+diff --git a/frontend/tests/catalog-hierarchy.spec.ts b/frontend/tests/catalog-hierarchy.spec.ts
+index 3fe8f8d7..52d4a646 100644
+--- a/frontend/tests/catalog-hierarchy.spec.ts
++++ b/frontend/tests/catalog-hierarchy.spec.ts
+@@ -88,6 +88,11 @@ async function serve(page: Page) {
+             }
+             return json(route, { items: found.map((row) => response(row)), hasMore: false, hasPrev: false, totalCount: found.length })
+         }
++        if (path === api && request.method() === "POST") {
++            const body = request.postDataJSON() as JsonObject
++            writes.push(body)
++            return json(route, response({ id: "20000000-0000-4000-8000-0000000000ff", code: "NEW", name: String(body.name), isFolder: body.isFolder === true }), 201)
++        }
+         const row = rows.find((candidate) => path === `${api}/${candidate.id}`)
+         if (row && request.method() === "PUT") {
+             const body = request.postDataJSON() as JsonObject
+@@ -150,13 +155,18 @@ test("a stored group offers neither itself nor its subtree, even from recent sel
+     await expect(page.getByText("Группа", { exact: true })).toBeVisible()
+ })
+ 
+-test("a copy of a group may still become an item before it is written", async ({ page }) => {
+-    await serve(page)
++test("a copy of a group is written as a new group and may still be made an item", async ({ page }) => {
++    const fixture = await serve(page)
+     await page.goto(`/catalogs/counterparties/new?copyFrom=${groupC}`)
+     const folder = page.locator('[data-field="isFolder"]').getByRole("switch")
+     await expect(folder).toBeChecked()
+     await folder.click()
+     await expect(folder).not.toBeChecked()
++    await folder.click()
++    await page.getByRole("button", { name: "Записать", exact: true }).click()
++    await expect.poll(() => fixture.writes.length).toBe(1)
++    expect(fixture.writes[0]).toMatchObject({ isFolder: true })
++    expect(fixture.writes[0]).not.toHaveProperty("id")
+ })
+ 
+ test("clearing the parent writes null", async ({ page }) => {
+diff --git a/frontend/tests/exchange-rates.spec.ts b/frontend/tests/exchange-rates.spec.ts
+index c6c3221d..932b9b6f 100644
+--- a/frontend/tests/exchange-rates.spec.ts
++++ b/frontend/tests/exchange-rates.spec.ts
+@@ -301,7 +301,7 @@ test("rate source saves an account pool without an API key field", async ({ page
+     deletionMark: false,
+     version
+   })
+-  const pool = { id: ids.wallet, code: "CG-POOL", name: "CoinGecko accounts", provider: "coingecko_demo", isActive: true, accountIds: [], version: 1, isFolder: false, deletionMark: false, attributes: {}, createdAt: at, updatedAt: at }
++  const pool = { id: ids.wallet, code: "CG-POOL", name: "CoinGecko accounts", provider: "coingecko_demo", isActive: true, accountIds: [], version: 1, deletionMark: false, attributes: {}, createdAt: at, updatedAt: at }
+   await page.route("**/api/v1/**", (route) => {
+     const request = route.request()
+     const path = new URL(request.url()).pathname
+diff --git a/frontend/tests/integrations.spec.ts b/frontend/tests/integrations.spec.ts
+index da1ef7ee..176c8453 100644
+--- a/frontend/tests/integrations.spec.ts
++++ b/frontend/tests/integrations.spec.ts
+@@ -4,9 +4,9 @@ import { commonAPIResponse, ids, installSession, json } from "./helpers"
+ 
+ import definitions from "./fixtures/integration-providers.json"
+ 
+-const accountA = { id: ids.user, code: "ALCHEMY-A", name: "Alchemy A", isFolder: false, deletionMark: false, version: 1, attributes: {}, createdAt: "2026-10-19T10:00:00Z", updatedAt: "2026-10-19T10:00:00Z", provider: "alchemy", externalAccountRef: "account-a", isActive: true, resetDay: 1, resetTimezone: "UTC", credentialsVersion: 1, hasCredentials: true, credentialsExpiresAt: null as string | null, manualPeriodStartedAt: null as string | null, manualPeriodVersion: 0 }
++const accountA = { id: ids.user, code: "ALCHEMY-A", name: "Alchemy A", deletionMark: false, version: 1, attributes: {}, createdAt: "2026-10-19T10:00:00Z", updatedAt: "2026-10-19T10:00:00Z", provider: "alchemy", externalAccountRef: "account-a", isActive: true, resetDay: 1, resetTimezone: "UTC", credentialsVersion: 1, hasCredentials: true, credentialsExpiresAt: null as string | null, manualPeriodStartedAt: null as string | null, manualPeriodVersion: 0 }
+ const accountB = { ...accountA, id: ids.merchant, code: "ALCHEMY-B", name: "Alchemy B", externalAccountRef: "account-b" }
+-const pool = { id: ids.wallet, code: "RPC", name: "Alchemy RPC", isFolder: false, deletionMark: false, version: 1, attributes: {}, createdAt: accountA.createdAt, updatedAt: accountA.updatedAt, provider: "alchemy", isActive: true, accountIds: [accountA.id, accountB.id] }
++const pool = { id: ids.wallet, code: "RPC", name: "Alchemy RPC", deletionMark: false, version: 1, attributes: {}, createdAt: accountA.createdAt, updatedAt: accountA.updatedAt, provider: "alchemy", isActive: true, accountIds: [accountA.id, accountB.id] }
+ const listFields = [
+   { name: "code", label: "Код", type: "string" },
+   { name: "name", label: "Наименование", type: "string" },
+diff --git a/frontend/tests/rpc-key-name.spec.ts b/frontend/tests/rpc-key-name.spec.ts
+index 1c37d461..c7b4215b 100644
+--- a/frontend/tests/rpc-key-name.spec.ts
++++ b/frontend/tests/rpc-key-name.spec.ts
+@@ -22,7 +22,7 @@ async function setup(page: Page, endpoint: CryptoRPCEndpointResponse, options: I
+   await installSession(page, admin)
+   const saved: JsonObject[] = []
+   const queries: URLSearchParams[] = []
+-  const pool = { id: ids.wallet, code: "POOL", name: "Пул", provider: "infura", isActive: true, accountIds: [], version: 1, isFolder: false, deletionMark: false, attributes: {}, createdAt: at, updatedAt: at }
++  const pool = { id: ids.wallet, code: "POOL", name: "Пул", provider: "infura", isActive: true, accountIds: [], version: 1, deletionMark: false, attributes: {}, createdAt: at, updatedAt: at }
+   await page.route("**/api/v1/**", route => {
+     const request = route.request()
+     const url = new URL(request.url())
+@@ -44,7 +44,7 @@ async function setup(page: Page, endpoint: CryptoRPCEndpointResponse, options: I
+ }
+ 
+ const base: CryptoRPCEndpointResponse = {
+-  id: ids.merchant, code: "ETHEREUM-SEPOLIA/rpc/infura-sepolia", name: "ETHEREUM-SEPOLIA/rpc/infura-sepolia", isFolder: false, deletionMark: false, version: 3, attributes: {},
++  id: ids.merchant, code: "ETHEREUM-SEPOLIA/rpc/infura-sepolia", name: "ETHEREUM-SEPOLIA/rpc/infura-sepolia", deletionMark: false, version: 3, attributes: {},
+   networkId: network, role: "rpc", providerId: "infura-sepolia", trustGroup: "infura", url: "https://sepolia.infura.io/v3/", poolId: ids.wallet,
+   credentialSlot: "default", priority: 5, minRequestIntervalMs: 0, disableKeepAlives: false, isActive: true,
+ }
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index ab2a7180..d32c8318 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -349,8 +349,6 @@ export type ContractResponse = {
+   "currency"?: PostgresRefDisplay
+ }
+ 
+-export type ContractTreeResponse = Array<ContractResponse>
+-
+ export type CounterpartyCursorResponse = {
+   "items": Array<CounterpartyResponse>
+   "nextCursor"?: string
+@@ -602,8 +600,6 @@ export type CurrencyResponse = {
+   "country"?: string
+ }
+ 
+-export type CurrencyTreeResponse = Array<CurrencyResponse>
+-
+ export type CurrentExchangeRatesResponse = {
+   "feedHealth": ExchangerateappFeedHealth | null
+   "baseCurrency": ExchangerateCurrencyRef
+@@ -1199,13 +1195,11 @@ export type IntegrationAccountFields = {
+ 
+ export type IntegrationAccountResponse = {
+   "id": string
+-  "deletionMark": boolean
+   "version": number
+-  "attributes"?: Record<string, JsonValue>
++  "deletionMark": boolean
+   "code": string
+   "name": string
+-  "parentId"?: string
+-  "isFolder": boolean
++  "attributes"?: Record<string, JsonValue>
+   "provider": string
+   "externalAccountRef": string
+   "isActive": boolean
+@@ -1236,8 +1230,6 @@ export type IntegrationAccountStatus = {
+   "nextResetAt": string | null
+ }
+ 
+-export type IntegrationAccountTreeResponse = Array<IntegrationAccountResponse>
+-
+ export type IntegrationConnectionTestResponse = {
+   "ready": boolean
+   "message": string
+@@ -1299,13 +1291,11 @@ export type IntegrationPoolFields = {
+ 
+ export type IntegrationPoolResponse = {
+   "id": string
+-  "deletionMark": boolean
+   "version": number
+-  "attributes"?: Record<string, JsonValue>
++  "deletionMark": boolean
+   "code": string
+   "name": string
+-  "parentId"?: string
+-  "isFolder": boolean
++  "attributes"?: Record<string, JsonValue>
+   "provider": string
+   "isActive": boolean
+   "accountIds": Array<string>
+@@ -1319,8 +1309,6 @@ export type IntegrationPoolStatusResponse = {
+   "accounts": Array<IntegrationAccountStatus>
+ }
+ 
+-export type IntegrationPoolTreeResponse = Array<IntegrationPoolResponse>
+-
+ export type IntegrationProviderResponse = {
+   "id": string
+   "label": string
+@@ -1627,8 +1615,6 @@ export type OrganizationResponse = {
+   "baseCurrency"?: PostgresRefDisplay
+ }
+ 
+-export type OrganizationTreeResponse = Array<OrganizationResponse>
+-
+ export type PermissionCodesResponse = {
+   "items": Array<string>
+ }
+@@ -1756,8 +1742,6 @@ export type RateSourceResponse = {
+   "attributes"?: Record<string, JsonValue>
+ }
+ 
+-export type RateSourceTreeResponse = Array<RateSourceResponse>
+-
+ export type RefreshTokenRequest = {
+   "refreshToken": string
+ }
+diff --git a/internal/domain/catalog_parent_test.go b/internal/domain/catalog_parent_test.go
+index bfc27f9e..c8357b44 100644
+--- a/internal/domain/catalog_parent_test.go
++++ b/internal/domain/catalog_parent_test.go
+@@ -102,3 +102,78 @@ func TestCatalogParentMustBeReadable(t *testing.T) {
+ 	require.NotNil(t, app, "%v", err)
+ 	require.Equal(t, missingApp.Message, app.Message)
+ }
++
++func (r *scopedRepo) List(context.Context, ListFilter) (CursorListResult[*scopedGroup], error) {
++	return CursorListResult[*scopedGroup]{}, nil
++}
++func (r *scopedRepo) GetTree(_ context.Context, rootID *id.ID) ([]*scopedGroup, error) {
++	var tree []*scopedGroup
++	for _, item := range r.items {
++		if rootID == nil || (item.ParentID != nil && *item.ParentID == *rootID) {
++			tree = append(tree, item)
++		}
++	}
++	return tree, nil
++}
++
++// TestCatalogHierarchyReadsHonourAccess: a parent hidden by CEL, or a
++// hidden item, reads as a missing parent; the list's parentId and isFolder
++// parameters and the tree obey FLS; a hidden tree root reads as a missing one.
++func TestCatalogHierarchyReadsHonourAccess(t *testing.T) {
++	def := entity.Definition{Kind: entity.CatalogKind, Key: "scoped_group", Name: "ScopedGroup", Route: "scoped-groups", Table: "cat_scoped_groups",
++		Code:      entity.CodeRule{Source: entity.CodeManual},
++		Hierarchy: entity.CatalogMeta{Hierarchical: true, HierarchyType: entity.HierarchyGroupsAndItems, FolderAsParentOnly: true}}
++	engine, err := security.NewPolicyEngine()
++	require.NoError(t, err)
++	t.Cleanup(engine.Stop)
++	repo := &scopedRepo{items: map[id.ID]*scopedGroup{}}
++	service := NewCatalogService(CatalogServiceConfig[*scopedGroup]{Definition: &def, Repo: repo, TxManager: &outboxTestTx{}, PolicyEngine: engine})
++	stored := func(code, scope string, folder bool) *scopedGroup {
++		item := &scopedGroup{Catalog: entity.NewCatalog(code, code), Scope: scope}
++		item.IsFolder = folder
++		repo.items[item.ID] = item
++		return item
++	}
++	celHidden := stored("CEL-HIDDEN", "visible", true)
++	hiddenItem := stored("HIDDEN-ITEM", "hidden", false)
++	root := stored("ROOT", "hidden", true)
++	inRoot := stored("IN-ROOT", "visible", false)
++	inRoot.ParentID = &root.ID
++	ctx := security.WithDataScope(t.Context(), &security.DataScope{Dimensions: map[string][]string{"scope": {"visible"}}})
++	ctx = security.WithPolicyRules(ctx, []security.PolicyRule{
++		testPolicyRule{id: "hide", expr: `doc.code == "CEL-HIDDEN"`, effect: "deny", actions: map[string]bool{"read": true}},
++	})
++
++	child := func(code string, parent id.ID) *scopedGroup {
++		item := &scopedGroup{Catalog: entity.NewCatalog(code, code), Scope: "visible"}
++		item.ParentID = &parent
++		return item
++	}
++	message := func(err error) string {
++		app, ok := apperror.AsAppError(err)
++		require.True(t, ok, "%v", err)
++		return app.Message
++	}
++	missing := message(service.Create(ctx, child("C-MISSING", id.New())))
++	require.Equal(t, missing, message(service.Create(ctx, child("C-CEL", celHidden.ID))), "a parent CEL hides reads as a missing one")
++	require.Equal(t, missing, message(service.Create(ctx, child("C-ITEM", hiddenItem.ID))), "a hidden item reads as missing, not as «not a group»")
++
++	missingRoot := id.New()
++	_, missingErr := service.GetTree(ctx, &missingRoot)
++	_, hiddenErr := service.GetTree(ctx, &root.ID)
++	require.True(t, apperror.IsNotFound(hiddenErr), "%v", hiddenErr)
++	require.Equal(t, message(missingErr), message(hiddenErr), "a hidden root's subtree is not shown")
++
++	fls := security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{
++		"scoped_group:read": {EntityName: "scoped_group", Action: "read", AllowedFields: []string{"*", "-parent_id", "-is_folder"}},
++	})
++	folder := true
++	_, err = service.List(fls, ListFilter{ParentID: &celHidden.ID, Limit: 5})
++	require.True(t, apperror.IsForbidden(err), "?parentId= reads parent_id: %v", err)
++	_, err = service.List(fls, ListFilter{IsFolder: &folder, Limit: 5})
++	require.True(t, apperror.IsForbidden(err), "?isFolder= reads is_folder: %v", err)
++	_, err = service.List(fls, ListFilter{Limit: 5})
++	require.NoError(t, err)
++	_, err = service.GetTree(fls, nil)
++	require.True(t, apperror.IsForbidden(err), "the tree is parent_id: %v", err)
++}
+diff --git a/internal/domain/service.go b/internal/domain/service.go
+index 7f78914c..e452b775 100644
+--- a/internal/domain/service.go
++++ b/internal/domain/service.go
+@@ -433,6 +433,13 @@ func (s *CatalogService[T]) List(ctx context.Context, filter ListFilter) (Cursor
+ 				}
+ 			}
+ 		}
++		// The query parameters parentId and isFolder filter by these columns too.
++		if filter.ParentID != nil && s.meta.Hierarchical {
++			fields = append(fields, "parent_id")
++		}
++		if filter.IsFolder != nil && s.meta.HierarchyType == entity.HierarchyGroupsAndItems {
++			fields = append(fields, "is_folder")
++		}
+ 		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "name", filter.Search, []string{"name", "code"}, fields); err != nil {
+ 			return CursorListResult[T]{}, err
+ 		}
+@@ -461,6 +468,9 @@ func (s *CatalogService[T]) Exists(ctx context.Context, entityID id.ID) (bool, e
+ 	return s.repo.Exists(ctx, entityID)
+ }
+ 
++// Hierarchical tells whether the catalog's Definition declares a hierarchy.
++func (s *CatalogService[T]) Hierarchical() bool { return s.meta.Hierarchical }
++
+ // GetTree retrieves hierarchical structure.
+ // Returns error for flat (non-hierarchical) catalogs.
+ // Applies RLS point-check and CEL read rules as post-filter on the result set.
+@@ -470,6 +480,24 @@ func (s *CatalogService[T]) GetTree(ctx context.Context, rootID *id.ID) ([]T, er
+ 			fmt.Sprintf("%s is a flat catalog and does not support hierarchy", s.entityName),
+ 		)
+ 	}
++	// The tree is the parent_id of every row it returns.
++	if policy := security.GetFieldPolicy(ctx, s.entityName, "read"); policy != nil && !policy.IsFieldAllowed("parent_id") {
++		return nil, apperror.NewForbidden("чтение поля «Родитель» запрещено профилем безопасности").WithDetail("field", "parentId")
++	}
++	// A subtree of a hidden root would tell that the root exists: it answers
++	// as a missing one.
++	if rootID != nil {
++		root, err := s.repo.GetByID(ctx, *rootID)
++		if err == nil {
++			err = s.AuthorizeRead(ctx, root)
++		}
++		if apperror.IsNotFound(err) || apperror.IsForbidden(err) {
++			return nil, apperror.NewNotFound(s.entityName, rootID.String())
++		}
++		if err != nil {
++			return nil, err
++		}
++	}
+ 	items, err := s.repo.GetTree(ctx, rootID)
+ 	if err != nil {
+ 		return nil, err
+diff --git a/internal/infrastructure/http/contracts/spec/entity.go b/internal/infrastructure/http/contracts/spec/entity.go
+index a6975b8a..0be876bf 100644
+--- a/internal/infrastructure/http/contracts/spec/entity.go
++++ b/internal/infrastructure/http/contracts/spec/entity.go
+@@ -111,8 +111,10 @@ func entityBundleNamed(def entity.Definition, caps metadata.DocumentCapabilities
+ 	}
+ 	if def.Kind == entity.CatalogKind {
+ 		caps = metadata.DocumentCapabilities{List: true, Read: true, Create: true, Update: true, Delete: true, SetDeletionMark: true, ExportList: true}
+-		b.Contracts = append(b.Contracts, Contract{tree, reflect.SliceOf(readType), Output})
+-		add(true, "GET", "/tree", "", tree)
++		if def.Hierarchy.Hierarchical {
++			b.Contracts = append(b.Contracts, Contract{tree, reflect.SliceOf(readType), Output})
++			add(true, "GET", "/tree", "", tree)
++		}
+ 	}
+ 	add(caps.List, "GET", "", "", cursor)
+ 	add(caps.Read, "GET", "/:id", "", read)
+diff --git a/internal/infrastructure/http/v1/auto_hierarchy_test.go b/internal/infrastructure/http/v1/auto_hierarchy_test.go
+index f3e10ec2..7d68b0cf 100644
+--- a/internal/infrastructure/http/v1/auto_hierarchy_test.go
++++ b/internal/infrastructure/http/v1/auto_hierarchy_test.go
+@@ -3,6 +3,7 @@ package v1
+ import (
+ 	"net/http/httptest"
+ 	"reflect"
++	"strings"
+ 	"testing"
+ 
+ 	"github.com/gin-gonic/gin"
+@@ -63,6 +64,19 @@ type hierarchyProbe struct {
+ 
+ func (hierarchyProbe) EntityDefinition() entity.Definition { return hierarchyProbeDefinition }
+ 
++var itemsProbeDefinition = entity.Definition{Kind: entity.CatalogKind, Key: "items_probe", Name: "ItemsProbe", Route: "items-probes", Table: "cat_items_probes",
++	Hierarchy: entity.CatalogMeta{Hierarchical: true, HierarchyType: entity.HierarchyItemsOnly}}
++
++// itemsProbe is a catalog whose items hold items (items_only).
++type itemsProbe struct{ entity.Catalog }
++
++func (itemsProbe) EntityDefinition() entity.Definition { return itemsProbeDefinition }
++
++// probeRegion is an extension's field; the hierarchy mode leaves it alone.
++type probeRegion struct {
++	Region string `db:"region" json:"region" meta:"label:Регион"`
++}
++
+ // TestCatalogHierarchyMetadata: the form registry (/meta), navigation
+ // summaries (/meta/entities), the read registry of reports and the FLS
+ // vocabulary agree on a catalog's hierarchy.
+@@ -71,6 +85,10 @@ func TestCatalogHierarchyMetadata(t *testing.T) {
+ 	reg := NewFactoryRegistry()
+ 	reg.RegisterCatalog(Catalog[autoProbe](metadata.Presentation{Singular: "Проба"}))
+ 	reg.RegisterCatalog(Catalog[hierarchyProbe](metadata.Presentation{Singular: "Иерархия"}))
++	reg.RegisterCatalog(Catalog[itemsProbe](metadata.Presentation{Singular: "Элементы"}))
++	reg.RegisterExtension(Extend[autoProbe, probeRegion]("regions", "Регионы"))
++	reg.RegisterExtension(Extend[hierarchyProbe, probeRegion]("regions", "Регионы"))
++	reg.RegisterExtension(Extend[itemsProbe, probeRegion]("regions", "Регионы"))
+ 	ResolvePoints(reg)
+ 	router, meta := gin.New(), metadata.NewRegistry()
+ 	registerCatalogRoutes(router.Group(""), RouterConfig{}, reg, meta, nil)
+@@ -84,7 +102,9 @@ func TestCatalogHierarchyMetadata(t *testing.T) {
+ 	reads := BuildReadRegistry(reg)
+ 
+ 	rule := &metadata.HierarchyRule{Type: entity.HierarchyGroupsAndItems, FolderParentOnly: true}
+-	for name, want := range map[string]*metadata.HierarchyRule{"AutoProbe": nil, "HierarchyProbe": rule} {
++	itemsRule := &metadata.HierarchyRule{Type: entity.HierarchyItemsOnly}
++	for name, want := range map[string]*metadata.HierarchyRule{"AutoProbe": nil, "HierarchyProbe": rule, "ItemsProbe": itemsRule} {
++		groups := want != nil && want.Type == entity.HierarchyGroupsAndItems
+ 		var wire metadata.EntityDef
+ 		get("/meta/"+name, &wire)
+ 		formDef, _ := meta.Get(name)
+@@ -99,7 +119,12 @@ func TestCatalogHierarchyMetadata(t *testing.T) {
+ 			_, parent := names["parentId"]
+ 			_, folder := names["isFolder"]
+ 			require.Equal(t, want != nil, parent, "%s %s parentId", name, source)
+-			require.Equal(t, want != nil, folder, "%s %s isFolder", name, source)
++			require.Equal(t, groups, folder, "%s %s isFolder", name, source)
++			region, ok := names["region"]
++			require.True(t, ok, "%s %s keeps the extension's field", name, source)
++			if source != "wire" { // the wire does not carry Extension
++				require.NotNil(t, region.Extension, "%s %s", name, source)
++			}
+ 			if want != nil {
+ 				require.Equal(t, "parent", names["parentId"].ReferenceType, "%s %s keeps the self-reference marker", name, source)
+ 			}
+@@ -107,7 +132,20 @@ func TestCatalogHierarchyMetadata(t *testing.T) {
+ 		policy, _, ok := reads.FieldPolicyVocabulary(wire.Key)
+ 		require.True(t, ok)
+ 		require.Equal(t, want != nil, policy["parent_id"], "%s FLS parent_id", name)
+-		require.Equal(t, want != nil, policy["is_folder"], "%s FLS is_folder", name)
++		require.Equal(t, groups, policy["is_folder"], "%s FLS is_folder", name)
++		require.True(t, policy["region"], "%s FLS region", name)
++	}
++
++	// Only a hierarchical catalog serves a tree.
++	trees := map[string]bool{}
++	for _, route := range router.Routes() {
++		if strings.HasSuffix(route.Path, "/tree") {
++			trees[route.Path] = true
++		}
++	}
++	require.Len(t, trees, 2, "%v", trees)
++	for path := range trees {
++		require.NotContains(t, path, "auto-probes", "a flat catalog has no tree")
+ 	}
+ 
+ 	var summaries []dto.EntitySummaryResponse
+@@ -119,4 +157,5 @@ func TestCatalogHierarchyMetadata(t *testing.T) {
+ 	require.Contains(t, found, "auto_probe")
+ 	require.Nil(t, found["auto_probe"])
+ 	require.Equal(t, rule, found["hierarchy_probe"])
++	require.Equal(t, itemsRule, found["items_probe"])
+ }
+diff --git a/internal/infrastructure/http/v1/auto_import.go b/internal/infrastructure/http/v1/auto_import.go
+index 05f86806..39a69ad5 100644
+--- a/internal/infrastructure/http/v1/auto_import.go
++++ b/internal/infrastructure/http/v1/auto_import.go
+@@ -600,33 +600,35 @@ func lookupReference(ctx context.Context, refKey, table, text string, folder *bo
+ 		return id.ID{}, importValueError("ссылка на документ из файла не загружается")
+ 	}
+ 
+-	codeAllowed, nameAllowed := true, true
+-	var rlsDims map[string]string
++	// The HTTP chain installs the authorized reader; without it the lookup
++	// would skip RLS and CEL, so it refuses instead.
+ 	reads, hasReads := readaccess.FromContext(ctx)
+-	if hasReads && refKey != "" {
+-		refDef, err := reads.Require(ctx, refKey)
+-		if err != nil {
+-			return id.ID{}, importValueError(fmt.Sprintf("нет прав на чтение справочника для «%s»", text))
+-		}
+-		rlsDims = refDef.Dimensions
+-		codeAllowed, nameAllowed = false, false
+-		for _, fld := range refDef.Fields {
+-			switch fld.Column {
+-			case "code":
+-				codeAllowed = readaccess.FieldAllowed(ctx, refDef, fld)
+-			case "name":
+-				nameAllowed = readaccess.FieldAllowed(ctx, refDef, fld)
+-			}
+-		}
+-	} else if refKey != "" {
+-		if fp := security.GetFieldPolicy(ctx, refKey, "read"); fp != nil {
+-			codeAllowed = fp.IsFieldAllowed("code")
+-			nameAllowed = fp.IsFieldAllowed("name")
++	if !hasReads || refKey == "" {
++		return id.ID{}, apperror.NewForbidden("authorized reader is unavailable")
++	}
++	refDef, err := reads.Require(ctx, refKey)
++	if err != nil {
++		return id.ID{}, importValueError(fmt.Sprintf("нет прав на чтение справочника для «%s»", text))
++	}
++	codeAllowed, nameAllowed, folderAllowed := false, false, true
++	for _, fld := range refDef.Fields {
++		switch fld.Column {
++		case "code":
++			codeAllowed = readaccess.FieldAllowed(ctx, refDef, fld)
++		case "name":
++			nameAllowed = readaccess.FieldAllowed(ctx, refDef, fld)
++		case "is_folder":
++			folderAllowed = readaccess.FieldAllowed(ctx, refDef, fld)
+ 		}
+ 	}
+ 	if !codeAllowed && !nameAllowed {
+ 		return id.ID{}, importValueError("нет прав на чтение полей поиска справочника")
+ 	}
++	// Telling groups from items reads is_folder: a profile that hides it
++	// cannot look references up by it either.
++	if folder != nil && !folderAllowed {
++		return id.ID{}, importValueError("нет прав на чтение признака группы справочника")
++	}
+ 
+ 	var matchParts squirrel.Or
+ 	if codeAllowed {
+@@ -636,40 +638,53 @@ func lookupReference(ctx context.Context, refKey, table, text string, folder *bo
+ 		matchParts = append(matchParts, squirrel.Expr("lower(name) = lower(?)", text))
+ 	}
+ 
++	// Candidates come in id order, batch by batch, until two of them are
++	// readable: a row CEL hides must not crowd out a visible one.
++	const batchSize = 128
+ 	qb := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar).
+ 		Select("id").
+ 		From(table).
+ 		Where("_deleted_at IS NULL").
+ 		Where("NOT deletion_mark").
+ 		Where(matchParts).
+-		Limit(2)
++		OrderBy("id").
++		Limit(batchSize)
+ 	if folder != nil {
+ 		qb = qb.Where(squirrel.Eq{"is_folder": *folder})
+ 	}
+-	for _, cond := range readpolicy.ApplyConditions(security.GetDataScope(ctx), refKey, rlsDims) {
++	for _, cond := range readpolicy.ApplyConditions(security.GetDataScope(ctx), refKey, refDef.Dimensions) {
+ 		qb = qb.Where(cond)
+ 	}
+-	sqlStr, args, err := qb.ToSql()
+-	if err != nil {
+-		return id.ID{}, fmt.Errorf("build reference lookup %s: %w", table, err)
+-	}
+-	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, sqlStr, args...)
+-	if err != nil {
+-		return id.ID{}, fmt.Errorf("look up %s: %w", table, err)
+-	}
+-	found, err := pgx.CollectRows(rows, pgx.RowTo[id.ID])
+-	if err != nil {
+-		return id.ID{}, fmt.Errorf("look up %s: %w", table, err)
+-	}
+-	if hasReads && refKey != "" && len(found) > 0 {
+-		projected, err := reads.ReadIDs(ctx, refKey, found)
++	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
++	var found []id.ID
++	var after id.ID
++	for len(found) < 2 {
++		sqlStr, args, err := qb.Where(squirrel.Gt{"id": after}).ToSql()
++		if err != nil {
++			return id.ID{}, fmt.Errorf("build reference lookup %s: %w", table, err)
++		}
++		rows, err := querier.Query(ctx, sqlStr, args...)
++		if err != nil {
++			return id.ID{}, fmt.Errorf("look up %s: %w", table, err)
++		}
++		candidates, err := pgx.CollectRows(rows, pgx.RowTo[id.ID])
++		if err != nil {
++			return id.ID{}, fmt.Errorf("look up %s: %w", table, err)
++		}
++		if len(candidates) == 0 {
++			break
++		}
++		projected, err := reads.ReadIDs(ctx, refKey, candidates)
+ 		if err != nil {
+ 			return id.ID{}, fmt.Errorf("authorize reference %s: %w", table, err)
+ 		}
+-		found = make([]id.ID, 0, len(projected))
+ 		for _, p := range projected {
+ 			found = append(found, p.ID)
+ 		}
++		if len(candidates) < batchSize {
++			break
++		}
++		after = candidates[len(candidates)-1]
+ 	}
+ 
+ 	switch len(found) {
+diff --git a/internal/infrastructure/http/v1/catalog_ownership.go b/internal/infrastructure/http/v1/catalog_ownership.go
+index efa4bf26..802a2499 100644
+--- a/internal/infrastructure/http/v1/catalog_ownership.go
++++ b/internal/infrastructure/http/v1/catalog_ownership.go
+@@ -91,9 +91,57 @@ func (r *FactoryRegistry) checkCatalogOwnership() {
+ 		}
+ 	}
+ 	for _, catalog := range r.catalogs {
+-		if def := catalog.EntityDefinition(); def.Owner != "" {
++		def := catalog.EntityDefinition()
++		if def.Owner != "" {
+ 			checkOwnerContracts(catalog, def)
+ 		}
++		checkHierarchyContracts(catalog, def)
++	}
++}
++
++// checkHierarchyContracts refuses a catalog whose create, update or read DTO
++// declares a hierarchy field its Definition does not have: parentId of a flat
++// catalog, isFolder of one without groups. A DTO that embeds the model would
++// otherwise publish them (see metadata.BindHierarchy).
++func checkHierarchyContracts(catalog CatalogRegistration, def entity.Definition) {
++	absent := []string{}
++	if !def.Hierarchy.Hierarchical {
++		absent = append(absent, "parentId")
++	}
++	if def.Hierarchy.HierarchyType != entity.HierarchyGroupsAndItems {
++		absent = append(absent, "isFolder")
++	}
++	if len(absent) == 0 {
++		return
++	}
++	bundle := catalog.HTTPContracts()
++	types := make(map[string]contracts.Contract, len(bundle.Contracts))
++	for _, contract := range bundle.Contracts {
++		types[contract.Name] = contract
++	}
++	base := "/catalog/" + def.Route
++	for _, route := range bundle.Routes {
++		name, direction := route.Request, contracts.Input
++		switch route.Method + " " + route.Path {
++		case "POST " + base, "PUT " + base + "/:id":
++		case "GET " + base + "/:id":
++			name, direction = route.Response, contracts.Output
++		default:
++			continue
++		}
++		contract, ok := types[name]
++		if !ok {
++			continue
++		}
++		for _, field := range absent {
++			found, _, err := contracts.LookupJSONField(contract.Type, field, direction)
++			if err != nil {
++				panic(fmt.Sprintf("catalog %q: %s %s DTO: %v", def.Key, route.Method, route.Path, err))
++			}
++			if found.Type != nil {
++				panic(fmt.Sprintf("catalog %q: %s %s DTO declares %s, which its hierarchy does not have", def.Key, route.Method, route.Path, field))
++			}
++		}
+ 	}
+ }
+ 
+diff --git a/internal/infrastructure/http/v1/dto/integration.go b/internal/infrastructure/http/v1/dto/integration.go
+index 0aabbd45..5f677fb9 100644
+--- a/internal/infrastructure/http/v1/dto/integration.go
++++ b/internal/infrastructure/http/v1/dto/integration.go
+@@ -1,6 +1,7 @@
+ package dto
+ 
+ import (
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
+ 	"time"
+@@ -44,13 +45,35 @@ func (f *UpdateIntegrationAccountRequest) ApplyTo(a *integrations.Account) {
+ 	a.Version = f.Version
+ }
+ 
++// IntegrationAccountResponse lists the account's fields: a flat catalog has
++// no parentId or isFolder, so it does not embed the model.
+ type IntegrationAccountResponse struct {
+-	integrations.Account
+-	HasCredentials bool `json:"hasCredentials"`
++	ID                    id.ID                 `json:"id"`
++	Version               int                   `json:"version"`
++	DeletionMark          bool                  `json:"deletionMark"`
++	Code                  string                `json:"code"`
++	Name                  string                `json:"name"`
++	Attributes            entity.Attributes     `json:"attributes,omitempty"`
++	Provider              integrations.Provider `json:"provider"`
++	ExternalAccountRef    string                `json:"externalAccountRef"`
++	IsActive              bool                  `json:"isActive"`
++	ResetDay              int                   `json:"resetDay"`
++	ResetTimezone         string                `json:"resetTimezone"`
++	CredentialsVersion    int                   `json:"credentialsVersion"`
++	CredentialsUpdatedAt  *time.Time            `json:"credentialsUpdatedAt,omitempty"`
++	CredentialsExpiresAt  *time.Time            `json:"credentialsExpiresAt"`
++	ManualPeriodStartedAt *time.Time            `json:"manualPeriodStartedAt"`
++	ManualPeriodVersion   int64                 `json:"manualPeriodVersion"`
++	HasCredentials        bool                  `json:"hasCredentials"`
+ }
+ 
+ func FromIntegrationAccount(a *integrations.Account) *IntegrationAccountResponse {
+-	return &IntegrationAccountResponse{Account: *a, HasCredentials: len(a.CredentialsEnc) > 0}
++	return &IntegrationAccountResponse{
++		ID: a.ID, Version: a.Version, DeletionMark: a.DeletionMark, Code: a.Code, Name: a.Name, Attributes: a.Attributes,
++		Provider: a.Provider, ExternalAccountRef: a.ExternalAccountRef, IsActive: a.IsActive, ResetDay: a.ResetDay, ResetTimezone: a.ResetTimezone,
++		CredentialsVersion: a.CredentialsVersion, CredentialsUpdatedAt: a.CredentialsUpdatedAt, CredentialsExpiresAt: a.CredentialsExpiresAt,
++		ManualPeriodStartedAt: a.ManualPeriodStartedAt, ManualPeriodVersion: a.ManualPeriodVersion, HasCredentials: len(a.CredentialsEnc) > 0,
++	}
+ }
+ 
+ type IntegrationPoolFields struct {
+@@ -83,8 +106,23 @@ func (f *UpdateIntegrationPoolRequest) ApplyTo(p *integrations.Pool) {
+ 	p.Version = f.Version
+ }
+ 
+-type IntegrationPoolResponse struct{ integrations.Pool }
++// IntegrationPoolResponse lists the pool's fields: a flat catalog has no
++// parentId or isFolder, so it does not embed the model.
++type IntegrationPoolResponse struct {
++	ID           id.ID                 `json:"id"`
++	Version      int                   `json:"version"`
++	DeletionMark bool                  `json:"deletionMark"`
++	Code         string                `json:"code"`
++	Name         string                `json:"name"`
++	Attributes   entity.Attributes     `json:"attributes,omitempty"`
++	Provider     integrations.Provider `json:"provider"`
++	IsActive     bool                  `json:"isActive"`
++	AccountIDs   []id.ID               `json:"accountIds"`
++}
+ 
+ func FromIntegrationPool(p *integrations.Pool) *IntegrationPoolResponse {
+-	return &IntegrationPoolResponse{Pool: *p}
++	return &IntegrationPoolResponse{
++		ID: p.ID, Version: p.Version, DeletionMark: p.DeletionMark, Code: p.Code, Name: p.Name, Attributes: p.Attributes,
++		Provider: p.Provider, IsActive: p.IsActive, AccountIDs: p.AccountIDs,
++	}
+ }
+diff --git a/internal/infrastructure/http/v1/handlers/catalog.go b/internal/infrastructure/http/v1/handlers/catalog.go
+index 2701c127..5c058bb7 100644
+--- a/internal/infrastructure/http/v1/handlers/catalog.go
++++ b/internal/infrastructure/http/v1/handlers/catalog.go
+@@ -344,6 +344,9 @@ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) SetDeletionMark(c *gin.Context
+ // GetTree handles GET /{entity}/tree - get hierarchical structure.
+ // Returns a nested tree with "children" arrays for frontend consumption.
+ // For flat catalogs, returns 400 Bad Request (handled by CatalogService).
++// Hierarchical tells whether the catalog serves a tree (see RegisterCatalogRoutes).
++func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) Hierarchical() bool { return h.service.Hierarchical() }
++
+ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) GetTree(c *gin.Context) {
+ 	ctx := c.Request.Context()
+ 
+diff --git a/internal/infrastructure/http/v1/handlers/policy_rule_fields_test.go b/internal/infrastructure/http/v1/handlers/policy_rule_fields_test.go
+index e65b2c62..a89a8d44 100644
+--- a/internal/infrastructure/http/v1/handlers/policy_rule_fields_test.go
++++ b/internal/infrastructure/http/v1/handlers/policy_rule_fields_test.go
+@@ -58,6 +58,11 @@ func ruleRouter(t *testing.T) *gin.Engine {
+ 	def.Key = "currency"
+ 	def.Fields = append(def.Fields, metadata.FieldDef{Name: "computed", Label: "Computed"})
+ 	reg.Register(def)
++	// An items_only catalog: items hold items, there are no groups.
++	items := metadata.Inspect(currency.Currency{}, "RegionItems", metadata.TypeCatalog)
++	items.Key = "region_items"
++	items.Hierarchy = &metadata.HierarchyRule{Type: entity.HierarchyItemsOnly}
++	reg.Register(items)
+ 	reg.Register(probeRegister())
+ 	engine, err := security.NewPolicyEngine()
+ 	require.NoError(t, err)
+@@ -196,6 +201,22 @@ func TestPolicyRuleFieldsEndpoint(t *testing.T) {
+ 		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &validation))
+ 		require.False(t, validation.Valid, name)
+ 	}
++	valid := func(entityName, expression string) bool {
++		t.Helper()
++		res := ruleRequest(router, http.MethodPost, "/rules/validate", `{"entityName":"`+entityName+`","expression":"`+expression+`"}`)
++		require.Equal(t, 200, res.Code)
++		var validation dto.ValidateExpressionResponse
++		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &validation))
++		return validation.Valid
++	}
++	// items_only keeps parentId and has no isFolder.
++	items := get("region_items", currency.Currency{}, "isFolder")
++	require.Contains(t, items.Sample, "parentId")
++	require.True(t, valid("region_items", "has(doc.parentId)"))
++	require.False(t, valid("region_items", "has(doc.isFolder)"))
++	// A rule for every entity knows a field some entity has, and no field none has.
++	require.True(t, valid("*", "has(doc.parentId)"))
++	require.False(t, valid("*", "has(doc.isFolder)"), "no registered catalog has groups")
+ 	require.Contains(t, catalog.Sample, "isoCode")
+ 	require.NotContains(t, catalog.Sample, "iso_code")
+ 	require.NotContains(t, catalog.Sample, "computed")
+diff --git a/internal/infrastructure/http/v1/permissions_test.go b/internal/infrastructure/http/v1/permissions_test.go
+index 148248ec..ffd598ef 100644
+--- a/internal/infrastructure/http/v1/permissions_test.go
++++ b/internal/infrastructure/http/v1/permissions_test.go
+@@ -22,6 +22,7 @@ import (
+ type testCatalogRouteHandler struct{ testDocumentRouteHandler }
+ 
+ func (testCatalogRouteHandler) GetTree(c *gin.Context) { c.Status(http.StatusOK) }
++func (testCatalogRouteHandler) Hierarchical() bool     { return true }
+ 
+ // requiredPermissions calls every route mounted by mount as a user without
+ // permissions and collects the permission each route refuses with.
+diff --git a/internal/infrastructure/http/v1/route_helpers.go b/internal/infrastructure/http/v1/route_helpers.go
+index 56c14dc7..0aa5782a 100644
+--- a/internal/infrastructure/http/v1/route_helpers.go
++++ b/internal/infrastructure/http/v1/route_helpers.go
+@@ -18,6 +18,8 @@ type CatalogRouteHandler interface {
+ 	Delete(c *gin.Context)
+ 	SetDeletionMark(c *gin.Context)
+ 	GetTree(c *gin.Context)
++	// Hierarchical tells whether the catalog has a tree to serve.
++	Hierarchical() bool
+ }
+ 
+ // DocumentRouteHandler defines the interface for document handlers.
+@@ -125,7 +127,9 @@ func RegisterCatalogRoutes(group *gin.RouterGroup, handler CatalogRouteHandler,
+ 	group.PUT("/:id", middleware.RequirePermission(permission+":update"), idempotency, handler.Update)
+ 	group.DELETE("/:id", middleware.RequirePermission(permission+":delete"), handler.Delete)
+ 	group.POST("/:id/deletion-mark", middleware.RequirePermission(permission+":delete"), handler.SetDeletionMark)
+-	group.GET("/tree", middleware.RequirePermission(permission+":read"), handler.GetTree)
++	if handler.Hierarchical() {
++		group.GET("/tree", middleware.RequirePermission(permission+":read"), handler.GetTree)
++	}
+ 
+ 	// Register ExportList route if handler supports it (optional)
+ 	if exportHandler, ok := handler.(ListExportHandler); ok {
+diff --git a/internal/infrastructure/reporting/compiler/hierarchy_test.go b/internal/infrastructure/reporting/compiler/hierarchy_test.go
+new file mode 100644
+index 00000000..4a95cd52
+--- /dev/null
++++ b/internal/infrastructure/reporting/compiler/hierarchy_test.go
+@@ -0,0 +1,42 @@
++package compiler
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++type reportOrg struct{ entity.Catalog }
++
++// TestReportPathsFollowCatalogHierarchy: a report reaches parentId through a
++// reference only when the catalog is hierarchical (metadata.BindHierarchy).
++func TestReportPathsFollowCatalogHierarchy(t *testing.T) {
++	for _, c := range []struct {
++		name string
++		meta entity.CatalogMeta
++	}{
++		{"flat", entity.CatalogMeta{}},
++		{"groups", entity.CatalogMeta{Hierarchical: true, HierarchyType: entity.HierarchyGroupsAndItems}},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			reg := metadata.NewRegistry()
++			def := metadata.Inspect(reportOrg{}, "Org", metadata.TypeCatalog)
++			def.Key, def.TableName = "org", "cat_orgs"
++			metadata.BindHierarchy(&def, entity.Definition{Kind: entity.CatalogKind, Key: "org", Hierarchy: c.meta})
++			reg.Register(def)
++			ds := &schema.Dataset{BaseTable: "doc_source", Fields: []schema.Field{{Name: "organization_id", Type: schema.TypeRef, RefEntity: "Org"}}}
++			_, err := newResolver(reg, ds, 3).ResolveForGroupBy("organization_id.name")
++			require.NoError(t, err)
++			_, err = newResolver(reg, ds, 3).ResolveForGroupBy("organization_id.parentId")
++			if c.meta.Hierarchical {
++				require.NoError(t, err)
++			} else {
++				require.Error(t, err, "a flat catalog has no parentId to report on")
++			}
++		})
++	}
++}
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/base.go b/internal/infrastructure/storage/postgres/catalog_repo/base.go
+index 786be405..8d790611 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/base.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/base.go
+@@ -866,6 +866,20 @@ func (r *BaseCatalogRepo[T]) Delete(ctx context.Context, entityID id.ID) error {
+ 
+ // SetDeletionMark sets or clears the deletion mark (soft delete).
+ func (r *BaseCatalogRepo[T]) SetDeletionMark(ctx context.Context, entityID id.ID, marked bool) error {
++	if !r.hierarchical {
++		return r.setDeletionMark(ctx, entityID, marked)
++	}
++	// A writer assigning this row as a parent checks the mark under the same
++	// lock (requireLiveParent), so marking waits for it and vice versa.
++	return r.GetTxManager(ctx).RunInTransaction(ctx, func(ctx context.Context) error {
++		if err := r.LockHierarchy(ctx); err != nil {
++			return err
++		}
++		return r.setDeletionMark(ctx, entityID, marked)
++	})
++}
++
++func (r *BaseCatalogRepo[T]) setDeletionMark(ctx context.Context, entityID id.ID, marked bool) error {
+ 	q := r.Builder().
+ 		Update(r.tableName).
+ 		Set("deletion_mark", marked).
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/hierarchy.go b/internal/infrastructure/storage/postgres/catalog_repo/hierarchy.go
+index 0f41bdb5..179e6a4f 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/hierarchy.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/hierarchy.go
+@@ -41,9 +41,6 @@ func (r *BaseCatalogRepo[T]) withHierarchyWrite(ctx context.Context, value T, is
+ 			return err
+ 		}
+ 		meta := r.hierarchyMeta
+-		if !meta.Hierarchical {
+-			return fmt.Errorf("hierarchy definition is missing for %s", r.tableName)
+-		}
+ 		if err := domain.ValidateHierarchyShape(meta, accessor); err != nil {
+ 			return err
+ 		}
+diff --git a/internal/infrastructure/storage/postgres/catalog_repo/hierarchy_policy_integration_test.go b/internal/infrastructure/storage/postgres/catalog_repo/hierarchy_policy_integration_test.go
+index 3ab77236..c0456e7d 100644
+--- a/internal/infrastructure/storage/postgres/catalog_repo/hierarchy_policy_integration_test.go
++++ b/internal/infrastructure/storage/postgres/catalog_repo/hierarchy_policy_integration_test.go
+@@ -3,7 +3,10 @@
+ package catalog_repo_test
+ 
+ import (
++	"context"
++	"sync"
+ 	"testing"
++	"time"
+ 
+ 	"github.com/stretchr/testify/require"
+ 
+@@ -57,6 +60,9 @@ func TestHierarchyWritePolicy(t *testing.T) {
+ 		require.NoError(t, repo.Create(ctx, plain))
+ 		plain.IsFolder = true
+ 		requireFieldError(t, repo.Update(ctx, plain), "isFolder")
++		plain.IsFolder = false
++		plain.ParentID = &parent
++		requireFieldError(t, repo.Update(ctx, plain), "parentId")
+ 	})
+ 
+ 	t.Run("items_only", func(t *testing.T) {
+@@ -67,6 +73,20 @@ func TestHierarchyWritePolicy(t *testing.T) {
+ 		parent := newCounterparty("ITEMS-P", false, nil)
+ 		require.NoError(t, repo.Create(ctx, parent))
+ 		require.NoError(t, repo.Create(ctx, newCounterparty("ITEMS-C", false, &parent.ID)), "any item may be a parent")
++		parent.IsFolder = true
++		requireFieldError(t, repo.Update(ctx, parent), "isFolder")
++
++		// items_only has no is_folder to filter or sort by, and ignores the
++		// isFolder query parameter.
++		folders := []filter.Item{{Field: "is_folder", Operator: filter.Equal, Value: true}}
++		_, err := repo.List(ctx, domain.ListFilter{AdvancedFilters: folders, Limit: 5})
++		require.Error(t, err)
++		_, err = repo.List(ctx, domain.ListFilter{OrderBy: "is_folder", Limit: 5})
++		require.Error(t, err)
++		yes := true
++		listed, err := repo.List(ctx, domain.ListFilter{IsFolder: &yes, Search: "ITEMS-", Limit: 10})
++		require.NoError(t, err)
++		require.Len(t, listed.Items, 2, "isFolder=true does not hide the items of items_only")
+ 	})
+ 
+ 	t.Run("folder_fixed", func(t *testing.T) {
+@@ -102,6 +122,39 @@ func TestHierarchyWritePolicy(t *testing.T) {
+ 		requireFieldError(t, groups.Update(ctx, stray), "parentId")
+ 	})
+ 
++	t.Run("marking_waits_for_a_writer", func(t *testing.T) {
++		// A writer that has checked the parent is live holds the hierarchy
++		// lock until it commits; a direct mark of that parent waits for it.
++		group := newCounterparty("WAIT-G", true, nil)
++		require.NoError(t, groups.Create(ctx, group))
++		locked, release := make(chan struct{}), make(chan struct{})
++		var once sync.Once
++		free := func() { once.Do(func() { close(release) }) }
++		t.Cleanup(free) // a failed run must not leave the writer's transaction open
++		writer := make(chan error, 1)
++		go func() {
++			writer <- postgres.MustGetTxManager(ctx).RunInTransaction(ctx, func(ctx context.Context) error {
++				if err := groups.Create(ctx, newCounterparty("WAIT-C", false, &group.ID)); err != nil {
++					return err
++				}
++				close(locked)
++				<-release
++				return nil
++			})
++		}()
++		<-locked
++		marked := make(chan error, 1)
++		go func() { marked <- groups.SetDeletionMark(ctx, group.ID, true) }()
++		select {
++		case err := <-marked:
++			t.Fatalf("the mark did not wait for the writer: %v", err)
++		case <-time.After(300 * time.Millisecond):
++		}
++		free()
++		require.NoError(t, <-writer)
++		require.NoError(t, <-marked)
++	})
++
+ 	t.Run("flat_filters", func(t *testing.T) {
+ 		flat := catalog_repo.NewCurrencyRepo()
+ 		folders := []filter.Item{{Field: "is_folder", Operator: filter.Equal, Value: true}}
+@@ -109,6 +162,10 @@ func TestHierarchyWritePolicy(t *testing.T) {
+ 		require.Error(t, err, "a flat catalog has no is_folder to filter by")
+ 		_, err = flat.List(ctx, domain.ListFilter{OrderBy: "parent_id", Limit: 5})
+ 		require.Error(t, err, "a flat catalog has no parent_id to sort by")
++		_, err = flat.List(ctx, domain.ListFilter{AdvancedFilters: []filter.Item{{Field: "parent_id", Operator: filter.Equal, Value: id.New().String()}}, Limit: 5})
++		require.Error(t, err, "a flat catalog has no parent_id to filter by")
++		_, err = flat.List(ctx, domain.ListFilter{OrderBy: "is_folder", Limit: 5})
++		require.Error(t, err, "a flat catalog has no is_folder to sort by")
+ 		_, err = groups.List(ctx, domain.ListFilter{AdvancedFilters: folders, OrderBy: "parent_id", Limit: 5})
+ 		require.NoError(t, err)
+ 	})

@@ -86,13 +86,14 @@ integration() {
     # Свои базы раннер называет до запуска go test, по строке на каждую; берётся
     # только первая строка каждой метки, так что вывод тестов список не меняет.
     # Зелёная строка их удаляет, красная оставляет для разбора, как сам раннер.
+    # Раннер уже удаляет базы прошедших тестов, поэтому IF EXISTS.
     if (( ! line_code )); then
       local db
       for db in $(awk '
           !seen_i && /^Integration database: [a-z0-9_]+$/ { print $3; seen_i = 1 }
           !seen_m && /^Migration database: [a-z0-9_]+$/   { print $3; seen_m = 1 }' "$part"); do
         if docker exec metapus-it-pg psql -U postgres -v ON_ERROR_STOP=1 -qc \
-            "DROP DATABASE \"$db\" WITH (FORCE)" >>"$out" 2>&1; then
+            "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" >>"$out" 2>&1; then
           printf 'dropped %s\n' "$db" >>"$out"
         else
           echo "строка $n файла integration: не удалось удалить базу $db"
