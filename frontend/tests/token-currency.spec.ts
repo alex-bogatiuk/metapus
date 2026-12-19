@@ -50,23 +50,23 @@ test("catalog payload preserves cleared values, large amount strings and write-o
   expect(buildCatalogFormPayload(fields, { ...draft, apiKey: "" }, false)).toEqual({ ...expected, apiKey: "" })
 })
 
-test("rate source save excludes a stale draft key and hidden requisites", () => {
+test("catalog payload excludes a stale draft key and hidden requisites", () => {
   const fields = [
     { name: "name" },
-    { name: "baseUrl" },
-    { name: "priority" },
+    { name: "hiddenText" },
+    { name: "hiddenNumber" },
     { name: "integrationPoolId" },
   ]
   const draft = {
     name: "CoinGecko",
-    baseUrl: "https://api.coingecko.com/api/v3",
-    priority: 100,
+    hiddenText: "server value",
+    hiddenNumber: 100,
     apiKey: "rotated-demo-key",
     integrationPoolId: null,
     version: 4,
   }
 
-  expect(buildCatalogFormPayload(fields, draft, false, ["baseUrl", "priority"])).toEqual({
+  expect(buildCatalogFormPayload(fields, draft, false, ["hiddenText", "hiddenNumber"])).toEqual({
     name: "CoinGecko",
     integrationPoolId: null,
     version: 4,

@@ -233,26 +233,20 @@ func seedDemoData(ctx context.Context, pool *postgres.Pool, log *logger.Logger, 
 			code       string
 			name       string
 			sourceType string
-			baseURL    string
-			priority   int
 		}{
-			{rateSourceCoinGeckoID, "coingecko", "CoinGecko", "coingecko", "https://api.coingecko.com/api/v3", 10},
-			{rateSourceManualID, "manual", "Ручной ввод", "manual", "", 100},
+			{rateSourceCoinGeckoID, "coingecko", "CoinGecko", "coingecko"},
+			{rateSourceManualID, "manual", "Ручной ввод", "manual"},
 		}
 
 		for _, rs := range rateSources {
-			var baseURL any
-			if rs.baseURL != "" {
-				baseURL = rs.baseURL
-			}
 			_, err := pool.Exec(ctx, `
 				INSERT INTO cat_rate_sources (
-					id, code, name, source_type, base_url, priority, is_active,
+					id, code, name, source_type, is_active,
 					version, deletion_mark, attributes
 				)
-				VALUES ($1, $2, $3, $4, $5, $6, TRUE, 1, FALSE, '{}')
+				VALUES ($1, $2, $3, $4, TRUE, 1, FALSE, '{}')
 				ON CONFLICT (code) WHERE deletion_mark = FALSE DO NOTHING
-			`, rs.id, rs.code, rs.name, rs.sourceType, baseURL, rs.priority)
+			`, rs.id, rs.code, rs.name, rs.sourceType)
 			if err != nil {
 				log.Warnw("failed to seed rate source", "code", rs.code, "error", err)
 			}

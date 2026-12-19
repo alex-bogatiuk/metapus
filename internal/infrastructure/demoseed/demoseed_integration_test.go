@@ -32,7 +32,7 @@ func TestDemoSeedIsIdempotent(t *testing.T) {
 	require.NoError(t, err)
 
 	sourceID := id.New()
-	_, err = tenant.Pool.Exec(ctx, `INSERT INTO cat_rate_sources(id,code,name,source_type,priority) VALUES($1,'coingecko','CoinGecko','coingecko',10)`, sourceID)
+	_, err = tenant.Pool.Exec(ctx, `INSERT INTO cat_rate_sources(id,code,name,source_type) VALUES($1,'coingecko','CoinGecko','coingecko')`, sourceID)
 	require.NoError(t, err)
 	mapping := demoseed.RateMapping{CurrencyID: btcID, BaseCurrencyID: usdID, RateSourceID: sourceID, ExternalID: "btc"}
 	require.NoError(t, demoseed.MapRate(ctx, pool, mapping))

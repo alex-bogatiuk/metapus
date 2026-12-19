@@ -22,16 +22,10 @@ type RateSource struct {
 	// SourceType identifies the provider integration ("coingecko" or "manual").
 	SourceType SourceType `db:"source_type" json:"sourceType" meta:"label:Тип источника"`
 
-	// BaseURL is the API base URL for the provider.
-	BaseURL *string `db:"base_url" json:"baseUrl,omitempty" meta:"label:API URL"`
-
 	IntegrationPoolID *id.ID `db:"integration_pool_id" json:"integrationPoolId,omitempty" meta:"label:Пул аккаунтов,ref:integration_pool"`
 
 	// RateLimitRPM is the maximum number of requests per minute.
 	RateLimitRPM int `db:"rate_limit_rpm" json:"rateLimitRpm" meta:"label:Лимит запросов/мин"`
-
-	// Priority determines fallback ordering (lower = higher priority).
-	Priority int `db:"priority" json:"priority" meta:"label:Приоритет"`
 
 	// IsActive enables/disables rate fetching from this source.
 	IsActive bool `db:"is_active" json:"isActive" meta:"label:Активен"`
@@ -43,7 +37,6 @@ func NewRateSource(code, name, sourceType string) *RateSource {
 		Catalog:      entity.NewCatalog(code, name),
 		SourceType:   SourceType(sourceType),
 		RateLimitRPM: 30,
-		Priority:     100,
 		IsActive:     true,
 	}
 }
@@ -62,11 +55,6 @@ func (rs *RateSource) Validate(ctx context.Context) error {
 	if rs.RateLimitRPM < 1 {
 		return apperror.NewValidation("rate limit must be at least 1 RPM").
 			WithDetail("field", "rateLimitRpm")
-	}
-
-	if rs.Priority < 1 {
-		return apperror.NewValidation("priority must be at least 1").
-			WithDetail("field", "priority")
 	}
 
 	return nil

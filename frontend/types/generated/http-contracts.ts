@@ -1709,9 +1709,7 @@ export type RateSourceResponse = {
   "code": string
   "name": string
   "sourceType": string
-  "baseUrl"?: string
   "rateLimitRpm": number
-  "priority": number
   "isActive": boolean
   "deletionMark": boolean
   "version": number

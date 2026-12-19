@@ -227,7 +227,7 @@ test("mapping version conflict keeps input and close asks to discard", async ({ 
     const common = commonAPIResponse(path, admin)
     if (common !== undefined) return json(route, common)
     if (path.endsWith(`/rate-sources/${source.id}`))
-      return json(route, { ...source, version: 1, rateLimitRpm: 30, isActive: true, priority: 0, deletionMark: false })
+      return json(route, { ...source, version: 1, rateLimitRpm: 30, isActive: true, deletionMark: false })
     if (path.endsWith("/mappings"))
       return json(route, {
         baseCurrency: usd,
@@ -285,8 +285,6 @@ test("rate source saves an account pool without an API key field", async ({ page
     fields: [
       { name: "name", type: "string", label: "Наименование" },
       { name: "sourceType", type: "string", label: "Тип источника" },
-      { name: "baseUrl", type: "string", label: "Базовый URL" },
-      { name: "priority", type: "integer", label: "Приоритет" },
       { name: "rateLimitRpm", type: "integer", label: "Лимит запросов/мин" },
       { name: "integrationPoolId", type: "reference", label: "Пул аккаунтов", referenceType: "integration_pool" },
       { name: "isActive", type: "boolean", label: "Активен" }
@@ -294,8 +292,6 @@ test("rate source saves an account pool without an API key field", async ({ page
   }
   const response = (version: number) => ({
     ...source,
-    baseUrl: "https://api.coingecko.com/api/v3",
-    priority: 100,
     rateLimitRpm: 30,
     isActive: true,
     deletionMark: false,
@@ -345,8 +341,6 @@ test("rate source saves an account pool without an API key field", async ({ page
   await page.getByRole("button", { name: "Записать", exact: true }).click()
   await expect.poll(() => savedBody?.integrationPoolId).toBe(ids.wallet)
   expect(savedBody).not.toHaveProperty("apiKey")
-  expect(savedBody).not.toHaveProperty("baseUrl")
-  expect(savedBody).not.toHaveProperty("priority")
 })
 
 test("exchange rate settings direct administrators to the CoinGecko account pool", async ({ page }) => {

@@ -347,10 +347,8 @@ Metapus
 | Реквизит | Поле модели / JSON | Тип | Особенности |
 |---|---|---|---|
 | Тип источника | `SourceType` / `sourceType` | Перечисление `rate_source.SourceType` | — |
-| API URL | `BaseURL` / `baseUrl` | Строка; допускает null в модели | — |
 | Пул аккаунтов | `IntegrationPoolID` / `integrationPoolId` | Ссылка → Пулы аккаунтов интеграций; допускает null в модели | — |
 | Лимит запросов/мин | `RateLimitRPM` / `rateLimitRpm` | Целое число | — |
-| Приоритет | `Priority` / `priority` | Целое число | — |
 | Активен | `IsActive` / `isActive` | Булево | — |
 
 ### Аккаунты интеграций — `integration_account`

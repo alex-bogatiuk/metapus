@@ -66,9 +66,7 @@ type RateSourceResponse struct {
 	Code              string            `json:"code"`
 	Name              string            `json:"name"`
 	SourceType        string            `json:"sourceType"`
-	BaseURL           *string           `json:"baseUrl,omitempty"`
 	RateLimitRPM      int               `json:"rateLimitRpm"`
-	Priority          int               `json:"priority"`
 	IsActive          bool              `json:"isActive"`
 	DeletionMark      bool              `json:"deletionMark"`
 	Version           int               `json:"version"`
@@ -83,9 +81,7 @@ func FromRateSource(rs *rate_source.RateSource) *RateSourceResponse {
 		Code:              rs.Code,
 		Name:              rs.Name,
 		SourceType:        string(rs.SourceType),
-		BaseURL:           rs.BaseURL,
 		RateLimitRPM:      rs.RateLimitRPM,
-		Priority:          rs.Priority,
 		IsActive:          rs.IsActive,
 		DeletionMark:      rs.DeletionMark,
 		Version:           rs.Version,
