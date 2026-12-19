@@ -1,0 +1,1 @@
+-run TestAutomationSettings ./internal/infrastructure/http/v1/

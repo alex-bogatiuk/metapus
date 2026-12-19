@@ -1,0 +1,789 @@
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 1b49cf7a..82194c99 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -21,6 +21,7 @@
+ - `posting.Engine.OnBeforePost` и `OnAfterPost` удалены. Проверки используют `Postable.CanPost`, CEL-правило `post` или `Engine.ValidateInTransaction` через `Server.PostingModules`. Надёжная реакция на проведение использует событие `posted` в outbox, локальные коллбэки регистрируются через `tx.OnCommit` из активной транзакции сервиса, команды или `RegisterRecorder`.
+ - Удалены все методы `entity.Attributes`, кроме `Scan` и `Value`, а также `GetAttribute` и `SetAttribute`, которые `entity.Catalog` и `entity.Document` получали от `BaseEntity`. Доступ к JSONB-реквизитам идёт напрямую через карту, типизированные реквизиты объявляются через `registry.Extend`, `ExtendPart` и `AddPart`.
+ - Фасад `json` и JSONB-кодеки `postgres` возвращают ошибку при сериализации и чтении `time.Duration`. В JSON-структуре такое поле исключается тегом `json:"-"`. Длительность передаётся числом с единицей в имени поля, например `retryDelaySeconds`.
++- `urlsafe.ValidatePublicURL` и `urlsafe.ResolvePublicURL` отвергают IPv6 с зоной, некорректные ответы DNS, адрес метаданных IPv6, запрещённые переходные и site-local IPv6-диапазоны, а также частные и зарезервированные IPv4 в NAT64; IP для закрепления канонизируется, завершающая точка DNS-имени игнорируется при проверке.
+ - «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 10.0.0.
+ 
+ ## 9.0.0 — 2026-12-18
+diff --git a/frontend/lib/automation-helpers.ts b/frontend/lib/automation-helpers.ts
+index 16b0bd91..54937cf6 100644
+--- a/frontend/lib/automation-helpers.ts
++++ b/frontend/lib/automation-helpers.ts
+@@ -110,11 +110,6 @@ export function getChannelDestinationFields(accountType: AccountType): ConfigFie
+     case "webhook":
+       return [
+         { key: "url", label: "Webhook URL", placeholder: "https://api.example.com/webhook", type: "text", required: true },
+-        { key: "method", label: "HTTP Method", placeholder: "POST", type: "select",
+-          options: [
+-            { value: "POST", label: "POST" },
+-            { value: "PUT", label: "PUT" },
+-          ] },
+       ]
+     case "slack":
+       return [{ key: "channel_id", label: "ID канала", placeholder: "C0123", type: "text", required: true }]
+diff --git a/frontend/tests/unit/automation-helpers.spec.ts b/frontend/tests/unit/automation-helpers.spec.ts
+index 133f07af..c7f11692 100644
+--- a/frontend/tests/unit/automation-helpers.spec.ts
++++ b/frontend/tests/unit/automation-helpers.spec.ts
+@@ -13,6 +13,7 @@ test("all account types specify credentials and required destinations", () => {
+     expect(getCredentialLabel(type)).toBeTruthy()
+     expect(getChannelDestinationFields(type).filter(field => field.required).map(field => field.key)).toEqual([expected[type]])
+   }
++  expect(getChannelDestinationFields("webhook").map(field => field.key)).toEqual(["url"])
+   expect(getAccountConfigFields("rocketchat").filter(field => field.required).map(field => field.key)).toEqual(["base_url", "user_id"])
+   expect(getAccountConfigFields("email").filter(field => field.required).map(field => field.key)).toEqual(["smtp_host", "from"])
+ })
+diff --git a/internal/domain/automations/settings_validation.go b/internal/domain/automations/settings_validation.go
+index 453be30e..7b2e27eb 100644
+--- a/internal/domain/automations/settings_validation.go
++++ b/internal/domain/automations/settings_validation.go
+@@ -54,8 +54,9 @@ func httpsURL(value any, base bool) bool {
+ 	if !ok {
+ 		return false
+ 	}
+-	u, err := url.Parse(raw)
++	u, err := url.ParseRequestURI(raw)
+ 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil &&
++		!strings.Contains(u.Hostname(), "%") &&
+ 		(!base || (!u.ForceQuery && u.RawQuery == "" && !strings.Contains(raw, "#")))
+ }
+ 
+diff --git a/internal/domain/automations/validation_test.go b/internal/domain/automations/validation_test.go
+index 9b69c6e0..75d6541d 100644
+--- a/internal/domain/automations/validation_test.go
++++ b/internal/domain/automations/validation_test.go
+@@ -288,14 +288,15 @@ func TestSubscriberInput_Validate_InvalidType(t *testing.T) {
+ }
+ 
+ func TestAccountSettingsValidation(t *testing.T) {
+-	tests := []struct {
++	type validationCase struct {
+ 		name                string
+ 		kind                AccountType
+ 		config, destination map[string]any
+ 		want                string
+-	}{
++	}
++	tests := []validationCase{
+ 		{"telegram string", AccountTelegram, nil, map[string]any{"chat_id": "-123"}, ""},
+-		{"telegram integer", AccountTelegram, nil, map[string]any{"chat_id": float64(-123)}, ""},
++		{"telegram integer", AccountTelegram, nil, map[string]any{"chat_id": float64(-1001234567890)}, ""},
+ 		{"telegram JSON number", AccountTelegram, nil, map[string]any{"chat_id": json.Number("-123")}, ""},
+ 		{"telegram zero", AccountTelegram, nil, map[string]any{"chat_id": 0}, "destination.chat_id"},
+ 		{"telegram fraction", AccountTelegram, nil, map[string]any{"chat_id": 1.5}, "destination.chat_id"},
+@@ -327,6 +328,18 @@ func TestAccountSettingsValidation(t *testing.T) {
+ 		{"rocket missing user", AccountRocketChat, map[string]any{"base_url": "https://chat.example"}, nil, "config.user_id"},
+ 		{"rocket missing room", AccountRocketChat, map[string]any{"base_url": "https://chat.example", "user_id": "user"}, nil, "destination.room_id"},
+ 	}
++	for _, address := range []string{
++		"https://[::1%25lo0]/",
++		"https://[fe80::1%25eth0]/",
++		"https://[::ffff:169.254.169.254%25eth0]/",
++		"https://[::ffff:10.0.0.1%25eth0]/",
++	} {
++		tests = append(tests,
++			validationCase{"rocket scoped URL " + address, AccountRocketChat, map[string]any{"base_url": address, "user_id": "user"}, nil, "config.base_url"},
++			validationCase{"webhook scoped URL " + address, AccountWebhook, nil, map[string]any{"url": address}, "destination.url"},
++		)
++	}
++
+ 	for _, tt := range tests {
+ 		t.Run(tt.name, func(t *testing.T) {
+ 			err := tt.kind.ValidateConfig(tt.config)
+diff --git a/internal/infrastructure/automation/delivery/delivery.go b/internal/infrastructure/automation/delivery/delivery.go
+index 1674de20..d610fea0 100644
+--- a/internal/infrastructure/automation/delivery/delivery.go
++++ b/internal/infrastructure/automation/delivery/delivery.go
+@@ -6,6 +6,7 @@ import (
+ 	"crypto/tls"
+ 	"encoding/base64"
+ 	"fmt"
++	"math"
+ 	"mime"
+ 	"mime/multipart"
+ 	"net"
+@@ -142,12 +143,32 @@ func (a *TelegramAdapter) sendDocument(ctx context.Context, budget *retryBudget,
+ 	var body bytes.Buffer
+ 	writer := multipart.NewWriter(&body)
+ 
+-	// chat_id field
+-	fw, err := writer.CreateFormField("chat_id")
+-	if err != nil {
++	// Telegram expects an integer ID or a string in this multipart field.
++	var chatIDText string
++	switch value := chatID.(type) {
++	case string:
++		chatIDText = value
++	case float64:
++		if math.Trunc(value) != value || math.Abs(value) > 9007199254740991 {
++			return fmt.Errorf("invalid numeric chat_id")
++		}
++		chatIDText = strconv.FormatFloat(value, 'f', -1, 64)
++	case int:
++		chatIDText = strconv.Itoa(value)
++	case int64:
++		chatIDText = strconv.FormatInt(value, 10)
++	case json.Number:
++		number, err := value.Int64()
++		if err != nil {
++			return fmt.Errorf("invalid numeric chat_id")
++		}
++		chatIDText = strconv.FormatInt(number, 10)
++	default:
++		return fmt.Errorf("invalid chat_id type")
++	}
++	if err := writer.WriteField("chat_id", chatIDText); err != nil {
+ 		return fmt.Errorf("create chat_id field: %w", err)
+ 	}
+-	_, _ = fmt.Fprintf(fw, "%v", chatID)
+ 
+ 	// caption field (truncated to 1024 chars per Telegram limit)
+ 	if caption != "" {
+@@ -160,7 +181,7 @@ func (a *TelegramAdapter) sendDocument(ctx context.Context, budget *retryBudget,
+ 	}
+ 
+ 	// document file
+-	fw, err = writer.CreateFormFile("document", att.FileName)
++	fw, err := writer.CreateFormFile("document", att.FileName)
+ 	if err != nil {
+ 		return fmt.Errorf("create document field: %w", err)
+ 	}
+diff --git a/internal/infrastructure/automation/delivery/http_test.go b/internal/infrastructure/automation/delivery/http_test.go
+index 4ce1f490..1901ccf8 100644
+--- a/internal/infrastructure/automation/delivery/http_test.go
++++ b/internal/infrastructure/automation/delivery/http_test.go
+@@ -16,6 +16,7 @@ import (
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/application/automation"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/urlsafe"
+ )
+ 
+@@ -99,6 +100,8 @@ func TestRateLimitWaitIsBounded(t *testing.T) {
+ 		{"telegram message", "telegram", "", "", `{"parameters":{"retry_after":5}}`, false, 5 * time.Second},
+ 		{"telegram document", "telegram", "", "", `{"parameters":{"retry_after":6}}`, true, 6 * time.Second},
+ 		{"too long", "slack", "Retry-After", "11", "", false, 0},
++		{"too long date", "slack", "Retry-After", now.Add(11 * time.Second).Format(http.TimeFormat), "", false, 0},
++		{"too long rocket reset", "rocketchat", "X-RateLimit-Reset", strconv.FormatInt(now.Add(11*time.Second).UnixMilli(), 10), "", false, 0},
+ 		{"unknown", "slack", "", "", "", false, 0},
+ 	}
+ 	for _, tt := range tests {
+@@ -281,3 +284,40 @@ func TestEmailSendsHTMLReport(t *testing.T) {
+ 		})
+ 	}
+ }
++
++func TestTelegramDocumentChatID(t *testing.T) {
++	tests := []struct {
++		name string
++		give any
++		want string
++	}{
++		{"float64", float64(-1001234567890), "-1001234567890"},
++		{"int", int(-123456789), "-123456789"},
++		{"int64", int64(-1001234567890), "-1001234567890"},
++		{"JSON number", json.Number("-1001234567890"), "-1001234567890"},
++		{"string ID", "-1001234567890", "-1001234567890"},
++		{"string chat name", "@chat_name", "@chat_name"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				require.Equal(t, "/bot"+_testToken+"/sendDocument", r.URL.Path)
++				require.NoError(t, r.ParseMultipartForm(1<<20))
++				require.Equal(t, tt.want, r.FormValue("chat_id"))
++				file, header, err := r.FormFile("document")
++				require.NoError(t, err)
++				defer func() { _ = file.Close() }()
++				require.Equal(t, "report.xlsx", header.Filename)
++				data, err := io.ReadAll(file)
++				require.NoError(t, err)
++				require.Equal(t, []byte("report"), data)
++				_, _ = io.WriteString(w, `{"ok":true}`)
++			}))
++			defer server.Close()
++			adapter := NewTelegramAdapter()
++			adapter.baseURL = server.URL
++			adapter.fileClient = server.Client()
++			require.NoError(t, adapter.Deliver(t.Context(), map[string]any{"chat_id": tt.give}, nil, []byte(_testToken), automation.Message{Text: "report"}, []automation.Attachment{{FileName: "report.xlsx", Data: []byte("report")}}))
++		})
++	}
++}
+diff --git a/internal/infrastructure/http/v1/automation_settings_integration_test.go b/internal/infrastructure/http/v1/automation_settings_integration_test.go
+index 55f29199..e001d818 100644
+--- a/internal/infrastructure/http/v1/automation_settings_integration_test.go
++++ b/internal/infrastructure/http/v1/automation_settings_integration_test.go
+@@ -134,10 +134,10 @@ func TestAutomationSettings(t *testing.T) {
+ 	require.NoError(t, err)
+ 	require.Equal(t, rocket, current.AccountID)
+ 	require.Equal(t, original.Version+1, current.Version)
+-	tgChannel := createdID(request(http.MethodPost, channelPath, automations.CreateChannelRequest{Name: "Telegram", AccountID: telegram, Destination: map[string]any{"chat_id": int64(-1234)}, IsActive: true}, 201, ""))
++	tgChannel := createdID(request(http.MethodPost, channelPath, automations.CreateChannelRequest{Name: "Telegram", AccountID: telegram, Destination: map[string]any{"chat_id": int64(-1001234567890)}, IsActive: true}, 201, ""))
+ 	tg, err := channels.GetByID(ctx, tgChannel)
+ 	require.NoError(t, err)
+-	require.Equal(t, float64(-1234), tg.Destination["chat_id"])
++	require.Equal(t, float64(-1001234567890), tg.Destination["chat_id"])
+ 
+ 	for _, tt := range []struct {
+ 		account     id.ID
+diff --git a/internal/infrastructure/urlsafe/context_test.go b/internal/infrastructure/urlsafe/context_test.go
+index 74880c56..f6baae9e 100644
+--- a/internal/infrastructure/urlsafe/context_test.go
++++ b/internal/infrastructure/urlsafe/context_test.go
+@@ -65,11 +65,18 @@ func fixtureResolver(ips []net.IP) *net.Resolver {
+ 				return
+ 			}
+ 			response := dnsmessage.Message{Header: dnsmessage.Header{ID: query.ID, Response: true, RecursionAvailable: true}, Questions: query.Questions}
+-			if query.Questions[0].Type == dnsmessage.TypeA {
+-				for _, ip := range ips {
+-					var a [4]byte
+-					copy(a[:], ip.To4())
+-					response.Answers = append(response.Answers, dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: query.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: a}})
++			for _, ip := range ips {
++				if v4 := ip.To4(); v4 != nil && query.Questions[0].Type == dnsmessage.TypeA {
++					response.Answers = append(response.Answers, dnsmessage.Resource{
++						Header: dnsmessage.ResourceHeader{Name: query.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
++						Body:   &dnsmessage.AResource{A: [4]byte(v4)},
++					})
++				}
++				if v6 := ip.To16(); v6 != nil && ip.To4() == nil && query.Questions[0].Type == dnsmessage.TypeAAAA {
++					response.Answers = append(response.Answers, dnsmessage.Resource{
++						Header: dnsmessage.ResourceHeader{Name: query.Questions[0].Name, Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET, TTL: 60},
++						Body:   &dnsmessage.AAAAResource{AAAA: [16]byte(v6)},
++					})
+ 				}
+ 			}
+ 			packed, err := response.Pack()
+@@ -135,3 +142,212 @@ func TestInternalHosts(t *testing.T) {
+ 	_, err = ResolvePublicURLWithResolverContext(t.Context(), "https://chat.example", "url", resolver)
+ 	require.Error(t, err)
+ }
++
++func TestScopedAndMappedIPRejection(t *testing.T) {
++	for _, tt := range []struct {
++		address string
++		host    string
++	}{
++		{"https://[::1%25lo0]/", "::1%lo0"},
++		{"https://[fe80::1%25eth0]/", "fe80::1%eth0"},
++		{"https://[::ffff:169.254.169.254%25eth0]/", "::ffff:169.254.169.254%eth0"},
++		{"https://[::ffff:10.0.0.1%25eth0]/", "::ffff:10.0.0.1%eth0"},
++		{"https://[::ffff:127.0.0.1]/", "::ffff:127.0.0.1"},
++	} {
++		t.Run(tt.host, func(t *testing.T) {
++			_, err := ResolvePublicURLContext(t.Context(), tt.address, "url")
++			require.Error(t, err)
++			require.Error(t, ValidatePublicURL(tt.address, "url"))
++			_, err = ResolveAutomationURLContext(t.Context(), tt.address, "url", nil)
++			require.Error(t, err)
++
++			// Even an explicitly supplied allowlist cannot authorize a scoped
++			// literal or IPv4-mapped loopback.
++			hosts := map[string]struct{}{net.JoinHostPort(tt.host, "443"): {}}
++			if ip, err := parseIP(tt.host); err == nil {
++				hosts[net.JoinHostPort(ip.String(), "443")] = struct{}{}
++			} else {
++				_, err := ParseInternalHosts("[" + tt.host + "]")
++				require.Error(t, err)
++			}
++			_, err = ResolveAutomationURLContext(t.Context(), tt.address, "url", hosts)
++			require.Error(t, err)
++
++			// Neither a scoped literal nor mapped loopback should reach DNS.
++			_, err = resolveHost(t.Context(), tt.host, "url", func(context.Context, string) ([]string, error) {
++				t.Fatal("literal must be checked before LookupHost")
++				return nil, nil
++			}, true)
++			require.Error(t, err)
++		})
++	}
++}
++
++func TestIPv6EmbeddedIPv4Policy(t *testing.T) {
++	tests := []struct {
++		host string
++		want string
++	}{
++		{"64:ff9b::a9fe:a9fe", ""},
++		{"64:ff9b::a00:1", ""},
++		{"64:ff9b::101:101", "64:ff9b::101:101"},
++		{"64:ff9b:1::1", ""},
++		{"2002:101:101::1", ""},
++		{"2001::1", ""},
++		{"::101:101", ""},
++		{"fec0::1", ""},
++		{"fd00:ec2::254", ""},
++		{"2606:4700:4700::1111", "2606:4700:4700::1111"},
++		{"::ffff:1.1.1.1", "1.1.1.1"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.host, func(t *testing.T) {
++			address := "https://[" + tt.host + "]/"
++			hosts, err := ParseInternalHosts("[" + tt.host + "]")
++			require.NoError(t, err)
++			public, publicErr := ResolvePublicURLContext(t.Context(), address, "url")
++			validationErr := ValidatePublicURL(address, "url")
++			for _, allowlist := range []map[string]struct{}{nil, hosts} {
++				resolved, err := ResolveAutomationURLContext(t.Context(), address, "url", allowlist)
++				if tt.want == "" {
++					require.Error(t, err)
++					require.Nil(t, resolved)
++				} else {
++					require.NoError(t, err)
++					require.Equal(t, tt.want, resolved.ResolvedIP)
++				}
++			}
++			if tt.want == "" {
++				require.Error(t, publicErr)
++				require.Error(t, validationErr)
++				require.Nil(t, public)
++			} else {
++				require.NoError(t, publicErr)
++				require.NoError(t, validationErr)
++				require.Equal(t, tt.want, public.ResolvedIP)
++			}
++		})
++	}
++}
++
++func TestIPv6ResolverPolicy(t *testing.T) {
++	hosts, err := ParseInternalHosts("chat.example")
++	require.NoError(t, err)
++	for _, tt := range []struct {
++		give string
++		want string
++	}{
++		{"2606:4700:4700:0:0:0:0:1111", "2606:4700:4700::1111"},
++		{"64:ff9b::101:101", "64:ff9b::101:101"},
++		{"64:ff9b::a9fe:a9fe", ""},
++		{"64:ff9b::a00:1", ""},
++		{"fd00:ec2::254", ""},
++	} {
++		t.Run(tt.give, func(t *testing.T) {
++			resolver := fixtureResolver([]net.IP{net.ParseIP(tt.give)})
++			for _, allowlist := range []map[string]struct{}{nil, hosts} {
++				resolved, err := resolveURL(t.Context(), "https://chat.example", "url", resolver, allowlist)
++				if tt.want == "" {
++					require.Error(t, err)
++					require.Nil(t, resolved)
++				} else {
++					require.NoError(t, err)
++					require.Equal(t, tt.want, resolved.ResolvedIP)
++				}
++			}
++		})
++	}
++}
++
++func TestInternalHostCanonicalization(t *testing.T) {
++	for _, host := range []string{"localhost.", "metadata.google.internal.", "chat.internal."} {
++		t.Run(host, func(t *testing.T) {
++			address := "https://" + host + "/"
++			_, err := ResolvePublicURLContext(t.Context(), address, "url")
++			require.Error(t, err)
++			require.Error(t, ValidatePublicURL(address, "url"))
++			_, err = ResolvePublicURLWithResolverContext(t.Context(), address, "url", fixtureResolver([]net.IP{net.ParseIP("1.1.1.1")}))
++			require.Error(t, err)
++			_, err = ResolveAutomationURLContext(t.Context(), address, "url", nil)
++			require.Error(t, err)
++			hosts, err := ParseInternalHosts(host)
++			require.NoError(t, err)
++			resolver := fixtureResolver([]net.IP{net.ParseIP("10.1.2.3")})
++			result, err := resolveURL(t.Context(), address, "url", resolver, hosts)
++			if host == "chat.internal." {
++				require.NoError(t, err)
++				require.Equal(t, "10.1.2.3", result.ResolvedIP)
++			} else {
++				require.Error(t, err)
++				_, err := ResolveAutomationURLContext(t.Context(), address, "url", hosts)
++				require.Error(t, err)
++			}
++		})
++	}
++
++	hosts, err := ParseInternalHosts("Chat.Internal:9443, [fd00:0::1], 10.0.0.1")
++	require.NoError(t, err)
++	equivalent, err := ParseInternalHosts("chat.internal.:9443, [fd00::1], [::ffff:10.0.0.1]")
++	require.NoError(t, err)
++	require.Equal(t, hosts, equivalent)
++	resolver := fixtureResolver([]net.IP{net.ParseIP("10.1.2.3")})
++	for _, address := range []string{"https://chat.internal.:9443", "https://CHAT.INTERNAL:9443"} {
++		for _, allowlist := range []map[string]struct{}{hosts, equivalent} {
++			resolved, err := resolveURL(t.Context(), address, "url", resolver, allowlist)
++			require.NoError(t, err)
++			require.Equal(t, "10.1.2.3", resolved.ResolvedIP)
++		}
++	}
++	for _, tt := range []struct {
++		address string
++		want    string
++	}{
++		{"https://[fd00::1]", "fd00::1"},
++		{"https://[fd00:0::1]", "fd00::1"},
++		{"https://10.0.0.1", "10.0.0.1"},
++		{"https://[::ffff:10.0.0.1]", "10.0.0.1"},
++	} {
++		for _, allowlist := range []map[string]struct{}{hosts, equivalent} {
++			result, err := ResolveAutomationURLContext(t.Context(), tt.address, "url", allowlist)
++			require.NoError(t, err)
++			require.Equal(t, tt.want, result.ResolvedIP)
++		}
++		_, err := ResolvePublicURLContext(t.Context(), tt.address, "url")
++		require.Error(t, err)
++		require.Error(t, ValidatePublicURL(tt.address, "url"))
++	}
++}
++
++func TestResolverAnswersFailClosed(t *testing.T) {
++	tests := []struct {
++		name string
++		give []string
++		want string
++	}{
++		{"canonical mapped", []string{"::ffff:1.1.1.1", "2606:4700:4700::1111"}, "1.1.1.1"},
++		{"canonical IPv6", []string{"2606:4700:4700:0:0:0:0:1111"}, "2606:4700:4700::1111"},
++		{"malformed first", []string{"not-an-IP", "1.1.1.1"}, ""},
++		{"malformed later", []string{"1.1.1.1", "not-an-IP"}, ""},
++		{"scoped first", []string{"2606:4700:4700::1111%eth0", "1.1.1.1"}, ""},
++		{"scoped later", []string{"1.1.1.1", "fe80::1%eth0"}, ""},
++		{"metadata", []string{"1.1.1.1", "fd00:ec2::254"}, ""},
++		{"NAT64 private", []string{"1.1.1.1", "64:ff9b::a00:1"}, ""},
++		{"NAT64 public", []string{"64:ff9b::101:101"}, "64:ff9b::101:101"},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			for _, internal := range []bool{false, true} {
++				addr, err := resolveHost(t.Context(), "chat.example", "url", func(context.Context, string) ([]string, error) {
++					return tt.give, nil
++				}, internal)
++				if tt.want == "" {
++					require.Error(t, err)
++					require.False(t, addr.IsValid())
++				} else {
++					require.NoError(t, err)
++					require.Equal(t, tt.want, addr.String())
++				}
++			}
++		})
++	}
++}
+diff --git a/internal/infrastructure/urlsafe/validate.go b/internal/infrastructure/urlsafe/validate.go
+index 0842b56c..86bf64e1 100644
+--- a/internal/infrastructure/urlsafe/validate.go
++++ b/internal/infrastructure/urlsafe/validate.go
+@@ -6,6 +6,7 @@ import (
+ 	"context"
+ 	"fmt"
+ 	"net"
++	"net/netip"
+ 	"net/url"
+ 	"strconv"
+ 	"strings"
+@@ -56,80 +57,61 @@ func ValidatePublicURL(rawURL, fieldName string) error {
+ 	return assertPublicHost(host, fieldName)
+ }
+ 
+-// assertPublicHost rejects loopback, private, link-local, and metadata hosts.
++// assertPublicHost applies the same host and address policy as resolution.
+ func assertPublicHost(host, fieldName string) error {
+-	// Reject well-known dangerous names (case-insensitive).
+-	lower := strings.ToLower(host)
+-	if lower == "localhost" ||
+-		lower == "metadata.google.internal" ||
+-		strings.HasSuffix(lower, ".internal") {
+-		return apperror.NewValidation(
+-			fmt.Sprintf("%s host %q is not allowed", fieldName, host),
+-		).WithDetail("field", fieldName)
+-	}
+-
+-	// If host is an IP literal, parse and range-check directly.
+-	if ip := net.ParseIP(host); ip != nil {
+-		return assertPublicIP(ip, host, fieldName)
+-	}
++	_, err := resolveHost(context.Background(), host, fieldName, net.DefaultResolver.LookupHost, false)
++	return err
++}
+ 
+-	// For hostnames: attempt DNS resolution and check each resulting IP.
+-	// This prevents SSRF via DNS rebinding: attacker registers a domain that
+-	// initially resolves to a public IP (passes validation at creation time),
+-	// then changes DNS to a private IP (exploited at webhook delivery time).
+-	addrs, err := net.LookupHost(host)
++func parseIP(raw string) (netip.Addr, error) {
++	ip, err := netip.ParseAddr(raw)
+ 	if err != nil {
+-		// Reject unresolvable hosts — we cannot verify they are public.
+-		return apperror.NewValidation(
+-			fmt.Sprintf("%s host %q cannot be resolved", fieldName, host),
+-		).WithDetail("field", fieldName)
++		return netip.Addr{}, err
+ 	}
+-	for _, addr := range addrs {
+-		if ip := net.ParseIP(addr); ip != nil {
+-			if err := assertPublicIP(ip, host, fieldName); err != nil {
+-				return err
+-			}
+-		}
++	if ip.Zone() != "" {
++		return netip.Addr{}, fmt.Errorf("IP address zones are not allowed")
+ 	}
++	return ip.Unmap(), nil
++}
+ 
+-	return nil
++func normalizeHostName(host string) string {
++	return strings.TrimSuffix(strings.ToLower(host), ".")
+ }
+ 
+-// _privateRanges lists IP CIDR blocks that must not be reachable via outbound requests.
+-var _privateRanges = func() []*net.IPNet {
+-	blocks := []string{
+-		"0.0.0.0/8",       // Current network / unspecified
+-		"10.0.0.0/8",      // RFC1918 Class A
+-		"172.16.0.0/12",   // RFC1918 Class B
+-		"192.168.0.0/16",  // RFC1918 Class C
+-		"127.0.0.0/8",     // Loopback IPv4
+-		"169.254.0.0/16",  // Link-local (APIPA / AWS metadata)
+-		"100.64.0.0/10",   // Shared address space (RFC6598)
+-		"192.0.2.0/24",    // Documentation (TEST-NET-1)
+-		"198.18.0.0/15",   // Benchmarking
+-		"198.51.100.0/24", // Documentation (TEST-NET-2)
+-		"203.0.113.0/24",  // Documentation (TEST-NET-3)
+-		"224.0.0.0/4",     // Multicast
+-		"240.0.0.0/4",     // Reserved
+-		"::1/128",         // Loopback IPv6
+-		"fc00::/7",        // Unique local IPv6 (ULA)
+-		"fe80::/10",       // Link-local IPv6
+-		"2001:db8::/32",   // Documentation IPv6
+-	}
+-	nets := make([]*net.IPNet, 0, len(blocks))
+-	for _, b := range blocks {
+-		_, ipNet, err := net.ParseCIDR(b)
+-		if err == nil {
+-			nets = append(nets, ipNet)
+-		}
++// _blockedRanges are forbidden even for internal hosts.
++var _blockedRanges = []netip.Prefix{
++	netip.MustParsePrefix("0.0.0.0/8"),         // Current network / unspecified
++	netip.MustParsePrefix("127.0.0.0/8"),       // Loopback IPv4
++	netip.MustParsePrefix("169.254.0.0/16"),    // Link-local (APIPA / AWS metadata)
++	netip.MustParsePrefix("100.64.0.0/10"),     // Shared address space (RFC6598)
++	netip.MustParsePrefix("192.0.2.0/24"),      // Documentation (TEST-NET-1)
++	netip.MustParsePrefix("198.18.0.0/15"),     // Benchmarking
++	netip.MustParsePrefix("198.51.100.0/24"),   // Documentation (TEST-NET-2)
++	netip.MustParsePrefix("203.0.113.0/24"),    // Documentation (TEST-NET-3)
++	netip.MustParsePrefix("224.0.0.0/4"),       // Multicast
++	netip.MustParsePrefix("240.0.0.0/4"),       // Reserved
++	netip.MustParsePrefix("::/96"),             // IPv4-compatible IPv6, including loopback and unspecified
++	netip.MustParsePrefix("64:ff9b:1::/48"),    // Local-use IPv4/IPv6 translation
++	netip.MustParsePrefix("2001::/32"),         // Teredo
++	netip.MustParsePrefix("2001:db8::/32"),     // Documentation IPv6
++	netip.MustParsePrefix("2002::/16"),         // 6to4
++	netip.MustParsePrefix("fd00:ec2::254/128"), // AWS IPv6 metadata
++	netip.MustParsePrefix("fe80::/10"),         // Link-local IPv6
++	netip.MustParsePrefix("fec0::/10"),         // Deprecated site-local IPv6
++}
++
++var _nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
++
++func assertAllowedIP(ip netip.Addr, host, fieldName string, internal bool) error {
++	// NAT64 translates the last four bytes into an IPv4 destination. Internal
++	// hosts may use private literals directly, so the embedded IP must be public.
++	if _nat64Prefix.Contains(ip) {
++		bytes := ip.As16()
++		embedded := netip.AddrFrom4([4]byte(bytes[12:]))
++		return assertAllowedIP(embedded, host, fieldName, false)
+ 	}
+-	return nets
+-}()
+ 
+-// assertPublicIP checks that an IP is not in any blocked range.
+-func assertPublicIP(ip net.IP, host, fieldName string) error {
+-	// CIDR range check (private, loopback, link-local, documentation).
+-	for _, block := range _privateRanges {
++	for _, block := range _blockedRanges {
+ 		if block.Contains(ip) {
+ 			return apperror.NewValidation(
+ 				fmt.Sprintf("%s host %q resolves to a private/reserved IP address", fieldName, host),
+@@ -137,25 +119,77 @@ func assertPublicIP(ip net.IP, host, fieldName string) error {
+ 		}
+ 	}
+ 
+-	// Stdlib checks for edge cases not covered by CIDR list:
+-	// - 0.0.0.0 / :: (unspecified)
+-	// - ff02::* (link-local multicast)
+-	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalMulticast() {
++	// IsPrivate covers only RFC1918 and ULA after unmapping IPv4-mapped IPv6.
++	if (ip.IsPrivate() && !internal) || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalMulticast() {
+ 		return apperror.NewValidation(
+-			fmt.Sprintf("%s host %q resolves to a reserved IP address", fieldName, host),
++			fmt.Sprintf("%s host %q resolves to a private/reserved IP address", fieldName, host),
+ 		).WithDetail("field", fieldName)
+ 	}
+-
+ 	return nil
+ }
+ 
+-// ResolvedURL contains a validated URL with a pre-resolved public IP.
++// resolveHost validates every address returned by the resolver before selecting
++// the first one for connection pinning.
++func resolveHost(ctx context.Context, host, fieldName string, lookupHost func(context.Context, string) ([]string, error), internal bool) (netip.Addr, error) {
++	name := normalizeHostName(host)
++	if name == "localhost" || name == "metadata.google.internal" ||
++		(!internal && strings.HasSuffix(name, ".internal")) {
++		return netip.Addr{}, apperror.NewValidation(
++			fmt.Sprintf("%s host %q is not allowed", fieldName, host),
++		).WithDetail("field", fieldName)
++	}
++
++	if ip, err := parseIP(host); err == nil {
++		if err := assertAllowedIP(ip, host, fieldName, internal); err != nil {
++			return netip.Addr{}, err
++		}
++		return ip, nil
++	}
++	// A malformed IPv6 literal or a zone must never reach LookupHost, which
++	// accepts scoped literals and can return them without a DNS query.
++	if strings.ContainsAny(host, ":%") {
++		return netip.Addr{}, apperror.NewValidation(
++			fmt.Sprintf("%s host %q is not a valid unscoped IP address", fieldName, host),
++		).WithDetail("field", fieldName)
++	}
++
++	addrs, err := lookupHost(ctx, host)
++	if err != nil {
++		return netip.Addr{}, apperror.NewValidation(
++			fmt.Sprintf("%s host %q cannot be resolved", fieldName, host),
++		).WithDetail("field", fieldName)
++	}
++	if len(addrs) == 0 {
++		return netip.Addr{}, apperror.NewValidation(
++			fmt.Sprintf("%s host %q resolved to no addresses", fieldName, host),
++		).WithDetail("field", fieldName)
++	}
++
++	var first netip.Addr
++	for i, addr := range addrs {
++		ip, err := parseIP(addr)
++		if err != nil {
++			return netip.Addr{}, apperror.NewValidation(
++				fmt.Sprintf("%s host %q resolved to an invalid or scoped IP address", fieldName, host),
++			).WithDetail("field", fieldName)
++		}
++		if err := assertAllowedIP(ip, host, fieldName, internal); err != nil {
++			return netip.Addr{}, err
++		}
++		if i == 0 {
++			first = ip
++		}
++	}
++	return first, nil
++}
++
++// ResolvedURL contains a validated URL with a pre-resolved allowed IP.
+ // Use this to eliminate DNS rebinding TOCTOU: resolve DNS once, validate the IP,
+ // then pass ResolvedIP to a custom DialContext that bypasses the Go client's DNS.
+ type ResolvedURL struct {
+ 	// Parsed is the parsed URL.
+ 	Parsed *url.URL
+-	// ResolvedIP is the first validated public IP address.
++	// ResolvedIP is the first validated canonical IP address.
+ 	ResolvedIP string
+ 	// Host is the original hostname (for TLS SNI).
+ 	Host string
+@@ -202,8 +236,8 @@ func ParseInternalHosts(raw string) (map[string]struct{}, error) {
+ 			return nil, fmt.Errorf("invalid internal host %q", entry)
+ 		}
+ 		host := u.Hostname()
+-		if net.ParseIP(host) == nil {
+-			for _, label := range strings.Split(host, ".") {
++		if _, err := parseIP(host); err != nil {
++			for _, label := range strings.Split(strings.TrimSuffix(host, "."), ".") {
+ 				if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") ||
+ 					strings.ContainsFunc(label, func(r rune) bool {
+ 						return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-'
+@@ -231,7 +265,11 @@ func internalHostKey(u *url.URL) string {
+ 	if port == "" {
+ 		port = "443"
+ 	}
+-	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
++	host := normalizeHostName(u.Hostname())
++	if ip, err := parseIP(u.Hostname()); err == nil {
++		host = ip.String()
++	}
++	return net.JoinHostPort(host, port)
+ }
+ 
+ // ResolveAutomationURLContext permits private IPs only for explicitly allowed hosts.
+@@ -272,62 +310,11 @@ func resolveURL(ctx context.Context, rawURL, fieldName string, resolver *net.Res
+ 			WithDetail("field", fieldName)
+ 	}
+ 
+-	// Reject well-known dangerous names.
+-	lower := strings.ToLower(host)
+-	if lower == "localhost" ||
+-		lower == "metadata.google.internal" ||
+-		(!internal && strings.HasSuffix(lower, ".internal")) {
+-		return nil, apperror.NewValidation(
+-			fmt.Sprintf("%s host %q is not allowed", fieldName, host),
+-		).WithDetail("field", fieldName)
+-	}
+-
+-	// If host is an IP literal, validate directly.
+-	if ip := net.ParseIP(host); ip != nil {
+-		if err := assertAutomationIP(ip, host, fieldName, internal); err != nil {
+-			return nil, err
+-		}
+-		return &ResolvedURL{Parsed: u, ResolvedIP: host, Host: host}, nil
+-	}
+-
+-	// Resolve DNS and find the first valid IP.
+-	addrs, err := resolver.LookupHost(ctx, host)
++	ip, err := resolveHost(ctx, host, fieldName, resolver.LookupHost, internal)
+ 	if err != nil {
+-		return nil, apperror.NewValidation(
+-			fmt.Sprintf("%s host %q cannot be resolved", fieldName, host),
+-		).WithDetail("field", fieldName)
+-	}
+-
+-	for _, addr := range addrs {
+-		ip := net.ParseIP(addr)
+-		if ip == nil {
+-			continue
+-		}
+-		if err := assertAutomationIP(ip, host, fieldName, internal); err != nil {
+-			return nil, err // any private IP → reject the entire host
+-		}
+-	}
+-
+-	// All IPs passed the policy — use the first one for connection pinning.
+-	if len(addrs) == 0 {
+-		return nil, apperror.NewValidation(
+-			fmt.Sprintf("%s host %q resolved to no addresses", fieldName, host),
+-		).WithDetail("field", fieldName)
+-	}
+-
+-	return &ResolvedURL{
+-		Parsed:     u,
+-		ResolvedIP: addrs[0],
+-		Host:       host,
+-	}, nil
+-}
+-
+-func assertAutomationIP(ip net.IP, host, fieldName string, internal bool) error {
+-	// Only RFC1918 and ULA addresses are exempt from the public policy.
+-	if internal && ip.IsPrivate() {
+-		return nil
++		return nil, err
+ 	}
+-	return assertPublicIP(ip, host, fieldName)
++	return &ResolvedURL{Parsed: u, ResolvedIP: ip.String(), Host: host}, nil
+ }
+ 
+ func validateOutboundPort(u *url.URL, fieldName string) error {

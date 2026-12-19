@@ -1,0 +1,34 @@
+Изменённых строк с операторами: 647, без покрытия: 90
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+internal/application/automation/engine.go  Engine.Evaluate  не покрыто 5 из 5 изменённых строк: 444-448
+internal/application/automation/engine.go  Engine.deliverInternal  не покрыто 1 из 5 изменённых строк: 713
+internal/application/automation/engine.go  inactiveChannelReason  не покрыто 4 из 14 изменённых строк: 607-608,611-612
+internal/bootstrap/worker/worker.go  Main  не покрыто 6 из 6 изменённых строк: 69-73,144
+internal/bootstrap/worker/worker.go  MultiTenantWorker.buildAutomationEngine  не покрыто 3 из 3 изменённых строк: 523-525
+internal/domain/automations/settings_service.go  SettingsService.CreateAccount  не покрыто 2 из 8 изменённых строк: 24-25
+internal/domain/automations/settings_service.go  SettingsService.CreateChannel  не покрыто 2 из 13 изменённых строк: 61-62
+internal/domain/automations/settings_service.go  SettingsService.UpdateAccount  не покрыто 4 из 12 изменённых строк: 35-36,39-40
+internal/domain/automations/settings_service.go  SettingsService.UpdateChannel  не покрыто 2 из 13 изменённых строк: 78-79
+internal/domain/automations/settings_service.go  SettingsService.validateChannelAccount  не покрыто 2 из 8 изменённых строк: 53-54
+internal/domain/automations/settings_validation.go  AccountType.ValidateConfig  не покрыто 1 из 21 изменённых строк: 88
+internal/domain/automations/settings_validation.go  AccountType.ValidateDestination  не покрыто 1 из 29 изменённых строк: 129
+internal/domain/automations/settings_validation.go  emailRecipients  не покрыто 1 из 12 изменённых строк: 139
+internal/domain/automations/settings_validation.go  integerSetting  не покрыто 1 из 11 изменённых строк: 31
+internal/infrastructure/automation/adapters/notification.go  InternalNotificationAdapter.Deliver  не покрыто 1 из 1 изменённых строк: 46
+internal/infrastructure/automation/delivery/delivery.go  WebhookAdapter.Deliver  не покрыто 3 из 16 изменённых строк: 56,62,64
+internal/infrastructure/automation/delivery/delivery.go  emailPort  не покрыто 5 из 12 изменённых строк: 335-337,343,345
+internal/infrastructure/automation/delivery/http.go  newPinnedAutomationWebhookClient  не покрыто 2 из 12 изменённых строк: 192-193
+internal/infrastructure/automation/delivery/http.go  postJSON  не покрыто 2 из 5 изменённых строк: 220-221
+internal/infrastructure/automation/delivery/http.go  retryBudget.post  не покрыто 2 из 27 изменённых строк: 150-151
+internal/infrastructure/automation/delivery/http.go  transportError  не покрыто 5 из 25 изменённых строк: 51,64,66,70,72
+internal/infrastructure/automation/delivery/http.go  waitForRetry  не покрыто 1 из 5 изменённых строк: 102
+internal/infrastructure/automation/delivery/rocketchat.go  RocketChatAdapter.Deliver  не покрыто 6 из 46 изменённых строк: 48-49,55-56,88-89
+internal/infrastructure/automation/delivery/rocketchat.go  uploadRocketFile  не покрыто 10 из 30 изменённых строк: 101-102,106-107,109-110,112-113,122-123
+internal/infrastructure/automation/delivery/slack.go  SlackAdapter.Deliver  не покрыто 2 из 22 изменённых строк: 48-49
+internal/infrastructure/automation/delivery/slack.go  SlackAdapter.upload  не покрыто 4 из 23 изменённых строк: 106-107,116-117
+internal/infrastructure/urlsafe/validate.go  ParseInternalHosts  не покрыто 10 из 32 изменённых строк: 194-195,202-203,211-212,219-220,222-223
+internal/infrastructure/urlsafe/validate.go  resolveURL  не покрыто 2 из 8 изменённых строк: 262-263
+
+Нет в профилях покрытия (пакет не тестировался):
+  internal/domain/automations/repository.go

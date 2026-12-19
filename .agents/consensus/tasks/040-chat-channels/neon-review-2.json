@@ -1,0 +1,23 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "N1",
+      "category": "security",
+      "cause": "pre_existing",
+      "file": "internal/infrastructure/urlsafe/validate.go:82-102",
+      "fix": "Добавить в _blockedRanges префиксы ::ffff:0:0:0/96 (SIIT IPv4-translated, RFC 2765), 100::/64 (Discard-Only, RFC 6666), 2001:2::/48 (IPv6 Benchmarking, RFC 5180), 3fff::/20 (IPv6 Documentation, RFC 9637) и 192.0.0.0/24 (IETF Protocol Assignments, RFC 6890); добавить ::ffff:0:a9fe:a9fe в TestIPv6EmbeddedIPv4Policy.",
+      "id": "N6",
+      "remark": "В _blockedRanges не включён префикс ::ffff:0:0:0/96 (SIIT IPv4-translated, RFC 2765, Globally Reachable=False): netip.Addr.Unmap() раскрывает только IPv4-mapped ::ffff:0:0/96, поэтому https://[::ffff:0:169.254.169.254]/ и https://[::ffff:0:127.0.0.1]/ проходят ValidatePublicURL, ResolvePublicURLContext и ResolveAutomationURLContext. В отличие от ::ffff:0:0/96 и зон %25, ОС не транслирует ::ffff:0:0:0/96 локально без сетевого SIIT-шлюза, поэтому риск ниже. Также отсутствуют остальные непубличные блоки IANA: 100::/64 (RFC 6666), 2001:2::/48 (IPv6-аналог заблокированного 198.18.0.0/15), 3fff::/20 (IPv6-аналог 2001:db8::/32) и 192.0.0.0/24 (RFC 6890). Опыт для Lead при желании проверить: ResolvePublicURLContext(ctx, \"https://[::ffff:0:169.254.169.254]/\", \"url\") сейчас возвращает err == nil.",
+      "severity": "minor"
+    }
+  ],
+  "responses_to_lead": [
+    {
+      "argument": "Опыт Lead убедителен: в Go 1.27 таймаут http.Client возвращает httpError с Is(context.DeadlineExceeded) == true, поэтому transportError уже диагностирует его как context deadline exceeded. Замечание снимаю.",
+      "id": "N4",
+      "position": "accept"
+    }
+  ],
+  "summary": "Ревью цикла 2 среза 040: вердикт approve. Все принятые замечания цикла 1 (N1, L3, N2, N3, N5, L1) закрыты полностью и доказаны тестами, все gates (включая интеграционный TestAutomationSettings, 275 unit-тестов фронта, check-configurations по 4 конфигурациям и 3 E2E-теста Playwright в gates-r2.log) зелёные.\n\nМатрица критериев: все критерии S1–S3, R1–R3, H1–H2, E1–E2, N1, V1, M1, F1–F2 доказаны.\n- N1 + L3 + N2: единый разбор через netip.ParseAddr (parseIP) в resolveHost для литералов и всех ответов DNS в assertPublicHost и resolveURL; зоны и некорректные ответы DNS отвергаются fail-closed до LookupHost и в цикле ответов; Unmap() + канонический ResolvedIP; NAT64 (64:ff9b::/96) проверяет вложенный IPv4 строго как публичный; 64:ff9b:1::/48, 2002::/16, 2001::/32, ::/96, fec0::/10 и fd00:ec2::254/128 заблокированы даже для allowlist; завершающая точка FQDN и IP-ключи в ParseInternalHosts/internalHostKey канонизируются; httpsURL в settings_validation.go переведён на url.ParseRequestURI и отвергает зоны (%). Покрыто тестами TestScopedAndMappedIPRejection, TestIPv6EmbeddedIPv4Policy, TestIPv6ResolverPolicy, TestInternalHostCanonicalization, TestResolverAnswersFailClosed, TestAccountSettingsValidation.\n- N3: TelegramAdapter.sendDocument форматирует float64/int/int64/json.Number через strconv без экспоненты; доказано TestTelegramDocumentChatID и сквозным round-trip -1001234567890 через JSONB в TestAutomationSettings.\n- N5: кейсы too_long_date и too_long_rocket_reset в TestRateLimitWaitIsBounded покрывают ветвь delay > 10s.\n- L1: поле method удалено из webhook destination в automation-helpers.ts, закреплено unit-тестом.\n- Потребители urlsafe: pkg/sdk/urlsafe обновлён в docs/sdk/CHANGELOG.md (10.0.0); configurations/crypto/infrastructure/crypto/webhook (ValidateWebhookURL, ResolvePublicURL, createPinnedClient), merchant_public_url.go и internal/infrastructure/providerpolicy (PublicDialContext, rpcResolver) совместимы с каноническим ResolvedIP и получают закрытие N1/L3/N2 без регрессий для валидных публичных URL (рекомендуется в финальном прогоне также прогнать go test -short ./internal/infrastructure/providerpolicy/... ./configurations/crypto/infrastructure/crypto/webhook/..., т.к. gates-r2.log запускал тесты только изменённых пакетов).\n\nОдно неблокирующее minor-замечание (N6): в _blockedRanges можно добавить оставшийся IANA IPv4-translated префикс ::ffff:0:0:0/96 (RFC 2765) и пару непубличных блоков (100::/64, 2001:2::/48, 3fff::/20, 192.0.0.0/24).",
+  "verdict": "approve"
+}

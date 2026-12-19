@@ -1,0 +1,56 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "N1",
+      "category": "security",
+      "cause": "pre_existing",
+      "file": "internal/infrastructure/urlsafe/validate.go:285-322",
+      "fix": "Перевести разбор IP в resolveURL и assertPublicHost (validate.go:71-93) с net.ParseIP на netip.ParseAddr. Отклонять любой адрес с непустой зоной (addr.Zone() != \"\"). В цикле проверки результатов LookupHost действовать fail-closed: ошибка netip.ParseAddr или непустая зона немедленно возвращают ошибку валидации (убрать continue при ip == nil). Перед проверкой политики вызывать parsed.Unmap(), а в ResolvedURL.ResolvedIP сохранять проверенное каноническое parsed.String(). В settings_validation.go:httpsURL использовать url.ParseRequestURI и отклонять IPv6-зоны. Добавить в TestInternalHosts проверку адресов с %25 (loopback, link-local, metadata и частный RFC1918).",
+      "id": "N1",
+      "remark": "IPv6-литералы с идентификатором зоны (RFC 6874, %25...) полностью обходят resolveURL (ResolveAutomationURLContext, ResolvePublicURLContext, AUTOMATION_INTERNAL_HOSTS) и ValidatePublicURL. В Go 1.27 url.ParseRequestURI разбирает RFC 6874 (net/url/url.go:577-609) и возвращает u.Hostname() == \"::1%lo0\" (или \"fe80::1%eth0\", \"::ffff:169.254.169.254%eth0\", \"::ffff:10.0.0.1%eth0\"); settings_validation.go:httpsURL тоже принимает такие URL. На строке 286 net.ParseIP возвращает nil (зоны не поддерживаются), далее resolver.LookupHost на строке 297 в stdlib (net/lookup.go:198-200) вызывает netip.ParseAddr (который принимает зоны, в том числе для IPv4-mapped IPv6) и без DNS-запроса возвращает []string{host}, nil. В цикле 305-312 net.ParseIP(addr) снова даёт nil, срабатывает fail-open continue, и resolveURL возвращает err == nil с ResolvedIP == \"::1%lo0\", который newPinnedAutomationWebhookClient передаёт в net.Dialer.DialContext. В итоге администратор тенанта при пустом AUTOMATION_INTERNAL_HOSTS получает доступ к loopback, link-local, 169.254.169.254 и произвольным частным сетям на портах 443/8443. Аналогичный fail-open (if ip != nil) есть в assertPublicHost (validate.go:86-91). Опыт для Lead: вызвать ResolveAutomationURLContext(ctx, addr, \"url\", nil) для \"https://[::1%25lo0]/\", \"https://[fe80::1%25eth0]/\", \"https://[::ffff:169.254.169.254%25eth0]/\", \"https://[::ffff:10.0.0.1%25eth0]/\" — все четыре вернут err == nil.",
+      "severity": "blocker"
+    },
+    {
+      "acceptance_criterion": "N1",
+      "category": "security",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/urlsafe/validate.go:276-283,325-331",
+      "fix": "В assertAutomationIP явно блокировать IPv6-адрес метаданных AWS fd00:ec2::254 до проверки ip.IsPrivate(). В resolveURL и assertPublicHost нормализовать имя хоста через strings.TrimSuffix(strings.ToLower(host), \".\") перед проверкой localhost, metadata.google.internal и .internal. В internalHostKey при IP-литерале канонизировать его через netip.ParseAddr (Unmap().String()). Добавить соответствующие кейсы в TestInternalHosts.",
+      "id": "N2",
+      "remark": "Два пробела в новой логике resolveURL/assertAutomationIP: (1) assertAutomationIP разрешает весь диапазон fc00::/7 через ip.IsPrivate() для хоста из списка, но IPv6-эндпоинт AWS EC2 Instance Metadata Service fd00:ec2::254 лежит в fc00::/7 и не блокируется (в отличие от 169.254.169.254); (2) проверка имён на строках 276-279 (и в assertPublicHost:62-66) не снимает завершающую точку FQDN, поэтому \"metadata.google.internal.\" и \"chat.internal.\" обходят проверку имени (хотя metadata.google.internal. обычно отсекается позже по IP). Также internalHostKey не канонизирует IPv6-литералы ([fd00:0::1] не совпадёт с [fd00::1]). Опыт для Lead: ParseInternalHosts(\"[fd00:ec2::254]\") + ResolveAutomationURLContext(ctx, \"https://[fd00:ec2::254]/\", \"url\", hosts) и resolveURL(ctx, \"https://chat.internal./\", \"url\", fixtureResolver([]net.IP{net.ParseIP(\"1.1.1.1\")}), nil) — оба вернут err == nil.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "V1",
+      "category": "correctness",
+      "cause": "pre_existing",
+      "file": "internal/infrastructure/automation/delivery/delivery.go:150",
+      "fix": "Форматировать chatID в TelegramAdapter.sendDocument явно по типу (как в emailPort): для float64 использовать strconv.FormatFloat(v, 'f', -1, 64) или strconv.FormatInt(int64(v), 10), для int/int64 — strconv, для string/json.Number — строку. Добавить в тест отправки файла Telegram проверку destination{\"chat_id\": float64(-1001234567890)}.",
+      "id": "N3",
+      "remark": "Критерий V1 официально принимает числовой chat_id, и при чтении из JSONB PostgreSQL (AutomationChannelRepo.GetByID) он приходит в адаптер как float64 (подтверждено в TestAutomationSettings:142). В TelegramAdapter.sendDocument (delivery.go:150) поле формы пишется через fmt.Fprintf(fw, \"%v\", chatID). Для любого |chat_id| >= 1_000_000 (все реальные user ID и супергруппы Telegram вида -1001234567890) %v форматирует float64 в экспоненциальной записи \"-1.00123456789e+12\", которую Telegram Bot API отвергает. При этом sendMessage (через json.Marshal) работает, поэтому на внедрении сломается только доставка файлов отчётов в каналы с числовым chat_id. Опыт для Lead: передать в TelegramAdapter.Deliver destination{\"chat_id\": float64(-1001234567890)} с вложением и прочитать поле chat_id в httptest — придёт \"-1.00123456789e+12\".",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "H1",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/automation/delivery/http.go:46-74",
+      "fix": "Добавить в transportError ветку для net.Error / interface{ Timeout() bool } (после context.DeadlineExceeded) с reason = \"request timeout\", не включая текст исходной ошибки.",
+      "id": "N4",
+      "remark": "При срабатывании http.Client.Timeout (10 с / 60 с) Go net/http возвращает *url.Error с *http.timeoutError (net/http/client.go:747,1006), который реализует Timeout() == true, но не разворачивается в context.DeadlineExceeded. В transportError нет ветки для Timeout(), поэтому реальный таймаут клиента падает в default и пишется в историю и last_error как общее \"Post: transport failure\" (секрет не утекает, но теряется диагностика на эксплуатации).",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "H2",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/automation/delivery/http_test.go:93-102",
+      "fix": "Добавить в TestRateLimitWaitIsBounded кейсы с Retry-After датой now+11s и Rocket.Chat X-RateLimit-Reset на now+11s (wantWait: 0, ошибка без ожидания).",
+      "id": "N5",
+      "remark": "В TestRateLimitWaitIsBounded кейс \"too long\" проверяет только Retry-After: \"11\", который отбрасывается внутри retryBudget.delay() (seconds <= 10 → known=false). Проверка delay > 10*time.Second в retryBudget.post() (http.go:160), защищающая от длинных HTTP-дат и X-RateLimit-Reset, тестами не покрыта.",
+      "severity": "minor"
+    }
+  ],
+  "summary": "Ревью цикла 1 среза 040 (Slack и Rocket.Chat): вердикт rework. Основная реализация адаптеров Slack/Rocket.Chat, транспортного слоя (скрытие секретов, бюджет 429, повтор тела), модели Message, пропуска отключённых каналов/аккаунтов, SettingsService с FOR SHARE и фронтенда (ConfigFields, сохранение типов, isActive, прохождение E2E F1 в gates-r1.log) выполнены качественно и соответствуют критериям S1–S3, R1–R3, H1–H2, E1–E2, V1, M1, F1–F2. Однако выявлен критический обход SSRF в urlsafe.resolveURL (N1, blocker): IPv6-литералы с зоной (%25...) пропускаются из-за несовпадения net.ParseIP (возвращает nil и fail-open continue) и net.Resolver.LookupHost (принимает зоны через netip.ParseAddr), позволяя любому администратору тенанта при пустом AUTOMATION_INTERNAL_HOSTS достучаться до loopback, link-local, 169.254.169.254 и частных сетей. Также требуются исправления: блокировка AWS IPv6 metadata fd00:ec2::254 и завершающей точки FQDN (N2, major), форматирование числового float64 chat_id в Telegram sendDocument без научной нотации (N3, major), и два небольших улучшения (N4, N5).",
+  "verdict": "rework"
+}

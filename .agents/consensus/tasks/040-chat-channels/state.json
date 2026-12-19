@@ -1,0 +1,11 @@
+{
+ "id": "040-chat-channels",
+ "plan_ref": "сводный аудит ядра №1, раздел «Требуют продуктового решения»: каналы Slack и Rocket.Chat",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 2,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Deliver automations to Slack and Rocket.Chat",
+ "architect": "neon"
+}
