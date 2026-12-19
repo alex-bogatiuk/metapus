@@ -46,7 +46,7 @@ type Counterparty struct {
 	Type CounterpartyType `db:"type" json:"type" meta:"label:Тип" binding:"required"`
 
 	// LegalForm defines the legal status
-	LegalForm LegalForm `db:"legal_form" json:"legalForm" meta:"label:Юр. форма" binding:"required"`
+	LegalForm LegalForm `db:"legal_form" json:"legalForm" meta:"label:Юр. форма,default:company" binding:"required"`
 
 	// FullName is the official registered name
 	FullName *string `db:"full_name" json:"fullName" meta:"label:Полное наименование"`

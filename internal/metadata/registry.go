@@ -249,6 +249,10 @@ type FieldDef struct {
 	// arithmetic over sibling fields' json names. The server computes and
 	// stores it; forms recompute it as the user types (lib/formula.ts).
 	Calc string `json:"calc,omitempty"`
+	// Default is what a form puts into the field of a new record or line
+	// (meta:"default:company"), in text: an enum's value, true, 30, 0.20. It
+	// only fills the form; a write request without the field stays without it.
+	Default string `json:"default,omitempty"`
 	// WriteOnly renders an input in forms but prevents consumers from assuming
 	// that the current value is returned by read APIs. Typical use: provider
 	// credentials that can be replaced through the ordinary optimistic-locking

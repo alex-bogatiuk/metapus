@@ -1474,6 +1474,7 @@ export type MetadataFieldDef = {
   "required"?: boolean
   "readOnly"?: boolean
   "calc"?: string
+  "default"?: string
   "writeOnly"?: boolean
   "scale"?: number
   "allowedRefTypes"?: Array<string>

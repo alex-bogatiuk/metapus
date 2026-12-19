@@ -59,8 +59,8 @@ export function newRowKey(): string {
     return `new-${nextRowKey}`
 }
 
-export function addRow(rows: JsonObject[]): JsonObject[] {
-    return [...rows, { [ROW_KEY]: newRowKey() }]
+export function addRow(rows: JsonObject[], defaults: JsonObject = {}): JsonObject[] {
+    return [...rows, { ...defaults, [ROW_KEY]: newRowKey() }]
 }
 
 /**

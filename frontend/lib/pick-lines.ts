@@ -106,7 +106,7 @@ let nextPickKey = 0
  * otherwise each cart line becomes a new line at the end. Returns the rows
  * and the keys of the lines added or changed.
  */
-export function transferPicks(rows: readonly JsonObject[], cart: readonly CartLine[], target: PickTarget, merge: boolean): { rows: JsonObject[]; touched: string[]; added: number; merged: number } {
+export function transferPicks(rows: readonly JsonObject[], cart: readonly CartLine[], target: PickTarget, merge: boolean, defaults: JsonObject = {}): { rows: JsonObject[]; touched: string[]; added: number; merged: number } {
     const next = [...rows]
     const touched: string[] = []
     let added = 0
@@ -121,7 +121,7 @@ export function transferPicks(rows: readonly JsonObject[], cart: readonly CartLi
             continue
         }
         nextPickKey += 1
-        const row: JsonObject = { [ROW_KEY]: `pick-${nextPickKey}`, [target.item.name]: line.id }
+        const row: JsonObject = { ...defaults, [ROW_KEY]: `pick-${nextPickKey}`, [target.item.name]: line.id }
         if (display) row[display] = line.code ? { id: line.id, name: line.name, code: line.code } : { id: line.id, name: line.name }
         if (target.quantity) row[target.quantity.name] = Number(line.quantity)
         next.push(row)

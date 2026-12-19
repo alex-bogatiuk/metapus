@@ -114,6 +114,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 
 		// Type mapping
 		mapFieldType(&fDef, field, def.Name)
+		fDef.Default = fieldDefault(&fDef, field, def.Name)
 
 		// Filter out ignored fields (json:"-") unless needed
 		if fDef.Name == "-" {
@@ -189,6 +190,7 @@ func inspectColumns(t reflect.Type, owner string) []FieldDef {
 			Calc:       metaValue(field, "calc"),
 		}
 		mapFieldType(&fDef, field, owner)
+		fDef.Default = fieldDefault(&fDef, field, owner)
 		if fDef.Name == "-" {
 			continue
 		}
@@ -405,12 +407,18 @@ func isRequired(field reflect.StructField) bool {
 
 // metaValue returns the value of meta:"<key>:<value>", or "".
 func metaValue(field reflect.StructField, key string) string {
+	value, _ := metaLookup(field, key)
+	return value
+}
+
+// metaLookup returns the value of meta:"<key>:<value>" and whether the key is there.
+func metaLookup(field reflect.StructField, key string) (string, bool) {
 	for part := range strings.SplitSeq(field.Tag.Get("meta"), ",") {
 		if value, ok := strings.CutPrefix(strings.TrimSpace(part), key+":"); ok {
-			return strings.TrimSpace(value)
+			return strings.TrimSpace(value), true
 		}
 	}
-	return ""
+	return "", false
 }
 
 func isReadOnly(field reflect.StructField) bool {

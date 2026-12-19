@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
-import { choose, commonAPIResponse, counterpartyMeta, erpUser, ids, installSession, json } from "./helpers"
+import { commonAPIResponse, counterpartyMeta, erpUser, ids, installSession, json } from "./helpers"
 import type { CounterpartyResponse } from "../types/catalog"
 import { AutomationRuleResponseSchema, CounterpartyResponseSchema } from "../lib/generated/http-contract-schemas"
 import { jsonObjectSchema, type JsonObject } from "../lib/json-value"
@@ -68,9 +68,6 @@ for (const mode of ["new", "edit"] as const) {
     await page.getByLabel("ИНН", { exact: true }).fill("1234567890")
     await page.getByLabel("Тип *", { exact: true }).click()
     await page.getByRole("option", { name: "Покупатель", exact: true }).click()
-    if (mode === "new") {
-      await choose(page, "Юр. форма *", "Юрлицо")
-    }
     await page.getByRole("button", { name: "Записать", exact: true }).click()
     await expect.poll(() => writes.length).toBe(1)
     expect(writes[0]).toMatchObject({ name: "Проверенный контрагент", inn: "1234567890", type: "customer", legalForm: "company" })

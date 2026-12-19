@@ -82,6 +82,7 @@ import type { EntityMetadata, MetadataField } from "@/lib/schemas/metadata"
 import type { AdvancedFilterItem } from "@/types/common"
 import { withReachableStatuses } from "@/lib/document-status"
 import { formRequestErrorMessage } from "@/lib/form-request-error"
+import { withFieldDefaults } from "@/lib/field-defaults"
 import { DocumentStatusHistoryDialog } from "@/components/shared/document-status-history-dialog"
 import { SequenceStateAlert } from "@/components/shared/sequence-state-alert"
 import { parseEntityValues } from "@/lib/schemas/entity-values"
@@ -534,6 +535,12 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
 
                 if (isNew && isDocument && !allowsDocumentCreation(metaData.capabilities, !!copyFromId)) return
 
+                // A new record starts with the defaults of the fields its create
+                // request accepts; a copy keeps its source's values, empty ones too.
+                const accepted = formRequestFieldNames("POST", basePath)
+                const fillDefaults = (data: JsonObject) => copyFromId ? data
+                    : withFieldDefaults(data, metaData.fields.filter((field) => field.calc || isWritableField(field, accepted)))
+
                 if (existingRead && id) {
                     const entity = await apiFetch<JsonObject>(`${basePath}/${id}`)
                     if (cancelled) return
@@ -569,9 +576,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     for (const field of metaData.fields) {
                         if (field.type === "reference" && copiedData[field.name] === NIL_ID) delete copiedData[field.name]
                     }
-                    finishRead(copiedData, ticket, true)
-                } else if (isNew && metaData.owner && ownerFromURL && !hasCachedFormData) {
-                    finishRead({ ownerId: ownerFromURL }, startRead())
+                    finishRead(fillDefaults(copiedData), ticket, true)
+                } else if (isNew && !hasCachedFormData) {
+                    const initial = fillDefaults(metaData.owner && ownerFromURL ? { ownerId: ownerFromURL } : {})
+                    if (Object.keys(initial).length > 0) finishRead(initial, startRead())
                 }
             } catch (err) {
                 if (!cancelled) {

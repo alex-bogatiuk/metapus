@@ -40,6 +40,7 @@ import {
 import { convertCellText, evaluateNumberInput, moneyFromNumber, moneyText, parseClipboardGrid, parseNumberText, pasteGrid } from "@/lib/grid-paste"
 import type { DocumentCurrency } from "@/hooks/useDocumentCurrency"
 import { applyFormulas, formulaLabel, hasFormulas } from "@/lib/formula"
+import { withFieldDefaults } from "@/lib/field-defaults"
 import { apiFetch } from "@/lib/api"
 import { withReferenceListParams } from "@/lib/reference-utils"
 import type { CursorListResponse } from "@/types/common"
@@ -298,6 +299,8 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
     )
     const editable = !readOnly && writable !== null
     const title = part.label || part.name
+    // What a new line starts with: the defaults of the columns the user may fill.
+    const lineDefaults = withFieldDefaults({}, part.columns.filter((column) => isEditableColumn(column, writable, readOnly)))
 
     // 1C-style row selection: click, Shift+click range, Cmd/Ctrl+click toggle.
     // With the current row in a selection of several, a numeric current
@@ -435,7 +438,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
             change(setCell(rows, index, column, value, display), "изменение ячейки", `${keys[index]}|${column}`)
             return
         }
-        change(setCell([...rows, { [ROW_KEY]: ghostKey }], rows.length, column, value, display), "новая строка", `${ghostKey}|${column}`)
+        change(setCell([...rows, { ...lineDefaults, [ROW_KEY]: ghostKey }], rows.length, column, value, display), "новая строка", `${ghostKey}|${column}`)
         setGhostKey(newRowKey())
     }
     const gridRef = useRef<HTMLDivElement>(null)
@@ -574,7 +577,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         return real(selection.current ? [selection.current] : [])
     }
     const insertLine = () => {
-        const next = addRow(rows)
+        const next = addRow(rows, lineDefaults)
         const key = rowKey(next[next.length - 1], next.length - 1)
         change(next, "добавление строки")
         select(only(key))
@@ -592,7 +595,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
     const canPick = !!target && !!pickEndpoint && !disabled
     const transferPicked = (cart: CartLine[], merge: boolean) => {
         if (!target) return
-        const result = transferPicks(rows, cart, target, merge)
+        const result = transferPicks(rows, cart, target, merge, lineDefaults)
         change(result.rows, "подбор")
         // What the pick touched becomes the selection, so totals and commands apply to it.
         if (result.touched.length) {
@@ -709,7 +712,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         }
         const resolve = (column: string, value: string) => references.get(column)?.get(value.toLowerCase()) ?? null
         const result = pasteGrid(rows, start, grid, columns, editableColumn, (column, value) => convertCellText(column, value, resolve, currency?.scale ?? null),
-            () => ({ [ROW_KEY]: newRowKey() }))
+            () => ({ ...lineDefaults, [ROW_KEY]: newRowKey() }))
         if (!result.touched.length && !result.failures.length) return
         change(result.rows, "вставка")
         if (result.touched.length) {

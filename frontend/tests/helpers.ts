@@ -101,7 +101,7 @@ export const counterpartyMeta = {
     { name: "name", label: "Наименование", type: "string", required: true },
     { name: "isFolder", label: "Группа", type: "boolean" },
     { name: "type", label: "Тип", type: "enum", required: true, enumValues: [{ value: "customer", label: "Покупатель" }, { value: "supplier", label: "Поставщик" }, { value: "both", label: "Покупатель и Поставщик" }, { value: "other", label: "Прочие" }] },
-    { name: "legalForm", label: "Юр. форма", type: "enum", required: true, enumValues: [{ value: "individual", label: "Физлицо" }, { value: "sole_trader", label: "ИП" }, { value: "company", label: "Юрлицо" }, { value: "government", label: "Гос. орган" }] },
+    { name: "legalForm", label: "Юр. форма", type: "enum", required: true, default: "company", enumValues: [{ value: "individual", label: "Физлицо" }, { value: "sole_trader", label: "ИП" }, { value: "company", label: "Юрлицо" }, { value: "government", label: "Гос. орган" }] },
     { name: "fullName", label: "Полное наименование", type: "string" },
     { name: "inn", label: "ИНН", type: "string", group: "Реквизиты" },
   ],
