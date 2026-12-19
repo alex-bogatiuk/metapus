@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
-import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
+import { choose, commonAPIResponse, counterpartyMeta, erpUser, ids, installSession, json } from "./helpers"
 import type { CounterpartyResponse } from "../types/catalog"
 import { AutomationRuleResponseSchema, CounterpartyResponseSchema } from "../lib/generated/http-contract-schemas"
 import { jsonObjectSchema, type JsonObject } from "../lib/json-value"
@@ -34,6 +34,8 @@ async function setup(page: Page, failResources = false) {
   let resourcesFail = failResources
   await page.route("**/api/v1/**", async route => {
     const path = new URL(route.request().url()).pathname
+    // The catalog page opens only an entity the server lists.
+    if (path === "/api/v1/meta/entities") return json(route, [counterpartyMeta])
     const common = commonAPIResponse(path, admin)
     if (common !== undefined) return json(route, common)
     if (path === "/api/v1/system/automation-channels") {
@@ -41,10 +43,7 @@ async function setup(page: Page, failResources = false) {
       return json(route, [channel])
     }
     if (path === "/api/v1/system/automation-meta/datasets") return json(route, [{ key: "document-journal", name: "Журнал документов" }])
-    if (path === "/api/v1/meta/Counterparty/filters") return json(route, [
-      { key: "type", label: "Тип", fieldType: "enum", enumValues: [{ value: "supplier", label: "Поставщик" }, { value: "customer", label: "Покупатель" }] },
-      { key: "legalForm", label: "Правовая форма", fieldType: "enum", enumValues: [{ value: "company", label: "Организация" }, { value: "individual", label: "Физическое лицо" }] },
-    ])
+    if (path === "/api/v1/meta/Counterparty") return json(route, counterpartyMeta)
     if (path.includes("/automation-rules") || path.includes("/catalog/counterparties")) {
       const isRule = path.includes("/automation-rules")
       const original = isRule ? rule : counterparty
@@ -69,6 +68,9 @@ for (const mode of ["new", "edit"] as const) {
     await page.getByLabel("ИНН", { exact: true }).fill("1234567890")
     await page.getByLabel("Тип *", { exact: true }).click()
     await page.getByRole("option", { name: "Покупатель", exact: true }).click()
+    if (mode === "new") {
+      await choose(page, "Юр. форма *", "Юрлицо")
+    }
     await page.getByRole("button", { name: "Записать", exact: true }).click()
     await expect.poll(() => writes.length).toBe(1)
     expect(writes[0]).toMatchObject({ name: "Проверенный контрагент", inn: "1234567890", type: "customer", legalForm: "company" })

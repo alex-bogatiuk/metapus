@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 )
@@ -34,6 +35,21 @@ func TestInspect_ListHiddenFromMetaTag(t *testing.T) {
 	if labels["secret"] != "Secret" {
 		t.Fatalf("list:false must keep the form label, got %q", labels["secret"])
 	}
+}
+
+// Every catalog write request requires the name, so forms must mark it.
+func TestInspect_CatalogNameIsRequired(t *testing.T) {
+	type sample struct {
+		entity.Catalog
+	}
+
+	required := map[string]bool{}
+	for _, f := range Inspect(sample{}, "Sample", TypeCatalog).Fields {
+		required[f.Name] = f.Required
+	}
+
+	require.True(t, required["name"])
+	require.False(t, required["code"], "the code rule decides whether the code is required")
 }
 
 func TestInspect_WriteOnlyFieldWithIgnoredJSON(t *testing.T) {

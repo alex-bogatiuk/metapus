@@ -23,7 +23,7 @@ type Catalog struct {
 	Code string `db:"code" json:"code" meta:"label:Код"`
 
 	// Name is the display name
-	Name string `db:"name" json:"name" meta:"label:Наименование"`
+	Name string `db:"name" json:"name" meta:"label:Наименование" binding:"required"`
 
 	// ParentID for hierarchical catalogs (nullable)
 	ParentID *id.ID `db:"parent_id" json:"parentId,omitempty" meta:"label:Родитель"`

@@ -18,6 +18,8 @@ import type { TypedRef } from "@/types/common"
 import type { EntityMeta } from "@/types/metadata"
 
 export interface CompoundReferenceFieldProps {
+    /** Associates a visible label with the first control: the type selector, or the entity picker when only one type is allowed. */
+    id?: string
     /** Current TypedRef value */
     value: TypedRef | null
     /** Called when user selects type + entity */
@@ -44,6 +46,7 @@ function deriveApiEndpoint(entity: EntityMeta): string {
 }
 
 export function CompoundReferenceField({
+    id,
     value,
     onChange,
     allowedRefTypes,
@@ -82,6 +85,7 @@ export function CompoundReferenceField({
                 disabled={disabled}
             >
                 <SelectTrigger
+                    id={id}
                     className={cn(
                         "shrink-0",
                         compact ? "w-[120px]" : "w-[160px]",
@@ -106,6 +110,7 @@ export function CompoundReferenceField({
             {selected && !target && value ? <span>Объект недоступен</span> : selected && apiEndpoint ? (
                 <div className="flex-1 min-w-0">
                     <ReferenceField
+                        id={types.length === 1 ? id : undefined}
                         compact={compact}
                         key={selected}
                         value={value?.refId ?? ""}

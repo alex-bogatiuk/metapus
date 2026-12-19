@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
 import type { JsonObject } from "../lib/json-value"
-import { commonAPIResponse, ids, installSession, json } from "./helpers"
+import { choose, commonAPIResponse, ids, installSession, json } from "./helpers"
 
 const targetId = ids.token
 const currencyMeta = {
@@ -17,7 +17,11 @@ const currencyMeta = {
 const counterpartyMeta = {
   ...currencyMeta, key: "counterparty", name: "Counterparty", routePrefix: "counterparties",
   presentation: { singular: "Контрагент", plural: "Контрагенты" },
-  fields: [{ name: "name", label: "Наименование", type: "string" }, { name: "code", label: "Код", type: "string" }],
+  fields: [
+    { name: "name", label: "Наименование", type: "string", required: true }, { name: "code", label: "Код", type: "string" },
+    { name: "type", label: "Тип", type: "enum", required: true, enumValues: [{ value: "supplier", label: "Поставщик" }] },
+    { name: "legalForm", label: "Юр. форма", type: "enum", required: true, enumValues: [{ value: "company", label: "Юрлицо" }] },
+  ],
 }
 
 async function setup(page: Page, kind: "currency" | "counterparty" = "currency", options: { hidden?: boolean; fresh?: boolean; failOnce?: boolean } = {}) {
@@ -185,6 +189,10 @@ for (const create of [false, true]) {
     const server = await setup(page, "counterparty", { fresh: create })
     await page.goto(`${server.listPath}${create ? "/new" : `/${targetId}`}`)
     await page.getByLabel("Наименование *", { exact: true }).fill("Запись контрагента")
+    if (create) {
+      await choose(page, "Тип *", "Поставщик")
+      await choose(page, "Юр. форма *", "Юрлицо")
+    }
     await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
     await expectRevealed(page, server.listPath)
     await expect(page.locator(`[data-row-id="${targetId}"]`)).toContainText("Запись контрагента")

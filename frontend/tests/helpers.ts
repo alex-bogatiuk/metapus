@@ -1,4 +1,5 @@
 import type { Page, Route } from "@playwright/test"
+import type { EntityMetadata } from "../lib/schemas/metadata"
 import type { AuthUserResponse } from "../types/auth"
 
 export const ids = {
@@ -88,6 +89,28 @@ export function commonAPIResponse(pathname: string, user: AuthUserResponse = erp
   if (pathname === "/api/v1/auth/ws-ticket") return { ticket: "" }
   if (pathname === "/api/v1/system/notifications") return { items: [], unreadCount: 0 }
   return undefined
+}
+
+// What the server publishes for a counterparty, limited to the fields the scenarios use: the form is built from it.
+export const counterpartyMeta = {
+  key: "counterparty", name: "Counterparty", type: "catalog", routePrefix: "counterparties",
+  presentation: { singular: "Контрагент", plural: "Контрагенты" },
+  hierarchy: { type: "groups_and_items", folderParentOnly: true },
+  fields: [
+    { name: "code", label: "Код", type: "string" },
+    { name: "name", label: "Наименование", type: "string", required: true },
+    { name: "isFolder", label: "Группа", type: "boolean" },
+    { name: "type", label: "Тип", type: "enum", required: true, enumValues: [{ value: "customer", label: "Покупатель" }, { value: "supplier", label: "Поставщик" }, { value: "both", label: "Покупатель и Поставщик" }, { value: "other", label: "Прочие" }] },
+    { name: "legalForm", label: "Юр. форма", type: "enum", required: true, enumValues: [{ value: "individual", label: "Физлицо" }, { value: "sole_trader", label: "ИП" }, { value: "company", label: "Юрлицо" }, { value: "government", label: "Гос. орган" }] },
+    { name: "fullName", label: "Полное наименование", type: "string" },
+    { name: "inn", label: "ИНН", type: "string", group: "Реквизиты" },
+  ],
+} satisfies EntityMetadata
+
+/** Picks an option of a labelled select. */
+export async function choose(page: Page, label: string, option: string) {
+  await page.getByLabel(label, { exact: true }).click()
+  await page.getByRole("option", { name: option, exact: true }).click()
 }
 
 // Complete generic Token response; fake partial records hide wire-contract regressions.

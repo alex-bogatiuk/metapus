@@ -29,7 +29,7 @@ type EntityFixture = EntityMetadataResponse & Pick<EntitySummaryResponse, "readP
 const currencyMeta: EntityFixture = {
   key: "currency", name: "Currency", type: "catalog", routePrefix: "currencies", option: fleet.key,
   readPermission: "catalog:currency:read", presentation: { singular: "Валюта", plural: "Валюты" },
-  fields: [{ name: "code", label: "Код", type: "string" }, { name: "name", label: "Наименование", type: "string" }],
+  fields: [{ name: "code", label: "Код", type: "string" }, { name: "name", label: "Наименование", type: "string", required: true }],
 }
 const counterpartyMeta: EntityFixture = {
   key: "counterparty", name: "Counterparty", type: "catalog", routePrefix: "counterparties", option: fleet.key,
@@ -286,9 +286,8 @@ for (const hasPermission of [false, true]) {
     const server = await fixture(page, { admin: false, entities: [], options: [], permissions })
     const metadata = page.waitForResponse((response) => response.url().endsWith("/meta/entities") && response.ok())
     const options = page.waitForResponse((response) => response.url().endsWith("/options") && response.ok())
-    await page.goto(`${counterparties}/new`)
+    await page.goto("/")
     await Promise.all([metadata, options])
-    await expect(page.getByRole("textbox", { name: /Наименование \*/ })).toBeEditable()
 
     await page.getByRole("button", { name: "Документы", exact: true }).click()
     const menu = page.getByRole("dialog", { name: "Документы" })
@@ -389,8 +388,8 @@ for (const hold of ["/meta/entities", "/options"]) {
   }
 }
 
-test("metadata error can retry the index on a standalone creation page", async ({ page }) => {
-  const server = await fixture(page, { options: [], entities: [] })
+test("metadata error can retry the index on a creation page", async ({ page }) => {
+  const server = await fixture(page, { options: [], entities: [{ ...counterpartyMeta, option: undefined }] })
   server.failMetadata(true)
   await page.goto(`${counterparties}/new`)
   const main = page.locator("#main-content")

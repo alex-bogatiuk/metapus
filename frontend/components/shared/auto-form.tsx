@@ -61,6 +61,8 @@ import { Save, ArrowLeft, ArrowRightLeft, ChevronRight, History, Network } from 
 import { FormSkeleton } from "@/components/shared/form-skeleton"
 import { toast } from "sonner"
 import { useTabTitle } from "@/hooks/useTabTitle"
+import { useFormValidation, type FieldRule } from "@/hooks/useFormValidation"
+import { FieldError } from "@/components/ui/field"
 import { useAutoFormDraft, AUTO_FORM_STATE_KEY } from "@/hooks/useAutoFormDraft"
 import { tabIdForLocation } from "@/lib/tab-utils"
 import { SubordinateSections } from "./subordinate-sections"
@@ -187,7 +189,8 @@ function buildItemActionPath(basePath: string, id: string, action: EntityActionD
  * as minor units, exactly: more places than the currency has are refused,
  * not rounded, since the user typed them.
  */
-function MajorMoneyInput({ value, currency, disabled, readOnly, autoFocus, onChange }: {
+function MajorMoneyInput({ id, value, currency, disabled, readOnly, autoFocus, onChange }: {
+    id: string
     value: JsonValue | undefined
     currency: DocumentCurrency
     disabled: boolean
@@ -209,7 +212,7 @@ function MajorMoneyInput({ value, currency, disabled, readOnly, autoFocus, onCha
     return (
         <div className="grid gap-1">
             <div className="relative">
-                <Input type="text" inputMode="decimal" autoComplete="off" value={shown} className="pr-12 text-right tabular-nums"
+                <Input id={id} type="text" inputMode="decimal" autoComplete="off" value={shown} className="pr-12 text-right tabular-nums"
                     aria-invalid={!!error} disabled={disabled} readOnly={readOnly} autoFocus={autoFocus}
                     onChange={(event) => {
                         const text = event.target.value
@@ -250,6 +253,7 @@ function fieldToInput(
     currency: DocumentCurrency | null = null,
     placeholder?: string,
     parent?: ParentPicker,
+    errorId?: string,
 ) {
     const v = value ?? ""
     const handleChange = (val: JsonValue) => onChange(field.name, val)
@@ -275,6 +279,7 @@ function fieldToInput(
         case "boolean":
             return (
                 <Switch
+                    id={field.name}
                     checked={!!v}
                     onCheckedChange={handleChange}
                     disabled={disabled || effectiveReadOnly}
@@ -284,6 +289,7 @@ function fieldToInput(
         case "datetime":
             return (
                 <DateTimePicker
+                    id={field.name}
                     value={typeof v === "string" && v ? new Date(v) : undefined}
                     onChange={(date) => handleChange(date ? date.toISOString() : null)}
                     disabled={disabled || effectiveReadOnly}
@@ -291,12 +297,12 @@ function fieldToInput(
             )
         case "money":
             if (currency) {
-                return <MajorMoneyInput key={currency.scale} value={value} currency={currency} disabled={disabled} readOnly={effectiveReadOnly}
+                return <MajorMoneyInput key={currency.scale} id={field.name} value={value} currency={currency} disabled={disabled} readOnly={effectiveReadOnly}
                     autoFocus={isFirstEditable} onChange={handleChange} />
             }
             return (
                 <div className="grid gap-1">
-                    <Input type="text" inputMode="numeric" value={String(v)}
+                    <Input id={field.name} type="text" inputMode="numeric" value={String(v)}
                         onChange={(e) => handleChange(e.target.value)}
                         aria-invalid={v !== "" && !minorUnitsSchema.safeParse(v).success}
                         disabled={disabled} readOnly={effectiveReadOnly} autoFocus={isFirstEditable} />
@@ -309,6 +315,7 @@ function fieldToInput(
         case "decimal":
             return (
                 <Input
+                    id={field.name}
                     type="number"
                     value={String(v)}
                     onChange={(e) => {
@@ -328,13 +335,14 @@ function fieldToInput(
                 />
             )
         case "typed_ref":
-            return <CompoundReferenceField value={typedRefValue(value)} allowedRefTypes={field.allowedRefTypes}
+            return <CompoundReferenceField id={field.name} value={typedRefValue(value)} allowedRefTypes={field.allowedRefTypes}
                 disabled={disabled || effectiveReadOnly} onChange={ref => handleChange(ref ? { ...ref } : null)} />
         case "reference": {
             const changeReference = (id: string) => handleChange(id === "" && !field.required ? null : id)
             if (field.referenceType === "user") {
                 return (
                     <UserPicker
+                        id={field.name}
                         value={typeof v === "string" ? v : ""}
                         onChange={changeReference}
                         disabled={disabled || effectiveReadOnly}
@@ -344,6 +352,7 @@ function fieldToInput(
             if (field.referenceType === "parent" && parent) {
                 return (
                     <ReferenceField
+                        id={field.name}
                         value={typeof v === "string" ? v : ""}
                         onChange={changeReference}
                         apiEndpoint={parent.endpoint}
@@ -360,6 +369,7 @@ function fieldToInput(
                 if (endpoint) {
                     return (
                         <ReferenceField
+                            id={field.name}
                             value={typeof v === "string" ? v : ""}
                             onChange={changeReference}
                             apiEndpoint={endpoint}
@@ -373,6 +383,7 @@ function fieldToInput(
             // Fallback: unresolvable ref or parent — show text input
             return (
                 <Input
+                    id={field.name}
                     type="text"
                     value={String(v)}
                     onChange={(e) => changeReference(e.target.value)}
@@ -418,6 +429,7 @@ function fieldToInput(
             }
             return (
                 <Input
+                    id={field.name}
                     type="text"
                     value={String(v)}
                     onChange={(e) => handleChange(e.target.value)}
@@ -425,6 +437,8 @@ function fieldToInput(
                     readOnly={effectiveReadOnly}
                     autoFocus={isFirstEditable}
                     placeholder={placeholder}
+                    aria-invalid={!!errorId}
+                    aria-describedby={errorId}
                 />
             )
     }
@@ -612,6 +626,12 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     // Fields the form's own request does not accept are shown read-only under
     // "Дополнительно" instead of as inputs whose values would be dropped.
     const formRequestFields = React.useMemo(() => formRequestFieldNames(isNew ? "POST" : "PUT", formRoute), [isNew, formRoute])
+    // A catalog's blank name shows under the field as soon as the user leaves it.
+    const nameRules: FieldRule<JsonObject>[] = !isDocument && !formReadOnly && meta?.fields.some((field) =>
+        field.name === "name" && field.required && !hiddenFields.includes(field.name) && isWritableField(field, formRequestFields))
+        ? [{ field: "name", validate: (draft) => typeof draft.name === "string" && draft.name.trim() ? null : "Укажите наименование" }]
+        : []
+    const { fieldErrors, handleBlur, validateAll, clearAllErrors } = useFormValidation({ rules: nameRules })
     const [activePart, setActivePart] = useState<string | undefined>(undefined)
     const [partError, setPartError] = useState<string | null>(null)
     // The table part cell a failed save takes the user to.
@@ -706,13 +726,14 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         try {
             const entity = await apiFetch<Record<string, JsonValue>>(`${basePath}/${id}`)
             finishRead(parseEntityValues(meta, entity), ticket, discard)
+            if (discard) clearAllErrors()
             setError(null)
         } catch (err) {
             if (!isCurrentSession(generation)) return
             setError("Не удалось обновить карточку")
             throw err
         } finally { if (isCurrentSession(generation)) setRefreshing(false) }
-    }, [id, isNew, basePath, startRead, finishRead, generation, meta])
+    }, [id, isNew, basePath, startRead, finishRead, generation, meta, clearAllErrors])
 
     const requestReload = () => {
         if (currentDraft().dirty) setConfirmReload(true)
@@ -727,6 +748,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
 
     const handleSave = async (andClose: boolean = false) => {
         if (formReadOnly || !meta || saving) return
+        if (!validateAll(currentDraft().draft)) return
         if (moneyBlocked) {
             toast.error(moneyBlocked)
             return
@@ -1027,11 +1049,13 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             || (isDocument && field.name === currencyField?.name && currencyLocked)
         const fieldReadOnly = formReadOnly || forceReadOnly
         const wide = isWideField(field)
+        const fieldError = fieldErrors[field.name]
+        const errorId = fieldError ? `${field.name}-error` : undefined
         return (
-            <div key={field.name} className={wide ? "md:col-span-2" : ""} data-field={field.name}>
+            <div key={field.name} className={wide ? "md:col-span-2" : ""} data-field={field.name} onBlur={() => handleBlur(field.name, formData)}>
                 <Label htmlFor={field.name} className="text-xs text-muted-foreground">
                     {field.label || field.name}
-                    {field.required && !fieldReadOnly && <span className="ml-0.5 text-destructive">*</span>}
+                    {field.required && !fieldReadOnly && <>{" "}<span className="text-destructive">*</span></>}
                 </Label>
                 <div className="mt-1">
                     {renderField?.(field, {
@@ -1050,8 +1074,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                         currency,
                         field.name === "code" ? codePlaceholder(meta?.code) : undefined,
                         parentPicker,
+                        errorId,
                     )}
                 </div>
+                {fieldError && <FieldError id={errorId} className="mt-1 text-xs">{fieldError}</FieldError>}
                 {currencyError && field.name === currencyField?.name && (
                     <div className="flex items-center gap-2">
                         <p role="alert" className="text-xs text-destructive">{currencyError}</p>

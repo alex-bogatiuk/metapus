@@ -1,6 +1,6 @@
 import { jsonObjectSchema, type JsonObject } from "@/lib/json-value"
 import { expect, test, type Page } from "@playwright/test"
-import { commonAPIResponse, ids, installSession, json } from "./helpers"
+import { choose, commonAPIResponse, counterpartyMeta, ids, installSession, json } from "./helpers"
 
 import definitions from "./fixtures/integration-providers.json"
 
@@ -596,6 +596,8 @@ test("counterparty validation shows the name error on blur and focuses it on sub
   const writes: JsonObject[] = []
   await page.route("**/api/v1/**", async route => {
     const path = new URL(route.request().url()).pathname
+    if (path === "/api/v1/meta/entities") return json(route, [counterpartyMeta])
+    if (path === "/api/v1/meta/Counterparty") return json(route, counterpartyMeta)
     const common = commonAPIResponse(path)
     if (common !== undefined) return json(route, common)
     if (path === "/api/v1/catalog/counterparties" && route.request().method() === "POST") {
@@ -618,6 +620,8 @@ test("counterparty validation shows the name error on blur and focuses it on sub
   await name.fill("Новый поставщик")
   await name.press("Tab")
   await expect(name).not.toHaveAccessibleDescription("Укажите наименование")
+  await choose(page, "Тип *", "Поставщик")
+  await choose(page, "Юр. форма *", "Юрлицо")
   await save.click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0]).toMatchObject({ name: "Новый поставщик" })

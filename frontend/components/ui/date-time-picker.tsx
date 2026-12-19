@@ -16,6 +16,8 @@ import {
 } from "@/components/ui/popover"
 
 interface DateTimePickerProps {
+  /** Associates a visible label with the trigger. */
+  id?: string
   /** Currently selected date+time */
   value?: Date
   /** Called when user selects/changes date or time */
@@ -33,6 +35,7 @@ interface DateTimePickerProps {
  * Stores full Date object with time precision.
  */
 export function DateTimePicker({
+  id,
   value,
   onChange,
   placeholder = "Дата и время",
@@ -80,6 +83,9 @@ export function DateTimePicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          id={id}
+          // A label replaces the button text as its name; keep the value announced.
+          aria-describedby={id ? `${id}-value` : undefined}
           variant="outline"
           disabled={disabled}
           data-empty={!value}
@@ -90,11 +96,11 @@ export function DateTimePicker({
         >
           <CalendarIcon className="mr-2 h-4 w-4 shrink-0" />
           {value ? (
-            <span className="truncate">
+            <span id={id ? `${id}-value` : undefined} className="truncate">
               {format(value, "dd.MM.yy HH:mm", { locale: ru })}
             </span>
           ) : (
-            <span>{placeholder}</span>
+            <span id={id ? `${id}-value` : undefined}>{placeholder}</span>
           )}
           {value && (
             <div

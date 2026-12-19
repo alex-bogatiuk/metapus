@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { DocumentCapabilities } from "../types/metadata"
 import type { CryptoInvoiceResponse } from "../configuration/crypto/types/generated/http-contracts"
-import { commonAPIResponse, ids, installSession, json } from "./helpers"
+import { choose, commonAPIResponse, counterpartyMeta, ids, installSession, json } from "./helpers"
 
 const readOnlyCapabilities: DocumentCapabilities = {
   list: true, read: true, create: false, update: false, delete: false, setDeletionMark: false,
@@ -174,11 +174,7 @@ for (const delayed of [false, true]) {
     ? "expanded references update their marking action when document metadata arrives"
     : "marked objects allow catalog marking and creation without document capabilities", async ({ page }) => {
     await installSession(page)
-    const catalogMeta = {
-      key: "counterparty", name: "Counterparty", type: "catalog", routePrefix: "counterparties",
-      presentation: { singular: "Контрагент", plural: "Контрагенты" },
-      fields: [{ name: "name", label: "Наименование", type: "string" }],
-    }
+    const catalogMeta = counterpartyMeta
     const catalogPath = "/api/v1/catalog/counterparties"
     const counterparty = {
       id: ids.merchant, code: "CAT-1", version: 1, deletionMark: false, isFolder: false,
@@ -252,6 +248,8 @@ for (const delayed of [false, true]) {
     await page.getByRole("link", { name: "Создать", exact: true }).click()
     await expect(page).toHaveURL("/catalogs/counterparties/new")
     await page.getByRole("textbox", { name: /Наименование \*/ }).fill("Новый контрагент")
+    await choose(page, "Тип *", "Поставщик")
+    await choose(page, "Юр. форма *", "Юрлицо")
     await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
     await expect.poll(() => created).toMatchObject([{ name: "Новый контрагент" }])
     await expect(page).toHaveURL(url => url.pathname === "/catalogs/counterparties")

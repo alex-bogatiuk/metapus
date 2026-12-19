@@ -38,6 +38,8 @@ interface UserListResponse {
 }
 
 interface UserPickerProps {
+  /** Associates a visible label with the combobox trigger. */
+  id?: string
   /** Currently selected user ID */
   value: string
   /** Display name for the currently selected value (controlled from outside) */
@@ -53,6 +55,7 @@ interface UserPickerProps {
 const _cache = new Map<string, string>()
 
 export function UserPicker({
+  id,
   value,
   displayName: displayNameProp,
   onChange,
@@ -152,6 +155,7 @@ export function UserPicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          id={id}
           variant="outline"
           role="combobox"
           aria-expanded={open}
