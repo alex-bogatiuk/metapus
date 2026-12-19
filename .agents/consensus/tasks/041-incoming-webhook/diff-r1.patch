@@ -1,0 +1,2904 @@
+diff --git a/db/migrations/00004_platform.sql b/db/migrations/00004_platform.sql
+index 70886d33..844988a8 100644
+--- a/db/migrations/00004_platform.sql
++++ b/db/migrations/00004_platform.sql
+@@ -205,7 +205,12 @@ CREATE TABLE sys_automation_rules (
+     created_at         TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
+     updated_at         TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
+     _deleted_at        TIMESTAMPTZ,
+-    _txid              BIGINT        DEFAULT txid_current()
++    _txid              BIGINT        DEFAULT txid_current(),
++    webhook_token_hash BYTEA,
++    webhook_token_issued_at TIMESTAMPTZ,
++    CHECK ((webhook_token_hash IS NULL) = (webhook_token_issued_at IS NULL)),
++    CHECK (webhook_token_hash IS NULL OR (octet_length(webhook_token_hash) = 32 AND trigger_type = 'incoming_webhook')),
++    CHECK (trigger_type <> 'incoming_webhook' OR reaction_type <> 'generate_report')
+ );
+ -- Active rules by event type — main query for Engine.Evaluate
+ CREATE INDEX idx_sys_auto_rules_event_type
+diff --git a/docs/operations/production-deployment.md b/docs/operations/production-deployment.md
+index f346c842..1f4926c6 100644
+--- a/docs/operations/production-deployment.md
++++ b/docs/operations/production-deployment.md
+@@ -188,7 +188,7 @@ Production configuration поступает через platform secret/config me
+ 
+ - `APP_ENV=production`;
+ - secure cookies и public canonical URL;
+-- `TRUSTED_PROXIES` содержит только фактические edge/LB CIDR;
++- За reverse proxy или LB обязательно задайте `TRUSTED_PROXIES` с фактическими edge/LB CIDR. Иначе предел входящих webhook по IP будет общим для всех отправителей за прокси;
+ - `ADMIN_SECURITY_MODE=enforce`;
+ - MFA/step-up и session TTL соответствуют политике;
+ - database URLs требуют TLS;
+diff --git a/docs/operations/worker-reliability.md b/docs/operations/worker-reliability.md
+index d8f98784..ee6ae8c9 100644
+--- a/docs/operations/worker-reliability.md
++++ b/docs/operations/worker-reliability.md
+@@ -22,6 +22,7 @@ Tenant worker повторяет неудачную инициализацию 
+ | Outbox: checkout | 1 | 5 минут | 1 минута | 30 секунд |
+ | Outbox: создание webhook jobs | 1 | 5 минут | 1 минута | 30 секунд |
+ | Outbox: автоматизации | 2 | 5 минут | 1 минута | 30 секунд |
++| Outbox: входящие webhook автоматизаций | 1 | 5 минут | 1 минута | 30 секунд |
+ | HTTP webhook | 8; максимум 1 активная задача на мерчанта во всех репликах | 60 секунд | 20 секунд | 5 секунд |
+ | Cron execution | 2; максимум 1 активный запуск на правило во всех репликах | 2 минуты | 20 секунд | 1 секунда |
+ 
+@@ -37,6 +38,8 @@ Outbox webhook-событие только создаёт durable delivery jobs.
+ 
+ Внешняя доставка имеет семантику **at least once**. Между успешным HTTP-ответом и сохранением результата возможен сбой. Повторная попытка использует прежние `event_id` и тело webhook; получатель должен дедуплицировать события по ID. Fencing защищает запись состояния в нашей БД, но не отменяет уже принятый внешним сервером запрос. При паузе процесса дольше аренды возможны пересекающиеся внешние запросы старого и нового исполнителей.
+ 
++В платформенном контуре `outbox.automation_webhook` забирает только агрегат `automation_webhook` для входящих webhook. `outbox.automation` исключает этот агрегат, поэтому поток входящих запросов не занимает слоты обработки событий документов. Восстановление зависших сообщений общее.
++
+ Ошибка доставки автоматизации возвращается в Outbox или durable cron executor и вызывает повторную попытку. Неудачная попытка не обновляет время, по которому проверяется cooldown, поэтому cooldown не подавляет её повтор. При частичной доставке нескольким подписчикам уже успешные подписчики тоже могут получить повтор. CPU и память остаются общими для процесса; выделенные слоты обеспечивают независимую обработку очередей, но не отдельные лимиты памяти для тяжёлых отчётов.
+ 
+ HTTP-адаптеры автоматизации при 429 повторяют запрос с исходным телом, если сервер указал срок ожидания (`Retry-After`, Rocket.Chat `X-RateLimit-Reset` или Telegram `parameters.retry_after`). До трёх попыток на запрос, максимум 10 секунд за ожидание и 20 секунд суммарно на доставку, включая файлы. Отмена контекста прерывает ожидание. Если срок неизвестен или превышает предел, ошибка возвращается durable executor для повтора.
+diff --git a/docs/systems/automation-engine.md b/docs/systems/automation-engine.md
+index c287414e..a3959b3c 100644
+--- a/docs/systems/automation-engine.md
++++ b/docs/systems/automation-engine.md
+@@ -56,6 +56,35 @@
+ - Ошибки создания и отправки HTTP-запросов сохраняют причину без адреса и секретного токена.
+ - Ошибка адаптера сохраняется в `sys_automation_history` и возвращается outbox/durable cron executor для повтора. Успешный финансовый документ не откатывается из-за доставки. Частично успешная рассылка может повториться; см. [worker reliability](../operations/worker-reliability.md).
+ 
++### Входящий webhook
++
++Администратор создаёт правило с триггером «Входящий webhook», настраивает CEL, шаблон и подписчиков, сохраняет его и выпускает токен с подтверждением step-up. Адрес правила имеет вид `POST /api/v1/hooks/automations/<tenantId>/<ruleId>`. Токен передаётся только в заголовке `Authorization: Bearer <токен>`. Он содержит префикс `mwh_` и 32 случайных байта в base64url. В БД хранится SHA-256 и дата выпуска, при создании токен показывается один раз.
++
++```bash
++curl --request POST 'https://erp.example.com/api/v1/hooks/automations/<tenantId>/<ruleId>' \
++  --header "Authorization: Bearer ${WEBHOOK_TOKEN}" \
++  --header 'Content-Type: application/json' \
++  --data '{"alert":"HighCPU","status":"firing"}'
++```
++
++CEL видит `doc` (присланный JSON), `action = incoming_webhook` и `entityType = automation_webhook`. Например, `doc.status == 'firing'`. Шаблон по умолчанию `{{ json .doc }}` выводит всё тело. Получатели внутреннего уведомления определяются подписчиками правила, заголовок — именем правила. Доступны уведомления и вызов webhook API. Формирование отчёта и подписчики из поля документа недоступны.
++
++| HTTP | Результат |
++|---|---|
++| 202 | Сообщение записано в outbox, тело ответа пустое. Выполнение и результат доставки видны в журнале автоматизаций. |
++| 400 | Тело должно быть одним JSON-объектом, который поддерживает JSONB PostgreSQL. |
++| 401 | Неверные учётные данные, включая отсутствующее или удалённое правило и неизвестный или неактивный тенант. |
++| 409 | Правило выключено, токен верен. |
++| 413 | Размер тела превышает 256 КиБ. |
++| 429 | Превышен предел запросов. Повторите после `Retry-After` (секунды). |
++| 500/503 | Временная ошибка сервера, БД или исчерпан предел пулов. |
++
++На каждую реплику сервера действуют два предела: 20 запросов в секунду с всплеском 100 по IP и 10 в секунду с всплеском 100 на пару тенант/правило после проверки токена. При работе через прокси настройте `TRUSTED_PROXIES`. Worker заново читает правило перед вычислением. Выключенное, удалённое или изменившее тип триггера правило пропускается. Доставка имеет семантику **at least once**. При сбое канала повтор может затронуть всех подписчиков, включая тех, кто уже получил сообщение.
++
++Внешняя система должна уметь задавать Bearer в HTTP-заголовке. Подходят 1С (`HTTPЗапрос`), SAP CPI, Alertmanager и Grafana. Для GitHub, WooCommerce и штатного webhook Odoo нужен шлюз, который проверяет подпись провайдера и отправляет запрос с Bearer. Секреты в пути, пользовательский заголовок и HMAC-подпись тела не поддерживаются.
++
++Чтобы заменить токен, нажмите «Выпустить новый токен», подтвердите выпуск и обновите токен в отправителе. Предыдущий токен перестаёт действовать сразу. До обновления отправитель получает 401. Выпуск регистрируется в журнале безопасности, версия правила не меняется. При смене типа триггера или удалении правила токен стирается. Для временной приостановки приёма выключите правило.
++
+ ## 3. Безопасность: Шифрование Учёток
+ 
+ Все токены и пароли в таблице Accounts шифруются по стандарту **AES-256-GCM**.
+diff --git a/frontend/app/(main)/admin/automation-rules/[id]/page.tsx b/frontend/app/(main)/admin/automation-rules/[id]/page.tsx
+index 8670f0ac..749c52fb 100644
+--- a/frontend/app/(main)/admin/automation-rules/[id]/page.tsx
++++ b/frontend/app/(main)/admin/automation-rules/[id]/page.tsx
+@@ -7,40 +7,100 @@ import { AutomationRuleForm } from "@/components/settings/automation-rule-form"
+ import { useCatalogForm } from "@/hooks/useCatalogForm"
+ import { api } from "@/lib/api"
+ import { createFormDraftKey } from "@/stores/useFormDraftStore"
+-import { INITIAL_RULE_STATE, automationRuleFieldRules, mapRuleToUpdate, mapRuleFromResponse, type RuleFormState } from "@/lib/automation-rule-form"
++import { INITIAL_RULE_STATE, automationRuleFieldRules, mapRuleToUpdate, mapRuleFromResponse, webhookAddress, type RuleFormState } from "@/lib/automation-rule-form"
+ import type { JsonObject } from "@/lib/json-value"
+ import { Button } from "@/components/ui/button"
+-import { Play } from "lucide-react"
++import { Play, Copy } from "lucide-react"
+ import type { AutomationRule, UpdateRuleRequest } from "@/types/automation"
+-import { useState } from "react"
++import { useCallback, useId, useState } from "react"
++import { API_BASE, TENANT_ID } from "@/lib/api/core"
++import { useAuthStore } from "@/stores/useAuthStore"
++import { formatDateTime } from "@/lib/format"
++import { Input } from "@/components/ui/input"
++import { Field, FieldLabel } from "@/components/ui/field"
++import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
+ import { toast } from "sonner"
+ 
+ const formKey = createFormDraftKey<RuleFormState>("frontend/app/(main)/admin/automation-rules/[id]/page.tsx")
+ 
+ function EditAutomationRulePageContent() {
++  const fieldId = useId()
++  const tenantId = useAuthStore(s => s.cacheScope?.tenantId ?? TENANT_ID)
++  const generation = useAuthStore(s => s.generation)
++  const [saved, setSaved] = useState<Pick<AutomationRule, "id" | "triggerType" | "webhookTokenIssuedAt"> | null>(null)
++  const [shownToken, setShownToken] = useState<{ token: string; ruleId: string; generation: number } | null>(null)
++  const [issuing, setIssuing] = useState(false)
++  const [confirmRotation, setConfirmRotation] = useState(false)
++  const readRule = useCallback((rule: AutomationRule) => {
++    setSaved({ id: rule.id, triggerType: rule.triggerType, webhookTokenIssuedAt: rule.webhookTokenIssuedAt })
++    return mapRuleFromResponse(rule)
++  }, [])
+   const { f, update, handleChange, handleSave, saving, error, fieldErrors, fieldProps, loading, deletionMark, entityId } = useCatalogForm<RuleFormState, AutomationRule, never, UpdateRuleRequest>({
+     draftKey: formKey,
+     entityName: "Правило автоматизации",
+     initialState: INITIAL_RULE_STATE,
+     api: {
+       get: api.automation.rules.get,
+-      update: (id: string, data: UpdateRuleRequest) => api.automation.rules.update(id, data),
++      update: async (id: string, data: UpdateRuleRequest) => {
++        const rule = await api.automation.rules.update(id, data)
++        setSaved({ id: rule.id, triggerType: rule.triggerType, webhookTokenIssuedAt: rule.webhookTokenIssuedAt })
++        return rule
++      },
+     },
+     listPath: "/admin/automation-rules",
+     fieldRules: automationRuleFieldRules,
+-    mapFromResponse: mapRuleFromResponse,
++    mapFromResponse: readRule,
++    checkDraftOnLoad: true,
+     mapToUpdate: mapRuleToUpdate,
+     getVersion: r => r.version,
+     titleField: (s) => s.name || undefined,
+   })
+ 
++  const save = (andClose: boolean) => {
++    setShownToken(null)
++    void handleSave(andClose)
++  }
++  const change = (patch: Partial<RuleFormState>) => {
++    if (patch.triggerType && patch.triggerType !== f.triggerType) setShownToken(null)
++    update(patch)
++    handleChange()
++  }
++  const issue = async () => {
++    if (!entityId || issuing || saving) return
++    setIssuing(true)
++    setShownToken(null)
++    try {
++      const result = await api.automation.rules.issueWebhookToken(entityId)
++      setSaved(previous => previous?.id === entityId ? { ...previous, webhookTokenIssuedAt: result.issuedAt } : previous)
++      setShownToken({ token: result.token, ruleId: entityId, generation })
++    } catch (e) {
++      toast.error(e instanceof Error ? e.message : "Не удалось выпустить токен")
++    } finally {
++      setIssuing(false)
++    }
++  }
++  const copy = async (value: string) => {
++    try {
++      await navigator.clipboard.writeText(value)
++      toast.success("Скопировано")
++    } catch {
++      toast.error("Не удалось скопировать")
++    }
++  }
++  const savedWebhook = saved?.id === entityId && saved?.triggerType === "incoming_webhook"
++  const address = savedWebhook && typeof window !== "undefined"
++    ? webhookAddress(API_BASE, window.location.origin, tenantId, entityId)
++    : null
++
+   // ── Test ────────────────────────────────────────────────────────────────
+   const [isTesting, setIsTesting] = useState(false)
+ 
+   const handleTest = async () => {
+     setIsTesting(true)
+     try {
+-      const payload: JsonObject = {
++      const payload: JsonObject = f.triggerType === "incoming_webhook" ? {
++        action: "incoming_webhook", entityType: "automation_webhook", doc: { alert: "example", status: "firing" },
++      } : {
+         action: f.triggerType === "scheduled" ? "scheduled" : "posted",
+         entityType: f.triggerType === "scheduled" ? "automation" : "document",
+         doc: f.triggerType === "scheduled"
+@@ -87,10 +147,11 @@ function EditAutomationRulePageContent() {
+         primaryAction={{
+           label: saving ? "Сохранение…" : "Записать и закрыть",
+           variant: "default",
+-          onClick: () => handleSave(true),
++          onClick: () => save(true),
++          disabled: issuing || saving,
+         }}
+         secondaryActions={[
+-          { label: "Записать", onClick: () => handleSave(false) },
++          { label: "Записать", onClick: () => save(false), disabled: issuing || saving },
+         ]}
+         backHref="/admin/automation-rules"
+         backTargetId={entityId}
+@@ -105,7 +166,53 @@ function EditAutomationRulePageContent() {
+         <div className="bg-destructive/10 border-b border-destructive/20 px-4 py-2 text-sm text-destructive">{error}</div>
+       )}
+ 
+-      <AutomationRuleForm value={f} fieldErrors={fieldErrors} fieldProps={fieldProps} onChange={patch => { update(patch); handleChange() }} />
++      <AutomationRuleForm value={f} fieldErrors={fieldErrors} fieldProps={fieldProps} onChange={change}
++        issuingWebhookToken={issuing || saving}
++        webhookSettings={savedWebhook ? (
++          <div className="space-y-3">
++            {address && (
++              <Field>
++                <FieldLabel htmlFor={`${fieldId}-webhook-address`}>Адрес webhook</FieldLabel>
++                <div className="flex gap-2">
++                  <Input id={`${fieldId}-webhook-address`} readOnly value={address} />
++                  <Button type="button" variant="outline" size="icon" aria-label="Копировать адрес" onClick={() => void copy(address)}><Copy /></Button>
++                </div>
++              </Field>
++            )}
++            <div className="flex flex-wrap items-center gap-3">
++              <span className="text-sm text-muted-foreground">
++                {saved.webhookTokenIssuedAt ? `Токен выпущен ${formatDateTime(saved.webhookTokenIssuedAt)}` : "Токен не выпущен"}
++              </span>
++              <Button type="button" variant="outline" disabled={issuing || saving}
++                onClick={() => saved.webhookTokenIssuedAt ? setConfirmRotation(true) : void issue()}>
++                {saved.webhookTokenIssuedAt ? "Выпустить новый токен" : "Выпустить токен"}
++              </Button>
++            </div>
++            {shownToken?.generation === generation && shownToken.ruleId === entityId && (
++              <Field>
++                <FieldLabel htmlFor={`${fieldId}-webhook-token`}>Токен webhook</FieldLabel>
++                <div className="flex gap-2">
++                  <Input id={`${fieldId}-webhook-token`} readOnly value={shownToken.token} />
++                  <Button type="button" variant="outline" size="icon" aria-label="Копировать токен" onClick={() => void copy(shownToken.token)}><Copy /></Button>
++                </div>
++                <p className="text-sm text-muted-foreground">Скопируйте токен сейчас. Он показывается один раз.</p>
++              </Field>
++            )}
++          </div>
++        ) : undefined}
++      />
++      <AlertDialog open={confirmRotation} onOpenChange={setConfirmRotation}>
++        <AlertDialogContent>
++          <AlertDialogHeader>
++            <AlertDialogTitle>Выпустить новый токен?</AlertDialogTitle>
++            <AlertDialogDescription>Отправитель будет получать 401, пока в нём не заменят токен.</AlertDialogDescription>
++          </AlertDialogHeader>
++          <AlertDialogFooter>
++            <AlertDialogCancel>Отмена</AlertDialogCancel>
++            <AlertDialogAction onClick={() => void issue()}>Выпустить новый токен</AlertDialogAction>
++          </AlertDialogFooter>
++        </AlertDialogContent>
++      </AlertDialog>
+     </div>
+   )
+ }
+diff --git a/frontend/app/(main)/admin/automation-rules/new/page.tsx b/frontend/app/(main)/admin/automation-rules/new/page.tsx
+index 487e7e9b..1529b98a 100644
+--- a/frontend/app/(main)/admin/automation-rules/new/page.tsx
++++ b/frontend/app/(main)/admin/automation-rules/new/page.tsx
+@@ -8,26 +8,30 @@ import { AutomationRuleForm } from "@/components/settings/automation-rule-form"
+ import { useCatalogForm } from "@/hooks/useCatalogForm"
+ import { api } from "@/lib/api"
+ import { createFormDraftKey } from "@/stores/useFormDraftStore"
+-import { INITIAL_RULE_STATE, automationRuleFieldRules, mapRuleToCreate, type RuleFormState } from "@/lib/automation-rule-form"
+-import type { CreateRuleRequest } from "@/types/automation"
++import { INITIAL_RULE_STATE, automationRuleFieldRules, mapRuleToCreate, mapRuleFromResponse, type RuleFormState } from "@/lib/automation-rule-form"
++import type { AutomationRule, CreateRuleRequest } from "@/types/automation"
+ 
+ const formKey = createFormDraftKey<RuleFormState>("frontend/app/(main)/admin/automation-rules/new/page.tsx")
+ 
+ function NewAutomationRulePageContent() {
+   const router = useRouter()
+-  const { f, update, handleChange, handleSave, saving, error, fieldErrors, fieldProps } = useCatalogForm<RuleFormState, never, CreateRuleRequest, never>({
++  const { f, update, handleChange, handleSave, saving, error, fieldErrors, fieldProps, loading } = useCatalogForm<RuleFormState, AutomationRule, CreateRuleRequest, never>({
+     draftKey: formKey,
+     entityName: "Правило автоматизации",
+     initialState: INITIAL_RULE_STATE,
+     api: {
++      get: api.automation.rules.get,
+       create: (data: CreateRuleRequest) => api.automation.rules.create(data),
+     },
+     listPath: "/admin/automation-rules",
+     fieldRules: automationRuleFieldRules,
++    mapFromResponse: mapRuleFromResponse,
+     mapToCreate: mapRuleToCreate,
+     titleField: (s) => s.name || undefined,
+   })
+ 
++  if (loading) return <div className="p-4 text-sm text-muted-foreground">Загрузка...</div>
++
+   return (
+     <div className="flex h-full flex-col">
+       <FormToolbar
+diff --git a/frontend/app/(main)/admin/automation-rules/page.tsx b/frontend/app/(main)/admin/automation-rules/page.tsx
+index d978fc89..9bf5c32d 100644
+--- a/frontend/app/(main)/admin/automation-rules/page.tsx
++++ b/frontend/app/(main)/admin/automation-rules/page.tsx
+@@ -27,7 +27,7 @@ const ALL_COLUMNS: Column<AutomationRule>[] = [
+     label: "Событие",
+     sortable: true,
+     render: (item) => (
+-      <span className="text-xs text-muted-foreground">{item.eventType}</span>
++      <span className="text-xs text-muted-foreground">{item.triggerType === "incoming_webhook" ? "Входящий webhook" : item.eventType}</span>
+     ),
+   },
+   {
+diff --git a/frontend/components/settings/automation-rule-form.tsx b/frontend/components/settings/automation-rule-form.tsx
+index e83a279e..06ad6ce2 100644
+--- a/frontend/components/settings/automation-rule-form.tsx
++++ b/frontend/components/settings/automation-rule-form.tsx
+@@ -1,6 +1,6 @@
+ "use client"
+ 
+-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react"
++import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
+ import dynamic from "next/dynamic"
+ import { Input } from "@/components/ui/input"
+ import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+@@ -20,10 +20,10 @@ import { useCelCompletions } from "@/hooks/useCelCompletions"
+ import { api } from "@/lib/api"
+ import { getSessionGeneration, onScopeReset, isCurrentSession } from "@/lib/auth-scope"
+ import type { AutomationChannel, PeriodType } from "@/types/automation"
+-import { ENTITY_EVENT_ACTIONS, TRIGGER_TYPE_OPTIONS, SEVERITY_OPTIONS, PERIOD_TYPE_OPTIONS, type RuleFormState, type SubscriberFormEntry } from "@/lib/automation-rule-form"
+-import { ChevronDown, Clock, FileText, Activity, Info, AlertTriangle, AlertCircle, CheckCircle2, BarChart3 } from "lucide-react"
++import { mapTriggerChange, ENTITY_EVENT_ACTIONS, TRIGGER_TYPE_OPTIONS, SEVERITY_OPTIONS, PERIOD_TYPE_OPTIONS, type RuleFormState, type SubscriberFormEntry } from "@/lib/automation-rule-form"
++import { ChevronDown, Clock, FileText, Activity, Info, AlertTriangle, AlertCircle, CheckCircle2, BarChart3, Webhook } from "lucide-react"
+ 
+-const TRIGGER_ICONS: Record<string, typeof Clock> = { entity_event: FileText, business_event: Activity, scheduled: Clock }
++const TRIGGER_ICONS: Record<string, typeof Clock> = { entity_event: FileText, business_event: Activity, scheduled: Clock, incoming_webhook: Webhook }
+ const Editor = dynamic(() => import("@monaco-editor/react"), {
+   ssr: false,
+   loading: () => <div className="p-3 text-xs text-muted-foreground">Загрузка редактора…</div>,
+@@ -39,10 +39,12 @@ interface Resources {
+ 
+ interface AutomationRuleFormProps extends Pick<UseCatalogFormReturn<RuleFormState>, "fieldErrors" | "fieldProps"> {
+   value: RuleFormState
++  webhookSettings?: ReactNode
++  issuingWebhookToken?: boolean
+   onChange: (patch: Partial<RuleFormState>) => void
+ }
+ 
+-export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fieldProps }: AutomationRuleFormProps) {
++export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fieldProps, webhookSettings, issuingWebhookToken }: AutomationRuleFormProps) {
+   const fieldId = useId()
+   const generation = useSyncExternalStore(onScopeReset, getSessionGeneration, () => 0)
+   const [settingsOpen, setSettingsOpen] = useState(false)
+@@ -66,13 +68,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
+ 
+   const handleTriggerTypeChange = (value: string) => {
+     const triggerType = value as RuleFormState["triggerType"]
+-    update({
+-      triggerType,
+-      targetEntities: [],
+-      cronExpression: triggerType === "scheduled" ? "0 0 9 * * *" : "",
+-      ...(triggerType === "scheduled" ? { eventType: "", conditionCel: "" } : {}),
+-      ...(triggerType === "entity_event" ? { eventType: "posted" } : {}),
+-    })
++    update(mapTriggerChange(f, triggerType))
+   }
+   const handleToggleEntity = (key: string, checked: boolean) => {
+     update({ targetEntities: checked ? [...f.targetEntities, key] : f.targetEntities.filter(value => value !== key) })
+@@ -127,7 +123,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
+               {/* Trigger type */}
+               <Field>
+                 <FieldLabel htmlFor={`${fieldId}-field-2`} className="text-xs text-muted-foreground">Тип триггера *</FieldLabel>
+-                <Select value={f.triggerType} onValueChange={handleTriggerTypeChange}>
++                <Select value={f.triggerType} onValueChange={handleTriggerTypeChange} disabled={issuingWebhookToken}>
+                   <SelectTrigger id={`${fieldId}-field-2`} className="mt-1">
+                     <SelectValue />
+                   </SelectTrigger>
+@@ -185,6 +181,10 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
+               )}
+             </div>
+ 
++            {f.triggerType === "incoming_webhook" && (webhookSettings ?? (
++              <p className="text-sm text-muted-foreground">Сохраните правило, чтобы получить адрес и токен</p>
++            ))}
++
+             {/* Entity multi-select — for entity_event */}
+             {f.triggerType === "entity_event" && (
+               <Field aria-labelledby={`${fieldId}-field-6`} className="mt-3">
+@@ -223,7 +223,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
+                   <SelectContent><SelectGroup>
+                     <SelectItem value="notify" description="UI уведомления + внешние каналы">Уведомление</SelectItem>
+                     <SelectItem value="webhook_call" description="HTTP POST/PUT/GET">Webhook API</SelectItem>
+-                    <SelectItem value="generate_report" description="XLSX отчёт → Email/Telegram">
++                    <SelectItem value="generate_report" disabled={f.triggerType === "incoming_webhook"} description="XLSX отчёт → Email/Telegram">
+                       <span className="flex items-center gap-1.5">
+                         <BarChart3 className="h-3.5 w-3.5" />
+                         Сформировать отчёт
+@@ -268,7 +268,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
+               <SubscriberList
+                 subscribers={f.subscribers}
+                 channels={channels}
+-                reactionType={f.reactionType}
++                allowDocField={f.triggerType !== "incoming_webhook"}
+                 onChange={handleSubscribersChange}
+               />
+               {fieldError("subscribers")}
+@@ -359,7 +359,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
+                   value={f.conditionCel || ""}
+                   onChange={(v) => { update({ conditionCel: v || "" }) }}
+                   onMount={handleEditorMount}
+-                  options={{ minimap: { enabled: false }, lineNumbers: "off", scrollBeyondLastLine: false, fontSize: 13, quickSuggestions: true, suggestOnTriggerCharacters: true }}
++                  options={{ minimap: { enabled: false }, lineNumbers: "off", scrollBeyondLastLine: false, fontSize: 13, ariaLabel: "Условие выполнения (CEL)", quickSuggestions: true, suggestOnTriggerCharacters: true }}
+                 />
+               </div>
+               <p className="text-[10px] text-muted-foreground">
+@@ -376,7 +376,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
+                 defaultLanguage="handlebars"
+                 value={f.actionTemplate || ""}
+                 onChange={(v) => { update({ actionTemplate: v || "" }) }}
+-                options={{ minimap: { enabled: false }, scrollBeyondLastLine: false, fontSize: 13 }}
++                options={{ minimap: { enabled: false }, scrollBeyondLastLine: false, fontSize: 13, ariaLabel: "Текст сообщения (Go Text Template)" }}
+               />
+             </div>
+             <p className="text-[10px] text-muted-foreground">
+diff --git a/frontend/components/settings/integrations/rules-tab.tsx b/frontend/components/settings/integrations/rules-tab.tsx
+index 156707e1..704f9f6c 100644
+--- a/frontend/components/settings/integrations/rules-tab.tsx
++++ b/frontend/components/settings/integrations/rules-tab.tsx
+@@ -2,7 +2,7 @@
+ 
+ import { useRouter } from "next/navigation"
+ import Link from "next/link"
+-import { Plus, Trash2, Send, Clock, FileText, Activity, List } from "lucide-react"
++import { Plus, Trash2, Send, Clock, FileText, Activity, List, Webhook } from "lucide-react"
+ import { toast } from "sonner"
+ 
+ import { api } from "@/lib/api"
+@@ -18,9 +18,10 @@ import {
+   TableHead, TableHeader, TableRow,
+ } from "@/components/ui/table"
+ 
+-const TRIGGER_ICONS = { entity_event: FileText, business_event: Activity, scheduled: Clock } as const
++const TRIGGER_ICONS = { entity_event: FileText, business_event: Activity, scheduled: Clock, incoming_webhook: Webhook } as const
+ 
+ function formatTriggerLabel(rule: AutomationRule): string {
++  if (rule.triggerType === "incoming_webhook") return "Входящий webhook"
+   if (rule.triggerType === "scheduled" && rule.eventType.startsWith("cron:")) {
+     const expr = rule.eventType.slice(5)
+     const config = cronToConfig(expr)
+diff --git a/frontend/components/settings/subscriber-list.tsx b/frontend/components/settings/subscriber-list.tsx
+index c7203f68..ef66b38d 100644
+--- a/frontend/components/settings/subscriber-list.tsx
++++ b/frontend/components/settings/subscriber-list.tsx
+@@ -17,8 +17,7 @@ import type { SubscriberFormEntry } from "@/lib/automation-rule-form"
+ interface SubscriberListProps {
+   subscribers: SubscriberFormEntry[]
+   channels: AutomationChannel[]
+-  /** Current reaction type — hides channel option when "notify" (internal only) */
+-  reactionType?: string
++  allowDocField?: boolean
+   onChange: (subscribers: SubscriberFormEntry[]) => void
+ }
+ 
+@@ -35,7 +34,7 @@ interface RoleOption {
+   name: string
+ }
+ 
+-export function SubscriberList({ subscribers, channels, reactionType, onChange }: SubscriberListProps) {
++export function SubscriberList({ subscribers, channels, allowDocField = true, onChange }: SubscriberListProps) {
+   const [roles, setRoles] = useState<RoleOption[]>([])
+ 
+   // Load roles on mount (for role subscriber type)
+@@ -55,7 +54,7 @@ export function SubscriberList({ subscribers, channels, reactionType, onChange }
+ 
+   // All subscriber types are available for all reaction types.
+   // "notify" supports both internal (user/role → UI) and external (channel → Telegram/Email).
+-  const allowedTypes = subscriberTypeSchema.options
++  const allowedTypes = subscriberTypeSchema.options.filter(type => allowDocField || type !== "doc_field")
+   const defaultSubType = channels.length > 0 ? "channel" : "user"
+ 
+   const handleAdd = () => {
+diff --git a/frontend/lib/api/automation.ts b/frontend/lib/api/automation.ts
+index 357a3fc8..3c416d9e 100644
+--- a/frontend/lib/api/automation.ts
++++ b/frontend/lib/api/automation.ts
+@@ -6,6 +6,7 @@ import {
+     automationHistorySchema,
+ } from "@/lib/schemas/automation"
+ import { apiFetch } from "./core"
++import { AutomationWebhookTokenResponseSchema } from "@/lib/generated/http-contract-schemas"
+ 
+ export const automationApi = {
+     accounts: {
+@@ -70,6 +71,8 @@ export const automationApi = {
+             }).then(value => automationRuleSchema.parse(value)),
+         delete: (id: string) =>
+             apiFetch<void>(`/system/automation-rules/${id}`, { method: "DELETE" }),
++        issueWebhookToken: (id: string) =>
++            apiFetch(`/system/automation-rules/${id}/webhook-token`, { method: "POST" }).then(value => AutomationWebhookTokenResponseSchema.parse(value)),
+         toggle: (id: string) =>
+             apiFetch<{ isActive: boolean }>(`/system/automation-rules/${id}/toggle`, { method: "POST" }),
+         test: (data: import("@/types/automation").TestRuleRequest) =>
+diff --git a/frontend/lib/automation-rule-form.ts b/frontend/lib/automation-rule-form.ts
+index ad4f8e20..a4b92299 100644
+--- a/frontend/lib/automation-rule-form.ts
++++ b/frontend/lib/automation-rule-form.ts
+@@ -104,6 +104,12 @@ export const TRIGGER_TYPE_OPTIONS: TriggerTypeOption[] = [
+     description: "Настройте расписание запуска",
+     icon: "Clock",
+   },
++  {
++    value: "incoming_webhook",
++    label: "Входящий webhook",
++    description: "Запрос внешней системы",
++    icon: "Webhook",
++  },
+ ]
+ 
+ // ── Entity Event Actions ────────────────────────────────────────────────
+@@ -181,6 +187,7 @@ function resolveEventType(s: RuleFormState): string {
+   if (s.triggerType === "scheduled") {
+     return `cron:${s.cronExpression}`
+   }
++  if (s.triggerType === "incoming_webhook") return "incoming_webhook"
+   return s.eventType
+ }
+ 
+@@ -190,7 +197,7 @@ export function mapRuleToCreate(s: RuleFormState): CreateRuleRequest {
+     description: s.description || undefined,
+     triggerType: s.triggerType,
+     eventType: resolveEventType(s),
+-    targetEntities: s.targetEntities,
++    targetEntities: s.triggerType === "incoming_webhook" ? [] : s.targetEntities,
+     reactionType: s.reactionType,
+     notifSeverity: s.notifSeverity || undefined,
+     conditionCel: s.triggerType !== "scheduled" ? (s.conditionCel || undefined) : undefined,
+@@ -254,8 +261,8 @@ export function mapRuleFromResponse(r: AutomationRule): RuleFormState {
+     name: r.name,
+     description: r.description ?? "",
+     triggerType,
+-    eventType: triggerType === "scheduled" ? "" : eventType,
+-    targetEntities,
++    eventType: triggerType === "scheduled" ? "" : triggerType === "incoming_webhook" ? "incoming_webhook" : eventType,
++    targetEntities: triggerType === "incoming_webhook" ? [] : targetEntities,
+     cronExpression,
+     reactionType: r.reactionType,
+     notifSeverity: r.notifSeverity,
+@@ -282,7 +289,7 @@ export const automationRuleFieldRules: FieldRule<RuleFormState>[] = [
+   { field: "name", validate: s => s.name ? null : "Укажите наименование" },
+   { field: "cronExpression", validate: s => s.triggerType === "scheduled" && !s.cronExpression ? "Настройте расписание" : null },
+   { field: "eventType", validate: s => {
+-    if (s.triggerType === "scheduled" || s.eventType) return null
++    if (s.triggerType === "scheduled" || s.triggerType === "incoming_webhook" || s.eventType) return null
+     return s.triggerType === "entity_event" ? "Укажите событие" : "Укажите тип события"
+   } },
+   { field: "reactionType", validate: s => s.reactionType ? null : "Укажите тип действия" },
+@@ -294,3 +301,42 @@ export const automationRuleFieldRules: FieldRule<RuleFormState>[] = [
+   },
+   { field: "subscribers", validate: s => s.subscribers.length > 0 ? null : "Добавьте хотя бы одного подписчика" },
+ ]
++
++/** Apply trigger-specific defaults and remove incompatible rule settings. */
++export function mapTriggerChange(f: RuleFormState, triggerType: TriggerType): Partial<RuleFormState> {
++  const webhook = triggerType === "incoming_webhook"
++  const leavingWebhook = f.triggerType === "incoming_webhook"
++  const patch: Partial<RuleFormState> = {
++    triggerType,
++    targetEntities: [],
++    cronExpression: triggerType === "scheduled" ? "0 0 9 * * *" : "",
++    eventType: webhook ? "incoming_webhook" : triggerType === "entity_event" ? "posted" : "",
++  }
++  if (webhook) {
++    if (f.conditionCel === INITIAL_RULE_STATE.conditionCel) patch.conditionCel = ""
++    if (f.actionTemplate === INITIAL_RULE_STATE.actionTemplate) patch.actionTemplate = "{{ json .doc }}"
++    if (f.reactionType === "generate_report") {
++      patch.reactionType = "notify"
++      patch.reportDatasetKey = ""
++      patch.reportVariantId = ""
++      patch.reportPeriodType = INITIAL_RULE_STATE.reportPeriodType
++      patch.reportCustomDays = INITIAL_RULE_STATE.reportCustomDays
++      patch.reportTimezone = ""
++      patch.reportSkipEmpty = INITIAL_RULE_STATE.reportSkipEmpty
++    }
++    patch.subscribers = f.subscribers.filter(sub => sub.subscriberType !== "doc_field")
++  } else if (leavingWebhook) {
++    if (f.conditionCel === "") patch.conditionCel = INITIAL_RULE_STATE.conditionCel
++    if (f.actionTemplate === "{{ json .doc }}") patch.actionTemplate = INITIAL_RULE_STATE.actionTemplate
++  } else if (triggerType === "scheduled") {
++    patch.conditionCel = ""
++  }
++  return patch
++}
++
++/** Public address of the rule in the current tenant. */
++export function webhookAddress(apiBase: string, origin: string, tenantId: string, ruleId?: string): string | null {
++  if (!tenantId || !ruleId) return null
++  const base = new URL(apiBase, origin).href.replace(/\/+$/, "")
++  return `${base}/hooks/automations/${tenantId}/${ruleId}`
++}
+diff --git a/frontend/lib/generated/http-contract-routes.ts b/frontend/lib/generated/http-contract-routes.ts
+index 742479c7..e9f2eede 100644
+--- a/frontend/lib/generated/http-contract-routes.ts
++++ b/frontend/lib/generated/http-contract-routes.ts
+@@ -24,6 +24,7 @@ export const httpRoutes = [
+   { scope: "api", method: "PUT", path: "/system/automation-rules/:id", request: Wire.UpdateAutomationRuleRequestSchema, requestFields: ["name", "description", "triggerType", "eventType", "targetEntities", "conditionCel", "reactionType", "notifSeverity", "messageFormat", "actionTemplate", "reportConfig", "priority", "maxRetries", "cooldownSeconds", "organizationId", "isActive", "version", "subscribers"], requestParts: { "subscribers": ["subscriberType", "channelId", "userId", "roleName", "docFieldPath", "deliveryMethod", "idx"] }, response: Wire.AutomationRuleResponseSchema, optionalRequest: false },
+   { scope: "api", method: "DELETE", path: "/system/automation-rules/:id", request: null, requestFields: null, response: null, optionalRequest: false },
+   { scope: "api", method: "PUT", path: "/system/automation-accounts/:id/credentials", request: Wire.UpdateAutomationCredentialsRequestSchema, requestFields: ["credentials"], response: null, optionalRequest: false },
++  { scope: "api", method: "POST", path: "/system/automation-rules/:id/webhook-token", request: null, requestFields: null, response: Wire.AutomationWebhookTokenResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/system/automation-rules/:id/toggle", request: null, requestFields: null, response: Wire.AutomationToggleResponseSchema, optionalRequest: false },
+   { scope: "api", method: "POST", path: "/system/automation-rules/test", request: Wire.TestAutomationRuleRequestSchema, requestFields: ["conditionCel", "actionTemplate", "payload"], response: Wire.TestAutomationRuleResponseSchema, optionalRequest: false },
+   { scope: "api", method: "GET", path: "/system/automation-history", request: null, requestFields: null, response: Wire.AutomationHistoryListResponseSchema, optionalRequest: false },
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index fb2045e9..c5e3cece 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -158,6 +158,7 @@ export const AutomationRuleResponseSchema: z.ZodType<Wire.AutomationRuleResponse
+   "isActive": z.boolean(),
+   "executionCount": z.number().int(),
+   "errorCount": z.number().int(),
++  "webhookTokenIssuedAt": z.string().optional(),
+   "lastExecutedAt": z.string().optional(),
+   "deletionMark": z.boolean(),
+   "version": z.number().int(),
+@@ -170,6 +171,11 @@ export const AutomationToggleResponseSchema: z.ZodType<Wire.AutomationToggleResp
+   "isActive": z.boolean(),
+ }))
+ 
++export const AutomationWebhookTokenResponseSchema: z.ZodType<Wire.AutomationWebhookTokenResponse> = z.lazy(() => z.object({
++  "token": z.string(),
++  "issuedAt": z.string(),
++}))
++
+ export const AutomationsReportActionConfigSchema: z.ZodType<Wire.AutomationsReportActionConfig> = z.lazy(() => z.object({
+   "executorUserId": z.string(),
+   "datasetKey": z.string(),
+diff --git a/frontend/lib/schemas/automation.ts b/frontend/lib/schemas/automation.ts
+index 9698ff70..fd8fdd26 100644
+--- a/frontend/lib/schemas/automation.ts
++++ b/frontend/lib/schemas/automation.ts
+@@ -41,7 +41,7 @@ export const automationRuleSchema: z.ZodType<AutomationRule> = z.object({
+   messageFormat: z.enum(["text", "markdown", "html"]), actionTemplate: z.string(),
+   priority: z.int(), maxRetries: z.int(), cooldownSeconds: z.int(),
+   organizationId: optionalID, isActive: z.boolean(), executionCount: z.int(), errorCount: z.int(),
+-  lastExecutedAt: optionalText,
++  lastExecutedAt: optionalText, webhookTokenIssuedAt: optionalText,
+   subscribers: z.array(z.object({
+     id: z.uuid(), ruleId: z.uuid(), subscriberType: subscriberTypeSchema,
+     channelId: optionalID, userId: optionalID, roleName: optionalText, docFieldPath: optionalText,
+diff --git a/frontend/tests/automation-webhook.spec.ts b/frontend/tests/automation-webhook.spec.ts
+new file mode 100644
+index 00000000..b6b65a5d
+--- /dev/null
++++ b/frontend/tests/automation-webhook.spec.ts
+@@ -0,0 +1,177 @@
++import { expect, test, type Page } from "@playwright/test"
++import { resolve } from "node:path"
++import { INITIAL_RULE_STATE } from "@/lib/automation-rule-form"
++import { jsonObjectSchema, type JsonObject } from "@/lib/json-value"
++import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
++
++const admin = { ...erpUser, isAdmin: true }
++const timestamp = "2026-01-01T00:00:00Z"
++const token = "mwh_" + "a".repeat(43)
++const nextToken = "mwh_" + "b".repeat(43)
++const rulePath = `/admin/automation-rules/${ids.wallet}`
++const channel = {
++  id: ids.address, name: "Test channel", accountId: ids.merchant, accountType: "telegram", destination: { chat_id: "123" },
++  isActive: true, deletionMark: false, version: 1, ruleCount: 1, createdAt: timestamp, updatedAt: timestamp,
++}
++
++async function setup(page: Page, savedWebhook = false) {
++  await installSession(page, admin)
++  // Exercise the real Monaco editors without depending on the external CDN.
++  const monaco = resolve(process.cwd(), "node_modules/monaco-editor/min/vs")
++  await page.route("https://cdn.jsdelivr.net/npm/monaco-editor@*/min/vs/**", async route => {
++    const path = new URL(route.request().url()).pathname.split("/min/vs/")[1]
++    await route.fulfill({ path: resolve(monaco, path), headers: { "Access-Control-Allow-Origin": "*" } })
++  })
++  let rule: JsonObject = {
++    id: ids.wallet, name: "Webhook example", triggerType: "entity_event", eventType: "posted", targetEntities: [],
++    reactionType: "generate_report", messageFormat: "text", notifSeverity: "info", actionTemplate: INITIAL_RULE_STATE.actionTemplate,
++    conditionCel: INITIAL_RULE_STATE.conditionCel, priority: 50, maxRetries: 3, cooldownSeconds: 0,
++    isActive: true, executionCount: 0, errorCount: 0, deletionMark: false, version: 1, createdAt: timestamp, updatedAt: timestamp,
++    reportConfig: { executorUserId: ids.user, datasetKey: "journal", periodType: "today" },
++    subscribers: [{ id: ids.token, ruleId: ids.wallet, subscriberType: "channel", channelId: channel.id, deliveryMethod: "push", idx: 1 }],
++  }
++  if (savedWebhook) {
++    rule.triggerType = "incoming_webhook"
++    rule.eventType = "incoming_webhook"
++    rule.reactionType = "notify"
++    rule.webhookTokenIssuedAt = timestamp
++    rule.actionTemplate = "{{ json .doc }}"
++    delete rule.conditionCel
++    delete rule.reportConfig
++  }
++  let issues = 0
++  let tested: JsonObject | null = null
++  await page.route("**/api/v1/**", async route => {
++    const path = new URL(route.request().url()).pathname
++    const method = route.request().method()
++    if (path === "/api/v1/auth/me/permissions") return json(route, { items: ["system:admin"] })
++    if (path === "/api/v1/system/automation-channels") return json(route, [channel])
++    if (path === "/api/v1/system/automation-meta/datasets") return json(route, [{ key: "journal", name: "Журнал" }])
++    if (path === "/api/v1/system/automation-rules") {
++      if (method === "GET") return json(route, [rule])
++    }
++    if (path === "/api/v1/system/automation-rules/test") {
++      tested = jsonObjectSchema.parse(route.request().postDataJSON())
++      return json(route, { conditionMatched: true, renderedPayload: "Rendered" })
++    }
++    if (path === `/api/v1/system/automation-rules/${ids.wallet}/webhook-token`) {
++      expect(rule.triggerType).toBe("incoming_webhook")
++      rule.webhookTokenIssuedAt = timestamp
++      issues++
++      return json(route, { token: issues === 1 ? token : nextToken, issuedAt: timestamp })
++    }
++    if (path === `/api/v1/system/automation-rules/${ids.wallet}`) {
++      if (method === "GET") return json(route, rule)
++      if (method === "PUT") {
++        const body = jsonObjectSchema.parse(route.request().postDataJSON())
++        expect(body).not.toHaveProperty("webhookTokenIssuedAt")
++        expect(JSON.stringify(body)).not.toContain("mwh_")
++        const subscribers = Array.isArray(body.subscribers) ? body.subscribers.map(sub => ({
++          ...Object.fromEntries(Object.entries(jsonObjectSchema.parse(sub)).filter(([, value]) => value !== null)),
++          id: ids.token, ruleId: ids.wallet,
++        })) : []
++        rule = { ...rule, ...body, subscribers, version: Number(rule.version) + 1 }
++        if (body.triggerType !== "incoming_webhook") delete rule.webhookTokenIssuedAt
++        if (body.reactionType !== "generate_report") delete rule.reportConfig
++        if (!body.conditionCel) delete rule.conditionCel
++        return json(route, rule)
++      }
++    }
++    const common = commonAPIResponse(path, admin)
++    return json(route, common ?? { items: [] })
++  })
++  return { issues: () => issues, tested: () => tested }
++}
++
++async function trigger(page: Page, name: string) {
++  await page.getByLabel("Тип триггера *").click()
++  await page.getByRole("option", { name: new RegExp(name) }).click()
++}
++
++async function testTemplate(page: Page, read: () => JsonObject | null, condition: string | undefined, template: string, webhook: boolean) {
++  const response = page.waitForResponse(r => r.url().endsWith("/system/automation-rules/test") && r.request().method() === "POST")
++  await page.getByRole("button", { name: "Тест шаблона" }).click()
++  await response
++  const actual = read()
++  expect(actual?.conditionCel).toBe(condition)
++  expect(actual?.actionTemplate).toBe(template)
++  if (webhook) expect(actual?.payload).toMatchObject({ action: "incoming_webhook", entityType: "automation_webhook", doc: { alert: "example" } })
++  await expect(page.getByRole("button", { name: "Тест шаблона" })).toBeEnabled()
++}
++
++test("webhook trigger, issuance, rotation and save", async ({ page }) => {
++  test.setTimeout(60_000)
++  const fixture = await setup(page)
++  await page.goto(rulePath)
++  await expect(page.getByLabel("Наименование *")).toHaveValue("Webhook example")
++  await expect(page.getByLabel("Тип действия *")).toContainText("Сформировать отчёт")
++  await trigger(page, "Входящий webhook")
++  await expect(page.getByLabel("Тип действия *")).toContainText("Уведомление")
++  await expect(page.getByText("Сохраните правило, чтобы получить адрес и токен")).toBeVisible()
++  await expect(page.getByLabel("Адрес webhook")).toHaveCount(0)
++  await testTemplate(page, fixture.tested, undefined, "{{ json .doc }}", true)
++  await page.getByLabel("Тип действия *").click()
++  await expect(page.getByRole("option", { name: /Сформировать отчёт/ })).toHaveAttribute("data-disabled", "")
++  await page.keyboard.press("Escape")
++  await trigger(page, "По событию документа")
++  await testTemplate(page, fixture.tested, INITIAL_RULE_STATE.conditionCel, INITIAL_RULE_STATE.actionTemplate, false)
++  const condition = page.locator(".monaco-editor").filter({ has: page.getByLabel(/Условие выполнения \(CEL\)/) })
++  await condition.locator(".view-lines").click()
++  await page.keyboard.press("Control+a")
++  await page.keyboard.insertText("doc.alert == 'firing'")
++  await trigger(page, "Входящий webhook")
++  await testTemplate(page, fixture.tested, "doc.alert == 'firing'", "{{ json .doc }}", true)
++  await page.getByRole("button", { name: "Записать", exact: true }).click()
++  await expect(page.getByLabel("Адрес webhook")).toHaveValue(`${new URL(page.url()).origin}/api/v1/hooks/automations/e2e-tenant/${ids.wallet}`)
++  await expect(page.getByText("Токен не выпущен")).toBeVisible()
++  await page.getByRole("button", { name: "Выпустить токен", exact: true }).click()
++  await expect(page.getByLabel("Токен webhook")).toHaveValue(token)
++  await expect(page.getByText(/Токен выпущен/)).toBeVisible()
++  await page.getByRole("button", { name: "Записать", exact: true }).click()
++  await expect(page.getByRole("button", { name: "Записать", exact: true })).toBeEnabled()
++  await expect(page.getByLabel("Токен webhook")).toHaveCount(0)
++  await page.getByRole("button", { name: "Выпустить новый токен", exact: true }).click()
++  const confirm = page.getByRole("alertdialog")
++  await expect(confirm.getByText(/будет получать 401/)).toBeVisible()
++  expect(fixture.issues()).toBe(1)
++  await confirm.getByRole("button", { name: "Выпустить новый токен" }).click()
++  await expect(page.getByLabel("Токен webhook")).toHaveValue(nextToken)
++  const storage = await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]))
++  expect(storage).not.toContain(token)
++  expect(storage).not.toContain(nextToken)
++  expect(page.url()).not.toContain(nextToken)
++  await trigger(page, "По событию документа")
++  await trigger(page, "Входящий webhook")
++  await expect(page.getByLabel("Токен webhook")).toHaveCount(0)
++  await expect(page.getByText(/Токен выпущен/)).toBeVisible()
++  await page.reload()
++  await expect(page.getByLabel("Адрес webhook")).toBeVisible()
++  await expect(page.getByText(/Токен выпущен/)).toBeVisible()
++  await expect(page.getByLabel("Токен webhook")).toHaveCount(0)
++  await trigger(page, "По событию документа")
++  await page.getByRole("button", { name: "Записать", exact: true }).click()
++  await expect(page.getByRole("button", { name: "Записать", exact: true })).toBeEnabled()
++  await expect(page.getByLabel("Адрес webhook")).toHaveCount(0)
++  await trigger(page, "Входящий webhook")
++  await expect(page.getByText("Сохраните правило, чтобы получить адрес и токен")).toBeVisible()
++  await page.getByRole("button", { name: "Записать", exact: true }).click()
++  await expect(page.getByText("Токен не выпущен")).toBeVisible()
++})
++
++test("new and copied incoming webhook rules have no saved credentials", async ({ page }) => {
++  await setup(page, true)
++  await page.goto(`/admin/automation-rules/new?copyFrom=${ids.wallet}`)
++  await expect(page.getByLabel("Наименование *")).toHaveValue("Webhook example")
++  await expect(page.getByText("Сохраните правило, чтобы получить адрес и токен")).toBeVisible()
++  await expect(page.getByLabel("Адрес webhook")).toHaveCount(0)
++  await expect(page.getByText(/Токен выпущен/)).toHaveCount(0)
++})
++
++test("unsaved new rule shows the save hint", async ({ page }) => {
++  await setup(page)
++  await page.goto("/admin/automation-rules/new")
++  await trigger(page, "Входящий webhook")
++  await expect(page.getByText("Сохраните правило, чтобы получить адрес и токен")).toBeVisible()
++  await expect(page.getByLabel("Адрес webhook")).toHaveCount(0)
++  await expect(page.getByRole("button", { name: "Выпустить токен" })).toHaveCount(0)
++})
+diff --git a/frontend/tests/unit/automation-rule-form.spec.ts b/frontend/tests/unit/automation-rule-form.spec.ts
+new file mode 100644
+index 00000000..1b61006e
+--- /dev/null
++++ b/frontend/tests/unit/automation-rule-form.spec.ts
+@@ -0,0 +1,46 @@
++import { expect, test } from "@playwright/test"
++import { INITIAL_RULE_STATE, mapRuleFromResponse, mapRuleToCreate, mapTriggerChange, webhookAddress } from "../../lib/automation-rule-form"
++import { automationRuleSchema } from "../../lib/schemas/automation"
++import { ids } from "../helpers"
++
++test("incoming webhook normalizes event and entities and excludes credentials from form state and save", () => {
++  const state = { ...INITIAL_RULE_STATE, name: "Incoming", triggerType: "incoming_webhook" as const,
++    eventType: "posted", targetEntities: ["document"], conditionCel: "doc.alert == 'firing'", actionTemplate: "{{ json .doc }}" }
++  const request = mapRuleToCreate(state)
++  expect(request).toMatchObject({ triggerType: "incoming_webhook", eventType: "incoming_webhook", targetEntities: [], conditionCel: state.conditionCel, actionTemplate: state.actionTemplate })
++  const response = automationRuleSchema.parse({ ...request, id: ids.wallet, eventType: "posted", targetEntities: ["document"],
++    executionCount: 0, errorCount: 0, deletionMark: false, version: 3, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
++    webhookTokenIssuedAt: "2026-02-01T00:00:00Z" })
++  const form = mapRuleFromResponse(response)
++  expect(form).toMatchObject({ triggerType: "incoming_webhook", eventType: "incoming_webhook", targetEntities: [], conditionCel: state.conditionCel, actionTemplate: state.actionTemplate, version: 3 })
++  expect(form).not.toHaveProperty("webhookTokenIssuedAt")
++  expect(mapRuleToCreate(form)).toEqual(request)
++  expect(mapRuleToCreate(form)).not.toHaveProperty("webhookTokenIssuedAt")
++})
++
++
++test("trigger changes preserve custom expressions and reset incompatible settings", () => {
++  const initial = { ...INITIAL_RULE_STATE, reactionType: "generate_report" as const, reportDatasetKey: "journal", subscribers: [
++    { subscriberType: "doc_field" as const, docFieldPath: "createdBy", deliveryMethod: "push" },
++    { subscriberType: "channel" as const, channelId: ids.address, deliveryMethod: "push" },
++  ] }
++  const webhook = { ...initial, ...mapTriggerChange(initial, "incoming_webhook") }
++  expect(webhook).toMatchObject({ triggerType: "incoming_webhook", eventType: "incoming_webhook", conditionCel: "", actionTemplate: "{{ json .doc }}", reactionType: "notify", reportDatasetKey: "" })
++  expect(webhook.subscribers).toEqual([initial.subscribers[1]])
++  expect(mapTriggerChange(webhook, "entity_event")).toMatchObject({ conditionCel: INITIAL_RULE_STATE.conditionCel, actionTemplate: INITIAL_RULE_STATE.actionTemplate, eventType: "posted" })
++  const custom = { ...INITIAL_RULE_STATE, conditionCel: "doc.status == 'firing'", actionTemplate: "{{ .doc.status }}" }
++  const customWebhook = { ...custom, ...mapTriggerChange(custom, "incoming_webhook") }
++  expect(customWebhook.conditionCel).toBe(custom.conditionCel)
++  expect(customWebhook.actionTemplate).toBe(custom.actionTemplate)
++  expect({ ...customWebhook, ...mapTriggerChange(customWebhook, "business_event") }).toMatchObject({ eventType: "", conditionCel: custom.conditionCel, actionTemplate: custom.actionTemplate })
++})
++
++
++test("webhook addresses use the API origin and the current tenant", () => {
++  const origin = "https://erp.example.com"
++  const suffix = `/hooks/automations/${ids.merchant}/${ids.wallet}`
++  expect(webhookAddress("/api/v1/", origin, ids.merchant, ids.wallet)).toBe(`${origin}/api/v1${suffix}`)
++  expect(webhookAddress("https://api.example.com/prefix/api/v1/", origin, ids.merchant, ids.wallet)).toBe(`https://api.example.com/prefix/api/v1${suffix}`)
++  expect(webhookAddress("/api/v1", origin, "", ids.wallet)).toBeNull()
++  expect(webhookAddress("/api/v1", origin, ids.merchant)).toBeNull()
++})
+diff --git a/frontend/types/automation.ts b/frontend/types/automation.ts
+index 959b6ebf..0abe95aa 100644
+--- a/frontend/types/automation.ts
++++ b/frontend/types/automation.ts
+@@ -132,6 +132,7 @@ export interface AutomationRule {
+   executionCount: number
+   errorCount: number
+   lastExecutedAt: string | null
++  webhookTokenIssuedAt: string | null
+   subscribers: AutomationSubscriber[]
+   reportConfig: ReportActionConfig | null
+   deletionMark: boolean
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index ecd08e8a..8a5ce549 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -154,6 +154,7 @@ export type AutomationRuleResponse = {
+   "isActive": boolean
+   "executionCount": number
+   "errorCount": number
++  "webhookTokenIssuedAt"?: string
+   "lastExecutedAt"?: string
+   "deletionMark": boolean
+   "version": number
+@@ -166,6 +167,11 @@ export type AutomationToggleResponse = {
+   "isActive": boolean
+ }
+ 
++export type AutomationWebhookTokenResponse = {
++  "token": string
++  "issuedAt": string
++}
++
+ export type AutomationsReportActionConfig = {
+   "executorUserId": string
+   "datasetKey": string
+diff --git a/internal/application/automation/engine.go b/internal/application/automation/engine.go
+index 82b2774e..1c22ae2b 100644
+--- a/internal/application/automation/engine.go
++++ b/internal/application/automation/engine.go
+@@ -15,6 +15,7 @@ import (
+ 
+ 	"github.com/google/cel-go/cel"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+@@ -372,6 +373,31 @@ func (e *Engine) Evaluate(ctx context.Context, eventType string, payload map[str
+ 		return nil, fmt.Errorf("fetch rules: %w", err)
+ 	}
+ 
++	return e.evaluateRules(ctx, eventType, payload, rules)
++}
++
++// HandleWebhook evaluates only the addressed rule, using its current state.
++func (e *Engine) HandleWebhook(ctx context.Context, ruleID id.ID, payload map[string]any) error {
++	rule, err := e.ruleRepo.GetByID(ctx, ruleID)
++	if apperror.IsNotFound(err) {
++		return nil
++	}
++	if err != nil {
++		return err
++	}
++	if !rule.IsActive || rule.DeletionMark || rule.TriggerType != automations.TriggerWebhook {
++		return nil
++	}
++	tasks, err := e.evaluateRules(ctx, string(automations.TriggerWebhook), payload, []automations.Rule{*rule})
++	if err != nil || len(tasks) == 0 {
++		return err
++	}
++	return e.Deliver(ctx, tasks)
++}
++
++func (e *Engine) evaluateRules(ctx context.Context, eventType string, payload map[string]any, rules []automations.Rule) ([]DeliveryTask, error) {
++	entityType, _ := payload["entityType"].(string)
++
+ 	for _, rule := range rules {
+ 		if err := rule.ReactionType.Validate(); err != nil {
+ 			return nil, err
+@@ -685,6 +711,9 @@ func (e *Engine) deliverInternal(ctx context.Context, task DeliveryTask) error {
+ 			}
+ 		}
+ 	case automations.SubDocField:
++		if task.Rule.TriggerType == automations.TriggerWebhook {
++			return fmt.Errorf("incoming webhook cannot use document field subscribers")
++		}
+ 		// doc_field subscriber: target_users should be in the rendered payload JSON.
+ 		// Fall through to raw delivery.
+ 		return adapter.Deliver(ctx, nil, nil, nil, Message{Text: task.Message.Text}, nil)
+@@ -699,7 +728,7 @@ func (e *Engine) deliverInternal(ctx context.Context, task DeliveryTask) error {
+ 
+ 	// Try to parse rendered payload as JSON (user may have provided structured payload)
+ 	var existingPayload map[string]any
+-	if err := json.Unmarshal([]byte(task.Message.Text), &existingPayload); err == nil {
++	if task.Rule.TriggerType != automations.TriggerWebhook && json.Unmarshal([]byte(task.Message.Text), &existingPayload) == nil && existingPayload != nil {
+ 		// Structured JSON — inject target_users if missing
+ 		if _, hasTargets := existingPayload["target_users"]; !hasTargets {
+ 			existingPayload["target_users"] = targetUsers
+diff --git a/internal/application/automation/payload.go b/internal/application/automation/payload.go
+index cf889c39..47d480ab 100644
+--- a/internal/application/automation/payload.go
++++ b/internal/application/automation/payload.go
+@@ -2,7 +2,8 @@ package automation
+ 
+ import (
+ 	"math"
+-	"math/big"
++	"strconv"
++	"strings"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+ )
+@@ -37,17 +38,14 @@ func sanitizeValue(v any) any {
+ 		if i, err := val.Int64(); err == nil {
+ 			return i
+ 		}
+-		if exact, ok := new(big.Rat).SetString(val.String()); ok && exact.IsInt() {
+-			if exact.Num().IsInt64() {
+-				return exact.Num().Int64()
+-			}
+-			return val
+-		}
+ 		f, err := val.Float64()
+ 		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+ 			return val
+ 		}
+-		return f
++		if f != math.Trunc(f) {
++			return f
++		}
++		return sanitizeIntegralNumber(val, f)
+ 
+ 	case map[string]any:
+ 		return SanitizePayloadNumbers(val)
+@@ -62,3 +60,47 @@ func sanitizeValue(v any) any {
+ 		return v
+ 	}
+ }
++
++// A rounded float can be integral even when the exact decimal is fractional.
++// Determine integrality from its digits and decimal exponent without expanding
++// the exponent or allocating a big.Rat. Only construct a bounded int64 literal.
++func sanitizeIntegralNumber(value json.Number, f float64) any {
++	literal := value.String()
++	mantissa := literal
++	exponent := 0
++	if i := strings.IndexAny(literal, "eE"); i >= 0 {
++		mantissa = literal[:i]
++		parsed, err := strconv.Atoi(literal[i+1:])
++		if err != nil {
++			return f
++		}
++		exponent = parsed
++	}
++	negative := strings.HasPrefix(mantissa, "-")
++	mantissa = strings.TrimPrefix(mantissa, "-")
++	whole, fraction, _ := strings.Cut(mantissa, ".")
++	digits := strings.TrimLeft(whole+fraction, "0")
++	if digits == "" {
++		return int64(0)
++	}
++	if f == 0 {
++		return f
++	}
++	significant := strings.TrimRight(digits, "0")
++	// Use bounded comparisons before subtracting to avoid exponent overflow.
++	fractionalPlaces := len(fraction) - (len(digits) - len(significant))
++	if exponent < fractionalPlaces {
++		return f
++	}
++	if len(significant) > 19 || exponent > fractionalPlaces+19-len(significant) {
++		return value
++	}
++	integer := significant + strings.Repeat("0", exponent-fractionalPlaces)
++	if negative {
++		integer = "-" + integer
++	}
++	if exact, err := strconv.ParseInt(integer, 10, 64); err == nil {
++		return exact
++	}
++	return value
++}
+diff --git a/internal/application/automation/payload_test.go b/internal/application/automation/payload_test.go
+index b12df7e1..a4b0ef25 100644
+--- a/internal/application/automation/payload_test.go
++++ b/internal/application/automation/payload_test.go
+@@ -37,3 +37,34 @@ func TestSanitizePayloadNumbersConvertsOnlyExactInt64Values(t *testing.T) {
+ 	require.Equal(t, float64(1<<63), got["roundedFloat"])
+ 	require.Equal(t, []any{int64(math.MinInt64), 2.5}, got["nested"])
+ }
++
++func TestSanitizePayloadNumbers(t *testing.T) {
++	for _, tt := range []struct {
++		give string
++		want any
++	}{
++		{"1e130000", json.Number("1e130000")},
++		{"1e-16383", float64(0)},
++		{"1e3", int64(1000)},
++		{"10.0", int64(10)},
++		{"9223372036854775807", int64(math.MaxInt64)},
++		{"9223372036854775808", json.Number("9223372036854775808")},
++		{"0.5", float64(0.5)},
++		{"0e10", int64(0)},
++		{"9223372036854775807.0", int64(math.MaxInt64)},
++		{"-9223372036854775808.0", int64(math.MinInt64)},
++		{"9223372036854775808.5", float64(1 << 63)},
++		{"100000000000000000000000000000000000000000000000000000000000e-55", int64(10000)},
++		{"1.000000000000000001", float64(1)},
++	} {
++		t.Run(tt.give, func(t *testing.T) { require.Equal(t, tt.want, sanitizeValue(json.Number(tt.give))) })
++	}
++	for _, literal := range []json.Number{"1e130000", "1e-16383"} {
++		result := testing.Benchmark(func(b *testing.B) {
++			for b.Loop() {
++				_ = sanitizeValue(literal)
++			}
++		})
++		require.Less(t, result.AllocedBytesPerOp(), int64(1024), string(literal))
++	}
++}
+diff --git a/internal/application/automation/webhook.go b/internal/application/automation/webhook.go
+new file mode 100644
+index 00000000..65adc12e
+--- /dev/null
++++ b/internal/application/automation/webhook.go
+@@ -0,0 +1,96 @@
++package automation
++
++import (
++	"context"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
++	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
++	"github.com/alex-bogatiuk/metapus/pkg/logger"
++)
++
++type WebhookService struct {
++	rules     automations.WebhookRuleRepository
++	publisher domain.OutboxPublisher
++	events    eventlog.Writer
++}
++
++func NewWebhookService(rules automations.WebhookRuleRepository, publisher domain.OutboxPublisher, events eventlog.Writer) *WebhookService {
++	return &WebhookService{rules: rules, publisher: publisher, events: events}
++}
++
++func (s *WebhookService) IssueToken(ctx context.Context, ruleID id.ID) (automations.WebhookToken, error) {
++	token, hash := automations.GenerateWebhookToken()
++	var result automations.WebhookToken
++	err := (tenant.ContextTxManager{}).RunInTransaction(ctx, func(ctx context.Context) error {
++		issuedAt, err := s.rules.SetWebhookToken(ctx, ruleID, hash)
++		if err != nil {
++			return err
++		}
++		result = automations.WebhookToken{Token: token, IssuedAt: issuedAt}
++		return s.events.Write(ctx, eventlog.Event{
++			Category: eventlog.CategorySecurity, Severity: eventlog.SeverityWarning,
++			EventType: "automation.webhook_token.issued", EntityType: "automation_rule", EntityID: &ruleID,
++			Message: "Automation webhook token issued",
++		})
++	})
++	if err != nil {
++		return automations.WebhookToken{}, err
++	}
++	return result, nil
++}
++
++func (s *WebhookService) Authenticate(ctx context.Context, ruleID id.ID, token string) (bool, error) {
++	credential, err := s.rules.WebhookCredential(ctx, ruleID)
++	matched := automations.VerifyWebhookToken(token, credential.Hash)
++	if err != nil && !apperror.IsNotFound(err) {
++		return false, err
++	}
++	var reason string
++	switch {
++	case err != nil:
++		reason = "rule not found"
++	case credential.TriggerType != automations.TriggerWebhook:
++		reason = "wrong trigger"
++	case len(credential.Hash) == 0:
++		reason = "token not issued"
++	case !matched:
++		reason = "invalid token"
++	default:
++		return credential.IsActive, nil
++	}
++	logger.Warn(ctx, "incoming webhook authentication failed", "reason", reason, "rule_id", ruleID)
++	return false, apperror.NewUnauthorized("invalid webhook credentials")
++}
++
++func (s *WebhookService) Accept(ctx context.Context, ruleID id.ID, body []byte) error {
++	// Decode the complete envelope using the same profile as the worker, including
++	// the additional nesting level around the supplied object.
++	payload := struct {
++		Action     string          `json:"action"`
++		EntityType string          `json:"entityType"`
++		EntityID   id.ID           `json:"entityId"`
++		Doc        json.RawMessage `json:"doc"`
++	}{string(automations.TriggerWebhook), automations.WebhookAggregate, ruleID, body}
++	encoded, err := json.Marshal(payload)
++	if err != nil {
++		return apperror.NewValidation("webhook body must be a JSON object")
++	}
++	var decoded map[string]any
++	if err := json.UnmarshalPreserveNumbers(encoded, &decoded); err != nil {
++		return apperror.NewValidation("webhook body must be a JSON object")
++	}
++	if _, ok := decoded["doc"].(map[string]any); !ok {
++		return apperror.NewValidation("webhook body must be a JSON object")
++	}
++	return (tenant.ContextTxManager{}).RunInTransaction(ctx, func(ctx context.Context) error {
++		return s.publisher.Publish(ctx, domain.DomainEvent{
++			AggregateType: automations.WebhookAggregate, AggregateID: ruleID,
++			EventType: string(automations.TriggerWebhook), Payload: json.RawMessage(encoded),
++		})
++	})
++}
+diff --git a/internal/application/automation/webhook_test.go b/internal/application/automation/webhook_test.go
+new file mode 100644
+index 00000000..c665760f
+--- /dev/null
++++ b/internal/application/automation/webhook_test.go
+@@ -0,0 +1,201 @@
++package automation
++
++import (
++	"context"
++	"errors"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
++)
++
++type webhookRules struct {
++	automations.RuleRepository
++	rules  map[id.ID]*automations.Rule
++	getErr error
++	reads  []id.ID
++	stats  []id.ID
++}
++
++func (r *webhookRules) GetByID(_ context.Context, ruleID id.ID) (*automations.Rule, error) {
++	r.reads = append(r.reads, ruleID)
++	if r.getErr != nil {
++		return nil, r.getErr
++	}
++	if rule := r.rules[ruleID]; rule != nil {
++		return rule, nil
++	}
++	return nil, apperror.NewNotFound("rule", ruleID)
++}
++
++func (r *webhookRules) IncrementStats(_ context.Context, ruleID id.ID, _ bool) error {
++	r.stats = append(r.stats, ruleID)
++	return nil
++}
++
++type webhookHistory struct {
++	automations.HistoryRepository
++	mu      sync.Mutex
++	entries []automations.HistoryEntry
++}
++
++func (h *webhookHistory) Create(_ context.Context, entry *automations.HistoryEntry) error {
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	h.entries = append(h.entries, *entry)
++	return nil
++}
++
++type webhookAdapter struct {
++	mu       sync.Mutex
++	messages []string
++	err      error
++}
++
++func (a *webhookAdapter) Deliver(_ context.Context, _, _ map[string]any, _ []byte, message Message, _ []Attachment) error {
++	a.mu.Lock()
++	defer a.mu.Unlock()
++	a.messages = append(a.messages, message.Text)
++	return a.err
++}
++
++type webhookRoleResolver struct {
++	role  string
++	users []id.ID
++}
++
++func (r webhookRoleResolver) ResolveUserIDsByRole(_ context.Context, role string) ([]id.ID, error) {
++	if role != r.role {
++		return nil, errors.New("unexpected role")
++	}
++	return r.users, nil
++}
++
++func TestHandleWebhook(t *testing.T) {
++	key, other, user := id.New(), id.New(), id.New()
++	condition := `doc.alert == "firing" && action == "incoming_webhook" && entityType == "automation_webhook"`
++	base := automations.Rule{ID: key, Name: "Webhook", TriggerType: automations.TriggerWebhook, IsActive: true, ReactionType: automations.ReactionNotify,
++		ConditionCEL: &condition, ActionTemplate: "{{ .action }} {{ .entityType }} {{ .doc.alert }}", Subscribers: []automations.Subscriber{{SubscriberType: automations.SubUser, UserID: &user}}}
++	payload := map[string]any{"action": "incoming_webhook", "entityType": "automation_webhook", "entityId": key.String(), "doc": map[string]any{"alert": "firing"}}
++	now := time.Now()
++	falseCondition := "false"
++	failure := errors.New("temporary failure")
++	for _, tt := range []struct {
++		name                 string
++		change               func(*automations.Rule)
++		missing              bool
++		readErr, deliveryErr error
++		wantStatus           automations.HistoryStatus
++		wantDelivery         bool
++	}{
++		{name: "delivers", wantDelivery: true, wantStatus: automations.HistorySuccess},
++		{name: "cooldown", change: func(r *automations.Rule) { r.CooldownSecs = 60; r.LastExecutedAt = &now }, wantStatus: automations.HistorySkipped},
++		{name: "condition false", change: func(r *automations.Rule) { r.ConditionCEL = &falseCondition }, wantStatus: automations.HistoryConditionFalse},
++		{name: "missing", missing: true},
++		{name: "disabled", change: func(r *automations.Rule) { r.IsActive = false }},
++		{name: "changed trigger", change: func(r *automations.Rule) { r.TriggerType = automations.TriggerEntityEvent }},
++		{name: "read failure", readErr: failure},
++		{name: "delivery failure", deliveryErr: failure, wantDelivery: true, wantStatus: automations.HistoryError},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			rule := base
++			if tt.change != nil {
++				tt.change(&rule)
++			}
++			otherRule := base
++			otherRule.ID = other
++			rules := &webhookRules{rules: map[id.ID]*automations.Rule{key: &rule, other: &otherRule}, getErr: tt.readErr}
++			if tt.missing {
++				delete(rules.rules, key)
++			}
++			history := &webhookHistory{}
++			adapter := &webhookAdapter{err: tt.deliveryErr}
++			engine, err := NewEngine(rules, history, nil, nil, nil, map[string]Adapter{"internal_notification": adapter}, nil)
++			require.NoError(t, err)
++			err = engine.HandleWebhook(t.Context(), key, payload)
++			if tt.readErr != nil {
++				require.ErrorIs(t, err, tt.readErr)
++			} else if tt.deliveryErr != nil {
++				require.ErrorIs(t, err, tt.deliveryErr)
++			} else {
++				require.NoError(t, err)
++			}
++			require.Equal(t, []id.ID{key}, rules.reads)
++			if tt.wantDelivery {
++				require.Len(t, adapter.messages, 1)
++				var message map[string]any
++				require.NoError(t, json.Unmarshal([]byte(adapter.messages[0]), &message))
++				require.Equal(t, "incoming_webhook automation_webhook firing", message["message"])
++				require.Equal(t, []id.ID{key}, rules.stats)
++			} else {
++				require.Empty(t, adapter.messages)
++				require.Empty(t, rules.stats)
++			}
++			if tt.wantStatus != "" {
++				require.Len(t, history.entries, 1)
++				require.Equal(t, tt.wantStatus, history.entries[0].Status)
++				require.Equal(t, key, history.entries[0].RuleID)
++			} else {
++				require.Empty(t, history.entries)
++			}
++		})
++	}
++}
++
++func TestWebhookNotificationIsNotControlled(t *testing.T) {
++	user, roleUser, attacker := id.New(), id.New(), id.New()
++	role := "ops"
++	rule := &automations.Rule{ID: id.New(), Name: "Rule name", TriggerType: automations.TriggerWebhook, IsActive: true, ReactionType: automations.ReactionNotify, ActionTemplate: "{{ json .doc }}",
++		Subscribers: []automations.Subscriber{{SubscriberType: automations.SubUser, UserID: &user}, {SubscriberType: automations.SubRole, RoleName: &role}}}
++	rules := &webhookRules{rules: map[id.ID]*automations.Rule{rule.ID: rule}}
++	adapter := &webhookAdapter{}
++	history := &webhookHistory{}
++	engine, err := NewEngine(rules, history, nil, nil, nil, map[string]Adapter{"internal_notification": adapter}, webhookRoleResolver{role: role, users: []id.ID{roleUser}})
++	require.NoError(t, err)
++	for _, doc := range []map[string]any{
++		{"target_users": []string{attacker.String()}, "title": "evil", "link": "evil", "message": "evil"},
++		{"alert": "x"},
++	} {
++		adapter.messages = nil
++		history.entries = nil
++		payload := map[string]any{"doc": doc, "action": "incoming_webhook", "entityType": "automation_webhook"}
++		want, err := engine.RenderTemplate(rule.ActionTemplate, payload)
++		require.NoError(t, err)
++		require.NoError(t, engine.HandleWebhook(t.Context(), rule.ID, payload))
++		require.Len(t, adapter.messages, 2)
++		require.Len(t, history.entries, 2)
++		var targets []string
++		for _, text := range adapter.messages {
++			var message struct {
++				TargetUsers []string `json:"target_users"`
++			}
++			var raw map[string]any
++			require.NoError(t, json.Unmarshal([]byte(text), &raw))
++			require.NoError(t, json.Unmarshal([]byte(text), &message))
++			targets = append(targets, message.TargetUsers...)
++			require.Equal(t, rule.Name, raw["title"])
++			messageText, ok := raw["message"].(string)
++			require.True(t, ok)
++			require.JSONEq(t, want, messageText)
++			for _, entry := range history.entries {
++				require.NotNil(t, entry.RenderedPayload)
++				require.Equal(t, *entry.RenderedPayload, messageText)
++			}
++			require.NotContains(t, raw, "link")
++		}
++		require.ElementsMatch(t, []string{user.String(), roleUser.String()}, targets)
++	}
++	// Document-rule templates retain their structured notification semantics.
++	rule.TriggerType = automations.TriggerEntityEvent
++	adapter.messages = nil
++	structured := `{"target_users":["` + attacker.String() + `"],"title":"title","message":"body","link":"/doc"}`
++	require.NoError(t, engine.deliverInternal(t.Context(), DeliveryTask{Rule: rule, Subscriber: rule.Subscribers[0], Message: Message{Text: structured}}))
++	require.Len(t, adapter.messages, 1)
++	require.JSONEq(t, structured, adapter.messages[0])
++}
+diff --git a/internal/bootstrap/worker/webhook_test.go b/internal/bootstrap/worker/webhook_test.go
+new file mode 100644
+index 00000000..e5c278f5
+--- /dev/null
++++ b/internal/bootstrap/worker/webhook_test.go
+@@ -0,0 +1,47 @@
++package worker
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/automation"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/pkg/logger"
++)
++
++type webhookRoutingRules struct {
++	automations.RuleRepository
++	requested []id.ID
++}
++
++func (r *webhookRoutingRules) GetByID(_ context.Context, ruleID id.ID) (*automations.Rule, error) {
++	r.requested = append(r.requested, ruleID)
++	return &automations.Rule{ID: ruleID, TriggerType: automations.TriggerWebhook, IsActive: false}, nil
++}
++
++func TestWebhookOutboxRouting(t *testing.T) {
++	rules := &webhookRoutingRules{}
++	engine, err := automation.NewEngine(rules, nil, nil, nil, nil, nil, nil)
++	require.NoError(t, err)
++	handler := newOutboxHandler(engine, logger.Default(), nil)
++	key := id.New()
++	require.NoError(t, handler.Handle(t.Context(), &postgres.OutboxMessage{
++		AggregateType: automations.WebhookAggregate, AggregateID: key, EventType: "incoming_webhook", Payload: []byte(`{"action":"incoming_webhook","entityType":"automation_webhook","doc":{}}`),
++	}))
++	require.Equal(t, []id.ID{key}, rules.requested)
++	type filter struct {
++		job              string
++		include, exclude []string
++	}
++	var relays []filter
++	launchAutomationRelays(func(job string, include, exclude []string) { relays = append(relays, filter{job, include, exclude}) }, []string{"configuration_aggregate"})
++	require.Equal(t, []filter{
++		{"outbox.automation_webhook", []string{automations.WebhookAggregate}, nil},
++		{"outbox.automation", nil, []string{"configuration_aggregate", automations.WebhookAggregate}},
++		{"outbox.automation", nil, []string{"configuration_aggregate", automations.WebhookAggregate}},
++	}, relays)
++}
+diff --git a/internal/bootstrap/worker/worker.go b/internal/bootstrap/worker/worker.go
+index 51106c78..4993f0bc 100644
+--- a/internal/bootstrap/worker/worker.go
++++ b/internal/bootstrap/worker/worker.go
+@@ -12,6 +12,7 @@ import (
+ 	"fmt"
+ 	"os"
+ 	"os/signal"
++	"slices"
+ 	"strings"
+ 	"sync"
+ 	"syscall"
+@@ -30,6 +31,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/workerjob"
++	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/automation/adapters"
+ 	automationdelivery "github.com/alex-bogatiuk/metapus/internal/infrastructure/automation/delivery"
+@@ -433,9 +435,7 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
+ 	}
+ 	recoveryRelay := postgres.NewOutboxRelay(mp.Pool(), 1, handler)
+ 	if w.Jobs.platform() {
+-		for range 2 {
+-			launchRelay("outbox.automation", nil, routed)
+-		}
++		launchAutomationRelays(launchRelay, routed)
+ 		w.recoverOutbox(ctx, &subsWg, recorder, recoveryRelay)
+ 	}
+ 	w.setReady(ctx, t.ID, "tenant", true)
+@@ -599,6 +599,10 @@ func (h *outboxHandler) Handle(ctx context.Context, msg *postgres.OutboxMessage)
+ 	// Convert whole JSON numbers to int64 so templates and CEL do not see 1e+07.
+ 	automation.SanitizePayloadNumbers(payload)
+ 
++	if msg.AggregateType == automations.WebhookAggregate {
++		return h.engine.HandleWebhook(ctx, msg.AggregateID, payload)
++	}
++
+ 	if msg.AggregateType == "automation_history" && msg.EventType == "replay" {
+ 		historyIDStr, _ := payload["history_id"].(string)
+ 		historyID, err := id.Parse(historyIDStr)
+@@ -753,3 +757,12 @@ func parseInternalHosts(raw string) (map[string]struct{}, error) {
+ 	}
+ 	return hosts, nil
+ }
++
++func launchAutomationRelays(launch func(string, []string, []string), routed []string) {
++	// Dedicated queue so inbound traffic cannot consume document event slots.
++	launch("outbox.automation_webhook", []string{automations.WebhookAggregate}, nil)
++	excluded := append(slices.Clone(routed), automations.WebhookAggregate)
++	for range 2 {
++		launch("outbox.automation", nil, excluded)
++	}
++}
+diff --git a/internal/configuration/none/service_routes_test.go b/internal/configuration/none/service_routes_test.go
+index a8857eaf..7715aa01 100644
+--- a/internal/configuration/none/service_routes_test.go
++++ b/internal/configuration/none/service_routes_test.go
+@@ -24,7 +24,7 @@ func TestPlatformServiceRoutesHaveWireContracts(t *testing.T) {
+ 	system := router.Group("/system")
+ 	handlers.NewAutomationAccountHandler(nil, nil, nil, nil).RegisterRoutes(system)
+ 	handlers.NewAutomationChannelHandler(nil, nil, nil).RegisterRoutes(system)
+-	handlers.NewAutomationRuleHandler(nil, nil).RegisterRoutes(system)
++	handlers.NewAutomationRuleHandler(nil, nil, nil).RegisterRoutes(system)
+ 	handlers.NewAutomationHistoryHandler(nil, nil).RegisterRoutes(system)
+ 	handlers.NewAutomationMetaHandler(nil, nil).RegisterRoutes(system)
+ 	new(handlers.AuthHandler).RegisterRoutes(router.Group("/auth"), router.Group("/auth"), nil)
+diff --git a/internal/domain/automations/repository.go b/internal/domain/automations/repository.go
+index 7578bd13..e1e769d7 100644
+--- a/internal/domain/automations/repository.go
++++ b/internal/domain/automations/repository.go
+@@ -2,6 +2,7 @@ package automations
+ 
+ import (
+ 	"context"
++	"time"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+ )
+@@ -70,3 +71,11 @@ type CredentialManager interface {
+ 	// ONLY used by the Automation Engine — never exposed via API.
+ 	ReadCredentials(ctx context.Context, accountID id.ID) ([]byte, error)
+ }
++
++// WebhookRuleRepository keeps credentials separate from the rule read model.
++type WebhookRuleRepository interface {
++	WebhookCredential(ctx context.Context, ruleID id.ID) (WebhookCredential, error)
++	// SetWebhookToken locks the rule, checks its trigger and stores the credential.
++	// The caller must own a transaction.
++	SetWebhookToken(ctx context.Context, ruleID id.ID, hash [32]byte) (time.Time, error)
++}
+diff --git a/internal/domain/automations/rule.go b/internal/domain/automations/rule.go
+index 040c799c..d661d03b 100644
+--- a/internal/domain/automations/rule.go
++++ b/internal/domain/automations/rule.go
+@@ -32,30 +32,31 @@ const (
+ 
+ // Rule defines an automation rule: event → condition → reaction.
+ type Rule struct {
+-	ID             id.ID               `json:"id"`
+-	Name           string              `json:"name"`
+-	Description    *string             `json:"description,omitempty"`
+-	TriggerType    TriggerType         `json:"triggerType"`
+-	EventType      string              `json:"eventType"`
+-	TargetEntities []string            `json:"targetEntities"`
+-	ConditionCEL   *string             `json:"conditionCel,omitempty"`
+-	ReactionType   ReactionType        `json:"reactionType"`
+-	NotifSeverity  string              `json:"notifSeverity,omitempty"`
+-	MessageFormat  string              `json:"messageFormat"`
+-	ActionTemplate string              `json:"actionTemplate"`
+-	ReportConfig   *ReportActionConfig `json:"reportConfig,omitempty"`
+-	Priority       int                 `json:"priority"`
+-	MaxRetries     int                 `json:"maxRetries"`
+-	CooldownSecs   int                 `json:"cooldownSeconds"`
+-	OrganizationID *id.ID              `json:"organizationId,omitempty"`
+-	IsActive       bool                `json:"isActive"`
+-	ExecutionCount int                 `json:"executionCount"`
+-	ErrorCount     int                 `json:"errorCount"`
+-	LastExecutedAt *time.Time          `json:"lastExecutedAt,omitempty"`
+-	DeletionMark   bool                `json:"deletionMark"`
+-	Version        int                 `json:"version"`
+-	CreatedAt      time.Time           `json:"createdAt"`
+-	UpdatedAt      time.Time           `json:"updatedAt"`
++	ID                   id.ID               `json:"id"`
++	Name                 string              `json:"name"`
++	Description          *string             `json:"description,omitempty"`
++	TriggerType          TriggerType         `json:"triggerType"`
++	EventType            string              `json:"eventType"`
++	TargetEntities       []string            `json:"targetEntities"`
++	ConditionCEL         *string             `json:"conditionCel,omitempty"`
++	ReactionType         ReactionType        `json:"reactionType"`
++	NotifSeverity        string              `json:"notifSeverity,omitempty"`
++	MessageFormat        string              `json:"messageFormat"`
++	ActionTemplate       string              `json:"actionTemplate"`
++	ReportConfig         *ReportActionConfig `json:"reportConfig,omitempty"`
++	Priority             int                 `json:"priority"`
++	MaxRetries           int                 `json:"maxRetries"`
++	CooldownSecs         int                 `json:"cooldownSeconds"`
++	OrganizationID       *id.ID              `json:"organizationId,omitempty"`
++	IsActive             bool                `json:"isActive"`
++	ExecutionCount       int                 `json:"executionCount"`
++	ErrorCount           int                 `json:"errorCount"`
++	WebhookTokenIssuedAt *time.Time          `json:"webhookTokenIssuedAt,omitempty"`
++	LastExecutedAt       *time.Time          `json:"lastExecutedAt,omitempty"`
++	DeletionMark         bool                `json:"deletionMark"`
++	Version              int                 `json:"version"`
++	CreatedAt            time.Time           `json:"createdAt"`
++	UpdatedAt            time.Time           `json:"updatedAt"`
+ 
+ 	// Table part: subscribers (loaded inline with the rule)
+ 	Subscribers []Subscriber `json:"subscribers"`
+@@ -104,6 +105,9 @@ func (r *CreateRuleRequest) Validate(_ context.Context) error {
+ 	if err := r.ReactionType.Validate(); err != nil {
+ 		return err
+ 	}
++	if err := validateWebhookRule(r.TriggerType, r.ReactionType, r.Subscribers); err != nil {
++		return err
++	}
+ 
+ 	// Validate event_type is a known action for entity_event triggers
+ 	if r.TriggerType == TriggerEntityEvent {
+@@ -200,6 +204,9 @@ func (r *UpdateRuleRequest) Validate(_ context.Context) error {
+ 	if err := r.ReactionType.Validate(); err != nil {
+ 		return err
+ 	}
++	if err := validateWebhookRule(r.TriggerType, r.ReactionType, r.Subscribers); err != nil {
++		return err
++	}
+ 
+ 	// Validate event_type is a known action for entity_event triggers
+ 	if r.TriggerType == TriggerEntityEvent {
+@@ -296,6 +303,10 @@ func validateMessageSettings(format, severity *string) error {
+ }
+ 
+ func (r *CreateRuleRequest) Normalize() {
++	if r.TriggerType == TriggerWebhook {
++		r.EventType = string(TriggerWebhook)
++		r.TargetEntities = nil
++	}
+ 	if r.MessageFormat == "" {
+ 		r.MessageFormat = "text"
+ 	}
+@@ -308,6 +319,10 @@ func (r *CreateRuleRequest) Normalize() {
+ }
+ 
+ func (r *UpdateRuleRequest) Normalize() {
++	if r.TriggerType == TriggerWebhook {
++		r.EventType = string(TriggerWebhook)
++		r.TargetEntities = nil
++	}
+ 	if r.MessageFormat == "" {
+ 		r.MessageFormat = "text"
+ 	}
+@@ -315,3 +330,18 @@ func (r *UpdateRuleRequest) Normalize() {
+ 		r.NotifSeverity = "info"
+ 	}
+ }
++
++func validateWebhookRule(trigger TriggerType, reaction ReactionType, subscribers []SubscriberInput) error {
++	if trigger != TriggerWebhook {
++		return nil
++	}
++	if reaction == ReactionGenerateReport {
++		return apperror.NewValidation("incoming webhook cannot generate reports").WithDetail("field", "reactionType")
++	}
++	for _, sub := range subscribers {
++		if sub.SubscriberType == SubDocField {
++			return apperror.NewValidation("incoming webhook cannot use document field subscribers").WithDetail("field", "subscribers")
++		}
++	}
++	return nil
++}
+diff --git a/internal/domain/automations/webhook_token.go b/internal/domain/automations/webhook_token.go
+new file mode 100644
+index 00000000..5096de07
+--- /dev/null
++++ b/internal/domain/automations/webhook_token.go
+@@ -0,0 +1,37 @@
++package automations
++
++import (
++	"crypto/rand"
++	"crypto/sha256"
++	"crypto/subtle"
++	"encoding/base64"
++	"time"
++)
++
++const WebhookAggregate = "automation_webhook"
++
++type WebhookCredential struct {
++	TriggerType TriggerType
++	IsActive    bool
++	Hash        []byte
++}
++
++type WebhookToken struct {
++	Token    string    `json:"token"`
++	IssuedAt time.Time `json:"issuedAt"`
++}
++
++func GenerateWebhookToken() (string, [sha256.Size]byte) {
++	var entropy [32]byte
++	rand.Read(entropy[:])
++	token := "mwh_" + base64.RawURLEncoding.EncodeToString(entropy[:])
++	return token, sha256.Sum256([]byte(token))
++}
++
++func VerifyWebhookToken(token string, hash []byte) bool {
++	actual := sha256.Sum256([]byte(token))
++	var expected [sha256.Size]byte
++	copy(expected[:], hash)
++	matched := subtle.ConstantTimeCompare(actual[:], expected[:])
++	return matched == 1 && len(hash) == sha256.Size && token != ""
++}
+diff --git a/internal/domain/automations/webhook_token_test.go b/internal/domain/automations/webhook_token_test.go
+new file mode 100644
+index 00000000..e9ebeaa6
+--- /dev/null
++++ b/internal/domain/automations/webhook_token_test.go
+@@ -0,0 +1,64 @@
++package automations
++
++import (
++	"crypto/sha256"
++	"encoding/base64"
++	"net/http"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++)
++
++func TestWebhookRule(t *testing.T) {
++	path := "createdBy"
++	for _, tt := range []struct {
++		name     string
++		reaction ReactionType
++		subs     []SubscriberInput
++		field    string
++	}{
++		{name: "normalized", reaction: ReactionNotify},
++		{name: "report", reaction: ReactionGenerateReport, field: "reactionType"},
++		{name: "doc field", reaction: ReactionNotify, subs: []SubscriberInput{{SubscriberType: SubDocField, DocFieldPath: &path}}, field: "subscribers"},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			create := CreateRuleRequest{Name: "Webhook", TriggerType: TriggerWebhook, EventType: "posted", TargetEntities: []string{"document"}, ReactionType: tt.reaction, Subscribers: tt.subs}
++			update := UpdateRuleRequest{Name: create.Name, TriggerType: create.TriggerType, EventType: create.EventType, TargetEntities: create.TargetEntities, ReactionType: create.ReactionType, Subscribers: create.Subscribers, Version: 1}
++			create.Normalize()
++			update.Normalize()
++			require.Equal(t, "incoming_webhook", create.EventType)
++			require.Equal(t, "incoming_webhook", update.EventType)
++			require.Empty(t, create.TargetEntities)
++			require.Empty(t, update.TargetEntities)
++			for _, err := range []error{create.Validate(t.Context()), update.Validate(t.Context())} {
++				if tt.field == "" {
++					require.NoError(t, err)
++				} else {
++					var appErr *apperror.AppError
++					require.ErrorAs(t, err, &appErr)
++					require.Equal(t, http.StatusBadRequest, appErr.HTTPStatus)
++					require.Equal(t, tt.field, appErr.Details["field"])
++				}
++			}
++		})
++	}
++}
++
++func TestWebhookTokenCredential(t *testing.T) {
++	token, hash := GenerateWebhookToken()
++	require.True(t, strings.HasPrefix(token, "mwh_"))
++	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token, "mwh_"))
++	require.NoError(t, err)
++	require.Len(t, decoded, 32)
++	require.Equal(t, sha256.Sum256([]byte(token)), hash)
++	require.True(t, VerifyWebhookToken(token, hash[:]))
++	require.False(t, VerifyWebhookToken("wrong", hash[:]))
++	require.False(t, VerifyWebhookToken(token, nil))
++	require.False(t, VerifyWebhookToken(token, hash[:31]))
++	require.False(t, VerifyWebhookToken(token, append(hash[:], 0)))
++	empty := sha256.Sum256(nil)
++	require.False(t, VerifyWebhookToken("", empty[:]))
++}
+diff --git a/internal/infrastructure/http/contracts/automation.go b/internal/infrastructure/http/contracts/automation.go
+index d53c4507..5486a333 100644
+--- a/internal/infrastructure/http/contracts/automation.go
++++ b/internal/infrastructure/http/contracts/automation.go
+@@ -22,6 +22,7 @@ func automationContracts() []Contract {
+ 		Response[automations.TestRuleResponse]("TestAutomationRuleResponse"),
+ 		Response[automations.Rule]("AutomationRuleResponse"),
+ 		Response[[]automations.Rule]("AutomationRuleListResponse"),
++		Response[automations.WebhookToken]("AutomationWebhookTokenResponse"),
+ 		Response[dto.AutomationToggleResponse]("AutomationToggleResponse"),
+ 		Response[automations.HistoryEntry]("AutomationHistoryResponse"),
+ 		Response[dto.AutomationHistoryListResponse]("AutomationHistoryListResponse"),
+@@ -52,6 +53,7 @@ func automationRoutes() []RouteContract {
+ 		add("DELETE", entity.path+"/:id", "", "")
+ 	}
+ 	add("PUT", "automation-accounts/:id/credentials", "UpdateAutomationCredentialsRequest", "")
++	add("POST", "automation-rules/:id/webhook-token", "", "AutomationWebhookTokenResponse")
+ 	add("POST", "automation-rules/:id/toggle", "", "AutomationToggleResponse")
+ 	add("POST", "automation-rules/test", "TestAutomationRuleRequest", "TestAutomationRuleResponse")
+ 	add("GET", "automation-history", "", "AutomationHistoryListResponse")
+diff --git a/internal/infrastructure/http/v1/auto_hierarchy_test.go b/internal/infrastructure/http/v1/auto_hierarchy_test.go
+index b1f3e00e..b76c7dcd 100644
+--- a/internal/infrastructure/http/v1/auto_hierarchy_test.go
++++ b/internal/infrastructure/http/v1/auto_hierarchy_test.go
+@@ -170,7 +170,9 @@ type hierarchyDTOProbe[C, U, R any] struct {
+ 
+ func (hierarchyDTOProbe[C, U, R]) Build(CatalogDeps) CatalogRouteHandler { return nil }
+ func (p hierarchyDTOProbe[C, U, R]) EntityDefinition() entity.Definition {
+-	return entity.Definition{Kind: entity.CatalogKind, Key: "dto_probe", Name: "DTOProbe", Route: "dto-probes", Table: "cat_dto_probes", Hierarchy: p.meta}
++	definition := (hierarchyDTOModel{}).EntityDefinition()
++	definition.Hierarchy = p.meta
++	return definition
+ }
+ 
+ type hierarchyDTOModel struct{ entity.Catalog }
+diff --git a/internal/infrastructure/http/v1/automation_webhook_integration_test.go b/internal/infrastructure/http/v1/automation_webhook_integration_test.go
+new file mode 100644
+index 00000000..223c2781
+--- /dev/null
++++ b/internal/infrastructure/http/v1/automation_webhook_integration_test.go
+@@ -0,0 +1,431 @@
++//go:build integration
++
++package v1
++
++import (
++	"context"
++	"crypto/sha256"
++	"encoding/base64"
++	"errors"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/automation"
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
++	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
++	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
++	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
++	"github.com/alex-bogatiuk/metapus/pkg/logger"
++)
++
++type webhookTenantRegistry struct {
++	tenant.Registry
++	entries  map[string]*tenant.Tenant
++	failures map[string]error
++	lookups  int
++}
++
++func (r *webhookTenantRegistry) GetByID(_ context.Context, key string) (*tenant.Tenant, error) {
++	r.lookups++
++	if err := r.failures[key]; err != nil {
++		return nil, err
++	}
++	if value := r.entries[key]; value != nil {
++		return value, nil
++	}
++	return nil, tenant.ErrTenantNotFound
++}
++
++type webhookAdmin struct {
++	user, session id.ID
++	calls         int
++}
++
++func (a *webhookAdmin) ValidateToken(ctx context.Context, token string) (*appctx.UserContext, error) {
++	a.calls++
++	if token != "admin-session" {
++		return nil, apperror.NewUnauthorized("invalid session")
++	}
++	return &appctx.UserContext{UserID: a.user.String(), SessionID: a.session.String(), TenantID: tenant.GetTenantID(ctx), IsAdmin: true}, nil
++}
++
++type webhookStepUp struct {
++	auth.MFARepository
++	fresh bool
++}
++
++func (m *webhookStepUp) HasFreshStepUp(_ context.Context, _, _ id.ID, _, action string, _ time.Time) (bool, error) {
++	return m.fresh && action == "system.automation_rules.write", nil
++}
++
++type webhookFixture struct {
++	dbs      [2]*testsupport.SecurityTenant
++	registry *webhookTenantRegistry
++	manager  *tenantdb.Manager
++	admin    *webhookAdmin
++	stepUp   *webhookStepUp
++	cfg      RouterConfig
++}
++
++func newWebhookFixture(t *testing.T, maxPools int) *webhookFixture {
++	t.Helper()
++	dbs := testsupport.NewSecurityTenants(t)
++	registry := &webhookTenantRegistry{entries: map[string]*tenant.Tenant{}, failures: map[string]error{}}
++	for _, db := range dbs {
++		cfg := db.Pool.Config().ConnConfig
++		registry.entries[db.ID.String()] = &tenant.Tenant{ID: db.ID.String(), DBName: cfg.Database, DBHost: cfg.Host, DBPort: int(cfg.Port), Status: tenant.StatusActive}
++	}
++	cfg := tenantdb.DefaultManagerConfig()
++	cfg.DBUser = dbs[0].Pool.Config().ConnConfig.User
++	cfg.DBPassword = dbs[0].Pool.Config().ConnConfig.Password
++	cfg.MaxTotalPools = maxPools
++	cfg.HealthCheckPeriod, cfg.PoolIdleTimeout = 0, 0
++	manager := tenantdb.NewManager(cfg, registry, logger.Default())
++	t.Cleanup(manager.Close)
++	admin := &webhookAdmin{user: id.New(), session: id.New()}
++	stepUp := &webhookStepUp{fresh: true}
++	return &webhookFixture{dbs: dbs, registry: registry, manager: manager, admin: admin, stepUp: stepUp,
++		cfg: RouterConfig{Registry: NewFactoryRegistry(), Logger: logger.Default(), TenantManager: manager, JWTValidator: admin,
++			MFARepo: stepUp, AdminMFAMode: auth.MFAModeOff, AdminSecurityMode: auth.AdminSecurityOff,
++			Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil), ProfileProvider: security_profile.NewCachedProfileProvider(nil, time.Minute, 10)},
++	}
++}
++
++func seedWebhookRule(t *testing.T, db *testsupport.SecurityTenant, key id.ID, trigger automations.TriggerType, active, deleted bool, token string) {
++	t.Helper()
++	var hash []byte
++	var issued *time.Time
++	if token != "" {
++		value := sha256.Sum256([]byte(token))
++		hash = value[:]
++		now := time.Now()
++		issued = &now
++	}
++	_, err := db.Pool.Exec(t.Context(), `INSERT INTO sys_automation_rules (id, name, trigger_type, event_type, is_active, deletion_mark, webhook_token_hash, webhook_token_issued_at) VALUES ($1,'Test rule',$2,'posted',$3,$4,$5,$6)`, key, trigger, active, deleted, hash, issued)
++	require.NoError(t, err)
++}
++
++func webhookRequest(router http.Handler, tenantID, ruleID, authHeader, body, ip string) *httptest.ResponseRecorder {
++	req := httptest.NewRequest(http.MethodPost, "/api/v1/hooks/automations/"+tenantID+"/"+ruleID, strings.NewReader(body))
++	if authHeader != "" {
++		req.Header.Set("Authorization", authHeader)
++	}
++	// Supply common trace IDs to make all headers comparable.
++	req.Header.Set(middleware.HeaderRequestID, "webhook-test")
++	req.Header.Set(middleware.HeaderTraceID, "10000000-0000-4000-8000-000000000001")
++	if ip != "" {
++		req.RemoteAddr = ip + ":1234"
++	}
++	w := httptest.NewRecorder()
++	router.ServeHTTP(w, req)
++	return w
++}
++
++func requireOutboxCount(t *testing.T, db *testsupport.SecurityTenant, count int) {
++	t.Helper()
++	var got int
++	require.NoError(t, db.Pool.QueryRow(t.Context(), `SELECT count(*) FROM sys_outbox WHERE aggregate_type='automation_webhook'`).Scan(&got))
++	require.Equal(t, count, got)
++}
++
++func TestIncomingWebhook(t *testing.T) {
++	f := newWebhookFixture(t, 0)
++	a, b := f.dbs[0], f.dbs[1]
++	key, disabled, absentToken, wrongTrigger, deleted := id.New(), id.New(), id.New(), id.New(), id.New()
++	token, _ := automations.GenerateWebhookToken()
++	otherToken, _ := automations.GenerateWebhookToken()
++	seedWebhookRule(t, a, key, automations.TriggerWebhook, true, false, token)
++	seedWebhookRule(t, b, key, automations.TriggerWebhook, true, false, otherToken)
++	seedWebhookRule(t, a, disabled, automations.TriggerWebhook, false, false, token)
++	seedWebhookRule(t, a, absentToken, automations.TriggerWebhook, true, false, "")
++	seedWebhookRule(t, a, wrongTrigger, automations.TriggerEntityEvent, true, false, "")
++	seedWebhookRule(t, a, deleted, automations.TriggerWebhook, true, true, "")
++	router := NewRouter(f.cfg)
++	send := func(tenantID, ruleID, header, body string) *httptest.ResponseRecorder {
++		return webhookRequest(router, tenantID, ruleID, header, body, "")
++	}
++	t.Run("unauthorized", func(t *testing.T) {
++		inactive, brokenMeta, brokenDB := id.New().String(), id.New().String(), id.New().String()
++		f.registry.entries[inactive] = &tenant.Tenant{ID: inactive, Status: tenant.StatusSuspended}
++		f.registry.failures[brokenMeta] = errors.New("meta database down")
++		invalidDB := *f.registry.entries[a.ID.String()]
++		invalidDB.ID, invalidDB.DBName = brokenDB, "absent_"+id.Compact(id.New())
++		f.registry.entries[brokenDB] = &invalidDB
++		baseline := send("bad", key.String(), "Bearer "+token, `{}`)
++		require.Equal(t, 401, baseline.Code)
++		require.Equal(t, "Bearer", baseline.Header().Get("WWW-Authenticate"))
++		for _, tt := range []struct {
++			name, tenant, rule, header string
++			noLookup                   bool
++		}{
++			{"bad tenant uuid", "bad", key.String(), "Bearer " + token, true},
++			{"bad rule uuid", a.ID.String(), "bad", "Bearer " + token, true},
++			{"no authorization", a.ID.String(), key.String(), "", true},
++			{"wrong scheme", a.ID.String(), key.String(), "Basic " + token, true},
++			{"empty bearer", a.ID.String(), absentToken.String(), "Bearer ", true},
++			{"unknown tenant", id.New().String(), key.String(), "Bearer " + token, false},
++			{"inactive tenant", inactive, key.String(), "Bearer " + token, false},
++			{"unknown rule", a.ID.String(), id.New().String(), "Bearer " + token, false},
++			{"deleted rule", a.ID.String(), deleted.String(), "Bearer " + token, false},
++			{"other trigger", a.ID.String(), wrongTrigger.String(), "Bearer " + token, false},
++			{"no token issued", a.ID.String(), absentToken.String(), "Bearer " + token, false},
++			{"wrong token", a.ID.String(), key.String(), "Bearer wrong", false},
++			{"wrong token disabled", a.ID.String(), disabled.String(), "Bearer wrong", false},
++			{"other tenant same rule", b.ID.String(), key.String(), "Bearer " + token, false},
++		} {
++			t.Run(tt.name, func(t *testing.T) {
++				before := f.registry.lookups
++				w := send(tt.tenant, tt.rule, tt.header, `{}`)
++				require.Equal(t, baseline.Code, w.Code)
++				require.Equal(t, baseline.Body.String(), w.Body.String())
++				headers, expected := w.Header().Clone(), baseline.Header().Clone()
++				headers.Del(middleware.HeaderRequestID)
++				expected.Del(middleware.HeaderRequestID)
++				require.Equal(t, expected, headers)
++				if tt.noLookup {
++					require.Equal(t, before, f.registry.lookups)
++				}
++			})
++		}
++		// A tenant suspended after its pool was opened is also unauthorized.
++		activeEntry := f.registry.entries[a.ID.String()]
++		suspended := *activeEntry
++		suspended.Status = tenant.StatusSuspended
++		f.registry.entries[a.ID.String()] = &suspended
++		w := send(a.ID.String(), key.String(), "Bearer "+token, `{}`)
++		require.Equal(t, baseline.Code, w.Code)
++		require.Equal(t, baseline.Body.String(), w.Body.String())
++		require.Equal(t, baseline.Header(), w.Header())
++		f.registry.entries[a.ID.String()] = activeEntry
++		f.registry.failures[a.ID.String()] = errors.New("meta database down with cached pool")
++		require.Equal(t, 500, send(a.ID.String(), key.String(), "Bearer "+token, `{}`).Code)
++		delete(f.registry.failures, a.ID.String())
++		require.Equal(t, 500, send(brokenMeta, key.String(), "Bearer "+token, `{}`).Code)
++		require.Equal(t, 500, send(brokenDB, key.String(), "Bearer "+token, `{}`).Code)
++		// Use a separate one-slot tenant manager to prove capacity is retryable.
++		cfg := tenantdb.DefaultManagerConfig()
++		cfg.DBUser = a.Pool.Config().ConnConfig.User
++		cfg.DBPassword = a.Pool.Config().ConnConfig.Password
++		cfg.MaxTotalPools = 1
++		manager := tenantdb.NewManager(cfg, f.registry, logger.Default())
++		defer manager.Close()
++		_, release, err := manager.Acquire(t.Context(), a.ID.String())
++		require.NoError(t, err)
++		release()
++		limited := f.cfg
++		limited.Registry = NewFactoryRegistry()
++		limited.PostingEngine = posting.NewEngine(nil)
++		limited.TenantManager = manager
++		require.Equal(t, 503, webhookRequest(NewRouter(limited), b.ID.String(), key.String(), "Bearer "+token, `{}`, "").Code)
++		requireOutboxCount(t, a, 0)
++		requireOutboxCount(t, b, 0)
++		require.Zero(t, f.admin.calls)
++	})
++	t.Run("rejects", func(t *testing.T) {
++		require.Equal(t, 409, send(a.ID.String(), disabled.String(), "Bearer "+token, `{}`).Code)
++		for _, body := range []string{`[]`, `null`, ``, `{} {}`, `{"a":"\u0000"}`, `{"a":1e400000}`, `{"a":"\ud800"}`, `{"a":1,"a":2}`, "{\"a\":\"\xff\"}", strings.Repeat(`{"a":`, 10001) + `{}` + strings.Repeat(`}`, 10001)} {
++			w := send(a.ID.String(), key.String(), "Bearer "+token, body)
++			require.Equal(t, 400, w.Code, "body prefix %q: %s", body[:min(40, len(body))], w.Body.String())
++		}
++		require.Equal(t, 413, send(a.ID.String(), key.String(), "Bearer "+token, strings.Repeat(" ", 256*1024-1)+`{}`).Code)
++		requireOutboxCount(t, a, 0)
++		_, err := a.Pool.Exec(t.Context(), `UPDATE sys_automation_rules SET is_active=true WHERE id=$1`, disabled)
++		require.NoError(t, err)
++		require.Equal(t, 202, send(a.ID.String(), disabled.String(), "Bearer "+token, `{}`).Code)
++		requireOutboxCount(t, a, 1)
++	})
++	t.Run("accepts", func(t *testing.T) {
++		body := `{"status":"firing","numbers":[9223372036854775807,0.5],"nested":{"ok":true}}`
++		w := send(a.ID.String(), key.String(), "bEaReR "+token, strings.Repeat(" ", 256*1024-len(body))+body)
++		require.Equal(t, 202, w.Code, w.Body.String())
++		require.Empty(t, w.Body.String())
++		var aggregate, event string
++		var aggregateID id.ID
++		var payload []byte
++		var count int
++		require.NoError(t, a.Pool.QueryRow(t.Context(), `SELECT aggregate_type, aggregate_id, event_type, payload, count(*) OVER () FROM sys_outbox WHERE aggregate_id=$1`, key).Scan(&aggregate, &aggregateID, &event, &payload, &count))
++		require.Equal(t, 1, count)
++		require.Equal(t, "automation_webhook", aggregate)
++		require.Equal(t, key, aggregateID)
++		require.Equal(t, "incoming_webhook", event)
++		var want, got map[string]any
++		require.NoError(t, json.UnmarshalPreserveNumbers([]byte(fmt.Sprintf(`{"action":"incoming_webhook","entityType":"automation_webhook","entityId":"%s","doc":%s}`, key, body)), &want))
++		require.NoError(t, json.UnmarshalPreserveNumbers(payload, &got))
++		require.Equal(t, want, got)
++		require.Zero(t, f.admin.calls)
++		requireOutboxCount(t, b, 0)
++	})
++}
++
++func TestIncomingWebhookRateLimit(t *testing.T) {
++	f := newWebhookFixture(t, 0)
++	a := f.dbs[0]
++	key, different := id.New(), id.New()
++	token, _ := automations.GenerateWebhookToken()
++	seedWebhookRule(t, a, key, automations.TriggerWebhook, true, false, token)
++	seedWebhookRule(t, a, different, automations.TriggerWebhook, true, false, token)
++	now := time.Now()
++	router := gin.New()
++	router.Use(middleware.ErrorHandler())
++	require.NoError(t, router.SetTrustedProxies(nil))
++	registerIncomingWebhook(router.Group("/api/v1"), f.manager, automation.NewWebhookService(postgres.NewAutomationRuleRepo(), postgres.NewWebhookOutboxPublisher(), postgres.NewEventLogRepo()), func() time.Time { return now })
++	// Exhaust one IP before any tenant exists in the pool cache.
++	for range 100 {
++		require.Equal(t, 401, webhookRequest(router, a.ID.String(), key.String(), "", `{}`, "192.0.2.1").Code)
++	}
++	before := f.registry.lookups
++	w := webhookRequest(router, a.ID.String(), key.String(), "Bearer "+token, `{}`, "192.0.2.1")
++	require.Equal(t, 429, w.Code)
++	require.Equal(t, "1", w.Header().Get("Retry-After"))
++	require.Equal(t, before, f.registry.lookups)
++	// Invalid credentials from another IP must not spend any rule tokens.
++	for range 100 {
++		require.Equal(t, 401, webhookRequest(router, a.ID.String(), key.String(), "Bearer wrong", `{}`, "192.0.2.2").Code)
++	}
++	for range 100 {
++		require.Equal(t, 202, webhookRequest(router, a.ID.String(), key.String(), "Bearer "+token, `{}`, "192.0.2.3").Code)
++	}
++	w = webhookRequest(router, a.ID.String(), key.String(), "Bearer "+token, `{}`, "192.0.2.4")
++	require.Equal(t, 429, w.Code)
++	require.Equal(t, "1", w.Header().Get("Retry-After"))
++	require.Contains(t, w.Body.String(), `"retryAfterSeconds":1`)
++	require.Equal(t, 202, webhookRequest(router, a.ID.String(), different.String(), "Bearer "+token, `{}`, "192.0.2.4").Code)
++	now = now.Add(100 * time.Millisecond)
++	require.Equal(t, 202, webhookRequest(router, a.ID.String(), key.String(), "Bearer "+token, `{}`, "192.0.2.1").Code)
++	requireOutboxCount(t, a, 102)
++}
++
++func TestWebhookToken(t *testing.T) {
++	f := newWebhookFixture(t, 0)
++	a := f.dbs[0]
++	key, other, deleted := id.New(), id.New(), id.New()
++	seedWebhookRule(t, a, key, automations.TriggerWebhook, true, false, "")
++	seedWebhookRule(t, a, other, automations.TriggerEntityEvent, true, false, "")
++	seedWebhookRule(t, a, deleted, automations.TriggerWebhook, true, true, "")
++	router := NewRouter(f.cfg)
++	request := func(method string, ruleID id.ID, suffix, body string, status int) *httptest.ResponseRecorder {
++		t.Helper()
++		req := httptest.NewRequest(method, "/api/v1/system/automation-rules/"+ruleID.String()+suffix, strings.NewReader(body))
++		req.Header.Set("Authorization", "Bearer admin-session")
++		req.Header.Set("X-Tenant-ID", a.ID.String())
++		req.Header.Set("Content-Type", "application/json")
++		w := httptest.NewRecorder()
++		router.ServeHTTP(w, req)
++		require.Equal(t, status, w.Code, "%s %s: %s", method, suffix, w.Body.String())
++		return w
++	}
++	issue := func() automations.WebhookToken {
++		t.Helper()
++		w := request(http.MethodPost, key, "/webhook-token", "", 200)
++		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
++		var result automations.WebhookToken
++		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
++		require.Regexp(t, `^mwh_[A-Za-z0-9_-]{43}$`, result.Token)
++		raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(result.Token, "mwh_"))
++		require.NoError(t, err)
++		require.Len(t, raw, 32)
++		return result
++	}
++	credential := func() ([]byte, *time.Time, int) {
++		t.Helper()
++		var hash []byte
++		var issued *time.Time
++		var version int
++		require.NoError(t, a.Pool.QueryRow(t.Context(), `SELECT webhook_token_hash, webhook_token_issued_at, version FROM sys_automation_rules WHERE id=$1`, key).Scan(&hash, &issued, &version))
++		return hash, issued, version
++	}
++	assertToken := func(token automations.WebhookToken, version int) {
++		t.Helper()
++		hash, issuedAt, gotVersion := credential()
++		expected := sha256.Sum256([]byte(token.Token))
++		require.Equal(t, expected[:], hash)
++		require.True(t, token.IssuedAt.Equal(*issuedAt))
++		require.Equal(t, version, gotVersion)
++		get := request(http.MethodGet, key, "", "", 200)
++		require.NotContains(t, get.Body.String(), token.Token)
++		require.NotContains(t, get.Body.String(), "webhook_token_hash")
++		require.NotContains(t, get.Body.String(), "webhookTokenHash")
++		require.NotContains(t, get.Body.String(), base64.StdEncoding.EncodeToString(hash))
++		var stored string
++		require.NoError(t, a.Pool.QueryRow(t.Context(), `SELECT to_jsonb(r)::text FROM sys_automation_rules r WHERE id=$1`, key).Scan(&stored))
++		require.NotContains(t, stored, token.Token)
++		var response map[string]any
++		require.NoError(t, json.Unmarshal(get.Body.Bytes(), &response))
++		require.NotContains(t, response, "token")
++		require.NotContains(t, response, "hash")
++		var rule automations.Rule
++		require.NoError(t, json.Unmarshal(get.Body.Bytes(), &rule))
++		require.True(t, token.IssuedAt.Equal(*rule.WebhookTokenIssuedAt))
++	}
++	f.stepUp.fresh = false
++	denied := request(http.MethodPost, key, "/webhook-token", "", 403)
++	require.Contains(t, denied.Body.String(), "STEP_UP_REQUIRED")
++	hash, issuedAt, version := credential()
++	require.Nil(t, hash)
++	require.Nil(t, issuedAt)
++	require.Equal(t, 1, version)
++	f.stepUp.fresh = true
++	bad := request(http.MethodPost, other, "/webhook-token", "", 400)
++	require.Contains(t, bad.Body.String(), `"field":"triggerType"`)
++	request(http.MethodPost, id.New(), "/webhook-token", "", 404)
++	request(http.MethodPost, deleted, "/webhook-token", "", 404)
++	first := issue()
++	assertToken(first, version)
++	var count int
++	var events string
++	require.NoError(t, a.Pool.QueryRow(t.Context(), `SELECT count(*), jsonb_agg(to_jsonb(e))::text FROM sys_event_log e WHERE event_type='automation.webhook_token.issued' AND category='security' AND entity_id=$1`, key).Scan(&count, &events))
++	require.Equal(t, 1, count)
++	require.NotContains(t, events, first.Token)
++	// A failed audit write rolls back the credential UPDATE.
++	_, err := a.Pool.Exec(t.Context(), `ALTER TABLE sys_event_log ADD CONSTRAINT test_reject_token_audit CHECK (event_type <> 'automation.webhook_token.issued') NOT VALID`)
++	require.NoError(t, err)
++	request(http.MethodPost, key, "/webhook-token", "", 500)
++	assertToken(first, version)
++	require.NoError(t, a.Pool.QueryRow(t.Context(), `SELECT count(*) FROM sys_event_log WHERE event_type='automation.webhook_token.issued' AND entity_id=$1`, key).Scan(&count))
++	require.Equal(t, 1, count)
++	_, err = a.Pool.Exec(t.Context(), `ALTER TABLE sys_event_log DROP CONSTRAINT test_reject_token_audit`)
++	require.NoError(t, err)
++	second := issue()
++	require.NotEqual(t, first.Token, second.Token)
++	assertToken(second, version)
++	send := func(token string) int {
++		return webhookRequest(router, a.ID.String(), key.String(), "Bearer "+token, `{}`, "").Code
++	}
++	require.Equal(t, 401, send(first.Token))
++	require.Equal(t, 202, send(second.Token))
++	update := func(trigger automations.TriggerType, version int) {
++		body, err := json.Marshal(automations.UpdateRuleRequest{Name: "test", TriggerType: trigger, EventType: "posted", ReactionType: automations.ReactionNotify, IsActive: true, Version: version})
++		require.NoError(t, err)
++		request(http.MethodPut, key, "", string(body), 200)
++	}
++	update(automations.TriggerEntityEvent, version)
++	hash, issuedAt, version = credential()
++	require.Nil(t, hash)
++	require.Nil(t, issuedAt)
++	update(automations.TriggerWebhook, version)
++	require.Equal(t, 401, send(second.Token))
++	third := issue()
++	require.Equal(t, 202, send(third.Token))
++	request(http.MethodDelete, key, "", "", 204)
++	hash, issuedAt, _ = credential()
++	require.Nil(t, hash)
++	require.Nil(t, issuedAt)
++	require.Equal(t, 401, send(third.Token))
++}
+diff --git a/internal/infrastructure/http/v1/handlers/automation_rules.go b/internal/infrastructure/http/v1/handlers/automation_rules.go
+index 740b909d..fb1715b9 100644
+--- a/internal/infrastructure/http/v1/handlers/automation_rules.go
++++ b/internal/infrastructure/http/v1/handlers/automation_rules.go
+@@ -16,16 +16,18 @@ import (
+ type AutomationRuleHandler struct {
+ 	*BaseHandler
+ 	repo       automations.RuleRepository
++	webhook    *automation.WebhookService
+ 	testEngine *automation.Engine // Shared engine for /test endpoint (CEL + template only)
+ }
+ 
+ // NewAutomationRuleHandler creates a new handler.
+-func NewAutomationRuleHandler(base *BaseHandler, repo automations.RuleRepository) *AutomationRuleHandler {
++func NewAutomationRuleHandler(base *BaseHandler, repo automations.RuleRepository, webhook *automation.WebhookService) *AutomationRuleHandler {
+ 	// Pre-initialize a test engine (CEL env creation is expensive — avoid per-request)
+ 	testEngine, _ := automation.NewEngine(nil, nil, nil, nil, nil, nil, nil)
+ 	return &AutomationRuleHandler{
+ 		BaseHandler: base,
+ 		repo:        repo,
++		webhook:     webhook,
+ 		testEngine:  testEngine,
+ 	}
+ }
+@@ -231,7 +233,23 @@ func (h *AutomationRuleHandler) RegisterRoutes(rg *gin.RouterGroup, writeGuards
+ 		rules.GET("/:id", h.Get)
+ 		rules.PUT("/:id", appendRouteGuards(writeGuards, h.Update)...)
+ 		rules.DELETE("/:id", appendRouteGuards(writeGuards, h.Delete)...)
++		rules.POST("/:id/webhook-token", appendRouteGuards(writeGuards, h.IssueWebhookToken)...)
+ 		rules.POST("/:id/toggle", appendRouteGuards(writeGuards, h.Toggle)...)
+ 		rules.POST("/test", h.Test)
+ 	}
+ }
++
++func (h *AutomationRuleHandler) IssueWebhookToken(c *gin.Context) {
++	c.Header("Cache-Control", "no-store")
++	ruleID, err := id.Parse(c.Param("id"))
++	if err != nil {
++		h.Error(c, apperror.NewValidation("invalid id parameter"))
++		return
++	}
++	result, err := h.webhook.IssueToken(c.Request.Context(), ruleID)
++	if err != nil {
++		h.Error(c, err)
++		return
++	}
++	h.OK(c, result)
++}
+diff --git a/internal/infrastructure/http/v1/handlers/automation_webhook.go b/internal/infrastructure/http/v1/handlers/automation_webhook.go
+new file mode 100644
+index 00000000..90fa25f9
+--- /dev/null
++++ b/internal/infrastructure/http/v1/handlers/automation_webhook.go
+@@ -0,0 +1,102 @@
++package handlers
++
++import (
++	"errors"
++	"io"
++	"net/http"
++	"strings"
++
++	"github.com/gin-gonic/gin"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/automation"
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
++	"github.com/alex-bogatiuk/metapus/pkg/logger"
++)
++
++const _maxWebhookBody = 256 * 1024
++
++type AutomationWebhookHandler struct {
++	*BaseHandler
++	service *automation.WebhookService
++	manager *tenantdb.Manager
++	limit   *middleware.RateLimiter
++}
++
++func NewAutomationWebhookHandler(service *automation.WebhookService, manager *tenantdb.Manager, limit *middleware.RateLimiter) *AutomationWebhookHandler {
++	return &AutomationWebhookHandler{BaseHandler: NewBaseHandler(), service: service, manager: manager, limit: limit}
++}
++
++func (h *AutomationWebhookHandler) unauthorized(c *gin.Context, reason string) {
++	logger.Warn(c.Request.Context(), "incoming webhook rejected", "reason", reason)
++	c.Header("WWW-Authenticate", "Bearer")
++	h.Error(c, apperror.NewUnauthorized("invalid webhook credentials"))
++}
++
++func (h *AutomationWebhookHandler) Accept(c *gin.Context) {
++	tenantID, tenantErr := id.Parse(c.Param("tenantId"))
++	ruleID, ruleErr := id.Parse(c.Param("ruleId"))
++	parts := strings.Fields(c.GetHeader("Authorization"))
++	if tenantErr != nil || ruleErr != nil || id.IsNil(tenantID) || id.IsNil(ruleID) || len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
++		h.unauthorized(c, "invalid path or authorization header")
++		return
++	}
++	ctx := c.Request.Context()
++	if err := tenantdb.CheckActive(ctx, h.manager, tenantID.String()); err != nil {
++		h.tenantError(c, err)
++		return
++	}
++	ctx, release, err := middleware.BindTenant(ctx, h.manager, tenantID.String())
++	if err != nil {
++		h.tenantError(c, err)
++		return
++	}
++	defer release()
++	active, err := h.service.Authenticate(ctx, ruleID, parts[1])
++	if err != nil {
++		if appErr, ok := apperror.AsAppError(err); ok && appErr.HTTPStatus == http.StatusUnauthorized {
++			c.Header("WWW-Authenticate", "Bearer")
++		}
++		h.Error(c, err)
++		return
++	}
++	if !h.limit.Check(c, tenantID.String()+"/"+ruleID.String()) {
++		return
++	}
++	if !active {
++		h.Error(c, apperror.NewConflict("webhook rule is disabled"))
++		return
++	}
++	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, _maxWebhookBody))
++	if err != nil {
++		appErr := apperror.NewValidation("invalid webhook body")
++		var limitErr *http.MaxBytesError
++		if errors.As(err, &limitErr) {
++			appErr.HTTPStatus = http.StatusRequestEntityTooLarge
++			appErr.Message = "webhook body exceeds 256 KiB"
++		}
++		h.Error(c, appErr)
++		return
++	}
++	if err := h.service.Accept(ctx, ruleID, body); err != nil {
++		h.Error(c, err)
++		return
++	}
++	c.Status(http.StatusAccepted)
++}
++
++func (h *AutomationWebhookHandler) tenantError(c *gin.Context, err error) {
++	switch {
++	case errors.Is(err, tenant.ErrTenantNotFound), errors.Is(err, tenant.ErrTenantNotActive):
++		h.unauthorized(c, err.Error())
++	case errors.Is(err, tenant.ErrMaxPoolLimit):
++		appErr := apperror.NewInternal(err)
++		appErr.HTTPStatus = http.StatusServiceUnavailable
++		h.Error(c, appErr)
++	default:
++		h.Error(c, apperror.NewInternal(err))
++	}
++}
+diff --git a/internal/infrastructure/http/v1/middleware/error.go b/internal/infrastructure/http/v1/middleware/error.go
+index 15c68b10..9f6b234b 100644
+--- a/internal/infrastructure/http/v1/middleware/error.go
++++ b/internal/infrastructure/http/v1/middleware/error.go
+@@ -39,11 +39,11 @@ func ErrorHandler() gin.HandlerFunc {
+ 				)
+ 			}
+ 
+-			body := gin.H{
+-				"code":    appErr.Code,
+-				"message": appErr.Message,
+-				"details": appErr.Details,
+-			}
++			body := struct {
++				Code    string         `json:"code"`
++				Message string         `json:"message"`
++				Details map[string]any `json:"details"`
++			}{appErr.Code, appErr.Message, appErr.Details}
+ 			if retryAfter, ok := appErr.Details["retryAfterSeconds"]; ok {
+ 				c.Header("Retry-After", fmt.Sprint(retryAfter))
+ 			}
+diff --git a/internal/infrastructure/http/v1/middleware/rate_limit.go b/internal/infrastructure/http/v1/middleware/rate_limit.go
+index 583cb8f1..087ca83f 100644
+--- a/internal/infrastructure/http/v1/middleware/rate_limit.go
++++ b/internal/infrastructure/http/v1/middleware/rate_limit.go
+@@ -1,6 +1,7 @@
+ package middleware
+ 
+ import (
++	"math"
+ 	"net/http"
+ 	"sync"
+ 	"time"
+@@ -29,12 +30,12 @@ type RateLimiter struct {
+ }
+ 
+ // NewRateLimiter creates a rate limiter with the given requests/second and burst capacity.
+-func NewRateLimiter(rps float64, burst int) *RateLimiter {
++func NewRateLimiter(rps float64, burst int, now func() time.Time) *RateLimiter {
+ 	rl := &RateLimiter{
+ 		buckets: make(map[string]*rateBucket),
+ 		rate:    rps,
+ 		burst:   burst,
+-		now:     time.Now,
++		now:     now,
+ 	}
+ 
+ 	return rl
+@@ -56,8 +57,8 @@ func (rl *RateLimiter) evictStaleLocked(now time.Time) {
+ 	}
+ }
+ 
+-// allow checks if a request from the given key should be allowed.
+-func (rl *RateLimiter) allow(key string) bool {
++// retryAfter consumes one token or returns the number of seconds until one is available.
++func (rl *RateLimiter) retryAfter(key string) int {
+ 	rl.mu.Lock()
+ 	defer rl.mu.Unlock()
+ 
+@@ -69,7 +70,7 @@ func (rl *RateLimiter) allow(key string) bool {
+ 			tokens:    float64(rl.burst) - 1,
+ 			lastCheck: now,
+ 		}
+-		return true
++		return 0
+ 	}
+ 
+ 	// Add tokens based on elapsed time
+@@ -82,9 +83,9 @@ func (rl *RateLimiter) allow(key string) bool {
+ 
+ 	if b.tokens >= 1 {
+ 		b.tokens--
+-		return true
++		return 0
+ 	}
+-	return false
++	return max(1, int(math.Ceil((1-b.tokens)/rl.rate)))
+ }
+ 
+ // RateLimit returns a Gin middleware that rate-limits by client IP.
+@@ -93,17 +94,26 @@ func (rl *RateLimiter) allow(key string) bool {
+ // Recommended values for auth endpoints: rps=1, burst=5
+ // (5 rapid requests allowed, then 1/sec sustained).
+ func RateLimit(rps float64, burst int) gin.HandlerFunc {
+-	limiter := NewRateLimiter(rps, burst)
++	return NewRateLimiter(rps, burst, time.Now).ByIP()
++}
+ 
++// ByIP returns middleware backed by this limiter and the configured client IP.
++func (rl *RateLimiter) ByIP() gin.HandlerFunc {
+ 	return func(c *gin.Context) {
+-		key := c.ClientIP()
+-		if !limiter.allow(key) {
+-			appErr := apperror.NewValidation("too many requests, please try again later")
+-			appErr.HTTPStatus = http.StatusTooManyRequests
+-			_ = c.Error(appErr)
+-			c.Abort()
+-			return
++		if rl.Check(c, c.ClientIP()) {
++			c.Next()
+ 		}
+-		c.Next()
+ 	}
+ }
++
++// Check applies the limit for an arbitrary key and aborts a rejected request.
++func (rl *RateLimiter) Check(c *gin.Context, key string) bool {
++	if seconds := rl.retryAfter(key); seconds > 0 {
++		appErr := apperror.NewValidation("too many requests, please try again later").WithDetail("retryAfterSeconds", seconds)
++		appErr.HTTPStatus = http.StatusTooManyRequests
++		_ = c.Error(appErr)
++		c.Abort()
++		return false
++	}
++	return true
++}
+diff --git a/internal/infrastructure/http/v1/middleware/rate_limit_test.go b/internal/infrastructure/http/v1/middleware/rate_limit_test.go
+index c586b43a..543fe8f7 100644
+--- a/internal/infrastructure/http/v1/middleware/rate_limit_test.go
++++ b/internal/infrastructure/http/v1/middleware/rate_limit_test.go
+@@ -1,21 +1,49 @@
+ package middleware
+ 
+ import (
+-	"github.com/stretchr/testify/require"
++	"net/http"
++	"net/http/httptest"
+ 	"testing"
+ 	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
+ )
+ 
+ func TestRateLimiterRefillsAndEvictsWithoutBackgroundLifetime(t *testing.T) {
+ 	now := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+-	limiter := NewRateLimiter(1, 2)
+-	limiter.now = func() time.Time { return now }
+-	require.True(t, limiter.allow("one"))
+-	require.True(t, limiter.allow("one"))
+-	require.False(t, limiter.allow("one"))
++	limiter := NewRateLimiter(1, 2, func() time.Time { return now })
++	require.Zero(t, limiter.retryAfter("one"))
++	require.Zero(t, limiter.retryAfter("one"))
++	require.Equal(t, 1, limiter.retryAfter("one"))
+ 	now = now.Add(time.Second)
+-	require.True(t, limiter.allow("one"))
++	require.Zero(t, limiter.retryAfter("one"))
+ 	now = now.Add(11 * time.Minute)
+-	require.True(t, limiter.allow("two"))
++	require.Zero(t, limiter.retryAfter("two"))
+ 	require.NotContains(t, limiter.buckets, "one")
+ }
++
++func TestRateLimit(t *testing.T) {
++	now := time.Now()
++	limiter := NewRateLimiter(0.5, 1, func() time.Time { return now })
++	router := gin.New()
++	router.Use(ErrorHandler())
++	router.GET("/", limiter.ByIP(), func(c *gin.Context) {
++		c.Status(http.StatusNoContent)
++	})
++	request := func(ip string) *httptest.ResponseRecorder {
++		req := httptest.NewRequest(http.MethodGet, "/", nil)
++		req.RemoteAddr = ip + ":1234"
++		w := httptest.NewRecorder()
++		router.ServeHTTP(w, req)
++		return w
++	}
++	require.Equal(t, 204, request("192.0.2.1").Code)
++	w := request("192.0.2.1")
++	require.Equal(t, 429, w.Code)
++	require.Equal(t, "2", w.Header().Get("Retry-After"))
++	require.Contains(t, w.Body.String(), `"retryAfterSeconds":2`)
++	require.Equal(t, 204, request("192.0.2.2").Code)
++	now = now.Add(2 * time.Second)
++	require.Equal(t, 204, request("192.0.2.1").Code)
++}
+diff --git a/internal/infrastructure/http/v1/router.go b/internal/infrastructure/http/v1/router.go
+index 533814dc..e56486ed 100644
+--- a/internal/infrastructure/http/v1/router.go
++++ b/internal/infrastructure/http/v1/router.go
+@@ -3,22 +3,24 @@ package v1
+ 
+ import (
+ 	"context"
+-	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
+ 	"net/http"
+ 	"net/netip"
+ 	"os"
+ 	"slices"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/gin-gonic/gin"
+ 	"github.com/jackc/pgx/v5/pgxpool"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/application/automation"
+ 	"github.com/alex-bogatiuk/metapus/internal/application/integrationapp"
+ 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
++	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
+@@ -180,6 +182,8 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
+ 		// Public system routes (no auth, no tenant needed)
+ 		versionHandler := handlers.NewSystemVersionHandler(cfg.Version, cfg.BuildTime)
+ 		v1.GET("/system/version", versionHandler.Version)
++		webhook := automation.NewWebhookService(postgres.NewAutomationRuleRepo(), postgres.NewWebhookOutboxPublisher(), eventLogRepo)
++		registerIncomingWebhook(v1, cfg.TenantManager, webhook, time.Now)
+ 
+ 		// Protected endpoints - TenantDB runs first, then Auth
+ 		authenticated := gin.HandlersChain{
+@@ -273,3 +277,10 @@ func configureTrustedProxies(router *gin.Engine, log *logger.Logger) {
+ 		panic("invalid TRUSTED_PROXIES: " + err.Error())
+ 	}
+ }
++
++func registerIncomingWebhook(rg *gin.RouterGroup, manager *tenantdb.Manager, service *automation.WebhookService, now func() time.Time) {
++	ipLimit := middleware.NewRateLimiter(20, 100, now)
++	ruleLimit := middleware.NewRateLimiter(10, 100, now)
++	handler := handlers.NewAutomationWebhookHandler(service, manager, ruleLimit)
++	rg.POST("/hooks/automations/:tenantId/:ruleId", ipLimit.ByIP(), handler.Accept)
++}
+diff --git a/internal/infrastructure/http/v1/routes_system.go b/internal/infrastructure/http/v1/routes_system.go
+index 21db4d6b..2e71f524 100644
+--- a/internal/infrastructure/http/v1/routes_system.go
++++ b/internal/infrastructure/http/v1/routes_system.go
+@@ -1,6 +1,7 @@
+ package v1
+ 
+ import (
++	"github.com/alex-bogatiuk/metapus/internal/application/automation"
+ 	"github.com/alex-bogatiuk/metapus/internal/application/integrationapp"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
+@@ -183,7 +184,7 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
+ 
+ 	// Admin Automations: Rules
+ 	automationRuleRepo := postgres.NewAutomationRuleRepo()
+-	automationRuleHandler := handlers.NewAutomationRuleHandler(handlers.NewBaseHandler(), automationRuleRepo)
++	automationRuleHandler := handlers.NewAutomationRuleHandler(handlers.NewBaseHandler(), automationRuleRepo, automation.NewWebhookService(automationRuleRepo, postgres.NewWebhookOutboxPublisher(), cfg.EventLogRepo))
+ 	automationRuleHandler.RegisterRoutes(sysGroup, requireStepUp("system.automation_rules.write"))
+ 
+ 	// Admin Automations: History
+diff --git a/internal/infrastructure/storage/postgres/automation_rule_repo.go b/internal/infrastructure/storage/postgres/automation_rule_repo.go
+index 758b0409..a9399c08 100644
+--- a/internal/infrastructure/storage/postgres/automation_rule_repo.go
++++ b/internal/infrastructure/storage/postgres/automation_rule_repo.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"fmt"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/jackc/pgx/v5"
+ 
+@@ -25,7 +26,7 @@ const ruleSelectCols = `id, name, description, trigger_type, event_type, target_
+ 	condition_cel, reaction_type, notif_severity, message_format, action_template, report_config,
+ 	priority, max_retries, cooldown_seconds, organization_id, is_active,
+ 	execution_count, error_count, last_executed_at,
+-	deletion_mark, version, created_at, updated_at`
++	deletion_mark, version, created_at, updated_at, webhook_token_issued_at`
+ 
+ // scanRule scans a pgx.Row (also satisfied by pgx.Rows) into a Rule struct.
+ func scanRule(row pgx.Row) (*automations.Rule, error) {
+@@ -38,7 +39,7 @@ func scanRule(row pgx.Row) (*automations.Rule, error) {
+ 		&r.ConditionCEL, &r.ReactionType, &r.NotifSeverity, &r.MessageFormat, &r.ActionTemplate, &reportConfigJSON,
+ 		&r.Priority, &r.MaxRetries, &r.CooldownSecs, &r.OrganizationID, &r.IsActive,
+ 		&r.ExecutionCount, &r.ErrorCount, &r.LastExecutedAt,
+-		&r.DeletionMark, &r.Version, &r.CreatedAt, &r.UpdatedAt,
++		&r.DeletionMark, &r.Version, &r.CreatedAt, &r.UpdatedAt, &r.WebhookTokenIssuedAt,
+ 	)
+ 	if err != nil {
+ 		return nil, err
+@@ -119,6 +120,7 @@ func (r *AutomationRuleRepo) ListActiveByEvent(ctx context.Context, eventType st
+ 		SELECT %s
+ 		FROM sys_automation_rules
+ 		WHERE event_type = $1
++		  AND trigger_type IN ('entity_event', 'business_event')
+ 		  AND (target_entities IS NULL OR $2 = ANY(target_entities))
+ 		  AND is_active = TRUE AND deletion_mark = FALSE
+ 		ORDER BY priority DESC, created_at ASC
+@@ -311,6 +313,8 @@ func (r *AutomationRuleRepo) Update(ctx context.Context, ruleID id.ID, req autom
+ 		SET name = $1, description = $2, trigger_type = $3, event_type = $4, target_entities = $5,
+ 			condition_cel = $6, reaction_type = $7, notif_severity = $8, message_format = $9, action_template = $10, report_config = $11,
+ 			priority = $12, max_retries = $13, cooldown_seconds = $14, organization_id = $15, is_active = $16,
++			webhook_token_hash = CASE WHEN $3::varchar = 'incoming_webhook' THEN webhook_token_hash END,
++			webhook_token_issued_at = CASE WHEN $3::varchar = 'incoming_webhook' THEN webhook_token_issued_at END,
+ 			version = version + 1
+ 		WHERE id = $17 AND version = $18 AND deletion_mark = FALSE
+ 		RETURNING %s
+@@ -359,7 +363,7 @@ func (r *AutomationRuleRepo) Delete(ctx context.Context, ruleID id.ID) error {
+ 		return fmt.Errorf("delete subscribers: %w", err)
+ 	}
+ 
+-	query := `UPDATE sys_automation_rules SET deletion_mark = TRUE WHERE id = $1 AND deletion_mark = FALSE`
++	query := `UPDATE sys_automation_rules SET deletion_mark = TRUE, webhook_token_hash = NULL, webhook_token_issued_at = NULL WHERE id = $1 AND deletion_mark = FALSE`
+ 	cmdTag, err := q.Exec(ctx, query, ruleID)
+ 	if err != nil {
+ 		return fmt.Errorf("delete rule: %w", err)
+@@ -558,3 +562,34 @@ func (r *AutomationRuleRepo) insertSubscribers(ctx context.Context, ruleID id.ID
+ 
+ // Ensure interface compliance
+ var _ automations.RuleRepository = (*AutomationRuleRepo)(nil)
++
++func (r *AutomationRuleRepo) WebhookCredential(ctx context.Context, ruleID id.ID) (automations.WebhookCredential, error) {
++	q := MustGetTxManager(ctx).GetQuerier(ctx)
++	var credential automations.WebhookCredential
++	err := q.QueryRow(ctx, `SELECT trigger_type, is_active, webhook_token_hash FROM sys_automation_rules WHERE id = $1 AND deletion_mark = FALSE`, ruleID).
++		Scan(&credential.TriggerType, &credential.IsActive, &credential.Hash)
++	if err == pgx.ErrNoRows {
++		return credential, apperror.NewNotFound("sys_automation_rules", ruleID)
++	}
++	return credential, err
++}
++
++func (r *AutomationRuleRepo) SetWebhookToken(ctx context.Context, ruleID id.ID, hash [32]byte) (time.Time, error) {
++	q := MustGetTxManager(ctx).GetQuerier(ctx)
++	var trigger automations.TriggerType
++	var issuedAt time.Time
++	err := q.QueryRow(ctx, `SELECT trigger_type FROM sys_automation_rules WHERE id = $1 AND deletion_mark = FALSE FOR UPDATE`, ruleID).Scan(&trigger)
++	if err == pgx.ErrNoRows {
++		return issuedAt, apperror.NewNotFound("sys_automation_rules", ruleID)
++	}
++	if err != nil {
++		return issuedAt, err
++	}
++	if trigger != automations.TriggerWebhook {
++		return issuedAt, apperror.NewValidation("rule must have incoming webhook trigger").WithDetail("field", "triggerType")
++	}
++	err = q.QueryRow(ctx, `UPDATE sys_automation_rules SET webhook_token_hash = $2, webhook_token_issued_at = statement_timestamp() WHERE id = $1 RETURNING webhook_token_issued_at`, ruleID, hash[:]).Scan(&issuedAt)
++	return issuedAt, err
++}
++
++var _ automations.WebhookRuleRepository = (*AutomationRuleRepo)(nil)
+diff --git a/internal/infrastructure/storage/postgres/automation_webhook_integration_test.go b/internal/infrastructure/storage/postgres/automation_webhook_integration_test.go
+new file mode 100644
+index 00000000..fa39c767
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/automation_webhook_integration_test.go
+@@ -0,0 +1,36 @@
++//go:build integration
++
++package postgres_test
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++)
++
++func TestListActiveByEventIgnoresWebhookRules(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	ctx := db.Context(appctx.UserContext{UserID: id.New().String(), IsAdmin: true})
++	var expected []id.ID
++	for _, trigger := range []automations.TriggerType{automations.TriggerWebhook, automations.TriggerScheduled, automations.TriggerEntityEvent, automations.TriggerBusinessEvent} {
++		key := id.New()
++		_, err := db.Pool.Exec(ctx, `INSERT INTO sys_automation_rules (id, name, trigger_type, event_type) VALUES ($1, $2, $2, 'posted')`, key, trigger)
++		require.NoError(t, err)
++		if trigger == automations.TriggerEntityEvent || trigger == automations.TriggerBusinessEvent {
++			expected = append(expected, key)
++		}
++	}
++	rules, err := postgres.NewAutomationRuleRepo().ListActiveByEvent(ctx, "posted", "document")
++	require.NoError(t, err)
++	got := make([]id.ID, 0, len(rules))
++	for _, rule := range rules {
++		got = append(got, rule.ID)
++	}
++	require.ElementsMatch(t, expected, got)
++}
+diff --git a/internal/infrastructure/storage/postgres/webhook_outbox.go b/internal/infrastructure/storage/postgres/webhook_outbox.go
+new file mode 100644
+index 00000000..1fcdc692
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/webhook_outbox.go
+@@ -0,0 +1,31 @@
++package postgres
++
++import (
++	"context"
++	"errors"
++	"strings"
++
++	"github.com/jackc/pgx/v5/pgconn"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/domain"
++)
++
++// WebhookOutboxPublisher translates JSONB representation failures at the
++// incoming webhook boundary, where the payload is supplied by a caller.
++type WebhookOutboxPublisher struct {
++	publisher *OutboxPublisher
++}
++
++func NewWebhookOutboxPublisher() *WebhookOutboxPublisher {
++	return &WebhookOutboxPublisher{publisher: NewOutboxPublisher()}
++}
++
++func (p *WebhookOutboxPublisher) Publish(ctx context.Context, event domain.DomainEvent) error {
++	err := p.publisher.Publish(ctx, event)
++	var pgErr *pgconn.PgError
++	if errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "54")) {
++		return apperror.NewValidation("webhook body cannot be stored as JSON")
++	}
++	return err
++}
+diff --git a/internal/infrastructure/tenantdb/manager.go b/internal/infrastructure/tenantdb/manager.go
+index 7ae96749..a53a8c49 100644
+--- a/internal/infrastructure/tenantdb/manager.go
++++ b/internal/infrastructure/tenantdb/manager.go
+@@ -188,6 +188,28 @@ func (m *Manager) Acquire(ctx context.Context, tenantID string) (*ManagedPool, f
+ 	return nil, nil, fmt.Errorf("acquire pool for tenant %s: %w", tenantID, errPoolClosing)
+ }
+ 
++// CheckActive checks current registry state, including tenants with cached pools.
++// Public endpoints that authenticate by tenant-local credentials use it to
++// reject a tenant suspended after its pool was opened.
++func CheckActive(ctx context.Context, manager *Manager, tenantID string) error {
++	_, err := manager.lookupActiveTenant(ctx, tenantID)
++	return err
++}
++
++func (m *Manager) lookupActiveTenant(ctx context.Context, tenantID string) (*tenantcore.Tenant, error) {
++	t, err := m.registry.GetByID(ctx, tenantID)
++	if err != nil {
++		if errors.Is(err, tenantcore.ErrTenantNotFound) {
++			return nil, err
++		}
++		return nil, fmt.Errorf("tenant lookup failed: %w", err)
++	}
++	if !t.CanCreatePool() {
++		return nil, fmt.Errorf("%w: status=%s", tenantcore.ErrTenantNotActive, t.Status)
++	}
++	return t, nil
++}
++
+ // createPool creates a new connection pool for tenant.
+ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool, error) {
+ 	v, err, _ := m.sf.Do(tenantID, func() (any, error) {
+@@ -216,18 +238,10 @@ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool
+ 		}
+ 
+ 		// Get tenant info from registry
+-		tenant, err := m.registry.GetByID(createCtx, tenantID)
++		tenant, err := m.lookupActiveTenant(createCtx, tenantID)
+ 		if err != nil {
+ 			rollbackSlot()
+-			if errors.Is(err, tenantcore.ErrTenantNotFound) {
+-				return nil, err
+-			}
+-			return nil, fmt.Errorf("tenant lookup failed: %w", err)
+-		}
+-
+-		if !tenant.CanCreatePool() {
+-			rollbackSlot()
+-			return nil, fmt.Errorf("%w: status=%s", tenantcore.ErrTenantNotActive, tenant.Status)
++			return nil, err
+ 		}
+ 
+ 		// Build DSN and create pool config

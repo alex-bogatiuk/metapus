@@ -1,0 +1,55 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "A2",
+      "category": "architecture",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/handlers/automation_webhook.go:48-55",
+      "fix": "Убрать tenantdb.CheckActive из AutomationWebhookHandler.Accept и вернуться к порядку спецификации (BindTenant → Authenticate). Если нужно быстрое отключение приостановленных тенантов при прогретом пуле, сделать это централизованно в tenantdb.Manager (периодическая сверка статусов в healthCheckLoop с закрытием пулов или короткий TTL-кэш статуса внутри Manager после проверки MaxTotalPools), чтобы одинаково защитить TenantDB, MerchantAPIKey и вебхуки без запроса к метабазе на каждый HTTP-вызов.",
+      "id": "N1",
+      "remark": "Отступление с tenantdb.CheckActive (internal/infrastructure/tenantdb/manager.go:194-211) выполняет SELECT 19 колонок из метабазы на каждый входящий webhook до проверки Bearer-токена и даже при прогретом пуле тенанта. Три сценария отказа: (1) при кратковременном сбое или перегрузке метабазы обычные маршруты ERP (TenantDB → BindTenant) продолжают работать на прогретых пулах, а 100% входящих webhook для живых тенантов падают с 500 (закреплено в automation_webhook_integration_test.go:218); при холодном открытии пула lookupActiveTenant ходит в метабазу дважды (CheckActive + createPool); (2) распределённый поток неаутентифицированных запросов с валидными UUID и мусорным Bearer бьёт напрямую в общую метабазу до проверки токена; (3) при исчерпании MaxTotalPools (100 по умолчанию) неаутентифицированный клиент с неверным токеном получает 401 для несуществующего/приостановленного тенанта (отказ в CheckActive) и 503 для существующего активного непрогретого тенанта (отказ в BindTenant → ErrMaxPoolLimit) — оракул перебора активных UUID тенантов (нарушение неотличимости отказов A2). В мультиарендной ERP (аналог кэша доступности областей данных в агенте 1С:Фреш / Менеджер сервиса) статус тенанта — ответственность менеджера пулов, а не некэшируемый запрос в одном публичном обработчике.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "F1",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "frontend/app/(main)/admin/automation-rules/[id]/page.tsx:59-62",
+      "fix": "Убрать setShownToken(null) из save() и очищать показанный токен внутри api.update сразу после успешного await api.automation.rules.update(id, data) (по образцу resetSecrets() в frontend/components/integrations/account-form.tsx:94). Добавить проверку в automation-webhook.spec.ts, что при ошибке валидации/сохранения показанный токен не пропадает, а при успешном PUT скрывается.",
+      "id": "N2",
+      "remark": "Функция save() стирает одноразовый показанный токен (setShownToken(null)) синхронно до вызова handleSave(andClose) — до клиентской валидации и до ответа PUT. Сценарий отказа: администратор выпустил новый токен (старый на сервере уже отозван), затем до копирования или попутно с правкой поля нажал «Записать», но сохранение не состоялось — сработала клиентская валидация (например, пустое имя или пустой список подписчиков после удаления doc_field), отменён step-up или сервер вернул 409 CONCURRENT_MODIFICATION / 500. Правило не сохранилось, но одноразовый токен уже безвозвратно стёрт с экрана, что вынуждает повторно перевыпускать токен и продлевать окно 401 у отправителя.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "F1",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "frontend/app/(main)/admin/automation-rules/[id]/page.tsx:32,68-80",
+      "fix": "Защитить issue() синхронным useRef-флагом (как mutationInFlight в useCatalogForm.ts:160) в дополнение к useState для блокировки кнопок; перед await фиксировать requestGeneration = getSessionGeneration() и в try/catch игнорировать обновление состояния и toast.error, если !isCurrentSession(requestGeneration).",
+      "id": "N3",
+      "remark": "Выпуск токена защищён от повторного запуска только асинхронным React-состоянием issuing (useState), а catch(e) не проверяет смену сессии. Два сценария отказа: (1) при двойном клике или быстром повторном Enter по кнопке «Выпустить токен» / подтверждению в AlertDialog до коммита рендера с disabled={issuing} уходят два параллельных POST .../webhook-token; БД сериализует их через FOR UPDATE, второй запрос немедленно отзывает первый токен T1 и записывает хеш T2, но если HTTP-ответ первого запроса придёт позже второго, setShownToken покажет администратору уже отозванный T1 (отправитель будет получать 401); (2) если смена тенанта или сессии (transitionScope) произошла во время ожидания step-up или ответа POST, apiFetch отклоняется с DOMException(\"Session scope changed\", \"AbortError\"), и несмотря на размонтирование AppShell по key={generation}, блок catch вызывает toast.error(\"Session scope changed\") в глобальном Toaster (frontend/app/layout.tsx:72), показывая техническую ошибку старой сессии уже в новой.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "F1",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "frontend/lib/automation-rule-form.ts:253,312",
+      "fix": "Привести cronExpression к единому значению для не-cron триггеров в INITIAL_RULE_STATE, mapRuleFromResponse и mapTriggerChange (например, сохранять INITIAL_RULE_STATE.cronExpression вместо \"\" при уходе с scheduled, либо хранить \"\" везде для не-scheduled) и проверить совпадение mapRuleFromResponse с состоянием после mapTriggerChange в frontend/tests/unit/automation-rule-form.spec.ts.",
+      "id": "N4",
+      "remark": "Несовпадение значения cronExpression для не-scheduled триггеров: mapTriggerChange записывает cronExpression: \"\" (строка 312), а mapRuleFromResponse всегда выставляет \"0 0 9 * * *\" (строка 253). Сценарий отказа: администратор переводит правило на incoming_webhook и нажимает «Записать» — useCatalogForm обновляет version через draftUpdate после clear(), из-за чего useFormDraft сохраняет состояние с cronExpression: \"\" в useFormDraftStore; при переключении на другую MDI-вкладку и возврате checkDraftOnLoad: true ([id]/page.tsx:53) запрашивает GET правила, сравнивает JSON.stringify(mapped) !== JSON.stringify(f) (useCatalogForm.ts:186), получает расхождение \"\" !== \"0 0 9 * * *\" и помечает чистое сохранённое правило как несохранённое (ложный запрос подтверждения при закрытии вкладки).",
+      "severity": "minor"
+    },
+    {
+      "category": "docs",
+      "cause": "spec_gap",
+      "file": "docs/systems/automation-engine.md:70,79",
+      "fix": "Указать в разделе «Входящий webhook» документа docs/systems/automation-engine.md лимит 64 КиБ на результат рендеринга шаблона рядом с лимитом тела 256 КиБ и пояснить, что для тел больше 64 КиБ вместо {{ json .doc }} нужно извлекать нужные поля или использовать truncate.",
+      "id": "N5",
+      "remark": "Документация указывает лимит тела 256 КиБ (413) и шаблон по умолчанию {{ json .doc }} («выводит всё тело»), но не упоминает ограничение движка _maxTemplateOutputSize = 64 КиБ (internal/application/automation/engine.go:887). Сценарий отказа на внедрении: внешняя система (например, Alertmanager с группой алертов или 1С) отправляет валидный JSON размером 80–256 КиБ, получает 202 Accepted и считает доставку успешной, но воркер в RenderTemplate всегда падает с \"rendered output exceeds 65536 bytes limit\", пишет error в sys_automation_history и закрывает сообщение outbox без повтора и доставки.",
+      "severity": "minor"
+    }
+  ],
+  "summary": "Ревью цикла 1 по задаче 041 (входящий webhook автоматизации). Вердикт: rework — найдено 3 major и 2 minor замечания с конкретными сценариями отказа.\n\nМатрица «критерий → тест» проверена по полному коду в рабочем дереве:\n- A1, A3, A4, T1, T2, D1, E1, E2, E3, E4, E5, F2 — тесты действительно доказывают заявленные критерии (включая E2E F1, прошедший в gates-r1.log; для E4 и A2 остаются непокрытые защитные ветки из coverage-r1.txt, без дефекта в коде).\n- Отступления Sol: замена big.Rat на десятичный разбор в sanitizeIntegralNumber математически корректна, O(N) по памяти и не имеет дефектов; замена gin.H структурой в middleware/error.go обоснована детерминированным порядком полей в encoding/json/v2 и сохраняет контракт details: {}; а вот добавление некэшируемого tenantdb.CheckActive на каждый запрос ломает изоляцию отказов метабазы, даёт двойной запрос при холодном пуле и создаёт 401/503-оракул активного тенанта при исчерпании MaxTotalPools (N1).\n- Чужой JSON в CEL, шаблонах, deliverInternal, внешних адаптерах (Webhook, Slack, Rocket.Chat, Telegram, Email) и истории изолирован корректно; стоит лишь задокументировать разрыв между 256 КиБ на приёме и 64 КиБ на рендере шаблона по умолчанию {{ json .doc }} (N5).\n- Ретрансляторы outbox в worker.go (JobsAll, JobsPlatform, JobsConfiguration) полны и не пересекаются: automation_webhook обрабатывается только outbox.automation_webhook в платформенном контуре и исключён из outbox.automation.\n- Форма [id]/page.tsx и automation-rule-form.ts: найдены потеря одноразового токена при неуспешном сохранении/валидации (N2), гонка двойного клика при выпуске токена и утечка toast об отмене сессии в глобальный Toaster (N3), а также ложное срабатывание dirty-флага после сохранения и возврата на вкладку из-за cronExpression (N4).",
+  "verdict": "rework"
+}

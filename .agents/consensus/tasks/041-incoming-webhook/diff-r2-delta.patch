@@ -1,0 +1,549 @@
+diff --git a/.claude/skills/consensus/SKILL.md b/.claude/skills/consensus/SKILL.md
+index 68886751..e18638fa 100644
+--- a/.claude/skills/consensus/SKILL.md
++++ b/.claude/skills/consensus/SKILL.md
+@@ -2,18 +2,17 @@
+ name: consensus
+ description: >
+   Ведёт задачу из плана Metapus по регламенту «Консенсус двух архитекторов»
+-  в варианте трёх вендоров: Claude (главный архитектор) пишет спецификацию и
+-  согласует её с Neon (Gemini через Antigravity CLI), Sol (GPT через Codex
+-  CLI) реализует, оба архитектора ревьюят, замечания пишутся в
++  в варианте Google: Claude (главный архитектор) пишет спецификацию и
++  согласует её с Neon (Gemini через Antigravity CLI), Helium (Gemini через Antigravity CLI) реализует, оба архитектора ревьюят, замечания пишутся в
+   .agents/consensus/. Используй, когда пользователь просит взять следующую
+   задачу плана, продолжить задачу консенсуса, обсудить решение с Neon,
+-  отдать реализацию Sol или вызывает /consensus. Если пользователь назвал
+-  consensus-gpt, Astra или вариант двух вендоров — это скилл consensus-gpt.
++  отдать реализацию Helium или вызывает /consensus. Если пользователь назвал
++  consensus-gpt, Astra, Sol или вариант GPT — это скилл consensus-gpt.
+ ---
+ 
+ # Консенсус двух архитекторов — оркестратор
+ 
+-Ты — главный архитектор (Lead). Этот скилл ведёт вариант с тремя вендорами: архитектор ERP — **Neon** (Gemini). Вариант с двумя вендорами, где архитектор ERP — **Astra** (GPT), ведёт скилл `consensus-gpt` по этим же шагам. Ниже «архитектор» — архитектор ERP задачи, `A` — его имя (`neon` или `astra`).
++Ты — главный архитектор (Lead). Этот скилл ведёт вариант Google: архитектор ERP — **Neon**, исполнитель — **Helium** (оба Gemini). Вариант GPT, где архитектор ERP — **Astra**, а исполнитель — **Sol**, ведёт скилл `consensus-gpt` по этим же шагам. Ниже «архитектор» — архитектор ERP задачи, `A` — его имя (`neon` или `astra`); `E` — имя исполнителя (`helium` или `sol`).
+ 
+ Регламент — `.agents/consensus/protocol.md`, твоя роль — `.agents/consensus/roles/lead.md`. Прочитай оба перед началом. Для Go-кода загрузи скилл `metapus-architecture`.
+ 
+@@ -28,7 +27,7 @@ description: >
+ ```json
+ {"id":"001-slug","plan_ref":"docs/…#…","stage":"design|implement|gates|review|approved|escalated",
+  "design_round":0,"review_cycle":0,"gates_failures":0,"status":"active","commit":null,
+- "architect":"neon"}
++ "architect":"neon","executor":"helium"}
+ ```
+ `architect` задаётся при создании задачи (`neon` — этот скилл, `astra` — `consensus-gpt`) и до конца задачи не меняется: от него зависит, кого вызывает `bin/architect`.
+ Обновляй его после каждого шага — от него зависит возобновление.
+@@ -46,34 +45,34 @@ description: >
+    Ответ — `$T/<A>-design-1.json`. Это долго — запускай в фоне (`run_in_background`) и жди уведомления.
+    **Код выхода 75 у Astra — лимит подписки Codex** (общий с Sol): время сброса — в `$T/astra.retry-at`, повтор тем же вызовом после `$C/bin/wait-until "$(cat $T/astra.retry-at)"`.
+ 3. **Ответ Lead.** В `design-discussion.md` — по каждому возражению: принято (что изменено в spec) / отклонено (почему). Отклоняешь `blocker`/`major` из-за факта (PostgreSQL, Go, платформа) — сначала проверь его опытом и приложи команду и вывод. Если остались несогласованные `blocker`/`major` — следующий раунд (`design-N.md` с твоими ответами, тот же thread `design`, поле `responses_to_lead`). Раунд 3 — только при несогласованном `blocker`/`major` после раунда 2; после последнего решаешь ты. Запиши все возражения в `$C/remarks.jsonl` (`stage: design`). Статус spec → `agreed`.
+-4. **Sol.** Промпт `prompts/impl-1.md`: «Реализуй `<путь к spec.md>`», плюс ничего лишнего. Запусти в фоне:
++4. **Исполнитель.** Промпт `prompts/impl-1.md`: «Реализуй `<путь к spec.md>`», плюс ничего лишнего. Запусти в фоне:
+    ```bash
+-   $C/bin/sol $T 1 $T/prompts/impl-1.md
++   $C/bin/executor $T 1 $T/prompts/impl-1.md
+    ```
+-   **Код выхода 75 — лимит подписки Codex.** Сессия сохранена, время сброса — в `$T/sol.retry-at`. Напиши `prompts/continue-N.md` («Ход прервался лимитом. Продолжи с того места, где остановился, и закончи отчётом.»), запиши время в `state.json` (`note`), скажи пользователю, когда продолжится, и запусти в фоне:
++   **Код выхода 75 — лимит подписки** (у Helium общий с Neon, остаток — `agy usage`; у Sol — Codex). Сессия сохранена, время сброса — в `$T/<E>.retry-at`. Напиши `prompts/continue-N.md` («Ход прервался лимитом. Продолжи с того места, где остановился, и закончи отчётом.»), запиши время в `state.json` (`note`), скажи пользователю, когда продолжится, и запусти в фоне:
+    ```bash
+-   $C/bin/wait-until "$(cat $T/sol.retry-at)" && $C/bin/sol $T N $T/prompts/continue-N.md
++   $C/bin/wait-until "$(cat $T/<E>.retry-at)" && $C/bin/executor $T N $T/prompts/continue-N.md
+    ```
+-   Без `sol.retry-at` (время не распознано) — спроси пользователя.
++   Без `<E>.retry-at` (время не распознано) — спроси пользователя.
+ 5. **Gates.** `$C/bin/gates $T N` (в фоне: с интеграционными и фронтендом — пара минут).
+    - `0` — зелёное. `coverage-rN.txt` — изменённые строки без покрытия, это материал для ревью, не проверка.
+-   - `1` — красное: верни Sol лог (`prompts/fix-gates-N.md`, тот же `bin/sol` с тем же N), запиши `author: gates` в журнал, `gates_failures++`. 3 подряд — `escalated`.
+-   - `75` — окружение (нет Postgres на `:55432`): `docker start metapus-it-pg`, повтори. Sol не возвращай.
+-   Если gates пропустили то, что потом нашло ревью, — это `tooling_gap`: чини `$C/bin/gates`, а не Sol.
++   - `1` — красное: верни исполнителю лог (`prompts/fix-gates-N.md`, тот же `bin/executor` с тем же N), запиши `author: gates` в журнал, `gates_failures++`. 3 подряд — `escalated`.
++   - `75` — окружение (нет Postgres на `:55432`): `docker start metapus-it-pg`, повтори. Исполнителю не возвращай.
++   Если gates пропустили то, что потом нашло ревью, — это `tooling_gap`: чини `$C/bin/gates`, а не исполнителя.
+ 6. **Ревью.** `$C/bin/snapshot $T N` — пишет `diff-rN.patch` (всё от `HEAD`, включая новые файлы) и со второго цикла `diff-rN-delta.patch` (только изменения с прошлого цикла).
+-   - Сначала **свои** замечания (не читая архитектора) в `review-rN-lead.md`: матрица критериев из отчёта Sol — открыть каждый тест; изменённые функции — целиком; `coverage-rN.txt` — каждая строка.
+-   - Затем архитектор: `$C/bin/architect $T review-rN review-N $T/prompts/review-N.md $C/schemas/review-verdict.json`, thread `review-rN`, схема `review-verdict.json`, промпт — пути к spec, diff, отчёту Sol, `coverage-rN.txt`. Со второго цикла основной материал — дельта и замечания прошлого цикла, полный diff — для контекста.
++   - Сначала **свои** замечания (не читая архитектора) в `review-rN-lead.md`: матрица критериев из отчёта исполнителя — открыть каждый тест; изменённые функции — целиком; `coverage-rN.txt` — каждая строка.
++   - Затем архитектор: `$C/bin/architect $T review-rN review-N $T/prompts/review-N.md $C/schemas/review-verdict.json`, thread `review-rN`, схема `review-verdict.json`, промпт — пути к spec, diff, отчёту исполнителя, `coverage-rN.txt`. Со второго цикла основной материал — дельта и замечания прошлого цикла, полный diff — для контекста.
+    - Сведи в `review-rN.md` по `$C/templates/review.md`. Отклонил `blocker`/`major` архитектора — один раунд ответа в том же thread; спор о факте — с опытом.
+    - Всё — в `remarks.jsonl` (`stage: review`, `round: N`, `found_by`, `missed_by`).
+-7. **Доработка или приёмка.** Есть принятые `blocker`/`major` → `prompts/rework-N.md` со списком, `bin/sol $T N+1 …`, затем снова 5–6. Лимит — 3 цикла, потом `escalated` и вопрос пользователю. Нет → проверь документацию, спроси пользователя и закоммить срез в `main` отдельным коммитом от файлов `$C` (пути `lib.sh` `consensus_excludes`, например `frontend/next-env.d.ts`, в коммит не входят). `state.json`: `approved`, `commit` — заголовок коммита. Итог:
++7. **Доработка или приёмка.** Есть принятые `blocker`/`major` → `prompts/rework-N.md` со списком, `bin/executor $T N+1 …`, затем снова 5–6. Лимит — 3 цикла, потом `escalated` и вопрос пользователю. Нет → проверь документацию, спроси пользователя и закоммить срез в `main` отдельным коммитом от файлов `$C` (пути `lib.sh` `consensus_excludes`, например `frontend/next-env.d.ts`, в коммит не входят). `state.json`: `approved`, `commit` — заголовок коммита. Итог:
+    ```bash
+    $C/bin/summary $T "<заметка: что было необычного>"
+    ```
+    Он собирает `state.json`, замечания задачи и `cost.jsonl` в строку `$C/tasks/summary.jsonl`.
+ 
+ ## Правила
+-- Субагентов архитектор и Sol не запускают — это обеспечивают `bin/neon`, `bin/astra` и `bin/sol`. Не меняй их флаги ради скорости.
+-- Работы Sol не коммить до приёмки. Не трогай рабочее дерево, пока Sol работает.
+-- Квоты: токены и время каждого вызова пишут `bin/neon`, `bin/astra` и `bin/sol` в `$T/cost.jsonl`. При `RESOURCE_EXHAUSTED` у Neon или коде 75 у Astra — запиши в `state.json`, скажи пользователю, когда сброс, и не обходи роль архитектора молча: архитектора другого вендора посреди задачи не подставляй.
++- Субагентов архитектор и исполнитель не запускают — это обеспечивают `bin/neon`, `bin/astra`, `bin/helium` и `bin/sol`. Не меняй их флаги ради скорости.
++- Работы исполнителя не коммить до приёмки. Не трогай рабочее дерево, пока он работает.
++- Квоты: токены и время каждого вызова пишут `bin/neon`, `bin/astra`, `bin/helium` и `bin/sol` в `$T/cost.jsonl`. При `RESOURCE_EXHAUSTED` у Neon или коде 75 у Astra — запиши в `state.json`, скажи пользователю, когда сброс, и не обходи роль архитектора молча: архитектора другого вендора посреди задачи не подставляй.
+ - В `remarks.jsonl` (`author`, `found_by`, `missed_by`) архитектор пишется своим именем: `neon` или `astra`.
+ - Пользователю после каждого этапа — одна-две строки: что решено, что дальше.
+diff --git a/docs/systems/automation-engine.md b/docs/systems/automation-engine.md
+index a3959b3c..bbcf7377 100644
+--- a/docs/systems/automation-engine.md
++++ b/docs/systems/automation-engine.md
+@@ -67,19 +67,19 @@ curl --request POST 'https://erp.example.com/api/v1/hooks/automations/<tenantId>
+   --data '{"alert":"HighCPU","status":"firing"}'
+ ```
+ 
+-CEL видит `doc` (присланный JSON), `action = incoming_webhook` и `entityType = automation_webhook`. Например, `doc.status == 'firing'`. Шаблон по умолчанию `{{ json .doc }}` выводит всё тело. Получатели внутреннего уведомления определяются подписчиками правила, заголовок — именем правила. Доступны уведомления и вызов webhook API. Формирование отчёта и подписчики из поля документа недоступны.
++CEL видит `doc` (присланный JSON), `action = incoming_webhook` и `entityType = automation_webhook`. Например, `doc.status == 'firing'`. Шаблон по умолчанию `{{ json .doc }}` выводит всё тело. Результат шаблона ограничен 64 КиБ. При превышении этого предела корректный запрос получает 202, а воркер записывает ошибку рендеринга в журнал автоматизаций без доставки и повтора. Для больших тел выбирайте в шаблоне нужные поля. Получатели внутреннего уведомления определяются подписчиками правила, заголовок — именем правила. Доступны уведомления и вызов webhook API. Формирование отчёта и подписчики из поля документа недоступны.
+ 
+ | HTTP | Результат |
+ |---|---|
+ | 202 | Сообщение записано в outbox, тело ответа пустое. Выполнение и результат доставки видны в журнале автоматизаций. |
+ | 400 | Тело должно быть одним JSON-объектом, который поддерживает JSONB PostgreSQL. |
+-| 401 | Неверные учётные данные, включая отсутствующее или удалённое правило и неизвестный или неактивный тенант. |
++| 401 | Неверные учётные данные, включая отсутствующее или удалённое правило и неизвестный или неактивный тенант при открытии пула. |
+ | 409 | Правило выключено, токен верен. |
+ | 413 | Размер тела превышает 256 КиБ. |
+ | 429 | Превышен предел запросов. Повторите после `Retry-After` (секунды). |
+ | 500/503 | Временная ошибка сервера, БД или исчерпан предел пулов. |
+ 
+-На каждую реплику сервера действуют два предела: 20 запросов в секунду с всплеском 100 по IP и 10 в секунду с всплеском 100 на пару тенант/правило после проверки токена. При работе через прокси настройте `TRUSTED_PROXIES`. Worker заново читает правило перед вычислением. Выключенное, удалённое или изменившее тип триггера правило пропускается. Доставка имеет семантику **at least once**. При сбое канала повтор может затронуть всех подписчиков, включая тех, кто уже получил сообщение.
++На каждую реплику сервера действуют два предела: 20 запросов в секунду с всплеском 100 по IP и 10 в секунду с всплеском 100 на пару тенант/правило после проверки токена. При работе через прокси настройте `TRUSTED_PROXIES`. При открытом пуле приём продолжает работать при сбое метабазы, приостановленный тенант обслуживается до закрытия пула. Если пул нужно открыть, но предел пулов исчерпан, возвращается 503 независимо от существования тенанта. Worker заново читает правило перед вычислением. Выключенное, удалённое или изменившее тип триггера правило пропускается. Доставка имеет семантику **at least once**. При сбое канала повтор может затронуть всех подписчиков, включая тех, кто уже получил сообщение.
+ 
+ Внешняя система должна уметь задавать Bearer в HTTP-заголовке. Подходят 1С (`HTTPЗапрос`), SAP CPI, Alertmanager и Grafana. Для GitHub, WooCommerce и штатного webhook Odoo нужен шлюз, который проверяет подпись провайдера и отправляет запрос с Bearer. Секреты в пути, пользовательский заголовок и HMAC-подпись тела не поддерживаются.
+ 
+diff --git a/frontend/app/(main)/admin/automation-rules/[id]/page.tsx b/frontend/app/(main)/admin/automation-rules/[id]/page.tsx
+index 749c52fb..0f5bd349 100644
+--- a/frontend/app/(main)/admin/automation-rules/[id]/page.tsx
++++ b/frontend/app/(main)/admin/automation-rules/[id]/page.tsx
+@@ -15,6 +15,7 @@ import type { AutomationRule, UpdateRuleRequest } from "@/types/automation"
+ import { useCallback, useId, useState } from "react"
+ import { API_BASE, TENANT_ID } from "@/lib/api/core"
+ import { useAuthStore } from "@/stores/useAuthStore"
++import { isCurrentSession } from "@/lib/auth-scope"
+ import { formatDateTime } from "@/lib/format"
+ import { Input } from "@/components/ui/input"
+ import { Field, FieldLabel } from "@/components/ui/field"
+@@ -43,6 +44,7 @@ function EditAutomationRulePageContent() {
+       get: api.automation.rules.get,
+       update: async (id: string, data: UpdateRuleRequest) => {
+         const rule = await api.automation.rules.update(id, data)
++        setShownToken(null)
+         setSaved({ id: rule.id, triggerType: rule.triggerType, webhookTokenIssuedAt: rule.webhookTokenIssuedAt })
+         return rule
+       },
+@@ -56,10 +58,6 @@ function EditAutomationRulePageContent() {
+     titleField: (s) => s.name || undefined,
+   })
+ 
+-  const save = (andClose: boolean) => {
+-    setShownToken(null)
+-    void handleSave(andClose)
+-  }
+   const change = (patch: Partial<RuleFormState>) => {
+     if (patch.triggerType && patch.triggerType !== f.triggerType) setShownToken(null)
+     update(patch)
+@@ -71,12 +69,14 @@ function EditAutomationRulePageContent() {
+     setShownToken(null)
+     try {
+       const result = await api.automation.rules.issueWebhookToken(entityId)
++      if (!isCurrentSession(generation)) return
+       setSaved(previous => previous?.id === entityId ? { ...previous, webhookTokenIssuedAt: result.issuedAt } : previous)
+       setShownToken({ token: result.token, ruleId: entityId, generation })
+     } catch (e) {
++      if (!isCurrentSession(generation)) return
+       toast.error(e instanceof Error ? e.message : "Не удалось выпустить токен")
+     } finally {
+-      setIssuing(false)
++      if (isCurrentSession(generation)) setIssuing(false)
+     }
+   }
+   const copy = async (value: string) => {
+@@ -147,11 +147,11 @@ function EditAutomationRulePageContent() {
+         primaryAction={{
+           label: saving ? "Сохранение…" : "Записать и закрыть",
+           variant: "default",
+-          onClick: () => save(true),
++          onClick: () => handleSave(true),
+           disabled: issuing || saving,
+         }}
+         secondaryActions={[
+-          { label: "Записать", onClick: () => save(false), disabled: issuing || saving },
++          { label: "Записать", onClick: () => handleSave(false), disabled: issuing || saving },
+         ]}
+         backHref="/admin/automation-rules"
+         backTargetId={entityId}
+diff --git a/frontend/lib/automation-rule-form.ts b/frontend/lib/automation-rule-form.ts
+index a4b92299..9e790e0c 100644
+--- a/frontend/lib/automation-rule-form.ts
++++ b/frontend/lib/automation-rule-form.ts
+@@ -248,7 +248,7 @@ export function mapRuleFromResponse(r: AutomationRule): RuleFormState {
+   const targetEntities = r.targetEntities
+ 
+   // Parse CRON from eventType for scheduled rules
+-  let cronExpression = "0 0 9 * * *"
++  let cronExpression = INITIAL_RULE_STATE.cronExpression
+   if (triggerType === "scheduled" && eventType.startsWith("cron:")) {
+     cronExpression = eventType.slice(5) // strip "cron:"
+   }
+@@ -309,21 +309,19 @@ export function mapTriggerChange(f: RuleFormState, triggerType: TriggerType): Pa
+   const patch: Partial<RuleFormState> = {
+     triggerType,
+     targetEntities: [],
+-    cronExpression: triggerType === "scheduled" ? "0 0 9 * * *" : "",
++    cronExpression: INITIAL_RULE_STATE.cronExpression,
+     eventType: webhook ? "incoming_webhook" : triggerType === "entity_event" ? "posted" : "",
+   }
+   if (webhook) {
+     if (f.conditionCel === INITIAL_RULE_STATE.conditionCel) patch.conditionCel = ""
+     if (f.actionTemplate === INITIAL_RULE_STATE.actionTemplate) patch.actionTemplate = "{{ json .doc }}"
+-    if (f.reactionType === "generate_report") {
+-      patch.reactionType = "notify"
+-      patch.reportDatasetKey = ""
+-      patch.reportVariantId = ""
+-      patch.reportPeriodType = INITIAL_RULE_STATE.reportPeriodType
+-      patch.reportCustomDays = INITIAL_RULE_STATE.reportCustomDays
+-      patch.reportTimezone = ""
+-      patch.reportSkipEmpty = INITIAL_RULE_STATE.reportSkipEmpty
+-    }
++    if (f.reactionType === "generate_report") patch.reactionType = "notify"
++    patch.reportDatasetKey = INITIAL_RULE_STATE.reportDatasetKey
++    patch.reportVariantId = INITIAL_RULE_STATE.reportVariantId
++    patch.reportPeriodType = INITIAL_RULE_STATE.reportPeriodType
++    patch.reportCustomDays = INITIAL_RULE_STATE.reportCustomDays
++    patch.reportTimezone = INITIAL_RULE_STATE.reportTimezone
++    patch.reportSkipEmpty = INITIAL_RULE_STATE.reportSkipEmpty
+     patch.subscribers = f.subscribers.filter(sub => sub.subscriberType !== "doc_field")
+   } else if (leavingWebhook) {
+     if (f.conditionCel === "") patch.conditionCel = INITIAL_RULE_STATE.conditionCel
+diff --git a/frontend/tests/automation-webhook.spec.ts b/frontend/tests/automation-webhook.spec.ts
+index b6b65a5d..59e1a51a 100644
+--- a/frontend/tests/automation-webhook.spec.ts
++++ b/frontend/tests/automation-webhook.spec.ts
+@@ -40,6 +40,8 @@ async function setup(page: Page, savedWebhook = false) {
+     delete rule.reportConfig
+   }
+   let issues = 0
++  let updates = 0
++  let rejectNextUpdate = false
+   let tested: JsonObject | null = null
+   await page.route("**/api/v1/**", async route => {
+     const path = new URL(route.request().url()).pathname
+@@ -66,6 +68,11 @@ async function setup(page: Page, savedWebhook = false) {
+         const body = jsonObjectSchema.parse(route.request().postDataJSON())
+         expect(body).not.toHaveProperty("webhookTokenIssuedAt")
+         expect(JSON.stringify(body)).not.toContain("mwh_")
++        updates++
++        if (rejectNextUpdate) {
++          rejectNextUpdate = false
++          return json(route, { code: "CONCURRENT_MODIFICATION", message: "Правило изменено другим пользователем" }, 409)
++        }
+         const subscribers = Array.isArray(body.subscribers) ? body.subscribers.map(sub => ({
+           ...Object.fromEntries(Object.entries(jsonObjectSchema.parse(sub)).filter(([, value]) => value !== null)),
+           id: ids.token, ruleId: ids.wallet,
+@@ -80,7 +87,12 @@ async function setup(page: Page, savedWebhook = false) {
+     const common = commonAPIResponse(path, admin)
+     return json(route, common ?? { items: [] })
+   })
+-  return { issues: () => issues, tested: () => tested }
++  return {
++    issues: () => issues,
++    updates: () => updates,
++    rejectNextUpdate: () => { rejectNextUpdate = true },
++    tested: () => tested,
++  }
+ }
+ 
+ async function trigger(page: Page, name: string) {
+@@ -127,9 +139,29 @@ test("webhook trigger, issuance, rotation and save", async ({ page }) => {
+   await page.getByRole("button", { name: "Выпустить токен", exact: true }).click()
+   await expect(page.getByLabel("Токен webhook")).toHaveValue(token)
+   await expect(page.getByText(/Токен выпущен/)).toBeVisible()
+-  await page.getByRole("button", { name: "Записать", exact: true }).click()
+-  await expect(page.getByRole("button", { name: "Записать", exact: true })).toBeEnabled()
++  const name = page.getByLabel("Наименование *")
++  const save = page.getByRole("button", { name: "Записать", exact: true })
++  const updatesBefore = fixture.updates()
++  await name.fill("")
++  await save.click()
++  await expect(page.getByText("Укажите наименование", { exact: true })).toBeVisible()
++  await expect(page.getByLabel("Токен webhook")).toHaveValue(token)
++  expect(fixture.updates()).toBe(updatesBefore)
++
++  await name.fill("Webhook example")
++  fixture.rejectNextUpdate()
++  const conflict = page.waitForResponse(r => r.url().endsWith(`/system/automation-rules/${ids.wallet}`) && r.request().method() === "PUT" && r.status() === 409)
++  await save.click()
++  await conflict
++  await expect(page.getByText("Правило изменено другим пользователем", { exact: true })).toBeVisible()
++  await expect(save).toBeEnabled()
++  await expect(page.getByLabel("Токен webhook")).toHaveValue(token)
++  expect(fixture.updates()).toBe(updatesBefore + 1)
++
++  await save.click()
++  await expect(save).toBeEnabled()
+   await expect(page.getByLabel("Токен webhook")).toHaveCount(0)
++  expect(fixture.updates()).toBe(updatesBefore + 2)
+   await page.getByRole("button", { name: "Выпустить новый токен", exact: true }).click()
+   const confirm = page.getByRole("alertdialog")
+   await expect(confirm.getByText(/будет получать 401/)).toBeVisible()
+diff --git a/frontend/tests/unit/auth-scope.spec.ts b/frontend/tests/unit/auth-scope.spec.ts
+index b903dfe3..09bfb8d6 100644
+--- a/frontend/tests/unit/auth-scope.spec.ts
++++ b/frontend/tests/unit/auth-scope.spec.ts
+@@ -76,6 +76,27 @@ test("late JSON, scoped-client and blob responses cannot complete in the next id
+   }
+ })
+ 
++test("late webhook token issuance cannot complete in a new session", async () => {
++  for (const response of [
++    Response.json({ token: "mwh_" + "a".repeat(43), issuedAt: "2026-01-01T00:00:00Z" }),
++    Response.json({ message: "Issuance failed" }, { status: 500 }),
++  ]) {
++    useAuthStore.getState().setAuth(tokens(), erpUser)
++    const generation = getSessionGeneration()
++    const delayed = deferred<Response>()
++    let requestSignal: AbortSignal | null | undefined
++    globalThis.fetch = async (_url, options) => { requestSignal = options?.signal; return delayed.promise }
++    const pending = api.automation.rules.issueWebhookToken(ids.wallet)
++    const rejected = expect(pending).rejects.toMatchObject({ name: "AbortError" })
++    useAuthStore.getState().setAuth(tokens(erpUser, "1", ids.address), erpUser)
++    expect(getSessionGeneration()).toBeGreaterThan(generation)
++    expect(requestSignal?.aborted).toBe(true)
++    delayed.resolve(response)
++    await rejected
++    expect(useAuthStore.getState().cacheScope?.sessionId).toBe(ids.address)
++  }
++})
++
+ test("JSON body delayed after headers and old refresh failures cannot overwrite or log out B", async () => {
+   useAuthStore.getState().setAuth(tokens(), erpUser)
+   let body!: ReadableStreamDefaultController<Uint8Array>
+diff --git a/frontend/tests/unit/automation-rule-form.spec.ts b/frontend/tests/unit/automation-rule-form.spec.ts
+index 1b61006e..c9dcb0c7 100644
+--- a/frontend/tests/unit/automation-rule-form.spec.ts
++++ b/frontend/tests/unit/automation-rule-form.spec.ts
+@@ -1,5 +1,5 @@
+ import { expect, test } from "@playwright/test"
+-import { INITIAL_RULE_STATE, mapRuleFromResponse, mapRuleToCreate, mapTriggerChange, webhookAddress } from "../../lib/automation-rule-form"
++import { INITIAL_RULE_STATE, mapRuleFromResponse, mapRuleToCreate, mapRuleToUpdate, mapTriggerChange, webhookAddress } from "../../lib/automation-rule-form"
+ import { automationRuleSchema } from "../../lib/schemas/automation"
+ import { ids } from "../helpers"
+ 
+@@ -35,6 +35,36 @@ test("trigger changes preserve custom expressions and reset incompatible setting
+   expect({ ...customWebhook, ...mapTriggerChange(customWebhook, "business_event") }).toMatchObject({ eventType: "", conditionCel: custom.conditionCel, actionTemplate: custom.actionTemplate })
+ })
+ 
++test("switching to incoming webhook gives the same form state as reading the saved rule", () => {
++  for (const [triggerType, eventType, reactionType] of [
++    ["entity_event", "posted", "generate_report"],
++    ["business_event", "business.currency_rates_loaded", "generate_report"],
++    ["scheduled", "cron:0 30 12 * * *", "generate_report"],
++    ["entity_event", "posted", "notify"], // retained settings from a previously selected report
++  ] as const) {
++    const source = automationRuleSchema.parse({
++      ...mapRuleToCreate({ ...INITIAL_RULE_STATE, name: "Report", description: "Test rule" }),
++      id: ids.wallet, triggerType, eventType, targetEntities: ["document"], reactionType,
++      conditionCel: triggerType === "scheduled" ? undefined : "doc.totalAmount > 100",
++      reportConfig: { executorUserId: ids.user, datasetKey: "journal", variantId: ids.token, periodType: "custom_days", customDays: 31, timezone: "UTC", includeEmptyReport: true },
++      subscribers: [
++        { id: ids.token, ruleId: ids.wallet, subscriberType: "channel", channelId: ids.address, channelName: "Test channel", deliveryMethod: "push", idx: 1 },
++        { id: ids.merchant, ruleId: ids.wallet, subscriberType: "doc_field", docFieldPath: "createdBy", deliveryMethod: "push", idx: 2 },
++      ],
++      executionCount: 0, errorCount: 0, deletionMark: false, version: 3,
++      createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
++    })
++    const initial = mapRuleFromResponse(source)
++    const changed = { ...initial, ...mapTriggerChange(initial, "incoming_webhook") }
++    const request = mapRuleToUpdate(changed)
++    const saved = mapRuleFromResponse(automationRuleSchema.parse({
++      ...source, ...request, version: request.version + 1, reportConfig: request.reportConfig,
++      subscribers: request.subscribers.map(sub => ({ ...sub, id: ids.token, ruleId: ids.wallet, channelName: "Test channel" })),
++    }))
++    expect({ ...changed, version: saved.version }, `${triggerType}/${reactionType}`).toStrictEqual(saved)
++  }
++})
++
+ 
+ test("webhook addresses use the API origin and the current tenant", () => {
+   const origin = "https://erp.example.com"
+diff --git a/internal/application/automation/webhook_test.go b/internal/application/automation/webhook_test.go
+index c665760f..557f42a2 100644
+--- a/internal/application/automation/webhook_test.go
++++ b/internal/application/automation/webhook_test.go
+@@ -3,6 +3,7 @@ package automation
+ import (
+ 	"context"
+ 	"errors"
++	"strings"
+ 	"sync"
+ 	"testing"
+ 	"time"
+@@ -148,6 +149,28 @@ func TestHandleWebhook(t *testing.T) {
+ 	}
+ }
+ 
++func TestHandleWebhookTemplateLimit(t *testing.T) {
++	key, user := id.New(), id.New()
++	rule := &automations.Rule{ID: key, Name: "Webhook", TriggerType: automations.TriggerWebhook, IsActive: true,
++		ReactionType: automations.ReactionNotify, ActionTemplate: "{{ json .doc }}",
++		Subscribers: []automations.Subscriber{{SubscriberType: automations.SubUser, UserID: &user}}}
++	rules := &webhookRules{rules: map[id.ID]*automations.Rule{key: rule}}
++	history := &webhookHistory{}
++	adapter := &webhookAdapter{}
++	engine, err := NewEngine(rules, history, nil, nil, nil, map[string]Adapter{"internal_notification": adapter}, nil)
++	require.NoError(t, err)
++	payload := map[string]any{"action": "incoming_webhook", "entityType": "automation_webhook", "entityId": key.String(),
++		"doc": map[string]any{"message": strings.Repeat("x", 64*1024)}}
++
++	require.NoError(t, engine.HandleWebhook(t.Context(), key, payload), "a template error must not retry the outbox message")
++	require.Empty(t, adapter.messages)
++	require.Empty(t, rules.stats)
++	require.Len(t, history.entries, 1)
++	require.Equal(t, automations.HistoryError, history.entries[0].Status)
++	require.NotNil(t, history.entries[0].ErrorText)
++	require.Contains(t, *history.entries[0].ErrorText, "rendered output exceeds 65536 bytes limit")
++}
++
+ func TestWebhookNotificationIsNotControlled(t *testing.T) {
+ 	user, roleUser, attacker := id.New(), id.New(), id.New()
+ 	role := "ops"
+diff --git a/internal/infrastructure/http/v1/automation_webhook_integration_test.go b/internal/infrastructure/http/v1/automation_webhook_integration_test.go
+index 223c2781..373f8777 100644
+--- a/internal/infrastructure/http/v1/automation_webhook_integration_test.go
++++ b/internal/infrastructure/http/v1/automation_webhook_integration_test.go
+@@ -204,19 +204,6 @@ func TestIncomingWebhook(t *testing.T) {
+ 				}
+ 			})
+ 		}
+-		// A tenant suspended after its pool was opened is also unauthorized.
+-		activeEntry := f.registry.entries[a.ID.String()]
+-		suspended := *activeEntry
+-		suspended.Status = tenant.StatusSuspended
+-		f.registry.entries[a.ID.String()] = &suspended
+-		w := send(a.ID.String(), key.String(), "Bearer "+token, `{}`)
+-		require.Equal(t, baseline.Code, w.Code)
+-		require.Equal(t, baseline.Body.String(), w.Body.String())
+-		require.Equal(t, baseline.Header(), w.Header())
+-		f.registry.entries[a.ID.String()] = activeEntry
+-		f.registry.failures[a.ID.String()] = errors.New("meta database down with cached pool")
+-		require.Equal(t, 500, send(a.ID.String(), key.String(), "Bearer "+token, `{}`).Code)
+-		delete(f.registry.failures, a.ID.String())
+ 		require.Equal(t, 500, send(brokenMeta, key.String(), "Bearer "+token, `{}`).Code)
+ 		require.Equal(t, 500, send(brokenDB, key.String(), "Bearer "+token, `{}`).Code)
+ 		// Use a separate one-slot tenant manager to prove capacity is retryable.
+@@ -233,7 +220,15 @@ func TestIncomingWebhook(t *testing.T) {
+ 		limited.Registry = NewFactoryRegistry()
+ 		limited.PostingEngine = posting.NewEngine(nil)
+ 		limited.TenantManager = manager
+-		require.Equal(t, 503, webhookRequest(NewRouter(limited), b.ID.String(), key.String(), "Bearer "+token, `{}`, "").Code)
++		limitedRouter := NewRouter(limited)
++		before := f.registry.lookups
++		existing := webhookRequest(limitedRouter, b.ID.String(), key.String(), "Bearer "+token, `{}`, "")
++		unknown := webhookRequest(limitedRouter, id.New().String(), key.String(), "Bearer "+token, `{}`, "")
++		require.Equal(t, 503, existing.Code)
++		require.Equal(t, existing.Code, unknown.Code)
++		require.Equal(t, existing.Body.String(), unknown.Body.String())
++		require.Equal(t, existing.Header(), unknown.Header())
++		require.Equal(t, before, f.registry.lookups)
+ 		requireOutboxCount(t, a, 0)
+ 		requireOutboxCount(t, b, 0)
+ 		require.Zero(t, f.admin.calls)
+@@ -272,6 +267,26 @@ func TestIncomingWebhook(t *testing.T) {
+ 		require.Zero(t, f.admin.calls)
+ 		requireOutboxCount(t, b, 0)
+ 	})
++	t.Run("accepts_with_cached_pool", func(t *testing.T) {
++		// Open the pool before simulating a registry outage.
++		_, release, err := f.manager.Acquire(t.Context(), a.ID.String())
++		require.NoError(t, err)
++		release()
++		cachedRule := id.New()
++		seedWebhookRule(t, a, cachedRule, automations.TriggerWebhook, true, false, token)
++		f.registry.failures[a.ID.String()] = errors.New("meta database down with cached pool")
++		defer delete(f.registry.failures, a.ID.String())
++		before := f.registry.lookups
++		// Intake accepts a body larger than the independent template output limit.
++		body := `{"message":"` + strings.Repeat("x", 64*1024) + `"}`
++		w := send(a.ID.String(), cachedRule.String(), "Bearer "+token, body)
++		require.Equal(t, 202, w.Code, w.Body.String())
++		require.Empty(t, w.Body.String())
++		require.Equal(t, before, f.registry.lookups)
++		var count int
++		require.NoError(t, a.Pool.QueryRow(t.Context(), `SELECT count(*) FROM sys_outbox WHERE aggregate_type='automation_webhook' AND aggregate_id=$1`, cachedRule).Scan(&count))
++		require.Equal(t, 1, count)
++	})
+ }
+ 
+ func TestIncomingWebhookRateLimit(t *testing.T) {
+diff --git a/internal/infrastructure/http/v1/handlers/automation_webhook.go b/internal/infrastructure/http/v1/handlers/automation_webhook.go
+index 90fa25f9..dbb610b1 100644
+--- a/internal/infrastructure/http/v1/handlers/automation_webhook.go
++++ b/internal/infrastructure/http/v1/handlers/automation_webhook.go
+@@ -44,12 +44,7 @@ func (h *AutomationWebhookHandler) Accept(c *gin.Context) {
+ 		h.unauthorized(c, "invalid path or authorization header")
+ 		return
+ 	}
+-	ctx := c.Request.Context()
+-	if err := tenantdb.CheckActive(ctx, h.manager, tenantID.String()); err != nil {
+-		h.tenantError(c, err)
+-		return
+-	}
+-	ctx, release, err := middleware.BindTenant(ctx, h.manager, tenantID.String())
++	ctx, release, err := middleware.BindTenant(c.Request.Context(), h.manager, tenantID.String())
+ 	if err != nil {
+ 		h.tenantError(c, err)
+ 		return
+diff --git a/internal/infrastructure/tenantdb/manager.go b/internal/infrastructure/tenantdb/manager.go
+index a53a8c49..7ae96749 100644
+--- a/internal/infrastructure/tenantdb/manager.go
++++ b/internal/infrastructure/tenantdb/manager.go
+@@ -188,28 +188,6 @@ func (m *Manager) Acquire(ctx context.Context, tenantID string) (*ManagedPool, f
+ 	return nil, nil, fmt.Errorf("acquire pool for tenant %s: %w", tenantID, errPoolClosing)
+ }
+ 
+-// CheckActive checks current registry state, including tenants with cached pools.
+-// Public endpoints that authenticate by tenant-local credentials use it to
+-// reject a tenant suspended after its pool was opened.
+-func CheckActive(ctx context.Context, manager *Manager, tenantID string) error {
+-	_, err := manager.lookupActiveTenant(ctx, tenantID)
+-	return err
+-}
+-
+-func (m *Manager) lookupActiveTenant(ctx context.Context, tenantID string) (*tenantcore.Tenant, error) {
+-	t, err := m.registry.GetByID(ctx, tenantID)
+-	if err != nil {
+-		if errors.Is(err, tenantcore.ErrTenantNotFound) {
+-			return nil, err
+-		}
+-		return nil, fmt.Errorf("tenant lookup failed: %w", err)
+-	}
+-	if !t.CanCreatePool() {
+-		return nil, fmt.Errorf("%w: status=%s", tenantcore.ErrTenantNotActive, t.Status)
+-	}
+-	return t, nil
+-}
+-
+ // createPool creates a new connection pool for tenant.
+ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool, error) {
+ 	v, err, _ := m.sf.Do(tenantID, func() (any, error) {
+@@ -238,10 +216,18 @@ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool
+ 		}
+ 
+ 		// Get tenant info from registry
+-		tenant, err := m.lookupActiveTenant(createCtx, tenantID)
++		tenant, err := m.registry.GetByID(createCtx, tenantID)
+ 		if err != nil {
+ 			rollbackSlot()
+-			return nil, err
++			if errors.Is(err, tenantcore.ErrTenantNotFound) {
++				return nil, err
++			}
++			return nil, fmt.Errorf("tenant lookup failed: %w", err)
++		}
++
++		if !tenant.CanCreatePool() {
++			rollbackSlot()
++			return nil, fmt.Errorf("%w: status=%s", tenantcore.ErrTenantNotActive, tenant.Status)
+ 		}
+ 
+ 		// Build DSN and create pool config

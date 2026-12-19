@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Исполнитель задачи: Helium (consensus) или Sol (consensus-gpt).
+#
+#   executor <task-dir> <round> <prompt-file>
+#
+# Кто это — поле "executor" в <task-dir>/state.json; без него — по варианту:
+# architect astra → sol, иначе helium. Отчёт — <task-dir>/<executor>-r<round>.md.
+# Код выхода 75 — лимит подписки, время сброса в <task-dir>/<executor>.retry-at.
+set -euo pipefail
+
+task_dir=${1:?task dir}; round=${2:?round}; prompt_file=${3:?prompt file}
+here=$(cd "$(dirname "$0")" && pwd)
+
+who=$(python3 -c 'import json,sys
+s = json.load(open(sys.argv[1]))
+print(s.get("executor") or ("sol" if s.get("architect") == "astra" else "helium"))' "$task_dir/state.json")
+case $who in
+  helium|sol) ;;
+  *) echo "executor: unknown executor '$who' in $task_dir/state.json" >&2; exit 2 ;;
+esac
+exec "$here/$who" "$task_dir" "$round" "$prompt_file"

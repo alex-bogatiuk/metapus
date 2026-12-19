@@ -1,0 +1,13 @@
+{
+ "id": "041-incoming-webhook",
+ "plan_ref": "сводный аудит ядра №1, раздел «Требуют продуктового решения»",
+ "stage": "approved",
+ "design_round": 2,
+ "review_cycle": 2,
+ "gates_failures": 1,
+ "status": "approved",
+ "commit": "Accept incoming webhooks as an automation trigger",
+ "architect": "neon",
+ "note": "Исполнитель: Sol (цикл 1 и правки цикла 2 до лимита), затем Helium (gemini-helium-high, сверка цикла 2)",
+ "executor": "helium"
+}

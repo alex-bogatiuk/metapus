@@ -1,0 +1,2 @@
+-run TestIncomingWebhook|TestWebhookToken ./internal/infrastructure/http/v1/
+-run TestListActiveByEventIgnoresWebhookRules ./internal/infrastructure/storage/postgres/

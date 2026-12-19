@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Sol — исполнитель (Codex CLI). Модель зависит от варианта задачи
-# (поле architect в state.json): в consensus-gpt (astra) — gpt-6.3-astra
-# medium, в consensus (neon) — gpt-6.2-sol xhigh. SOL_MODEL и SOL_EFFORT
-# перекрывают выбор.
+# Sol — исполнитель на Codex CLI: в варианте consensus-gpt (architect: astra) —
+# gpt-6.3-astra medium, в задачах consensus, где в state.json указан
+# "executor": "sol", — gpt-6.2-sol xhigh. SOL_MODEL и SOL_EFFORT перекрывают
+# выбор. Вызывается через bin/executor.
 #
 #   sol <task-dir> <round> <prompt-file>
 #
@@ -24,7 +24,7 @@ task_dir=${1:?task dir}; round=${2:?round}; prompt_file=${3:?prompt file}
 here=$(cd "$(dirname "$0")" && pwd); source "$here/lib.sh"
 root=$(git -C "$here" rev-parse --show-toplevel)
 codex=${CODEX_BIN:-$HOME/.local/bin/codex}
-role="$root/.agents/consensus/roles/sol.md"
+role="$root/.agents/consensus/roles/executor.md"
 mkdir -p "$task_dir/logs"
 [[ -r $role ]] || { echo "$(basename "$0"): no role file $role" >&2; exit 2; }
 

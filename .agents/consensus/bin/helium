@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Helium — исполнитель (Antigravity CLI, gemini-helium-high). HELIUM_MODEL
+# перекрывает модель. Вызывается через bin/executor.
+#
+#   helium <task-dir> <round> <prompt-file>
+#
+# Первый вызов для задачи начинает беседу agy (роль + промпт) и сохраняет её id
+# в <task-dir>/helium.conversation; следующие продолжают её. Отчёт (последнее
+# сообщение) — <task-dir>/helium-r<round>.md, повторный вызов того же цикла
+# дописывает его; полный вывод agy — <task-dir>/logs/helium-r<round>.agy.json.
+#
+# Код выхода 75 — лимит подписки (общий с Neon): время сброса, если известно,
+# в <task-dir>/helium.retry-at.
+#
+# Песочница agy: писать можно в репозиторий и кэши Go, .git только для чтения,
+# .agents и .claude закрыты. Сети у команд нет, локальной тоже: тесты с Postgres
+# и httptest прогоняют gates. Проверено на agy 1.6.1.
+# Субагенты запрещены хуком .agents/hooks.json при METAPUS_CONSENSUS=1.
+set -euo pipefail
+
+task_dir=${1:?task dir}; round=${2:?round}; prompt_file=${3:?prompt file}
+here=$(cd "$(dirname "$0")" && pwd); source "$here/lib.sh"
+root=$(git -C "$here" rev-parse --show-toplevel)
+agy=${AGY_BIN:-$HOME/.local/bin/agy}
+role="$root/.agents/consensus/roles/executor.md"
+mkdir -p "$task_dir/logs"
+[[ -r $role ]] || { echo "$(basename "$0"): no role file $role" >&2; exit 2; }
+
+task_dir=$(cd "$task_dir" && pwd)
+prompt_file=$(cd "$(dirname "$prompt_file")" && pwd)/$(basename "$prompt_file")
+raw="$task_dir/logs/helium-r$round.agy.json"
+out="$task_dir/helium-r$round.md"
+conv_file="$task_dir/helium.conversation"
+retry_file="$task_dir/helium.retry-at"
+
+settings=$(python3 - "$root" "$(go env GOCACHE)" "$HOME/Library/Caches/golangci-lint" <<'PY'
+import json, sys
+root, *caches = sys.argv[1:]
+print(json.dumps({"permissions": {
+    "deny": [f"write_file({root}/.agents)", f"write_file({root}/.claude)"]
+            + [f"command(git {c})" for c in ("add", "commit", "push", "reset", "checkout", "switch", "restore",
+                                             "stash", "rebase", "merge", "clean", "branch", "tag")],
+    "allow": ["read_file(*)", "command(*)", f"write_file({root})"] + [f"write_file({c})" for c in caches],
+}}))
+PY
+)
+
+args=(
+  --model "${HELIUM_MODEL:-gemini-helium-high}"
+  --mode accept-edits
+  --sandbox
+  --output-format json
+  --print-timeout "${HELIUM_TIMEOUT:-0}"
+  --settings "$settings"
+)
+
+if [[ -s "$conv_file" ]]; then
+  args+=(--conversation "$(cat "$conv_file")")
+  prompt=$(cat "$prompt_file")
+else
+  prompt=$(cat "$role"; printf '\n\n---\n\n'; cat "$prompt_file")
+fi
+
+cd "$root"
+rm -f "$retry_file"
+export METAPUS_CONSENSUS=1 METAPUS_CONSENSUS_ROOT="$root"
+set +e
+"$agy" "${args[@]}" -p="$prompt" >"$raw" 2>"$raw.err"
+code=$?
+set -e
+
+python3 - "$raw" "$out" "$conv_file" "$task_dir" "r$round" "$code" "$retry_file" "$consensus_tempfail" "$agy" <<'PY'
+import datetime as dt, json, os, re, subprocess, sys
+raw, out, conv, task_dir, call, code, retry_file, tempfail, agy = sys.argv[1:]
+stderr = open(raw + ".err").read().strip()
+try:
+    d = json.load(open(raw))
+except ValueError:
+    d = {"status": "ERROR", "error": stderr or f"no JSON output, exit {code}"}
+resp = d.get("response") or ""
+error = d.get("error") or stderr or "empty response (a tool was auto-denied?)"
+failed = d.get("status") == "ERROR" or not resp
+limited = failed and bool(re.search(r"RESOURCE_EXHAUSTED|quota|limit reached|out of .*credits", error, re.I))
+with open(os.path.join(task_dir, "cost.jsonl"), "a") as f:
+    f.write(json.dumps({"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                        "agent": "helium", "call": call,
+                        "status": "limit" if limited else "error" if failed else "ok",
+                        "seconds": round(d.get("duration_seconds") or 0), "turns": d.get("num_turns"),
+                        **(d.get("usage") or {})}) + "\n")
+# И при сбое: прерванный ход продолжают той же беседой.
+if d.get("conversation_id"):
+    open(conv, "w").write(d["conversation_id"])
+if limited:
+    usage = subprocess.run([agy, "usage"], capture_output=True, text=True).stdout
+    resets = [dt.datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))
+              for m in re.finditer(r"^Gemini.*\t0(?:\.\d+)?%\t(\S+)", usage, re.M)]
+    at = max(resets) + dt.timedelta(minutes=2) if resets else None
+    if at:
+        open(retry_file, "w").write(at.isoformat(timespec="seconds"))
+    print(f"helium: quota; retry at {at.astimezone().isoformat(timespec='minutes') if at else 'unknown'}: {error}", file=sys.stderr)
+    sys.exit(int(tempfail))
+if failed:
+    sys.exit(f"helium: {error}; see {raw}")
+# Возврат от gates в том же цикле не затирает отчёт с матрицей критериев.
+previous = open(out).read().rstrip() + "\n\n---\n\n" if os.path.exists(out) else ""
+open(out, "w").write(previous + resp.strip() + "\n")
+u = d.get("usage") or {}
+print(f"{out}  turns={d.get('num_turns')} tokens={u.get('total_tokens')} {d.get('duration_seconds')}s")
+PY
+exit $code

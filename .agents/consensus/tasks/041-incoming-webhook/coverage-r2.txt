@@ -1,0 +1,14 @@
+Изменённых строк с операторами: 299, без покрытия: 18
+Профили: cover-unit-r2.out, cover-int-r2.out
+
+internal/application/automation/engine.go  Engine.deliverInternal  не покрыто 2 из 4 изменённых строк: 715-716
+internal/application/automation/payload.go  sanitizeIntegralNumber  не покрыто 4 из 37 изменённых строк: 75-76,96-97
+internal/application/automation/webhook.go  WebhookService.Accept  не покрыто 2 из 23 изменённых строк: 85-86
+internal/application/automation/webhook.go  WebhookService.Authenticate  не покрыто 2 из 14 изменённых строк: 51-52
+internal/bootstrap/worker/worker.go  MultiTenantWorker.runTenantWorker  не покрыто 1 из 1 изменённых строк: 438
+internal/infrastructure/http/v1/handlers/automation_rules.go  AutomationRuleHandler.IssueWebhookToken  не покрыто 3 из 12 изменённых строк: 246-248
+internal/infrastructure/http/v1/middleware/rate_limit.go  RateLimit  не покрыто 2 из 2 изменённых строк: 97-98
+internal/infrastructure/storage/postgres/automation_rule_repo.go  AutomationRuleRepo.SetWebhookToken  не покрыто 2 из 15 изменённых строк: 586-587
+
+Нет в профилях покрытия (пакет не тестировался):
+  internal/domain/automations/repository.go

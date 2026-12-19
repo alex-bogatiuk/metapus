@@ -49,6 +49,7 @@ line = {
     "ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
     "task": task,
     "architect": state.get("architect") or "neon",
+    "executor": state.get("executor") or ("sol" if state.get("architect") == "astra" else "helium"),
     "variant": state.get("variant") or ("consensus-gpt" if state.get("architect") == "astra" else "consensus"),
     "status": state.get("status"),
     "design_rounds": state.get("design_round"),

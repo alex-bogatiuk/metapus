@@ -12,7 +12,7 @@ consensus_excludes=(
 consensus_pg_port=55432
 consensus_pg_dsn="postgres://postgres:postgres@localhost:$consensus_pg_port/postgres?sslmode=disable"
 
-# Код выхода «не дефект работы, а лимит или окружение»: Sol уперся в лимит
+# Код выхода «не дефект работы, а лимит или окружение»: исполнитель упёрся в лимит
 # подписки, у gates нет Postgres. Lead исправляет причину и повторяет шаг.
 consensus_tempfail=75
 
