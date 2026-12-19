@@ -141,10 +141,10 @@ func TestAccountingRegisterAmounts(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, dimOnly.Items, 2)
 	// ViewTurnovers and ViewMovements with accounting amounts.
-	turnRes, err := reports.Execute(ctx, compiler.QueryRequest{Dataset: "turnovers", Select: []string{"accounted"}})
+	turnRes, err := reports.Execute(ctx, compiler.QueryRequest{Dataset: "turnovers", Select: []string{"accounted_turnover"}})
 	require.NoError(t, err)
 	require.Len(t, turnRes.Items, 1)
-	require.Equal(t, "150500", turnRes.Items[0]["accounted"])
+	require.Equal(t, "150500", turnRes.Items[0]["accounted_turnover"])
 	require.Equal(t, "ZZC", turnRes.Items[0]["accounting_currency_code"])
 	moveRes, err := reports.Execute(ctx, compiler.QueryRequest{Dataset: "movements", Select: []string{"currency_id", "amount", "accounted"}})
 	require.NoError(t, err)
@@ -295,18 +295,18 @@ func TestAccountingCurrencyGuardsPostingReadAndImport(t *testing.T) {
 	exec(`INSERT INTO auth_users(id,email,password_hash,is_admin,first_name,last_name)
 		VALUES ($1,'acc-test@example.test','fixture',true,'Учёт','Тест')`, userID)
 
-	// 1. AccountingCurrency invalid branches (empty iso_code, is_folder = true).
+	// 1. The database refuses a currency without an ISO code; AccountingCurrency
+	// refuses a group.
 	exec("UPDATE cat_currencies SET is_base=false WHERE is_base")
-	badISO := id.New()
-	exec(`INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,minor_multiplier,is_base,is_folder,version,deletion_mark,attributes)
-		VALUES($1,'BAD1','Пустой ISO','','-',2,100,true,false,1,false,'{}')`, badISO)
-	_, err := catalog_repo.AccountingCurrency(baseCtx)
-	require.ErrorContains(t, err, "Проверьте базовую валюту")
-
-	exec("UPDATE cat_currencies SET iso_code='BAD', is_folder=true WHERE id=$1", badISO)
+	const insertBase = `INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,minor_multiplier,is_base,is_folder,version,deletion_mark,attributes)
+		VALUES($1,'BAD1','Негодная база',$2,'-',2,100,true,true,1,false,'{}')`
+	group := id.New()
+	_, err := db.Pool.Exec(baseCtx, insertBase, group, "")
+	require.ErrorContains(t, err, "chk_iso_code")
+	exec(insertBase, group, "BAD")
 	_, err = catalog_repo.AccountingCurrency(baseCtx)
 	require.ErrorContains(t, err, "Проверьте базовую валюту")
-	exec("DELETE FROM cat_currencies WHERE id=$1", badISO)
+	exec("DELETE FROM cat_currencies WHERE id=$1", group)
 
 	// Insert clean transaction & accounting currencies.
 	txCur, accCur := id.New(), id.New()
@@ -337,7 +337,7 @@ func TestAccountingCurrencyGuardsPostingReadAndImport(t *testing.T) {
 	meta.Register(registermeta.Describe(accReg.Schema(), nil))
 	meta.Register(metadata.EntityDef{
 		Name: "AccountingDoc", Key: "accounting_doc", Type: metadata.TypeDocument,
-		TableName: "doc_accounting_stub", ReadPermission: "document:accounting_doc:read",
+		TableName: "doc_accounting_stub", ReadPermission: "document:accounting_doc:read", ReadModel: accountingPostingDoc{},
 	})
 	accReg.BindNames(postgres.NewRefResolverRepo(meta))
 
@@ -367,7 +367,13 @@ func TestAccountingCurrencyGuardsPostingReadAndImport(t *testing.T) {
 	require.Equal(t, unit, recRows[0].Unit)
 	require.Equal(t, types.MinorUnits(150500), recRows[0].Cost)
 
-	// Excess expense triggers NonNegative shortageError formatted in accounting currency.
+	policies, err := security.NewPolicyEngine()
+	require.NoError(t, err)
+	t.Cleanup(policies.Stop)
+	reads := postgres.NewAuthorizedReadService(meta, policies)
+
+	// Excess expense triggers NonNegative shortageError formatted in accounting
+	// currency: its name and units are read under the user's rights.
 	excess := &accountingPostingDoc{
 		Document: entity.NewDocument(),
 		accReg:   accReg,
@@ -379,22 +385,17 @@ func TestAccountingCurrencyGuardsPostingReadAndImport(t *testing.T) {
 	}
 	excess.Number = "ACC-2"
 	excess.Date = receipt.Date.Add(time.Hour)
-	postErr := engine.Post(baseCtx, excess,
+	postErr := engine.Post(readaccess.WithService(baseCtx, reads), excess,
 		func(context.Context) (posting.Postable, error) { return excess, nil },
 		func(context.Context) error { return nil },
 	)
 	shortErr, ok := apperror.AsAppError(postErr)
 	require.True(t, ok, "expected INSUFFICIENT_BALANCE, got %v", postErr)
 	require.Equal(t, "INSUFFICIENT_BALANCE", shortErr.Code)
-	require.Contains(t, shortErr.Message, "150,500")
-	require.Contains(t, shortErr.Message, "200,500")
-	require.Contains(t, shortErr.Message, "ZZY")
+	require.Contains(t, shortErr.Message, "150.500 ZZY")
+	require.Contains(t, shortErr.Message, "200.500 ZZY")
 
-	// 4. readaccess.ReadMovements + EnrichMovementRefs with 2 currencies, FLS and CEL.
-	policies, err := security.NewPolicyEngine()
-	require.NoError(t, err)
-	t.Cleanup(policies.Stop)
-	reads := postgres.NewAuthorizedReadService(meta, policies)
+	// 4. readaccess.ReadMovements names 2 currencies under FLS and CEL.
 	resolver := postgres.NewRefResolverRepo(meta)
 
 	readUser := appctx.UserContext{
@@ -402,32 +403,33 @@ func TestAccountingCurrencyGuardsPostingReadAndImport(t *testing.T) {
 		Permissions: []string{"currency:read", "register:acc_valued_ctrl:read", "register:acc_rec_prices:read", "document:accounting_doc:read"},
 	}
 	readCtx := readaccess.WithService(db.Context(readUser), reads)
-	movs, err := reads.ReadMovements(readCtx, "accounting_doc", receipt.ID, nil, func(context.Context, id.ID) error { return nil },
-		[]entity.MovementProvider{accReg, recInfo}, nil)
+	movs, err := reads.ReadMovements(readCtx, "accounting_doc", receipt.ID, postgres.ReadSnapshot, func(context.Context, id.ID) error { return nil },
+		[]entity.MovementProvider{accReg, recInfo}, resolver)
 	require.NoError(t, err)
 	require.Len(t, movs, 2)
-	require.NoError(t, readaccess.EnrichMovementRefs(readCtx, movs, resolver))
 	accMov := movs[0]
-	require.Equal(t, "Валюта X", accMov.Data["currency_id"].(entity.MovementRefValue).Name)
-	require.Equal(t, "Валюта Y", accMov.Data["accounting_currency_id"].(entity.MovementRefValue).Name)
+	require.Equal(t, "Валюта X (ZZX)", accMov.Data["currency_id"].(entity.MovementRefValue).Name)
+	require.Equal(t, "Валюта Y (ZZY)", accMov.Data["accounting_currency_id"].(entity.MovementRefValue).Name)
+	require.Contains(t, accMov.Data, "accounted")
 
 	flsCtx := security.WithFieldPolicies(readCtx, map[string]*security.FieldPolicy{
 		"acc_valued_ctrl:read": {AllowedFields: []string{"*", "-accounting_currency_id"}},
 	})
-	flsMovs, err := reads.ReadMovements(flsCtx, "accounting_doc", receipt.ID, nil, func(context.Context, id.ID) error { return nil },
-		[]entity.MovementProvider{accReg}, nil)
+	flsMovs, err := reads.ReadMovements(flsCtx, "accounting_doc", receipt.ID, postgres.ReadSnapshot, func(context.Context, id.ID) error { return nil },
+		[]entity.MovementProvider{accReg}, resolver)
 	require.NoError(t, err)
 	require.Len(t, flsMovs, 1)
 	require.NotContains(t, flsMovs[0].Data, "accounting_currency_id")
 	require.NotContains(t, flsMovs[0].Data, "accounted")
 
 	celCtx := security.WithPolicyRules(readCtx, []security.PolicyRule{readRule("currency", "doc.isoCode == 'ZZY'", "deny")})
-	celMovs, err := reads.ReadMovements(celCtx, "accounting_doc", receipt.ID, nil, func(context.Context, id.ID) error { return nil },
-		[]entity.MovementProvider{accReg}, nil)
+	celMovs, err := reads.ReadMovements(celCtx, "accounting_doc", receipt.ID, postgres.ReadSnapshot, func(context.Context, id.ID) error { return nil },
+		[]entity.MovementProvider{accReg}, resolver)
 	require.NoError(t, err)
-	require.NoError(t, readaccess.EnrichMovementRefs(celCtx, celMovs, resolver))
-	require.Equal(t, "Валюта X", celMovs[0].Data["currency_id"].(entity.MovementRefValue).Name)
-	require.NotEqual(t, "Валюта Y", celMovs[0].Data["accounting_currency_id"].(entity.MovementRefValue).Name)
+	require.Len(t, celMovs, 1)
+	require.Equal(t, "Валюта X (ZZX)", celMovs[0].Data["currency_id"].(entity.MovementRefValue).Name)
+	require.NotContains(t, celMovs[0].Data, "accounting_currency_id")
+	require.NotContains(t, celMovs[0].Data, "accounted", "an amount is not shown without its currency")
 
 	// Unpost clears both accumulation and recorder information rows.
 	require.NoError(t, engine.Unpost(baseCtx, receipt, func(context.Context) error { return nil }))
