@@ -51,7 +51,7 @@ func TestWorkerReliabilityTenantStartsAfterTransientInitializationFailure(t *tes
 	settings := tenantdb.DefaultManagerConfig()
 	settings.DBUser, settings.DBPassword = config.User, config.Password
 	settings.MinConnsPerTenant, settings.MaxConnsPerTenant = 0, 10
-	settings.HealthCheckPeriod, settings.PoolIdleTimeout = 0, 0
+	settings.HealthCheckPeriod, settings.PoolIdleTimeout, settings.StatusCheckPeriod = 0, 0, 0
 	log, err := logger.New(logger.Config{Level: "error"})
 	require.NoError(t, err)
 	manager := tenantdb.NewManager(settings, registry, log)

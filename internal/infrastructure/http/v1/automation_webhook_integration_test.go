@@ -96,7 +96,7 @@ func newWebhookFixture(t *testing.T, maxPools int) *webhookFixture {
 	cfg.DBUser = dbs[0].Pool.Config().ConnConfig.User
 	cfg.DBPassword = dbs[0].Pool.Config().ConnConfig.Password
 	cfg.MaxTotalPools = maxPools
-	cfg.HealthCheckPeriod, cfg.PoolIdleTimeout = 0, 0
+	cfg.HealthCheckPeriod, cfg.PoolIdleTimeout, cfg.StatusCheckPeriod = 0, 0, 0
 	manager := tenantdb.NewManager(cfg, registry, logger.Default())
 	t.Cleanup(manager.Close)
 	admin := &webhookAdmin{user: id.New(), session: id.New()}
@@ -211,6 +211,7 @@ func TestIncomingWebhook(t *testing.T) {
 		cfg.DBUser = a.Pool.Config().ConnConfig.User
 		cfg.DBPassword = a.Pool.Config().ConnConfig.Password
 		cfg.MaxTotalPools = 1
+		cfg.StatusCheckPeriod = 0
 		manager := tenantdb.NewManager(cfg, f.registry, logger.Default())
 		defer manager.Close()
 		_, release, err := manager.Acquire(t.Context(), a.ID.String())

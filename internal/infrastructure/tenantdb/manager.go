@@ -32,6 +32,9 @@ type ManagerConfig struct {
 	MaxTotalPools     int           // Max simultaneous pools (0 = unlimited)
 	PoolIdleTimeout   time.Duration // Close pool after inactivity (0 = never)
 	HealthCheckPeriod time.Duration // How often to check pool health
+	// StatusCheckPeriod bounds how long a tenant that is no longer active is
+	// still served through a pool opened before (0 = never checked).
+	StatusCheckPeriod time.Duration
 
 	// ConfigurePool injects infrastructure-specific connection setup. Product
 	// entry points use it to install the PostgreSQL JSON v2 codecs without
@@ -48,6 +51,7 @@ func DefaultManagerConfig() ManagerConfig {
 		MaxTotalPools:     100,
 		PoolIdleTimeout:   30 * time.Minute,
 		HealthCheckPeriod: 1 * time.Minute,
+		StatusCheckPeriod: 10 * time.Second,
 	}
 }
 
@@ -59,6 +63,9 @@ type ManagedPool struct {
 	refCount atomic.Int32 // Active requests using this pool
 	// unhealthySince is set when health check fails (unix timestamp). 0 means healthy/unknown.
 	unhealthySince atomic.Int64
+	// inactive is set while the registry does not list the tenant as active:
+	// the pool is not handed out and closes once its references are released.
+	inactive atomic.Bool
 
 	// mu orders taking a reference against closing: a pool is closed only
 	// with no references, and no reference is taken on a closed pool.
@@ -142,10 +149,15 @@ func NewManager(cfg ManagerConfig, registry tenantcore.Registry, log *logger.Log
 		go m.healthCheckLoop()
 	}
 
+	if cfg.StatusCheckPeriod > 0 {
+		m.wg.Go(m.statusCheckLoop)
+	}
+
 	m.log.Info("multi-tenant manager started",
 		"max_pools", cfg.MaxTotalPools,
 		"idle_timeout", cfg.PoolIdleTimeout,
 		"health_check_period", cfg.HealthCheckPeriod,
+		"status_check_period", cfg.StatusCheckPeriod,
 	)
 
 	return m
@@ -161,6 +173,9 @@ func (m *Manager) GetPool(ctx context.Context, tenantID string) (*ManagedPool, e
 	// Fast path: pool exists
 	if val, ok := m.pools.Load(tenantID); ok {
 		mp := val.(*ManagedPool)
+		if mp.inactive.Load() {
+			return nil, fmt.Errorf("%w: tenant %s", tenantcore.ErrTenantNotActive, tenantID)
+		}
 		mp.Touch()
 		return mp, nil
 	}
@@ -389,9 +404,65 @@ func (m *Manager) checkPoolsHealth() {
 	})
 }
 
-// closeIdlePool closes mp if nobody holds a reference to it. Eviction and
-// the health check may both reach the same pool: only the first closes it
-// and gives its slot back.
+// statusCheckLoop stops serving tenants suspended or deleted after their pool
+// was opened.
+func (m *Manager) statusCheckLoop() {
+	ticker := time.NewTicker(m.config.StatusCheckPeriod)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-ticker.C:
+			m.checkTenantStatuses()
+		}
+	}
+}
+
+// checkTenantStatuses compares the open pools with the registry's active
+// tenants. When the registry does not answer, the pools keep their last known
+// state: an outage of the meta database must not stop working tenants.
+func (m *Manager) checkTenantStatuses() {
+	// Taken before the query: a pool opened while it runs belongs to a tenant
+	// activated after the list was read.
+	open := make(map[string]*ManagedPool)
+	m.pools.Range(func(key, value any) bool {
+		open[key.(string)] = value.(*ManagedPool)
+		return true
+	})
+	if len(open) == 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(m.ctx, 5*time.Second)
+	defer cancel()
+	tenants, err := m.registry.ListActive(ctx)
+	if err != nil {
+		if m.ctx.Err() == nil {
+			m.log.Warn("tenant status check failed", "error", err)
+		}
+		return
+	}
+	active := make(map[string]struct{}, len(tenants))
+	for _, t := range tenants {
+		active[t.ID] = struct{}{}
+	}
+
+	for tenantID, mp := range open {
+		_, ok := active[tenantID]
+		if mp.inactive.Swap(!ok) == ok {
+			m.log.Info("tenant status changed", "tenant_id", tenantID, "active", ok)
+		}
+		if !ok {
+			m.closeIdlePool(tenantID, mp, "tenant is not active")
+		}
+	}
+}
+
+// closeIdlePool closes mp if nobody holds a reference to it. Eviction, the
+// health check and the status check may reach the same pool: only the first
+// closes it and gives its slot back.
 func (m *Manager) closeIdlePool(tenantID string, mp *ManagedPool, reason string) bool {
 	mp.mu.Lock()
 	if mp.closed || mp.refCount.Load() > 0 {

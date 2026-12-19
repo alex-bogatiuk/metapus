@@ -45,6 +45,17 @@
 2. **Slow path (Инициализация):** Если пула нет, делает запрос в Meta-DB. Проверяет статус тенанта (`active`). Собирает строку подключения и инициализирует новый `pgxpool.Pool`.
 3. Фоновый процесс **Eviction Loop** каждые 15 минут закрывает соединения для пулов, к которым не было обращений (Idle Timeout).
 4. Фоновый процесс **Health Check** пингует пулы раз в минуту.
+5. Фоновый процесс **Status Check** раз в 10 секунд сверяет открытые пулы со списком активных тенантов в Meta-DB.
+
+### Приостановка и возобновление
+
+`tenant suspend <uuid>` меняет статус в Meta-DB, `tenant activate <uuid>` возвращает его. Работающие процессы узнают об этом сами, перезапуск не нужен:
+
+- **Сервер** перестаёт обслуживать тенанта не позже чем через 10 секунд на каждой реплике. Новые запросы получают 403, входящий webhook — 401. Уже начатые запросы завершаются, после них пул закрывается.
+- **Worker** останавливает задачи тенанта не позже чем через минуту.
+- После возобновления запросы проходят сразу, если пул успел закрыться, иначе не позже чем через 10 секунд.
+
+Если Meta-DB недоступна, открытые пулы работают с последним известным статусом: её сбой не останавливает работающих тенантов, но и приостановка до её восстановления не подействует.
 
 ## 5. Инъекция Transaction Manager
 
@@ -57,7 +68,7 @@ Domain получает абстрактный manager через `tenant.GetTxM
 
 ## Файловая карта
 ```path
-internal/infrastructure/tenantdb/manager.go — Пулы, eviction, health checks и shutdown
+internal/infrastructure/tenantdb/manager.go — Пулы, eviction, health checks, сверка статусов и shutdown
 internal/core/tenant/registry.go — Абстрактный Registry и provisioning-порты
 internal/infrastructure/tenantdb/registry.go — PostgreSQL Registry для Meta-database
 internal/infrastructure/tenantdb/context.go — Raw pool context (только инфраструктура)
