@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,6 +31,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/workerjob"
+	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/automation/adapters"
 	automationdelivery "github.com/alex-bogatiuk/metapus/internal/infrastructure/automation/delivery"
@@ -433,9 +435,7 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 	}
 	recoveryRelay := postgres.NewOutboxRelay(mp.Pool(), 1, handler)
 	if w.Jobs.platform() {
-		for range 2 {
-			launchRelay("outbox.automation", nil, routed)
-		}
+		launchAutomationRelays(launchRelay, routed)
 		w.recoverOutbox(ctx, &subsWg, recorder, recoveryRelay)
 	}
 	w.setReady(ctx, t.ID, "tenant", true)
@@ -599,6 +599,10 @@ func (h *outboxHandler) Handle(ctx context.Context, msg *postgres.OutboxMessage)
 	// Convert whole JSON numbers to int64 so templates and CEL do not see 1e+07.
 	automation.SanitizePayloadNumbers(payload)
 
+	if msg.AggregateType == automations.WebhookAggregate {
+		return h.engine.HandleWebhook(ctx, msg.AggregateID, payload)
+	}
+
 	if msg.AggregateType == "automation_history" && msg.EventType == "replay" {
 		historyIDStr, _ := payload["history_id"].(string)
 		historyID, err := id.Parse(historyIDStr)
@@ -752,4 +756,13 @@ func parseInternalHosts(raw string) (map[string]struct{}, error) {
 		return nil, fmt.Errorf("invalid AUTOMATION_INTERNAL_HOSTS: %w", err)
 	}
 	return hosts, nil
+}
+
+func launchAutomationRelays(launch func(string, []string, []string), routed []string) {
+	// Dedicated queue so inbound traffic cannot consume document event slots.
+	launch("outbox.automation_webhook", []string{automations.WebhookAggregate}, nil)
+	excluded := append(slices.Clone(routed), automations.WebhookAggregate)
+	for range 2 {
+		launch("outbox.automation", nil, excluded)
+	}
 }

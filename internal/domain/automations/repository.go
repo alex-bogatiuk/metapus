@@ -2,6 +2,7 @@ package automations
 
 import (
 	"context"
+	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
@@ -69,4 +70,12 @@ type CredentialManager interface {
 	// ReadCredentials retrieves and decrypts credentials for an account.
 	// ONLY used by the Automation Engine — never exposed via API.
 	ReadCredentials(ctx context.Context, accountID id.ID) ([]byte, error)
+}
+
+// WebhookRuleRepository keeps credentials separate from the rule read model.
+type WebhookRuleRepository interface {
+	WebhookCredential(ctx context.Context, ruleID id.ID) (WebhookCredential, error)
+	// SetWebhookToken locks the rule, checks its trigger and stores the credential.
+	// The caller must own a transaction.
+	SetWebhookToken(ctx context.Context, ruleID id.ID, hash [32]byte) (time.Time, error)
 }

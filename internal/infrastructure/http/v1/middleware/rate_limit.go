@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"math"
 	"net/http"
 	"sync"
 	"time"
@@ -29,12 +30,12 @@ type RateLimiter struct {
 }
 
 // NewRateLimiter creates a rate limiter with the given requests/second and burst capacity.
-func NewRateLimiter(rps float64, burst int) *RateLimiter {
+func NewRateLimiter(rps float64, burst int, now func() time.Time) *RateLimiter {
 	rl := &RateLimiter{
 		buckets: make(map[string]*rateBucket),
 		rate:    rps,
 		burst:   burst,
-		now:     time.Now,
+		now:     now,
 	}
 
 	return rl
@@ -56,8 +57,8 @@ func (rl *RateLimiter) evictStaleLocked(now time.Time) {
 	}
 }
 
-// allow checks if a request from the given key should be allowed.
-func (rl *RateLimiter) allow(key string) bool {
+// retryAfter consumes one token or returns the number of seconds until one is available.
+func (rl *RateLimiter) retryAfter(key string) int {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
@@ -69,7 +70,7 @@ func (rl *RateLimiter) allow(key string) bool {
 			tokens:    float64(rl.burst) - 1,
 			lastCheck: now,
 		}
-		return true
+		return 0
 	}
 
 	// Add tokens based on elapsed time
@@ -82,9 +83,9 @@ func (rl *RateLimiter) allow(key string) bool {
 
 	if b.tokens >= 1 {
 		b.tokens--
-		return true
+		return 0
 	}
-	return false
+	return max(1, int(math.Ceil((1-b.tokens)/rl.rate)))
 }
 
 // RateLimit returns a Gin middleware that rate-limits by client IP.
@@ -93,17 +94,26 @@ func (rl *RateLimiter) allow(key string) bool {
 // Recommended values for auth endpoints: rps=1, burst=5
 // (5 rapid requests allowed, then 1/sec sustained).
 func RateLimit(rps float64, burst int) gin.HandlerFunc {
-	limiter := NewRateLimiter(rps, burst)
+	return NewRateLimiter(rps, burst, time.Now).ByIP()
+}
 
+// ByIP returns middleware backed by this limiter and the configured client IP.
+func (rl *RateLimiter) ByIP() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		key := c.ClientIP()
-		if !limiter.allow(key) {
-			appErr := apperror.NewValidation("too many requests, please try again later")
-			appErr.HTTPStatus = http.StatusTooManyRequests
-			_ = c.Error(appErr)
-			c.Abort()
-			return
+		if rl.Check(c, c.ClientIP()) {
+			c.Next()
 		}
-		c.Next()
 	}
+}
+
+// Check applies the limit for an arbitrary key and aborts a rejected request.
+func (rl *RateLimiter) Check(c *gin.Context, key string) bool {
+	if seconds := rl.retryAfter(key); seconds > 0 {
+		appErr := apperror.NewValidation("too many requests, please try again later").WithDetail("retryAfterSeconds", seconds)
+		appErr.HTTPStatus = http.StatusTooManyRequests
+		_ = c.Error(appErr)
+		c.Abort()
+		return false
+	}
+	return true
 }

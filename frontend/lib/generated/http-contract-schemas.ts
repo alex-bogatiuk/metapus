@@ -158,6 +158,7 @@ export const AutomationRuleResponseSchema: z.ZodType<Wire.AutomationRuleResponse
   "isActive": z.boolean(),
   "executionCount": z.number().int(),
   "errorCount": z.number().int(),
+  "webhookTokenIssuedAt": z.string().optional(),
   "lastExecutedAt": z.string().optional(),
   "deletionMark": z.boolean(),
   "version": z.number().int(),
@@ -168,6 +169,11 @@ export const AutomationRuleResponseSchema: z.ZodType<Wire.AutomationRuleResponse
 
 export const AutomationToggleResponseSchema: z.ZodType<Wire.AutomationToggleResponse> = z.lazy(() => z.object({
   "isActive": z.boolean(),
+}))
+
+export const AutomationWebhookTokenResponseSchema: z.ZodType<Wire.AutomationWebhookTokenResponse> = z.lazy(() => z.object({
+  "token": z.string(),
+  "issuedAt": z.string(),
 }))
 
 export const AutomationsReportActionConfigSchema: z.ZodType<Wire.AutomationsReportActionConfig> = z.lazy(() => z.object({

@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/cel-go/cel"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
@@ -372,6 +373,31 @@ func (e *Engine) Evaluate(ctx context.Context, eventType string, payload map[str
 		return nil, fmt.Errorf("fetch rules: %w", err)
 	}
 
+	return e.evaluateRules(ctx, eventType, payload, rules)
+}
+
+// HandleWebhook evaluates only the addressed rule, using its current state.
+func (e *Engine) HandleWebhook(ctx context.Context, ruleID id.ID, payload map[string]any) error {
+	rule, err := e.ruleRepo.GetByID(ctx, ruleID)
+	if apperror.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !rule.IsActive || rule.DeletionMark || rule.TriggerType != automations.TriggerWebhook {
+		return nil
+	}
+	tasks, err := e.evaluateRules(ctx, string(automations.TriggerWebhook), payload, []automations.Rule{*rule})
+	if err != nil || len(tasks) == 0 {
+		return err
+	}
+	return e.Deliver(ctx, tasks)
+}
+
+func (e *Engine) evaluateRules(ctx context.Context, eventType string, payload map[string]any, rules []automations.Rule) ([]DeliveryTask, error) {
+	entityType, _ := payload["entityType"].(string)
+
 	for _, rule := range rules {
 		if err := rule.ReactionType.Validate(); err != nil {
 			return nil, err
@@ -685,6 +711,9 @@ func (e *Engine) deliverInternal(ctx context.Context, task DeliveryTask) error {
 			}
 		}
 	case automations.SubDocField:
+		if task.Rule.TriggerType == automations.TriggerWebhook {
+			return fmt.Errorf("incoming webhook cannot use document field subscribers")
+		}
 		// doc_field subscriber: target_users should be in the rendered payload JSON.
 		// Fall through to raw delivery.
 		return adapter.Deliver(ctx, nil, nil, nil, Message{Text: task.Message.Text}, nil)
@@ -699,7 +728,7 @@ func (e *Engine) deliverInternal(ctx context.Context, task DeliveryTask) error {
 
 	// Try to parse rendered payload as JSON (user may have provided structured payload)
 	var existingPayload map[string]any
-	if err := json.Unmarshal([]byte(task.Message.Text), &existingPayload); err == nil {
+	if task.Rule.TriggerType != automations.TriggerWebhook && json.Unmarshal([]byte(task.Message.Text), &existingPayload) == nil && existingPayload != nil {
 		// Structured JSON — inject target_users if missing
 		if _, hasTargets := existingPayload["target_users"]; !hasTargets {
 			existingPayload["target_users"] = targetUsers

@@ -17,8 +17,7 @@ import type { SubscriberFormEntry } from "@/lib/automation-rule-form"
 interface SubscriberListProps {
   subscribers: SubscriberFormEntry[]
   channels: AutomationChannel[]
-  /** Current reaction type — hides channel option when "notify" (internal only) */
-  reactionType?: string
+  allowDocField?: boolean
   onChange: (subscribers: SubscriberFormEntry[]) => void
 }
 
@@ -35,7 +34,7 @@ interface RoleOption {
   name: string
 }
 
-export function SubscriberList({ subscribers, channels, reactionType, onChange }: SubscriberListProps) {
+export function SubscriberList({ subscribers, channels, allowDocField = true, onChange }: SubscriberListProps) {
   const [roles, setRoles] = useState<RoleOption[]>([])
 
   // Load roles on mount (for role subscriber type)
@@ -55,7 +54,7 @@ export function SubscriberList({ subscribers, channels, reactionType, onChange }
 
   // All subscriber types are available for all reaction types.
   // "notify" supports both internal (user/role → UI) and external (channel → Telegram/Email).
-  const allowedTypes = subscriberTypeSchema.options
+  const allowedTypes = subscriberTypeSchema.options.filter(type => allowDocField || type !== "doc_field")
   const defaultSubType = channels.length > 0 ? "channel" : "user"
 
   const handleAdd = () => {

@@ -41,7 +41,7 @@ export const automationRuleSchema: z.ZodType<AutomationRule> = z.object({
   messageFormat: z.enum(["text", "markdown", "html"]), actionTemplate: z.string(),
   priority: z.int(), maxRetries: z.int(), cooldownSeconds: z.int(),
   organizationId: optionalID, isActive: z.boolean(), executionCount: z.int(), errorCount: z.int(),
-  lastExecutedAt: optionalText,
+  lastExecutedAt: optionalText, webhookTokenIssuedAt: optionalText,
   subscribers: z.array(z.object({
     id: z.uuid(), ruleId: z.uuid(), subscriberType: subscriberTypeSchema,
     channelId: optionalID, userId: optionalID, roleName: optionalText, docFieldPath: optionalText,

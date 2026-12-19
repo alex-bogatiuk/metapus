@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"github.com/alex-bogatiuk/metapus/internal/application/automation"
 	"github.com/alex-bogatiuk/metapus/internal/application/integrationapp"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
@@ -183,7 +184,7 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
 
 	// Admin Automations: Rules
 	automationRuleRepo := postgres.NewAutomationRuleRepo()
-	automationRuleHandler := handlers.NewAutomationRuleHandler(handlers.NewBaseHandler(), automationRuleRepo)
+	automationRuleHandler := handlers.NewAutomationRuleHandler(handlers.NewBaseHandler(), automationRuleRepo, automation.NewWebhookService(automationRuleRepo, postgres.NewWebhookOutboxPublisher(), cfg.EventLogRepo))
 	automationRuleHandler.RegisterRoutes(sysGroup, requireStepUp("system.automation_rules.write"))
 
 	// Admin Automations: History

@@ -16,16 +16,18 @@ import (
 type AutomationRuleHandler struct {
 	*BaseHandler
 	repo       automations.RuleRepository
+	webhook    *automation.WebhookService
 	testEngine *automation.Engine // Shared engine for /test endpoint (CEL + template only)
 }
 
 // NewAutomationRuleHandler creates a new handler.
-func NewAutomationRuleHandler(base *BaseHandler, repo automations.RuleRepository) *AutomationRuleHandler {
+func NewAutomationRuleHandler(base *BaseHandler, repo automations.RuleRepository, webhook *automation.WebhookService) *AutomationRuleHandler {
 	// Pre-initialize a test engine (CEL env creation is expensive — avoid per-request)
 	testEngine, _ := automation.NewEngine(nil, nil, nil, nil, nil, nil, nil)
 	return &AutomationRuleHandler{
 		BaseHandler: base,
 		repo:        repo,
+		webhook:     webhook,
 		testEngine:  testEngine,
 	}
 }
@@ -231,7 +233,23 @@ func (h *AutomationRuleHandler) RegisterRoutes(rg *gin.RouterGroup, writeGuards 
 		rules.GET("/:id", h.Get)
 		rules.PUT("/:id", appendRouteGuards(writeGuards, h.Update)...)
 		rules.DELETE("/:id", appendRouteGuards(writeGuards, h.Delete)...)
+		rules.POST("/:id/webhook-token", appendRouteGuards(writeGuards, h.IssueWebhookToken)...)
 		rules.POST("/:id/toggle", appendRouteGuards(writeGuards, h.Toggle)...)
 		rules.POST("/test", h.Test)
 	}
+}
+
+func (h *AutomationRuleHandler) IssueWebhookToken(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	ruleID, err := id.Parse(c.Param("id"))
+	if err != nil {
+		h.Error(c, apperror.NewValidation("invalid id parameter"))
+		return
+	}
+	result, err := h.webhook.IssueToken(c.Request.Context(), ruleID)
+	if err != nil {
+		h.Error(c, err)
+		return
+	}
+	h.OK(c, result)
 }

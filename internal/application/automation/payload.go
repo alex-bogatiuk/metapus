@@ -2,7 +2,8 @@ package automation
 
 import (
 	"math"
-	"math/big"
+	"strconv"
+	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 )
@@ -37,17 +38,14 @@ func sanitizeValue(v any) any {
 		if i, err := val.Int64(); err == nil {
 			return i
 		}
-		if exact, ok := new(big.Rat).SetString(val.String()); ok && exact.IsInt() {
-			if exact.Num().IsInt64() {
-				return exact.Num().Int64()
-			}
-			return val
-		}
 		f, err := val.Float64()
 		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
 			return val
 		}
-		return f
+		if f != math.Trunc(f) {
+			return f
+		}
+		return sanitizeIntegralNumber(val, f)
 
 	case map[string]any:
 		return SanitizePayloadNumbers(val)
@@ -61,4 +59,48 @@ func sanitizeValue(v any) any {
 	default:
 		return v
 	}
+}
+
+// A rounded float can be integral even when the exact decimal is fractional.
+// Determine integrality from its digits and decimal exponent without expanding
+// the exponent or allocating a big.Rat. Only construct a bounded int64 literal.
+func sanitizeIntegralNumber(value json.Number, f float64) any {
+	literal := value.String()
+	mantissa := literal
+	exponent := 0
+	if i := strings.IndexAny(literal, "eE"); i >= 0 {
+		mantissa = literal[:i]
+		parsed, err := strconv.Atoi(literal[i+1:])
+		if err != nil {
+			return f
+		}
+		exponent = parsed
+	}
+	negative := strings.HasPrefix(mantissa, "-")
+	mantissa = strings.TrimPrefix(mantissa, "-")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return int64(0)
+	}
+	if f == 0 {
+		return f
+	}
+	significant := strings.TrimRight(digits, "0")
+	// Use bounded comparisons before subtracting to avoid exponent overflow.
+	fractionalPlaces := len(fraction) - (len(digits) - len(significant))
+	if exponent < fractionalPlaces {
+		return f
+	}
+	if len(significant) > 19 || exponent > fractionalPlaces+19-len(significant) {
+		return value
+	}
+	integer := significant + strings.Repeat("0", exponent-fractionalPlaces)
+	if negative {
+		integer = "-" + integer
+	}
+	if exact, err := strconv.ParseInt(integer, 10, 64); err == nil {
+		return exact
+	}
+	return value
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -25,7 +26,7 @@ const ruleSelectCols = `id, name, description, trigger_type, event_type, target_
 	condition_cel, reaction_type, notif_severity, message_format, action_template, report_config,
 	priority, max_retries, cooldown_seconds, organization_id, is_active,
 	execution_count, error_count, last_executed_at,
-	deletion_mark, version, created_at, updated_at`
+	deletion_mark, version, created_at, updated_at, webhook_token_issued_at`
 
 // scanRule scans a pgx.Row (also satisfied by pgx.Rows) into a Rule struct.
 func scanRule(row pgx.Row) (*automations.Rule, error) {
@@ -38,7 +39,7 @@ func scanRule(row pgx.Row) (*automations.Rule, error) {
 		&r.ConditionCEL, &r.ReactionType, &r.NotifSeverity, &r.MessageFormat, &r.ActionTemplate, &reportConfigJSON,
 		&r.Priority, &r.MaxRetries, &r.CooldownSecs, &r.OrganizationID, &r.IsActive,
 		&r.ExecutionCount, &r.ErrorCount, &r.LastExecutedAt,
-		&r.DeletionMark, &r.Version, &r.CreatedAt, &r.UpdatedAt,
+		&r.DeletionMark, &r.Version, &r.CreatedAt, &r.UpdatedAt, &r.WebhookTokenIssuedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -119,6 +120,7 @@ func (r *AutomationRuleRepo) ListActiveByEvent(ctx context.Context, eventType st
 		SELECT %s
 		FROM sys_automation_rules
 		WHERE event_type = $1
+		  AND trigger_type IN ('entity_event', 'business_event')
 		  AND (target_entities IS NULL OR $2 = ANY(target_entities))
 		  AND is_active = TRUE AND deletion_mark = FALSE
 		ORDER BY priority DESC, created_at ASC
@@ -311,6 +313,8 @@ func (r *AutomationRuleRepo) Update(ctx context.Context, ruleID id.ID, req autom
 		SET name = $1, description = $2, trigger_type = $3, event_type = $4, target_entities = $5,
 			condition_cel = $6, reaction_type = $7, notif_severity = $8, message_format = $9, action_template = $10, report_config = $11,
 			priority = $12, max_retries = $13, cooldown_seconds = $14, organization_id = $15, is_active = $16,
+			webhook_token_hash = CASE WHEN $3::varchar = 'incoming_webhook' THEN webhook_token_hash END,
+			webhook_token_issued_at = CASE WHEN $3::varchar = 'incoming_webhook' THEN webhook_token_issued_at END,
 			version = version + 1
 		WHERE id = $17 AND version = $18 AND deletion_mark = FALSE
 		RETURNING %s
@@ -359,7 +363,7 @@ func (r *AutomationRuleRepo) Delete(ctx context.Context, ruleID id.ID) error {
 		return fmt.Errorf("delete subscribers: %w", err)
 	}
 
-	query := `UPDATE sys_automation_rules SET deletion_mark = TRUE WHERE id = $1 AND deletion_mark = FALSE`
+	query := `UPDATE sys_automation_rules SET deletion_mark = TRUE, webhook_token_hash = NULL, webhook_token_issued_at = NULL WHERE id = $1 AND deletion_mark = FALSE`
 	cmdTag, err := q.Exec(ctx, query, ruleID)
 	if err != nil {
 		return fmt.Errorf("delete rule: %w", err)
@@ -558,3 +562,34 @@ func (r *AutomationRuleRepo) insertSubscribers(ctx context.Context, ruleID id.ID
 
 // Ensure interface compliance
 var _ automations.RuleRepository = (*AutomationRuleRepo)(nil)
+
+func (r *AutomationRuleRepo) WebhookCredential(ctx context.Context, ruleID id.ID) (automations.WebhookCredential, error) {
+	q := MustGetTxManager(ctx).GetQuerier(ctx)
+	var credential automations.WebhookCredential
+	err := q.QueryRow(ctx, `SELECT trigger_type, is_active, webhook_token_hash FROM sys_automation_rules WHERE id = $1 AND deletion_mark = FALSE`, ruleID).
+		Scan(&credential.TriggerType, &credential.IsActive, &credential.Hash)
+	if err == pgx.ErrNoRows {
+		return credential, apperror.NewNotFound("sys_automation_rules", ruleID)
+	}
+	return credential, err
+}
+
+func (r *AutomationRuleRepo) SetWebhookToken(ctx context.Context, ruleID id.ID, hash [32]byte) (time.Time, error) {
+	q := MustGetTxManager(ctx).GetQuerier(ctx)
+	var trigger automations.TriggerType
+	var issuedAt time.Time
+	err := q.QueryRow(ctx, `SELECT trigger_type FROM sys_automation_rules WHERE id = $1 AND deletion_mark = FALSE FOR UPDATE`, ruleID).Scan(&trigger)
+	if err == pgx.ErrNoRows {
+		return issuedAt, apperror.NewNotFound("sys_automation_rules", ruleID)
+	}
+	if err != nil {
+		return issuedAt, err
+	}
+	if trigger != automations.TriggerWebhook {
+		return issuedAt, apperror.NewValidation("rule must have incoming webhook trigger").WithDetail("field", "triggerType")
+	}
+	err = q.QueryRow(ctx, `UPDATE sys_automation_rules SET webhook_token_hash = $2, webhook_token_issued_at = statement_timestamp() WHERE id = $1 RETURNING webhook_token_issued_at`, ruleID, hash[:]).Scan(&issuedAt)
+	return issuedAt, err
+}
+
+var _ automations.WebhookRuleRepository = (*AutomationRuleRepo)(nil)

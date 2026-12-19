@@ -6,6 +6,7 @@ import {
     automationHistorySchema,
 } from "@/lib/schemas/automation"
 import { apiFetch } from "./core"
+import { AutomationWebhookTokenResponseSchema } from "@/lib/generated/http-contract-schemas"
 
 export const automationApi = {
     accounts: {
@@ -70,6 +71,8 @@ export const automationApi = {
             }).then(value => automationRuleSchema.parse(value)),
         delete: (id: string) =>
             apiFetch<void>(`/system/automation-rules/${id}`, { method: "DELETE" }),
+        issueWebhookToken: (id: string) =>
+            apiFetch(`/system/automation-rules/${id}/webhook-token`, { method: "POST" }).then(value => AutomationWebhookTokenResponseSchema.parse(value)),
         toggle: (id: string) =>
             apiFetch<{ isActive: boolean }>(`/system/automation-rules/${id}/toggle`, { method: "POST" }),
         test: (data: import("@/types/automation").TestRuleRequest) =>

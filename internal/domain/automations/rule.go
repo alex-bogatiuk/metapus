@@ -32,30 +32,31 @@ const (
 
 // Rule defines an automation rule: event → condition → reaction.
 type Rule struct {
-	ID             id.ID               `json:"id"`
-	Name           string              `json:"name"`
-	Description    *string             `json:"description,omitempty"`
-	TriggerType    TriggerType         `json:"triggerType"`
-	EventType      string              `json:"eventType"`
-	TargetEntities []string            `json:"targetEntities"`
-	ConditionCEL   *string             `json:"conditionCel,omitempty"`
-	ReactionType   ReactionType        `json:"reactionType"`
-	NotifSeverity  string              `json:"notifSeverity,omitempty"`
-	MessageFormat  string              `json:"messageFormat"`
-	ActionTemplate string              `json:"actionTemplate"`
-	ReportConfig   *ReportActionConfig `json:"reportConfig,omitempty"`
-	Priority       int                 `json:"priority"`
-	MaxRetries     int                 `json:"maxRetries"`
-	CooldownSecs   int                 `json:"cooldownSeconds"`
-	OrganizationID *id.ID              `json:"organizationId,omitempty"`
-	IsActive       bool                `json:"isActive"`
-	ExecutionCount int                 `json:"executionCount"`
-	ErrorCount     int                 `json:"errorCount"`
-	LastExecutedAt *time.Time          `json:"lastExecutedAt,omitempty"`
-	DeletionMark   bool                `json:"deletionMark"`
-	Version        int                 `json:"version"`
-	CreatedAt      time.Time           `json:"createdAt"`
-	UpdatedAt      time.Time           `json:"updatedAt"`
+	ID                   id.ID               `json:"id"`
+	Name                 string              `json:"name"`
+	Description          *string             `json:"description,omitempty"`
+	TriggerType          TriggerType         `json:"triggerType"`
+	EventType            string              `json:"eventType"`
+	TargetEntities       []string            `json:"targetEntities"`
+	ConditionCEL         *string             `json:"conditionCel,omitempty"`
+	ReactionType         ReactionType        `json:"reactionType"`
+	NotifSeverity        string              `json:"notifSeverity,omitempty"`
+	MessageFormat        string              `json:"messageFormat"`
+	ActionTemplate       string              `json:"actionTemplate"`
+	ReportConfig         *ReportActionConfig `json:"reportConfig,omitempty"`
+	Priority             int                 `json:"priority"`
+	MaxRetries           int                 `json:"maxRetries"`
+	CooldownSecs         int                 `json:"cooldownSeconds"`
+	OrganizationID       *id.ID              `json:"organizationId,omitempty"`
+	IsActive             bool                `json:"isActive"`
+	ExecutionCount       int                 `json:"executionCount"`
+	ErrorCount           int                 `json:"errorCount"`
+	WebhookTokenIssuedAt *time.Time          `json:"webhookTokenIssuedAt,omitempty"`
+	LastExecutedAt       *time.Time          `json:"lastExecutedAt,omitempty"`
+	DeletionMark         bool                `json:"deletionMark"`
+	Version              int                 `json:"version"`
+	CreatedAt            time.Time           `json:"createdAt"`
+	UpdatedAt            time.Time           `json:"updatedAt"`
 
 	// Table part: subscribers (loaded inline with the rule)
 	Subscribers []Subscriber `json:"subscribers"`
@@ -102,6 +103,9 @@ func (r *CreateRuleRequest) Validate(_ context.Context) error {
 	}
 
 	if err := r.ReactionType.Validate(); err != nil {
+		return err
+	}
+	if err := validateWebhookRule(r.TriggerType, r.ReactionType, r.Subscribers); err != nil {
 		return err
 	}
 
@@ -200,6 +204,9 @@ func (r *UpdateRuleRequest) Validate(_ context.Context) error {
 	if err := r.ReactionType.Validate(); err != nil {
 		return err
 	}
+	if err := validateWebhookRule(r.TriggerType, r.ReactionType, r.Subscribers); err != nil {
+		return err
+	}
 
 	// Validate event_type is a known action for entity_event triggers
 	if r.TriggerType == TriggerEntityEvent {
@@ -296,6 +303,10 @@ func validateMessageSettings(format, severity *string) error {
 }
 
 func (r *CreateRuleRequest) Normalize() {
+	if r.TriggerType == TriggerWebhook {
+		r.EventType = string(TriggerWebhook)
+		r.TargetEntities = nil
+	}
 	if r.MessageFormat == "" {
 		r.MessageFormat = "text"
 	}
@@ -308,10 +319,29 @@ func (r *CreateRuleRequest) Normalize() {
 }
 
 func (r *UpdateRuleRequest) Normalize() {
+	if r.TriggerType == TriggerWebhook {
+		r.EventType = string(TriggerWebhook)
+		r.TargetEntities = nil
+	}
 	if r.MessageFormat == "" {
 		r.MessageFormat = "text"
 	}
 	if r.NotifSeverity == "" {
 		r.NotifSeverity = "info"
 	}
+}
+
+func validateWebhookRule(trigger TriggerType, reaction ReactionType, subscribers []SubscriberInput) error {
+	if trigger != TriggerWebhook {
+		return nil
+	}
+	if reaction == ReactionGenerateReport {
+		return apperror.NewValidation("incoming webhook cannot generate reports").WithDetail("field", "reactionType")
+	}
+	for _, sub := range subscribers {
+		if sub.SubscriberType == SubDocField {
+			return apperror.NewValidation("incoming webhook cannot use document field subscribers").WithDetail("field", "subscribers")
+		}
+	}
+	return nil
 }

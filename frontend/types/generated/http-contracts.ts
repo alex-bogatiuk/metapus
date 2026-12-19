@@ -154,6 +154,7 @@ export type AutomationRuleResponse = {
   "isActive": boolean
   "executionCount": number
   "errorCount": number
+  "webhookTokenIssuedAt"?: string
   "lastExecutedAt"?: string
   "deletionMark": boolean
   "version": number
@@ -164,6 +165,11 @@ export type AutomationRuleResponse = {
 
 export type AutomationToggleResponse = {
   "isActive": boolean
+}
+
+export type AutomationWebhookTokenResponse = {
+  "token": string
+  "issuedAt": string
 }
 
 export type AutomationsReportActionConfig = {

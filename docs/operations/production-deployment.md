@@ -188,7 +188,7 @@ Production configuration поступает через platform secret/config me
 
 - `APP_ENV=production`;
 - secure cookies и public canonical URL;
-- `TRUSTED_PROXIES` содержит только фактические edge/LB CIDR;
+- За reverse proxy или LB обязательно задайте `TRUSTED_PROXIES` с фактическими edge/LB CIDR. Иначе предел входящих webhook по IP будет общим для всех отправителей за прокси;
 - `ADMIN_SECURITY_MODE=enforce`;
 - MFA/step-up и session TTL соответствуют политике;
 - database URLs требуют TLS;

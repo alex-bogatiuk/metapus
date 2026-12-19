@@ -132,6 +132,7 @@ export interface AutomationRule {
   executionCount: number
   errorCount: number
   lastExecutedAt: string | null
+  webhookTokenIssuedAt: string | null
   subscribers: AutomationSubscriber[]
   reportConfig: ReportActionConfig | null
   deletionMark: boolean

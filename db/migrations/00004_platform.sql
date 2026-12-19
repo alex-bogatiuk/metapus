@@ -205,7 +205,12 @@ CREATE TABLE sys_automation_rules (
     created_at         TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
     updated_at         TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
     _deleted_at        TIMESTAMPTZ,
-    _txid              BIGINT        DEFAULT txid_current()
+    _txid              BIGINT        DEFAULT txid_current(),
+    webhook_token_hash BYTEA,
+    webhook_token_issued_at TIMESTAMPTZ,
+    CHECK ((webhook_token_hash IS NULL) = (webhook_token_issued_at IS NULL)),
+    CHECK (webhook_token_hash IS NULL OR (octet_length(webhook_token_hash) = 32 AND trigger_type = 'incoming_webhook')),
+    CHECK (trigger_type <> 'incoming_webhook' OR reaction_type <> 'generate_report')
 );
 -- Active rules by event type — main query for Engine.Evaluate
 CREATE INDEX idx_sys_auto_rules_event_type

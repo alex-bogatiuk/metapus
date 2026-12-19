@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { Plus, Trash2, Send, Clock, FileText, Activity, List } from "lucide-react"
+import { Plus, Trash2, Send, Clock, FileText, Activity, List, Webhook } from "lucide-react"
 import { toast } from "sonner"
 
 import { api } from "@/lib/api"
@@ -18,9 +18,10 @@ import {
   TableHead, TableHeader, TableRow,
 } from "@/components/ui/table"
 
-const TRIGGER_ICONS = { entity_event: FileText, business_event: Activity, scheduled: Clock } as const
+const TRIGGER_ICONS = { entity_event: FileText, business_event: Activity, scheduled: Clock, incoming_webhook: Webhook } as const
 
 function formatTriggerLabel(rule: AutomationRule): string {
+  if (rule.triggerType === "incoming_webhook") return "Входящий webhook"
   if (rule.triggerType === "scheduled" && rule.eventType.startsWith("cron:")) {
     const expr = rule.eventType.slice(5)
     const config = cronToConfig(expr)

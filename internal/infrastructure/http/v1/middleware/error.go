@@ -39,11 +39,11 @@ func ErrorHandler() gin.HandlerFunc {
 				)
 			}
 
-			body := gin.H{
-				"code":    appErr.Code,
-				"message": appErr.Message,
-				"details": appErr.Details,
-			}
+			body := struct {
+				Code    string         `json:"code"`
+				Message string         `json:"message"`
+				Details map[string]any `json:"details"`
+			}{appErr.Code, appErr.Message, appErr.Details}
 			if retryAfter, ok := appErr.Details["retryAfterSeconds"]; ok {
 				c.Header("Retry-After", fmt.Sprint(retryAfter))
 			}

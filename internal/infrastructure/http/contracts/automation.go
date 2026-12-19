@@ -22,6 +22,7 @@ func automationContracts() []Contract {
 		Response[automations.TestRuleResponse]("TestAutomationRuleResponse"),
 		Response[automations.Rule]("AutomationRuleResponse"),
 		Response[[]automations.Rule]("AutomationRuleListResponse"),
+		Response[automations.WebhookToken]("AutomationWebhookTokenResponse"),
 		Response[dto.AutomationToggleResponse]("AutomationToggleResponse"),
 		Response[automations.HistoryEntry]("AutomationHistoryResponse"),
 		Response[dto.AutomationHistoryListResponse]("AutomationHistoryListResponse"),
@@ -52,6 +53,7 @@ func automationRoutes() []RouteContract {
 		add("DELETE", entity.path+"/:id", "", "")
 	}
 	add("PUT", "automation-accounts/:id/credentials", "UpdateAutomationCredentialsRequest", "")
+	add("POST", "automation-rules/:id/webhook-token", "", "AutomationWebhookTokenResponse")
 	add("POST", "automation-rules/:id/toggle", "", "AutomationToggleResponse")
 	add("POST", "automation-rules/test", "TestAutomationRuleRequest", "TestAutomationRuleResponse")
 	add("GET", "automation-history", "", "AutomationHistoryListResponse")

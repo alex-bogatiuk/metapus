@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react"
+import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
 import dynamic from "next/dynamic"
 import { Input } from "@/components/ui/input"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -20,10 +20,10 @@ import { useCelCompletions } from "@/hooks/useCelCompletions"
 import { api } from "@/lib/api"
 import { getSessionGeneration, onScopeReset, isCurrentSession } from "@/lib/auth-scope"
 import type { AutomationChannel, PeriodType } from "@/types/automation"
-import { ENTITY_EVENT_ACTIONS, TRIGGER_TYPE_OPTIONS, SEVERITY_OPTIONS, PERIOD_TYPE_OPTIONS, type RuleFormState, type SubscriberFormEntry } from "@/lib/automation-rule-form"
-import { ChevronDown, Clock, FileText, Activity, Info, AlertTriangle, AlertCircle, CheckCircle2, BarChart3 } from "lucide-react"
+import { mapTriggerChange, ENTITY_EVENT_ACTIONS, TRIGGER_TYPE_OPTIONS, SEVERITY_OPTIONS, PERIOD_TYPE_OPTIONS, type RuleFormState, type SubscriberFormEntry } from "@/lib/automation-rule-form"
+import { ChevronDown, Clock, FileText, Activity, Info, AlertTriangle, AlertCircle, CheckCircle2, BarChart3, Webhook } from "lucide-react"
 
-const TRIGGER_ICONS: Record<string, typeof Clock> = { entity_event: FileText, business_event: Activity, scheduled: Clock }
+const TRIGGER_ICONS: Record<string, typeof Clock> = { entity_event: FileText, business_event: Activity, scheduled: Clock, incoming_webhook: Webhook }
 const Editor = dynamic(() => import("@monaco-editor/react"), {
   ssr: false,
   loading: () => <div className="p-3 text-xs text-muted-foreground">Загрузка редактора…</div>,
@@ -39,10 +39,12 @@ interface Resources {
 
 interface AutomationRuleFormProps extends Pick<UseCatalogFormReturn<RuleFormState>, "fieldErrors" | "fieldProps"> {
   value: RuleFormState
+  webhookSettings?: ReactNode
+  issuingWebhookToken?: boolean
   onChange: (patch: Partial<RuleFormState>) => void
 }
 
-export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fieldProps }: AutomationRuleFormProps) {
+export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fieldProps, webhookSettings, issuingWebhookToken }: AutomationRuleFormProps) {
   const fieldId = useId()
   const generation = useSyncExternalStore(onScopeReset, getSessionGeneration, () => 0)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -66,13 +68,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
 
   const handleTriggerTypeChange = (value: string) => {
     const triggerType = value as RuleFormState["triggerType"]
-    update({
-      triggerType,
-      targetEntities: [],
-      cronExpression: triggerType === "scheduled" ? "0 0 9 * * *" : "",
-      ...(triggerType === "scheduled" ? { eventType: "", conditionCel: "" } : {}),
-      ...(triggerType === "entity_event" ? { eventType: "posted" } : {}),
-    })
+    update(mapTriggerChange(f, triggerType))
   }
   const handleToggleEntity = (key: string, checked: boolean) => {
     update({ targetEntities: checked ? [...f.targetEntities, key] : f.targetEntities.filter(value => value !== key) })
@@ -127,7 +123,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
               {/* Trigger type */}
               <Field>
                 <FieldLabel htmlFor={`${fieldId}-field-2`} className="text-xs text-muted-foreground">Тип триггера *</FieldLabel>
-                <Select value={f.triggerType} onValueChange={handleTriggerTypeChange}>
+                <Select value={f.triggerType} onValueChange={handleTriggerTypeChange} disabled={issuingWebhookToken}>
                   <SelectTrigger id={`${fieldId}-field-2`} className="mt-1">
                     <SelectValue />
                   </SelectTrigger>
@@ -185,6 +181,10 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
               )}
             </div>
 
+            {f.triggerType === "incoming_webhook" && (webhookSettings ?? (
+              <p className="text-sm text-muted-foreground">Сохраните правило, чтобы получить адрес и токен</p>
+            ))}
+
             {/* Entity multi-select — for entity_event */}
             {f.triggerType === "entity_event" && (
               <Field aria-labelledby={`${fieldId}-field-6`} className="mt-3">
@@ -223,7 +223,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
                   <SelectContent><SelectGroup>
                     <SelectItem value="notify" description="UI уведомления + внешние каналы">Уведомление</SelectItem>
                     <SelectItem value="webhook_call" description="HTTP POST/PUT/GET">Webhook API</SelectItem>
-                    <SelectItem value="generate_report" description="XLSX отчёт → Email/Telegram">
+                    <SelectItem value="generate_report" disabled={f.triggerType === "incoming_webhook"} description="XLSX отчёт → Email/Telegram">
                       <span className="flex items-center gap-1.5">
                         <BarChart3 className="h-3.5 w-3.5" />
                         Сформировать отчёт
@@ -268,7 +268,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
               <SubscriberList
                 subscribers={f.subscribers}
                 channels={channels}
-                reactionType={f.reactionType}
+                allowDocField={f.triggerType !== "incoming_webhook"}
                 onChange={handleSubscribersChange}
               />
               {fieldError("subscribers")}
@@ -359,7 +359,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
                   value={f.conditionCel || ""}
                   onChange={(v) => { update({ conditionCel: v || "" }) }}
                   onMount={handleEditorMount}
-                  options={{ minimap: { enabled: false }, lineNumbers: "off", scrollBeyondLastLine: false, fontSize: 13, quickSuggestions: true, suggestOnTriggerCharacters: true }}
+                  options={{ minimap: { enabled: false }, lineNumbers: "off", scrollBeyondLastLine: false, fontSize: 13, ariaLabel: "Условие выполнения (CEL)", quickSuggestions: true, suggestOnTriggerCharacters: true }}
                 />
               </div>
               <p className="text-[10px] text-muted-foreground">
@@ -376,7 +376,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
                 defaultLanguage="handlebars"
                 value={f.actionTemplate || ""}
                 onChange={(v) => { update({ actionTemplate: v || "" }) }}
-                options={{ minimap: { enabled: false }, scrollBeyondLastLine: false, fontSize: 13 }}
+                options={{ minimap: { enabled: false }, scrollBeyondLastLine: false, fontSize: 13, ariaLabel: "Текст сообщения (Go Text Template)" }}
               />
             </div>
             <p className="text-[10px] text-muted-foreground">

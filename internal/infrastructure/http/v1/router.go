@@ -3,22 +3,24 @@ package v1
 
 import (
 	"context"
-	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	"net/http"
 	"net/netip"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/automation"
 	"github.com/alex-bogatiuk/metapus/internal/application/integrationapp"
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
+	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
@@ -180,6 +182,8 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		// Public system routes (no auth, no tenant needed)
 		versionHandler := handlers.NewSystemVersionHandler(cfg.Version, cfg.BuildTime)
 		v1.GET("/system/version", versionHandler.Version)
+		webhook := automation.NewWebhookService(postgres.NewAutomationRuleRepo(), postgres.NewWebhookOutboxPublisher(), eventLogRepo)
+		registerIncomingWebhook(v1, cfg.TenantManager, webhook, time.Now)
 
 		// Protected endpoints - TenantDB runs first, then Auth
 		authenticated := gin.HandlersChain{
@@ -272,4 +276,11 @@ func configureTrustedProxies(router *gin.Engine, log *logger.Logger) {
 	} else if err != nil {
 		panic("invalid TRUSTED_PROXIES: " + err.Error())
 	}
+}
+
+func registerIncomingWebhook(rg *gin.RouterGroup, manager *tenantdb.Manager, service *automation.WebhookService, now func() time.Time) {
+	ipLimit := middleware.NewRateLimiter(20, 100, now)
+	ruleLimit := middleware.NewRateLimiter(10, 100, now)
+	handler := handlers.NewAutomationWebhookHandler(service, manager, ruleLimit)
+	rg.POST("/hooks/automations/:tenantId/:ruleId", ipLimit.ByIP(), handler.Accept)
 }

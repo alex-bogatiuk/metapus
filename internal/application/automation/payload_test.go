@@ -37,3 +37,34 @@ func TestSanitizePayloadNumbersConvertsOnlyExactInt64Values(t *testing.T) {
 	require.Equal(t, float64(1<<63), got["roundedFloat"])
 	require.Equal(t, []any{int64(math.MinInt64), 2.5}, got["nested"])
 }
+
+func TestSanitizePayloadNumbers(t *testing.T) {
+	for _, tt := range []struct {
+		give string
+		want any
+	}{
+		{"1e130000", json.Number("1e130000")},
+		{"1e-16383", float64(0)},
+		{"1e3", int64(1000)},
+		{"10.0", int64(10)},
+		{"9223372036854775807", int64(math.MaxInt64)},
+		{"9223372036854775808", json.Number("9223372036854775808")},
+		{"0.5", float64(0.5)},
+		{"0e10", int64(0)},
+		{"9223372036854775807.0", int64(math.MaxInt64)},
+		{"-9223372036854775808.0", int64(math.MinInt64)},
+		{"9223372036854775808.5", float64(1 << 63)},
+		{"100000000000000000000000000000000000000000000000000000000000e-55", int64(10000)},
+		{"1.000000000000000001", float64(1)},
+	} {
+		t.Run(tt.give, func(t *testing.T) { require.Equal(t, tt.want, sanitizeValue(json.Number(tt.give))) })
+	}
+	for _, literal := range []json.Number{"1e130000", "1e-16383"} {
+		result := testing.Benchmark(func(b *testing.B) {
+			for b.Loop() {
+				_ = sanitizeValue(literal)
+			}
+		})
+		require.Less(t, result.AllocedBytesPerOp(), int64(1024), string(literal))
+	}
+}

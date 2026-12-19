@@ -76,6 +76,27 @@ test("late JSON, scoped-client and blob responses cannot complete in the next id
   }
 })
 
+test("late webhook token issuance cannot complete in a new session", async () => {
+  for (const response of [
+    Response.json({ token: "mwh_" + "a".repeat(43), issuedAt: "2026-01-01T00:00:00Z" }),
+    Response.json({ message: "Issuance failed" }, { status: 500 }),
+  ]) {
+    useAuthStore.getState().setAuth(tokens(), erpUser)
+    const generation = getSessionGeneration()
+    const delayed = deferred<Response>()
+    let requestSignal: AbortSignal | null | undefined
+    globalThis.fetch = async (_url, options) => { requestSignal = options?.signal; return delayed.promise }
+    const pending = api.automation.rules.issueWebhookToken(ids.wallet)
+    const rejected = expect(pending).rejects.toMatchObject({ name: "AbortError" })
+    useAuthStore.getState().setAuth(tokens(erpUser, "1", ids.address), erpUser)
+    expect(getSessionGeneration()).toBeGreaterThan(generation)
+    expect(requestSignal?.aborted).toBe(true)
+    delayed.resolve(response)
+    await rejected
+    expect(useAuthStore.getState().cacheScope?.sessionId).toBe(ids.address)
+  }
+})
+
 test("JSON body delayed after headers and old refresh failures cannot overwrite or log out B", async () => {
   useAuthStore.getState().setAuth(tokens(), erpUser)
   let body!: ReadableStreamDefaultController<Uint8Array>

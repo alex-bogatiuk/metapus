@@ -104,6 +104,12 @@ export const TRIGGER_TYPE_OPTIONS: TriggerTypeOption[] = [
     description: "Настройте расписание запуска",
     icon: "Clock",
   },
+  {
+    value: "incoming_webhook",
+    label: "Входящий webhook",
+    description: "Запрос внешней системы",
+    icon: "Webhook",
+  },
 ]
 
 // ── Entity Event Actions ────────────────────────────────────────────────
@@ -181,6 +187,7 @@ function resolveEventType(s: RuleFormState): string {
   if (s.triggerType === "scheduled") {
     return `cron:${s.cronExpression}`
   }
+  if (s.triggerType === "incoming_webhook") return "incoming_webhook"
   return s.eventType
 }
 
@@ -190,7 +197,7 @@ export function mapRuleToCreate(s: RuleFormState): CreateRuleRequest {
     description: s.description || undefined,
     triggerType: s.triggerType,
     eventType: resolveEventType(s),
-    targetEntities: s.targetEntities,
+    targetEntities: s.triggerType === "incoming_webhook" ? [] : s.targetEntities,
     reactionType: s.reactionType,
     notifSeverity: s.notifSeverity || undefined,
     conditionCel: s.triggerType !== "scheduled" ? (s.conditionCel || undefined) : undefined,
@@ -241,7 +248,7 @@ export function mapRuleFromResponse(r: AutomationRule): RuleFormState {
   const targetEntities = r.targetEntities
 
   // Parse CRON from eventType for scheduled rules
-  let cronExpression = "0 0 9 * * *"
+  let cronExpression = INITIAL_RULE_STATE.cronExpression
   if (triggerType === "scheduled" && eventType.startsWith("cron:")) {
     cronExpression = eventType.slice(5) // strip "cron:"
   }
@@ -254,8 +261,8 @@ export function mapRuleFromResponse(r: AutomationRule): RuleFormState {
     name: r.name,
     description: r.description ?? "",
     triggerType,
-    eventType: triggerType === "scheduled" ? "" : eventType,
-    targetEntities,
+    eventType: triggerType === "scheduled" ? "" : triggerType === "incoming_webhook" ? "incoming_webhook" : eventType,
+    targetEntities: triggerType === "incoming_webhook" ? [] : targetEntities,
     cronExpression,
     reactionType: r.reactionType,
     notifSeverity: r.notifSeverity,
@@ -282,7 +289,7 @@ export const automationRuleFieldRules: FieldRule<RuleFormState>[] = [
   { field: "name", validate: s => s.name ? null : "Укажите наименование" },
   { field: "cronExpression", validate: s => s.triggerType === "scheduled" && !s.cronExpression ? "Настройте расписание" : null },
   { field: "eventType", validate: s => {
-    if (s.triggerType === "scheduled" || s.eventType) return null
+    if (s.triggerType === "scheduled" || s.triggerType === "incoming_webhook" || s.eventType) return null
     return s.triggerType === "entity_event" ? "Укажите событие" : "Укажите тип события"
   } },
   { field: "reactionType", validate: s => s.reactionType ? null : "Укажите тип действия" },
@@ -294,3 +301,40 @@ export const automationRuleFieldRules: FieldRule<RuleFormState>[] = [
   },
   { field: "subscribers", validate: s => s.subscribers.length > 0 ? null : "Добавьте хотя бы одного подписчика" },
 ]
+
+/** Apply trigger-specific defaults and remove incompatible rule settings. */
+export function mapTriggerChange(f: RuleFormState, triggerType: TriggerType): Partial<RuleFormState> {
+  const webhook = triggerType === "incoming_webhook"
+  const leavingWebhook = f.triggerType === "incoming_webhook"
+  const patch: Partial<RuleFormState> = {
+    triggerType,
+    targetEntities: [],
+    cronExpression: INITIAL_RULE_STATE.cronExpression,
+    eventType: webhook ? "incoming_webhook" : triggerType === "entity_event" ? "posted" : "",
+  }
+  if (webhook) {
+    if (f.conditionCel === INITIAL_RULE_STATE.conditionCel) patch.conditionCel = ""
+    if (f.actionTemplate === INITIAL_RULE_STATE.actionTemplate) patch.actionTemplate = "{{ json .doc }}"
+    if (f.reactionType === "generate_report") patch.reactionType = "notify"
+    patch.reportDatasetKey = INITIAL_RULE_STATE.reportDatasetKey
+    patch.reportVariantId = INITIAL_RULE_STATE.reportVariantId
+    patch.reportPeriodType = INITIAL_RULE_STATE.reportPeriodType
+    patch.reportCustomDays = INITIAL_RULE_STATE.reportCustomDays
+    patch.reportTimezone = INITIAL_RULE_STATE.reportTimezone
+    patch.reportSkipEmpty = INITIAL_RULE_STATE.reportSkipEmpty
+    patch.subscribers = f.subscribers.filter(sub => sub.subscriberType !== "doc_field")
+  } else if (leavingWebhook) {
+    if (f.conditionCel === "") patch.conditionCel = INITIAL_RULE_STATE.conditionCel
+    if (f.actionTemplate === "{{ json .doc }}") patch.actionTemplate = INITIAL_RULE_STATE.actionTemplate
+  } else if (triggerType === "scheduled") {
+    patch.conditionCel = ""
+  }
+  return patch
+}
+
+/** Public address of the rule in the current tenant. */
+export function webhookAddress(apiBase: string, origin: string, tenantId: string, ruleId?: string): string | null {
+  if (!tenantId || !ruleId) return null
+  const base = new URL(apiBase, origin).href.replace(/\/+$/, "")
+  return `${base}/hooks/automations/${tenantId}/${ruleId}`
+}

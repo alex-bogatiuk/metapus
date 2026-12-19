@@ -170,7 +170,9 @@ type hierarchyDTOProbe[C, U, R any] struct {
 
 func (hierarchyDTOProbe[C, U, R]) Build(CatalogDeps) CatalogRouteHandler { return nil }
 func (p hierarchyDTOProbe[C, U, R]) EntityDefinition() entity.Definition {
-	return entity.Definition{Kind: entity.CatalogKind, Key: "dto_probe", Name: "DTOProbe", Route: "dto-probes", Table: "cat_dto_probes", Hierarchy: p.meta}
+	definition := (hierarchyDTOModel{}).EntityDefinition()
+	definition.Hierarchy = p.meta
+	return definition
 }
 
 type hierarchyDTOModel struct{ entity.Catalog }

@@ -27,7 +27,7 @@ const ALL_COLUMNS: Column<AutomationRule>[] = [
     label: "Событие",
     sortable: true,
     render: (item) => (
-      <span className="text-xs text-muted-foreground">{item.eventType}</span>
+      <span className="text-xs text-muted-foreground">{item.triggerType === "incoming_webhook" ? "Входящий webhook" : item.eventType}</span>
     ),
   },
   {
