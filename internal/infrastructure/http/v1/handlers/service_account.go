@@ -12,14 +12,16 @@ import (
 // AutomationAccountHandler handles API endpoints for automation accounts.
 type AutomationAccountHandler struct {
 	*BaseHandler
-	repo    automations.AccountRepository
-	credMgr automations.CredentialManager
+	settings *automations.SettingsService
+	repo     automations.AccountRepository
+	credMgr  automations.CredentialManager
 }
 
 // NewAutomationAccountHandler creates a new handler.
-func NewAutomationAccountHandler(base *BaseHandler, repo automations.AccountRepository, credMgr automations.CredentialManager) *AutomationAccountHandler {
+func NewAutomationAccountHandler(base *BaseHandler, repo automations.AccountRepository, credMgr automations.CredentialManager, settings *automations.SettingsService) *AutomationAccountHandler {
 	return &AutomationAccountHandler{
 		BaseHandler: base,
+		settings:    settings,
 		repo:        repo,
 		credMgr:     credMgr,
 	}
@@ -70,13 +72,7 @@ func (h *AutomationAccountHandler) Create(c *gin.Context) {
 		return
 	}
 
-	req.Normalize()
-	if err := req.Validate(ctx); err != nil {
-		h.Error(c, err)
-		return
-	}
-
-	account, err := h.repo.Create(ctx, req)
+	account, err := h.settings.CreateAccount(ctx, req)
 	if err != nil {
 		h.Error(c, err)
 		return
@@ -100,13 +96,7 @@ func (h *AutomationAccountHandler) Update(c *gin.Context) {
 		return
 	}
 
-	req.Normalize()
-	if err := req.Validate(ctx); err != nil {
-		h.Error(c, err)
-		return
-	}
-
-	account, err := h.repo.Update(ctx, accountID, req)
+	account, err := h.settings.UpdateAccount(ctx, accountID, req)
 	if err != nil {
 		h.Error(c, err)
 		return
@@ -156,11 +146,6 @@ func (h *AutomationAccountHandler) UpdateCredentials(c *gin.Context) {
 	h.NoContent(c)
 }
 
-// TestConnection is a stub for testing an account connection.
-func (h *AutomationAccountHandler) TestConnection(c *gin.Context) {
-	h.Success(c, "Connection successful (stub)")
-}
-
 // RegisterRoutes registers the handlers to the Gin router group.
 func (h *AutomationAccountHandler) RegisterRoutes(rg *gin.RouterGroup, writeGuards ...gin.HandlerFunc) {
 	accounts := rg.Group("/automation-accounts")
@@ -172,6 +157,5 @@ func (h *AutomationAccountHandler) RegisterRoutes(rg *gin.RouterGroup, writeGuar
 		accounts.DELETE("/:id", appendRouteGuards(writeGuards, h.Delete)...)
 
 		accounts.PUT("/:id/credentials", appendRouteGuards(writeGuards, h.UpdateCredentials)...)
-		accounts.POST("/:id/test", h.TestConnection)
 	}
 }

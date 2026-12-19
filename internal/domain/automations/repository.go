@@ -10,6 +10,8 @@ import (
 type AccountRepository interface {
 	List(ctx context.Context) ([]Account, error)
 	GetByID(ctx context.Context, accountID id.ID) (*Account, error)
+	// GetByIDForShare locks a non-deleted account until the channel write commits.
+	GetByIDForShare(ctx context.Context, accountID id.ID) (*Account, error)
 	Create(ctx context.Context, req CreateAccountRequest) (*Account, error)
 	Update(ctx context.Context, accountID id.ID, req UpdateAccountRequest) (*Account, error)
 	Delete(ctx context.Context, accountID id.ID) error

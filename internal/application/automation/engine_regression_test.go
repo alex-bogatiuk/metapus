@@ -45,7 +45,7 @@ func (deliveryFailureRules) IncrementStats(context.Context, id.ID, bool) error {
 
 type failingAutomationAdapter struct{ err error }
 
-func (a failingAutomationAdapter) Deliver(context.Context, map[string]any, map[string]any, []byte, string, []Attachment) error {
+func (a failingAutomationAdapter) Deliver(context.Context, map[string]any, map[string]any, []byte, Message, []Attachment) error {
 	return a.err
 }
 

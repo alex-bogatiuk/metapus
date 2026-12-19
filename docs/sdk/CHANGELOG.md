@@ -21,6 +21,7 @@
 - `posting.Engine.OnBeforePost` и `OnAfterPost` удалены. Проверки используют `Postable.CanPost`, CEL-правило `post` или `Engine.ValidateInTransaction` через `Server.PostingModules`. Надёжная реакция на проведение использует событие `posted` в outbox, локальные коллбэки регистрируются через `tx.OnCommit` из активной транзакции сервиса, команды или `RegisterRecorder`.
 - Удалены все методы `entity.Attributes`, кроме `Scan` и `Value`, а также `GetAttribute` и `SetAttribute`, которые `entity.Catalog` и `entity.Document` получали от `BaseEntity`. Доступ к JSONB-реквизитам идёт напрямую через карту, типизированные реквизиты объявляются через `registry.Extend`, `ExtendPart` и `AddPart`.
 - Фасад `json` и JSONB-кодеки `postgres` возвращают ошибку при сериализации и чтении `time.Duration`. В JSON-структуре такое поле исключается тегом `json:"-"`. Длительность передаётся числом с единицей в имени поля, например `retryDelaySeconds`.
+- `urlsafe.ValidatePublicURL` и `urlsafe.ResolvePublicURL` отвергают IPv6 с зоной, некорректные ответы DNS, адрес метаданных IPv6, запрещённые переходные и site-local IPv6-диапазоны, а также частные и зарезервированные IPv4 в NAT64; IP для закрепления канонизируется, завершающая точка DNS-имени игнорируется при проверке.
 - «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 10.0.0.
 
 ## 9.0.0 — 2026-12-18

@@ -2,10 +2,13 @@ package automations
 
 import (
 	"context"
-	"github.com/stretchr/testify/require"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/json"
 )
 
 func TestValidationDoesNotApplyDefaultsToCaller(t *testing.T) {
@@ -281,5 +284,75 @@ func TestSubscriberInput_Validate_InvalidType(t *testing.T) {
 	s := &SubscriberInput{SubscriberType: "telegram_group", DeliveryMethod: "push"}
 	if err := s.Validate(); err == nil {
 		t.Fatal("expected validation error for invalid subscriber type")
+	}
+}
+
+func TestAccountSettingsValidation(t *testing.T) {
+	type validationCase struct {
+		name                string
+		kind                AccountType
+		config, destination map[string]any
+		want                string
+	}
+	tests := []validationCase{
+		{"telegram string", AccountTelegram, nil, map[string]any{"chat_id": "-123"}, ""},
+		{"telegram integer", AccountTelegram, nil, map[string]any{"chat_id": float64(-1001234567890)}, ""},
+		{"telegram JSON number", AccountTelegram, nil, map[string]any{"chat_id": json.Number("-123")}, ""},
+		{"telegram zero", AccountTelegram, nil, map[string]any{"chat_id": 0}, "destination.chat_id"},
+		{"telegram fraction", AccountTelegram, nil, map[string]any{"chat_id": 1.5}, "destination.chat_id"},
+		{"telegram missing", AccountTelegram, nil, nil, "destination.chat_id"},
+		{"telegram empty", AccountTelegram, nil, map[string]any{"chat_id": " "}, "destination.chat_id"},
+		{"email list", AccountEmail, map[string]any{"smtp_host": "smtp.example", "from": "a@x.com", "smtp_port": 465}, map[string]any{"to": []any{"a@x.com", "b@x.com"}}, ""},
+		{"email comma", AccountEmail, map[string]any{"smtp_host": "smtp.example", "from": "a@x.com", "smtp_port": "465"}, map[string]any{"to": "a@x.com, b@x.com"}, ""},
+		{"email missing host", AccountEmail, nil, nil, "config.smtp_host"},
+		{"email invalid from", AccountEmail, map[string]any{"smtp_host": "smtp.example", "from": "not-email"}, nil, "config.from"},
+		{"email invalid port", AccountEmail, map[string]any{"smtp_host": "smtp.example", "from": "a@x.com", "smtp_port": 65536}, nil, "config.smtp_port"},
+		{"email fractional port", AccountEmail, map[string]any{"smtp_host": "smtp.example", "from": "a@x.com", "smtp_port": 1.5}, nil, "config.smtp_port"},
+		{"email zero port", AccountEmail, map[string]any{"smtp_host": "smtp.example", "from": "a@x.com", "smtp_port": "0"}, nil, "config.smtp_port"},
+		{"email empty recipient", AccountEmail, map[string]any{"smtp_host": "smtp.example", "from": "a@x.com"}, map[string]any{"to": "a@x.com,"}, "destination.to"},
+		{"email invalid recipient", AccountEmail, map[string]any{"smtp_host": "smtp.example", "from": "a@x.com"}, map[string]any{"to": []any{"a@x.com", 1}}, "destination.to"},
+		{"email no recipients", AccountEmail, map[string]any{"smtp_host": "smtp.example", "from": "a@x.com"}, nil, "destination.to"},
+		{"webhook", AccountWebhook, nil, map[string]any{"url": "https://host/path?foo=bar"}, ""},
+		{"webhook HTTP", AccountWebhook, nil, map[string]any{"url": "http://host"}, "destination.url"},
+		{"webhook relative", AccountWebhook, nil, map[string]any{"url": "/path"}, "destination.url"},
+		{"slack channel", AccountSlack, nil, map[string]any{"channel_id": "C0123"}, ""},
+		{"slack group", AccountSlack, nil, map[string]any{"channel_id": "G0123"}, ""},
+		{"slack DM", AccountSlack, nil, map[string]any{"channel_id": "D0123"}, ""},
+		{"slack name", AccountSlack, nil, map[string]any{"channel_id": "#general"}, "destination.channel_id"},
+		{"slack lowercase", AccountSlack, nil, map[string]any{"channel_id": "Cab"}, "destination.channel_id"},
+		{"rocket", AccountRocketChat, map[string]any{"base_url": "https://chat.internal:9443/chat/", "user_id": "user"}, map[string]any{"room_id": "room"}, ""},
+		{"rocket missing URL", AccountRocketChat, map[string]any{"user_id": "user"}, nil, "config.base_url"},
+		{"rocket query", AccountRocketChat, map[string]any{"base_url": "https://chat.example/chat?x=1", "user_id": "user"}, nil, "config.base_url"},
+		{"rocket fragment", AccountRocketChat, map[string]any{"base_url": "https://chat.example/chat#x", "user_id": "user"}, nil, "config.base_url"},
+		{"rocket HTTP", AccountRocketChat, map[string]any{"base_url": "http://chat.example", "user_id": "user"}, nil, "config.base_url"},
+		{"rocket missing user", AccountRocketChat, map[string]any{"base_url": "https://chat.example"}, nil, "config.user_id"},
+		{"rocket missing room", AccountRocketChat, map[string]any{"base_url": "https://chat.example", "user_id": "user"}, nil, "destination.room_id"},
+	}
+	for _, address := range []string{
+		"https://[::1%25lo0]/",
+		"https://[fe80::1%25eth0]/",
+		"https://[::ffff:169.254.169.254%25eth0]/",
+		"https://[::ffff:10.0.0.1%25eth0]/",
+	} {
+		tests = append(tests,
+			validationCase{"rocket scoped URL " + address, AccountRocketChat, map[string]any{"base_url": address, "user_id": "user"}, nil, "config.base_url"},
+			validationCase{"webhook scoped URL " + address, AccountWebhook, nil, map[string]any{"url": address}, "destination.url"},
+		)
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.kind.ValidateConfig(tt.config)
+			if err == nil {
+				err = tt.kind.ValidateDestination(tt.destination)
+			}
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			var appErr *apperror.AppError
+			require.ErrorAs(t, err, &appErr)
+			require.Equal(t, tt.want, appErr.Details["field"])
+		})
 	}
 }

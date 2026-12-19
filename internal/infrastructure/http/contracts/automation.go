@@ -52,7 +52,6 @@ func automationRoutes() []RouteContract {
 		add("DELETE", entity.path+"/:id", "", "")
 	}
 	add("PUT", "automation-accounts/:id/credentials", "UpdateAutomationCredentialsRequest", "")
-	add("POST", "automation-accounts/:id/test", "", "SuccessResponse")
 	add("POST", "automation-rules/:id/toggle", "", "AutomationToggleResponse")
 	add("POST", "automation-rules/test", "TestAutomationRuleRequest", "TestAutomationRuleResponse")
 	add("GET", "automation-history", "", "AutomationHistoryListResponse")

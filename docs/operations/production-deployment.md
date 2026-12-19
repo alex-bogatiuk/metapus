@@ -195,6 +195,7 @@ Production configuration поступает через platform secret/config me
 - TRON network, token contracts и confirmation policy соответствуют Mainnet;
 - RPC credentials выпущены для production и имеют лимиты;
 - outbound webhook DNS/SSRF policy включена;
+- `AUTOMATION_INTERNAL_HOSTS` у worker по умолчанию пуста. Добавляйте только утверждённые HTTPS-сервисы чатов и Webhook (точные host или host:port). Запись открывает администраторам всех тенантов возможность обращаться к частным адресам этого сервиса, поэтому ограничивайте сетевой доступ воркера и контролируйте DNS;
 - iTRX либо настроен и сверяется, либо явно отключён;
 - wallet, withdrawal и treasury limits утверждены;
 - hot-wallet TRX funding выполняется только через chain-verified immutable

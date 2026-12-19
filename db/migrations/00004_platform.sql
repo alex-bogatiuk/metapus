@@ -50,16 +50,20 @@ CREATE TABLE sys_automation_accounts (
     -- telegram | email | webhook | rocketchat | slack
 
     -- Non-secret configuration depending on account_type:
-    -- telegram: { "bot_username": "@metapus_bot" }
+    -- telegram: { "parse_mode": "Markdown", "disable_web_page_preview": true }
     -- email:    { "smtp_host": "smtp.gmail.com", "smtp_port": 587,
-    --             "from_address": "noreply@c.com", "from_name": "Metapus", "tls": true }
-    -- webhook:  { "base_url": "https://api.example.com", "default_headers": {...} }
+    --             "from": "noreply@c.com", "content_type": "text/plain" }
+    -- webhook:  { "auth_type": "header", "header_name": "X-Webhook-Secret", "headers": {...} }
+    -- slack:    {}
+    -- rocketchat: { "base_url": "https://chat.example.com", "user_id": "..." }
     config            JSONB         NOT NULL DEFAULT '{}',
 
     -- Secrets encrypted with AES-256-GCM at application level (Go).
     -- telegram: bot_token
     -- email:    smtp_password
     -- webhook:  api_key / bearer_token
+    -- slack: bot user OAuth token
+    -- rocketchat: personal access token
     credentials_enc   BYTEA,
 
     organization_id   UUID          REFERENCES cat_organizations(id) ON DELETE SET NULL,
@@ -266,9 +270,11 @@ CREATE TABLE sys_automation_channels (
     -- RESTRICT: cannot delete account while channels exist
 
     -- Destination config depending on account_type:
-    -- telegram: { "chat_id": "-1001234567890", "parse_mode": "Markdown", "thread_id": 123 }
-    -- email:    { "to": ["user@company.com"], "cc": [], "subject_prefix": "[ERP]" }
-    -- webhook:  { "url": "/hook/goods-receipt", "method": "POST", "headers": {...} }
+    -- telegram: { "chat_id": "-1001234567890" }
+    -- email:    { "to": ["user@company.com"] }
+    -- webhook:  { "url": "https://api.example.com/hook" }
+    -- slack:    { "channel_id": "C0123" }
+    -- rocketchat: { "room_id": "..." }
     destination       JSONB         NOT NULL DEFAULT '{}',
 
     is_active         BOOLEAN       NOT NULL DEFAULT TRUE,
@@ -285,9 +291,9 @@ CREATE INDEX idx_sys_auto_channels_account
 CREATE INDEX idx_sys_auto_channels_txid
     ON sys_automation_channels(_txid);
 COMMENT ON TABLE sys_automation_channels IS
-    'Delivery destinations (Telegram chat, email address, webhook URL). References Account for credentials.';
+    'Delivery destinations (Telegram chat, email address, webhook URL, Slack channel, Rocket.Chat room). References Account for credentials.';
 COMMENT ON COLUMN sys_automation_channels.destination IS
-    'Channel-specific config: chat_id for Telegram, to[] for Email, url for Webhook';
+    'Channel-specific config: chat_id for Telegram, to for Email, url for Webhook, channel_id for Slack, room_id for Rocket.Chat';
 
 -- sys_notifications: in-app notification messages for users.
 CREATE TABLE sys_notifications (

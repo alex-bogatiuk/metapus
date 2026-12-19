@@ -29,25 +29,31 @@ const _maxDeliveryConcurrency = 10
 // DeliveryTask is the output of Evaluate and input of Deliver .
 // One Rule may produce multiple DeliveryTasks (one per subscriber).
 type DeliveryTask struct {
-	Rule            *automations.Rule
-	Subscriber      automations.Subscriber
-	RenderedPayload string
-	EventType       string
-	AggregateID     *id.ID
-	AggregateName   *string
-	Attachments     []Attachment // Report files to attach (email/Telegram document)
+	Rule          *automations.Rule
+	Subscriber    automations.Subscriber
+	Message       Message
+	EventType     string
+	AggregateID   *id.ID
+	AggregateName *string
+	Attachments   []Attachment // Report files to attach
 }
 
-// Adapter defines the interface for external delivery (Telegram, Email, Webhook).
-// v3: attachment-aware — supports file attachments for report distribution.
+// Message carries the text delivered to all recipients and optional email content.
+type Message struct {
+	Subject string
+	Text    string
+	HTML    string
+}
+
+// Adapter defines the interface for message and report file delivery.
 type Adapter interface {
 	// Deliver sends the rendered payload through the channel.
 	// destination: channel-specific config (e.g. chat_id, email address, webhook URL)
 	// accountConfig: account-level config (e.g. parse_mode defaults)
 	// credentials: decrypted account credentials (e.g. bot token, SMTP password)
-	// payload: rendered message text
+	// message: rendered text and optional email content
 	// attachments: optional file attachments (nil for plain notify)
-	Deliver(ctx context.Context, destination map[string]any, accountConfig map[string]any, credentials []byte, payload string, attachments []Attachment) error
+	Deliver(ctx context.Context, destination map[string]any, accountConfig map[string]any, credentials []byte, message Message, attachments []Attachment) error
 }
 
 // UserResolver resolves user IDs from subscriber metadata (user ID, role code).
@@ -223,12 +229,12 @@ func (e *Engine) DeliverReplay(ctx context.Context, historyID id.ID) error {
 	}
 
 	task := DeliveryTask{
-		Rule:            rule,
-		Subscriber:      subscriber,
-		RenderedPayload: *entry.RenderedPayload,
-		EventType:       entry.EventType,
-		AggregateID:     entry.AggregateID,
-		AggregateName:   entry.AggregateName,
+		Rule:          rule,
+		Subscriber:    subscriber,
+		Message:       Message{Text: *entry.RenderedPayload},
+		EventType:     entry.EventType,
+		AggregateID:   entry.AggregateID,
+		AggregateName: entry.AggregateName,
 	}
 
 	return e.Deliver(ctx, []DeliveryTask{task})
@@ -253,10 +259,10 @@ func (e *Engine) HandleScheduledRule(ctx context.Context, rule automations.Rule,
 	tasks := make([]DeliveryTask, 0, len(rule.Subscribers))
 	for _, sub := range rule.Subscribers {
 		tasks = append(tasks, DeliveryTask{
-			Rule:            &rule,
-			Subscriber:      sub,
-			RenderedPayload: renderedPayload,
-			EventType:       eventType,
+			Rule:       &rule,
+			Subscriber: sub,
+			Message:    Message{Text: renderedPayload},
+			EventType:  eventType,
 		})
 	}
 
@@ -303,8 +309,7 @@ func (e *Engine) HandleScheduledReportRule(ctx context.Context, rule automations
 		return fmt.Errorf("load report file: %w", err)
 	}
 
-	// 4. Render email body (from action_template + HTML wrapper)
-	var renderedPayload string
+	// 4. Render text and email body from the report and action_template
 	customBody := ""
 	if rule.ActionTemplate != "" {
 		payload := map[string]any{
@@ -319,37 +324,33 @@ func (e *Engine) HandleScheduledReportRule(ctx context.Context, rule automations
 		}
 	}
 
+	message := Message{
+		Subject: ref.DatasetName,
+		Text: fmt.Sprintf("Отчёт: %s\nПериод: %s — %s\nСтрок: %d",
+			ref.DatasetName, ref.Period.From.Format("02.01.2006"),
+			ref.Period.To.Format("02.01.2006"), ref.RowCount),
+	}
+	if customBody != "" {
+		message.Text += "\n" + customBody
+	}
 	if e.emailRenderer != nil {
 		htmlBody, renderErr := e.emailRenderer.RenderReportEmail(ref, customBody)
 		if renderErr == nil {
-			renderedPayload = ref.DatasetName + "\n" + htmlBody
+			message.HTML = htmlBody
 		} else {
 			logger.Warn(ctx, "email template render failed, using plain text", "error", renderErr)
-			renderedPayload = fmt.Sprintf("%s\nОтчёт: %s\nПериод: %s — %s\nСтрок: %d",
-				ref.DatasetName,
-				ref.DatasetName,
-				ref.Period.From.Format("02.01.2006"),
-				ref.Period.To.Format("02.01.2006"),
-				ref.RowCount)
 		}
-	} else {
-		renderedPayload = fmt.Sprintf("%s\nОтчёт: %s\nПериод: %s — %s\nСтрок: %d",
-			ref.DatasetName,
-			ref.DatasetName,
-			ref.Period.From.Format("02.01.2006"),
-			ref.Period.To.Format("02.01.2006"),
-			ref.RowCount)
 	}
 
 	// 5. Build delivery tasks with attachment
 	tasks := make([]DeliveryTask, 0, len(rule.Subscribers))
 	for _, sub := range rule.Subscribers {
 		tasks = append(tasks, DeliveryTask{
-			Rule:            &rule,
-			Subscriber:      sub,
-			RenderedPayload: renderedPayload,
-			EventType:       eventType,
-			Attachments:     []Attachment{attachment},
+			Rule:        &rule,
+			Subscriber:  sub,
+			Message:     message,
+			EventType:   eventType,
+			Attachments: []Attachment{attachment},
 		})
 	}
 
@@ -440,11 +441,11 @@ func (e *Engine) Evaluate(ctx context.Context, eventType string, payload map[str
 		// Generate one DeliveryTask per subscriber
 		for _, sub := range rule.Subscribers {
 			tasks = append(tasks, DeliveryTask{
-				Rule:            rule,
-				Subscriber:      sub,
-				RenderedPayload: renderedPayload,
-				EventType:       eventType,
-				AggregateID:     aggregateID,
+				Rule:        rule,
+				Subscriber:  sub,
+				Message:     Message{Text: renderedPayload},
+				EventType:   eventType,
+				AggregateID: aggregateID,
 			})
 		}
 	}
@@ -489,7 +490,9 @@ func (e *Engine) preloadDeliveryData(ctx context.Context, tasks []DeliveryTask) 
 			continue
 		}
 		cache.channels[chID] = ch
-		accountIDs[ch.AccountID] = struct{}{}
+		if ch.IsActive {
+			accountIDs[ch.AccountID] = struct{}{}
+		}
 	}
 
 	// Load accounts + decrypt credentials (one per unique account)
@@ -500,6 +503,9 @@ func (e *Engine) preloadDeliveryData(ctx context.Context, tasks []DeliveryTask) 
 			continue
 		}
 		cache.accounts[accID] = acc
+		if !acc.IsActive {
+			continue
+		}
 
 		creds, err := e.credManager.ReadCredentials(ctx, accID)
 		if err != nil {
@@ -544,6 +550,11 @@ func (e *Engine) Deliver(ctx context.Context, tasks []DeliveryTask) error {
 
 			switch t.Subscriber.SubscriberType {
 			case automations.SubChannel:
+				if reason := inactiveChannelReason(t, cache); reason != "" {
+					durationMs := int(time.Since(start).Milliseconds())
+					e.recordHistoryWithDuration(ctx, t.Rule, &t.Subscriber, t.EventType, t.AggregateID, automations.HistorySkipped, t.Message.Text, &reason, &durationMs)
+					return
+				}
 				adapterErr = e.deliverToChannelCached(ctx, t, cache)
 			case automations.SubUser, automations.SubRole, automations.SubDocField:
 				adapterErr = e.deliverInternal(ctx, t)
@@ -575,7 +586,7 @@ func (e *Engine) Deliver(ctx context.Context, tasks []DeliveryTask) error {
 				mu.Unlock()
 			}
 
-			e.recordHistoryWithDuration(ctx, t.Rule, &t.Subscriber, t.EventType, t.AggregateID, status, t.RenderedPayload, errText, &durationMs)
+			e.recordHistoryWithDuration(ctx, t.Rule, &t.Subscriber, t.EventType, t.AggregateID, status, t.Message.Text, errText, &durationMs)
 		}(task)
 	}
 
@@ -588,6 +599,24 @@ func (e *Engine) Deliver(ctx context.Context, tasks []DeliveryTask) error {
 		}
 	}
 	return errors.Join(deliveryErrors...)
+}
+
+// inactiveChannelReason identifies a disabled endpoint before any delivery or stats update.
+func inactiveChannelReason(task DeliveryTask, cache *deliveryCache) string {
+	if task.Subscriber.ChannelID == nil {
+		return ""
+	}
+	channel := cache.channels[*task.Subscriber.ChannelID]
+	if channel == nil {
+		return ""
+	}
+	if !channel.IsActive {
+		return "channel is inactive"
+	}
+	if account := cache.accounts[channel.AccountID]; account != nil && !account.IsActive {
+		return "account is inactive"
+	}
+	return ""
 }
 
 // deliverToChannelCached uses preloaded data from deliveryCache instead of N+1 queries.
@@ -614,7 +643,7 @@ func (e *Engine) deliverToChannelCached(ctx context.Context, task DeliveryTask, 
 		return fmt.Errorf("no adapter registered for account type %q", account.AccountType)
 	}
 
-	adapterErr := adapter.Deliver(ctx, channel.Destination, account.Config, creds, task.RenderedPayload, task.Attachments)
+	adapterErr := adapter.Deliver(ctx, channel.Destination, account.Config, creds, task.Message, task.Attachments)
 
 	// Update account last result
 	if adapterErr != nil {
@@ -658,7 +687,7 @@ func (e *Engine) deliverInternal(ctx context.Context, task DeliveryTask) error {
 	case automations.SubDocField:
 		// doc_field subscriber: target_users should be in the rendered payload JSON.
 		// Fall through to raw delivery.
-		return adapter.Deliver(ctx, nil, nil, nil, task.RenderedPayload, nil)
+		return adapter.Deliver(ctx, nil, nil, nil, Message{Text: task.Message.Text}, nil)
 	}
 
 	if len(targetUsers) == 0 {
@@ -670,7 +699,7 @@ func (e *Engine) deliverInternal(ctx context.Context, task DeliveryTask) error {
 
 	// Try to parse rendered payload as JSON (user may have provided structured payload)
 	var existingPayload map[string]any
-	if err := json.Unmarshal([]byte(task.RenderedPayload), &existingPayload); err == nil {
+	if err := json.Unmarshal([]byte(task.Message.Text), &existingPayload); err == nil {
 		// Structured JSON — inject target_users if missing
 		if _, hasTargets := existingPayload["target_users"]; !hasTargets {
 			existingPayload["target_users"] = targetUsers
@@ -681,7 +710,7 @@ func (e *Engine) deliverInternal(ctx context.Context, task DeliveryTask) error {
 		}
 		enriched, marshalErr := json.Marshal(existingPayload)
 		if marshalErr == nil {
-			return adapter.Deliver(ctx, nil, nil, nil, string(enriched), nil)
+			return adapter.Deliver(ctx, nil, nil, nil, Message{Text: string(enriched)}, nil)
 		}
 	}
 
@@ -689,7 +718,7 @@ func (e *Engine) deliverInternal(ctx context.Context, task DeliveryTask) error {
 	notifPayload := map[string]any{
 		"target_users": targetUsers,
 		"title":        task.Rule.Name,
-		"message":      task.RenderedPayload,
+		"message":      task.Message.Text,
 	}
 	if task.Rule.NotifSeverity != "" {
 		notifPayload["severity"] = task.Rule.NotifSeverity
@@ -700,7 +729,7 @@ func (e *Engine) deliverInternal(ctx context.Context, task DeliveryTask) error {
 		return fmt.Errorf("marshal notification payload: %w", err)
 	}
 
-	return adapter.Deliver(ctx, nil, nil, nil, string(payloadBytes), nil)
+	return adapter.Deliver(ctx, nil, nil, nil, Message{Text: string(payloadBytes)}, nil)
 }
 
 // recordHistory is a convenience wrapper for writing history without duration.

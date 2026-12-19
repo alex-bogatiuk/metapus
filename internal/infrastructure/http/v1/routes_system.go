@@ -3,6 +3,7 @@ package v1
 import (
 	"github.com/alex-bogatiuk/metapus/internal/application/integrationapp"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/integration_repo"
 	"strings"
@@ -171,12 +172,13 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
 
 	// Admin Automations: Accounts (replaces old Service Accounts)
 	automationAccountRepo := postgres.NewAutomationAccountRepo()
-	automationAccountHandler := handlers.NewAutomationAccountHandler(handlers.NewBaseHandler(), automationAccountRepo, automationAccountRepo)
+	automationChannelRepo := postgres.NewAutomationChannelRepo()
+	automationSettings := automations.NewSettingsService(automationAccountRepo, automationChannelRepo)
+	automationAccountHandler := handlers.NewAutomationAccountHandler(handlers.NewBaseHandler(), automationAccountRepo, automationAccountRepo, automationSettings)
 	automationAccountHandler.RegisterRoutes(sysGroup, requireStepUp("system.automation_accounts.write"))
 
 	// Admin Automations: Channels
-	automationChannelRepo := postgres.NewAutomationChannelRepo()
-	automationChannelHandler := handlers.NewAutomationChannelHandler(handlers.NewBaseHandler(), automationChannelRepo)
+	automationChannelHandler := handlers.NewAutomationChannelHandler(handlers.NewBaseHandler(), automationChannelRepo, automationSettings)
 	automationChannelHandler.RegisterRoutes(sysGroup, requireStepUp("system.automation_channels.write"))
 
 	// Admin Automations: Rules

@@ -11,7 +11,7 @@ export interface AccountTypeMeta {
   icon: LucideIcon
 }
 
-export const ACCOUNT_TYPE_META: Record<string, AccountTypeMeta> = {
+export const ACCOUNT_TYPE_META: Record<AccountType, AccountTypeMeta> = {
   telegram:   { label: "Telegram Bot", icon: Bot },
   webhook:    { label: "Webhook",      icon: Webhook },
   email:      { label: "Email SMTP",   icon: Send },
@@ -86,6 +86,11 @@ export function getAccountConfigFields(accountType: AccountType): ConfigField[] 
           ] },
         { key: "header_name", label: "Header Name", placeholder: "X-Webhook-Secret", type: "text" },
       ]
+    case "rocketchat":
+      return [
+        { key: "base_url", label: "Адрес сервера", placeholder: "https://chat.example.com", type: "text", required: true },
+        { key: "user_id", label: "ID пользователя", placeholder: "", type: "text", required: true },
+      ]
     default:
       return []
   }
@@ -105,12 +110,11 @@ export function getChannelDestinationFields(accountType: AccountType): ConfigFie
     case "webhook":
       return [
         { key: "url", label: "Webhook URL", placeholder: "https://api.example.com/webhook", type: "text", required: true },
-        { key: "method", label: "HTTP Method", placeholder: "POST", type: "select",
-          options: [
-            { value: "POST", label: "POST" },
-            { value: "PUT", label: "PUT" },
-          ] },
       ]
+    case "slack":
+      return [{ key: "channel_id", label: "ID канала", placeholder: "C0123", type: "text", required: true }]
+    case "rocketchat":
+      return [{ key: "room_id", label: "ID комнаты", placeholder: "", type: "text", required: true }]
     default:
       return []
   }
@@ -122,6 +126,7 @@ export function getCredentialLabel(accountType: AccountType): string {
     case "telegram":  return "Bot Token"
     case "email":     return "SMTP Password"
     case "webhook":   return "API Key / Bearer Token"
-    default:          return "Секретный ключ"
+    case "slack":     return "Bot User OAuth Token"
+    case "rocketchat": return "Personal Access Token"
   }
 }

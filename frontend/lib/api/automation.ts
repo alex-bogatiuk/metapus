@@ -30,8 +30,6 @@ export const automationApi = {
                 method: "PUT",
                 body: JSON.stringify({ credentials }),
             }),
-        test: (id: string) =>
-            apiFetch<{ message?: string }>(`/system/automation-accounts/${id}/test`, { method: "POST" }),
     },
     channels: {
         list: (accountId?: string) => {

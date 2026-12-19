@@ -11,13 +11,15 @@ import (
 // AutomationChannelHandler handles API endpoints for automation channels.
 type AutomationChannelHandler struct {
 	*BaseHandler
-	repo automations.ChannelRepository
+	settings *automations.SettingsService
+	repo     automations.ChannelRepository
 }
 
 // NewAutomationChannelHandler creates a new handler.
-func NewAutomationChannelHandler(base *BaseHandler, repo automations.ChannelRepository) *AutomationChannelHandler {
+func NewAutomationChannelHandler(base *BaseHandler, repo automations.ChannelRepository, settings *automations.SettingsService) *AutomationChannelHandler {
 	return &AutomationChannelHandler{
 		BaseHandler: base,
+		settings:    settings,
 		repo:        repo,
 	}
 }
@@ -75,13 +77,7 @@ func (h *AutomationChannelHandler) Create(c *gin.Context) {
 		return
 	}
 
-	req.Normalize()
-	if err := req.Validate(ctx); err != nil {
-		h.Error(c, err)
-		return
-	}
-
-	channel, err := h.repo.Create(ctx, req)
+	channel, err := h.settings.CreateChannel(ctx, req)
 	if err != nil {
 		h.Error(c, err)
 		return
@@ -105,13 +101,7 @@ func (h *AutomationChannelHandler) Update(c *gin.Context) {
 		return
 	}
 
-	req.Normalize()
-	if err := req.Validate(ctx); err != nil {
-		h.Error(c, err)
-		return
-	}
-
-	channel, err := h.repo.Update(ctx, channelID, req)
+	channel, err := h.settings.UpdateChannel(ctx, channelID, req)
 	if err != nil {
 		h.Error(c, err)
 		return

@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -55,80 +57,61 @@ func ValidatePublicURL(rawURL, fieldName string) error {
 	return assertPublicHost(host, fieldName)
 }
 
-// assertPublicHost rejects loopback, private, link-local, and metadata hosts.
+// assertPublicHost applies the same host and address policy as resolution.
 func assertPublicHost(host, fieldName string) error {
-	// Reject well-known dangerous names (case-insensitive).
-	lower := strings.ToLower(host)
-	if lower == "localhost" ||
-		lower == "metadata.google.internal" ||
-		strings.HasSuffix(lower, ".internal") {
-		return apperror.NewValidation(
-			fmt.Sprintf("%s host %q is not allowed", fieldName, host),
-		).WithDetail("field", fieldName)
-	}
-
-	// If host is an IP literal, parse and range-check directly.
-	if ip := net.ParseIP(host); ip != nil {
-		return assertPublicIP(ip, host, fieldName)
-	}
-
-	// For hostnames: attempt DNS resolution and check each resulting IP.
-	// This prevents SSRF via DNS rebinding: attacker registers a domain that
-	// initially resolves to a public IP (passes validation at creation time),
-	// then changes DNS to a private IP (exploited at webhook delivery time).
-	addrs, err := net.LookupHost(host)
-	if err != nil {
-		// Reject unresolvable hosts — we cannot verify they are public.
-		return apperror.NewValidation(
-			fmt.Sprintf("%s host %q cannot be resolved", fieldName, host),
-		).WithDetail("field", fieldName)
-	}
-	for _, addr := range addrs {
-		if ip := net.ParseIP(addr); ip != nil {
-			if err := assertPublicIP(ip, host, fieldName); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
+	_, err := resolveHost(context.Background(), host, fieldName, net.DefaultResolver.LookupHost, false)
+	return err
 }
 
-// _privateRanges lists IP CIDR blocks that must not be reachable via outbound requests.
-var _privateRanges = func() []*net.IPNet {
-	blocks := []string{
-		"0.0.0.0/8",       // Current network / unspecified
-		"10.0.0.0/8",      // RFC1918 Class A
-		"172.16.0.0/12",   // RFC1918 Class B
-		"192.168.0.0/16",  // RFC1918 Class C
-		"127.0.0.0/8",     // Loopback IPv4
-		"169.254.0.0/16",  // Link-local (APIPA / AWS metadata)
-		"100.64.0.0/10",   // Shared address space (RFC6598)
-		"192.0.2.0/24",    // Documentation (TEST-NET-1)
-		"198.18.0.0/15",   // Benchmarking
-		"198.51.100.0/24", // Documentation (TEST-NET-2)
-		"203.0.113.0/24",  // Documentation (TEST-NET-3)
-		"224.0.0.0/4",     // Multicast
-		"240.0.0.0/4",     // Reserved
-		"::1/128",         // Loopback IPv6
-		"fc00::/7",        // Unique local IPv6 (ULA)
-		"fe80::/10",       // Link-local IPv6
-		"2001:db8::/32",   // Documentation IPv6
+func parseIP(raw string) (netip.Addr, error) {
+	ip, err := netip.ParseAddr(raw)
+	if err != nil {
+		return netip.Addr{}, err
 	}
-	nets := make([]*net.IPNet, 0, len(blocks))
-	for _, b := range blocks {
-		_, ipNet, err := net.ParseCIDR(b)
-		if err == nil {
-			nets = append(nets, ipNet)
-		}
+	if ip.Zone() != "" {
+		return netip.Addr{}, fmt.Errorf("IP address zones are not allowed")
 	}
-	return nets
-}()
+	return ip.Unmap(), nil
+}
 
-// assertPublicIP checks that an IP is not in any blocked range.
-func assertPublicIP(ip net.IP, host, fieldName string) error {
-	// CIDR range check (private, loopback, link-local, documentation).
-	for _, block := range _privateRanges {
+func normalizeHostName(host string) string {
+	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+// _blockedRanges are forbidden even for internal hosts.
+var _blockedRanges = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),         // Current network / unspecified
+	netip.MustParsePrefix("127.0.0.0/8"),       // Loopback IPv4
+	netip.MustParsePrefix("169.254.0.0/16"),    // Link-local (APIPA / AWS metadata)
+	netip.MustParsePrefix("100.64.0.0/10"),     // Shared address space (RFC6598)
+	netip.MustParsePrefix("192.0.2.0/24"),      // Documentation (TEST-NET-1)
+	netip.MustParsePrefix("198.18.0.0/15"),     // Benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"),   // Documentation (TEST-NET-2)
+	netip.MustParsePrefix("203.0.113.0/24"),    // Documentation (TEST-NET-3)
+	netip.MustParsePrefix("224.0.0.0/4"),       // Multicast
+	netip.MustParsePrefix("240.0.0.0/4"),       // Reserved
+	netip.MustParsePrefix("::/96"),             // IPv4-compatible IPv6, including loopback and unspecified
+	netip.MustParsePrefix("64:ff9b:1::/48"),    // Local-use IPv4/IPv6 translation
+	netip.MustParsePrefix("2001::/32"),         // Teredo
+	netip.MustParsePrefix("2001:db8::/32"),     // Documentation IPv6
+	netip.MustParsePrefix("2002::/16"),         // 6to4
+	netip.MustParsePrefix("fd00:ec2::254/128"), // AWS IPv6 metadata
+	netip.MustParsePrefix("fe80::/10"),         // Link-local IPv6
+	netip.MustParsePrefix("fec0::/10"),         // Deprecated site-local IPv6
+}
+
+var _nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+
+func assertAllowedIP(ip netip.Addr, host, fieldName string, internal bool) error {
+	// NAT64 translates the last four bytes into an IPv4 destination. Internal
+	// hosts may use private literals directly, so the embedded IP must be public.
+	if _nat64Prefix.Contains(ip) {
+		bytes := ip.As16()
+		embedded := netip.AddrFrom4([4]byte(bytes[12:]))
+		return assertAllowedIP(embedded, host, fieldName, false)
+	}
+
+	for _, block := range _blockedRanges {
 		if block.Contains(ip) {
 			return apperror.NewValidation(
 				fmt.Sprintf("%s host %q resolves to a private/reserved IP address", fieldName, host),
@@ -136,25 +119,77 @@ func assertPublicIP(ip net.IP, host, fieldName string) error {
 		}
 	}
 
-	// Stdlib checks for edge cases not covered by CIDR list:
-	// - 0.0.0.0 / :: (unspecified)
-	// - ff02::* (link-local multicast)
-	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalMulticast() {
+	// IsPrivate covers only RFC1918 and ULA after unmapping IPv4-mapped IPv6.
+	if (ip.IsPrivate() && !internal) || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalMulticast() {
 		return apperror.NewValidation(
-			fmt.Sprintf("%s host %q resolves to a reserved IP address", fieldName, host),
+			fmt.Sprintf("%s host %q resolves to a private/reserved IP address", fieldName, host),
 		).WithDetail("field", fieldName)
 	}
-
 	return nil
 }
 
-// ResolvedURL contains a validated URL with a pre-resolved public IP.
+// resolveHost validates every address returned by the resolver before selecting
+// the first one for connection pinning.
+func resolveHost(ctx context.Context, host, fieldName string, lookupHost func(context.Context, string) ([]string, error), internal bool) (netip.Addr, error) {
+	name := normalizeHostName(host)
+	if name == "localhost" || name == "metadata.google.internal" ||
+		(!internal && strings.HasSuffix(name, ".internal")) {
+		return netip.Addr{}, apperror.NewValidation(
+			fmt.Sprintf("%s host %q is not allowed", fieldName, host),
+		).WithDetail("field", fieldName)
+	}
+
+	if ip, err := parseIP(host); err == nil {
+		if err := assertAllowedIP(ip, host, fieldName, internal); err != nil {
+			return netip.Addr{}, err
+		}
+		return ip, nil
+	}
+	// A malformed IPv6 literal or a zone must never reach LookupHost, which
+	// accepts scoped literals and can return them without a DNS query.
+	if strings.ContainsAny(host, ":%") {
+		return netip.Addr{}, apperror.NewValidation(
+			fmt.Sprintf("%s host %q is not a valid unscoped IP address", fieldName, host),
+		).WithDetail("field", fieldName)
+	}
+
+	addrs, err := lookupHost(ctx, host)
+	if err != nil {
+		return netip.Addr{}, apperror.NewValidation(
+			fmt.Sprintf("%s host %q cannot be resolved", fieldName, host),
+		).WithDetail("field", fieldName)
+	}
+	if len(addrs) == 0 {
+		return netip.Addr{}, apperror.NewValidation(
+			fmt.Sprintf("%s host %q resolved to no addresses", fieldName, host),
+		).WithDetail("field", fieldName)
+	}
+
+	var first netip.Addr
+	for i, addr := range addrs {
+		ip, err := parseIP(addr)
+		if err != nil {
+			return netip.Addr{}, apperror.NewValidation(
+				fmt.Sprintf("%s host %q resolved to an invalid or scoped IP address", fieldName, host),
+			).WithDetail("field", fieldName)
+		}
+		if err := assertAllowedIP(ip, host, fieldName, internal); err != nil {
+			return netip.Addr{}, err
+		}
+		if i == 0 {
+			first = ip
+		}
+	}
+	return first, nil
+}
+
+// ResolvedURL contains a validated URL with a pre-resolved allowed IP.
 // Use this to eliminate DNS rebinding TOCTOU: resolve DNS once, validate the IP,
 // then pass ResolvedIP to a custom DialContext that bypasses the Go client's DNS.
 type ResolvedURL struct {
 	// Parsed is the parsed URL.
 	Parsed *url.URL
-	// ResolvedIP is the first validated public IP address.
+	// ResolvedIP is the first validated canonical IP address.
 	ResolvedIP string
 	// Host is the original hostname (for TLS SNI).
 	Host string
@@ -182,6 +217,67 @@ func ResolvePublicURLContext(ctx context.Context, rawURL, fieldName string) (*Re
 // ResolvePublicURLWithResolverContext applies the same IP policy when an
 // operator supplies a dedicated resolver, for example DNS-over-TLS for RPC.
 func ResolvePublicURLWithResolverContext(ctx context.Context, rawURL, fieldName string, resolver *net.Resolver) (*ResolvedURL, error) {
+	return resolveURL(ctx, rawURL, fieldName, resolver, nil)
+}
+
+// ParseInternalHosts validates the operator's exact HTTPS host/port allowlist.
+// Bare host entries refer to the default HTTPS port.
+func ParseInternalHosts(raw string) (map[string]struct{}, error) {
+	hosts := make(map[string]struct{})
+	if strings.TrimSpace(raw) == "" {
+		return hosts, nil
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		u, err := url.Parse("https://" + entry)
+		if err != nil || entry == "" || u.Hostname() == "" || u.Host != entry ||
+			u.User != nil || strings.ContainsAny(entry, " /?#*@\\%") ||
+			(strings.Count(entry, ":") > 1 && !strings.HasPrefix(entry, "[")) {
+			return nil, fmt.Errorf("invalid internal host %q", entry)
+		}
+		host := u.Hostname()
+		if _, err := parseIP(host); err != nil {
+			for _, label := range strings.Split(strings.TrimSuffix(host, "."), ".") {
+				if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") ||
+					strings.ContainsFunc(label, func(r rune) bool {
+						return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-'
+					}) {
+					return nil, fmt.Errorf("invalid internal host %q", entry)
+				}
+			}
+		}
+		port := u.Port()
+		if port != "" {
+			n, err := strconv.Atoi(port)
+			if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+				return nil, fmt.Errorf("invalid internal host port %q", entry)
+			}
+		} else if strings.HasSuffix(entry, ":") {
+			return nil, fmt.Errorf("invalid internal host port %q", entry)
+		}
+		hosts[internalHostKey(u)] = struct{}{}
+	}
+	return hosts, nil
+}
+
+func internalHostKey(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	host := normalizeHostName(u.Hostname())
+	if ip, err := parseIP(u.Hostname()); err == nil {
+		host = ip.String()
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// ResolveAutomationURLContext permits private IPs only for explicitly allowed hosts.
+func ResolveAutomationURLContext(ctx context.Context, rawURL, fieldName string, internalHosts map[string]struct{}) (*ResolvedURL, error) {
+	return resolveURL(ctx, rawURL, fieldName, net.DefaultResolver, internalHosts)
+}
+
+func resolveURL(ctx context.Context, rawURL, fieldName string, resolver *net.Resolver, internalHosts map[string]struct{}) (*ResolvedURL, error) {
 	if rawURL == "" {
 		return nil, apperror.NewValidation(fieldName+" is required").
 			WithDetail("field", fieldName)
@@ -198,8 +294,11 @@ func ResolvePublicURLWithResolverContext(ctx context.Context, rawURL, fieldName 
 			WithDetail("field", fieldName).
 			WithDetail("scheme", u.Scheme)
 	}
-	if err := validateOutboundPort(u, fieldName); err != nil {
-		return nil, err
+	_, internal := internalHosts[internalHostKey(u)]
+	if !internal {
+		if err := validateOutboundPort(u, fieldName); err != nil {
+			return nil, err
+		}
 	}
 	if u.User != nil {
 		return nil, apperror.NewValidation(fieldName+" must not contain user credentials").WithDetail("field", fieldName)
@@ -211,54 +310,11 @@ func ResolvePublicURLWithResolverContext(ctx context.Context, rawURL, fieldName 
 			WithDetail("field", fieldName)
 	}
 
-	// Reject well-known dangerous names.
-	lower := strings.ToLower(host)
-	if lower == "localhost" ||
-		lower == "metadata.google.internal" ||
-		strings.HasSuffix(lower, ".internal") {
-		return nil, apperror.NewValidation(
-			fmt.Sprintf("%s host %q is not allowed", fieldName, host),
-		).WithDetail("field", fieldName)
-	}
-
-	// If host is an IP literal, validate directly.
-	if ip := net.ParseIP(host); ip != nil {
-		if err := assertPublicIP(ip, host, fieldName); err != nil {
-			return nil, err
-		}
-		return &ResolvedURL{Parsed: u, ResolvedIP: host, Host: host}, nil
-	}
-
-	// Resolve DNS and find the first valid public IP.
-	addrs, err := resolver.LookupHost(ctx, host)
+	ip, err := resolveHost(ctx, host, fieldName, resolver.LookupHost, internal)
 	if err != nil {
-		return nil, apperror.NewValidation(
-			fmt.Sprintf("%s host %q cannot be resolved", fieldName, host),
-		).WithDetail("field", fieldName)
+		return nil, err
 	}
-
-	for _, addr := range addrs {
-		ip := net.ParseIP(addr)
-		if ip == nil {
-			continue
-		}
-		if err := assertPublicIP(ip, host, fieldName); err != nil {
-			return nil, err // any private IP → reject the entire host
-		}
-	}
-
-	// All IPs are public — use the first one for connection pinning.
-	if len(addrs) == 0 {
-		return nil, apperror.NewValidation(
-			fmt.Sprintf("%s host %q resolved to no addresses", fieldName, host),
-		).WithDetail("field", fieldName)
-	}
-
-	return &ResolvedURL{
-		Parsed:     u,
-		ResolvedIP: addrs[0],
-		Host:       host,
-	}, nil
+	return &ResolvedURL{Parsed: u, ResolvedIP: ip.String(), Host: host}, nil
 }
 
 func validateOutboundPort(u *url.URL, fieldName string) error {

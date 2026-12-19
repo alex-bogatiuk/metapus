@@ -283,6 +283,7 @@ services:
       TENANT_DB_USER: metapus_worker
       TENANT_DB_PASSWORD: ${CRYPTO_WORKER_DB_PASSWORD:?set CRYPTO_WORKER_DB_PASSWORD}
       AUTOMATION_ENCRYPTION_KEY: ${AUTOMATION_ENCRYPTION_KEY:-}
+      AUTOMATION_INTERNAL_HOSTS: ${AUTOMATION_INTERNAL_HOSTS:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - ${CRYPTO_CHAIN_CONFIG_FILE_HOST:-../deployments/crypto/chains.example.json}:/run/metapus/crypto/chains.json:ro

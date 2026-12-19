@@ -87,11 +87,22 @@ func (r *AutomationAccountRepo) List(ctx context.Context) ([]automations.Account
 
 // GetByID retrieves an account by ID.
 func (r *AutomationAccountRepo) GetByID(ctx context.Context, accountID id.ID) (*automations.Account, error) {
+	return r.getByID(ctx, accountID, false)
+}
+
+func (r *AutomationAccountRepo) GetByIDForShare(ctx context.Context, accountID id.ID) (*automations.Account, error) {
+	return r.getByID(ctx, accountID, true)
+}
+
+func (r *AutomationAccountRepo) getByID(ctx context.Context, accountID id.ID, lock bool) (*automations.Account, error) {
 	txm := MustGetTxManager(ctx)
 	q := txm.GetQuerier(ctx)
 
 	query := fmt.Sprintf(`SELECT %s FROM sys_automation_accounts WHERE id = $1 AND deletion_mark = FALSE`, accountSelectCols)
 
+	if lock {
+		query += " FOR SHARE"
+	}
 	a, err := scanAccount(q.QueryRow(ctx, query, accountID))
 	if err != nil {
 		if err == pgx.ErrNoRows {

@@ -145,7 +145,7 @@ func TestWorkerReliabilityOutboxReturnsHandlerErrors(t *testing.T) {
 
 type transientReliabilityAdapter struct{ calls int }
 
-func (a *transientReliabilityAdapter) Deliver(context.Context, map[string]any, map[string]any, []byte, string, []automation.Attachment) error {
+func (a *transientReliabilityAdapter) Deliver(context.Context, map[string]any, map[string]any, []byte, automation.Message, []automation.Attachment) error {
 	a.calls++
 	if a.calls == 1 {
 		return errors.New("temporary adapter failure")

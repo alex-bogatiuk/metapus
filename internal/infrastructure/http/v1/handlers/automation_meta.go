@@ -25,7 +25,8 @@ func (h *AutomationMetaHandler) GetMeta(c *gin.Context) {
 			{Value: "telegram", Label: "Telegram Bot"},
 			{Value: "email", Label: "Email (SMTP)"},
 			{Value: "webhook", Label: "Webhook (HTTP)"},
-			{Value: "internal_notification", Label: "Internal Notification"},
+			{Value: "slack", Label: "Slack"},
+			{Value: "rocketchat", Label: "Rocket.Chat"},
 		},
 		TriggerTypes: []dto.AutomationEnumItem{
 			{Value: "entity_event", Label: "Entity Event (CRUD)"},
@@ -58,7 +59,7 @@ func (h *AutomationMetaHandler) GetMeta(c *gin.Context) {
 			{Value: "success", Label: "Success"},
 			{Value: "error", Label: "Error"},
 			{Value: "condition_false", Label: "Condition Not Met"},
-			{Value: "skipped", Label: "Skipped (Cooldown)"},
+			{Value: "skipped", Label: "Skipped"},
 			{Value: "pending", Label: "Pending"},
 		},
 	})

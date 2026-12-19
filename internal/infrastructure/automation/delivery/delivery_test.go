@@ -10,12 +10,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/alex-bogatiuk/metapus/internal/application/automation"
 
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/urlsafe"
 )
 
 func TestWebhookAdapterRejectsUnsafeURL(t *testing.T) {
-	adapter := NewWebhookAdapter()
+	adapter := NewWebhookAdapter(nil)
 
 	cases := []struct {
 		name string
@@ -33,7 +36,7 @@ func TestWebhookAdapterRejectsUnsafeURL(t *testing.T) {
 				map[string]any{"url": tc.url},
 				nil,
 				nil,
-				`{"ok":true}`,
+				automation.Message{Text: `{"ok":true}`},
 				nil,
 			)
 			if err == nil {
@@ -59,7 +62,7 @@ func TestPinnedAutomationWebhookClientUsesResolvedIP(t *testing.T) {
 		Parsed:     parsed,
 		ResolvedIP: "127.0.0.1",
 		Host:       "unresolvable.invalid",
-	})
+	}, time.Second)
 	if transport, ok := client.Transport.(*http.Transport); !ok || !transport.DisableKeepAlives {
 		t.Fatal("pinned transport keeps idle connections; want one connection per delivery")
 	}
@@ -94,7 +97,7 @@ func TestWebhookAdapterDoesNotFollowRedirects(t *testing.T) {
 
 	parsed := mustParseURL(t, fmt.Sprintf("http://example.com:%s/hook", port))
 	adapter := &WebhookAdapter{
-		resolveURL: func(_ string, _ string) (*urlsafe.ResolvedURL, error) {
+		resolveURL: func(_ context.Context, _ string, _ string) (*urlsafe.ResolvedURL, error) {
 			return &urlsafe.ResolvedURL{
 				Parsed:     parsed,
 				ResolvedIP: "127.0.0.1",
@@ -102,6 +105,7 @@ func TestWebhookAdapterDoesNotFollowRedirects(t *testing.T) {
 			}, nil
 		},
 		clientFactory: newPinnedAutomationWebhookClient,
+		newBudget:     newRetryBudget,
 	}
 
 	err = adapter.Deliver(
@@ -109,7 +113,7 @@ func TestWebhookAdapterDoesNotFollowRedirects(t *testing.T) {
 		map[string]any{"url": parsed.String()},
 		nil,
 		nil,
-		`{"ok":true}`,
+		automation.Message{Text: `{"ok":true}`},
 		nil,
 	)
 	if err == nil || !strings.Contains(err.Error(), "unexpected status 307") {

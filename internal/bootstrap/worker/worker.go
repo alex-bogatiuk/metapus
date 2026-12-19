@@ -42,6 +42,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/security_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/urlsafe"
 	ws "github.com/alex-bogatiuk/metapus/internal/infrastructure/websocket"
 	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
 	platformtelemetry "github.com/alex-bogatiuk/metapus/internal/platform/telemetry"
@@ -62,6 +63,11 @@ func Main(build Build, app configuration.Configuration, opts ...launch.Option) {
 		os.Exit(1)
 	}
 	if err := validateProductionEnvironment(os.Getenv); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	internalHosts, err := parseInternalHosts(os.Getenv("AUTOMATION_INTERNAL_HOSTS"))
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -135,6 +141,7 @@ func Main(build Build, app configuration.Configuration, opts ...launch.Option) {
 	// Browsers are connected to the API servers: the worker's in-app
 	// notifications reach them through the meta-database.
 	worker := NewMultiTenantWorker(manager, log, factories, part, ws.NewNotifyBroadcaster(metaPool))
+	worker.internalHosts = internalHosts
 	if worker.Jobs, err = ParseJobs(getEnv("WORKER_JOBS", string(JobsAll))); err != nil {
 		log.Fatalw("invalid WORKER_JOBS", "error", err)
 	}
@@ -204,7 +211,8 @@ func (j Jobs) configuration() bool { return j != JobsPlatform }
 // MultiTenantWorker processes background jobs for all tenants.
 type MultiTenantWorker struct {
 	// Jobs selects what this process runs; empty means JobsAll.
-	Jobs Jobs
+	Jobs          Jobs
+	internalHosts map[string]struct{}
 
 	manager   *tenantdb.Manager
 	factories *v1.FactoryRegistry
@@ -512,7 +520,9 @@ func (w *MultiTenantWorker) buildAutomationEngine(policies *security.PolicyEngin
 	historyRepo := postgres.NewAutomationHistoryRepo()
 
 	adapterMap := map[string]automation.Adapter{
-		"webhook":                             automationdelivery.NewWebhookAdapter(),
+		"webhook":                             automationdelivery.NewWebhookAdapter(w.internalHosts),
+		"slack":                               automationdelivery.NewSlackAdapter(),
+		"rocketchat":                          automationdelivery.NewRocketChatAdapter(w.internalHosts),
 		"telegram":                            automationdelivery.NewTelegramAdapter(),
 		"email":                               automationdelivery.NewEmailAdapter(),
 		adapters.InternalNotificationProvider: adapters.NewInternalNotificationAdapter(postgres.NewNotificationRepo(), w.broadcaster),
@@ -734,4 +744,12 @@ func mustEnv(key string) string {
 		os.Exit(1)
 	}
 	return value
+}
+
+func parseInternalHosts(raw string) (map[string]struct{}, error) {
+	hosts, err := urlsafe.ParseInternalHosts(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid AUTOMATION_INTERNAL_HOSTS: %w", err)
+	}
+	return hosts, nil
 }

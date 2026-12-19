@@ -22,8 +22,8 @@ import (
 func TestPlatformServiceRoutesHaveWireContracts(t *testing.T) {
 	router := gin.New()
 	system := router.Group("/system")
-	handlers.NewAutomationAccountHandler(nil, nil, nil).RegisterRoutes(system)
-	handlers.NewAutomationChannelHandler(nil, nil).RegisterRoutes(system)
+	handlers.NewAutomationAccountHandler(nil, nil, nil, nil).RegisterRoutes(system)
+	handlers.NewAutomationChannelHandler(nil, nil, nil).RegisterRoutes(system)
 	handlers.NewAutomationRuleHandler(nil, nil).RegisterRoutes(system)
 	handlers.NewAutomationHistoryHandler(nil, nil).RegisterRoutes(system)
 	handlers.NewAutomationMetaHandler(nil, nil).RegisterRoutes(system)

@@ -10,6 +10,8 @@ import { api } from "@/lib/api"
 import type { AutomationAccount, AutomationChannel, CreateChannelRequest, UpdateChannelRequest } from "@/types/automation"
 import { ACCOUNT_TYPE_META, getChannelDestinationFields } from "@/lib/automation-helpers"
 
+import { ConfigFields, cleanConfigFields, requiredFieldErrors, updateConfigField } from "./config-fields"
+
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
@@ -42,13 +44,14 @@ export function ChannelsTab({ channels, accounts, onRefresh }: ChannelsTabProps)
   const [chName, setChName] = useState("")
   const [chAccountId, setChAccountId] = useState("")
   const [chIsActive, setChIsActive] = useState(true)
-  const [chDestination, setChDestination] = useState<Record<string, string>>({})
+  const [chDestination, setChDestination] = useState<JsonObject>({})
+  const [errors, setErrors] = useState<Record<string, string>>({})
   const [chSaving, setChSaving] = useState(false)
 
   const selectedChAccountType = useMemo(() => {
     if (!chAccountId) return null
     const acc = accounts.find(a => a.id === chAccountId)
-    return acc ? (acc.accountType as "telegram" | "email" | "webhook") : null
+    return acc ? acc.accountType : null
   }, [chAccountId, accounts])
 
   const chDestFields = useMemo(() => {
@@ -63,6 +66,7 @@ export function ChannelsTab({ channels, accounts, onRefresh }: ChannelsTabProps)
     setChAccountId(accounts.length > 0 ? accounts[0].id : "")
     setChIsActive(true)
     setChDestination({})
+    setErrors({})
   }
 
   const openChEditDialog = (ch: AutomationChannel) => {
@@ -71,11 +75,8 @@ export function ChannelsTab({ channels, accounts, onRefresh }: ChannelsTabProps)
     setChName(ch.name)
     setChAccountId(ch.accountId)
     setChIsActive(ch.isActive)
-    const dest: Record<string, string> = {}
-    for (const [k, v] of Object.entries(ch.destination || {})) {
-      dest[k] = String(v)
-    }
-    setChDestination(dest)
+    setChDestination({ ...ch.destination })
+    setErrors({})
   }
 
   const closeChDialog = () => {
@@ -84,10 +85,19 @@ export function ChannelsTab({ channels, accounts, onRefresh }: ChannelsTabProps)
   }
 
   const handleSaveChannel = async () => {
-    if (!chName || !chAccountId) return
+    if (!chAccountId) return
+    const validation: Record<string, string> = {}
+    if (!chName.trim()) validation.name = "Заполните обязательное поле"
+    Object.assign(validation, requiredFieldErrors(chDestFields, chDestination))
+    setErrors(validation)
+    const firstError = Object.keys(validation)[0]
+    if (firstError) {
+      document.getElementById(`channel-${firstError}`)?.focus()
+      return
+    }
     setChSaving(true)
     try {
-      const dest: JsonObject = { ...chDestination }
+      const dest = cleanConfigFields(chDestFields, chDestination)
       if (chDialogMode === "create") {
         const payload: CreateChannelRequest = {
           name: chName,
@@ -190,7 +200,7 @@ export function ChannelsTab({ channels, accounts, onRefresh }: ChannelsTabProps)
                     <div className="flex items-center gap-0.5">
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openChEditDialog(ch)}>
+                          <Button variant="ghost" size="icon" aria-label={`Изменить ${ch.name}`} className="h-7 w-7" onClick={() => openChEditDialog(ch)}>
                             <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
                           </Button>
                         </TooltipTrigger>
@@ -231,23 +241,36 @@ export function ChannelsTab({ channels, accounts, onRefresh }: ChannelsTabProps)
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-2">
-              <Label>Наименование</Label>
+              <Label htmlFor="channel-name">Наименование</Label>
               <Input
+                id="channel-name"
+                aria-required
+                aria-invalid={!!errors.name}
+                aria-describedby={errors.name ? "channel-name-error" : undefined}
                 placeholder="Например: Алерты казначейства"
                 value={chName}
-                onChange={(e) => setChName(e.target.value)}
+                onChange={(e) => { setChName(e.target.value); setErrors(prev => ({ ...prev, name: "" })) }}
               />
+              {errors.name && <p id="channel-name-error" className="text-xs text-destructive">{errors.name}</p>}
             </div>
             <div className="space-y-2">
-              <Label>Аккаунт</Label>
+              <Label htmlFor="channel-account">Аккаунт</Label>
               <Select
                 value={chAccountId}
                 onValueChange={(v) => {
                   setChAccountId(v)
-                  setChDestination({})
+                  const nextType = accounts.find(account => account.id === v)?.accountType
+                  if (nextType !== selectedChAccountType) {
+                    setChDestination(prev => {
+                      const next = { ...prev }
+                      for (const field of chDestFields) delete next[field.key]
+                      return next
+                    })
+                  }
+                  setErrors({})
                 }}
               >
-                <SelectTrigger>
+                <SelectTrigger id="channel-account">
                   <SelectValue placeholder="Выберите аккаунт" />
                 </SelectTrigger>
                 <SelectContent>
@@ -267,40 +290,10 @@ export function ChannelsTab({ channels, accounts, onRefresh }: ChannelsTabProps)
               </Select>
             </div>
 
-            {/* Dynamic destination fields */}
-            {chDestFields.length > 0 && (
-              <div className="space-y-3 rounded-md border p-3">
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Параметры доставки</p>
-                {chDestFields.map((field) => (
-                  <div key={field.key} className="space-y-1.5">
-                    <Label className="text-sm">
-                      {field.label}
-                      {field.required && <span className="text-destructive ml-0.5">*</span>}
-                    </Label>
-                    {field.type === "select" && field.options ? (
-                      <Select
-                        value={chDestination[field.key] ?? ""}
-                        onValueChange={(v) => setChDestination(prev => ({ ...prev, [field.key]: v }))}
-                      >
-                        <SelectTrigger><SelectValue placeholder={field.placeholder} /></SelectTrigger>
-                        <SelectContent>
-                          {field.options.map((opt) => (
-                            <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    ) : (
-                      <Input
-                        placeholder={field.placeholder}
-                        value={chDestination[field.key] ?? ""}
-                        onChange={(e) => setChDestination(prev => ({ ...prev, [field.key]: e.target.value }))}
-                        type={field.type === "password" ? "password" : "text"}
-                      />
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+            <ConfigFields prefix="channel" fields={chDestFields} values={chDestination} errors={errors} onChange={(key, value) => {
+              setChDestination(prev => updateConfigField(prev, key, value))
+              setErrors(prev => ({ ...prev, [key]: "" }))
+            }} />
 
             <div className="flex items-center gap-2">
               <input
@@ -315,7 +308,7 @@ export function ChannelsTab({ channels, accounts, onRefresh }: ChannelsTabProps)
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={closeChDialog}>Отменить</Button>
-            <Button onClick={handleSaveChannel} disabled={chSaving || !chName || !chAccountId}>
+            <Button onClick={handleSaveChannel} disabled={chSaving || !chAccountId}>
               {chSaving ? "Сохранение…" : chDialogMode === "create" ? "Создать" : "Сохранить"}
             </Button>
           </DialogFooter>
