@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Удерживает кэш сборки Go в пределах лимита.
+
+  gocache-trim [каталог]     по умолчанию — go env GOCACHE
+
+Go сам удаляет только записи, которыми не пользовались пять дней, а размер не
+ограничивает: проверки среза с -race и своим набором -coverpkg добавляли до
+48 ГБ в день. Здесь удаляются давно не использованные записи, пока кэш не
+станет меньше METAPUS_GOCACHE_LIMIT_GB (20). Нужные следующей сборке остаются.
+
+Удалять записи по одной безопасно: так же делает cmd/go (cache.Trim), а
+недостающую он собирает заново. Время использования — mtime, Go обновляет его
+не чаще раза в час, поэтому записи моложе двух часов не трогаются: они могут
+быть нужны идущей сборке. Из-за них кэш может временно превышать лимит.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+KEEP_SECONDS = 2 * 3600
+GB = 1e9
+
+
+def entry_size(path, info):
+    """Место на диске; запись исполняемого файла — каталог."""
+    if not os.path.isdir(path):
+        return info.st_blocks * 512
+    total = 0
+    for directory, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(directory, name)).st_blocks * 512
+            except FileNotFoundError:
+                pass
+    return total
+
+
+def main():
+    limit = float(os.environ.get("METAPUS_GOCACHE_LIMIT_GB", "20")) * GB
+    if len(sys.argv) > 1:
+        root = sys.argv[1]
+    else:
+        root = subprocess.check_output(["go", "env", "GOCACHE"], text=True).strip()
+    # trim.txt ведёт сам Go: без него это не кэш сборки, и удалять нечего.
+    if not os.path.isfile(os.path.join(root, "trim.txt")):
+        print(f"кэш Go: {root or 'не найден'} — не кэш сборки, пропущено")
+        return
+
+    entries, total = [], 0
+    for sub in os.listdir(root):
+        if not re.fullmatch(r"[0-9a-f]{2}", sub):
+            continue
+        for name in os.listdir(os.path.join(root, sub)):
+            if not re.fullmatch(r"[0-9a-f]{64}-[ad]", name):
+                continue
+            path = os.path.join(root, sub, name)
+            try:
+                info = os.lstat(path)
+                size = entry_size(path, info)
+            except FileNotFoundError:
+                continue
+            total += size
+            entries.append((info.st_mtime, size, path))
+
+    before, cutoff = total, time.time() - KEEP_SECONDS
+    for mtime, size, path in sorted(entries):
+        if total <= limit or mtime >= cutoff:
+            break
+        try:
+            shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+        except FileNotFoundError:
+            pass  # его уже удалил сам Go
+        total -= size
+
+    text = f"кэш Go: {total / GB:.1f} ГБ, лимит {limit / GB:.0f}"
+    if total < before:
+        text += f", удалено {(before - total) / GB:.1f} ГБ"
+    if total > limit:
+        text += "; остальное использовалось за последние два часа"
+    print(text)
+
+
+if __name__ == "__main__":
+    main()

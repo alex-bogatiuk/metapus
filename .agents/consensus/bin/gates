@@ -195,6 +195,10 @@ if [[ -n $go_pkgs ]]; then
   echo "info  coverage: $(head -1 "$cov")"
 fi
 
+# Кэш сборки Go растёт от каждого раунда, а сам Go его размер не ограничивает.
+# Уборка на итог проверок не влияет.
+echo "info  $(python3 "$here/gocache-trim" 2>&1 | tail -1)"
+
 echo "log: $log"
 if (( fail )); then exit 1; fi
 if (( envfail )); then exit "$consensus_tempfail"; fi
