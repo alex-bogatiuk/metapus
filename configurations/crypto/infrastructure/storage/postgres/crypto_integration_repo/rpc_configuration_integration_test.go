@@ -39,7 +39,7 @@ func rpcManagementFixture(t *testing.T) (context.Context, *pgxpool.Pool, id.ID, 
 	for index, provider := range []string{"first", "second", "reserve"} {
 		e := rpcconfig.NewRPCEndpoint("RPC-"+provider, provider)
 		e.NetworkID, e.ProviderID, e.TrustGroup, e.URL, e.Priority = network, provider, provider, "https://"+provider+".example.test/", (index+1)*10
-		e.SetAttribute("operatorNote", "preserve-on-reorder")
+		e.Attributes["operatorNote"] = "preserve-on-reorder"
 		require.NoError(t, repo.Create(ctx, e))
 		endpoints = append(endpoints, e)
 	}

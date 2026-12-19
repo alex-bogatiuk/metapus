@@ -1,14 +1,39 @@
 package crypto
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
+
+func TestNetworkPolicyIsNotAJSONModel(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		give any
+	}{
+		{name: "network policy", give: NetworkPolicy{RetryDelay: time.Second}},
+		{name: "external resource policy", give: ExternalResourcePolicy{ProviderOpenDuration: time.Minute}},
+		{name: "provider capabilities", give: ExternalResourceCapabilities{DefaultDuration: time.Hour}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for field := range reflect.TypeOf(tt.give).Fields() {
+				_, tagged := field.Tag.Lookup("json")
+				require.False(t, tagged, "%s declares a JSON tag", field.Name)
+			}
+			_, err := json.Marshal(tt.give)
+			require.ErrorContains(t, err, "no default representation")
+		})
+	}
+}
 
 func TestNetworkPolicyEnabledIsFailClosed(t *testing.T) {
 	networkID := id.New()

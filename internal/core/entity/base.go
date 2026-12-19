@@ -97,22 +97,6 @@ func (b *BaseEntity) IsDeletionMarked() bool {
 	return b.DeletionMark
 }
 
-// SetAttribute is a convenience method for setting custom fields.
-func (b *BaseEntity) SetAttribute(key string, value any) {
-	if b.Attributes == nil {
-		b.Attributes = make(Attributes)
-	}
-	b.Attributes[key] = value
-}
-
-// GetAttribute is a convenience method for getting custom fields.
-func (b *BaseEntity) GetAttribute(key string) any {
-	if b.Attributes == nil {
-		return nil
-	}
-	return b.Attributes[key]
-}
-
 ///////////////
 // Documents //
 ///////////////

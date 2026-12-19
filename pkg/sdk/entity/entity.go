@@ -64,11 +64,10 @@ type (
 	// ActionAvailability is an advisory, actor-specific read projection. A command
 	// must authorize again; this value is never accepted in a mutation DTO.
 	ActionAvailability = core.ActionAvailability
-	// Attributes represents JSONB custom fields with type-safe accessors.
+	// Attributes is a map of JSONB custom fields.
 	// Implements sql.Scanner and driver.Valuer for PostgreSQL JSONB mapping.
 	//
-	// CRITICAL: Uses json.Number to preserve numeric precision.
-	// Default Go JSON decoder converts numbers to float64, losing precision for decimals.
+	// Scan decodes numbers as json.Number to preserve precision.
 	Attributes = core.Attributes
 )
 

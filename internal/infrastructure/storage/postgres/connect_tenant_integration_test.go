@@ -55,10 +55,10 @@ func TestConnectTenantBindsTheTenantDatabase(t *testing.T) {
 	require.NoError(t, err)
 
 	type payload struct {
-		Wait  time.Duration `json:"wait"`
-		Items []string      `json:"items"`
+		WaitSeconds int64    `json:"waitSeconds"`
+		Items       []string `json:"items"`
 	}
-	value := payload{Wait: 2 * time.Second}
+	value := payload{WaitSeconds: 2}
 	require.NoError(t, txm.RunInTransaction(ctx, func(txCtx context.Context) error {
 		_, err := txm.GetQuerier(txCtx).Exec(txCtx, "INSERT INTO connection_test VALUES (1, $1)", value)
 		return err
@@ -66,8 +66,16 @@ func TestConnectTenantBindsTheTenantDatabase(t *testing.T) {
 	var decoded payload
 	var raw string
 	require.NoError(t, q.QueryRow(ctx, "SELECT payload, payload::text FROM connection_test WHERE id=1").Scan(&decoded, &raw))
-	require.JSONEq(t, `{"wait":2000000000,"items":[]}`, raw)
-	require.Equal(t, payload{Wait: value.Wait, Items: []string{}}, decoded)
+	require.JSONEq(t, `{"waitSeconds":2,"items":[]}`, raw)
+	require.Equal(t, payload{WaitSeconds: value.WaitSeconds, Items: []string{}}, decoded)
+
+	durationPayload := struct {
+		Wait time.Duration `json:"waitSeconds"`
+	}{Wait: 2 * time.Second}
+	_, err = q.Exec(ctx, "INSERT INTO connection_test VALUES (2, $1)", durationPayload)
+	require.ErrorContains(t, err, "no default representation")
+	err = q.QueryRow(ctx, "SELECT payload FROM connection_test WHERE id=1").Scan(&durationPayload)
+	require.ErrorContains(t, err, "no default representation")
 
 	abort := errors.New("abort the transaction")
 	require.ErrorIs(t, txm.RunInTransaction(ctx, func(txCtx context.Context) error {

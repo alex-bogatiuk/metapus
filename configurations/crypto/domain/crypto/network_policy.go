@@ -40,10 +40,10 @@ type FeeFundingPolicy struct {
 }
 
 type ExternalResourcePolicy struct {
-	Strategy                 ResourceStrategyPolicy `json:"strategy"`
-	ProviderAccountIDs       []id.ID                `json:"providerAccountIds"`
-	ProviderFailureThreshold int                    `json:"providerFailureThreshold"`
-	ProviderOpenDuration     time.Duration          `json:"providerOpenDuration"`
+	Strategy                 ResourceStrategyPolicy
+	ProviderAccountIDs       []id.ID
+	ProviderFailureThreshold int
+	ProviderOpenDuration     time.Duration
 }
 
 func (p *ExternalResourcePolicy) Validate() error {
@@ -67,21 +67,21 @@ func (p *ExternalResourcePolicy) Validate() error {
 }
 
 type NetworkPolicy struct {
-	NetworkID             id.ID                   `json:"networkId"`
-	Enabled               bool                    `json:"enabled"`
-	PerTransactionMaxFee  types.RawAmount         `json:"perTransactionMaxFeeMinor"`
-	DailyNetworkFeeBudget types.RawAmount         `json:"dailyNetworkFeeBudgetMinor"`
-	FeeFunding            FeeFundingPolicy        `json:"feeFunding"`
-	ExternalResources     *ExternalResourcePolicy `json:"externalResources,omitempty"`
-	RetryDelay            time.Duration           `json:"retryDelay"`
-	RPCFailureThreshold   int                     `json:"rpcFailureThreshold"`
-	RPCOpenDuration       time.Duration           `json:"rpcOpenDuration"`
-	Version               int                     `json:"version"`
-	UpdatedBy             string                  `json:"updatedBy"`
-	CreatedAt             time.Time               `json:"createdAt"`
-	UpdatedAt             time.Time               `json:"updatedAt"`
-	OperationalHold       bool                    `json:"operationalHold"`
-	OperationalHoldReason string                  `json:"operationalHoldReason,omitempty"`
+	NetworkID             id.ID
+	Enabled               bool
+	PerTransactionMaxFee  types.RawAmount
+	DailyNetworkFeeBudget types.RawAmount
+	FeeFunding            FeeFundingPolicy
+	ExternalResources     *ExternalResourcePolicy
+	RetryDelay            time.Duration
+	RPCFailureThreshold   int
+	RPCOpenDuration       time.Duration
+	Version               int
+	UpdatedBy             string
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	OperationalHold       bool
+	OperationalHoldReason string
 }
 
 func (p NetworkPolicy) Validate() error {

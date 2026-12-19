@@ -85,7 +85,6 @@ const (
 // EntityActionUI contains explicit generic UI placements. Omitted/false values
 // mean the action is discoverable in metadata but not rendered automatically.
 type EntityActionUI struct {
-	ListRow     bool `json:"listRow,omitzero"`
 	FormToolbar bool `json:"formToolbar,omitzero"`
 	ToolbarMenu bool `json:"toolbarMenu,omitzero"`
 }

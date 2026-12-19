@@ -1481,7 +1481,6 @@ export const MetadataEntityActionInputSchema: z.ZodType<Wire.MetadataEntityActio
 }))
 
 export const MetadataEntityActionUISchema: z.ZodType<Wire.MetadataEntityActionUI> = z.lazy(() => z.object({
-  "listRow": z.boolean().optional(),
   "formToolbar": z.boolean().optional(),
   "toolbarMenu": z.boolean().optional(),
 }))

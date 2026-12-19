@@ -14,8 +14,8 @@ func TestRegisterJSONCodecsUsesProductV2Semantics(t *testing.T) {
 	t.Parallel()
 
 	type payload struct {
-		Items []string      `json:"items"`
-		Wait  time.Duration `json:"wait"`
+		Items       []string `json:"items"`
+		WaitSeconds int64    `json:"waitSeconds"`
 	}
 
 	typeMap := pgtype.NewMap()
@@ -23,19 +23,27 @@ func TestRegisterJSONCodecsUsesProductV2Semantics(t *testing.T) {
 	jsonbType, ok := typeMap.TypeForOID(pgtype.JSONBOID)
 	require.True(t, ok)
 
-	value := payload{Wait: 2 * time.Second}
+	value := payload{WaitSeconds: 2}
 	encodePlan := jsonbType.Codec.PlanEncode(typeMap, pgtype.JSONBOID, pgtype.TextFormatCode, value)
 	require.NotNil(t, encodePlan)
 	encoded, err := encodePlan.Encode(value, nil)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"items":[],"wait":2000000000}`, string(encoded))
+	require.JSONEq(t, `{"items":[],"waitSeconds":2}`, string(encoded))
 
 	var decoded payload
 	scanPlan := jsonbType.Codec.PlanScan(typeMap, pgtype.JSONBOID, pgtype.TextFormatCode, &decoded)
 	require.NotNil(t, scanPlan)
 	require.NoError(t, scanPlan.Scan(encoded, &decoded))
 	require.Empty(t, decoded.Items)
-	require.Equal(t, 2*time.Second, decoded.Wait)
+	require.Equal(t, value.WaitSeconds, decoded.WaitSeconds)
+
+	durationPayload := struct {
+		Wait time.Duration `json:"waitSeconds"`
+	}{Wait: 2 * time.Second}
+	_, err = typeMap.Encode(pgtype.JSONBOID, pgtype.TextFormatCode, durationPayload, nil)
+	require.ErrorContains(t, err, "no default representation")
+	err = typeMap.Scan(pgtype.JSONBOID, pgtype.TextFormatCode, encoded, &durationPayload)
+	require.ErrorContains(t, err, "no default representation")
 
 	raw := corejson.RawMessage(`{"n":9007199254740993}`)
 	rawPlan := jsonbType.Codec.PlanEncode(typeMap, pgtype.JSONBOID, pgtype.TextFormatCode, raw)

@@ -97,14 +97,16 @@ reg.Receipt(out, Movement{
 
 ## 2. Транзакционная граница
 
-1. `CanPost` и before-post hooks выполняются перед локальным `RunInTransaction`; вызывающий service уже может держать внешнюю транзакцию. В before hooks нельзя помещать внешние side effects, которые невозможно откатить.
+1. Сервис проверяет CEL-правило `post`, затем движок вызывает `Postable.CanPost` перед своим `RunInTransaction`. `CanPost` проверяет состояние документа и вызывает `Validate`. Эти проверки работают без обращения к БД. Вызывающий сервис уже может держать внешнюю транзакцию.
 2. Engine получает `tx.Manager` из context, открывает/переиспользует транзакцию и берёт document advisory lock. Затем он загружает сохранённый документ через `load` вызывающего: признак перепроведения и прошлая posted version берутся из базы, а не из переданной модели.
 3. `PostingResourceLocker` recorders выполняется до evidence validators и reversal. CryptoBalanceRecorder через storage port блокирует объединение исходных и новых wallets; PostgreSQL adapter берёт все owner/network AML scopes по merchant/network/token, затем catalog wallets по ID. Source generators вызываются для планирования ресурсов без записи и должны быть чистыми. Декларативный visitor собирает движения с датой документа, контролёр по этому набору блокирует комбинации остатков. После этого `ValidateInTransaction` проверяет durable evidence.
 4. При repost вызываются `ReverseMovements` всех recorders. Остальные visitors дополняют собранный декларативный набор.
 5. Перед записью движок сверяет окончательный набор: движения регистров, собранные планирующим visitor, не должны измениться после планирования контроля. У каждого движения должны совпадать `recorder_id`, `recorder_type` и новая posted version, у записи регистра сведений — `recorder_id` и `recorder_type`. Подготовки движений между сбором и записью нет.
 6. `PostingValidator.ValidateBeforePost` проверяет balance constraints. Crypto register repositories сортируют ключи и берут resource locks; crypto balance — wallet/token, merchant balance — merchant/token.
 7. Recorders сохраняют движения; `MarkPosted` увеличивает posted version, callback repository сохраняет документ. Ошибка откатывает всю операцию.
-8. After-post hooks регистрируются через `tx.OnCommit`, выполняются после внешнего коммита и логируют ошибки. Обязательный аудит/outbox должен сохраняться до коммита; after-post hook не обеспечивает его атомарность с ledger.
+8. Надёжная реакция на проведение использует событие `posted` в outbox. `AutoDocument` и собственные регистрации с `WithOutboxEvents` записывают его в транзакции проведения. Для локального коллбэка сервис, команда или `RegisterRecorder` регистрируют `tx.OnCommit` из активной транзакции. Коллбэк выполняется после внешнего commit.
+
+Конфигурации и надстройки подключают проверки с чтением БД через `Engine.ValidateInTransaction` в модулях `Server.PostingModules`.
 
 Default PostgreSQL TxManager использует **read committed**; repeatable read/serializable задаются явно соответствующим scenario. Вложенный вызов не может незаметно ослабить обязательную изоляцию. RPC, Vault signing, broadcast и доставка выполняются вне короткой DB-транзакции.
 

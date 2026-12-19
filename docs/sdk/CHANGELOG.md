@@ -4,7 +4,7 @@
 
 ## 10.0.0 — 2026-12-18
 
-Удалены остатки механизмов, у которых нет рабочих потребителей (P0 и P2 сводного аудита ядра).
+Удалены остатки механизмов, у которых нет рабочих потребителей (P0, P2 и продуктовые решения сводного аудита ядра).
 
 - `domain.WithOutboxEvents(entityName, publisher)` больше не принимает резолвер валюты. Его не реализовывал ни один сервис, поэтому `domain.CurrencyMetadataResolver` и `domain.CurrencyInfo` удалены. Вместе с ними из событий outbox и CEL-окружения правил автоматизации ушли `currency` и `humanAmounts`. Шаблон суммы получает масштаб явно: `{{ money .doc.totalAmount 2 }}` ([движок автоматизаций](../systems/automation-engine.md#5-точные-суммы-в-условиях-и-шаблонах)).
 - `numerator.Generator` и `numerator.MockGenerator` потеряли `SetNextNumber` и `SetNextNumberFunc`.
@@ -17,6 +17,10 @@
 - `printing.PrintTableRow.Money`, `printing.PrintTotalLine.Money` и тип `PrintMoney` удалены: это остаток XLSX-печати, удалённой раньше.
 - `json.Encoder.SetIndent` удалён. `SetEscapeHTML` остаётся: его требует кодек Gin.
 - `security.DataScope.SetDimension` удалён вместе с `security_profile.DimensionResolver`, который его вызывал: ни одного резолвера не было. Ограничения строк задаёт только профиль, `readaccess.BuildSecurityContext` и `NewPrincipalLoader` больше не принимают резолверы.
+- `metadata.EntityActionUI.ListRow` удалён. Общий интерфейс размещает действия через `FormToolbar` и `ToolbarMenu`.
+- `posting.Engine.OnBeforePost` и `OnAfterPost` удалены. Проверки используют `Postable.CanPost`, CEL-правило `post` или `Engine.ValidateInTransaction` через `Server.PostingModules`. Надёжная реакция на проведение использует событие `posted` в outbox, локальные коллбэки регистрируются через `tx.OnCommit` из активной транзакции сервиса, команды или `RegisterRecorder`.
+- Удалены все методы `entity.Attributes`, кроме `Scan` и `Value`, а также `GetAttribute` и `SetAttribute`, которые `entity.Catalog` и `entity.Document` получали от `BaseEntity`. Доступ к JSONB-реквизитам идёт напрямую через карту, типизированные реквизиты объявляются через `registry.Extend`, `ExtendPart` и `AddPart`.
+- Фасад `json` и JSONB-кодеки `postgres` возвращают ошибку при сериализации и чтении `time.Duration`. В JSON-структуре такое поле исключается тегом `json:"-"`. Длительность передаётся числом с единицей в имени поля, например `retryDelaySeconds`.
 - «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 10.0.0.
 
 ## 9.0.0 — 2026-12-18

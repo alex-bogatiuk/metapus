@@ -71,6 +71,15 @@ func (pairDoc) EntityDefinition() entity.Definition {
 
 func (*pairDoc) GetDocumentType() string { return "PairDoc" }
 
+type pairPostPreparationKey struct{}
+
+func (d *pairDoc) CanPost(ctx context.Context) error {
+	if prepare, ok := ctx.Value(pairPostPreparationKey{}).(func(*pairDoc)); ok {
+		prepare(d)
+	}
+	return d.Document.CanPost(ctx)
+}
+
 type pairEntry struct {
 	entity.MovementBase
 	Target entity.TypedRef `db:"target" json:"target" register:"dimension" meta:"refs:pair_cat|pair_doc"`
@@ -113,6 +122,16 @@ type pairFixture struct {
 	router   *gin.Engine
 	meta     *metadata.Registry
 	target   entity.TypedRef
+}
+
+// postContext prepares the working document without changing the later recorder read.
+func (f *pairFixture) postContext(docID id.ID, prepare func(*pairDoc)) context.Context {
+	return context.WithValue(f.ctx, pairPostPreparationKey{}, func(doc *pairDoc) {
+		if doc.ID == docID {
+			doc.register = f.reg
+			prepare(doc)
+		}
+	})
 }
 
 func newPairFixture(t *testing.T, configure ...func(*FactoryRegistry)) *pairFixture {
@@ -658,14 +677,11 @@ func TestTypedRefRecorderRuleStored(t *testing.T) {
 		b := entity.NewTypedRef("PairCat", id.New())
 		_, err := f.db.Pool.Exec(f.ctx, "INSERT INTO cat_pair(id,name,code) VALUES($1,'B','B')", b.ID)
 		require.NoError(t, err)
-		f.engine.OnBeforePost(func(_ context.Context, doc posting.Postable) error {
-			m := doc.(*pairDoc)
-			m.register = f.reg
-			m.Lines[0].Target = b
-			m.move = b
-			return nil
+		ctx := f.postContext(d.ID, func(doc *pairDoc) {
+			doc.Lines[0].Target = b
+			doc.move = b
 		})
-		require.ErrorContains(t, f.svc.Post(f.ctx, d.ID), "pair_register.target")
+		require.ErrorContains(t, f.svc.Post(ctx, d.ID), "pair_register.target")
 		stored, err := f.svc.GetByID(f.ctx, d.ID)
 		require.NoError(t, err)
 		require.False(t, stored.Posted)
@@ -810,21 +826,26 @@ func TestTypedRefInvalidMovementHTTP(t *testing.T) {
 	d := &pairDoc{Document: entity.NewDocument()}
 	d.Number = "Invalid"
 	require.NoError(t, f.svc.Create(f.ctx, d))
-	var ref entity.TypedRef
-	f.engine.OnBeforePost(func(_ context.Context, doc posting.Postable) error {
-		m := doc.(*pairDoc)
-		m.register = f.reg
-		m.invalid = true
-		m.move = ref
-		return nil
-	})
-	for _, ref = range []entity.TypedRef{{}, entity.NewTypedRef("Forbidden", id.New())} {
-		req := httptest.NewRequestWithContext(f.ctx, "POST", "/docs/"+d.ID.String()+"/post", nil)
-		req.Header.Set("Idempotency-Key", id.New().String())
-		w := httptest.NewRecorder()
-		f.router.ServeHTTP(w, req)
-		require.Equal(t, 400, w.Code, w.Body.String())
-		require.Contains(t, w.Body.String(), "pair_register.target")
+	tests := []struct {
+		name string
+		give entity.TypedRef
+	}{
+		{name: "empty target"},
+		{name: "forbidden target", give: entity.NewTypedRef("Forbidden", id.New())},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := f.postContext(d.ID, func(doc *pairDoc) {
+				doc.invalid = true
+				doc.move = tt.give
+			})
+			req := httptest.NewRequestWithContext(ctx, "POST", "/docs/"+d.ID.String()+"/post", nil)
+			req.Header.Set("Idempotency-Key", id.New().String())
+			w := httptest.NewRecorder()
+			f.router.ServeHTTP(w, req)
+			require.Equal(t, 400, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), "pair_register.target")
+		})
 	}
 }
 

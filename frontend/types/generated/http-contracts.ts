@@ -1477,7 +1477,6 @@ export type MetadataEntityActionInput = {
 }
 
 export type MetadataEntityActionUI = {
-  "listRow"?: boolean
   "formToolbar"?: boolean
   "toolbarMenu"?: boolean
 }

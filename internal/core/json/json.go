@@ -9,10 +9,9 @@
 //   - nil slices/maps encode as [] / {}
 //   - no HTML/JS escaping (this is a JSON API, not HTML)
 //
-// The only global compatibility exception is time.Duration, which remains a
-// JSON number of nanoseconds for the existing API contract. Byte-level legacy
-// protocols use the explicitly named helpers in compat_v1.go; new protocols
-// must define and version their own canonical representation.
+// Marshaling or unmarshaling time.Duration returns an error. Durations cross
+// the JSON boundary as numeric fields with an explicit unit in the field name.
+// Byte-level protocols that require v1 semantics use the helpers in compat_v1.go.
 package json
 
 import (
@@ -44,9 +43,7 @@ type (
 	SyntacticError  = jsontext.SyntacticError
 )
 
-var defaultOpts = jsonv2.JoinOptions(
-	jsonv1.FormatDurationAsNano(true),
-)
+var defaultOpts = jsonv2.JoinOptions()
 
 var deterministicOpts = jsonv2.JoinOptions(
 	defaultOpts,

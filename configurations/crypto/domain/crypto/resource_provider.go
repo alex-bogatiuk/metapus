@@ -59,16 +59,16 @@ var (
 // ExternalResourceCapabilities is the compile-time contract of one vendor
 // adapter. Runtime credentials and operator policy are separate.
 type ExternalResourceCapabilities struct {
-	Code                         string         `json:"code"`
-	Family                       ChainFamily    `json:"family"`
-	ResourceKinds                []ResourceKind `json:"resourceKinds"`
-	ReusableFixedLease           bool           `json:"reusableFixedLease"`
-	SupportsIdempotentPlace      bool           `json:"supportsIdempotentPlace"`
-	SupportsQueryByClientOrderID bool           `json:"supportsQueryByClientOrderID"`
-	SupportsReclaim              bool           `json:"supportsReclaim"`
-	DefaultPeriod                string         `json:"defaultPeriod"`
-	DefaultDuration              time.Duration  `json:"defaultDuration"`
-	MinQuantity                  int64          `json:"minQuantity"`
+	Code                         string
+	Family                       ChainFamily
+	ResourceKinds                []ResourceKind
+	ReusableFixedLease           bool
+	SupportsIdempotentPlace      bool
+	SupportsQueryByClientOrderID bool
+	SupportsReclaim              bool
+	DefaultPeriod                string
+	DefaultDuration              time.Duration
+	MinQuantity                  int64
 }
 
 func (c ExternalResourceCapabilities) Validate() error {

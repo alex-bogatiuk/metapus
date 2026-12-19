@@ -12,9 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
-	"github.com/alex-bogatiuk/metapus/internal/core/tx"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
@@ -122,23 +120,10 @@ type Engine struct {
 	planningVisitor   RegisterVisitor
 	registryInstalled bool
 
-	// Hooks for extensibility
-	beforePost            []PostHook
-	afterPost             []PostHook
 	transactionValidators []PostHook
 }
 
-// PostHook is called during the posting lifecycle.
-//
-// IMPORTANT: Transaction semantics:
-//   - beforePost hooks run OUTSIDE the posting transaction (before RunInTransaction).
-//     They are suitable for validation and fail-fast checks, but MUST NOT modify
-//     database state — such changes won't be rolled back on posting failure.
-//   - afterPost hooks also run OUTSIDE the transaction, after successful commit.
-//     Use them for side-effects (notifications, cache invalidation, audit logs).
-//
-// For logic that MUST run within the posting transaction, use RegisterRecorder
-// (RecordFromSet/ReverseForDocument are called inside the transaction).
+// PostHook validates a document within the posting transaction.
 type PostHook func(ctx context.Context, doc Postable) error
 
 // NewEngine creates a new posting engine.
@@ -210,24 +195,10 @@ func (e *Engine) AddRecorder(r RegisterRecorder) {
 	e.recorders = append(e.recorders, r)
 }
 
-// OnBeforePost registers a hook to run BEFORE the posting transaction.
-// Suitable for: validation, permission checks, fail-fast logic.
-// NOT suitable for: database writes (won't be in the same transaction).
-func (e *Engine) OnBeforePost(hook PostHook) {
-	e.beforePost = append(e.beforePost, hook)
-}
-
 // ValidateInTransaction runs after the document lock and before any reversal
 // or register write. Validators may read durable evidence, never call RPC.
 func (e *Engine) ValidateInTransaction(hook PostHook) {
 	e.transactionValidators = append(e.transactionValidators, hook)
-}
-
-// OnAfterPost registers a hook to run AFTER successful posting commit.
-// Suitable for: notifications, cache invalidation, audit logging.
-// NOT suitable for: database writes that must be atomic with posting.
-func (e *Engine) OnAfterPost(hook PostHook) {
-	e.afterPost = append(e.afterPost, hook)
 }
 
 // Post records document movements to registers.
@@ -267,13 +238,6 @@ func (e *Engine) PostStored(
 	// Validate document can be posted
 	if err := doc.CanPost(ctx); err != nil {
 		return fmt.Errorf("cannot post: %w", err)
-	}
-
-	// Run before-post hooks
-	for _, hook := range e.beforePost {
-		if err := hook(ctx, doc); err != nil {
-			return fmt.Errorf("before-post hook: %w", err)
-		}
 	}
 
 	// Execute posting in transaction
@@ -406,17 +370,7 @@ func (e *Engine) PostStored(
 				return err
 			}
 		}
-		if len(e.afterPost) == 0 {
-			return nil
-		}
-		snapshot := security.ProjectForRead(doc, nil)
-		return tx.OnCommit(ctx, func(ctx context.Context) {
-			for _, hook := range e.afterPost {
-				if err := hook(ctx, snapshot); err != nil {
-					logger.Error(ctx, "after-post hook failed", "document_id", snapshot.GetID(), "error", err)
-				}
-			}
-		})
+		return nil
 	})
 
 	if err != nil {

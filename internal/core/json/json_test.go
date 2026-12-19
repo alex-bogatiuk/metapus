@@ -58,18 +58,45 @@ func TestMarshalDeterministicSortsMapKeys(t *testing.T) {
 	}
 }
 
-func TestDurationEncodesAsNanoseconds(t *testing.T) {
+func TestDurationHasNoDefaultJSONForm(t *testing.T) {
 	t.Parallel()
-	type payload struct {
-		Wait time.Duration `json:"wait"`
-	}
-	got, err := Marshal(payload{Wait: 2 * time.Second})
-	require.NoError(t, err)
-	require.JSONEq(t, `{"wait":2000000000}`, string(got))
 
-	var decoded payload
-	require.NoError(t, Unmarshal(got, &decoded))
-	require.Equal(t, 2*time.Second, decoded.Wait)
+	t.Run("duration field", func(t *testing.T) {
+		type payload struct {
+			Wait time.Duration `json:"wait"`
+		}
+		_, err := Marshal(payload{Wait: 90 * time.Second})
+		require.ErrorContains(t, err, "no default representation")
+
+		var decoded payload
+		require.ErrorContains(t, Unmarshal([]byte(`{"wait":90}`), &decoded), "no default representation")
+	})
+	t.Run("seconds field", func(t *testing.T) {
+		type payload struct {
+			WaitSeconds int64 `json:"waitSeconds"`
+		}
+		want := payload{WaitSeconds: 90}
+		encoded, err := Marshal(want)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"waitSeconds":90}`, string(encoded))
+
+		var decoded payload
+		require.NoError(t, Unmarshal(encoded, &decoded))
+		require.Equal(t, want, decoded)
+	})
+	t.Run("ignored duration", func(t *testing.T) {
+		type payload struct {
+			Wait time.Duration `json:"-"`
+			Name string        `json:"name"`
+		}
+		encoded, err := Marshal(payload{Wait: 90 * time.Second, Name: "ready"})
+		require.NoError(t, err)
+		require.JSONEq(t, `{"name":"ready"}`, string(encoded))
+
+		var decoded payload
+		require.NoError(t, Unmarshal([]byte(`{"wait":90,"name":"ready"}`), &decoded))
+		require.Equal(t, payload{Name: "ready"}, decoded)
+	})
 }
 
 func TestUnmarshalIsCaseSensitive(t *testing.T) {
