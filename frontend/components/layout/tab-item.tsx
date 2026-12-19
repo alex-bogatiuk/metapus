@@ -131,14 +131,11 @@ export const TabItem = React.memo(function TabItem({
   onCloseRight,
 }: TabItemProps) {
   const [tooltipOpen, setTooltipOpen] = React.useState(false)
-  const hoverTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
+  const [menuOpen, setMenuOpen] = React.useState(false)
   const isClosing = useTabsStore((s) => s.closingTabIds.includes(tab.id))
 
   React.useEffect(() => {
-    if (isClosing) {
-      setTooltipOpen(false)
-      clearTimeout(hoverTimer.current)
-    }
+    if (isClosing) setTooltipOpen(false)
   }, [isClosing])
 
   const {
@@ -188,21 +185,12 @@ export const TabItem = React.memo(function TabItem({
     [isClosing, transform, transition, isDragging],
   )
 
-  const handlePointerEnter = React.useCallback(() => {
-    hoverTimer.current = setTimeout(() => setTooltipOpen(true), 400)
-  }, [])
-
-  const handlePointerLeave = React.useCallback(() => {
-    clearTimeout(hoverTimer.current)
-    setTooltipOpen(false)
-  }, [])
+  const handleTooltipOpen = (open: boolean) => setTooltipOpen(open && !isClosing && !isDragging && !menuOpen)
 
   // Close tooltip when context menu opens (right-click)
   const handleContextMenuOpen = React.useCallback((open: boolean) => {
-    if (open) {
-      clearTimeout(hoverTimer.current)
-      setTooltipOpen(false)
-    }
+    setMenuOpen(open)
+    if (open) setTooltipOpen(false)
   }, [])
 
   // Double click on the open tab and the context menu both copy the tab's full link.
@@ -238,8 +226,10 @@ export const TabItem = React.memo(function TabItem({
   )
 
   return (
-    <TooltipProvider delayDuration={0}>
-      <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
+    // The tooltip hangs over the form's toolbar, so it must not hold the pointer.
+    // The delay is Radix's own: a click on the tab cancels it.
+    <TooltipProvider delayDuration={400} disableHoverableContent>
+      <Tooltip open={tooltipOpen} onOpenChange={handleTooltipOpen}>
         <ContextMenu onOpenChange={handleContextMenuOpen}>
           <ContextMenuTrigger asChild>
             <TooltipTrigger asChild>
@@ -256,8 +246,6 @@ export const TabItem = React.memo(function TabItem({
                 onAuxClick={(e) => {
                   if (e.button === 1) onTabClose(e, tab)
                 }}
-                onPointerEnter={handlePointerEnter}
-                onPointerLeave={handlePointerLeave}
                 className={tabClassName({
                   isActive,
                   isDragging,
