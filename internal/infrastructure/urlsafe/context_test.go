@@ -351,3 +351,51 @@ func TestResolverAnswersFailClosed(t *testing.T) {
 		})
 	}
 }
+
+// The special-purpose ranges are refused for public and internal hosts alike,
+// and the public addresses next to them are not.
+func TestSpecialPurposeRanges(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		blocked []string
+		allowed []string
+	}{
+		{"current network", []string{"0.0.0.0", "0.255.255.255"}, []string{"1.0.0.0"}},
+		{"shared address space", []string{"100.64.0.0", "100.127.255.255"}, []string{"100.63.255.255", "100.128.0.0"}},
+		{"IPv4 protocol assignments", []string{"192.0.0.0", "192.0.0.170", "192.0.0.255"}, []string{"191.255.255.255", "192.0.1.0"}},
+		{"6to4 relay", []string{"192.88.99.0", "192.88.99.255"}, []string{"192.88.98.255", "192.88.100.0"}},
+		{"benchmarking", []string{"198.18.0.0", "198.19.255.255"}, []string{"198.17.255.255", "198.20.0.0"}},
+		{"multicast and reserved", []string{"224.0.0.0", "240.0.0.0", "255.255.255.255"}, []string{"223.255.255.255"}},
+		{"unspecified, loopback and IPv4-compatible", []string{"::", "::1", "::a00:1"}, nil},
+		{"IPv4-translated", []string{"::ffff:0:a00:1", "::ffff:0:a9fe:a9fe", "::ffff:0:101:101"}, nil},
+		{"local-use NAT64", []string{"64:ff9b:1::", "64:ff9b:1:ffff:ffff:ffff:ffff:ffff"}, nil},
+		{"discard-only and dummy", []string{"100::", "100::ffff:ffff:ffff:ffff", "100:0:0:1::1"}, nil},
+		{"IPv6 protocol assignments", []string{"2001::", "2001:2::1", "2001:10::1", "2001:20::1", "2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff"}, []string{"2001:200::", "2001:4860:4860::8888"}},
+		{"IPv6 documentation", []string{"2001:db8::1", "3fff::", "3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff"}, []string{"2001:db9::", "3fff:1000::"}},
+		{"outside global unicast", []string{"1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "4000::", "5f00::1", "fe80::1", "fec0::1", "ff02::1"}, []string{"2000::", "3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff"}},
+		{"cloud metadata", []string{"169.254.169.254", "fd00:ec2::254", "fd20:ce::254"}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, internal := range []bool{false, true} {
+				check := func(host string) error {
+					ip, err := parseIP(host)
+					require.NoError(t, err)
+					return assertAllowedIP(ip, host, "url", internal)
+				}
+				for _, host := range tt.blocked {
+					require.Error(t, check(host), "%s, internal=%t", host, internal)
+				}
+				for _, host := range tt.allowed {
+					require.NoError(t, check(host), "%s, internal=%t", host, internal)
+				}
+			}
+		})
+	}
+	// Private space stays available to the hosts the operator allowed.
+	for _, host := range []string{"10.0.0.1", "172.16.0.1", "192.168.0.1", "fc00::1", "fd00::1"} {
+		ip, err := parseIP(host)
+		require.NoError(t, err)
+		require.Error(t, assertAllowedIP(ip, host, "url", false), host)
+		require.NoError(t, assertAllowedIP(ip, host, "url", true), host)
+	}
+}

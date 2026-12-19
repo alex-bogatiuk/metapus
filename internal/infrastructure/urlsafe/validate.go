@@ -78,27 +78,34 @@ func normalizeHostName(host string) string {
 	return strings.TrimSuffix(strings.ToLower(host), ".")
 }
 
-// _blockedRanges are forbidden even for internal hosts.
+// _blockedRanges are forbidden even for internal hosts. They follow the IANA
+// special-purpose address registries; IPv6 outside 2000::/3 is refused as a whole
+// by assertAllowedIP and needs no entry here.
 var _blockedRanges = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),         // Current network / unspecified
 	netip.MustParsePrefix("127.0.0.0/8"),       // Loopback IPv4
 	netip.MustParsePrefix("169.254.0.0/16"),    // Link-local (APIPA / AWS metadata)
 	netip.MustParsePrefix("100.64.0.0/10"),     // Shared address space (RFC6598)
+	netip.MustParsePrefix("192.0.0.0/24"),      // IETF protocol assignments
 	netip.MustParsePrefix("192.0.2.0/24"),      // Documentation (TEST-NET-1)
+	netip.MustParsePrefix("192.88.99.0/24"),    // Deprecated 6to4 relay anycast
 	netip.MustParsePrefix("198.18.0.0/15"),     // Benchmarking
 	netip.MustParsePrefix("198.51.100.0/24"),   // Documentation (TEST-NET-2)
 	netip.MustParsePrefix("203.0.113.0/24"),    // Documentation (TEST-NET-3)
 	netip.MustParsePrefix("224.0.0.0/4"),       // Multicast
 	netip.MustParsePrefix("240.0.0.0/4"),       // Reserved
-	netip.MustParsePrefix("::/96"),             // IPv4-compatible IPv6, including loopback and unspecified
-	netip.MustParsePrefix("64:ff9b:1::/48"),    // Local-use IPv4/IPv6 translation
-	netip.MustParsePrefix("2001::/32"),         // Teredo
+	netip.MustParsePrefix("2001::/23"),         // IETF protocol assignments: Teredo, benchmarking, ORCHID
 	netip.MustParsePrefix("2001:db8::/32"),     // Documentation IPv6
 	netip.MustParsePrefix("2002::/16"),         // 6to4
+	netip.MustParsePrefix("3fff::/20"),         // Documentation IPv6 (RFC9637)
 	netip.MustParsePrefix("fd00:ec2::254/128"), // AWS IPv6 metadata
-	netip.MustParsePrefix("fe80::/10"),         // Link-local IPv6
-	netip.MustParsePrefix("fec0::/10"),         // Deprecated site-local IPv6
+	netip.MustParsePrefix("fd20:ce::254/128"),  // Google Cloud IPv6 metadata
 }
+
+// _globalUnicastIPv6 is the only IPv6 space IANA allocates to public hosts.
+// Everything else but unique local addresses is loopback, link-local, multicast,
+// an IPv4 translation, discard-only, segment routing or unassigned.
+var _globalUnicastIPv6 = netip.MustParsePrefix("2000::/3")
 
 var _nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
 
@@ -120,7 +127,7 @@ func assertAllowedIP(ip netip.Addr, host, fieldName string, internal bool) error
 	}
 
 	// IsPrivate covers only RFC1918 and ULA after unmapping IPv4-mapped IPv6.
-	if (ip.IsPrivate() && !internal) || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalMulticast() {
+	if (ip.IsPrivate() && !internal) || (ip.Is6() && !ip.IsPrivate() && !_globalUnicastIPv6.Contains(ip)) {
 		return apperror.NewValidation(
 			fmt.Sprintf("%s host %q resolves to a private/reserved IP address", fieldName, host),
 		).WithDetail("field", fieldName)
