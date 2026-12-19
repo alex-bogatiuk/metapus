@@ -136,6 +136,12 @@ services:
     secrets:
       - ps_app_token
 
+  # The built-in test Vault writes its audit file device
+  # (deployments/d-audit/vault-audit.sh) where d-audit-alerter reads it.
+  vault-test:
+    volumes:
+      - ${D_AUDIT_LOG_DIR:-./vault-test/audit}:/vault/audit
+
   # Reads the Vault audit file device (deployments/d-audit/vault-audit.sh)
   # and the policy server's journal, whose modification time is its
   # heartbeat.
