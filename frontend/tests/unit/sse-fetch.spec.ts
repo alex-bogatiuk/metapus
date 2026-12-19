@@ -5,7 +5,7 @@ import { batchProgressSchema } from "../../lib/schemas/events"
 import { fetchSSE } from "../../lib/sse-fetch"
 
 const path = "/sse-test/batch-action-by-filter"
-registerHTTPRoutes([{ scope: "api", method: "POST", path, request: jsonObjectSchema, requestFields: [], response: null, optionalRequest: false }])
+registerHTTPRoutes([{ scope: "api", method: "POST", path, request: jsonObjectSchema, requestFields: [], response: null }])
 
 const complete = { type: "completed", total: 2, processed: 2, success: 1, failed: 1 }
 const nativeFetch = globalThis.fetch

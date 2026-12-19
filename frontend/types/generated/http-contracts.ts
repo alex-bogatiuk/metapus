@@ -895,12 +895,6 @@ export type EntitySummaryResponse = {
   "readPermission"?: string
 }
 
-export type ErrorResponse = {
-  "code": string
-  "message": string
-  "details"?: Record<string, JsonValue>
-}
-
 export type EventLogCursorResponse = {
   "items": Array<EventLogResponse>
   "nextCursor"?: string
@@ -1185,18 +1179,6 @@ export type IntegrationAccountCursorResponse = {
   "totalCount": number | null
 }
 
-export type IntegrationAccountFields = {
-  "code"?: string
-  "name": string
-  "provider": string
-  "externalAccountRef"?: string
-  "isActive"?: boolean
-  "resetDay"?: number
-  "resetTimezone"?: string
-  "credentialsExpiresAt"?: string | null
-  "credentials"?: IntegrationsCredentialsInput | null
-}
-
 export type IntegrationAccountResponse = {
   "id": string
   "version": number
@@ -1283,14 +1265,6 @@ export type IntegrationPoolCursorResponse = {
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
-}
-
-export type IntegrationPoolFields = {
-  "code"?: string
-  "name": string
-  "provider": string
-  "isActive"?: boolean
-  "accountIds"?: Array<string>
 }
 
 export type IntegrationPoolResponse = {
@@ -1744,10 +1718,6 @@ export type RateSourceResponse = {
   "attributes"?: Record<string, JsonValue>
 }
 
-export type RefreshTokenRequest = {
-  "refreshToken": string
-}
-
 export type RegisterImportErrorsResponse = Array<RegisterimportRowError>
 
 export type RegisterImportFieldsResponse = {
@@ -1925,16 +1895,6 @@ export type SecurityProfileBrief = {
   "id": string
   "code": string
   "name": string
-}
-
-export type SecurityProfileListItem = {
-  "id": string
-  "code": string
-  "name": string
-  "description"?: string
-  "isSystem": boolean
-  "createdAt": string
-  "updatedAt": string
 }
 
 export type SecurityProfileListResponse = {
@@ -2196,11 +2156,6 @@ export type UpdateCurrencyRequest = {
   "version": number
 }
 
-export type UpdateExchangeRateRequest = {
-  "rate": number | string
-  "date"?: string
-}
-
 export type UpdateExchangeRatesSettingsRequest = {
   "data": SettingsExchangeRatesSettingsInput
   "version": number
@@ -2336,11 +2291,6 @@ export type UpdateSecurityProfileRequest = {
   "fieldPolicies"?: Array<DtoFieldPolicyInputInput>
 }
 
-export type UpdateSettingsSectionRequest = {
-  "data": JsonValue
-  "version": number
-}
-
 export type UpdateUserRequest = {
   "firstName"?: string | null
   "lastName"?: string | null
@@ -2354,19 +2304,6 @@ export type UpdateVariantRequest = {
   "isDefault"?: boolean
   "config"?: VariantsVariantConfigInput
   "version": number
-}
-
-export type UserListItem = {
-  "id": string
-  "email": string
-  "firstName"?: string
-  "lastName"?: string
-  "fullName": string
-  "isActive": boolean
-  "isAdmin": boolean
-  "roles": Array<string>
-  "profileId"?: string
-  "createdAt": string
 }
 
 export type UserPreferencesResponse = {

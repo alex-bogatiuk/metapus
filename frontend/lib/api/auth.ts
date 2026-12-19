@@ -1,6 +1,5 @@
 import * as wireSchemas from "@/lib/generated/http-contract-schemas"
 import {
-    tokenResponseSchema,
     authUserSchema,
     loginResponseSchema,
     authLoginResponseSchema,
@@ -52,11 +51,6 @@ export const authApi = {
         checkedJSON("/auth/register", authUserSchema, {
             method: "POST",
             body: JSON.stringify(wireSchemas.RegisterRequestSchema.parse(data)),
-        }),
-    refresh: async (data: import("@/types/auth").RefreshTokenRequest) =>
-        checkedJSON("/auth/refresh", tokenResponseSchema, {
-            method: "POST",
-            body: JSON.stringify(wireSchemas.RefreshTokenRequestSchema.parse(data)),
         }),
     logout: () =>
         apiFetch<void>("/auth/logout", { method: "POST" }),

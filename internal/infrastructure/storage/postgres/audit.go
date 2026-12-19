@@ -20,8 +20,6 @@ const (
 	AuditActionCreate AuditAction = "create"
 	AuditActionUpdate AuditAction = "update"
 	AuditActionDelete AuditAction = "delete"
-	AuditActionPost   AuditAction = "post"
-	AuditActionUnpost AuditAction = "unpost"
 )
 
 // CompressionAlgo specifies the compression algorithm used.
@@ -30,7 +28,6 @@ type CompressionAlgo string
 const (
 	CompressionNone CompressionAlgo = "none"
 	CompressionZstd CompressionAlgo = "zstd"
-	CompressionLZ4  CompressionAlgo = "lz4"
 )
 
 // AuditEntry represents a single audit log entry.

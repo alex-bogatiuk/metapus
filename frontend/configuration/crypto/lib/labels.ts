@@ -29,6 +29,7 @@ export function registerCryptoLabels(): void {
   registerResourceLabels({
     register_crypto_merchant_balance: "Регистр остатков мерчантов",
     register_crypto_balance: "Регистр балансов кошельков",
+    report_document_journal: "Журнал документов",
     report_crypto_turnover: "Отчёт по криптообороту",
   })
 

@@ -44,15 +44,6 @@ func bindError(err error) *apperror.AppError {
 	return appErr
 }
 
-// BindQuery binds and validates query parameters.
-func (h *BaseHandler) BindQuery(c *gin.Context, obj any) bool {
-	if err := c.ShouldBindQuery(obj); err != nil {
-		h.Error(c, apperror.NewInvalidQuery(err))
-		return false
-	}
-	return true
-}
-
 // Error processes error and sends appropriate response.
 func (h *BaseHandler) Error(c *gin.Context, err error) {
 	h.HandleError(c, err)

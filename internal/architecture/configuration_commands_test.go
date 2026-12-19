@@ -59,19 +59,6 @@ var platformCommands = []string{
 	"worker",
 }
 
-// knownCommandConfigurationLeaks lists platform command imports of
-// configurations. Keep it empty.
-var knownCommandConfigurationLeaks = map[string][]string{}
-
-// knownCommandConfigurationTestLeaks lists platform commands whose tests
-// import configuration packages. It is empty: test a configuration's
-// behaviour in its own packages. Keep it empty.
-var knownCommandConfigurationTestLeaks = map[string][]string{}
-
-// knownCommandConfigurationTableLeaks lists platform command files whose
-// string literals name configuration tables. It is empty: keep it empty.
-var knownCommandConfigurationTableLeaks = map[string][]string{}
-
 func TestEveryCommandIsClassified(t *testing.T) {
 	t.Parallel()
 	require.Contains(t, configurationCommands, "integration-test")
@@ -104,18 +91,15 @@ func TestEveryCommandIsClassified(t *testing.T) {
 
 func TestPlatformCommandsDoNotDependOnConfiguration(t *testing.T) {
 	t.Parallel()
-	require.Empty(t, knownCommandConfigurationLeaks)
-	compareKnownLeaks(t, commandConfigurationImports(t, false), knownCommandConfigurationLeaks,
+	requireNoLeaks(t, commandConfigurationImports(t, false),
 		"platform command %s imports configuration package %s; "+
-			"pass the configuration in through a platform interface or move the command to configurationCommands",
-		"leak %s -> %s is gone; remove it from knownCommandConfigurationLeaks")
+			"pass the configuration in through a platform interface or move the command to configurationCommands")
 }
 
 func TestPlatformCommandTestsDoNotImportConfiguration(t *testing.T) {
 	t.Parallel()
-	compareKnownLeaks(t, commandConfigurationImports(t, true), knownCommandConfigurationTestLeaks,
-		"tests of platform command %s import configuration package %s; move the test to the configuration side",
-		"leak %s -> %s is gone; remove it from knownCommandConfigurationTestLeaks")
+	requireNoLeaks(t, commandConfigurationImports(t, true),
+		"tests of platform command %s import configuration package %s; move the test to the configuration side")
 }
 
 func TestPlatformCommandsDoNotQueryConfigurationTables(t *testing.T) {
@@ -127,9 +111,8 @@ func TestPlatformCommandsDoNotQueryConfigurationTables(t *testing.T) {
 	walkGo(t, repoRoot, []string{"cmd"}, false, isConfigurationCommandPackage, func(rel string, file *ast.File) {
 		collectConfigurationTables(actual, tablePattern, rel, file)
 	})
-	compareKnownLeaks(t, actual, knownCommandConfigurationTableLeaks,
-		"platform command file %s names configuration table %s; move the query into a configuration package",
-		"leak %s -> %s is gone; remove it from knownCommandConfigurationTableLeaks")
+	requireNoLeaks(t, actual,
+		"platform command file %s names configuration table %s; move the query into a configuration package")
 }
 
 // commandConfigurationImports maps each platform command package to the
@@ -164,17 +147,12 @@ func isConfigurationCommandPackage(importPath string) bool {
 	return false
 }
 
-// knownConfigurationCommandPlatformImports lists platform packages
-// outside pkg/sdk imported by configuration commands. Keep it empty.
-var knownConfigurationCommandPlatformImports = map[string][]string{}
-
 // TestConfigurationCommandsUseThePublicLauncher keeps a configuration's
 // commands buildable from its own module: besides its configuration's
 // packages and the client extensions they take the platform only from
 // pkg/sdk, so cmd/<name>-server is launch.Server(…), not internal/bootstrap.
 func TestConfigurationCommandsUseThePublicLauncher(t *testing.T) {
 	t.Parallel()
-	require.Empty(t, knownConfigurationCommandPlatformImports)
 	allowed := func(value string) bool {
 		if !strings.HasPrefix(value, module) || value == module+"extensions" ||
 			value == module+"pkg/sdk" || strings.HasPrefix(value, module+"pkg/sdk/") {
@@ -203,7 +181,6 @@ func TestConfigurationCommandsUseThePublicLauncher(t *testing.T) {
 			actual[pkg][value] = true
 		}
 	})
-	compareKnownLeaks(t, actual, knownConfigurationCommandPlatformImports,
-		"configuration command %s imports platform package %s; take it from pkg/sdk (launch.Server, launch.Worker, launch.Tenant, launch.Seed for the mains)",
-		"import %s -> %s is gone; remove it from knownConfigurationCommandPlatformImports")
+	requireNoLeaks(t, actual,
+		"configuration command %s imports platform package %s; take it from pkg/sdk (launch.Server, launch.Worker, launch.Tenant, launch.Seed for the mains)")
 }

@@ -26,6 +26,7 @@ import {
   QrCode,
   Receipt,
   Scale,
+  ScrollText,
   Settings,
   Store,
   Vault,
@@ -61,8 +62,10 @@ export function registerCryptoNavigation(): void {
       crypto_network_operation: Cpu,
       crypto_provider_balance_operation: ArrowLeftRight,
       crypto_adjustment: Scale,
+      "report-document-journal": ScrollText,
     },
     pages: {
+      "/reports/document-journal": ScrollText,
       "/crypto/unidentified-receipts": FileQuestion,
       "/crypto/wallet-fundings": Fuel,
       "/documents/crypto-adjustments": Scale,
@@ -200,6 +203,17 @@ export function registerCryptoNavigation(): void {
           { label: "Интеграции", items: [{ entityKey: "crypto_rpc_endpoint", fallback: "Подключения RPC" }] },
         ],
       },
+      {
+        section: "Отчёты",
+        groups: [
+          {
+            label: "Реестры и аналитика",
+            items: [
+              { entityKey: "report-document-journal", fallback: "Журнал документов", url: "/reports/document-journal", permission: "report:document-journal:read" },
+            ],
+          },
+        ],
+      },
     ],
     systemLinks: [
       { title: "Криптосети", url: "/admin/crypto-networks", icon: Network, before: "/help", permission: "crypto_network:read" },
@@ -233,6 +247,9 @@ export function registerCryptoNavigation(): void {
       { id: "create:crypto-withdrawal", label: "Создать крипто-вывод", url: "/documents/crypto-withdrawal/new", icon: Plus, keywords: "создать новый крипто вывод withdrawal", section: "create" },
       { id: "create:merchant", label: "Создать мерчанта", url: "/catalogs/merchants/new", icon: Plus, keywords: "создать новый мерчант merchant", section: "create" },
       { id: "create:wallet", label: "Создать кошелек", url: "/catalogs/wallets/new", icon: Plus, keywords: "создать новый кошелек wallet pool", section: "create" },
+
+      // Reports
+      { id: "report:doc-journal", label: "Журнал документов", url: "/reports/document-journal", keywords: "журнал документов document journal", section: "report", permission: "report:document-journal:read" },
 
       // System
       { id: "sys:crypto-networks", label: "Криптосети", url: "/admin/crypto-networks", keywords: "криптовалютные крипто сети настройки runtime rpc signer itrx circuits policy", section: "system", permission: "crypto_network:read" },

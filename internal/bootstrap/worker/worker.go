@@ -620,13 +620,6 @@ func (h *outboxHandler) Handle(ctx context.Context, msg *postgres.OutboxMessage)
 	return h.engine.HandleEvent(ctx, msg.EventType, payload)
 }
 
-func (h *outboxHandler) BackoffFor(msg *postgres.OutboxMessage) postgres.BackoffStrategy {
-	if provider, ok := h.routes[msg.AggregateType].(postgres.OutboxBackoffProvider); ok {
-		return provider.BackoffFor(msg)
-	}
-	return nil
-}
-
 func (h *outboxHandler) RetryPolicyFor(msg *postgres.OutboxMessage) postgres.RetryPolicy {
 	if provider, ok := h.routes[msg.AggregateType].(postgres.OutboxRetryPolicyProvider); ok {
 		return provider.RetryPolicyFor(msg)

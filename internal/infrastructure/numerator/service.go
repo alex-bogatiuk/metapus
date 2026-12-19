@@ -90,21 +90,3 @@ func seriesName(cfg corenumerator.Config) string {
 	}
 	return cfg.Prefix
 }
-
-// ParseNumber extracts numeric part from formatted number.
-// Returns -1 if parsing fails.
-func ParseNumber(formatted string) int64 {
-	var num int64
-	patterns := []string{
-		"%*[^-]-%*d-%d",
-		"%*[^-]-%d",
-	}
-
-	for _, pattern := range patterns {
-		if _, err := fmt.Sscanf(formatted, pattern, &num); err == nil {
-			return num
-		}
-	}
-
-	return -1
-}

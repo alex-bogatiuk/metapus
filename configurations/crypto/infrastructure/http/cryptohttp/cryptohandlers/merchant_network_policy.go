@@ -13,7 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 type MerchantNetworkPolicyHandler struct {
@@ -26,7 +26,7 @@ type MerchantNetworkPolicyHandler struct {
 func NewMerchantNetworkPolicyHandler(repo merchant.NetworkPolicyRepository, stepUp middleware.StepUpChecker, recovery bool) *MerchantNetworkPolicyHandler {
 	return &MerchantNetworkPolicyHandler{
 		base:     handlers.NewBaseHandler(),
-		service:  cryptoapp.NewMerchantNetworkPolicyService(postgres.NewContextTxManager(), repo),
+		service:  cryptoapp.NewMerchantNetworkPolicyService(tenant.ContextTxManager{}, repo),
 		stepUp:   stepUp,
 		recovery: recovery,
 	}

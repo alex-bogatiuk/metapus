@@ -2689,6 +2689,13 @@ INSERT INTO auth_permissions(code,name,description,resource,action) SELECT 'cata
 INSERT INTO auth_role_permissions(role_id,permission_id) SELECT 'b0000000-0000-0000-0000-000000000001',id FROM auth_permissions WHERE resource='crypto_rpc_endpoint';
 
 INSERT INTO auth_permissions (code, name, description, resource, action) VALUES
+    ('report:document-journal:read', 'Журнал документов', 'View documents journal report', 'report_document_journal', 'read');
+
+INSERT INTO auth_role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM auth_roles r CROSS JOIN auth_permissions p
+WHERE r.code IN ('admin', 'accountant', 'manager', 'user') AND p.code = 'report:document-journal:read';
+
+INSERT INTO auth_permissions (code, name, description, resource, action) VALUES
     ('document:withdrawal_request:read', 'Чтение заявок на вывод', 'View withdrawal requests', 'withdrawal_request', 'read'),
     ('document:withdrawal_request:post', 'Утверждение заявок на вывод', 'Approve withdrawal requests', 'withdrawal_request', 'post')
 ON CONFLICT (code) DO NOTHING;

@@ -1,7 +1,6 @@
 package cryptodto
 
-// Crypto catalog tables for postgres.ReferenceResolver / ResolvedRefs. The
-// platform tables live in dto (TableOrganizations, TableCurrencies, ...).
+// Crypto catalog tables for postgres.ReferenceResolver / ResolvedRefs.
 const (
 	TableMerchants          = "cat_merchants"
 	TableBlockchainNetworks = "cat_blockchain_networks"

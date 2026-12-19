@@ -2,6 +2,19 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 11.0.0 — 2026-12-19
+
+Удалены дубли и неиспользуемые части инфраструктуры (аудит инфраструктуры, БД и SDK).
+
+- `postgres.NewContextTxManager` удалён. Транзакцию тенанта из контекста открывает `tenant.ContextTxManager{}`.
+- `http/v1.Catalog` удалён. Справочник из модели объявляет `registry.Catalog`.
+- `postgres.WebhookBackoff` удалён вместе с интерфейсом `OutboxBackoffProvider`, который обработчик `OutboxRoute` мог реализовать через `BackoffFor`. Расписание повторов задаёт `RetryPolicyFor`, готовая политика вебхуков — `postgres.WebhookRetryPolicy`.
+- Удалены методы без вызовов: `registry.Registry.BasisRules`, `handlers.BaseHandler.BindQuery`, `PublishBatch` у `postgres.NewOutboxPublisher()`.
+- `POST /auth/refresh` не принимает тело: refresh-токен приходит только в httpOnly cookie. Контракт `RefreshTokenRequest` и признак `optionalRequest` у маршрутов удалены.
+- Из HTTP-контрактов ушли схемы, которых нет ни в одном маршруте: `ErrorResponse`, `IntegrationAccountFields`, `IntegrationPoolFields`, `SecurityProfileListItem`, `UpdateExchangeRateRequest`, `UpdateSettingsSectionRequest`, `UserListItem`. Метаданные отчёта отдаёт только `GET /reports/:key/metadata`, дубль `/metadata/reports/:key` снят.
+- Платформа больше не заводит права, которые ничего не проверяет: `automation_*.*`, `admin.users`, `admin.roles`. Эти маршруты закрывает `system:admin`. Право `report:document-journal:read`, его выдача ролям, пункт меню и подпись журнала документов перешли в крипто.
+- «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 11.0.0.
+
 ## 10.0.0 — 2026-12-18
 
 Удалены остатки механизмов, у которых нет рабочих потребителей (P0, P2 и продуктовые решения сводного аудита ядра).

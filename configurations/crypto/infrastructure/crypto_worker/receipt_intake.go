@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 const (
@@ -45,7 +46,7 @@ func newReceiptIntake(engine *posting.Engine, numbers numerator.Generator) *rece
 		inbox:  crypto_repo.NewChainEventInboxRepo(),
 		proofs: crypto_repo.NewBlockIngestionRepo(),
 		audits: crypto_repo.NewReceiptAuditRepo(),
-		service: cryptoapp.NewReceiptIntakeService(postgres.NewContextTxManager(), crypto_repo.NewReceiptIntakeRepo(),
+		service: cryptoapp.NewReceiptIntakeService(tenant.ContextTxManager{}, crypto_repo.NewReceiptIntakeRepo(),
 			crypto_repo.NewBlockIngestionRepo(), engine, numbers, postgres.NewOutboxPublisher(), time.Now),
 	}
 }

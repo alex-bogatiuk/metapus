@@ -42,7 +42,7 @@
 **Что такое платформа.** Всё в `internal/` и `pkg/`. Сюда же относятся `internal/configuration` (контракт и стек: `stack.go`), `internal/configuration/none`, `internal/configuration/configurationtest`, `internal/platformcontent`.
 
 **Правила.**
-- `TestPlatformDoesNotDependOnConfiguration` — платформа не импортирует конфигурацию. `knownConfigurationLeaks` пуст (было 105 рёбер).
+- `TestPlatformDoesNotDependOnConfiguration` — платформа не импортирует конфигурацию. Списка исключений нет.
 - `TestConfigurationsDoNotDependOnEachOther` — конфигурации не импортируют друг друга, включая тесты; единственное разрешение — надстройка импортирует свою базу. База не импортирует свою надстройку, соседи не видят друг друга.
 - `TestRepositoryConfigurationsAreBasesAndAddOns` — база надстройки в списке не является надстройкой.
 - `TestEveryConfigurationIsClassified` — каталог каждой записи `repositoryConfigurations` — `configurations/<имя>`, подкаталоги `configurations/` совпадают со списком, в `internal/configuration/` — только `none` и `configurationtest`. Неучтённый каталог конфигурации иначе обошёл бы все граничные тесты.
@@ -92,7 +92,7 @@
 - `TestConfigurationsReadCurrenciesThroughThePlatform` — вместо `LEFT JOIN cat_currencies` конфигурация выбирает свой `currency_id`, закрывает `rows` и подставляет коды из `postgres.CurrencyCodes(ctx, ids)`. Валюта с пометкой удаления код сохраняет, у пропавшей кода нет (пустая строка, как при старом `COALESCE(iso_code, '')`).
 - `TestConfigurationsUseThePlatformRateSources` — источники курсов принадлежат платформе. Конфигурация получает демо-источники в `SeedEnv.RateSources` и заводит соответствия через `demoseed.MapRate`. Ключ CoinGecko живёт только в пуле аккаунтов интеграций, который администратор выбирает в карточке источника.
 - `TestCryptoWorkerRuntimeDoesNotExecuteSQL` — пакет `crypto/infrastructure/crypto_worker` не импортирует `database/sql` и pgx: воркер держит таймеры, остановку и клиентов, а SQL — в репозиториях, реализующих порты `application/`.
-- `configuration_commands_test.go` — каждая программа в `cmd/` есть в `configurationCommands` или `platformCommands` (новая команда без классификации — ошибка). Платформенные команды и их тесты не импортируют конфигурацию и не называют её таблиц. Команда конфигурации — однострочный `main`, вызывающий `launch.Server|Worker|Tenant|Seed(конфигурация, опции…)` из `pkg/sdk/launch`. `TestConfigurationCommandsUseThePublicLauncher` разрешает командам конфигураций из платформы только `pkg/sdk` и `extensions`; утилиты крипто, которые пока сами открывают пулы и секреты, перечислены в `knownConfigurationCommandPlatformImports` — из списка только удаляют.
+- `configuration_commands_test.go` — каждая программа в `cmd/` есть в `configurationCommands` или `platformCommands` (новая команда без классификации — ошибка). Платформенные команды и их тесты не импортируют конфигурацию и не называют её таблиц. Команда конфигурации — однострочный `main`, вызывающий `launch.Server|Worker|Tenant|Seed(конфигурация, опции…)` из `pkg/sdk/launch`. `TestConfigurationCommandsUseThePublicLauncher` разрешает командам конфигураций из платформы только `pkg/sdk` и `extensions`.
 - `TestEncodingJSONV1IsIsolatedToCompatibilityFacades` — JSON только через `internal/core/json` (`pkg/sdk/json`).
 - `TestExtensionMigrationsAreEmbedded` — SQL расширения лежит в `db/extensions/<модуль>/`, иначе его не встроят в образ.
 
@@ -127,5 +127,5 @@
 1. Прочитай сообщение: оно называет файл, импорт и (для транзитивного правила) всю цепочку.
 2. Найди, какой слой или какая сторона границы владеет кодом, по разделу 2 SKILL.md.
 3. Перенеси код к владельцу или разверни зависимость портом / точкой расширения.
-4. Не добавляй запись в списки `known…Leaks`, `sdkOwnTypes`, `allowedDirectories` и не переименовывай пакет в `*test`, чтобы обойти проверку. Если кажется, что исключение оправдано, — объясни пользователю и спроси.
+4. Не добавляй запись в списки `sdkOwnTypes`, `allowedDirectories` и не переименовывай пакет в `*test`, чтобы обойти проверку. Если кажется, что исключение оправдано, — объясни пользователю и спроси.
 5. Перезапусти `go test -short ./internal/architecture/...` и сборку.

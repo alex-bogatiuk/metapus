@@ -8,12 +8,6 @@ import { expect, test } from "@playwright/test"
 const root = join(__dirname, "..", "..")
 const platformDirs = ["components", "lib", "hooks", "stores", "types"]
 
-// knownConfigurationLeaks lists tolerated platform → configuration imports.
-// It is empty: register configuration parts through a platform extension
-// point (entity overlays, widgets, the configuration's own API client)
-// instead of importing them here.
-const knownConfigurationLeaks: Record<string, string[]> = {}
-
 const importPattern = /(?:from|import)\s*\(?\s*["']([^"']+)["']/g
 
 function sourceFiles(dir: string): string[] {
@@ -32,18 +26,18 @@ function resolveImport(importer: string, spec: string): string | undefined {
   return ["", ".ts", ".tsx", "/index.ts", "/index.tsx"].map(ext => base + ext).find(path => existsSync(join(root, path)) && statSync(join(root, path)).isFile())
 }
 
+// Register configuration parts through a platform extension point (entity
+// overlays, widgets, the configuration's own API client) instead of importing
+// them.
 test("platform UI does not import the configuration", () => {
-  const actual: Record<string, Set<string>> = {}
+  const leaks = new Set<string>()
   for (const file of platformDirs.flatMap(sourceFiles)) {
     for (const [, spec] of readFileSync(join(root, file), "utf8").matchAll(importPattern)) {
       const target = resolveImport(file, spec)
-      if (target && relative("configuration", target).split(/[\\/]/)[0] !== "..") (actual[file] ??= new Set()).add(target)
+      if (target && relative("configuration", target).split(/[\\/]/)[0] !== "..") leaks.add(`${file} -> ${target}`)
     }
   }
-  const unexpected = Object.entries(actual).flatMap(([file, targets]) => [...targets].filter(t => !knownConfigurationLeaks[file]?.includes(t)).map(t => `${file} -> ${t}`))
-  const gone = Object.entries(knownConfigurationLeaks).flatMap(([file, targets]) => targets.filter(t => !actual[file]?.has(t)).map(t => `${file} -> ${t}`))
-  expect(unexpected, "platform files import configuration; register through an extension point instead").toEqual([])
-  expect(gone, "these leaks are gone; remove them from knownConfigurationLeaks").toEqual([])
+  expect([...leaks], "platform files import configuration; register through an extension point instead").toEqual([])
 })
 
 // The platform UI names no configuration concept either: navigation, labels,

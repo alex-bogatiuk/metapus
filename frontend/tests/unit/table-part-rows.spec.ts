@@ -15,13 +15,13 @@ const receiptRoutes: HTTPRouteContract[] = [
     scope: "api", method: "POST", path: "/document/probe-receipts",
     request: z.object({ date: z.string(), memo: z.string().optional(), items: z.array(line).optional() }).strict(),
     requestFields: ["date", "memo", "items"], requestParts: { items: ["lineId", "productId", "quantity"] },
-    response: null, optionalRequest: false,
+    response: null,
   },
   {
     scope: "api", method: "PUT", path: "/document/probe-receipts/:id",
     request: z.object({ date: z.string(), items: z.array(line).optional(), version: z.number() }).strict(),
     requestFields: ["date", "items", "version"], requestParts: { items: ["lineId", "productId", "quantity"] },
-    response: null, optionalRequest: false,
+    response: null,
   },
 ]
 registerHTTPRoutes(receiptRoutes)
@@ -135,7 +135,7 @@ test("selected lines move up and down as a block and stop at the edge", () => {
 test("a row extension keeps an explicit clear and copies its writable cells using the form contract", () => {
   const path = "/document/probe-receipts"
   registerHTTPRoutes([{
-    scope: "api", method: "POST", path, request: null, requestFields: null, response: null, optionalRequest: false, extends: true,
+    scope: "api", method: "POST", path, request: null, requestFields: null, response: null, extends: true,
     requestParts: { items: ["requestedArticle", "fitmentChecked"] },
     requestPartSchemas: { items: z.lazy(() => z.strictObject({
       requestedArticle: z.string().nullable().optional(), fitmentChecked: z.boolean().nullable().optional(),
@@ -156,7 +156,7 @@ test("copying an add-on's own row keeps its fields and reference display", () =>
   const path = "/document/probe-receipts"
   registerHTTPRoutes([{
     scope: "api", method: "POST", path, request: null, requestFields: ["recommendations"],
-    response: null, optionalRequest: false, extends: true,
+    response: null, extends: true,
     requestParts: { recommendations: ["lineId", "itemId", "description"] },
     requestPartSchemas: { recommendations: z.strictObject({
       lineId: z.string().optional(), itemId: z.string().optional(), description: z.string(),

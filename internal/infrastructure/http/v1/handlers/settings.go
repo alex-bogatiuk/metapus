@@ -64,7 +64,7 @@ func (h *SettingsHandler) UpdateSection(c *gin.Context) {
 		return
 	}
 
-	var req dto.UpdateSettingsSectionRequest
+	var req dto.SettingsSectionRequest[json.RawMessage]
 	if err := json.Unmarshal(body, &req); err != nil {
 		h.Error(c, apperror.NewInvalidRequest(err))
 		return

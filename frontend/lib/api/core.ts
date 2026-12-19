@@ -76,7 +76,6 @@ async function doRefreshToken(generation: number): Promise<TokenResponse | null>
                 ...((useAuthStore.getState().cacheScope?.tenantId ?? TENANT_ID) ? { "X-Tenant-ID": useAuthStore.getState().cacheScope?.tenantId ?? TENANT_ID } : {}),
             },
             credentials: "include",
-            body: JSON.stringify({}),
         })
         assertCurrentSession(generation)
     } catch (error) {

@@ -89,8 +89,7 @@ type TenantWorker struct {
 }
 
 // OutboxRoute sends the outbox messages of one aggregate type to Handler.
-// Handler may also be a postgres.OutboxBackoffProvider and a
-// postgres.OutboxRetryPolicyProvider for those messages.
+// Handler may also be a postgres.OutboxRetryPolicyProvider for those messages.
 type OutboxRoute struct {
 	// Job names the relay in the worker jobs journal.
 	Job           string

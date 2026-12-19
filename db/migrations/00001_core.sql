@@ -24,7 +24,7 @@ CREATE TYPE outbox_status AS ENUM ('pending', 'processing', 'published', 'failed
 CREATE TYPE idempotency_status AS ENUM ('pending', 'success', 'failed');
 
 -- sys_audit (partitioned)
-CREATE TYPE audit_action AS ENUM ('create', 'update', 'delete', 'post', 'unpost');
+CREATE TYPE audit_action AS ENUM ('create', 'update', 'delete');
 
 
 -- ---- Functions ----
@@ -79,24 +79,6 @@ BEGIN
     RETURN NEW;
 END;
 $func$ LANGUAGE plpgsql;
-
--- Safe text → UUID conversion
-CREATE OR REPLACE FUNCTION safe_uuid(p_text TEXT)
-RETURNS UUID AS $func$
-BEGIN
-    RETURN p_text::uuid;
-EXCEPTION WHEN invalid_text_representation THEN
-    RETURN NULL;
-END;
-$func$ LANGUAGE plpgsql IMMUTABLE;
-
--- UUID format validation
-CREATE OR REPLACE FUNCTION is_valid_uuid(p_text TEXT)
-RETURNS BOOLEAN AS $func$
-BEGIN
-    RETURN p_text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
-END;
-$func$ LANGUAGE plpgsql IMMUTABLE;
 
 -- Scope, operation, key and request fingerprint are durable command identity.
 -- They must survive result archival as a tombstone and can never be rewritten.
@@ -300,8 +282,6 @@ DROP TABLE sys_outbox_default;
 DROP TABLE sys_outbox;
 DROP TABLE sys_sequences;
 DROP FUNCTION fn_sys_idempotency_guard();
-DROP FUNCTION is_valid_uuid(p_text text);
-DROP FUNCTION safe_uuid(p_text text);
 DROP FUNCTION soft_delete_with_timestamp();
 DROP FUNCTION update_txid_column();
 DROP FUNCTION update_updated_at_column();

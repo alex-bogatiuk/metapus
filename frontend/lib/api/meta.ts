@@ -7,10 +7,8 @@ import { preferencesSchema } from "@/lib/schemas/preferences"
 import { listViewSchema, createListViewSchema, updateListViewSchema } from "@/lib/schemas/list-views"
 import { reportVariantSchema, variantConfigSchema } from "@/lib/schemas/report-variants"
 import { systemSettingsSchema, type SettingsSection } from "@/lib/schemas/settings"
-import { type RawUnits, rawUnitsSchema } from "@/lib/money"
 import type { ListView } from "@/types/list-view"
 import type { FilterFieldMeta } from "@/types/filter"
-import type { DocumentJournalItem, DocumentJournalResponse } from "@/types/reports"
 import { apiFetch, checkedJSON } from "./core"
 
 // ── Admin tenant monitoring types ──────────────────────────────────────
@@ -37,35 +35,6 @@ export interface TenantListResponse {
 }
 
 export type MetadataEntityResponse = EntityMetadata
-
-interface DatasetReportResponse<TItem> {
-    items: TItem[]
-    totalItems: number
-}
-
-interface DocumentJournalDatasetRow {
-    id: string
-    document_type: string
-    number: string
-    date: string
-    posted: boolean
-    counterparty_name?: string | null
-    total_amount?: RawUnits | null
-    currency?: string | null
-    currency_id?: string | null
-    currency_decimal_places?: number | null
-    description?: string | null
-}
-
-const documentJournalResultSchema = z.object({
-    items: z.array(z.object({
-        id: z.string(), document_type: z.string(), number: z.string(), date: z.string(), posted: z.boolean(),
-        counterparty_name: z.string().nullable().optional(), total_amount: rawUnitsSchema.nullable(),
-        currency: z.string().min(1), currency_id: z.string().min(1), currency_decimal_places: z.int().min(0).max(18),
-        description: z.string().nullable().optional(),
-    })),
-    totalItems: z.int().nonnegative(),
-}) satisfies z.ZodType<DatasetReportResponse<DocumentJournalDatasetRow>>
 
 // ── Caches ─────────────────────────────────────────────────────────────
 
@@ -319,56 +288,6 @@ export const reportsApi = {
             apiFetch<void>(`/reports/variants/${id}`, {
                 method: "DELETE",
             }),
-    },
-    getDocumentJournal: async (params?: { fromDate?: string; toDate?: string; documentType?: string[]; posted?: boolean; limit?: number }) => {
-        const filters: JsonObject = {}
-        if (params?.fromDate) filters.from_date = params.fromDate
-        if (params?.toDate) filters.to_date = params.toDate
-        if (params?.posted !== undefined) filters.posted = params.posted
-
-        const res = documentJournalResultSchema.parse(await apiFetch(`/reports/document-journal`, {
-            method: "POST",
-            body: JSON.stringify({
-                dataset: "document-journal",
-                limit: params?.limit,
-                filters,
-                advancedFilters: params?.documentType?.length ? [{ field: "document_type", operator: "in", value: params.documentType }] : undefined,
-                select: [
-                    "id",
-                    "document_type",
-                    "number",
-                    "date",
-                    "posted",
-                    "counterparty_name",
-                    "total_amount",
-                    "currency",
-                    "description"
-                ]
-            }),
-        }))
-
-        const items: DocumentJournalItem[] = res.items.map((i) => ({
-            id: i.id,
-            documentType: i.document_type,
-            number: i.number,
-            date: i.date,
-            posted: i.posted,
-            counterpartyName: i.counterparty_name ?? undefined,
-            totalAmount: i.total_amount == null ? null : rawUnitsSchema.parse(i.total_amount),
-            currency: i.currency ?? "",
-            currencyId: i.currency_id ?? null,
-            decimalPlaces: i.currency_decimal_places ?? null,
-            description: i.description ?? undefined,
-            createdAt: i.date,
-            updatedAt: i.date,
-        }))
-
-        return {
-            items,
-            totalCount: res.totalItems,
-            limit: params?.limit || 0,
-            offset: 0,
-        } satisfies DocumentJournalResponse
     },
 }
 

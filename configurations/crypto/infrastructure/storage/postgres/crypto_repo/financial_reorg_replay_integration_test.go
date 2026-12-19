@@ -17,6 +17,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 
 	"github.com/stretchr/testify/require"
@@ -70,7 +71,7 @@ func TestFinancialReorgConcurrentReplayAndResolvedHold(t *testing.T) {
 	require.Equal(t, 1, compensations)
 	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT count(*) FROM reg_crypto_receipt_suspense_movements WHERE recorder_type='CryptoPaymentReorg' AND reversal_of_line_id IS NOT NULL`).Scan(&reversals))
 	require.Equal(t, 1, reversals)
-	holds := cryptoapp.NewOperationalHoldService(postgres.NewContextTxManager(), NewOperationalHoldRepo())
+	holds := cryptoapp.NewOperationalHoldService(tenant.ContextTxManager{}, NewOperationalHoldRepo())
 	require.NoError(t, holds.ResolveOwner(f.ctx, "security_incident", incident.String(), "reviewer", "verified compensation"))
 	before := financialReorgSnapshot(t, f)
 	event.Confirmations++

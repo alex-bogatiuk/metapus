@@ -126,8 +126,6 @@ func NewBatchInserter(txManager *core.TxManager) *core.BatchInserter {
 
 func NewCommandRepository() *core.CommandRepository { return core.NewCommandRepository() }
 
-func NewContextTxManager() core.ContextTxManager { return core.NewContextTxManager() }
-
 // NewDocLocker creates a new DocLocker.
 func NewDocLocker() *core.DocLocker { return core.NewDocLocker() }
 
@@ -164,10 +162,6 @@ func ReadSnapshot(ctx context.Context, read func(context.Context) error) error {
 
 // SerializableTxOptions for critical operations requiring serializable isolation.
 func SerializableTxOptions() core.TxOptions { return core.SerializableTxOptions() }
-
-// WebhookBackoff returns interval deltas that place attempts at approximately
-// 0, 30s, 2m, 10m, 1h, 6h, 12h, 24h, 48h and 72h from event creation.
-func WebhookBackoff() core.BackoffStrategy { return core.WebhookBackoff() }
 
 func WebhookRetryPolicy(msg *core.OutboxMessage) core.RetryPolicy {
 	return core.WebhookRetryPolicy(msg)

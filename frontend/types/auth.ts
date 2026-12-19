@@ -10,8 +10,6 @@ export type LoginRequest = Wire.LoginRequest
 
 export type RegisterRequest = Wire.RegisterRequest
 
-export type RefreshTokenRequest = Wire.RefreshTokenRequest
-
 // ── Response DTOs ───────────────────────────────────────────────────────
 
 // refreshToken is now delivered via httpOnly cookie, not in JSON response.

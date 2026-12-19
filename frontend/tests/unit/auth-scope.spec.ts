@@ -55,8 +55,8 @@ test("identity, tenant, session and rights transitions clear drafts and caches; 
 
 // Probe routes: a configuration's own HTTP scope and a binary download.
 registerHTTPRoutes([
-  { scope: "probe", method: "GET", path: "/items", request: null, requestFields: null, response: null, optionalRequest: false },
-  { scope: "api", method: "GET", path: "/probe/:id/print", request: null, requestFields: null, response: null, optionalRequest: false },
+  { scope: "probe", method: "GET", path: "/items", request: null, requestFields: null, response: null },
+  { scope: "api", method: "GET", path: "/probe/:id/print", request: null, requestFields: null, response: null },
 ])
 
 test("late JSON, scoped-client and blob responses cannot complete in the next identity", async () => {

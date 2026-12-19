@@ -20,9 +20,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/crypto_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/telemetry"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -339,7 +339,7 @@ func TestRemediationFinancialAdjustmentRequiresDifferentChecker(t *testing.T) {
 		q := txm.GetQuerier(ctx)
 		makerID, checkerID := id.New(), id.New()
 		paymentID, _, _, _ := attributedRemediationPayment(t, ctx, f, id.New(), "checker")
-		service := cryptoapp.NewFinancialAdjustmentService(postgres.NewContextTxManager(),
+		service := cryptoapp.NewFinancialAdjustmentService(tenant.ContextTxManager{},
 			crypto_repo.NewFinancialAdjustmentRepo())
 		cmd := cryptoapp.ProposeFinancialAdjustmentCommand{
 			PaymentID: paymentID, PostedVersion: 1, ReasonCode: "duplicate_financial_effect",

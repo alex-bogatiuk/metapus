@@ -10,7 +10,7 @@ import type { HTTPRouteContract } from "../../lib/http-contract-types"
 test.describe.configure({ mode: "serial" })
 
 test("an extension route needs its base route", () => {
-  const orphan: HTTPRouteContract[] = [{ scope: "api", method: "POST", path: "/catalog/no-such-catalog", request: null, requestFields: null, response: null, optionalRequest: false, extends: true }]
+  const orphan: HTTPRouteContract[] = [{ scope: "api", method: "POST", path: "/catalog/no-such-catalog", request: null, requestFields: null, response: null, extends: true }]
   expect(() => registerHTTPRoutes(orphan)).toThrow("extends a route that is not registered")
 })
 
@@ -63,7 +63,7 @@ test("the merged request preserves omission and null for an add-on's reference",
   registerHTTPRoutes([{
     scope: "api", method: "PUT", path: "/catalog/items/:id", requestFields: ["brandId"],
     request: z.strictObject({ brandId: z.guid().nullable().optional() }),
-    response: null, optionalRequest: false, extends: true,
+    response: null, extends: true,
   }])
   const path = "/catalog/items/0196"
   const draft = { name: "Фильтр", brand: "MANN", version: 1 }
@@ -107,7 +107,7 @@ test("document row contracts merge the base fields, writable extension fields an
 test("a route extension cannot add an undeclared table part to a request or a response-only route", () => {
   const extension = {
     scope: "api", path: "/document/customer-order", method: "POST", request: null,
-    requestFields: null, response: null, optionalRequest: false, extends: true,
+    requestFields: null, response: null, extends: true,
   }
   const schema = z.object({ extra: z.string() })
   expect(() => registerHTTPRoutes([{ ...extension, requestParts: { missing: ["extra"] },

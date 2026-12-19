@@ -92,7 +92,19 @@ func TestPlatformPermissionCodesMatchTheRoutes(t *testing.T) {
 			WHERE r.code = $1 AND p.code = $2)`, role, code).Scan(&granted))
 		require.Truef(t, granted, "%s keeps its seeded grant under the canonical code %s", role, code)
 	}
-	var journal string
-	require.NoError(t, db.QueryRow(`SELECT resource FROM auth_permissions WHERE code = 'report:document-journal:read'`).Scan(&journal))
-	require.Equal(t, "report_document_journal", journal)
+}
+
+// The journal belongs to the crypto configuration, whose migration grants it
+// beyond admin: SyncPermissions alone would leave the other roles without it.
+func TestCryptoGrantsItsDocumentJournalToThePlatformRoles(t *testing.T) {
+	db := migratedPermissionDB(t)
+	var resource string
+	var roles int
+	require.NoError(t, db.QueryRow(`SELECT p.resource, count(*) FROM auth_permissions p
+		JOIN auth_role_permissions rp ON rp.permission_id = p.id
+		JOIN auth_roles r ON r.id = rp.role_id
+		WHERE p.code = 'report:document-journal:read' AND r.code IN ('admin', 'accountant', 'manager', 'user')
+		GROUP BY p.resource`).Scan(&resource, &roles))
+	require.Equal(t, "report_document_journal", resource)
+	require.Equal(t, 4, roles)
 }

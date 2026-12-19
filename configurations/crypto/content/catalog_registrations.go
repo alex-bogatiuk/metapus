@@ -27,6 +27,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
 func init() {
@@ -174,7 +175,7 @@ func (r *BlockchainNetworkRegistration) Build(deps v1.CatalogDeps) v1.CatalogRou
 // ---------------------------------------------------------------------------
 
 func tokenRegistration() v1.CatalogRegistration {
-	return v1.Catalog[token.Token](metadata.Presentation{
+	return registry.Catalog[token.Token](registry.Presentation{
 		Singular: "Токен", Plural: "Токены", NewLabel: "Новый токен", Genitive: "токена",
 	}).
 		// TokenResponse is the platform's auth token contract.

@@ -122,25 +122,32 @@ func getMetaPool(ctx context.Context) *pgxpool.Pool {
 	return pool
 }
 
-func getAdminDSN() string {
+// getAdminDSN returns the connection that creates databases: POSTGRES_ADMIN_URL
+// or the postgres database of the meta database's server.
+func getAdminDSN() (string, error) {
 	adminDSN := getEnvDefault("POSTGRES_ADMIN_URL", "")
 	if adminDSN != "" {
-		return adminDSN
+		return adminDSN, nil
 	}
 
 	metaDSN := getEnvDefault("META_DATABASE_URL", "postgres://metapus:metapus@localhost:5432/tenants?sslmode=disable")
 
 	u, err := url.Parse(metaDSN)
-	if err == nil {
-		u.Path = "/postgres"
-		return u.String()
+	if err != nil {
+		// url.Error repeats the DSN with its password.
+		return "", errors.New("META_DATABASE_URL is not a valid URL; set POSTGRES_ADMIN_URL")
 	}
-	return strings.Replace(metaDSN, "/metapus_meta", "/postgres", 1)
+	u.Path = "/postgres"
+	return u.String(), nil
 }
 
 func initMeta(ctx context.Context) {
 	// 1. Ensure the tenants database exists
-	adminDSN := getAdminDSN()
+	adminDSN, err := getAdminDSN()
+	if err != nil {
+		fmt.Printf("Error: %v\n", err)
+		os.Exit(1)
+	}
 
 	adminPool, err := postgresstore.OpenPool(ctx, adminDSN)
 	if err != nil {
@@ -224,9 +231,15 @@ func createTenant(ctx context.Context, app application) {
 		os.Exit(1)
 	}
 
+	adminDSN, err := getAdminDSN()
+	if err != nil {
+		fmt.Printf("Error: %v\n", err)
+		os.Exit(1)
+	}
+
 	metaPool := getMetaPool(ctx)
 	defer metaPool.Close()
-	adminPool, err := postgresstore.OpenPool(ctx, getAdminDSN())
+	adminPool, err := postgresstore.OpenPool(ctx, adminDSN)
 	if err != nil {
 		fmt.Printf("Error creating admin connection pool: %v\n", err)
 		os.Exit(1)

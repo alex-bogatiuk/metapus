@@ -211,7 +211,7 @@ func registerReportRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fac
 
 	baseHandler := handlers.NewBaseHandler()
 	comp := NewReportCompiler(factoryReg, reg, cfg.PolicyEngine)
-	dsHandler := mountDatasetReports(reportsGroup, comp, reg, datasets)
+	mountDatasetReports(reportsGroup, comp, reg, datasets)
 
 	variantRepo := postgres.NewReportVariantRepo()
 	datasetPermissions := make(map[string]string, len(datasets))
@@ -229,12 +229,6 @@ func registerReportRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fac
 	reportsGroup.PUT("/variants/:id", variantHandler.Update)
 	reportsGroup.DELETE("/variants/:id", variantHandler.Delete)
 
-	// Mount metadata under /metadata/reports/{key} for discoverability
-	metaGroup := rg.Group("/metadata/reports")
-	for _, ds := range datasets {
-		metaGroup.GET("/"+ds.Key, middleware.RequirePermission(ds.Permission), dsHandler.HandleMeta(ds.Key))
-	}
-
 	return comp
 }
 
@@ -249,7 +243,7 @@ func MountReportRoutes(group *gin.RouterGroup, factories *FactoryRegistry, reg *
 }
 
 // mountDatasetReports mounts the report endpoints of datasets under group.
-func mountDatasetReports(group *gin.RouterGroup, comp *compiler.Compiler, reg *metadata.Registry, datasets []*schema.Dataset) *handlers.DatasetReportHandler {
+func mountDatasetReports(group *gin.RouterGroup, comp *compiler.Compiler, reg *metadata.Registry, datasets []*schema.Dataset) {
 	dsHandler := handlers.NewDatasetReportHandler(handlers.NewBaseHandler(), comp, reg)
 	for _, ds := range datasets {
 		report := group.Group("/" + ds.Key)
@@ -259,7 +253,6 @@ func mountDatasetReports(group *gin.RouterGroup, comp *compiler.Compiler, reg *m
 		report.POST("/export", dsHandler.HandleExport(ds.Key))
 		report.POST("/grouped", dsHandler.HandleGrouped(ds.Key))
 	}
-	return dsHandler
 }
 
 // documentPrintForms collects the print forms that document registrations

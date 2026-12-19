@@ -1,15 +1,9 @@
 package dto
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/domain/notifications"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/tabular"
 )
-
-type UpdateSettingsSectionRequest struct {
-	Data    json.RawMessage `json:"data" binding:"required"`
-	Version int             `json:"version" binding:"required"`
-}
 
 // The route fixes the section type; JSONB persistence remains independent of HTTP.
 type SettingsSectionRequest[T any] struct {

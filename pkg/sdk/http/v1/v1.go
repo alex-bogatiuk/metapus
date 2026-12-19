@@ -105,12 +105,6 @@ func BuildReadRegistry(factories *core.FactoryRegistry) *metadata.Registry {
 	return core.BuildReadRegistry(factories)
 }
 
-// Catalog declares a catalog from its model T, which embeds entity.Catalog
-// and returns its Definition from EntityDefinition.
-func Catalog[T entity.DefinitionProvider, PT registry.CatalogModel[T]](presentation metadata.Presentation) *core.AutoCatalog[T, PT] {
-	return registry.Catalog[T, PT](presentation)
-}
-
 // RegisterCatalogRoutes registers standard CRUD routes for a catalog.
 // This eliminates the need to manually wire up routes for each catalog.
 //

@@ -3,14 +3,11 @@ package catalog_repo
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/Masterminds/squirrel"
 	"github.com/georgysavva/scany/v2/pgxscan"
-	"github.com/shopspring/decimal"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
-	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/currency"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
@@ -53,29 +50,6 @@ func (r *CurrencyRepo) FindByISOCode(ctx context.Context, isoCode string) (*curr
 	}
 
 	return &c, nil
-}
-
-// UpdateExchangeRate updates the exchange rate for a currency.
-func (r *CurrencyRepo) UpdateExchangeRate(ctx context.Context, currencyID id.ID, rate decimal.Decimal, date time.Time) error {
-	q := r.Builder().
-		Update(currency.Definition.Table).
-		Set("exchange_rate", rate).
-		Set("exchange_rate_date", date).
-		Set("updated_at", time.Now()).
-		Where(squirrel.Eq{"id": currencyID})
-
-	sql, args, err := q.ToSql()
-	if err != nil {
-		return fmt.Errorf("build update: %w", err)
-	}
-
-	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	_, err = querier.Exec(ctx, sql, args...)
-	if err != nil {
-		return fmt.Errorf("update exchange rate: %w", err)
-	}
-
-	return nil
 }
 
 func (r *CurrencyRepo) LockWrites(ctx context.Context) error {

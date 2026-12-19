@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,12 +26,9 @@ var configurationPackages = func() []string {
 	return roots
 }()
 
-// knownConfigurationLeaks lists tolerated platform → configuration imports.
-// It started with 105 edges and is now empty: the platform depends on no
-// configuration package. Keep it empty; invert a new dependency through a
-// platform extension point instead of listing it here.
-var knownConfigurationLeaks = map[string][]string{}
-
+// TestPlatformDoesNotDependOnConfiguration: the platform imports no
+// configuration package. Invert a new dependency through a platform extension
+// point.
 func TestPlatformDoesNotDependOnConfiguration(t *testing.T) {
 	t.Parallel()
 	_, currentFile, _, ok := runtime.Caller(0)
@@ -85,21 +81,9 @@ func TestPlatformDoesNotDependOnConfiguration(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	for pkg, imports := range actual {
-		for imported := range imports {
-			if !slices.Contains(knownConfigurationLeaks[pkg], imported) {
-				t.Errorf("platform package %s imports configuration package %s; "+
-					"move the dependency into the configuration or invert it through a platform interface", pkg, imported)
-			}
-		}
-	}
-	for pkg, allowed := range knownConfigurationLeaks {
-		for _, imported := range allowed {
-			if !actual[pkg][imported] {
-				t.Errorf("leak %s -> %s is gone; remove it from knownConfigurationLeaks", pkg, imported)
-			}
-		}
-	}
+	requireNoLeaks(t, actual,
+		"platform package %s imports configuration package %s; "+
+			"move the dependency into the configuration or invert it through a platform interface")
 }
 
 func isConfigurationPackage(importPath string) bool {

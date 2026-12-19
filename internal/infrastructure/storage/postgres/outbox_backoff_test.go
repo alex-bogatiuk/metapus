@@ -8,7 +8,7 @@ import (
 )
 
 func TestWebhookBackoffCoversTenAttemptsAcrossSeventyTwoHours(t *testing.T) {
-	backoff := WebhookBackoff()
+	backoff := webhookBackoff()
 	require.Equal(t, 30*time.Second, backoff.NextDelay(0))
 	require.Equal(t, 90*time.Second, backoff.NextDelay(1))
 	require.Equal(t, 8*time.Minute, backoff.NextDelay(2))

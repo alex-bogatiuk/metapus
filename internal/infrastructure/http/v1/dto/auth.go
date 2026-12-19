@@ -43,11 +43,6 @@ func (r *LoginRequest) ToCredentials() auth.Credentials {
 	}
 }
 
-// RefreshTokenRequest for token refresh.
-type RefreshTokenRequest struct {
-	RefreshToken string `json:"refreshToken" binding:"required"`
-}
-
 // AssignRoleRequest for assigning role to user.
 type AssignRoleRequest struct {
 	UserID   string `json:"userId" binding:"required,uuid"`

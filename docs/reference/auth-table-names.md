@@ -1,8 +1,8 @@
 # Имена таблиц безопасности
 
 Физические SQL-имена отделены от HTTP-маршрутов, permission codes и логического
-reference key `users`. Маршруты `/auth/users`, `/auth/roles`, permissions
-`admin.users`/`admin.roles` и коды действий step-up сохраняют свой контракт.
+reference key `users`. Маршруты `/auth/users`, `/auth/roles` и коды действий
+step-up сохраняют свой контракт.
 
 | Ранее | Таблица свежей БД |
 |---|---|

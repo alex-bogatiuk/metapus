@@ -32,6 +32,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/exchange_rate"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 func init() {
@@ -181,7 +182,7 @@ func (r *CryptoProviderBalanceOperationRegistration) Build(deps v1.DocumentDeps)
 	service := crypto_provider_balance_operation.NewService(repo, deps.PostingEngine, deps.Numerator, nil)
 	service.SetPolicyEngine(deps.PolicyEngine)
 	workflow := cryptoapp.NewProviderBalanceWorkflowService(repo, crypto_repo.NewProviderBalanceWorkflowRepo(), deps.Numerator, deps.PostingEngine,
-		command.NewExecutor(postgres.NewContextTxManager(), postgres.NewCommandRepository()), deps.StepUpChecker,
+		command.NewExecutor(tenant.ContextTxManager{}, postgres.NewCommandRepository()), deps.StepUpChecker,
 		crypto_repo.NewProviderOpeningAuthorityRepo(), postgres.NewEventLogRepo())
 	return cryptohandlers.NewCryptoProviderBalanceOperationHandler(deps.BaseHandler, service, workflow, deps.MovementProviders, deps.MovementRefResolver, deps.SettingsRepo)
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -26,7 +27,7 @@ func TestFinancialAdjustmentRepeatedPartialReversal(t *testing.T) {
 	withRemediationFixture(t, func(ctx context.Context, txm *sdktest.TxManager, f remediationFixture) {
 		q := txm.GetQuerier(ctx)
 		paymentID, custodyID, merchantID, feeID := attributedRemediationPayment(t, ctx, f, id.New(), "partial")
-		service := cryptoapp.NewFinancialAdjustmentService(postgres.NewContextTxManager(), crypto_repo.NewFinancialAdjustmentRepo())
+		service := cryptoapp.NewFinancialAdjustmentService(tenant.ContextTxManager{}, crypto_repo.NewFinancialAdjustmentRepo())
 		maker, checker := id.New(), id.New()
 		propose := func(key, custody, merchant, fee string) *cryptoapp.FinancialAdjustment {
 			adjustment, err := service.Propose(ctx, cryptoapp.ProposeFinancialAdjustmentCommand{
@@ -74,7 +75,7 @@ func TestFinancialAdjustmentPartialReversalBeforeReorg(t *testing.T) {
 		paymentID, custodyID, merchantID, feeID := attributedRemediationPayment(t, ctx, f, invoiceID, "reorg")
 		var txHash string
 		require.NoError(t, q.QueryRow(ctx, `SELECT tx_hash FROM doc_crypto_payments WHERE id=$1`, paymentID).Scan(&txHash))
-		service := cryptoapp.NewFinancialAdjustmentService(postgres.NewContextTxManager(), crypto_repo.NewFinancialAdjustmentRepo())
+		service := cryptoapp.NewFinancialAdjustmentService(tenant.ContextTxManager{}, crypto_repo.NewFinancialAdjustmentRepo())
 		adjustment, err := service.Propose(ctx, cryptoapp.ProposeFinancialAdjustmentCommand{
 			Mode: "payment_reversal", PaymentID: paymentID,
 			SourceLines: []cryptoapp.FinancialAdjustmentSourceSelection{
@@ -151,7 +152,7 @@ func attributedRemediationPayment(t *testing.T, ctx context.Context, f remediati
 
 func TestFinancialAdjustmentWalletCorrectionDirectAndApproved(t *testing.T) {
 	withRemediationFixture(t, func(ctx context.Context, txm *sdktest.TxManager, f remediationFixture) {
-		service := cryptoapp.NewFinancialAdjustmentService(postgres.NewContextTxManager(), crypto_repo.NewFinancialAdjustmentRepo())
+		service := cryptoapp.NewFinancialAdjustmentService(tenant.ContextTxManager{}, crypto_repo.NewFinancialAdjustmentRepo())
 		maker, checker := id.New(), id.New()
 		receipt, err := service.Propose(ctx, cryptoapp.ProposeFinancialAdjustmentCommand{
 			Mode: "wallet_balance", WalletID: f.wallet, TokenID: f.token, Direction: "receipt", Amount: "25", Direct: true,

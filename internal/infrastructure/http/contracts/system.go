@@ -16,7 +16,6 @@ func systemContracts() []Contract {
 		Response[[]dto.OptionResponse]("OptionListResponse"),
 		Request[dto.UpdateOptionRequest]("UpdateOptionRequest"),
 		Response[settings.Settings]("SystemSettingsResponse"),
-		Request[dto.UpdateSettingsSectionRequest]("UpdateSettingsSectionRequest"),
 		Request[dto.SettingsSectionRequest[settings.GeneralSettings]]("UpdateGeneralSettingsRequest"),
 		Request[dto.SettingsSectionRequest[settings.PerformanceSettings]]("UpdatePerformanceSettingsRequest"),
 		Request[dto.SettingsSectionRequest[settings.ExchangeRatesSettings]]("UpdateExchangeRatesSettingsRequest"),

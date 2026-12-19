@@ -172,7 +172,6 @@ export function requireHTTPContract(scope: string, method: string, path: string)
 
 export function validateHTTPBody(contract: HTTPRouteContract, body: RequestInit["body"]): void {
   if (contract.request) {
-    if (contract.optionalRequest && body == null) return
     if (typeof body !== "string") throw new Error(`JSON body required for ${contract.method} ${contract.path}`)
     contract.request.parse(JSON.parse(body))
   } else if (body != null) {

@@ -20,7 +20,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 // TreasuryWorkflowHandler exposes treasury withdrawal document workflow operations.
@@ -46,7 +46,7 @@ func NewTreasuryWorkflowHandler(
 	postingEngine cryptoapp.FinancialPostingEngine,
 ) *TreasuryWorkflowHandler {
 	approvals := cryptoapp.NewMoneyMovementApprovalService(approvalRepo, approvalSigners, stepUpChecker, policyServer)
-	requestTx := postgres.NewContextTxManager()
+	requestTx := tenant.ContextTxManager{}
 	holds := cryptoapp.NewOperationalHoldService(requestTx, crypto_repo.NewOperationalHoldRepo())
 	return &TreasuryWorkflowHandler{
 		base:          base,

@@ -20,6 +20,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 const (
@@ -319,7 +320,7 @@ func (r *OutboundRepo) RecordOutboundSettlement(ctx context.Context, task outbou
 			}
 			return r.ReleaseSweepClaims(ctx, []id.ID{task.SourceWalletID})
 		}
-		return cryptoapp.NewSweepLifecycleService(postgres.NewContextTxManager(), r).Complete(ctx, []id.ID{task.SourceWalletID}, []id.ID{task.LineID})
+		return cryptoapp.NewSweepLifecycleService(tenant.ContextTxManager{}, r).Complete(ctx, []id.ID{task.SourceWalletID}, []id.ID{task.LineID})
 	}
 	if task.Kind == settlementWithdrawal && !id.IsNil(task.LineID) {
 		return recordAMLWithdrawalFact(ctx, task, !failed)

@@ -78,44 +78,6 @@ func Auth(validator JWTValidator) gin.HandlerFunc {
 	}
 }
 
-// OptionalAuth validates token if present, but doesn't require it.
-func OptionalAuth(validator JWTValidator) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
-			c.Next()
-			return
-		}
-
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") {
-			c.Next()
-			return
-		}
-
-		user, err := validator.ValidateToken(c.Request.Context(), parts[1])
-		if err == nil && user != nil {
-			// Optional tenant mismatch check (only if TenantDB already resolved tenant)
-			resolvedTenantID := tenant.GetTenantID(c.Request.Context())
-			if resolvedTenantID != "" && user.TenantID != "" && resolvedTenantID != user.TenantID {
-				// Ignore token if it belongs to another tenant
-				c.Next()
-				return
-			}
-
-			ctx := appctx.WithUser(c.Request.Context(), user)
-			c.Request = c.Request.WithContext(ctx)
-			permSet := make(map[string]struct{}, len(user.Permissions))
-			for _, p := range user.Permissions {
-				permSet[p] = struct{}{}
-			}
-			c.Set("permissions_set", permSet)
-		}
-
-		c.Next()
-	}
-}
-
 // RequireRole middleware checks if user has required role.
 func RequireRole(roles ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {

@@ -296,10 +296,6 @@ type merchantWebhookRoute struct {
 	*crypto_worker.MerchantWebhookHandler
 }
 
-func (merchantWebhookRoute) BackoffFor(*postgres.OutboxMessage) postgres.BackoffStrategy {
-	return postgres.WebhookBackoff()
-}
-
 func (merchantWebhookRoute) RetryPolicyFor(msg *postgres.OutboxMessage) postgres.RetryPolicy {
 	return postgres.WebhookRetryPolicy(msg)
 }

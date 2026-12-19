@@ -6,8 +6,7 @@ func securityRoutes() []RouteContract {
 		routes = append(routes, RouteContract{Scope: "api", Method: method, Path: path, Request: request, Response: response})
 	}
 	add("POST", "/auth/register", "RegisterRequest", "UserResponse")
-	add("POST", "/auth/refresh", "RefreshTokenRequest", "TokenResponse")
-	routes[len(routes)-1].OptionalRequest = true // browser refresh uses its httpOnly cookie
+	add("POST", "/auth/refresh", "", "TokenResponse") // the token comes in an httpOnly cookie
 	add("POST", "/auth/logout", "", "")
 	add("GET", "/auth/me", "", "UserResponse")
 	add("GET", "/auth/me/permissions", "", "PermissionCodesResponse")

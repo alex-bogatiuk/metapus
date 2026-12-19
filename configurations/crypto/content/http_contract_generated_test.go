@@ -37,8 +37,9 @@ func TestRegistryCoversOwnedJSONDTOs(t *testing.T) {
 	for _, contract := range contracts.Registry(bundles...) {
 		registered[contract.Name] = true
 	}
-	// A mapper's internal bag has no HTTP JSON body.
-	excluded := map[string]bool{"DocRefsBag": true}
+	// These have no HTTP JSON body of their own: a mapper's internal bag and
+	// the fields embedded in the create and update requests.
+	excluded := map[string]bool{"DocRefsBag": true, "IntegrationAccountFields": true, "IntegrationPoolFields": true}
 	files, err := filepath.Glob("../../../internal/infrastructure/http/v1/dto/*.go")
 	require.NoError(t, err)
 	require.NotEmpty(t, files)

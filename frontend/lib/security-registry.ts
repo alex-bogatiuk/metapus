@@ -169,8 +169,6 @@ export function getAffinityRules(): AffinityRule[] {
 /** Labels for permission resources that are not metadata entities. */
 const resourceLabels: Record<string, string> = {
   admin: "Система",
-  report_document_journal: "Журнал документов",
-  report_documents: "Журнал документов",
 }
 
 export function registerResourceLabels(labels: Record<string, string>): void {

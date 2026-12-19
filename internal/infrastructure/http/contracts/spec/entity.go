@@ -30,7 +30,6 @@ func Response[T any](name string) Contract { return Contract{name, reflect.TypeF
 type RouteContract struct {
 	Scope, Method, Path string
 	Request, Response   string
-	OptionalRequest     bool
 	ResponseVariants    []string
 	ResponseParts       []string // table parts declared by this response
 	AddedRequestFields  []string // add-on parts whose schemas are in RequestPartSchemas

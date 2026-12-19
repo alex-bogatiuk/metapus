@@ -16,7 +16,7 @@ const list = (item: typeof make | typeof model) => z.object({
 })
 
 export function registerSubordinateTestContracts() {
-    const read = { scope: "api", method: "GET", request: null, requestFields: null, optionalRequest: false } as const
+    const read = { scope: "api", method: "GET", request: null, requestFields: null } as const
     const pair = z.object({ refType: z.string(), refId: z.uuid() }).nullable()
     const pairDraft = draft.extend({ target: pair, single: pair, version: z.int() })
     const pairRow = pairDraft.extend({ id: z.uuid(), deletionMark: z.boolean() })
@@ -42,7 +42,7 @@ export function registerSubordinateTestContracts() {
         { ...read, path: `/catalog/${modelRoute}`, response: list(model) },
         { ...read, path: `/catalog/${modelRoute}/:id`, response: model },
         { scope: "api", method: "POST", path: `/catalog/${modelRoute}`, request: modelDraft,
-            requestFields: ["code", "name", "ownerId"], response: model, optionalRequest: false },
+            requestFields: ["code", "name", "ownerId"], response: model },
     ]
     registerHTTPRoutes(routes)
 }

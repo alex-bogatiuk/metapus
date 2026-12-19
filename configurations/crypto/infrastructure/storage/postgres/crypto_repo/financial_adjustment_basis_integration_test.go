@@ -15,12 +15,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/stretchr/testify/require"
 )
 
 func adjustmentService() *cryptoapp.FinancialAdjustmentService {
-	return cryptoapp.NewFinancialAdjustmentService(postgres.NewContextTxManager(), NewFinancialAdjustmentRepo())
+	return cryptoapp.NewFinancialAdjustmentService(tenant.ContextTxManager{}, NewFinancialAdjustmentRepo())
 }
 
 func settledAdjustmentFixture(t *testing.T) paymentAttributionFixture {

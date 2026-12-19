@@ -386,7 +386,7 @@ func TestFundingRequiresAdoptionOfManualCorrectionAndProjectionMismatch(t *testi
 			f := newFundingFixture(t, true)
 			var err error
 			if scenario == "manual_correction" {
-				service := cryptoapp.NewFinancialAdjustmentService(postgres.NewContextTxManager(), crypto_repo.NewFinancialAdjustmentRepo())
+				service := cryptoapp.NewFinancialAdjustmentService(tenant.ContextTxManager{}, crypto_repo.NewFinancialAdjustmentRepo())
 				_, err = service.Propose(f.ctx, cryptoapp.ProposeFinancialAdjustmentCommand{Mode: "wallet_balance", WalletID: f.target.WalletID, TokenID: f.target.TokenID,
 					Direction: "receipt", Amount: "23", Direct: true, ReasonCode: "wallet_other", MakerID: id.New(), IdempotencyKey: id.New().String(),
 					Evidence: json.RawMessage(`{"description":"manual historical wallet correction"}`)})

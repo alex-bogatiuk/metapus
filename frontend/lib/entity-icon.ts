@@ -48,9 +48,6 @@ const entityIcons: Record<string, LucideIcon> = {
   // Integrations
   integration_account: Plug,
   integration_pool: Layers,
-
-  // Reports
-  "report-document-journal": ScrollText,
 }
 
 /**
@@ -64,7 +61,6 @@ export function getEntityIcon(entityType: string): LucideIcon {
 /** Pages that are not metadata entities; the longest matching prefix wins. */
 let pageIcons: [prefix: string, icon: LucideIcon][] = ([
   ["/finance/exchange-rates", TrendingUp],
-  ["/reports/document-journal", ScrollText],
   ["/reports", BarChart3],
   ["/admin/event-log", ScrollText],
   ["/admin/worker-jobs", Activity],

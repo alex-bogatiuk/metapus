@@ -134,14 +134,7 @@ const platformNavigation: Navigation = {
     {
       title: "Отчёты",
       icon: BarChart3,
-      groups: [
-        {
-          label: "Реестры и аналитика",
-          items: [
-            { entityKey: "report-document-journal", fallback: "Журнал документов", url: "/reports/document-journal" },
-          ],
-        },
-      ],
+      groups: [],
     },
   ],
   systemLinks: [
@@ -164,9 +157,6 @@ const platformNavigation: Navigation = {
 
     // Create (quick actions)
     { id: "create:counterparty", label: "Создать контрагента", url: "/catalogs/counterparties/new", icon: Plus, keywords: "создать новый контрагент", section: "create" },
-
-    // Reports
-    { id: "report:doc-journal", label: "Журнал документов", url: "/reports/document-journal", keywords: "журнал документов document journal", section: "report" },
 
     // System
     { id: "sys:settings", label: "Настройки", url: "/settings", keywords: "настройки системные settings system", section: "system", permission: SYSTEM_ADMIN },

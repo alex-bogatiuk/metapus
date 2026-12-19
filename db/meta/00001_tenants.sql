@@ -114,8 +114,6 @@ CREATE TABLE public_checkout_refs (
 CREATE INDEX idx_public_checkout_refs_active
     ON public_checkout_refs (ref_hash)
     WHERE status = 'active';
-CREATE INDEX idx_public_checkout_refs_resource
-    ON public_checkout_refs (tenant_id, resource_type, resource_id);
 CREATE INDEX idx_public_checkout_refs_reserved_expiry
     ON public_checkout_refs (expires_at)
     WHERE status = 'reserved' AND expires_at IS NOT NULL;
@@ -142,7 +140,6 @@ CREATE TABLE tenant_audit (
     id          SERIAL PRIMARY KEY,
     tenant_id   UUID REFERENCES tenants(id) ON DELETE SET NULL,
     action      VARCHAR(50) NOT NULL,  -- created, suspended, activated, deleted, migrated
-    actor       VARCHAR(255),          -- Who performed the action
     details     JSONB DEFAULT '{}',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

@@ -79,30 +79,6 @@ func FromSecurityProfiles(profiles []*security_profile.SecurityProfile) []Securi
 	return out
 }
 
-// SecurityProfileListItem is a lightweight response for list views.
-type SecurityProfileListItem struct {
-	ID          string    `json:"id"`
-	Code        string    `json:"code"`
-	Name        string    `json:"name"`
-	Description string    `json:"description,omitempty"`
-	IsSystem    bool      `json:"isSystem"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-}
-
-// FromSecurityProfileListItem converts domain SecurityProfile to lightweight list item.
-func FromSecurityProfileListItem(p *security_profile.SecurityProfile) SecurityProfileListItem {
-	return SecurityProfileListItem{
-		ID:          p.ID.String(),
-		Code:        p.Code,
-		Name:        p.Name,
-		Description: p.Description,
-		IsSystem:    p.IsSystem,
-		CreatedAt:   p.CreatedAt,
-		UpdatedAt:   p.UpdatedAt,
-	}
-}
-
 // --- SecurityProfile Request DTOs ---
 
 // CreateSecurityProfileRequest is the request body for creating a security profile.
@@ -195,22 +171,6 @@ func (r *UpdateSecurityProfileRequest) ApplyTo(profile *security_profile.Securit
 // AssignProfileRequest is the request for assigning a user to a security profile.
 type AssignProfileRequest struct {
 	UserID string `json:"userId" binding:"required,uuid"`
-}
-
-// --- User list response for admin ---
-
-// UserListItem represents a user in the admin user list.
-type UserListItem struct {
-	ID        string    `json:"id"`
-	Email     string    `json:"email"`
-	FirstName string    `json:"firstName,omitempty"`
-	LastName  string    `json:"lastName,omitempty"`
-	FullName  string    `json:"fullName"`
-	IsActive  bool      `json:"isActive"`
-	IsAdmin   bool      `json:"isAdmin"`
-	Roles     []string  `json:"roles"`
-	ProfileID *string   `json:"profileId,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
 }
 
 // ProfileUserItem represents a user assigned to a specific profile.

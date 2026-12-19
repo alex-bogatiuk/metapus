@@ -154,7 +154,7 @@ Audit/security journal — `sys_event_log`, category `security`, event types
 ## 2. RBAC (Role-Based Access Control)
 
 Доступ к каждому HTTP-эндпоинту закрыт разрешением (Permission String).
-Формат entity permissions: `сущность:имя:действие` (например, `document:crypto_invoice:post`); административные permissions также используют отдельные коды, например `admin.users`.
+Формат entity permissions: `сущность:имя:действие` (например, `document:crypto_invoice:post`). Административные маршруты, включая пользователей, роли и автоматизации, проверяют `system:admin`.
 JWT содержит список разрешений пользователя. Middleware `RequirePermission` делает проверку за `O(1)` (Set lookup). Роль `admin` игнорирует RBAC проверки.
 
 Права зарегистрированных сущностей в миграциях не объявляются: `v1.FactoryRegistry.Permissions()` выводит их из того же реестра, что монтирует маршруты. Справочник получает `read`, `create`, `update`, `delete`; документ — те из `read`, `create`, `update`, `delete`, `post`, `unpost`, что открывают его capabilities; кроме того — права объявленных действий документа (`DocumentActions`) и `read` каждого отчёта (`Dataset.Permission`). Ресурс права — ключ сущности (`currency`, для отчёта `report_<key>`), по нему редактор ролей подписывает строку из metadata.

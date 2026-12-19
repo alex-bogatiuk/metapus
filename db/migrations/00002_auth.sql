@@ -51,7 +51,6 @@ CREATE TABLE auth_permissions (
     action      VARCHAR(50)  NOT NULL
 );
 CREATE INDEX idx_permissions_resource ON auth_permissions (resource);
-CREATE INDEX idx_permissions_code     ON auth_permissions (code);
 
 -- Role ↔ Permission (M2M)
 CREATE TABLE auth_role_permissions (
@@ -312,12 +311,7 @@ INSERT INTO auth_permissions (code, name, description, resource, action) VALUES
     ('catalog:contract:read',   'Чтение договоров',   'View contracts catalog', 'contract', 'read'),
     ('catalog:contract:create', 'Создание договоров', 'Create contracts', 'contract', 'create'),
     ('catalog:contract:update', 'Изменение договоров', 'Update contracts', 'contract', 'update'),
-    ('catalog:contract:delete', 'Удаление договоров', 'Delete contracts', 'contract', 'delete'),
-    -- Reports
-    ('report:document-journal:read', 'Журнал документов', 'View documents journal report', 'report_document_journal', 'read'),
-    -- Admin
-    ('admin.users',  'Управление пользователями', 'User management', 'admin', 'users'),
-    ('admin.roles',  'Управление ролями',         'Role management', 'admin', 'roles')
+    ('catalog:contract:delete', 'Удаление договоров', 'Delete contracts', 'contract', 'delete')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO auth_roles (id, code, name, description, is_system) VALUES
@@ -333,18 +327,16 @@ INSERT INTO auth_role_permissions (role_id, permission_id)
 SELECT 'b0000000-0000-0000-0000-000000000001', id FROM auth_permissions
 ON CONFLICT DO NOTHING;
 
--- Accountant: read catalogs + full documents + reports + registers
+-- Accountant: read everything
 INSERT INTO auth_role_permissions (role_id, permission_id)
 SELECT 'b0000000-0000-0000-0000-000000000002', id FROM auth_permissions
 WHERE action = 'read'
-   OR resource IN ('report_document_journal')
 ON CONFLICT DO NOTHING;
 
--- Manager: full catalogs + read/create/update documents + reports
+-- Manager: full catalogs
 INSERT INTO auth_role_permissions (role_id, permission_id)
 SELECT 'b0000000-0000-0000-0000-000000000003', id FROM auth_permissions
-WHERE (resource IN ('counterparty', 'currency', 'organization', 'contract'))
-   OR resource IN ('report_document_journal')
+WHERE resource IN ('counterparty', 'currency', 'organization', 'contract')
 ON CONFLICT DO NOTHING;
 
 -- User: read-only everything
@@ -360,38 +352,6 @@ CROSS JOIN (VALUES ('read'),('create'),('update'),('delete')) AS a(action);
 
 INSERT INTO auth_role_permissions(role_id,permission_id)
 SELECT 'b0000000-0000-0000-0000-000000000001',id FROM auth_permissions WHERE resource IN ('integration_account','integration_pool');
-
-INSERT INTO auth_permissions (code, name, description, resource, action) VALUES
-    -- Automation: Accounts
-    ('automation_account.read',   'Чтение аккаунтов автоматизации',   'View automation accounts', 'automation_account', 'read'),
-    ('automation_account.create', 'Создание аккаунтов автоматизации', 'Create automation accounts', 'automation_account', 'create'),
-    ('automation_account.update', 'Изменение аккаунтов автоматизации', 'Update automation accounts', 'automation_account', 'update'),
-    ('automation_account.delete', 'Удаление аккаунтов автоматизации', 'Delete automation accounts', 'automation_account', 'delete'),
-    -- Automation: Channels
-    ('automation_channel.read',   'Чтение каналов доставки',   'View automation channels', 'automation_channel', 'read'),
-    ('automation_channel.create', 'Создание каналов доставки', 'Create automation channels', 'automation_channel', 'create'),
-    ('automation_channel.update', 'Изменение каналов доставки', 'Update automation channels', 'automation_channel', 'update'),
-    ('automation_channel.delete', 'Удаление каналов доставки', 'Delete automation channels', 'automation_channel', 'delete'),
-    -- Automation: Rules
-    ('automation_rule.read',   'Чтение правил автоматизации',   'View automation rules', 'automation_rule', 'read'),
-    ('automation_rule.create', 'Создание правил автоматизации', 'Create automation rules', 'automation_rule', 'create'),
-    ('automation_rule.update', 'Изменение правил автоматизации', 'Update automation rules', 'automation_rule', 'update'),
-    ('automation_rule.delete', 'Удаление правил автоматизации', 'Delete automation rules', 'automation_rule', 'delete'),
-    -- Automation: History (read-only)
-    ('automation_history.read', 'Чтение истории автоматизации', 'View automation execution history', 'automation_history', 'read')
-ON CONFLICT (code) DO NOTHING;
-
--- Grant all automation permissions to Admin role
-INSERT INTO auth_role_permissions (role_id, permission_id)
-SELECT 'b0000000-0000-0000-0000-000000000001', id FROM auth_permissions
-WHERE resource LIKE 'automation_%'
-ON CONFLICT DO NOTHING;
-
--- Grant read-only automation access to Accountant
-INSERT INTO auth_role_permissions (role_id, permission_id)
-SELECT 'b0000000-0000-0000-0000-000000000002', id FROM auth_permissions
-WHERE resource LIKE 'automation_%' AND action = 'read'
-ON CONFLICT DO NOTHING;
 
 INSERT INTO auth_permissions(code,name,resource,action) VALUES
  ('register:exchange_rate:read','Чтение курсов валют','exchange_rate','read'),

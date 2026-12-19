@@ -60,7 +60,7 @@ test("Ctrl+D and F9 move the typed display and PUT preserves an explicit clear",
     expect(copyRows(cleared, keys, ["target"]).rows[2]).toMatchObject(cleared[1])
     const path = "/document/typed-test/:id"
     const pair = z.object({ refType: z.string(), refId: z.uuid() })
-    registerHTTPRoutes([{ scope: "api", method: "PUT", path, optionalRequest: false, response: null,
+    registerHTTPRoutes([{ scope: "api", method: "PUT", path, response: null,
         requestFields: ["lines"], requestParts: { lines: ["target", "note"] }, nullablePartFields: { lines: ["target"] },
         request: z.object({ lines: z.array(z.object({ target: pair.nullable(), note: z.string().optional() })) }) }])
     const body = projectFormRequest("PUT", "/document/typed-test/42", { lines: [rows[0], { ...cleared[1], note: null }] })

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -91,48 +90,6 @@ func (p *OutboxPublisher) Publish(ctx context.Context, event domain.DomainEvent)
 	return nil
 }
 
-// PublishBatch writes multiple events to the outbox.
-func (p *OutboxPublisher) PublishBatch(ctx context.Context, events []domain.DomainEvent) (retErr error) {
-	txManager := MustGetTxManager(ctx)
-	tx := txManager.GetTx(ctx)
-	if tx == nil {
-		return fmt.Errorf("outbox publish requires transaction context")
-	}
-
-	batch := &pgx.Batch{}
-	now := time.Now().UTC()
-
-	for _, event := range events {
-		payloadBytes, err := json.Marshal(event.Payload)
-		if err != nil {
-			return fmt.Errorf("marshal event payload: %w", err)
-		}
-
-		business := platformtelemetry.BusinessIDs(ctx, event.AggregateID.String())
-		batch.Queue(`
-			INSERT INTO sys_outbox (id, aggregate_type, aggregate_id, event_type, payload, status, created_at,
-			                        traceparent,correlation_id,causation_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7,$8,$9,$10)
-		`, id.New(), event.AggregateType, event.AggregateID, event.EventType, payloadBytes, OutboxStatusPending,
-			now, platformtelemetry.Traceparent(ctx), business.CorrelationID, business.CausationID)
-	}
-
-	results := tx.SendBatch(ctx, batch)
-	defer func() {
-		if cErr := results.Close(); cErr != nil && retErr == nil {
-			retErr = fmt.Errorf("close batch results: %w", cErr)
-		}
-	}()
-
-	for range events {
-		if _, err := results.Exec(); err != nil {
-			return fmt.Errorf("batch insert outbox message: %w", err)
-		}
-	}
-
-	return nil
-}
-
 // OutboxRelay reads and processes messages from the outbox.
 // Used by the background worker to publish events to message broker.
 type OutboxRelay struct {
@@ -151,11 +108,6 @@ type OutboxHandler interface {
 	Handle(ctx context.Context, msg *OutboxMessage) error
 }
 
-// OutboxBackoffProvider optionally selects a retry schedule per message.
-type OutboxBackoffProvider interface {
-	BackoffFor(msg *OutboxMessage) BackoffStrategy
-}
-
 // RetryPolicy controls retries for one outbox message without imposing
 // webhook-specific limits on unrelated outbox consumers.
 type RetryPolicy struct {
@@ -164,6 +116,7 @@ type RetryPolicy struct {
 	Deadline    time.Time
 }
 
+// OutboxRetryPolicyProvider optionally selects a retry policy per message.
 type OutboxRetryPolicyProvider interface {
 	RetryPolicyFor(msg *OutboxMessage) RetryPolicy
 }
@@ -231,9 +184,9 @@ func (b TableBackoff) NextDelay(retryCount int) time.Duration {
 	return time.Minute // safety fallback
 }
 
-// WebhookBackoff returns interval deltas that place attempts at approximately
+// webhookBackoff returns interval deltas that place attempts at approximately
 // 0, 30s, 2m, 10m, 1h, 6h, 12h, 24h, 48h and 72h from event creation.
-func WebhookBackoff() BackoffStrategy {
+func webhookBackoff() BackoffStrategy {
 	return TableBackoff{
 		Intervals: []time.Duration{
 			30 * time.Second,
@@ -252,7 +205,7 @@ func WebhookBackoff() BackoffStrategy {
 func WebhookRetryPolicy(msg *OutboxMessage) RetryPolicy {
 	return RetryPolicy{
 		Backoff: DeterministicJitterBackoff{
-			Base: WebhookBackoff(), Seed: msg.ID.String(), Fraction: 0.10,
+			Base: webhookBackoff(), Seed: msg.ID.String(), Fraction: 0.10,
 		},
 		MaxAttempts: 10,
 		Deadline:    msg.CreatedAt.Add(72 * time.Hour),
@@ -444,10 +397,6 @@ func (r *OutboxRelay) processMessage(ctx context.Context, msg *OutboxMessage) er
 				policy.MaxAttempts = selected.MaxAttempts
 			}
 			policy.Deadline = selected.Deadline
-		} else if provider, ok := r.handler.(OutboxBackoffProvider); ok {
-			if selected := provider.BackoffFor(msg); selected != nil {
-				policy.Backoff = selected
-			}
 		}
 		now := time.Now().UTC()
 		nextRetry := now.Add(policy.Backoff.NextDelay(msg.RetryCount))

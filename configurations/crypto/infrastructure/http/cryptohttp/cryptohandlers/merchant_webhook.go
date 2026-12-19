@@ -16,8 +16,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/telemetry"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 type MerchantWebhookHandler struct {
@@ -29,7 +29,7 @@ type MerchantWebhookHandler struct {
 }
 
 func NewMerchantWebhookHandler(repo crypto.MerchantWebhookRepository, secrets crypto.WebhookSecretStore, deliveryRepo crypto.WebhookDeliveryRepository) *MerchantWebhookHandler {
-	service, err := cryptoapp.NewMerchantWebhookService(repo, secrets, postgres.NewContextTxManager(), webhook.ValidateWebhookURL)
+	service, err := cryptoapp.NewMerchantWebhookService(repo, secrets, tenant.ContextTxManager{}, webhook.ValidateWebhookURL)
 	if err != nil {
 		panic("create merchant webhook handler: " + err.Error())
 	}

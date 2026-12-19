@@ -95,9 +95,6 @@ func (r *FactoryRegistry) RegisterBasis(rule BasisRule) {
 	r.basis = append(r.basis, rule)
 }
 
-// BasisRules returns the declared basis rules.
-func (r *FactoryRegistry) BasisRules() []BasisRule { return r.basis }
-
 func (r *FactoryRegistry) basisRulesTo(target string) []BasisRule {
 	var rules []BasisRule
 	for _, rule := range r.basis {

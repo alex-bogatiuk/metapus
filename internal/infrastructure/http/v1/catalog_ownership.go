@@ -174,7 +174,7 @@ func checkOwnerContracts(catalog CatalogRegistration, def entity.Definition) {
 			if field.Type != reflect.TypeFor[id.ID]() {
 				panic(fmt.Sprintf("catalog %q: %s DTO must declare ownerId as id.ID", def.Key, purpose))
 			}
-			if direction == contracts.Input && (!requiredField || route.OptionalRequest) {
+			if direction == contracts.Input && !requiredField {
 				panic(fmt.Sprintf("catalog %q: %s DTO must require ownerId", def.Key, purpose))
 			}
 			delete(required, key)

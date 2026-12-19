@@ -14,7 +14,6 @@ export interface HTTPRouteContract {
   responseParts?: readonly string[]
   requestPartSchemas?: Readonly<Record<string, z.ZodType>>
   responsePartSchemas?: Readonly<Record<string, z.ZodType>>
-  optionalRequest: boolean
   /**
    * An add-on's part of a route of its base (an extension of a catalog): its
    * request and response hold only the fields the add-on adds, and

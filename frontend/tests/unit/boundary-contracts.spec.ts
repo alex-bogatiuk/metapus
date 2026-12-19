@@ -129,7 +129,7 @@ test("SSE validates split frames and omitted zero counters before callbacks", as
   } }), { headers: { "Content-Type": "text/event-stream" } })
   const events: BatchProgressEvent[] = []
   registerHTTPRoutes([{ scope: "api", method: "POST", path: "/document/probe/batch-action-by-filter", request: BatchActionByFilterRequestSchema,
-    requestFields: ["action", "filter"], response: null, optionalRequest: false }])
+    requestFields: ["action", "filter"], response: null }])
   await fetchSSE("/document/probe/batch-action-by-filter", { action: "post", filter: [] }, batchProgressSchema, event => events.push(event))
   expect(events).toEqual([
     { type: "started", total: 2, processed: 0, success: 0, failed: 0 },

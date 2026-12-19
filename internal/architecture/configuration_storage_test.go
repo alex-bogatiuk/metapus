@@ -17,18 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// knownConfigurationTableLeaks lists platform files whose string literals name
-// configuration tables. It is empty: query configuration tables from a
-// configuration package, or invert the dependency (integrations.PoolConsumer),
-// instead of listing a file here.
-var knownConfigurationTableLeaks = map[string][]string{}
-
-// knownConfigurationTestLeaks lists platform packages whose tests import
-// configuration packages. It is empty: a test of the assembled application
-// (all contracts, the configuration's datasets) lives in configurations/crypto/content, and
-// a test of configuration behaviour in the configuration's own package.
-var knownConfigurationTestLeaks = map[string][]string{}
-
 var createRelationPattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:UNLOGGED\s+)?(?:TABLE|(?:MATERIALIZED\s+)?VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*)`)
 
 var _createAccumulationTablePattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:(?:UNLOGGED|TEMP(?:ORARY)?)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"[^"]+"|\w+)\s*\.\s*)?(reg_\w+_(?:movements|balances)\b|"reg_\w+_(?:movements|balances)")`)
@@ -64,6 +52,9 @@ func sqlWithoutComments(sql string) string {
 	return code.String()
 }
 
+// TestPlatformCodeDoesNotQueryConfigurationTables keeps configuration tables
+// out of the platform's string literals: query them from a configuration
+// package, or invert the dependency (integrations.PoolConsumer).
 func TestPlatformCodeDoesNotQueryConfigurationTables(t *testing.T) {
 	t.Parallel()
 	repoRoot := repositoryRoot(t)
@@ -73,9 +64,8 @@ func TestPlatformCodeDoesNotQueryConfigurationTables(t *testing.T) {
 	walkPlatformGo(t, repoRoot, false, func(rel string, file *ast.File) {
 		collectConfigurationTables(actual, tablePattern, rel, file)
 	})
-	compareKnownLeaks(t, actual, knownConfigurationTableLeaks,
-		"platform file %s names configuration table %s; move the query into a configuration package",
-		"leak %s -> %s is gone; remove it from knownConfigurationTableLeaks")
+	requireNoLeaks(t, actual,
+		"platform file %s names configuration table %s; move the query into a configuration package")
 }
 
 // TestPlatformMigrationsDoNotNameConfigurationTables keeps the platform's
@@ -101,6 +91,10 @@ func TestPlatformMigrationsDoNotNameConfigurationTables(t *testing.T) {
 	}
 }
 
+// TestPlatformTestsDoNotImportConfiguration: a test of the assembled
+// application (all contracts, the configuration's datasets) lives in
+// configurations/crypto/content, and a test of configuration behaviour in the
+// configuration's own package.
 func TestPlatformTestsDoNotImportConfiguration(t *testing.T) {
 	t.Parallel()
 	repoRoot := repositoryRoot(t)
@@ -119,9 +113,8 @@ func TestPlatformTestsDoNotImportConfiguration(t *testing.T) {
 			actual[pkg][value] = true
 		}
 	})
-	compareKnownLeaks(t, actual, knownConfigurationTestLeaks,
-		"tests of platform package %s import configuration package %s; move the test to the configuration side",
-		"leak %s -> %s is gone; remove it from knownConfigurationTestLeaks")
+	requireNoLeaks(t, actual,
+		"tests of platform package %s import configuration package %s; move the test to the configuration side")
 }
 
 func repositoryRoot(t *testing.T) string {
@@ -218,20 +211,13 @@ func walkGo(t *testing.T, repoRoot string, tops []string, tests bool, skip func(
 	}
 }
 
-func compareKnownLeaks(t *testing.T, actual map[string]map[string]bool, known map[string][]string, newLeak, goneLeak string) {
+// requireNoLeaks reports every owner → target edge in actual. The rules have no
+// exception list: fix the code instead of tolerating an edge.
+func requireNoLeaks(t *testing.T, actual map[string]map[string]bool, leak string) {
 	t.Helper()
 	for owner, targets := range actual {
 		for target := range targets {
-			if !slices.Contains(known[owner], target) {
-				t.Errorf(newLeak, owner, target)
-			}
-		}
-	}
-	for owner, targets := range known {
-		for _, target := range targets {
-			if !actual[owner][target] {
-				t.Errorf(goneLeak, owner, target)
-			}
+			t.Errorf(leak, owner, target)
 		}
 	}
 }

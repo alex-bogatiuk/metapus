@@ -899,12 +899,6 @@ export const EntitySummaryResponseSchema: z.ZodType<Wire.EntitySummaryResponse> 
   "readPermission": z.string().optional(),
 }))
 
-export const ErrorResponseSchema: z.ZodType<Wire.ErrorResponse> = z.lazy(() => z.object({
-  "code": z.string(),
-  "message": z.string(),
-  "details": z.record(z.string(), jsonValueSchema).optional(),
-}))
-
 export const EventLogCursorResponseSchema: z.ZodType<Wire.EventLogCursorResponse> = z.lazy(() => z.object({
   "items": z.array(EventLogResponseSchema),
   "nextCursor": z.string().optional(),
@@ -1189,18 +1183,6 @@ export const IntegrationAccountCursorResponseSchema: z.ZodType<Wire.IntegrationA
   "totalCount": z.number().int().nullable(),
 }))
 
-export const IntegrationAccountFieldsSchema: z.ZodType<Wire.IntegrationAccountFields> = z.lazy(() => z.strictObject({
-  "code": z.string().optional(),
-  "name": z.string(),
-  "provider": z.string(),
-  "externalAccountRef": z.string().optional(),
-  "isActive": z.boolean().optional(),
-  "resetDay": z.number().int().optional(),
-  "resetTimezone": z.string().optional(),
-  "credentialsExpiresAt": z.string().nullable().optional(),
-  "credentials": IntegrationsCredentialsInputSchema.nullable().optional(),
-}))
-
 export const IntegrationAccountResponseSchema: z.ZodType<Wire.IntegrationAccountResponse> = z.lazy(() => z.object({
   "id": z.string(),
   "version": z.number().int(),
@@ -1287,14 +1269,6 @@ export const IntegrationPoolCursorResponseSchema: z.ZodType<Wire.IntegrationPool
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
-}))
-
-export const IntegrationPoolFieldsSchema: z.ZodType<Wire.IntegrationPoolFields> = z.lazy(() => z.strictObject({
-  "code": z.string().optional(),
-  "name": z.string(),
-  "provider": z.string(),
-  "isActive": z.boolean().optional(),
-  "accountIds": z.array(z.string()).optional(),
 }))
 
 export const IntegrationPoolResponseSchema: z.ZodType<Wire.IntegrationPoolResponse> = z.lazy(() => z.object({
@@ -1748,10 +1722,6 @@ export const RateSourceResponseSchema: z.ZodType<Wire.RateSourceResponse> = z.la
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
 
-export const RefreshTokenRequestSchema: z.ZodType<Wire.RefreshTokenRequest> = z.lazy(() => z.strictObject({
-  "refreshToken": z.string(),
-}))
-
 export const RegisterImportErrorsResponseSchema: z.ZodType<Wire.RegisterImportErrorsResponse> = z.lazy(() => z.array(RegisterimportRowErrorSchema))
 
 export const RegisterImportFieldsResponseSchema: z.ZodType<Wire.RegisterImportFieldsResponse> = z.lazy(() => z.object({
@@ -1929,16 +1899,6 @@ export const SecurityProfileBriefSchema: z.ZodType<Wire.SecurityProfileBrief> = 
   "id": z.string(),
   "code": z.string(),
   "name": z.string(),
-}))
-
-export const SecurityProfileListItemSchema: z.ZodType<Wire.SecurityProfileListItem> = z.lazy(() => z.object({
-  "id": z.string(),
-  "code": z.string(),
-  "name": z.string(),
-  "description": z.string().optional(),
-  "isSystem": z.boolean(),
-  "createdAt": z.string(),
-  "updatedAt": z.string(),
 }))
 
 export const SecurityProfileListResponseSchema: z.ZodType<Wire.SecurityProfileListResponse> = z.lazy(() => z.object({
@@ -2200,11 +2160,6 @@ export const UpdateCurrencyRequestSchema: z.ZodType<Wire.UpdateCurrencyRequest> 
   "version": z.number().int(),
 }))
 
-export const UpdateExchangeRateRequestSchema: z.ZodType<Wire.UpdateExchangeRateRequest> = z.lazy(() => z.strictObject({
-  "rate": z.union([z.number().finite(), z.string()]),
-  "date": z.string().optional(),
-}))
-
 export const UpdateExchangeRatesSettingsRequestSchema: z.ZodType<Wire.UpdateExchangeRatesSettingsRequest> = z.lazy(() => z.strictObject({
   "data": SettingsExchangeRatesSettingsInputSchema,
   "version": z.number().int(),
@@ -2340,11 +2295,6 @@ export const UpdateSecurityProfileRequestSchema: z.ZodType<Wire.UpdateSecurityPr
   "fieldPolicies": z.array(DtoFieldPolicyInputInputSchema).optional(),
 }))
 
-export const UpdateSettingsSectionRequestSchema: z.ZodType<Wire.UpdateSettingsSectionRequest> = z.lazy(() => z.strictObject({
-  "data": jsonValueSchema,
-  "version": z.number().int(),
-}))
-
 export const UpdateUserRequestSchema: z.ZodType<Wire.UpdateUserRequest> = z.lazy(() => z.strictObject({
   "firstName": z.string().nullable().optional(),
   "lastName": z.string().nullable().optional(),
@@ -2358,19 +2308,6 @@ export const UpdateVariantRequestSchema: z.ZodType<Wire.UpdateVariantRequest> = 
   "isDefault": z.boolean().optional(),
   "config": VariantsVariantConfigInputSchema.optional(),
   "version": z.number().int(),
-}))
-
-export const UserListItemSchema: z.ZodType<Wire.UserListItem> = z.lazy(() => z.object({
-  "id": z.string(),
-  "email": z.string(),
-  "firstName": z.string().optional(),
-  "lastName": z.string().optional(),
-  "fullName": z.string(),
-  "isActive": z.boolean(),
-  "isAdmin": z.boolean(),
-  "roles": z.array(z.string()),
-  "profileId": z.string().optional(),
-  "createdAt": z.string(),
 }))
 
 export const UserPreferencesResponseSchema: z.ZodType<Wire.UserPreferencesResponse> = z.lazy(() => z.object({

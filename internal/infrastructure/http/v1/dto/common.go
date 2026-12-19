@@ -65,28 +65,10 @@ type SuccessResponse struct {
 	Message string `json:"message,omitempty"`
 }
 
-// --- Error Response ---
-
-// ErrorResponse for error details.
-type ErrorResponse struct {
-	Code    string         `json:"code"`
-	Message string         `json:"message"`
-	Details map[string]any `json:"details,omitempty"`
-}
-
 // --- Deletion ---
 type SetDeletionMarkRequest struct {
 	Marked bool `json:"marked"`
 }
-
-// --- Reference Resolution Table Constants ---
-// Centralized table names for postgres.ReferenceResolver / ResolvedRefs.
-// Used by CollectXxxRefs and FromXxx functions across all entity DTOs.
-
-const (
-	TableOrganizations = "cat_organizations"
-	TableCurrencies    = "cat_currencies"
-)
 
 // --- ID Conversion Helpers ---
 
