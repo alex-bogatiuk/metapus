@@ -1,0 +1,26 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "D3",
+      "category": "tests",
+      "cause": "design_change",
+      "file": "internal/architecture/json_duration_test.go:196,321-326",
+      "fix": "Упростить проверку в `exposedDurationFieldNames` для встроенных полей (`len(field.Names) == 0`) до `if name != nil { return []*ast.Ident{name} }` и перенести `imports.go:15: named requires json:\"-\"` в ожидаемые нарушения подтеста `time imports and embedding`.",
+      "id": "N1",
+      "remark": "В `exposedDurationFieldNames` неэкспортируемое встроенное поле с явным именем JSON-тега (`named[elapsed.Duration] \\`json:\"named\"\\``) отбрасывается из-за условия `name.IsExported() || jsonName == \"\"` (это следует нашей формулировке N4 из цикла 1). По факту в Go 1.27 `encoding/json/v2` (`$GOROOT/src/encoding/json/v2/fields.go:204-209,427`) встроенная неэкспортируемая структура с явным именем не игнорируется (`sf.Anonymous && tf.Kind() == reflect.Struct`), сериализуется под ключом `\"named\"` и падает в рантайме на `time.Duration` (а не-структура даёт `SemanticError`). В `json/v2` любое встроенное поле без `json:\"-\"` активно.",
+      "severity": "nit"
+    },
+    {
+      "acceptance_criterion": "D3",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "internal/architecture/json_duration_test.go:281-287,351-380",
+      "fix": "В `containsDuration` в ветке `default` (или явно для `*ast.FuncType`, `*ast.ChanType`, `*ast.InterfaceType`) обходить вложенные `*ast.StructType` с `inJSON = false` и возвращать `false`, чтобы неразмеченные `Function`/`Channel` по-прежнему пропускались, а структуры с собственными `json`-тегами внутри них проверялись.",
+      "id": "N2",
+      "remark": "Поскольку `ast.Inspect` возвращает `false` на внешнем `*ast.StructType`, а `containsDuration` не спускается внутрь `*ast.FuncType`, `*ast.ChanType` и `*ast.InterfaceType`, анонимная структура с собственными `json`-тегами внутри такого поля (например, `Ch chan struct{ Wait time.Duration \\`json:\"wait\"\\` }`) больше не проверяется, хотя плоский `ast.Preorder` цикла 1 её видел.",
+      "severity": "nit"
+    }
+  ],
+  "summary": "Дельта цикла 2 (`diff-r2-delta.patch`), `internal/architecture/json_duration_test.go`, `docs/sdk/CHANGELOG.md`, `sol-r2.md`, `gates-r2.log` и `coverage-r2.txt` проверены. Все пять замечаний цикла 1 (N1–N5) закрыты:\n\n- **N1 (закрыто):** `checkDurationStruct` включает `inJSON` только при `tagged && tag != \"-\"`; подтест `JSON tags` проверяет отсутствие ложного срабатывания на структуре с единственным `json:\"-\"` (`ProcessConfig`) и срабатывание на структуре с единственным `Wait time.Duration \\`json:\"wait\"\\``.\n- **N2 (закрыто):** рекурсивный обход пробрасывает `inJSON` во вложенные анонимные `*ast.StructType` через указатели, срезы, массивы, ключ и значение `map` (без короткого замыкания) и аргументы generic (`IndexExpr`/`IndexListExpr`, без короткого замыкания), сбрасывает контекст на `json:\"-\"` и неэкспортируемых полях, не дублирует диагностику для вложенных структур со своими тегами (`nested_structs` проверяет все случаи).\n- **N3 (закрыто):** проверка D4 переведена с `bytes.Index` на AST-обход `*ast.Ident` без комментариев, фиксирует все повторные вхождения с точными строками и пропускает комментарии, строковые литералы и более длинные имена (`forbidden_option_fixture`).\n- **N4 (закрыто):** `timePackages` собирает все алиасы `\"time\"` после `_ \"time\"`, включая точечный импорт `. \"time\"`; встроенные неэкспортируемые generic-обёртки без явного JSON-имени (`box[elapsed.Duration]`, `*optional[elapsed.Duration] \\`json:\",omitempty\"\\``) проверяются (`time_imports_and_embedding`); `main_module` требует `checkedFiles > 0`.\n- **N5 (закрыто):** обе формулировки в `docs/sdk/CHANGELOG.md:22-23` приведены в точное соответствие с публичным `pkg/sdk` и тестами C1, D1, D2.\n\nМатрица критериев A1–D5 доказана, покрытие изменённых строк с операторами 100% (`coverage-r2.txt`), все гейты (`gates-r2.log`: сборка, `vet` с тегом и без, архитектурные, модульные и 31 интеграционный тест, `golangci-lint` — 0 замечаний, `http-contracts -check` и `check-configurations.sh` по 4 конфигурациям, фронтенд `tsc`/`eslint`/273 теста) зелёные. Два мелких краевых случая в `json_duration_test.go` отмечены как `nit` без возврата. Вердикт: approve.",
+  "verdict": "approve"
+}

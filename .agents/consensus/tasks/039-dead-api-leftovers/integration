@@ -1,0 +1,3 @@
+-run TestTypedRef ./internal/infrastructure/http/v1/
+-run TestConnectTenantBindsTheTenantDatabase ./internal/infrastructure/storage/postgres/
+-run TestRPCManagement ./configurations/crypto/infrastructure/storage/postgres/crypto_integration_repo/

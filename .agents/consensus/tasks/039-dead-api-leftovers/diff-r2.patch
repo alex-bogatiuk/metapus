@@ -1,0 +1,1315 @@
+diff --git a/configurations/crypto/domain/crypto/network_policy.go b/configurations/crypto/domain/crypto/network_policy.go
+index 4ee30275..8f8ceab8 100644
+--- a/configurations/crypto/domain/crypto/network_policy.go
++++ b/configurations/crypto/domain/crypto/network_policy.go
+@@ -40,10 +40,10 @@ type FeeFundingPolicy struct {
+ }
+ 
+ type ExternalResourcePolicy struct {
+-	Strategy                 ResourceStrategyPolicy `json:"strategy"`
+-	ProviderAccountIDs       []id.ID                `json:"providerAccountIds"`
+-	ProviderFailureThreshold int                    `json:"providerFailureThreshold"`
+-	ProviderOpenDuration     time.Duration          `json:"providerOpenDuration"`
++	Strategy                 ResourceStrategyPolicy
++	ProviderAccountIDs       []id.ID
++	ProviderFailureThreshold int
++	ProviderOpenDuration     time.Duration
+ }
+ 
+ func (p *ExternalResourcePolicy) Validate() error {
+@@ -67,21 +67,21 @@ func (p *ExternalResourcePolicy) Validate() error {
+ }
+ 
+ type NetworkPolicy struct {
+-	NetworkID             id.ID                   `json:"networkId"`
+-	Enabled               bool                    `json:"enabled"`
+-	PerTransactionMaxFee  types.RawAmount         `json:"perTransactionMaxFeeMinor"`
+-	DailyNetworkFeeBudget types.RawAmount         `json:"dailyNetworkFeeBudgetMinor"`
+-	FeeFunding            FeeFundingPolicy        `json:"feeFunding"`
+-	ExternalResources     *ExternalResourcePolicy `json:"externalResources,omitempty"`
+-	RetryDelay            time.Duration           `json:"retryDelay"`
+-	RPCFailureThreshold   int                     `json:"rpcFailureThreshold"`
+-	RPCOpenDuration       time.Duration           `json:"rpcOpenDuration"`
+-	Version               int                     `json:"version"`
+-	UpdatedBy             string                  `json:"updatedBy"`
+-	CreatedAt             time.Time               `json:"createdAt"`
+-	UpdatedAt             time.Time               `json:"updatedAt"`
+-	OperationalHold       bool                    `json:"operationalHold"`
+-	OperationalHoldReason string                  `json:"operationalHoldReason,omitempty"`
++	NetworkID             id.ID
++	Enabled               bool
++	PerTransactionMaxFee  types.RawAmount
++	DailyNetworkFeeBudget types.RawAmount
++	FeeFunding            FeeFundingPolicy
++	ExternalResources     *ExternalResourcePolicy
++	RetryDelay            time.Duration
++	RPCFailureThreshold   int
++	RPCOpenDuration       time.Duration
++	Version               int
++	UpdatedBy             string
++	CreatedAt             time.Time
++	UpdatedAt             time.Time
++	OperationalHold       bool
++	OperationalHoldReason string
+ }
+ 
+ func (p NetworkPolicy) Validate() error {
+diff --git a/configurations/crypto/domain/crypto/network_policy_test.go b/configurations/crypto/domain/crypto/network_policy_test.go
+index 51f4e9c1..04b5b9f7 100644
+--- a/configurations/crypto/domain/crypto/network_policy_test.go
++++ b/configurations/crypto/domain/crypto/network_policy_test.go
+@@ -1,15 +1,40 @@
+ package crypto
+ 
+ import (
++	"reflect"
+ 	"testing"
+ 	"time"
+ 
+ 	"github.com/stretchr/testify/require"
+ 
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
++	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+ )
+ 
++func TestNetworkPolicyIsNotAJSONModel(t *testing.T) {
++	t.Parallel()
++
++	tests := []struct {
++		name string
++		give any
++	}{
++		{name: "network policy", give: NetworkPolicy{RetryDelay: time.Second}},
++		{name: "external resource policy", give: ExternalResourcePolicy{ProviderOpenDuration: time.Minute}},
++		{name: "provider capabilities", give: ExternalResourceCapabilities{DefaultDuration: time.Hour}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			for field := range reflect.TypeOf(tt.give).Fields() {
++				_, tagged := field.Tag.Lookup("json")
++				require.False(t, tagged, "%s declares a JSON tag", field.Name)
++			}
++			_, err := json.Marshal(tt.give)
++			require.ErrorContains(t, err, "no default representation")
++		})
++	}
++}
++
+ func TestNetworkPolicyEnabledIsFailClosed(t *testing.T) {
+ 	networkID := id.New()
+ 	base := NetworkPolicy{
+diff --git a/configurations/crypto/domain/crypto/resource_provider.go b/configurations/crypto/domain/crypto/resource_provider.go
+index 6dcc51fa..172af35b 100644
+--- a/configurations/crypto/domain/crypto/resource_provider.go
++++ b/configurations/crypto/domain/crypto/resource_provider.go
+@@ -59,16 +59,16 @@ var (
+ // ExternalResourceCapabilities is the compile-time contract of one vendor
+ // adapter. Runtime credentials and operator policy are separate.
+ type ExternalResourceCapabilities struct {
+-	Code                         string         `json:"code"`
+-	Family                       ChainFamily    `json:"family"`
+-	ResourceKinds                []ResourceKind `json:"resourceKinds"`
+-	ReusableFixedLease           bool           `json:"reusableFixedLease"`
+-	SupportsIdempotentPlace      bool           `json:"supportsIdempotentPlace"`
+-	SupportsQueryByClientOrderID bool           `json:"supportsQueryByClientOrderID"`
+-	SupportsReclaim              bool           `json:"supportsReclaim"`
+-	DefaultPeriod                string         `json:"defaultPeriod"`
+-	DefaultDuration              time.Duration  `json:"defaultDuration"`
+-	MinQuantity                  int64          `json:"minQuantity"`
++	Code                         string
++	Family                       ChainFamily
++	ResourceKinds                []ResourceKind
++	ReusableFixedLease           bool
++	SupportsIdempotentPlace      bool
++	SupportsQueryByClientOrderID bool
++	SupportsReclaim              bool
++	DefaultPeriod                string
++	DefaultDuration              time.Duration
++	MinQuantity                  int64
+ }
+ 
+ func (c ExternalResourceCapabilities) Validate() error {
+diff --git a/configurations/crypto/infrastructure/storage/postgres/crypto_integration_repo/rpc_configuration_integration_test.go b/configurations/crypto/infrastructure/storage/postgres/crypto_integration_repo/rpc_configuration_integration_test.go
+index 51394757..887be5b5 100644
+--- a/configurations/crypto/infrastructure/storage/postgres/crypto_integration_repo/rpc_configuration_integration_test.go
++++ b/configurations/crypto/infrastructure/storage/postgres/crypto_integration_repo/rpc_configuration_integration_test.go
+@@ -39,7 +39,7 @@ func rpcManagementFixture(t *testing.T) (context.Context, *pgxpool.Pool, id.ID,
+ 	for index, provider := range []string{"first", "second", "reserve"} {
+ 		e := rpcconfig.NewRPCEndpoint("RPC-"+provider, provider)
+ 		e.NetworkID, e.ProviderID, e.TrustGroup, e.URL, e.Priority = network, provider, provider, "https://"+provider+".example.test/", (index+1)*10
+-		e.SetAttribute("operatorNote", "preserve-on-reorder")
++		e.Attributes["operatorNote"] = "preserve-on-reorder"
+ 		require.NoError(t, repo.Create(ctx, e))
+ 		endpoints = append(endpoints, e)
+ 	}
+diff --git a/docs/reference/json-contracts.md b/docs/reference/json-contracts.md
+index 4063bc9e..1d5b0487 100644
+--- a/docs/reference/json-contracts.md
++++ b/docs/reference/json-contracts.md
+@@ -21,13 +21,14 @@ modules и имеют локальный facade в `internal/json`.
+ - case-sensitive имена полей;
+ - duplicate object names и невалидный UTF-8 отклоняются;
+ - nil slice/map сериализуются как `[]`/`{}`;
+-- HTML/JavaScript escaping выключен;
+-- `time.Duration` сохраняет существующий числовой контракт в наносекундах.
+-
+-Глобальной v1-семантики `omitempty` нет. Для `bool` и числовых полей, которые
+-должны исчезать при Go zero value, используется явный тег `omitzero`. Это
+-делает wire-контракт видимым на самом поле и не меняет поведение остальных
+-типов скрытой глобальной опцией.
++- HTML/JavaScript escaping выключен.
++
++Фасад применяет настройки v2 без глобальных исключений v1.
++За пропуск нулевого Go-значения у `bool` и числовых полей отвечает `omitzero`.
++Сериализация и чтение `time.Duration` возвращают ошибку. Длительность
++передаётся числом с единицей в имени поля, например `retryDelaySeconds`
++в HTTP DTO. В структурах с JSON-тегами поле с `time.Duration` исключается
++из JSON тегом `json:"-"`.
+ 
+ ## 2. Профили
+ 
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 607d51af..1b49cf7a 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -4,7 +4,7 @@
+ 
+ ## 10.0.0 — 2026-12-18
+ 
+-Удалены остатки механизмов, у которых нет рабочих потребителей (P0 и P2 сводного аудита ядра).
++Удалены остатки механизмов, у которых нет рабочих потребителей (P0, P2 и продуктовые решения сводного аудита ядра).
+ 
+ - `domain.WithOutboxEvents(entityName, publisher)` больше не принимает резолвер валюты. Его не реализовывал ни один сервис, поэтому `domain.CurrencyMetadataResolver` и `domain.CurrencyInfo` удалены. Вместе с ними из событий outbox и CEL-окружения правил автоматизации ушли `currency` и `humanAmounts`. Шаблон суммы получает масштаб явно: `{{ money .doc.totalAmount 2 }}` ([движок автоматизаций](../systems/automation-engine.md#5-точные-суммы-в-условиях-и-шаблонах)).
+ - `numerator.Generator` и `numerator.MockGenerator` потеряли `SetNextNumber` и `SetNextNumberFunc`.
+@@ -17,6 +17,10 @@
+ - `printing.PrintTableRow.Money`, `printing.PrintTotalLine.Money` и тип `PrintMoney` удалены: это остаток XLSX-печати, удалённой раньше.
+ - `json.Encoder.SetIndent` удалён. `SetEscapeHTML` остаётся: его требует кодек Gin.
+ - `security.DataScope.SetDimension` удалён вместе с `security_profile.DimensionResolver`, который его вызывал: ни одного резолвера не было. Ограничения строк задаёт только профиль, `readaccess.BuildSecurityContext` и `NewPrincipalLoader` больше не принимают резолверы.
++- `metadata.EntityActionUI.ListRow` удалён. Общий интерфейс размещает действия через `FormToolbar` и `ToolbarMenu`.
++- `posting.Engine.OnBeforePost` и `OnAfterPost` удалены. Проверки используют `Postable.CanPost`, CEL-правило `post` или `Engine.ValidateInTransaction` через `Server.PostingModules`. Надёжная реакция на проведение использует событие `posted` в outbox, локальные коллбэки регистрируются через `tx.OnCommit` из активной транзакции сервиса, команды или `RegisterRecorder`.
++- Удалены все методы `entity.Attributes`, кроме `Scan` и `Value`, а также `GetAttribute` и `SetAttribute`, которые `entity.Catalog` и `entity.Document` получали от `BaseEntity`. Доступ к JSONB-реквизитам идёт напрямую через карту, типизированные реквизиты объявляются через `registry.Extend`, `ExtendPart` и `AddPart`.
++- Фасад `json` и JSONB-кодеки `postgres` возвращают ошибку при сериализации и чтении `time.Duration`. В JSON-структуре такое поле исключается тегом `json:"-"`. Длительность передаётся числом с единицей в имени поля, например `retryDelaySeconds`.
+ - «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 10.0.0.
+ 
+ ## 9.0.0 — 2026-12-18
+diff --git a/docs/systems/posting-engine.md b/docs/systems/posting-engine.md
+index 042c2ad4..c26a1f2f 100644
+--- a/docs/systems/posting-engine.md
++++ b/docs/systems/posting-engine.md
+@@ -97,14 +97,16 @@ reg.Receipt(out, Movement{
+ 
+ ## 2. Транзакционная граница
+ 
+-1. `CanPost` и before-post hooks выполняются перед локальным `RunInTransaction`; вызывающий service уже может держать внешнюю транзакцию. В before hooks нельзя помещать внешние side effects, которые невозможно откатить.
++1. Сервис проверяет CEL-правило `post`, затем движок вызывает `Postable.CanPost` перед своим `RunInTransaction`. `CanPost` проверяет состояние документа и вызывает `Validate`. Эти проверки работают без обращения к БД. Вызывающий сервис уже может держать внешнюю транзакцию.
+ 2. Engine получает `tx.Manager` из context, открывает/переиспользует транзакцию и берёт document advisory lock. Затем он загружает сохранённый документ через `load` вызывающего: признак перепроведения и прошлая posted version берутся из базы, а не из переданной модели.
+ 3. `PostingResourceLocker` recorders выполняется до evidence validators и reversal. CryptoBalanceRecorder через storage port блокирует объединение исходных и новых wallets; PostgreSQL adapter берёт все owner/network AML scopes по merchant/network/token, затем catalog wallets по ID. Source generators вызываются для планирования ресурсов без записи и должны быть чистыми. Декларативный visitor собирает движения с датой документа, контролёр по этому набору блокирует комбинации остатков. После этого `ValidateInTransaction` проверяет durable evidence.
+ 4. При repost вызываются `ReverseMovements` всех recorders. Остальные visitors дополняют собранный декларативный набор.
+ 5. Перед записью движок сверяет окончательный набор: движения регистров, собранные планирующим visitor, не должны измениться после планирования контроля. У каждого движения должны совпадать `recorder_id`, `recorder_type` и новая posted version, у записи регистра сведений — `recorder_id` и `recorder_type`. Подготовки движений между сбором и записью нет.
+ 6. `PostingValidator.ValidateBeforePost` проверяет balance constraints. Crypto register repositories сортируют ключи и берут resource locks; crypto balance — wallet/token, merchant balance — merchant/token.
+ 7. Recorders сохраняют движения; `MarkPosted` увеличивает posted version, callback repository сохраняет документ. Ошибка откатывает всю операцию.
+-8. After-post hooks регистрируются через `tx.OnCommit`, выполняются после внешнего коммита и логируют ошибки. Обязательный аудит/outbox должен сохраняться до коммита; after-post hook не обеспечивает его атомарность с ledger.
++8. Надёжная реакция на проведение использует событие `posted` в outbox. `AutoDocument` и собственные регистрации с `WithOutboxEvents` записывают его в транзакции проведения. Для локального коллбэка сервис, команда или `RegisterRecorder` регистрируют `tx.OnCommit` из активной транзакции. Коллбэк выполняется после внешнего commit.
++
++Конфигурации и надстройки подключают проверки с чтением БД через `Engine.ValidateInTransaction` в модулях `Server.PostingModules`.
+ 
+ Default PostgreSQL TxManager использует **read committed**; repeatable read/serializable задаются явно соответствующим scenario. Вложенный вызов не может незаметно ослабить обязательную изоляцию. RPC, Vault signing, broadcast и доставка выполняются вне короткой DB-транзакции.
+ 
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index 2dbd9ffc..fb2045e9 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -1481,7 +1481,6 @@ export const MetadataEntityActionInputSchema: z.ZodType<Wire.MetadataEntityActio
+ }))
+ 
+ export const MetadataEntityActionUISchema: z.ZodType<Wire.MetadataEntityActionUI> = z.lazy(() => z.object({
+-  "listRow": z.boolean().optional(),
+   "formToolbar": z.boolean().optional(),
+   "toolbarMenu": z.boolean().optional(),
+ }))
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index 5e100711..ecd08e8a 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -1477,7 +1477,6 @@ export type MetadataEntityActionInput = {
+ }
+ 
+ export type MetadataEntityActionUI = {
+-  "listRow"?: boolean
+   "formToolbar"?: boolean
+   "toolbarMenu"?: boolean
+ }
+diff --git a/internal/architecture/json_duration_test.go b/internal/architecture/json_duration_test.go
+new file mode 100644
+index 00000000..bb969fa1
+--- /dev/null
++++ b/internal/architecture/json_duration_test.go
+@@ -0,0 +1,396 @@
++package architecture_test
++
++import (
++	"fmt"
++	"go/ast"
++	"go/parser"
++	"go/token"
++	"io/fs"
++	"os"
++	"path/filepath"
++	"reflect"
++	"strconv"
++	"strings"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++)
++
++func TestDurationFieldsStayOutOfJSON(t *testing.T) {
++	t.Parallel()
++
++	t.Run("main module", func(t *testing.T) {
++		root := repositoryRoot(t)
++		checkedFiles := 0
++		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
++			if walkErr != nil {
++				return walkErr
++			}
++			if entry.IsDir() {
++				if path == root {
++					return nil
++				}
++				name := entry.Name()
++				if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") ||
++					name == "node_modules" || name == "vendor" || name == "testdata" ||
++					path == filepath.Join(root, "db", "backup") {
++					return filepath.SkipDir
++				}
++				if _, err := os.Stat(filepath.Join(path, "go.mod")); !os.IsNotExist(err) {
++					if err != nil {
++						return err
++					}
++					return filepath.SkipDir
++				}
++				return nil
++			}
++			if filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
++				return nil
++			}
++
++			source, err := os.ReadFile(path)
++			if err != nil {
++				return err
++			}
++			violations, err := durationJSONViolations(path, source)
++			if err != nil {
++				return err
++			}
++			checkedFiles++
++			for _, violation := range violations {
++				t.Error(violation)
++			}
++			return nil
++		})
++		require.NoError(t, err)
++		require.NotZero(t, checkedFiles)
++	})
++
++	t.Run("duration field fixture", func(t *testing.T) {
++		const source = `package fixture
++import "time"
++
++type Wire struct {
++	Label string §json:"label"§
++	Value time.Duration §json:"value"§
++	Pointer *time.Duration §json:"pointer"§
++	Slice []*time.Duration
++	Array [2]time.Duration
++	MapValue map[string]*time.Duration §json:"mapValue,omitempty"§
++	MapKey map[time.Duration]string
++	Generic Optional[time.Duration]
++	GenericList Pair[string, []time.Duration]
++	Tagged time.Duration §json:"tagged,format:iso8601"§
++	Ignored time.Duration §json:"-"§
++	hidden time.Duration
++	Function func(time.Duration)
++	Channel chan time.Duration
++}
++
++type Embedded struct {
++	Label string §json:"label"§
++	time.Duration
++}
++
++type EmbeddedPointer struct {
++	Label string §json:"label"§
++	*time.Duration
++}
++
++type ProcessConfig struct {
++	Wait time.Duration
++}
++
++type Optional[T any] struct{ Value T }
++type Pair[T, U any] struct{ First T; Second U }
++`
++		violations, err := durationJSONViolations("fixture.go", []byte(strings.ReplaceAll(source, "§", "`")))
++		require.NoError(t, err)
++
++		require.Equal(t, []string{
++			"fixture.go:6: Value requires json:\"-\"",
++			"fixture.go:7: Pointer requires json:\"-\"",
++			"fixture.go:8: Slice requires json:\"-\"",
++			"fixture.go:9: Array requires json:\"-\"",
++			"fixture.go:10: MapValue requires json:\"-\"",
++			"fixture.go:11: MapKey requires json:\"-\"",
++			"fixture.go:12: Generic requires json:\"-\"",
++			"fixture.go:13: GenericList requires json:\"-\"",
++			"fixture.go:14: Tagged requires json:\"-\"",
++			"fixture.go:23: Duration requires json:\"-\"",
++			"fixture.go:28: Duration requires json:\"-\"",
++		}, violations)
++	})
++
++	t.Run("JSON tags", func(t *testing.T) {
++		const source = `package fixture
++import "time"
++
++type ProcessConfig struct {
++	Token string §json:"-"§
++	Wait time.Duration
++}
++
++type Payload struct {
++	Wait time.Duration §json:"wait"§
++}
++`
++		violations, err := durationJSONViolations("tags.go", []byte(strings.ReplaceAll(source, "§", "`")))
++		require.NoError(t, err)
++		require.Equal(t, []string{`tags.go:10: Wait requires json:"-"`}, violations)
++	})
++
++	t.Run("nested structs", func(t *testing.T) {
++		const source = `package fixture
++import "time"
++
++type Payload struct {
++	Retry struct{ Wait time.Duration } §json:"retry"§
++	Steps []struct{ Delay time.Duration } §json:"steps"§
++	Pointer *struct{ After time.Duration }
++	Array [2]struct{ Interval time.Duration }
++	Map map[struct{ Key time.Duration }]*struct{ Value time.Duration }
++	Generic Box[struct{ Backoff time.Duration }]
++	GenericList Pair[time.Duration, struct{ Pause time.Duration }]
++	Tagged struct{ Once time.Duration §json:"once"§ }
++	Ignored struct{ Wait time.Duration } §json:"-"§
++	privateField struct{ Wait time.Duration }
++	Function func() struct{ Wait time.Duration }
++	Channel chan struct{ Wait time.Duration }
++}
++
++type Box[T any] struct{ Value T }
++type Pair[T, U any] struct{ First T; Second U }
++`
++		violations, err := durationJSONViolations("nested.go", []byte(strings.ReplaceAll(source, "§", "`")))
++		require.NoError(t, err)
++		require.ElementsMatch(t, []string{
++			`nested.go:5: Wait requires json:"-"`,
++			`nested.go:6: Delay requires json:"-"`,
++			`nested.go:7: After requires json:"-"`,
++			`nested.go:8: Interval requires json:"-"`,
++			`nested.go:9: Key requires json:"-"`,
++			`nested.go:9: Value requires json:"-"`,
++			`nested.go:10: Backoff requires json:"-"`,
++			`nested.go:11: GenericList requires json:"-"`,
++			`nested.go:11: Pause requires json:"-"`,
++			`nested.go:12: Once requires json:"-"`,
++		}, violations)
++	})
++
++	t.Run("time imports and embedding", func(t *testing.T) {
++		const source = `package fixture
++import _ "time"
++import "time"
++import clock "time"
++import elapsed "time"
++import . "time"
++
++type Payload struct {
++	Label string §json:"label"§
++	Plain time.Duration
++	Aliased clock.Duration
++	Dot Duration
++	box[elapsed.Duration]
++	*optional[elapsed.Duration] §json:",omitempty"§
++	named[elapsed.Duration] §json:"named"§
++}
++
++type box[T any] struct{ Value T }
++type optional[T any] struct{ Value T }
++type named[T any] struct{ Value T }
++`
++		violations, err := durationJSONViolations("imports.go", []byte(strings.ReplaceAll(source, "§", "`")))
++		require.NoError(t, err)
++		require.Equal(t, []string{
++			`imports.go:10: Plain requires json:"-"`,
++			`imports.go:11: Aliased requires json:"-"`,
++			`imports.go:12: Dot requires json:"-"`,
++			`imports.go:13: box requires json:"-"`,
++			`imports.go:14: optional requires json:"-"`,
++		}, violations)
++	})
++
++	t.Run("forbidden option fixture", func(t *testing.T) {
++		const source = `package fixture
++import "encoding/json"
++
++// ExperimentalSupportFormatTag and FormatDurationAsNano would alter JSON behavior.
++func ExperimentalSupportFormatTag() bool { return true }
++var _ = ExperimentalSupportFormatTag()
++var _ = json.FormatDurationAsNano(true)
++var _ = json.FormatDurationAsNano(false)
++var _ = "ExperimentalSupportFormatTag"
++var FormatDurationAsNanoExample bool
++`
++		violations, err := durationJSONViolations("options.go", []byte(source))
++		require.NoError(t, err)
++		require.Equal(t, []string{
++			"options.go:5: ExperimentalSupportFormatTag is forbidden",
++			"options.go:6: ExperimentalSupportFormatTag is forbidden",
++			"options.go:7: FormatDurationAsNano is forbidden",
++			"options.go:8: FormatDurationAsNano is forbidden",
++		}, violations)
++	})
++}
++
++func durationJSONViolations(path string, source []byte) ([]string, error) {
++	files := token.NewFileSet()
++	file, err := parser.ParseFile(files, path, source, parser.SkipObjectResolution)
++	if err != nil {
++		return nil, err
++	}
++	violations := durationFieldViolations(files, file)
++	for node := range ast.Preorder(file) {
++		ident, ok := node.(*ast.Ident)
++		if !ok {
++			continue
++		}
++		switch ident.Name {
++		case "ExperimentalSupportFormatTag", "FormatDurationAsNano":
++			pos := files.Position(ident.Pos())
++			violations = append(violations, fmt.Sprintf("%s:%d: %s is forbidden", pos.Filename, pos.Line, ident.Name))
++		}
++	}
++	return violations, nil
++}
++
++func durationFieldViolations(files *token.FileSet, file *ast.File) []string {
++	timePackages := make(map[string]bool)
++	for _, spec := range file.Imports {
++		if path, _ := strconv.Unquote(spec.Path.Value); path != "time" {
++			continue
++		}
++		name := "time"
++		if spec.Name != nil {
++			name = spec.Name.Name
++		}
++		if name != "_" {
++			timePackages[name] = true
++		}
++	}
++	if len(timePackages) == 0 {
++		return nil
++	}
++
++	var violations []string
++	report := func(field *ast.Ident) {
++		pos := files.Position(field.Pos())
++		violations = append(violations, fmt.Sprintf("%s:%d: %s requires json:\"-\"", pos.Filename, pos.Line, field.Name))
++	}
++	ast.Inspect(file, func(node ast.Node) bool {
++		if structure, ok := node.(*ast.StructType); ok {
++			checkDurationStruct(structure, false, timePackages, report)
++			return false
++		}
++		return true
++	})
++	return violations
++}
++
++func checkDurationStruct(structure *ast.StructType, inJSON bool, timePackages map[string]bool, report func(*ast.Ident)) {
++	if !inJSON {
++		for _, field := range structure.Fields.List {
++			tag, tagged := durationFieldJSONTag(field)
++			if tagged && tag != "-" {
++				inJSON = true
++				break
++			}
++		}
++	}
++
++	for _, field := range structure.Fields.List {
++		tag, _ := durationFieldJSONTag(field)
++		var exposed []*ast.Ident
++		if inJSON && tag != "-" {
++			exposed = exposedDurationFieldNames(field, tag)
++		}
++		if containsDuration(field.Type, timePackages, func(nested *ast.StructType) {
++			checkDurationStruct(nested, len(exposed) > 0, timePackages, report)
++		}) {
++			for _, name := range exposed {
++				report(name)
++			}
++		}
++	}
++}
++
++func exposedDurationFieldNames(field *ast.Field, tag string) []*ast.Ident {
++	if len(field.Names) == 0 {
++		name := embeddedFieldName(field.Type)
++		jsonName, _, _ := strings.Cut(tag, ",")
++		// An embedded struct without a JSON name can promote exported fields,
++		// even when the embedded type is unexported.
++		if name != nil && (name.IsExported() || jsonName == "") {
++			return []*ast.Ident{name}
++		}
++		return nil
++	}
++	var names []*ast.Ident
++	for _, name := range field.Names {
++		if name.IsExported() {
++			names = append(names, name)
++		}
++	}
++	return names
++}
++
++func durationFieldJSONTag(field *ast.Field) (string, bool) {
++	if field.Tag == nil {
++		return "", false
++	}
++	tag, err := strconv.Unquote(field.Tag.Value)
++	if err != nil {
++		return "", false
++	}
++	return reflect.StructTag(tag).Lookup("json")
++}
++
++// A nested struct owns its own field diagnostics. The return value describes
++// duration occurrences in the enclosing field's type outside such structs.
++func containsDuration(expr ast.Expr, timePackages map[string]bool, visitStruct func(*ast.StructType)) bool {
++	switch typ := ast.Unparen(expr).(type) {
++	case *ast.StructType:
++		visitStruct(typ)
++	case *ast.StarExpr:
++		return containsDuration(typ.X, timePackages, visitStruct)
++	case *ast.ArrayType:
++		return containsDuration(typ.Elt, timePackages, visitStruct)
++	case *ast.MapType:
++		key := containsDuration(typ.Key, timePackages, visitStruct)
++		value := containsDuration(typ.Value, timePackages, visitStruct)
++		return key || value
++	case *ast.IndexExpr:
++		return containsDuration(typ.Index, timePackages, visitStruct)
++	case *ast.IndexListExpr:
++		found := false
++		for _, arg := range typ.Indices {
++			if containsDuration(arg, timePackages, visitStruct) {
++				found = true
++			}
++		}
++		return found
++	case *ast.SelectorExpr:
++		pkg, ok := typ.X.(*ast.Ident)
++		return ok && timePackages[pkg.Name] && typ.Sel.Name == "Duration"
++	case *ast.Ident:
++		return timePackages["."] && typ.Name == "Duration"
++	}
++	return false
++}
++
++func embeddedFieldName(expr ast.Expr) *ast.Ident {
++	switch typ := ast.Unparen(expr).(type) {
++	case *ast.StarExpr:
++		return embeddedFieldName(typ.X)
++	case *ast.IndexExpr:
++		return embeddedFieldName(typ.X)
++	case *ast.IndexListExpr:
++		return embeddedFieldName(typ.X)
++	case *ast.SelectorExpr:
++		return typ.Sel
++	case *ast.Ident:
++		return typ
++	}
++	return nil
++}
+diff --git a/internal/core/entity/attributes.go b/internal/core/entity/attributes.go
+index 7ef470d8..9e7b41ef 100644
+--- a/internal/core/entity/attributes.go
++++ b/internal/core/entity/attributes.go
+@@ -5,18 +5,14 @@ import (
+ 	"bytes"
+ 	"database/sql/driver"
+ 	"fmt"
+-	"maps"
+ 
+ 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+-
+-	"github.com/shopspring/decimal"
+ )
+ 
+-// Attributes represents JSONB custom fields with type-safe accessors.
++// Attributes is a map of JSONB custom fields.
+ // Implements sql.Scanner and driver.Valuer for PostgreSQL JSONB mapping.
+ //
+-// CRITICAL: Uses json.Number to preserve numeric precision.
+-// Default Go JSON decoder converts numbers to float64, losing precision for decimals.
++// Scan decodes numbers as json.Number to preserve precision.
+ type Attributes map[string]any
+ 
+ // Scan implements sql.Scanner for reading from PostgreSQL JSONB.
+@@ -62,143 +58,3 @@ func (a Attributes) Value() (driver.Value, error) {
+ 	}
+ 	return json.Marshal(a)
+ }
+-
+-// --- Type-safe getters ---
+-
+-// GetString returns string value or empty string if not found/wrong type.
+-func (a Attributes) GetString(key string) string {
+-	if a == nil {
+-		return ""
+-	}
+-	if v, ok := a[key].(string); ok {
+-		return v
+-	}
+-	return ""
+-}
+-
+-// GetStringOr returns string value or default if not found/wrong type.
+-func (a Attributes) GetStringOr(key, defaultVal string) string {
+-	if v := a.GetString(key); v != "" {
+-		return v
+-	}
+-	return defaultVal
+-}
+-
+-// GetInt returns int64 value, handling json.Number correctly.
+-func (a Attributes) GetInt(key string) int64 {
+-	if a == nil {
+-		return 0
+-	}
+-	switch v := a[key].(type) {
+-	case json.Number:
+-		i, _ := v.Int64()
+-		return i
+-	case float64:
+-		return int64(v)
+-	case int64:
+-		return v
+-	case int:
+-		return int64(v)
+-	}
+-	return 0
+-}
+-
+-// GetFloat returns float64 value, handling json.Number correctly.
+-func (a Attributes) GetFloat(key string) float64 {
+-	if a == nil {
+-		return 0
+-	}
+-	switch v := a[key].(type) {
+-	case json.Number:
+-		f, _ := v.Float64()
+-		return f
+-	case float64:
+-		return v
+-	case int64:
+-		return float64(v)
+-	case int:
+-		return float64(v)
+-	}
+-	return 0
+-}
+-
+-// GetDecimal returns decimal.Decimal value with full precision.
+-// This is the preferred method for monetary values.
+-func (a Attributes) GetDecimal(key string) decimal.Decimal {
+-	if a == nil {
+-		return decimal.Zero
+-	}
+-	switch v := a[key].(type) {
+-	case json.Number:
+-		d, err := decimal.NewFromString(v.String())
+-		if err != nil {
+-			return decimal.Zero
+-		}
+-		return d
+-	case string:
+-		d, err := decimal.NewFromString(v)
+-		if err != nil {
+-			return decimal.Zero
+-		}
+-		return d
+-	case float64:
+-		return decimal.NewFromFloat(v)
+-	}
+-	return decimal.Zero
+-}
+-
+-// GetBool returns boolean value.
+-func (a Attributes) GetBool(key string) bool {
+-	if a == nil {
+-		return false
+-	}
+-	if v, ok := a[key].(bool); ok {
+-		return v
+-	}
+-	return false
+-}
+-
+-// GetMap returns nested map.
+-func (a Attributes) GetMap(key string) Attributes {
+-	if a == nil {
+-		return nil
+-	}
+-	if v, ok := a[key].(map[string]any); ok {
+-		return Attributes(v)
+-	}
+-	return nil
+-}
+-
+-// Has checks if key exists (including nil values).
+-func (a Attributes) Has(key string) bool {
+-	if a == nil {
+-		return false
+-	}
+-	_, ok := a[key]
+-	return ok
+-}
+-
+-// Set adds or updates a value. Returns self for chaining.
+-func (a *Attributes) Set(key string, value any) Attributes {
+-	if *a == nil {
+-		*a = make(Attributes)
+-	}
+-	(*a)[key] = value
+-	return *a
+-}
+-
+-// Delete removes a key. Returns self for chaining.
+-func (a Attributes) Delete(key string) Attributes {
+-	delete(a, key)
+-	return a
+-}
+-
+-// Clone creates a shallow copy.
+-func (a Attributes) Clone() Attributes {
+-	if a == nil {
+-		return nil
+-	}
+-	result := make(Attributes, len(a))
+-	maps.Copy(result, a)
+-	return result
+-}
+diff --git a/internal/core/entity/attributes_test.go b/internal/core/entity/attributes_test.go
+new file mode 100644
+index 00000000..13c7303e
+--- /dev/null
++++ b/internal/core/entity/attributes_test.go
+@@ -0,0 +1,42 @@
++package entity
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++)
++
++func TestAttributesScanPreservesNumbers(t *testing.T) {
++	t.Parallel()
++
++	const number = json.Number("12345678901234567890.123")
++	const payload = `{"n":` + string(number) + `}`
++	tests := []struct {
++		name string
++		give any
++		want Attributes
++	}{
++		{name: "bytes", give: []byte(payload), want: Attributes{"n": number}},
++		{name: "string", give: payload, want: Attributes{"n": number}},
++		{name: "null", give: nil},
++		{name: "empty string", give: ""},
++		{name: "empty bytes", give: []byte{}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			got := Attributes{"old": true}
++			require.NoError(t, got.Scan(tt.give))
++			require.Equal(t, tt.want, got)
++
++			encoded, err := got.Value()
++			require.NoError(t, err)
++			if tt.want == nil {
++				require.Nil(t, encoded)
++			} else {
++				require.Equal(t, []byte(payload), encoded)
++			}
++		})
++	}
++}
+diff --git a/internal/core/entity/base.go b/internal/core/entity/base.go
+index 367d82a0..cf9026b1 100644
+--- a/internal/core/entity/base.go
++++ b/internal/core/entity/base.go
+@@ -97,22 +97,6 @@ func (b *BaseEntity) IsDeletionMarked() bool {
+ 	return b.DeletionMark
+ }
+ 
+-// SetAttribute is a convenience method for setting custom fields.
+-func (b *BaseEntity) SetAttribute(key string, value any) {
+-	if b.Attributes == nil {
+-		b.Attributes = make(Attributes)
+-	}
+-	b.Attributes[key] = value
+-}
+-
+-// GetAttribute is a convenience method for getting custom fields.
+-func (b *BaseEntity) GetAttribute(key string) any {
+-	if b.Attributes == nil {
+-		return nil
+-	}
+-	return b.Attributes[key]
+-}
+-
+ ///////////////
+ // Documents //
+ ///////////////
+diff --git a/internal/core/json/json.go b/internal/core/json/json.go
+index 96e34bdb..6b309beb 100644
+--- a/internal/core/json/json.go
++++ b/internal/core/json/json.go
+@@ -9,10 +9,9 @@
+ //   - nil slices/maps encode as [] / {}
+ //   - no HTML/JS escaping (this is a JSON API, not HTML)
+ //
+-// The only global compatibility exception is time.Duration, which remains a
+-// JSON number of nanoseconds for the existing API contract. Byte-level legacy
+-// protocols use the explicitly named helpers in compat_v1.go; new protocols
+-// must define and version their own canonical representation.
++// Marshaling or unmarshaling time.Duration returns an error. Durations cross
++// the JSON boundary as numeric fields with an explicit unit in the field name.
++// Byte-level protocols that require v1 semantics use the helpers in compat_v1.go.
+ package json
+ 
+ import (
+@@ -44,9 +43,7 @@ type (
+ 	SyntacticError  = jsontext.SyntacticError
+ )
+ 
+-var defaultOpts = jsonv2.JoinOptions(
+-	jsonv1.FormatDurationAsNano(true),
+-)
++var defaultOpts = jsonv2.JoinOptions()
+ 
+ var deterministicOpts = jsonv2.JoinOptions(
+ 	defaultOpts,
+diff --git a/internal/core/json/json_test.go b/internal/core/json/json_test.go
+index 7a04381d..13b0a703 100644
+--- a/internal/core/json/json_test.go
++++ b/internal/core/json/json_test.go
+@@ -58,18 +58,45 @@ func TestMarshalDeterministicSortsMapKeys(t *testing.T) {
+ 	}
+ }
+ 
+-func TestDurationEncodesAsNanoseconds(t *testing.T) {
+-	t.Parallel()
+-	type payload struct {
+-		Wait time.Duration `json:"wait"`
+-	}
+-	got, err := Marshal(payload{Wait: 2 * time.Second})
+-	require.NoError(t, err)
+-	require.JSONEq(t, `{"wait":2000000000}`, string(got))
++func TestDurationHasNoDefaultJSONForm(t *testing.T) {
++	t.Parallel()
++
++	t.Run("duration field", func(t *testing.T) {
++		type payload struct {
++			Wait time.Duration `json:"wait"`
++		}
++		_, err := Marshal(payload{Wait: 90 * time.Second})
++		require.ErrorContains(t, err, "no default representation")
++
++		var decoded payload
++		require.ErrorContains(t, Unmarshal([]byte(`{"wait":90}`), &decoded), "no default representation")
++	})
++	t.Run("seconds field", func(t *testing.T) {
++		type payload struct {
++			WaitSeconds int64 `json:"waitSeconds"`
++		}
++		want := payload{WaitSeconds: 90}
++		encoded, err := Marshal(want)
++		require.NoError(t, err)
++		require.JSONEq(t, `{"waitSeconds":90}`, string(encoded))
++
++		var decoded payload
++		require.NoError(t, Unmarshal(encoded, &decoded))
++		require.Equal(t, want, decoded)
++	})
++	t.Run("ignored duration", func(t *testing.T) {
++		type payload struct {
++			Wait time.Duration `json:"-"`
++			Name string        `json:"name"`
++		}
++		encoded, err := Marshal(payload{Wait: 90 * time.Second, Name: "ready"})
++		require.NoError(t, err)
++		require.JSONEq(t, `{"name":"ready"}`, string(encoded))
+ 
+-	var decoded payload
+-	require.NoError(t, Unmarshal(got, &decoded))
+-	require.Equal(t, 2*time.Second, decoded.Wait)
++		var decoded payload
++		require.NoError(t, Unmarshal([]byte(`{"wait":90,"name":"ready"}`), &decoded))
++		require.Equal(t, payload{Name: "ready"}, decoded)
++	})
+ }
+ 
+ func TestUnmarshalIsCaseSensitive(t *testing.T) {
+diff --git a/internal/domain/posting/engine.go b/internal/domain/posting/engine.go
+index 58e88b2c..af4d242d 100644
+--- a/internal/domain/posting/engine.go
++++ b/internal/domain/posting/engine.go
+@@ -12,9 +12,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+-	"github.com/alex-bogatiuk/metapus/internal/core/security"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+-	"github.com/alex-bogatiuk/metapus/internal/core/tx"
+ 	"github.com/alex-bogatiuk/metapus/pkg/logger"
+ )
+ 
+@@ -122,23 +120,10 @@ type Engine struct {
+ 	planningVisitor   RegisterVisitor
+ 	registryInstalled bool
+ 
+-	// Hooks for extensibility
+-	beforePost            []PostHook
+-	afterPost             []PostHook
+ 	transactionValidators []PostHook
+ }
+ 
+-// PostHook is called during the posting lifecycle.
+-//
+-// IMPORTANT: Transaction semantics:
+-//   - beforePost hooks run OUTSIDE the posting transaction (before RunInTransaction).
+-//     They are suitable for validation and fail-fast checks, but MUST NOT modify
+-//     database state — such changes won't be rolled back on posting failure.
+-//   - afterPost hooks also run OUTSIDE the transaction, after successful commit.
+-//     Use them for side-effects (notifications, cache invalidation, audit logs).
+-//
+-// For logic that MUST run within the posting transaction, use RegisterRecorder
+-// (RecordFromSet/ReverseForDocument are called inside the transaction).
++// PostHook validates a document within the posting transaction.
+ type PostHook func(ctx context.Context, doc Postable) error
+ 
+ // NewEngine creates a new posting engine.
+@@ -210,26 +195,12 @@ func (e *Engine) AddRecorder(r RegisterRecorder) {
+ 	e.recorders = append(e.recorders, r)
+ }
+ 
+-// OnBeforePost registers a hook to run BEFORE the posting transaction.
+-// Suitable for: validation, permission checks, fail-fast logic.
+-// NOT suitable for: database writes (won't be in the same transaction).
+-func (e *Engine) OnBeforePost(hook PostHook) {
+-	e.beforePost = append(e.beforePost, hook)
+-}
+-
+ // ValidateInTransaction runs after the document lock and before any reversal
+ // or register write. Validators may read durable evidence, never call RPC.
+ func (e *Engine) ValidateInTransaction(hook PostHook) {
+ 	e.transactionValidators = append(e.transactionValidators, hook)
+ }
+ 
+-// OnAfterPost registers a hook to run AFTER successful posting commit.
+-// Suitable for: notifications, cache invalidation, audit logging.
+-// NOT suitable for: database writes that must be atomic with posting.
+-func (e *Engine) OnAfterPost(hook PostHook) {
+-	e.afterPost = append(e.afterPost, hook)
+-}
+-
+ // Post records document movements to registers.
+ // This is the main posting operation - it:
+ // 1. Validates the document can be posted
+@@ -269,13 +240,6 @@ func (e *Engine) PostStored(
+ 		return fmt.Errorf("cannot post: %w", err)
+ 	}
+ 
+-	// Run before-post hooks
+-	for _, hook := range e.beforePost {
+-		if err := hook(ctx, doc); err != nil {
+-			return fmt.Errorf("before-post hook: %w", err)
+-		}
+-	}
+-
+ 	// Execute posting in transaction
+ 	txm, err := tenant.GetTxManager(ctx)
+ 	if err != nil {
+@@ -406,17 +370,7 @@ func (e *Engine) PostStored(
+ 				return err
+ 			}
+ 		}
+-		if len(e.afterPost) == 0 {
+-			return nil
+-		}
+-		snapshot := security.ProjectForRead(doc, nil)
+-		return tx.OnCommit(ctx, func(ctx context.Context) {
+-			for _, hook := range e.afterPost {
+-				if err := hook(ctx, snapshot); err != nil {
+-					logger.Error(ctx, "after-post hook failed", "document_id", snapshot.GetID(), "error", err)
+-				}
+-			}
+-		})
++		return nil
+ 	})
+ 
+ 	if err != nil {
+diff --git a/internal/infrastructure/http/v1/typed_ref_integration_test.go b/internal/infrastructure/http/v1/typed_ref_integration_test.go
+index cdc8b90f..2e873ddd 100644
+--- a/internal/infrastructure/http/v1/typed_ref_integration_test.go
++++ b/internal/infrastructure/http/v1/typed_ref_integration_test.go
+@@ -71,6 +71,15 @@ func (pairDoc) EntityDefinition() entity.Definition {
+ 
+ func (*pairDoc) GetDocumentType() string { return "PairDoc" }
+ 
++type pairPostPreparationKey struct{}
++
++func (d *pairDoc) CanPost(ctx context.Context) error {
++	if prepare, ok := ctx.Value(pairPostPreparationKey{}).(func(*pairDoc)); ok {
++		prepare(d)
++	}
++	return d.Document.CanPost(ctx)
++}
++
+ type pairEntry struct {
+ 	entity.MovementBase
+ 	Target entity.TypedRef `db:"target" json:"target" register:"dimension" meta:"refs:pair_cat|pair_doc"`
+@@ -115,6 +124,16 @@ type pairFixture struct {
+ 	target   entity.TypedRef
+ }
+ 
++// postContext prepares the working document without changing the later recorder read.
++func (f *pairFixture) postContext(docID id.ID, prepare func(*pairDoc)) context.Context {
++	return context.WithValue(f.ctx, pairPostPreparationKey{}, func(doc *pairDoc) {
++		if doc.ID == docID {
++			doc.register = f.reg
++			prepare(doc)
++		}
++	})
++}
++
+ func newPairFixture(t *testing.T, configure ...func(*FactoryRegistry)) *pairFixture {
+ 	t.Helper()
+ 	f := &pairFixture{db: testsupport.NewSecurityTenants(t)[0], router: gin.New(), engine: posting.NewEngine(postgres.NewDocLocker()), target: entity.NewTypedRef("PairCat", id.New())}
+@@ -658,14 +677,11 @@ func TestTypedRefRecorderRuleStored(t *testing.T) {
+ 		b := entity.NewTypedRef("PairCat", id.New())
+ 		_, err := f.db.Pool.Exec(f.ctx, "INSERT INTO cat_pair(id,name,code) VALUES($1,'B','B')", b.ID)
+ 		require.NoError(t, err)
+-		f.engine.OnBeforePost(func(_ context.Context, doc posting.Postable) error {
+-			m := doc.(*pairDoc)
+-			m.register = f.reg
+-			m.Lines[0].Target = b
+-			m.move = b
+-			return nil
++		ctx := f.postContext(d.ID, func(doc *pairDoc) {
++			doc.Lines[0].Target = b
++			doc.move = b
+ 		})
+-		require.ErrorContains(t, f.svc.Post(f.ctx, d.ID), "pair_register.target")
++		require.ErrorContains(t, f.svc.Post(ctx, d.ID), "pair_register.target")
+ 		stored, err := f.svc.GetByID(f.ctx, d.ID)
+ 		require.NoError(t, err)
+ 		require.False(t, stored.Posted)
+@@ -810,21 +826,26 @@ func TestTypedRefInvalidMovementHTTP(t *testing.T) {
+ 	d := &pairDoc{Document: entity.NewDocument()}
+ 	d.Number = "Invalid"
+ 	require.NoError(t, f.svc.Create(f.ctx, d))
+-	var ref entity.TypedRef
+-	f.engine.OnBeforePost(func(_ context.Context, doc posting.Postable) error {
+-		m := doc.(*pairDoc)
+-		m.register = f.reg
+-		m.invalid = true
+-		m.move = ref
+-		return nil
+-	})
+-	for _, ref = range []entity.TypedRef{{}, entity.NewTypedRef("Forbidden", id.New())} {
+-		req := httptest.NewRequestWithContext(f.ctx, "POST", "/docs/"+d.ID.String()+"/post", nil)
+-		req.Header.Set("Idempotency-Key", id.New().String())
+-		w := httptest.NewRecorder()
+-		f.router.ServeHTTP(w, req)
+-		require.Equal(t, 400, w.Code, w.Body.String())
+-		require.Contains(t, w.Body.String(), "pair_register.target")
++	tests := []struct {
++		name string
++		give entity.TypedRef
++	}{
++		{name: "empty target"},
++		{name: "forbidden target", give: entity.NewTypedRef("Forbidden", id.New())},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			ctx := f.postContext(d.ID, func(doc *pairDoc) {
++				doc.invalid = true
++				doc.move = tt.give
++			})
++			req := httptest.NewRequestWithContext(ctx, "POST", "/docs/"+d.ID.String()+"/post", nil)
++			req.Header.Set("Idempotency-Key", id.New().String())
++			w := httptest.NewRecorder()
++			f.router.ServeHTTP(w, req)
++			require.Equal(t, 400, w.Code, w.Body.String())
++			require.Contains(t, w.Body.String(), "pair_register.target")
++		})
+ 	}
+ }
+ 
+diff --git a/internal/infrastructure/storage/postgres/connect_tenant_integration_test.go b/internal/infrastructure/storage/postgres/connect_tenant_integration_test.go
+index 4c1fee84..a321be2c 100644
+--- a/internal/infrastructure/storage/postgres/connect_tenant_integration_test.go
++++ b/internal/infrastructure/storage/postgres/connect_tenant_integration_test.go
+@@ -55,10 +55,10 @@ func TestConnectTenantBindsTheTenantDatabase(t *testing.T) {
+ 	require.NoError(t, err)
+ 
+ 	type payload struct {
+-		Wait  time.Duration `json:"wait"`
+-		Items []string      `json:"items"`
++		WaitSeconds int64    `json:"waitSeconds"`
++		Items       []string `json:"items"`
+ 	}
+-	value := payload{Wait: 2 * time.Second}
++	value := payload{WaitSeconds: 2}
+ 	require.NoError(t, txm.RunInTransaction(ctx, func(txCtx context.Context) error {
+ 		_, err := txm.GetQuerier(txCtx).Exec(txCtx, "INSERT INTO connection_test VALUES (1, $1)", value)
+ 		return err
+@@ -66,8 +66,16 @@ func TestConnectTenantBindsTheTenantDatabase(t *testing.T) {
+ 	var decoded payload
+ 	var raw string
+ 	require.NoError(t, q.QueryRow(ctx, "SELECT payload, payload::text FROM connection_test WHERE id=1").Scan(&decoded, &raw))
+-	require.JSONEq(t, `{"wait":2000000000,"items":[]}`, raw)
+-	require.Equal(t, payload{Wait: value.Wait, Items: []string{}}, decoded)
++	require.JSONEq(t, `{"waitSeconds":2,"items":[]}`, raw)
++	require.Equal(t, payload{WaitSeconds: value.WaitSeconds, Items: []string{}}, decoded)
++
++	durationPayload := struct {
++		Wait time.Duration `json:"waitSeconds"`
++	}{Wait: 2 * time.Second}
++	_, err = q.Exec(ctx, "INSERT INTO connection_test VALUES (2, $1)", durationPayload)
++	require.ErrorContains(t, err, "no default representation")
++	err = q.QueryRow(ctx, "SELECT payload FROM connection_test WHERE id=1").Scan(&durationPayload)
++	require.ErrorContains(t, err, "no default representation")
+ 
+ 	abort := errors.New("abort the transaction")
+ 	require.ErrorIs(t, txm.RunInTransaction(ctx, func(txCtx context.Context) error {
+diff --git a/internal/infrastructure/storage/postgres/json_codec_test.go b/internal/infrastructure/storage/postgres/json_codec_test.go
+index d9c6efdf..549c4fe4 100644
+--- a/internal/infrastructure/storage/postgres/json_codec_test.go
++++ b/internal/infrastructure/storage/postgres/json_codec_test.go
+@@ -14,8 +14,8 @@ func TestRegisterJSONCodecsUsesProductV2Semantics(t *testing.T) {
+ 	t.Parallel()
+ 
+ 	type payload struct {
+-		Items []string      `json:"items"`
+-		Wait  time.Duration `json:"wait"`
++		Items       []string `json:"items"`
++		WaitSeconds int64    `json:"waitSeconds"`
+ 	}
+ 
+ 	typeMap := pgtype.NewMap()
+@@ -23,19 +23,27 @@ func TestRegisterJSONCodecsUsesProductV2Semantics(t *testing.T) {
+ 	jsonbType, ok := typeMap.TypeForOID(pgtype.JSONBOID)
+ 	require.True(t, ok)
+ 
+-	value := payload{Wait: 2 * time.Second}
++	value := payload{WaitSeconds: 2}
+ 	encodePlan := jsonbType.Codec.PlanEncode(typeMap, pgtype.JSONBOID, pgtype.TextFormatCode, value)
+ 	require.NotNil(t, encodePlan)
+ 	encoded, err := encodePlan.Encode(value, nil)
+ 	require.NoError(t, err)
+-	require.JSONEq(t, `{"items":[],"wait":2000000000}`, string(encoded))
++	require.JSONEq(t, `{"items":[],"waitSeconds":2}`, string(encoded))
+ 
+ 	var decoded payload
+ 	scanPlan := jsonbType.Codec.PlanScan(typeMap, pgtype.JSONBOID, pgtype.TextFormatCode, &decoded)
+ 	require.NotNil(t, scanPlan)
+ 	require.NoError(t, scanPlan.Scan(encoded, &decoded))
+ 	require.Empty(t, decoded.Items)
+-	require.Equal(t, 2*time.Second, decoded.Wait)
++	require.Equal(t, value.WaitSeconds, decoded.WaitSeconds)
++
++	durationPayload := struct {
++		Wait time.Duration `json:"waitSeconds"`
++	}{Wait: 2 * time.Second}
++	_, err = typeMap.Encode(pgtype.JSONBOID, pgtype.TextFormatCode, durationPayload, nil)
++	require.ErrorContains(t, err, "no default representation")
++	err = typeMap.Scan(pgtype.JSONBOID, pgtype.TextFormatCode, encoded, &durationPayload)
++	require.ErrorContains(t, err, "no default representation")
+ 
+ 	raw := corejson.RawMessage(`{"n":9007199254740993}`)
+ 	rawPlan := jsonbType.Codec.PlanEncode(typeMap, pgtype.JSONBOID, pgtype.TextFormatCode, raw)
+diff --git a/internal/metadata/registry.go b/internal/metadata/registry.go
+index c603140d..7d423bb7 100644
+--- a/internal/metadata/registry.go
++++ b/internal/metadata/registry.go
+@@ -85,7 +85,6 @@ const (
+ // EntityActionUI contains explicit generic UI placements. Omitted/false values
+ // mean the action is discoverable in metadata but not rendered automatically.
+ type EntityActionUI struct {
+-	ListRow     bool `json:"listRow,omitzero"`
+ 	FormToolbar bool `json:"formToolbar,omitzero"`
+ 	ToolbarMenu bool `json:"toolbarMenu,omitzero"`
+ }
+diff --git a/internal/metadata/registry_test.go b/internal/metadata/registry_test.go
+new file mode 100644
+index 00000000..dda364f8
+--- /dev/null
++++ b/internal/metadata/registry_test.go
+@@ -0,0 +1,21 @@
++package metadata
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++)
++
++func TestEntityActionUIPublishesOnlyRenderedPlacements(t *testing.T) {
++	t.Parallel()
++
++	encoded, err := json.Marshal(EntityActionUI{FormToolbar: true, ToolbarMenu: true})
++	require.NoError(t, err)
++	require.Equal(t, `{"formToolbar":true,"toolbarMenu":true}`, string(encoded))
++
++	var decoded EntityActionUI
++	err = json.UnmarshalStrict([]byte(`{"listRow":true}`), &decoded)
++	require.ErrorContains(t, err, "listRow")
++}
+diff --git a/pkg/sdk/entity/entity.go b/pkg/sdk/entity/entity.go
+index d5bba531..d586cfe8 100644
+--- a/pkg/sdk/entity/entity.go
++++ b/pkg/sdk/entity/entity.go
+@@ -64,11 +64,10 @@ type (
+ 	// ActionAvailability is an advisory, actor-specific read projection. A command
+ 	// must authorize again; this value is never accepted in a mutation DTO.
+ 	ActionAvailability = core.ActionAvailability
+-	// Attributes represents JSONB custom fields with type-safe accessors.
++	// Attributes is a map of JSONB custom fields.
+ 	// Implements sql.Scanner and driver.Valuer for PostgreSQL JSONB mapping.
+ 	//
+-	// CRITICAL: Uses json.Number to preserve numeric precision.
+-	// Default Go JSON decoder converts numbers to float64, losing precision for decimals.
++	// Scan decodes numbers as json.Number to preserve precision.
+ 	Attributes = core.Attributes
+ )
+ 

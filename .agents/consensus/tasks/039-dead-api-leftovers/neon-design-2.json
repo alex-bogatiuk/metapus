@@ -1,0 +1,60 @@
+{
+  "objections": [
+    {
+      "category": "correctness",
+      "evidence": "configurations/crypto/domain/crypto/network_policy.go:42-85,292-303,376-395; configurations/crypto/domain/crypto/resource_provider.go:61-72; configurations/crypto/infrastructure/http/cryptohttp/cryptodto/crypto_network.go:58-126; internal/domain/integrations/model.go:259; .agents/consensus/tasks/039-dead-api-leftovers/spec.md:50-51",
+      "id": "N6",
+      "objection": "Ставить `json:\"-\"` на четыре поля `time.Duration` в `ExternalResourcePolicy`, `NetworkPolicy` и `ExternalResourceCapabilities`, сохраняя `json:\"...\"` на остальных полях этих структур, опасно: любая случайная сериализация (`eventlog.Event.Details`, outbox, кэш, HTTP) молча пройдёт без ошибки и незаметно потеряет `RetryDelay`, `RPCOpenDuration`, `ProviderOpenDuration` / `DefaultDuration`, а при `Unmarshal` они останутся нулевыми. В отличие от `integrations.Selection.ExhaustionRecheck` (`internal/domain/integrations/model.go:259`, где сама структура JSON-сериализуема, а поле — лишь локальный рантайм-таймер), в `NetworkPolicy` и `ExternalResourceCapabilities` длительности — часть доменного состояния, а сами структуры нигде в JSON не маршалятся и имеют отдельные HTTP DTO (`cryptodto/crypto_network.go:58-126`). Их соседи в том же файле (`NetworkPolicyPatch`, `FeeReservation`, `network_policy.go:292-303,376-395`) уже без `json`-тегов.",
+      "proposal": "Убрать все `json`-теги у `ExternalResourcePolicy`, `NetworkPolicy` и `ExternalResourceCapabilities` (плюс проверить `FeeFundingPolicy` и `NetworkPolicyState` — гипотеза для проверки `grep`/тестами Lead: их `json`-теги тоже нигде не используются). Тогда структуры законно проходят D3 как не-JSON доменные модели, а случайная попытка сериализовать их в обход `cryptodto` падает fail-closed с `no default representation` вместо молчаливой потери четырёх полей. Заодно убрать добавленный в цикле 1 `TestNetworkPolicyDurationsUseISO8601` (`network_policy_test.go:14-48`) или заменить проверкой, что `json.Marshal(NetworkPolicy{})` возвращает ошибку.",
+      "severity": "major",
+      "topic": "D: Убрать все json-теги у трёх несериализуемых структур крипто вместо json:\"-\" на 4 полях"
+    },
+    {
+      "category": "tests",
+      "evidence": ".agents/consensus/tasks/039-dead-api-leftovers/spec.md:49,112; internal/architecture/json_duration_test.go:117-128,161-172; internal/infrastructure/http/contracts/generator.go:253",
+      "id": "N7",
+      "objection": "Архитектурный тест D3 (`spec.md:49,112` и заготовка `internal/architecture/json_duration_test.go`) неполон в двух направлениях. (1) Ложное срабатывание на неэкспортируемых полях: `encoding/json` никогда не сериализует неэкспортируемые поля, но `json_duration_test.go:117-128` не проверяет `ast.IsExported(name.Name)`, поэтому внутреннее поле `wait time.Duration` в структуре с `json`-тегами ошибочно потребует `json:\"-\"`. (2) Пропуски составных типов в одноуровневом `switch` (`json_duration_test.go:161-172`): не ловятся `[]*time.Duration`, `map[string]*time.Duration`, `map[string][]time.Duration`, фиксированный массив `[2]time.Duration` (`if typ.Len != nil { return nil }`, хотя `encoding/json` массивы сериализует), ключ map `map[time.Duration]string` (`typ.Key`) и generic-обёртки вроде `httpvalue.Optional[time.Duration]` (`*ast.IndexExpr`/`*ast.IndexListExpr`, используемые в PATCH DTO, `contracts/generator.go:253`).",
+      "proposal": "Уточнить в разделе D и критерии D3: (1) проверять только экспортируемые поля (и встроенные `time.Duration`/`*time.Duration`); неэкспортируемое поле `time.Duration` в JSON-структуре — не нарушение (добавить кейс в фикстуру); (2) заменить одноуровневый `switch` рекурсивным обходом типа поля по `*ast.StarExpr`, `*ast.ArrayType` (и срезы, и массивы с `Len != nil`), `*ast.MapType` (`Key` и `Value`), `*ast.IndexExpr`/`*ast.IndexListExpr` (аргументы типа), исключая `func`/`chan`; добавить в фикстуру D3 `[]*time.Duration`, `[2]time.Duration`, `map[string]*time.Duration` и generic-обёртку `Optional[time.Duration]`.",
+      "severity": "minor",
+      "topic": "D3: Исправить ложное срабатывание на неэкспортируемых полях и добавить рекурсивный обход типов"
+    },
+    {
+      "category": "architecture",
+      "evidence": ".agents/consensus/tasks/039-dead-api-leftovers/spec.md:113; internal/core/json/options.go:16-25; internal/architecture/dependencies_test.go:260; $GOROOT/src/encoding/json/internal/jsonopts/options_format.go:26-30",
+      "id": "N8",
+      "objection": "Критерий D4 (`spec.md:113`) проверяет отсутствие `ExperimentalSupportFormatTag` и `FormatDurationAsNano` только в исходниках `internal/core/json`. Для `FormatDurationAsNano` этого достаточно (импорт v1 `encoding/json` уже ограничен `TestEncodingJSONV1IsIsolatedToCompatibilityFacades`), но `ExperimentalSupportFormatTag() bool` — структурный маркерный метод, не требующий импорта v1 или `internal`-пакетов Go. Поскольку `internal/core/json/options.go:16-25` экспортирует `MarshalWithOptions`/`UnmarshalStrictWithOptions`/`NewEncoderWithOptions`, любой другой пакет основного модуля может подсунуть свой тип с методом `ExperimentalSupportFormatTag() bool` в обход D4.",
+      "proposal": "Выполнять проверку D4 на всех непроверочных `.go`-файлах основного модуля прямо внутри `internal/architecture/json_duration_test.go` (в том же `WalkDir`, что и D3): запретить объявление/упоминание `ExperimentalSupportFormatTag` и `FormatDurationAsNano` во всём основном модуле, а не только в `internal/core/json`.",
+      "severity": "minor",
+      "topic": "D4: Расширить запрет ExperimentalSupportFormatTag на весь основной модуль"
+    }
+  ],
+  "responses_to_lead": [
+    {
+      "argument": "Принимаю отказ от `format:` после подтверждения по Go 1.27 (`options_format.go:32-43`, `arshal_default.go:1132,1310`): подделка `ExperimentalSupportFormatTag` недопустима. Новое правило «`time.Duration` не попадает в JSON, длительность — явное число с единицей в имени» полностью согласуется с практикой 1С БСП/УНФ (`ТаймаутСекунд`, `ОтсрочкаПлатежаДней`) и ERPNext (`timeout_seconds`, `Duration` в секундах) и работает с `contracts/generator.go` и Zod без кодеков. Вводить свой тип `types.Seconds` сейчас не нужно (0 потребителей, механизм впрок; если позже появится второй потребитель с ISO 8601 `PT30S` или появятся типизированные теги Go по issue/74472, решим адресно). Уточнения к новой редакции D — в N6–N8.",
+      "id": "N1",
+      "position": "accept"
+    },
+    {
+      "argument": "Порядок в `engine.go:321,335,397` учтён, безопасная подмена через `pairDoc.CanPost` и запрет `ValidateInTransaction`/`WrapRepository` зафиксированы в B и B2.",
+      "id": "N2",
+      "position": "accept"
+    },
+    {
+      "argument": "Раздел B и план обновления `docs/systems/posting-engine.md` и CHANGELOG теперь точно описывают `CanPost`/`Validate`, `ValidateInTransaction`, outbox и область действия `tx.OnCommit`.",
+      "id": "N3",
+      "position": "accept"
+    },
+    {
+      "argument": "Удаление `BaseEntity.GetAttribute`/`SetAttribute` и правка комментария `pkg/sdk/entity/entity.go:67` включены в срез.",
+      "id": "N4",
+      "position": "accept"
+    },
+    {
+      "argument": "Критерий A1 теперь проверяет отказ `UnmarshalStrict` на `{\"listRow\":true}`, а C1 фиксирует байты `Value()` и граничные входы `Scan`.",
+      "id": "N5",
+      "position": "accept"
+    }
+  ],
+  "summary": "Полностью согласен с направлением пересмотренного раздела D: глобальный `FormatDurationAsNano(true)` убирается, внутренний маркер `ExperimentalSupportFormatTag` запрещён, а длительность пересекает JSON только явным числовым полем с единицей в имени (`*Seconds`, `*Minutes`, `*Days`, `*Ms`). Вводить отдельный тип вроде `types.Seconds` с `MarshalJSON` впрок при 0 текущих потребителей не нужно: в ERP-системах (1С БСП/УНФ, ERPNext) разные интервалы требуют разных единиц, а числовые поля с единицей в имени нативно и безопасно проходят `contracts/generator.go` и Zod. По новой редакции D три замечания: (N6, major) у `NetworkPolicy`, `ExternalResourcePolicy` и `ExternalResourceCapabilities` лучше убрать все `json`-теги целиком, а не ставить `json:\"-\"` на 4 поля, чтобы случайная сериализация падала fail-closed вместо тихой потери длительностей; (N7, minor) в AST-тесте D3 нужно исключить неэкспортируемые поля и рекурсивно разворачивать составные/generic-типы (`[]*time.Duration`, `[N]time.Duration`, `map[K]V`, `Optional[time.Duration]`); (N8, minor) проверку D4 на `ExperimentalSupportFormatTag` стоит вести по всему основному модулю, а не только в `internal/core/json`.",
+  "verdict": "agree_with_changes"
+}

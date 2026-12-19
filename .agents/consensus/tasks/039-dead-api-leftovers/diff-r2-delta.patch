@@ -1,0 +1,350 @@
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 7603932e..1b49cf7a 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -19,8 +19,8 @@
+ - `security.DataScope.SetDimension` удалён вместе с `security_profile.DimensionResolver`, который его вызывал: ни одного резолвера не было. Ограничения строк задаёт только профиль, `readaccess.BuildSecurityContext` и `NewPrincipalLoader` больше не принимают резолверы.
+ - `metadata.EntityActionUI.ListRow` удалён. Общий интерфейс размещает действия через `FormToolbar` и `ToolbarMenu`.
+ - `posting.Engine.OnBeforePost` и `OnAfterPost` удалены. Проверки используют `Postable.CanPost`, CEL-правило `post` или `Engine.ValidateInTransaction` через `Server.PostingModules`. Надёжная реакция на проведение использует событие `posted` в outbox, локальные коллбэки регистрируются через `tx.OnCommit` из активной транзакции сервиса, команды или `RegisterRecorder`.
+-- Удалены методы `entity.Attributes` для чтения, изменения и копирования, а также `GetAttribute` и `SetAttribute` у `BaseEntity`. Доступ к JSONB-реквизитам идёт напрямую через карту, типизированные реквизиты объявляются через `registry.Extend`, `ExtendPart` и `AddPart`. JSONB-преобразование по-прежнему выполняют `Scan` и `Value`.
+-- Фасад `json` больше не кодирует `time.Duration` наносекундами по умолчанию. Длительность передаётся числом с единицей в имени поля, например `retryDelaySeconds`.
++- Удалены все методы `entity.Attributes`, кроме `Scan` и `Value`, а также `GetAttribute` и `SetAttribute`, которые `entity.Catalog` и `entity.Document` получали от `BaseEntity`. Доступ к JSONB-реквизитам идёт напрямую через карту, типизированные реквизиты объявляются через `registry.Extend`, `ExtendPart` и `AddPart`.
++- Фасад `json` и JSONB-кодеки `postgres` возвращают ошибку при сериализации и чтении `time.Duration`. В JSON-структуре такое поле исключается тегом `json:"-"`. Длительность передаётся числом с единицей в имени поля, например `retryDelaySeconds`.
+ - «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 10.0.0.
+ 
+ ## 9.0.0 — 2026-12-18
+diff --git a/internal/architecture/json_duration_test.go b/internal/architecture/json_duration_test.go
+index 52464a1f..bb969fa1 100644
+--- a/internal/architecture/json_duration_test.go
++++ b/internal/architecture/json_duration_test.go
+@@ -1,7 +1,6 @@
+ package architecture_test
+ 
+ import (
+-	"bytes"
+ 	"fmt"
+ 	"go/ast"
+ 	"go/parser"
+@@ -22,6 +21,7 @@ func TestDurationFieldsStayOutOfJSON(t *testing.T) {
+ 
+ 	t.Run("main module", func(t *testing.T) {
+ 		root := repositoryRoot(t)
++		checkedFiles := 0
+ 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+ 			if walkErr != nil {
+ 				return walkErr
+@@ -53,12 +53,17 @@ func TestDurationFieldsStayOutOfJSON(t *testing.T) {
+ 				return err
+ 			}
+ 			violations, err := durationJSONViolations(path, source)
++			if err != nil {
++				return err
++			}
++			checkedFiles++
+ 			for _, violation := range violations {
+ 				t.Error(violation)
+ 			}
+-			return err
++			return nil
+ 		})
+ 		require.NoError(t, err)
++		require.NotZero(t, checkedFiles)
+ 	})
+ 
+ 	t.Run("duration field fixture", func(t *testing.T) {
+@@ -117,18 +122,114 @@ type Pair[T, U any] struct{ First T; Second U }
+ 		}, violations)
+ 	})
+ 
++	t.Run("JSON tags", func(t *testing.T) {
++		const source = `package fixture
++import "time"
++
++type ProcessConfig struct {
++	Token string §json:"-"§
++	Wait time.Duration
++}
++
++type Payload struct {
++	Wait time.Duration §json:"wait"§
++}
++`
++		violations, err := durationJSONViolations("tags.go", []byte(strings.ReplaceAll(source, "§", "`")))
++		require.NoError(t, err)
++		require.Equal(t, []string{`tags.go:10: Wait requires json:"-"`}, violations)
++	})
++
++	t.Run("nested structs", func(t *testing.T) {
++		const source = `package fixture
++import "time"
++
++type Payload struct {
++	Retry struct{ Wait time.Duration } §json:"retry"§
++	Steps []struct{ Delay time.Duration } §json:"steps"§
++	Pointer *struct{ After time.Duration }
++	Array [2]struct{ Interval time.Duration }
++	Map map[struct{ Key time.Duration }]*struct{ Value time.Duration }
++	Generic Box[struct{ Backoff time.Duration }]
++	GenericList Pair[time.Duration, struct{ Pause time.Duration }]
++	Tagged struct{ Once time.Duration §json:"once"§ }
++	Ignored struct{ Wait time.Duration } §json:"-"§
++	privateField struct{ Wait time.Duration }
++	Function func() struct{ Wait time.Duration }
++	Channel chan struct{ Wait time.Duration }
++}
++
++type Box[T any] struct{ Value T }
++type Pair[T, U any] struct{ First T; Second U }
++`
++		violations, err := durationJSONViolations("nested.go", []byte(strings.ReplaceAll(source, "§", "`")))
++		require.NoError(t, err)
++		require.ElementsMatch(t, []string{
++			`nested.go:5: Wait requires json:"-"`,
++			`nested.go:6: Delay requires json:"-"`,
++			`nested.go:7: After requires json:"-"`,
++			`nested.go:8: Interval requires json:"-"`,
++			`nested.go:9: Key requires json:"-"`,
++			`nested.go:9: Value requires json:"-"`,
++			`nested.go:10: Backoff requires json:"-"`,
++			`nested.go:11: GenericList requires json:"-"`,
++			`nested.go:11: Pause requires json:"-"`,
++			`nested.go:12: Once requires json:"-"`,
++		}, violations)
++	})
++
++	t.Run("time imports and embedding", func(t *testing.T) {
++		const source = `package fixture
++import _ "time"
++import "time"
++import clock "time"
++import elapsed "time"
++import . "time"
++
++type Payload struct {
++	Label string §json:"label"§
++	Plain time.Duration
++	Aliased clock.Duration
++	Dot Duration
++	box[elapsed.Duration]
++	*optional[elapsed.Duration] §json:",omitempty"§
++	named[elapsed.Duration] §json:"named"§
++}
++
++type box[T any] struct{ Value T }
++type optional[T any] struct{ Value T }
++type named[T any] struct{ Value T }
++`
++		violations, err := durationJSONViolations("imports.go", []byte(strings.ReplaceAll(source, "§", "`")))
++		require.NoError(t, err)
++		require.Equal(t, []string{
++			`imports.go:10: Plain requires json:"-"`,
++			`imports.go:11: Aliased requires json:"-"`,
++			`imports.go:12: Dot requires json:"-"`,
++			`imports.go:13: box requires json:"-"`,
++			`imports.go:14: optional requires json:"-"`,
++		}, violations)
++	})
++
+ 	t.Run("forbidden option fixture", func(t *testing.T) {
+ 		const source = `package fixture
+ import "encoding/json"
+ 
++// ExperimentalSupportFormatTag and FormatDurationAsNano would alter JSON behavior.
+ func ExperimentalSupportFormatTag() bool { return true }
+-var options = json.FormatDurationAsNano(true)
++var _ = ExperimentalSupportFormatTag()
++var _ = json.FormatDurationAsNano(true)
++var _ = json.FormatDurationAsNano(false)
++var _ = "ExperimentalSupportFormatTag"
++var FormatDurationAsNanoExample bool
+ `
+ 		violations, err := durationJSONViolations("options.go", []byte(source))
+ 		require.NoError(t, err)
+ 		require.Equal(t, []string{
+-			"options.go:4: ExperimentalSupportFormatTag is forbidden",
+-			"options.go:5: FormatDurationAsNano is forbidden",
++			"options.go:5: ExperimentalSupportFormatTag is forbidden",
++			"options.go:6: ExperimentalSupportFormatTag is forbidden",
++			"options.go:7: FormatDurationAsNano is forbidden",
++			"options.go:8: FormatDurationAsNano is forbidden",
+ 		}, violations)
+ 	})
+ }
+@@ -140,61 +241,98 @@ func durationJSONViolations(path string, source []byte) ([]string, error) {
+ 		return nil, err
+ 	}
+ 	violations := durationFieldViolations(files, file)
+-	for _, name := range []string{"ExperimentalSupportFormatTag", "FormatDurationAsNano"} {
+-		if offset := bytes.Index(source, []byte(name)); offset >= 0 {
+-			line := bytes.Count(source[:offset], []byte("\n")) + 1
+-			violations = append(violations, fmt.Sprintf("%s:%d: %s is forbidden", path, line, name))
++	for node := range ast.Preorder(file) {
++		ident, ok := node.(*ast.Ident)
++		if !ok {
++			continue
++		}
++		switch ident.Name {
++		case "ExperimentalSupportFormatTag", "FormatDurationAsNano":
++			pos := files.Position(ident.Pos())
++			violations = append(violations, fmt.Sprintf("%s:%d: %s is forbidden", pos.Filename, pos.Line, ident.Name))
+ 		}
+ 	}
+ 	return violations, nil
+ }
+ 
+ func durationFieldViolations(files *token.FileSet, file *ast.File) []string {
+-	var timePackage string
++	timePackages := make(map[string]bool)
+ 	for _, spec := range file.Imports {
+-		if path, _ := strconv.Unquote(spec.Path.Value); path == "time" {
+-			timePackage = "time"
+-			if spec.Name != nil {
+-				timePackage = spec.Name.Name
+-			}
+-			break
++		if path, _ := strconv.Unquote(spec.Path.Value); path != "time" {
++			continue
++		}
++		name := "time"
++		if spec.Name != nil {
++			name = spec.Name.Name
++		}
++		if name != "_" {
++			timePackages[name] = true
+ 		}
+ 	}
+-	if timePackage == "" || timePackage == "_" {
++	if len(timePackages) == 0 {
+ 		return nil
+ 	}
+ 
+ 	var violations []string
+-	for node := range ast.Preorder(file) {
+-		structure, ok := node.(*ast.StructType)
+-		if !ok {
+-			continue
++	report := func(field *ast.Ident) {
++		pos := files.Position(field.Pos())
++		violations = append(violations, fmt.Sprintf("%s:%d: %s requires json:\"-\"", pos.Filename, pos.Line, field.Name))
++	}
++	ast.Inspect(file, func(node ast.Node) bool {
++		if structure, ok := node.(*ast.StructType); ok {
++			checkDurationStruct(structure, false, timePackages, report)
++			return false
+ 		}
+-		var hasJSONTag bool
+-		var exposed []*ast.Ident
++		return true
++	})
++	return violations
++}
++
++func checkDurationStruct(structure *ast.StructType, inJSON bool, timePackages map[string]bool, report func(*ast.Ident)) {
++	if !inJSON {
+ 		for _, field := range structure.Fields.List {
+ 			tag, tagged := durationFieldJSONTag(field)
+-			hasJSONTag = hasJSONTag || tagged
+-			if tag == "-" || !containsDuration(field.Type, timePackage) {
+-				continue
+-			}
+-			if len(field.Names) == 0 {
+-				exposed = append(exposed, embeddedFieldName(field.Type))
+-			} else {
+-				exposed = append(exposed, field.Names...)
++			if tagged && tag != "-" {
++				inJSON = true
++				break
+ 			}
+ 		}
+-		if hasJSONTag {
+-			for _, field := range exposed {
+-				if field == nil || !field.IsExported() {
+-					continue
+-				}
+-				pos := files.Position(field.Pos())
+-				violations = append(violations, fmt.Sprintf("%s:%d: %s requires json:\"-\"", pos.Filename, pos.Line, field.Name))
++	}
++
++	for _, field := range structure.Fields.List {
++		tag, _ := durationFieldJSONTag(field)
++		var exposed []*ast.Ident
++		if inJSON && tag != "-" {
++			exposed = exposedDurationFieldNames(field, tag)
++		}
++		if containsDuration(field.Type, timePackages, func(nested *ast.StructType) {
++			checkDurationStruct(nested, len(exposed) > 0, timePackages, report)
++		}) {
++			for _, name := range exposed {
++				report(name)
+ 			}
+ 		}
+ 	}
+-	return violations
++}
++
++func exposedDurationFieldNames(field *ast.Field, tag string) []*ast.Ident {
++	if len(field.Names) == 0 {
++		name := embeddedFieldName(field.Type)
++		jsonName, _, _ := strings.Cut(tag, ",")
++		// An embedded struct without a JSON name can promote exported fields,
++		// even when the embedded type is unexported.
++		if name != nil && (name.IsExported() || jsonName == "") {
++			return []*ast.Ident{name}
++		}
++		return nil
++	}
++	var names []*ast.Ident
++	for _, name := range field.Names {
++		if name.IsExported() {
++			names = append(names, name)
++		}
++	}
++	return names
+ }
+ 
+ func durationFieldJSONTag(field *ast.Field) (string, bool) {
+@@ -208,27 +346,35 @@ func durationFieldJSONTag(field *ast.Field) (string, bool) {
+ 	return reflect.StructTag(tag).Lookup("json")
+ }
+ 
+-func containsDuration(expr ast.Expr, timePackage string) bool {
++// A nested struct owns its own field diagnostics. The return value describes
++// duration occurrences in the enclosing field's type outside such structs.
++func containsDuration(expr ast.Expr, timePackages map[string]bool, visitStruct func(*ast.StructType)) bool {
+ 	switch typ := ast.Unparen(expr).(type) {
++	case *ast.StructType:
++		visitStruct(typ)
+ 	case *ast.StarExpr:
+-		return containsDuration(typ.X, timePackage)
++		return containsDuration(typ.X, timePackages, visitStruct)
+ 	case *ast.ArrayType:
+-		return containsDuration(typ.Elt, timePackage)
++		return containsDuration(typ.Elt, timePackages, visitStruct)
+ 	case *ast.MapType:
+-		return containsDuration(typ.Key, timePackage) || containsDuration(typ.Value, timePackage)
++		key := containsDuration(typ.Key, timePackages, visitStruct)
++		value := containsDuration(typ.Value, timePackages, visitStruct)
++		return key || value
+ 	case *ast.IndexExpr:
+-		return containsDuration(typ.Index, timePackage)
++		return containsDuration(typ.Index, timePackages, visitStruct)
+ 	case *ast.IndexListExpr:
++		found := false
+ 		for _, arg := range typ.Indices {
+-			if containsDuration(arg, timePackage) {
+-				return true
++			if containsDuration(arg, timePackages, visitStruct) {
++				found = true
+ 			}
+ 		}
++		return found
+ 	case *ast.SelectorExpr:
+ 		pkg, ok := typ.X.(*ast.Ident)
+-		return ok && pkg.Name == timePackage && typ.Sel.Name == "Duration"
++		return ok && timePackages[pkg.Name] && typ.Sel.Name == "Duration"
+ 	case *ast.Ident:
+-		return timePackage == "." && typ.Name == "Duration"
++		return timePackages["."] && typ.Name == "Duration"
+ 	}
+ 	return false
+ }

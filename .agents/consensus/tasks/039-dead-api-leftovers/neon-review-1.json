@@ -1,0 +1,55 @@
+{
+  "remarks": [
+    {
+      "acceptance_criterion": "D3",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "internal/architecture/json_duration_test.go:176-177",
+      "fix": "Считать структуру JSON-размеченной только при наличии хотя бы одного неисключённого тега: `hasJSONTag = hasJSONTag || (tagged && tag != \"-\")`. Добавить в фикстуру кейс несериализуемой структуры с единственным `json:\"-\"` на секретном поле и `time.Duration` (не нарушение), а также структуру с единственным полем `Wait time.Duration \\`json:\"wait\"\\`` (нарушение).",
+      "id": "N1",
+      "remark": "Ложное срабатывание на несериализуемых структурах, где `json:\"-\"` стоит только на секретном поле для защиты от утечки, а положительных JSON-тегов нет. Такой паттерн уже есть в репозитории — `aml.RuntimeConfig` (`configurations/crypto/domain/crypto/aml/runtime.go:7-24`, только `BearerToken string \\`json:\"-\"\\``). Сейчас `hasJSONTag = hasJSONTag || tagged` считает её JSON-моделью: добавление `Timeout time.Duration` сломает сборку и заставит поставить `json:\"-\"` на длительность, отключив fail-closed при случайном маршалинге.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "D3",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "internal/architecture/json_duration_test.go:168-196",
+      "fix": "Заменить плоский `ast.Preorder` рекурсивным обходом структур с пробросом флага `inJSON bool` во вложенные `*ast.StructType`, достижимые из экспортируемых полей без `json:\"-\"` (через `*`, `[]`/`[N]`, `map`, аргументы generic; пропуская `func`/`chan`). Для полей с `json:\"-\"` передавать `inJSON = false`, чтобы не ложно срабатывать на `Skip struct{ Wait time.Duration } \\`json:\"-\"\\`` и не дублировать нарушения для вложенной структуры со своими тегами. Добавить в фикстуру `Retry struct{ Wait time.Duration } \\`json:\"retry\"\\``, `Steps []struct{ Delay time.Duration } \\`json:\"steps\"\\`` и `Ignored struct{ Wait time.Duration } \\`json:\"-\"\\``.",
+      "id": "N2",
+      "remark": "Пропуск (false negative) анонимных вложенных структур внутри JSON-структуры: `type Wire struct { Name string \\`json:\"name\"\\`; Retry struct { Wait time.Duration } \\`json:\"retry\"\\`; Steps []struct { Delay time.Duration } \\`json:\"steps\"\\` }`. `containsDuration` (`json_duration_test.go:211-234`) не обрабатывает `*ast.StructType`, а плоский `ast.Preorder` проверяет внутренний `*ast.StructType` изолированно и видит у него `hasJSONTag == false`. Тест зелёный, хотя `json.Marshal(Wire{})` упадёт в рантайме с `no default representation`.",
+      "severity": "major"
+    },
+    {
+      "acceptance_criterion": "D4",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "internal/architecture/json_duration_test.go:143-148",
+      "fix": "Проверять запрещённые символы по AST `*ast.Ident` уже распарсенного `file` (комментарии без `parser.ParseComments` туда не попадают; дополнительно при желании проверять только директивы `//go:linkname`), собирая все вхождения с точными строками через `files.Position(ident.Pos())`. Добавить в `forbidden option fixture` комментарий с упоминанием `FormatDurationAsNano` / `ExperimentalSupportFormatTag`, чтобы зафиксировать отсутствие ложного срабатывания на комментариях.",
+      "id": "N3",
+      "remark": "Проверка D4 через `bytes.Index(source, []byte(name))` сканирует сырой текст файла вместе с комментариями и подстроками (и останавливается на первом вхождении). Любой поясняющий комментарий в `internal/core/json/json.go` или `internal/infrastructure/http/contracts/generator.go` вида «`FormatDurationAsNano` не включаем, `ExperimentalSupportFormatTag` запрещён» сломает архитектурный тест (ср. `configuration_storage_test.go:53-55`, где комментарии намеренно исключаются). Оба запрещённых механизма в Go активируются только через идентификатор (`*ast.Ident`).",
+      "severity": "minor"
+    },
+    {
+      "acceptance_criterion": "D3",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "internal/architecture/json_duration_test.go:154-195",
+      "fix": "В обходе импортов пропускать пустой алиас (`if spec.Name != nil && spec.Name.Name == \"_\" { continue }`) и проверять все непустые алиасы `\"time\"`. Для встроенных полей (`len(field.Names) == 0`) с `containsDuration == true` и без явного имени в json-теге не отбрасывать неэкспортируемое имя generic-обёртки (`box[time.Duration]`). В подтесте `main module` добавить `require.NotZero(t, checkedFiles)` по образцу `dependencies_test.go:100`.",
+      "id": "N4",
+      "remark": "Три мелких краевых случая в `json_duration_test.go`: (1) при `import _ \"time\"` перед `import t \"time\"` цикл `file.Imports` делает `break` на `_` и пропускает весь файл; (2) неэкспортируемая встроенная generic-структура `box[time.Duration]` без json-тега в Go `encoding/json` продвигает свои экспортируемые поля в JSON и падает на `time.Duration`, но строка 189 (`!field.IsExported()`) её пропускает; (3) подтест `main module` не проверяет `checkedFiles > 0`.",
+      "severity": "minor"
+    },
+    {
+      "category": "docs",
+      "cause": "spec_gap",
+      "file": "docs/sdk/CHANGELOG.md:22-23",
+      "fix": "В строке 22 указать публичные типы SDK по образцу строки 12: «`GetAttribute` и `SetAttribute`, которые `entity.Catalog` и `entity.Document` продвигали из `BaseEntity`» (и уточнить «все методы `entity.Attributes`, кроме `Scan` и `Value`»). В строке 23 уточнить: «Фасад `json` (включая JSONB-кодеки `postgres`) больше не сериализует и не декодирует `time.Duration` — обе операции возвращают ошибку; в JSON-структуре такое поле исключается тегом `json:\"-\"`, а длительность передаётся числом с единицей в имени поля, например `retryDelaySeconds`».",
+      "id": "N5",
+      "remark": "Две неточности в CHANGELOG публичного SDK 10.0.0: (1) строка 22 называет внутренний тип `BaseEntity`, которого нет в `pkg/sdk/entity` (в отличие от строки 12 того же раздела: «`entity.Catalog` и `entity.Document` больше не продвигают ... из `CDCFields`»); (2) строка 23 говорит лишь «не кодирует `time.Duration` наносекундами по умолчанию» — упущено декодирование (`Unmarshal`) и pgx JSONB, а «по умолчанию» создаёт ложное впечатление, будто есть опция тега для переключения формата (в Go 1.27 её нет).",
+      "severity": "minor"
+    }
+  ],
+  "summary": "Матрица критериев A1–D5, diff и gates-r1.log проверены. По A1–A2 (`EntityActionUI.ListRow` и контракты), B1–B2 (удаление `OnBeforePost`/`OnAfterPost` и переписывание `TestTypedRefRecorderRuleStored`/`TestTypedRefInvalidMovementHTTP` через `pairDoc.CanPost` + `postContext` без тестовых хуков в рабочем коде), C1 (удаление 11 методов `Attributes` и `BaseEntity.GetAttribute`/`SetAttribute`, `TestAttributesScanPreservesNumbers`), D1–D2 (`json_test.go`, `json_codec_test.go`, `connect_tenant_integration_test.go`) и D5 (`TestNetworkPolicyIsNotAJSONModel`) реализация и тесты полностью доказывают критерии; все изменённые строки покрыты (`coverage-r1.txt`), сборка, линтер, интеграционные тесты и контракты всех 4 конфигураций зелёные.\n\nПроверка (2) — снятие json-тегов с `crypto.NetworkPolicy`, `ExternalResourcePolicy`, `ExternalResourceCapabilities`: проверены все места использования в основном модуле (`outboundapp`, `crypto_worker`, `crypto_repo`, `outbound_repo`, `network_policy_service.go`, `cryptohandlers/crypto_network.go`). Ни одна из структур (и `NetworkPolicyState`) нигде не маршалится в JSON/JSONB/audit/outbox: HTTP использует `cryptodto.CryptoNetworkStateFromDomain`, БД — колонки `*_seconds`, аудит — скалярные поля в `Details`. (Примечание вне скоупа: `NetworkPolicyState` по согласованию раунда 2 не менялся и сохраняет `json:\"policy\"` поверх `NetworkPolicy`; при будущем переходе проверки на `go/types` это всплывёт как неиспользуемая JSON-разметка.)\n\nПроверка (3) — `docs/systems/posting-engine.md`, `docs/reference/json-contracts.md` и комментарий `internal/core/json/json.go` точны и соответствуют коду (`DocumentOutboxDecorator` действительно пишет `posted` в общей транзакции проведения, `Document.CanPost` вызывает `State().CanPost()` и `Validate`). В `docs/sdk/CHANGELOG.md:22-23` есть две мелкие неточности формулировок (N5).\n\nПроверка (1) — в новом архитектурном тесте `internal/architecture/json_duration_test.go` найдены два существенных изъяна (`major`, оба `spec_gap`), которые стоит поправить сейчас вместе с мелкими уточнениями: N1 — ложное срабатывание на несериализуемой структуре, где есть только `json:\"-\"` (реальный пример в репо — `aml.RuntimeConfig` с `BearerToken string \\`json:\"-\"\\``); N2 — пропуск анонимных вложенных структур (`Retry struct { Wait time.Duration } \\`json:\"retry\"\\`` / `[]struct{ Delay time.Duration }`) внутри JSON-структур, которые падают в рантайме; плюс N3 (ложное срабатывание `bytes.Index` на комментариях для D4) и N4 (краевые случаи импорта `_ \"time\"` и встроенных unexported generic-структур). Все правки ограничены `json_duration_test.go` и `CHANGELOG.md`. Вердикт: rework.",
+  "verdict": "rework"
+}
