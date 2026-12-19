@@ -25,7 +25,7 @@ func TestPlatformServiceRoutesHaveWireContracts(t *testing.T) {
 	handlers.NewAutomationAccountHandler(nil, nil, nil, nil).RegisterRoutes(system)
 	handlers.NewAutomationChannelHandler(nil, nil, nil).RegisterRoutes(system)
 	handlers.NewAutomationRuleHandler(nil, nil, nil).RegisterRoutes(system)
-	handlers.NewAutomationHistoryHandler(nil, nil).RegisterRoutes(system)
+	handlers.NewAutomationHistoryHandler(nil, nil, nil).RegisterRoutes(system)
 	handlers.NewAutomationMetaHandler(nil, nil).RegisterRoutes(system)
 	new(handlers.AuthHandler).RegisterRoutes(router.Group("/auth"), router.Group("/auth"), nil)
 	handlers.RegisterListViewRoutes(router.Group(""), nil)

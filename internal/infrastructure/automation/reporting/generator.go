@@ -95,7 +95,7 @@ func (g *ReportGenerator) GenerateAndStore(
 	// 1. Resolve dataset
 	ds := g.compiler.GetDataset(config.DatasetKey)
 	if ds == nil {
-		return nil, fmt.Errorf("unknown dataset: %q", config.DatasetKey)
+		return nil, fmt.Errorf("unknown dataset %q: %w", config.DatasetKey, apperror.NewNotFound("report dataset", config.DatasetKey))
 	}
 
 	// 2. Resolve timezone: per-rule override → tenant settings → UTC
@@ -168,7 +168,7 @@ func (g *ReportGenerator) GenerateAndStore(
 	}
 
 	return &automation.GeneratedReportRef{
-		FileID:      file.ID.String(),
+		FileID:      file.ID,
 		FileName:    file.FileName,
 		RowCount:    len(result.Items),
 		Period:      period,
@@ -177,12 +177,8 @@ func (g *ReportGenerator) GenerateAndStore(
 }
 
 // LoadAttachment retrieves a generated file through the application port.
-func (g *ReportGenerator) LoadAttachment(ctx context.Context, fileID string) (automation.Attachment, error) {
-	parsed, err := id.Parse(fileID)
-	if err != nil {
-		return automation.Attachment{}, fmt.Errorf("parse generated report file id: %w", err)
-	}
-	file, err := g.fileRepo.GetByID(ctx, parsed)
+func (g *ReportGenerator) LoadAttachment(ctx context.Context, fileID id.ID) (automation.Attachment, error) {
+	file, err := g.fileRepo.GetByID(ctx, fileID)
 	if err != nil {
 		return automation.Attachment{}, fmt.Errorf("load generated report file: %w", err)
 	}
@@ -289,4 +285,3 @@ func (g *ReportGenerator) loadVariant(ctx context.Context, config *automations.R
 	}
 	return variant, nil
 }
-

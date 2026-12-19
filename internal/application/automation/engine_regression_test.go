@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -53,7 +54,8 @@ func TestScheduledDeliveryFailurePropagatesToDurableExecutor(t *testing.T) {
 	failure := errors.New("temporary delivery failure")
 	engine, err := NewEngine(deliveryFailureRules{}, nil, nil, nil, nil, map[string]Adapter{"internal_notification": failingAutomationAdapter{failure}}, nil)
 	require.NoError(t, err)
-	rule := automations.Rule{ID: id.New(), ReactionType: automations.ReactionNotify, ActionTemplate: "test", Subscribers: []automations.Subscriber{{SubscriberType: automations.SubDocField}}}
+	userID := id.New()
+	rule := automations.Rule{ID: id.New(), ReactionType: automations.ReactionNotify, ActionTemplate: "test", Subscribers: []automations.Subscriber{{SubscriberType: automations.SubUser, UserID: &userID}}}
 	require.ErrorIs(t, engine.HandleScheduledRule(t.Context(), rule, nil), failure)
 }
 
@@ -88,7 +90,7 @@ func TestUnsupportedPersistedReactionsDoNotAcknowledgeEvents(t *testing.T) {
 	for _, reaction := range []automations.ReactionType{"chain", "create_record", "typo"} {
 		engine, err := NewEngine(unsupportedRuleRepository{reaction: reaction}, nil, nil, nil, nil, nil, nil)
 		require.NoError(t, err)
-		require.Error(t, engine.HandleEvent(context.Background(), "posted", map[string]any{}))
+		require.Error(t, engine.HandleEvent(context.Background(), "posted", time.Now(), map[string]any{}))
 		require.Error(t, engine.HandleScheduledRule(context.Background(), automations.Rule{ReactionType: reaction}, nil))
 	}
 }

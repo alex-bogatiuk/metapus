@@ -45,7 +45,7 @@ func TestScheduledRegisterReport(t *testing.T) {
 		ref, err := gen.GenerateAndStore(ctx, rule, trigger)
 		require.NoError(t, err)
 		require.NotNil(t, ref)
-		file, err := files.GetByID(ctx, id.MustParse(ref.FileID))
+		file, err := files.GetByID(ctx, ref.FileID)
 		require.NoError(t, err)
 		return reporttest.Cells(t, file.FileData)
 	}

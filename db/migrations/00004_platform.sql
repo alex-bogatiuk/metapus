@@ -387,6 +387,9 @@ CREATE TABLE sys_automation_history (
     rendered_payload  TEXT,
     error_text        TEXT,
     duration_ms       INT,
+    -- Report sent with the message. Not a foreign key: the file expires before the
+    -- entry, and the entry must still say that the message had one.
+    file_id           UUID,
 
     created_at        TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp()
 );

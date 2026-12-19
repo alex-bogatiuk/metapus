@@ -160,16 +160,20 @@ func TestWorkerReliabilityFailedDeliveryDoesNotSuppressRetryWithCooldown(t *test
  VALUES($1,'retry cooldown',$2,3600,'test')`, ruleID, eventType)
 	require.NoError(t, err)
 	defer func() { _, _ = pool.Exec(context.Background(), `DELETE FROM sys_automation_rules WHERE id=$1`, ruleID) }()
-	_, err = pool.Exec(ctx, `INSERT INTO sys_automation_subscribers(rule_id,subscriber_type,doc_field_path) VALUES($1,'doc_field','doc.createdBy')`, ruleID)
+	userID := id.New()
+	_, err = pool.Exec(ctx, `INSERT INTO auth_users(id,email,password_hash) VALUES($1,$2,'unused')`, userID, id.Compact(userID)+"@example.test")
+	require.NoError(t, err)
+	defer func() { _, _ = pool.Exec(context.Background(), `DELETE FROM auth_users WHERE id=$1`, userID) }()
+	_, err = pool.Exec(ctx, `INSERT INTO sys_automation_subscribers(rule_id,subscriber_type,user_id) VALUES($1,'user',$2)`, ruleID, userID)
 	require.NoError(t, err)
 	adapter := &transientReliabilityAdapter{}
 	engine, err := automation.NewEngine(NewAutomationRuleRepo(), nil, nil, nil, nil, map[string]automation.Adapter{"internal_notification": adapter}, nil)
 	require.NoError(t, err)
-	require.Error(t, engine.HandleEvent(ctx, eventType, map[string]any{}))
-	require.NoError(t, engine.HandleEvent(ctx, eventType, map[string]any{}))
+	require.Error(t, engine.HandleEvent(ctx, eventType, time.Now(), map[string]any{}))
+	require.NoError(t, engine.HandleEvent(ctx, eventType, time.Now(), map[string]any{}))
 	require.Equal(t, 2, adapter.calls)
 	// A new event immediately after successful delivery is still throttled.
-	require.NoError(t, engine.HandleEvent(ctx, eventType, map[string]any{}))
+	require.NoError(t, engine.HandleEvent(ctx, eventType, time.Now(), map[string]any{}))
 	require.Equal(t, 2, adapter.calls)
 }
 

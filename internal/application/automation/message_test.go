@@ -2,12 +2,14 @@ package automation
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
@@ -99,7 +101,10 @@ type reportFixture struct{ ref GeneratedReportRef }
 func (r reportFixture) GenerateAndStore(context.Context, *automations.Rule, time.Time) (*GeneratedReportRef, error) {
 	return &r.ref, nil
 }
-func (reportFixture) LoadAttachment(context.Context, string) (Attachment, error) {
+func (r reportFixture) LoadAttachment(_ context.Context, fileID id.ID) (Attachment, error) {
+	if fileID != r.ref.FileID {
+		return Attachment{}, apperror.NewNotFound("file", fileID)
+	}
 	return Attachment{FileName: "report.xlsx", Data: []byte("file")}, nil
 }
 func (reportFixture) RenderReportEmail(_ *GeneratedReportRef, custom string) (string, error) {
@@ -107,6 +112,10 @@ func (reportFixture) RenderReportEmail(_ *GeneratedReportRef, custom string) (st
 }
 
 type reportUserResolver struct{ user id.ID }
+
+func (r reportUserResolver) UserExists(_ context.Context, userID id.ID) (bool, error) {
+	return userID == r.user, nil
+}
 
 func (r reportUserResolver) ResolveUserIDsByRole(context.Context, string) ([]id.ID, error) {
 	return []id.ID{r.user}, nil
@@ -121,7 +130,7 @@ func TestReportMessage(t *testing.T) {
 	rules := &messageRules{}
 	engine, err := NewEngine(rules, history, accounts, accounts, channels, map[string]Adapter{"email": email, "internal_notification": internal}, reportUserResolver{userID})
 	require.NoError(t, err)
-	ref := GeneratedReportRef{FileID: "file", DatasetName: "Sales", RowCount: 17, Period: ResolvedPeriod{From: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)}}
+	ref := GeneratedReportRef{FileID: id.New(), DatasetName: "Sales", RowCount: 17, Period: ResolvedPeriod{From: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)}}
 	fixture := reportFixture{ref}
 	engine.SetReportGenerator(fixture, fixture)
 	role := "manager"
@@ -154,14 +163,114 @@ func TestReportMessage(t *testing.T) {
 		require.Equal(t, message.Text, *entry.RenderedPayload)
 		require.Equal(t, automations.HistorySuccess, entry.Status)
 	}
-	// Replaying a report channel's history sends the saved text only.
+	// Replaying a report channel's history sends the saved text with the file.
 	for _, entry := range history.entries {
 		if entry.ChannelID != nil {
 			require.NoError(t, engine.DeliverReplay(t.Context(), entry.ID))
 			require.Equal(t, Message{Text: message.Text}, email.messages[1])
-			require.Empty(t, email.attachments[1])
+			require.Equal(t, email.attachments[0], email.attachments[1])
+			require.Equal(t, &ref.FileID, history.entries[3].FileID, "the replay can be replayed as well")
+
+			// Without the file nothing is sent, and the event is not retried.
+			expired := reportFixture{GeneratedReportRef{FileID: id.New()}}
+			engine.SetReportGenerator(expired, expired)
+			require.NoError(t, engine.DeliverReplay(t.Context(), entry.ID))
+			require.Len(t, email.messages, 2)
+			last := history.entries[len(history.entries)-1]
+			require.Equal(t, automations.HistoryError, last.Status)
+			require.Equal(t, "report file has expired", *last.ErrorText)
+			require.Nil(t, last.RenderedPayload)
 			break
 		}
+	}
+}
+
+type eventRules struct {
+	messageRules
+	rules []automations.Rule
+}
+
+func (r *eventRules) ListActiveByEvent(context.Context, string, string) ([]automations.Rule, error) {
+	return r.rules, nil
+}
+
+// eventReports records the moment the report is asked for.
+type eventReports struct {
+	reportFixture
+	err   error
+	empty bool
+	at    []time.Time
+}
+
+func (r *eventReports) GenerateAndStore(_ context.Context, _ *automations.Rule, at time.Time) (*GeneratedReportRef, error) {
+	r.at = append(r.at, at)
+	if r.err != nil || r.empty {
+		return nil, r.err
+	}
+	return &r.ref, nil
+}
+
+func TestEventReport(t *testing.T) {
+	temporary := errors.New("database is restarting")
+	for _, tt := range []struct {
+		name    string
+		reports eventReports
+		want    automations.HistoryStatus
+		retried bool
+	}{
+		{name: "report with its file", want: automations.HistorySuccess},
+		{name: "empty report is not sent", reports: eventReports{empty: true}, want: automations.HistorySkipped},
+		{name: "temporary failure is retried", reports: eventReports{err: temporary}, want: automations.HistoryError, retried: true},
+		{name: "refusal is final", reports: eventReports{err: apperror.NewForbidden("no right")}, want: automations.HistoryError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			channelID, accountID, documentID := id.New(), id.New(), id.New()
+			accounts := &messageAccounts{accounts: map[id.ID]*automations.Account{accountID: {ID: accountID, AccountType: automations.AccountEmail, IsActive: true}}}
+			channels := messageChannels{channels: map[id.ID]*automations.Channel{channelID: {ID: channelID, AccountID: accountID, IsActive: true}}}
+			subscribers := []automations.Subscriber{{SubscriberType: automations.SubChannel, ChannelID: &channelID}}
+			report := automations.Rule{ID: id.New(), ReactionType: automations.ReactionGenerateReport, ActionTemplate: "{{ .doc.number }}: {{ .rowCount }}", Subscribers: subscribers}
+			notify := automations.Rule{ID: id.New(), ReactionType: automations.ReactionNotify, ActionTemplate: "notice", Subscribers: subscribers}
+			history, adapter := &messageHistory{}, &captureMessage{}
+			engine, err := NewEngine(&eventRules{rules: []automations.Rule{report, notify}}, history, accounts, accounts, channels, map[string]Adapter{"email": adapter}, nil)
+			require.NoError(t, err)
+			reports := tt.reports
+			reports.ref = GeneratedReportRef{FileID: id.New(), DatasetName: "Sales", RowCount: 17}
+			engine.SetReportGenerator(&reports, nil)
+
+			occurredAt := time.Date(2026, 1, 31, 23, 59, 0, 0, time.UTC)
+			err = engine.HandleEvent(t.Context(), "posted", occurredAt, map[string]any{
+				"entityId": documentID.String(), "doc": map[string]any{"number": "INV-1"},
+			})
+			if tt.retried {
+				require.ErrorIs(t, err, temporary)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, []time.Time{occurredAt}, reports.at, "the period follows the event, not its handling")
+
+			sent := map[string][]Attachment{}
+			for i, message := range adapter.messages {
+				sent[message.Text] = adapter.attachments[i]
+			}
+			want := map[string][]Attachment{"notice": nil}
+			if tt.want == automations.HistorySuccess {
+				want["Отчёт: Sales\nПериод: 01.01.0001 — 01.01.0001\nСтрок: 17\nINV-1: 17"] = []Attachment{{FileName: "report.xlsx", Data: []byte("file")}}
+			}
+			require.Equal(t, want, sent, "a failed report does not stop the other rules")
+
+			require.Len(t, history.entries, 2)
+			for _, entry := range history.entries {
+				if entry.RuleID != report.ID {
+					require.Nil(t, entry.FileID)
+					continue
+				}
+				require.Equal(t, tt.want, entry.Status)
+				require.Equal(t, documentID, *entry.AggregateID)
+				if tt.want == automations.HistorySuccess {
+					require.Equal(t, reports.ref.FileID, *entry.FileID)
+				}
+			}
+		})
 	}
 }
 

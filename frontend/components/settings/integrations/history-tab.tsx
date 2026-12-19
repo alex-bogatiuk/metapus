@@ -10,7 +10,7 @@ import { toast } from "sonner"
 
 import { api } from "@/lib/api"
 import type { AutomationRule, AutomationChannel, AutomationHistoryEntry, HistoryStatsResponse } from "@/types/automation"
-import { HISTORY_STATUS_MAP } from "@/lib/automation-helpers"
+import { HISTORY_STATUS_MAP, getReplayBlockReason } from "@/lib/automation-helpers"
 import { getActionLabel } from "@/lib/automation-rule-form"
 
 import { Button } from "@/components/ui/button"
@@ -141,6 +141,9 @@ export function HistoryTab({ rules, channels }: HistoryTabProps) {
     fetchHistory()
     fetchHistoryStats()
   }, [fetchHistory, fetchHistoryStats])
+
+  const isDelivered = selectedHistory?.status === "success" && !selectedHistory.errorText
+  const replayBlockReason = selectedHistory && !isDelivered ? getReplayBlockReason(selectedHistory) : null
 
   return (
     <div className="flex flex-col gap-3 min-h-0">
@@ -404,6 +407,10 @@ export function HistoryTab({ rules, channels }: HistoryTabProps) {
                   </div>
                 </div>
               )}
+
+              {replayBlockReason && (
+                <p id="replay-block-reason" className="text-xs text-muted-foreground">{replayBlockReason}</p>
+              )}
             </div>
           )}
 
@@ -413,7 +420,8 @@ export function HistoryTab({ rules, channels }: HistoryTabProps) {
             </Button>
             <Button
               variant="default"
-              disabled={isReplaying || (selectedHistory?.status === "success" && !selectedHistory?.errorText)}
+              disabled={isReplaying || isDelivered || replayBlockReason !== null}
+              aria-describedby={replayBlockReason ? "replay-block-reason" : undefined}
               onClick={() => {
                 if (selectedHistory) {
                   handleReplay(selectedHistory.id)

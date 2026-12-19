@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
@@ -35,6 +36,22 @@ type HistoryEntry struct {
 	ErrorText       *string       `json:"errorText,omitempty"`
 	DurationMs      *int          `json:"durationMs,omitempty"`
 	CreatedAt       time.Time     `json:"createdAt"`
+
+	// FileID is the report sent with the message, for a replay. The file itself
+	// expires before the entry does.
+	FileID *id.ID `json:"-"`
+}
+
+// CheckReplay reports why the entry cannot be sent again. Only a channel delivery
+// that has a text can be; ListReplayableIDs selects by the same rule.
+func (e *HistoryEntry) CheckReplay() error {
+	if e.ChannelID == nil {
+		return apperror.NewValidation("Повторить можно только отправку в канал.")
+	}
+	if e.RenderedPayload == nil || *e.RenderedPayload == "" {
+		return apperror.NewValidation("В записи нет текста сообщения, повторять нечего.")
+	}
+	return nil
 }
 
 // HistoryFilter defines filter criteria for querying history.
@@ -68,6 +85,7 @@ type HistoryRepository interface {
 	// CountByStatus returns aggregated counts grouped by status, respecting the same filter as List.
 	CountByStatus(ctx context.Context, filter HistoryFilter) (*HistoryStats, error)
 
-	// ListIDsByStatus returns IDs of entries matching the filter. Used for batch replay.
-	ListIDsByStatus(ctx context.Context, filter HistoryFilter, limit int) ([]id.ID, error)
+	// ListReplayableIDs returns IDs of channel deliveries matching the filter that
+	// can be sent again: they have a text and, if they carried a report, its file.
+	ListReplayableIDs(ctx context.Context, filter HistoryFilter, limit int) ([]id.ID, error)
 }

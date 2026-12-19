@@ -189,7 +189,7 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
 
 	// Admin Automations: History
 	automationHistoryRepo := postgres.NewAutomationHistoryRepo()
-	automationHistoryHandler := handlers.NewAutomationHistoryHandler(handlers.NewBaseHandler(), automationHistoryRepo)
+	automationHistoryHandler := handlers.NewAutomationHistoryHandler(handlers.NewBaseHandler(), automationHistoryRepo, postgres.NewAutomationFileRepo())
 	automationHistoryHandler.RegisterRoutes(sysGroup)
 
 	// Admin Automations: Meta (enum values for UI)

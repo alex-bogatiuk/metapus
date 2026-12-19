@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +39,7 @@ type DeliveryTask struct {
 	AggregateID   *id.ID
 	AggregateName *string
 	Attachments   []Attachment // Report files to attach
+	ReportFileID  *id.ID       // Stored file behind Attachments, kept in the history for a replay
 }
 
 // Message carries the text delivered to all recipients and optional email content.
@@ -57,12 +60,13 @@ type Adapter interface {
 	Deliver(ctx context.Context, destination map[string]any, accountConfig map[string]any, credentials []byte, message Message, attachments []Attachment) error
 }
 
-// UserResolver resolves user IDs from subscriber metadata (user ID, role code).
-// Used by deliverInternal to build target_users for InternalNotificationAdapter.
+// UserResolver finds the users behind role and document field subscribers.
 // Defined as interface to avoid importing auth domain.
 type UserResolver interface {
 	// ResolveUserIDsByRole returns all user IDs assigned to a role code.
 	ResolveUserIDsByRole(ctx context.Context, roleCode string) ([]id.ID, error)
+	// UserExists tells whether the ID belongs to a user not marked for deletion.
+	UserExists(ctx context.Context, userID id.ID) (bool, error)
 }
 
 // Attachment is a transport-neutral file produced by application workflows
@@ -75,17 +79,18 @@ type Attachment struct {
 
 // GeneratedReportRef is the application-level result of durable report generation.
 type GeneratedReportRef struct {
-	FileID      string
+	FileID      id.ID
 	FileName    string
 	RowCount    int
 	Period      ResolvedPeriod
 	DatasetName string
 }
 
-// ReportGenerator generates and durably stores a report for scheduled delivery.
+// ReportGenerator generates and durably stores a report for delivery.
+// LoadAttachment returns a not-found error once the stored file has expired.
 type ReportGenerator interface {
 	GenerateAndStore(ctx context.Context, rule *automations.Rule, triggerTime time.Time) (*GeneratedReportRef, error)
-	LoadAttachment(ctx context.Context, fileID string) (Attachment, error)
+	LoadAttachment(ctx context.Context, fileID id.ID) (Attachment, error)
 }
 
 // ReportEmailRenderer renders an email body for a generated report.
@@ -104,7 +109,7 @@ type celCacheEntry struct {
 
 // Engine is the core automation component with two-phase processing:
 //
-//	Evaluate: CPU-bound — CEL condition check, template rendering.
+//	Evaluate: CEL condition check, template rendering, report generation.
 //	Deliver: I/O-bound — adapter execution, history recording.
 type Engine struct {
 	ruleRepo     automations.RuleRepository
@@ -190,30 +195,36 @@ func (e *Engine) SetReportGenerator(gen ReportGenerator, renderer ReportEmailRen
 }
 
 // HandleEvent is the main entry point. Called by OutboxRelay for each event.
-// Orchestrates Evaluate → Deliver → Stats update.
-func (e *Engine) HandleEvent(ctx context.Context, eventType string, payload map[string]any) error {
-	// Evaluate
-	tasks, err := e.Evaluate(ctx, eventType, payload)
-	if err != nil {
-		return fmt.Errorf("evaluate: %w", err)
-	}
-
-	if len(tasks) == 0 {
-		return nil
-	}
-
-	return e.Deliver(ctx, tasks)
+// Orchestrates Evaluate → Deliver → Stats update. occurredAt is when the event
+// was written: the period of a report is counted from it, also on a retry.
+func (e *Engine) HandleEvent(ctx context.Context, eventType string, occurredAt time.Time, payload map[string]any) error {
+	tasks, err := e.Evaluate(ctx, eventType, occurredAt, payload)
+	return e.deliverEvaluated(ctx, tasks, err)
 }
 
-// DeliverReplay replays a failed message using its history entry ID.
+// deliverEvaluated delivers what the rules produced even if one of them failed,
+// and returns that failure so that the message is retried.
+func (e *Engine) deliverEvaluated(ctx context.Context, tasks []DeliveryTask, evalErr error) error {
+	if evalErr != nil {
+		evalErr = fmt.Errorf("evaluate: %w", evalErr)
+	}
+	if len(tasks) == 0 {
+		return evalErr
+	}
+	return errors.Join(evalErr, e.Deliver(ctx, tasks))
+}
+
+// DeliverReplay replays a failed message using its history entry ID. A report
+// is sent with its stored file. Once the file has expired nothing is sent: the
+// text alone would pass for the report.
 func (e *Engine) DeliverReplay(ctx context.Context, historyID id.ID) error {
 	entry, err := e.historyRepo.GetByID(ctx, historyID)
 	if err != nil {
 		return fmt.Errorf("failed to fetch history entry: %w", err)
 	}
 
-	if entry.RenderedPayload == nil || *entry.RenderedPayload == "" {
-		return fmt.Errorf("cannot replay history entry with empty payload")
+	if err := entry.CheckReplay(); err != nil {
+		return fmt.Errorf("replay history entry: %w", err)
 	}
 
 	rule := &automations.Rule{
@@ -221,13 +232,7 @@ func (e *Engine) DeliverReplay(ctx context.Context, historyID id.ID) error {
 		Name: entry.RuleName,
 	}
 
-	subscriber := automations.Subscriber{}
-	if entry.ChannelID != nil {
-		subscriber.SubscriberType = automations.SubChannel
-		subscriber.ChannelID = entry.ChannelID
-	} else {
-		return fmt.Errorf("replay is only supported for channel-based deliveries")
-	}
+	subscriber := automations.Subscriber{SubscriberType: automations.SubChannel, ChannelID: entry.ChannelID}
 
 	task := DeliveryTask{
 		Rule:          rule,
@@ -236,6 +241,23 @@ func (e *Engine) DeliverReplay(ctx context.Context, historyID id.ID) error {
 		EventType:     entry.EventType,
 		AggregateID:   entry.AggregateID,
 		AggregateName: entry.AggregateName,
+		ReportFileID:  entry.FileID,
+	}
+
+	if entry.FileID != nil {
+		if e.reportGen == nil {
+			return errors.New("report generator not configured")
+		}
+		attachment, err := e.reportGen.LoadAttachment(ctx, *entry.FileID)
+		if apperror.IsNotFound(err) {
+			errMsg := "report file has expired"
+			e.recordHistory(ctx, rule, &subscriber, entry.EventType, entry.AggregateID, automations.HistoryError, "", &errMsg)
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("load report file: %w", err)
+		}
+		task.Attachments = []Attachment{attachment}
 	}
 
 	return e.Deliver(ctx, []DeliveryTask{task})
@@ -279,101 +301,120 @@ func (e *Engine) HandleScheduledRule(ctx context.Context, rule automations.Rule,
 // as an attachment (email MIME / Telegram document).
 // Called by the Scheduler when a cron-triggered rule has reaction_type = 'generate_report'.
 func (e *Engine) HandleScheduledReportRule(ctx context.Context, rule automations.Rule, triggerTime time.Time) error {
-	eventType := fmt.Sprintf("scheduled.report.%s", rule.ID)
-
-	if e.reportGen == nil {
-		errMsg := "report generator not configured"
-		e.recordHistory(ctx, &rule, nil, eventType, nil, automations.HistoryError, "", &errMsg)
-		return fmt.Errorf("%s", errMsg)
+	tasks, err := e.reportTasks(ctx, &rule, rule.Subscribers, fmt.Sprintf("scheduled.report.%s", rule.ID), nil, triggerTime, nil)
+	if err != nil || len(tasks) == 0 {
+		return err
 	}
+	return e.Deliver(ctx, tasks)
+}
 
-	// 1. Generate the report (Compiler → XLSX → FileRepo)
-	ref, err := e.reportGen.GenerateAndStore(ctx, &rule, triggerTime)
+// _reportTimeout bounds one report of a rule, so that a slow one does not hold
+// the messages claimed together with its event.
+const _reportTimeout = 2 * time.Minute
+
+// reportTasks generates the rule's report for triggerTime and returns one
+// delivery per subscriber with the file attached. A failure or an empty report
+// the rule does not send is recorded in the history. The message template sees
+// payload together with the report's own variables.
+func (e *Engine) reportTasks(ctx context.Context, rule *automations.Rule, subscribers []automations.Subscriber, eventType string, aggregateID *id.ID, triggerTime time.Time, payload map[string]any) ([]DeliveryTask, error) {
+	ref, attachment, err := e.generateReport(ctx, rule, triggerTime)
 	if err != nil {
 		errMsg := err.Error()
-		e.recordHistory(ctx, &rule, nil, eventType, nil, automations.HistoryError, "", &errMsg)
-		return fmt.Errorf("generate report: %w", err)
+		e.recordHistory(ctx, rule, nil, eventType, aggregateID, automations.HistoryError, "", &errMsg)
+		return nil, err
 	}
-
-	// 2. Check if report was empty and should be skipped
 	if ref == nil {
-		logger.Info(ctx, "scheduled report rule: empty report, skipping delivery", "ruleId", rule.ID)
-		e.recordHistory(ctx, &rule, nil, eventType, nil, automations.HistorySkipped, "", nil)
-		return nil
+		logger.Info(ctx, "report rule: empty report, skipping delivery", "ruleId", rule.ID)
+		e.recordHistory(ctx, rule, nil, eventType, aggregateID, automations.HistorySkipped, "", nil)
+		return nil, nil
 	}
 
-	// 3. Load the file data for attachment
+	message := e.reportMessage(ctx, rule, ref, payload)
+	tasks := make([]DeliveryTask, 0, len(subscribers))
+	for _, sub := range subscribers {
+		tasks = append(tasks, DeliveryTask{
+			Rule:         rule,
+			Subscriber:   sub,
+			Message:      message,
+			EventType:    eventType,
+			AggregateID:  aggregateID,
+			Attachments:  []Attachment{attachment},
+			ReportFileID: &ref.FileID,
+		})
+	}
+	if len(tasks) == 0 {
+		logger.Warn(ctx, "report rule: no subscribers", "ruleId", rule.ID)
+	}
+	return tasks, nil
+}
+
+// generateReport stores the rule's report and reads its file. An empty report
+// the rule does not send has no ref.
+func (e *Engine) generateReport(ctx context.Context, rule *automations.Rule, triggerTime time.Time) (*GeneratedReportRef, Attachment, error) {
+	if e.reportGen == nil {
+		return nil, Attachment{}, errors.New("report generator not configured")
+	}
+	ctx, cancel := context.WithTimeout(ctx, _reportTimeout)
+	defer cancel()
+	ref, err := e.reportGen.GenerateAndStore(ctx, rule, triggerTime)
+	if err != nil {
+		return nil, Attachment{}, fmt.Errorf("generate report: %w", err)
+	}
+	if ref == nil {
+		return nil, Attachment{}, nil
+	}
 	attachment, err := e.reportGen.LoadAttachment(ctx, ref.FileID)
 	if err != nil {
-		errMsg := err.Error()
-		e.recordHistory(ctx, &rule, nil, eventType, nil, automations.HistoryError, "", &errMsg)
-		return fmt.Errorf("load report file: %w", err)
+		return nil, Attachment{}, fmt.Errorf("load report file: %w", err)
 	}
+	return ref, attachment, nil
+}
 
-	// 4. Render text and email body from the report and action_template
+// reportMessage describes the report and adds the text of the rule's template.
+func (e *Engine) reportMessage(ctx context.Context, rule *automations.Rule, ref *GeneratedReportRef, payload map[string]any) Message {
+	from, to := ref.Period.From.Format("02.01.2006"), ref.Period.To.Format("02.01.2006")
 	customBody := ""
 	if rule.ActionTemplate != "" {
-		payload := map[string]any{
-			"report":     ref,
-			"periodFrom": ref.Period.From.Format("02.01.2006"),
-			"periodTo":   ref.Period.To.Format("02.01.2006"),
-			"rowCount":   ref.RowCount,
-		}
-		rendered, renderErr := e.RenderTemplate(rule.ActionTemplate, payload)
-		if renderErr == nil {
+		vars := make(map[string]any, len(payload)+4)
+		maps.Copy(vars, payload)
+		vars["report"], vars["periodFrom"], vars["periodTo"], vars["rowCount"] = ref, from, to, ref.RowCount
+		rendered, err := e.RenderTemplate(rule.ActionTemplate, vars)
+		if err != nil {
+			logger.Warn(ctx, "report rule: template render failed, sending the report without its text", "ruleId", rule.ID, "error", err)
+		} else {
 			customBody = rendered
 		}
 	}
 
 	message := Message{
 		Subject: ref.DatasetName,
-		Text: fmt.Sprintf("Отчёт: %s\nПериод: %s — %s\nСтрок: %d",
-			ref.DatasetName, ref.Period.From.Format("02.01.2006"),
-			ref.Period.To.Format("02.01.2006"), ref.RowCount),
+		Text:    fmt.Sprintf("Отчёт: %s\nПериод: %s — %s\nСтрок: %d", ref.DatasetName, from, to, ref.RowCount),
 	}
 	if customBody != "" {
 		message.Text += "\n" + customBody
 	}
 	if e.emailRenderer != nil {
-		htmlBody, renderErr := e.emailRenderer.RenderReportEmail(ref, customBody)
-		if renderErr == nil {
-			message.HTML = htmlBody
+		html, err := e.emailRenderer.RenderReportEmail(ref, customBody)
+		if err != nil {
+			logger.Warn(ctx, "email template render failed, using plain text", "error", err)
 		} else {
-			logger.Warn(ctx, "email template render failed, using plain text", "error", renderErr)
+			message.HTML = html
 		}
 	}
-
-	// 5. Build delivery tasks with attachment
-	tasks := make([]DeliveryTask, 0, len(rule.Subscribers))
-	for _, sub := range rule.Subscribers {
-		tasks = append(tasks, DeliveryTask{
-			Rule:        &rule,
-			Subscriber:  sub,
-			Message:     message,
-			EventType:   eventType,
-			Attachments: []Attachment{attachment},
-		})
-	}
-
-	if len(tasks) == 0 {
-		logger.Warn(ctx, "scheduled report rule: no subscribers", "ruleId", rule.ID)
-		return nil
-	}
-
-	// 6. Deliver
-	return e.Deliver(ctx, tasks)
+	return message
 }
 
-// Evaluate is CPU-bound: fetch rules, check cooldowns, evaluate CEL, render templates.
-// Returns a list of DeliveryTasks ready for delivery.
-func (e *Engine) Evaluate(ctx context.Context, eventType string, payload map[string]any) ([]DeliveryTask, error) {
+// Evaluate fetches rules, checks cooldowns, evaluates CEL, renders templates and
+// generates reports. Returns the DeliveryTasks ready for delivery, also together
+// with an error when a report could not be generated and the event must be retried.
+func (e *Engine) Evaluate(ctx context.Context, eventType string, occurredAt time.Time, payload map[string]any) ([]DeliveryTask, error) {
 	entityType, _ := payload["entityType"].(string)
 	rules, err := e.ruleRepo.ListActiveByEvent(ctx, eventType, entityType)
 	if err != nil {
 		return nil, fmt.Errorf("fetch rules: %w", err)
 	}
 
-	return e.evaluateRules(ctx, eventType, payload, rules)
+	return e.evaluateRules(ctx, eventType, occurredAt, payload, rules)
 }
 
 // HandleWebhook evaluates only the addressed rule, using its current state.
@@ -388,14 +429,11 @@ func (e *Engine) HandleWebhook(ctx context.Context, ruleID id.ID, payload map[st
 	if !rule.IsActive || rule.DeletionMark || rule.TriggerType != automations.TriggerWebhook {
 		return nil
 	}
-	tasks, err := e.evaluateRules(ctx, string(automations.TriggerWebhook), payload, []automations.Rule{*rule})
-	if err != nil || len(tasks) == 0 {
-		return err
-	}
-	return e.Deliver(ctx, tasks)
+	tasks, err := e.evaluateRules(ctx, string(automations.TriggerWebhook), time.Now(), payload, []automations.Rule{*rule})
+	return e.deliverEvaluated(ctx, tasks, err)
 }
 
-func (e *Engine) evaluateRules(ctx context.Context, eventType string, payload map[string]any, rules []automations.Rule) ([]DeliveryTask, error) {
+func (e *Engine) evaluateRules(ctx context.Context, eventType string, occurredAt time.Time, payload map[string]any, rules []automations.Rule) ([]DeliveryTask, error) {
 	entityType, _ := payload["entityType"].(string)
 
 	for _, rule := range rules {
@@ -425,7 +463,10 @@ func (e *Engine) evaluateRules(ctx context.Context, eventType string, payload ma
 		}
 	}
 
-	var tasks []DeliveryTask
+	var (
+		tasks     []DeliveryTask
+		retryErrs []error // failures worth handling the event once more
+	)
 
 	for i := range rules {
 		rule := &rules[i]
@@ -455,6 +496,32 @@ func (e *Engine) evaluateRules(ctx context.Context, eventType string, payload ma
 			}
 		}
 
+		subscribers, subscribersErr := e.eventSubscribers(ctx, rule, eventType, aggregateID, doc)
+		if subscribersErr != nil {
+			logger.Error(ctx, "subscriber lookup failed", "ruleId", rule.ID, "error", subscribersErr)
+			errMsg := subscribersErr.Error()
+			e.recordHistory(ctx, rule, nil, eventType, aggregateID, automations.HistoryError, "", &errMsg)
+			retryErrs = append(retryErrs, subscribersErr)
+			continue
+		}
+		if len(subscribers) == 0 && len(rule.Subscribers) > 0 {
+			continue // the history says why nobody receives it
+		}
+
+		if rule.ReactionType == automations.ReactionGenerateReport {
+			reportTasks, reportErr := e.reportTasks(ctx, rule, subscribers, eventType, aggregateID, occurredAt, payload)
+			if reportErr != nil {
+				logger.Error(ctx, "report generation failed", "ruleId", rule.ID, "error", reportErr)
+				// A refusal (no right, deleted variant, too many rows) stays the same
+				// on a retry, which would only repeat the other rules' messages.
+				if apperror.GetHTTPStatus(reportErr) >= http.StatusInternalServerError {
+					retryErrs = append(retryErrs, reportErr)
+				}
+			}
+			tasks = append(tasks, reportTasks...)
+			continue
+		}
+
 		// Template rendering
 		renderedPayload, renderErr := e.RenderTemplate(rule.ActionTemplate, payload)
 		if renderErr != nil {
@@ -465,7 +532,7 @@ func (e *Engine) evaluateRules(ctx context.Context, eventType string, payload ma
 		}
 
 		// Generate one DeliveryTask per subscriber
-		for _, sub := range rule.Subscribers {
+		for _, sub := range subscribers {
 			tasks = append(tasks, DeliveryTask{
 				Rule:        rule,
 				Subscriber:  sub,
@@ -476,7 +543,71 @@ func (e *Engine) evaluateRules(ctx context.Context, eventType string, payload ma
 		}
 	}
 
-	return tasks, nil
+	return tasks, errors.Join(retryErrs...)
+}
+
+// eventSubscribers returns the rule's subscribers for one event. A document
+// field subscriber becomes the user its field holds. If the field holds none,
+// the history says so and the others still receive the message; an error is
+// returned only when the lookup itself failed.
+func (e *Engine) eventSubscribers(ctx context.Context, rule *automations.Rule, eventType string, aggregateID *id.ID, doc any) ([]automations.Subscriber, error) {
+	subscribers := make([]automations.Subscriber, 0, len(rule.Subscribers))
+	for _, sub := range rule.Subscribers {
+		if sub.SubscriberType == automations.SubDocField {
+			userID, status, reason, err := e.documentUser(ctx, rule, sub, doc)
+			if err != nil {
+				return nil, err
+			}
+			if reason != "" {
+				e.recordHistory(ctx, rule, &sub, eventType, aggregateID, status, "", &reason)
+				continue
+			}
+			sub = automations.Subscriber{ID: sub.ID, RuleID: sub.RuleID, SubscriberType: automations.SubUser, UserID: &userID, DeliveryMethod: sub.DeliveryMethod, Idx: sub.Idx}
+		}
+		subscribers = append(subscribers, sub)
+	}
+	return subscribers, nil
+}
+
+// documentUser reads the user from the subscriber's document field. An empty
+// field skips the subscriber, a value that is not a user is an error of the
+// rule; both come back as a history status with its reason.
+func (e *Engine) documentUser(ctx context.Context, rule *automations.Rule, sub automations.Subscriber, doc any) (userID id.ID, status automations.HistoryStatus, reason string, err error) {
+	// The body of a webhook is foreign: it must not choose who is notified.
+	if rule.TriggerType == automations.TriggerWebhook {
+		return id.Nil(), automations.HistoryError, "incoming webhook cannot use document field subscribers", nil
+	}
+	var path string
+	if sub.DocFieldPath != nil {
+		path = strings.TrimPrefix(strings.TrimSpace(*sub.DocFieldPath), "doc.")
+	}
+	value := doc
+	for key := range strings.SplitSeq(path, ".") {
+		fields, _ := value.(map[string]any)
+		value = fields[key]
+	}
+	if value == nil || value == "" {
+		return id.Nil(), automations.HistorySkipped, fmt.Sprintf("document field %q is empty", path), nil
+	}
+	text, _ := value.(string)
+	userID, parseErr := id.Parse(text)
+	if parseErr != nil {
+		return id.Nil(), automations.HistoryError, fmt.Sprintf("document field %q does not hold a user", path), nil
+	}
+	if id.IsNil(userID) {
+		return id.Nil(), automations.HistorySkipped, fmt.Sprintf("document field %q is empty", path), nil
+	}
+	if e.userResolver == nil {
+		return id.Nil(), "", "", errors.New("user resolver not configured")
+	}
+	exists, err := e.userResolver.UserExists(ctx, userID)
+	if err != nil {
+		return id.Nil(), "", "", fmt.Errorf("find the user of document field %q: %w", path, err)
+	}
+	if !exists {
+		return id.Nil(), automations.HistoryError, fmt.Sprintf("document field %q does not hold a user", path), nil
+	}
+	return userID, "", "", nil
 }
 
 // deliveryCache holds preloaded data for a batch of DeliveryTasks.
@@ -578,7 +709,7 @@ func (e *Engine) Deliver(ctx context.Context, tasks []DeliveryTask) error {
 			case automations.SubChannel:
 				if reason := inactiveChannelReason(t, cache); reason != "" {
 					durationMs := int(time.Since(start).Milliseconds())
-					e.recordHistoryWithDuration(ctx, t.Rule, &t.Subscriber, t.EventType, t.AggregateID, automations.HistorySkipped, t.Message.Text, &reason, &durationMs)
+					e.recordHistoryWithDuration(ctx, t.Rule, &t.Subscriber, t.EventType, t.AggregateID, t.ReportFileID, automations.HistorySkipped, t.Message.Text, &reason, &durationMs)
 					return
 				}
 				adapterErr = e.deliverToChannelCached(ctx, t, cache)
@@ -612,7 +743,7 @@ func (e *Engine) Deliver(ctx context.Context, tasks []DeliveryTask) error {
 				mu.Unlock()
 			}
 
-			e.recordHistoryWithDuration(ctx, t.Rule, &t.Subscriber, t.EventType, t.AggregateID, status, t.Message.Text, errText, &durationMs)
+			e.recordHistoryWithDuration(ctx, t.Rule, &t.Subscriber, t.EventType, t.AggregateID, t.ReportFileID, status, t.Message.Text, errText, &durationMs)
 		}(task)
 	}
 
@@ -682,7 +813,7 @@ func (e *Engine) deliverToChannelCached(ctx context.Context, task DeliveryTask, 
 	return adapterErr
 }
 
-// deliverInternal handles user/role/doc_field subscribers via internal notification adapter.
+// deliverInternal handles user/role subscribers via internal notification adapter.
 // It resolves target_users from subscriber metadata and wraps the rendered template
 // into the JSON payload expected by InternalNotificationAdapter.
 func (e *Engine) deliverInternal(ctx context.Context, task DeliveryTask) error {
@@ -711,12 +842,9 @@ func (e *Engine) deliverInternal(ctx context.Context, task DeliveryTask) error {
 			}
 		}
 	case automations.SubDocField:
-		if task.Rule.TriggerType == automations.TriggerWebhook {
-			return fmt.Errorf("incoming webhook cannot use document field subscribers")
-		}
-		// doc_field subscriber: target_users should be in the rendered payload JSON.
-		// Fall through to raw delivery.
-		return adapter.Deliver(ctx, nil, nil, nil, Message{Text: task.Message.Text}, nil)
+		// eventSubscribers has replaced it with the document's user; a schedule
+		// has no document.
+		return errors.New("document field subscribers need a document event")
 	}
 
 	if len(targetUsers) == 0 {
@@ -767,13 +895,14 @@ func (e *Engine) recordHistory(
 	eventType string, aggregateID *id.ID,
 	status automations.HistoryStatus, payload string, errText *string,
 ) {
-	e.recordHistoryWithDuration(ctx, rule, sub, eventType, aggregateID, status, payload, errText, nil)
+	e.recordHistoryWithDuration(ctx, rule, sub, eventType, aggregateID, nil, status, payload, errText, nil)
 }
 
-// recordHistoryWithDuration writes a history entry.
+// recordHistoryWithDuration writes a history entry. reportFileID is the report
+// sent with the message, if any.
 func (e *Engine) recordHistoryWithDuration(
 	ctx context.Context, rule *automations.Rule, sub *automations.Subscriber,
-	eventType string, aggregateID *id.ID,
+	eventType string, aggregateID, reportFileID *id.ID,
 	status automations.HistoryStatus, payload string, errText *string, durationMs *int,
 ) {
 	if e.historyRepo == nil {
@@ -787,6 +916,7 @@ func (e *Engine) recordHistoryWithDuration(
 		Status:     status,
 		DurationMs: durationMs,
 		ErrorText:  errText,
+		FileID:     reportFileID,
 	}
 
 	if aggregateID != nil {

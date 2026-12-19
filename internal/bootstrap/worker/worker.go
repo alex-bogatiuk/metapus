@@ -531,7 +531,7 @@ func (w *MultiTenantWorker) buildAutomationEngine(policies *security.PolicyEngin
 	// Resolve user/role subscribers to user IDs for internal notifications.
 	roleRepo := auth_repo.NewRoleRepo()
 	roleAdapter := adapters.NewAuthRoleAdapter(roleRepo)
-	userResolver := automation.NewRoleUserResolver(roleAdapter)
+	userResolver := automation.NewUserResolver(roleAdapter, userExists)
 
 	engine, err := automation.NewEngine(ruleRepo, historyRepo, accountRepo, accountRepo, channelRepo, adapterMap, userResolver)
 	if err != nil {
@@ -553,6 +553,11 @@ func (w *MultiTenantWorker) buildAutomationEngine(policies *security.PolicyEngin
 	engine.SetReportGenerator(reportGen, emailRenderer)
 
 	return engine, nil
+}
+
+func userExists(ctx context.Context, userID id.ID) (bool, error) {
+	cards, err := postgres.UserCards(ctx, []id.ID{userID})
+	return len(cards) > 0, err
 }
 
 // reportCompiler builds the scheduled reports' compiler from the worker's
@@ -617,7 +622,7 @@ func (h *outboxHandler) Handle(ctx context.Context, msg *postgres.OutboxMessage)
 		return nil
 	}
 
-	return h.engine.HandleEvent(ctx, msg.EventType, payload)
+	return h.engine.HandleEvent(ctx, msg.EventType, msg.CreatedAt, payload)
 }
 
 func (h *outboxHandler) RetryPolicyFor(msg *postgres.OutboxMessage) postgres.RetryPolicy {

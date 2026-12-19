@@ -2,7 +2,7 @@
 // Shared helpers for automation UI — single source of truth for labels, icons, statuses.
 
 import { Bot, Webhook, Send, MessageSquare, Hash, type LucideIcon } from "lucide-react"
-import type { AccountType, AccountStatus, HistoryStatus } from "@/types/automation"
+import type { AccountType, AccountStatus, AutomationHistoryEntry, HistoryStatus } from "@/types/automation"
 
 // ── Account Type Metadata ────────────────────────────────────────────────
 
@@ -40,6 +40,13 @@ export const HISTORY_STATUS_MAP: Record<HistoryStatus, StatusMeta> = {
   condition_false: { label: "Условие",  variant: "secondary" },
   skipped:         { label: "Пропуск",  variant: "outline" },
   pending:         { label: "Ожидание", variant: "outline" },
+}
+
+/** Why the entry cannot be sent again; null when it can. Same rule as HistoryEntry.CheckReplay on the server. */
+export function getReplayBlockReason(entry: Pick<AutomationHistoryEntry, "channelId" | "renderedPayload">): string | null {
+  if (!entry.channelId) return "Повторить можно только отправку в канал."
+  if (!entry.renderedPayload) return "В записи нет текста сообщения, повторять нечего."
+  return null
 }
 
 // ── Dynamic config fields per account type ───────────────────────────────

@@ -21,7 +21,7 @@ func NewAutomationHistoryRepo() *AutomationHistoryRepo {
 
 const historySelectCols = `id, rule_id, rule_name, event_type, aggregate_id, aggregate_name,
 	status, channel_id, channel_name, account_name,
-	rendered_payload, error_text, duration_ms, created_at`
+	rendered_payload, error_text, duration_ms, created_at, file_id`
 
 // Create saves a new history entry.
 func (r *AutomationHistoryRepo) Create(ctx context.Context, entry *automations.HistoryEntry) error {
@@ -34,14 +34,14 @@ func (r *AutomationHistoryRepo) Create(ctx context.Context, entry *automations.H
 		INSERT INTO sys_automation_history (
 			id, rule_id, rule_name, event_type, aggregate_id, aggregate_name,
 			status, channel_id, channel_name, account_name,
-			rendered_payload, error_text, duration_ms
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			rendered_payload, error_text, duration_ms, file_id
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 	`
 
 	_, err := q.Exec(ctx, query,
 		entry.ID, entry.RuleID, entry.RuleName, entry.EventType, entry.AggregateID, entry.AggregateName,
 		entry.Status, entry.ChannelID, entry.ChannelName, entry.AccountName,
-		entry.RenderedPayload, entry.ErrorText, entry.DurationMs,
+		entry.RenderedPayload, entry.ErrorText, entry.DurationMs, entry.FileID,
 	)
 	if err != nil {
 		return fmt.Errorf("insert history: %w", err)
@@ -107,7 +107,7 @@ func (r *AutomationHistoryRepo) GetByID(ctx context.Context, entryID id.ID) (*au
 	err := q.QueryRow(ctx, query, entryID).Scan(
 		&e.ID, &e.RuleID, &e.RuleName, &e.EventType, &e.AggregateID, &e.AggregateName,
 		&e.Status, &e.ChannelID, &e.ChannelName, &e.AccountName,
-		&e.RenderedPayload, &e.ErrorText, &e.DurationMs, &e.CreatedAt,
+		&e.RenderedPayload, &e.ErrorText, &e.DurationMs, &e.CreatedAt, &e.FileID,
 	)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -125,7 +125,7 @@ func scanHistoryRow(rows pgx.Rows) (*automations.HistoryEntry, error) {
 	err := rows.Scan(
 		&e.ID, &e.RuleID, &e.RuleName, &e.EventType, &e.AggregateID, &e.AggregateName,
 		&e.Status, &e.ChannelID, &e.ChannelName, &e.AccountName,
-		&e.RenderedPayload, &e.ErrorText, &e.DurationMs, &e.CreatedAt,
+		&e.RenderedPayload, &e.ErrorText, &e.DurationMs, &e.CreatedAt, &e.FileID,
 	)
 	if err != nil {
 		return nil, err
@@ -201,8 +201,8 @@ func (r *AutomationHistoryRepo) CountByStatus(ctx context.Context, filter automa
 	return stats, nil
 }
 
-// ListIDsByStatus returns IDs of entries matching the filter. Used for batch replay.
-func (r *AutomationHistoryRepo) ListIDsByStatus(ctx context.Context, filter automations.HistoryFilter, limit int) ([]id.ID, error) {
+// ListReplayableIDs returns IDs of matching channel deliveries that can be sent again.
+func (r *AutomationHistoryRepo) ListReplayableIDs(ctx context.Context, filter automations.HistoryFilter, limit int) ([]id.ID, error) {
 	txm := MustGetTxManager(ctx)
 	q := txm.GetQuerier(ctx)
 
@@ -212,7 +212,12 @@ func (r *AutomationHistoryRepo) ListIDsByStatus(ctx context.Context, filter auto
 		limit = 200
 	}
 
-	query := fmt.Sprintf(`SELECT id FROM sys_automation_history %s ORDER BY created_at DESC LIMIT %d`, where, limit)
+	query := fmt.Sprintf(`
+		SELECT id FROM sys_automation_history %s
+		  AND channel_id IS NOT NULL AND rendered_payload <> ''
+		  AND (file_id IS NULL OR EXISTS (
+			SELECT 1 FROM sys_automation_files f WHERE f.id = sys_automation_history.file_id))
+		ORDER BY created_at DESC LIMIT %d`, where, limit)
 
 	rows, err := q.Query(ctx, query, args...)
 	if err != nil {

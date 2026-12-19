@@ -71,6 +71,8 @@ type webhookRoleResolver struct {
 	users []id.ID
 }
 
+func (webhookRoleResolver) UserExists(context.Context, id.ID) (bool, error) { return true, nil }
+
 func (r webhookRoleResolver) ResolveUserIDsByRole(_ context.Context, role string) ([]id.ID, error) {
 	if role != r.role {
 		return nil, errors.New("unexpected role")

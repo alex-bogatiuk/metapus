@@ -2,8 +2,12 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
@@ -61,6 +65,9 @@ func (r *AutomationFileRepo) GetByID(ctx context.Context, fileID id.ID) (*automa
 		&file.FileData, &file.FileSize, &file.RowCount, &metaJSON,
 		&file.ExpiresAt, &file.CreatedAt,
 	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, apperror.NewNotFound("sys_automation_files", fileID)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("query automation file %s: %w", fileID, err)
 	}
@@ -72,6 +79,17 @@ func (r *AutomationFileRepo) GetByID(ctx context.Context, fileID id.ID) (*automa
 	}
 
 	return &file, nil
+}
+
+// Exists tells whether the file is still stored.
+func (r *AutomationFileRepo) Exists(ctx context.Context, fileID id.ID) (bool, error) {
+	var exists bool
+	err := MustGetTxManager(ctx).GetQuerier(ctx).
+		QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sys_automation_files WHERE id = $1)`, fileID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("check automation file %s: %w", fileID, err)
+	}
+	return exists, nil
 }
 
 // DeleteExpired removes all files past their expiration time.

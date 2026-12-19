@@ -21,18 +21,25 @@ type RoleBrief struct {
 	Name string
 }
 
-// roleUserResolver implements UserResolver using RoleRepository.
-type roleUserResolver struct {
-	roleRepo RoleRepository
+// userResolver implements UserResolver over the role repository and a user lookup.
+type userResolver struct {
+	roleRepo   RoleRepository
+	userExists func(context.Context, id.ID) (bool, error)
 }
 
-// NewRoleUserResolver creates a UserResolver backed by a RoleRepository.
-func NewRoleUserResolver(repo RoleRepository) UserResolver {
-	return &roleUserResolver{roleRepo: repo}
+// NewUserResolver creates a UserResolver. userExists tells whether an ID belongs
+// to a user not marked for deletion.
+func NewUserResolver(repo RoleRepository, userExists func(context.Context, id.ID) (bool, error)) UserResolver {
+	return &userResolver{roleRepo: repo, userExists: userExists}
+}
+
+// UserExists tells whether the ID belongs to a user.
+func (r *userResolver) UserExists(ctx context.Context, userID id.ID) (bool, error) {
+	return r.userExists(ctx, userID)
 }
 
 // ResolveUserIDsByRole resolves role code → role ID → user IDs.
-func (r *roleUserResolver) ResolveUserIDsByRole(ctx context.Context, roleCode string) ([]id.ID, error) {
+func (r *userResolver) ResolveUserIDsByRole(ctx context.Context, roleCode string) ([]id.ID, error) {
 	role, err := r.roleRepo.GetByCode(ctx, roleCode)
 	if err != nil {
 		return nil, fmt.Errorf("get role by code %q: %w", roleCode, err)

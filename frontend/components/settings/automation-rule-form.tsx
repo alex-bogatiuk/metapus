@@ -268,7 +268,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
               <SubscriberList
                 subscribers={f.subscribers}
                 channels={channels}
-                allowDocField={f.triggerType !== "incoming_webhook"}
+                allowDocField={f.triggerType === "entity_event" || f.triggerType === "business_event"}
                 onChange={handleSubscribersChange}
               />
               {fieldError("subscribers")}

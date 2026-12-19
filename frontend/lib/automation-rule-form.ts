@@ -312,6 +312,10 @@ export function mapTriggerChange(f: RuleFormState, triggerType: TriggerType): Pa
     cronExpression: INITIAL_RULE_STATE.cronExpression,
     eventType: webhook ? "incoming_webhook" : triggerType === "entity_event" ? "posted" : "",
   }
+  // Neither a webhook nor a schedule has a document to read the user from.
+  if (webhook || triggerType === "scheduled") {
+    patch.subscribers = f.subscribers.filter(sub => sub.subscriberType !== "doc_field")
+  }
   if (webhook) {
     if (f.conditionCel === INITIAL_RULE_STATE.conditionCel) patch.conditionCel = ""
     if (f.actionTemplate === INITIAL_RULE_STATE.actionTemplate) patch.actionTemplate = "{{ json .doc }}"
@@ -322,7 +326,6 @@ export function mapTriggerChange(f: RuleFormState, triggerType: TriggerType): Pa
     patch.reportCustomDays = INITIAL_RULE_STATE.reportCustomDays
     patch.reportTimezone = INITIAL_RULE_STATE.reportTimezone
     patch.reportSkipEmpty = INITIAL_RULE_STATE.reportSkipEmpty
-    patch.subscribers = f.subscribers.filter(sub => sub.subscriberType !== "doc_field")
   } else if (leavingWebhook) {
     if (f.conditionCel === "") patch.conditionCel = INITIAL_RULE_STATE.conditionCel
     if (f.actionTemplate === "{{ json .doc }}") patch.actionTemplate = INITIAL_RULE_STATE.actionTemplate

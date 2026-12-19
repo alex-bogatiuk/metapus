@@ -47,6 +47,35 @@ func TestWebhookRule(t *testing.T) {
 	}
 }
 
+func TestDocumentFieldSubscriberNeedsADocument(t *testing.T) {
+	path := "createdBy"
+	subs := []SubscriberInput{{SubscriberType: SubDocField, DocFieldPath: &path}}
+	for _, tt := range []struct {
+		trigger TriggerType
+		event   string
+		allowed bool
+	}{
+		{TriggerEntityEvent, "posted", true},
+		{TriggerBusinessEvent, "order.paid", true},
+		{TriggerScheduled, "cron:0 0 9 * * *", false},
+		{TriggerWebhook, "", false},
+	} {
+		t.Run(string(tt.trigger), func(t *testing.T) {
+			create := CreateRuleRequest{Name: "Rule", TriggerType: tt.trigger, EventType: tt.event, ReactionType: ReactionNotify, Subscribers: subs}
+			update := UpdateRuleRequest{Name: "Rule", TriggerType: tt.trigger, EventType: tt.event, ReactionType: ReactionNotify, Subscribers: subs, Version: 1}
+			for _, err := range []error{create.Validate(t.Context()), update.Validate(t.Context())} {
+				if tt.allowed {
+					require.NoError(t, err)
+				} else {
+					appErr, ok := apperror.AsAppError(err)
+					require.True(t, ok)
+					require.Equal(t, "subscribers", appErr.Details["field"])
+				}
+			}
+		})
+	}
+}
+
 func TestWebhookTokenCredential(t *testing.T) {
 	token, hash := GenerateWebhookToken()
 	require.True(t, strings.HasPrefix(token, "mwh_"))

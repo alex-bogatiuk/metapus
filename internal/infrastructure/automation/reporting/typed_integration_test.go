@@ -75,7 +75,7 @@ func TestTypedRefScheduledReport(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, ref)
 		require.Equal(t, 2, ref.RowCount)
-		file, err := files.GetByID(ctx, id.MustParse(ref.FileID))
+		file, err := files.GetByID(ctx, ref.FileID)
 		require.NoError(t, err)
 		got := reporttest.Cells(t, file.FileData)
 		for k := range 3 {

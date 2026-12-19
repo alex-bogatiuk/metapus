@@ -5,17 +5,20 @@ package worker
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/xuri/excelize/v2"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/automation"
+	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/configuration"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -28,7 +31,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/authjwt"
+	automationreport "github.com/alex-bogatiuk/metapus/internal/infrastructure/automation/reporting"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
@@ -257,4 +263,151 @@ func TestExtensionReportRowsFollowTheSecurityProfile(t *testing.T) {
 			require.ElementsMatch(t, tc.want, f.scheduledItems(t, f.schedule(t, reader)), "in the scheduled XLSX")
 		})
 	}
+}
+
+// A report rule on an entity event sends the XLSX, and its failed delivery is
+// sent again from the history together with the file while the file is stored.
+func TestEventReportDeliveryAndReplayCarryTheFile(t *testing.T) {
+	f := newReportFixture(t)
+	reader := f.reader(t, nil)
+	accountID, channelID := id.New(), id.New()
+	f.exec(t, `INSERT INTO sys_automation_accounts (id,name,account_type) VALUES ($1,'Probe','slack')`, 1, accountID)
+	f.exec(t, `INSERT INTO sys_automation_channels (id,name,account_id) VALUES ($1,'Probe',$2)`, 1, channelID, accountID)
+	rule, err := postgres.NewAutomationRuleRepo().Create(f.ctx, automations.CreateRuleRequest{
+		Name: "Report on posting", TriggerType: automations.TriggerEntityEvent, EventType: "posted",
+		ReactionType: automations.ReactionGenerateReport, ActionTemplate: "{{ .doc.number }}", NotifSeverity: "info", MessageFormat: "text", IsActive: true,
+		Subscribers:  []automations.SubscriberInput{{SubscriberType: automations.SubChannel, ChannelID: &channelID, DeliveryMethod: "ui_notification"}},
+		ReportConfig: &automations.ReportActionConfig{ExecutorUserID: reader.userID, DatasetKey: probeDataset.Key, PeriodType: automations.PeriodToday},
+	})
+	require.NoError(t, err)
+
+	adapter := &reportAdapter{err: errors.New("channel is down")}
+	policies, err := security.NewPolicyEngine()
+	require.NoError(t, err)
+	t.Cleanup(policies.Stop)
+	accounts, files, histories := postgres.NewAutomationAccountRepo(), postgres.NewAutomationFileRepo(), postgres.NewAutomationHistoryRepo()
+	engine, err := automation.NewEngine(postgres.NewAutomationRuleRepo(), histories, accounts, accounts, postgres.NewAutomationChannelRepo(), map[string]automation.Adapter{"slack": adapter}, nil)
+	require.NoError(t, err)
+	worker := &MultiTenantWorker{factories: configuration.Compose(none.New(), registerProbe)}
+	engine.SetReportGenerator(automationreport.NewReportGenerator(worker.reportCompiler(policies), postgres.NewReportVariantRepo(), files, nil,
+		readaccess.NewPrincipalLoader(auth_repo.NewUserRepo(), security_repo.NewProfileRepo())), nil)
+	handler := newOutboxHandler(engine, logger.Default(), nil)
+
+	// The event was written yesterday and is handled now.
+	created := time.Now().UTC().AddDate(0, 0, -1)
+	event := &postgres.OutboxMessage{ID: id.New(), AggregateType: "probe", AggregateID: id.New(), EventType: "posted", CreatedAt: created, Payload: []byte(`{"entityType":"probe","doc":{"number":"INV-1"}}`)}
+	require.ErrorIs(t, handler.Handle(f.ctx, event), adapter.err)
+	require.Len(t, adapter.files, 1)
+	require.Equal(t, probeDataset.Key+"_"+created.Format("2006-01-02")+".xlsx", adapter.files[0][0].FileName)
+	require.Contains(t, adapter.texts[0], "INV-1")
+
+	failed := automations.HistoryError
+	filter := automations.HistoryFilter{RuleID: &rule.ID, Status: &failed}
+	replayable, err := histories.ListReplayableIDs(f.ctx, filter, 10)
+	require.NoError(t, err)
+	require.Len(t, replayable, 1)
+
+	api := gin.New()
+	api.Use(middleware.ErrorHandler())
+	handlers.NewAutomationHistoryHandler(handlers.NewBaseHandler(), histories, files).RegisterRoutes(api.Group(""))
+	replay := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		err := f.db.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
+			api.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, "/automation-history/"+path, http.NoBody))
+			return nil
+		})
+		require.NoError(t, err)
+		return rec
+	}
+	rec := replay(replayable[0].String() + "/replay")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var queued postgres.OutboxMessage
+	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT aggregate_type,aggregate_id,event_type,payload,created_at FROM sys_outbox WHERE aggregate_type='automation_history'`).
+		Scan(&queued.AggregateType, &queued.AggregateID, &queued.EventType, &queued.Payload, &queued.CreatedAt))
+	adapter.err = nil
+	require.NoError(t, handler.Handle(f.ctx, &queued))
+	require.Len(t, adapter.files, 2)
+	require.Equal(t, adapter.files[0], adapter.files[1])
+	require.Equal(t, adapter.texts[0], adapter.texts[1])
+
+	// Without the file the delivery can no longer be repeated, one by one or in bulk.
+	f.exec(t, `DELETE FROM sys_automation_files WHERE rule_id=$1`, 1, rule.ID)
+	rec = replay(replayable[0].String() + "/replay")
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "Файл отчёта уже удалён")
+	rec = replay("batch-replay?ruleId=" + rule.ID.String())
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.JSONEq(t, `{"queued":0}`, rec.Body.String())
+	require.NoError(t, handler.Handle(f.ctx, &queued), "a replay queued before the file expired is not retried")
+	require.Len(t, adapter.files, 2)
+}
+
+type reportAdapter struct {
+	err   error
+	texts []string
+	files [][]automation.Attachment
+}
+
+func (a *reportAdapter) Deliver(_ context.Context, _, _ map[string]any, _ []byte, message automation.Message, files []automation.Attachment) error {
+	a.texts = append(a.texts, message.Text)
+	a.files = append(a.files, files)
+	return a.err
+}
+
+type silentBroadcaster struct{}
+
+func (silentBroadcaster) BroadcastToUser(string, string, string, any) {}
+
+// A document field subscriber is the user the document names, checked against
+// the tenant's users.
+func TestDocumentFieldSubscriberNotifiesTheDocumentUser(t *testing.T) {
+	f := newReportFixture(t)
+	author := f.reader(t, nil).userID
+	path := "createdBy"
+	rule, err := postgres.NewAutomationRuleRepo().Create(f.ctx, automations.CreateRuleRequest{
+		Name: "Tell the author", TriggerType: automations.TriggerEntityEvent, EventType: "posted",
+		ReactionType: automations.ReactionNotify, ActionTemplate: "Posted {{ .doc.number }}", NotifSeverity: "info", MessageFormat: "text", IsActive: true,
+		Subscribers: []automations.SubscriberInput{{SubscriberType: automations.SubDocField, DocFieldPath: &path, DeliveryMethod: "ui_notification"}},
+	})
+	require.NoError(t, err)
+	policies, err := security.NewPolicyEngine()
+	require.NoError(t, err)
+	t.Cleanup(policies.Stop)
+	worker := &MultiTenantWorker{factories: configuration.Compose(none.New(), registerProbe), broadcaster: silentBroadcaster{}}
+	engine, err := worker.buildAutomationEngine(policies)
+	require.NoError(t, err)
+	handler := newOutboxHandler(engine, logger.Default(), nil)
+
+	for _, createdBy := range []id.ID{author, id.New(), id.Nil()} {
+		payload, err := json.Marshal(map[string]any{"entityType": "probe", "doc": map[string]any{"number": "INV-1", "createdBy": createdBy}})
+		require.NoError(t, err)
+		require.NoError(t, handler.Handle(f.ctx, &postgres.OutboxMessage{ID: id.New(), AggregateType: "probe", AggregateID: id.New(), EventType: "posted", CreatedAt: time.Now(), Payload: payload}))
+	}
+
+	var users []id.ID
+	var messages []string
+	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT array_agg(user_id), array_agg(message) FROM sys_notifications`).Scan(&users, &messages))
+	require.Equal(t, []id.ID{author}, users)
+	require.Equal(t, []string{"Posted INV-1"}, messages)
+	var statuses []string
+	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT array_agg(status ORDER BY id) FROM sys_automation_history WHERE rule_id=$1`, rule.ID).Scan(&statuses))
+	require.Equal(t, []string{"success", "error", "skipped"}, statuses)
+
+	// None of these entries went to a channel, so the API refuses to repeat them.
+	histories := postgres.NewAutomationHistoryRepo()
+	entries, _, err := histories.List(f.ctx, automations.HistoryFilter{RuleID: &rule.ID, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, entries, 3)
+	api := gin.New()
+	api.Use(middleware.ErrorHandler())
+	handlers.NewAutomationHistoryHandler(handlers.NewBaseHandler(), histories, postgres.NewAutomationFileRepo()).RegisterRoutes(api.Group(""))
+	for _, entry := range entries {
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, httptest.NewRequestWithContext(f.ctx, http.MethodPost, "/automation-history/"+entry.ID.String()+"/replay", http.NoBody))
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "только отправку в канал")
+	}
+	var queued int
+	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT count(*) FROM sys_outbox WHERE aggregate_type='automation_history'`).Scan(&queued))
+	require.Zero(t, queued)
 }

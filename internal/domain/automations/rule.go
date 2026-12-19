@@ -105,7 +105,7 @@ func (r *CreateRuleRequest) Validate(_ context.Context) error {
 	if err := r.ReactionType.Validate(); err != nil {
 		return err
 	}
-	if err := validateWebhookRule(r.TriggerType, r.ReactionType, r.Subscribers); err != nil {
+	if err := validateTriggerSettings(r.TriggerType, r.ReactionType, r.Subscribers); err != nil {
 		return err
 	}
 
@@ -204,7 +204,7 @@ func (r *UpdateRuleRequest) Validate(_ context.Context) error {
 	if err := r.ReactionType.Validate(); err != nil {
 		return err
 	}
-	if err := validateWebhookRule(r.TriggerType, r.ReactionType, r.Subscribers); err != nil {
+	if err := validateTriggerSettings(r.TriggerType, r.ReactionType, r.Subscribers); err != nil {
 		return err
 	}
 
@@ -331,16 +331,16 @@ func (r *UpdateRuleRequest) Normalize() {
 	}
 }
 
-func validateWebhookRule(trigger TriggerType, reaction ReactionType, subscribers []SubscriberInput) error {
-	if trigger != TriggerWebhook {
+func validateTriggerSettings(trigger TriggerType, reaction ReactionType, subscribers []SubscriberInput) error {
+	if trigger != TriggerWebhook && trigger != TriggerScheduled {
 		return nil
 	}
-	if reaction == ReactionGenerateReport {
+	if trigger == TriggerWebhook && reaction == ReactionGenerateReport {
 		return apperror.NewValidation("incoming webhook cannot generate reports").WithDetail("field", "reactionType")
 	}
 	for _, sub := range subscribers {
 		if sub.SubscriberType == SubDocField {
-			return apperror.NewValidation("incoming webhook cannot use document field subscribers").WithDetail("field", "subscribers")
+			return apperror.NewValidation("document field subscribers need a document event").WithDetail("field", "subscribers")
 		}
 	}
 	return nil

@@ -18,14 +18,16 @@ import (
 // AutomationHistoryHandler exposes automation execution history via API.
 type AutomationHistoryHandler struct {
 	*BaseHandler
-	repo automations.HistoryRepository
+	repo  automations.HistoryRepository
+	files automations.FileRepository
 }
 
 // NewAutomationHistoryHandler creates a new handler.
-func NewAutomationHistoryHandler(base *BaseHandler, repo automations.HistoryRepository) *AutomationHistoryHandler {
+func NewAutomationHistoryHandler(base *BaseHandler, repo automations.HistoryRepository, files automations.FileRepository) *AutomationHistoryHandler {
 	return &AutomationHistoryHandler{
 		BaseHandler: base,
 		repo:        repo,
+		files:       files,
 	}
 }
 
@@ -108,7 +110,7 @@ func (h *AutomationHistoryHandler) Stats(c *gin.Context) {
 	h.OK(c, stats)
 }
 
-// BatchReplay enqueues replay tasks for all error entries matching the filter.
+// BatchReplay enqueues replay tasks for the matching error entries that can be sent again.
 func (h *AutomationHistoryHandler) BatchReplay(c *gin.Context) {
 	ctx := c.Request.Context()
 	filter := h.parseHistoryFilter(c)
@@ -117,7 +119,7 @@ func (h *AutomationHistoryHandler) BatchReplay(c *gin.Context) {
 	errorStatus := automations.HistoryError
 	filter.Status = &errorStatus
 
-	ids, err := h.repo.ListIDsByStatus(ctx, filter, 200)
+	ids, err := h.repo.ListReplayableIDs(ctx, filter, 200)
 	if err != nil {
 		h.Error(c, err)
 		return
@@ -181,9 +183,21 @@ func (h *AutomationHistoryHandler) Replay(c *gin.Context) {
 		return
 	}
 
-	if entry.RenderedPayload == nil || *entry.RenderedPayload == "" {
-		h.Error(c, apperror.NewValidation("cannot replay empty payload"))
+	if err := entry.CheckReplay(); err != nil {
+		h.Error(c, err)
 		return
+	}
+
+	if entry.FileID != nil {
+		stored, err := h.files.Exists(ctx, *entry.FileID)
+		if err != nil {
+			h.Error(c, err)
+			return
+		}
+		if !stored {
+			h.Error(c, apperror.NewValidation("Файл отчёта уже удалён: он хранится сутки. Сформируйте отчёт заново."))
+			return
+		}
 	}
 
 	// Write to outbox
