@@ -34,6 +34,6 @@ func Register(reg *v1.FactoryRegistry, with Integrations) {
 	reg.RegisterCatalog(contractRegistration())
 	reg.RegisterCatalog(&IntegrationAccountRegistration{catalog: catalog, consumers: with.PoolConsumers})
 	reg.RegisterCatalog(&IntegrationPoolRegistration{catalog: catalog, consumers: with.PoolConsumers})
-	reg.RegisterCatalog(&RateSourceRegistration{})
+	reg.RegisterCatalog(rateSourceRegistration())
 	reg.RegisterRegister(&ExchangeRateRegisterRegistration{})
 }

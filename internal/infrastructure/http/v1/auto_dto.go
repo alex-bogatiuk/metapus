@@ -29,6 +29,9 @@ import (
 //     has a db column and a json name and is not meta:"readOnly:true";
 //   - create request: the writable fields (documents add postImmediately);
 //   - update request: the writable fields and the expected version;
+//   - a catalog's reference without a binding rule (its parent included) is
+//     optional in both: an update that omits it keeps the stored reference,
+//     null clears it;
 //   - response: id, version, deletionMark (documents add posted and
 //     postedVersion), the writable fields and the model's read-only fields;
 //     a reference field (id.ID or *id.ID tagged meta:"ref:<entity key>" whose
@@ -206,11 +209,15 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 		partResponse = append(partResponse, response)
 	}
 
-	create := append(append([]reflect.StructField(nil), writable...), partRequest...)
+	requested := writable
+	if def.Kind == entity.CatalogKind {
+		requested = optionalReferences(model, writable)
+	}
+	create := append(append([]reflect.StructField(nil), requested...), partRequest...)
 	if def.Kind == entity.DocumentKind {
 		create = append(create, reflect.StructField{Name: "PostImmediately", Type: reflect.TypeFor[bool](), Tag: `json:"postImmediately"`})
 	}
-	update := append(append(append([]reflect.StructField(nil), writable...), partRequest...),
+	update := append(append(append([]reflect.StructField(nil), requested...), partRequest...),
 		reflect.StructField{Name: "Version", Type: reflect.TypeFor[int](), Tag: `json:"version" binding:"required,min=1"`})
 
 	read := []reflect.StructField{
@@ -241,6 +248,59 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 
 	shape.create, shape.update, shape.read = reflect.StructOf(create), reflect.StructOf(update), reflect.StructOf(read)
 	return shape, nil
+}
+
+// optionalReferences gives the writable references of a catalog the request
+// types that tell an omitted reference from a cleared one. A reference with a
+// binding rule keeps its type: the rule already decides whether it may be
+// absent.
+func optionalReferences(model reflect.Type, writable []reflect.StructField) []reflect.StructField {
+	fields := append([]reflect.StructField(nil), writable...)
+	for i, f := range fields {
+		if f.Tag.Get("binding") != "" {
+			continue
+		}
+		original, _ := model.FieldByName(f.Name)
+		switch f.Type {
+		case reflect.TypeFor[entity.TypedRef]():
+			fields[i].Type = reflect.TypeFor[httpvalue.Optional[entity.TypedRef]]()
+		case reflect.TypeFor[id.ID](), reflect.TypeFor[*id.ID]():
+			if f.Name == "ParentID" || autoRefKey(original) != "" {
+				fields[i].Type = reflect.TypeFor[httpvalue.OptionalID]()
+			}
+		}
+	}
+	return fields
+}
+
+// applyReference sets dest from a reference of a request that distinguishes
+// omission: an omitted one keeps dest, null clears it. It reports false when
+// in is not such a reference.
+func applyReference(dest, in reflect.Value) bool {
+	var value reflect.Value
+	switch change := in.Interface().(type) {
+	case httpvalue.OptionalID:
+		if !change.Set {
+			return true
+		}
+		value = reflect.ValueOf(change.Value)
+	case httpvalue.Optional[entity.TypedRef]:
+		if !change.Set {
+			return true
+		}
+		value = reflect.ValueOf(change.Value)
+	default:
+		return false
+	}
+	switch {
+	case value.IsNil():
+		dest.SetZero()
+	case dest.Kind() == reflect.Pointer:
+		dest.Set(value)
+	default:
+		dest.Set(value.Elem())
+	}
+	return true
 }
 
 // autoFields collects the wire fields of a model or a line struct, keeping
@@ -446,12 +506,13 @@ func (p autoPart) wireFields(name string) (request, response reflect.StructField
 }
 
 // applyAutoRequest copies the writable fields of a decoded request onto the
-// model. An omitted attributes object or table part keeps the stored one.
+// model. An omitted attributes object, optional reference or table part keeps
+// the stored one.
 func (s *autoShape) applyAutoRequest(request reflect.Value, model any) {
 	target := reflect.ValueOf(model).Elem()
 	for _, name := range s.writable {
 		value := request.FieldByName(name)
-		if name == "Attributes" && value.IsNil() {
+		if name == "Attributes" && value.IsNil() || applyReference(target.FieldByName(name), value) {
 			continue
 		}
 		target.FieldByName(name).Set(value)

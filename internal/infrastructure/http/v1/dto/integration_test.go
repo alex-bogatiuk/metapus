@@ -5,9 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
-	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/rate_source"
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -30,13 +28,4 @@ func TestIntegrationAccountNeverSerializesSecretMaterial(t *testing.T) {
 	require.NotContains(t, string(raw), "credentialsEnc")
 	require.NotContains(t, string(raw), "pendingCredentials")
 	require.True(t, FromIntegrationAccount(a).HasCredentials)
-}
-
-func TestLegacyUpdateDoesNotReenableFileCredentials(t *testing.T) {
-	uid := id.New()
-	s := rate_source.NewRateSource("CG", "CoinGecko", "coingecko")
-	s.IntegrationPoolID = &uid
-	update := UpdateRateSourceRequest{}
-	update.ApplyTo(s)
-	require.Equal(t, &uid, s.IntegrationPoolID)
 }

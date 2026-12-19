@@ -13,6 +13,8 @@
 - `POST /auth/refresh` не принимает тело: refresh-токен приходит только в httpOnly cookie. Контракт `RefreshTokenRequest` и признак `optionalRequest` у маршрутов удалены.
 - Из HTTP-контрактов ушли схемы, которых нет ни в одном маршруте: `ErrorResponse`, `IntegrationAccountFields`, `IntegrationPoolFields`, `SecurityProfileListItem`, `UpdateExchangeRateRequest`, `UpdateSettingsSectionRequest`, `UserListItem`. Метаданные отчёта отдаёт только `GET /reports/:key/metadata`, дубль `/metadata/reports/:key` снят.
 - У источника курсов (`rate_source`) больше нет `baseUrl` и `priority`: загрузка их не читала, запись через API не принимала. Колонки `cat_rate_sources.base_url` и `priority` удалены.
+- `registry.Catalog`: необязательная ссылка справочника (`meta:"ref:…"`, `meta:"refs:…"` или родитель, без `binding`), которой нет в update, сохраняет прежнее значение, `null` её очищает. Раньше пропуск очищал ссылку. Пустая строка и нулевой UUID в такой ссылке отклоняются с кодом 400. У документов правило прежнее.
+- Источники курсов объявлены через `registry.Catalog`: ответ содержит представление `integrationPool`, появились маршруты загрузки из файла `/catalog/rate-sources/import` и `/import/preview`.
 - Платформа больше не заводит права, которые ничего не проверяет: `automation_*.*`, `admin.users`, `admin.roles`. Эти маршруты закрывает `system:admin`. Право `report:document-journal:read`, его выдача ролям, пункт меню и подпись журнала документов перешли в крипто.
 - «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 11.0.0.
 

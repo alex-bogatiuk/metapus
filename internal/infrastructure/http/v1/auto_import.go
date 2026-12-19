@@ -485,7 +485,7 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 	if t == reflect.TypeFor[httpvalue.OptionalID]() {
 		change := httpvalue.OptionalID{Set: true}
 		if text != "" {
-			found, err := lookupReference(ctx, f.refKey, f.refTable, text, f.lookupFolder(), refs)
+			found, err := f.reference(ctx, text, refs)
 			if err != nil {
 				return reflect.Value{}, err
 			}
@@ -504,15 +504,7 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 	var value reflect.Value
 	switch {
 	case base == reflect.TypeFor[id.ID]():
-		if f.refTable == "" {
-			parsed, err := id.Parse(text)
-			if err != nil {
-				return reflect.Value{}, importValueError(fmt.Sprintf("не идентификатор: «%s»", text))
-			}
-			value = reflect.ValueOf(parsed)
-			break
-		}
-		found, err := lookupReference(ctx, f.refKey, f.refTable, text, f.lookupFolder(), refs)
+		found, err := f.reference(ctx, text, refs)
 		if err != nil {
 			return reflect.Value{}, err
 		}
@@ -573,6 +565,19 @@ func parseImportDate(text string) (time.Time, error) {
 		}
 	}
 	return time.Time{}, importValueError(fmt.Sprintf("не дата: «%s» (ожидается ДД.ММ.ГГГГ)", text))
+}
+
+// reference reads a cell as a reference: the code or name of an item, or a
+// bare identifier when the field has no table to look it up in.
+func (f importField) reference(ctx context.Context, text string, refs map[string]id.ID) (id.ID, error) {
+	if f.refTable == "" {
+		parsed, err := id.Parse(text)
+		if err != nil {
+			return id.ID{}, importValueError(fmt.Sprintf("не идентификатор: «%s»", text))
+		}
+		return parsed, nil
+	}
+	return lookupReference(ctx, f.refKey, f.refTable, text, f.lookupFolder(), refs)
 }
 
 // lookupFolder is the is_folder of the item a column names: a parent is

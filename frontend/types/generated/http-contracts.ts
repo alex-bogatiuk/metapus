@@ -511,7 +511,7 @@ export type CreateOrganizationRequest = {
   "phone"?: string | null
   "email"?: string | null
   "website"?: string | null
-  "baseCurrencyId"?: string
+  "baseCurrencyId"?: string | null
   "isDefault"?: boolean
   "director"?: string | null
   "accountant"?: string | null
@@ -533,13 +533,13 @@ export type CreatePolicyRuleRequest = {
 }
 
 export type CreateRateSourceRequest = {
-  "integrationPoolId"?: string | null
   "code"?: string
   "name": string
+  "attributes"?: Record<string, JsonValue>
   "sourceType": string
+  "integrationPoolId"?: string | null
   "rateLimitRpm"?: number
   "isActive"?: boolean
-  "attributes"?: Record<string, JsonValue>
 }
 
 export type CreateRegisterImportRequest = {
@@ -1704,16 +1704,17 @@ export type RateSourceCursorResponse = {
 }
 
 export type RateSourceResponse = {
-  "integrationPoolId"?: string
   "id": string
+  "version": number
+  "deletionMark": boolean
   "code": string
   "name": string
+  "attributes"?: Record<string, JsonValue>
   "sourceType": string
+  "integrationPoolId"?: string
   "rateLimitRpm": number
   "isActive": boolean
-  "deletionMark": boolean
-  "version": number
-  "attributes"?: Record<string, JsonValue>
+  "integrationPool"?: PostgresRefDisplay
 }
 
 export type RegisterImportErrorsResponse = Array<RegisterimportRowError>
@@ -2226,7 +2227,7 @@ export type UpdateOrganizationRequest = {
   "phone"?: string | null
   "email"?: string | null
   "website"?: string | null
-  "baseCurrencyId"?: string
+  "baseCurrencyId"?: string | null
   "isDefault"?: boolean
   "director"?: string | null
   "accountant"?: string | null
@@ -2265,13 +2266,13 @@ export type UpdateRateMappingRequest = {
 }
 
 export type UpdateRateSourceRequest = {
-  "integrationPoolId"?: string | null
   "code"?: string
   "name": string
+  "attributes"?: Record<string, JsonValue>
   "sourceType": string
+  "integrationPoolId"?: string | null
   "rateLimitRpm"?: number
   "isActive"?: boolean
-  "attributes"?: Record<string, JsonValue>
   "version": number
 }
 

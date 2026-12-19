@@ -16,11 +16,9 @@ import (
 
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	er "github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/integration_repo"
@@ -119,19 +117,15 @@ func (f *rateWorkerFixture) state(t *testing.T) er.FeedState {
 	return state
 }
 
-func (f *rateWorkerFixture) updatePool(t *testing.T, body string) {
+func (f *rateWorkerFixture) updatePool(t *testing.T, pool *id.ID) {
 	t.Helper()
-	var request dto.UpdateRateSourceRequest
-	require.NoError(t, json.Unmarshal([]byte(body), &request))
 	require.NoError(t, postgres.MustGetTxManager(f.ctx).RunInTransaction(f.ctx, func(ctx context.Context) error {
 		repo := catalog_repo.NewRateSourceRepo()
 		source, err := repo.GetByID(ctx, f.source)
 		if err != nil {
 			return err
 		}
-		request.Code, request.Name, request.SourceType = source.Code, source.Name, string(source.SourceType)
-		request.RateLimitRPM, request.Version, request.IsActive = source.RateLimitRPM, source.Version, source.IsActive
-		request.ApplyTo(source)
+		source.IntegrationPoolID = pool
 		return repo.Update(ctx, source)
 	}))
 }
@@ -155,7 +149,7 @@ func (f *rateWorkerFixture) createPool(t *testing.T, keys ...string) *integratio
 		}
 		return catalog_repo.NewIntegrationPoolRepo().Create(ctx, pool)
 	}))
-	f.updatePool(t, fmt.Sprintf(`{"integrationPoolId":%q}`, pool.ID.String()))
+	f.updatePool(t, &pool.ID)
 	return pool
 }
 
@@ -240,7 +234,7 @@ func TestRateWorkerReportsAMissingPool(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, work)
 		require.Len(t, f.transport.keys, 1, "the fresh quote was served by the cache")
-		f.updatePool(t, `{"integrationPoolId":null}`)
+		f.updatePool(t, nil)
 		cfg, err := f.repo.LoadConfiguration(f.ctx)
 		require.NoError(t, err)
 		require.Nil(t, cfg.IntegrationPoolID)

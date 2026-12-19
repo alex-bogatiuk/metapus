@@ -341,7 +341,7 @@ export const CreateGoodsReceiptRequestSchema: z.ZodType<Wire.CreateGoodsReceiptR
 export const CreateItemRequestSchema: z.ZodType<Wire.CreateItemRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
   "name": z.string(),
-  "parentId": z.string().nullable().optional(),
+  "parentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "article": z.string().optional(),
@@ -839,7 +839,7 @@ export const UpdateGoodsReceiptRequestSchema: z.ZodType<Wire.UpdateGoodsReceiptR
 export const UpdateItemRequestSchema: z.ZodType<Wire.UpdateItemRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
   "name": z.string(),
-  "parentId": z.string().nullable().optional(),
+  "parentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "article": z.string().optional(),

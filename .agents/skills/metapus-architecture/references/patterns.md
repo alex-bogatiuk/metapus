@@ -56,9 +56,9 @@ reg.RegisterCatalog(registry.Catalog[warehouse.Warehouse](registry.Presentation{
 
 ## 2. Явная регистрация
 
-**Когда.** Сущность выходит за автоправило: секреты только для записи, вычисляемые поля ответа, коллекции без своей таблицы, поле, задаваемое только при изменении, собственные маршруты.
+**Когда.** Сущность выходит за автоправило: секреты только для записи, вычисляемые поля ответа, коллекции без своей таблицы, поле, задаваемое только при изменении.
 
-**Как.** `v1.CatalogRegistrationFor[Model, Create, Update, Read]` с `Build` — типизированные DTO и свой сервис, но тот же реестр, права и контракты. Промежуточный вариант — обернуть автоматическую регистрацию и добавить интерфейс: `goodsReceiptRegistration` в `automotive/content/register.go` встраивает `*registry.AutoDocument` и реализует `MovementSourceProvider`.
+**Как.** `v1.CatalogRegistrationFor[Model, Create, Update, Read]` с `Build` — типизированные DTO и свой сервис, но тот же реестр, права и контракты. Промежуточный вариант — обернуть автоматическую регистрацию и добавить интерфейс: `goodsReceiptRegistration` в `automotive/content/register.go` встраивает `*registry.AutoDocument` и реализует `MovementSourceProvider`; `RateSourceRegistration` в `internal/platformcontent/exchange_rates.go` так же добавляет к справочнику свои маршруты.
 
 **Где.** `configurations/crypto/content/catalog_registrations.go`, `integration_registrations.go`.
 

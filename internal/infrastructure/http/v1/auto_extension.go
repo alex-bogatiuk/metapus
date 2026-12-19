@@ -862,25 +862,7 @@ func (s *autoShape) applyExtensions(request reflect.Value, model any) {
 			if !in.IsValid() {
 				continue
 			}
-			if f.typed() {
-				change := in.Interface().(httpvalue.Optional[entity.TypedRef])
-				if change.Set {
-					dest := value.FieldByName(f.name)
-					if change.Value == nil {
-						dest.SetZero()
-					} else {
-						dest.Set(reflect.ValueOf(*change.Value))
-					}
-				}
-				continue
-			}
-			if f.refKey != "" {
-				if change := in.Interface().(httpvalue.OptionalID); change.Set {
-					value.FieldByName(f.name).Set(reflect.ValueOf(change.Value))
-				}
-				continue
-			}
-			if in.IsNil() {
+			if applyReference(value.FieldByName(f.name), in) || in.IsNil() {
 				continue
 			}
 			if in.Type() == f.field.Type {

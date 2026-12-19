@@ -130,6 +130,64 @@ func TestAutoUpdateKeepsStoredAttributesWhenOmitted(t *testing.T) {
 	require.Equal(t, entity.Attributes{"color": "red"}, stored.Attributes)
 }
 
+type autoLinked struct {
+	entity.Catalog
+	OwnerRef id.ID           `db:"owner_ref" json:"ownerRefId" meta:"ref:auto_probe" binding:"required"`
+	Pool     *id.ID          `db:"pool_id" json:"poolId,omitempty" meta:"ref:auto_probe"`
+	Base     id.ID           `db:"base_id" json:"baseId" meta:"ref:auto_probe"`
+	Source   entity.TypedRef `db:"source" json:"source" meta:"refs:auto_probe"`
+	Batch    *id.ID          `db:"batch_id" json:"batchId,omitempty"`
+}
+
+func (autoLinked) EntityDefinition() entity.Definition {
+	return entity.Definition{Kind: entity.CatalogKind, Key: "auto_linked", Name: "AutoLinked", Route: "auto-linked", Table: "cat_auto_linked",
+		Hierarchy: entity.CatalogMeta{Hierarchical: true, HierarchyType: entity.HierarchyItemsOnly}}
+}
+
+func TestAutoCatalogUpdateKeepsOmittedReferencesAndClearsNullOnes(t *testing.T) {
+	owner, parent, pool, base, batch, next := id.New(), id.New(), id.New(), id.New(), id.New(), id.New()
+	source := entity.TypedRef{Type: "auto_probe", ID: id.New()}
+	update := func(t *testing.T, body string) (*autoLinked, error) {
+		t.Helper()
+		stored := &autoLinked{Catalog: entity.NewCatalog("C-1", "Старое"), OwnerRef: owner, Pool: &pool, Base: base, Source: source, Batch: &batch}
+		stored.ParentID = &parent
+		var req AutoUpdate[autoLinked]
+		if err := json.UnmarshalStrict([]byte(body), &req); err != nil {
+			return nil, err
+		}
+		autoShapeFor[autoLinked]().applyAutoRequest(req.value, stored)
+		return stored, nil
+	}
+	required := `"name":"Новое","version":1,"ownerRefId":"` + owner.String() + `"`
+
+	kept, err := update(t, `{`+required+`}`)
+	require.NoError(t, err)
+	require.Equal(t, "Новое", kept.Name)
+	require.Equal(t, &parent, kept.ParentID)
+	require.Equal(t, &pool, kept.Pool)
+	require.Equal(t, base, kept.Base)
+	require.Equal(t, source, kept.Source)
+	require.Nil(t, kept.Batch, "an identifier that is not a reference follows the rule of plain fields")
+
+	cleared, err := update(t, `{`+required+`,"parentId":null,"poolId":null,"baseId":null,"source":null}`)
+	require.NoError(t, err)
+	require.Nil(t, cleared.ParentID)
+	require.Nil(t, cleared.Pool)
+	require.True(t, id.IsNil(cleared.Base))
+	require.True(t, cleared.Source.IsZero())
+
+	set, err := update(t, `{`+required+`,"parentId":"`+next.String()+`","poolId":"`+next.String()+`","baseId":"`+next.String()+`"}`)
+	require.NoError(t, err)
+	require.Equal(t, &next, set.ParentID)
+	require.Equal(t, &next, set.Pool)
+	require.Equal(t, next, set.Base)
+
+	_, err = update(t, `{"name":"Новое","version":1}`)
+	require.Error(t, err, "a required reference may not be omitted")
+	_, err = update(t, `{`+required+`,"poolId":"not-a-uuid"}`)
+	require.Error(t, err)
+}
+
 func TestAutoRegistrationsPublishDerivedContractsAndRoutes(t *testing.T) {
 	catalog := Catalog[autoProbe](metadata.Presentation{Singular: "Проба", Plural: "Пробы"})
 	document := Document[autoWaybill](metadata.Presentation{Singular: "Путевой лист", Plural: "Путевые листы"})

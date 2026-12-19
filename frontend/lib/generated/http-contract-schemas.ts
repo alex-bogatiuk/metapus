@@ -435,7 +435,7 @@ export const CreateContractRequestSchema: z.ZodType<Wire.CreateContractRequest> 
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "counterpartyId": z.string(),
   "type": z.string(),
-  "currencyId": z.string().nullable().optional(),
+  "currencyId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "validFrom": z.string().nullable().optional(),
   "validTo": z.string().nullable().optional(),
   "paymentTermDays": z.number().int().optional(),
@@ -445,7 +445,7 @@ export const CreateContractRequestSchema: z.ZodType<Wire.CreateContractRequest> 
 export const CreateCounterpartyRequestSchema: z.ZodType<Wire.CreateCounterpartyRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
   "name": z.string(),
-  "parentId": z.string().nullable().optional(),
+  "parentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "type": z.string(),
@@ -515,7 +515,7 @@ export const CreateOrganizationRequestSchema: z.ZodType<Wire.CreateOrganizationR
   "phone": z.string().nullable().optional(),
   "email": z.string().nullable().optional(),
   "website": z.string().nullable().optional(),
-  "baseCurrencyId": z.string().optional(),
+  "baseCurrencyId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "isDefault": z.boolean().optional(),
   "director": z.string().nullable().optional(),
   "accountant": z.string().nullable().optional(),
@@ -537,13 +537,13 @@ export const CreatePolicyRuleRequestSchema: z.ZodType<Wire.CreatePolicyRuleReque
 }))
 
 export const CreateRateSourceRequestSchema: z.ZodType<Wire.CreateRateSourceRequest> = z.lazy(() => z.strictObject({
-  "integrationPoolId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "code": z.string().optional(),
   "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "sourceType": z.string(),
+  "integrationPoolId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "rateLimitRpm": z.number().int().optional(),
   "isActive": z.boolean().optional(),
-  "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
 
 export const CreateRegisterImportRequestSchema: z.ZodType<Wire.CreateRegisterImportRequest> = z.lazy(() => z.strictObject({
@@ -1708,16 +1708,17 @@ export const RateSourceCursorResponseSchema: z.ZodType<Wire.RateSourceCursorResp
 }))
 
 export const RateSourceResponseSchema: z.ZodType<Wire.RateSourceResponse> = z.lazy(() => z.object({
-  "integrationPoolId": z.string().optional(),
   "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
   "code": z.string(),
   "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "sourceType": z.string(),
+  "integrationPoolId": z.string().optional(),
   "rateLimitRpm": z.number().int(),
   "isActive": z.boolean(),
-  "deletionMark": z.boolean(),
-  "version": z.number().int(),
-  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "integrationPool": PostgresRefDisplaySchema.optional(),
 }))
 
 export const RegisterImportErrorsResponseSchema: z.ZodType<Wire.RegisterImportErrorsResponse> = z.lazy(() => z.array(RegisterimportRowErrorSchema))
@@ -2116,7 +2117,7 @@ export const UpdateContractRequestSchema: z.ZodType<Wire.UpdateContractRequest> 
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "counterpartyId": z.string(),
   "type": z.string(),
-  "currencyId": z.string().nullable().optional(),
+  "currencyId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "validFrom": z.string().nullable().optional(),
   "validTo": z.string().nullable().optional(),
   "paymentTermDays": z.number().int().optional(),
@@ -2127,7 +2128,7 @@ export const UpdateContractRequestSchema: z.ZodType<Wire.UpdateContractRequest> 
 export const UpdateCounterpartyRequestSchema: z.ZodType<Wire.UpdateCounterpartyRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
   "name": z.string(),
-  "parentId": z.string().nullable().optional(),
+  "parentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "type": z.string(),
@@ -2230,7 +2231,7 @@ export const UpdateOrganizationRequestSchema: z.ZodType<Wire.UpdateOrganizationR
   "phone": z.string().nullable().optional(),
   "email": z.string().nullable().optional(),
   "website": z.string().nullable().optional(),
-  "baseCurrencyId": z.string().optional(),
+  "baseCurrencyId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "isDefault": z.boolean().optional(),
   "director": z.string().nullable().optional(),
   "accountant": z.string().nullable().optional(),
@@ -2269,13 +2270,13 @@ export const UpdateRateMappingRequestSchema: z.ZodType<Wire.UpdateRateMappingReq
 }))
 
 export const UpdateRateSourceRequestSchema: z.ZodType<Wire.UpdateRateSourceRequest> = z.lazy(() => z.strictObject({
-  "integrationPoolId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "code": z.string().optional(),
   "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "sourceType": z.string(),
+  "integrationPoolId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "rateLimitRpm": z.number().int().optional(),
   "isActive": z.boolean().optional(),
-  "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "version": z.number().int(),
 }))
 

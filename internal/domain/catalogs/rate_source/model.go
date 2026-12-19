@@ -15,12 +15,15 @@ import (
 // SourceType identifies the provider integration type.
 type SourceType string
 
+// _defaultRateLimitRPM is the request limit of a source that sets none.
+const _defaultRateLimitRPM = 30
+
 // RateSource represents an exchange rate provider.
 type RateSource struct {
 	entity.Catalog
 
 	// SourceType identifies the provider integration ("coingecko" or "manual").
-	SourceType SourceType `db:"source_type" json:"sourceType" meta:"label:Тип источника"`
+	SourceType SourceType `db:"source_type" json:"sourceType" meta:"label:Тип источника" binding:"required"`
 
 	IntegrationPoolID *id.ID `db:"integration_pool_id" json:"integrationPoolId,omitempty" meta:"label:Пул аккаунтов,ref:integration_pool"`
 
@@ -36,8 +39,15 @@ func NewRateSource(code, name, sourceType string) *RateSource {
 	return &RateSource{
 		Catalog:      entity.NewCatalog(code, name),
 		SourceType:   SourceType(sourceType),
-		RateLimitRPM: 30,
+		RateLimitRPM: _defaultRateLimitRPM,
 		IsActive:     true,
+	}
+}
+
+// Normalize gives a source saved without a request limit the default one.
+func (rs *RateSource) Normalize() {
+	if rs.RateLimitRPM == 0 {
+		rs.RateLimitRPM = _defaultRateLimitRPM
 	}
 }
 

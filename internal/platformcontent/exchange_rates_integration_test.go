@@ -20,7 +20,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
@@ -72,7 +71,7 @@ func TestExchangeRateRoutesWithPersistedReaderPermissions(t *testing.T) {
 			c.Next()
 		})
 		(&ExchangeRateRegisterRegistration{}).RegisterRoutes(router.Group("/api/v1/registers/exchange-rates"), v1.RouterConfig{})
-		(&RateSourceRegistration{}).RegisterSubresourceRoutes(router.Group("/api/v1/catalog/rate-sources"), v1.RouterConfig{})
+		rateSourceRegistration().RegisterSubresourceRoutes(router.Group("/api/v1/catalog/rate-sources"), v1.RouterConfig{})
 		return router
 	}
 	check := func(router *gin.Engine, method, path string, want int) {
@@ -110,10 +109,25 @@ func TestRateSourceRoutesHaveNoAPIKeyAndClearThePool(t *testing.T) {
 	const path = "/api/v1/catalog/rate-sources"
 	router := gin.New()
 	router.Use(middleware.ErrorHandler())
-	registration := &RateSourceRegistration{}
+	var registration v1.CatalogRegistration
+	for _, catalog := range factories.Catalogs() {
+		if catalog.EntityName() == "RateSource" {
+			registration = catalog
+		}
+	}
+	require.NotNil(t, registration)
+	type response struct {
+		ID                string  `json:"id"`
+		Version           int     `json:"version"`
+		RateLimitRPM      int     `json:"rateLimitRpm"`
+		IntegrationPoolID *string `json:"integrationPoolId"`
+		IntegrationPool   *struct {
+			Name string `json:"name"`
+		} `json:"integrationPool"`
+	}
 	handler := registration.Build(v1.CatalogDeps{BaseHandler: handlers.NewBaseHandler()})
 	v1.RegisterCatalogRoutes(router.Group(path), handler, registration.Permission())
-	request := func(t *testing.T, method, path string, body map[string]any, status int) dto.RateSourceResponse {
+	request := func(t *testing.T, method, path string, body map[string]any, status int) response {
 		t.Helper()
 		raw, err := json.Marshal(body)
 		require.NoError(t, err)
@@ -122,7 +136,7 @@ func TestRateSourceRoutesHaveNoAPIKeyAndClearThePool(t *testing.T) {
 		res := httptest.NewRecorder()
 		router.ServeHTTP(res, req)
 		require.Equal(t, status, res.Code, res.Body.String())
-		var entity dto.RateSourceResponse
+		var entity response
 		if status == http.StatusOK || status == http.StatusCreated {
 			var fields map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(res.Body.Bytes(), &fields))
@@ -173,6 +187,17 @@ func TestRateSourceRoutesHaveNoAPIKeyAndClearThePool(t *testing.T) {
 		read = request(t, http.MethodGet, itemPath, nil, http.StatusOK)
 		require.Equal(t, &poolID, read.IntegrationPoolID)
 		body["version"] = read.Version
+	})
+	t.Run("response names the pool", func(t *testing.T) {
+		require.NotNil(t, read.IntegrationPool)
+		require.Equal(t, "CoinGecko pool", read.IntegrationPool.Name)
+	})
+	t.Run("a source without a limit gets the default", func(t *testing.T) {
+		source := request(t, http.MethodPost, path, map[string]any{"code": "NL", "name": "No limit", "sourceType": "manual"}, http.StatusCreated)
+		require.Equal(t, 30, source.RateLimitRPM)
+	})
+	t.Run("source type is required", func(t *testing.T) {
+		request(t, http.MethodPost, path, map[string]any{"code": "NT", "name": "No type"}, http.StatusBadRequest)
 	})
 	t.Run("null clears the pool", func(t *testing.T) {
 		body["integrationPoolId"] = nil
