@@ -216,25 +216,41 @@ func TestRegisterImportComponentRejectsDisabledOption(t *testing.T) {
 		return response
 	}
 
-	queueJob := func(wantStartStatus int) string {
-		t.Helper()
-		data := []byte("Валюта;Партия;Значение\nTST;L1;Проверка\n")
-		hash := sha256.Sum256(data)
-		sha := hex.EncodeToString(hash[:])
-		resp := request(http.MethodPost, "/api/v1/registers/information/probe_opt_import/imports",
+	data := []byte("Валюта;Партия;Значение\nTST;L1;Проверка\n")
+	hash := sha256.Sum256(data)
+	sha := hex.EncodeToString(hash[:])
+	create := func() *httptest.ResponseRecorder {
+		return request(http.MethodPost, "/api/v1/registers/information/probe_opt_import/imports",
 			dto.CreateRegisterImportRequest{FileName: "opt.csv", Size: int64(len(data)), SHA256: sha})
+	}
+	uploadFile := func() string {
+		t.Helper()
+		resp := create()
 		require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
 		var upload dto.RegisterImportUploadResponse
 		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &upload))
 		path := "/api/v1/register-imports/" + upload.ID.String()
 		resp = request(http.MethodPut, path+"/chunks/0", dto.PutRegisterImportChunkRequest{Content: base64.StdEncoding.EncodeToString(data), SHA256: sha})
 		require.Equal(t, http.StatusNoContent, resp.Code, resp.Body.String())
-		resp = request(http.MethodPost, path+"/start", registerimport.Options{
+		return path
+	}
+	start := func(path string) *httptest.ResponseRecorder {
+		return request(http.MethodPost, path+"/start", registerimport.Options{
 			Mode:    registerimport.Upsert,
 			Mapping: map[string]string{"Валюта": "currency_id", "Партия": "lot", "Значение": "value"},
 		})
-		require.Equal(t, wantStartStatus, resp.Code, resp.Body.String())
+	}
+	queueJob := func() string {
+		t.Helper()
+		path := uploadFile()
+		resp := start(path)
+		require.Equal(t, http.StatusAccepted, resp.Code, resp.Body.String())
 		return path
+	}
+	requireHiddenDimension := func(resp *httptest.ResponseRecorder) {
+		t.Helper()
+		require.Equal(t, http.StatusBadRequest, resp.Code, resp.Body.String())
+		require.Contains(t, resp.Body.String(), "Для загрузки нужны все измерения регистра")
 	}
 
 	policies, err := security.NewPolicyEngine()
@@ -243,10 +259,13 @@ func TestRegisterImportComponentRejectsDisabledOption(t *testing.T) {
 
 	// Case 1: option disabled after job is queued, before worker executes it.
 	setOption(true)
-	queuedPath := queueJob(http.StatusAccepted)
+	queuedPath := queueJob()
+	uploadedPath := uploadFile()
 	setOption(false)
-	// HTTP rejects a new job immediately while option is off.
-	_ = queueJob(http.StatusBadRequest)
+	// While the option is off, HTTP refuses both a new upload and the start of
+	// a file uploaded before.
+	requireHiddenDimension(create())
+	requireHiddenDimension(start(uploadedPath))
 
 	w := MultiTenantWorker{factories: factories}
 	component := w.registerImportComponent(policies)
@@ -272,7 +291,7 @@ func TestRegisterImportComponentRejectsDisabledOption(t *testing.T) {
 
 	// Case 2: option disabled mid-flight at BeforeApply barrier (after plan & stage check, before Lock/Apply).
 	setOption(true)
-	midFlightPath := queueJob(http.StatusAccepted)
+	midFlightPath := queueJob()
 	registry := v1.BuildReadRegistry(factories)
 	reads := postgres.NewAuthorizedReadService(registry, policies)
 	principals := readaccess.NewPrincipalLoader(auth_repo.NewUserRepo(), security_repo.NewProfileRepo())
