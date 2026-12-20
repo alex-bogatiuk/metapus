@@ -6,6 +6,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/domain/userpref"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
 )
 
 func systemContracts() []Contract {
@@ -40,6 +41,8 @@ func systemContracts() []Contract {
 		Response[accumulation.IntegrityCheckResult]("RegisterIntegrityCheckResponse"),
 		Response[accumulation.RebuildBalancesResult]("RebuildRegisterBalancesResponse"),
 		Response[accumulation.AnalyzeResult]("AnalyzeRegistersResponse"),
+		Request[compiler.DrillDownRequest]("ReportDrillDownRequest"),
+		Response[compiler.DrillDownResponse]("ReportDrillDownResponse"),
 	}
 }
 
@@ -85,6 +88,7 @@ func systemRoutes() []RouteContract {
 	add("GET", "/reports/:dataset/metadata", "", "ReportMetadataResponse")
 	add("POST", "/reports/:dataset", "DatasetQueryRequest", "DatasetQueryResponse")
 	add("POST", "/reports/:dataset/grouped", "DatasetQueryRequest", "GroupedReportResponse")
+	add("POST", "/reports/:dataset/drilldown", "ReportDrillDownRequest", "ReportDrillDownResponse")
 	add("GET", "/reports/:dataset/variants", "", "VariantListResponse")
 	add("POST", "/reports/variants", "CreateVariantRequest", "VariantResponse")
 	add("PUT", "/reports/variants/:id", "UpdateVariantRequest", "StatusResponse")

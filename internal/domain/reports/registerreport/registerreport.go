@@ -23,8 +23,10 @@ type Register interface {
 
 // Dataset declares the report key named name over the view of reg: its
 // permission is report:<key>:read, its only source the view, its fields and
-// parameters those of Fields and Filters. A configuration may hide, rename
-// or drop fields of the result before it registers it.
+// parameters those of Fields and Filters. A sum of the report opens the
+// movements it is made of, under the same permission; set Movements to nil to
+// forbid that. A configuration may hide, rename or drop fields of the result
+// before it registers it.
 func Dataset(key, name string, reg Register, view schema.RegisterView) *schema.Dataset {
 	s := reg.Schema()
 	ds := &schema.Dataset{
@@ -37,6 +39,8 @@ func Dataset(key, name string, reg Register, view schema.RegisterView) *schema.D
 	}
 	if view == schema.ViewMovements {
 		ds.DefaultSort = &schema.SortDef{Column: schema.ColumnPeriod, Direction: "desc"}
+	} else {
+		ds.Movements = Dataset(key, name, reg, schema.ViewMovements)
 	}
 	return ds
 }

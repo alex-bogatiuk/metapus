@@ -95,6 +95,13 @@ func BindDataset(reg *metadata.Registry, ds *schema.Dataset) *schema.Dataset {
 			fail("missing typed source field or logical access")
 		}
 	}
+	if ds.Movements != nil {
+		if bound == nil {
+			copyDS := *ds
+			bound = &copyDS
+		}
+		bound.Movements = BindDataset(reg, ds.Movements)
+	}
 	if bound != nil {
 		return bound
 	}

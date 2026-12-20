@@ -125,7 +125,8 @@ func TestAccountingRegisterAmounts(t *testing.T) {
 	c := metadata.Inspect(currency.Currency{}, "Currency", metadata.TypeCatalog)
 	c.Key, c.TableName, c.ReadPermission, c.ReadModel = "currency", "cat_currencies", "currency:read", currency.Currency{}
 	meta.Register(c)
-	meta.Register(registermeta.Describe(reg.Schema(), nil))
+	meta.Register(metadata.EntityDef{Name: "Invoice", Key: "invoice", Type: metadata.TypeDocument, TableName: "doc_invoice", ReadPermission: "invoice:read"})
+	meta.Register(registermeta.Describe(reg.Schema(), []string{"Invoice"}))
 	engine, err := security.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(engine.Stop)
@@ -174,6 +175,19 @@ func TestAccountingRegisterAmounts(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Items, 1)
 	require.Equal(t, "150500", result.Items[0]["accounted_closing"])
+	reconcile := func(cells int) {
+		t.Helper()
+		for _, q := range []compiler.QueryRequest{
+			query, both,
+			{Dataset: "values", Select: []string{"amount"}},
+			{Dataset: "periods", Select: []string{"accounted_receipt", "accounted_closing"}},
+			{Dataset: "periods", Select: []string{"amount_closing", "accounted_closing"}},
+			{Dataset: "turnovers", Select: []string{"accounted_turnover"}},
+		} {
+			require.GreaterOrEqual(t, requireReconciled(t, reports, ctx, q), cells)
+		}
+	}
+	reconcile(1)
 	restricted := security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"valued:read": {AllowedFields: []string{"*", "-accounting_currency_id"}}})
 	_, err = reports.Execute(restricted, query)
 	requireCode(t, err, 403)
@@ -200,6 +214,7 @@ func TestAccountingRegisterAmounts(t *testing.T) {
 		totals[row["accounting_currency_code"].(string)] = row["accounted"]
 	}
 	require.Equal(t, map[string]any{"ZZC": "150500", "ZZA": "123"}, totals)
+	reconcile(2)
 	require.NoError(t, reg.ReverseMovements(ctx, doc, 2))
 	result, err = reports.Execute(ctx, query)
 	require.NoError(t, err)

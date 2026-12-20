@@ -252,6 +252,7 @@ func mountDatasetReports(group *gin.RouterGroup, comp *compiler.Compiler, reg *m
 		report.POST("", dsHandler.HandleExecute(ds.Key))
 		report.POST("/export", dsHandler.HandleExport(ds.Key))
 		report.POST("/grouped", dsHandler.HandleGrouped(ds.Key))
+		report.POST("/drilldown", dsHandler.HandleDrillDown(ds.Key))
 	}
 }
 

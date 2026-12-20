@@ -158,6 +158,10 @@ type Dataset struct {
 	// ExecutorKey names an optional custom query builder for complex datasets.
 	// If empty, the Query Compiler selects from the "base" source.
 	ExecutorKey string `json:"-"`
+
+	// Movements are the movements behind the sums of a register view: with
+	// them set, a sum of the report opens the movements it is made of.
+	Movements *Dataset `json:"-"`
 }
 
 // FilterDef describes a dataset-level filter parameter (not a column).

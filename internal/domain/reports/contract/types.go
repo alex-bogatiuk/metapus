@@ -28,6 +28,17 @@ type ReportMeta struct {
 	// Built by compiler.BuildFieldTree() from Dataset + metadata.Registry.
 	// Root nodes are dataset fields; children are referenced entity attributes.
 	AvailableFields []FieldTreeNode `json:"availableFields"`
+
+	// DrillDown is set when a sum of the report opens the movements it is
+	// made of.
+	DrillDown *ReportDrillDown `json:"drillDown,omitempty"`
+}
+
+// ReportDrillDown names the columns with such sums and the keys of the
+// dimensions that tell a row from the others.
+type ReportDrillDown struct {
+	Columns    []string `json:"columns"`
+	Dimensions []string `json:"dimensions"`
 }
 
 // FieldTreeNode describes a node in the field selection tree for the Report Builder UI.

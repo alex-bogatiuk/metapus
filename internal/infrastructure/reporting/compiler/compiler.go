@@ -219,7 +219,10 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 	if !ok {
 		return squirrel.SelectBuilder{}, apperror.NewNotFound("dataset", req.Dataset)
 	}
+	return c.buildQuery(ctx, ds, req)
+}
 
+func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req QueryRequest) (squirrel.SelectBuilder, error) {
 	if c.reads == nil {
 		return squirrel.SelectBuilder{}, apperror.NewForbidden("report authorization service is unavailable")
 	}
@@ -434,8 +437,12 @@ func (c *Compiler) Execute(ctx context.Context, req QueryRequest) (*QueryResult,
 		return nil, err
 	}
 
+	return c.run(ctx, c.datasets[req.Dataset], req, qb)
+}
+
+// run reads the rows of qb, the query of req over ds.
+func (c *Compiler) run(ctx context.Context, ds *schema.Dataset, req QueryRequest, qb squirrel.SelectBuilder) (*QueryResult, error) {
 	// Resolve selected output types before acquiring a database connection.
-	ds := c.datasets[req.Dataset]
 	outputs := newResolver(c.registry, ds, MaxJoinDepth)
 	paths := req.Select
 	if len(paths) == 0 {

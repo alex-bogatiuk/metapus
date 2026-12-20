@@ -142,6 +142,7 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
 
 	// Auto-Discovery: build field tree
 	meta.AvailableFields = BuildFieldTree(ds, reg, MaxJoinDepth)
+	meta.DrillDown = drillDownMeta(reg, ds)
 
 	return meta
 }
@@ -183,6 +184,10 @@ func (c *Compiler) ReadableMeta(ctx context.Context, key string) (reportcontract
 	if !ok {
 		return reportcontract.ReportMeta{}, apperror.NewNotFound("report", key)
 	}
+	return c.readableMeta(ctx, ds)
+}
+
+func (c *Compiler) readableMeta(ctx context.Context, ds *schema.Dataset) (reportcontract.ReportMeta, error) {
 	if c.reads == nil {
 		return DatasetToMeta(ds, c.registry), nil
 	}
@@ -237,6 +242,9 @@ func (c *Compiler) readableDataset(ctx context.Context, ds *schema.Dataset) *sch
 		if readable(param.Access) {
 			visible.Filters = append(visible.Filters, param)
 		}
+	}
+	if ds.Movements != nil {
+		visible.Movements = c.readableDataset(ctx, ds.Movements)
 	}
 	if visible.DefaultSort != nil && visible.FindField(visible.DefaultSort.Column) == nil {
 		visible.DefaultSort = nil

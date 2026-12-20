@@ -338,6 +338,11 @@ export const ContractReportColumnSchema: z.ZodType<Wire.ContractReportColumn> = 
   "refCategory": z.string().optional(),
 }))
 
+export const ContractReportDrillDownSchema: z.ZodType<Wire.ContractReportDrillDown> = z.lazy(() => z.object({
+  "columns": z.array(z.string()),
+  "dimensions": z.array(z.string()),
+}))
+
 export const ContractReportFilterSchema: z.ZodType<Wire.ContractReportFilter> = z.lazy(() => z.object({
   "key": z.string(),
   "type": z.string(),
@@ -1972,6 +1977,21 @@ export const ReportDisplayRowSchema: z.ZodType<Wire.ReportDisplayRow> = z.lazy((
   "totals": z.record(z.string(), jsonValueSchema).optional(),
 }))
 
+export const ReportDrillDownRequestSchema: z.ZodType<Wire.ReportDrillDownRequest> = z.lazy(() => z.strictObject({
+  "query": DatasetQueryRequestSchema.optional(),
+  "column": z.string().optional(),
+  "row": z.record(z.string(), jsonValueSchema).optional(),
+  "offset": z.number().int().optional(),
+}))
+
+export const ReportDrillDownResponseSchema: z.ZodType<Wire.ReportDrillDownResponse> = z.lazy(() => z.object({
+  "columns": z.array(ContractReportColumnSchema),
+  "items": z.array(z.record(z.string(), jsonValueSchema)),
+  "totalItems": z.number().int(),
+  "total": z.string(),
+  "version": z.string(),
+}))
+
 export const ReportMetadataResponseSchema: z.ZodType<Wire.ReportMetadataResponse> = z.lazy(() => z.object({
   "key": z.string(),
   "name": z.string(),
@@ -1983,6 +2003,7 @@ export const ReportMetadataResponseSchema: z.ZodType<Wire.ReportMetadataResponse
   "exportFormats": z.array(z.string()).optional(),
   "defaultSort": ContractReportSortSchema.optional(),
   "availableFields": z.array(ContractFieldTreeNodeSchema),
+  "drillDown": ContractReportDrillDownSchema.optional(),
 }))
 
 export const ResolveRefsRequestSchema: z.ZodType<Wire.ResolveRefsRequest> = z.lazy(() => z.strictObject({

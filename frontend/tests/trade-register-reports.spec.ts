@@ -21,6 +21,7 @@ const metadata: JsonObject = {
   groupBy: [{ key: "item_id", label: "Номенклатура" }, { key: "customer_order_id", label: "Заказ покупателя" }],
   totals: [{ column: "quantity_receipt", func: "sum" }, { column: "quantity_closing", func: "sum" }],
   exportFormats: ["csv", "xlsx"],
+  drillDown: { columns: ["quantity_receipt", "quantity_closing"], dimensions: ["item_id", "customer_order_id"] },
   availableFields: [
     { key: "item_id", name: "item_id", label: "Номенклатура", type: "ref", kind: "dimension", refRoute: "item", refCategory: "catalog", refPresentation: "name" },
     { key: "customer_order_id", name: "customer_order_id", label: "Заказ покупателя", type: "ref", kind: "dimension", refRoute: "customer-order", refCategory: "document", refPresentation: "number" },
@@ -104,4 +105,146 @@ test("a register report shows presentations and exact quantities and opens the o
   await oil.getByRole("cell", { name: "ЗК-020" }).dblclick()
   // The development server compiles the document page on first use.
   await expect(page).toHaveURL(new RegExp(`/documents/customer-orders/${ids.adjustment}$`), { timeout: 30_000 })
+})
+
+// The server's answer to a drill-down: 250 movements in two pages.
+const movementColumns = jsonObjectSchema.array().parse([
+  { key: "period", label: "Период", type: "date" },
+  { key: "recorder", label: "Регистратор", type: "typed_ref", allowedRefTypes: [{ name: "GoodsReceipt", label: "Поступление товаров", category: "document", route: "goods-receipt" }] },
+  { key: "warehouse_id__name", label: "Склад", type: "reference", refIdKey: "warehouse_id", refRoute: "warehouse", refCategory: "catalog" },
+  { key: "quantity_receipt", label: "Количество: приход", type: "quantity", align: "right" },
+])
+const movement = (number: number) => ({
+  period: "2026-02-10T09:00:00Z", warehouse_id: ids.network, warehouse_id__name: "Основной склад", quantity_receipt: "0.04",
+  recorder: { refType: "GoodsReceipt", refId: ids.adjustment }, recorderDisplay: { id: ids.adjustment, typeLabel: "Поступление товаров", name: `Поступление товаров ПТ-${number}` },
+})
+
+async function setupDrillDown(page: Page, answer: (offset: number) => JsonObject = offset => ({
+  columns: movementColumns, items: Array.from({ length: Math.min(200, 250 - offset) }, (_, i) => movement(offset + i + 1)), totalItems: 250, total: "10", version: "1",
+}), routes: () => Promise<void> = async () => {}) {
+  const queries: JsonObject[] = []
+  const drills: JsonObject[] = []
+  await setup(page, [`report:${reportKey}:read`], body => { queries.push(body) })
+  await page.route(`**${reportPath}/drilldown`, async route => {
+    const body = jsonObjectSchema.parse(route.request().postDataJSON())
+    drills.push(body)
+    return json(route, answer(Number(body.offset)))
+  })
+  await routes()
+  await page.goto(`/reports/${reportKey}?f.from_date=2026-02-01&f.to_date=2026-02-28`)
+  const receipt = page.getByRole("row").filter({ hasText: "Масло 5W-30" }).getByRole("button", { name: "10", exact: true })
+  await expect(receipt).toBeVisible()
+  return { queries, drills, receipt }
+}
+
+test("a sum opens the movements of the report as it was formed, page by page", async ({ page }) => {
+  const { queries, drills, receipt } = await setupDrillDown(page)
+  // The filters are edited, but the report is not formed again.
+  const from = page.locator("div").filter({ hasText: /^Начало периода$/ }).getByRole("textbox")
+  await from.fill("15.02.2026")
+  await from.press("Tab")
+  await expect(from).toHaveValue("15.02.2026")
+
+  await receipt.click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await receipt.dblclick()
+  const sheet = page.getByRole("dialog", { name: "Количество: приход" })
+  await expect(sheet).toContainText("Номенклатура: Масло 5W-30 · Заказ покупателя: ЗК-020 · Начало периода: 01.02.2026 · Конец периода: 28.02.2026")
+  await expect(sheet.getByText("Показано 200 из 250")).toBeVisible()
+  await expect(sheet.getByText("Итого: 10")).toBeVisible()
+  expect(drills).toEqual([{ query: queries[0], column: "quantity_receipt", row: { item_id: ids.token, customer_order_id: ids.adjustment }, offset: 0 }])
+  expect(jsonObjectSchema.parse(drills[0].query).filters).toEqual({ from_date: "2026-02-01", to_date: "2026-02-28" })
+
+  const first = sheet.getByRole("row").nth(1)
+  await expect(first).toContainText("Поступление товаров ПТ-1")
+  await expect(first).toContainText("0,04")
+  await expect(first.getByRole("link", { name: "Основной склад" })).toHaveAttribute("href", new RegExp(`${ids.network}$`))
+  await expect(first.getByRole("link", { name: "Поступление товаров ПТ-1" })).toHaveAttribute("href", `/documents/goods-receipts/${ids.adjustment}`)
+  await expect(first).toBeInViewport({ ratio: 1 })
+
+  await sheet.getByRole("button", { name: "Показать ещё" }).click()
+  await expect(sheet.getByText("Показано 250 из 250")).toBeVisible()
+  await expect(sheet.getByRole("row")).toHaveCount(251)
+  await expect(sheet.getByRole("button", { name: "Показать ещё" })).toHaveCount(0)
+  expect(drills.map(body => body.offset)).toEqual([0, 200])
+  await expect(sheet.getByRole("alert")).toHaveCount(0)
+})
+
+test("movements open and close from the keyboard", async ({ page }) => {
+  const { receipt } = await setupDrillDown(page)
+  await receipt.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog", { name: "Количество: приход" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(receipt).toBeFocused()
+})
+
+test("movements written after the report was formed are told", async ({ page }) => {
+  let total = "10", version = "1"
+  const { drills, receipt } = await setupDrillDown(page, offset => ({
+    columns: movementColumns, items: Array.from({ length: Math.min(200, 250 - offset) }, (_, i) => movement(offset + i + 1)), totalItems: 250, total, version,
+  }))
+  await receipt.dblclick()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet.getByText("Показано 200 из 250")).toBeVisible()
+  await expect(sheet.getByRole("alert")).toHaveCount(0)
+  total = "12"
+  version = "2"
+  await sheet.getByRole("button", { name: "Показать ещё" }).click()
+  await expect(sheet.getByRole("alert")).toContainText("В отчёте 10: движения изменились")
+  await expect(sheet.getByText("Итого: 12")).toBeVisible()
+  await expect(sheet.getByText("Показано 200 из 250")).toBeVisible()
+  expect(drills.map(body => body.offset)).toEqual([0, 200, 0])
+})
+
+test("a refused drill-down shows the reason", async ({ page }) => {
+  const { receipt } = await setupDrillDown(page)
+  const reason = "Добавьте в отчёт колонку «Организация»: без неё эту строку не отличить от других"
+  await page.route(`**${reportPath}/drilldown`, route => route.fulfill({ status: 400, json: { code: "VALIDATION_ERROR", message: reason } }))
+  await receipt.dblclick()
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(reason)
+})
+
+test("a sum of a report grouped by the server tells its group", async ({ page }) => {
+  const item = { ...rows[0], warehouse_id: ids.network, warehouse_id__name: "Основной склад" }
+  const { drills } = await setupDrillDown(page, undefined, async () => {
+    await page.route(`**${reportPath}/metadata`, route => json(route, {
+      ...metadata,
+      groupBy: [{ key: "warehouse_id", label: "Склад", defaultActive: true }],
+      drillDown: { columns: ["quantity_receipt", "quantity_closing"], dimensions: ["item_id", "customer_order_id", "warehouse_id"] },
+    }))
+    await page.route(`**${reportPath}`, route => json(route, { items: Array.from({ length: 5001 }, () => rows[0]), totalItems: 5001, truncated: false }))
+    await page.route(`**${reportPath}/grouped?**`, route => json(route, { rows: [{ kind: "group", label: "Основной склад", count: 1, totals: {} }, { kind: "data", item }], totalItems: 1 }))
+  })
+  const sum = page.getByRole("button", { name: "10", exact: true })
+  await expect(sum).toBeVisible()
+  // The rows on the page stay those of the first grouping until the next answer.
+  let regroup = () => {}
+  await page.route(`**${reportPath}/grouped`, async route => {
+    await new Promise<void>(resolve => { regroup = resolve })
+    await json(route, { rows: [{ kind: "data", item: rows[0] }], totalItems: 1 })
+  })
+  await page.getByRole("button", { name: "Группировка" }).click()
+  await page.getByRole("menuitemcheckbox", { name: "Склад" }).click()
+  await page.keyboard.press("Escape")
+  await sum.dblclick()
+  await expect(page.getByRole("dialog").getByText("Показано 200 из 250")).toBeVisible()
+  expect(jsonObjectSchema.parse(drills[0].query).select).toEqual(["item_id.name", "item_id", "customer_order_id.number", "customer_order_id", "quantity_receipt", "quantity_closing", "warehouse_id"])
+  expect(drills[0].row).toEqual({ item_id: ids.token, customer_order_id: ids.adjustment, warehouse_id: ids.network })
+  const group = page.locator("tr.cursor-pointer").filter({ hasText: "Основной склад" })
+  await expect(group).toHaveCount(1)
+  regroup()
+  await expect(group).toHaveCount(0)
+  await page.getByRole("dialog").getByRole("button", { name: "Показать ещё" }).click()
+  await expect(page.getByRole("dialog").getByText("Показано 250 из 250")).toBeVisible()
+  expect(drills).toEqual([drills[0], { ...drills[0], offset: 200 }])
+})
+
+test("only a sum the report was formed with opens movements", async ({ page }) => {
+  const { receipt } = await setupDrillDown(page, undefined, async () => { await page.route(`**${reportPath}`, route => json(route, {
+    items: rows.map(({ item_id, item_id__name, quantity_receipt }) => ({ item_id, item_id__name, quantity_receipt })), totalItems: 2, truncated: false,
+  })) })
+  await expect(page.getByRole("row").filter({ hasText: "Масло 5W-30" }).getByRole("button")).toHaveCount(1)
+  await expect(receipt).toBeVisible()
 })

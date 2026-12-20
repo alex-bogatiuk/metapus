@@ -1,10 +1,10 @@
 "use client"
 
 import Link from "next/link"
-import { pairSchema } from "@/lib/schemas/filters"
-import { refPagePath, refPresentationPath } from "@/lib/report-ref"
+import { refPresentationPath } from "@/lib/report-ref"
+import { formatReportCell, reportCellPage } from "@/lib/report-cell"
+import type { JsonObject } from "@/lib/json-value"
 import { reportReferenceLabel } from "@/lib/report-grouping"
-import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import { useAuthStore, isSystemAdmin } from "@/stores/useAuthStore"
 import { canEditSavedView } from "@/lib/saved-view-policy"
 
@@ -56,6 +56,7 @@ import { DatePicker } from "@/components/ui/date-picker"
 import type { UseReportPageReturn } from "@/hooks/useReportPage"
 import type { DisplayRow, ReportColumnDef, FieldTreeNode } from "@/types/report-meta"
 import { FilterSidebar } from "@/components/shared/filter-sidebar"
+import { ReportDrillDownSheet, type DrillDownTarget } from "@/components/shared/report-drilldown-sheet"
 import {
     DndContext,
     closestCenter,
@@ -233,6 +234,11 @@ export function ReportPage({ report, filterSlot, headerSlot }: ReportPageProps) 
 
 function ReportContent({ report }: { report: UseReportPageReturn }) {
     const { status, error, displayRows, meta, totalItems, viewMode } = report
+    const [drillDownTarget, setDrillDownTarget] = useState<DrillDownTarget | null>(null)
+    const { shownQuery } = report
+    const onDrillDown = useCallback((column: ReportColumnDef, row: JsonObject) => {
+        if (shownQuery) setDrillDownTarget({ query: shownQuery, column, row })
+    }, [shownQuery])
 
     switch (status) {
         case "idle":
@@ -307,6 +313,17 @@ function ReportContent({ report }: { report: UseReportPageReturn }) {
                             onSelectionStart={report.onSelectionStart}
                             onSelectionMove={report.onSelectionMove}
                             onSelectionEnd={report.onSelectionEnd}
+                            drillDownColumns={meta?.drillDown?.columns}
+                            onDrillDown={onDrillDown}
+                        />
+                    )}
+                    {meta?.drillDown && (
+                        <ReportDrillDownSheet
+                            dimensions={meta.drillDown.dimensions}
+                            filters={meta.filters}
+                            columns={report.effectiveColumns.filter(col => report.visibleColumnKeys.includes(col.key))}
+                            target={drillDownTarget}
+                            onClose={() => setDrillDownTarget(null)}
                         />
                     )}
                 </>
@@ -329,6 +346,9 @@ interface ReportTableProps {
     onSelectionStart: (r: number, c: number) => void
     onSelectionMove: (r: number, c: number) => void
     onSelectionEnd: () => void
+    /** The columns whose sums open their movements. */
+    drillDownColumns?: string[]
+    onDrillDown: (column: ReportColumnDef, row: JsonObject) => void
 }
 
 function ReportTable({
@@ -344,6 +364,8 @@ function ReportTable({
     onSelectionStart,
     onSelectionMove,
     onSelectionEnd,
+    drillDownColumns,
+    onDrillDown,
 }: ReportTableProps) {
     const visibleColumns = useMemo(() => {
         const colMap = new Map(columns.map((c) => [c.key, c]))
@@ -450,7 +472,7 @@ function ReportTable({
                 if (row.kind !== "data") continue
                 const cells = selectedCols.map(col => {
                     const val = row.item[col.key]
-                    const formatted = formatCellValue(val, col, row.item)
+                    const formatted = formatReportCell(val, col, row.item)
                     return String(formatted)
                 })
                 lines.push(cells.join("\t"))
@@ -534,6 +556,8 @@ function ReportTable({
                             maxC={maxC}
                             onSelectionStart={onSelectionStart}
                             onSelectionMove={onSelectionMove}
+                            drillDownColumns={drillDownColumns}
+                            onDrillDown={onDrillDown}
                             router={router}
                         />
                     ))}
@@ -624,6 +648,8 @@ function ReportRow({
     onSelectionStart,
     onSelectionMove,
     router,
+    drillDownColumns,
+    onDrillDown,
 }: {
     row: DisplayRow
     rowIndex: number
@@ -637,6 +663,9 @@ function ReportRow({
     onSelectionStart: (r: number, c: number) => void
     onSelectionMove: (r: number, c: number) => void
     router: ReturnType<typeof useRouter>
+    /** The columns whose sums open their movements. */
+    drillDownColumns?: string[]
+    onDrillDown: (column: ReportColumnDef, row: JsonObject) => void
 }) {
     switch (row.kind) {
         case "group":
@@ -665,11 +694,10 @@ function ReportRow({
                 <tr className="border-b transition-colors cursor-cell hover:bg-muted/30">
                     {columns.map((col, colIndex) => {
                         const isSelected = rowIndex >= minR && rowIndex <= maxR && colIndex >= minC && colIndex <= maxC
-                        const pair = col.type === "typed_ref" ? pairSchema.safeParse(row.item[col.key]).data : undefined
-                        const target = col.allowedRefTypes?.find(option => option.name === pair?.refType)
-                        const href = pair && target && (target.category === "catalog" || target.category === "document")
-                            ? buildEntityUrlByRoute(target.route, target.category, pair.refId) : null
+                        const page = reportCellPage(row.item, col)
                         const isRef = col.type === "reference" && col.refRoute
+                        const canDrillDown = drillDownColumns?.includes(col.key) && row.item[col.key] != null
+                        const text = formatReportCell(row.item[col.key], col, row.item)
                         return (
                             <td
                                 key={col.key}
@@ -679,21 +707,23 @@ function ReportRow({
                                 }}
                                 onMouseEnter={() => onSelectionMove(rowIndex, colIndex)}
                                 onDoubleClick={() => {
-                                    if (isRef) {
-                                        const uuid = row.item[col.refIdKey ?? ""] as string | undefined
-                                        const page = refPagePath(col.refRoute, uuid, col.refCategory)
-                                        if (page) {
-                                            router.push(page)
-                                        }
-                                    }
+                                    if (isRef && page) router.push(page)
+                                    if (canDrillDown) onDrillDown(col, row.item)
                                 }}
                                 className={`px-3 py-1.5 ${col.align === "right" ? "text-right tabular-nums" : ""} ${
                                     isSelected ? "bg-primary/20 ring-1 ring-inset ring-primary/40" : ""
-                                } ${isRef ? "hover:underline decoration-primary/50 cursor-pointer" : ""}`}
+                                } ${isRef || canDrillDown ? "hover:underline decoration-primary/50 cursor-pointer" : ""}`}
                                 style={{ paddingLeft: col === columns[0] ? `${12 + row.depth * 20}px` : undefined }}
                             >
-                                {href ? <Link className="text-primary hover:underline" href={href}>{reportReferenceLabel(row.item, col.key)}</Link>
-                                    : formatCellValue(row.item[col.key], col, row.item)}
+                                {col.type === "typed_ref" && page ? <Link className="text-primary hover:underline" href={page}>{reportReferenceLabel(row.item, col.key)}</Link>
+                                    : canDrillDown ? (
+                                        // A click selects the cell as any other does, a double
+                                        // click or Enter opens its movements.
+                                        <button type="button" className="cursor-pointer" title="Движения: двойной клик или Enter"
+                                            onClick={e => { if (e.detail === 0) onDrillDown(col, row.item) }}>
+                                            {text}
+                                        </button>
+                                    ) : text}
                             </td>
                         )
                     })}
@@ -873,33 +903,6 @@ function ReportStatusBar({
             ))}
         </div>
     )
-}
-
-// ── Formatting helpers ──────────────────────────────────────────────────
-
-function formatCellValue<T>(value: T, col: ReportColumnDef, row?: object): React.ReactNode {
-    if (value === undefined || value === null) return "—"
-
-    switch (col.type) {
-        case "money": return row ? formatReportMoney(row, col) : "—"
-        case "quantity": {
-            // Quantities arrive as exact decimal text ("1.25").
-            const quantity = typeof value === "number" ? value : Number(value)
-            return Number.isFinite(quantity)
-                ? quantity.toLocaleString("ru-RU", { maximumFractionDigits: 4 })
-                : String(value)
-        }
-        case "boolean":
-            return value ? "✓" : "—"
-        case "date":
-            if (typeof value === "string") {
-                const d = new Date(value)
-                return isNaN(d.getTime()) ? value : d.toLocaleDateString("ru-RU")
-            }
-            return String(value)
-        default:
-            return String(value)
-    }
 }
 
 // ── Toolbar Dropdowns ───────────────────────────────────────────────────

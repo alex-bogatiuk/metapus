@@ -74,6 +74,29 @@ func (h *DatasetReportHandler) HandleExecute(datasetKey string) gin.HandlerFunc 
 	}
 }
 
+// HandleDrillDown serves POST /reports/{key}/drilldown → the movements behind
+// a sum of a register report.
+func (h *DatasetReportHandler) HandleDrillDown(datasetKey string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+
+		var req compiler.DrillDownRequest
+		if err := jsoncodec.DecodeRequestPreserveNumbers(c.Request.Body, &req); err != nil {
+			h.Error(c, apperror.NewInvalidRequest(err))
+			return
+		}
+		if !bindDatasetKey(c, &req.Query, datasetKey) {
+			return
+		}
+		result, err := h.compiler.DrillDown(h.compiler.WithReader(ctx), req)
+		if err != nil {
+			h.Error(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, result)
+	}
+}
+
 // HandleExport returns a gin.HandlerFunc that serves POST /reports/{key}/export.
 func (h *DatasetReportHandler) HandleExport(datasetKey string) gin.HandlerFunc {
 	return func(c *gin.Context) {

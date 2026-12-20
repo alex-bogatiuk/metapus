@@ -207,6 +207,9 @@ export interface UseReportPageReturn {
     /** Callback for FilterSidebar's onFilterValuesChange. */
     onAdvancedFilterValuesChange: (values: FilterValues) => void
 
+    /** The request the shown rows were formed by, with the fields the server grouped them by. */
+    shownQuery: DatasetQueryRequest | null
+
     // ── Stale State ──────────────────────────────────────────────────
     /** True if filters or selected fields changed since last generate. */
     isDirty: boolean
@@ -233,6 +236,7 @@ const tabKeys = {
     viewMode: createTabStateKey<ReportViewMode>("report.viewMode"),
     serverDisplayRows: createTabStateKey<DisplayRow[] | null>("report.serverDisplayRows"),
     generatedQuery: createTabStateKey<DatasetQueryRequest | null>("report.generatedQuery"),
+    serverDisplayQuery: createTabStateKey<DatasetQueryRequest | null>("report.serverDisplayQuery"),
 }
 
 // ── Hook ────────────────────────────────────────────────────────────────
@@ -385,6 +389,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
     useEffect(() => () => execution.current?.abort(), [])
 
     const [serverDisplayRows, setServerDisplayRows] = useTabState(tabKeys.serverDisplayRows, null)
+    const [serverDisplayQuery, setServerDisplayQuery] = useTabState(tabKeys.serverDisplayQuery, null)
 
     const [selectionRange, setSelectionRange] = useState<{ start: { r: number, c: number }, end: { r: number, c: number } } | null>(null)
     const [activeVariantId, setActiveVariantId] = useTabState(tabKeys.activeVariantId, null)
@@ -826,6 +831,12 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                 if (controller.signal.aborted) return
                 validateReportMoney(result.rows.flatMap(row => row.kind === "data" ? [row.item] : []), effectiveColumns)
                 setServerDisplayRows(result.rows)
+                // A field the server grouped or sorted by tells rows apart.
+                const shownBy = [...activeGroupBy, ...(sortColumn ? [sortColumn] : [])].map(key => key.replace(/__/g, "."))
+                setServerDisplayQuery({
+                    ...generatedQuery,
+                    select: generatedQuery.select && [...new Set([...generatedQuery.select, ...shownBy])],
+                })
             } catch {
                 if (!controller.signal.aborted) {
                     setError("Не удалось сгруппировать отчёт. Сформируйте его повторно.")
@@ -835,7 +846,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
         }
         void fetchRows()
         return () => controller.abort()
-    }, [reportKey, generatedQuery, activeGroupBy, sortColumn, sortDirection, items.length, status, effectiveColumns, setServerDisplayRows, setError, setStatus])
+    }, [reportKey, generatedQuery, activeGroupBy, sortColumn, sortDirection, items.length, status, effectiveColumns, setServerDisplayRows, setServerDisplayQuery, setError, setStatus])
 
     // ── Computed: sorted + grouped display rows (adaptive) ───────────
     const displayRows = useMemo(() => {
@@ -932,5 +943,6 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
         advancedFilterValues,
         onAdvancedFilterValuesChange,
         isDirty,
+        shownQuery: items.length > CLIENT_GROUPING_THRESHOLD ? serverDisplayQuery : generatedQuery,
     }
 }

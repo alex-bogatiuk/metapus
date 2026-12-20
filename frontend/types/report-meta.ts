@@ -22,6 +22,8 @@ export interface ReportMeta {
   defaultSort?: ReportSortDef
   /** Auto-discovery tree of selectable fields (from Query Engine). */
   availableFields: FieldTreeNode[]
+  /** The columns whose sums open their movements and the keys that tell a row from the others. */
+  drillDown?: { columns: string[]; dimensions: string[] }
 }
 
 /** Node in the field selection tree for the Report Builder UI. */

@@ -334,6 +334,11 @@ export type ContractReportColumn = {
   "refCategory"?: string
 }
 
+export type ContractReportDrillDown = {
+  "columns": Array<string>
+  "dimensions": Array<string>
+}
+
 export type ContractReportFilter = {
   "key": string
   "type": string
@@ -1968,6 +1973,21 @@ export type ReportDisplayRow = {
   "totals"?: Record<string, JsonValue>
 }
 
+export type ReportDrillDownRequest = {
+  "query"?: DatasetQueryRequest
+  "column"?: string
+  "row"?: Record<string, JsonValue>
+  "offset"?: number
+}
+
+export type ReportDrillDownResponse = {
+  "columns": Array<ContractReportColumn>
+  "items": Array<Record<string, JsonValue>>
+  "totalItems": number
+  "total": string
+  "version": string
+}
+
 export type ReportMetadataResponse = {
   "key": string
   "name": string
@@ -1979,6 +1999,7 @@ export type ReportMetadataResponse = {
   "exportFormats"?: Array<string>
   "defaultSort"?: ContractReportSort
   "availableFields": Array<ContractFieldTreeNode>
+  "drillDown"?: ContractReportDrillDown
 }
 
 export type ResolveRefsRequest = {

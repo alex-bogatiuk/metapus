@@ -137,7 +137,7 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
 	kind := func(t entity.RecordType) string { return fmt.Sprintf("r.record_type = '%s'", t) }
 
 	if view == schema.ViewMovements {
-		columns = append(columns, "r.period", "r.recorder_type", "r.recorder_id")
+		columns = append(columns, "r.line_id", "r.period", "r.recorder_type", "r.recorder_id")
 		if meta.Balances {
 			columns = append(columns, "r.record_type")
 		}
