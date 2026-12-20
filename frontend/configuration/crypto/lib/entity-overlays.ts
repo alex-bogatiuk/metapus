@@ -3,6 +3,7 @@
  * catalogs and documents, their forms and read-only cards.
  */
 import React from "react"
+import { ReferenceName } from "@/components/shared/reference-name"
 import type { JsonObject } from "@/lib/json-value"
 import { entityRegistry } from "@/lib/entity-registry"
 import { registerEntityOverlays, type EntityOverlay } from "@/lib/entity-registry-defaults"
@@ -15,6 +16,7 @@ import { COPY_VALUE_ATTR } from "@/components/shared/data-table"
 import { AMLRiskBadge } from "@/configuration/crypto/components/crypto/aml-risk"
 import { CryptoPaymentDetailPanels, WalletDetailPanels, renderRPCEndpointField } from "@/configuration/crypto/components/detail-panels"
 
+const MerchantDetailPanels = React.lazy(() => import("@/configuration/crypto/components/catalogs/merchant-detail-panels"))
 const CryptoProviderAccountForm = React.lazy(() => import("@/configuration/crypto/components/catalogs/crypto-provider-account-form"))
 const CryptoSweepCard = React.lazy(() => import("@/configuration/crypto/components/documents/crypto-sweep-card"))
 const CustodyReceiptCard = React.lazy(() => import("@/configuration/crypto/components/documents/crypto-custody-receipt-card"))
@@ -44,7 +46,6 @@ function withdrawalAddress(item: JsonObject) {
 
 const overlays: Record<string, EntityOverlay> = {
     BlockchainNetwork: {
-        entityKey: "blockchain_network",
         defaultVisibleKeys: ["code", "name", "chainFamily", "networkIdentifier", "isActive"],
         listColumns: [
             { key: "code", label: "Код", sortable: true, width: 140, render: cellCode },
@@ -57,7 +58,6 @@ const overlays: Record<string, EntityOverlay> = {
         ],
     },
     Token: {
-        entityKey: "token",
         defaultVisibleKeys: ["code", "name", "symbol", "contractAddress", "isActive"],
         listColumns: [
             { key: "code", label: "Код", sortable: true, width: 100, render: cellCode },
@@ -71,40 +71,38 @@ const overlays: Record<string, EntityOverlay> = {
         ],
     },
     Merchant: {
-        entityKey: "merchant",
-        defaultVisibleKeys: ["code", "name", "kybStatusName", "webhookUrl"],
+        detailContent: MerchantDetailPanels,
+        defaultVisibleKeys: ["code", "name", "kybStatus", "webhookUrl"],
         listColumns: [
             { key: "code", label: "Код", sortable: true, width: 120, render: cellCode },
             { key: "name", label: "Наименование", sortable: true, width: 220, render: cellName },
-            { key: "kybStatusName", label: "KYB", sortable: true, width: 120, render: cellStatusBadge("kybStatusName") },
+            { key: "kybStatus", label: "KYB", sortable: true, width: 120, render: cellStatusBadge("kybStatusName") },
             { key: "webhookUrl", label: "Webhook", sortable: false, width: 200, render: cellTruncated("webhookUrl", 200) },
-            { key: "feePercent", label: "Комиссия %", sortable: true, width: 110, render: cellMono("feePercent") },
         ],
     },
     Wallet: {
-        entityKey: "wallet",
         detailContent: WalletDetailPanels,
-        defaultVisibleKeys: ["address", "network", "statusName", "tierName", "custodyMerchant", "riskClass"],
+        defaultVisibleKeys: ["address", "network", "status", "tier", "custodyMerchant", "riskClass"],
         listColumns: [
             { key: "address", label: "Адрес", sortable: false, width: 180, render: cellHashTruncated("address") },
             { key: "network", label: "Сеть", sortable: false, width: 130, render: cellRef("network") },
-            { key: "statusName", label: "Статус", sortable: true, width: 120, render: cellStatusBadge("statusName") },
-            { key: "tierName", label: "Tier", sortable: true, width: 100, render: cellMuted("tierName") },
+            { key: "status", label: "Статус", sortable: true, width: 120, render: cellStatusBadge("statusName") },
+            { key: "tier", label: "Tier", sortable: true, width: 100, render: cellMuted("tierName") },
             { key: "custodyMerchant", label: "Владелец средств", sortable: false, width: 170, render: cellRef("custodyMerchant") },
             { key: "riskClass", label: "AML-риск", sortable: false, width: 180, render: item => React.createElement(AMLRiskBadge, { riskClass: String(item.riskClass ?? "unknown"), enabled: item.riskEnabled === true, empty: item.riskHasFunds === false, expiresAt: typeof item.riskExpiresAt === "string" ? item.riskExpiresAt : undefined }) },
             { key: "merchant", label: "Мерчант назначения", sortable: false, width: 170, render: cellRef("merchant") },
         ],
     },
     CryptoProviderAccount: {
-        entityKey: "crypto_provider_account",
         formComponent: CryptoProviderAccountForm,
-        defaultVisibleKeys: ["code", "name", "provider", "network", "hasCredentials", "isActive"],
+        defaultVisibleKeys: ["code", "name", "provider", "networkId", "hasCredentials", "isActive"],
         listColumns: [
             { key: "code", label: "Код", sortable: true, width: 120, render: cellCode },
             { key: "name", label: "Наименование", sortable: true, width: 220, render: cellName },
             { key: "provider", label: "Провайдер", sortable: true, width: 120, render: (item) =>
                 React.createElement("span", { className: "font-semibold text-foreground uppercase text-xs" }, String(item.provider ?? "")) },
-            { key: "network", label: "Сеть", sortable: false, width: 150, render: cellRef("network") },
+            { key: "networkId", label: "Сеть", sortable: false, width: 150, render: (item) =>
+                typeof item.networkId === "string" ? React.createElement(ReferenceName, { refType: "blockchain_network", refId: item.networkId }) : "—" },
             { key: "externalAccountRef", label: "Внешний ID", sortable: false, width: 140, render: cellMono("externalAccountRef") },
             { key: "hasCredentials", label: "Ключи API", sortable: true, width: 150, render: (item) => {
                 if (item.hasCredentials) {
@@ -120,13 +118,12 @@ const overlays: Record<string, EntityOverlay> = {
         ],
     },
     CryptoInvoice: {
-        entityKey: "crypto_invoice",
-        defaultVisibleKeys: ["number", "date", "statusName", "merchant", "expectedAmount", "receivedAmount"],
+        defaultVisibleKeys: ["number", "date", "status", "merchant", "expectedAmount", "receivedAmount"],
         defaultFilterKeys: ["status"],
         listColumns: [
             { key: "number", label: "Номер", sortable: true, width: 130, render: cellMono("number") },
             { key: "date", label: "Дата", sortable: true, width: 110, render: cellDate("date") },
-            { key: "statusName", label: "Статус", sortable: true, width: 130, render: cellStatusBadge("statusName") },
+            { key: "status", label: "Статус", sortable: true, width: 130, render: cellStatusBadge("statusName") },
             { key: "merchant", label: "Мерчант", sortable: false, width: 150, render: cellRef("merchant") },
             { key: "token", label: "Токен", sortable: false, width: 80, render: cellRef("token") },
             { key: "expectedAmount", label: "Ожидается", sortable: true, width: 130, render: cellAmount("expectedAmount") },
@@ -135,9 +132,8 @@ const overlays: Record<string, EntityOverlay> = {
         ],
     },
     CryptoPayment: {
-        entityKey: "crypto_payment",
         detailContent: CryptoPaymentDetailPanels,
-        defaultVisibleKeys: ["number", "date", "statusName", "riskClass", "amount", "txHash", "confirmations"],
+        defaultVisibleKeys: ["number", "date", "status", "riskClass", "amount", "txHash", "confirmations"],
         defaultFilterKeys: ["status"],
         listColumns: [
             { key: "riskClass", label: "AML-риск", sortable: false, width: 180, render: item => {
@@ -146,7 +142,7 @@ const overlays: Record<string, EntityOverlay> = {
             } },
             { key: "number", label: "Номер", sortable: true, width: 120, render: cellMono("number") },
             { key: "date", label: "Дата", sortable: true, width: 110, render: cellDate("date") },
-            { key: "statusName", label: "Статус", sortable: true, width: 130, render: cellStatusBadge("statusName") },
+            { key: "status", label: "Статус", sortable: true, width: 130, render: cellStatusBadge("statusName") },
             { key: "merchant", label: "Мерчант", sortable: false, width: 140, render: cellRef("merchant") },
             { key: "amount", label: "Сумма", sortable: true, width: 120, render: cellAmount("amount") },
             { key: "txHash", label: "TX Hash", sortable: false, width: 160, render: cellHashTruncated("txHash") },
@@ -155,13 +151,12 @@ const overlays: Record<string, EntityOverlay> = {
         ],
     },
     CryptoWithdrawal: {
-        entityKey: "crypto_withdrawal",
-        defaultVisibleKeys: ["number", "date", "statusName", "merchant", "amount", "destAddress"],
+        defaultVisibleKeys: ["number", "date", "status", "merchant", "amount", "destAddress"],
         defaultFilterKeys: ["status"],
         listColumns: [
             { key: "number", label: "Номер", sortable: true, width: 120, render: cellMono("number") },
             { key: "date", label: "Дата", sortable: true, width: 110, render: cellDate("date") },
-            { key: "statusName", label: "Статус", sortable: true, width: 130, render: cellStatusBadge("statusName") },
+            { key: "status", label: "Статус", sortable: true, width: 130, render: cellStatusBadge("statusName") },
             { key: "merchant", label: "Мерчант", sortable: false, width: 140, render: cellRef("merchant") },
             { key: "amount", label: "Сумма", sortable: true, width: 120, render: cellAmount("amount") },
             { key: "destAddress", label: "Адрес", sortable: false, width: 160, render: cellHashTruncated("destAddress") },
@@ -170,13 +165,12 @@ const overlays: Record<string, EntityOverlay> = {
         ],
     },
     WithdrawalRequest: {
-        entityKey: "withdrawal_request",
-        defaultVisibleKeys: ["number", "status", "merchantName", "amount", "network", "destAddress"],
+        defaultVisibleKeys: ["number", "status", "merchant", "amount", "network", "destAddress"],
         defaultFilterKeys: ["status"],
         listColumns: [
             { key: "number", label: "Номер", sortable: true, width: 120, render: cellMono("number") },
             { key: "status", label: "Статус", sortable: true, width: 140, enumEntity: "WithdrawalRequest" },
-            { key: "merchantName", label: "Мерчант", sortable: false, width: 160, render: cellMuted("merchantName") },
+            { key: "merchant", label: "Мерчант", sortable: false, width: 160, render: cellMuted("merchantName") },
             { key: "symbol", label: "Токен", sortable: false, width: 90, render: cellMuted("symbol") },
             { key: "amount", label: "Сумма", sortable: true, width: 150, align: "right", render: withdrawalAmount },
             { key: "network", label: "Сеть", sortable: false, width: 120, render: cellMuted("network") },
@@ -185,7 +179,6 @@ const overlays: Record<string, EntityOverlay> = {
         ],
     },
     TreasuryWithdrawal: {
-        entityKey: "treasury_withdrawal",
         defaultVisibleKeys: ["number", "date", "status", "token", "sourceWallet", "amount", "destAddress"],
         defaultFilterKeys: ["status"],
         listColumns: [
@@ -198,18 +191,16 @@ const overlays: Record<string, EntityOverlay> = {
             { key: "networkFee", label: "Комиссия", sortable: true, width: 110, render: cellAmount("networkFee") },
             { key: "destAddress", label: "Адрес", sortable: false, width: 170, render: cellHashTruncated("destAddress") },
             { key: "txHash", label: "TX Hash", sortable: false, width: 150, render: cellHashTruncated("txHash") },
-            { key: "posted", label: "Проведён", sortable: true, width: 100, render: cellBoolBadge("posted", "✓") },
         ],
     },
     CryptoSweep: {
         formComponent: CryptoSweepCard,
-        entityKey: "crypto_sweep",
-        defaultVisibleKeys: ["number", "date", "statusName", "totalAmount", "totalFee", "lineCount"],
+        defaultVisibleKeys: ["number", "date", "status", "totalAmount", "totalFee", "lineCount"],
         defaultFilterKeys: ["status"],
         listColumns: [
             { key: "number", label: "Номер", sortable: true, width: 120, render: cellMono("number") },
             { key: "date", label: "Дата", sortable: true, width: 110, render: cellDate("date") },
-            { key: "statusName", label: "Статус", sortable: true, width: 130, render: cellStatusBadge("statusName") },
+            { key: "status", label: "Статус", sortable: true, width: 130, render: cellStatusBadge("statusName") },
             { key: "token", label: "Токен", sortable: false, width: 80, render: cellRef("token") },
             { key: "totalAmount", label: "Сумма", sortable: true, width: 120, render: cellAmount("totalAmount") },
             { key: "totalFee", label: "Комиссия", sortable: true, width: 110, render: cellAmount("totalFee") },
@@ -218,7 +209,6 @@ const overlays: Record<string, EntityOverlay> = {
         ],
     },
     CryptoResourceRental: {
-        entityKey: "crypto_resource_rental",
         defaultVisibleKeys: ["number", "status", "provider", "receiveWalletId", "delegatedAmount", "reservedAmount", "consumedAmount", "netCostAmount", "expiresAt"],
         defaultFilterKeys: ["status", "provider"],
         listColumns: [
@@ -234,7 +224,6 @@ const overlays: Record<string, EntityOverlay> = {
         ],
     },
     CryptoNetworkOperation: {
-        entityKey: "crypto_network_operation",
         defaultVisibleKeys: ["number", "date", "operationType", "status", "targetAddress", "costAmount", "txHash", "posted"],
         defaultFilterKeys: ["operationType", "status", "networkId"],
         listColumns: [
@@ -249,7 +238,6 @@ const overlays: Record<string, EntityOverlay> = {
         ],
     },
     CryptoProviderBalanceOperation: {
-        entityKey: "crypto_provider_balance_operation",
         defaultVisibleKeys: ["number", "date", "status", "operationType", "recordType", "amount", "externalRef"],
         defaultFilterKeys: ["status", "operationType"],
         listColumns: [
@@ -263,7 +251,6 @@ const overlays: Record<string, EntityOverlay> = {
         ],
     },
     CryptoRPCEndpoint: {
-        entityKey: "crypto_rpc_endpoint",
         renderField: renderRPCEndpointField,
     },
 }

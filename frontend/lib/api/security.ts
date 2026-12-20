@@ -1,4 +1,3 @@
-import { z } from "zod"
 import * as wireSchemas from "@/lib/generated/http-contract-schemas"
 import type { JsonObject } from "@/lib/json-value"
 import {
@@ -53,8 +52,6 @@ export const securityApi = {
     rules: {
         fields: (entity: string) =>
             checkedJSON(`/security/rules/fields/${encodeURIComponent(entity)}`, wireSchemas.PolicyRuleFieldsResponseSchema),
-        list: (profileId: string) =>
-            checkedJSON(`/security/profiles/${profileId}/rules`, z.array(policyRuleSchema)),
         create: async (profileId: string, data: import("@/types/security").CreatePolicyRuleRequest) =>
             checkedJSON(`/security/profiles/${profileId}/rules`, policyRuleSchema, {
                 method: "POST",

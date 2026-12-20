@@ -2,7 +2,6 @@ import { registerScopedStore, getSessionGeneration, isCurrentSession } from "@/l
 import { create } from "zustand"
 import type {
   SystemSettings,
-  PerformanceSettings,
 } from "@/types/settings"
 import { defaultSystemSettings } from "@/types/settings"
 import { api } from "@/lib/api"
@@ -23,18 +22,8 @@ interface SettingsState {
   /** Save a specific section to API with optimistic locking. */
   saveSection: (section: SettingsSection) => Promise<void>
 
-  /** Replaces all settings at once (e.g. after fetch). */
-  setSettings: (settings: SystemSettings) => void
-
-  /** Partially updates a section (local state). */
-  updatePerformance: (patch: Partial<PerformanceSettings>) => void
-
   /** Generic section updater for metadata-driven renderer. */
   updateSection: (section: SettingsSection, key: string, value: SettingValue) => void
-
-  setLoading: (v: boolean) => void
-  setSaving: (v: boolean) => void
-  setError: (v: string | null) => void
 }
 
 export type { SettingsSection }
@@ -85,17 +74,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
   },
 
-  setSettings: (settings) => set({ settings }),
-
-  updatePerformance: (patch) =>
-    set((state) => ({
-      settings: {
-        ...state.settings,
-        performance: { ...state.settings.performance, ...patch },
-      },
-    })),
-
-  /** Generic section updater — used by the metadata-driven renderer. */
   updateSection: (section, key, value) =>
     set((state) => ({
       settings: systemSettingsSchema.parse({
@@ -106,10 +84,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         },
       }),
     })),
-
-  setLoading: (v) => set({ isLoading: v }),
-  setSaving: (v) => set({ isSaving: v }),
-  setError: (v) => set({ error: v }),
 }))
 
 registerScopedStore(useSettingsStore)

@@ -14,7 +14,6 @@ export type MinorUnits = z.infer<typeof minorUnitsSchema>
 /** Separate contract for non-negative raw asset amounts (NUMERIC, not BIGINT). */
 export const rawUnitsSchema = z.string().regex(/^(?:0|[1-9]\d*)$/).brand<"RawUnits">()
 export type RawUnits = z.infer<typeof rawUnitsSchema>
-export const ZERO_MINOR_UNITS = minorUnitsSchema.parse("0")
 
 export function minorUnits(value: string | bigint): MinorUnits {
   const result = minorUnitsSchema.safeParse(typeof value === "bigint" ? value.toString() : value)
@@ -24,12 +23,6 @@ export function minorUnits(value: string | bigint): MinorUnits {
 
 export function checkCurrencyScale(scale: number): void {
   if (!Number.isInteger(scale) || scale < 0 || scale > 18) throw new Error("Недопустимая точность валюты")
-}
-
-export function requireCurrencyScale(scale: number | null | undefined): number {
-  if (scale == null) throw new Error("Точность валюты недоступна. Расчёт и сохранение сумм невозможны")
-  checkCurrencyScale(scale)
-  return scale
 }
 
 /** Exact conversion for user input. Extra fractional digits are rejected, never rounded. */
@@ -70,35 +63,3 @@ export function formatRawMinor(value: string, scale: number, style: string = "sp
 
 // Independent precision/rounding, unaffected by other widgets' Decimal settings.
 export const MoneyDecimal = Decimal.clone({ precision: 80, rounding: Decimal.ROUND_HALF_UP })
-
-export interface LineMoneyInput {
-  quantity: string
-  unitPrice: string
-  discountPercent: string
-  vatPercent: string
-}
-
-/** Mirrors backend net/VAT rounding; never changes document posting rules. */
-export function calculateLineMoney(input: LineMoneyInput, includesVat: boolean, scale: number): { amount: MinorUnits; vatAmount: MinorUnits } {
-  const quantity = new MoneyDecimal(majorToMinor(input.quantity || "0", 4)).div(10000)
-  const price = new MoneyDecimal(majorToMinor(input.unitPrice || "0", scale))
-  const percent = (text: string) => {
-    if (!/^\d+(?:\.\d+)?$/.test(text) || text.length > 32) throw new Error("Некорректный процент")
-    const value = new MoneyDecimal(text)
-    if (value.lt(0) || value.gt(100)) throw new Error("Процент должен быть от 0 до 100")
-    return value
-  }
-  const discount = percent(input.discountPercent || "0")
-  const vat = percent(input.vatPercent || "0")
-  if (!vat.isInteger()) throw new Error("Ставка НДС должна быть целой")
-  // shopspring/decimal.Div uses 16 decimal places in the existing backend.
-  const divide = (value: Decimal, divisor: Decimal.Value) => value.div(divisor).toDecimalPlaces(16, Decimal.ROUND_HALF_UP)
-  const base = quantity.mul(price)
-  const net = base.minus(divide(base.mul(discount), 100))
-  const vatAmount = minorUnits(divide(net.mul(vat), includesVat ? vat.plus(100) : 100).toFixed(0, Decimal.ROUND_HALF_UP))
-  const netAmount = minorUnits(net.toFixed(0, Decimal.ROUND_HALF_UP))
-  return {
-    amount: includesVat ? netAmount : minorUnits(BigInt(netAmount) + BigInt(vatAmount)),
-    vatAmount,
-  }
-}

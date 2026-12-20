@@ -6,10 +6,10 @@ import { toast } from "sonner"
 
 import { ApiError } from "@/lib/api"
 import type {
-  MerchantWalletAllocationLimits,
-  MerchantWalletAllocationLimitsUpdate,
-  WalletPoolPolicy,
-} from "@/configuration/crypto/types/wallet-pool"
+  MerchantWalletAllocationLimitsResponse as MerchantWalletAllocationLimits,
+  UpdateMerchantWalletAllocationLimitsRequest,
+  WalletPoolPolicyResponse as WalletPoolPolicy,
+} from "@/configuration/crypto/types/generated/http-contracts"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
@@ -19,8 +19,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { cryptoApi } from "@/configuration/crypto/lib/api"
 interface MerchantWalletAllocationLimitsProps {
   merchantId: string
-  isNew: boolean
 }
+
+type MerchantWalletAllocationLimitsUpdate = Required<UpdateMerchantWalletAllocationLimitsRequest>
 
 interface AllocationRow {
   policy: WalletPoolPolicy
@@ -29,15 +30,13 @@ interface AllocationRow {
 
 export function MerchantWalletAllocationLimitsEditor({
   merchantId,
-  isNew,
 }: MerchantWalletAllocationLimitsProps) {
   const [rows, setRows] = useState<AllocationRow[]>([])
-  const [loading, setLoading] = useState(!isNew)
+  const [loading, setLoading] = useState(true)
   const [denied, setDenied] = useState(false)
   const [error, setError] = useState("")
 
   const load = useCallback(async () => {
-    if (isNew) return
     setLoading(true)
     setError("")
     try {
@@ -66,19 +65,12 @@ export function MerchantWalletAllocationLimitsEditor({
     } finally {
       setLoading(false)
     }
-  }, [isNew, merchantId])
+  }, [merchantId])
 
   useEffect(() => {
     void load()
   }, [load])
 
-  if (isNew) {
-    return (
-      <p className="py-8 text-center text-sm text-muted-foreground">
-        Сохраните мерчанта, чтобы настроить индивидуальные лимиты.
-      </p>
-    )
-  }
   if (denied) {
     return (
       <p className="py-6 text-center text-sm text-muted-foreground">

@@ -23,7 +23,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -57,6 +57,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { walletPoolRetryDelaySeconds } from "@/configuration/crypto/lib/portal-invoice-state"
 import { ApiError } from "@/lib/api"
 import { getNetworkColor, truncateAddress } from "@/configuration/crypto/lib/blockchain"
 import { copyToClipboard, formatDateTime } from "@/lib/format"
@@ -67,7 +68,7 @@ import type {
   PortalCreateDepositAddressResponse,
   PortalDepositAddressItem,
   PortalDepositAddressQuotaItem,
-} from "@/configuration/crypto/types/portal-api"
+} from "@/configuration/crypto/types/generated/http-contracts"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
 import { isImeComposing } from "@/lib/keyboard-utils"
@@ -232,17 +233,11 @@ export default function PortalDepositAddressesPage() {
     } catch (err) {
       if (err instanceof ApiError) {
         const code = err.parsedBody?.code
-        const details = err.parsedBody?.details
-        const retrySeconds =
-          typeof details?.walletPoolRetryDelaySeconds === "number"
-            ? details.walletPoolRetryDelaySeconds
-            : undefined
-
-        if (code === "WALLET_POOL_EXHAUSTED") {
-          const delay = retrySeconds && retrySeconds > 0 ? retrySeconds : 10
-          setRetryCountdown(delay)
+        const retrySeconds = walletPoolRetryDelaySeconds(err)
+        if (retrySeconds !== null) {
+          setRetryCountdown(retrySeconds)
           setCreateError({
-            code,
+            code: "WALLET_POOL_EXHAUSTED",
             message: "Пул свободных адресов пополняется. Повторите попытку через несколько секунд.",
           })
         } else if (code === "MERCHANT_PERSISTENT_ADDRESS_LIMIT_EXCEEDED") {

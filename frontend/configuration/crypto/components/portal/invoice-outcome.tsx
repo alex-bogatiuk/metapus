@@ -49,10 +49,7 @@ import {
   webhookOutcome,
 } from "@/configuration/crypto/lib/portal-invoice-outcome";
 import { cn } from "@/lib/utils";
-import type {
-  PortalInvoiceDetailResponse,
-  PortalInvoicePayment,
-} from "@/configuration/crypto/types/portal-api";
+import type { PortalInvoiceDetailResponse, PortalInvoicePayment } from "@/configuration/crypto/types/generated/http-contracts";
 
 type Invoice = PortalInvoiceDetailResponse;
 type Outcome = ReturnType<typeof invoiceOutcome>;

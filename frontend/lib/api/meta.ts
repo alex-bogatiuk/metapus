@@ -1,6 +1,5 @@
 import { z } from "zod"
-import * as wireSchemas from "@/lib/generated/http-contract-schemas"
-import { type JsonObject, type JsonValue } from "@/lib/json-value"
+import type { JsonValue } from "@/lib/json-value"
 import { assertCurrentSession, getSessionGeneration, onScopeReset } from "@/lib/auth-scope"
 import { entitySummarySchema, entityMetadataSchema, filterFieldMetadataSchema, type EntityMetadata } from "@/lib/schemas/metadata"
 import { preferencesSchema } from "@/lib/schemas/preferences"
@@ -10,29 +9,6 @@ import { systemSettingsSchema, type SettingsSection } from "@/lib/schemas/settin
 import type { ListView } from "@/types/list-view"
 import type { FilterFieldMeta } from "@/types/filter"
 import { apiFetch, checkedJSON } from "./core"
-
-// ── Admin tenant monitoring types ──────────────────────────────────────
-
-export interface TenantSummary {
-    id: string
-    slug: string
-    displayName: string
-    dbName: string
-    status: string
-    plan: string
-    schemaVersion: number
-    createdAt: string
-    updatedAt: string
-    schemaUpToDate: boolean
-}
-
-export interface TenantListResponse {
-    items: TenantSummary[]
-    total: number
-    activeCount: number
-    outdatedCount: number
-    expectedSchema: number
-}
 
 export type MetadataEntityResponse = EntityMetadata
 

@@ -7,7 +7,7 @@ import { useIntegrationProviders } from "@/hooks/useIntegrationProviders"
 import { toast } from "sonner"
 import { useCatalogForm } from "@/hooks/useCatalogForm"
 import { usePermissions } from "@/hooks/use-permissions"
-import { createFormDraftKey } from "@/stores/useFormDraftStore"
+import { createTabStateKey } from "@/stores/useTabStateStore"
 import { integrationAccounts, integrationPools, integrationRuntime } from "@/lib/api/integrations"
 import { integrationPoolFieldRules } from "@/lib/integrations/pool-form-rules"
 import type { EntityFormProps } from "@/lib/entity-registry"
@@ -25,7 +25,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { IntegrationProviderFields } from "./provider-fields"
 
 interface State { code: string; name: string; kind: string; provider: string; isActive: boolean; accountIds: string[]; version: number }
-const draftKey = createFormDraftKey<State>("integration-pool")
+const draftKey = createTabStateKey<State>("integration-pool")
 const initialState: State = { code: "", name: "", kind: "", provider: "", isActive: true, accountIds: [], version: 1 }
 export default function IntegrationPoolForm({ id, entityName }: EntityFormProps) {
   const { has } = usePermissions()

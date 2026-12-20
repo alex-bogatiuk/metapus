@@ -55,7 +55,7 @@ import { formatLocalYYYYMMDD } from "@/lib/filter-utils"
 
 import { usePortalStore } from "@/configuration/crypto/stores/usePortalStore"
 import { cn } from "@/lib/utils"
-import type { PortalInvoiceItem, PortalInvoiceDetailResponse, PortalCurrencyItem } from "@/configuration/crypto/types/portal-api"
+import type { PortalInvoiceItem, PortalInvoiceDetailResponse, PortalCurrencyItem } from "@/configuration/crypto/types/generated/http-contracts"
 import { buildTransactionExplorerUrl, getNetworkColor } from "@/configuration/crypto/lib/blockchain"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"

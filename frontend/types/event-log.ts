@@ -1,25 +1,6 @@
-import type { JsonObject } from "@/lib/json-value"
+import type * as Wire from "@/types/generated/http-contracts"
 /** Single event log entry from API */
-export interface EventLogEntry {
-  id: string
-  category: EventCategory
-  severity: EventSeverity
-  eventType: string
-  source: string
-  sessionId?: string
-  userId?: string
-  userEmail?: string
-  clientIp?: string
-  entityType?: string
-  entityId?: string
-  entityNumber?: string
-  message: string
-  details?: JsonObject
-  traceId?: string
-  requestId?: string
-  durationMs?: number
-  createdAt: string
-}
+export type EventLogEntry = Wire.EventLogResponse & { category: EventCategory; severity: EventSeverity }
 
 export type EventCategory =
   | "session"
@@ -32,30 +13,7 @@ export type EventCategory =
 export type EventSeverity = "info" | "warning" | "error" | "critical"
 
 /** Aggregated statistics */
-export interface EventLogStats {
-  total: number
-  info: number
-  warning: number
-  error: number
-  critical: number
-}
-
-/** Filter parameters for the list API */
-export interface EventLogFilter {
-  category?: string
-  severity?: string
-  eventType?: string
-  userId?: string
-  entityType?: string
-  entityId?: string
-  entityNumber?: string
-  source?: string
-  search?: string
-  traceId?: string
-  dateFrom?: string
-  dateTo?: string
-  orderBy?: string
-}
+export type EventLogStats = Wire.EventLogStatsResponse
 
 /** Category metadata for UI filters */
 export const EVENT_CATEGORIES: { value: EventCategory; label: string }[] = [

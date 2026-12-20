@@ -41,7 +41,7 @@ async function setup(page: Page) {
     if (path === "/portal/v1/dashboard/currencies") {
       return json(route, { items: assets.map((asset) => ({ ...asset, count: 1, totalMinor: "100000000", invoiceSharePct: "50", decimalPlaces: 6 })) })
     }
-    if (path === "/portal/v1/dashboard/balance") {
+    if (path === "/portal/v1/balances") {
       return json(route, unvaluedPortalBalance([...assets]))
     }
     if (path === "/portal/v1/balances/risk") {

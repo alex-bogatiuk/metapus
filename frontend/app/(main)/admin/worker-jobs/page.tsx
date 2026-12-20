@@ -67,7 +67,7 @@ function StatusBadge({ status }: { status: string }) {
   )
 }
 
-function formatDuration(ms?: number) {
+function formatDuration(ms: number | null) {
   if (ms == null) return "—"
   if (ms < 1000) return `${ms}мс`
   return `${(ms / 1000).toFixed(1)}с`

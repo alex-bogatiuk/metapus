@@ -1,6 +1,6 @@
 import { formatDecimal } from "@/lib/exchange-rates"
 import { MoneyDecimal, rawMinorToMajor } from "@/lib/money"
-import type { PortalChartPoint, PortalTokenBalance } from "../types/portal-api"
+import type { PortalChartPoint, PortalTokenBalance } from "../types/generated/http-contracts"
 
 export type ReceiptPeriod = "7d" | "30d" | "90d"
 export type ReceiptAsset = Pick<PortalChartPoint, "tokenId" | "symbol" | "network" | "decimalPlaces">

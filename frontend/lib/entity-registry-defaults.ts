@@ -1,4 +1,3 @@
-import type { JsonObject } from "@/lib/json-value"
 /**
  * Entity Registry — Auto-discovery from backend metadata.
  *
@@ -17,7 +16,7 @@ import type { JsonObject } from "@/lib/json-value"
 import React from "react"
 import { onScopeReset } from "@/lib/auth-scope"
 import { entityRegistry } from "./entity-registry"
-import type { AutoListColumn, EntityUIRegistration } from "./entity-registry"
+import type { EntityUIRegistration } from "./entity-registry"
 import { cellBoolBadge, cellCode, cellDate, cellMono, cellMuted, cellName, cellTruncated } from "./entity-cells"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 
@@ -26,7 +25,7 @@ import { useMetadataStore } from "@/stores/useMetadataStore"
 // Enum columns use `enumEntity` for dynamic label resolution in AutoList.
 
 type ColumnOverlayConfig = Pick<EntityUIRegistration,
-    "listColumns" | "defaultVisibleKeys" | "defaultFilterKeys" | "entityKey" | "formComponent" | "listComponent" | "detailContent" | "renderField">
+    "listColumns" | "defaultVisibleKeys" | "defaultFilterKeys" | "formComponent" | "listComponent" | "detailContent" | "renderField">
 
 /** EntityOverlay is a configuration's presentation for one metadata entity. */
 export type EntityOverlay = ColumnOverlayConfig
@@ -45,17 +44,14 @@ export function registerEntityOverlays(overlays: Record<string, EntityOverlay>):
 
 const columnOverlayConfigs: Record<string, ColumnOverlayConfig> = {
     IntegrationAccount: {
-        entityKey: "integration_account",
         defaultVisibleKeys: ["code", "name", "integrationKind", "provider", "isActive"],
         defaultFilterKeys: ["integrationKind", "provider", "isActive"],
     },
     IntegrationPool: {
-        entityKey: "integration_pool",
         defaultVisibleKeys: ["code", "name", "integrationKind", "provider", "isActive"],
         defaultFilterKeys: ["integrationKind", "provider", "isActive"],
     },
     Counterparty: {
-        entityKey: "counterparty",
         defaultVisibleKeys: ["code", "name", "type", "legalForm", "inn", "phone"],
         listColumns: [
             { key: "code", label: "Код", sortable: true, width: 100, render: cellCode },
@@ -70,7 +66,6 @@ const columnOverlayConfigs: Record<string, ColumnOverlayConfig> = {
         ],
     },
     Currency: {
-        entityKey: "currency",
         defaultVisibleKeys: ["code", "name", "isoCode", "symbol", "isBase"],
         listColumns: [
             { key: "code", label: "Код", sortable: true, render: cellCode },
@@ -85,7 +80,6 @@ const columnOverlayConfigs: Record<string, ColumnOverlayConfig> = {
         ],
     },
     Organization: {
-        entityKey: "organization",
         defaultVisibleKeys: ["code", "name", "fullName", "inn", "isDefault"],
         listColumns: [
             { key: "code", label: "Код", sortable: true, render: cellCode },
@@ -97,7 +91,6 @@ const columnOverlayConfigs: Record<string, ColumnOverlayConfig> = {
         ],
     },
     Contract: {
-        entityKey: "contract",
         defaultVisibleKeys: ["code", "name", "type", "validFrom", "validTo"],
         listColumns: [
             { key: "code", label: "Код", sortable: true, render: cellCode },

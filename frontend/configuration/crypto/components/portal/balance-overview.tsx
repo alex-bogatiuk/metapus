@@ -11,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { QuoteFacts } from "@/components/exchange-rates/quote-facts"
 import { OverviewEmpty } from "./overview-states"
 import { formatDecimal, rateReasonLabels, rateTime } from "@/lib/exchange-rates"
-import type { PortalBalanceResponse, PortalTokenBalance, ValuationBucket } from "@/configuration/crypto/types/portal-api"
+import type { PortalBalanceResponse, PortalTokenBalance, CryptoValuationBucket as ValuationBucket } from "@/configuration/crypto/types/generated/http-contracts"
 
 export type BalanceCalculation = { data: PortalBalanceResponse; tokens: PortalTokenBalance[] }
 

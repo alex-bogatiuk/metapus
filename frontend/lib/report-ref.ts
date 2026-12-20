@@ -13,14 +13,10 @@ interface RefTarget {
   refPresentation?: string
 }
 
-/** The field of the target that presents a reference: "name" or "number". */
-export function refPresentationField(node?: RefTarget): string {
-  return node?.refPresentation || "name"
-}
-
-/** The selection path that shows the reference fieldKey. */
-export function refPresentationPath(fieldKey: string, node?: RefTarget): string {
-  return `${fieldKey}.${refPresentationField(node)}`
+/** The server selects the presentation field at every level of the tree. */
+export function refPresentationPath(fieldKey: string, node: RefTarget): string {
+  if (!node.refPresentation) throw new Error(`Не задано поле представления ссылки ${fieldKey}`)
+  return `${fieldKey}.${node.refPresentation}`
 }
 
 /** The page of the referenced object, or undefined for an empty reference. */

@@ -1,10 +1,7 @@
-import type {
-  PortalInvoiceDetailResponse,
-  PortalInvoicePayment,
-} from "@/configuration/crypto/types/portal-api";
+import type { PortalInvoiceDetailResponse, PortalInvoicePayment } from "@/configuration/crypto/types/generated/http-contracts";
 import { formatMinorUnits } from "@/lib/format";
 
-export const INVOICE_LABELS: Record<string, string> = {
+const INVOICE_LABELS: Record<string, string> = {
   created: "Ожидает оплаты",
   partially_paid: "Частичная оплата",
   paid: "Ожидает подтверждения сети",

@@ -15,7 +15,7 @@ export const SCOPED_STORAGE_PREFIX = "metapus-scoped-"
 function clearPersistedData() {
   if (typeof localStorage === "undefined") return
   for (const key of Object.keys(localStorage)) {
-    if (scopedKeys.has(key) || key.startsWith(SCOPED_STORAGE_PREFIX) || key.startsWith("metapus-last-used-")) localStorage.removeItem(key)
+    if (scopedKeys.has(key) || key.startsWith(SCOPED_STORAGE_PREFIX) || key.startsWith("metapus-ref-recent:") || key.startsWith("metapus-last-used-")) localStorage.removeItem(key)
   }
 }
 
@@ -34,6 +34,7 @@ export function scopeKey(scope: AuthCacheScope | null): string | null {
   return scope ? JSON.stringify([scope.tenantId, scope.principalId, scope.sessionId, scope.userVersion, scope.policyVersion]) : null
 }
 
+export function currentScopeKey() { return activeKey }
 export function getSessionGeneration(): number { return generation }
 export function isCurrentSession(value: number): boolean { return value === generation }
 export function assertCurrentSession(value: number): void {

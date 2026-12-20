@@ -10,7 +10,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { OverviewEmpty, OverviewError, OverviewLoading } from "./overview-states"
 
 import { formatPortalAmount, receiptAssets, receiptAxisLabel, receiptSeries, type ReceiptAsset, type ReceiptPeriod } from "@/configuration/crypto/lib/portal-overview"
-import type { PortalTokenBalance } from "@/configuration/crypto/types/portal-api"
+import type { PortalTokenBalance } from "@/configuration/crypto/types/generated/http-contracts"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
 const chartConfig = { height: { label: "Поступления", color: "hsl(var(--primary))" } }

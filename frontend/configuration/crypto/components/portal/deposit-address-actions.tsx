@@ -13,7 +13,11 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { ApiError } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
 import { usePortalStore } from "@/configuration/crypto/stores/usePortalStore"
-import type { PortalDepositAddressItem, PortalRotateDepositAddressRequest, PortalRotateDepositAddressResponse } from "@/configuration/crypto/types/portal-api"
+import type {
+  PortalDepositAddressItem,
+  PortalRotateDepositAddressRequest,
+  PortalRotateDepositAddressResponse,
+} from "@/configuration/crypto/types/generated/http-contracts"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
 const blockedReasons: Record<string, string> = {

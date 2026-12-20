@@ -325,13 +325,8 @@ func (h *PortalHandler) GetFunnel(c *gin.Context) {
 	c.JSON(http.StatusOK, funnel)
 }
 
-// GetBalance handles GET /portal/v1/dashboard/balance?merchant_id=...&source=coingecko
-// Returns merchant balance in reporting currency with per-token breakdown.
+// GetBalance returns the valued token balances for GET /portal/v1/balances.
 func (h *PortalHandler) GetBalance(c *gin.Context) {
-	h.serveValuedBalance(c)
-}
-
-func (h *PortalHandler) serveValuedBalance(c *gin.Context) {
 	if _, supplied := c.Request.URL.Query()["source"]; supplied {
 		_ = c.Error(apperror.NewInvalidRequest(fmt.Errorf("source is controlled by server settings")))
 		c.Abort()

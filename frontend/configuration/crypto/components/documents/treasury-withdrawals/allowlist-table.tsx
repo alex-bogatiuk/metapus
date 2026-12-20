@@ -1,6 +1,6 @@
 "use client"
 
-import type { TreasuryAddress } from "@/configuration/crypto/types/treasury"
+import type { TreasuryAddressResponse as TreasuryAddress } from "@/configuration/crypto/types/generated/http-contracts"
 import { Badge } from "@/components/ui/badge"
 import {
   Table,

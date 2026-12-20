@@ -1,6 +1,9 @@
 package dto
 
 import (
+	"time"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/notifications"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/tabular"
 )
@@ -44,9 +47,24 @@ type EventLogTraceResponse struct {
 	Items []EventLogResponse `json:"items"`
 }
 
+type NotificationResponse struct {
+	ID           id.ID                  `json:"id"`
+	UserID       id.ID                  `json:"userId"`
+	Title        string                 `json:"title"`
+	Message      string                 `json:"message"`
+	Severity     notifications.Severity `json:"severity"`
+	Link         *string                `json:"link,omitempty"`
+	IsRead       bool                   `json:"isRead"`
+	Attributes   map[string]any         `json:"attributes,omitempty"`
+	Version      int                    `json:"version"`
+	DeletionMark bool                   `json:"deletionMark"`
+	CreatedAt    time.Time              `json:"createdAt"`
+	UpdatedAt    time.Time              `json:"updatedAt"`
+}
+
 type NotificationListResponse struct {
-	Items       []*notifications.Notification `json:"items"`
-	UnreadCount int                           `json:"unreadCount"`
+	Items       []NotificationResponse `json:"items"`
+	UnreadCount int                    `json:"unreadCount"`
 }
 
 type GroupedReportResponse struct {

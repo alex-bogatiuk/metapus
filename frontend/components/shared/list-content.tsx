@@ -26,7 +26,7 @@ export function ListContent({
   children,
 }: ListContentProps) {
   if (initialLoading) {
-    return <DataTableSkeleton showToolbar={false} />
+    return <DataTableSkeleton />
   }
 
   if (error && isEmpty) {

@@ -9,7 +9,7 @@ import { useCloseTab } from "@/hooks/useCloseTab"
 import { useTabDirty } from "@/hooks/useTabDirty"
 import { useShortcut } from "@/hooks/useShortcut"
 import { usePermissions } from "@/hooks/use-permissions"
-import { createFormDraftKey, useFormDraftStore } from "@/stores/useFormDraftStore"
+import { createTabStateKey, useTabStateStore } from "@/stores/useTabStateStore"
 import { integrationAccounts } from "@/lib/api/integrations"
 import { cn } from "@/lib/utils"
 import { credentialProfile, emptyCredentialKeys, expiryInputValue, expiryRequestValue, integrationCredentialFieldRules, nextQuotaPeriod, normalizeCredentialKey, prepareCredentialKeys, quotaTimezones, validQuotaTimezone, type CredentialKey } from "@/lib/integrations/account-settings"
@@ -39,7 +39,7 @@ interface State {
   credentialsExpiresAt: string; credentialsExpiryInput: string; resetDay: string; resetTimezone: string; version: number; hasCredentials: boolean
 }
 interface SecretDraft { provider: string; keys: CredentialKey[] }
-const draftKey = createFormDraftKey<State>("integration-account")
+const draftKey = createTabStateKey<State>("integration-account")
 const initialState: State = { code: "", name: "", kind: "", provider: "", externalAccountRef: "", isActive: true, credentialsExpiresAt: "", credentialsExpiryInput: "", resetDay: "1", resetTimezone: "UTC", version: 1, hasCredentials: false }
 const fromResponse = (r: Wire.IntegrationAccountResponse): State => ({ code: r.code, name: r.name, kind: "", provider: r.provider, externalAccountRef: r.externalAccountRef, isActive: r.isActive, credentialsExpiresAt: r.credentialsExpiresAt ?? "", credentialsExpiryInput: expiryInputValue(r.credentialsExpiresAt), resetDay: String(r.resetDay), resetTimezone: r.resetTimezone, version: r.version, hasCredentials: r.hasCredentials })
 const listPath = "/catalogs/integration-accounts"
@@ -67,7 +67,7 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
   const { closeOne, showInList } = useCloseTab()
   const pathname = usePathname()
   const router = useRouter()
-  const clearDraft = useFormDraftStore(s => s.clearDraft)
+  const clearDraft = useTabStateStore(s => s.clearKey)
   const canWrite = has(`catalog:integration_account:${id && id !== "new" ? "update" : "create"}`)
   const resetSecrets = () => { setSecretDraft({ provider: "", keys: [] }); setKeyAction("keep"); setNormalized({}) }
   const credentials = (provider: string): Wire.IntegrationsCredentialsInput | undefined => keyAction === "delete" ? { keys: [] } : keyAction === "replace" ? { keys: prepareKeys(provider, secretDraft.provider === provider ? secretDraft.keys : emptyKeys(provider)).keys } : undefined
@@ -175,7 +175,7 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
     setResetting(false)
   }
   const leaveWithoutSaving = () => {
-    resetSecrets(); markClean(); clearDraft(pathname); setConfirmation(null)
+    resetSecrets(); markClean(); clearDraft(pathname, draftKey); setConfirmation(null)
     if (!closeOne(pathname)) router.push(listPath)
   }
   const save = (andClose = false) => { if (canWrite && !busy && (!form.isEditMode || isDirty)) void form.handleSave(andClose) }

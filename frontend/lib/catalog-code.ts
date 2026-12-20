@@ -1,5 +1,4 @@
 import type { MetadataCodeAssignment } from "@/types/generated/http-contracts"
-import { useMetadataStore } from "@/stores/useMetadataStore"
 
 /**
  * What an empty code field of a catalog says, from the code rule the
@@ -15,9 +14,4 @@ export function codePlaceholder(code: MetadataCodeAssignment | undefined): strin
     default:
       return undefined
   }
-}
-
-/** The code rule of a catalog by its metadata key, e.g. "organization". */
-export function useCatalogCode(entityKey: string): MetadataCodeAssignment | undefined {
-  return useMetadataStore((s) => s.byKey[entityKey]?.code)
 }

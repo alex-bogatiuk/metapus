@@ -1,33 +1,14 @@
+import type * as Wire from "@/types/generated/http-contracts"
 /** Single worker job execution run from API */
-export interface WorkerJob {
-  id: string
-  jobName: string
-  jobCategory: string
-  status: WorkerJobStatus
-  startedAt: string
-  finishedAt?: string
-  durationMs?: number
-  itemsProcessed?: number
-  errorMessage?: string
-}
+export type WorkerJob = Wire.WorkerJobResponse & { status: WorkerJobStatus }
 
 export type WorkerJobStatus = "success" | "error" | "skipped"
 
 /** Aggregated KPI stats for the last 24 hours */
-export interface WorkerJobStats {
-  total: number
-  success: number
-  error: number
-  avgDuration: number // milliseconds
-}
+export type WorkerJobStats = Wire.WorkerJobStatsResponse
 
 /** Paginated list response */
-export interface WorkerJobListResponse {
-  items: WorkerJob[]
-  nextCursor?: string
-  hasMore: boolean
-  totalCount: number
-}
+export type WorkerJobListResponse = Omit<Wire.WorkerJobListResponse, "items"> & { items: WorkerJob[] }
 
 /** Filter options for the list UI */
 export interface WorkerJobFilter {

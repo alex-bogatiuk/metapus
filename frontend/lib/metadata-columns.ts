@@ -134,33 +134,6 @@ export function listKeyForField(field: MetadataField): string {
     return field.name
 }
 
-/**
- * Map overlay/saved keys like `statusName` onto the canonical metadata key
- * (`status`) when that key exists in the available set.
- */
-export function canonicalizeColumnKey(key: string, availableKeys: Iterable<string>): string {
-    const available = availableKeys instanceof Set ? availableKeys : new Set(availableKeys)
-    if (available.has(key)) return key
-    if (key.endsWith("Name")) {
-        const base = key.slice(0, -4)
-        if (base && available.has(base)) return base
-    }
-    return key
-}
-
-export function canonicalizeColumnKeys(keys: string[], availableKeys: Iterable<string>): string[] {
-    const available = availableKeys instanceof Set ? availableKeys : new Set(availableKeys)
-    const seen = new Set<string>()
-    const result: string[] = []
-    for (const key of keys) {
-        const canonical = canonicalizeColumnKey(key, available)
-        if (seen.has(canonical)) continue
-        seen.add(canonical)
-        result.push(canonical)
-    }
-    return result
-}
-
 export function defaultVisibleKeysFor(
     entityType: "catalog" | "document",
     columns: { key: string }[],
@@ -180,7 +153,7 @@ export function resolveDefaultVisibleKeys(
     if (overlayKeys && overlayKeys.length > 0) {
         const available = columns.map((c) => c.key)
         const availableSet = new Set(available)
-        return canonicalizeColumnKeys(overlayKeys, availableSet).filter((key) => availableSet.has(key))
+        return [...new Set(overlayKeys)].filter((key) => availableSet.has(key))
     }
     return defaultVisibleKeysFor(entityType, columns)
 }
@@ -262,21 +235,19 @@ export function mergeListColumns(options: MergeListColumnsOptions): AutoListColu
 
     const disabled = new Set(options.disabledFields)
     for (const path of options.disabledFields ?? []) {
-        if (path.endsWith("Id")) disabled.add(path.slice(0, -2))
+        // An overlay can expose a disabled reference through its display value.
+        const base = path.endsWith("Id") ? path.slice(0, -2) : path
+        disabled.add(base)
+        disabled.add(base + "Name")
+        disabled.add(base + "Display")
         disabled.add(path + "Display")
     }
     for (const overlayCol of overlay ?? []) {
-        const canonical = canonicalizeColumnKey(overlayCol.key, metaByKey.keys())
-        const metaCol = metaByKey.get(canonical)
-        if (metaCol) {
-            if (used.has(canonical)) continue
-            result.push(applyOverlay(metaCol, overlayCol))
-            used.add(canonical)
-            continue
-        }
-        if (used.has(overlayCol.key) || disabled.has(canonicalizeColumnKey(overlayCol.key, disabled))) continue
-        result.push(overlayCol)
-        used.add(overlayCol.key)
+        const key = overlayCol.key
+        if (used.has(key) || disabled.has(key)) continue
+        const metaCol = metaByKey.get(key)
+        result.push(metaCol ? applyOverlay(metaCol, overlayCol) : overlayCol)
+        used.add(key)
     }
 
     for (const col of metaColumns) {

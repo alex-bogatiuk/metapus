@@ -13,9 +13,6 @@ export type EntityType = z.infer<typeof entityTypeSchema>
 export type EntityPresentation = Wire.MetadataPresentation
 export type DocumentCapabilities = Wire.MetadataDocumentCapabilities
 export type EntityActionDef = z.infer<typeof entityActionSchema>
-export type EntityActionScope = EntityActionDef["scope"]
-export type EntityActionUI = Wire.MetadataEntityActionUI
-export type EntityActionConfirmation = Wire.MetadataEntityActionConfirmation
 export type EntityMeta = z.infer<typeof entitySummarySchema>
 
 export interface ActionAvailability {
@@ -33,4 +30,3 @@ export interface ReasonedDecisionResult {
   decisionMode?: "independent" | "admin_self"
   decisionPolicyVersion?: number
 }
-

@@ -1,7 +1,10 @@
 import { test, expect, type Page, type Route } from "@playwright/test"
 import { commonAPIResponse, ids, installPortalSession, json, portalOwner } from "./helpers"
-import type { PortalBalanceResponse, PortalChartPoint } from "../configuration/crypto/types/portal-api"
-import type { PortalRiskBalanceResponse } from "../configuration/crypto/types/generated/http-contracts"
+import type {
+  PortalBalanceResponse,
+  PortalChartPoint,
+  PortalRiskBalanceResponse,
+} from "../configuration/crypto/types/generated/http-contracts"
 
 const secondMerchant = "10000000-0000-4000-8000-000000000021"
 const ethToken = "10000000-0000-4000-8000-000000000022"
@@ -41,7 +44,7 @@ async function setup(page: Page, intercept?: (route: Route, url: URL) => Promise
     const path = url.pathname
     if (path.endsWith("/merchants")) return json(route, { items: [{ id: ids.merchant, name: "Acme", code: "ACME", role, networkAccess: "allow" }, { id: secondMerchant, name: "Beta", code: "BETA", role, networkAccess: "allow" }] })
     if (path.endsWith("/balances/risk")) return json(route, { snapshotId: "empty", asOf: now.toISOString(), freshUntil: "2026-10-02T12:10:00Z", items: [] })
-    if (path.endsWith("/balances") || path.endsWith("/dashboard/balance")) return json(route, url.searchParams.get("merchant_id") === secondMerchant ? { ...balance, valuation: { total: bucket("900"), available: bucket("900"), pending: bucket("0") } } : balance)
+    if (path.endsWith("/balances")) return json(route, url.searchParams.get("merchant_id") === secondMerchant ? { ...balance, valuation: { total: bucket("900"), available: bucket("900"), pending: bucket("0") } } : balance)
     if (path.endsWith("/dashboard/chart")) return json(route, { items: receipts })
     if (path.endsWith("/dashboard/funnel")) return json(route, { total: 14, receivedAny: 14, fullyPaid: 12, confirmed: 12, expired: 2 })
     if (path.endsWith("/invoices")) return json(route, { items: invoices, total: 14 })

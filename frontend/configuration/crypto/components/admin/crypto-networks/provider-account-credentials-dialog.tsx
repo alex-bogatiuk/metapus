@@ -1,13 +1,11 @@
 "use client"
 
-import { useEffect, useState } from "react"
 import useSWR from "swr"
-import { Eye, EyeOff, KeyRound, Lock, ShieldCheck } from "lucide-react"
-import { toast } from "sonner"
+import { KeyRound, Lock, ShieldCheck } from "lucide-react"
 
-import { api, ApiError } from "@/lib/api"
-import type { CryptoProviderAccount } from "@/configuration/crypto/types/crypto-network"
-import type { CreateCryptoProviderAccountRequest, UpdateCryptoProviderAccountRequest } from "@/configuration/crypto/types/generated/http-contracts"
+import type { CryptoProviderAccountResponse as CryptoProviderAccount } from "@/configuration/crypto/types/generated/http-contracts"
+import { ProviderCredentialsFields } from "@/configuration/crypto/components/catalogs/provider-credentials-fields"
+import { useProviderAccountForm } from "@/configuration/crypto/hooks/useProviderAccountForm"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -31,135 +29,41 @@ import { Switch } from "@/components/ui/switch"
 import { ReferenceField } from "@/components/shared/reference-field"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
-export interface ProviderAccountCredentialsDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
+
+interface ProviderAccountCredentialsDialogProps {
+  onClose: () => void
   networkId: string
   account?: CryptoProviderAccount | null
   onSaved: (account: CryptoProviderAccount, isNew: boolean) => void
 }
 
 export function ProviderAccountCredentialsDialog({
-  open,
-  onOpenChange,
+  onClose,
   networkId,
   account,
   onSaved,
 }: ProviderAccountCredentialsDialogProps) {
   const isNew = !account
-  const [name, setName] = useState("")
-  const [code, setCode] = useState("")
-  const [provider, setProvider] = useState("itrx")
-  const [balanceTokenId, setBalanceTokenId] = useState("")
-  const [balanceTokenDisplay, setBalanceTokenDisplay] = useState("")
-  const [externalAccountRef, setExternalAccountRef] = useState("")
-  const [isActive, setIsActive] = useState(true)
-  const [baseUrl, setBaseUrl] = useState("")
-  const [apiKey, setApiKey] = useState("")
-  const [apiSecret, setApiSecret] = useState("")
-  const [callbackUrl, setCallbackUrl] = useState("")
-  const [showSecret, setShowSecret] = useState(false)
-  const [saving, setSaving] = useState(false)
-
-  const { data: tokensData } = useSWR(
-    open ? `/catalog/tokens?networkId=${networkId}` : null,
-    () => cryptoApi.tokens.list({ limit: 50 })
+  const { data } = useSWR(
+    isNew ? ["provider-tokens", networkId] : null,
+    () => cryptoApi.tokens.list({
+      limit: 1, filter: [{ field: "networkId", fieldType: "reference", operator: "eq", value: networkId }],
+    })
   )
-
-  useEffect(() => {
-    if (!open) return
-    if (account) {
-      setName(account.name)
-      setCode(account.code || "")
-      setProvider(account.provider || "itrx")
-      setBalanceTokenId(account.balanceTokenId)
-      setExternalAccountRef(account.externalAccountRef || "")
-      setIsActive(account.isActive)
-      setBaseUrl("")
-      setApiKey("")
-      setApiSecret("")
-      setCallbackUrl("")
-    } else {
-      setName("")
-      setCode("")
-      setProvider("itrx")
-      const firstToken = (tokensData?.items ?? []).find(
-        (t) => !t.networkId || t.networkId === networkId
-      )
-      setBalanceTokenId(firstToken?.id ?? "")
-      setBalanceTokenDisplay(firstToken?.name ?? "")
-      setExternalAccountRef("")
-      setIsActive(true)
-      setBaseUrl("https://api.itrx.io")
-      setApiKey("")
-      setApiSecret("")
-      setCallbackUrl("")
-    }
-  }, [open, account, networkId, tokensData?.items])
+  const defaultToken = data?.items.find(token => token.networkId === networkId)
+  const { fields, change, save, saving } = useProviderAccountForm(account ?? undefined, {
+    networkId, defaultTokenId: defaultToken?.id,
+  })
+  const { name, provider, balanceTokenId, externalAccountRef, credentials, isActive } = fields
 
   const handleSave = async () => {
-    if (!name.trim()) {
-      toast.error("Укажите наименование аккаунта")
-      return
-    }
-    if (!balanceTokenId) {
-      toast.error("Выберите токен депозита")
-      return
-    }
-
-    try {
-      setSaving(true)
-      if (isNew) {
-        const payload: CreateCryptoProviderAccountRequest = {
-          name: name.trim(),
-          provider: provider.trim(),
-          networkId,
-          balanceTokenId,
-          isActive,
-        }
-        if (code.trim()) payload.code = code.trim()
-        if (externalAccountRef.trim()) payload.externalAccountRef = externalAccountRef.trim()
-        if (baseUrl.trim()) payload.baseUrl = baseUrl.trim()
-        if (apiKey.trim()) payload.apiKey = apiKey.trim()
-        if (apiSecret.trim()) payload.apiSecret = apiSecret.trim()
-        if (callbackUrl.trim()) payload.callbackUrl = callbackUrl.trim()
-
-        const created = await cryptoApi.cryptoProviderAccounts.create(payload)
-        onSaved(created, true)
-        onOpenChange(false)
-      } else {
-        const payload: UpdateCryptoProviderAccountRequest = {
-          name: name.trim(),
-          provider: provider.trim(),
-          networkId,
-          balanceTokenId,
-          isActive,
-          version: account.version,
-        }
-        if (code.trim()) payload.code = code.trim()
-        if (externalAccountRef.trim()) payload.externalAccountRef = externalAccountRef.trim()
-        if (baseUrl.trim()) payload.baseUrl = baseUrl.trim()
-        if (apiKey.trim()) payload.apiKey = apiKey.trim()
-        if (apiSecret.trim()) payload.apiSecret = apiSecret.trim()
-        if (callbackUrl.trim()) payload.callbackUrl = callbackUrl.trim()
-
-        const updated = await cryptoApi.cryptoProviderAccounts.update(account.id, payload)
-        onSaved(updated, false)
-        onOpenChange(false)
-      }
-    } catch (err) {
-      if (err instanceof ApiError) {
-        toast.error(err.parsedBody?.message ?? "Не удалось сохранить учетные данные")
-      } else {
-        toast.error("Не удалось сохранить учетные данные")
-      }
-    } finally {
-      setSaving(false)
-    }
+    const saved = await save()
+    if (!saved) return
+    onSaved(saved, isNew)
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <div className="flex items-center justify-between">
@@ -179,7 +83,7 @@ export function ProviderAccountCredentialsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3.5 py-1">
+        <div inert={saving} className="space-y-3.5 py-1">
           {account?.hasCredentials ? (
             <div className="rounded-md border border-emerald-500/20 bg-emerald-500/10 p-2.5 flex items-center justify-between text-xs">
               <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-200">
@@ -196,14 +100,14 @@ export function ProviderAccountCredentialsDialog({
               <Input
                 id="dlg-name"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => change({ name: e.target.value })}
                 placeholder="ITRX Основной"
                 className="h-8 text-xs"
               />
             </div>
             <div className="space-y-1">
               <Label htmlFor="dlg-provider" className="text-xs">Провайдер</Label>
-              <Select value={provider} onValueChange={setProvider}>
+              <Select value={provider} onValueChange={(provider) => change({ provider })}>
                 <SelectTrigger id="dlg-provider" className="h-8 text-xs">
                   <SelectValue />
                 </SelectTrigger>
@@ -220,11 +124,8 @@ export function ProviderAccountCredentialsDialog({
               <ReferenceField
                 apiEndpoint="/catalog/tokens"
                 value={balanceTokenId}
-                displayName={balanceTokenDisplay}
-                onChange={(val, display) => {
-                  setBalanceTokenId(val)
-                  setBalanceTokenDisplay(display)
-                }}
+                displayName={balanceTokenId === defaultToken?.id ? defaultToken.name : undefined}
+                onChange={(balanceTokenId) => change({ balanceTokenId })}
                 placeholder="Токен (TRX)"
                 compact
               />
@@ -234,7 +135,7 @@ export function ProviderAccountCredentialsDialog({
               <Input
                 id="dlg-ref"
                 value={externalAccountRef}
-                onChange={(e) => setExternalAccountRef(e.target.value)}
+                onChange={(e) => change({ externalAccountRef: e.target.value })}
                 placeholder="Субаккаунт или логин"
                 className="h-8 text-xs font-mono"
               />
@@ -250,69 +151,11 @@ export function ProviderAccountCredentialsDialog({
               <span className="text-[10px] text-muted-foreground font-mono">Защищено</span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label htmlFor="dlg-base-url" className="text-xs">Base URL</Label>
-                <Input
-                  id="dlg-base-url"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="https://api.itrx.io"
-                  className="h-8 text-xs font-mono"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="dlg-callback" className="text-xs">Callback URL</Label>
-                <Input
-                  id="dlg-callback"
-                  value={callbackUrl}
-                  onChange={(e) => setCallbackUrl(e.target.value)}
-                  placeholder="https://... (опционально)"
-                  className="h-8 text-xs font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label htmlFor="dlg-api-key" className="text-xs">
-                  API Key {account?.hasCredentials ? "(для замены)" : ""}
-                </Label>
-                <Input
-                  id="dlg-api-key"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={account?.hasCredentials ? "••••••••••••••••" : "Ключ API"}
-                  className="h-8 text-xs font-mono"
-                  autoComplete="off"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="dlg-api-secret" className="text-xs">
-                  API Secret {account?.hasCredentials ? "(для замены)" : ""}
-                </Label>
-                <div className="relative">
-                  <Input
-                    id="dlg-api-secret"
-                    type={showSecret ? "text" : "password"}
-                    value={apiSecret}
-                    onChange={(e) => setApiSecret(e.target.value)}
-                    placeholder={account?.hasCredentials ? "••••••••••••••••" : "Секрет API"}
-                    className="h-8 text-xs font-mono pr-8"
-                    autoComplete="new-password"
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="absolute right-0 top-0 h-8 w-8 text-muted-foreground hover:text-foreground"
-                    onClick={() => setShowSecret((v) => !v)}
-                  >
-                    {showSecret ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <ProviderCredentialsFields
+              value={credentials}
+              hasCredentials={account?.hasCredentials ?? false}
+              onChange={(credentials) => change({ credentials })}
+            />
           </div>
 
           <div className="flex items-center justify-between pt-1">
@@ -323,7 +166,7 @@ export function ProviderAccountCredentialsDialog({
             <Switch
               id="dlg-active"
               checked={isActive}
-              onCheckedChange={setIsActive}
+              onCheckedChange={(isActive) => change({ isActive })}
             />
           </div>
         </div>
@@ -333,7 +176,7 @@ export function ProviderAccountCredentialsDialog({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => onOpenChange(false)}
+            onClick={onClose}
             disabled={saving}
           >
             Отмена

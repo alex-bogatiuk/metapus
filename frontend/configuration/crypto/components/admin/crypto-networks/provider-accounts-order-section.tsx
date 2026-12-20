@@ -12,7 +12,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
-import type { CryptoProviderAccount } from "@/configuration/crypto/types/crypto-network"
+import type { CryptoProviderAccountResponse as CryptoProviderAccount } from "@/configuration/crypto/types/generated/http-contracts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { FieldLabel } from "@/components/ui/field"
@@ -37,7 +37,7 @@ import { FieldHelp } from "./types-and-helpers"
 import { ProviderAccountCredentialsDialog } from "./provider-account-credentials-dialog"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
-export interface ProviderAccountsOrderSectionProps {
+interface ProviderAccountsOrderSectionProps {
   networkId: string
   accountIds: string[]
   onChange: (accountIds: string[]) => void
@@ -275,15 +275,15 @@ export function ProviderAccountsOrderSection({
         </Button>
       </div>
 
-      <ProviderAccountCredentialsDialog
-        open={dialogAccount !== undefined}
-        onOpenChange={(isOpen) => {
-          if (!isOpen) setDialogAccount(undefined)
-        }}
-        networkId={networkId}
-        account={dialogAccount}
-        onSaved={handleAccountSaved}
-      />
+      {dialogAccount !== undefined && (
+        <ProviderAccountCredentialsDialog
+          key={dialogAccount?.id ?? networkId}
+          onClose={() => setDialogAccount(undefined)}
+          networkId={networkId}
+          account={dialogAccount}
+          onSaved={handleAccountSaved}
+        />
+      )}
 
       {error ? <p className="text-xs font-medium text-destructive">{error}</p> : null}
     </div>

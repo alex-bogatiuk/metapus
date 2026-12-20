@@ -26,8 +26,6 @@ export type CreateSecurityProfileRequest = Wire.CreateSecurityProfileRequest
 
 export type UpdateSecurityProfileRequest = Wire.UpdateSecurityProfileRequest
 
-export type AssignProfileUserRequest = Wire.AssignProfileRequest
-
 // ── CEL Validation ────────────────────────────────────────────────────────
 
 export type ValidateExpressionResponse = Wire.ValidateExpressionResponse

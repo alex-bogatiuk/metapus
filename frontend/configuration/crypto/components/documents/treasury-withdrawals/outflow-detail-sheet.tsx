@@ -4,10 +4,8 @@ import { Loader2, ShieldCheck } from "lucide-react"
 
 import { truncateAddress } from "@/configuration/crypto/lib/blockchain"
 import { formatDateTime } from "@/lib/format"
-import type {
-  ExternalOutflowClassification,
-  ExternalOutflowDetail,
-} from "@/configuration/crypto/types/treasury"
+import type { ExternalOutflowClassification } from "@/configuration/crypto/types/treasury"
+import type { ExternalOutflowDetailResponse as ExternalOutflowDetail } from "@/configuration/crypto/types/generated/http-contracts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -58,13 +56,13 @@ export function OutflowDetailSheet({
   open: boolean
   loading: boolean
   detail: ExternalOutflowDetail | null
-  classification: ExternalOutflowClassification
+  classification: ExternalOutflowClassification | ""
   reason: string
   matchedBasisType: string
   matchedBasisId: string
   evidence: string
   actionPending: boolean
-  formatTokenAmount: (minor: string, tokenId?: string) => string
+  formatTokenAmount: (minor: string, tokenId: string | undefined) => string
   onOpenChange: (open: boolean) => void
   onClassificationChange: (value: ExternalOutflowClassification) => void
   onReasonChange: (value: string) => void
@@ -139,7 +137,7 @@ export function OutflowDetailSheet({
                   </div>
                   <FormField label="Результат расследования">
                     <Select value={classification} onValueChange={(value) => onClassificationChange(value as ExternalOutflowClassification)}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectTrigger><SelectValue placeholder="Выберите результат" /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="unauthorized_loss">Несанкционированная custody loss</SelectItem>
                         <SelectItem value="matched_basis">Точное совпадение с основанием</SelectItem>
@@ -155,7 +153,7 @@ export function OutflowDetailSheet({
                   )}
                   <FormField label="Причина"><Textarea value={reason} onChange={(event) => onReasonChange(event.target.value)} /></FormField>
                   <FormField label="Evidence (JSON)"><Textarea className="font-mono text-xs" placeholder='{"source":"rpc","proof":"..."}' value={evidence} onChange={(event) => onEvidenceChange(event.target.value)} /></FormField>
-                  <Button onClick={onClassify} disabled={actionPending || !reason.trim()}>
+                  <Button onClick={onClassify} disabled={actionPending || !classification || !reason.trim()}>
                     {actionPending && <Loader2 className="animate-spin" />}
                     Сохранить классификацию
                   </Button>

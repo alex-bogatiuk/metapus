@@ -29,7 +29,7 @@ interface PageProps {
 }
 
 function LoadingFallback() {
-    return <DataTableSkeleton showToolbar={true} />
+    return <DataTableSkeleton />
 }
 
 export default function DocumentCatchAllPage({ params }: PageProps) {

@@ -55,7 +55,6 @@ test("financial activation exposes the current mode without offering a downgrade
   await expect(page.getByRole("button", { name: "Приостановить проверку", exact: true })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Возобновить проверку", exact: true })).toHaveCount(0)
   expect(state.writes).toHaveLength(0)
-  await page.getByRole("group", { name: "Теневая проверка блоков", exact: true }).screenshot({ path: "../db/backup/shadow-control-ui-20261021/ui-financial.png" })
 })
 
 test("pause and resume use a reason and version and wait for the actual worker state", async ({ page }) => {
@@ -71,7 +70,6 @@ test("pause and resume use a reason and version and wait for the actual worker s
   await expect(page.getByRole("button", { name: "Возобновить проверку", exact: true })).toBeDisabled()
   state.update({ leaseActive: false, status: "paused" })
   await expect(page.getByRole("button", { name: "Возобновить проверку", exact: true })).toBeEnabled({ timeout: 12_000 })
-  await page.getByRole("group", { name: "Теневая проверка блоков", exact: true }).screenshot({ path: "../db/backup/shadow-control-ui-20261021/ui-paused.png" })
   await page.getByRole("button", { name: "Возобновить проверку", exact: true }).click()
   await dialog.getByLabel("Причина действия", { exact: true }).fill("Проверка завершена")
   await dialog.getByRole("button", { name: "Подтвердить", exact: true }).click()

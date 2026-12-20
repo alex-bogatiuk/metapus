@@ -171,6 +171,7 @@ test("dashboard deep link opens the reconciliation tab and the specific outflow"
   await page.goto(`/documents/treasury-withdrawals?tab=reconciliation&outflow=${ids.outflow}`)
   await expect(page.getByRole("dialog").getByRole("heading", { name: "Внешнее списание", exact: true })).toBeVisible()
   await expect(page.getByRole("dialog")).toContainText(observedOutflow.txHash)
+  await expect(page.getByRole("dialog")).toContainText("1250000 мин. ед. (токен неизвестен)")
   await page.keyboard.press("Escape")
   await expect(page.getByRole("tab", { name: /Сверка/ })).toHaveAttribute("data-state", "active")
   expect(writes).toEqual([])

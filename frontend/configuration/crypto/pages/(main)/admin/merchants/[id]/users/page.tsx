@@ -11,7 +11,8 @@
 
 import { Suspense, use, useEffect, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
-import { apiFetch } from "@/lib/api"
+import { cryptoApi } from "@/configuration/crypto/lib/api"
+import type { MerchantResponse } from "@/configuration/crypto/types/generated/http-contracts"
 import { useTabTitle } from "@/hooks/useTabTitle"
 import { MerchantUsersTab } from "@/configuration/crypto/components/catalogs/merchant-users-tab"
 import { FormToolbar } from "@/components/shared/form-toolbar"
@@ -23,21 +24,15 @@ interface PageProps {
   params: Promise<{ id: string }>
 }
 
-interface MerchantRecord {
-  id: string
-  name: string
-  code: string
-}
-
 function MerchantUsersPage({ merchantId }: { merchantId: string }) {
   const router = useRouter()
-  const [merchant, setMerchant] = useState<MerchantRecord | null>(null)
+  const [merchant, setMerchant] = useState<MerchantResponse | null>(null)
   const [loading, setLoading] = useState(true)
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const m = await apiFetch<MerchantRecord>(`/catalog/merchants/${merchantId}`)
+      const m = await cryptoApi.merchants.get(merchantId)
       setMerchant(m)
     } catch {
       toast.error("Не удалось загрузить данные мерчанта")

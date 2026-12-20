@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test"
-import { CurrencyResponseSchema, CounterpartyResponseSchema } from "../../lib/generated/http-contract-schemas"
+import { CurrencyCursorResponseSchema, CurrencyResponseSchema, CounterpartyResponseSchema } from "../../lib/generated/http-contract-schemas"
 import { CreateCryptoInvoiceRequestSchema } from "../../configuration/crypto/lib/generated/http-contract-schemas"
-import { cursorListSchema } from "../../lib/schemas/documents"
 
 test("generated schemas distinguish omitted, nullable and required zero-valued fields", () => {
   const currency = { id: "id", code: "X", name: "Name", isoCode: null, symbol: null, decimalPlaces: 0, isBase: false, deletionMark: false, version: 0 }
@@ -9,7 +8,7 @@ test("generated schemas distinguish omitted, nullable and required zero-valued f
   expect(CurrencyResponseSchema.safeParse({ ...currency, decimalPlaces: "0" }).success).toBe(false)
   expect(CurrencyResponseSchema.safeParse({ ...currency, version: undefined }).success).toBe(false)
   expect(CurrencyResponseSchema.safeParse({ ...currency, country: null }).success).toBe(false)
-  const list = cursorListSchema(CurrencyResponseSchema)
+  const list = CurrencyCursorResponseSchema
   expect(list.safeParse({ items: [currency], hasMore: false, hasPrev: false, totalCount: null }).success).toBe(true)
   expect(list.safeParse({ items: [{ ...currency, decimalPlaces: "2" }], hasMore: false, hasPrev: false, totalCount: 1 }).success).toBe(false)
 })

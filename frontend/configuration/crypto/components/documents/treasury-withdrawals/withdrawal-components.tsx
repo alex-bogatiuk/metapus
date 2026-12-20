@@ -104,7 +104,12 @@ export function DetailValue({
   )
 }
 
-export function StatusBadge({ status }: { status: TreasuryWithdrawalStatus }) {
+function isWithdrawalStatus(value: string): value is TreasuryWithdrawalStatus {
+  return Object.hasOwn(STATUS, value)
+}
+
+export function StatusBadge({ status }: { status: string }) {
+  if (!isWithdrawalStatus(status)) return <Badge variant="outline">{status}</Badge>
   const statusConfig = STATUS[status]
   const Icon = statusConfig.icon
   return (
@@ -119,7 +124,7 @@ export function AddressButton({
   address,
   onCopy,
 }: {
-  address: string
+  address?: string
   onCopy: (value: string) => void
 }) {
   if (!address) return <span className="text-xs text-muted-foreground">—</span>

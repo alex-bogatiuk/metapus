@@ -4,14 +4,13 @@ import { useId } from "react"
 import { isRuntimeFresh, networkReadinessProblem } from "@/configuration/crypto/lib/crypto-network-readiness"
 import { HelpCircle } from "lucide-react"
 
+import type { FeeFundingMode, ResourceStrategy } from "@/configuration/crypto/types/crypto-network"
 import type {
-  CryptoNetworkPolicy,
-  CryptoNetworkPolicyPatch,
-  CryptoNetworkState,
-  CryptoRuntimeEndpoint,
-  FeeFundingMode,
-  ResourceStrategy,
-} from "@/configuration/crypto/types/crypto-network"
+  CryptoNetworkPolicyResponse as CryptoNetworkPolicy,
+  UpdateCryptoNetworkPolicyRequest as CryptoNetworkPolicyPatch,
+  CryptoNetworkStateResponse as CryptoNetworkState,
+  CryptoRuntimeEndpointStatus as CryptoRuntimeEndpoint,
+} from "@/configuration/crypto/types/generated/http-contracts"
 import type { BadgeProps } from "@/components/ui/badge"
 import {
   Field,
@@ -32,12 +31,12 @@ export interface EditablePolicy {
   enabled: boolean
   perTransactionMaxFeeMinor: string
   dailyNetworkFeeBudgetMinor: string
-  feeFundingMode: FeeFundingMode
+  feeFundingMode: string
   dailyJitFundingBudgetMinor: string
   minFeeWalletBalanceMinor: string
   minSourceWalletResidualMinor: string
   maxFundingAmountMinor: string
-  resourceStrategy: ResourceStrategy
+  resourceStrategy: string
   resourceProviderAccountIds: string[]
   resourceProviderFailureThreshold: number
   resourceProviderOpenSeconds: number
@@ -61,17 +60,17 @@ export type NumericField =
   | "resourceProviderFailureThreshold"
   | "resourceProviderOpenSeconds"
 
-export const strategyLabels: Record<ResourceStrategy, string> = {
+export const strategyLabels: Record<string, string> = {
   rental_required: "Только аренда ресурсов",
   prefer_rental: "Аренда, иначе нативная комиссия",
   burn_only: "Только нативная комиссия",
-}
+} satisfies Record<ResourceStrategy, string>
 
-export const strategyDescriptions: Record<ResourceStrategy, string> = {
+export const strategyDescriptions: Record<string, string> = {
   rental_required: "Если аренда ресурса недоступна, операция не выполняется.",
   prefer_rental: "При доступной аренде используются ресурсы; при сбое комиссия оплачивается нативным токеном.",
   burn_only: "Внешние ресурсы не арендуются.",
-}
+} satisfies Record<ResourceStrategy, string>
 
 export const endpointLabels: Record<string, string> = {
   rpc: "Ethereum RPC",
@@ -82,6 +81,7 @@ export const endpointLabels: Record<string, string> = {
 }
 
 export const stateLabels: Record<CryptoRuntimeEndpoint["state"], string> = {
+  unavailable: "Недоступен",
   closed: "Готов",
   open: "Запросы приостановлены",
   half_open: "Проверка",
@@ -92,6 +92,7 @@ export const stateLabels: Record<CryptoRuntimeEndpoint["state"], string> = {
 }
 
 export const stateVariants: Record<CryptoRuntimeEndpoint["state"], NonNullable<BadgeProps["variant"]>> = {
+  unavailable: "destructive",
   closed: "success",
   open: "destructive",
   half_open: "warning",
@@ -101,25 +102,24 @@ export const stateVariants: Record<CryptoRuntimeEndpoint["state"], NonNullable<B
   wrong_chain: "destructive",
 }
 
-export const finalityLabels = {
+const finalityLabels: Record<string, string> = {
   confirmations: "по числу подтверждений",
   protocol_finalized: "по protocol finalized",
   confirmations_or_finalized: "по подтверждениям или protocol finalized",
 } as const
 
-export const feeFundingLabels: Record<FeeFundingMode, string> = {
+const feeFundingLabels: Record<string, string> = {
   source_only: "Комиссия с исходного кошелька",
   jit: "Автоматическое пополнение комиссии",
-}
+} satisfies Record<FeeFundingMode, string>
 
-export const EXPANDED_NETWORKS_STORAGE_KEY = "metapus-admin-crypto-networks-expanded"
 
-export interface FieldHelpInfo {
+interface FieldHelpInfo {
   title: string
   content: React.ReactNode
 }
 
-export interface FieldHelpProps {
+interface FieldHelpProps {
   title?: string
   children: React.ReactNode
 }
@@ -150,7 +150,7 @@ export function FieldHelp({ title, children }: FieldHelpProps) {
   )
 }
 
-export function getNativeTokenSymbol(family: import("@/configuration/crypto/types/crypto-network").ChainFamily): string {
+export function getNativeTokenSymbol(family: string): string {
   switch (family) {
     case "tron":
       return "TRX"
@@ -165,7 +165,7 @@ export function getNativeTokenSymbol(family: import("@/configuration/crypto/type
   }
 }
 
-export function formatMinorToHuman(rawMinor: string, decimals: number, symbol: string): string | null {
+function formatMinorToHuman(rawMinor: string, decimals: number, symbol: string): string | null {
   if (!rawMinor || !/^[0-9]+$/.test(rawMinor)) return null
   try {
     const rawBigInt = BigInt(rawMinor)
@@ -276,60 +276,6 @@ export function policiesEqual(left: EditablePolicy, right: EditablePolicy): bool
 export { isRuntimeFresh }
 
 
-export const EMPTY_EXPANDED_NETWORKS: Record<string, boolean> = {}
-let expandedNetworksSnapshot: Record<string, boolean> = EMPTY_EXPANDED_NETWORKS
-const expandedNetworksListeners = new Set<() => void>()
-
-export function readExpandedNetworks(): Record<string, boolean> {
-  if (typeof window === "undefined") return EMPTY_EXPANDED_NETWORKS
-  try {
-    const raw = localStorage.getItem(EXPANDED_NETWORKS_STORAGE_KEY)
-    if (!raw) return EMPTY_EXPANDED_NETWORKS
-    const parsed = JSON.parse(raw) as Record<string, boolean>
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return EMPTY_EXPANDED_NETWORKS
-    const result: Record<string, boolean> = {}
-    for (const [id, value] of Object.entries(parsed)) {
-      if (typeof value === "boolean") result[id] = value
-    }
-    return Object.keys(result).length > 0 ? result : EMPTY_EXPANDED_NETWORKS
-  } catch {
-    return EMPTY_EXPANDED_NETWORKS
-  }
-}
-
-export function getExpandedNetworksSnapshot(): Record<string, boolean> {
-  return expandedNetworksSnapshot
-}
-
-export function getExpandedNetworksServerSnapshot(): Record<string, boolean> {
-  return EMPTY_EXPANDED_NETWORKS
-}
-
-export function subscribeExpandedNetworks(onStoreChange: () => void): () => void {
-  expandedNetworksListeners.add(onStoreChange)
-  return () => {
-    expandedNetworksListeners.delete(onStoreChange)
-  }
-}
-
-export function commitExpandedNetworks(next: Record<string, boolean>) {
-  expandedNetworksSnapshot = next
-  localStorage.setItem(EXPANDED_NETWORKS_STORAGE_KEY, JSON.stringify(next))
-  expandedNetworksListeners.forEach((listener) => listener())
-}
-
-if (typeof window !== "undefined") {
-  expandedNetworksSnapshot = readExpandedNetworks()
-}
-
-export function isNetworkCardExpanded(
-  networkId: string,
-  expandedById: Record<string, boolean>,
-  networkCount: number
-): boolean {
-  return expandedById[networkId] ?? networkCount === 1
-}
-
 export function networkHeaderDescription(
   state: CryptoNetworkState,
   form: EditablePolicy,
@@ -339,15 +285,15 @@ export function networkHeaderDescription(
 ): string {
   const finality =
     state.network.finalityMode === "protocol_finalized"
-      ? `финальность ${finalityLabels[state.network.finalityMode]}`
-      : `финальность ${finalityLabels[state.network.finalityMode]} (${state.network.requiredConfirmations} подтверждений)`
+      ? `финальность ${finalityLabels[state.network.finalityMode] ?? state.network.finalityMode}`
+      : `финальность ${finalityLabels[state.network.finalityMode] ?? state.network.finalityMode} (${state.network.requiredConfirmations} подтверждений)`
   const parts = [
     `Chain ID: ${state.network.networkIdentifier}`,
     finality,
-    feeFundingLabels[form.feeFundingMode],
+    feeFundingLabels[form.feeFundingMode] ?? form.feeFundingMode,
   ]
   if (hasExternalResources) {
-    parts.push(strategyLabels[form.resourceStrategy])
+    parts.push(strategyLabels[form.resourceStrategy] ?? form.resourceStrategy)
   }
   if (expanded) {
     parts.push(`native decimals: ${state.network.nativeDecimals}`)
@@ -400,7 +346,7 @@ export function NumberField({ field, label, description, value, error, help, uni
   )
 }
 
-export interface AmountFieldInputProps {
+interface AmountFieldInputProps {
   field: AmountField
   label: string
   description?: string
@@ -469,7 +415,9 @@ export function validatePolicy(policy: EditablePolicy, hasExternalResources: boo
   const positive: NumericField[] = ["retryDelaySeconds", "rpcFailureThreshold", "rpcOpenSeconds"]
   if (hasExternalResources) {
     positive.push("resourceProviderFailureThreshold", "resourceProviderOpenSeconds")
-    if (policy.resourceStrategy !== "burn_only") {
+    if (!Object.hasOwn(strategyLabels, policy.resourceStrategy)) {
+      errors.resourceStrategy = "Выберите стратегию ресурсов"
+    } else if (policy.resourceStrategy !== "burn_only") {
       if (policy.resourceProviderAccountIds.length === 0) {
         errors.resourceProviderAccountIds = "Выберите хотя бы один аккаунт провайдера"
       }
@@ -481,7 +429,7 @@ export function validatePolicy(policy: EditablePolicy, hasExternalResources: boo
   for (const field of positive) {
     if (!Number.isSafeInteger(policy[field]) || policy[field] <= 0) errors[field] = "Укажите целое число больше нуля"
   }
-  if (policy.feeFundingMode !== "source_only" && policy.feeFundingMode !== "jit") {
+  if (!Object.hasOwn(feeFundingLabels, policy.feeFundingMode)) {
     errors.feeFundingMode = "Выберите режим финансирования"
   }
   if (policy.feeFundingMode === "jit") {
@@ -516,7 +464,7 @@ export function isCanonicalRawAmount(value: string): boolean {
   return /^(0|[1-9]\d*)$/.test(value)
 }
 
-export function isPositiveRawAmount(value: string): boolean {
+function isPositiveRawAmount(value: string): boolean {
   return isCanonicalRawAmount(value) && value !== "0"
 }
 

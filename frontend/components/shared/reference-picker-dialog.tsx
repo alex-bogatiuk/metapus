@@ -31,13 +31,14 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
+import { useFieldMetadataRevision } from "@/stores/useOptionsStore"
+import { getCachedMetaEntity } from "@/lib/api/meta"
 import { apiFetch } from "@/lib/api"
 import { useCompactMode } from "@/hooks/useCompactMode"
 import { resolveEntityFromEndpoint, withReferenceListParams } from "@/lib/reference-utils"
 import {
     buildColumnsFromFields,
     formatCellValue,
-    type MetadataField,
     type AutoColumn,
 } from "@/lib/metadata-columns"
 import { ScrollSentinel } from "@/components/shared/scroll-sentinel"
@@ -57,10 +58,6 @@ interface ReferencePickerDialogProps {
     onSelect: (id: string, name: string) => void
 }
 
-// ── Module-level metadata cache ─────────────────────────────────────────
-// Caches resolved columns per entityName to avoid repeated /meta/ API calls.
-// Analogous to _refNameCache in reference-field.tsx.
-const _metaColumnsCache = new Map<string, AutoColumn[]>()
 
 const DEFAULT_LIMIT = 50
 
@@ -127,29 +124,22 @@ export function ReferencePickerDialog({
     const defaultSortDir: "asc" | "desc" = isDocument ? "desc" : "asc"
 
     // ── Columns from metadata ───────────────────────────────────────────
-    const [columns, setColumns] = useState<AutoColumn[]>(() =>
-        _metaColumnsCache.get(entityName) ?? []
-    )
+    const revision = useFieldMetadataRevision()
+    const [columns, setColumns] = useState<AutoColumn[]>([])
     const [columnsLoading, setColumnsLoading] = useState(false)
 
     // Load metadata columns (cached)
     useEffect(() => {
         if (!open || !entityName) return
 
-        const cached = _metaColumnsCache.get(entityName)
-        if (cached) {
-            setColumns(cached)
-            return
-        }
-
+        setColumns([])
         let cancelled = false
         setColumnsLoading(true)
 
-        apiFetch<{ fields: MetadataField[] }>(`/meta/${entityName}`)
+        getCachedMetaEntity(entityName)
             .then((meta) => {
                 if (cancelled) return
-                const cols = buildColumnsFromFields(meta.fields, 6)
-                _metaColumnsCache.set(entityName, cols)
+                const cols = buildColumnsFromFields(meta.fields ?? [], 6)
                 setColumns(cols)
             })
             .catch(() => {
@@ -166,7 +156,7 @@ export function ReferencePickerDialog({
             })
 
         return () => { cancelled = true }
-    }, [open, entityName])
+    }, [open, entityName, revision])
 
     // ── Column resize (drag handles + localStorage persistence) ─────────
     const resizeColumns = useMemo<ColumnResizeDef[]>(

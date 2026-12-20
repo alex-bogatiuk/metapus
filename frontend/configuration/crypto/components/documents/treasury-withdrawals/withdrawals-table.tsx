@@ -3,7 +3,7 @@
 import { CheckCircle2, Loader2, RefreshCw, XCircle } from "lucide-react"
 
 import { formatDateTime } from "@/lib/format"
-import type { TreasuryWithdrawal } from "@/configuration/crypto/types/treasury"
+import type { SigningJobStatusResponse, TreasuryWithdrawalResponse as TreasuryWithdrawal } from "@/configuration/crypto/types/generated/http-contracts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -18,7 +18,15 @@ import {
 
 import { AddressButton, StatusBadge } from "./withdrawal-components"
 
-export type SigningJobStatus = { status: string; attempts: number; lastError: string }
+function SigningReview({ job }: { job?: SigningJobStatusResponse }) {
+  if (job?.status !== "needs_review") return null
+  return (
+    <div className="mt-1 max-w-60 text-xs text-destructive" title={job.lastError}>
+      Подпись требует проверки после {job.attempts} попыток
+      {job.lastError && `: ${job.lastError}`}
+    </div>
+  )
+}
 
 export function WithdrawalsTable({
   items,
@@ -38,9 +46,9 @@ export function WithdrawalsTable({
   items: TreasuryWithdrawal[]
   loading: boolean
   actionID: string | null
-  signingJobs: Record<string, SigningJobStatus>
+  signingJobs: Partial<Record<string, SigningJobStatusResponse>>
   signingJobLoadingID: string | null
-  formatTokenAmount: (minor: string, tokenId?: string) => string
+  formatTokenAmount: (minor: string, tokenId: string | undefined) => string
   onApprove: (id: string) => void
   onReject: (id: string) => void
   onLoadSigningJob: (id: string) => void
@@ -94,17 +102,12 @@ export function WithdrawalsTable({
                 {item.status === "broadcast" && (
                   <div className="mt-1 max-w-60 text-xs text-muted-foreground">Средства зарезервированы до подтверждения сети</div>
                 )}
-                {signingJobs[item.id]?.status === "needs_review" && (
-                  <div className="mt-1 max-w-60 text-xs text-destructive" title={signingJobs[item.id].lastError}>
-                    Подпись требует проверки после {signingJobs[item.id].attempts} попыток
-                    {signingJobs[item.id].lastError && `: ${signingJobs[item.id].lastError}`}
-                  </div>
-                )}
+                <SigningReview job={signingJobs[item.id]} />
               </TableCell>
               <TableCell className="px-3 py-2 text-right font-mono text-xs tabular-nums">
                 {formatTokenAmount(item.amount, item.tokenId)}
                 {item.purpose === "receipt_refund" && item.gasPayer === "recipient" && (
-                  <div className="text-muted-foreground">удержано на комиссию {formatTokenAmount(item.withheldAmount ?? "0", item.tokenId)}</div>
+                  <div className="text-muted-foreground">удержано на комиссию {formatTokenAmount(item.withheldAmount, item.tokenId)}</div>
                 )}
               </TableCell>
               <TableCell className="px-3 py-2">

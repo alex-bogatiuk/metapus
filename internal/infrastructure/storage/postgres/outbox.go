@@ -99,7 +99,6 @@ type OutboxRelay struct {
 	aggregateTypes        []string
 	excludeAggregateTypes []string
 	slots                 chan struct{}
-	backoff               BackoffStrategy
 }
 
 // OutboxHandler processes outbox messages.
@@ -139,9 +138,6 @@ type LinearBackoff struct {
 func (b LinearBackoff) NextDelay(retryCount int) time.Duration {
 	return time.Duration(retryCount+1) * b.Interval
 }
-
-// _defaultLinearBackoff is the default backoff for all outbox handlers.
-var _defaultLinearBackoff BackoffStrategy = LinearBackoff{Interval: time.Minute}
 
 // TableBackoff implements BackoffStrategy with explicit per-attempt intervals.
 // If retryCount exceeds the table length, the last interval is reused.
@@ -218,20 +214,22 @@ func NewOutboxRelay(pool *pgxpool.Pool, batchSize int, handler OutboxHandler) *O
 		pool:      pool,
 		batchSize: max(1, min(batchSize, 100)),
 		handler:   handler,
-		backoff:   _defaultLinearBackoff,
 		slots:     make(chan struct{}, max(1, min(batchSize, 8))),
 	}
 }
 
-// NewOutboxRelayWithBackoff creates a new outbox relay with a custom backoff strategy.
-func NewOutboxRelayWithBackoff(pool *pgxpool.Pool, batchSize int, handler OutboxHandler, backoff BackoffStrategy) *OutboxRelay {
-	return &OutboxRelay{
-		pool:      pool,
-		batchSize: max(1, min(batchSize, 100)),
-		handler:   handler,
-		backoff:   backoff,
-		slots:     make(chan struct{}, max(1, min(batchSize, 8))),
+func (r *OutboxRelay) retryPolicy(msg *OutboxMessage) RetryPolicy {
+	var policy RetryPolicy
+	if provider, ok := r.handler.(OutboxRetryPolicyProvider); ok {
+		policy = provider.RetryPolicyFor(msg)
 	}
+	if policy.Backoff == nil {
+		policy.Backoff = LinearBackoff{Interval: time.Minute}
+	}
+	if policy.MaxAttempts <= 0 {
+		policy.MaxAttempts = 5
+	}
+	return policy
 }
 
 // FilterAggregates reserves a separate consumer for a class of events.
@@ -387,17 +385,7 @@ func (r *OutboxRelay) processMessage(ctx context.Context, msg *OutboxMessage) er
 	if err != nil {
 		// Revert to 'pending' (or 'failed' after max retries) so the message
 		// can be picked up again on the next poll cycle.
-		policy := RetryPolicy{Backoff: r.backoff, MaxAttempts: 5}
-		if provider, ok := r.handler.(OutboxRetryPolicyProvider); ok {
-			selected := provider.RetryPolicyFor(msg)
-			if selected.Backoff != nil {
-				policy.Backoff = selected.Backoff
-			}
-			if selected.MaxAttempts > 0 {
-				policy.MaxAttempts = selected.MaxAttempts
-			}
-			policy.Deadline = selected.Deadline
-		}
+		policy := r.retryPolicy(msg)
 		now := time.Now().UTC()
 		nextRetry := now.Add(policy.Backoff.NextDelay(msg.RetryCount))
 		terminal := msg.RetryCount >= policy.MaxAttempts-1

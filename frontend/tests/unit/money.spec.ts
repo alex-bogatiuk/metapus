@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test"
-import { minorUnits, minorUnitsSchema, majorToMinor, minorToMajor, rawMinorToMajor, formatRawMinor, calculateLineMoney } from "../../lib/money"
+import { minorUnits, minorUnitsSchema, majorToMinor, minorToMajor, rawMinorToMajor, formatRawMinor } from "../../lib/money"
 import { moneyTotals, formatReportMoney, validateReportMoney } from "../../lib/report-money"
 import type { ReportColumnDef } from "../../types/report-meta"
 import { movementMoneyTotal, formatMovementMoney, validateMovementMoney } from "../../lib/movement-money"
@@ -51,17 +51,6 @@ test("wire numbers, ambiguous integers, overflow and excess user precision are r
     expect(() => majorToMinor(input, 2)).toThrow()
   }
   expect(majorToMinor("1,23", 2)).toBe("123")
-})
-
-test("line totals preserve backend half-away rounding and discount/VAT order", () => {
-  const line = { quantity: "0.5", unitPrice: "0.01", discountPercent: "0", vatPercent: "0" }
-  expect(calculateLineMoney(line, true, 2)).toEqual({ amount: "1", vatAmount: "0" })
-  expect(calculateLineMoney({ ...line, quantity: "-0.5" }, true, 2).amount).toBe("-1")
-  expect(calculateLineMoney({ ...line, quantity: "1", unitPrice: "90071992547409.93" }, true, 2).amount).toBe("9007199254740993")
-  const discount = { quantity: "3", unitPrice: "1.23", discountPercent: "10", vatPercent: "20" }
-  expect(calculateLineMoney(discount, true, 2)).toEqual({ amount: "332", vatAmount: "55" })
-  expect(calculateLineMoney(discount, false, 2)).toEqual({ amount: "398", vatAmount: "66" })
-  expect(() => calculateLineMoney({ ...line, quantity: "2", unitPrice: "92233720368547758.07" }, true, 2)).toThrow()
 })
 
 test("report cells and totals keep separate currencies and exact large sums", () => {

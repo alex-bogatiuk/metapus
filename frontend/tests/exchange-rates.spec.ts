@@ -182,7 +182,7 @@ test("Portal preserves precision and marks an expired failed refresh", async ({ 
       return json(route, {
         items: [{ id: ids.merchant, name: "Acme", code: "ACME", role: 1, networkAccess: "allow" }]
       })
-    if (path.endsWith("/balances") || path.endsWith("/dashboard/balance")) {
+    if (path.endsWith("/balances")) {
       calls++
       return calls === 1
         ? json(route, balance)

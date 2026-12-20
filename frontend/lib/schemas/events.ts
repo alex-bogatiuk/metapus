@@ -1,12 +1,15 @@
 import { z } from "zod"
-import { jsonObjectSchema } from "@/lib/json-value"
-import type { NotificationResponse } from "@/types/notification"
+import { NotificationResponseSchema } from "@/lib/generated/http-contract-schemas"
+import type { NotificationListResponse, NotificationResponse } from "@/types/notification"
 
-export const notificationSchema: z.ZodType<NotificationResponse> = z.object({
-  id: z.uuid(), userId: z.uuid(), title: z.string(), message: z.string(),
+export const notificationSchema: z.ZodType<NotificationResponse> = NotificationResponseSchema.and(z.object({
+  id: z.uuid(), userId: z.uuid(),
   severity: z.enum(["info", "warning", "error", "success"]),
-  link: z.string().nullish(), isRead: z.boolean(), attributes: jsonObjectSchema.optional(),
-  version: z.int(), deletionMark: z.boolean(), createdAt: z.string(), updatedAt: z.string(),
+}))
+
+export const notificationListSchema: z.ZodType<NotificationListResponse> = z.object({
+  items: z.array(notificationSchema),
+  unreadCount: z.int().nonnegative(),
 })
 
 const count = z.int().nonnegative()

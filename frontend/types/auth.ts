@@ -8,16 +8,12 @@ import type * as Wire from "@/types/generated/http-contracts"
 
 export type LoginRequest = Wire.LoginRequest
 
-export type RegisterRequest = Wire.RegisterRequest
-
 // ── Response DTOs ───────────────────────────────────────────────────────
 
 // refreshToken is now delivered via httpOnly cookie, not in JSON response.
 export type AuthCacheScope = Wire.AuthCacheScope
 
 export type TokenResponse = Wire.TokenResponse
-
-export type AuthRoleResponse = Wire.RoleResponse
 
 export type AuthUserResponse = Wire.UserResponse
 

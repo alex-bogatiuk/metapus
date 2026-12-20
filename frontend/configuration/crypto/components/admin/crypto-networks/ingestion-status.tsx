@@ -5,7 +5,10 @@ import { Check, Copy } from "lucide-react"
 import { toast } from "sonner"
 
 import { cn } from "@/lib/utils"
-import type { CryptoIngestionStream, CryptoNetworkState } from "@/configuration/crypto/types/crypto-network"
+import type {
+  CryptoIngestionStreamStatus as CryptoIngestionStream,
+  CryptoNetworkStateResponse as CryptoNetworkState,
+} from "@/configuration/crypto/types/generated/http-contracts"
 import { Badge, type BadgeProps } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -57,35 +60,34 @@ const fixedStreamLabels: Record<string, string> = {
   "tron:latest": "Голова цепи (JIT)",
   "tron:shadow": "Теневой аудит",
   native_eth: "Нативный токен",
-  trc20_primary: "TRC-20",
 }
 
 const numberFormat = new Intl.NumberFormat("ru-RU")
 
-export function ingestionStateLabel(state: string): string {
+function ingestionStateLabel(state: string): string {
   return ingestionStateLabels[state] ?? state
 }
 
-export function ingestionReasonLabel(reason?: string): string {
+function ingestionReasonLabel(reason?: string): string {
   if (!reason) return ""
   return ingestionReasonLabels[reason] ?? reason
 }
 
-export function streamLabel(key: string): string {
+function streamLabel(key: string): string {
   if (fixedStreamLabels[key]) return fixedStreamLabels[key]
   if (key.startsWith("erc20:")) return `ERC-20 ${shortHash(key.slice("erc20:".length), 6, 4)}`
   return key
 }
 
-export function formatBlock(value?: number): string {
+function formatBlock(value?: number): string {
   return value === undefined ? "—" : numberFormat.format(value)
 }
 
-export function shortHash(value: string, head = 8, tail = 4): string {
+function shortHash(value: string, head = 8, tail = 4): string {
   return value.length <= head + tail + 1 ? value : `${value.slice(0, head)}…${value.slice(-tail)}`
 }
 
-export function formatDuration(seconds: number): string {
+function formatDuration(seconds: number): string {
   if (seconds < 0) return "—"
   if (seconds < 60) return `${seconds} с`
   if (seconds < 3600) return `${Math.floor(seconds / 60)} мин ${seconds % 60} с`
@@ -93,12 +95,12 @@ export function formatDuration(seconds: number): string {
 }
 
 /** One measure for the header: blocks when the chain reports height, else time. */
-export function formatShortLag(stream: CryptoIngestionStream): string {
+function formatShortLag(stream: CryptoIngestionStream): string {
   if (stream.lagBlocks >= 0) return `${numberFormat.format(stream.lagBlocks)} бл.`
   return stream.lagSeconds >= 0 ? formatDuration(stream.lagSeconds) : ""
 }
 
-export function formatLag(stream: CryptoIngestionStream): string {
+function formatLag(stream: CryptoIngestionStream): string {
   const parts: string[] = []
   if (stream.lagBlocks >= 0) parts.push(`${numberFormat.format(stream.lagBlocks)} бл.`)
   if (stream.lagSeconds >= 0) parts.push(formatDuration(stream.lagSeconds))
@@ -106,7 +108,7 @@ export function formatLag(stream: CryptoIngestionStream): string {
 }
 
 /** The stream that decides deposits: the first required one with a checkpoint. */
-export function primaryStream(streams: CryptoIngestionStream[]): CryptoIngestionStream | undefined {
+function primaryStream(streams: CryptoIngestionStream[]): CryptoIngestionStream | undefined {
   return streams.find((s) => !s.optional && s.lastBlock !== undefined)
     ?? streams.find((s) => !s.optional)
     ?? streams[0]
@@ -117,7 +119,7 @@ type Summary =
   | { kind: "unknown"; reason: string }
   | { kind: "report"; state: string; reason: string; primary?: CryptoIngestionStream }
 
-export function ingestionSummary(state: CryptoNetworkState): Summary {
+function ingestionSummary(state: CryptoNetworkState): Summary {
   if (!state.watching) return { kind: "unwatched" }
   const ingestion = state.runtime.ingestion
   if (!ingestion) return { kind: "unknown", reason: "Воркер ещё не опубликовал состояние стримов" }

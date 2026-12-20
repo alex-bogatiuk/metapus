@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test"
 import { commonAPIResponse, ids, installPortalSession, json, portalOwner } from "./helpers"
-import type { PortalDepositAddressItem, PortalRotateDepositAddressResponse } from "../configuration/crypto/types/portal-api"
+import type { PortalDepositAddressItem, PortalRotateDepositAddressResponse } from "../configuration/crypto/types/generated/http-contracts"
 
 const newWallet = "10000000-0000-4000-8000-000000000099"
 const newAddress = "TNewCustomerDepositAddressForRotation"
@@ -75,4 +75,16 @@ test("viewer can inspect AML evidence and has no rotation action", async ({ page
   await setup(page, 3)
   await expect(page.getByRole("button", { name: "Заменить", exact: true })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "AML-риск адреса high-customer" })).toBeVisible()
+})
+
+test("address allocation respects the pool retry delay returned by the server", async ({ page }) => {
+  await setup(page)
+  await page.route("**/portal/v1/deposit-addresses**", route => {
+    if (route.request().method() !== "POST") return route.fallback()
+    return json(route, { code: "WALLET_POOL_EXHAUSTED", details: { retryAfterSeconds: 47 } }, 503)
+  })
+  await page.getByRole("button", { name: "Выдать адрес", exact: true }).click()
+  await page.getByLabel("ID клиента (customerId)").fill("retry-customer")
+  await page.getByRole("button", { name: "Получить адрес" }).click()
+  await expect(page.getByRole("button", { name: /Повторить \(4[5-7]с\)/ })).toBeDisabled()
 })

@@ -54,8 +54,7 @@ func TestPortalValuationContractScopeAndDatabaseErrors(t *testing.T) {
 	router := gin.New()
 	router.Use(middleware.ErrorHandler())
 	router.Use(func(c *gin.Context) { c.Request = c.Request.WithContext(ctx); c.Next() })
-	router.GET("/balance", h.GetBalance)
-	router.GET("/detailed", h.GetBalanceDetailed)
+	router.GET("/balances", h.GetBalance)
 	get := func(path string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -63,20 +62,17 @@ func TestPortalValuationContractScopeAndDatabaseErrors(t *testing.T) {
 		require.Equal(t, want, w.Code, w.Body.String())
 		return w
 	}
-	a := get("/balance", 200)
-	b := get("/detailed", 200)
-	var first, second crypto.MerchantBalance
-	require.NoError(t, json.Unmarshal(a.Body.Bytes(), &first))
-	require.NoError(t, json.Unmarshal(b.Body.Bytes(), &second))
-	require.Equal(t, first.Valuation, second.Valuation)
-	require.Equal(t, "5.00", *first.Valuation.Total.Amount)
-	require.NotContains(t, a.Body.String(), "mappingVersion")
-	require.NotContains(t, a.Body.String(), "feedAttemptId")
-	require.NotContains(t, a.Body.String(), "externalId")
-	get("/balance?source=", 400)
-	get("/detailed?source=manual", 400)
-	get("/balance?merchant_id="+id.New().String(), 403)
+	response := get("/balances", 200)
+	var balance crypto.MerchantBalance
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &balance))
+	require.Equal(t, "5.00", *balance.Valuation.Total.Amount)
+	require.NotContains(t, response.Body.String(), "mappingVersion")
+	require.NotContains(t, response.Body.String(), "feedAttemptId")
+	require.NotContains(t, response.Body.String(), "externalId")
+	get("/balances?source=", 400)
+	get("/balances?source=manual", 400)
+	get("/balances?merchant_id="+id.New().String(), 403)
 	f.failure = errors.New("database unavailable")
-	w := get("/balance", 500)
+	w := get("/balances", 500)
 	require.NotContains(t, w.Body.String(), `"coverage"`)
 }

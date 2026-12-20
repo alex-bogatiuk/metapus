@@ -171,12 +171,6 @@ export type ApproveRejectRequest = {
   "reason"?: string
 }
 
-export type BindMerchantInvoiceReferenceRequest = {
-  "orderId"?: string
-  "externalId"?: string
-  "metadata"?: Record<string, string>
-}
-
 export type BlockchainNetworkCursorResponse = {
   "items": Array<BlockchainNetworkResponse>
   "nextCursor"?: string
@@ -230,8 +224,6 @@ export type CreateBlockchainNetworkRequest = {
   "attributes"?: Record<string, JsonValue>
 }
 
-export type CreateCryptoCustodyReceiptRequest = Record<string, never>
-
 export type CreateCryptoInvoiceRequest = {
   "number"?: string
   "date": string
@@ -247,14 +239,6 @@ export type CreateCryptoInvoiceRequest = {
   "postImmediately"?: boolean
 }
 
-export type CreateCryptoMerchantCreditRequest = Record<string, never>
-
-export type CreateCryptoNetworkOperationRequest = Record<string, never>
-
-export type CreateCryptoPaymentRequest = Record<string, never>
-
-export type CreateCryptoPlatformFundingRequest = Record<string, never>
-
 export type CreateCryptoProviderAccountRequest = {
   "code"?: string
   "name": string
@@ -268,8 +252,6 @@ export type CreateCryptoProviderAccountRequest = {
   "callbackUrl"?: string
   "isActive"?: boolean
 }
-
-export type CreateCryptoProviderBalanceOperationRequest = Record<string, never>
 
 export type CreateCryptoRPCEndpointRequest = {
   "code"?: string
@@ -287,42 +269,10 @@ export type CreateCryptoRPCEndpointRequest = {
   "isActive"?: boolean
 }
 
-export type CreateCryptoResourceRentalRequest = Record<string, never>
-
-export type CreateCryptoSweepRequest = Record<string, never>
-
-export type CreateCryptoWithdrawalRequest = {
-  "date": string
-  "merchantId": string
-  "tokenId": string
-  "sourceWalletId": string
-  "destAddress": string
-  "amount": string
-  "description"?: string
-}
-
 export type CreateMerchantAPIKeyRequest = {
   "name": string
   "scopes"?: Array<string>
   "expiresAt"?: string | null
-}
-
-export type CreateMerchantAddressRequest = {
-  "currency": string
-  "customerId": string
-}
-
-export type CreateMerchantInvoiceRequest = {
-  "amount": string
-  "currency": string
-  "orderId"?: string | null
-  "externalId"?: string | null
-  "description"?: string | null
-  "ttlMinutes"?: number | null
-  "notificationUrl"?: string | null
-  "returnUrl"?: string | null
-  "metadata"?: Record<string, string>
-  "customerId"?: string | null
 }
 
 export type CreateMerchantRequest = {
@@ -894,22 +844,6 @@ export type CryptoRPCEndpointCursorResponse = {
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
-}
-
-export type CryptoRPCEndpointFields = {
-  "code"?: string
-  "name": string
-  "networkId"?: string
-  "role"?: string
-  "providerId"?: string
-  "trustGroup"?: string
-  "url"?: string
-  "poolId"?: string | null
-  "credentialSlot"?: string
-  "priority"?: number
-  "minRequestIntervalMs"?: number
-  "disableKeepAlives"?: boolean
-  "isActive"?: boolean
 }
 
 export type CryptoRPCEndpointResponse = {
@@ -1614,13 +1548,6 @@ export type MerchantAPIKeyResponse = {
   "plaintext"?: string
 }
 
-export type MerchantAddressResponse = {
-  "address": string
-  "currency": string
-  "network": string
-  "customerId": string
-}
-
 export type MerchantAllowedNetwork = {
   "id": string
   "network": string
@@ -1640,24 +1567,6 @@ export type MerchantCreditResponse = {
   "amount": string
   "netAmount": string
   "processingFee": string
-}
-
-export type MerchantCurrencyItem = {
-  "code": string
-  "symbol": string
-  "name": string
-  "network": string
-  "networkName": string
-  "standard": string
-  "decimalPlaces": number
-  "contractAddress"?: string
-  "requiredConfirmations": number
-  "finalityMode": string
-  "acceptsPayments": boolean
-}
-
-export type MerchantCurrencyListResponse = {
-  "items": Array<MerchantCurrencyItem>
 }
 
 export type MerchantCursorResponse = {
@@ -1693,52 +1602,6 @@ export type MerchantEventResponse = {
   "payload": CryptoWebhookPayload
 }
 
-export type MerchantInvoiceListResponse = {
-  "object": string
-  "items": Array<MerchantInvoiceResponse>
-  "hasMore": boolean
-  "nextCursor"?: string
-}
-
-export type MerchantInvoiceResponse = {
-  "object": string
-  "id": string
-  "checkoutRef": string
-  "payUrl": string
-  "status": string
-  "acceptsPayments": boolean
-  "resourceVersion": number
-  "expectedAmount": string
-  "receivedAmount": string
-  "confirmedAmount": string
-  "feeAmount": string
-  "creditedAmount": string
-  "netAmount": string
-  "overpaidAmount": string
-  "currency": string
-  "network": string
-  "decimalPlaces": number
-  "walletAddress": string
-  "requiredConfirmations": number
-  "finalityMode": string
-  "expiresAt": string
-  "orderId"?: string
-  "externalId"?: string
-  "customerId"?: string
-  "description"?: string
-  "notificationUrl"?: string
-  "returnUrl"?: string
-  "metadata": Record<string, string>
-  "paidAt"?: string
-  "confirmedAt"?: string
-  "completedAt"?: string
-  "reversedAt"?: string
-  "createdAt": string
-  "asOf": string
-  "chainObservedAt"?: string
-  "payments": Array<MerchantPaymentResponse>
-}
-
 export type MerchantNetworkPolicy = {
   "id": string
   "merchantId": string
@@ -1754,26 +1617,6 @@ export type MerchantNetworkPolicyResponse = {
   "policy": MerchantNetworkPolicy | null
   "detectedIp": string
   "networkAccess": string
-}
-
-export type MerchantPaymentResponse = {
-  "id": string
-  "txHash": string
-  "eventKind": string
-  "eventIndex": number
-  "amount": string
-  "feeAmount": string
-  "netAmount": string
-  "status": string
-  "canonicality": string
-  "finalityStatus": string
-  "confirmations": number
-  "requiredConfirmations": number
-  "sourceNonce"?: number
-  "sourceAddress"?: string
-  "replacementTxHash"?: string
-  "detectedAt": string
-  "confirmedAt"?: string
 }
 
 export type MerchantResponse = {
@@ -1971,15 +1814,6 @@ export type PortalDepositAddressQuotaItem = {
   "used": number
   "max": number
   "tokens": Array<string>
-}
-
-export type PortalDetailedBalanceResponse = {
-  "baseCurrency": Platform.ExchangerateCurrencyRef
-  "source": Platform.ExchangerateSourceRef | null
-  "evaluatedAt": string
-  "freshUntil": string | null
-  "valuation": CryptoBalanceValuation
-  "byToken": Array<PortalTokenBalance>
 }
 
 export type PortalFeeItem = {
@@ -2219,22 +2053,6 @@ export type PortalTimelineEventMetadata = {
 }
 
 export type PortalTokenBalance = {
-  "tokenId": string
-  "tokenSymbol": string
-  "networkId"?: string
-  "network"?: string
-  "decimalPlaces": number
-  "currencyCode": string
-  "rawAmount": string
-  "humanAmount": string
-  "pendingRaw": string
-  "pendingHuman": string
-  "availableRaw": string
-  "availableHuman": string
-  "valuation": CryptoTokenValuation
-}
-
-export type PortalTokenDetailed = {
   "tokenId": string
   "tokenSymbol": string
   "networkId"?: string
@@ -2723,8 +2541,6 @@ export type UpdateBlockchainNetworkRequest = {
   "version": number
 }
 
-export type UpdateCryptoCustodyReceiptRequest = Record<string, never>
-
 export type UpdateCryptoInvoiceRequest = {
   "version": number
   "number"?: string | null
@@ -2740,10 +2556,6 @@ export type UpdateCryptoInvoiceRequest = {
   "description"?: string | null
 }
 
-export type UpdateCryptoMerchantCreditRequest = Record<string, never>
-
-export type UpdateCryptoNetworkOperationRequest = Record<string, never>
-
 export type UpdateCryptoNetworkPolicyRequest = {
   "version": number
   "enabled"?: boolean | null
@@ -2756,12 +2568,6 @@ export type UpdateCryptoNetworkPolicyRequest = {
   "rpcFailureThreshold"?: number | null
   "rpcOpenSeconds"?: number | null
 }
-
-export type UpdateCryptoPaymentRequest = {
-  "version": number
-}
-
-export type UpdateCryptoPlatformFundingRequest = Record<string, never>
 
 export type UpdateCryptoProviderAccountRequest = {
   "code"?: string
@@ -2777,8 +2583,6 @@ export type UpdateCryptoProviderAccountRequest = {
   "isActive"?: boolean
   "version": number
 }
-
-export type UpdateCryptoProviderBalanceOperationRequest = Record<string, never>
 
 export type UpdateCryptoRPCConfigurationRequest = {
   "expectedRevision": string
@@ -2801,19 +2605,6 @@ export type UpdateCryptoRPCEndpointRequest = {
   "minRequestIntervalMs"?: number
   "disableKeepAlives"?: boolean
   "isActive"?: boolean
-  "version": number
-}
-
-export type UpdateCryptoResourceRentalRequest = Record<string, never>
-
-export type UpdateCryptoSweepRequest = {
-  "version": number
-}
-
-export type UpdateCryptoWithdrawalRequest = {
-  "destAddress"?: string
-  "amount"?: string
-  "description"?: string
   "version": number
 }
 

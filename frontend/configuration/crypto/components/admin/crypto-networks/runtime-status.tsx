@@ -1,6 +1,6 @@
 "use client"
 
-import type { CryptoNetworkState, ResourceStrategy } from "@/configuration/crypto/types/crypto-network"
+import type { CryptoNetworkStateResponse as CryptoNetworkState } from "@/configuration/crypto/types/generated/http-contracts"
 import { Badge } from "@/components/ui/badge"
 import { RPCConnectionsSection } from "./rpc-connections-section"
 import {
@@ -25,7 +25,7 @@ export function RuntimeStatus({
   onRPCDirtyChange,
 }: {
   state: CryptoNetworkState
-  resourceStrategy: ResourceStrategy
+  resourceStrategy: string
   onRPCDirtyChange: (dirty: boolean) => void
 }) {
   const resourceProviderRequired =
@@ -64,20 +64,14 @@ export function RuntimeStatus({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(state.runtime.resourceProviders?.length ?? 0) > 0 ? (
-              (state.runtime.resourceProviders ?? []).map((endpoint) => (
-                <TableRow key={`${endpoint.role}:${endpoint.providerId}`}>
-                  <TableCell>{endpointLabels[endpoint.role] ?? endpoint.role}</TableCell>
-                  <TableCell className="font-mono text-xs">{endpoint.providerId}</TableCell>
-                  <TableCell><Badge variant={stateVariants[endpoint.state] ?? "outline"}>{stateLabels[endpoint.state] ?? "Недоступен"}</Badge></TableCell>
-                  <TableCell className="text-right tabular-nums">{endpoint.failures}</TableCell>
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell colSpan={4} className="text-center text-muted-foreground">Воркер ещё не опубликовал статус RPC</TableCell>
+            {state.runtime.resourceProviders?.map((endpoint) => (
+              <TableRow key={`${endpoint.role}:${endpoint.providerId}`}>
+                <TableCell>{endpointLabels[endpoint.role] ?? endpoint.role}</TableCell>
+                <TableCell className="font-mono text-xs">{endpoint.providerId}</TableCell>
+                <TableCell><Badge variant={stateVariants[endpoint.state] ?? "outline"}>{stateLabels[endpoint.state] ?? "Состояние неизвестно"}</Badge></TableCell>
+                <TableCell className="text-right tabular-nums">{endpoint.failures}</TableCell>
               </TableRow>
-            )}
+            ))}
           </TableBody>
         </Table>
       </div> : null}

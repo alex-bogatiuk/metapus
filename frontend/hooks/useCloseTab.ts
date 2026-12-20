@@ -2,7 +2,6 @@ import { useCallback } from "react"
 import { useRouter } from "next/navigation"
 import { useTabsStore, type Tab } from "@/stores/useTabsStore"
 import { useRecentStore } from "@/stores/useRecentStore"
-import { useFormDraftStore } from "@/stores/useFormDraftStore"
 import { useTabStateStore } from "@/stores/useTabStateStore"
 import { resolveTitleFromUrl } from "@/lib/tab-utils"
 
@@ -11,8 +10,7 @@ const TAB_CLOSE_ANIMATION_MS = 180
 /**
  * Orchestrates tab closing across stores:
  *  - useTabsStore (tab state & closing animations)
- *  - useFormDraftStore (form drafts in localStorage)
- *  - useTabStateStore (per-tab UI state cache)
+ *  - useTabStateStore (per-tab UI state and drafts)
  *
  * Implements smooth Apple-style closing transitions:
  *  1. Tabs are marked closing and animate out (shrink, scale, fade out).
@@ -21,7 +19,6 @@ const TAB_CLOSE_ANIMATION_MS = 180
  */
 export function useCloseTab() {
   const router = useRouter()
-  const clearDraft = useFormDraftStore((s) => s.clearDraft)
   const clearTabState = useTabStateStore((s) => s.clearTab)
 
   /**
@@ -40,11 +37,10 @@ export function useCloseTab() {
             title: tab.title,
           })
         }
-        clearDraft(id)
         clearTabState(id)
       }
     },
-    [clearDraft, clearTabState],
+    [clearTabState],
   )
 
   const navigateAfterClose = useCallback(

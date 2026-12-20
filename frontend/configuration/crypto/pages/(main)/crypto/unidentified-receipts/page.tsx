@@ -22,8 +22,15 @@ import { ReferenceField } from "@/components/shared/reference-field"
 import { Input } from "@/components/ui/input"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { majorToMinor, rawMinorToMajor } from "@/lib/money"
-import type { MerchantCreditResponse, PlatformFundingResponse, ReceiptRefundProofResponse, UnidentifiedReceiptItem } from "@/configuration/crypto/types/generated/http-contracts"
-import type { TreasurySourceWallet, TreasuryWithdrawal } from "@/configuration/crypto/types/treasury"
+import type {
+  MerchantCreditResponse,
+  PlatformFundingResponse,
+  ReceiptRefundProofResponse,
+  UnidentifiedReceiptItem,
+  TreasurySourceWalletResponse as TreasurySourceWallet,
+  TreasuryWithdrawalResponse as TreasuryWithdrawal,
+  CreateReceiptRefundRequest,
+} from "@/configuration/crypto/types/generated/http-contracts"
 import { receiptJournalStates, receiptMerchantLinks, receiptReasons, receiptRowStateHints, receiptRowStates, type ReceiptJournalState } from "@/configuration/crypto/types/unidentified-receipt"
 import { AlertTriangle } from "lucide-react"
 
@@ -368,7 +375,7 @@ function RefundDialog({ dialog, busy, onChange, onSubmit }: {
   dialog: RefundDialogState
   busy: boolean
   onChange: React.Dispatch<React.SetStateAction<Dialogs>>
-  onSubmit: (body: import("@/configuration/crypto/types/generated/http-contracts").CreateReceiptRefundRequest) => void
+  onSubmit: (body: CreateReceiptRefundRequest) => void
 }) {
   const { item } = dialog
   const scale = item.decimalPlaces

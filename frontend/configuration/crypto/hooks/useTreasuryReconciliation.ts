@@ -3,18 +3,18 @@
 import { useLatestRequest } from "@/hooks/useLatestRequest"
 import { UUID_PATH_PARAM_RE } from "@/lib/api"
 import { jsonObjectSchema, type JsonObject } from "@/lib/json-value"
+import type { ExternalOutflowClassification } from "@/configuration/crypto/types/treasury"
 import type {
-  ExternalOutflow,
-  ExternalOutflowClassification,
-  ExternalOutflowDetail
-} from "@/configuration/crypto/types/treasury"
+  ExternalOutflowResponse as ExternalOutflow,
+  ExternalOutflowDetailResponse as ExternalOutflowDetail,
+} from "@/configuration/crypto/types/generated/http-contracts"
 import { useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
 interface IncidentDraft {
-  classification: ExternalOutflowClassification
+  classification: ExternalOutflowClassification | ""
   incidentReason: string
   matchedBasisType: string
   matchedBasisId: string
@@ -33,16 +33,25 @@ export function useTreasuryReconciliation(loadLists: () => Promise<void>) {
   const [outflowDetail, setOutflowDetail] = useState<ExternalOutflowDetail | null>(null)
   const [outflowDetailLoading, setOutflowDetailLoading] = useState(false)
   const [incidentAction, setIncidentAction] = useState(false)
-  const openOutflow = useCallback(async (outflow: Pick<ExternalOutflow, "id" | "classification">) => {
+  const openOutflow = useCallback(async (outflow: Pick<ExternalOutflow, "id">) => {
     const isCurrent = requests.begin()
     setSelectedOutflowID(outflow.id)
     setOutflowDetail(null)
     setOutflowDetailLoading(true)
     setIncidentAction(false)
-    setDraft({ ...EMPTY_INCIDENT, classification: outflow.classification || "unauthorized_loss" })
+    setDraft(EMPTY_INCIDENT)
     try {
       const detail = await cryptoApi.treasuryWithdrawals.reconciliation.getOutflow(outflow.id)
-      if (isCurrent()) setOutflowDetail(detail)
+      if (!isCurrent()) return
+      const { classification } = detail.outflow
+      if (classification) {
+        setDraft({
+          ...EMPTY_INCIDENT,
+          classification: classification === "matched_basis" || classification === "false_positive_or_reorg" || classification === "unauthorized_loss"
+            ? classification : "",
+        })
+      }
+      setOutflowDetail(detail)
     } catch (err) {
       if (!isCurrent()) return
       toast.error(err instanceof Error ? err.message : "Не удалось загрузить инцидент")
@@ -62,6 +71,10 @@ export function useTreasuryReconciliation(loadLists: () => Promise<void>) {
   const handleClassifyOutflow = async () => {
     if (!selectedOutflowID || !incidentReason.trim()) {
       toast.error("Укажите обязательную причину классификации")
+      return
+    }
+    if (!classification) {
+      toast.error("Выберите результат расследования")
       return
     }
     if (classification === "matched_basis" && (!matchedBasisType.trim() || !matchedBasisId.trim())) {

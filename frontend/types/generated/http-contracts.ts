@@ -1525,12 +1525,12 @@ export type MetadataTablePartDef = {
 }
 
 export type NotificationListResponse = {
-  "items": Array<NotificationsNotification | null>
+  "items": Array<NotificationResponse>
   "unreadCount": number
 }
 
-export type NotificationsNotification = {
-  "id": string | null
+export type NotificationResponse = {
+  "id": string
   "userId": string
   "title": string
   "message": string

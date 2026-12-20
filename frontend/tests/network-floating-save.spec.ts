@@ -1,35 +1,34 @@
 import { expect, test, type Page } from "@playwright/test"
-import type { CryptoNetworkStateResponse } from "../configuration/crypto/types/generated/http-contracts"
-import type { CryptoNetworkPolicyPatch } from "../configuration/crypto/types/crypto-network"
-import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
+import type {
+  UpdateCryptoNetworkPolicyRequest as CryptoNetworkPolicyPatch,
+} from "../configuration/crypto/types/generated/http-contracts"
+import { networkState } from "./fixtures/crypto-network"
+import { commonAPIResponse, erpUser, ids, installSession, json, tokenRecord } from "./helpers"
 
 const admin = { ...erpUser, isAdmin: true }
-const now = new Date().toISOString()
-const network: CryptoNetworkStateResponse = {
-  network: { id: ids.network, code: "ETHEREUM-SEPOLIA", family: "evm", networkIdentifier: "11155111", nativeTokenId: ids.token, nativeTokenSymbol: "ETH", nativeDecimals: 18, requiredConfirmations: 12, finalityMode: "confirmations" },
-  watching: true,
-  capabilities: { family: "evm", walletProvisioning: "derived", requiredRpcRoles: ["rpc"], externalResourceMode: "none", sequenceModel: "account_nonce", checkpointTimeUnit: "unix_seconds", tokenAccountModel: "same_address", minWatcherLagSeconds: 60, supportsReplacement: true },
-  policy: { networkId: ids.network, enabled: false, perTransactionMaxFeeMinor: "3000000000000000", dailyNetworkFeeBudgetMinor: "50000000000000000", feeFunding: { mode: "source_only", dailyBudgetMinor: "0", minFeeWalletBalanceMinor: "0", minSourceWalletResidualMinor: "0", maxFundingAmountMinor: "0" }, retryDelaySeconds: 15, rpcFailureThreshold: 3, rpcOpenSeconds: 30, version: 1, updatedBy: "admin", createdAt: now, updatedAt: now },
-  runtime: { networkId: ids.network, rpcEndpoints: [], signerReady: true, resourceProviderReady: false, resourceProviderState: "unconfigured", observedAt: now, operationalHold: false },
-}
+const network = networkState(new Date().toISOString())
 
 // The floating copy lives beside the form, which needs an `xl` wide screen; short enough that the footer starts off screen.
 test.use({ viewport: { width: 1440, height: 760 } })
 
-async function setup(page: Page) {
+async function setup(page: Page, initial = network) {
   await installSession(page, admin)
-  let current = structuredClone(network)
+  let current = structuredClone(initial)
   const patches: CryptoNetworkPolicyPatch[] = []
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === "/api/v1/auth/me/permissions") return json(route, { items: ["crypto_network:read", "crypto_network:update"] })
     const common = commonAPIResponse(path, admin)
     if (common !== undefined) return json(route, common)
+    if (path === "/api/v1/catalog/tokens" || path === "/api/v1/catalog/crypto-provider-accounts") {
+      const items = path.endsWith("/tokens") ? [tokenRecord] : []
+      return json(route, { items, totalCount: items.length, hasMore: false, hasPrev: false })
+    }
     if (path === "/api/v1/admin/crypto/networks") return json(route, { items: [current] })
     if (path === `/api/v1/admin/crypto/networks/${ids.network}/policy` && route.request().method() === "PATCH") {
       const patch: CryptoNetworkPolicyPatch = route.request().postDataJSON()
       patches.push(patch)
-      current = { ...current, policy: { ...current.policy, enabled: patch.enabled, version: current.policy.version + 1 } }
+      current = { ...current, policy: { ...current.policy, enabled: patch.enabled ?? current.policy.enabled, version: current.policy.version + 1 } }
       return json(route, current)
     }
     return json(route, { items: [] })
@@ -38,6 +37,27 @@ async function setup(page: Page) {
   await expect(page.getByRole("switch", { name: "Обработка операций", exact: true })).toBeEnabled()
   return { patches }
 }
+
+test("cancelling the provider dialog discards credentials and restores defaults on reopen", async ({ page }) => {
+  const tron = networkState(new Date().toISOString())
+  tron.network.family = tron.capabilities.family = "tron"
+  tron.network.code = "TRON-NILE"
+  tron.capabilities.externalResourceMode = "optional"
+  await setup(page, tron)
+  const create = page.getByRole("button", { name: "Создать аккаунт провайдера" })
+  await create.click()
+  const dialog = page.getByRole("dialog")
+  const secret = dialog.getByLabel("API Secret", { exact: false })
+  await dialog.getByLabel("Наименование").fill("Unsaved")
+  await secret.fill("temporary")
+  await expect(dialog.getByRole("combobox").filter({ hasText: tokenRecord.name })).toBeVisible()
+  await dialog.getByRole("button", { name: "Отмена" }).click()
+  await expect(dialog).toHaveCount(0)
+  await create.click()
+  await expect(secret).toHaveValue("")
+  await expect(dialog.getByLabel("Наименование")).toHaveValue("")
+  await expect(dialog.getByLabel("Базовый URL API")).toHaveValue("https://api.itrx.io")
+})
 
 const railState = (page: Page) => page.locator("[data-floating-save]")
 const floatingSave = (page: Page) => page.getByRole("button", { name: "Сохранить настройки сети ETHEREUM-SEPOLIA", exact: true })

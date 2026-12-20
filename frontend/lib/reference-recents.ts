@@ -1,3 +1,5 @@
+import { currentScopeKey, SCOPED_STORAGE_PREFIX } from "./auth-scope"
+import { filterReferenceSchema } from "./schemas/filters"
 import type { AdvancedFilterItem } from "@/types/common"
 
 /**
@@ -14,7 +16,7 @@ export interface ReferenceOption {
 
 // ── Recent selections: last 5 per apiEndpoint and filter (like 1C) ────
 // Stored in localStorage to persist across sessions.
-export const RECENT_STORAGE_PREFIX = "metapus-ref-recent:"
+const RECENT_STORAGE_PREFIX = SCOPED_STORAGE_PREFIX + "ref-recent:"
 const RECENT_MAX = 5
 
 /**
@@ -23,30 +25,35 @@ const RECENT_MAX = 5
  * would give every record its own, never cleared key.
  */
 export function recentsStorageKey(apiEndpoint: string, filter?: AdvancedFilterItem[]): string {
-  if (!filter?.length) return apiEndpoint
-  return `${apiEndpoint}::${JSON.stringify(filter)}`
+  const key = `${RECENT_STORAGE_PREFIX}${currentScopeKey()}:${apiEndpoint}`
+  return filter?.length ? `${key}::${JSON.stringify(filter)}` : key
 }
 
 export function getRecentSelections(apiEndpoint: string, filter?: AdvancedFilterItem[]): ReferenceOption[] {
-  if (typeof window === "undefined") return []
+  if (!currentScopeKey() || typeof localStorage === "undefined") return []
   try {
-    const raw = localStorage.getItem(RECENT_STORAGE_PREFIX + recentsStorageKey(apiEndpoint, filter))
-    return raw ? JSON.parse(raw) as ReferenceOption[] : []
+    const raw = localStorage.getItem(recentsStorageKey(apiEndpoint, filter))
+    return raw ? filterReferenceSchema.array().parse(JSON.parse(raw)) : []
   } catch {
     return []
   }
 }
 
-export function pushRecentSelection(apiEndpoint: string, item: ReferenceOption, filter?: AdvancedFilterItem[]): void {
-  if (typeof window === "undefined" || !item.id) return
+export function storeRecentSelections(apiEndpoint: string, items: ReferenceOption[], filter?: AdvancedFilterItem[]): void {
+  if (!currentScopeKey() || typeof localStorage === "undefined") return
   try {
-    const prev = getRecentSelections(apiEndpoint, filter)
-    // Remove duplicate, prepend new, cap at RECENT_MAX
-    const next = [item, ...prev.filter((r) => r.id !== item.id)].slice(0, RECENT_MAX)
-    localStorage.setItem(RECENT_STORAGE_PREFIX + recentsStorageKey(apiEndpoint, filter), JSON.stringify(next))
+    // Keep only the presentation, never the full row from a catalog or document.
+    const recent = items.slice(0, RECENT_MAX).map(({ id, name, number, code }) => ({ id, name: name || number || id, code }))
+    localStorage.setItem(recentsStorageKey(apiEndpoint, filter), JSON.stringify(recent))
   } catch {
-    // ignore quota errors
+    // Storage may be disabled or full.
   }
+}
+
+export function pushRecentSelection(apiEndpoint: string, item: ReferenceOption, filter?: AdvancedFilterItem[]): void {
+  if (!item.id) return
+  const previous = getRecentSelections(apiEndpoint, filter)
+  storeRecentSelections(apiEndpoint, [item, ...previous.filter(r => r.id !== item.id)], filter)
 }
 
 /**

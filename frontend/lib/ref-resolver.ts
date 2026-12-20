@@ -46,10 +46,33 @@ export async function resolveRefs(refs: TypedRef[]): Promise<Map<string, Resolve
   return result
 }
 
+// Cells mounted in the same render share one scoped, deduplicated batch.
+let pending: {
+  generation: number
+  refs: TypedRef[]
+  result: Promise<Map<string, ResolvedRef>>
+} | undefined
+
 export async function resolveSingleRef(ref: TypedRef): Promise<ResolvedRef | null> {
   if (!ref.refType || !ref.refId) return null
-  const map = await resolveRefs([ref])
-  return map.get(cacheKey(ref.refType, ref.refId)) ?? null
+  const key = cacheKey(ref.refType, ref.refId)
+  const cached = resolveCache.get(key)
+  if (cached) return cached
+
+  const generation = getSessionGeneration()
+  if (pending?.generation !== generation) {
+    const refs: TypedRef[] = []
+    const result = Promise.resolve().then(() => {
+      if (pending?.refs === refs) pending = undefined
+      assertCurrentSession(generation)
+      return resolveRefs(refs)
+    })
+    pending = { generation, refs, result }
+  }
+  pending.refs.push(ref)
+  const map = await pending.result
+  assertCurrentSession(generation)
+  return map.get(key) ?? null
 }
 
 interface ResolutionState {

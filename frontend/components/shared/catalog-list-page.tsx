@@ -41,7 +41,7 @@ import { useColumnFilterContext } from "@/hooks/useColumnFilterContext"
 import type { CursorListParams, CursorListResponse, AdvancedFilterItem, BatchActionResponse, BatchActionType } from "@/types/common"
 import type { ListViewConfig } from "@/types/list-view"
 import { useMetadataStore } from "@/stores/useMetadataStore"
-import { apiFetch, buildListQS } from "@/lib/api"
+import { apiFetch } from "@/lib/api"
 import type { DocumentCapabilities } from "@/types/metadata"
 import { toast } from "sonner"
 
@@ -638,7 +638,6 @@ export function CatalogListPage<T extends { id: string }>({
   return (
     <div className="flex h-full flex-col" data-list-page>
       <DataToolbar
-        title={title}
         onCreateHref={createHref}
         onCopyClick={effectiveCopyClick}
         searchValue={searchQuery}

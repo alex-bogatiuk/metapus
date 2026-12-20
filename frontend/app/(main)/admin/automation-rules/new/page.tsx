@@ -7,11 +7,11 @@ import { FormToolbar } from "@/components/shared/form-toolbar"
 import { AutomationRuleForm } from "@/components/settings/automation-rule-form"
 import { useCatalogForm } from "@/hooks/useCatalogForm"
 import { api } from "@/lib/api"
-import { createFormDraftKey } from "@/stores/useFormDraftStore"
+import { createTabStateKey } from "@/stores/useTabStateStore"
 import { INITIAL_RULE_STATE, automationRuleFieldRules, mapRuleToCreate, mapRuleFromResponse, type RuleFormState } from "@/lib/automation-rule-form"
 import type { AutomationRule, CreateRuleRequest } from "@/types/automation"
 
-const formKey = createFormDraftKey<RuleFormState>("frontend/app/(main)/admin/automation-rules/new/page.tsx")
+const formKey = createTabStateKey<RuleFormState>("frontend/app/(main)/admin/automation-rules/new/page.tsx")
 
 function NewAutomationRulePageContent() {
   const router = useRouter()

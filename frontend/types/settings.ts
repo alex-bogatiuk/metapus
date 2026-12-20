@@ -17,29 +17,6 @@ export function defaultPerformanceSettings(): PerformanceSettings {
   }
 }
 
-// ── Users & Roles ───────────────────────────────────────────────────────
-
-export type UserStatus = "active" | "blocked" | "invited"
-
-export interface UserRecord {
-  id: string
-  fullName: string
-  email: string
-  role: string
-  status: UserStatus
-  lastLogin: string | null
-  createdAt: string
-}
-
-export interface RoleRecord {
-  id: string
-  name: string
-  description: string
-  permissions: string[]
-  usersCount: number
-  isSystem: boolean
-}
-
 // ── Combined ────────────────────────────────────────────────────────────
 
 export interface SystemSettings {

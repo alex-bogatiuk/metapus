@@ -1,7 +1,7 @@
 package handlers
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -11,6 +11,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/domain/notifications"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	ws "github.com/alex-bogatiuk/metapus/internal/infrastructure/websocket"
 )
 
@@ -95,7 +96,20 @@ func (h *NotificationHandler) List(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, dto.NotificationListResponse{Items: notifs, UnreadCount: totalUnread})
+	items := make([]dto.NotificationResponse, len(notifs))
+	for i, n := range notifs {
+		if n == nil || n.ID == nil {
+			_ = c.Error(apperror.NewInternal(errors.New("notification without identity")))
+			c.Abort()
+			return
+		}
+		items[i] = dto.NotificationResponse{
+			ID: *n.ID, UserID: n.UserID, Title: n.Title, Message: n.Message,
+			Severity: n.Severity, Link: n.Link, IsRead: n.IsRead, Attributes: n.Attributes,
+			Version: n.Version, DeletionMark: n.DeletionMark, CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
+		}
+	}
+	c.JSON(http.StatusOK, dto.NotificationListResponse{Items: items, UnreadCount: totalUnread})
 }
 
 func (h *NotificationHandler) MarkAsRead(c *gin.Context) {

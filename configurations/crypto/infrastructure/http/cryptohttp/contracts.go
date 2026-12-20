@@ -129,7 +129,6 @@ func contracts() []spec.Contract {
 		spec.Response[cryptodto.PortalDepositAddressItem]("PortalDepositAddressItem"),
 		spec.Response[cryptodto.PortalDepositAddressListResponse]("PortalDepositAddressListResponse"),
 		spec.Response[cryptodto.PortalDepositAddressQuotaItem]("PortalDepositAddressQuotaItem"),
-		spec.Response[cryptodto.PortalDetailedBalanceResponse]("PortalDetailedBalanceResponse"),
 		spec.Response[cryptodto.PortalRiskBalanceResponse]("PortalRiskBalanceResponse"),
 		spec.Response[cryptodto.PortalFeeItem]("PortalFeeItem"),
 		spec.Response[cryptodto.PortalFeeScheduleResponse]("PortalFeeScheduleResponse"),
@@ -150,7 +149,6 @@ func contracts() []spec.Contract {
 		spec.Response[cryptodto.PortalTimelineEvent]("PortalTimelineEvent"),
 		spec.Response[cryptodto.PortalTimelineEventMetadata]("PortalTimelineEventMetadata"),
 		spec.Response[cryptodto.PortalTokenBalance]("PortalTokenBalance"),
-		spec.Response[cryptodto.PortalTokenDetailed]("PortalTokenDetailed"),
 		spec.Response[cryptodto.PortalWebhookDeliveryItem]("PortalWebhookDeliveryItem"),
 		spec.Response[cryptodto.PortalWithdrawalAddress]("PortalWithdrawalAddress"),
 		spec.Response[cryptodto.PortalWithdrawalAddressListResponse]("PortalWithdrawalAddressListResponse"),
@@ -208,8 +206,7 @@ func routes() []spec.RouteContract {
 	portal("GET", "/dashboard/currencies", "", "PortalCurrencyListResponse")
 	portal("GET", "/dashboard/chart", "", "PortalChartResponse")
 	portal("GET", "/dashboard/funnel", "", "PortalFunnelResponse")
-	portal("GET", "/dashboard/balance", "", "PortalBalanceResponse")
-	portal("GET", "/balances", "", "PortalDetailedBalanceResponse")
+	portal("GET", "/balances", "", "PortalBalanceResponse")
 	portal("GET", "/balances/risk", "", "PortalRiskBalanceResponse")
 	portal("GET", "/invoices", "", "PortalInvoiceListResponse")
 	portal("POST", "/invoices", "PortalCreateInvoiceRequest", "PortalCreateInvoiceResponse")

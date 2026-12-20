@@ -1,3 +1,5 @@
+import type { z } from "zod"
+import type { automationRuleSchema } from "@/lib/schemas/automation"
 import type { JsonObject } from "@/lib/json-value"
 // ── Automation Accounts ──────────────────────────────────────────────────
 // Synced with Go: internal/domain/automations/account.go
@@ -78,22 +80,7 @@ export interface UpdateChannelRequest {
 // ── Automation Subscribers ──────────────────────────────────────────────
 // Synced with Go: internal/domain/automations/subscriber.go
 
-export type SubscriberType = "channel" | "user" | "role" | "doc_field"
-
-export interface AutomationSubscriber {
-  id: string
-  ruleId: string
-  subscriberType: SubscriberType
-  channelId: string | null
-  userId: string | null
-  roleName: string | null
-  docFieldPath: string | null
-  deliveryMethod: string
-  idx: number
-  // Denormalized for display
-  channelName?: string
-  userName?: string
-}
+export type SubscriberType = AutomationRule["subscribers"][number]["subscriberType"]
 
 export interface SubscriberInput {
   subscriberType: SubscriberType
@@ -108,38 +95,10 @@ export interface SubscriberInput {
 // ── Automation Rules ────────────────────────────────────────────────────
 // Synced with Go: internal/domain/automations/rule.go
 
-export type TriggerType = "entity_event" | "business_event" | "scheduled" | "incoming_webhook"
-export type ReactionType = "notify" | "webhook_call" | "generate_report"
-export type MessageFormat = "text" | "markdown" | "html"
-
-export interface AutomationRule {
-  id: string
-  name: string
-  description: string | null
-  triggerType: TriggerType
-  eventType: string
-  targetEntities: string[]
-  conditionCel: string | null
-  reactionType: ReactionType
-  notifSeverity: string
-  messageFormat: MessageFormat
-  actionTemplate: string
-  priority: number
-  maxRetries: number
-  cooldownSeconds: number
-  organizationId: string | null
-  isActive: boolean
-  executionCount: number
-  errorCount: number
-  lastExecutedAt: string | null
-  webhookTokenIssuedAt: string | null
-  subscribers: AutomationSubscriber[]
-  reportConfig: ReportActionConfig | null
-  deletionMark: boolean
-  version: number
-  createdAt: string
-  updatedAt: string
-}
+export type AutomationRule = z.infer<typeof automationRuleSchema>
+export type TriggerType = AutomationRule["triggerType"]
+export type ReactionType = AutomationRule["reactionType"]
+export type MessageFormat = AutomationRule["messageFormat"]
 
 export interface CreateRuleRequest {
   name: string
@@ -158,7 +117,7 @@ export interface CreateRuleRequest {
   organizationId?: string | null
   isActive: boolean
   subscribers: SubscriberInput[]
-  reportConfig?: ReportActionConfig | null
+  reportConfig?: ReportActionInput | null
 }
 
 export interface UpdateRuleRequest extends CreateRuleRequest {
@@ -168,26 +127,11 @@ export interface UpdateRuleRequest extends CreateRuleRequest {
 // ── Report Action Config ────────────────────────────────────────────────
 // Synced with Go: internal/domain/automations/report_config.go
 
-export type PeriodType =
-  | "today"
-  | "yesterday"
-  | "current_week"
-  | "last_week"
-  | "current_month"
-  | "last_month"
-  | "as_of_now"
-  | "custom_days"
+type ReportActionConfig = NonNullable<AutomationRule["reportConfig"]>
+export type PeriodType = ReportActionConfig["periodType"]
 
-export interface ReportActionConfig {
-  /** Assigned by the server to the user saving the report configuration. */
-  executorUserId?: string
-  datasetKey: string
-  variantId?: string | null
-  periodType: PeriodType
-  customDays?: number
-  timezone?: string
-  includeEmptyReport?: boolean
-}
+// The server binds executorUserId to the authenticated user on every save.
+type ReportActionInput = Omit<ReportActionConfig, "executorUserId">
 
 // ── Test Rule ───────────────────────────────────────────────────────────
 
@@ -226,34 +170,7 @@ export interface AutomationHistoryEntry {
   createdAt: string
 }
 
-export interface HistoryListResponse {
-  items: AutomationHistoryEntry[]
-  total: number
-}
-
 export interface HistoryStatsResponse {
   total: number
   byStatus: Partial<Record<HistoryStatus, number>>
-}
-
-// ── Automation Meta ─────────────────────────────────────────────────────
-
-export interface EnumOption {
-  value: string
-  label: string
-}
-
-export interface EventTypeGroup {
-  label: string
-  items: EnumOption[]
-}
-
-export interface AutomationMeta {
-  accountTypes: EnumOption[]
-  triggerTypes: EnumOption[]
-  reactionTypes: EnumOption[]
-  subscriberTypes: EnumOption[]
-  deliveryMethods: EnumOption[]
-  messageFormats: EnumOption[]
-  historyStatuses: EnumOption[]
 }

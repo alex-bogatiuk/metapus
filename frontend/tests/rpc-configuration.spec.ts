@@ -33,6 +33,10 @@ async function setup(page: Page, scenario?: "conflict" | "lost" | "file" | "read
     current.family = "tron"
     currentNetwork.network.family = "tron"
     currentNetwork.network.code = "TRON-NILE"
+    currentNetwork.runtime.resourceProviders = [{
+      endpointId: "00000000-0000-0000-0000-000000000000", providerId: "itrx", role: "energy",
+      state: "unavailable", failures: 2,
+    }]
     const tron = { ingestionMode: "hybrid", attemptTimeoutMs: 5000, readBudgetMs: 12000, maxAttempts: 2, providerConcurrency: 8, backfillConcurrency: 4, requestsPerSecond: 10, maxResponseBytes: 10485760, solidifiedCatchUpBlocks: 16 }
     current.defaultSettings = { tron, alerts: defaultSettings.alerts }
     current.settings = { tron: { ...tron, ingestionMode: "solidified", maxAttempts: 0, providerConcurrency: 0 }, alerts: defaultSettings.alerts }
@@ -75,7 +79,6 @@ async function setup(page: Page, scenario?: "conflict" | "lost" | "file" | "read
 
 test("RPC reserve can be disabled and restored without removing its configuration", async ({ page }) => {
   const writes = await setup(page)
-  await page.getByRole("group", { name: "RPC-подключения ETHEREUM-SEPOLIA", exact: true }).screenshot({ path: "/private/tmp/metapus-rpc-management-desktop.png" })
   await page.getByRole("button", { name: "Диагностика tenderly-secondary", exact: true }).click()
   await expect(page.getByRole("cell", { name: "Провайдер не ответил вовремя", exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Настроить RPC", exact: true }).click()
@@ -156,7 +159,6 @@ test("RPC controls remain usable in a narrow viewport", async ({ page }) => {
   const bounds = await section.boundingBox()
   expect(bounds?.width).toBeLessThanOrEqual(390)
   expect(bounds?.x).toBeGreaterThanOrEqual(0)
-  await section.screenshot({ path: "/private/tmp/metapus-rpc-management-mobile.png" })
 })
 
 
@@ -195,7 +197,6 @@ test("RPC automatic values remain explicit and advanced memory limits are valida
   await expect(page.getByRole("button", { name: "Применить RPC", exact: true })).toBeDisabled()
   await page.getByLabel("Память предзагрузки EVM, байт", { exact: true }).fill("0")
   await page.getByLabel("Таймаут одной попытки, мс", { exact: true }).scrollIntoViewIfNeeded()
-  await page.screenshot({ path: "/private/tmp/metapus-rpc-settings-20261029/desktop.png" })
   await page.getByRole("button", { name: "Применить RPC", exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0].body.settings?.evm?.attemptTimeoutMs).toBe(0)
@@ -205,6 +206,7 @@ test("RPC automatic values remain explicit and advanced memory limits are valida
 
 test("TRON settings display automatic defaults and preserve the controlled ingestion mode", async ({ page }) => {
   const writes = await setup(page, "tron")
+  await expect(page.getByRole("row").filter({ hasText: "itrx" })).toContainText("Недоступен")
   await page.getByRole("button", { name: "Настроить RPC", exact: true }).click()
   await page.getByLabel("Таймаут одной попытки, мс", { exact: true }).fill("8000")
   await page.getByLabel("Бюджет операции с резервом, мс", { exact: true }).fill("18000")

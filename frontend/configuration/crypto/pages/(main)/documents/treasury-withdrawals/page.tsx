@@ -29,7 +29,7 @@ import {
 } from "lucide-react"
 
 export default function TreasuryWithdrawalsPage() {
-  const { changeIncident, closeOutflow, changeField, router, compact, title, canCreateTreasuryWithdrawal, approveActionLabel, rejectActionLabel, activeTab, setActiveTab, tokens, sourceWallets, withdrawals, outflows, availability, statusFilter, setStatusFilter, tokenId, sourceWalletId, addressId, amount, description, newAddress, newAddressLabel, loading, saving, actionID, signingJobs, signingJobLoadingID, selectedOutflowID, outflowDetail, outflowDetailLoading, incidentAction, classification, incidentReason, matchedBasisType, matchedBasisId, evidence, filteredAddresses, selectedWallet, normalizedAmount, amountExceedsWallet, amountExceedsRevenue, canCreateWithdrawal, canCreateAddress, formatTokenAmount, loadLists, handleCreateAddress, handleCreateWithdrawal, handleApprove, handleLoadSigningJob, handleRetrySigning, handleReject, copyAddress, openOutflow, handleClassifyOutflow, handleAdjustmentDecision, handleResolveOutflow } = useTreasuryWithdrawals()
+  const { changeIncident, closeOutflow, changeField, compact, title, canCreateTreasuryWithdrawal, approveActionLabel, rejectActionLabel, activeTab, setActiveTab, tokens, sourceWallets, withdrawals, outflows, availability, statusFilter, setStatusFilter, tokenId, sourceWalletId, addressId, amount, description, newAddress, newAddressLabel, loading, saving, actionID, signingJobs, signingJobLoadingID, selectedOutflowID, outflowDetail, outflowDetailLoading, incidentAction, classification, incidentReason, matchedBasisType, matchedBasisId, evidence, filteredAddresses, selectedWallet, normalizedAmount, amountExceedsWallet, amountExceedsRevenue, canCreateWithdrawal, canCreateAddress, formatTokenAmount, loadLists, handleCreateAddress, handleCreateWithdrawal, handleApprove, handleLoadSigningJob, handleRetrySigning, handleReject, copyAddress, openOutflow, handleClassifyOutflow, handleAdjustmentDecision, handleResolveOutflow } = useTreasuryWithdrawals()
 
   return (
     <div className="flex h-full flex-col">
@@ -43,11 +43,6 @@ export default function TreasuryWithdrawalsPage() {
         secondaryActions={[
           { label: "Обновить", onClick: loadLists, disabled: loading },
         ]}
-        extraMenuItems={[
-          { label: "Открыть журнал документов", onClick: () => router.push("/documents/treasury-withdrawals") },
-        ]}
-        backHref="/documents/treasury-withdrawals"
-        onClose={() => router.push("/documents/treasury-withdrawals")}
       >
         <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as StatusFilter)}>
           <SelectTrigger className="h-8 w-[180px]">
@@ -71,19 +66,19 @@ export default function TreasuryWithdrawalsPage() {
             <div className="grid gap-3 lg:grid-cols-3">
               <Metric
                 label="Platform revenue"
-                value={availability ? formatTokenAmount(availability.available) : "—"}
-                detail={availability ? `${formatTokenAmount(availability.amount)} всего; ${formatTokenAmount(availability.reserved)} зарезервировано` : "Нет данных по токену"}
+                value={availability ? formatTokenAmount(availability.available, availability.tokenId) : "—"}
+                detail={availability ? `${formatTokenAmount(availability.amount, availability.tokenId)} всего; ${formatTokenAmount(availability.reserved, availability.tokenId)} зарезервировано` : "Нет данных по токену"}
                 loading={loading && !availability}
               />
               <Metric
                 label="Hot wallet"
-                value={selectedWallet ? formatTokenAmount(selectedWallet.availableAmount) : "—"}
-                detail={selectedWallet ? `${truncateAddress(selectedWallet.address)}; ${formatTokenAmount(selectedWallet.reservedAmount)} зарезервировано` : "Выберите исходный кошелёк"}
+                value={selectedWallet ? formatTokenAmount(selectedWallet.availableAmount, tokenId) : "—"}
+                detail={selectedWallet ? `${truncateAddress(selectedWallet.address)}; ${formatTokenAmount(selectedWallet.reservedAmount, tokenId)} зарезервировано` : "Выберите исходный кошелёк"}
                 loading={loading && sourceWallets.length === 0}
               />
               <Metric
                 label="Сверка с сетью"
-                value={selectedWallet?.lastChainAmount !== undefined ? formatTokenAmount(selectedWallet.lastChainAmount) : "—"}
+                value={selectedWallet?.lastChainAmount !== undefined ? formatTokenAmount(selectedWallet.lastChainAmount, tokenId) : "—"}
                 detail={selectedWallet?.lastReconciliationAt ? formatDateTime(selectedWallet.lastReconciliationAt) : "Открытых расхождений нет"}
                 loading={loading && sourceWallets.length === 0}
               />
@@ -234,7 +229,6 @@ export default function TreasuryWithdrawalsPage() {
               <ScrollArea className="h-full">
                 <OutflowsTable
                   items={outflows}
-                  tokenId={tokenId}
                   formatTokenAmount={formatTokenAmount}
                   onCopy={copyAddress}
                   onSelect={openOutflow}

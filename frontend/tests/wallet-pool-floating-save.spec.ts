@@ -1,5 +1,8 @@
 import { expect, test, type Page } from "@playwright/test"
-import type { WalletPoolPolicyPatch, WalletPoolState } from "../configuration/crypto/types/wallet-pool"
+import type {
+  UpdateWalletPoolPolicyRequest as WalletPoolPolicyPatch,
+  WalletPoolStateResponse as WalletPoolState,
+} from "../configuration/crypto/types/generated/http-contracts"
 import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
 
 const admin = { ...erpUser, isAdmin: true }
@@ -40,7 +43,7 @@ async function setup(page: Page, extra: WalletPoolState[] = []) {
     if (path.endsWith("/policy") && route.request().method() === "PATCH") {
       const patch: WalletPoolPolicyPatch = route.request().postDataJSON()
       patches.push(patch)
-      current = { ...current, policy: { ...current.policy, targetReady: patch.targetReady, version: current.policy.version + 1 } }
+      current = { ...current, policy: { ...current.policy, targetReady: patch.targetReady ?? current.policy.targetReady, version: current.policy.version + 1 } }
       return json(route, current)
     }
     return json(route, { items: [] })

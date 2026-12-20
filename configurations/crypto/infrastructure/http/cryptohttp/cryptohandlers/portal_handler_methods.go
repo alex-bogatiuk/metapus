@@ -21,12 +21,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
-// Balance (detailed, three-bucket).
-
-// GetBalanceDetailed handles GET /portal/v1/balances?merchant_id=...&source=coingecko
-// Returns merchant balance split into total / pending / available buckets.
-func (h *PortalHandler) GetBalanceDetailed(c *gin.Context) { h.serveValuedBalance(c) }
-
 // Invoice.
 
 // CreateInvoice handles POST /portal/v1/invoices?merchant_id=...

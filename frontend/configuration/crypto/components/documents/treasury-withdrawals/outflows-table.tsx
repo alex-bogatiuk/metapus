@@ -1,7 +1,7 @@
 "use client"
 
 import { formatDateTime } from "@/lib/format"
-import type { ExternalOutflow } from "@/configuration/crypto/types/treasury"
+import type { ExternalOutflowResponse as ExternalOutflow } from "@/configuration/crypto/types/generated/http-contracts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -17,14 +17,12 @@ import { AddressButton } from "./withdrawal-components"
 
 export function OutflowsTable({
   items,
-  tokenId,
   formatTokenAmount,
   onCopy,
   onSelect,
 }: {
   items: ExternalOutflow[]
-  tokenId: string
-  formatTokenAmount: (minor: string, tokenId?: string) => string
+  formatTokenAmount: (minor: string, tokenId: string | undefined) => string
   onCopy: (address: string) => void
   onSelect: (outflow: ExternalOutflow) => void
 }) {
@@ -56,7 +54,7 @@ export function OutflowsTable({
                 </Button>
               </TableCell>
               <TableCell className="px-3 py-2 text-right font-mono text-xs tabular-nums">
-                {formatTokenAmount(item.amount, item.tokenId || tokenId)}
+                {formatTokenAmount(item.amount, item.tokenId)}
               </TableCell>
               <TableCell className="px-3 py-2" onClick={(event) => event.stopPropagation()}><AddressButton address={item.fromAddress} onCopy={onCopy} /></TableCell>
               <TableCell className="px-3 py-2" onClick={(event) => event.stopPropagation()}><AddressButton address={item.toAddress} onCopy={onCopy} /></TableCell>

@@ -26,27 +26,6 @@ function sectionForType(type: "catalog" | "document"): string {
 }
 
 /**
- * Build canonical URL for an entity by its registry key.
- *
- * @example
- *   buildEntityUrl("goods_receipt")            → "/documents/goods-receipts"
- *   buildEntityUrl("goods_receipt", id)        → "/documents/goods-receipts/{id}"
- *   buildEntityUrl("goods_receipt", undefined, "new") → "/documents/goods-receipts/new"
- *   buildEntityUrl("counterparty")            → "/catalogs/counterparties"
- *   buildEntityUrl("currency")                → "/catalogs/currencies"
- */
-export function buildEntityUrl(
-  entityKey: string,
-  id?: string,
-  action?: "new",
-): string | null {
-  const entity = useMetadataStore.getState().getEntity(entityKey)
-  if (!entity?.routePrefix || entity.type === "register") return null
-
-  return buildEntityUrlByRoute(entity.routePrefix, entity.type, id, action)
-}
-
-/**
  * Build canonical URL from routePrefix and entity type directly.
  * Useful in sidebar/widgets where you know the type upfront.
  *

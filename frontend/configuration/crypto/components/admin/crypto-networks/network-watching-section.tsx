@@ -6,7 +6,7 @@ import { toast } from "sonner"
 
 import { ApiError } from "@/lib/api"
 import { usePermissions } from "@/hooks/use-permissions"
-import type { CryptoNetworkListResponse, CryptoNetworkState } from "@/configuration/crypto/types/crypto-network"
+import type { CryptoNetworkListResponse, CryptoNetworkStateResponse as CryptoNetworkState } from "@/configuration/crypto/types/generated/http-contracts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"

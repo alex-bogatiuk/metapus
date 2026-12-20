@@ -58,7 +58,8 @@ type HTTPArtifact struct {
 // client extensions) and, when the configuration declares contracts of its
 // own, its files in frontend/configuration/<name>/, which import the
 // platform types they use instead of declaring them again. count is the
-// number of contracts generated.
+// number of registered contracts, including configuration DTOs unreachable
+// from routes. Only reachable configuration types and schemas are emitted.
 func HTTPArtifacts(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) (artifacts []HTTPArtifact, count int, err error) {
 	platformBundles := PlatformHTTPContractBundles(cfg, extensions...)
 	platform := contracts.Registry(platformBundles...)
@@ -95,11 +96,11 @@ func HTTPArtifacts(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) (
 		Declarations: "@/" + root + "/types/generated/http-contracts",
 		Schemas:      "@/" + root + "/lib/generated/http-contract-schemas",
 	}
-	ownDeclarations, err := contracts.GenerateOn(base, modules, own, false)
+	ownDeclarations, err := contracts.GenerateOn(base, modules, own, ownRoutes, false)
 	if err != nil {
 		return nil, 0, err
 	}
-	ownSchemas, err := contracts.GenerateOn(base, modules, own, true)
+	ownSchemas, err := contracts.GenerateOn(base, modules, own, ownRoutes, true)
 	if err != nil {
 		return nil, 0, err
 	}

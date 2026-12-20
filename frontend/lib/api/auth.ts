@@ -47,11 +47,6 @@ export const authApi = {
             method: "POST",
             body: JSON.stringify(wireSchemas.StepUpRequestSchema.parse(data)),
         }),
-    register: async (data: import("@/types/auth").RegisterRequest) =>
-        checkedJSON("/auth/register", authUserSchema, {
-            method: "POST",
-            body: JSON.stringify(wireSchemas.RegisterRequestSchema.parse(data)),
-        }),
     logout: () =>
         apiFetch<void>("/auth/logout", { method: "POST" }),
     me: () =>
@@ -75,8 +70,6 @@ export const authApi = {
 export const usersApi = {
     list: (search?: string) =>
         checkedJSON(`/auth/users${search ? `?search=${encodeURIComponent(search)}` : ""}`, adminUserListSchema),
-    get: (id: string) =>
-        checkedJSON(`/auth/users/${id}`, authUserSchema),
     create: async (data: import("@/types/security").CreateUserAdminRequest) =>
         checkedJSON("/auth/users", authUserSchema, {
             method: "POST",

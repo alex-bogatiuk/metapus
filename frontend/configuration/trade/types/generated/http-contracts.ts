@@ -473,15 +473,6 @@ export type GoodsIssueCursorResponse = {
   "totalCount": number | null
 }
 
-export type GoodsIssueGoodsLineRequest = {
-  "lineId"?: string | null
-  "itemId": string
-  "quantity"?: number | string
-  "reserve"?: number | string
-  "price"?: MinorUnits
-  "amount"?: MinorUnits
-}
-
 export type GoodsIssueGoodsLineResponse = {
   "lineId": string
   "lineNo": number

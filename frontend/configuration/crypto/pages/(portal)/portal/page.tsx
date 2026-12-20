@@ -22,7 +22,7 @@ function MerchantOverview({ merchantId }: { merchantId: string | null }) {
   const merchants = usePortalStore(s => s.merchants)
   const role = merchants.find(merchant => merchant.id === merchantId)?.role ?? 0
   const canManage = role === 1 || role === 2
-  const { data, error, isLoading, isValidating, expired, mutate } = useValuedBalance(merchantId, true)
+  const { data, error, isLoading, isValidating, expired, mutate } = useValuedBalance(merchantId)
   const [details, setDetails] = useState<BalanceCalculation | null>(null)
 
   return <div className="flex min-w-0 flex-col gap-6">

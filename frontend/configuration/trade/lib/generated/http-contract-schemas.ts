@@ -476,15 +476,6 @@ export const GoodsIssueCursorResponseSchema: z.ZodType<Wire.GoodsIssueCursorResp
   "totalCount": z.number().int().nullable(),
 }))
 
-export const GoodsIssueGoodsLineRequestSchema: z.ZodType<Wire.GoodsIssueGoodsLineRequest> = z.lazy(() => z.strictObject({
-  "lineId": z.string().nullable().optional(),
-  "itemId": z.string(),
-  "quantity": quantityInputSchema.optional(),
-  "reserve": quantityInputSchema.optional(),
-  "price": minorUnitsSchema.optional(),
-  "amount": minorUnitsSchema.optional(),
-}))
-
 export const GoodsIssueGoodsLineResponseSchema: z.ZodType<Wire.GoodsIssueGoodsLineResponse> = z.lazy(() => z.object({
   "lineId": z.string(),
   "lineNo": z.number().int(),

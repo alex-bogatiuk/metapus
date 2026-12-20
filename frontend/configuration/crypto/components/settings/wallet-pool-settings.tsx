@@ -12,11 +12,11 @@ import { toast } from "sonner"
 
 import { ApiError } from "@/lib/api"
 import type {
-  WalletPoolActivationPolicy,
-  WalletPoolPolicy,
-  WalletPoolPolicyPatch,
-  WalletPoolState,
-} from "@/configuration/crypto/types/wallet-pool"
+  WalletPoolActivationPolicyResponse as WalletPoolActivationPolicy,
+  WalletPoolPolicyResponse as WalletPoolPolicy,
+  UpdateWalletPoolPolicyRequest as WalletPoolPolicyPatch,
+  WalletPoolStateResponse as WalletPoolState,
+} from "@/configuration/crypto/types/generated/http-contracts"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge, type BadgeProps } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"

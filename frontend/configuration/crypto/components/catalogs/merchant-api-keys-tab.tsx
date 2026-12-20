@@ -2,15 +2,8 @@
 
 import { useState, useEffect, useCallback } from "react"
 
-import type {
-  MerchantAPIKeyListItem,
-  MerchantAPIKeyResponse,
-  CreateMerchantAPIKeyRequest,
-  APIKeyScope,
-  API_KEY_SCOPES,
-} from "@/configuration/crypto/types/merchant-api"
-// Re-import constant (value, not just type)
-import { API_KEY_SCOPES as SCOPE_OPTIONS } from "@/configuration/crypto/types/merchant-api"
+import type { MerchantAPIKeyListItem, MerchantAPIKeyResponse, CreateMerchantAPIKeyRequest } from "@/configuration/crypto/types/generated/http-contracts"
+import { API_KEY_SCOPES as SCOPE_OPTIONS, type APIKeyScope } from "@/configuration/crypto/types/merchant-api"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -52,11 +45,9 @@ import { ru } from "date-fns/locale"
 import { cryptoApi } from "@/configuration/crypto/lib/api"
 interface MerchantAPIKeysTabProps {
   merchantId: string
-  /** true when the parent entity hasn't been saved yet (hide until saved) */
-  isNew?: boolean
 }
 
-export function MerchantAPIKeysTab({ merchantId, isNew }: MerchantAPIKeysTabProps) {
+export function MerchantAPIKeysTab({ merchantId }: MerchantAPIKeysTabProps) {
   const [keys, setKeys] = useState<MerchantAPIKeyListItem[]>([])
   const [loading, setLoading] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
@@ -65,7 +56,6 @@ export function MerchantAPIKeysTab({ merchantId, isNew }: MerchantAPIKeysTabProp
   const [copied, setCopied] = useState(false)
 
   const loadKeys = useCallback(async () => {
-    if (!merchantId || isNew) return
     setLoading(true)
     try {
       const items = await cryptoApi.merchantApiKeys.list(merchantId)
@@ -75,7 +65,7 @@ export function MerchantAPIKeysTab({ merchantId, isNew }: MerchantAPIKeysTabProp
     } finally {
       setLoading(false)
     }
-  }, [merchantId, isNew])
+  }, [merchantId])
 
   useEffect(() => {
     loadKeys()
@@ -99,14 +89,6 @@ export function MerchantAPIKeysTab({ merchantId, isNew }: MerchantAPIKeysTabProp
     setTimeout(() => setCopied(false), 2000)
   }
 
-  if (isNew) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground gap-3">
-        <Key className="h-8 w-8 opacity-40" />
-        <p className="text-sm">Сохраните мерчанта, чтобы управлять API-ключами</p>
-      </div>
-    )
-  }
 
   return (
     <div className="space-y-4">

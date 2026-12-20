@@ -9,7 +9,8 @@ import {
 import { allWidgetDefinitions } from "../../lib/widget-registry"
 import { preferencesSchema } from "../../lib/schemas/preferences"
 import { networkHealth, networkProblem } from "../../configuration/crypto/lib/admin-dashboard"
-import type { CryptoNetworkState } from "../../configuration/crypto/types/crypto-network"
+import { networkState } from "../fixtures/crypto-network"
+import type { CryptoRuntimeEndpointStatus } from "../../configuration/crypto/types/generated/http-contracts"
 import type { WidgetPlacement } from "../../types/dashboard"
 
 const ids = (rows: WidgetPlacement[][]) => rows.map(row => row.map(w => w.instanceId))
@@ -50,9 +51,20 @@ test("rows never ask for more than 12 columns: adding, resizing and removing kee
   expect(fitRows([[], [counter("x")], []])).toEqual([[counter("x")]])
 })
 
+function endpoint(providerId: string, role: string, state: string): CryptoRuntimeEndpointStatus {
+  return { endpointId: providerId, providerId, role, state, failures: 0 }
+}
+
+function healthyState(now: number, endpoints = [endpoint("a", "rpc", "closed")]) {
+  const state = networkState(new Date(now).toISOString())
+  state.policy.enabled = true
+  state.runtime.rpcEndpoints = endpoints
+  return state
+}
+
 test("network counters distinguish disabled, stale, operational hold and healthy states", () => {
   const now = Date.parse("2026-10-03T12:00:00Z")
-  const state = { capabilities: { requiredRpcRoles: ["rpc"], externalResourceMode: "none" }, policy: { enabled: true }, runtime: { observedAt: "2026-10-03T12:00:00Z", operationalHold: false, signerReady: true, rpcEndpoints: [{ role: "rpc", state: "closed" }] } } as CryptoNetworkState
+  const state = healthyState(now)
   expect(networkProblem(state, now)).toBeNull()
   expect(networkProblem({ ...state, policy: { ...state.policy, enabled: false }, runtime: { ...state.runtime, signerReady: false } }, now)).toBeNull()
   expect(networkProblem({ ...state, runtime: { ...state.runtime, observedAt: "2026-10-03T11:58:30Z" } }, now)).toBe("Нет свежего состояния")
@@ -61,23 +73,23 @@ test("network counters distinguish disabled, stale, operational hold and healthy
 test("a degraded reserve RPC warns without counting the network as broken", () => {
   const now = Date.parse("2026-10-03T12:00:00Z")
   const endpoints = [
-    { role: "rpc", providerId: "a", state: "closed" },
-    { role: "rpc", providerId: "b", state: "closed" },
-    { role: "rpc", providerId: "c", state: "degraded" },
+    endpoint("a", "rpc", "closed"),
+    endpoint("b", "rpc", "closed"),
+    endpoint("c", "rpc", "degraded"),
   ]
-  const state = { capabilities: { requiredRpcRoles: ["rpc"], externalResourceMode: "none" }, policy: { enabled: true }, runtime: { observedAt: "2026-10-03T12:00:00Z", operationalHold: false, signerReady: true, rpcEndpoints: endpoints } } as CryptoNetworkState
+  const state = healthyState(now, endpoints)
   expect(networkHealth(state, now)).toEqual({ level: "warning", label: "RPC нестабилен: 1 из 3" })
   expect(networkProblem(state, now)).toBeNull()
 
-  const noneReady = { ...state, runtime: { ...state.runtime, rpcEndpoints: endpoints.map(e => ({ ...e, state: "open" })) } } as CryptoNetworkState
+  const noneReady = { ...state, runtime: { ...state.runtime, rpcEndpoints: endpoints.map(e => ({ ...e, state: "open" })) } }
   expect(networkProblem(noneReady, now)).toBe("Нет готового RPC: rpc")
-  const tron = { ...state, capabilities: { requiredRpcRoles: ["fullnode", "solidity"], externalResourceMode: "optional" }, runtime: { ...state.runtime, rpcEndpoints: [{ role: "fullnode", state: "closed" }, { role: "solidity", state: "degraded" }] } } as CryptoNetworkState
+  const tron = { ...state, capabilities: { ...state.capabilities, requiredRpcRoles: ["fullnode", "solidity"], externalResourceMode: "optional" }, runtime: { ...state.runtime, rpcEndpoints: [endpoint("fullnode", "fullnode", "closed"), endpoint("solidity", "solidity", "degraded")] } }
   expect(networkProblem(tron, now)).toBe("Нет готового RPC: solidity")
-  const wrongChain = { ...state, runtime: { ...state.runtime, rpcEndpoints: [...endpoints, { role: "rpc", state: "wrong_chain" }] } } as CryptoNetworkState
+  const wrongChain = { ...state, runtime: { ...state.runtime, rpcEndpoints: [...endpoints, endpoint("rpc", "rpc", "wrong_chain")] } }
   expect(networkProblem(wrongChain, now)).toBe("RPC другой сети")
-  const rental = { ...tron, policy: { enabled: true, externalResources: { strategy: "prefer_rental" } }, runtime: { ...tron.runtime, rpcEndpoints: [{ role: "fullnode", state: "closed" }, { role: "solidity", state: "closed" }], resourceProviderReady: false } } as CryptoNetworkState
+  const rental = { ...tron, policy: { ...tron.policy, externalResources: { providerAccountIds: ["a"], providerFailureThreshold: 3, providerOpenSeconds: 30, strategy: "prefer_rental" } }, runtime: { ...tron.runtime, rpcEndpoints: [endpoint("fullnode", "fullnode", "closed"), endpoint("solidity", "solidity", "closed")], resourceProviderReady: false } }
   expect(networkProblem(rental, now)).toBe("Ресурсы недоступны")
-  expect(networkProblem({ ...rental, policy: { enabled: true, externalResources: { strategy: "burn_only" } } } as CryptoNetworkState, now)).toBeNull()
+  expect(networkProblem({ ...rental, policy: { ...rental.policy, externalResources: { ...rental.policy.externalResources, strategy: "burn_only" } } }, now)).toBeNull()
 })
 
 

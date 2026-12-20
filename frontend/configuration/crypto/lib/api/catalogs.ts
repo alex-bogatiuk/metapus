@@ -14,15 +14,9 @@ export const cryptoCatalogsApi = {
         contracts.UpdateTokenRequest
     >("/catalog/tokens"),
 
-    wallets: createCatalogApi<
-        contracts.WalletResponse,
-        contracts.CreateWalletRequest,
-        contracts.UpdateWalletRequest
-    >("/catalog/wallets"),
-
     cryptoProviderAccounts: createCatalogApi<
-        import("@/configuration/crypto/types/crypto-network").CryptoProviderAccount,
-        import("@/configuration/crypto/types/generated/http-contracts").CreateCryptoProviderAccountRequest,
-        import("@/configuration/crypto/types/generated/http-contracts").UpdateCryptoProviderAccountRequest
+        contracts.CryptoProviderAccountResponse,
+        contracts.CreateCryptoProviderAccountRequest,
+        contracts.UpdateCryptoProviderAccountRequest
     >("/catalog/crypto-provider-accounts"),
 }

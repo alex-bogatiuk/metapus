@@ -1,7 +1,7 @@
 import { SCOPED_STORAGE_PREFIX, registerScopedStore } from "@/lib/auth-scope"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
-import type { PortalMerchantItem } from "@/configuration/crypto/types/portal-api"
+import type { PortalMerchantItem } from "@/configuration/crypto/types/generated/http-contracts"
 
 interface PortalState {
   activeMerchantId: string | null
@@ -13,9 +13,6 @@ interface PortalActions {
   setMerchants: (items: PortalMerchantItem[]) => void
   reset: () => void
 }
-
-// Before the scoped prefix the store persisted under this key; drop what is left.
-try { if (typeof localStorage !== "undefined") localStorage.removeItem("metapus-portal") } catch { /* storage disabled */ }
 
 export const usePortalStore = create<PortalState & PortalActions>()(
   persist(

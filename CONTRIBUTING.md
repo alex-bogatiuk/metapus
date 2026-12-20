@@ -112,7 +112,7 @@ npm run dev
 ### Frontend (TypeScript / React)
 
 - **No `any`** in new code.
-- Use **Factory Pattern** for API clients (`createCatalogApi`, `createDocumentApi`).
+- Use `createCatalogApi` for catalog clients and metadata-driven document actions.
 - Use **Generic Page Components** (`CatalogListPage`, `ListContent`) for list views.
 - Use **Custom Hooks** (`useCatalogForm`, `useDocumentListPage`) for orchestration.
 - Money/amounts must respect `decimalPlaces` — never hardcode divisors like `100`.

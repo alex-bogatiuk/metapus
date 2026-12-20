@@ -1,27 +1,28 @@
 "use client"
 
 import { hasDocumentCapability } from "@/lib/document-capabilities"
-import { type SigningJobStatus } from "@/configuration/crypto/components/documents/treasury-withdrawals/withdrawals-table"
 import { useCompactMode } from "@/hooks/useCompactMode"
 import { useFormDraft } from "@/hooks/useFormDraft"
 import { useLatestRequest } from "@/hooks/useLatestRequest"
 import { useTabDirty } from "@/hooks/useTabDirty"
 import { useTreasuryReconciliation } from "@/configuration/crypto/hooks/useTreasuryReconciliation"
 
-import { compareRawAmounts, copyToClipboard, formatMinorUnits, toRawUnits } from "@/lib/format"
-import { createFormDraftKey } from "@/stores/useFormDraftStore"
+import { compareRawAmounts, copyToClipboard, toRawUnits } from "@/lib/format"
+import { createTabStateKey } from "@/stores/useTabStateStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import type { AdvancedFilterItem } from "@/types/common"
+import type { TreasuryWithdrawalStatus } from "@/configuration/crypto/types/treasury"
 import type {
-  ExternalOutflow,
-  TreasuryAddress,
-  TreasuryAvailability,
-  TreasurySourceWallet,
-  TreasuryTokenOption,
-  TreasuryWithdrawal,
-  TreasuryWithdrawalStatus
-} from "@/configuration/crypto/types/treasury"
-import { usePathname, useRouter } from "next/navigation"
+  SigningJobStatusResponse,
+  ExternalOutflowResponse as ExternalOutflow,
+  TreasuryAddressResponse as TreasuryAddress,
+  TreasuryAvailabilityResponse as TreasuryAvailability,
+  TreasurySourceWalletResponse as TreasurySourceWallet,
+  CryptoTokenResponse as TreasuryTokenOption,
+  TreasuryWithdrawalResponse as TreasuryWithdrawal,
+} from "@/configuration/crypto/types/generated/http-contracts"
+import { treasuryAmount } from "@/configuration/crypto/lib/treasury-amount"
+import { usePathname } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
@@ -37,7 +38,7 @@ interface WithdrawalDraft {
   newAddress: string
   newAddressLabel: string
 }
-const withdrawalDraftKey = createFormDraftKey<WithdrawalDraft>("treasury.withdrawal")
+const withdrawalDraftKey = createTabStateKey<WithdrawalDraft>("treasury.withdrawal")
 const EMPTY_DRAFT: WithdrawalDraft = {
   tokenId: "", sourceWalletId: "", addressId: "", amount: "", description: "", newAddress: "", newAddressLabel: "",
 }
@@ -54,7 +55,6 @@ export function useTreasuryWithdrawals() {
   }
   const listRequests = useLatestRequest()
   const tokenRequests = useLatestRequest()
-  const router = useRouter()
   const compact = useCompactMode()
   const entityMeta = useMetadataStore((s) => s.getEntity("treasury_withdrawal"))
   const title = entityMeta?.presentation.plural ?? "Казначейские выводы"
@@ -77,7 +77,7 @@ export function useTreasuryWithdrawals() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [actionID, setActionID] = useState<string | null>(null)
-  const [signingJobs, setSigningJobs] = useState<Record<string, SigningJobStatus>>({})
+  const [signingJobs, setSigningJobs] = useState<Partial<Record<string, SigningJobStatusResponse>>>({})
   const [signingJobLoadingID, setSigningJobLoadingID] = useState<string | null>(null)
   const tokenByID = useMemo(() => new Map(tokens.map((token) => [token.id, token])), [tokens])
   const selectedToken = tokenByID.get(tokenId)
@@ -108,11 +108,9 @@ export function useTreasuryWithdrawals() {
 
   const canCreateAddress = !!selectedToken && !!newAddress.trim() && !saving
   const formatTokenAmount = useCallback(
-    (minor: string, itemTokenId = tokenId) => {
-      const token = tokenByID.get(itemTokenId)
-      return `${formatMinorUnits(String(minor), token?.decimalPlaces ?? 6)} ${token?.symbol || token?.code || ""}`.trim()
-    },
-    [tokenByID, tokenId],
+    (minor: string, itemTokenId: string | undefined) =>
+      treasuryAmount(minor, itemTokenId ? tokenByID.get(itemTokenId) : undefined),
+    [tokenByID],
   )
 
   const loadLists = useCallback(async () => {
@@ -309,5 +307,5 @@ export function useTreasuryWithdrawals() {
   }
   const { changeIncident, closeOutflow, selectedOutflowID, outflowDetail, outflowDetailLoading, incidentAction, classification, incidentReason, matchedBasisType, matchedBasisId, evidence, openOutflow, handleClassifyOutflow, handleAdjustmentDecision, handleResolveOutflow } = useTreasuryReconciliation(loadLists)
 
-  return { changeIncident, closeOutflow, changeField, router, compact, title, canCreateTreasuryWithdrawal, approveActionLabel, rejectActionLabel, activeTab, setActiveTab, tokens, sourceWallets, withdrawals, outflows, availability, statusFilter, setStatusFilter, tokenId, sourceWalletId, addressId, amount, description, newAddress, newAddressLabel, loading, saving, actionID, signingJobs, signingJobLoadingID, selectedOutflowID, outflowDetail, outflowDetailLoading, incidentAction, classification, incidentReason, matchedBasisType, matchedBasisId, evidence, filteredAddresses, selectedWallet, normalizedAmount, amountExceedsWallet, amountExceedsRevenue, canCreateWithdrawal, canCreateAddress, formatTokenAmount, loadLists, handleCreateAddress, handleCreateWithdrawal, handleApprove, handleLoadSigningJob, handleRetrySigning, handleReject, copyAddress, openOutflow, handleClassifyOutflow, handleAdjustmentDecision, handleResolveOutflow }
+  return { changeIncident, closeOutflow, changeField, compact, title, canCreateTreasuryWithdrawal, approveActionLabel, rejectActionLabel, activeTab, setActiveTab, tokens, sourceWallets, withdrawals, outflows, availability, statusFilter, setStatusFilter, tokenId, sourceWalletId, addressId, amount, description, newAddress, newAddressLabel, loading, saving, actionID, signingJobs, signingJobLoadingID, selectedOutflowID, outflowDetail, outflowDetailLoading, incidentAction, classification, incidentReason, matchedBasisType, matchedBasisId, evidence, filteredAddresses, selectedWallet, normalizedAmount, amountExceedsWallet, amountExceedsRevenue, canCreateWithdrawal, canCreateAddress, formatTokenAmount, loadLists, handleCreateAddress, handleCreateWithdrawal, handleApprove, handleLoadSigningJob, handleRetrySigning, handleReject, copyAddress, openOutflow, handleClassifyOutflow, handleAdjustmentDecision, handleResolveOutflow }
 }

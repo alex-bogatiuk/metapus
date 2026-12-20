@@ -6,7 +6,6 @@
 
 import { useMemo, useCallback } from "react"
 import type { Column } from "@/components/shared/data-table"
-import { canonicalizeColumnKeys } from "@/lib/metadata-columns"
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
 
 // ── Types ───────────────────────────────────────────────────────────────
@@ -55,12 +54,11 @@ export function useVisibleColumns<T>({
 
     // Effective visible keys: saved preferences → default.
     // The saved array preserves USER ORDER (from DnD reorder).
-    // Overlay aliases like statusName → status are rewritten so old prefs survive.
     const visibleKeys = useMemo(() => {
         const allKeys = allColumns.map((c) => c.key)
         const allKeySet = new Set(allKeys)
         const source = savedColumns && savedColumns.length > 0 ? savedColumns : defaultVisibleKeys
-        return canonicalizeColumnKeys(source, allKeySet).filter((k) => allKeySet.has(k))
+        return [...new Set(source)].filter((k) => allKeySet.has(k))
     }, [savedColumns, defaultVisibleKeys, allColumns])
 
     // Filtered & ORDERED columns for DataTable — respects visibleKeys order.

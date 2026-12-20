@@ -5,14 +5,15 @@ import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { usePortalStore } from "@/configuration/crypto/stores/usePortalStore"
 
+import type { WithdrawalRiskClass } from "@/configuration/crypto/types/portal-api"
 import type {
   PortalWithdrawalAddress,
   PortalCreateWithdrawalRequest,
   PortalTokenBalance,
   PortalCurrencyItem,
   PortalRefundablePaymentResponse,
- WithdrawalRiskClass,
-} from "@/configuration/crypto/types/portal-api"
+  PortalRiskBalanceResponse,
+} from "@/configuration/crypto/types/generated/http-contracts"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -30,7 +31,6 @@ import { Badge } from "@/components/ui/badge"
 import { ArrowLeft, Copy, Loader2, Send, Shield, Wallet } from "lucide-react"
 import { toast } from "sonner"
 import { riskClassLabels as riskLabels, isRiskClass } from "@/configuration/crypto/lib/aml-risk"
-import type { PortalRiskBalanceResponse } from "@/configuration/crypto/types/generated/http-contracts"
 import { rawMinorToMajor } from "@/lib/money"
 import { formatMinorUnits } from "@/lib/format"
 import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui/field"

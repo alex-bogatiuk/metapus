@@ -22,7 +22,7 @@ interface CatalogFormApi<TRes, TCreate, TUpdate> {
 }
 
 interface UseCatalogFormOptions<TState, TRes, TCreate, TUpdate> {
-  draftKey: import("@/stores/useFormDraftStore").FormDraftKey<TState>
+  draftKey: import("@/stores/useTabStateStore").TabStateKey<TState>
   /** Entity display name for toolbar (e.g. "Counterparty"). Used as fallback when entityKey is not provided. */
   entityName: string
   /** Entity key for metadata-driven label resolution (e.g. "counterparty"). Overrides entityName when metadata is loaded. */

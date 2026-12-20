@@ -23,7 +23,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { api } from "@/lib/api"
-import type { TenantListResponse } from "@/lib/api"
+import type { TenantListResponse } from "@/types/generated/http-contracts"
 import { cn } from "@/lib/utils"
 
 function StatCard({

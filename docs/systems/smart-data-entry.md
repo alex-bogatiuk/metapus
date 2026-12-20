@@ -4,7 +4,7 @@
 > **Тип:** Concept
 > **Аудитория:** Frontend Developer
 
-`frontend/lib/table-field-navigation.ts` предоставляет `advanceToFirstEmptyField(row)` и навигацию по редактируемым ячейкам. Утилита ищет доступное пустое поле; заполненность reference-кнопок определяется через `data-has-value`.
+`frontend/lib/table-field-navigation.ts` предоставляет `advanceToNextField(fromElement)` и навигацию по редактируемым ячейкам. Утилита ищет доступное пустое поле; заполненность reference-кнопок определяется через `data-has-value`.
 
 `ReferenceField` поддерживает `autoAdvance={true}`: после выбора значения компонент переносит фокус вправо. По умолчанию опция выключена. Асинхронное заполнение зависимых полей должно завершиться до переноса фокуса; его реализует вызывающий сценарий.
 

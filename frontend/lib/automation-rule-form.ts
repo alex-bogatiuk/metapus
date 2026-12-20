@@ -1,3 +1,4 @@
+import type { JsonObject } from "@/lib/json-value"
 import type { FieldRule } from "@/hooks/useFormValidation"
 // Shared types and helpers for automation rule forms (new + edit).
 // Eliminates duplication between new/page.tsx and [id]/page.tsx.
@@ -11,6 +12,8 @@ import type {
 // ── Form State ──────────────────────────────────────────────────────────
 
 export interface RuleFormState {
+  organizationId?: string
+  reportExtraFilters?: JsonObject
   id?: string
   name: string
   description: string
@@ -193,6 +196,7 @@ function resolveEventType(s: RuleFormState): string {
 
 export function mapRuleToCreate(s: RuleFormState): CreateRuleRequest {
   const base: CreateRuleRequest = {
+    organizationId: s.organizationId,
     name: s.name,
     description: s.description || undefined,
     triggerType: s.triggerType,
@@ -212,6 +216,7 @@ export function mapRuleToCreate(s: RuleFormState): CreateRuleRequest {
 
   if (s.reactionType === "generate_report" && s.reportDatasetKey) {
     base.reportConfig = {
+      extraFilters: s.reportExtraFilters,
       datasetKey: s.reportDatasetKey,
       variantId: s.reportVariantId || undefined,
       periodType: s.reportPeriodType,
@@ -276,6 +281,8 @@ export function mapRuleFromResponse(r: AutomationRule): RuleFormState {
     version: r.version,
     subscribers: entries,
     // Report config fields
+    organizationId: r.organizationId ?? undefined,
+    reportExtraFilters: rc?.extraFilters,
     reportDatasetKey: rc?.datasetKey || "",
     reportVariantId: rc?.variantId || "",
     reportPeriodType: rc?.periodType ?? "today",
@@ -320,6 +327,7 @@ export function mapTriggerChange(f: RuleFormState, triggerType: TriggerType): Pa
     if (f.conditionCel === INITIAL_RULE_STATE.conditionCel) patch.conditionCel = ""
     if (f.actionTemplate === INITIAL_RULE_STATE.actionTemplate) patch.actionTemplate = "{{ json .doc }}"
     if (f.reactionType === "generate_report") patch.reactionType = "notify"
+    patch.reportExtraFilters = undefined
     patch.reportDatasetKey = INITIAL_RULE_STATE.reportDatasetKey
     patch.reportVariantId = INITIAL_RULE_STATE.reportVariantId
     patch.reportPeriodType = INITIAL_RULE_STATE.reportPeriodType

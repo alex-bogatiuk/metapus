@@ -28,9 +28,10 @@ test("report variants validate the complete configuration before restoring a tab
         config: { selectedFields: ["total_amount"], visibleColumns: ["total_amount"], groupBy: [], sortColumn: null, sortDirection: "asc", filters: { posted: true, __advancedState: { total_amount: { operator: "eq", value: "9007199254740993" } } }, advancedFilters: [] },
         version: 1, createdAt: "2026-09-13T00:00:00Z", updatedAt: "2026-09-13T00:00:00Z",
     }
-    expect(variantConfigSchema.parse({
+    expect(variantConfigSchema.parse({ ...wire.config, advancedFilters: [filter] }).advancedFilters).toStrictEqual([filter])
+    expect(variantConfigSchema.safeParse({
         ...wire.config, advancedFilters: [{ ...filter, scale: 10000 }],
-    }).advancedFilters).toStrictEqual([filter])
+    }).success).toBe(false)
     expect(restoreVariantState(wire)).toMatchObject({ filters: { posted: true }, advancedState: wire.config.filters.__advancedState })
     const nativeFetch = globalThis.fetch
     try {
@@ -48,6 +49,10 @@ test("the report metadata schema requires an array even when no fields can be se
     expect(reportMetadataSchema.safeParse(base).success).toBe(false)
     expect(reportMetadataSchema.safeParse({ ...base, availableFields: null }).success).toBe(false)
     expect(reportMetadataSchema.parse({ ...base, availableFields: [] }).availableFields).toEqual([])
+
+    const ref = { key: "partner", name: "partner", label: "Партнёр", type: "ref", kind: "dimension" }
+    expect(reportMetadataSchema.safeParse({ ...base, availableFields: [ref] }).success).toBe(false)
+    expect(reportMetadataSchema.safeParse({ ...base, availableFields: [{ ...ref, refPresentation: "name" }] }).success).toBe(true)
 
     // @ts-expect-error The frontend contract requires availableFields.
     const incomplete: ReportMeta = base

@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test"
 import type { useDocumentBatchActions } from "../../hooks/useDocumentBatchActions"
-import type { createDocumentApi } from "../../lib/api"
 import { allowsDocumentBatchAction, hasDocumentCapability } from "../../lib/document-capabilities"
 import type { DocumentCapabilities } from "../../types/metadata"
 
@@ -32,7 +31,5 @@ test("each batch action needs the operation and the route for the current select
   }
 })
 
-// @ts-expect-error Filter batches have no JSON client on the factory.
-export type FactoryFilterBatch = ReturnType<typeof createDocumentApi>["batchActionByFilter"]
 // @ts-expect-error The batch hook has no JSON method for filter batches.
 export type HookFilterBatch = NonNullable<Parameters<typeof useDocumentBatchActions>[0]["api"]>["batchActionByFilter"]

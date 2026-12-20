@@ -1,7 +1,7 @@
-import type { CryptoNetworkState, ResourceStrategy } from "@/configuration/crypto/types/crypto-network"
+import type { CryptoNetworkStateResponse as CryptoNetworkState } from "@/configuration/crypto/types/generated/http-contracts"
 
 /** The worker publishes every 30 s; one missed cycle is tolerated. */
-export const RUNTIME_FRESH_MS = 60_000
+const RUNTIME_FRESH_MS = 60_000
 const CLOCK_SKEW_MS = 60_000
 
 export function isRuntimeFresh(observedAt: string, now = Date.now()): boolean {
@@ -9,7 +9,7 @@ export function isRuntimeFresh(observedAt: string, now = Date.now()): boolean {
   return Number.isFinite(age) && age <= RUNTIME_FRESH_MS && age >= -CLOCK_SKEW_MS
 }
 
-function resourceProviderRequired(state: CryptoNetworkState, strategy: ResourceStrategy | undefined): boolean {
+function resourceProviderRequired(state: CryptoNetworkState, strategy: string | undefined): boolean {
   return state.capabilities.externalResourceMode !== "none" && strategy !== undefined && strategy !== "burn_only"
 }
 
@@ -21,7 +21,7 @@ function resourceProviderRequired(state: CryptoNetworkState, strategy: ResourceS
  */
 export function networkReadinessProblem(
   state: CryptoNetworkState,
-  resourceStrategy: ResourceStrategy | undefined = state.policy.externalResources?.strategy,
+  resourceStrategy: string | undefined = state.policy.externalResources?.strategy,
   now = Date.now(),
 ): string | null {
   const runtime = state.runtime
@@ -37,13 +37,13 @@ export function networkReadinessProblem(
 }
 
 /** A ready network can still run on fewer RPC endpoints than configured. */
-export function networkRPCWarning(state: CryptoNetworkState): string | null {
+function networkRPCWarning(state: CryptoNetworkState): string | null {
   const endpoints = state.runtime.rpcEndpoints
   const unhealthy = endpoints.filter((endpoint) => endpoint.state !== "closed").length
   return unhealthy > 0 ? `RPC нестабилен: ${unhealthy} из ${endpoints.length}` : null
 }
 
-export type NetworkHealth = { level: "problem" | "warning"; label: string }
+type NetworkHealth = { level: "problem" | "warning"; label: string }
 
 /** Dashboard health of a network with processing enabled; null when healthy. */
 export function networkHealth(state: CryptoNetworkState, now = Date.now()): NetworkHealth | null {

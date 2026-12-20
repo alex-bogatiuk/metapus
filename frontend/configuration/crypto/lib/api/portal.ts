@@ -1,14 +1,6 @@
+import type * as Platform from "@/types/generated/http-contracts"
+import type * as Wire from "@/configuration/crypto/types/generated/http-contracts"
 import "./contracts" // registers the configuration's route contracts before any request
-import type {
-    MerchantAPIKeyListItem,
-    MerchantAPIKeyResponse,
-    CreateMerchantAPIKeyRequest,
-    MerchantAPIKeyListResponse,
-    MerchantUserItem,
-    MerchantUserListResponse,
-    AddMerchantUserRequest,
-    UpdateMerchantUserRoleRequest,
-} from "@/configuration/crypto/types/merchant-api"
 import { apiFetch, createScopedClient } from "@/lib/api/core"
 import { downloadBlob } from "@/lib/download"
 
@@ -17,45 +9,36 @@ const { fetch: portalFetch, fetchBlob: portalFetchBlob } = createScopedClient("p
 
 export const portalApi = {
     merchants: () =>
-        portalFetch<{ items: import("@/configuration/crypto/types/portal-api").PortalMerchantItem[] }>("/merchants"),
+        portalFetch<Wire.PortalMerchantListResponse>("/merchants"),
 
     summary: (merchantId?: string) => {
         const qs = merchantId ? `?merchant_id=${encodeURIComponent(merchantId)}` : ""
-        return portalFetch<import("@/configuration/crypto/types/portal-api").PortalSummaryResponse>(`/dashboard/summary${qs}`)
+        return portalFetch<Wire.PortalSummaryResponse>(`/dashboard/summary${qs}`)
     },
 
     currencies: (merchantId?: string) => {
         const qs = merchantId ? `?merchant_id=${encodeURIComponent(merchantId)}` : ""
-        return portalFetch<{ items: import("@/configuration/crypto/types/portal-api").PortalCurrencyItem[] }>(`/dashboard/currencies${qs}`)
+        return portalFetch<Wire.PortalCurrencyListResponse>(`/dashboard/currencies${qs}`)
     },
 
     chart: (period: "7d" | "30d" | "90d" = "30d", merchantId?: string) => {
         const params: string[] = [`period=${period}`]
         if (merchantId) params.push(`merchant_id=${encodeURIComponent(merchantId)}`)
-        return portalFetch<{ items: import("@/configuration/crypto/types/portal-api").PortalChartPoint[] }>(`/dashboard/chart?${params.join("&")}`)
+        return portalFetch<Wire.PortalChartResponse>(`/dashboard/chart?${params.join("&")}`)
     },
 
     funnel: (merchantId?: string) => {
         const qs = merchantId ? `?merchant_id=${encodeURIComponent(merchantId)}` : ""
-        return portalFetch<import("@/configuration/crypto/types/portal-api").PortalFunnelResponse>(`/dashboard/funnel${qs}`)
+        return portalFetch<Wire.PortalFunnelResponse>(`/dashboard/funnel${qs}`)
     },
 
     balance: (merchantId?: string) => {
-        const params: string[] = []
-        if (merchantId) params.push(`merchant_id=${encodeURIComponent(merchantId)}`)
-        const qs = params.length > 0 ? `?${params.join("&")}` : ""
-        return portalFetch<import("@/configuration/crypto/types/portal-api").PortalBalanceResponse>(`/dashboard/balance${qs}`)
-    },
-
-    balanceDetailed: (merchantId?: string) => {
-        const params: string[] = []
-        if (merchantId) params.push(`merchant_id=${encodeURIComponent(merchantId)}`)
-        const qs = params.length > 0 ? `?${params.join("&")}` : ""
-        return portalFetch<import("@/configuration/crypto/types/portal-api").PortalDetailedBalanceResponse>(`/balances${qs}`)
+        const qs = merchantId ? `?merchant_id=${encodeURIComponent(merchantId)}` : ""
+        return portalFetch<Wire.PortalBalanceResponse>(`/balances${qs}`)
     },
 
     riskBalance: (merchantId: string) =>
-        portalFetch<import("@/configuration/crypto/types/generated/http-contracts").PortalRiskBalanceResponse>(
+        portalFetch<Wire.PortalRiskBalanceResponse>(
             `/balances/risk?${new URLSearchParams({ merchant_id: merchantId })}`
         ),
 
@@ -72,7 +55,7 @@ export const portalApi = {
         if (params?.limit) entries.push(["limit", String(params.limit)])
         if (params?.offset) entries.push(["offset", String(params.offset)])
         const qs = entries.length > 0 ? "?" + new URLSearchParams(entries).toString() : ""
-        return portalFetch<import("@/configuration/crypto/types/portal-api").PortalInvoiceListResponse>(`/invoices${qs}`)
+        return portalFetch<Wire.PortalInvoiceListResponse>(`/invoices${qs}`)
     },
 
     exportInvoicesCsv: async (params?: import("@/configuration/crypto/types/portal-api").InvoiceFilterParams) => {
@@ -92,9 +75,9 @@ export const portalApi = {
 
     apiKeys: {
         list: (merchantId: string) =>
-            portalFetch<{ items: MerchantAPIKeyListItem[]; total: number }>(`/api-keys?merchant_id=${encodeURIComponent(merchantId)}`),
-        create: (merchantId: string, body: CreateMerchantAPIKeyRequest) =>
-            portalFetch<MerchantAPIKeyResponse>(`/api-keys?merchant_id=${encodeURIComponent(merchantId)}`, {
+            portalFetch<Wire.MerchantAPIKeyListResponse>(`/api-keys?merchant_id=${encodeURIComponent(merchantId)}`),
+        create: (merchantId: string, body: Wire.CreateMerchantAPIKeyRequest) =>
+            portalFetch<Wire.MerchantAPIKeyResponse>(`/api-keys?merchant_id=${encodeURIComponent(merchantId)}`, {
                 method: "POST",
                 body: JSON.stringify(body),
             }),
@@ -111,10 +94,10 @@ export const portalApi = {
             if (params?.limit) entries.push(["limit", String(params.limit)])
             if (params?.offset) entries.push(["offset", String(params.offset)])
             const qs = entries.length > 0 ? "?" + new URLSearchParams(entries).toString() : ""
-            return portalFetch<import("@/configuration/crypto/types/portal-api").PortalPaymentLinkListResponse>(`/payment-links${qs}`)
+            return portalFetch<Wire.PortalPaymentLinkListResponse>(`/payment-links${qs}`)
         },
-        create: (merchantId: string, body: import("@/configuration/crypto/types/portal-api").CreatePaymentLinkRequest) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").PortalPaymentLinkCreateResponse>(`/payment-links?merchant_id=${encodeURIComponent(merchantId)}`, {
+        create: (merchantId: string, body: Wire.CreatePaymentLinkRequest) =>
+            portalFetch<Wire.PortalPaymentLinkCreateResponse>(`/payment-links?merchant_id=${encodeURIComponent(merchantId)}`, {
                 method: "POST",
                 body: JSON.stringify(body),
             }),
@@ -122,31 +105,31 @@ export const portalApi = {
 
     settings: {
         get: (merchantId: string) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").PortalSettingsResponse>(`/settings?merchant_id=${encodeURIComponent(merchantId)}`),
-        update: (merchantId: string, body: import("@/configuration/crypto/types/portal-api").UpdatePortalSettingsRequest) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").PortalSettingsResponse>(`/settings?merchant_id=${encodeURIComponent(merchantId)}`, {
+            portalFetch<Wire.PortalSettingsResponse>(`/settings?merchant_id=${encodeURIComponent(merchantId)}`),
+        update: (merchantId: string, body: Wire.UpdatePortalSettingsRequest) =>
+            portalFetch<Wire.PortalSettingsResponse>(`/settings?merchant_id=${encodeURIComponent(merchantId)}`, {
                 method: "PATCH",
                 body: JSON.stringify(body),
             }),
         fees: (merchantId: string) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").PortalFeeScheduleResponse>(
+            portalFetch<Wire.PortalFeeScheduleResponse>(
                 `/settings/fees?merchant_id=${encodeURIComponent(merchantId)}`,
             ),
     },
 
-    createInvoice: (merchantId: string, body: import("@/configuration/crypto/types/portal-api").PortalCreateInvoiceRequest) =>
-        portalFetch<import("@/configuration/crypto/types/portal-api").PortalCreateInvoiceResponse>(
+    createInvoice: (merchantId: string, body: Wire.PortalCreateInvoiceRequest) =>
+        portalFetch<Wire.PortalCreateInvoiceResponse>(
             `/invoices?merchant_id=${encodeURIComponent(merchantId)}`,
             { method: "POST", body: JSON.stringify(body) },
         ),
 
     invoiceDetail: (invoiceId: string, merchantId?: string) => {
         const qs = merchantId ? `?merchant_id=${encodeURIComponent(merchantId)}` : ""
-        return portalFetch<import("@/configuration/crypto/types/portal-api").PortalInvoiceDetailResponse>(`/invoices/${invoiceId}${qs}`)
+        return portalFetch<Wire.PortalInvoiceDetailResponse>(`/invoices/${invoiceId}${qs}`)
     },
 
     refundablePayment: (merchantId: string, paymentId: string) =>
-        portalFetch<import("@/configuration/crypto/types/portal-api").PortalRefundablePaymentResponse>(
+        portalFetch<Wire.PortalRefundablePaymentResponse>(
             `/payments/${encodeURIComponent(paymentId)}/refund?merchant_id=${encodeURIComponent(merchantId)}`,
         ),
 
@@ -159,16 +142,16 @@ export const portalApi = {
         if (params?.limit) entries.push(["limit", String(params.limit)])
         if (params?.offset) entries.push(["offset", String(params.offset)])
         const qs = entries.length > 0 ? "?" + new URLSearchParams(entries).toString() : ""
-        return portalFetch<import("@/configuration/crypto/types/portal-api").PortalWithdrawalListResponse>(`/withdrawals${qs}`)
+        return portalFetch<Wire.PortalWithdrawalListResponse>(`/withdrawals${qs}`)
     },
 
     withdrawalAddresses: (merchantId: string) =>
-        portalFetch<import("@/configuration/crypto/types/portal-api").PortalWithdrawalAddressListResponse>(
+        portalFetch<Wire.PortalWithdrawalAddressListResponse>(
             `/withdrawal-addresses?merchant_id=${encodeURIComponent(merchantId)}`,
         ),
 
-    addWithdrawalAddress: (merchantId: string, body: import("@/configuration/crypto/types/portal-api").PortalAddWithdrawalAddressRequest) =>
-        portalFetch<{ id: string }>(
+    addWithdrawalAddress: (merchantId: string, body: Wire.PortalAddWithdrawalAddressRequest) =>
+        portalFetch<Wire.PortalWithdrawalAddressCreatedResponse>(
             `/withdrawal-addresses?merchant_id=${encodeURIComponent(merchantId)}`,
             { method: "POST", body: JSON.stringify(body) },
         ),
@@ -181,33 +164,33 @@ export const portalApi = {
 
     withdrawalRequests: (merchantId?: string) => {
         const qs = merchantId ? `?merchant_id=${encodeURIComponent(merchantId)}` : ""
-        return portalFetch<import("@/configuration/crypto/types/portal-api").PortalWithdrawalRequestListResponse>(`/withdrawal-requests${qs}`)
+        return portalFetch<Wire.PortalWithdrawalRequestListResponse>(`/withdrawal-requests${qs}`)
     },
 
-    createWithdrawalRequest: (merchantId: string, body: import("@/configuration/crypto/types/portal-api").PortalCreateWithdrawalRequest) =>
-        portalFetch<{ id: string; number: string; status: string }>(
+    createWithdrawalRequest: (merchantId: string, body: Wire.PortalCreateWithdrawalRequest) =>
+        portalFetch<Wire.PortalWithdrawalCreatedResponse>(
             `/withdrawal-requests?merchant_id=${encodeURIComponent(merchantId)}`,
             { method: "POST", body: JSON.stringify(body) },
         ),
 
     rejectWithdrawalRequest: (merchantId: string, id: string, reason?: string) =>
-        portalFetch<{ status: string }>(
+        portalFetch<Platform.StatusResponse>(
             `/withdrawal-requests/${id}/reject?merchant_id=${encodeURIComponent(merchantId)}`,
             { method: "POST", body: JSON.stringify({ reason: reason ?? "" }) },
         ),
 
     webhookEndpoints: {
         list: (merchantId: string) =>
-            portalFetch<{ items: import("@/configuration/crypto/types/portal-api").PortalWebhookEndpoint[]; total: number }>(
+            portalFetch<Wire.WebhookEndpointListResponse>(
                 `/webhook-endpoints?merchant_id=${encodeURIComponent(merchantId)}`,
             ),
-        create: (merchantId: string, body: { name: string; url: string; enabledEvents: string[]; isDefault: boolean }) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").PortalWebhookEndpoint>(
+        create: (merchantId: string, body: Wire.CreateWebhookEndpointRequest) =>
+            portalFetch<Wire.WebhookEndpointResponse>(
                 `/webhook-endpoints?merchant_id=${encodeURIComponent(merchantId)}`,
                 { method: "POST", body: JSON.stringify(body) },
             ),
-        update: (merchantId: string, endpointId: string, body: { version: number } & Partial<{ name: string; url: string; enabledEvents: string[]; isDefault: boolean; isActive: boolean }>) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").PortalWebhookEndpoint>(
+        update: (merchantId: string, endpointId: string, body: Wire.UpdateWebhookEndpointRequest) =>
+            portalFetch<Wire.WebhookEndpointResponse>(
                 `/webhook-endpoints/${encodeURIComponent(endpointId)}?merchant_id=${encodeURIComponent(merchantId)}`,
                 { method: "PATCH", body: JSON.stringify(body) },
             ),
@@ -217,12 +200,12 @@ export const portalApi = {
                 { method: "DELETE" },
             ),
         rotateSecret: (merchantId: string, endpointId: string) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").PortalWebhookEndpoint>(
+            portalFetch<Wire.WebhookEndpointResponse>(
                 `/webhook-endpoints/${encodeURIComponent(endpointId)}/rotate-secret?merchant_id=${encodeURIComponent(merchantId)}`,
                 { method: "POST" },
             ),
         test: (merchantId: string, endpointId: string) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").PortalWebhookTestResponse>(
+            portalFetch<Wire.WebhookTestResponse>(
                 `/webhook-endpoints/${encodeURIComponent(endpointId)}/test?merchant_id=${encodeURIComponent(merchantId)}`,
                 { method: "POST" },
             ),
@@ -232,66 +215,66 @@ export const portalApi = {
         const entries: [string, string][] = [["merchant_id", merchantId]]
         if (params?.limit) entries.push(["limit", String(params.limit)])
         if (params?.offset) entries.push(["offset", String(params.offset)])
-        return portalFetch<{ items: import("@/configuration/crypto/types/portal-api").PortalMerchantEvent[]; total: number }>(
+        return portalFetch<Wire.MerchantEventListResponse>(
             `/events?${new URLSearchParams(entries).toString()}`,
         )
     },
 
     eventDeliveries: (merchantId: string, eventId: string) =>
-        portalFetch<{ items: import("@/configuration/crypto/types/portal-api").PortalWebhookDeliveryItem[]; total: number }>(
+        portalFetch<Wire.MerchantEventDeliveriesResponse>(
             `/events/${encodeURIComponent(eventId)}/deliveries?merchant_id=${encodeURIComponent(merchantId)}`,
         ),
 
     redeliverEvent: (merchantId: string, eventId: string, endpointId: string) =>
-        portalFetch<{ status: string }>(
+        portalFetch<Platform.StatusResponse>(
             `/events/${encodeURIComponent(eventId)}/redeliver?merchant_id=${encodeURIComponent(merchantId)}`,
             { method: "POST", body: JSON.stringify({ endpointId }) },
         ),
 
     networkPolicies: {
         get: (merchantId: string, surface: import("@/configuration/crypto/types/portal-api").MerchantNetworkSurface) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").MerchantNetworkPolicyResponse>(
+            portalFetch<Wire.MerchantNetworkPolicyResponse>(
                 `/security/network-policies/${surface}?merchant_id=${encodeURIComponent(merchantId)}`,
             ),
         setMode: (merchantId: string, surface: import("@/configuration/crypto/types/portal-api").MerchantNetworkSurface, mode: import("@/configuration/crypto/types/portal-api").MerchantNetworkPolicyMode, reason: string) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").MerchantNetworkPolicy>(
+            portalFetch<Wire.MerchantNetworkPolicy>(
                 `/security/network-policies/${surface}?merchant_id=${encodeURIComponent(merchantId)}`,
                 { method: "PUT", body: JSON.stringify({ mode, reason }) },
             ),
         addNetwork: (merchantId: string, surface: import("@/configuration/crypto/types/portal-api").MerchantNetworkSurface, cidr: string, label: string, reason: string) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").MerchantNetworkPolicy>(
+            portalFetch<Wire.MerchantNetworkPolicy>(
                 `/security/network-policies/${surface}/allowed-networks?merchant_id=${encodeURIComponent(merchantId)}`,
                 { method: "POST", body: JSON.stringify({ cidr, label, reason }) },
             ),
         revokeNetwork: (merchantId: string, surface: import("@/configuration/crypto/types/portal-api").MerchantNetworkSurface, networkId: string, reason: string) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").MerchantNetworkPolicy>(
+            portalFetch<Wire.MerchantNetworkPolicy>(
                 `/security/network-policies/${surface}/allowed-networks/${encodeURIComponent(networkId)}?merchant_id=${encodeURIComponent(merchantId)}`,
                 { method: "DELETE", body: JSON.stringify({ reason }) },
             ),
         getForKey: (merchantId: string, keyId: string) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").MerchantNetworkPolicyResponse>(
+            portalFetch<Wire.MerchantNetworkPolicyResponse>(
                 `/api-keys/${encodeURIComponent(keyId)}/network-policy?merchant_id=${encodeURIComponent(merchantId)}`,
             ),
         setModeForKey: (merchantId: string, keyId: string, mode: import("@/configuration/crypto/types/portal-api").MerchantNetworkPolicyMode, reason: string) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").MerchantNetworkPolicy>(
+            portalFetch<Wire.MerchantNetworkPolicy>(
                 `/api-keys/${encodeURIComponent(keyId)}/network-policy?merchant_id=${encodeURIComponent(merchantId)}`,
                 { method: "PUT", body: JSON.stringify({ mode, reason }) },
             ),
         addNetworkForKey: (merchantId: string, keyId: string, cidr: string, label: string, reason: string) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").MerchantNetworkPolicy>(
+            portalFetch<Wire.MerchantNetworkPolicy>(
                 `/api-keys/${encodeURIComponent(keyId)}/allowed-networks?merchant_id=${encodeURIComponent(merchantId)}`,
                 { method: "POST", body: JSON.stringify({ cidr, label, reason }) },
             ),
         revokeNetworkForKey: (merchantId: string, keyId: string, networkId: string, reason: string) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").MerchantNetworkPolicy>(
+            portalFetch<Wire.MerchantNetworkPolicy>(
                 `/api-keys/${encodeURIComponent(keyId)}/allowed-networks/${encodeURIComponent(networkId)}?merchant_id=${encodeURIComponent(merchantId)}`,
                 { method: "DELETE", body: JSON.stringify({ reason }) },
             ),
     },
 
     depositAddresses: {
-        rotate: (merchantId: string, walletId: string, body: import("@/configuration/crypto/types/portal-api").PortalRotateDepositAddressRequest) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").PortalRotateDepositAddressResponse>(
+        rotate: (merchantId: string, walletId: string, body: Wire.PortalRotateDepositAddressRequest) =>
+            portalFetch<Wire.PortalRotateDepositAddressResponse>(
                 `/deposit-addresses/${encodeURIComponent(walletId)}/rotate?${new URLSearchParams({ merchant_id: merchantId })}`,
                 { method: "POST", body: JSON.stringify(body) },
             ),
@@ -303,10 +286,10 @@ export const portalApi = {
             if (params?.limit !== undefined) entries.push(["limit", String(params.limit)])
             if (params?.offset !== undefined) entries.push(["offset", String(params.offset)])
             const qs = entries.length > 0 ? "?" + new URLSearchParams(entries).toString() : ""
-            return portalFetch<import("@/configuration/crypto/types/portal-api").PortalDepositAddressListResponse>(`/deposit-addresses${qs}`)
+            return portalFetch<Wire.PortalDepositAddressListResponse>(`/deposit-addresses${qs}`)
         },
-        create: (merchantId: string, body: import("@/configuration/crypto/types/portal-api").PortalCreateDepositAddressRequest) =>
-            portalFetch<import("@/configuration/crypto/types/portal-api").PortalCreateDepositAddressResponse>(
+        create: (merchantId: string, body: Wire.PortalCreateDepositAddressRequest) =>
+            portalFetch<Wire.PortalCreateDepositAddressResponse>(
                 `/deposit-addresses?merchant_id=${encodeURIComponent(merchantId)}`,
                 { method: "POST", body: JSON.stringify(body) },
             ),
@@ -314,12 +297,12 @@ export const portalApi = {
 }
 
 export const merchantApiKeysApi = {
-    list: (merchantId: string): Promise<MerchantAPIKeyListItem[]> =>
-        apiFetch<MerchantAPIKeyListResponse>(`/merchant-admin/merchants/${merchantId}/api-keys`)
+    list: (merchantId: string): Promise<Wire.MerchantAPIKeyListItem[]> =>
+        apiFetch<Wire.MerchantAPIKeyListResponse>(`/merchant-admin/merchants/${merchantId}/api-keys`)
             .then((r) => r.items),
 
-    create: (merchantId: string, body: CreateMerchantAPIKeyRequest): Promise<MerchantAPIKeyResponse> =>
-        apiFetch<MerchantAPIKeyResponse>(`/merchant-admin/merchants/${merchantId}/api-keys`, {
+    create: (merchantId: string, body: Wire.CreateMerchantAPIKeyRequest): Promise<Wire.MerchantAPIKeyResponse> =>
+        apiFetch<Wire.MerchantAPIKeyResponse>(`/merchant-admin/merchants/${merchantId}/api-keys`, {
             method: "POST",
             body: JSON.stringify(body),
         }),
@@ -331,11 +314,11 @@ export const merchantApiKeysApi = {
 }
 
 export const merchantUsersApi = {
-    list: (merchantId: string): Promise<MerchantUserItem[]> =>
-        apiFetch<MerchantUserListResponse>(`/merchant-admin/merchants/${merchantId}/users`)
+    list: (merchantId: string): Promise<Wire.MerchantUserItem[]> =>
+        apiFetch<Wire.MerchantUserListResponse>(`/merchant-admin/merchants/${merchantId}/users`)
             .then((r) => r.items),
 
-    add: (merchantId: string, body: AddMerchantUserRequest): Promise<void> =>
+    add: (merchantId: string, body: Wire.AddMerchantUserRequest): Promise<void> =>
         apiFetch<void>(`/merchant-admin/merchants/${merchantId}/users`, {
             method: "POST",
             body: JSON.stringify(body),
@@ -346,7 +329,7 @@ export const merchantUsersApi = {
             method: "DELETE",
         }),
 
-    updateRole: (merchantId: string, userId: string, body: UpdateMerchantUserRoleRequest): Promise<void> =>
+    updateRole: (merchantId: string, userId: string, body: Wire.UpdateMerchantUserRoleRequest): Promise<void> =>
         apiFetch<void>(`/merchant-admin/merchants/${merchantId}/users/${userId}/role`, {
             method: "PATCH",
             body: JSON.stringify(body),
@@ -354,16 +337,16 @@ export const merchantUsersApi = {
 }
 
 export const feeScheduleApi = {
-    list: (): Promise<import("@/configuration/crypto/types/fee-schedule").FeeScheduleListResponse> =>
-        apiFetch<import("@/configuration/crypto/types/fee-schedule").FeeScheduleListResponse>("/system/fee-schedule"),
+    list: (): Promise<Wire.FeeScheduleListResponse> =>
+        apiFetch<Wire.FeeScheduleListResponse>("/system/fee-schedule"),
 
-    upsert: (body: import("@/configuration/crypto/types/fee-schedule").FeeScheduleUpsertRequest): Promise<void> =>
+    upsert: (body: Wire.FeeScheduleRequest): Promise<void> =>
         apiFetch<void>("/system/fee-schedule", {
             method: "PUT",
             body: JSON.stringify(body),
         }),
 
-    delete: (body: import("@/configuration/crypto/types/fee-schedule").FeeScheduleDeleteRequest): Promise<void> =>
+    delete: (body: Wire.FeeScheduleDeleteRequest): Promise<void> =>
         apiFetch<void>("/system/fee-schedule", {
             method: "DELETE",
             body: JSON.stringify(body),
@@ -371,18 +354,18 @@ export const feeScheduleApi = {
 }
 
 export const merchantFeeScheduleApi = {
-    list: (merchantId: string): Promise<import("@/configuration/crypto/types/fee-schedule").FeeScheduleListResponse> =>
-        apiFetch<import("@/configuration/crypto/types/fee-schedule").FeeScheduleListResponse>(
+    list: (merchantId: string): Promise<Wire.FeeScheduleListResponse> =>
+        apiFetch<Wire.FeeScheduleListResponse>(
             `/merchant-admin/merchants/${merchantId}/fee-schedule`
         ),
 
-    upsert: (merchantId: string, body: import("@/configuration/crypto/types/fee-schedule").FeeScheduleUpsertRequest): Promise<void> =>
+    upsert: (merchantId: string, body: Wire.FeeScheduleRequest): Promise<void> =>
         apiFetch<void>(`/merchant-admin/merchants/${merchantId}/fee-schedule`, {
             method: "PUT",
             body: JSON.stringify(body),
         }),
 
-    delete: (merchantId: string, body: import("@/configuration/crypto/types/fee-schedule").FeeScheduleDeleteRequest): Promise<void> =>
+    delete: (merchantId: string, body: Wire.FeeScheduleDeleteRequest): Promise<void> =>
         apiFetch<void>(`/merchant-admin/merchants/${merchantId}/fee-schedule`, {
             method: "DELETE",
             body: JSON.stringify(body),

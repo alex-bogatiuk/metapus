@@ -21,3 +21,27 @@ func TestWebhookBackoffCoversTenAttemptsAcrossSeventyTwoHours(t *testing.T) {
 	}
 	require.Equal(t, 72*time.Hour, elapsed)
 }
+
+type retryPolicyHandler struct {
+	OutboxHandler
+	policy RetryPolicy
+}
+
+func (h retryPolicyHandler) RetryPolicyFor(*OutboxMessage) RetryPolicy { return h.policy }
+
+func TestOutboxRelayRetryPolicy(t *testing.T) {
+	msg := &OutboxMessage{CreatedAt: time.Unix(100, 0)}
+	defaults := NewOutboxRelay(nil, 1, nil).retryPolicy(msg)
+	require.Equal(t, 5, defaults.MaxAttempts)
+	require.Equal(t, 3*time.Minute, defaults.Backoff.NextDelay(2))
+
+	deadline := msg.CreatedAt.Add(time.Hour)
+	partial := retryPolicyHandler{policy: RetryPolicy{Deadline: deadline}}
+	got := NewOutboxRelay(nil, 1, partial).retryPolicy(msg)
+	require.Equal(t, deadline, got.Deadline)
+	require.Equal(t, defaults.MaxAttempts, got.MaxAttempts)
+	require.Equal(t, defaults.Backoff, got.Backoff)
+
+	webhook := retryPolicyHandler{policy: WebhookRetryPolicy(msg)}
+	require.Equal(t, webhook.policy, NewOutboxRelay(nil, 1, webhook).retryPolicy(msg))
+}

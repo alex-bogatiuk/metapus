@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo } from "react"
 import { useRouter, useSearchParams, usePathname } from "next/navigation"
-import type { SortDirection } from "@/types"
+import type { SortDirection } from "@/types/common"
 
 /** Convert camelCase to snake_case (e.g. "totalAmount" → "total_amount"). */
 function toSnakeCase(s: string): string {

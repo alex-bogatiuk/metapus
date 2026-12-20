@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import { usePortalStore } from "@/configuration/crypto/stores/usePortalStore"
 
-import type { PortalWithdrawalAddress, PortalCurrencyItem } from "@/configuration/crypto/types/portal-api"
+import type { PortalWithdrawalAddress, PortalCurrencyItem } from "@/configuration/crypto/types/generated/http-contracts"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"

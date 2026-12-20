@@ -11,13 +11,13 @@ import {
 } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useCompactMode } from "@/hooks/useCompactMode"
+import { onScopeReset } from "@/lib/auth-scope"
 import { apiFetch } from "@/lib/api"
 import {
   getRecentSelections,
   offeredRecents,
   pushRecentSelection,
-  RECENT_STORAGE_PREFIX,
-  recentsStorageKey,
+  storeRecentSelections,
   referenceRequestFilter,
   type ReferenceOption,
 } from "@/lib/reference-recents"
@@ -85,6 +85,7 @@ interface ReferenceFieldProps {
 // Shared across all ReferenceField instances on the page.
 // Avoids duplicate fetches when the same reference appears in multiple rows.
 const _refNameCache = new Map<string, string>()
+onScopeReset(() => _refNameCache.clear())
 
 function cacheKey(endpoint: string, id: string): string {
   return `${endpoint}:${id}`
@@ -207,7 +208,7 @@ export function ReferenceField({
           onChange("", "")
           const recent = getRecentSelections(apiEndpoint, filter)
           const cleaned = recent.filter((r) => r.id !== value)
-          localStorage.setItem(RECENT_STORAGE_PREFIX + recentsStorageKey(apiEndpoint, filter), JSON.stringify(cleaned))
+          storeRecentSelections(apiEndpoint, cleaned, filter)
         }
       })
       .finally(() => { if (!cancelled) setResolving(false) })
@@ -226,7 +227,7 @@ export function ReferenceField({
     const existing = recent.find((r) => r.id === value)
     if (existing && existing.name !== displayName) {
       const updated = recent.map((r) => r.id === value ? { ...r, name: displayName } : r)
-      localStorage.setItem(RECENT_STORAGE_PREFIX + recentsStorageKey(apiEndpoint, filter), JSON.stringify(updated))
+      storeRecentSelections(apiEndpoint, updated, filter)
     }
   }, [value, displayName, apiEndpoint, filter])
 
@@ -238,7 +239,7 @@ export function ReferenceField({
       const recent = getRecentSelections(apiEndpoint, filter)
       if (recent.some((r) => r.id === value)) {
         const cleaned = recent.filter((r) => r.id !== value)
-        localStorage.setItem(RECENT_STORAGE_PREFIX + recentsStorageKey(apiEndpoint, filter), JSON.stringify(cleaned))
+        storeRecentSelections(apiEndpoint, cleaned, filter)
       }
     }
   }, [error, value, apiEndpoint, filter])

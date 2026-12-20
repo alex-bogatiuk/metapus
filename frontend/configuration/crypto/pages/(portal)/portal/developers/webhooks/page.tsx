@@ -59,10 +59,10 @@ import {
 
 import { usePortalStore } from "@/configuration/crypto/stores/usePortalStore"
 import type {
-  PortalMerchantEvent,
+  MerchantEventResponse as PortalMerchantEvent,
   PortalWebhookDeliveryItem,
-  PortalWebhookEndpoint,
-} from "@/configuration/crypto/types/portal-api"
+  WebhookEndpointResponse as PortalWebhookEndpoint,
+} from "@/configuration/crypto/types/generated/http-contracts"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
 const BASE_EVENTS = [
@@ -717,17 +717,15 @@ export default function WebhooksPage() {
                       <div className="flex items-center gap-2">
                         {success ? <CheckCircle2 className="text-success" /> : <XCircle className="text-destructive" />}
                         <div>
-                          <p className="text-sm font-medium">Попытка {delivery.attempt} · {delivery.statusCode ? `HTTP ${delivery.statusCode}` : delivery.errorClass || "Network error"}</p>
+                          <p className="text-sm font-medium">Попытка {delivery.attempt} · {delivery.statusCode ? `HTTP ${delivery.statusCode}` : "Нет HTTP-ответа"}</p>
                           <p className="text-xs text-muted-foreground">{formatDate(delivery.createdAt)} · {delivery.responseTimeMs ?? "—"} ms</p>
                         </div>
                       </div>
                       <Badge variant={success ? "default" : "destructive"}>{success ? "Доставлено" : "Ошибка"}</Badge>
                     </div>
-                    {(delivery.errorMessage || delivery.responseBody || delivery.nextRetryAt) && (
+                    {delivery.errorMessage && (
                       <div className="mt-3 flex flex-col gap-1 rounded-md bg-muted p-3 font-mono text-xs">
-                        {delivery.errorMessage && <p>{delivery.errorMessage}</p>}
-                        {delivery.responseBody && <p className="break-all">{delivery.responseBody}</p>}
-                        {delivery.nextRetryAt && <p>nextRetryAt: {formatDate(delivery.nextRetryAt)}</p>}
+                        <p>{delivery.errorMessage}</p>
                       </div>
                     )}
                   </div>

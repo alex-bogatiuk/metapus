@@ -35,7 +35,7 @@ import {
 } from "@/configuration/crypto/lib/portal-invoice-state"
 import { cn } from "@/lib/utils"
 import { usePortalStore } from "@/configuration/crypto/stores/usePortalStore"
-import type { PortalCreateInvoiceRequest, PortalCurrencyItem } from "@/configuration/crypto/types/portal-api"
+import type { PortalCreateInvoiceRequest, PortalCurrencyItem } from "@/configuration/crypto/types/generated/http-contracts"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
 const TTL_OPTIONS = [

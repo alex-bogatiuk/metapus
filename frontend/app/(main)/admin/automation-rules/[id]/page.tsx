@@ -6,7 +6,7 @@ import { FormToolbar } from "@/components/shared/form-toolbar"
 import { AutomationRuleForm } from "@/components/settings/automation-rule-form"
 import { useCatalogForm } from "@/hooks/useCatalogForm"
 import { api } from "@/lib/api"
-import { createFormDraftKey } from "@/stores/useFormDraftStore"
+import { createTabStateKey } from "@/stores/useTabStateStore"
 import { INITIAL_RULE_STATE, automationRuleFieldRules, mapRuleToUpdate, mapRuleFromResponse, webhookAddress, type RuleFormState } from "@/lib/automation-rule-form"
 import type { JsonObject } from "@/lib/json-value"
 import { Button } from "@/components/ui/button"
@@ -22,7 +22,7 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { toast } from "sonner"
 
-const formKey = createFormDraftKey<RuleFormState>("frontend/app/(main)/admin/automation-rules/[id]/page.tsx")
+const formKey = createTabStateKey<RuleFormState>("frontend/app/(main)/admin/automation-rules/[id]/page.tsx")
 
 function EditAutomationRulePageContent() {
   const fieldId = useId()

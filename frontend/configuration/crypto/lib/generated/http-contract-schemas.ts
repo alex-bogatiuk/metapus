@@ -173,12 +173,6 @@ export const ApproveRejectRequestSchema: z.ZodType<Wire.ApproveRejectRequest> = 
   "reason": z.string().optional(),
 }))
 
-export const BindMerchantInvoiceReferenceRequestSchema: z.ZodType<Wire.BindMerchantInvoiceReferenceRequest> = z.lazy(() => z.strictObject({
-  "orderId": z.string().min(1).optional(),
-  "externalId": z.string().min(1).optional(),
-  "metadata": z.record(z.string(), z.string()).optional(),
-}))
-
 export const BlockchainNetworkCursorResponseSchema: z.ZodType<Wire.BlockchainNetworkCursorResponse> = z.lazy(() => z.object({
   "items": z.array(BlockchainNetworkResponseSchema),
   "nextCursor": z.string().optional(),
@@ -232,8 +226,6 @@ export const CreateBlockchainNetworkRequestSchema: z.ZodType<Wire.CreateBlockcha
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
 
-export const CreateCryptoCustodyReceiptRequestSchema: z.ZodType<Wire.CreateCryptoCustodyReceiptRequest> = z.lazy(() => z.record(z.string(), z.never()))
-
 export const CreateCryptoInvoiceRequestSchema: z.ZodType<Wire.CreateCryptoInvoiceRequest> = z.lazy(() => z.strictObject({
   "number": z.string().optional(),
   "date": z.string(),
@@ -249,14 +241,6 @@ export const CreateCryptoInvoiceRequestSchema: z.ZodType<Wire.CreateCryptoInvoic
   "postImmediately": z.boolean().optional(),
 }))
 
-export const CreateCryptoMerchantCreditRequestSchema: z.ZodType<Wire.CreateCryptoMerchantCreditRequest> = z.lazy(() => z.record(z.string(), z.never()))
-
-export const CreateCryptoNetworkOperationRequestSchema: z.ZodType<Wire.CreateCryptoNetworkOperationRequest> = z.lazy(() => z.record(z.string(), z.never()))
-
-export const CreateCryptoPaymentRequestSchema: z.ZodType<Wire.CreateCryptoPaymentRequest> = z.lazy(() => z.record(z.string(), z.never()))
-
-export const CreateCryptoPlatformFundingRequestSchema: z.ZodType<Wire.CreateCryptoPlatformFundingRequest> = z.lazy(() => z.record(z.string(), z.never()))
-
 export const CreateCryptoProviderAccountRequestSchema: z.ZodType<Wire.CreateCryptoProviderAccountRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
   "name": z.string(),
@@ -270,8 +254,6 @@ export const CreateCryptoProviderAccountRequestSchema: z.ZodType<Wire.CreateCryp
   "callbackUrl": z.string().optional(),
   "isActive": z.boolean().optional(),
 }))
-
-export const CreateCryptoProviderBalanceOperationRequestSchema: z.ZodType<Wire.CreateCryptoProviderBalanceOperationRequest> = z.lazy(() => z.record(z.string(), z.never()))
 
 export const CreateCryptoRPCEndpointRequestSchema: z.ZodType<Wire.CreateCryptoRPCEndpointRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
@@ -289,42 +271,10 @@ export const CreateCryptoRPCEndpointRequestSchema: z.ZodType<Wire.CreateCryptoRP
   "isActive": z.boolean().optional(),
 }))
 
-export const CreateCryptoResourceRentalRequestSchema: z.ZodType<Wire.CreateCryptoResourceRentalRequest> = z.lazy(() => z.record(z.string(), z.never()))
-
-export const CreateCryptoSweepRequestSchema: z.ZodType<Wire.CreateCryptoSweepRequest> = z.lazy(() => z.record(z.string(), z.never()))
-
-export const CreateCryptoWithdrawalRequestSchema: z.ZodType<Wire.CreateCryptoWithdrawalRequest> = z.lazy(() => z.strictObject({
-  "date": z.string(),
-  "merchantId": z.string(),
-  "tokenId": z.string(),
-  "sourceWalletId": z.string(),
-  "destAddress": z.string(),
-  "amount": z.string(),
-  "description": z.string().optional(),
-}))
-
 export const CreateMerchantAPIKeyRequestSchema: z.ZodType<Wire.CreateMerchantAPIKeyRequest> = z.lazy(() => z.strictObject({
   "name": z.string(),
   "scopes": z.array(z.string()).optional(),
   "expiresAt": z.string().nullable().optional(),
-}))
-
-export const CreateMerchantAddressRequestSchema: z.ZodType<Wire.CreateMerchantAddressRequest> = z.lazy(() => z.strictObject({
-  "currency": z.string(),
-  "customerId": z.string(),
-}))
-
-export const CreateMerchantInvoiceRequestSchema: z.ZodType<Wire.CreateMerchantInvoiceRequest> = z.lazy(() => z.strictObject({
-  "amount": z.string(),
-  "currency": z.string(),
-  "orderId": z.string().nullable().optional(),
-  "externalId": z.string().nullable().optional(),
-  "description": z.string().nullable().optional(),
-  "ttlMinutes": z.number().int().nullable().optional(),
-  "notificationUrl": z.string().nullable().optional(),
-  "returnUrl": z.string().nullable().optional(),
-  "metadata": z.record(z.string(), z.string()).optional(),
-  "customerId": z.string().nullable().optional(),
 }))
 
 export const CreateMerchantRequestSchema: z.ZodType<Wire.CreateMerchantRequest> = z.lazy(() => z.strictObject({
@@ -896,22 +846,6 @@ export const CryptoRPCEndpointCursorResponseSchema: z.ZodType<Wire.CryptoRPCEndp
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
-}))
-
-export const CryptoRPCEndpointFieldsSchema: z.ZodType<Wire.CryptoRPCEndpointFields> = z.lazy(() => z.strictObject({
-  "code": z.string().optional(),
-  "name": z.string(),
-  "networkId": z.string().optional(),
-  "role": z.string().optional(),
-  "providerId": z.string().optional(),
-  "trustGroup": z.string().optional(),
-  "url": z.string().optional(),
-  "poolId": z.string().nullable().optional(),
-  "credentialSlot": z.string().optional(),
-  "priority": z.number().int().optional(),
-  "minRequestIntervalMs": z.number().int().optional(),
-  "disableKeepAlives": z.boolean().optional(),
-  "isActive": z.boolean().optional(),
 }))
 
 export const CryptoRPCEndpointResponseSchema: z.ZodType<Wire.CryptoRPCEndpointResponse> = z.lazy(() => z.object({
@@ -1616,13 +1550,6 @@ export const MerchantAPIKeyResponseSchema: z.ZodType<Wire.MerchantAPIKeyResponse
   "plaintext": z.string().optional(),
 }))
 
-export const MerchantAddressResponseSchema: z.ZodType<Wire.MerchantAddressResponse> = z.lazy(() => z.object({
-  "address": z.string(),
-  "currency": z.string(),
-  "network": z.string(),
-  "customerId": z.string(),
-}))
-
 export const MerchantAllowedNetworkSchema: z.ZodType<Wire.MerchantAllowedNetwork> = z.lazy(() => z.object({
   "id": z.string(),
   "network": z.string(),
@@ -1642,24 +1569,6 @@ export const MerchantCreditResponseSchema: z.ZodType<Wire.MerchantCreditResponse
   "amount": z.string(),
   "netAmount": z.string(),
   "processingFee": z.string(),
-}))
-
-export const MerchantCurrencyItemSchema: z.ZodType<Wire.MerchantCurrencyItem> = z.lazy(() => z.object({
-  "code": z.string(),
-  "symbol": z.string(),
-  "name": z.string(),
-  "network": z.string(),
-  "networkName": z.string(),
-  "standard": z.string(),
-  "decimalPlaces": z.number().int(),
-  "contractAddress": z.string().optional(),
-  "requiredConfirmations": z.number().int(),
-  "finalityMode": z.string(),
-  "acceptsPayments": z.boolean(),
-}))
-
-export const MerchantCurrencyListResponseSchema: z.ZodType<Wire.MerchantCurrencyListResponse> = z.lazy(() => z.object({
-  "items": z.array(MerchantCurrencyItemSchema),
 }))
 
 export const MerchantCursorResponseSchema: z.ZodType<Wire.MerchantCursorResponse> = z.lazy(() => z.object({
@@ -1695,52 +1604,6 @@ export const MerchantEventResponseSchema: z.ZodType<Wire.MerchantEventResponse> 
   "payload": CryptoWebhookPayloadSchema,
 }))
 
-export const MerchantInvoiceListResponseSchema: z.ZodType<Wire.MerchantInvoiceListResponse> = z.lazy(() => z.object({
-  "object": z.string(),
-  "items": z.array(MerchantInvoiceResponseSchema),
-  "hasMore": z.boolean(),
-  "nextCursor": z.string().optional(),
-}))
-
-export const MerchantInvoiceResponseSchema: z.ZodType<Wire.MerchantInvoiceResponse> = z.lazy(() => z.object({
-  "object": z.string(),
-  "id": z.string(),
-  "checkoutRef": z.string(),
-  "payUrl": z.string(),
-  "status": z.string(),
-  "acceptsPayments": z.boolean(),
-  "resourceVersion": z.number().int(),
-  "expectedAmount": z.string(),
-  "receivedAmount": z.string(),
-  "confirmedAmount": z.string(),
-  "feeAmount": z.string(),
-  "creditedAmount": z.string(),
-  "netAmount": z.string(),
-  "overpaidAmount": z.string(),
-  "currency": z.string(),
-  "network": z.string(),
-  "decimalPlaces": z.number().int(),
-  "walletAddress": z.string(),
-  "requiredConfirmations": z.number().int(),
-  "finalityMode": z.string(),
-  "expiresAt": z.string(),
-  "orderId": z.string().optional(),
-  "externalId": z.string().optional(),
-  "customerId": z.string().optional(),
-  "description": z.string().optional(),
-  "notificationUrl": z.string().optional(),
-  "returnUrl": z.string().optional(),
-  "metadata": z.record(z.string(), z.string()),
-  "paidAt": z.string().optional(),
-  "confirmedAt": z.string().optional(),
-  "completedAt": z.string().optional(),
-  "reversedAt": z.string().optional(),
-  "createdAt": z.string(),
-  "asOf": z.string(),
-  "chainObservedAt": z.string().optional(),
-  "payments": z.array(MerchantPaymentResponseSchema),
-}))
-
 export const MerchantNetworkPolicySchema: z.ZodType<Wire.MerchantNetworkPolicy> = z.lazy(() => z.object({
   "id": z.string(),
   "merchantId": z.string(),
@@ -1756,26 +1619,6 @@ export const MerchantNetworkPolicyResponseSchema: z.ZodType<Wire.MerchantNetwork
   "policy": MerchantNetworkPolicySchema.nullable(),
   "detectedIp": z.string(),
   "networkAccess": z.string(),
-}))
-
-export const MerchantPaymentResponseSchema: z.ZodType<Wire.MerchantPaymentResponse> = z.lazy(() => z.object({
-  "id": z.string(),
-  "txHash": z.string(),
-  "eventKind": z.string(),
-  "eventIndex": z.number().int(),
-  "amount": z.string(),
-  "feeAmount": z.string(),
-  "netAmount": z.string(),
-  "status": z.string(),
-  "canonicality": z.string(),
-  "finalityStatus": z.string(),
-  "confirmations": z.number().int(),
-  "requiredConfirmations": z.number().int(),
-  "sourceNonce": z.number().int().optional(),
-  "sourceAddress": z.string().optional(),
-  "replacementTxHash": z.string().optional(),
-  "detectedAt": z.string(),
-  "confirmedAt": z.string().optional(),
 }))
 
 export const MerchantResponseSchema: z.ZodType<Wire.MerchantResponse> = z.lazy(() => z.object({
@@ -1973,15 +1816,6 @@ export const PortalDepositAddressQuotaItemSchema: z.ZodType<Wire.PortalDepositAd
   "used": z.number().int(),
   "max": z.number().int(),
   "tokens": z.array(z.string()),
-}))
-
-export const PortalDetailedBalanceResponseSchema: z.ZodType<Wire.PortalDetailedBalanceResponse> = z.lazy(() => z.object({
-  "baseCurrency": Platform.ExchangerateCurrencyRefSchema,
-  "source": Platform.ExchangerateSourceRefSchema.nullable(),
-  "evaluatedAt": z.string(),
-  "freshUntil": z.string().nullable(),
-  "valuation": CryptoBalanceValuationSchema,
-  "byToken": z.array(PortalTokenBalanceSchema),
 }))
 
 export const PortalFeeItemSchema: z.ZodType<Wire.PortalFeeItem> = z.lazy(() => z.object({
@@ -2221,22 +2055,6 @@ export const PortalTimelineEventMetadataSchema: z.ZodType<Wire.PortalTimelineEve
 }))
 
 export const PortalTokenBalanceSchema: z.ZodType<Wire.PortalTokenBalance> = z.lazy(() => z.object({
-  "tokenId": z.string(),
-  "tokenSymbol": z.string(),
-  "networkId": z.string().optional(),
-  "network": z.string().optional(),
-  "decimalPlaces": z.number().int(),
-  "currencyCode": z.string(),
-  "rawAmount": z.string(),
-  "humanAmount": z.string(),
-  "pendingRaw": z.string(),
-  "pendingHuman": z.string(),
-  "availableRaw": z.string(),
-  "availableHuman": z.string(),
-  "valuation": CryptoTokenValuationSchema,
-}))
-
-export const PortalTokenDetailedSchema: z.ZodType<Wire.PortalTokenDetailed> = z.lazy(() => z.object({
   "tokenId": z.string(),
   "tokenSymbol": z.string(),
   "networkId": z.string().optional(),
@@ -2725,8 +2543,6 @@ export const UpdateBlockchainNetworkRequestSchema: z.ZodType<Wire.UpdateBlockcha
   "version": z.number().int(),
 }))
 
-export const UpdateCryptoCustodyReceiptRequestSchema: z.ZodType<Wire.UpdateCryptoCustodyReceiptRequest> = z.lazy(() => z.record(z.string(), z.never()))
-
 export const UpdateCryptoInvoiceRequestSchema: z.ZodType<Wire.UpdateCryptoInvoiceRequest> = z.lazy(() => z.strictObject({
   "version": z.number().int(),
   "number": z.string().nullable().optional(),
@@ -2742,10 +2558,6 @@ export const UpdateCryptoInvoiceRequestSchema: z.ZodType<Wire.UpdateCryptoInvoic
   "description": z.string().nullable().optional(),
 }))
 
-export const UpdateCryptoMerchantCreditRequestSchema: z.ZodType<Wire.UpdateCryptoMerchantCreditRequest> = z.lazy(() => z.record(z.string(), z.never()))
-
-export const UpdateCryptoNetworkOperationRequestSchema: z.ZodType<Wire.UpdateCryptoNetworkOperationRequest> = z.lazy(() => z.record(z.string(), z.never()))
-
 export const UpdateCryptoNetworkPolicyRequestSchema: z.ZodType<Wire.UpdateCryptoNetworkPolicyRequest> = z.lazy(() => z.strictObject({
   "version": z.number().int(),
   "enabled": z.boolean().nullable().optional(),
@@ -2758,12 +2570,6 @@ export const UpdateCryptoNetworkPolicyRequestSchema: z.ZodType<Wire.UpdateCrypto
   "rpcFailureThreshold": z.number().int().nullable().optional(),
   "rpcOpenSeconds": z.number().int().nullable().optional(),
 }))
-
-export const UpdateCryptoPaymentRequestSchema: z.ZodType<Wire.UpdateCryptoPaymentRequest> = z.lazy(() => z.strictObject({
-  "version": z.number().int(),
-}))
-
-export const UpdateCryptoPlatformFundingRequestSchema: z.ZodType<Wire.UpdateCryptoPlatformFundingRequest> = z.lazy(() => z.record(z.string(), z.never()))
 
 export const UpdateCryptoProviderAccountRequestSchema: z.ZodType<Wire.UpdateCryptoProviderAccountRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
@@ -2779,8 +2585,6 @@ export const UpdateCryptoProviderAccountRequestSchema: z.ZodType<Wire.UpdateCryp
   "isActive": z.boolean().optional(),
   "version": z.number().int(),
 }))
-
-export const UpdateCryptoProviderBalanceOperationRequestSchema: z.ZodType<Wire.UpdateCryptoProviderBalanceOperationRequest> = z.lazy(() => z.record(z.string(), z.never()))
 
 export const UpdateCryptoRPCConfigurationRequestSchema: z.ZodType<Wire.UpdateCryptoRPCConfigurationRequest> = z.lazy(() => z.strictObject({
   "expectedRevision": z.string(),
@@ -2803,19 +2607,6 @@ export const UpdateCryptoRPCEndpointRequestSchema: z.ZodType<Wire.UpdateCryptoRP
   "minRequestIntervalMs": z.number().int().optional(),
   "disableKeepAlives": z.boolean().optional(),
   "isActive": z.boolean().optional(),
-  "version": z.number().int(),
-}))
-
-export const UpdateCryptoResourceRentalRequestSchema: z.ZodType<Wire.UpdateCryptoResourceRentalRequest> = z.lazy(() => z.record(z.string(), z.never()))
-
-export const UpdateCryptoSweepRequestSchema: z.ZodType<Wire.UpdateCryptoSweepRequest> = z.lazy(() => z.strictObject({
-  "version": z.number().int(),
-}))
-
-export const UpdateCryptoWithdrawalRequestSchema: z.ZodType<Wire.UpdateCryptoWithdrawalRequest> = z.lazy(() => z.strictObject({
-  "destAddress": z.string().optional(),
-  "amount": z.string().optional(),
-  "description": z.string().optional(),
   "version": z.number().int(),
 }))
 

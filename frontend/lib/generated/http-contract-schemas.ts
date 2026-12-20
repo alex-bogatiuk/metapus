@@ -1529,12 +1529,12 @@ export const MetadataTablePartDefSchema: z.ZodType<Wire.MetadataTablePartDef> = 
 }))
 
 export const NotificationListResponseSchema: z.ZodType<Wire.NotificationListResponse> = z.lazy(() => z.object({
-  "items": z.array(NotificationsNotificationSchema.nullable()),
+  "items": z.array(NotificationResponseSchema),
   "unreadCount": z.number().int(),
 }))
 
-export const NotificationsNotificationSchema: z.ZodType<Wire.NotificationsNotification> = z.lazy(() => z.object({
-  "id": z.string().nullable(),
+export const NotificationResponseSchema: z.ZodType<Wire.NotificationResponse> = z.lazy(() => z.object({
+  "id": z.string(),
   "userId": z.string(),
   "title": z.string(),
   "message": z.string(),

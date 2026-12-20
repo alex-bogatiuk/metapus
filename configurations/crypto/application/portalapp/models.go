@@ -333,12 +333,6 @@ type PortalCreateInvoiceResponse struct {
 	CreatedAt     string `json:"createdAt"` // RFC3339
 }
 
-// ── Detailed Balance (three-bucket) ───────────────────────────────────
-
-// PortalDetailedBalanceResponse extends the balance with pending/available breakdown.
-type PortalDetailedBalanceResponse = crypto.MerchantBalance
-type PortalTokenDetailed = crypto.TokenBalance
-
 // ── Withdrawal Address Whitelist ──────────────────────────────────────
 
 // PortalWithdrawalAddress represents a whitelisted withdrawal destination.

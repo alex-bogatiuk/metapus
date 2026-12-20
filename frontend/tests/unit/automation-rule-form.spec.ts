@@ -48,7 +48,8 @@ test("switching to incoming webhook gives the same form state as reading the sav
       ...mapRuleToCreate({ ...INITIAL_RULE_STATE, name: "Report", description: "Test rule" }),
       id: ids.wallet, triggerType, eventType, targetEntities: ["document"], reactionType,
       conditionCel: triggerType === "scheduled" ? undefined : "doc.totalAmount > 100",
-      reportConfig: { executorUserId: ids.user, datasetKey: "journal", variantId: ids.token, periodType: "custom_days", customDays: 31, timezone: "UTC", includeEmptyReport: true },
+      organizationId: ids.merchant,
+      reportConfig: { extraFilters: { ids: [ids.token], active: true }, executorUserId: ids.user, datasetKey: "journal", variantId: ids.token, periodType: "custom_days", customDays: 31, timezone: "UTC", includeEmptyReport: true },
       subscribers: [
         { id: ids.token, ruleId: ids.wallet, subscriberType: "channel", channelId: ids.address, channelName: "Test channel", deliveryMethod: "push", idx: 1 },
         { id: ids.merchant, ruleId: ids.wallet, subscriberType: "doc_field", docFieldPath: "createdBy", deliveryMethod: "push", idx: 2 },
@@ -57,12 +58,19 @@ test("switching to incoming webhook gives the same form state as reading the sav
       createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
     })
     const initial = mapRuleFromResponse(source)
+    const unchanged = mapRuleToUpdate(initial)
+    expect(unchanged.organizationId).toBe(ids.merchant)
+    if (reactionType === "generate_report") {
+      expect(unchanged.reportConfig?.extraFilters).toEqual({ ids: [ids.token], active: true })
+      expect(unchanged.reportConfig).not.toHaveProperty("executorUserId")
+    }
     const changed = { ...initial, ...mapTriggerChange(initial, "incoming_webhook") }
     const request = mapRuleToUpdate(changed)
-    const saved = mapRuleFromResponse(automationRuleSchema.parse({
+    // The Go response omits nil pointers, including subscriber targets.
+    const saved = mapRuleFromResponse(automationRuleSchema.parse(JSON.parse(JSON.stringify({
       ...source, ...request, version: request.version + 1, reportConfig: request.reportConfig,
       subscribers: request.subscribers.map(sub => ({ ...sub, id: ids.token, ruleId: ids.wallet, channelName: "Test channel" })),
-    }))
+    }, (_, value) => value === null ? undefined : value))))
     expect({ ...changed, version: saved.version }, `${triggerType}/${reactionType}`).toStrictEqual(saved)
   }
 })

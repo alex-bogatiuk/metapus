@@ -290,11 +290,10 @@ func (m *Module) registerMerchantPublicRoutes(rc v1.RouteContext) {
 				dashboard.GET("/currencies", portalHandler.GetCurrencies)
 				dashboard.GET("/chart", portalHandler.GetChart)
 				dashboard.GET("/funnel", portalHandler.GetFunnel)
-				dashboard.GET("/balance", portalHandler.GetBalance)
 			}
 
 			// ── Balance (dedicated page) ─────────────────────────────────
-			portalV1.GET("/balances", portalHandler.GetBalanceDetailed)
+			portalV1.GET("/balances", portalHandler.GetBalance)
 			portalV1.GET("/balances/risk", portalHandler.GetRiskBalance)
 
 			portalV1.GET("/invoices", portalHandler.ListInvoices)

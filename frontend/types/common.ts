@@ -1,3 +1,4 @@
+import type * as Wire from "@/types/generated/http-contracts"
 import type { JsonValue } from "@/lib/json-value"
 
 /**
@@ -13,20 +14,6 @@ export interface RefDisplay {
   id: string
   name: string
   code?: string
-}
-
-/** Currency reference with formatting metadata. */
-export interface CurrencyRefDisplay {
-  id: string
-  name: string
-  decimalPlaces: number
-  symbol: string
-}
-
-/** Generic sort parameters stored in URL search params. */
-export interface SortParams {
-  column: string | null
-  direction: SortDirection
 }
 
 // ── Pagination ──────────────────────────────────────────────────────────
@@ -78,34 +65,6 @@ export interface CursorListParams {
   skipCount?: boolean
 }
 
-// ── Base entity fields ──────────────────────────────────────────────────
-
-/** Fields common to all catalog/document responses (mirrors BaseResponse). */
-export interface BaseEntity {
-  id: string
-  createdAt: string
-  updatedAt: string
-}
-
-/** Fields common to all catalog entity responses. */
-export interface BaseCatalogEntity extends BaseEntity {
-  code: string
-  name: string
-  isFolder: boolean
-  parentId: string | null
-  deletionMark: boolean
-}
-
-/** Fields common to all document entity responses (mirrors DocumentResponse). */
-export interface BaseDocumentEntity extends BaseEntity {
-  number: string
-  date: string
-  posted: boolean
-  deletionMark: boolean
-}
-
-// ── Polymorphic References ──────────────────────────────────────────────
-
 /**
  * Universal polymorphic reference (mirrors entity.TypedRef).
  * Like 1C's "ОписаниеТипов" / "СоставнойТипДанных" or ERPNext's "Dynamic Link".
@@ -128,56 +87,21 @@ export interface TypedRef {
  * Resolved presentation of a TypedRef.
  * Returned by POST /api/v1/resolve-refs endpoint.
  */
-export interface ResolvedRef {
-  refType: string
-  refId: string
-  /** Human-readable presentation, e.g. "Инвойс ИНВ-00042 от 15.03.2026" */
-  presentation: string
-  /** Entity category: "catalog" or "document" */
-  entityType: "catalog" | "document"
-  number?: string
-  date?: string
-  posted?: boolean
-  deletionMark?: boolean
-  amount?: string | number
-  currencyId?: string
-  currencyCode?: string
-  decimalPlaces?: number
-  previewData?: Record<string, string>
-}
+export type ResolvedRef = import("zod").infer<typeof import("@/lib/schemas/references").resolvedRefSchema>
 
 /**
  * Found reference — a single incoming reference to a target entity.
  * Returned by POST /api/v1/system/find-references.
  */
-export interface FoundReference {
-  sourceEntityName: string
-  sourceEntityType: "catalog" | "document"
-  sourceField: string
-  sourceId: string
-  presentation: string
-  /** The referencing object is itself marked for deletion. */
-  deletionMark: boolean
-  /** The referencing object is a posted document. */
-  posted: boolean
-}
+export type FoundReference = Wire.DomainFoundReference & { sourceEntityType: "catalog" | "document" }
 
 /** Records of an information register that refer to the object in one field. */
-export interface RegisterReference {
-  registerKey: string
-  registerLabel: string
-  field: string
-  fieldLabel: string
-  count: number
-}
+export type RegisterReference = Wire.DomainRegisterReference
 
 // ── Delete Marked Objects ───────────────────────────────────────────────
 
 /** Identifies one object by entity name and ID. */
-export interface MarkedObjectRef {
-  entityName: string
-  entityId: string
-}
+export type MarkedObjectRef = Wire.DomainMarkedObjectRefInput
 
 /**
  * Planned status of a marked object:
@@ -192,61 +116,30 @@ export type DeletionStatus = "ready" | "withGroup" | "blocked" | "excluded"
 export type BlockReason = "liveReference" | "notSelected" | "chain" | "cycle"
 
 /** One object (or, for system tables, a group of rows) referencing a marked object. */
-export interface IncomingReference {
-  sourceEntityName?: string
+export type IncomingReference = Wire.DomainIncomingReference & {
   sourceEntityType: "catalog" | "document" | "register" | "system"
-  sourceId?: string
-  sourceField: string
-  presentation: string
-  sourceMarked: boolean
-  sourcePosted: boolean
   sourceStatus?: DeletionStatus
-  count: number
 }
 
 /**
  * Marked object with its incoming references and planned status.
  * Returned by GET /system/marked-objects and POST /system/marked-objects/plan.
  */
-export interface MarkedObject {
-  entityName: string
+export type MarkedObject = Omit<Wire.DomainMarkedObject, "blockedBy" | "references"> & {
   entityType: "catalog" | "document"
-  entityId: string
-  presentation: string
   status: DeletionStatus
   reason?: BlockReason
   blockedBy?: IncomingReference
-  refCount: number
-  liveRefCount: number
   references: IncomingReference[]
-  referencesTruncated: boolean
 }
 
-export interface DeletionPlan {
-  items: MarkedObject[]
-  total: number
-  selected: number
-  deletable: number
-  blocked: number
-  /** An entity had more marked objects than one scan lists. */
-  truncated: boolean
-}
+export type DeletionPlan = Omit<Wire.MarkedObjectsResponse, "items"> & { items: MarkedObject[] }
 
 export type DeletionOutcome = "deleted" | "skipped" | "failed"
 
-export interface DeletedObjectResult extends MarkedObjectRef {
-  presentation: string
-  outcome: DeletionOutcome
-  reason?: BlockReason
-  message?: string
-}
+export type DeletedObjectResult = Wire.DomainDeletedObjectResult & { outcome: DeletionOutcome; reason?: BlockReason }
 
-export interface DeleteMarkedResult {
-  deleted: number
-  skipped: number
-  errors: number
-  items: DeletedObjectResult[]
-}
+export type DeleteMarkedResult = Omit<Wire.DeleteMarkedResponse, "items"> & { items: DeletedObjectResult[] }
 
 // ── Related Documents ───────────────────────────────────────────────────
 
@@ -254,46 +147,21 @@ export interface DeleteMarkedResult {
  * A group of related documents of the same type (flat FK-references).
  * Returned by GET /api/v1/document/{type}/{id}/related-documents.
  */
-export interface RelatedDocGroup {
-  entityName: string           // e.g. "GoodsReceipt"
-  entityType: "catalog" | "document"
-  presentation: string         // e.g. "Платежи"
-  routePrefix: string          // e.g. "goods-receipts"
-  items: RelatedDocItem[]
-  totalCount: number
-}
+export type RelatedDocGroup = Wire.DomainRelatedDocGroup & { entityType: "catalog" | "document" }
 
 /** A single related document in a group or tree node. */
-export interface RelatedDocItem {
-  id: string
-  presentation: string         // e.g. "CI-00015  15.03.2026"
-  number: string
-  date: string
-  posted: boolean
-  deletionMark: boolean
-  amount?: string
-  currencyId?: string
-  /** Resolved preview fields: label → value (e.g. "Мерчант" → "Магазин 1") */
-  previewData?: Record<string, string>
-}
+export type RelatedDocItem = Wire.DomainRelatedDocItem
 
 /** A node in the document subordination tree. */
-export interface RelatedDocTreeNode extends RelatedDocItem {
-  entityName: string
+export type RelatedDocTreeNode = Omit<Wire.DomainRelatedDocTreeNode, "children"> & {
   entityType: "document" | "catalog"
-  routePrefix: string
-  isCurrent: boolean
   children?: RelatedDocTreeNode[]
 }
 
 /** Response from GET /document/{type}/{id}/related-documents. */
-export interface RelatedDocumentsResponse {
-  /** Subordination tree (root = top-level document in the chain) */
+export type RelatedDocumentsResponse = Omit<Wire.RelatedDocumentsResponse, "tree" | "flatGroups"> & {
   tree?: RelatedDocTreeNode
-  /** FK-referenced documents NOT in the basis chain */
   flatGroups?: RelatedDocGroup[]
-  /** Total documents across tree + flat groups */
-  total: number
 }
 
 // ── Generic Movement Types ──────────────────────────────────────────────
@@ -302,21 +170,13 @@ export interface RelatedDocumentsResponse {
  * A generic representation of a movement in a register (accumulation or info).
  * Equivalent to entity.DocumentMovement on the backend.
  */
-export interface DocumentMovement {
-  registerName: string
+export type DocumentMovement = Omit<Wire.EntityDocumentMovement, "columns" | "data"> & {
   recordType: "receipt" | "expense"
-  period: string
   columns: MovementColumnDef[]
   data: Record<string, string | number | boolean | null | MovementRefValue>
 }
 
-export interface MovementColumnDef {
-  key: string
-  label: string
-  allowedRefTypes?: string[]
-  type: "ref" | "typed_ref" | "amount" | "quantity" | "text"
-  currencyRef?: string
-}
+export type MovementColumnDef = Wire.EntityMovementColumnDef & { type: "ref" | "typed_ref" | "amount" | "quantity" | "text" }
 
 export interface MovementRefValue {
   refId?: string
@@ -331,10 +191,7 @@ export interface MovementRefValue {
 /**
  * Response payload for fetching movements of a document.
  */
-export interface DocumentMovementsResponse {
-  movements: DocumentMovement[]
-  count: number
-}
+export type DocumentMovementsResponse = Omit<Wire.DocumentMovementsResponse, "movements"> & { movements: DocumentMovement[] }
 
 // ── Batch Operations ────────────────────────────────────────────────────
 
@@ -342,36 +199,10 @@ export interface DocumentMovementsResponse {
 export type BatchActionType = "post" | "unpost" | "setDeletionMark" | "clearDeletionMark"
 
 /** Per-item result from a batch operation. */
-export interface BatchActionResult {
-  id: string
-  success: boolean
-  code?: string
-  error?: string
-}
+export type BatchActionResult = Wire.BatchActionResult
 
 /** Response from POST /document/{type}/batch-action. */
-export interface BatchActionResponse {
-  results: BatchActionResult[]
-  total: number
-  success: number
-  failed: number
-}
-
-/** Request for POST /document/{type}/batch-action-by-filter. */
-export interface BatchActionByFilterRequest {
-  /** JSON-encoded filter items matching the current list view. */
-  filter: AdvancedFilterItem[]
-  /** Action to perform on all matching documents. */
-  action: BatchActionType
-  /** IDs to exclude (user manually unchecked during virtual select all). */
-  excludeIds?: string[]
-  /** Whether to include deleted items (match current list view). */
-  includeDeleted?: boolean
-  /** Current sort order (for filter consistency). */
-  orderBy?: string
-  /** Current search text. */
-  search?: string
-}
+export type BatchActionResponse = Wire.BatchActionResponse
 
 /** SSE event emitted during streaming batch operations. */
 export interface BatchProgressEvent {

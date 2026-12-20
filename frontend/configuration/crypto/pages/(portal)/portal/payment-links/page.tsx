@@ -17,7 +17,7 @@ import type {
   PortalPaymentLinkItem,
   CreatePaymentLinkRequest,
   PortalPaymentLinkCreateResponse,
-} from "@/configuration/crypto/types/portal-api"
+} from "@/configuration/crypto/types/generated/http-contracts"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"

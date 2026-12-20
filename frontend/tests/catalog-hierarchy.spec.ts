@@ -120,12 +120,12 @@ test("a new record picks its parent among the groups and chooses to be a group",
 
 test("a stored group offers neither itself nor its subtree, even from recent selections", async ({ page }) => {
     const fixture = await serve(page)
-    // The group was chosen as a parent elsewhere; it is the only recent selection.
-    await page.addInitScript(([key, value]) => localStorage.setItem(key, value), [
-        `metapus-ref-recent:${api}::${JSON.stringify(foldersOnly)}`, JSON.stringify([{ id: groupA, name: "Группа А", code: "G-A" }]),
-    ])
     await page.goto(`/catalogs/counterparties/${groupA}`)
     await expect(page.locator('[data-field="name"] input')).toHaveValue("Группа А")
+    // The group was chosen as a parent elsewhere; it is the only recent selection.
+    await page.evaluate(([key, value]) => localStorage.setItem(`metapus-scoped-ref-recent:${localStorage.getItem("metapus-cache-scope")}:${key}`, value), [
+        `${api}::${JSON.stringify(foldersOnly)}`, JSON.stringify([{ id: groupA, name: "Группа А", code: "G-A" }]),
+    ])
     // A stored group shows a badge, not the switch.
     await expect(page.locator('[data-field="isFolder"]')).toHaveCount(0)
     await expect(page.getByText("Группа", { exact: true })).toBeVisible()
@@ -178,4 +178,28 @@ test("clearing the parent writes null", async ({ page }) => {
     await expect.poll(() => fixture.writes.length).toBe(1)
     expect(fixture.writes[0].parentId).toBeNull()
     expect(fixture.writes[0].isFolder).toBe(false)
+})
+
+test("event log filters by catalog key, then record, and clears them independently", async ({ page }) => {
+    await serve(page)
+    await page.route("**/api/v1/auth/me/permissions", route => json(route, { items: ["event_log:read", "catalog:counterparty:read"] }))
+    const filters: (string | null)[][] = []
+    await page.route("**/api/v1/system/event-log**", route => {
+        const { pathname, searchParams } = new URL(route.request().url())
+        if (pathname.endsWith("/stats")) return json(route, { total: 0, info: 0, warning: 0, error: 0, critical: 0 })
+        filters.push([searchParams.get("entityType"), searchParams.get("entityId")])
+        return json(route, { items: [], hasMore: false, hasPrev: false, totalCount: 0 })
+    })
+    await page.goto("/admin/event-log")
+    await page.getByText("Расширенные фильтры").click()
+    await page.getByRole("combobox", { name: "Тип объекта" }).click()
+    await page.getByRole("option", { name: "Контрагент" }).click()
+    await expect.poll(() => filters.at(-1)).toEqual([metadata.key, null])
+    await page.getByText("Выберите запись…").click()
+    await page.getByRole("option", { name: /Элемент Э/ }).click()
+    await expect.poll(() => filters.at(-1)).toEqual([metadata.key, item])
+    await page.getByRole("button", { name: "Очистить", exact: true }).click()
+    await expect.poll(() => filters.at(-1)).toEqual([metadata.key, null])
+    await page.getByRole("button", { name: "Очистить фильтр объекта" }).click()
+    await expect.poll(() => filters.at(-1)).toEqual([null, null])
 })

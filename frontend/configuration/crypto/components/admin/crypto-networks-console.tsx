@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useRef, useSyncExternalStore } from "react"
+import { useCallback, useRef } from "react"
 import useSWR from "swr"
 import { AlertTriangle, Network, RefreshCw } from "lucide-react"
 
@@ -9,13 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 
-import {
-  commitExpandedNetworks,
-  getExpandedNetworksServerSnapshot,
-  getExpandedNetworksSnapshot,
-  isNetworkCardExpanded,
-  subscribeExpandedNetworks,
-} from "./crypto-networks/types-and-helpers"
+import { useExpandedCards } from "@/hooks/useExpandedCards"
 import { CryptoNetworkCard } from "./crypto-networks/crypto-network-card"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
@@ -27,11 +21,8 @@ export function CryptoNetworksConsole() {
     cryptoApi.cryptoNetworks.list,
     { refreshInterval: 15_000, revalidateOnFocus: true }
   )
-  const expandedById = useSyncExternalStore(
-    subscribeExpandedNetworks,
-    getExpandedNetworksSnapshot,
-    getExpandedNetworksServerSnapshot
-  )
+  const items = data?.items ?? []
+  const expansion = useExpandedCards("metapus-admin-crypto-networks-expanded", items.map(({ network }) => network.id))
 
   const handleDirtyChange = useCallback(
     (networkId: string, dirty: boolean) => {
@@ -42,14 +33,6 @@ export function CryptoNetworksConsole() {
     },
     [markClean, markDirty]
   )
-
-  const setNetworkExpanded = useCallback((networkId: string, expanded: boolean) => {
-    commitExpandedNetworks({ ...getExpandedNetworksSnapshot(), [networkId]: expanded })
-  }, [])
-
-  const setAllExpanded = useCallback((networkIds: string[], expanded: boolean) => {
-    commitExpandedNetworks(Object.fromEntries(networkIds.map((id) => [id, expanded])))
-  }, [])
 
   if (isLoading) {
     return (
@@ -70,7 +53,6 @@ export function CryptoNetworksConsole() {
     )
   }
 
-  const items = data?.items ?? []
   if (items.length === 0) {
     return (
       <Alert>
@@ -80,14 +62,6 @@ export function CryptoNetworksConsole() {
       </Alert>
     )
   }
-
-  const networkIds = items.map((state) => state.network.id)
-  const allExpanded = items.every((state) =>
-    isNetworkCardExpanded(state.network.id, expandedById, items.length)
-  )
-  const allCollapsed = items.every(
-    (state) => !isNetworkCardExpanded(state.network.id, expandedById, items.length)
-  )
 
   return (
     <div className="flex flex-col gap-4">
@@ -101,16 +75,16 @@ export function CryptoNetworksConsole() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setAllExpanded(networkIds, true)}
-                disabled={allExpanded}
+                onClick={() => expansion.setAll(true)}
+                disabled={expansion.allExpanded}
               >
                 Развернуть все
               </Button>
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setAllExpanded(networkIds, false)}
-                disabled={allCollapsed}
+                onClick={() => expansion.setAll(false)}
+                disabled={expansion.allCollapsed}
               >
                 Свернуть все
               </Button>
@@ -126,8 +100,8 @@ export function CryptoNetworksConsole() {
         <CryptoNetworkCard
           key={state.network.id}
           incoming={state}
-          expanded={isNetworkCardExpanded(state.network.id, expandedById, items.length)}
-          onExpandedChange={(expanded) => setNetworkExpanded(state.network.id, expanded)}
+          expanded={expansion.isExpanded(state.network.id)}
+          onExpandedChange={(expanded) => expansion.setExpanded(state.network.id, expanded)}
           onUpdated={mutate}
           onDirtyChange={handleDirtyChange}
         />

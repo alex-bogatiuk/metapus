@@ -8,8 +8,12 @@ import { toast } from "sonner"
 
 import { ApiError, shouldRetainMutationKey } from "@/lib/api"
 import { usePermissions } from "@/hooks/use-permissions"
-import type { CryptoNetworkState, CryptoRuntimeEndpoint } from "@/configuration/crypto/types/crypto-network"
-import type { CryptoRPCConfigurationResponse, UpdateCryptoRPCConfigurationRequest } from "@/configuration/crypto/types/generated/http-contracts"
+import type {
+  CryptoNetworkStateResponse as CryptoNetworkState,
+  CryptoRuntimeEndpointStatus as CryptoRuntimeEndpoint,
+  CryptoRPCConfigurationResponse,
+  UpdateCryptoRPCConfigurationRequest,
+} from "@/configuration/crypto/types/generated/http-contracts"
 import { moveRPCConnection, orderRPCConnections, rpcConfigurationChanges, rpcCoverage, rpcReasonLabel, type RPCConnection } from "@/configuration/crypto/lib/integrations/rpc-configuration"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -35,9 +39,12 @@ function RuntimeBadge({ endpoint }: { endpoint?: CryptoRuntimeEndpoint }) {
   return <Badge variant={stateVariants[endpoint.state] ?? "outline"}>{stateLabels[endpoint.state] ?? "Состояние неизвестно"}</Badge>
 }
 
+// File-based RPC endpoints have no catalog identity. The wire UUID is zero.
+const NIL_UUID = "00000000-0000-0000-0000-000000000000"
+
 function RuntimeOnly({ endpoints }: { endpoints: CryptoRuntimeEndpoint[] }) {
   return <Table><TableHeader><TableRow><TableHead>Роль</TableHead><TableHead>Провайдер</TableHead><TableHead>Состояние</TableHead><TableHead className="text-right">Ошибки</TableHead></TableRow></TableHeader>
-    <TableBody>{endpoints.length ? endpoints.map((endpoint, index) => <TableRow key={endpoint.endpointId ?? `${endpoint.role}:${endpoint.providerId}:${index}`}>
+    <TableBody>{endpoints.length ? endpoints.map((endpoint, index) => <TableRow key={endpoint.endpointId !== NIL_UUID ? endpoint.endpointId : `${endpoint.role}:${endpoint.providerId}:${index}`}>
       <TableCell>{endpointLabels[endpoint.role] ?? endpoint.role}</TableCell><TableCell>{endpoint.providerId}</TableCell><TableCell><RuntimeBadge endpoint={endpoint} /></TableCell><TableCell className="text-right tabular-nums">{endpoint.failures}</TableCell>
     </TableRow>) : <TableRow><TableCell colSpan={4}>Воркер ещё не опубликовал статус RPC</TableCell></TableRow>}</TableBody></Table>
 }
@@ -169,9 +176,7 @@ export function RPCConnectionsSection({ state, onDirtyChange }: RPCConnectionsSe
               const group = rows.filter(item => item.role === row.role)
               const saved = data.endpoints.find(item => item.id === row.id)
               const position = group.findIndex(item => item.id === row.id)
-              const observed = state.runtime.rpcEndpoints.find(endpoint => endpoint.endpointId === row.id)
-              const legacy = state.runtime.rpcEndpoints.find(endpoint => !endpoint.endpointId && endpoint.role === row.role && endpoint.providerId === row.providerId)
-              const historical = observed ?? legacy
+              const observed = state.runtime.rpcEndpoints.find(endpoint => endpoint.endpointId !== NIL_UUID && endpoint.endpointId === row.id)
               const current = fresh && observed?.appliedRevision === data.effectiveRevision ? observed : undefined
               return <Fragment key={row.id}>
                 <TableRow>
@@ -193,16 +198,16 @@ export function RPCConnectionsSection({ state, onDirtyChange }: RPCConnectionsSe
                   <TableCell>
                     <div className="flex items-center gap-1">
                       {editing && saved?.isActive !== row.isActive ? <Badge variant="warning">{row.isActive ? "Будет включён" : "Будет отключён"}</Badge> : !row.isActive ? <Badge variant="secondary">Отключён администратором</Badge> : <RuntimeBadge endpoint={current} />}
-                      {historical ? <Button type="button" variant="ghost" size="icon" aria-label={`Диагностика ${row.providerId}`} onClick={() => setExpanded(expanded === row.id ? null : row.id)}>{expanded === row.id ? <ChevronDown /> : <ChevronRight />}</Button> : null}
+                      {observed ? <Button type="button" variant="ghost" size="icon" aria-label={`Диагностика ${row.providerId}`} onClick={() => setExpanded(expanded === row.id ? null : row.id)}>{expanded === row.id ? <ChevronDown /> : <ChevronRight />}</Button> : null}
                     </div>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{row.isActive && current ? current.failures : "—"}</TableCell>
                 </TableRow>
-                {expanded === row.id && historical ? <TableRow><TableCell colSpan={6}>
+                {expanded === row.id && observed ? <TableRow><TableCell colSpan={6}>
                   <div className="flex flex-col gap-2 p-2">
-                    <p className="text-sm text-muted-foreground">Наблюдение: {formatTimestamp(state.runtime.observedAt)}{!current || !row.isActive ? " · предыдущее состояние" : ""}. {rpcReasonLabel(historical.lastError)}</p>
-                    {historical.operations?.length ? <Table><TableHeader><TableRow><TableHead>Метод</TableHead><TableHead>Причина</TableHead><TableHead>Повторная попытка после</TableHead><TableHead className="text-right">Серия ошибок</TableHead></TableRow></TableHeader><TableBody>
-                      {historical.operations.map(operation => <TableRow key={operation.operation}><TableCell>{operation.operation}</TableCell><TableCell>{rpcReasonLabel(operation.reasonCode)}</TableCell><TableCell>{operation.retryAt ? formatTimestamp(operation.retryAt) : "При следующем обращении"}</TableCell><TableCell className="text-right tabular-nums">{operation.failures}</TableCell></TableRow>)}
+                    <p className="text-sm text-muted-foreground">Наблюдение: {formatTimestamp(state.runtime.observedAt)}{!current || !row.isActive ? " · предыдущее состояние" : ""}. {rpcReasonLabel(observed.lastError)}</p>
+                    {observed.operations?.length ? <Table><TableHeader><TableRow><TableHead>Метод</TableHead><TableHead>Причина</TableHead><TableHead>Повторная попытка после</TableHead><TableHead className="text-right">Серия ошибок</TableHead></TableRow></TableHeader><TableBody>
+                      {observed.operations.map(operation => <TableRow key={operation.operation}><TableCell>{operation.operation}</TableCell><TableCell>{rpcReasonLabel(operation.reasonCode)}</TableCell><TableCell>{operation.retryAt ? formatTimestamp(operation.retryAt) : "При следующем обращении"}</TableCell><TableCell className="text-right tabular-nums">{operation.failures}</TableCell></TableRow>)}
                     </TableBody></Table> : null}
                   </div>
                 </TableCell></TableRow> : null}

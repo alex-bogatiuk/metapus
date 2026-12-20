@@ -19,12 +19,10 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react"
 
-import type {
-  FeeScheduleResponse,
-  FeeScheduleUpsertRequest,
-  FeeDirection,
-} from "@/configuration/crypto/types/fee-schedule"
+import type { FeeScheduleResponse, FeeScheduleRequest as FeeScheduleUpsertRequest } from "@/configuration/crypto/types/generated/http-contracts"
 import { FEE_DIRECTIONS, formatBasisPoints } from "@/configuration/crypto/types/fee-schedule"
+import { ReferenceField } from "@/components/shared/reference-field"
+import { ReferenceName } from "@/components/shared/reference-name"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -86,60 +84,44 @@ import { cryptoApi } from "@/configuration/crypto/lib/api"
 interface FeeScheduleTableProps {
   /** Merchant ID for merchant-scoped mode. null = global defaults. */
   merchantId: string | null
-  /** true when the parent entity hasn't been saved yet (hide until saved) */
-  isNew?: boolean
-  /** Optional: resolved token names map { tokenId → "USDT (TRC-20)" } */
-  tokenNames?: Record<string, string>
 }
 
 // ── Direction badge colors (semantic) ──────────────────────────────────────
 
-const directionVariant: Record<FeeDirection, "default" | "secondary" | "outline" | "destructive"> = {
-  processing:  "default",
-  withdrawal:  "secondary",
-  payout:      "outline",
-  settlement:  "outline",
-  refund:      "destructive",
-}
+const directionVariant = new Map<string, "default" | "secondary" | "outline" | "destructive">([
+  ["processing", "default"],
+  ["withdrawal", "secondary"],
+  ["payout", "outline"],
+  ["settlement", "outline"],
+  ["refund", "destructive"],
+])
 
-function directionLabel(d: FeeDirection): string {
+function directionLabel(d: string): string {
   return FEE_DIRECTIONS.find((x) => x.value === d)?.label ?? d
 }
 
 // ── Main Component ─────────────────────────────────────────────────────────
 
-export function FeeScheduleTable({ merchantId, isNew, tokenNames }: FeeScheduleTableProps) {
+export function FeeScheduleTable({ merchantId }: FeeScheduleTableProps) {
   const [entries, setEntries] = useState<FeeScheduleResponse[]>([])
   const [loading, setLoading] = useState(false)
   const [editEntry, setEditEntry] = useState<FeeScheduleResponse | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<FeeScheduleResponse | null>(null)
 
-  // ── Token list from catalog (for dropdown in create/edit dialog) ──
-  const [tokens, setTokens] = useState<{ id: string; name: string }[]>([])
-  useEffect(() => {
-    // Try loading tokens directly
-    import("@/lib/api").then(({ apiFetch }) => {
-      apiFetch<{ items: { id: string; name: string; code: string }[] }>("/catalog/tokens")
-        .then((r) => setTokens(r.items.map((t) => ({ id: t.id, name: `${t.code} — ${t.name}` }))))
-        .catch(() => {})
-    })
-  }, [])
-
   const loadEntries = useCallback(async () => {
-    if (isNew) return
     setLoading(true)
     try {
       const res = merchantId
         ? await cryptoApi.merchantFeeSchedule.list(merchantId)
         : await cryptoApi.feeSchedule.list()
-      setEntries(res.items ?? [])
+      setEntries(res.items)
     } catch {
       toast.error("Не удалось загрузить тарифы")
     } finally {
       setLoading(false)
     }
-  }, [merchantId, isNew])
+  }, [merchantId])
 
   useEffect(() => { loadEntries() }, [loadEntries])
 
@@ -165,16 +147,6 @@ export function FeeScheduleTable({ merchantId, isNew, tokenNames }: FeeScheduleT
     }
   }
 
-  // ── Resolve token names ──
-  const resolvedTokenName = useCallback(
-    (tokenId: string): string => {
-      if (tokenNames?.[tokenId]) return tokenNames[tokenId]
-      const found = tokens.find((t) => t.id === tokenId)
-      return found?.name ?? tokenId.slice(0, 8) + "…"
-    },
-    [tokenNames, tokens]
-  )
-
   // ── Group entries by token for visual clarity ──
   const grouped = useMemo(() => {
     const map = new Map<string, FeeScheduleResponse[]>()
@@ -186,14 +158,6 @@ export function FeeScheduleTable({ merchantId, isNew, tokenNames }: FeeScheduleT
     return map
   }, [entries])
 
-  if (isNew) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground gap-3">
-        <ReceiptText className="h-8 w-8 opacity-40" />
-        <p className="text-sm">Сохраните мерчанта, чтобы управлять тарифами</p>
-      </div>
-    )
-  }
 
   return (
     <div className="space-y-4">
@@ -259,10 +223,10 @@ export function FeeScheduleTable({ merchantId, isNew, tokenNames }: FeeScheduleT
                   >
                     {/* Token name — show only for first row of group */}
                     <TableCell className="text-sm font-medium">
-                      {idx === 0 ? resolvedTokenName(tokenId) : ""}
+                      {idx === 0 ? <ReferenceName refType="token" refId={tokenId} /> : ""}
                     </TableCell>
                     <TableCell>
-                      <Badge variant={directionVariant[entry.direction]} className="text-[10px]">
+                      <Badge variant={directionVariant.get(entry.direction) ?? "outline"} className="text-[10px]">
                         {directionLabel(entry.direction)}
                       </Badge>
                     </TableCell>
@@ -329,7 +293,6 @@ export function FeeScheduleTable({ merchantId, isNew, tokenNames }: FeeScheduleT
         open={showCreate || !!editEntry}
         editEntry={editEntry}
         merchantId={merchantId}
-        tokens={tokens}
         onClose={() => { setShowCreate(false); setEditEntry(null) }}
         onSaved={() => { setShowCreate(false); setEditEntry(null); loadEntries() }}
       />
@@ -369,20 +332,18 @@ function FeeScheduleFormDialog({
   open,
   editEntry,
   merchantId,
-  tokens,
   onClose,
   onSaved,
 }: {
   open: boolean
   editEntry: FeeScheduleResponse | null
   merchantId: string | null
-  tokens: { id: string; name: string }[]
   onClose: () => void
   onSaved: () => void
 }) {
   const isEdit = !!editEntry
   const [tokenId, setTokenId] = useState("")
-  const [direction, setDirection] = useState<FeeDirection>("processing")
+  const [direction, setDirection] = useState("processing")
   const [fixedFee, setFixedFee] = useState("")
   const [percentBp, setPercentBp] = useState("")
   const [minFee, setMinFee] = useState("")
@@ -422,14 +383,14 @@ function FeeScheduleFormDialog({
 	  return
 	}
 
-    const body: FeeScheduleUpsertRequest = {
+    const body = {
       tokenId,
       direction,
 	  fixedFee: fixedAmount,
       percentBp: safeInt(percentBp),
 	  minFee: minAmount,
 	  maxFee: maxAmount,
-    }
+    } satisfies FeeScheduleUpsertRequest
 
     // Validation
     if (body.percentBp < 0 || body.percentBp > 10000) {
@@ -473,21 +434,17 @@ function FeeScheduleFormDialog({
         <div className="space-y-4">
           {/* Token */}
           <div>
-            <Label className="text-xs text-muted-foreground mb-1.5 block">
+            <Label className="text-xs text-muted-foreground mb-1.5 block" htmlFor="fee-token">
               Токен <span className="text-destructive">*</span>
             </Label>
-            <Select value={tokenId} onValueChange={setTokenId} disabled={isEdit}>
-              <SelectTrigger>
-                <SelectValue placeholder="Выберите токен" />
-              </SelectTrigger>
-              <SelectContent>
-                {tokens.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ReferenceField
+              id="fee-token"
+              apiEndpoint="/catalog/tokens"
+              value={tokenId}
+              onChange={setTokenId}
+              disabled={isEdit}
+              placeholder="Выберите токен"
+            />
           </div>
 
           {/* Direction */}
@@ -497,7 +454,7 @@ function FeeScheduleFormDialog({
             </Label>
             <Select
               value={direction}
-              onValueChange={(v) => setDirection(v as FeeDirection)}
+              onValueChange={setDirection}
               disabled={isEdit}
             >
               <SelectTrigger>

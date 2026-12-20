@@ -146,36 +146,6 @@ class UIRegistry {
     getByRoute(routePrefix: string): EntityUIRegistration | undefined {
         return this.byRoute.get(routePrefix)
     }
-
-    getByNameAndType(name: string, type: EntityRegistrationType): EntityUIRegistration | undefined {
-        return type === "catalog" ? this.catalogs.get(name) : this.documents.get(name)
-    }
-
-    allCatalogs(): EntityUIRegistration[] {
-        return Array.from(this.catalogs.values())
-    }
-
-    allDocuments(): EntityUIRegistration[] {
-        return Array.from(this.documents.values())
-    }
-
-    /** Check if entity has a custom form registered (not using AutoForm fallback) */
-    hasCustomForm(name: string): boolean {
-        const catReg = this.catalogs.get(name)
-        if (catReg?.formComponent) return true
-        const docReg = this.documents.get(name)
-        if (docReg?.formComponent) return true
-        return false
-    }
-
-    /** Check if entity has a custom list registered (not using AutoList fallback) */
-    hasCustomList(name: string): boolean {
-        const catReg = this.catalogs.get(name)
-        if (catReg?.listComponent) return true
-        const docReg = this.documents.get(name)
-        if (docReg?.listComponent) return true
-        return false
-    }
 }
 
 /** Global entity UI registry — singleton */

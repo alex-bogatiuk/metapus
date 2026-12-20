@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import { usePortalStore } from "@/configuration/crypto/stores/usePortalStore"
 
 import { formatMinorUnits } from "@/lib/format"
-import type { PortalFeeItem } from "@/configuration/crypto/types/portal-api"
+import type { PortalFeeItem } from "@/configuration/crypto/types/generated/http-contracts"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"

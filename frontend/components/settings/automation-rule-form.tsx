@@ -288,7 +288,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
                   {/* Dataset selector */}
                   <Field data-invalid={!!fieldErrors.reportDatasetKey}>
                     <FieldLabel htmlFor={`${fieldId}-field-9`} className="text-xs text-muted-foreground">Набор данных *</FieldLabel>
-                    <Select value={f.reportDatasetKey} onValueChange={(v) => { update({ reportDatasetKey: v }) }}>
+                    <Select value={f.reportDatasetKey} onValueChange={(v) => { if (v !== f.reportDatasetKey) update({ reportDatasetKey: v, reportVariantId: "", reportExtraFilters: undefined }) }}>
                       <SelectTrigger id={`${fieldId}-field-9`} {...validationProps("reportDatasetKey")} className="mt-1"><SelectValue placeholder="Выберите отчёт" /></SelectTrigger>
                       <SelectContent><SelectGroup>
                         {datasets.map(ds => (

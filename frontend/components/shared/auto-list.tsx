@@ -268,7 +268,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
     const apiBasePath = isDocument ? `/document/${routePrefix}` : `/catalog/${routePrefix}`
 
     if (!metaFields && !metaFailed) {
-        return <DataTableSkeleton showToolbar={true} />
+        return <DataTableSkeleton />
     }
 
     return (

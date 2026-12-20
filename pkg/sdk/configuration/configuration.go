@@ -63,7 +63,8 @@ func Compose(cfg core.Configuration, extensions ...func(*v1.FactoryRegistry)) *v
 // client extensions) and, when the configuration declares contracts of its
 // own, its files in frontend/configuration/<name>/, which import the
 // platform types they use instead of declaring them again. count is the
-// number of contracts generated.
+// number of registered contracts, including configuration DTOs unreachable
+// from routes. Only reachable configuration types and schemas are emitted.
 func HTTPArtifacts(cfg core.Configuration, extensions ...func(*v1.FactoryRegistry)) ([]HTTPArtifact, int, error) {
 	return core.HTTPArtifacts(cfg, extensions...)
 }

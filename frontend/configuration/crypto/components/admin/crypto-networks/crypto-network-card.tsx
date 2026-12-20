@@ -12,10 +12,9 @@ import { toast } from "sonner"
 import { ApiError } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type {
-  CryptoNetworkState,
-  FeeFundingMode,
-  ResourceStrategy,
-} from "@/configuration/crypto/types/crypto-network"
+  CryptoNetworkStateResponse as CryptoNetworkState,
+  CryptoNetworkListResponse,
+} from "@/configuration/crypto/types/generated/http-contracts"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -79,11 +78,11 @@ import { NetworkWatchingSection } from "./network-watching-section"
 import { IngestionPill, IngestionStreamsSection } from "./ingestion-status"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
-export interface CryptoNetworkCardProps {
+interface CryptoNetworkCardProps {
   incoming: CryptoNetworkState
   expanded: boolean
   onExpandedChange: (expanded: boolean) => void
-  onUpdated: () => Promise<import("@/configuration/crypto/types/crypto-network").CryptoNetworkListResponse | undefined>
+  onUpdated: () => Promise<CryptoNetworkListResponse | undefined>
   onDirtyChange: (networkId: string, dirty: boolean) => void
 }
 
@@ -308,7 +307,7 @@ export function CryptoNetworkCard({
                   </div>
                   <Select
                     value={form.feeFundingMode}
-                    onValueChange={(feeFundingMode: FeeFundingMode) =>
+                    onValueChange={(feeFundingMode) =>
                       setForm((current) => ({ ...current, feeFundingMode }))
                     }
                   >
@@ -540,7 +539,7 @@ export function CryptoNetworkCard({
                       </div>
                       <Select
                         value={form.resourceStrategy}
-                        onValueChange={(resourceStrategy: ResourceStrategy) =>
+                        onValueChange={(resourceStrategy) =>
                           setForm((current) => ({ ...current, resourceStrategy }))
                         }
                       >
@@ -549,7 +548,7 @@ export function CryptoNetworkCard({
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
-                            {(Object.keys(strategyLabels) as ResourceStrategy[]).map((strategy) => (
+                            {Object.keys(strategyLabels).map((strategy) => (
                               <SelectItem key={strategy} value={strategy}>{strategyLabels[strategy]}</SelectItem>
                             ))}
                           </SelectGroup>

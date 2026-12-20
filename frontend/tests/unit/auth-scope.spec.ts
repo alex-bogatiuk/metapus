@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test"
 import { useAuthStore } from "../../stores/useAuthStore"
-import { useFormDraftStore, createFormDraftKey } from "../../stores/useFormDraftStore"
+import { recentsStorageKey } from "../../lib/reference-recents"
 import { useTabStateStore, createTabStateKey } from "../../stores/useTabStateStore"
 import { useNotificationStore } from "../../stores/useNotificationStore"
 import { useMetadataStore } from "../../stores/useMetadataStore"
@@ -12,7 +12,7 @@ import type { TokenResponse } from "../../types/auth"
 
 test.describe.configure({ mode: "serial" })
 const previewKey = createTabStateKey<string>("test.preview")
-const draftKey = createFormDraftKey<{ secret: string }>("test.draft")
+const draftKey = createTabStateKey<{ secret: string }>("test.draft")
 const userB = { ...erpUser, id: ids.merchant, fullName: "User B" }
 function tokens(user = erpUser, policyVersion = "1", sessionId = ids.wallet): TokenResponse {
   return { accessToken: "token-" + user.id, expiresAt: "2099-01-01T00:00:00Z", tokenType: "Bearer",
@@ -26,24 +26,40 @@ function deferred<T>() {
 const nativeFetch = globalThis.fetch
 test.afterEach(() => { globalThis.fetch = nativeFetch; useAuthStore.getState().logout() })
 
+test("saving a draft preserves sibling state and closing the tab clears both", () => {
+  const tabs = useTabStateStore.getState()
+  tabs.set("/A", previewKey, "preview")
+  tabs.set("/A", draftKey, { secret: "edit" })
+  tabs.clearKey("/A", draftKey)
+  expect(draftKey.read("/A")).toBeUndefined()
+  expect(tabs.get("/A", previewKey)).toBe("preview")
+  tabs.set("/A", draftKey, { secret: "edit" })
+  tabs.clearTab("/A")
+  expect(draftKey.read("/A")).toBeUndefined()
+  expect(previewKey.read("/A")).toBeUndefined()
+})
+
 test("identity, tenant, session and rights transitions clear drafts and caches; rotation preserves edits", () => {
   const auth = useAuthStore.getState()
   auth.setAuth(tokens(), erpUser)
   const generation = getSessionGeneration()
-  useFormDraftStore.getState().saveDraft("/A", draftKey, { secret: "draft A" })
+  const recent = recentsStorageKey("/catalog/items")
+  useTabStateStore.getState().set("/A", draftKey, { secret: "draft A" })
   useTabStateStore.getState().set("/A", previewKey, "name A")
   auth.setTokens({ ...tokens(), accessToken: "rotated" })
   expect(getSessionGeneration()).toBe(generation)
-  expect(useFormDraftStore.getState().loadDraft("/A", draftKey)?.secret).toBe("draft A")
+  expect(recentsStorageKey("/catalog/items")).toBe(recent)
+  expect(useTabStateStore.getState().get("/A", draftKey)?.secret).toBe("draft A")
   auth.setTokens(tokens(erpUser, "2"))
   expect(getSessionGeneration()).toBeGreaterThan(generation)
-  expect(useFormDraftStore.getState().drafts).toEqual({})
+  expect(draftKey.read("/A")).toBeUndefined()
   expect(useTabStateStore.getState().cache).toEqual({})
   expect(useAuthStore.getState().user).toBeNull() // reauthorize the user view before the shell
   auth.setUser(erpUser)
-  useFormDraftStore.getState().saveDraft("/A", draftKey, { secret: "new edit" })
+  useTabStateStore.getState().set("/A", draftKey, { secret: "new edit" })
   auth.startImpersonation(tokens(userB), userB)
-  expect(useFormDraftStore.getState().drafts).toEqual({})
+  expect(recentsStorageKey("/catalog/items")).not.toBe(recent)
+  expect(draftKey.read("/A")).toBeUndefined()
   expect(useAuthStore.getState().user?.id).toBe(userB.id)
   auth.stopImpersonation()
   expect(useAuthStore.getState().user?.id).toBe(erpUser.id)

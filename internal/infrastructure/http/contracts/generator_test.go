@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -119,24 +120,68 @@ func TestConfigurationLayerImportsPlatformTypesInsteadOfRedeclaringThem(t *testi
 	require.NoError(t, err)
 	modules := Modules{Declarations: "@/configuration/probe/types/generated/http-contracts", Schemas: "@/configuration/probe/lib/generated/http-contract-schemas"}
 	roots := []Contract{Response[layerOwn]("OwnResponse"), Response[layerShared]("SharedResponse")}
-	declarations, err := GenerateOn(base, modules, roots, false)
+	endpoints := []RouteContract{
+		{Scope: "probe", Method: "GET", Path: "/own", Response: "OwnResponse"},
+		{Scope: "probe", Method: "GET", Path: "/shared", Response: "SharedResponse"},
+	}
+	declarations, err := GenerateOn(base, modules, roots, endpoints, false)
 	require.NoError(t, err)
 	require.Contains(t, string(declarations), `import type * as Platform from "@/types/generated/http-contracts"`)
 	require.Contains(t, string(declarations), `"shared": Platform.SharedResponse`)
 	require.NotContains(t, string(declarations), "export type SharedResponse")
 	require.NotContains(t, string(declarations), "MinorUnits", "only used imports are emitted")
-	schemas, err := GenerateOn(base, modules, roots, true)
+	schemas, err := GenerateOn(base, modules, roots, endpoints, true)
 	require.NoError(t, err)
 	require.Contains(t, string(schemas), `import * as Platform from "@/lib/generated/http-contract-schemas"`)
 	require.Contains(t, string(schemas), `"shared": Platform.SharedResponseSchema`)
-	routes, err := GenerateRoutesOn(base, modules, roots, []RouteContract{
-		{Scope: "probe", Method: "GET", Path: "/own", Response: "OwnResponse"},
-		{Scope: "probe", Method: "GET", Path: "/shared", Response: "SharedResponse"},
-	})
+	routes, err := GenerateRoutesOn(base, modules, roots, endpoints)
 	require.NoError(t, err)
 	require.Contains(t, string(routes), "response: Wire.OwnResponseSchema")
 	require.Contains(t, string(routes), "response: Platform.SharedResponseSchema")
 	// A configuration cannot reuse a platform name for another shape.
-	_, err = GenerateOn(base, modules, []Contract{Response[layerOwn]("SharedResponse")}, false)
+	_, err = GenerateOn(base, modules, []Contract{Response[layerOwn]("SharedResponse")}, endpoints, false)
 	require.ErrorContains(t, err, "already declared by the platform")
+}
+
+func TestConfigurationRegistrationWithoutRoutesEmitsEmptyModule(t *testing.T) {
+	base, err := NewLayer(PlatformModules, nil)
+	require.NoError(t, err)
+	for _, runtime := range []bool{false, true} {
+		output, err := GenerateOn(base, Modules{}, []Contract{Response[layerOwn]("Unrouted")}, nil, runtime)
+		require.NoError(t, err)
+		var statements []string
+		for _, line := range strings.Split(string(output), "\n") {
+			if line != "" && !strings.HasPrefix(line, "//") {
+				statements = append(statements, line)
+			}
+		}
+		require.Equal(t, []string{"export {}"}, statements)
+	}
+}
+
+func TestConfigurationGeneratesOnlyReachableContracts(t *testing.T) {
+	base, err := NewLayer(PlatformModules, nil)
+	require.NoError(t, err)
+	roots := []Contract{
+		Response[layerShared]("Nested"),
+		Response[layerShared]("UnusedAlias"),
+		Response[layerOwn]("First"),
+		Response[layerOwn]("Second"),
+		Response[layerOwn]("ResponseRow"),
+		Request[layerShared]("RequestRow"),
+		Request[layerOwn]("UnusedWrite"),
+	}
+	routes := []RouteContract{{
+		ResponseVariants:    []string{"First", "Second"},
+		RequestPartSchemas:  map[string]string{"rows": "RequestRow"},
+		ResponsePartSchemas: map[string]string{"rows": "ResponseRow"},
+	}}
+	for _, runtime := range []bool{false, true} {
+		output, err := GenerateOn(base, Modules{}, roots, routes, runtime)
+		require.NoError(t, err)
+		for _, name := range []string{"First", "Second", "ResponseRow", "RequestRow", "Nested"} {
+			require.Contains(t, string(output), name)
+		}
+		require.NotContains(t, string(output), "Unused")
+	}
 }

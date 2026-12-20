@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test"
-import { ApiError, api } from "../../lib/api"
+import type * as Wire from "../../types/generated/http-contracts"
+import { ApiError, api, createCatalogApi } from "../../lib/api"
 import { automationRuleSchema } from "../../lib/schemas/automation"
 import { batchProgressSchema, notificationSchema } from "../../lib/schemas/events"
 import { mapRuleFromResponse, mapRuleToUpdate } from "../../lib/automation-rule-form"
@@ -10,6 +11,7 @@ import { webSocketMessageSchema } from "../../stores/useWebSocketStore"
 import { ids } from "../helpers"
 import type { BatchProgressEvent } from "../../types/common"
 import type { JsonValue } from "../../lib/json-value"
+import { transitionScope } from "../../lib/auth-scope"
 import { invalidateResolveCache, resolveRefs, resolveSingleRef } from "../../lib/ref-resolver"
 import { BatchActionByFilterRequestSchema, ExportListRequestSchema, ResolveRefsRequestSchema } from "../../lib/generated/http-contract-schemas"
 import { registerHTTPRoutes } from "../../lib/http-contracts"
@@ -22,15 +24,48 @@ test("catalog factory validates all reads and rejects malformed mutations before
   const currency = { id: ids.token, code: "X", name: "Name", isoCode: null, symbol: null, decimalPlaces: 2, isBase: false, deletionMark: false, version: 1 }
   let calls = 0
   globalThis.fetch = async () => { calls++; return Response.json(currency) }
-  expect(await api.currencies.get(ids.token)).toEqual(currency)
-  await expect(api.currencies.update(ids.token, { name: "Name", version: NaN, decimalPlaces: 2, isBase: false })).rejects.toThrow()
+  const currencies = createCatalogApi<Wire.CurrencyResponse, Wire.CreateCurrencyRequest, Wire.UpdateCurrencyRequest>("/catalog/currencies")
+  expect(await currencies.get(ids.token)).toEqual(currency)
+  await expect(currencies.update(ids.token, { name: "Name", isoCode: "USD", symbol: "$", version: NaN, decimalPlaces: 2, isBase: false })).rejects.toThrow()
   expect(calls).toBe(1)
   globalThis.fetch = async () => Response.json({ ...currency, decimalPlaces: "2" })
-  await expect(api.currencies.get(ids.token)).rejects.toThrow()
+  await expect(currencies.get(ids.token)).rejects.toThrow()
   globalThis.fetch = async () => Response.json({ items: [currency], totalCount: 1, hasMore: false, hasPrev: false })
-  expect((await api.currencies.list()).items).toEqual([currency])
+  expect((await currencies.list()).items).toEqual([currency])
   globalThis.fetch = async () => Response.json({ items: [{ ...currency, version: null }], totalCount: 1, hasMore: false, hasPrev: false })
-  await expect(api.currencies.list()).rejects.toThrow()
+  await expect(currencies.list()).rejects.toThrow()
+})
+
+test("concurrent cells resolve distinct references in one request", async () => {
+  invalidateResolveCache()
+  const network = { refType: "blockchain_network", refId: ids.network }
+  const token = { refType: "token", refId: ids.token }
+  let requests = 0
+  globalThis.fetch = async (_url, init) => {
+    requests++
+    expect(JSON.parse(String(init?.body)).refs).toEqual([network, token])
+    return Response.json([{ ...network, presentation: "Nile", entityType: "catalog", number: "", date: "2026-09-14T00:00:00Z", posted: false, deletionMark: false }])
+  }
+  const results = await Promise.all([network, token, network].map(resolveSingleRef))
+  expect(results.map(ref => ref?.presentation)).toEqual(["Nile", undefined, "Nile"])
+  expect(requests).toBe(1)
+})
+
+test("a queued reference cannot cross a session change", async () => {
+  invalidateResolveCache()
+  const ref = { refType: "token", refId: ids.token }
+  let requests = 0
+  globalThis.fetch = async () => { requests++; return Response.json([]) }
+  const old = resolveSingleRef(ref)
+  transitionScope({ tenantId: ids.network, principalId: ids.user, sessionId: "new", userVersion: "1", policyVersion: "1" })
+  try {
+    const current = resolveSingleRef(ref)
+    await expect(old).rejects.toMatchObject({ name: "AbortError" })
+    expect(await current).toBeNull()
+    expect(requests).toBe(1)
+  } finally {
+    transitionScope(null)
+  }
 })
 
 test("reference boundary deduplicates, chunks and validates every batch before caching", async () => {
@@ -100,6 +135,17 @@ test("automation API validates closed fields and preserves zero settings and doc
     expect(automationRuleSchema.safeParse({ ...ruleWire, ...patch }).success).toBe(false)
     globalThis.fetch = async () => Response.json({ ...ruleWire, ...patch })
     await expect(api.automation.rules.get(ids.wallet)).rejects.toThrow()
+  }
+})
+
+test("notification lists require concrete records and IDs", async () => {
+  const item = { id: ids.wallet, userId: ids.user, title: "Test", message: "Body", severity: "info",
+    isRead: false, version: 1, deletionMark: false, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }
+  globalThis.fetch = async () => Response.json({ items: [item], unreadCount: 1 })
+  expect((await api.system.notifications.list()).items).toEqual([item])
+  for (const invalid of [null, { ...item, id: null }, { ...item, severity: "unknown" }]) {
+    globalThis.fetch = async () => Response.json({ items: [invalid], unreadCount: 1 })
+    await expect(api.system.notifications.list()).rejects.toThrow()
   }
 })
 

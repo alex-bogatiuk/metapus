@@ -1,6 +1,6 @@
 import * as wireSchemas from "@/lib/generated/http-contract-schemas"
 import { apiFetch, ApiError, API_BASE, TENANT_ID } from "./core"
-import type { TenantListResponse, TenantSummary } from "./meta"
+import { notificationListSchema } from "@/lib/schemas/events"
 
 export const searchApi = {
     query: (q: string, limit?: number) =>
@@ -31,8 +31,6 @@ export const systemApi = {
                 `/system/event-log${qs}`
             )
         },
-        get: (id: string) =>
-            apiFetch<import("@/types/event-log").EventLogEntry>(`/system/event-log/${id}`),
         trace: (traceId: string) =>
             apiFetch<{ items: import("@/types/event-log").EventLogEntry[] }>(
                 `/system/event-log/trace/${traceId}`
@@ -93,7 +91,7 @@ export const systemApi = {
             if (params?.limit) qs.set("limit", params.limit.toString())
             if (params?.offset) qs.set("offset", params.offset.toString())
             if (params?.unreadOnly) qs.set("unreadOnly", "true")
-            return apiFetch<import("@/types/notification").NotificationListResponse>(`/system/notifications?${qs.toString()}`)
+            return apiFetch(`/system/notifications?${qs.toString()}`).then(value => notificationListSchema.parse(value))
         },
         markAsRead: (id: string) =>
             apiFetch<void>(`/system/notifications/${id}/read`, { method: "PUT" }),
@@ -109,8 +107,6 @@ export const systemApi = {
 export const adminApi = {
     tenants: {
         list: () =>
-            apiFetch<TenantListResponse>("/admin/tenants"),
-        get: (id: string) =>
-            apiFetch<TenantSummary>(`/admin/tenants/${id}`),
+            apiFetch("/admin/tenants").then(value => wireSchemas.TenantListResponseSchema.parse(value)),
     },
 }

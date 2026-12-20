@@ -1,25 +1,21 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { toast } from "sonner"
 import {
   ShieldCheck,
   ShieldAlert,
   KeyRound,
-  Eye,
-  EyeOff,
   Lock,
   Server,
-  Network,
-  Coins,
-  FileCode,
 } from "lucide-react"
 
-import { api, ApiError } from "@/lib/api"
+import { ApiError } from "@/lib/api"
 import type { EntityFormProps } from "@/lib/entity-registry"
-import type { CryptoProviderAccount } from "@/configuration/crypto/types/crypto-network"
-import type { CreateCryptoProviderAccountRequest, UpdateCryptoProviderAccountRequest } from "@/configuration/crypto/types/generated/http-contracts"
+import { ProviderCredentialsFields } from "@/configuration/crypto/components/catalogs/provider-credentials-fields"
+import { useProviderAccountForm } from "@/configuration/crypto/hooks/useProviderAccountForm"
+import type { CryptoProviderAccountResponse } from "@/configuration/crypto/types/generated/http-contracts"
 import { useTabTitle } from "@/hooks/useTabTitle"
 import { useTabDirty } from "@/hooks/useTabDirty"
 import { useCloseTab } from "@/hooks/useCloseTab"
@@ -29,7 +25,6 @@ import { ReferenceField } from "@/components/shared/reference-field"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
-import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
   Card,
@@ -49,194 +44,29 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea } from "@/components/ui/scroll-area"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
-export default function CryptoProviderAccountForm({
-  id,
-  entityName,
-}: EntityFormProps) {
-  const isNew = !id || id === "new"
-  const router = useRouter()
-  const pathname = usePathname()
-  const { closeOne, closeAndShowInList } = useCloseTab()
-  const { markDirty, markClean } = useTabDirty()
 
-  const [loading, setLoading] = useState(!isNew)
-  const [saving, setSaving] = useState(false)
-  const [showSecret, setShowSecret] = useState(false)
+export default function CryptoProviderAccountForm({ id }: EntityFormProps) {
+  return !id || id === "new" ? <Editor key="new" /> : <ExistingAccount key={id} id={id} />
+}
 
-  // Entity fields
-  const [code, setCode] = useState("")
-  const [name, setName] = useState("")
-  const [provider, setProvider] = useState("itrx")
-  const [networkId, setNetworkId] = useState("")
-  const [networkDisplay, setNetworkDisplay] = useState("")
-  const [balanceTokenId, setBalanceTokenId] = useState("")
-  const [balanceTokenDisplay, setBalanceTokenDisplay] = useState("")
-  const [externalAccountRef, setExternalAccountRef] = useState("")
-  const [isActive, setIsActive] = useState(true)
-  const [version, setVersion] = useState(1)
-
-  // Credentials fields (Write-Only)
-  const [baseUrl, setBaseUrl] = useState("")
-  const [apiKey, setApiKey] = useState("")
-  const [apiSecret, setApiSecret] = useState("")
-  const [callbackUrl, setCallbackUrl] = useState("")
-
-  // Existing credentials status (Read-Only from server)
-  const [hasCredentials, setHasCredentials] = useState(false)
-  const [maskedApiKey, setMaskedApiKey] = useState<string | undefined>()
-  const [credentialsVersion, setCredentialsVersion] = useState(0)
-  const [credentialsUpdatedAt, setCredentialsUpdatedAt] = useState<string | undefined>()
-
-  useTabTitle(isNew ? "Новый аккаунт" : name || "Аккаунт провайдера", "Аккаунт провайдера")
-
-  const loadData = useCallback(async () => {
-    if (isNew) {
-      setBaseUrl("https://api.itrx.io")
-      setLoading(false)
-      return
-    }
-
-    try {
-      setLoading(true)
-      const res = await cryptoApi.cryptoProviderAccounts.get(id!)
-      setCode(res.code || "")
-      setName(res.name || "")
-      setProvider(res.provider || "itrx")
-      setNetworkId(res.networkId || "")
-      setBalanceTokenId(res.balanceTokenId || "")
-      setExternalAccountRef(res.externalAccountRef || "")
-      setIsActive(res.isActive)
-      setVersion(res.version)
-      setHasCredentials(res.hasCredentials)
-      setMaskedApiKey(res.maskedApiKey)
-      setCredentialsVersion(res.credentialsVersion)
-      setCredentialsUpdatedAt(res.credentialsUpdatedAt)
-      setBaseUrl("")
-      setApiKey("")
-      setApiSecret("")
-      setCallbackUrl("")
-    } catch (err) {
-      if (err instanceof ApiError) {
-        toast.error(err.parsedBody?.message ?? "Не удалось загрузить данные аккаунта")
-      } else {
-        toast.error("Не удалось загрузить данные аккаунта")
-      }
-    } finally {
-      setLoading(false)
-    }
-  }, [id, isNew])
-
+function ExistingAccount({ id }: { id: string }) {
+  const [account, setAccount] = useState<CryptoProviderAccountResponse>()
+  const [error, setError] = useState<string>()
   useEffect(() => {
-    loadData()
-  }, [loadData])
+    let cancelled = false
+    cryptoApi.cryptoProviderAccounts.get(id).then(
+      data => { if (!cancelled) setAccount(data) },
+      err => {
+        if (cancelled) return
+        const message = err instanceof ApiError ? err.parsedBody?.message : undefined
+        setError(message ?? "Не удалось загрузить данные аккаунта")
+      },
+    )
+    return () => { cancelled = true }
+  }, [id])
 
-  const handleClose = () => {
-    if (!isNew && id) {
-      closeAndShowInList(pathname, "/catalogs/crypto-provider-accounts", id)
-      return
-    }
-    closeOne(pathname)
-    router.push("/catalogs/crypto-provider-accounts")
-  }
-
-  const handleSave = async (andClose: boolean) => {
-    if (!name.trim()) {
-      toast.error("Укажите наименование аккаунта")
-      return
-    }
-    if (!provider.trim()) {
-      toast.error("Выберите провайдера")
-      return
-    }
-    if (!networkId) {
-      toast.error("Выберите блокчейн-сеть")
-      return
-    }
-    if (!balanceTokenId) {
-      toast.error("Выберите токен баланса")
-      return
-    }
-
-    try {
-      setSaving(true)
-
-      if (isNew) {
-        const payload: CreateCryptoProviderAccountRequest = {
-          name: name.trim(),
-          provider: provider.trim(),
-          networkId,
-          balanceTokenId,
-          isActive,
-        }
-        if (code.trim()) payload.code = code.trim()
-        if (externalAccountRef.trim()) payload.externalAccountRef = externalAccountRef.trim()
-        if (baseUrl.trim()) payload.baseUrl = baseUrl.trim()
-        if (apiKey.trim()) payload.apiKey = apiKey.trim()
-        if (apiSecret.trim()) payload.apiSecret = apiSecret.trim()
-        if (callbackUrl.trim()) payload.callbackUrl = callbackUrl.trim()
-
-        const created = await cryptoApi.cryptoProviderAccounts.create(payload)
-        markClean()
-        toast.success("Аккаунт успешно создан")
-
-        const editUrl = `/catalogs/crypto-provider-accounts/${created.id}`
-        if (andClose) {
-          closeOne(pathname)
-          router.push("/catalogs/crypto-provider-accounts")
-        } else {
-          useTabsStore.getState().openTab({
-            id: editUrl,
-            url: editUrl,
-            title: created.name,
-            isDirty: false,
-          })
-          closeOne(pathname)
-          router.push(editUrl)
-        }
-      } else {
-        const payload: UpdateCryptoProviderAccountRequest = {
-          name: name.trim(),
-          provider: provider.trim(),
-          networkId,
-          balanceTokenId,
-          isActive,
-          version,
-        }
-        if (code.trim()) payload.code = code.trim()
-        if (externalAccountRef.trim()) payload.externalAccountRef = externalAccountRef.trim()
-        if (baseUrl.trim()) payload.baseUrl = baseUrl.trim()
-        if (apiKey.trim()) payload.apiKey = apiKey.trim()
-        if (apiSecret.trim()) payload.apiSecret = apiSecret.trim()
-        if (callbackUrl.trim()) payload.callbackUrl = callbackUrl.trim()
-
-        const updated = await cryptoApi.cryptoProviderAccounts.update(id!, payload)
-        setVersion(updated.version)
-        setHasCredentials(updated.hasCredentials)
-        setMaskedApiKey(updated.maskedApiKey)
-        setCredentialsVersion(updated.credentialsVersion)
-        setCredentialsUpdatedAt(updated.credentialsUpdatedAt)
-        setApiKey("")
-        setApiSecret("")
-        markClean()
-        toast.success("Данные аккаунта сохранены")
-
-        if (andClose) {
-          closeOne(pathname)
-          router.push("/catalogs/crypto-provider-accounts")
-        }
-      }
-    } catch (err) {
-      if (err instanceof ApiError) {
-        toast.error(err.parsedBody?.message ?? "Ошибка при сохранении")
-      } else {
-        toast.error("Ошибка при сохранении")
-      }
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  if (loading) {
+  if (error) return <p role="alert" className="p-6 text-destructive">{error}</p>
+  if (!account) {
     return (
       <div className="relative flex h-full flex-col overflow-hidden bg-workspace-surface">
         <div className="flex flex-col gap-6 p-6 max-w-5xl mx-auto w-full">
@@ -248,6 +78,48 @@ export default function CryptoProviderAccountForm({
         </div>
       </div>
     )
+  }
+
+  return <Editor initial={account} />
+}
+
+function Editor({ initial }: { initial?: CryptoProviderAccountResponse }) {
+  const id = initial?.id
+  const isNew = !initial
+  const router = useRouter()
+  const pathname = usePathname()
+  const { closeOne, closeAndShowInList } = useCloseTab()
+  const { markDirty, markClean } = useTabDirty()
+
+  const { fields, record, change, save, saving } = useProviderAccountForm(initial, { onDirty: markDirty })
+  const { code, name, provider, networkId, balanceTokenId, externalAccountRef, isActive, credentials } = fields
+  const { hasCredentials = false, maskedApiKey, credentialsVersion, credentialsUpdatedAt, version } = record ?? {}
+
+  useTabTitle(isNew ? "Новый аккаунт" : name || "Аккаунт провайдера", "Аккаунт провайдера")
+
+  const handleClose = () => {
+    if (!isNew && id) {
+      closeAndShowInList(pathname, "/catalogs/crypto-provider-accounts", id)
+      return
+    }
+    closeOne(pathname)
+    router.push("/catalogs/crypto-provider-accounts")
+  }
+
+  const handleSave = async (andClose: boolean) => {
+    const saved = await save()
+    if (!saved) return
+    markClean()
+    toast.success(isNew ? "Аккаунт успешно создан" : "Данные аккаунта сохранены")
+    if (andClose) {
+      closeOne(pathname)
+      router.push("/catalogs/crypto-provider-accounts")
+    } else if (isNew) {
+      const editUrl = "/catalogs/crypto-provider-accounts/" + saved.id
+      useTabsStore.getState().openTab({ id: editUrl, url: editUrl, title: saved.name, isDirty: false })
+      closeOne(pathname)
+      router.push(editUrl)
+    }
   }
 
   return (
@@ -275,7 +147,7 @@ export default function CryptoProviderAccountForm({
       />
 
       <ScrollArea className="flex-1">
-        <main className="p-6 max-w-5xl w-full mx-auto space-y-6">
+        <main inert={saving} className="p-6 max-w-5xl w-full mx-auto space-y-6">
         {/* Card 1: Main configuration */}
         <Card>
           <CardHeader>
@@ -296,10 +168,7 @@ export default function CryptoProviderAccountForm({
                 <Input
                   id="account-name"
                   value={name}
-                  onChange={(e) => {
-                    setName(e.target.value)
-                    markDirty()
-                  }}
+                  onChange={(e) => change({ name: e.target.value })}
                   placeholder="Например: ITRX Основной пул Nile"
                 />
               </div>
@@ -309,10 +178,7 @@ export default function CryptoProviderAccountForm({
                 <Input
                   id="account-code"
                   value={code}
-                  onChange={(e) => {
-                    setCode(e.target.value)
-                    markDirty()
-                  }}
+                  onChange={(e) => change({ code: e.target.value })}
                   placeholder="Авто или произвольный код"
                   className="font-mono text-sm"
                 />
@@ -326,10 +192,7 @@ export default function CryptoProviderAccountForm({
                 </Label>
                 <Select
                   value={provider}
-                  onValueChange={(val) => {
-                    setProvider(val)
-                    markDirty()
-                  }}
+                  onValueChange={(val) => change({ provider: val })}
                 >
                   <SelectTrigger id="account-provider">
                     <SelectValue placeholder="Выберите провайдера" />
@@ -347,12 +210,7 @@ export default function CryptoProviderAccountForm({
                 <ReferenceField
                   apiEndpoint="/catalog/blockchain-networks"
                   value={networkId}
-                  displayName={networkDisplay}
-                  onChange={(val, display) => {
-                    setNetworkId(val)
-                    setNetworkDisplay(display)
-                    markDirty()
-                  }}
+                  onChange={(val) => change({ networkId: val })}
                   placeholder="Выберите сеть (например, Tron Nile)"
                 />
               </div>
@@ -366,12 +224,7 @@ export default function CryptoProviderAccountForm({
                 <ReferenceField
                   apiEndpoint="/catalog/tokens"
                   value={balanceTokenId}
-                  displayName={balanceTokenDisplay}
-                  onChange={(val, display) => {
-                    setBalanceTokenId(val)
-                    setBalanceTokenDisplay(display)
-                    markDirty()
-                  }}
+                  onChange={(val) => change({ balanceTokenId: val })}
                   placeholder="Выберите токен (например, TRX)"
                 />
               </div>
@@ -381,10 +234,7 @@ export default function CryptoProviderAccountForm({
                 <Input
                   id="external-account-ref"
                   value={externalAccountRef}
-                  onChange={(e) => {
-                    setExternalAccountRef(e.target.value)
-                    markDirty()
-                  }}
+                  onChange={(e) => change({ externalAccountRef: e.target.value })}
                   placeholder="Логин или ID субаккаунта на платформе"
                   className="font-mono text-sm"
                 />
@@ -401,10 +251,7 @@ export default function CryptoProviderAccountForm({
               <Switch
                 id="is-active"
                 checked={isActive}
-                onCheckedChange={(val) => {
-                  setIsActive(val)
-                  markDirty()
-                }}
+                onCheckedChange={(val) => change({ isActive: val })}
               />
             </div>
           </CardContent>
@@ -424,7 +271,7 @@ export default function CryptoProviderAccountForm({
               </Badge>
             </div>
             <CardDescription>
-              Ключи и секреты сохраняются в зашифрованном виде. Режим Write-Only: в браузере ключи никогда не отображаются открытым текстом.
+              Сохранённые ключи и секреты нельзя прочитать. Оставьте поля пустыми, чтобы сохранить текущие значения.
             </CardDescription>
           </CardHeader>
 
@@ -464,83 +311,12 @@ export default function CryptoProviderAccountForm({
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="api-base-url">Базовый URL API</Label>
-                <Input
-                  id="api-base-url"
-                  value={baseUrl}
-                  onChange={(e) => {
-                    setBaseUrl(e.target.value)
-                    markDirty()
-                  }}
-                  placeholder="https://api.itrx.io"
-                  className="font-mono text-sm"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="api-callback-url">Callback URL</Label>
-                <Input
-                  id="api-callback-url"
-                  value={callbackUrl}
-                  onChange={(e) => {
-                    setCallbackUrl(e.target.value)
-                    markDirty()
-                  }}
-                  placeholder="https://... (опционально)"
-                  className="font-mono text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="api-key">
-                  API Key {hasCredentials ? "(для замены)" : ""}
-                </Label>
-                <Input
-                  id="api-key"
-                  value={apiKey}
-                  onChange={(e) => {
-                    setApiKey(e.target.value)
-                    markDirty()
-                  }}
-                  placeholder={hasCredentials ? "••••••••••••••••" : "Введите API-ключ"}
-                  className="font-mono text-sm"
-                  autoComplete="off"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="api-secret">
-                  API Secret {hasCredentials ? "(для замены)" : ""}
-                </Label>
-                <div className="relative">
-                  <Input
-                    id="api-secret"
-                    type={showSecret ? "text" : "password"}
-                    value={apiSecret}
-                    onChange={(e) => {
-                      setApiSecret(e.target.value)
-                      markDirty()
-                    }}
-                    placeholder={hasCredentials ? "••••••••••••••••" : "Введите секрет или пароль API"}
-                    className="font-mono text-sm pr-9"
-                    autoComplete="new-password"
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="absolute right-0 top-0 h-full w-9 text-muted-foreground hover:text-foreground"
-                    onClick={() => setShowSecret((v) => !v)}
-                  >
-                    {showSecret ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <ProviderCredentialsFields
+              key={version}
+              value={credentials}
+              hasCredentials={hasCredentials}
+              onChange={(value) => change({ credentials: value })}
+            />
 
             <div className="flex items-center gap-2 text-xs text-muted-foreground pt-1">
               <Lock className="size-3 text-muted-foreground/80 shrink-0" />

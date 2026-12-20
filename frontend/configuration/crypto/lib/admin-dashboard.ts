@@ -1,4 +1,4 @@
-import type { CryptoNetworkState } from "@/configuration/crypto/types/crypto-network"
+import type { CryptoNetworkStateResponse as CryptoNetworkState } from "@/configuration/crypto/types/generated/http-contracts"
 import { networkHealth } from "./crypto-network-readiness"
 
 export { networkHealth } from "./crypto-network-readiness"

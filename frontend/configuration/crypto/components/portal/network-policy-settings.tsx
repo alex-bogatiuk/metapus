@@ -4,13 +4,12 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { AlertTriangle, Loader2, Network, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
-import type { MerchantAPIKeyListItem } from "@/configuration/crypto/types/merchant-api"
 import type {
+  MerchantAPIKeyListItem,
   MerchantNetworkPolicy,
-  MerchantNetworkPolicyMode,
   MerchantNetworkPolicyResponse,
-  MerchantNetworkSurface,
-} from "@/configuration/crypto/types/portal-api"
+} from "@/configuration/crypto/types/generated/http-contracts"
+import type { MerchantNetworkPolicyMode, MerchantNetworkSurface } from "@/configuration/crypto/types/portal-api"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"

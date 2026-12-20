@@ -17,7 +17,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react"
 
-import type { MerchantUserItem } from "@/configuration/crypto/types/merchant-api"
+import type { MerchantUserItem } from "@/configuration/crypto/types/generated/http-contracts"
 import { MerchantRole, MERCHANT_ROLES } from "@/configuration/crypto/types/merchant-api"
 import { Button } from "@/components/ui/button"
 import { UserPicker } from "@/components/shared/user-picker"
@@ -88,13 +88,13 @@ interface AddingRow {
 
 // ─── Role metadata ────────────────────────────────────────────────────────────
 
-const _ROLE_ICON: Record<MerchantRole, React.ReactNode> = {
+const _ROLE_ICON: Record<number, React.ReactNode> = {
   [MerchantRole.Owner]:   <Crown   className="h-3 w-3 text-amber-500"          />,
   [MerchantRole.Manager]: <FileText className="h-3 w-3 text-blue-500"          />,
   [MerchantRole.Viewer]:  <Eye     className="h-3 w-3 text-muted-foreground"   />,
 }
 
-const _ROLE_CLASS: Record<MerchantRole, string> = {
+const _ROLE_CLASS: Record<number, string> = {
   [MerchantRole.Owner]:   "text-amber-600 dark:text-amber-400",
   [MerchantRole.Manager]: "text-blue-600  dark:text-blue-400",
   [MerchantRole.Viewer]:  "text-muted-foreground",
@@ -368,7 +368,7 @@ function UserRow({ user, isRoleSaving, isLastOwner, onRoleChange, onRemove }: Us
               )}
             >
               {/* Show only label in trigger — not the description */}
-              <span>{MERCHANT_ROLES.find((r) => r.value === user.role)?.label ?? ""}</span>
+              <span>{MERCHANT_ROLES.find((r) => r.value === user.role)?.label ?? "Неизвестная роль"}</span>
             </SelectTrigger>
             <SelectContent align="start">
               {MERCHANT_ROLES.map((r) => (

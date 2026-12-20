@@ -8,7 +8,6 @@ const id = "10000000-0000-4000-8000-000000000008"
 test("a reference in a report is shown by its target's presentation and opens the target's page", () => {
   expect(refPresentationPath("item_id", { refCategory: "catalog", refPresentation: "name" })).toBe("item_id.name")
   expect(refPresentationPath("customer_order_id", { refCategory: "document", refPresentation: "number" })).toBe("customer_order_id.number")
-  expect(refPresentationPath("legacy_id")).toBe("legacy_id.name")
 
   expect(refPagePath("customer-order", id, "document")).toBe(`/documents/customer-orders/${id}`)
   expect(refPagePath("item", id, "catalog")).toBe(`/catalogs/items/${id}`)

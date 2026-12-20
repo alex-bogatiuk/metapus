@@ -33,14 +33,10 @@ export {
     buildListQS,
     type CatalogApi,
     createCatalogApi,
-    type DocumentApi,
-    createDocumentApi,
 } from "./api/core"
 
 // ── Metadata & Caching exports ──────────────────────────────────────────
 export {
-    type TenantSummary,
-    type TenantListResponse,
     type MetadataEntityResponse,
     getCachedMetaEntity,
     getCachedMetaFilters,

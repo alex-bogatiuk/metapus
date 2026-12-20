@@ -11,7 +11,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 
 import { formatPortalAmount } from "@/configuration/crypto/lib/portal-overview"
-import type { PortalInvoiceListResponse, PortalWithdrawalListResponse } from "@/configuration/crypto/types/portal-api"
+import type { PortalInvoiceListResponse, PortalWithdrawalListResponse } from "@/configuration/crypto/types/generated/http-contracts"
 import { OverviewEmpty, OverviewError, OverviewLoading } from "./overview-states"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"

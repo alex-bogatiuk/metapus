@@ -26,7 +26,7 @@ const merchantResponse = {
 
 // Balance, risk and whitelist reads the withdrawal form loads before it can submit.
 function withdrawalFormResponse(pathname: string): JsonObject | undefined {
-  if (pathname === "/portal/v1/dashboard/balance") {
+  if (pathname === "/portal/v1/balances") {
     return {
       baseCurrency: { id: ids.network, code: "USD", name: "US Dollar", decimalPlaces: 2 },
       source: null, evaluatedAt: "2026-08-30T12:00:00Z", freshUntil: null,

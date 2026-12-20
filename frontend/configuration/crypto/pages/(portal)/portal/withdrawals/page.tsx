@@ -47,7 +47,7 @@ import { formatRiskClass } from "@/configuration/crypto/lib/aml-risk"
 import { usePortalStore } from "@/configuration/crypto/stores/usePortalStore"
 import { buildTransactionExplorerUrl, truncateAddress } from "@/configuration/crypto/lib/blockchain"
 import { formatMinorUnits, formatDateTime, copyToClipboard } from "@/lib/format"
-import type { PortalWithdrawalItem } from "@/configuration/crypto/types/portal-api"
+import type { PortalWithdrawalItem } from "@/configuration/crypto/types/generated/http-contracts"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
 // ── Status Config ──────────────────────────────────────────────────────

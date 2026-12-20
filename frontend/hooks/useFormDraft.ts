@@ -1,5 +1,5 @@
 import { getSessionGeneration, isCurrentSession } from "@/lib/auth-scope"
-import { useFormDraftStore, type FormDraftKey } from "@/stores/useFormDraftStore"
+import { useTabStateStore, type TabStateKey } from "@/stores/useTabStateStore"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 /**
@@ -33,7 +33,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
  */
 export function useFormDraft<T extends object>(
   key: string,
-  formKey: FormDraftKey<T>,
+  formKey: TabStateKey<T>,
   initial: T,
   options?: {
     shouldPersist?: (state: T) => boolean
@@ -52,9 +52,9 @@ export function useFormDraft<T extends object>(
   hasDraft: boolean
 } {
   const generation = getSessionGeneration()
-  const saveDraft = useFormDraftStore((s) => s.saveDraft)
-  const loadDraft = useFormDraftStore((s) => s.loadDraft)
-  const clearDraft = useFormDraftStore((s) => s.clearDraft)
+  const saveDraft = useTabStateStore((s) => s.set)
+  const loadDraft = useTabStateStore((s) => s.get)
+  const clearDraft = useTabStateStore((s) => s.clearKey)
 
   // Restore from draft on mount, or use initial state
   const [restoredFromDraft] = useState(() => {
@@ -104,8 +104,8 @@ export function useFormDraft<T extends object>(
   }, [generation])
 
   const clear = useCallback(() => {
-    if (isCurrentSession(generation)) clearDraft(key)
-  }, [clearDraft, key, generation])
+    if (isCurrentSession(generation)) clearDraft(key, formKey)
+  }, [clearDraft, key, formKey, generation])
 
   return { state, update, setField, replace, clear, hasDraft: restoredFromDraft }
 }

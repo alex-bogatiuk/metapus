@@ -37,8 +37,6 @@ export const automationApi = {
             const qs = accountId ? `?accountId=${encodeURIComponent(accountId)}` : ""
             return apiFetch(`/system/automation-channels${qs}`).then(value => automationChannelSchema.array().parse(value))
         },
-        get: (id: string) =>
-            apiFetch(`/system/automation-channels/${id}`).then(value => automationChannelSchema.parse(value)),
         create: (data: import("@/types/automation").CreateChannelRequest) =>
             apiFetch<{ id: string }>("/system/automation-channels", {
                 method: "POST",
@@ -73,8 +71,6 @@ export const automationApi = {
             apiFetch<void>(`/system/automation-rules/${id}`, { method: "DELETE" }),
         issueWebhookToken: (id: string) =>
             apiFetch(`/system/automation-rules/${id}/webhook-token`, { method: "POST" }).then(value => AutomationWebhookTokenResponseSchema.parse(value)),
-        toggle: (id: string) =>
-            apiFetch<{ isActive: boolean }>(`/system/automation-rules/${id}/toggle`, { method: "POST" }),
         test: (data: import("@/types/automation").TestRuleRequest) =>
             apiFetch<import("@/types/automation").TestRuleResponse>("/system/automation-rules/test", {
                 method: "POST",
@@ -94,8 +90,6 @@ export const automationApi = {
             const qs = entries.length > 0 ? "?" + new URLSearchParams(entries).toString() : ""
             return apiFetch(`/system/automation-history${qs}`).then(value => z.object({ items: automationHistorySchema.array(), total: z.int() }).parse(value))
         },
-        get: (id: string) =>
-            apiFetch(`/system/automation-history/${id}`).then(value => automationHistorySchema.parse(value)),
         replay: (id: string) =>
             apiFetch<{ id: string }>(`/system/automation-history/${id}/replay`, { method: "POST" }),
         stats: (params?: { ruleId?: string; channelId?: string; from?: string; to?: string }) => {
@@ -116,8 +110,6 @@ export const automationApi = {
         },
     },
     meta: {
-        get: () =>
-            apiFetch<import("@/types/automation").AutomationMeta>("/system/automation-meta"),
         datasets: () =>
             apiFetch<{ key: string; name: string }[]>("/system/automation-meta/datasets"),
     },

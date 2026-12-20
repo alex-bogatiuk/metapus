@@ -25,6 +25,7 @@ func systemContracts() []Contract {
 		Response[dto.SystemVersionResponse]("SystemVersionResponse"),
 		Response[dto.TypedCursorListResponse[dto.EventLogResponse]]("EventLogCursorResponse"),
 		Response[dto.EventLogTraceResponse]("EventLogTraceResponse"),
+		Response[dto.NotificationResponse]("NotificationResponse"),
 		Response[dto.NotificationListResponse]("NotificationListResponse"),
 		Response[dto.GroupedReportResponse]("GroupedReportResponse"),
 		Response[dto.TenantSummary]("TenantSummary"),

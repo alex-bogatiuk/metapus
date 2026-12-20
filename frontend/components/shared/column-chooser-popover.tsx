@@ -52,8 +52,6 @@ interface ColumnChooserPopoverProps<T> {
     open?: boolean
     /** Callback when open state changes. */
     onOpenChange?: (open: boolean) => void
-    /** Trigger element (unused — kept for API compat, Dialog is opened via open prop). */
-    children?: React.ReactNode
 }
 
 // ── Sortable Item ───────────────────────────────────────────────────────

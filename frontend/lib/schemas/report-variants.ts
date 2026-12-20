@@ -9,7 +9,7 @@ const variantFiltersSchema = jsonObjectSchema.superRefine((value, context) => {
     }
 })
 
-export const advancedFilterItemSchema = z.object({
+export const advancedFilterItemSchema = z.strictObject({
     field: z.string().min(1), fieldType: z.string().optional(),
     operator: comparisonOperatorSchema.exclude(["between"]),
     value: jsonValueSchema.default(null),

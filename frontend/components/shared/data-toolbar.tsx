@@ -25,7 +25,6 @@ export interface DataToolbarMenuItem {
 }
 
 interface DataToolbarProps {
-  title: string
   onCreateHref?: string
   onCopyClick?: (() => void) | null
   showSearch?: boolean
@@ -47,7 +46,6 @@ interface DataToolbarProps {
 }
 
 export function DataToolbar({
-  title,
   onCreateHref,
   onCopyClick,
   showSearch = true,
@@ -129,7 +127,6 @@ export function DataToolbar({
                 <><FileSpreadsheet className="mr-2 h-3.5 w-3.5" />Экспорт в Excel</>
               )}
             </DropdownMenuItem>
-            <DropdownMenuItem>Печать списка</DropdownMenuItem>
             <DropdownMenuItem onClick={onColumnChooserClick}>Настройка списка</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

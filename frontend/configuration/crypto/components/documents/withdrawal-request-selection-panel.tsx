@@ -10,7 +10,8 @@ import { usePermissions } from "@/hooks/use-permissions"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import { copyToClipboard, formatDateTime } from "@/lib/format"
 import { formatRawMinor } from "@/lib/money"
-import type { AdminWithdrawalRequestDetail, WithdrawalRequestStatus } from "@/configuration/crypto/types/withdrawal-request"
+import type { WithdrawalRequestStatus } from "@/configuration/crypto/types/withdrawal-request"
+import type { AdminWithdrawalRequestDetail, SigningJobStatusResponse } from "@/configuration/crypto/types/generated/http-contracts"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
@@ -28,7 +29,7 @@ interface WithdrawalRequestSelectionPanelProps {
   refresh: () => void
 }
 
-const statusLabels: Record<WithdrawalRequestStatus, string> = {
+const statusLabels: Record<string, string> = {
   pending_signature: "Ожидает подписи",
   pending_approval: "Ожидает решения",
   approved: "Утверждена",
@@ -39,7 +40,7 @@ const statusLabels: Record<WithdrawalRequestStatus, string> = {
   rejected: "Отклонена",
   failed: "Ошибка",
   partially_completed: "Частично исполнена",
-}
+} satisfies Record<WithdrawalRequestStatus, string>
 
 export function WithdrawalRequestSelectionPanel({ item, refresh }: WithdrawalRequestSelectionPanelProps) {
 	const [sourcesOpen,setSourcesOpen] = useState(false)
@@ -49,7 +50,7 @@ export function WithdrawalRequestSelectionPanel({ item, refresh }: WithdrawalReq
   const selectedIDRef = useRef(selectedID)
   selectedIDRef.current = selectedID
   const [detail, setDetail] = useState<AdminWithdrawalRequestDetail | null>(null)
-  const [signingJob, setSigningJob] = useState<{ status: string; attempts: number; lastError: string } | null>(null)
+  const [signingJob, setSigningJob] = useState<SigningJobStatusResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [approveOpen, setApproveOpen] = useState(false)

@@ -1,4 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
+import { minorUnits } from "@/lib/money"
+import type { GoodsReceiptResponse } from "@/configuration/trade/types/generated/http-contracts"
 import type { EntityMetadataResponse } from "@/types/generated/http-contracts"
 import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
 
@@ -74,8 +76,8 @@ async function setup(page: Page, url = path + "new", { resolve, cellMode, noBase
   const writes: { amount?: string; currencyId?: string; goods?: { price: string; amount: string; quantity: number | string }[] }[] = []
   const saved = { id: ids.outflow, version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "ПКО-1",
     date: "2026-11-25T10:00:00Z", operation: "other", cashDeskId: desk.id, currencyId: ids.merchant, amount: "123" }
-  const invoice = { ...saved, number: "ПН-1", warehouseId: ids.wallet, supplierId: ids.user, currencyId: ids.network,
-    goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.token, quantity: 1, price: "12500", amount: "12500" }] }
+  const invoice: GoodsReceiptResponse = { ...saved, basis: null, number: "ПН-1", warehouseId: ids.wallet, supplierId: ids.user, currencyId: ids.network,
+    goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.token, quantity: 1, price: minorUnits("12500"), amount: minorUnits("12500") }] }
   const entries = { currency: units, cash_desk: [desk, rubDesk], item: [item], counterparty: [supplier], warehouse: [warehouse] }
   const catalogs = [
     { key: "item", name: "Item", routePrefix: "items", type: "catalog", presentation: { singular: "Товар", plural: "Товары" } },

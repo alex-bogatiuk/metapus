@@ -22,6 +22,7 @@ interface TabStateStore {
   cache: Record<string, Record<symbol, boolean>>
   set: <T>(tabId: string, key: TabStateKey<T>, value: NoInfer<T>) => void
   get: <T>(tabId: string, key: TabStateKey<T>) => T | undefined
+  clearKey: <T>(tabId: string, key: TabStateKey<T>) => void
   clearTab: (tabId: string) => void
 }
 
@@ -39,6 +40,19 @@ export const useTabStateStore = create<TabStateStore>((set, get) => ({
   },
 
   get: (tabId, key) => get().cache[tabId]?.[key.id] ? key.read(tabId) : undefined,
+
+  clearKey: (tabId, key) => {
+    key.clear(tabId)
+    set((state) => {
+      if (!state.cache[tabId]) return state
+      const cache = { ...state.cache }
+      const tab = { ...cache[tabId] }
+      delete tab[key.id]
+      if (Reflect.ownKeys(tab).length) cache[tabId] = tab
+      else delete cache[tabId]
+      return { cache }
+    })
+  },
 
   clearTab: (tabId) => {
     registry.clear(tabId)
