@@ -45,3 +45,21 @@ func TestGenerateDatabaseNameUsesTenantID(t *testing.T) {
 	require.Equal(t, "mt_0195d5a8f32a7bc8a9011234567890ab", name)
 	require.Len(t, name, 35)
 }
+
+func TestSchemaNamesItsStackAndVersions(t *testing.T) {
+	base := Schema{Configuration: "store", Version: 11, ConfigurationVersion: 3}
+	shop := base
+	shop.AddOn, shop.AddOnVersion = "shop", 2
+
+	require.Equal(t, "store", base.Stack())
+	require.Equal(t, "store+shop", shop.Stack())
+	require.Equal(t, "platform 11, store 3", base.Versions())
+	require.Equal(t, "platform 11, store 3, shop 2", shop.Versions())
+
+	older := shop
+	older.Version, older.ConfigurationVersion, older.AddOnVersion = 10, 2, 1
+	require.True(t, older.SameStack(shop), "versions do not change the stack")
+	require.False(t, older.Matches(shop))
+	require.False(t, base.SameStack(shop), "the add-on is part of the stack")
+	require.False(t, Schema{Configuration: "crypto"}.SameStack(base))
+}

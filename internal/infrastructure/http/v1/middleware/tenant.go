@@ -28,6 +28,10 @@ const (
 func BindTenant(ctx context.Context, manager *tenantdb.Manager, tenantID string) (bound context.Context, release func(), err error) {
 	managedPool, release, err := manager.Acquire(ctx, tenantID)
 	if err != nil {
+		// A tenant served by a different application is unknown to this API.
+		if errors.Is(err, tenant.ErrConfigurationMismatch) {
+			err = tenant.ErrTenantNotFound
+		}
 		return ctx, func() {}, err
 	}
 	bound = tenantdb.WithPool(ctx, managedPool.Pool())
@@ -87,7 +91,7 @@ func TenantDB(manager *tenantdb.Manager) gin.HandlerFunc {
 				_ = c.Error(apperror.NewNotFound("tenant", tenantID))
 			case errors.Is(err, tenant.ErrTenantNotActive):
 				_ = c.Error(apperror.NewForbidden("tenant is not active").WithDetail("tenant_id", tenantID))
-			case errors.Is(err, tenant.ErrMaxPoolLimit):
+			case errors.Is(err, tenant.ErrMaxPoolLimit), errors.Is(err, tenant.ErrSchemaMismatch):
 				appErr := apperror.NewInternal(err)
 				appErr.HTTPStatus = http.StatusServiceUnavailable
 				appErr.Message = "service temporarily unavailable"

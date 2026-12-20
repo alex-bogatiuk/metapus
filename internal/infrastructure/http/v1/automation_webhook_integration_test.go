@@ -87,22 +87,23 @@ type webhookFixture struct {
 func newWebhookFixture(t *testing.T, maxPools int) *webhookFixture {
 	t.Helper()
 	dbs := testsupport.NewSecurityTenants(t)
+	expected := tenant.Schema{Configuration: "store", Version: 3}
 	registry := &webhookTenantRegistry{entries: map[string]*tenant.Tenant{}, failures: map[string]error{}}
 	for _, db := range dbs {
 		cfg := db.Pool.Config().ConnConfig
-		registry.entries[db.ID.String()] = &tenant.Tenant{ID: db.ID.String(), DBName: cfg.Database, DBHost: cfg.Host, DBPort: int(cfg.Port), Status: tenant.StatusActive}
+		registry.entries[db.ID.String()] = &tenant.Tenant{ID: db.ID.String(), Configuration: expected.Configuration, SchemaVersion: expected.Version, DBName: cfg.Database, DBHost: cfg.Host, DBPort: int(cfg.Port), Status: tenant.StatusActive}
 	}
 	cfg := tenantdb.DefaultManagerConfig()
 	cfg.DBUser = dbs[0].Pool.Config().ConnConfig.User
 	cfg.DBPassword = dbs[0].Pool.Config().ConnConfig.Password
 	cfg.MaxTotalPools = maxPools
 	cfg.HealthCheckPeriod, cfg.PoolIdleTimeout, cfg.StatusCheckPeriod = 0, 0, 0
-	manager := tenantdb.NewManager(cfg, registry, logger.Default())
+	manager := tenantdb.NewManager(cfg, registry, expected, logger.Default())
 	t.Cleanup(manager.Close)
 	admin := &webhookAdmin{user: id.New(), session: id.New()}
 	stepUp := &webhookStepUp{fresh: true}
 	return &webhookFixture{dbs: dbs, registry: registry, manager: manager, admin: admin, stepUp: stepUp,
-		cfg: RouterConfig{Registry: NewFactoryRegistry(), Logger: logger.Default(), TenantManager: manager, JWTValidator: admin,
+		cfg: RouterConfig{ExpectedSchema: expected, Registry: NewFactoryRegistry(), Logger: logger.Default(), TenantManager: manager, JWTValidator: admin,
 			MFARepo: stepUp, AdminMFAMode: auth.MFAModeOff, AdminSecurityMode: auth.AdminSecurityOff,
 			Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(nil), ProfileProvider: security_profile.NewCachedProfileProvider(nil, time.Minute, 10)},
 	}
@@ -145,6 +146,54 @@ func requireOutboxCount(t *testing.T, db *testsupport.SecurityTenant, count int)
 	require.Equal(t, count, got)
 }
 
+func TestTenantSchemaOnProtectedRoutesAndIncomingWebhooks(t *testing.T) {
+	f := newWebhookFixture(t, 0)
+	router := NewRouter(f.cfg)
+	db := f.dbs[0]
+	key := id.New()
+	token, _ := automations.GenerateWebhookToken()
+	seedWebhookRule(t, db, key, automations.TriggerWebhook, true, false, token)
+	entry := f.registry.entries[db.ID.String()]
+	original := *entry
+	protected := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/system/automation-rules/"+key.String()+"/webhook-token", nil)
+		req.Header.Set(middleware.TenantHeader, entry.ID)
+		req.Header.Set("Authorization", "Bearer admin-session")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	hook := func() *httptest.ResponseRecorder {
+		return webhookRequest(router, entry.ID, key.String(), "Bearer "+token, "{}", "")
+	}
+	for _, test := range []struct {
+		name         string
+		change       func(*tenant.Tenant)
+		api, webhook int
+	}{
+		{"foreign", func(e *tenant.Tenant) { e.Configuration = "other" }, 404, 401},
+		{"addon", func(e *tenant.Tenant) { e.AddOn = "garage" }, 404, 401},
+		{"older", func(e *tenant.Tenant) { e.SchemaVersion-- }, 503, 503},
+		{"newer", func(e *tenant.Tenant) { e.SchemaVersion++ }, 503, 503},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			*entry = original
+			test.change(entry)
+			w := protected()
+			require.Equal(t, test.api, w.Code, w.Body.String())
+			require.Zero(t, f.admin.calls, "rejected before session validation")
+			w = hook()
+			require.Equal(t, test.webhook, w.Code, w.Body.String())
+			require.Zero(t, f.manager.Stats().TotalPools)
+			requireOutboxCount(t, db, 0)
+		})
+	}
+	*entry = original
+	require.Equal(t, http.StatusAccepted, hook().Code)
+	requireOutboxCount(t, db, 1)
+	require.Equal(t, http.StatusOK, protected().Code)
+}
+
 func TestIncomingWebhook(t *testing.T) {
 	f := newWebhookFixture(t, 0)
 	a, b := f.dbs[0], f.dbs[1]
@@ -163,7 +212,7 @@ func TestIncomingWebhook(t *testing.T) {
 	}
 	t.Run("unauthorized", func(t *testing.T) {
 		inactive, brokenMeta, brokenDB := id.New().String(), id.New().String(), id.New().String()
-		f.registry.entries[inactive] = &tenant.Tenant{ID: inactive, Status: tenant.StatusSuspended}
+		f.registry.entries[inactive] = &tenant.Tenant{ID: inactive, Configuration: f.cfg.ExpectedSchema.Configuration, Status: tenant.StatusSuspended}
 		f.registry.failures[brokenMeta] = errors.New("meta database down")
 		invalidDB := *f.registry.entries[a.ID.String()]
 		invalidDB.ID, invalidDB.DBName = brokenDB, "absent_"+id.Compact(id.New())
@@ -212,7 +261,7 @@ func TestIncomingWebhook(t *testing.T) {
 		cfg.DBPassword = a.Pool.Config().ConnConfig.Password
 		cfg.MaxTotalPools = 1
 		cfg.StatusCheckPeriod = 0
-		manager := tenantdb.NewManager(cfg, f.registry, logger.Default())
+		manager := tenantdb.NewManager(cfg, f.registry, f.cfg.ExpectedSchema, logger.Default())
 		defer manager.Close()
 		_, release, err := manager.Acquire(t.Context(), a.ID.String())
 		require.NoError(t, err)

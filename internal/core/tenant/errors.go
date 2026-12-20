@@ -16,6 +16,9 @@ var (
 	ErrTenantProvisioningState = errors.New("tenant cannot be provisioned from its current state")
 
 	// ErrConfigurationMismatch is returned when a binary of one configuration
-	// would migrate or provision a tenant of another.
+	// would serve, migrate or provision a tenant of another.
 	ErrConfigurationMismatch = errors.New("tenant belongs to another configuration")
+
+	// ErrSchemaMismatch indicates a tenant of this stack at a different migration version.
+	ErrSchemaMismatch = errors.New("tenant schema does not match the application")
 )

@@ -38,7 +38,7 @@ func TestPrewarmPoolsPreservesErrors(t *testing.T) {
 		{
 			name: "all tenant failures",
 			give: prewarmRegistry{
-				tenants: []*tenantcore.Tenant{{ID: "first"}, {ID: "second"}},
+				tenants: []*tenantcore.Tenant{{ID: "first", Status: tenantcore.StatusActive}, {ID: "second", Status: tenantcore.StatusActive}},
 				lookupErrors: map[string]error{
 					"first":  firstError,
 					"second": secondError,
@@ -57,7 +57,7 @@ func TestPrewarmPoolsPreservesErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			log, err := logger.New(logger.Config{Level: "error"})
 			require.NoError(t, err)
-			manager := NewManager(ManagerConfig{}, tt.give, log)
+			manager := NewManager(ManagerConfig{}, tt.give, tenantcore.Schema{}, log)
 			t.Cleanup(manager.Close)
 
 			err = manager.PrewarmPools(t.Context())

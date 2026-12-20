@@ -100,6 +100,30 @@ type Schema struct {
 // Matches reports whether a tenant database in state s is at expected.
 func (s Schema) Matches(expected Schema) bool { return s == expected }
 
+// SameStack reports whether s and other are databases of one application:
+// the same configuration with the same add-on, at any versions.
+func (s Schema) SameStack(other Schema) bool {
+	return s.Configuration == other.Configuration && s.AddOn == other.AddOn
+}
+
+// Stack names the application of the database: its configuration and the
+// add-on built on it.
+func (s Schema) Stack() string {
+	if s.AddOn == "" {
+		return s.Configuration
+	}
+	return s.Configuration + "+" + s.AddOn
+}
+
+// Versions lists the migration versions of the database for logs.
+func (s Schema) Versions() string {
+	versions := fmt.Sprintf("platform %d, %s %d", s.Version, s.Configuration, s.ConfigurationVersion)
+	if s.AddOn != "" {
+		versions += fmt.Sprintf(", %s %d", s.AddOn, s.AddOnVersion)
+	}
+	return versions
+}
+
 // IsActive returns true if tenant can accept requests.
 func (t *Tenant) IsActive() bool {
 	return t.Status == StatusActive

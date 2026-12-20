@@ -120,6 +120,11 @@ func Main(build Build, app configuration.Configuration, opts ...launch.Option) {
 	}
 	defer metaPool.Close()
 
+	expectedSchema, err := configuration.ExpectedSchema(app)
+	if err != nil {
+		log.Fatalw("failed to read the expected tenant schema", "configuration", app.Name(), "error", err)
+	}
+
 	// Create tenant registry and manager
 	registry := tenantdb.NewPostgresRegistry(metaPool)
 
@@ -129,7 +134,7 @@ func Main(build Build, app configuration.Configuration, opts ...launch.Option) {
 	managerCfg.PoolIdleTimeout = 10 * time.Minute // Shorter for worker
 	managerCfg.ConfigurePool = postgres.ConfigurePool
 
-	manager := tenantdb.NewManager(managerCfg, registry, log)
+	manager := tenantdb.NewManager(managerCfg, registry, expectedSchema, log)
 	defer manager.Close()
 
 	part, err := app.Worker(ctx, configuration.WorkerEnv{Logger: log, MetaPool: metaPool})
@@ -142,7 +147,7 @@ func Main(build Build, app configuration.Configuration, opts ...launch.Option) {
 	factories := configuration.Compose(app, extensions...)
 	// Browsers are connected to the API servers: the worker's in-app
 	// notifications reach them through the meta-database.
-	worker := NewMultiTenantWorker(manager, log, factories, part, ws.NewNotifyBroadcaster(metaPool))
+	worker := NewMultiTenantWorker(manager, log, expectedSchema, factories, part, ws.NewNotifyBroadcaster(metaPool))
 	worker.internalHosts = internalHosts
 	if worker.Jobs, err = ParseJobs(getEnv("WORKER_JOBS", string(JobsAll))); err != nil {
 		log.Fatalw("invalid WORKER_JOBS", "error", err)
@@ -210,13 +215,19 @@ func ParseJobs(value string) (Jobs, error) {
 func (j Jobs) platform() bool      { return j != JobsConfiguration }
 func (j Jobs) configuration() bool { return j != JobsPlatform }
 
-// MultiTenantWorker processes background jobs for all tenants.
+// MultiTenantWorker processes background jobs for the tenants of its
+// application whose databases are at the schema it expects.
 type MultiTenantWorker struct {
 	// Jobs selects what this process runs; empty means JobsAll.
 	Jobs          Jobs
 	internalHosts map[string]struct{}
 
-	manager   *tenantdb.Manager
+	manager *tenantdb.Manager
+	// expected is the schema of a tenant this process serves.
+	expected tenant.Schema
+	// skipped are the active tenants not served at the last refresh with the
+	// schema each had, so a tenant is logged once and again when it changes.
+	skipped   map[string]tenant.Schema
 	factories *v1.FactoryRegistry
 	log       *logger.Logger
 	part      configuration.Worker
@@ -228,10 +239,11 @@ type MultiTenantWorker struct {
 }
 
 // NewMultiTenantWorker builds the worker of the application factories
-// describe, with the configuration's part.
+// describe, with the configuration's part. It serves only tenants at
+// expected (configuration.ExpectedSchema).
 // broadcaster pushes in-app notifications to the users' browsers; nil
 // pushes nothing (the clients still see them on their next poll).
-func NewMultiTenantWorker(manager *tenantdb.Manager, log *logger.Logger, factories *v1.FactoryRegistry, part configuration.Worker, broadcaster automation.Broadcaster) *MultiTenantWorker {
+func NewMultiTenantWorker(manager *tenantdb.Manager, log *logger.Logger, expected tenant.Schema, factories *v1.FactoryRegistry, part configuration.Worker, broadcaster automation.Broadcaster) *MultiTenantWorker {
 	if broadcaster == nil {
 		broadcaster = discardBroadcaster{}
 	}
@@ -239,6 +251,7 @@ func NewMultiTenantWorker(manager *tenantdb.Manager, log *logger.Logger, factori
 	restarts, _ := otel.Meter("github.com/alex-bogatiuk/metapus/worker").Int64Counter("worker.component.restarts")
 	return &MultiTenantWorker{
 		manager:   manager,
+		expected:  expected,
 		factories: factories,
 		ready:     ready, restarts: restarts,
 		log:         log.WithComponent("worker"),
@@ -252,7 +265,7 @@ type discardBroadcaster struct{}
 
 func (discardBroadcaster) BroadcastToUser(string, string, string, any) {}
 
-// Run starts worker goroutines for all active tenants.
+// Run starts worker goroutines for the active tenants of this application.
 func (w *MultiTenantWorker) Run(ctx context.Context) {
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
@@ -288,19 +301,20 @@ func (w *MultiTenantWorker) refreshTenants(ctx context.Context, wg *sync.WaitGro
 		return
 	}
 
-	activeTenants := make(map[string]*tenant.Tenant, len(tenants))
-	for _, t := range tenants {
-		activeTenants[t.ID] = t
-	}
-
 	mu.Lock()
 	defer mu.Unlock()
 
+	tenants = w.servedTenants(ctx, tenants)
+	served := make(map[string]struct{}, len(tenants))
+	for _, t := range tenants {
+		served[t.ID] = struct{}{}
+	}
+
 	for tenantID, cancel := range tenantContexts {
-		if _, active := activeTenants[tenantID]; !active {
+		if _, ok := served[tenantID]; !ok {
 			cancel()
 			delete(tenantContexts, tenantID)
-			w.log.Infow("stopped worker for inactive tenant", "tenant_id", tenantID)
+			w.log.Infow("stopped worker for tenant", "tenant_id", tenantID)
 		}
 	}
 
@@ -318,6 +332,39 @@ func (w *MultiTenantWorker) refreshTenants(ctx context.Context, wg *sync.WaitGro
 			w.log.Infow("started worker for tenant", "tenant_id", t.ID)
 		}
 	}
+}
+
+// servedTenants returns the tenants of this application at the schema it
+// expects. A tenant of another application belongs to that application's
+// worker; a tenant of this one at another schema waits until it is migrated
+// or the worker is updated, and is taken at the first refresh after that.
+func (w *MultiTenantWorker) servedTenants(ctx context.Context, tenants []*tenant.Tenant) []*tenant.Tenant {
+	served := make([]*tenant.Tenant, 0, len(tenants))
+	skipped := make(map[string]tenant.Schema)
+	for _, t := range tenants {
+		schema := t.Schema()
+		if schema.Matches(w.expected) {
+			served = append(served, t)
+			continue
+		}
+		skipped[t.ID] = schema
+		previous, known := w.skipped[t.ID]
+		logged := known && previous == schema
+		if !schema.SameStack(w.expected) {
+			if !logged {
+				w.log.Infow("tenant belongs to another configuration, its own worker serves it",
+					"tenant_id", t.ID, "slug", t.Slug, "tenant_configuration", schema.Stack(), "worker_configuration", w.expected.Stack())
+			}
+			continue
+		}
+		w.setReady(ctx, t.ID, "tenant", false)
+		if !logged {
+			w.log.Errorw("tenant is not served: its database schema does not match this worker; migrate the tenant or update the worker",
+				"tenant_id", t.ID, "slug", t.Slug, "tenant_schema", schema.Versions(), "expected_schema", w.expected.Versions())
+		}
+	}
+	w.skipped = skipped
+	return served
 }
 
 func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenant) error {

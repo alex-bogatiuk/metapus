@@ -110,6 +110,10 @@ func run(ctx context.Context, cfg config, build Build, app configuration.Configu
 	defer func() { stopRelay(); relay.Wait() }()
 
 	// --- Tenant Registry and Manager ---
+	expectedSchema, err := configuration.ExpectedSchema(app)
+	if err != nil {
+		return err
+	}
 	registry := tenantdb.NewPostgresRegistry(metaPool)
 
 	managerCfg := tenantdb.DefaultManagerConfig()
@@ -120,7 +124,7 @@ func run(ctx context.Context, cfg config, build Build, app configuration.Configu
 	managerCfg.MaxConnsPerTenant = int32(cfg.TenantMaxConnsPerPool)
 	managerCfg.PoolIdleTimeout = cfg.TenantPoolIdleTimeout
 
-	tenantManager := tenantdb.NewManager(managerCfg, registry, log)
+	tenantManager := tenantdb.NewManager(managerCfg, registry, expectedSchema, log)
 	defer tenantManager.Close()
 
 	log.Infow("tenant manager initialized",
@@ -156,10 +160,6 @@ func run(ctx context.Context, cfg config, build Build, app configuration.Configu
 	numeratorSvc := numerator.New()
 
 	// --- The configuration's part ---
-	expectedSchema, err := configuration.ExpectedSchema(app)
-	if err != nil {
-		return err
-	}
 	part, err := app.Server(ctx, configuration.ServerEnv{
 		Logger:    log,
 		MetaPool:  metaPool,

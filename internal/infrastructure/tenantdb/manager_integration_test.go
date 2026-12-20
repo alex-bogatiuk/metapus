@@ -46,7 +46,7 @@ func TestTenantPoolLifecycleConcurrentCreationReferencesAndShutdown(t *testing.T
 	settings.MinConnsPerTenant, settings.MaxConnsPerTenant = 0, 2
 	settings.MaxTotalPools = 1
 	settings.HealthCheckPeriod, settings.PoolIdleTimeout, settings.StatusCheckPeriod = 0, 0, 0
-	manager := NewManager(settings, registry, log)
+	manager := NewManager(settings, registry, tenant.Schema{}, log)
 	defer manager.Close()
 	ctx := context.Background()
 	_, err = manager.GetPool(ctx, "disabled")
@@ -136,7 +136,7 @@ func TestSuspendedTenantIsNotServedThroughAnOpenPool(t *testing.T) {
 	settings.DBUser, settings.DBPassword = config.User, config.Password
 	settings.MinConnsPerTenant = 0
 	settings.StatusCheckPeriod = 10 * time.Millisecond
-	manager := NewManager(settings, registry, log)
+	manager := NewManager(settings, registry, tenant.Schema{}, log)
 	defer manager.Close()
 
 	held, release, err := manager.Acquire(t.Context(), "a")

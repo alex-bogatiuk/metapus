@@ -20,6 +20,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/demoseed"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/internal/platform/secretfile"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
@@ -75,7 +76,7 @@ func Main(cfg configuration.Configuration) {
 	// Seed demo data if requested
 	if os.Getenv("SEED_DEMO_DATA") == "true" {
 		env.Demo = true
-		if err := seedTenantRegistry(ctx, dbURL, configuration.BaseName(cfg), configuration.AddOnName(cfg), log); err != nil {
+		if err := seedTenantRegistry(ctx, pool, dbURL, cfg, log); err != nil {
 			log.Warnw("failed to seed tenant registry", "error", err)
 		}
 		if env.Currencies, env.RateSources, err = seedDemoData(ctx, pool, log, adminUserID); err != nil {
@@ -443,7 +444,10 @@ func seedGeneratedCounterparties(ctx context.Context, pool *postgres.Pool, log *
 	return counterpartyIDs, nil
 }
 
-func seedTenantRegistry(ctx context.Context, dbURL, configurationName, addOn string, log *logger.Logger) error {
+// seedTenantRegistry registers the migrated tenant database as an active
+// tenant at the schema it has: the worker serves only tenants whose recorded
+// schema is the one it expects.
+func seedTenantRegistry(ctx context.Context, pool *postgres.Pool, dbURL string, cfg configuration.Configuration, log *logger.Logger) error {
 	metaDSN, err := secretfile.Get("META_DATABASE_URL", "")
 	if err != nil {
 		return fmt.Errorf("load META_DATABASE_URL: %w", err)
@@ -526,18 +530,26 @@ func seedTenantRegistry(ctx context.Context, dbURL, configurationName, addOn str
 		return fmt.Errorf("check tenant exists: %w", err)
 	}
 
+	schema, err := migration.AppliedSchema(ctx, pool, configuration.BaseName(cfg), configuration.AddOnName(cfg))
+	if err != nil {
+		return fmt.Errorf("read the tenant database's schema: %w", err)
+	}
+
 	registry := tenantdb.NewPostgresRegistry(metaPool)
 	newTenant := &tenant.Tenant{
-		Configuration: configurationName,
-		AddOn:         addOn,
-		Slug:          tenantSlug,
-		DisplayName:   tenantName,
-		DBName:        dbName,
-		DBHost:        dbHost,
-		DBPort:        dbPort,
-		Status:        tenant.StatusActive,
-		Plan:          tenant.Plan(tenantPlan),
-		Settings:      map[string]any{},
+		Configuration:              schema.Configuration,
+		ConfigurationSchemaVersion: schema.ConfigurationVersion,
+		AddOn:                      schema.AddOn,
+		AddOnSchemaVersion:         schema.AddOnVersion,
+		SchemaVersion:              schema.Version,
+		Slug:                       tenantSlug,
+		DisplayName:                tenantName,
+		DBName:                     dbName,
+		DBHost:                     dbHost,
+		DBPort:                     dbPort,
+		Status:                     tenant.StatusActive,
+		Plan:                       tenant.Plan(tenantPlan),
+		Settings:                   map[string]any{},
 	}
 
 	if err := registry.Create(ctx, newTenant); err != nil {

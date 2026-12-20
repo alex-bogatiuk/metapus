@@ -309,6 +309,12 @@ func TestRunMarksAConfigurationWithoutMigrations(t *testing.T) {
 			require.NoError(t, err, result.Output)
 			require.Empty(t, result.Output)
 			require.Equal(t, []int64{0}, appliedVersions(t, db, tt.wantTable))
+			conn, err := pgx.Connect(ctx, dsn)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close(context.Background()) })
+			applied, err := AppliedSchema(ctx, conn, result.Schema.Configuration, result.Schema.AddOn)
+			require.NoError(t, err)
+			require.Equal(t, result.Schema, applied, "the schema read without migrating")
 
 			_, err = Run(dsn, tt.conflict...)
 			require.ErrorIs(t, err, tenant.ErrConfigurationMismatch)

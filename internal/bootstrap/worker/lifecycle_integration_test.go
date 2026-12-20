@@ -47,14 +47,16 @@ func TestWorkerReliabilityTenantStartsAfterTransientInitializationFailure(t *tes
 	}
 	config, err := pgx.ParseConfig(dsn)
 	require.NoError(t, err)
-	registry := &recoveringWorkerRegistry{entry: &tenant.Tenant{ID: id.New().String(), DBHost: config.Host, DBPort: int(config.Port), DBName: config.Database, Status: tenant.StatusActive}}
+	expected, err := configuration.ExpectedSchema(none.New())
+	require.NoError(t, err)
+	registry := &recoveringWorkerRegistry{entry: &tenant.Tenant{ID: id.New().String(), Configuration: expected.Configuration, SchemaVersion: expected.Version, ConfigurationSchemaVersion: expected.ConfigurationVersion, DBHost: config.Host, DBPort: int(config.Port), DBName: config.Database, Status: tenant.StatusActive}}
 	settings := tenantdb.DefaultManagerConfig()
 	settings.DBUser, settings.DBPassword = config.User, config.Password
 	settings.MinConnsPerTenant, settings.MaxConnsPerTenant = 0, 10
 	settings.HealthCheckPeriod, settings.PoolIdleTimeout, settings.StatusCheckPeriod = 0, 0, 0
 	log, err := logger.New(logger.Config{Level: "error"})
 	require.NoError(t, err)
-	manager := tenantdb.NewManager(settings, registry, log)
+	manager := tenantdb.NewManager(settings, registry, expected, log)
 	defer manager.Close()
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
@@ -64,7 +66,7 @@ func TestWorkerReliabilityTenantStartsAfterTransientInitializationFailure(t *tes
 	// The empty configuration's part: the platform's jobs alone, no Vault.
 	part, err := none.New().Worker(t.Context(), configuration.WorkerEnv{Logger: log})
 	require.NoError(t, err)
-	worker := NewMultiTenantWorker(manager, log, configuration.Compose(none.New()), part, nil)
+	worker := NewMultiTenantWorker(manager, log, expected, configuration.Compose(none.New()), part, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan struct{})

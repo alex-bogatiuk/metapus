@@ -2,6 +2,7 @@ package cryptomiddleware
 
 import (
 	"errors"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 
@@ -44,6 +45,10 @@ func CheckoutTenantDB(manager *tenantdb.Manager, refs *checkout.Service) gin.Han
 			switch {
 			case errors.Is(err, tenant.ErrTenantNotFound), errors.Is(err, tenant.ErrTenantNotActive):
 				_ = c.Error(apperror.NewNotFound("checkout", "reference"))
+			case errors.Is(err, tenant.ErrSchemaMismatch):
+				appErr := apperror.NewInternal(err)
+				appErr.HTTPStatus = http.StatusServiceUnavailable
+				_ = c.Error(appErr)
 			default:
 				_ = c.Error(apperror.NewInternal(err))
 			}

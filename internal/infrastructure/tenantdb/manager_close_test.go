@@ -17,7 +17,7 @@ func newTestManager(t *testing.T, registry tenantcore.Registry) *Manager {
 	t.Helper()
 	log, err := logger.New(logger.Config{Level: "error"})
 	require.NoError(t, err)
-	manager := NewManager(ManagerConfig{ConnectTimeout: time.Second}, registry, log)
+	manager := NewManager(ManagerConfig{ConnectTimeout: time.Second}, registry, tenantcore.Schema{}, log)
 	t.Cleanup(manager.Close)
 	return manager
 }

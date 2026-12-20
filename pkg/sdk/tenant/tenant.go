@@ -27,6 +27,8 @@ type (
 )
 
 var (
+	// ErrSchemaMismatch is returned when this tenant needs a different schema version.
+	ErrSchemaMismatch = core.ErrSchemaMismatch
 	// ErrTenantNotActive is returned when tenant exists but is not active.
 	ErrTenantNotActive = core.ErrTenantNotActive
 	// ErrTenantNotFound is returned when tenant does not exist in meta-database.
