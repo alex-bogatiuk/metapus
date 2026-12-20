@@ -41,8 +41,8 @@ const (
 var Values = []entity.StatusValue{
 	{Value: string(Open), Label: "Открыт"},
 	{Value: string(InProgress), Label: "В работе"},
-	{Value: string(Completed), Label: "Выполнен"},
-	{Value: string(Cancelled), Label: "Отменён"},
+	{Value: string(Completed), Label: "Выполнен", Closed: true},
+	{Value: string(Cancelled), Label: "Отменён", Closed: true},
 }
 
 // Closed reports whether an order of the status is closed.

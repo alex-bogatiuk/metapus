@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -41,7 +43,10 @@ func statusHistoryHandler[PT any](def entity.Definition, get func(context.Contex
 			return
 		}
 		if policy := security.GetFieldPolicy(ctx, def.Key, "read"); policy != nil && !policy.IsFieldAllowed(model.Column) {
-			c.JSON(http.StatusOK, dto.DocumentStatusHistoryResponse{Items: []dto.DocumentStatusChange{}})
+			c.JSON(http.StatusOK, dto.DocumentStatusHistoryResponse{
+				Items:   []dto.DocumentStatusChange{},
+				Summary: []dto.DocumentStatusDuration{},
+			})
 			return
 		}
 		history, err := postgres.DocumentStatusHistory(ctx, def.Key, docID)
@@ -77,8 +82,43 @@ func statusHistoryHandler[PT any](def entity.Definition, get func(context.Contex
 			}
 			items[i] = item
 		}
-		c.JSON(http.StatusOK, dto.DocumentStatusHistoryResponse{Items: items})
+		summary, work := statusDurations(model, items, time.Now())
+		c.JSON(http.StatusOK, dto.DocumentStatusHistoryResponse{Items: items, Summary: summary, WorkSeconds: work})
 	}
+}
+
+// statusDurations sets how long the document stayed in the status of each of
+// items (oldest first) and returns the time in each status and the time in
+// the statuses that are not closed. The current status counts until now
+// unless it is closed.
+func statusDurations(model entity.StatusModel, items []dto.DocumentStatusChange, now time.Time) ([]dto.DocumentStatusDuration, int64) {
+	summary := []dto.DocumentStatusDuration{}
+	var work int64
+	for i := range items {
+		item := &items[i]
+		closed, current := model.Closed(item.Status), i == len(items)-1
+		at := slices.IndexFunc(summary, func(s dto.DocumentStatusDuration) bool { return s.Status == item.Status })
+		if at < 0 {
+			at = len(summary)
+			summary = append(summary, dto.DocumentStatusDuration{Status: item.Status, StatusLabel: item.StatusLabel})
+		}
+		summary[at].Visits++
+		if current && closed {
+			continue
+		}
+		until := now
+		if !current {
+			until = items[i+1].ChangedAt
+		}
+		seconds := max(int64(until.Sub(item.ChangedAt)/time.Second), 0)
+		item.DurationSeconds = &seconds
+		summary[at].TotalSeconds += seconds
+		summary[at].Ongoing = current
+		if !closed {
+			work += seconds
+		}
+	}
+	return summary, work
 }
 
 // DocumentSequenceHandler serves GET /:id/sequence of a document that

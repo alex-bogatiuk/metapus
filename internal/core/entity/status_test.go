@@ -9,7 +9,7 @@ import (
 func orderStatuses() StatusModel {
 	return StatusModel{
 		Column: "status", Initial: "open",
-		Values: []StatusValue{{"open", "Открыт"}, {"in_progress", "В работе"}, {"done", "Выполнен"}},
+		Values: []StatusValue{{Value: "open", Label: "Открыт"}, {Value: "in_progress", Label: "В работе"}, {Value: "done", Label: "Выполнен", Closed: true}},
 		Transitions: []StatusTransition{
 			{From: []string{"open"}, To: "in_progress"},
 			{To: "done"},
@@ -53,6 +53,9 @@ func TestStatusModelLabelsAndPermissions(t *testing.T) {
 	require.Equal(t, "lost", model.Label("lost"))
 	require.True(t, model.Known("done"))
 	require.False(t, model.Known(""))
+	require.True(t, model.Closed("done"), "a closed status may be reopened")
+	require.False(t, model.Closed("in_progress"))
+	require.False(t, model.Closed("lost"))
 	require.Equal(t, []StatusTransition{{Permission: "reopen", Label: "Возобновление"}}, model.Permissions())
 }
 
@@ -68,7 +71,7 @@ func TestDefinitionRefusesAnInconsistentStatusModel(t *testing.T) {
 		"no column":        func(m *StatusModel) { m.Column = "" },
 		"no values":        func(m *StatusModel) { m.Values = nil },
 		"unknown initial":  func(m *StatusModel) { m.Initial = "lost" },
-		"twice":            func(m *StatusModel) { m.Values = append(m.Values, StatusValue{"open", "Снова"}) },
+		"twice":            func(m *StatusModel) { m.Values = append(m.Values, StatusValue{Value: "open", Label: "Снова"}) },
 		"unnamed":          func(m *StatusModel) { m.Values[0].Label = "" },
 		"unknown target":   func(m *StatusModel) { m.Transitions[0].To = "lost" },
 		"unknown source":   func(m *StatusModel) { m.Transitions[0].From = []string{"lost"} },

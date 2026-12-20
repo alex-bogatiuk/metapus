@@ -675,7 +675,7 @@ type ticketStatus string
 var ticketDefinition = entity.Definition{Kind: entity.DocumentKind, Key: "service_ticket", Name: "ServiceTicket", Route: "service-ticket", Table: "doc_service_tickets",
 	Statuses: entity.StatusModel{
 		Column: "status", Initial: "new",
-		Values: []entity.StatusValue{{Value: "new", Label: "Новая"}, {Value: "work", Label: "В работе"}, {Value: "closed", Label: "Закрыта"}},
+		Values: []entity.StatusValue{{Value: "new", Label: "Новая"}, {Value: "work", Label: "В работе"}, {Value: "closed", Label: "Закрыта", Closed: true}},
 		Transitions: []entity.StatusTransition{
 			{From: []string{"new"}, To: "work"},
 			{From: []string{"new", "work"}, To: "closed"},
@@ -768,12 +768,20 @@ func TestDeclaredDocumentFollowsItsStatusModel(t *testing.T) {
 		require.NotEmpty(t, row["changedByName"], row)
 	}
 	require.Equal(t, []string{"<nil>→Новая", "Новая→В работе", "В работе→Закрыта", "Закрыта→В работе"}, trail)
+	summary := history["summary"].([]any)
+	require.Len(t, summary, 3, "both visits to a status are one row")
+	work := summary[1].(map[string]any)
+	require.Equal(t, "В работе", work["statusLabel"])
+	require.EqualValues(t, 2, work["visits"])
+	require.Equal(t, true, work["ongoing"])
 
 	status, direct := clerk("POST", "/document/service-ticket", `{"number":"`+number()+`","date":"2026-11-20T09:00:00Z","status":"closed"}`)
 	require.Equal(t, 201, status, "a new document may start where a transition from the initial status leads: %v", direct)
 	status, history = clerk("GET", "/document/service-ticket/"+direct["id"].(string)+"/status-history", "")
 	require.Equal(t, 200, status, history)
 	require.Len(t, history["items"], 1)
+	require.NotContains(t, history["items"].([]any)[0], "durationSeconds", "a closed ticket's time does not grow, though it can be reopened")
+	require.Equal(t, false, history["summary"].([]any)[0].(map[string]any)["ongoing"])
 
 	status, _ = clerk("GET", "/document/service-ticket/"+id.New().String()+"/status-history", "")
 	require.Equal(t, 404, status, "the history of a missing document is not found")

@@ -77,6 +77,7 @@ func Registry(bundles ...spec.Bundle) []Contract {
 		Response[dto.EffectiveCELRule]("EffectiveCELRule"),
 		Response[dto.EffectiveFLSPolicy]("EffectiveFLSPolicy"),
 		Response[dto.DocumentStatusChange]("DocumentStatusChange"),
+		Response[dto.DocumentStatusDuration]("DocumentStatusDuration"),
 		Response[dto.DocumentStatusHistoryResponse]("DocumentStatusHistoryResponse"),
 		Response[dto.SequenceStateResponse]("SequenceStateResponse"),
 		Response[dto.EventLogResponse]("EventLogResponse"),

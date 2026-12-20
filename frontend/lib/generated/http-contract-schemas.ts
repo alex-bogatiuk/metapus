@@ -693,10 +693,21 @@ export const DocumentStatusChangeSchema: z.ZodType<Wire.DocumentStatusChange> = 
   "changedAt": z.string(),
   "changedBy": z.string().optional(),
   "changedByName": z.string().optional(),
+  "durationSeconds": z.number().int().optional(),
+}))
+
+export const DocumentStatusDurationSchema: z.ZodType<Wire.DocumentStatusDuration> = z.lazy(() => z.object({
+  "status": z.string(),
+  "statusLabel": z.string(),
+  "totalSeconds": z.number().int(),
+  "visits": z.number().int(),
+  "ongoing": z.boolean(),
 }))
 
 export const DocumentStatusHistoryResponseSchema: z.ZodType<Wire.DocumentStatusHistoryResponse> = z.lazy(() => z.object({
   "items": z.array(DocumentStatusChangeSchema),
+  "summary": z.array(DocumentStatusDurationSchema),
+  "workSeconds": z.number().int(),
 }))
 
 export const DomainDeletedObjectResultSchema: z.ZodType<Wire.DomainDeletedObjectResult> = z.lazy(() => z.object({

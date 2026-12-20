@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -166,4 +167,18 @@ func TestFillPricesAsksThePricer(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The status history stops counting at the statuses that close the order.
+func TestStatusModelClosesTheOrdersClosedStatuses(t *testing.T) {
+	t.Parallel()
+	var closed []order_state.Status
+	for _, value := range customer_order.Definition.Statuses.Values {
+		status := order_state.Status(value.Value)
+		require.Equal(t, status.Closed(), customer_order.Definition.Statuses.Closed(value.Value), value.Value)
+		if value.Closed {
+			closed = append(closed, status)
+		}
+	}
+	require.Equal(t, []order_state.Status{order_state.Completed, order_state.Cancelled}, closed)
 }

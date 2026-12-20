@@ -5,7 +5,9 @@ import "time"
 // DocumentStatusChange is one row of a document's status history: the
 // status the document was written in and the one it had before (empty for a
 // new document), with their names, when, and who wrote it (empty for the
-// system).
+// system). DurationSeconds is the time the document stayed in Status: until
+// the next change, or until now for the current status. A document closed
+// now (entity.StatusValue.Closed) has none.
 type DocumentStatusChange struct {
 	Status              string    `json:"status"`
 	StatusLabel         string    `json:"statusLabel"`
@@ -14,12 +16,27 @@ type DocumentStatusChange struct {
 	ChangedAt           time.Time `json:"changedAt"`
 	ChangedBy           string    `json:"changedBy,omitempty"`
 	ChangedByName       string    `json:"changedByName,omitempty"`
+	DurationSeconds     *int64    `json:"durationSeconds,omitempty"`
+}
+
+// DocumentStatusDuration is the time a document spent in one status over all
+// its visits. Ongoing marks the current status while its time still grows.
+type DocumentStatusDuration struct {
+	Status       string `json:"status"`
+	StatusLabel  string `json:"statusLabel"`
+	TotalSeconds int64  `json:"totalSeconds"`
+	Visits       int    `json:"visits"`
+	Ongoing      bool   `json:"ongoing"`
 }
 
 // DocumentStatusHistoryResponse is GET /document/<route>/:id/status-history:
-// the document's status changes, oldest first.
+// the document's status changes, oldest first, and the time in each status in
+// the order the document reached them. WorkSeconds is the time in the statuses
+// that are not closed.
 type DocumentStatusHistoryResponse struct {
-	Items []DocumentStatusChange `json:"items"`
+	Items       []DocumentStatusChange   `json:"items"`
+	Summary     []DocumentStatusDuration `json:"summary"`
+	WorkSeconds int64                    `json:"workSeconds"`
 }
 
 // SequenceStateResponse is GET /document/<route>/:id/sequence of a document

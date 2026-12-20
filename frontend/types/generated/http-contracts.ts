@@ -689,10 +689,21 @@ export type DocumentStatusChange = {
   "changedAt": string
   "changedBy"?: string
   "changedByName"?: string
+  "durationSeconds"?: number
+}
+
+export type DocumentStatusDuration = {
+  "status": string
+  "statusLabel": string
+  "totalSeconds": number
+  "visits": number
+  "ongoing": boolean
 }
 
 export type DocumentStatusHistoryResponse = {
   "items": Array<DocumentStatusChange>
+  "summary": Array<DocumentStatusDuration>
+  "workSeconds": number
 }
 
 export type DomainDeletedObjectResult = {

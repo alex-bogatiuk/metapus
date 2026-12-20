@@ -32,6 +32,11 @@ type StatusModel struct {
 type StatusValue struct {
 	Value string
 	Label string
+	// Closed marks a status that ends the work on the document, though a
+	// transition may still reopen it. The status history gives a document
+	// closed now no duration and leaves the time it was closed before a
+	// reopening out of the time of work.
+	Closed bool
 }
 
 // StatusTransition allows a change into To from any status of From (from
@@ -62,6 +67,12 @@ func (m StatusModel) Label(value string) string {
 		}
 	}
 	return value
+}
+
+// Closed reports whether value is a status that ends the work on the
+// document.
+func (m StatusModel) Closed(value string) bool {
+	return slices.ContainsFunc(m.Values, func(v StatusValue) bool { return v.Value == value && v.Closed })
 }
 
 // TransitionsFor returns the transitions that allow a change from → to. A
