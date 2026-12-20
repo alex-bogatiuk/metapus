@@ -1614,6 +1614,14 @@ export const NotificationResponseSchema: z.ZodType<Wire.NotificationResponse> = 
   "updatedAt": z.string(),
 }))
 
+export const OperationRowErrorSchema: z.ZodType<Wire.OperationRowError> = z.lazy(() => z.object({
+  "seq": z.number().int(),
+  "line": z.number().int(),
+  "column": z.string(),
+  "code": z.string(),
+  "message": z.string(),
+}))
+
 export const OptionListResponseSchema: z.ZodType<Wire.OptionListResponse> = z.lazy(() => z.array(OptionResponseSchema))
 
 export const OptionResponseSchema: z.ZodType<Wire.OptionResponse> = z.lazy(() => z.object({
@@ -1801,7 +1809,7 @@ export const RebuildRegisterBalancesResponseSchema: z.ZodType<Wire.RebuildRegist
   "deletedRows": z.number().int(),
 }))
 
-export const RegisterImportErrorsResponseSchema: z.ZodType<Wire.RegisterImportErrorsResponse> = z.lazy(() => z.array(RegisterimportRowErrorSchema))
+export const RegisterImportErrorsResponseSchema: z.ZodType<Wire.RegisterImportErrorsResponse> = z.lazy(() => z.array(OperationRowErrorSchema))
 
 export const RegisterImportFieldsResponseSchema: z.ZodType<Wire.RegisterImportFieldsResponse> = z.lazy(() => z.object({
   "periodicity": z.string(),
@@ -1880,14 +1888,6 @@ export const RegisterimportRegisterSchema: z.ZodType<Wire.RegisterimportRegister
   "key": z.string(),
   "label": z.string(),
   "periodicity": z.string(),
-}))
-
-export const RegisterimportRowErrorSchema: z.ZodType<Wire.RegisterimportRowError> = z.lazy(() => z.object({
-  "seq": z.number().int(),
-  "line": z.number().int(),
-  "column": z.string(),
-  "code": z.string(),
-  "message": z.string(),
 }))
 
 export const RelatedDocumentsResponseSchema: z.ZodType<Wire.RelatedDocumentsResponse> = z.lazy(() => z.object({

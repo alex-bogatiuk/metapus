@@ -1,4 +1,4 @@
-package registerimport
+package operation
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 
 type leaseUnconfirmed struct{}
 
-func (leaseUnconfirmed) Error() string { return "register import lease is no longer confirmed" }
+func (leaseUnconfirmed) Error() string { return "operation lease is no longer confirmed" }
 
 // AttemptClock schedules the local lease deadline independently of
 // the database calls in the progress monitor.

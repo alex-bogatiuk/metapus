@@ -161,7 +161,7 @@ func (h registerImportHandler) status(c *gin.Context, uid id.ID) error {
 }
 
 func (h registerImportHandler) list(c *gin.Context) {
-	offset, limit, err := importPage(c, "offset", 1_000_000)
+	offset, limit, err := operationPage(c, "offset", 1_000_000)
 	if err != nil {
 		failRegisterImport(c, err)
 		return
@@ -180,7 +180,7 @@ func (h registerImportHandler) list(c *gin.Context) {
 }
 
 func (h registerImportHandler) errors(c *gin.Context, uid id.ID) error {
-	after, limit, err := importPage(c, "after", registerimport.MaxErrors)
+	after, limit, err := operationPage(c, "after", registerimport.MaxErrors)
 	if err != nil {
 		return err
 	}
@@ -191,7 +191,7 @@ func (h registerImportHandler) errors(c *gin.Context, uid id.ID) error {
 	return err
 }
 
-func importPage(c *gin.Context, cursor string, maximum int) (int, int, error) {
+func operationPage(c *gin.Context, cursor string, maximum int) (int, int, error) {
 	offset, offsetErr := strconv.Atoi(c.DefaultQuery(cursor, "0"))
 	limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "100"))
 	if offsetErr != nil || limitErr != nil || offset < 0 || offset > maximum || limit < 1 || limit > 100 {

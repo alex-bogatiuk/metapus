@@ -50,7 +50,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 function RowErrors({ id, count, labels }: { id: string; count: number; labels: Map<string, string> }) {
     const [pages, setPages] = useState(1)
     const errors = useSWR(["register-import:errors", id, pages], async () => {
-        const rows: Contract.RegisterimportRowError[] = []
+        const rows: Contract.RegisterImportErrorsResponse = []
         for (let page = 0; page < pages; page++) {
             const next = await api.registerImports.errors(id, rows.at(-1)?.seq ?? 0, ERRORS_PAGE)
             rows.push(...next)

@@ -1610,6 +1610,14 @@ export type NotificationResponse = {
   "updatedAt": string
 }
 
+export type OperationRowError = {
+  "seq": number
+  "line": number
+  "column": string
+  "code": string
+  "message": string
+}
+
 export type OptionListResponse = Array<OptionResponse>
 
 export type OptionResponse = {
@@ -1797,7 +1805,7 @@ export type RebuildRegisterBalancesResponse = {
   "deletedRows": number
 }
 
-export type RegisterImportErrorsResponse = Array<RegisterimportRowError>
+export type RegisterImportErrorsResponse = Array<OperationRowError>
 
 export type RegisterImportFieldsResponse = {
   "periodicity": string
@@ -1876,14 +1884,6 @@ export type RegisterimportRegister = {
   "key": string
   "label": string
   "periodicity": string
-}
-
-export type RegisterimportRowError = {
-  "seq": number
-  "line": number
-  "column": string
-  "code": string
-  "message": string
 }
 
 export type RelatedDocumentsResponse = {

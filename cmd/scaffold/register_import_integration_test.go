@@ -297,7 +297,7 @@ func (f *registerImportFixture) scalar(statement string, args ...any) int64 {
 
 func (f *registerImportFixture) chunks(uid id.ID) int64 {
 	f.t.Helper()
-	return f.scalar("SELECT count(*) FROM sys_register_import_chunks WHERE import_id=$1", uid)
+	return f.scalar("SELECT count(*) FROM sys_temporary_file_chunks WHERE file_id=$1", uid)
 }
 
 func offerMapping() registerimport.Options {
@@ -533,7 +533,7 @@ func (f *registerImportFixture) waitForLock(query string) {
 
 func (f *registerImportFixture) expireLease(uid id.ID) {
 	f.t.Helper()
-	f.exec("UPDATE sys_register_imports SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", uid)
+	f.exec("UPDATE sys_operations SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", uid)
 }
 
 type importDocumentReference struct {

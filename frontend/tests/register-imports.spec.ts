@@ -6,7 +6,7 @@ import type {
     RegisterImportFieldsResponse,
     RegisterImportResponse,
     RegisterimportRegister,
-    RegisterimportRowError,
+    RegisterImportErrorsResponse,
     StartRegisterImportRequest,
 } from "@/types/generated/http-contracts"
 import { commonAPIResponse, erpUser, installSession, json } from "./helpers"
@@ -43,7 +43,7 @@ type Setup = {
     states?: RegisterImportResponse[]
     /** The answer once the job was cancelled. */
     cancelled?: RegisterImportResponse
-    errors?: RegisterimportRowError[]
+    errors?: RegisterImportErrorsResponse
 }
 
 async function setup(page: Page, flags: Setup = {}) {
@@ -173,7 +173,7 @@ test("a file the server would refuse is not sent", async ({ page }) => {
 })
 
 test("a failed job shows its row errors page by page", async ({ page }) => {
-    const errors = Array.from({ length: 130 }, (_, i): RegisterimportRowError =>
+    const errors = Array.from({ length: 130 }, (_, i): RegisterImportErrorsResponse[number] =>
         ({ seq: i + 1, line: i + 2, column: "price", code: "INVALID_NUMBER", message: `Не число в строке ${i + 2}` }))
     const calls = await setup(page, { states: [job({ status: "failed", errorCount: 130, errorMessage: "В файле есть ошибки", finishedAt: "2026-12-09T10:00:05Z" })], errors })
     await page.goto(`/registers/imports/${jobID}`)

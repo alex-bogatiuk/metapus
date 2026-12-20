@@ -110,7 +110,7 @@ func TestRegisterImportErrors(t *testing.T) {
 		uid := f.queue("sub_offer", "errors.csv", []byte(data.String()), offerMapping())
 		job := f.run(uid, registerimport.Failed)
 		require.EqualValues(t, 1500, job.Progress.ErrorCount)
-		require.EqualValues(t, 1000, f.scalar("SELECT count(*) FROM sys_register_import_errors WHERE import_id=$1", uid))
+		require.EqualValues(t, 1000, f.scalar("SELECT count(*) FROM sys_operation_errors WHERE operation_id=$1", uid))
 		for i := range 1000 {
 			row := f.errors(uid, i, 1)
 			require.Len(t, row, 1)

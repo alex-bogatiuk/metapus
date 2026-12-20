@@ -3,14 +3,14 @@ package registerimport
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
@@ -100,14 +100,6 @@ func (s *Service) Fields(ctx context.Context, key string) (Fields, error) {
 	return s.fields(schema), nil
 }
 
-func digest(value string) ([]byte, error) {
-	hash, err := hex.DecodeString(value)
-	if err != nil || len(hash) != sha256.Size {
-		return nil, invalid("Некорректный SHA-256")
-	}
-	return hash, nil
-}
-
 func (s *Service) Create(ctx context.Context, key, name string, size int64, hash string) (Job, error) {
 	if _, err := s.schema(ctx, key); err != nil {
 		return Job{}, err
@@ -120,20 +112,21 @@ func (s *Service) Create(ctx context.Context, key, name string, size int64, hash
 	default:
 		return Job{}, invalid("Загрузить можно файл XLSX или CSV")
 	}
-	if strings.TrimSpace(name) == "" || strings.ContainsRune(name, 0) || size <= 0 || size > limit {
-		return Job{}, invalid("Недопустимый размер или имя файла")
-	}
-	sum, err := digest(hash)
+	file, err := tempfile.Describe(name, size, hash, limit)
 	if err != nil {
 		return Job{}, err
 	}
-	author, err := id.Parse(appctx.GetUser(ctx).UserID)
+	author, err := tempfile.Owner(ctx)
 	if err != nil {
-		return Job{}, apperror.NewForbidden("Нет автора загрузки")
+		return Job{}, err
 	}
-	job := Job{ID: id.New(), Key: key, Author: author, Name: name, Size: size,
-		Hash: sum, Chunks: int((size + ChunkSize - 1) / ChunkSize), Status: Uploading}
-	return job, s.jobs.Create(ctx, job)
+	job := Job{ID: file.FileID, Key: key, Author: author, File: file, Status: Uploading}
+	return job, s.transaction(ctx, func(ctx context.Context) error {
+		if err := s.jobs.CreateFile(ctx, file, author); err != nil {
+			return err
+		}
+		return s.jobs.Create(ctx, job)
+	})
 }
 
 func (s *Service) job(ctx context.Context, uid id.ID, lock, author bool) (Job, error) {
@@ -164,26 +157,12 @@ func (s *Service) Put(ctx context.Context, uid id.ID, n int, content []byte, sha
 		if err != nil {
 			return err
 		}
-		if n < 0 || n >= job.Chunks {
-			return invalid("Номер части вне диапазона")
-		}
-		if int64(len(content)) != min(int64(ChunkSize), job.Size-int64(n)*ChunkSize) {
-			return invalid("Неверный размер части")
-		}
-		expected, err := digest(sha)
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(content)
-		if !equalHash(sum[:], expected) {
-			return invalid("SHA-256 части не совпадает")
-		}
-		return s.jobs.Put(ctx, uid, n, expected, content)
+		return tempfile.Put(ctx, s.jobs, job.File, n, content, sha)
 	})
 }
 
 func (s *Service) requireChunks(ctx context.Context, job Job) error {
-	ok, err := s.jobs.HasAllChunks(ctx, job)
+	ok, err := s.jobs.HasAllChunks(ctx, job.File)
 	if err == nil && !ok {
 		return invalid("Загружены не все части файла")
 	}
@@ -200,7 +179,7 @@ func (s *Service) Preview(ctx context.Context, uid id.ID) (Preview, error) {
 		if err := s.requireChunks(ctx, job); err != nil {
 			return err
 		}
-		file, err := s.open(ctx, job.Name, &chunkReader{ctx: ctx, jobs: s.jobs, job: job})
+		file, err := s.open(ctx, job.Name, tempfile.Reader(ctx, s.jobs, job.File))
 		if err != nil {
 			return err
 		}
@@ -222,20 +201,30 @@ func (s *Service) Preview(ctx context.Context, uid id.ID) (Preview, error) {
 }
 
 func (s *Service) Start(ctx context.Context, uid id.ID, opts Options) error {
-	return s.transaction(ctx, func(ctx context.Context) error {
-		job, err := s.uploading(ctx, uid, true)
+	// The upload ID is the stable key of the one allowed start. Authorize
+	// every request, including a replay after the chunks have been removed.
+	job, err := s.job(ctx, uid, false, true)
+	if err != nil {
+		return err
+	}
+	if _, err = s.schema(ctx, job.Key); err != nil {
+		return err
+	}
+	_, err = operation.Submit(ctx, s.jobs.Commands(), job.Author, Kind, uid.String(), opts, func(tx context.Context) (id.ID, error) {
+		current, err := s.uploading(tx, uid, true)
 		if err != nil {
-			return err
+			return id.ID{}, err
 		}
-		job.Options = opts
-		if _, err := s.plan(ctx, job); err != nil {
-			return err
+		current.Options = opts
+		if _, err := s.plan(tx, current); err != nil {
+			return id.ID{}, err
 		}
-		if err := s.requireChunks(ctx, job); err != nil {
-			return err
+		if err := s.requireChunks(tx, current); err != nil {
+			return id.ID{}, err
 		}
-		return s.jobs.Start(ctx, job)
+		return uid, s.jobs.Start(tx, current)
 	})
+	return err
 }
 
 func (s *Service) Cancel(ctx context.Context, uid id.ID) error {

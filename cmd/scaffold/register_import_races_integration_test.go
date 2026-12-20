@@ -150,7 +150,7 @@ func TestRegisterImportCancel(t *testing.T) {
 			finished := runImportAsync(f.ctx, f.worker)
 			attempt := receiveImport(t, barrier.at)
 			var lease time.Time
-			require.NoError(t, f.tenants[0].Pool.QueryRow(f.ctx, "SELECT lease_until FROM sys_register_imports WHERE id=$1", uid).Scan(&lease))
+			require.NoError(t, f.tenants[0].Pool.QueryRow(f.ctx, "SELECT lease_until FROM sys_operations WHERE id=$1", uid).Scan(&lease))
 			require.Zero(t, f.offerCount())
 			f.cancel(uid, 204)
 			require.Equal(t, registerimport.CancelRequested, f.job(uid).Status)
@@ -395,7 +395,7 @@ func testRegisterImportUploadSerialization(t *testing.T) {
 			f := newRegisterImportFixture(t)
 			data := offerCSV("SUP;one;1;CUR;1;да\n")
 			upload := f.create("sub_offer", "serialize.csv", int64(len(data)), importHash(data))
-			f.exec("UPDATE sys_register_imports SET last_activity_at=clock_timestamp()-interval '25 hours' WHERE id=$1", upload.ID)
+			f.exec("UPDATE sys_operations SET last_activity_at=clock_timestamp()-interval '25 hours' WHERE id=$1", upload.ID)
 			locked := make(chan struct{})
 			release := make(chan struct{})
 			released := sync.OnceFunc(func() { close(release) })

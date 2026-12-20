@@ -221,7 +221,7 @@ func (s importStageHooks) Apply(ctx context.Context, size int, progress func(int
 
 func (f *registerImportFixture) reopenQueue(uid id.ID) {
 	f.t.Helper()
-	f.exec("UPDATE sys_register_imports SET retry_at=clock_timestamp()-interval '1 second' WHERE id=$1", uid)
+	f.exec("UPDATE sys_operations SET retry_at=clock_timestamp()-interval '1 second' WHERE id=$1", uid)
 }
 
 func testRegisterImportInterrupted(t *testing.T) {
@@ -391,7 +391,7 @@ func testRegisterImportConcurrentStarts(t *testing.T) {
 
 func (f *registerImportFixture) activeImportCount() int64 {
 	f.t.Helper()
-	return f.scalar(`SELECT count(*) FROM sys_register_imports WHERE register_key='sub_offer'
+	return f.scalar(`SELECT count(*) FROM sys_operations WHERE kind='register_import' AND queue_key='sub_offer'
 		AND status IN ('running','cancel_requested') AND lease_until>clock_timestamp()`)
 }
 
@@ -411,8 +411,8 @@ func testRegisterImportLiveLeaseGuard(t *testing.T) {
 			earlier := f.queuedOffer(47)
 			// Model an earlier queue position to exercise the lease
 			// predicate independently of the queue-admission lock.
-			f.exec(`UPDATE sys_register_imports SET queue_position=(SELECT queue_position-1
-				FROM sys_register_imports WHERE id=$1) WHERE id=$2`, active, earlier)
+			f.exec(`UPDATE sys_operations SET queue_position=(SELECT queue_position-1
+				FROM sys_operations WHERE id=$1) WHERE id=$2`, active, earlier)
 			worked, err := workerB.RunOne(f.ctx)
 			require.NoError(t, err)
 			require.False(t, worked)
@@ -436,11 +436,11 @@ func testRegisterImportClaimBeforeCommit(t *testing.T) {
 	f := newRegisterImportFixture(t)
 	first := f.queuedOffer(31)
 	second := f.queuedOffer(47)
-	f.exec(`UPDATE sys_register_imports SET queued_at=(SELECT queued_at-interval '1 hour'
-		FROM sys_register_imports WHERE id=$1) WHERE id=$2`, first, second)
+	f.exec(`UPDATE sys_operations SET queued_at=(SELECT queued_at-interval '1 hour'
+		FROM sys_operations WHERE id=$1) WHERE id=$2`, first, second)
 	f.exec(fmt.Sprintf(`CREATE FUNCTION hold_import_claim() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN PERFORM pg_advisory_xact_lock_shared(%d); RETURN NEW; END $$;
-		CREATE TRIGGER hold_import_claim BEFORE UPDATE ON sys_register_imports FOR EACH ROW
+		CREATE TRIGGER hold_import_claim BEFORE UPDATE ON sys_operations FOR EACH ROW
 		WHEN (OLD.status='queued' AND NEW.status='running') EXECUTE FUNCTION hold_import_claim();`, hold))
 	conn, err := f.tenants[0].Pool.Acquire(f.ctx)
 	require.NoError(t, err)
@@ -474,6 +474,6 @@ func testRegisterImportClaimBeforeCommit(t *testing.T) {
 	require.NoError(t, receiveImport(t, runImportAsync(f.ctx, workerB)))
 	require.Equal(t, registerimport.Completed, f.job(second).Status)
 	require.EqualValues(t, 47, f.offerAt("one").Price)
-	require.EqualValues(t, 1, f.scalar(`SELECT count(*) FROM sys_register_imports a, sys_register_imports b
+	require.EqualValues(t, 1, f.scalar(`SELECT count(*) FROM sys_operations a, sys_operations b
 		WHERE a.id=$1 AND b.id=$2 AND a.finished_at <= b.started_at`, first, second))
 }

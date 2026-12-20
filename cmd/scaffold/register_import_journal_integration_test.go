@@ -77,13 +77,13 @@ func TestRegisterImportCleanup(t *testing.T) {
 	f := newRegisterImportFixture(t)
 	data := offerCSV("SUP;one;1;CUR;2;да\n")
 	expired := f.upload("sub_offer", "expire.csv", data)
-	f.exec("UPDATE sys_register_imports SET last_activity_at=clock_timestamp()-interval '25 hours' WHERE id=$1", expired)
+	f.exec("UPDATE sys_operations SET last_activity_at=clock_timestamp()-interval '25 hours' WHERE id=$1", expired)
 	recent := f.upload("sub_offer", "recent.csv", data)
-	f.exec(`UPDATE sys_register_imports SET created_at=clock_timestamp()-interval '25 hours',
+	f.exec(`UPDATE sys_operations SET created_at=clock_timestamp()-interval '25 hours',
 		last_activity_at=clock_timestamp()-interval '1 hour' WHERE id=$1`, recent)
 	old := f.queuedOffer(1)
 	f.cancel(old, 204)
-	f.exec("UPDATE sys_register_imports SET finished_at=clock_timestamp()-interval '91 days' WHERE id=$1", old)
+	f.exec("UPDATE sys_operations SET finished_at=clock_timestamp()-interval '91 days' WHERE id=$1", old)
 	require.NoError(t, f.jobs.Cleanup(f.ctx))
 	require.Equal(t, registerimport.Expired, f.job(expired).Status)
 	require.Zero(t, f.chunks(expired))

@@ -1,16 +1,18 @@
 package registerimport
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"hash"
 	"io"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 )
 
-func (w *Worker) runData(ctx context.Context, job Job, p *attemptProgress, stopMonitor func()) (Outcome, error) {
+func (w *Worker) runData(ctx context.Context, job Job, p *progress) (Outcome, error) {
 	principal, err := w.Principal(ctx, job.Author)
 	if err != nil || !Allowed(principal, job.Key) {
 		return Outcome{}, apperror.NewForbidden("У автора нет права на загрузку регистра")
@@ -31,12 +33,12 @@ func (w *Worker) runData(ctx context.Context, job Job, p *attemptProgress, stopM
 		if err != nil {
 			return err
 		}
-		checkpoint := func() error { return p.publish(ctx) }
+		checkpoint := func() error { return p.Publish() }
 		positions, err := w.load(txCtx, job, plan, stage, p)
 		if err != nil {
 			return err
 		}
-		p.advance(func(p *Progress) { p.Phase = "resolving" })
+		p.Advance(func(p *Progress) { p.Phase = "resolving" })
 		if err := checkpoint(); err != nil {
 			return err
 		}
@@ -46,7 +48,7 @@ func (w *Worker) runData(ctx context.Context, job Job, p *attemptProgress, stopM
 		if err := w.barrier(txCtx, job, AfterResolve); err != nil {
 			return err
 		}
-		p.advance(func(p *Progress) { p.Phase = "checking" })
+		p.Advance(func(p *Progress) { p.Phase = "checking" })
 		if err := checkpoint(); err != nil {
 			return err
 		}
@@ -74,7 +76,7 @@ func (w *Worker) runData(ctx context.Context, job Job, p *attemptProgress, stopM
 			}
 			return rollbackData{}
 		}
-		p.advance(func(p *Progress) { p.Phase = "applying" })
+		p.Advance(func(p *Progress) { p.Phase = "applying" })
 		if err := checkpoint(); err != nil {
 			return err
 		}
@@ -99,7 +101,7 @@ func (w *Worker) runData(ctx context.Context, job Job, p *attemptProgress, stopM
 		}
 		out = Outcome{Status: Completed}
 		out.Result, err = stage.Apply(txCtx, BatchSize, func(written int64) error {
-			p.advance(func(p *Progress) { p.Applied += written })
+			p.Advance(func(p *Progress) { p.Applied += written })
 			if err := checkpoint(); err != nil {
 				return err
 			}
@@ -111,29 +113,26 @@ func (w *Worker) runData(ctx context.Context, job Job, p *attemptProgress, stopM
 		if err := w.barrier(txCtx, job, BeforeFinish); err != nil {
 			return err
 		}
-		stopMonitor()
-		out.Progress = p.snapshot()
-		ok, err := w.Attempts.Finish(txCtx, job, out)
-		if err != nil {
+		if err := p.Complete(txCtx, out.Result); err != nil {
 			return err
-		}
-		if !ok {
-			return ErrOwnership
 		}
 		return w.barrier(txCtx, job, AfterFinish)
 	})
-	if err != nil && p.snapshot().Phase == "applying" && w.ClassifyApplyError != nil {
+	if errors.Is(err, rollbackData{}) {
+		return out, nil
+	}
+	if err != nil && p.Snapshot().Phase == "applying" && w.ClassifyApplyError != nil {
 		err = w.ClassifyApplyError(err)
 	}
 	return out, err
 }
 
-func collectErrors(ctx context.Context, stage Stage, positions []int, out *Outcome, p *attemptProgress) (bool, error) {
+func collectErrors(ctx context.Context, stage Stage, positions []int, out *Outcome, p *progress) (bool, error) {
 	count, rows, err := stage.Errors(ctx, positions)
 	if err != nil || count == 0 {
 		return false, err
 	}
-	p.advance(func(p *Progress) { p.ErrorCount = count })
+	p.Advance(func(p *Progress) { p.ErrorCount = count })
 	*out = Outcome{Status: Failed, Code: "ROW_ERRORS", Message: "В файле есть ошибки", Errors: rows}
 	return true, rollbackData{}
 }
@@ -141,21 +140,21 @@ func collectErrors(ctx context.Context, stage Stage, positions []int, out *Outco
 type meteredReader struct {
 	source   io.Reader
 	hash     hash.Hash
-	progress *attemptProgress
+	progress *progress
 }
 
 func (r meteredReader) Read(dst []byte) (int, error) {
 	n, err := r.source.Read(dst)
 	_, _ = r.hash.Write(dst[:n])
-	r.progress.bytes.Add(int64(n))
+	r.progress.AddBytes(int64(n))
 	return n, err
 }
 
-func (w *Worker) openVerified(ctx context.Context, job Job, p *attemptProgress) (File, error) {
-	open := func() io.Reader { return &chunkReader{ctx: ctx, jobs: w.Service.jobs, job: job} }
+func (w *Worker) openVerified(ctx context.Context, job Job, p *progress) (File, error) {
+	open := func() io.Reader { return tempfile.Reader(ctx, w.Service.jobs, job.File) }
 	source := meteredReader{source: open(), hash: sha256.New(), progress: p}
 	verify := func() error {
-		if p.bytes.Load() != job.Size || !equalHash(source.hash.Sum(nil), job.Hash) {
+		if p.Snapshot().Bytes != job.Size || !bytes.Equal(source.hash.Sum(nil), job.Hash) {
 			return apperror.NewBusinessRule("FILE_HASH_MISMATCH", "SHA-256 файла не совпадает")
 		}
 		return nil
@@ -176,7 +175,7 @@ func (w *Worker) openVerified(ctx context.Context, job Job, p *attemptProgress) 
 	return file, nil
 }
 
-func (w *Worker) load(ctx context.Context, job Job, plan Plan, stage Stage, p *attemptProgress) ([]int, error) {
+func (w *Worker) load(ctx context.Context, job Job, plan Plan, stage Stage, p *progress) ([]int, error) {
 	file, err := w.openVerified(ctx, job, p)
 	if err != nil {
 		return nil, err
@@ -204,11 +203,11 @@ func (w *Worker) load(ctx context.Context, job Job, plan Plan, stage Stage, p *a
 			return err
 		}
 		count += int64(len(batch))
-		p.advance(func(p *Progress) {
+		p.Advance(func(p *Progress) {
 			p.Rows = count
 			p.ErrorCount += int64(len(rowErrors))
 		})
-		if err := p.publish(p.ctx); err != nil {
+		if err := p.Publish(); err != nil {
 			return err
 		}
 		batch, rowErrors = batch[:0], rowErrors[:0]

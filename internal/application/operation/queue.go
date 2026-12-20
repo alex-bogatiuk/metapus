@@ -1,0 +1,239 @@
+package operation
+
+import (
+	"context"
+	"io"
+	"strings"
+
+	"github.com/alex-bogatiuk/metapus/internal/application/command"
+	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+)
+
+type Mode string
+
+const (
+	Atomic   Mode = "atomic"
+	Batched  Mode = "batched"
+	External Mode = "external"
+)
+
+type Action string
+
+const (
+	Start   Action = "start"
+	Inspect Action = "inspect"
+	Cancel  Action = "cancel"
+)
+
+// Definition binds a stable operation kind to a typed executor. Authorize is
+// checked both on submission and under fresh author permissions on each attempt.
+type Definition[P, R any] struct {
+	Kind      string
+	Mode      Mode
+	Authorize func(context.Context, Action, string) error
+	Execute   func(context.Context, Run[P]) (R, error)
+	// Terminal runs in the transaction recording the final state. DB writes only.
+	Terminal func(context.Context, State[R]) error
+}
+
+// Request.Key serializes related jobs within a kind. FileID may be zero.
+type Request[P any] struct {
+	Key     string
+	Options P
+	FileID  id.ID
+}
+
+type State[R any] struct {
+	ID           id.ID
+	Author       id.ID
+	Key          string
+	Status       Status
+	Progress     Progress
+	Checkpoint   int64
+	Result       R
+	ErrorCode    string
+	ErrorMessage string
+}
+
+func (j Job[P, R]) State() State[R] {
+	return State[R]{ID: j.ID, Author: j.Author, Key: j.Key, Status: j.Status, Progress: j.Progress,
+		Checkpoint: j.Checkpoint, Result: j.Result, ErrorCode: j.ErrorCode, ErrorMessage: j.ErrorMessage}
+}
+
+// Run is valid only during Execute. In batched mode CommitBatch writes a
+// resume position atomically with work. External calls must deduplicate by ID.
+type Run[P any] struct {
+	ID          id.ID
+	Key         string
+	Options     P
+	Checkpoint  int64
+	File        io.Reader
+	Advance     func(func(*Progress))
+	CommitBatch func(context.Context, int64, func(context.Context) error) error
+}
+
+type Repository[P, R any] interface {
+	Attempts[P, R]
+	tempfile.Repository
+	Commands() *command.Executor
+	Create(context.Context, Job[P, R]) error
+	Start(context.Context, Job[P, R]) error
+	Get(context.Context, id.ID, bool) (Job[P, R], error)
+	Cancel(context.Context, Job[P, R]) error
+	Errors(context.Context, id.ID, int, int) ([]RowError, error)
+}
+
+type Queue[P, R any] struct {
+	definition Definition[P, R]
+	repo       Repository[P, R]
+	principal  func(context.Context, id.ID) (context.Context, error)
+}
+
+func NewQueue[P, R any](def Definition[P, R], repo Repository[P, R], principal func(context.Context, id.ID) (context.Context, error)) *Queue[P, R] {
+	if strings.TrimSpace(def.Kind) == "" || len(def.Kind) > 160 || def.Authorize == nil || def.Execute == nil || principal == nil ||
+		(def.Mode != Atomic && def.Mode != Batched && def.Mode != External) {
+		panic("invalid operation definition")
+	}
+	return &Queue[P, R]{definition: def, repo: repo, principal: principal}
+}
+
+// Enqueue transfers ownership of an optional temporary file to the operation.
+// Only atomic jobs consume a file directly: verify its hash before committing.
+func (q *Queue[P, R]) Enqueue(ctx context.Context, key string, request Request[P]) (id.ID, error) {
+	author, err := tempfile.Owner(ctx)
+	if err != nil {
+		return id.ID{}, err
+	}
+	if strings.TrimSpace(request.Key) == "" {
+		return id.ID{}, apperror.NewValidation("Нужен ключ очереди")
+	}
+	if err := q.definition.Authorize(ctx, Start, request.Key); err != nil {
+		return id.ID{}, err
+	}
+	return Submit(ctx, q.repo.Commands(), author, "sdk."+q.definition.Kind, key, request, func(tx context.Context) (id.ID, error) {
+		job := Job[P, R]{ID: id.New(), Author: author, Key: request.Key, Options: request.Options}
+		if !id.IsNil(request.FileID) {
+			if q.definition.Mode != Atomic {
+				return id.ID{}, apperror.NewValidation("Для чтения файла нужна атомарная операция")
+			}
+			file, err := q.repo.LockOwned(tx, request.FileID, author)
+			if err != nil {
+				return id.ID{}, err
+			}
+			ok, err := q.repo.HasAllChunks(tx, file)
+			if err != nil {
+				return id.ID{}, err
+			}
+			if !ok {
+				return id.ID{}, apperror.NewValidation("Загружены не все части файла")
+			}
+			job.File = file
+		}
+		if err := q.repo.Create(tx, job); err != nil {
+			return id.ID{}, err
+		}
+		return job.ID, q.repo.Start(tx, job)
+	})
+}
+
+func (q *Queue[P, R]) owned(ctx context.Context, uid id.ID, action Action) (Job[P, R], error) {
+	author, err := tempfile.Owner(ctx)
+	if err != nil {
+		return Job[P, R]{}, err
+	}
+	job, err := q.repo.Get(ctx, uid, action == Cancel)
+	if err != nil {
+		return Job[P, R]{}, err
+	}
+	if author != job.Author {
+		return Job[P, R]{}, apperror.NewNotFound("operation", uid)
+	}
+	return job, q.definition.Authorize(ctx, action, job.Key)
+}
+
+func (q *Queue[P, R]) Get(ctx context.Context, uid id.ID) (State[R], error) {
+	job, err := q.owned(ctx, uid, Inspect)
+	if err != nil {
+		return State[R]{}, err
+	}
+	return job.State(), nil
+}
+
+// Errors pages through the safe error sample for a failed operation.
+func (q *Queue[P, R]) Errors(ctx context.Context, uid id.ID, after, limit int) ([]RowError, error) {
+	if after < 0 || limit < 1 || limit > 1000 {
+		return nil, apperror.NewValidation("Неверные границы страницы ошибок")
+	}
+	if _, err := q.owned(ctx, uid, Inspect); err != nil {
+		return nil, err
+	}
+	return q.repo.Errors(ctx, uid, after, limit)
+}
+
+func (q *Queue[P, R]) Cancel(ctx context.Context, uid id.ID) error {
+	return tenant.ContextTxManager{}.RunInTransaction(ctx, func(tx context.Context) error {
+		job, err := q.owned(tx, uid, Cancel)
+		if err != nil {
+			return err
+		}
+		if job.Status != Queued && job.Status != Running {
+			return apperror.NewConflict("Операцию уже нельзя отменить")
+		}
+		return q.repo.Cancel(tx, job)
+	})
+}
+
+func (q *Queue[P, R]) worker() *Worker[P, R] {
+	return &Worker[P, R]{Attempts: q.repo, Transaction: tenant.ContextTxManager{}.RunInTransaction,
+		Execute: q.execute, InitialPhase: "running", FailureMessage: "Не удалось выполнить операцию"}
+}
+
+func (q *Queue[P, R]) Run(ctx context.Context, ready func(bool)) error {
+	return q.worker().Run(ctx, ready)
+}
+
+func (q *Queue[P, R]) RunOne(ctx context.Context) (bool, error) { return q.worker().RunOne(ctx) }
+
+func (q *Queue[P, R]) execute(ctx context.Context, job Job[P, R], p *Attempt[P, R]) (Outcome[R], error) {
+	principal, err := q.principal(ctx, job.Author)
+	if err != nil {
+		return Outcome[R]{}, err
+	}
+	if err := q.definition.Authorize(principal, Start, job.Key); err != nil {
+		return Outcome[R]{}, err
+	}
+	run := Run[P]{ID: job.ID, Key: job.Key, Options: job.Options, Checkpoint: job.Checkpoint, Advance: p.Advance}
+	if q.definition.Mode == Batched {
+		run.CommitBatch = p.CommitBatch
+	}
+	var result R
+	execute := func(ctx context.Context) error {
+		var err error
+		result, err = q.definition.Execute(ctx, run)
+		return err
+	}
+	if q.definition.Mode != Atomic {
+		if err := execute(principal); err != nil {
+			return Outcome[R]{}, err
+		}
+	}
+	err = tenant.ContextTxManager{}.RunInTransaction(principal, func(tx context.Context) error {
+		if q.definition.Mode == Atomic && !id.IsNil(job.FileID) {
+			if err := tempfile.ReadVerified(tx, q.repo, job.File, func(reader io.Reader) error {
+				run.File = reader
+				return execute(tx)
+			}); err != nil {
+				return err
+			}
+		} else if q.definition.Mode == Atomic {
+			if err := execute(tx); err != nil {
+				return err
+			}
+		}
+		return p.Complete(tx, result)
+	})
+	return Outcome[R]{}, err
+}

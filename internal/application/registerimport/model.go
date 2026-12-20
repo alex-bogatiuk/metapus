@@ -3,35 +3,38 @@ package registerimport
 
 import (
 	"context"
-	"errors"
 	"io"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/command"
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 )
 
 const (
-	ChunkSize       = 4 << 20
-	MaxFileSize     = 1 << 30
+	Kind            = "register_import"
+	ChunkSize       = tempfile.ChunkSize
+	MaxFileSize     = tempfile.MaxSize
 	MaxWorkbookSize = 100 << 20
 	BatchSize       = 10_000
-	LeaseDuration   = 60 * time.Second
-	MaxErrors       = 1000
+	LeaseDuration   = operation.LeaseDuration
+	MaxErrors       = operation.MaxErrors
 )
 
-type Status string
+type Status = operation.Status
 
 const (
-	Uploading       Status = "uploading"
-	Queued          Status = "queued"
-	Running         Status = "running"
-	CancelRequested Status = "cancel_requested"
-	Checked         Status = "checked"
-	Completed       Status = "completed"
-	Failed          Status = "failed"
-	Cancelled       Status = "cancelled"
-	Expired         Status = "expired"
+	Uploading       = operation.Uploading
+	Queued          = operation.Queued
+	Running         = operation.Running
+	CancelRequested = operation.CancelRequested
+	Checked         = operation.Checked
+	Completed       = operation.Completed
+	Failed          = operation.Failed
+	Cancelled       = operation.Cancelled
+	Expired         = operation.Expired
 )
 
 const (
@@ -40,9 +43,9 @@ const (
 )
 
 var (
-	ErrOwnership   = errors.New("register import attempt is no longer running")
-	ErrWriterBusy  = errors.New("information register writer is busy")
-	ErrInterrupted = errors.New("register import transaction was interrupted")
+	ErrOwnership   = operation.ErrOwnership
+	ErrWriterBusy  = operation.ErrBusy
+	ErrInterrupted = operation.ErrInterrupted
 )
 
 func Permission(key string) string { return "register:" + key + ":import" }
@@ -55,13 +58,7 @@ type Options struct {
 	DryRun  bool              `json:"dryRun,omitzero"`
 }
 
-type Progress struct {
-	Phase      string `json:"phase"`
-	Bytes      int64  `json:"bytesRead"`
-	Rows       int64  `json:"rows"`
-	Applied    int64  `json:"applied"`
-	ErrorCount int64  `json:"errorCount"`
-}
+type Progress = operation.Progress
 
 type Result struct {
 	Written     int64 `json:"written"`
@@ -70,37 +67,8 @@ type Result struct {
 	WouldDelete int64 `json:"wouldDelete"`
 }
 
-type Job struct {
-	ID             id.ID
-	Key            string
-	Author         id.ID
-	Name           string
-	Size           int64
-	Hash           []byte
-	Chunks         int
-	Status         Status
-	Options        Options
-	Progress       Progress
-	Result         Result
-	Run            int
-	Failures       int
-	Token          id.ID
-	CreatedAt      time.Time
-	LastActivityAt time.Time
-	QueuedAt       *time.Time
-	StartedAt      *time.Time
-	FinishedAt     *time.Time
-	ErrorCode      string
-	ErrorMessage   string
-}
-
-type RowError struct {
-	Seq     int    `json:"seq"`
-	Line    int    `json:"line"`
-	Column  string `json:"column"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
+type Job = operation.Job[Options, Result]
+type RowError = operation.RowError
 
 type Field struct {
 	Column    string                `json:"column"`
@@ -145,40 +113,21 @@ type OpenUpload func(ctx context.Context, name string, source io.Reader, reopen 
 
 type CatalogLookup func(key string) (table string, ok bool)
 
-type Transaction func(context.Context, func(context.Context) error) error
+type Transaction = operation.Transaction
 
 type Jobs interface {
+	Commands() *command.Executor
 	Create(context.Context, Job) error
 	Get(ctx context.Context, uid id.ID, lock bool) (Job, error)
 	List(ctx context.Context, key string, offset, limit uint64) ([]Job, error)
 	Errors(ctx context.Context, uid id.ID, after, limit int) ([]RowError, error)
-	Put(ctx context.Context, uid id.ID, n int, hash, data []byte) error
-	HasAllChunks(context.Context, Job) (bool, error)
-	Chunk(ctx context.Context, uid id.ID, n int) ([]byte, error)
+	tempfile.Store
 	Start(context.Context, Job) error
 	Cancel(context.Context, Job) error
 }
 
-type Attempts interface {
-	Claim(context.Context) (Job, bool, error)
-	Renew(context.Context, Job) (Status, error)
-	Publish(context.Context, Job, Progress) (bool, error)
-	Finish(context.Context, Job, Outcome) (bool, error)
-	Cleanup(context.Context) error
-	Ready(context.Context) error
-}
-
-type Outcome struct {
-	Status      Status
-	Progress    Progress
-	Result      Result
-	Errors      []RowError
-	Code        string
-	Message     string
-	Interrupted bool
-	Backoff     bool
-	Shutdown    bool
-}
+type Attempts = operation.Attempts[Options, Result]
+type Outcome = operation.Outcome[Result]
 
 type Plan struct {
 	Schema  *information.Schema
