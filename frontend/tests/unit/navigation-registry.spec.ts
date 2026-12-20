@@ -52,10 +52,12 @@ test("system administration links and commands require their permissions, help d
   expect(linkPermission("/admin")).toBe(SYSTEM_ADMIN)
   expect(linkPermission("/admin/event-log")).toBe(EVENT_LOG_READ)
   expect(linkPermission("/admin/worker-jobs")).toBe(WORKER_JOB_READ)
+  expect(linkPermission("/admin/maintenance")).toBe(SYSTEM_ADMIN)
   const commandPermission = (id: string) => commands.find(c => c.id === id)?.permission
   expect(commandPermission("sys:settings")).toBe(SYSTEM_ADMIN)
   expect(commandPermission("sys:admin")).toBe(SYSTEM_ADMIN)
   expect(commandPermission("sys:automation-rules")).toBe(SYSTEM_ADMIN)
   expect(commandPermission("sys:event-log")).toBe(EVENT_LOG_READ)
   expect(commandPermission("sys:worker-jobs")).toBe(WORKER_JOB_READ)
+  expect(commandPermission("sys:maintenance")).toBe(SYSTEM_ADMIN)
 })

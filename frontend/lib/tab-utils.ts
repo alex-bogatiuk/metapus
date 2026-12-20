@@ -15,6 +15,7 @@ const sectionLabels: Record<string, string> = {
   "marked-objects": "Удаление помеченных",
   "batch-modify": "Групповое изменение",
   "event-log": "Журнал событий",
+  maintenance: "Диагностика и обслуживание",
   "automation-rules": "Правила автоматизации",
   crm: "CRM",
   help: "Помощь",

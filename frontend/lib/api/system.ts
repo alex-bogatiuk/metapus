@@ -102,6 +102,23 @@ export const systemApi = {
         markAllAsRead: () =>
             apiFetch<void>(`/system/notifications/mark-all-read`, { method: "PUT" }),
     },
+
+    diagnostics: {
+        registerIntegrity: (register?: string) =>
+            apiFetch<import("@/types/generated/http-contracts").RegisterIntegrityCheckResponse>(
+                `/system/diagnostics/registers/integrity${register ? `?register=${encodeURIComponent(register)}` : ""}`
+            ).then(value => wireSchemas.RegisterIntegrityCheckResponseSchema.parse(value)),
+        rebuildRegisterBalances: (registerKey: string) =>
+            apiFetch<import("@/types/generated/http-contracts").RebuildRegisterBalancesResponse>(
+                `/system/diagnostics/registers/${encodeURIComponent(registerKey)}/rebuild`,
+                { method: "POST" }
+            ).then(value => wireSchemas.RebuildRegisterBalancesResponseSchema.parse(value)),
+        analyzeRegisters: () =>
+            apiFetch<import("@/types/generated/http-contracts").AnalyzeRegistersResponse>(
+                "/system/diagnostics/registers/analyze",
+                { method: "POST" }
+            ).then(value => wireSchemas.AnalyzeRegistersResponseSchema.parse(value)),
+    },
 }
 
 export const adminApi = {

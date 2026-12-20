@@ -3,6 +3,7 @@
 package register_repo_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,23 @@ func TestTypedRefDimension(t *testing.T) {
 	require.NoError(t, store.SelectBalancesOf(ctx, schema, [][]any{{refs[0]}}, &got))
 	require.Len(t, got, 1)
 	assertRows(got, 0)
+	t.Run("rebuild keeps references of two types with one ID apart", func(t *testing.T) {
+		_, err := tenant.Pool.Exec(ctx, "UPDATE reg_pairs_balances SET units = 9 WHERE target_type = 'A' AND target_id = $1", first)
+		require.NoError(t, err)
+		_, err = tenant.Pool.Exec(ctx, "DELETE FROM reg_pairs_balances WHERE target_type = 'B' AND target_id = $1", first)
+		require.NoError(t, err)
+		report, err := store.CheckBalances(ctx, schema)
+		require.NoError(t, err)
+		require.Equal(t, 2, report.Mismatches)
+		require.NoError(t, tenant.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
+			result, err := store.RebuildBalances(ctx, schema)
+			require.Equal(t, accumulation.RebuildBalancesResult{WrittenRows: 2}, result)
+			return err
+		}))
+		got, err := reg.Balances(ctx, nil)
+		require.NoError(t, err)
+		assertRows(got, 0, 1, 2, 3)
+	})
 	t.Run("TestZeroBalancesAreRemoved", func(t *testing.T) {
 		count := func(want int) {
 			var n int

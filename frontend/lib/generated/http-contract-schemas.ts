@@ -7,9 +7,28 @@ import type * as Wire from "@/types/generated/http-contracts"
 
 import { quantityInputSchema } from "@/lib/quantity"
 
+export const AccumulationBalanceDriftSchema: z.ZodType<Wire.AccumulationBalanceDrift> = z.lazy(() => z.object({
+  "dimensions": z.record(z.string(), z.string()),
+  "stored": z.record(z.string(), z.string()),
+  "computed": z.record(z.string(), z.string()),
+}))
+
+export const AccumulationIntegrityReportSchema: z.ZodType<Wire.AccumulationIntegrityReport> = z.lazy(() => z.object({
+  "registerKey": z.string(),
+  "registerLabel": z.string(),
+  "balancesTable": z.string(),
+  "checkedAt": z.string(),
+  "mismatches": z.number().int(),
+  "samples": z.array(AccumulationBalanceDriftSchema),
+}))
+
 export const AdminUserListResponseSchema: z.ZodType<Wire.AdminUserListResponse> = z.lazy(() => z.object({
   "items": z.array(UserResponseSchema.nullable()),
   "total": z.number().int(),
+}))
+
+export const AnalyzeRegistersResponseSchema: z.ZodType<Wire.AnalyzeRegistersResponse> = z.lazy(() => z.object({
+  "tables": z.array(z.string()),
 }))
 
 export const AssignProfileRequestSchema: z.ZodType<Wire.AssignProfileRequest> = z.lazy(() => z.strictObject({
@@ -1733,6 +1752,11 @@ export const RateSourceResponseSchema: z.ZodType<Wire.RateSourceResponse> = z.la
   "integrationPool": PostgresRefDisplaySchema.optional(),
 }))
 
+export const RebuildRegisterBalancesResponseSchema: z.ZodType<Wire.RebuildRegisterBalancesResponse> = z.lazy(() => z.object({
+  "writtenRows": z.number().int(),
+  "deletedRows": z.number().int(),
+}))
+
 export const RegisterImportErrorsResponseSchema: z.ZodType<Wire.RegisterImportErrorsResponse> = z.lazy(() => z.array(RegisterimportRowErrorSchema))
 
 export const RegisterImportFieldsResponseSchema: z.ZodType<Wire.RegisterImportFieldsResponse> = z.lazy(() => z.object({
@@ -1784,6 +1808,10 @@ export const RegisterImportUploadResponseSchema: z.ZodType<Wire.RegisterImportUp
   "id": z.string(),
   "chunkSize": z.number().int(),
   "chunks": z.number().int(),
+}))
+
+export const RegisterIntegrityCheckResponseSchema: z.ZodType<Wire.RegisterIntegrityCheckResponse> = z.lazy(() => z.object({
+  "registers": z.array(AccumulationIntegrityReportSchema),
 }))
 
 export const RegisterRequestSchema: z.ZodType<Wire.RegisterRequest> = z.lazy(() => z.strictObject({

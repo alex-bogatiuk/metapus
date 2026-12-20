@@ -14,6 +14,7 @@ import {
   Trash2,
   Info,
   Cloud,
+  Gauge,
   Plug,
   Pencil,
 } from "lucide-react"
@@ -103,6 +104,12 @@ const tools: ToolItem[] = [
     description: "Массовое изменение реквизитов объектов",
     icon: Pencil,
     href: "/admin/batch-modify",
+  },
+  {
+    title: "Диагностика и обслуживание",
+    description: "Сверка и пересчёт остатков регистров, статистика таблиц",
+    icon: Gauge,
+    href: "/admin/maintenance",
   },
 ]
 

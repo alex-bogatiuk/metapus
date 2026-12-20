@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/domain/userpref"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
@@ -32,6 +33,9 @@ func systemContracts() []Contract {
 		Response[dto.TenantListResponse]("TenantListResponse"),
 		Response[[]dto.ListViewResponse]("ListViewListResponse"),
 		Response[[]dto.VariantResponse]("VariantListResponse"),
+		Response[accumulation.IntegrityCheckResult]("RegisterIntegrityCheckResponse"),
+		Response[accumulation.RebuildBalancesResult]("RebuildRegisterBalancesResponse"),
+		Response[accumulation.AnalyzeResult]("AnalyzeRegistersResponse"),
 	}
 }
 
@@ -55,6 +59,9 @@ func systemRoutes() []RouteContract {
 	add("GET", "/system/event-log/:id", "", "EventLogResponse")
 	add("GET", "/system/worker-jobs", "", "WorkerJobListResponse")
 	add("GET", "/system/worker-jobs/stats", "", "WorkerJobStatsResponse")
+	add("GET", "/system/diagnostics/registers/integrity", "", "RegisterIntegrityCheckResponse")
+	add("POST", "/system/diagnostics/registers/:key/rebuild", "", "RebuildRegisterBalancesResponse")
+	add("POST", "/system/diagnostics/registers/analyze", "", "AnalyzeRegistersResponse")
 	add("GET", "/system/notifications", "", "NotificationListResponse")
 	add("PUT", "/system/notifications/mark-all-read", "", "")
 	add("PUT", "/system/notifications/:id/read", "", "")

@@ -3,9 +3,28 @@
 import type { JsonValue } from "@/lib/json-value"
 import type { MinorUnits } from "@/lib/money"
 
+export type AccumulationBalanceDrift = {
+  "dimensions": Record<string, string>
+  "stored": Record<string, string>
+  "computed": Record<string, string>
+}
+
+export type AccumulationIntegrityReport = {
+  "registerKey": string
+  "registerLabel": string
+  "balancesTable": string
+  "checkedAt": string
+  "mismatches": number
+  "samples": Array<AccumulationBalanceDrift>
+}
+
 export type AdminUserListResponse = {
   "items": Array<UserResponse | null>
   "total": number
+}
+
+export type AnalyzeRegistersResponse = {
+  "tables": Array<string>
 }
 
 export type AssignProfileRequest = {
@@ -1729,6 +1748,11 @@ export type RateSourceResponse = {
   "integrationPool"?: PostgresRefDisplay
 }
 
+export type RebuildRegisterBalancesResponse = {
+  "writtenRows": number
+  "deletedRows": number
+}
+
 export type RegisterImportErrorsResponse = Array<RegisterimportRowError>
 
 export type RegisterImportFieldsResponse = {
@@ -1780,6 +1804,10 @@ export type RegisterImportUploadResponse = {
   "id": string
   "chunkSize": number
   "chunks": number
+}
+
+export type RegisterIntegrityCheckResponse = {
+  "registers": Array<AccumulationIntegrityReport>
 }
 
 export type RegisterRequest = {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/registermaintenance"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/listview"
@@ -20,6 +21,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/security_repo"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -200,6 +202,13 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
 	workerJobRepo := postgres.NewWorkerJobReadRepo()
 	workerJobHandler := handlers.NewWorkerJobHandler(workerJobRepo)
 	workerJobHandler.RegisterRoutes(rg.Group("/system", middleware.RequirePermissionOrSystemAdmin(auth.PermissionWorkerJobRead)))
+
+	// Maintenance of the registers (/system/diagnostics/registers/*).
+	diagGroup := sysGroup.Group("/diagnostics")
+	maintHandler := handlers.NewRegisterMaintenanceHandler(registermaintenance.New(register_repo.NewAccumulationStore(), tenant.ContextTxManager{}, cfg.EventLogRepo, factories.AccumulationRegisters()))
+	diagGroup.GET("/registers/integrity", maintHandler.CheckIntegrity)
+	diagGroup.POST("/registers/:key/rebuild", middleware.RequireSystemAdmin(), requireStepUp("system.diagnostics.rebuild_balances"), maintHandler.Rebuild)
+	diagGroup.POST("/registers/analyze", maintHandler.Analyze)
 }
 
 // registerUserPrefsRoutes registers user preferences endpoints.
