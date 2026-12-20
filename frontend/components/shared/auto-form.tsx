@@ -243,7 +243,7 @@ interface ParentPicker {
 
 const FOLDERS_ONLY: AdvancedFilterItem[] = [{ field: "is_folder", operator: "eq", value: true }]
 
-function fieldToInput(
+export function fieldToInput(
     field: FieldDef,
     value: JsonValue | undefined,
     onChange: (name: string, val: JsonValue) => void,

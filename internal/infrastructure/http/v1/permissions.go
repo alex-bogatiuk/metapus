@@ -24,8 +24,8 @@ var permissionActionLabels = map[string]string{
 	"unpost": "отмена проведения",
 }
 
-// Permissions lists every permission the registered entities and reports
-// require: the standard actions of each catalog (read, create, update,
+// Permissions lists the rights required by entities, reports and processing
+// commands: the standard actions of each catalog (read, create, update,
 // delete), of each document as far as its capabilities expose them (read,
 // create, update, delete, post, unpost), the permissions of declared document
 // actions and of status transitions, and the read permission of each dataset.
@@ -66,6 +66,13 @@ func (r *FactoryRegistry) Permissions() []auth.Permission {
 		}
 		set.addActions(factory, label)
 		set.addStatusTransitions(factory.EntityDefinition(), label)
+	}
+	for _, cmd := range r.processings.Actions() {
+		item := cmd.Processing()
+		set.add(item.Permission, item.Label, "запуск")
+		if cmd.Info.Permission != "" {
+			set.add(cmd.Info.Permission, item.Label, cmd.Info.Label)
+		}
 	}
 	for _, ds := range r.datasets {
 		if ds.Permission != "" {
@@ -145,7 +152,7 @@ func (s permissionSet) add(code, label, actionLabel string) {
 		return
 	}
 	resource, action := PermissionResourceAction(code)
-	if standard, ok := permissionActionLabels[action]; ok {
+	if standard, ok := permissionActionLabels[action]; ok && !strings.HasPrefix(code, "processing:") {
 		actionLabel = standard
 	}
 	if actionLabel == "" {
@@ -177,6 +184,8 @@ func PermissionResourceAction(code string) (resource, action string) {
 	resource = parts[len(parts)-2]
 	if len(parts) >= 3 && parts[0] == "report" {
 		resource = "report_" + resource
+	} else if len(parts) == 3 && parts[0] == "processing" {
+		resource = "processing_" + resource
 	}
 	return strings.ReplaceAll(resource, "-", "_"), action
 }

@@ -1,0 +1,34 @@
+package contracts
+
+import (
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/application/processing"
+	"github.com/alex-bogatiuk/metapus/internal/core/json"
+)
+
+func processingContracts() []Contract {
+	return []Contract{
+		Request[json.RawMessage]("ProcessingParametersRequest"),
+		Response[[]processing.Summary]("ProcessingListResponse"),
+		Response[processing.Metadata]("ProcessingMetadataResponse"),
+		Response[[]processing.Metadata]("ProcessingTreeResponse"),
+		Response[processing.Result]("ProcessingResultResponse"),
+		Response[processing.Response]("ProcessingRunResponse"),
+		Response[[]operation.RowError]("ProcessingErrorsResponse"),
+		Response[processing.Job]("ProcessingJobResponse"),
+	}
+}
+
+func processingRoutes() []RouteContract {
+	const cmd = "/processings/:key/commands/:command"
+	return []RouteContract{
+		{Scope: "api", Method: "GET", Path: "/meta/processings", Response: "ProcessingTreeResponse"},
+		{Scope: "api", Method: "GET", Path: "/processings", Response: "ProcessingListResponse"},
+		{Scope: "api", Method: "GET", Path: "/processings/:key", Response: "ProcessingMetadataResponse"},
+		{Scope: "api", Method: "POST", Path: cmd + "/preview", Request: "ProcessingParametersRequest", Response: "ProcessingResultResponse"},
+		{Scope: "api", Method: "POST", Path: cmd + "/run", Request: "ProcessingParametersRequest", Response: "ProcessingRunResponse"},
+		{Scope: "api", Method: "GET", Path: cmd + "/jobs/:id", Response: "ProcessingJobResponse"},
+		{Scope: "api", Method: "GET", Path: cmd + "/jobs/:id/errors", Response: "ProcessingErrorsResponse"},
+		{Scope: "api", Method: "POST", Path: cmd + "/jobs/:id/cancel"},
+	}
+}

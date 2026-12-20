@@ -1,0 +1,89 @@
+import { expect, test, type Page } from "@playwright/test"
+import type { ProcessingMetadataResponse, ProcessingSummary } from "@/types/generated/http-contracts"
+import { commonAPIResponse, installSession, json } from "./helpers"
+
+const item: ProcessingSummary = {
+    key: "probe", label: "Проверка артикулов", subsystem: "Склад", url: "/processings/probe",
+    permission: "processing:probe:run", description: "Найти совпадения",
+}
+const meta: ProcessingMetadataResponse = {
+    ...item, type: "processing",
+    fields: [{ name: "name", label: "Название", type: "string", required: true }],
+    tableParts: [{ name: "items", label: "Строки", columns: [{ name: "article", type: "string", label: "Артикул" }] }],
+    commands: [
+        { key: "check", label: "Проверить", mode: "sync", permission: "", preview: true, sensitive: false },
+        { key: "apply", label: "Применить", mode: "batched", permission: "", preview: false, sensitive: false },
+    ],
+}
+const id = "20000000-0000-4000-8000-000000000001"
+async function setup(page: Page) {
+    await installSession(page)
+    let cancelled = false
+    await page.route("**/api/v1/**", route => {
+        const { pathname } = new URL(route.request().url())
+        const path = pathname.slice("/api/v1".length)
+        if (path === "/auth/me/permissions") return json(route, { items: [item.permission] })
+        if (path === "/processings") return json(route, [item])
+        if (path === item.url) return json(route, meta)
+        if (path.endsWith("/check/preview")) return json(route, { message: "Совпадений нет" })
+        if (path.endsWith("/check/run")) return json(route, { result: { message: "Проверка завершена" } })
+        if (path.endsWith("/apply/run")) return json(route, { jobId: id }, 202)
+        if (path.endsWith("/cancel")) {
+            cancelled = true
+            return route.fulfill({ status: 204 })
+        }
+        if (path.endsWith("/jobs/" + id)) return json(route, {
+            id, status: cancelled ? "cancelled" : "running", checkpoint: 3, errorCode: "", errorMessage: "",
+            progress: { phase: "", rows: 4, applied: 3, bytesRead: 0, errorCount: 1 }, result: { message: "" },
+        })
+        if (path.endsWith("/errors")) return json(route, [{ seq: 1, line: 4, column: "Артикул", code: "missing", message: "Нет артикула" }])
+        return json(route, commonAPIResponse(pathname) ?? { items: [], hasMore: false, hasPrev: false, totalCount: 0 })
+    })
+}
+
+test("Список, параметры, временная строка, предпросмотр и запуск", async ({ page }) => {
+    await setup(page)
+    await page.goto("/processings")
+    const search = page.getByRole("searchbox", { name: "Поиск обработок" })
+    await search.fill("чужая")
+    await expect(page.getByText("Ничего не найдено")).toBeVisible()
+    await search.fill("склад")
+    await page.getByRole("link", { name: /Проверка артикулов/ }).click()
+    await page.getByLabel("Название", { exact: false }).first().fill("Тест")
+    await page.getByRole("button", { name: /Добавить строку/ }).first().click()
+    await page.locator("main input#article").first().fill("A-1")
+    await page.getByRole("button", { name: /Предпросмотр/ }).click()
+    await expect(page.getByText("Совпадений нет")).toBeVisible()
+    const run = page.waitForRequest("**/check/run")
+    await page.getByRole("button", { name: "Проверить", exact: true }).click()
+    const request = await run
+    expect(request.headers()["idempotency-key"]).toBeTruthy()
+    expect(request.postDataJSON()).toEqual({ name: "Тест", items: [{ article: "A-1" }] })
+    await expect(page.getByText("Проверка завершена")).toBeVisible()
+})
+
+test("Статус после перезагрузки, ошибки и отмена фонового задания", async ({ page }) => {
+    await setup(page)
+    await page.goto(item.url)
+    await page.getByRole("button", { name: "Применить" }).click()
+    await expect(page.getByText(/Применить — В работе/)).toBeVisible()
+    await page.reload()
+    await expect(page.getByText(/Нет артикула/)).toBeVisible()
+    await page.getByRole("button", { name: "Отменить задание" }).click()
+    await expect(page.getByText(/Применить — Отменено/)).toBeVisible()
+})
+
+test("Доступная обработка открывается из меню и палитры", async ({ page }) => {
+    await setup(page)
+    await page.goto("/processings")
+    const menu = page.getByRole("button", { name: "Обработки", exact: true })
+    await menu.click()
+    const section = page.getByRole("dialog", { name: "Обработки" })
+    await expect(section.getByRole("link", { name: /Проверка артикулов/ })).toHaveAttribute("href", item.url)
+    await expect(section.getByText("Удаление помеченных объектов")).toHaveCount(0)
+    await menu.click()
+    await page.getByRole("button", { name: "Поиск и команды" }).click()
+    await page.getByPlaceholder("Раздел, команда, ссылка или выражение…").fill("Проверка артикулов")
+    await page.getByRole("option", { name: item.label }).click()
+    await expect(page.getByRole("heading", { name: item.label })).toBeVisible()
+})

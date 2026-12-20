@@ -4,6 +4,7 @@
 
 ## 11.2.0 — 2026-12-20
 
+- Срез 035. [Обработки](../METADATA.md#обработки) регистрируются через `Registry.RegisterProcessing` и `registry.Processing[P]`. Пакет `processing` даёт `Command[P]`, `Result` и `Output`. Для фоновых команд используется `operation.Run[P]` из среза 034.
 - Срез 034. `operation.Definition[P, R]` и `postgres.NewOperationQueue` дают фоновые операции с типизированными параметрами и результатом, повторным запуском по ключу, проверкой прав автора и контрольными точками. `tempfile.Service` и `postgres.NewTemporaryFiles` принимают файлы частями до запуска задания. Миграция 00011 заменена, нужна свежая база тенанта. [Условия выполнения](../systems/transactions.md#фоновые-операции).
 - `middleware.BindTenant` возвращает `tenant.ErrTenantNotFound` для чужой конфигурации или надстройки и новую ошибку `tenant.ErrSchemaMismatch` для своего тенанта с несовместимой версией схемы. Крипто использует её в checkout и требует SDK 11.2.0.
 - `entity.StatusValue.Closed` отмечает статус, в котором работа с документом закончена, `entity.StatusModel.Closed(value)` это проверяет. История статусов считает [время в каждом статусе](../systems/document-statuses.md#что-делает-платформа) и останавливает счёт у закрытого документа. У заказа покупателя закрыты «Выполнен» и «Отменён».

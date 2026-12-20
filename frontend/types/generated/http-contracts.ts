@@ -1610,6 +1610,14 @@ export type NotificationResponse = {
   "updatedAt": string
 }
 
+export type OperationProgress = {
+  "phase": string
+  "bytesRead": number
+  "rows": number
+  "applied": number
+  "errorCount": number
+}
+
 export type OperationRowError = {
   "seq": number
   "line": number
@@ -1755,6 +1763,65 @@ export type ProcessSnapshotResponse = {
   "instance": string
   "requests": Array<DiagnosticsInFlightRequest>
 }
+
+export type ProcessingCommandInfo = {
+  "key": string
+  "label": string
+  "permission": string
+  "sensitive": boolean
+  "preview": boolean
+  "mode": string
+}
+
+export type ProcessingErrorsResponse = Array<OperationRowError>
+
+export type ProcessingJobResponse = {
+  "id": string
+  "status": string
+  "progress": OperationProgress
+  "checkpoint": number
+  "result": ProcessingResultResponse
+  "errorCode": string
+  "errorMessage": string
+}
+
+export type ProcessingListResponse = Array<ProcessingSummary>
+
+export type ProcessingMetadataResponse = {
+  "key": string
+  "label": string
+  "subsystem": string
+  "description": string
+  "url": string
+  "permission": string
+  "type": string
+  "fields": Array<MetadataFieldDef>
+  "tableParts": Array<MetadataTablePartDef>
+  "commands": Array<ProcessingCommandInfo>
+}
+
+export type ProcessingParametersRequest = JsonValue
+
+export type ProcessingResultResponse = {
+  "message": string
+  "data"?: JsonValue
+}
+
+export type ProcessingRunResponse = {
+  "jobId"?: string
+  "result"?: ProcessingResultResponse
+}
+
+export type ProcessingSummary = {
+  "key": string
+  "label": string
+  "subsystem": string
+  "description": string
+  "url": string
+  "permission": string
+}
+
+export type ProcessingTreeResponse = Array<ProcessingMetadataResponse>
 
 export type ProfileUserItem = {
   "id": string

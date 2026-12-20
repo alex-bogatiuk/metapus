@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
@@ -19,6 +21,15 @@ func (w *MultiTenantWorker) tenantComponents(policies *security.PolicyEngine, pa
 	var components []configuration.Component
 	if w.Jobs.platform() {
 		components = append(components, w.registerImportComponent(policies))
+	}
+	if w.Jobs.configuration() && w.factories != nil {
+		reads := postgres.NewAuthorizedReadService(v1.BuildReadRegistry(w.factories), policies)
+		queues := v1.ProcessingQueues(w.factories, func(ctx context.Context) (context.Context, error) {
+			return w.factories.FieldOptions().Rebind(readaccess.WithService(ctx, reads))
+		})
+		for _, code := range slices.Sorted(maps.Keys(queues)) {
+			components = append(components, configuration.Component{Name: code, Supervised: true, Run: queues[code].Run})
+		}
 	}
 	if w.Jobs.configuration() {
 		components = append(components, part.Components...)

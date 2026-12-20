@@ -7,6 +7,7 @@ import {
   FileText,
   Database,
   BarChart3,
+  Workflow,
   Settings,
   ChevronRight,
   Loader2,
@@ -68,7 +69,7 @@ interface RoleEditorSheetProps {
 interface EntityActions {
   id: string
   label: string
-  actions: { action: string; permId: string; code: string; has: boolean }[]
+  actions: { action: string; label: string; permId: string; code: string; has: boolean }[]
   allGranted: boolean
   noneGranted: boolean
 }
@@ -84,9 +85,10 @@ interface CategoryBlock {
 
 // ── Constants ────────────────────────────────────────────────────────
 
-const ACTION_ORDER = ["list", "read", "create", "update", "delete", "post", "unpost", "manage", "users", "roles"]
+const ACTION_ORDER = ["run", "list", "read", "create", "update", "delete", "post", "unpost", "manage", "users", "roles"]
 
 const ACTION_LABELS: Record<string, string> = {
+  run: "Запуск",
   list: "Список",
   read: "Чтение",
   create: "Создание",
@@ -110,13 +112,14 @@ const ACTION_STYLE: Record<string, string> = {
   manage: "text-pink-600",
 }
 
-const CATEGORY_ORDER = ["catalog", "document", "register", "report", "admin"] as const
+const CATEGORY_ORDER = ["catalog", "document", "register", "report", "processing", "admin"] as const
 
 const CATEGORY_META: Record<string, { label: string; icon: React.ElementType }> = {
   catalog:  { label: "Справочники",       icon: BookOpen },
   document: { label: "Документы",          icon: FileText },
   register: { label: "Регистры",           icon: Database },
   report:   { label: "Отчёты",             icon: BarChart3 },
+  processing: { label: "Обработки",          icon: Workflow },
   admin:    { label: "Администрирование",  icon: Settings },
 }
 
@@ -129,6 +132,7 @@ function categorizeResource(
   const meta = getEntity(resource)
   if (meta) return meta.type // "catalog" | "document"
   if (resource.startsWith("register")) return "register"
+  if (resource.startsWith("processing_")) return "processing"
   if (resource.startsWith("report")) return "report"
   if (resource === "admin") return "admin"
   return "admin"
@@ -209,7 +213,7 @@ export function RoleEditorSheet({ role, permissions, rolePerms, onClose }: RoleE
   const categories: CategoryBlock[] = useMemo(() => {
     if (!permissions.length) return []
 
-    const entityMap = new Map<string, { resource: string; actions: Map<string, { permId: string; code: string }> }>()
+    const entityMap = new Map<string, { resource: string; actions: Map<string, { permId: string; code: string; name: string }> }>()
     for (const perm of permissions) {
       const resource = perm.resource
       const action = perm.action
@@ -218,7 +222,7 @@ export function RoleEditorSheet({ role, permissions, rolePerms, onClose }: RoleE
       }
       const entry = entityMap.get(resource)!
       if (!entry.actions.has(action)) {
-        entry.actions.set(action, { permId: perm.id, code: perm.code })
+        entry.actions.set(action, { permId: perm.id, code: perm.code, name: perm.name })
       }
     }
 
@@ -228,15 +232,21 @@ export function RoleEditorSheet({ role, permissions, rolePerms, onClose }: RoleE
       const cat = categorizeResource(resource, getEntity)
       if (!groupMap.has(cat)) groupMap.set(cat, [])
 
-      let label: string | undefined
-      if (metaLoaded) {
+      // Role managers can grant commands they cannot run themselves.
+      // Resolve captions from the permission catalog, not the filtered menu.
+      let label = cat === "processing" ? actions.get("run")?.name.replace(/: [^:]*$/, "") : undefined
+      if (!label && metaLoaded) {
         const metaLabel = getLabel(resource, "plural")
         if (metaLabel !== resource) label = metaLabel
       }
       if (!label) label = getResourceLabel(resource) ?? resource
 
       const sortedActions = [...actions.entries()]
-        .map(([action, { permId, code }]) => ({ action, permId, code }))
+        .map(([action, { permId, code, name }]) => ({
+          action, permId, code,
+          label: cat === "processing" && action !== "run" && name.startsWith(`${label}: `)
+            ? name.slice(label.length + 2) : ACTION_LABELS[action] ?? action,
+        }))
         .sort((a, b) => {
           const ai = ACTION_ORDER.indexOf(a.action)
           const bi = ACTION_ORDER.indexOf(b.action)
@@ -491,7 +501,7 @@ export function RoleEditorSheet({ role, permissions, rolePerms, onClose }: RoleE
                                       </span>
                                     </div>
                                     <div className="flex items-center flex-wrap gap-x-3 gap-y-1">
-                                      {entity.actions.map(({ action, code: permCode, has }) => (
+                                      {entity.actions.map(({ action, label: actionLabel, code: permCode, has }) => (
                                         <Tooltip key={action}>
                                           <TooltipTrigger asChild>
                                             <label className={cn(
@@ -510,12 +520,12 @@ export function RoleEditorSheet({ role, permissions, rolePerms, onClose }: RoleE
                                                   ? ACTION_STYLE[action] ?? "text-foreground"
                                                   : "text-muted-foreground/50"
                                               )}>
-                                                {ACTION_LABELS[action] ?? action}
+                                                {actionLabel}
                                               </span>
                                             </label>
                                           </TooltipTrigger>
                                           <TooltipContent side="top" className="text-[10px]">
-                                            {ACTION_LABELS[action] ?? action}: {has ? "Разрешено" : "Запрещено"}
+                                            {actionLabel}: {has ? "Разрешено" : "Запрещено"}
                                           </TooltipContent>
                                         </Tooltip>
                                       ))}

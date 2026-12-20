@@ -1614,6 +1614,14 @@ export const NotificationResponseSchema: z.ZodType<Wire.NotificationResponse> = 
   "updatedAt": z.string(),
 }))
 
+export const OperationProgressSchema: z.ZodType<Wire.OperationProgress> = z.lazy(() => z.object({
+  "phase": z.string(),
+  "bytesRead": z.number().int(),
+  "rows": z.number().int(),
+  "applied": z.number().int(),
+  "errorCount": z.number().int(),
+}))
+
 export const OperationRowErrorSchema: z.ZodType<Wire.OperationRowError> = z.lazy(() => z.object({
   "seq": z.number().int(),
   "line": z.number().int(),
@@ -1759,6 +1767,65 @@ export const ProcessSnapshotResponseSchema: z.ZodType<Wire.ProcessSnapshotRespon
   "instance": z.string(),
   "requests": z.array(DiagnosticsInFlightRequestSchema),
 }))
+
+export const ProcessingCommandInfoSchema: z.ZodType<Wire.ProcessingCommandInfo> = z.lazy(() => z.object({
+  "key": z.string(),
+  "label": z.string(),
+  "permission": z.string(),
+  "sensitive": z.boolean(),
+  "preview": z.boolean(),
+  "mode": z.string(),
+}))
+
+export const ProcessingErrorsResponseSchema: z.ZodType<Wire.ProcessingErrorsResponse> = z.lazy(() => z.array(OperationRowErrorSchema))
+
+export const ProcessingJobResponseSchema: z.ZodType<Wire.ProcessingJobResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "status": z.string(),
+  "progress": OperationProgressSchema,
+  "checkpoint": z.number().int(),
+  "result": ProcessingResultResponseSchema,
+  "errorCode": z.string(),
+  "errorMessage": z.string(),
+}))
+
+export const ProcessingListResponseSchema: z.ZodType<Wire.ProcessingListResponse> = z.lazy(() => z.array(ProcessingSummarySchema))
+
+export const ProcessingMetadataResponseSchema: z.ZodType<Wire.ProcessingMetadataResponse> = z.lazy(() => z.object({
+  "key": z.string(),
+  "label": z.string(),
+  "subsystem": z.string(),
+  "description": z.string(),
+  "url": z.string(),
+  "permission": z.string(),
+  "type": z.string(),
+  "fields": z.array(MetadataFieldDefSchema),
+  "tableParts": z.array(MetadataTablePartDefSchema),
+  "commands": z.array(ProcessingCommandInfoSchema),
+}))
+
+export const ProcessingParametersRequestSchema: z.ZodType<Wire.ProcessingParametersRequest> = z.lazy(() => jsonValueSchema)
+
+export const ProcessingResultResponseSchema: z.ZodType<Wire.ProcessingResultResponse> = z.lazy(() => z.object({
+  "message": z.string(),
+  "data": jsonValueSchema.optional(),
+}))
+
+export const ProcessingRunResponseSchema: z.ZodType<Wire.ProcessingRunResponse> = z.lazy(() => z.object({
+  "jobId": z.string().optional(),
+  "result": ProcessingResultResponseSchema.optional(),
+}))
+
+export const ProcessingSummarySchema: z.ZodType<Wire.ProcessingSummary> = z.lazy(() => z.object({
+  "key": z.string(),
+  "label": z.string(),
+  "subsystem": z.string(),
+  "description": z.string(),
+  "url": z.string(),
+  "permission": z.string(),
+}))
+
+export const ProcessingTreeResponseSchema: z.ZodType<Wire.ProcessingTreeResponse> = z.lazy(() => z.array(ProcessingMetadataResponseSchema))
 
 export const ProfileUserItemSchema: z.ZodType<Wire.ProfileUserItem> = z.lazy(() => z.object({
   "id": z.string(),

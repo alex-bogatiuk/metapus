@@ -1,6 +1,8 @@
 // frontend/components/layout/command-palette.tsx
 "use client"
 
+import { useProcessingNavigation } from "@/hooks/useProcessings"
+
 /**
  * Command Palette (Ctrl+K) — global search and quick-action dialog.
  *
@@ -284,10 +286,12 @@ export function CommandPalette() {
   }, [calcResult, setOpen])
 
   // Build nav items (memoized since metadata rarely changes)
+  const { commands: processingCommands } = useProcessingNavigation()
   const navItems = React.useMemo<CommandNavItem[]>(() => {
     return getCommandNavItems(metadata, options)
       .filter(item => allowed(item.permission, permissions.has))
-  }, [metadata, options, permissions])
+      .concat(processingCommands)
+  }, [metadata, options, permissions, processingCommands])
   // Recalculate when palette opens (metadata might have loaded since last open)
 
   // ── Navigation handler ──────────────────────────────────────────────

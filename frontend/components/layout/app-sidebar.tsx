@@ -1,6 +1,8 @@
 // frontend/components/layout/app-sidebar.tsx
 "use client"
 
+import { useProcessingNavigation } from "@/hooks/useProcessings"
+
 import { useShallow } from "zustand/react/shallow"
 import type { LucideIcon } from "lucide-react"
 import {
@@ -91,6 +93,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const openTab = useTabsStore((s) => s.openTab)
   const permissions = usePermissions()
   const navigation = getNavigation()
+  const { sections: processingSections } = useProcessingNavigation()
   const navBottom = navigation.systemLinks.filter((item) => !item.permission || permissions.has(item.permission))
   const user = useAuthStore((s) => s.user)
   const logout = useAuthStore((s) => s.logout)
@@ -107,7 +110,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   // An entity item without an explicit permission needs the entity's read
   // permission; groups and sections left without items are not shown.
   const resolvedSections = useMemo(() => {
-    return navigation.sections
+    return navigation.sections.concat(processingSections)
       .map((section): ResolvedNavSection => ({
         title: section.title,
         icon: section.icon,
@@ -133,7 +136,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           .filter((group) => group.items.length > 0),
       }))
       .filter((section) => section.groups.length > 0)
-  }, [navigation, entitiesByKey, metadata, options, permissions])
+  }, [navigation, processingSections, entitiesByKey, metadata, options, permissions])
   const activeSection = resolvedSections.find((section) => section.title === activeSectionTitle) ?? null
 
   // ── Dynamic extension items from metadata ─────────────────────────────

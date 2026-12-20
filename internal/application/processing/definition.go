@@ -1,0 +1,202 @@
+// Package processing describes interactive commands without entity storage or CRUD.
+package processing
+
+import (
+	"bytes"
+	"context"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/json"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
+)
+
+// Definition shares a parameter schema between commands. Use explicit JSON
+// names, meta tags and binding rules on P and any temporary rows.
+type Definition[P any] struct {
+	Key, Label, Subsystem string
+	Description           string
+	Commands              []Command[P]
+	// Validate checks business access and invariants on preview, start and retry.
+	Validate func(context.Context, P) error
+}
+
+type Handler[P any] func(context.Context, P) (Result, error)
+
+type Command[P any] struct {
+	Key, Label string
+	Restricted bool // additionally require processing:<key>:<command>
+	Sensitive  bool // require fresh action-specific step-up on execution
+	Preview    Handler[P]
+	Run        Handler[P]
+	// Background and Run are mutually exclusive. Mode defaults to Atomic.
+	Background func(context.Context, operation.Run[P]) (Result, error)
+	Mode       operation.Mode
+}
+
+type Result struct {
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitzero"`
+}
+
+// Output serializes a typed, already authorized result for a custom form.
+func Output[T any](message string, data T) (Result, error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Message: message, Data: raw}, nil
+}
+
+type Summary struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Subsystem   string `json:"subsystem"`
+	Description string `json:"description"`
+	URL         string `json:"url"`
+	Permission  string `json:"permission"`
+}
+
+type Metadata struct {
+	Summary
+	Type       metadata.EntityType     `json:"type"`
+	Fields     []metadata.FieldDef     `json:"fields"`
+	TableParts []metadata.TablePartDef `json:"tableParts"`
+	Commands   []CommandInfo           `json:"commands"`
+}
+
+type CommandInfo struct {
+	Key        string `json:"key"`
+	Label      string `json:"label"`
+	Permission string `json:"permission"`
+	Sensitive  bool   `json:"sensitive"`
+	Preview    bool   `json:"preview"`
+	Mode       string `json:"mode"`
+}
+
+type Declaration interface{ compile(validator) *entry }
+type validator func(any) error
+type entry struct {
+	summary  Summary
+	fields   []metadata.FieldDef
+	parts    []metadata.TablePartDef
+	commands []*Action
+}
+
+var identifier = regexp.MustCompile("^[a-z][a-z0-9_]{0,37}$")
+
+func (d Definition[P]) compile(check validator) *entry {
+	t := reflect.TypeFor[P]()
+	if !identifier.MatchString(d.Key) || strings.TrimSpace(d.Label) == "" || strings.TrimSpace(d.Subsystem) == "" || len(d.Commands) == 0 || t.Kind() != reflect.Struct {
+		panic("invalid processing definition: " + d.Key)
+	}
+	rows := checkFields(t, d.Key, true)
+	schema := metadata.Inspect(new(P), d.Key, metadata.TypeProcessing)
+	e := &entry{summary: Summary{Key: d.Key, Label: d.Label, Subsystem: d.Subsystem, Description: d.Description,
+		URL: "/processings/" + d.Key, Permission: "processing:" + d.Key + ":run"}, fields: schema.Fields, parts: schema.TableParts}
+	decode := func(ctx context.Context, raw json.RawMessage) (P, error) {
+		var params P
+		if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) || json.UnmarshalStrict(raw, &params) != nil {
+			return params, apperror.NewValidation("Проверьте состав и типы параметров обработки")
+		}
+		if err := check(&params); err != nil {
+			return params, apperror.NewValidation("Проверьте обязательные поля и значения параметров")
+		}
+		// The validator descends into a slice only with binding:"dive".
+		// Column constraints must hold even when the form declares no slice rules.
+		for _, index := range rows {
+			values := reflect.ValueOf(&params).Elem().Field(index)
+			for i := 0; i < values.Len(); i++ {
+				if err := check(values.Index(i).Addr().Interface()); err != nil {
+					return params, apperror.NewValidation("Проверьте значения в строках обработки").WithDetail("row", i+1)
+				}
+			}
+		}
+		if d.Validate != nil {
+			return params, d.Validate(ctx, params)
+		}
+		return params, nil
+	}
+	seen := map[string]bool{}
+	for _, cmd := range d.Commands {
+		if !identifier.MatchString(cmd.Key) || seen[cmd.Key] || strings.TrimSpace(cmd.Label) == "" ||
+			utf8.RuneCountInString(d.Label+cmd.Label) > 190 || (cmd.Run == nil) == (cmd.Background == nil) ||
+			(cmd.Run != nil && cmd.Mode != "") || (cmd.Restricted && cmd.Key == "run") {
+			panic("invalid processing command: " + d.Key + "." + cmd.Key)
+		}
+		seen[cmd.Key] = true
+		a := &Action{owner: e.summary, Info: CommandInfo{Key: cmd.Key, Label: cmd.Label, Preview: cmd.Preview != nil, Sensitive: cmd.Sensitive, Mode: "sync"}}
+		if cmd.Restricted {
+			a.Info.Permission = "processing:" + d.Key + ":" + cmd.Key
+		}
+		a.prepare = func(ctx context.Context, raw json.RawMessage, preview bool) (prepared, error) {
+			params, err := decode(ctx, raw)
+			if err != nil {
+				return prepared{}, err
+			}
+			if preview {
+				return prepared{call: func(ctx context.Context) (Result, error) { return cmd.Preview(ctx, params) }}, nil
+			}
+			input, err := json.MarshalDeterministic(params)
+			if err != nil {
+				return prepared{}, err
+			}
+			req := prepared{input: input}
+			if cmd.Run != nil {
+				req.call = func(ctx context.Context) (Result, error) { return cmd.Run(ctx, params) }
+			}
+			return req, nil
+		}
+		if cmd.Background != nil {
+			mode := cmd.Mode
+			if mode == "" {
+				mode = operation.Atomic
+			}
+			if mode != operation.Atomic && mode != operation.Batched && mode != operation.External {
+				panic("invalid processing mode: " + d.Key)
+			}
+			a.Info.Mode = string(mode)
+			a.execute = func(ctx context.Context, r operation.Run[json.RawMessage]) (Result, error) {
+				params, err := decode(ctx, r.Options)
+				if err != nil {
+					return Result{}, err
+				}
+				return cmd.Background(ctx, operation.Run[P]{ID: r.ID, Key: r.Key, Options: params, Checkpoint: r.Checkpoint, Advance: r.Advance, CommitBatch: r.CommitBatch})
+			}
+		}
+		e.commands = append(e.commands, a)
+	}
+	return e
+}
+
+// Metadata defaults to camelCase while the strict JSON codec uses Go names.
+// Fail at registration rather than publishing a form that cannot be submitted.
+func checkFields(t reflect.Type, owner string, allowRows bool) []int {
+	var rows []int
+	names := map[string]bool{}
+	for f := range t.Fields() {
+		if !f.IsExported() {
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" || name == "-" || names[name] || f.Anonymous || strings.Contains(f.Tag.Get("meta"), "name:") {
+			panic("invalid processing parameter: " + owner + "." + f.Name)
+		}
+		names[name] = true
+		if f.Type.Kind() == reflect.Slice {
+			if !allowRows || f.Type.Elem().Kind() != reflect.Struct {
+				panic("expected temporary rows: " + owner + "." + name)
+			}
+			checkFields(f.Type.Elem(), owner+"."+name, false)
+			if !slices.Contains(strings.Split(f.Tag.Get("binding"), ","), "dive") {
+				rows = append(rows, f.Index[0])
+			}
+		}
+	}
+	return rows
+}

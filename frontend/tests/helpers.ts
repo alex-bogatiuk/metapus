@@ -78,6 +78,7 @@ export function json<T>(route: Route, body: T, status = 200) {
 }
 
 export function commonAPIResponse(pathname: string, user: AuthUserResponse = erpUser) {
+  if (pathname === "/api/v1/processings") return []
   if (pathname === "/api/v1/auth/me") return user
   if (pathname === "/api/v1/me/preferences") {
     return { userId: user.id, interface: {}, listFilters: {}, listColumns: {}, dashboardLayout: null, favorites: [], updatedAt: "2026-09-12T00:00:00Z" }

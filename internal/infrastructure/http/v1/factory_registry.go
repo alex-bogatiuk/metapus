@@ -10,6 +10,9 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
+
+	"github.com/alex-bogatiuk/metapus/internal/application/processing"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
@@ -43,6 +46,7 @@ type RouteRegistration interface {
 //	    // ...
 //	})
 type FactoryRegistry struct {
+	processings        *processing.Registry
 	fieldOptions       *options.Fields
 	typedRegistry      *metadata.Registry
 	refNames           map[string]string
@@ -94,7 +98,7 @@ func RegisterInLayer(reg *FactoryRegistry, layer RegistrationLayer, fn func(*Fac
 
 // NewFactoryRegistry creates an empty registry.
 func NewFactoryRegistry() *FactoryRegistry {
-	return &FactoryRegistry{}
+	return &FactoryRegistry{processings: processing.NewRegistry(binding.Validator.ValidateStruct)}
 }
 
 // RegisterCatalog adds a catalog factory to the registry.
@@ -262,6 +266,14 @@ func (r *FactoryRegistry) CustomDocuments() []CustomDocumentRegistration {
 // Registers returns all registered accumulation register route registrations.
 func (r *FactoryRegistry) Registers() []RouteRegistration {
 	return r.registers
+}
+
+// RegisterProcessing contributes a non-CRUD scenario to this configuration stack.
+func (r *FactoryRegistry) RegisterProcessing(d processing.Declaration) {
+	if r.declarationsClosed {
+		panic("processing declarations are closed")
+	}
+	r.processings.Register(d)
 }
 
 // RegisterDataset adds a declarative dataset to the registry.

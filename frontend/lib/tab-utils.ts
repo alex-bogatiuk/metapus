@@ -4,6 +4,7 @@ import { useMetadataStore } from "@/stores/useMetadataStore"
 /** Static section labels — navigation groups that are NOT entities */
 const sectionLabels: Record<string, string> = {
   catalogs: "Справочники",
+  processings: "Обработки",
   documents: "Документы",
   finance: "Деньги",
   "exchange-rates": "Курсы валют",

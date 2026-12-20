@@ -56,6 +56,7 @@ const entityIcons: Record<string, LucideIcon> = {
  * Falls back to Star for unknown entity types.
  */
 export function getEntityIcon(entityType: string): LucideIcon {
+  if (entityType === "processings" || entityType.startsWith("processing:")) return Workflow
   return entityIcons[entityType] ?? Star
 }
 
@@ -63,6 +64,7 @@ export function getEntityIcon(entityType: string): LucideIcon {
 let pageIcons: [prefix: string, icon: LucideIcon][] = ([
   ["/finance/exchange-rates", TrendingUp],
   ["/reports", BarChart3],
+  ["/processings", Workflow],
   ["/admin/event-log", ScrollText],
   ["/admin/worker-jobs", Activity],
   ["/admin/maintenance", Gauge],

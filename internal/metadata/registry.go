@@ -12,9 +12,10 @@ import (
 type EntityType string
 
 const (
-	TypeCatalog  EntityType = "catalog"
-	TypeDocument EntityType = "document"
-	TypeRegister EntityType = "register"
+	TypeCatalog    EntityType = "catalog"
+	TypeDocument   EntityType = "document"
+	TypeRegister   EntityType = "register"
+	TypeProcessing EntityType = "processing"
 )
 
 // FieldWidget names a dedicated form input for a field.
