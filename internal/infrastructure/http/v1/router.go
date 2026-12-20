@@ -26,6 +26,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	_ "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/diagnostics"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/search"
@@ -169,6 +170,8 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		// NOTE: /tenants moved to admin group (prevents unauthenticated tenant enumeration)
 	}
 
+	inFlight := diagnostics.NewInFlightTracker()
+
 	// Build metadata registry from factories (auto-registration)
 	reg := metadata.NewRegistry()
 
@@ -190,6 +193,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 			middleware.TenantDB(cfg.TenantManager), // 1. Resolve tenant, get DB pool
 			middleware.Auth(cfg.JWTValidator),      // 2. Validate JWT
 			middleware.AdminGuard(cfg.AdminSecurityMode, cfg.AdminAllowedCIDRs, cfg.AdminMFAMode, cfg.MFARepo, eventLogRepo),
+			middleware.InFlightRequests(inFlight),
 		}
 		// Security profiles are mandatory — fail-fast if misconfigured.
 		if cfg.ProfileProvider == nil {
@@ -226,7 +230,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		// have permissions of their own, are mounted next to it.
 		sysGroup := protected.Group("/system")
 		sysGroup.Use(middleware.RequirePermissionOrSystemAdmin(auth.PermissionSystemAdmin))
-		registerSystemRoutes(protected, sysGroup, wsGroup, cfg, eventLogRepo, reg, cfg.WSTicketStore, reportCompiler, factoryReg)
+		registerSystemRoutes(protected, sysGroup, wsGroup, cfg, eventLogRepo, reg, cfg.WSTicketStore, reportCompiler, factoryReg, inFlight)
 		moduleContext = RouteContext{Root: router, API: v1, Protected: protected, System: sysGroup, Config: cfg, Metadata: reg,
 			authenticated: authenticated, protected: protectedChain}
 

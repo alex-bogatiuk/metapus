@@ -1,18 +1,22 @@
 package v1
 
 import (
+	"fmt"
 	"github.com/alex-bogatiuk/metapus/internal/application/automation"
 	"github.com/alex-bogatiuk/metapus/internal/application/integrationapp"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/integration_repo"
+	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/processmonitor"
 	"github.com/alex-bogatiuk/metapus/internal/application/registermaintenance"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
+	"github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/listview"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
@@ -21,6 +25,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/diagnostics_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/security_repo"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
@@ -115,7 +120,7 @@ func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig, reg *metadata
 
 // registerSystemRoutes registers system administration endpoints (event log, custom fields, processing).
 // wsGroup is a separate group with TenantDB but without Auth middleware — used for ticket-based WebSocket auth.
-func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConfig, eventLogReader eventlog.Reader, reg *metadata.Registry, wsTicketStore *auth.WSTicketStore, reportCompiler *compiler.Compiler, factories *FactoryRegistry) {
+func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConfig, eventLogReader eventlog.Reader, reg *metadata.Registry, wsTicketStore *auth.WSTicketStore, reportCompiler *compiler.Compiler, factories *FactoryRegistry, inFlight diagnostics.InFlightProvider) {
 	requireStepUp := func(actionCode string) gin.HandlerFunc {
 		return middleware.SensitiveActionGuard(cfg.MFARepo, actionCode, cfg.EventLogRepo)
 	}
@@ -203,8 +208,12 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
 	workerJobHandler := handlers.NewWorkerJobHandler(workerJobRepo)
 	workerJobHandler.RegisterRoutes(rg.Group("/system", middleware.RequirePermissionOrSystemAdmin(auth.PermissionWorkerJobRead)))
 
-	// Maintenance of the registers (/system/diagnostics/registers/*).
+	// What runs now and the maintenance of the registers (/system/diagnostics/*).
 	diagGroup := sysGroup.Group("/diagnostics")
+	host, _ := os.Hostname() // without a name the process number is left
+	processHandler := handlers.NewProcessMonitorHandler(processmonitor.New(diagnostics_repo.NewProcessRepo(), inFlight, cfg.EventLogRepo, fmt.Sprintf("%s:%d", host, os.Getpid())))
+	diagGroup.GET("/processes", middleware.RequireSystemAdmin(), processHandler.List)
+	diagGroup.POST("/processes/:pid/cancel", middleware.RequireSystemAdmin(), requireStepUp("system.diagnostics.cancel_query"), processHandler.Cancel)
 	maintHandler := handlers.NewRegisterMaintenanceHandler(registermaintenance.New(register_repo.NewAccumulationStore(), tenant.ContextTxManager{}, cfg.EventLogRepo, factories.AccumulationRegisters()))
 	diagGroup.GET("/registers/integrity", maintHandler.CheckIntegrity)
 	diagGroup.POST("/registers/:key/rebuild", middleware.RequireSystemAdmin(), requireStepUp("system.diagnostics.rebuild_balances"), maintHandler.Rebuild)

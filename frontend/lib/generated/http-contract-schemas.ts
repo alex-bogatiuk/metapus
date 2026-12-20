@@ -278,6 +278,14 @@ export const BatchActionResultSchema: z.ZodType<Wire.BatchActionResult> = z.lazy
   "error": z.string().optional(),
 }))
 
+export const CancelQueryRequestSchema: z.ZodType<Wire.CancelQueryRequest> = z.lazy(() => z.strictObject({
+  "queryStart": z.string(),
+}))
+
+export const CancelQueryResponseSchema: z.ZodType<Wire.CancelQueryResponse> = z.lazy(() => z.object({
+  "cancelled": z.boolean(),
+}))
+
 export const ContractCursorResponseSchema: z.ZodType<Wire.ContractCursorResponse> = z.lazy(() => z.object({
   "items": z.array(ContractResponseSchema),
   "nextCursor": z.string().optional(),
@@ -683,6 +691,34 @@ export const DeleteMarkedResponseSchema: z.ZodType<Wire.DeleteMarkedResponse> = 
 export const DeleteRoleResponseSchema: z.ZodType<Wire.DeleteRoleResponse> = z.lazy(() => z.object({
   "message": z.string(),
   "affectedUsers": z.number().int(),
+}))
+
+export const DiagnosticsDBProcessSchema: z.ZodType<Wire.DiagnosticsDBProcess> = z.lazy(() => z.object({
+  "pid": z.number().int(),
+  "state": z.string(),
+  "backendType": z.string(),
+  "applicationName": z.string().optional(),
+  "waitsForLock": z.boolean(),
+  "queryStart": z.string().optional(),
+  "durationMs": z.number().int(),
+  "transactionMs": z.number().int().optional(),
+  "queryPreview": z.string().optional(),
+  "blockingPids": z.array(z.number().int()),
+}))
+
+export const DiagnosticsInFlightRequestSchema: z.ZodType<Wire.DiagnosticsInFlightRequest> = z.lazy(() => z.object({
+  "requestId": z.string(),
+  "method": z.string(),
+  "route": z.string(),
+  "userId": z.string().optional(),
+  "userEmail": z.string().optional(),
+  "startedAt": z.string(),
+  "durationMs": z.number().int(),
+}))
+
+export const DiagnosticsLockChainNodeSchema: z.ZodType<Wire.DiagnosticsLockChainNode> = z.lazy(() => z.object({
+  "pid": z.number().int(),
+  "blocked": z.array(DiagnosticsLockChainNodeSchema),
 }))
 
 export const DocumentMovementsResponseSchema: z.ZodType<Wire.DocumentMovementsResponse> = z.lazy(() => z.object({
@@ -1706,6 +1742,14 @@ export const PrintingPrintFormSummarySchema: z.ZodType<Wire.PrintingPrintFormSum
   "name": z.string(),
   "label": z.string(),
   "category": z.string(),
+}))
+
+export const ProcessSnapshotResponseSchema: z.ZodType<Wire.ProcessSnapshotResponse> = z.lazy(() => z.object({
+  "capturedAt": z.string(),
+  "processes": z.array(DiagnosticsDBProcessSchema),
+  "lockChains": z.array(DiagnosticsLockChainNodeSchema),
+  "instance": z.string(),
+  "requests": z.array(DiagnosticsInFlightRequestSchema),
 }))
 
 export const ProfileUserItemSchema: z.ZodType<Wire.ProfileUserItem> = z.lazy(() => z.object({

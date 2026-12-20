@@ -48,6 +48,8 @@ export const httpRoutes = [
   { scope: "api", method: "GET", path: "/system/event-log/:id", request: null, requestFields: null, response: Wire.EventLogResponseSchema },
   { scope: "api", method: "GET", path: "/system/worker-jobs", request: null, requestFields: null, response: Wire.WorkerJobListResponseSchema },
   { scope: "api", method: "GET", path: "/system/worker-jobs/stats", request: null, requestFields: null, response: Wire.WorkerJobStatsResponseSchema },
+  { scope: "api", method: "GET", path: "/system/diagnostics/processes", request: null, requestFields: null, response: Wire.ProcessSnapshotResponseSchema },
+  { scope: "api", method: "POST", path: "/system/diagnostics/processes/:pid/cancel", request: Wire.CancelQueryRequestSchema, requestFields: ["queryStart"], response: Wire.CancelQueryResponseSchema },
   { scope: "api", method: "GET", path: "/system/diagnostics/registers/integrity", request: null, requestFields: null, response: Wire.RegisterIntegrityCheckResponseSchema },
   { scope: "api", method: "POST", path: "/system/diagnostics/registers/:key/rebuild", request: null, requestFields: null, response: Wire.RebuildRegisterBalancesResponseSchema },
   { scope: "api", method: "POST", path: "/system/diagnostics/registers/analyze", request: null, requestFields: null, response: Wire.AnalyzeRegistersResponseSchema },

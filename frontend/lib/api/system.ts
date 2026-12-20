@@ -104,6 +104,15 @@ export const systemApi = {
     },
 
     diagnostics: {
+        processes: () =>
+            apiFetch<import("@/types/generated/http-contracts").ProcessSnapshotResponse>(
+                "/system/diagnostics/processes"
+            ).then(value => wireSchemas.ProcessSnapshotResponseSchema.parse(value)),
+        cancelQuery: (pid: number, req: import("@/types/generated/http-contracts").CancelQueryRequest) =>
+            apiFetch<import("@/types/generated/http-contracts").CancelQueryResponse>(
+                `/system/diagnostics/processes/${pid}/cancel`,
+                { method: "POST", body: JSON.stringify(req) }
+            ).then(value => wireSchemas.CancelQueryResponseSchema.parse(value)),
         registerIntegrity: (register?: string) =>
             apiFetch<import("@/types/generated/http-contracts").RegisterIntegrityCheckResponse>(
                 `/system/diagnostics/registers/integrity${register ? `?register=${encodeURIComponent(register)}` : ""}`

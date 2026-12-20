@@ -43,19 +43,23 @@ func (u maintenanceUsers) ValidateToken(ctx context.Context, token string) (*app
 	return &user, nil
 }
 
-type noProfiles struct{ security_profile.ProfileProvider }
+type noProfiles struct {
+	security_profile.ProfileProvider
+}
 
 func (noProfiles) GetUserProfile(context.Context, id.ID) (*security_profile.SecurityProfile, error) {
 	return nil, nil
 }
 
-type rebuildStepUp struct {
+// diagnosticsStepUp confirms one action when it is fresh.
+type diagnosticsStepUp struct {
 	auth.MFARepository
-	fresh bool
+	action string
+	fresh  bool
 }
 
-func (m *rebuildStepUp) HasFreshStepUp(_ context.Context, _, _ id.ID, _, action string, _ time.Time) (bool, error) {
-	return m.fresh && action == "system.diagnostics.rebuild_balances", nil
+func (m *diagnosticsStepUp) HasFreshStepUp(_ context.Context, _, _ id.ID, _, action string, _ time.Time) (bool, error) {
+	return m.fresh && action == m.action, nil
 }
 
 // The registers are checked with system:admin, but rebuilt only by the
@@ -76,7 +80,7 @@ func TestRegisterMaintenanceAccess(t *testing.T) {
 		"owner": {IsAdmin: true}, "admin": {Roles: []string{"admin"}}, "clerk": {},
 		"granted": {Permissions: granted}, "security": {Roles: []string{"security_admin"}, Permissions: granted},
 	}
-	stepUp := &rebuildStepUp{}
+	stepUp := &diagnosticsStepUp{action: "system.diagnostics.rebuild_balances"}
 	f.cfg.MFARepo, f.cfg.ProfileProvider = stepUp, noProfiles{}
 	router := NewRouter(f.cfg)
 	call := func(token, method, path string) *httptest.ResponseRecorder {

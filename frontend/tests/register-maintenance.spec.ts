@@ -33,6 +33,7 @@ test("an administrator checks the registers when asked to, sees a drift and rebu
   })
   await page.goto("/admin/maintenance")
   await expect(page.getByRole("heading", { name: "Диагностика и обслуживание" })).toBeVisible()
+  await page.getByRole("tab", { name: "Остатки регистров" }).click()
   await expect(page.getByText("Остатки ещё не проверялись")).toBeVisible()
   expect(checks).toEqual([])
 
@@ -70,6 +71,7 @@ test("a granted system:admin checks the registers but does not rebuild them", as
     return json(route, commonAPIResponse(pathname, erpUser) ?? { items: [] })
   })
   await page.goto("/admin/maintenance")
+  await page.getByRole("tab", { name: "Остатки регистров" }).click()
   await page.getByRole("button", { name: "Проверить остатки" }).click()
   await expect(page.getByText("Регистров: 1, с расхождениями: 1")).toBeVisible()
   await expect(page.getByRole("button", { name: "Пересчитать" })).toHaveCount(0)

@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/domain/userpref"
@@ -33,6 +34,9 @@ func systemContracts() []Contract {
 		Response[dto.TenantListResponse]("TenantListResponse"),
 		Response[[]dto.ListViewResponse]("ListViewListResponse"),
 		Response[[]dto.VariantResponse]("VariantListResponse"),
+		Response[diagnostics.ProcessSnapshot]("ProcessSnapshotResponse"),
+		Request[diagnostics.CancelQueryRequest]("CancelQueryRequest"),
+		Response[diagnostics.CancelQueryResult]("CancelQueryResponse"),
 		Response[accumulation.IntegrityCheckResult]("RegisterIntegrityCheckResponse"),
 		Response[accumulation.RebuildBalancesResult]("RebuildRegisterBalancesResponse"),
 		Response[accumulation.AnalyzeResult]("AnalyzeRegistersResponse"),
@@ -59,6 +63,8 @@ func systemRoutes() []RouteContract {
 	add("GET", "/system/event-log/:id", "", "EventLogResponse")
 	add("GET", "/system/worker-jobs", "", "WorkerJobListResponse")
 	add("GET", "/system/worker-jobs/stats", "", "WorkerJobStatsResponse")
+	add("GET", "/system/diagnostics/processes", "", "ProcessSnapshotResponse")
+	add("POST", "/system/diagnostics/processes/:pid/cancel", "CancelQueryRequest", "CancelQueryResponse")
 	add("GET", "/system/diagnostics/registers/integrity", "", "RegisterIntegrityCheckResponse")
 	add("POST", "/system/diagnostics/registers/:key/rebuild", "", "RebuildRegisterBalancesResponse")
 	add("POST", "/system/diagnostics/registers/analyze", "", "AnalyzeRegistersResponse")

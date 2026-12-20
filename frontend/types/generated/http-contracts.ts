@@ -274,6 +274,14 @@ export type BatchActionResult = {
   "error"?: string
 }
 
+export type CancelQueryRequest = {
+  "queryStart": string
+}
+
+export type CancelQueryResponse = {
+  "cancelled": boolean
+}
+
 export type ContractCursorResponse = {
   "items": Array<ContractResponse>
   "nextCursor"?: string
@@ -679,6 +687,34 @@ export type DeleteMarkedResponse = {
 export type DeleteRoleResponse = {
   "message": string
   "affectedUsers": number
+}
+
+export type DiagnosticsDBProcess = {
+  "pid": number
+  "state": string
+  "backendType": string
+  "applicationName"?: string
+  "waitsForLock": boolean
+  "queryStart"?: string
+  "durationMs": number
+  "transactionMs"?: number
+  "queryPreview"?: string
+  "blockingPids": Array<number>
+}
+
+export type DiagnosticsInFlightRequest = {
+  "requestId": string
+  "method": string
+  "route": string
+  "userId"?: string
+  "userEmail"?: string
+  "startedAt": string
+  "durationMs": number
+}
+
+export type DiagnosticsLockChainNode = {
+  "pid": number
+  "blocked": Array<DiagnosticsLockChainNode>
 }
 
 export type DocumentMovementsResponse = {
@@ -1702,6 +1738,14 @@ export type PrintingPrintFormSummary = {
   "name": string
   "label": string
   "category": string
+}
+
+export type ProcessSnapshotResponse = {
+  "capturedAt": string
+  "processes": Array<DiagnosticsDBProcess>
+  "lockChains": Array<DiagnosticsLockChainNode>
+  "instance": string
+  "requests": Array<DiagnosticsInFlightRequest>
 }
 
 export type ProfileUserItem = {

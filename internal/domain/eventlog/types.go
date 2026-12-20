@@ -113,6 +113,7 @@ const (
 	EventSystemPanic           EventType = "system.panic"
 	EventSystemStartup         EventType = "system.startup"
 	EventSystemShutdown        EventType = "system.shutdown"
+	EventSystemQueryCancelled  EventType = "system.query_cancelled"
 	EventSystemBalancesRebuilt EventType = "system.balances_rebuilt"
 	EventSystemTablesAnalyzed  EventType = "system.tables_analyzed"
 )
