@@ -222,7 +222,7 @@ func TestTypedRefFilterSurfaces(t *testing.T) {
 	w := f.request(t, f.ctx, _export, "", items, 200)
 	book, err := excelize.OpenReader(w.Body)
 	require.NoError(t, err)
-	defer book.Close()
+	t.Cleanup(func() { require.NoError(t, book.Close()) })
 	rows, err := book.GetRows(book.GetSheetName(0))
 	require.NoError(t, err)
 	require.Len(t, rows, 5)

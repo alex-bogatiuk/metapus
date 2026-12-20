@@ -416,9 +416,10 @@ func checkPaymentService[T entity.DefinitionProvider, PT registry.DocumentModel[
 		}{{nil, m.currency, 0}, {new(id.Nil()), m.currency, 0}, {&m.organization, m.currency, 0}, {&other, m.currency, 422}, {nil, usd, 422}, {nil, id.Nil(), 400}} {
 			d := makeDoc()
 			d.SetNumber(id.Compact(id.New())[16:])
-			if i == 2 {
+			switch i {
+			case 2:
 				require.NoError(t, s.Create(m.ctx, d))
-			} else if i == 3 {
+			case 3:
 				require.NoError(t, s.PostAndSave(m.ctx, d))
 			}
 			org, currency := refs(d)

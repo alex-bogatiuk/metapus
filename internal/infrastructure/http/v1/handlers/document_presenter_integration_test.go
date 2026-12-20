@@ -346,7 +346,7 @@ func TestDocumentCommandBody(t *testing.T) {
 		}
 	}
 	reader, writer := io.Pipe()
-	defer writer.Close()
+	defer func() { require.NoError(t, writer.Close()) }()
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- f.serve(f.ctx, "POST", "/docs", "", reader) }()
 	_, err := io.WriteString(writer, "{")

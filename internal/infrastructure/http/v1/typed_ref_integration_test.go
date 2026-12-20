@@ -4,12 +4,14 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
@@ -353,6 +355,14 @@ func TestTypedRefMovementsView(t *testing.T) {
 	require.Equal(t, f.target.ID.String(), value.RefID)
 }
 
+// The test normally commits to release the lock. Roll back on early exit.
+func rollbackTestLock(t *testing.T, lock pgx.Tx) {
+	t.Helper()
+	if err := lock.Rollback(t.Context()); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		t.Errorf("roll back test lock: %v", err)
+	}
+}
+
 func TestTypedRefWriteValidation(t *testing.T) {
 	f := newPairFixture(t)
 	bad := entity.NewTypedRef("Other", id.New())
@@ -459,7 +469,7 @@ func TestTypedRefWriteValidation(t *testing.T) {
 				if mode != "delete" {
 					lock, beginErr := f.db.Pool.Begin(ctx)
 					require.NoError(t, beginErr)
-					defer lock.Rollback(ctx)
+					defer rollbackTestLock(t, lock)
 					table := "cat_pair"
 					if mode == "marked_source" {
 						table = "doc_pair"
@@ -947,7 +957,7 @@ func TestTypedRefExtensionOrder(t *testing.T) {
 	// The extension A -> B requires both registries to lock B before A.
 	lock, err := db.Pool.Begin(ctx)
 	require.NoError(t, err)
-	defer lock.Rollback(ctx)
+	defer rollbackTestLock(t, lock)
 	var blocker int
 	require.NoError(t, lock.QueryRow(ctx, "SELECT pg_backend_pid() FROM cat_order_a FOR UPDATE").Scan(&blocker))
 	src := &orderSource{First: entity.NewTypedRef("OrderA", a), Second: entity.NewTypedRef("OrderB", b)}
@@ -1073,7 +1083,7 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 		// first and wait on cat_order_a while DeleteMarked waits on cat_order_b (no deadlock).
 		lock, err := db.Pool.Begin(ctx)
 		require.NoError(t, err)
-		defer lock.Rollback(ctx)
+		defer rollbackTestLock(t, lock)
 		var blocker int
 		require.NoError(t, lock.QueryRow(ctx, "SELECT pg_backend_pid() FROM cat_order_a FOR UPDATE").Scan(&blocker))
 
@@ -1115,7 +1125,7 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 		ctx, db, _, httpReg, reg, docSvc, engine, a, b := setupOrderFixture(t, information.Recorder)
 		lock, err := db.Pool.Begin(ctx)
 		require.NoError(t, err)
-		defer lock.Rollback(ctx)
+		defer rollbackTestLock(t, lock)
 		var blocker int
 		require.NoError(t, lock.QueryRow(ctx, "SELECT pg_backend_pid() FROM cat_order_a FOR UPDATE").Scan(&blocker))
 

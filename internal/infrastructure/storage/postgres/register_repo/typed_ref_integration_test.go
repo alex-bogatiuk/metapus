@@ -39,7 +39,7 @@ func TestTypedRefDimension(t *testing.T) {
 	_, err := tenant.Pool.Exec(ctx, migration.AccumulationDDL(schema))
 	require.NoError(t, err)
 	db := stdlib.OpenDBFromPool(tenant.Pool)
-	defer db.Close()
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	check := func() error { return migration.CheckAccumulationRegisters(ctx, db, []*accumulation.Schema{schema}) }
 	require.NoError(t, check())
 	first, second, recorder := id.New(), id.New(), id.New()

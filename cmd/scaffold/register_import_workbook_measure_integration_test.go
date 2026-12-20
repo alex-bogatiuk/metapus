@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
 )
@@ -80,28 +81,32 @@ func measuredWorkbook(t *testing.T) []byte {
 	})
 }
 
+// Keep the workbook and ZIP reader out of the measured operation's scope.
+func uploadMeasuredWorkbook(t *testing.T, f *registerImportFixture) (id.ID, int, map[string]uint64) {
+	t.Helper()
+	data := measuredWorkbook(t)
+	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	require.NoError(t, err)
+	sizes := map[string]uint64{}
+	for _, entry := range archive.File {
+		sizes[entry.Name] = entry.UncompressedSize64
+	}
+	for _, part := range []string{_firstSheetPart, "xl/sharedStrings.xml"} {
+		require.Greater(t, sizes[part], uint64(importing.MaxUnzipXMLBytes))
+	}
+	return f.upload("sub_offer", "memory.xlsx", data), len(data), sizes
+}
+
 // Run preview and worker in separate go test processes so the RSS peak
 // from one operation cannot contribute to the other.
 func TestMeasureRegisterImportWorkbookRSS(t *testing.T) {
 	for _, name := range []string{"preview", "worker"} {
 		t.Run(name, func(t *testing.T) {
 			f := newRegisterImportFixture(t)
-			data := measuredWorkbook(t)
-			archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-			require.NoError(t, err)
-			sizes := map[string]uint64{}
-			for _, entry := range archive.File {
-				sizes[entry.Name] = entry.UncompressedSize64
-			}
-			for _, part := range []string{_firstSheetPart, "xl/sharedStrings.xml"} {
-				require.Greater(t, sizes[part], uint64(importing.MaxUnzipXMLBytes))
-			}
-			size := len(data)
-			uid := f.upload("sub_offer", "memory.xlsx", data)
+			uid, size, sizes := uploadMeasuredWorkbook(t, f)
 			if name == "worker" {
 				f.call(f.ctx, "POST", importPath(uid)+"/start", offerMapping(), 202)
 			}
-			data, archive = nil, nil
 			runtime.GC()
 			before := importPeakRSS(t)
 			start := time.Now()

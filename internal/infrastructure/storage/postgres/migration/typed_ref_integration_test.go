@@ -11,7 +11,7 @@ import (
 func TestZeroBalancesAreRemoved(t *testing.T) {
 	db, err := openTenantDB(scratchDatabase(t))
 	require.NoError(t, err)
-	defer db.Close()
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	sources, err := tenantSources(options{})
 	require.NoError(t, err)
 	provider, err := sources[0].provider(db)
