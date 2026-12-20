@@ -120,7 +120,7 @@ func TestTypedRefInformation(t *testing.T) {
 	_, err := f.db.Pool.Exec(f.ctx, migration.InformationDDL(reg.Schema()))
 	require.NoError(t, err)
 	db := stdlib.OpenDBFromPool(f.db.Pool)
-	defer db.Close()
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	check := func() error {
 		return migration.CheckInformationRegisters(f.ctx, db, []*information.Schema{reg.Schema()})
 	}

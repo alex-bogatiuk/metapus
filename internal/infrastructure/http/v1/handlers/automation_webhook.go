@@ -87,7 +87,7 @@ func (h *AutomationWebhookHandler) tenantError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, tenant.ErrTenantNotFound), errors.Is(err, tenant.ErrTenantNotActive):
 		h.unauthorized(c, err.Error())
-	case errors.Is(err, tenant.ErrMaxPoolLimit):
+	case errors.Is(err, tenant.ErrMaxPoolLimit), errors.Is(err, tenant.ErrSchemaMismatch):
 		appErr := apperror.NewInternal(err)
 		appErr.HTTPStatus = http.StatusServiceUnavailable
 		h.Error(c, appErr)

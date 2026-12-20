@@ -105,7 +105,7 @@ func Cells(t *testing.T, data []byte) [][]string {
 	t.Helper()
 	book, err := excelize.OpenReader(bytes.NewReader(data))
 	require.NoError(t, err)
-	defer book.Close()
+	defer func() { require.NoError(t, book.Close()) }()
 	rows, err := book.GetRows(book.GetSheetName(0))
 	require.NoError(t, err)
 	return rows[3:]

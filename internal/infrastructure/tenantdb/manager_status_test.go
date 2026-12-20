@@ -20,7 +20,7 @@ func (r statusRegistry) ListActive(context.Context) ([]*tenantcore.Tenant, error
 	ids, err := r.active()
 	tenants := make([]*tenantcore.Tenant, 0, len(ids))
 	for _, id := range ids {
-		tenants = append(tenants, &tenantcore.Tenant{ID: id})
+		tenants = append(tenants, &tenantcore.Tenant{ID: id, Status: tenantcore.StatusActive})
 	}
 	return tenants, err
 }
@@ -35,7 +35,7 @@ func TestInactiveTenantPoolIsNotHandedOut(t *testing.T) {
 	held, release, err := m.Acquire(t.Context(), "a")
 	require.NoError(t, err)
 	m.checkTenantStatuses()
-	require.False(t, held.inactive.Load())
+	require.NoError(t, held.rejection())
 
 	// Suspended while a request is running: that request keeps its pool, the
 	// next one is refused.
@@ -46,6 +46,7 @@ func TestInactiveTenantPoolIsNotHandedOut(t *testing.T) {
 	_, err = m.GetPool(t.Context(), "a")
 	require.ErrorIs(t, err, tenantcore.ErrTenantNotActive)
 	require.False(t, held.closed)
+	require.False(t, held.acquire(), "a lookup started before revocation cannot take a new reference")
 
 	// An outage of the registry changes nothing, in either direction.
 	outage = errors.New("meta database down")

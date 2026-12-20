@@ -107,7 +107,7 @@ func newReportFixture(t *testing.T) *reportFixture {
 	cfg := tenantdb.DefaultManagerConfig()
 	cfg.DBUser, cfg.DBPassword = conn.User, conn.Password
 	cfg.StatusCheckPeriod = 0 // the fixture registry knows one tenant by ID only
-	manager := tenantdb.NewManager(cfg, reportTenantRegistry{entry: entry}, log)
+	manager := tenantdb.NewManager(cfg, reportTenantRegistry{entry: entry}, entry.Schema(), log)
 	t.Cleanup(manager.Close)
 	f.tokens = authjwt.NewJWTService(authjwt.DefaultJWTConfig("report integration test"))
 	f.sessions = auth_repo.NewSessionRepo()

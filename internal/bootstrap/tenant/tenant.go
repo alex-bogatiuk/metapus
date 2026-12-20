@@ -281,7 +281,7 @@ func createTenant(ctx context.Context, app application) {
 	fmt.Printf("\nTenant '%s' is ready\n", t.Slug)
 	fmt.Printf("  Tenant ID: %s\n", t.ID)
 	fmt.Printf("  Database: %s\n", dbName)
-	fmt.Printf("  Configuration: %s\n", stackOf(t))
+	fmt.Printf("  Configuration: %s\n", t.Schema().Stack())
 	fmt.Printf("  Status: active\n")
 	fmt.Printf("  Plan: %s\n", plan)
 }
@@ -326,7 +326,7 @@ func listTenants(ctx context.Context) {
 			truncate(t.Slug, 20),
 			truncate(t.DisplayName, 30),
 			truncate(t.DBName, 15),
-			truncate(stackOf(t), 24),
+			truncate(t.Schema().Stack(), 24),
 			versions,
 			t.Status,
 		)
@@ -356,7 +356,7 @@ func migrateTenants(ctx context.Context, app application) error {
 				continue
 			}
 			if !belongsTo(t, app.cfg) {
-				fmt.Printf("Skipping %s: its configuration is %s\n", t.Slug, stackOf(t))
+				fmt.Printf("Skipping %s: its configuration is %s\n", t.Slug, t.Schema().Stack())
 				continue
 			}
 			tenants = append(tenants, t)
@@ -371,7 +371,7 @@ func migrateTenants(ctx context.Context, app application) error {
 		}
 		if !belongsTo(t, app.cfg) {
 			return fmt.Errorf("%w: tenant %q is %q; migrate it with that configuration's tenant command, not %q's",
-				tenant.ErrConfigurationMismatch, targetID, stackOf(t), app.cfg.Name())
+				tenant.ErrConfigurationMismatch, targetID, t.Schema().Stack(), app.cfg.Name())
 		}
 		tenants = []*tenant.Tenant{t}
 	}
@@ -406,7 +406,7 @@ func migrateTenants(ctx context.Context, app application) error {
 			continue
 		}
 		fmt.Printf("  ✓ Done (%s, schema_version=%d, configuration_schema_version=%d, addon_schema_version=%d)\n",
-			stackOf(&tenant.Tenant{Configuration: schema.Configuration, AddOn: schema.AddOn}), schema.Version, schema.ConfigurationVersion, schema.AddOnVersion)
+			schema.Stack(), schema.Version, schema.ConfigurationVersion, schema.AddOnVersion)
 	}
 
 	return errors.Join(failures...)
@@ -445,14 +445,6 @@ func canMigrateTenant(t *tenant.Tenant) bool {
 // first add-on.
 func belongsTo(t *tenant.Tenant, cfg configuration.Configuration) bool {
 	return t.Configuration == configuration.BaseName(cfg) && (t.AddOn == "" || t.AddOn == configuration.AddOnName(cfg))
-}
-
-// stackOf names the application a tenant runs: its configuration and add-on.
-func stackOf(t *tenant.Tenant) string {
-	if t.AddOn == "" {
-		return t.Configuration
-	}
-	return t.Configuration + "+" + t.AddOn
 }
 
 func suspendTenant(ctx context.Context) {

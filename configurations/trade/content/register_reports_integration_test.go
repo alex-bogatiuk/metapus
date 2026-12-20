@@ -18,10 +18,10 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/content"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -89,7 +89,7 @@ func workbookRows(t *testing.T, data []byte) [][]string {
 	t.Helper()
 	book, err := excelize.OpenReader(bytes.NewReader(data))
 	require.NoError(t, err)
-	defer book.Close()
+	defer func() { require.NoError(t, book.Close()) }()
 	rows, err := book.GetRows(book.GetSheetName(0), excelize.Options{RawCellValue: true})
 	require.NoError(t, err)
 	return rows

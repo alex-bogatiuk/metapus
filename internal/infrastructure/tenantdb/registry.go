@@ -144,11 +144,13 @@ func (r *PostgresRegistry) Create(ctx context.Context, t *tenantcore.Tenant) err
 	_, err = tx.Exec(ctx, `
 		INSERT INTO tenants (
 			id, slug, display_name, db_name, db_host, db_port, status, plan, settings,
-			provisioning_stage, provisioning_error, provisioned_at, configuration, addon
+			provisioning_stage, provisioning_error, provisioned_at, configuration, addon,
+			schema_version, configuration_schema_version, addon_schema_version
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 	`, t.ID, t.Slug, t.DisplayName, t.DBName, t.DBHost, t.DBPort, t.Status, t.Plan,
-		t.Settings, t.ProvisioningStage, t.ProvisioningError, t.ProvisionedAt, t.Configuration, t.AddOn)
+		t.Settings, t.ProvisioningStage, t.ProvisioningError, t.ProvisionedAt, t.Configuration, t.AddOn,
+		t.SchemaVersion, t.ConfigurationSchemaVersion, t.AddOnSchemaVersion)
 	if err != nil {
 		return fmt.Errorf("create tenant: %w", err)
 	}
@@ -335,16 +337,7 @@ func (r *PostgresRegistry) UpdateSchema(ctx context.Context, tenantID string, sc
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("%w: tenant %s is %q, not %q", tenantcore.ErrConfigurationMismatch, tenantID, stackName(t.Configuration, t.AddOn), stackName(schema.Configuration, schema.AddOn))
-}
-
-// stackName names a tenant's application: its configuration and the add-on
-// built on it.
-func stackName(configuration, addOn string) string {
-	if addOn == "" {
-		return configuration
-	}
-	return configuration + "+" + addOn
+	return fmt.Errorf("%w: tenant %s is %q, not %q", tenantcore.ErrConfigurationMismatch, tenantID, t.Schema().Stack(), schema.Stack())
 }
 
 var _ tenantcore.Registry = (*PostgresRegistry)(nil)

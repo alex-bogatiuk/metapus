@@ -71,7 +71,7 @@ func TestAccountingRegisterAmounts(t *testing.T) {
 	}
 	exec(migration.AccumulationDDL(reg.Schema()) + migration.InformationDDL(prices.Schema()))
 	sqlDB := stdlib.OpenDBFromPool(db.Pool)
-	defer sqlDB.Close()
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 	checkBalances := func() error {
 		return migration.CheckAccumulationRegisters(ctx, sqlDB, []*accumulation.Schema{reg.Schema()})
 	}

@@ -32,8 +32,8 @@ type ManagerConfig struct {
 	MaxTotalPools     int           // Max simultaneous pools (0 = unlimited)
 	PoolIdleTimeout   time.Duration // Close pool after inactivity (0 = never)
 	HealthCheckPeriod time.Duration // How often to check pool health
-	// StatusCheckPeriod bounds how long a tenant that is no longer active is
-	// still served through a pool opened before (0 = never checked).
+	// StatusCheckPeriod is the interval for rechecking the status and schema
+	// of tenants with open pools (0 = never checked).
 	StatusCheckPeriod time.Duration
 
 	// ConfigurePool injects infrastructure-specific connection setup. Product
@@ -63,14 +63,11 @@ type ManagedPool struct {
 	refCount atomic.Int32 // Active requests using this pool
 	// unhealthySince is set when health check fails (unix timestamp). 0 means healthy/unknown.
 	unhealthySince atomic.Int64
-	// inactive is set while the registry does not list the tenant as active:
-	// the pool is not handed out and closes once its references are released.
-	inactive atomic.Bool
 
-	// mu orders taking a reference against closing: a pool is closed only
-	// with no references, and no reference is taken on a closed pool.
-	mu     sync.Mutex
-	closed bool
+	// mu orders taking a reference against both revocation and closing.
+	mu      sync.Mutex
+	blocked error // last rejection from the registry check, nil when eligible
+	closed  bool
 }
 
 // Touch updates last used timestamp.
@@ -88,11 +85,18 @@ func (mp *ManagedPool) Tenant() *tenantcore.Tenant {
 	return mp.tenant
 }
 
-// acquire takes a reference unless the pool is already closed.
+func (mp *ManagedPool) rejection() error {
+	mp.mu.Lock()
+	defer mp.mu.Unlock()
+	return mp.blocked
+}
+
+// acquire rechecks eligibility under the lock: a status check can run
+// between GetPool and taking the reference.
 func (mp *ManagedPool) acquire() bool {
 	mp.mu.Lock()
 	defer mp.mu.Unlock()
-	if mp.closed {
+	if mp.closed || mp.blocked != nil {
 		return false
 	}
 	mp.refCount.Add(1)
@@ -112,6 +116,7 @@ var errPoolClosing = errors.New("tenant pool is closing")
 type Manager struct {
 	config   ManagerConfig
 	registry tenantcore.Registry
+	expected tenantcore.Schema
 
 	pools     sync.Map // map[tenantID]*ManagedPool
 	poolCount atomic.Int32
@@ -127,12 +132,13 @@ type Manager struct {
 }
 
 // NewManager creates a new multi-tenant connection manager.
-func NewManager(cfg ManagerConfig, registry tenantcore.Registry, log *logger.Logger) *Manager {
+func NewManager(cfg ManagerConfig, registry tenantcore.Registry, expected tenantcore.Schema, log *logger.Logger) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	m := &Manager{
 		config:   cfg,
 		registry: registry,
+		expected: expected,
 		ctx:      ctx,
 		cancel:   cancel,
 		log:      log.WithComponent("tenant-manager"),
@@ -163,25 +169,48 @@ func NewManager(cfg ManagerConfig, registry tenantcore.Registry, log *logger.Log
 	return m
 }
 
-// GetPool returns database pool for tenant, creating if needed.
+// poolRejection is shared by cold lookups, prewarming and open-pool checks.
+// A missing tenant in the active list is suspended or no longer registered.
+func (m *Manager) poolRejection(t *tenantcore.Tenant) error {
+	if t == nil {
+		return tenantcore.ErrTenantNotActive
+	}
+	schema := t.Schema()
+	switch {
+	case !schema.SameStack(m.expected):
+		return tenantcore.ErrConfigurationMismatch
+	case !t.CanCreatePool():
+		return tenantcore.ErrTenantNotActive
+	case !schema.Matches(m.expected):
+		return tenantcore.ErrSchemaMismatch
+	default:
+		return nil
+	}
+}
+
+// GetPool returns the tenant's pool, creating it if needed.
 func (m *Manager) GetPool(ctx context.Context, tenantID string) (*ManagedPool, error) {
 	m.lifecycle.RLock()
 	defer m.lifecycle.RUnlock()
 	if err := m.ctx.Err(); err != nil {
 		return nil, err
 	}
-	// Fast path: pool exists
+	var mp *ManagedPool
 	if val, ok := m.pools.Load(tenantID); ok {
-		mp := val.(*ManagedPool)
-		if mp.inactive.Load() {
-			return nil, fmt.Errorf("%w: tenant %s", tenantcore.ErrTenantNotActive, tenantID)
+		mp = val.(*ManagedPool)
+	} else {
+		var err error
+		mp, err = m.createPool(ctx, tenantID)
+		if err != nil {
+			return nil, err
 		}
-		mp.Touch()
-		return mp, nil
 	}
-
-	// Slow path: create new pool
-	return m.createPool(ctx, tenantID)
+	// A singleflight waiter can also receive a previously cached pool.
+	if err := mp.rejection(); err != nil {
+		return nil, err
+	}
+	mp.Touch()
+	return mp, nil
 }
 
 // Acquire returns tenantID's pool with a reference held: the pool is not
@@ -197,8 +226,8 @@ func (m *Manager) Acquire(ctx context.Context, tenantID string) (*ManagedPool, f
 		if mp.acquire() {
 			return mp, sync.OnceFunc(mp.release), nil
 		}
-		// Closed between the lookup and the reference; the map no longer
-		// holds it, so the next lookup creates a fresh pool.
+		// Revoked or closed between lookup and reference. Look up the
+		// rejection or a replacement pool on the next attempt.
 	}
 	return nil, nil, fmt.Errorf("acquire pool for tenant %s: %w", tenantID, errPoolClosing)
 }
@@ -206,6 +235,11 @@ func (m *Manager) Acquire(ctx context.Context, tenantID string) (*ManagedPool, f
 // createPool creates a new connection pool for tenant.
 func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool, error) {
 	v, err, _ := m.sf.Do(tenantID, func() (any, error) {
+		// A previous flight may have finished between the cache miss and Do.
+		if val, ok := m.pools.Load(tenantID); ok {
+			return val.(*ManagedPool), nil
+		}
+
 		// Every caller waiting on this tenant shares the result, so the
 		// creation must not end when the first caller's request does: it keeps
 		// that request's values (trace, logger) but not its cancellation.
@@ -240,9 +274,12 @@ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool
 			return nil, fmt.Errorf("tenant lookup failed: %w", err)
 		}
 
-		if !tenant.CanCreatePool() {
+		if err := m.poolRejection(tenant); err != nil {
 			rollbackSlot()
-			return nil, fmt.Errorf("%w: status=%s", tenantcore.ErrTenantNotActive, tenant.Status)
+			if errors.Is(err, tenantcore.ErrSchemaMismatch) {
+				return nil, fmt.Errorf("%w: got %s, expected %s", err, tenant.Schema().Versions(), m.expected.Versions())
+			}
+			return nil, err
 		}
 
 		// Build DSN and create pool config
@@ -378,6 +415,10 @@ func (m *Manager) checkPoolsHealth() {
 		tenantID := key.(string)
 		mp := value.(*ManagedPool)
 
+		if mp.rejection() != nil {
+			return true
+		}
+
 		// Create timeout per pool, not globally, to prevent cascading failures
 		ctx, cancel := context.WithTimeout(m.ctx, 5*time.Second)
 		defer cancel()
@@ -404,8 +445,7 @@ func (m *Manager) checkPoolsHealth() {
 	})
 }
 
-// statusCheckLoop stops serving tenants suspended or deleted after their pool
-// was opened.
+// statusCheckLoop detects suspensions, deletions and schema changes.
 func (m *Manager) statusCheckLoop() {
 	ticker := time.NewTicker(m.config.StatusCheckPeriod)
 	defer ticker.Stop()
@@ -444,18 +484,27 @@ func (m *Manager) checkTenantStatuses() {
 		}
 		return
 	}
-	active := make(map[string]struct{}, len(tenants))
+	active := make(map[string]*tenantcore.Tenant, len(tenants))
 	for _, t := range tenants {
-		active[t.ID] = struct{}{}
+		active[t.ID] = t
 	}
 
 	for tenantID, mp := range open {
-		_, ok := active[tenantID]
-		if mp.inactive.Swap(!ok) == ok {
-			m.log.Info("tenant status changed", "tenant_id", tenantID, "active", ok)
+		rejection := m.poolRejection(active[tenantID])
+		mp.mu.Lock()
+		previous := mp.blocked
+		mp.blocked = rejection
+		mp.mu.Unlock()
+		if previous != rejection {
+			if errors.Is(rejection, tenantcore.ErrSchemaMismatch) {
+				m.log.Errorw("tenant pool blocked by schema change", "tenant_id", tenantID,
+					"tenant_schema", active[tenantID].Schema().Versions(), "expected_schema", m.expected.Versions())
+			} else {
+				m.log.Infow("tenant pool eligibility changed", "tenant_id", tenantID, "rejection", rejection)
+			}
 		}
-		if !ok {
-			m.closeIdlePool(tenantID, mp, "tenant is not active")
+		if rejection != nil {
+			m.closeIdlePool(tenantID, mp, rejection.Error())
 		}
 	}
 }
@@ -576,7 +625,7 @@ func (m *Manager) GetRegistry() tenantcore.Registry {
 	return m.registry
 }
 
-// PrewarmPools creates pools for all active tenants.
+// PrewarmPools creates pools only for active tenants at the expected schema.
 // Useful for reducing latency on first requests.
 func (m *Manager) PrewarmPools(ctx context.Context) error {
 	tenants, err := m.registry.ListActive(ctx)
@@ -584,12 +633,15 @@ func (m *Manager) PrewarmPools(ctx context.Context) error {
 		return fmt.Errorf("list active tenants: %w", err)
 	}
 
-	m.log.Info("prewarming pools", "tenant_count", len(tenants))
-
+	var eligible int
 	var wg sync.WaitGroup
 	errCh := make(chan error, len(tenants))
 
 	for _, t := range tenants {
+		if m.poolRejection(t) != nil {
+			continue
+		}
+		eligible++
 		wg.Add(1)
 		go func(tenant *tenantcore.Tenant) {
 			defer wg.Done()
@@ -613,6 +665,6 @@ func (m *Manager) PrewarmPools(ctx context.Context) error {
 		return fmt.Errorf("failed to prewarm %d tenant pools: %w", len(errs), errors.Join(errs...))
 	}
 
-	m.log.Info("all pools prewarmed successfully")
+	m.log.Infow("tenant pools prewarmed", "eligible", eligible, "skipped", len(tenants)-eligible)
 	return nil
 }
