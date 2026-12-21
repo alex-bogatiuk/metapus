@@ -236,3 +236,46 @@ func TestNonNegativeRegisterRefusesConcurrentOversell(t *testing.T) {
 	require.Equal(t, 1, failed, "%v", errs)
 	require.Equal(t, units(2), f.balance(t, id.Nil()))
 }
+
+// A register's own control sees what each posting and unposting leaves in
+// the combinations it moves, with the document, and refuses it as it is:
+// here an order may hold no stock while it is closed.
+func TestRegisterControlRefusesWhatItsRuleForbids(t *testing.T) {
+	f := newControlFixture(t)
+	order, closed := id.New(), true
+	var seen []id.ID
+	f.register.Control(func(_ context.Context, doc posting.Postable, balances []stockMovement) error {
+		seen = append(seen, doc.GetID())
+		for _, b := range balances {
+			if closed && b.OrderID == order && b.Quantity != 0 {
+				return apperror.NewBusinessRule("ORDER_CLOSED", "Заказ закрыт")
+			}
+		}
+		return nil
+	})
+	receipt := f.document(stockLine{quantity: units(5)})
+	require.NoError(t, f.post(receipt))
+	require.Equal(t, []id.ID{receipt.GetID()}, seen)
+
+	// A reserve for the closed order is refused and leaves nothing.
+	reserve := f.document(stockLine{quantity: units(2), expense: true}, stockLine{order: order, quantity: units(2)})
+	require.ErrorContains(t, f.post(reserve), "Заказ закрыт")
+	require.Equal(t, int64(0), f.balance(t, order))
+	require.Equal(t, units(5), f.balance(t, id.Nil()))
+
+	// Reserved and shipped while the order is open; once it closes,
+	// unposting the shipment, which would give the stock back to it, is
+	// refused, with the shipment as the document.
+	closed = false
+	require.NoError(t, f.post(reserve))
+	shipment := f.document(stockLine{order: order, quantity: units(2), expense: true})
+	require.NoError(t, f.post(shipment))
+	closed, seen = true, nil
+	require.ErrorContains(t, f.unpost(shipment), "Заказ закрыт")
+	require.Equal(t, []id.ID{shipment.GetID()}, seen)
+	require.Equal(t, int64(0), f.balance(t, order))
+
+	// A posting that leaves the closed order as it was passes.
+	require.NoError(t, f.post(f.document(stockLine{quantity: units(1), expense: true})))
+	require.Equal(t, units(2), f.balance(t, id.Nil()))
+}

@@ -58,14 +58,30 @@ type Declared interface {
 // Declare it once as a package variable with New and register it with the
 // configuration's registry (RegisterAccumulation), which binds its storage.
 type Register[M any] struct {
-	schema *Schema
-	store  atomic.Pointer[storeBox]
-	names  atomic.Pointer[namesBox]
+	schema  *Schema
+	store   atomic.Pointer[storeBox]
+	names   atomic.Pointer[namesBox]
+	control atomic.Pointer[controlBox[M]]
 }
 
 type storeBox struct{ Store }
 
 type namesBox struct{ domain.RefResolver }
+
+type controlBox[M any] struct {
+	check func(ctx context.Context, doc posting.Postable, balances []M) error
+}
+
+// Control gives the register a rule of its own for what a posting leaves,
+// beside NonNegative: check runs in the transaction of every posting and
+// unposting that moves the register, once every register is written, with
+// the combinations the posting moves locked. It gets the document being
+// posted (as stored, for an unposting) and the balances rows of those
+// combinations; an error refuses the posting as it is. Controlling again
+// replaces the check.
+func (r *Register[M]) Control(check func(ctx context.Context, doc posting.Postable, balances []M) error) {
+	r.control.Store(&controlBox[M]{check})
+}
 
 // BindNames lets the register name the references in its messages, such as
 // the warehouse and item of a shortage, as the user may read them. Without

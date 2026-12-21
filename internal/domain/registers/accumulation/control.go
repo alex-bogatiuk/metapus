@@ -66,6 +66,8 @@ type controlPlan struct {
 	names        domain.RefResolver
 	combinations []*combination
 	balances     func(ctx context.Context) (map[string][]int64, error)
+	// control runs the register's own check (Register.Control), nil without one.
+	control func(ctx context.Context) error
 }
 
 // planControl notes the combinations the document's current movements and
@@ -125,7 +127,7 @@ func (r *Register[M]) planControl(ctx context.Context, doc posting.Postable, set
 	for _, key := range slices.Sorted(maps.Keys(byKey)) {
 		plan.combinations = append(plan.combinations, byKey[key])
 	}
-	plan.balances = func(ctx context.Context) (map[string][]int64, error) {
+	rows := func(ctx context.Context) ([]M, error) {
 		dims := make([][]any, len(plan.combinations))
 		for i, c := range plan.combinations {
 			dims[i] = c.dimensions
@@ -134,12 +136,28 @@ func (r *Register[M]) planControl(ctx context.Context, doc posting.Postable, set
 		if err := store.SelectBalancesOf(ctx, r.schema, dims, &rows); err != nil {
 			return nil, fmt.Errorf("select %s balances: %w", r.schema.Key, err)
 		}
+		return rows, nil
+	}
+	plan.balances = func(ctx context.Context) (map[string][]int64, error) {
+		rows, err := rows(ctx)
+		if err != nil {
+			return nil, err
+		}
 		result := make(map[string][]int64, len(rows))
 		for i := range rows {
 			v := reflect.ValueOf(&rows[i]).Elem()
 			result[combinationKey(r.schema.dimensionValues(v))] = r.schema.resourceValues(v)
 		}
 		return result, nil
+	}
+	if box := r.control.Load(); box != nil {
+		plan.control = func(ctx context.Context) error {
+			rows, err := rows(ctx)
+			if err != nil {
+				return err
+			}
+			return box.check(ctx, doc, rows)
+		}
 	}
 	return plan, nil
 }
@@ -185,7 +203,8 @@ func (controller) ReverseMovements(context.Context, id.ID, int) error { return n
 // their keys across all registers, so two postings never wait for each other
 // in a circle; then the balance triggers write rows no other posting holds.
 // The check it returns refuses the posting when a NonNegative register's
-// resource ends below zero in a combination the posting lowered.
+// resource ends below zero in a combination the posting lowered, then runs
+// each register's own check (Register.Control).
 func (c controller) BeginControl(ctx context.Context, doc posting.Postable, set *posting.MovementSet) (posting.PostingCheck, error) {
 	var plans []*controlPlan
 	var keys []int64
@@ -242,10 +261,18 @@ func check(ctx context.Context, plans []*controlPlan) error {
 			}
 		}
 	}
-	if len(found) == 0 {
-		return nil
+	if len(found) > 0 {
+		return shortageError(ctx, found)
 	}
-	return shortageError(ctx, found)
+	for _, plan := range plans {
+		if plan.control == nil {
+			continue
+		}
+		if err := plan.control(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // maxShortagesInMessage keeps the message readable; the details list all.

@@ -25,6 +25,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/contract_trade_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/customer_order_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/goods_issue_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
@@ -75,6 +76,10 @@ func register(reg *registry.Registry) {
 	reg.RegisterAccumulation(purchases.Register)
 	reg.RegisterAccumulation(sales.Register)
 	reg.RegisterAccumulation(inventory_cost.Register)
+	// A closed order awaits nothing and holds no reserve: no posting may
+	// change that, whichever document it is.
+	customer_orders.Register.Control(customer_order.ControlAwaited(customer_order_repo.Orders{}))
+	stock.Register.Control(customer_order.ControlReserve(customer_order_repo.Orders{}))
 	reg.RegisterInformation(order_state_history.Register)
 	reg.RegisterInformation(item_prices.Register)
 	for _, ds := range reportDatasets() {
