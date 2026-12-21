@@ -2549,6 +2549,18 @@ export const VariantResponseSchema: z.ZodType<Wire.VariantResponse> = z.lazy(() 
   "updatedAt": z.string(),
 }))
 
+export const VariantsPivotLayoutSchema: z.ZodType<Wire.VariantsPivotLayout> = z.lazy(() => z.object({
+  "rows": z.string(),
+  "columns": z.string().optional(),
+  "measure": z.string(),
+}))
+
+export const VariantsPivotLayoutInputSchema: z.ZodType<Wire.VariantsPivotLayoutInput> = z.lazy(() => z.strictObject({
+  "rows": z.string().optional(),
+  "columns": z.string().optional(),
+  "measure": z.string().optional(),
+}))
+
 export const VariantsVariantConfigSchema: z.ZodType<Wire.VariantsVariantConfig> = z.lazy(() => z.object({
   "selectedFields": z.array(z.string()),
   "visibleColumns": z.array(z.string()),
@@ -2557,6 +2569,8 @@ export const VariantsVariantConfigSchema: z.ZodType<Wire.VariantsVariantConfig> 
   "sortDirection": z.string(),
   "filters": z.record(z.string(), jsonValueSchema),
   "advancedFilters": z.array(FilterItemSchema),
+  "view": z.string().optional(),
+  "pivot": VariantsPivotLayoutSchema.optional(),
 }))
 
 export const VariantsVariantConfigInputSchema: z.ZodType<Wire.VariantsVariantConfigInput> = z.lazy(() => z.strictObject({
@@ -2567,6 +2581,8 @@ export const VariantsVariantConfigInputSchema: z.ZodType<Wire.VariantsVariantCon
   "sortDirection": z.string().optional(),
   "filters": z.record(z.string(), jsonValueSchema).optional(),
   "advancedFilters": z.array(FilterItemInputSchema).optional(),
+  "view": z.string().optional(),
+  "pivot": VariantsPivotLayoutInputSchema.nullable().optional(),
 }))
 
 export const WebSocketTicketResponseSchema: z.ZodType<Wire.WebSocketTicketResponse> = z.lazy(() => z.object({

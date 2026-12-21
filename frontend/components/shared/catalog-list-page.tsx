@@ -2,8 +2,8 @@
 
 import { useShallow } from "zustand/react/shallow"
 import React, { useMemo, useCallback, useRef, useState, useEffect } from "react"
-import { useRouter } from "next/navigation"
-import { Plus, Copy, Pencil, Trash2, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText } from "lucide-react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { Plus, Copy, Pencil, Trash2, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -17,6 +17,8 @@ import { CatalogImportDialog } from "@/components/shared/catalog-import-dialog"
 import { allowsDocumentBatchAction, hasDocumentCapability } from "@/lib/document-capabilities"
 import { findHTTPContract } from "@/lib/http-contracts"
 import { DataTable, type Column } from "@/components/shared/data-table"
+import { ListKanbanView, type ListKanbanConfig, type ListKanbanStatusOption } from "@/components/shared/list-kanban-view"
+import { ListCalendarView, type ListCalendarConfig } from "@/components/shared/list-calendar-view"
 import { ColumnChooserPopover } from "@/components/shared/column-chooser-popover"
 import { FilterSidebar } from "@/components/shared/filter-sidebar"
 import { ListContent } from "@/components/shared/list-content"
@@ -46,6 +48,15 @@ import type { DocumentCapabilities } from "@/types/metadata"
 import { toast } from "sonner"
 
 // ── Config ──────────────────────────────────────────────────────────────
+
+export type ListViewMode = "table" | "kanban" | "calendar"
+
+export interface CatalogListViewsConfig<T> {
+  kanban?: ListKanbanConfig<T>
+  calendar?: ListCalendarConfig<T>
+}
+
+export type { ListKanbanConfig, ListKanbanStatusOption, ListCalendarConfig }
 
 export interface CatalogListPageConfig<T extends { id: string }> {
   rowsState: import("@/stores/useTabStateStore").TabStateKey<T[]>
@@ -105,6 +116,8 @@ export interface CatalogListPageConfig<T extends { id: string }> {
     /** Metadata-driven generic document capabilities. */
     capabilities: DocumentCapabilities | undefined
   }
+  /** Optional alternative list views (Kanban by status, Calendar by date). */
+  views?: CatalogListViewsConfig<T>
 }
 
 // ── Component ───────────────────────────────────────────────────────────
@@ -128,10 +141,13 @@ export function CatalogListPage<T extends { id: string }>({
   config: CatalogListPageConfig<T>
 }) {
   const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
   const scrollContainerRef = useRef<HTMLDivElement>(null)
 
   const {
     items,
+    appliedQuery,
     loading,
     refreshing,
     loadingMore,
@@ -635,6 +651,35 @@ export function CatalogListPage<T extends { id: string }>({
     return candidate.number ?? candidate.name ?? null
   }, [focusedItem])
 
+  // ── Alternative views (Table / Kanban / Calendar, URL-driven) ─────
+  const hasKanban = Boolean(config.views?.kanban)
+  const hasCalendar = Boolean(config.views?.calendar)
+  const hasAltViews = hasKanban || hasCalendar
+
+  const rawViewParam = searchParams.get("view")
+  const viewMode: ListViewMode =
+    rawViewParam === "kanban" && hasKanban
+      ? "kanban"
+      : rawViewParam === "calendar" && hasCalendar
+        ? "calendar"
+        : "table"
+
+  const setViewMode = useCallback(
+    (next: ListViewMode) => {
+      const params = new URLSearchParams(searchParams.toString())
+      if (next === "table") {
+        params.delete("view")
+      } else {
+        params.set("view", next)
+      }
+      const qs = params.toString()
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
+    },
+    [pathname, router, searchParams],
+  )
+
+  const kanbanConfig = config.views?.kanban
+
   return (
     <div className="flex h-full flex-col" data-list-page>
       <DataToolbar
@@ -644,9 +689,49 @@ export function CatalogListPage<T extends { id: string }>({
         onSearchChange={setSearchQuery}
         searchInputRef={(el) => { searchInputRef.current = el }}
         extraButtons={
-          <Button variant="outline" size="sm" onClick={refresh}>
-            Обновить
-          </Button>
+          <>
+            <Button variant="outline" size="sm" onClick={refresh}>
+              Обновить
+            </Button>
+            {hasAltViews && (
+              <div className="inline-flex items-center rounded-md border bg-muted/40 p-0.5" role="group" aria-label="Режим отображения">
+                <Button
+                  type="button"
+                  variant={viewMode === "table" ? "secondary" : "ghost"}
+                  size="sm"
+                  className={cn("h-7 gap-1 px-2 text-xs", viewMode === "table" && "bg-background shadow-xs")}
+                  onClick={() => setViewMode("table")}
+                >
+                  <Table2 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Таблица</span>
+                </Button>
+                {hasKanban && (
+                  <Button
+                    type="button"
+                    variant={viewMode === "kanban" ? "secondary" : "ghost"}
+                    size="sm"
+                    className={cn("h-7 gap-1 px-2 text-xs", viewMode === "kanban" && "bg-background shadow-xs")}
+                    onClick={() => setViewMode("kanban")}
+                  >
+                    <Kanban className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Канбан</span>
+                  </Button>
+                )}
+                {hasCalendar && (
+                  <Button
+                    type="button"
+                    variant={viewMode === "calendar" ? "secondary" : "ghost"}
+                    size="sm"
+                    className={cn("h-7 gap-1 px-2 text-xs", viewMode === "calendar" && "bg-background shadow-xs")}
+                    onClick={() => setViewMode("calendar")}
+                  >
+                    <CalendarDays className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Календарь</span>
+                  </Button>
+                )}
+              </div>
+            )}
+          </>
         }
         menuItems={[
           {
@@ -687,42 +772,67 @@ export function CatalogListPage<T extends { id: string }>({
               onRetry={refresh}
               emptyMessage={config.emptyMessage ?? "Список пуст."}
             >
-              <DataTable
-                data={items}
-                columns={effectiveColumns}
-                selectedIds={selectedIds}
-                isAllSelected={isAllSelected}
-                isIndeterminate={isIndeterminate}
-                onToggleAll={toggleAll}
-                onToggleItem={toggleItem}
-                sortColumn={sortColumn}
-                sortDirection={sortDirection}
-                onSort={handleSort}
-                focusedId={focusedId}
-                focusedColumnKey={focusedColumnKey}
-                onRowClick={onRowClick}
-                onCellClick={focusCell}
-                onSelectRows={selectRows}
-                onRowDoubleClick={(item) => router.push(config.editHref(item))}
-                colWidths={colWidths}
-                onResizeStart={onResizeStart}
-                isResizing={isResizing}
-                renderPrefix={config.renderPrefix}
-                rowClassName={config.rowClassName}
-                renderContextMenu={effectiveRenderContextMenu}
-              />
-              {/* Below the rows and pinned to the bottom, so selecting rows does not move them. */}
-              {effectiveSelectAll && (
-                <div className="sticky bottom-0 z-20 bg-background shadow-[0_-1px_0_hsl(var(--border))] empty:hidden">
-                  <SelectAllBanner
-                    selectedCount={selectedIds.length}
-                    totalCount={effectiveSelectAll.totalCount}
-                    selectAllByFilter={effectiveSelectAll.selectAllByFilter}
-                    excludedCount={effectiveSelectAll.excludedIds.length}
-                    onSelectAll={effectiveSelectAll.activateSelectAll}
-                    onClearAll={effectiveSelectAll.clearSelection}
+              {viewMode === "kanban" && kanbanConfig ? (
+                <ListKanbanView
+                  fetcher={config.fetcher}
+                  query={appliedQuery}
+                  config={kanbanConfig}
+                  focusedId={focusedId}
+                  onCardClick={onRowClick}
+                  onCardOpen={(item) => router.push(config.editHref(item))}
+                  renderPrefix={config.renderPrefix}
+                  rowClassName={config.rowClassName}
+                />
+              ) : viewMode === "calendar" && config.views?.calendar ? (
+                <ListCalendarView
+                  fetcher={config.fetcher}
+                  query={appliedQuery}
+                  config={config.views.calendar}
+                  focusedId={focusedId}
+                  onItemClick={onRowClick}
+                  onItemOpen={(item) => router.push(config.editHref(item))}
+                  renderPrefix={config.renderPrefix}
+                />
+              ) : (
+                <>
+                  <DataTable
+                    data={items}
+                    columns={effectiveColumns}
+                    selectedIds={selectedIds}
+                    isAllSelected={isAllSelected}
+                    isIndeterminate={isIndeterminate}
+                    onToggleAll={toggleAll}
+                    onToggleItem={toggleItem}
+                    sortColumn={sortColumn}
+                    sortDirection={sortDirection}
+                    onSort={handleSort}
+                    focusedId={focusedId}
+                    focusedColumnKey={focusedColumnKey}
+                    onRowClick={onRowClick}
+                    onCellClick={focusCell}
+                    onSelectRows={selectRows}
+                    onRowDoubleClick={(item) => router.push(config.editHref(item))}
+                    colWidths={colWidths}
+                    onResizeStart={onResizeStart}
+                    isResizing={isResizing}
+                    renderPrefix={config.renderPrefix}
+                    rowClassName={config.rowClassName}
+                    renderContextMenu={effectiveRenderContextMenu}
                   />
-                </div>
+                  {/* Below the rows and pinned to the bottom, so selecting rows does not move them. */}
+                  {effectiveSelectAll && (
+                    <div className="sticky bottom-0 z-20 bg-background shadow-[0_-1px_0_hsl(var(--border))] empty:hidden">
+                      <SelectAllBanner
+                        selectedCount={selectedIds.length}
+                        totalCount={effectiveSelectAll.totalCount}
+                        selectAllByFilter={effectiveSelectAll.selectAllByFilter}
+                        excludedCount={effectiveSelectAll.excludedIds.length}
+                        onSelectAll={effectiveSelectAll.activateSelectAll}
+                        onClearAll={effectiveSelectAll.clearSelection}
+                      />
+                    </div>
+                  )}
+                </>
               )}
             </ListContent>
             <ScrollSentinel

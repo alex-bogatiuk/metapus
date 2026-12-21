@@ -451,3 +451,67 @@ func TestDrillDownOfAChangedDataset(t *testing.T) {
 	noAmount := security.WithFieldPolicies(r.Context(), map[string]*security.FieldPolicy{"debts:read": {EntityName: "debts", Action: "read", AllowedFields: []string{"*", "-amount"}}})
 	require.NotContains(t, shown(noAmount), "lot", "the report would not show it")
 }
+
+// TestDrillDownOfAPivotTotal: a pivot adds up the rows of the report it
+// shows, by one or two of its columns. Its total is the row of the same
+// report with only those columns, and the movements that row opens.
+func TestDrillDownOfAPivotTotal(t *testing.T) {
+	r := reporttest.NewRegisters(t)
+	ctx := r.Context()
+	insertDebt(t, r, time.Date(2026, 2, 10, 9, 0, 0, 0, time.UTC), "expense", r.OrgA, "L1", r.USD, 20000, 900)
+	insertDebt(t, r, time.Date(2026, 2, 11, 9, 0, 0, 0, time.UTC), "receipt", r.OrgB, "L1", r.USD, 5000, 50)
+	insertDebt(t, r, time.Date(2026, 2, 12, 9, 0, 0, 0, time.UTC), "receipt", r.OrgB, "", r.USD, 10000, 100)
+	month := map[string]any{schema.ParamFromDate: "2026-02-01", schema.ParamToDate: "2026-02-28"}
+	for _, view := range []string{"balances", "turnovers", "balances_and_turnovers"} {
+		t.Run(view, func(t *testing.T) {
+			dataset := "debts-" + view
+			meta, err := r.Compiler.ReadableMeta(ctx, dataset)
+			require.NoError(t, err)
+			var quantities []string
+			for _, column := range meta.DrillDown.Columns {
+				if column[:3] == "qua" {
+					quantities = append(quantities, column)
+				}
+			}
+			filters := month
+			if view == "balances" {
+				filters = map[string]any{}
+			}
+			full, err := r.Compiler.Execute(ctx, compiler.QueryRequest{Dataset: dataset, Filters: filters, Select: append([]string{"organization_id", "lot", "basis"}, quantities...)})
+			require.NoError(t, err)
+			require.Greater(t, len(full.Items), 2)
+			for _, by := range [][]string{{"lot"}, {"organization_id"}, {"lot", "organization_id"}, {}} {
+				// The pivot's totals: the full report's rows added up by these columns.
+				totals := map[string]map[string]decimal.Decimal{}
+				rows := map[string]map[string]any{}
+				for _, item := range full.Items {
+					row := drillRow(t, r.Compiler, ctx, dataset, item)
+					for key := range row {
+						if !slices.Contains(by, key) {
+							delete(row, key)
+						}
+					}
+					key := fmt.Sprint(row)
+					rows[key] = row
+					if totals[key] == nil {
+						totals[key] = map[string]decimal.Decimal{}
+					}
+					for _, column := range quantities {
+						if text, ok := item[column].(string); ok {
+							totals[key][column] = totals[key][column].Add(decimal.RequireFromString(text))
+						}
+					}
+				}
+				narrowed := compiler.QueryRequest{Dataset: dataset, Filters: filters, Select: append(slices.Clone(by), quantities...)}
+				for key, row := range rows {
+					for _, column := range quantities {
+						name := fmt.Sprintf("%s by %v: %s of %v", view, by, column, row)
+						result, err := r.Compiler.DrillDown(ctx, compiler.DrillDownRequest{Query: narrowed, Column: column, Row: row})
+						require.NoError(t, err, name)
+						require.True(t, totals[key][column].Equal(decimal.RequireFromString(result.Total)), "%s: pivot %s, movements %s", name, totals[key][column], result.Total)
+					}
+				}
+			}
+		})
+	}
+}

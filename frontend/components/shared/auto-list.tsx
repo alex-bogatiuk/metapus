@@ -23,24 +23,28 @@ import type { JsonObject } from "@/lib/json-value"
 import React, { useMemo, useCallback, useEffect, useState } from "react"
 import { Ban, CircleCheck, Circle } from "lucide-react"
 import { api, apiFetch, readCachedMetaEntity } from "@/lib/api"
+import { camelToSnake } from "@/lib/filter-utils"
 import {
     formatCellValue,
     getFieldValue,
+    mapFieldType,
     mergeListColumns,
     resolveDefaultVisibleKeys,
+    SYSTEM_FIELDS_SKIP,
     type MetadataField,
 } from "@/lib/metadata-columns"
 import { entityRegistry, type AutoListColumn } from "@/lib/entity-registry"
 import { registerFromMetadata } from "@/lib/entity-registry-defaults"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useEnumFormatter } from "@/hooks/useEntityFiltersMeta"
-import { CatalogListPage } from "@/components/shared/catalog-list-page"
+import { CatalogListPage, type CatalogListViewsConfig } from "@/components/shared/catalog-list-page"
 import { DataTableSkeleton } from "@/components/shared/data-table-skeleton"
 import { createTabStateKey } from "@/stores/useTabStateStore"
 import type { Column } from "@/components/shared/data-table"
 import type { CursorListParams, CursorListResponse } from "@/types/common"
 import { buildListQS } from "@/lib/api"
 import type { DocumentCapabilities } from "@/types/metadata"
+import type * as Contract from "@/types/generated/http-contracts"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
 
 /** Dynamic row type: always has `id`, all other fields are unknown. */
@@ -161,6 +165,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
         entityName: string
         fields: MetadataField[]
         disabledFields?: string[]
+        statuses?: Contract.MetadataStatusModelDef
         failed: boolean
     } | null>(null)
 
@@ -173,6 +178,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
                     entityName,
                     fields: meta.fields ?? [],
                     disabledFields: meta.disabledFields,
+                    statuses: meta.statuses,
                     failed: false,
                 })
             })
@@ -187,10 +193,11 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
     const cached = readCachedMetaEntity(entityName)
     const effectiveMetadata = (metadata?.entityName === entityName)
         ? metadata
-        : (cached ? { entityName, fields: cached.fields ?? [], disabledFields: cached.disabledFields, failed: false } : null)
+        : (cached ? { entityName, fields: cached.fields ?? [], disabledFields: cached.disabledFields, statuses: cached.statuses, failed: false } : null)
 
     const metaFields = effectiveMetadata?.fields ?? null
     const disabledFields = effectiveMetadata?.disabledFields
+    const metaStatuses = effectiveMetadata?.statuses
     const metaFailed = effectiveMetadata?.failed ?? false
 
     const rawColumns = useMemo<AutoListColumn[]>(() => {
@@ -267,6 +274,94 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
 
     const apiBasePath = isDocument ? `/document/${routePrefix}` : `/catalog/${routePrefix}`
 
+    const views = useMemo<CatalogListViewsConfig<DynamicRow> | undefined>(() => {
+        if (!metaFields) return undefined
+        const disabled = new Set(disabledFields ?? [])
+        const activeFields = metaFields.filter((f) => !disabled.has(f.name) && !SYSTEM_FIELDS_SKIP.has(f.name))
+        const statusFieldName = metaStatuses?.field
+
+        // Documents have a date; a catalog's days are not what its list is about.
+        const dateField = isDocument ? activeFields.find((f) => f.name === "date") ?? { name: "date", type: "datetime" } : undefined
+        const amountField = activeFields.find((f) => f.type === "money")
+        const subtitleField = activeFields.find(
+            (f) =>
+                f.name !== "number"
+                && f.name !== "code"
+                && f.name !== "name"
+                && f.name !== statusFieldName
+                && (f.type === "reference" || f.type === "string"),
+        )
+
+        const getTitle = (item: DynamicRow): string => {
+            const primary = isDocument
+                ? (getFieldValue(item, "number") ?? getFieldValue(item, "name"))
+                : (getFieldValue(item, "name") ?? getFieldValue(item, "code"))
+            const text = primary !== undefined && primary !== null ? String(primary) : ""
+            return text || item.id
+        }
+
+        const getSubtitle = subtitleField
+            ? (item: DynamicRow): string | null => {
+                const raw = getFieldValue(item, subtitleField.name)
+                const formatted = formatCellValue(raw, mapFieldType(subtitleField.type), item)
+                return formatted && formatted !== "—" ? formatted : null
+            }
+            : undefined
+
+        const getDateText = dateField
+            ? (item: DynamicRow): string | null => {
+                const raw = getFieldValue(item, dateField.name)
+                const formatted = formatCellValue(raw, "date", item)
+                return formatted && formatted !== "—" ? formatted : null
+            }
+            : undefined
+
+        const getAmountText = amountField
+            ? (item: DynamicRow): string | null => {
+                const raw = getFieldValue(item, amountField.name)
+                const formatted = formatCellValue(raw, "money", item)
+                return formatted && formatted !== "—" ? formatted : null
+            }
+            : undefined
+
+        const statusLabelByValue = metaStatuses
+            ? new Map(metaStatuses.values.map((v) => [v.value, v.label]))
+            : null
+
+        const result: CatalogListViewsConfig<DynamicRow> = {}
+
+        if (metaStatuses && metaStatuses.values.length > 0) {
+            result.kanban = {
+                statusFilterField: camelToSnake(metaStatuses.field),
+                statuses: metaStatuses.values,
+                getTitle,
+                getSubtitle,
+                getDate: getDateText,
+                getAmount: getAmountText,
+            }
+        }
+
+        if (dateField) {
+            result.calendar = {
+                dateFilterField: camelToSnake(dateField.name),
+                getDate: (item) => {
+                    const raw = getFieldValue(item, dateField.name)
+                    return typeof raw === "string" ? raw : null
+                },
+                getTitle,
+                getSubtitle,
+                getStatusLabel: metaStatuses
+                    ? (item) => {
+                        const raw = String(getFieldValue(item, metaStatuses.field) ?? "")
+                        return statusLabelByValue?.get(raw) ?? (raw || null)
+                    }
+                    : undefined,
+            }
+        }
+
+        return result.kanban || result.calendar ? result : undefined
+    }, [metaFields, disabledFields, metaStatuses, isDocument])
+
     if (!metaFields && !metaFailed) {
         return <DataTableSkeleton />
     }
@@ -292,6 +387,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
                 rowClassName,
                 renderSelectionPanel,
                 documentMode: isDocument ? { basePath: apiBasePath, capabilities: documentCapabilities } : undefined,
+                views,
             }}
         />
     )

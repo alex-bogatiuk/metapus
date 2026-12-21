@@ -48,7 +48,7 @@ import {
 } from "@/components/ui/sheet"
 import {
     Loader2, Play, Download, Columns3, Layers, AlertCircle, Inbox,
-    ChevronDown, ChevronRight, Link2, Save, BookmarkCheck, Trash2, Table2, BarChart3, X,
+    ChevronDown, ChevronRight, Link2, Save, BookmarkCheck, Trash2, Table2, Grid3X3, BarChart3, X,
     ListTree,
 } from "lucide-react"
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
@@ -57,6 +57,7 @@ import type { UseReportPageReturn } from "@/hooks/useReportPage"
 import type { DisplayRow, ReportColumnDef, FieldTreeNode } from "@/types/report-meta"
 import { FilterSidebar } from "@/components/shared/filter-sidebar"
 import { ReportDrillDownSheet, type DrillDownTarget } from "@/components/shared/report-drilldown-sheet"
+import { ReportPivotView } from "@/components/shared/report-pivot-view"
 import {
     DndContext,
     closestCenter,
@@ -299,6 +300,16 @@ function ReportContent({ report }: { report: UseReportPageReturn }) {
                     </div>
                     {viewMode === "chart" ? (
                         <ReportChartPlaceholder report={report} />
+                    ) : viewMode === "pivot" && meta ? (
+                        <ReportPivotView
+                            meta={meta}
+                            items={report.items}
+                            columns={report.effectiveColumns}
+                            query={report.itemsQuery}
+                            layout={report.pivotLayout}
+                            onLayoutChange={report.setPivotLayout}
+                            onDrillDown={setDrillDownTarget}
+                        />
                     ) : (
                         <ReportTable
                             rows={displayRows}
@@ -915,14 +926,31 @@ function ViewModeToggle({ report }: { report: UseReportPageReturn }) {
                 size="sm"
                 className="rounded-r-none border-r gap-1"
                 onClick={() => report.setViewMode("table")}
+                title="Таблица"
+                aria-label="Таблица"
+                aria-pressed={report.viewMode === "table"}
             >
                 <Table2 className="h-4 w-4" />
+            </Button>
+            <Button
+                variant={report.viewMode === "pivot" ? "secondary" : "ghost"}
+                size="sm"
+                className="rounded-none border-r gap-1"
+                onClick={() => report.setViewMode("pivot")}
+                title="Сводная таблица"
+                aria-label="Сводная таблица"
+                aria-pressed={report.viewMode === "pivot"}
+            >
+                <Grid3X3 className="h-4 w-4" />
             </Button>
             <Button
                 variant={report.viewMode === "chart" ? "secondary" : "ghost"}
                 size="sm"
                 className="rounded-l-none gap-1"
                 onClick={() => report.setViewMode("chart")}
+                title="График"
+                aria-label="График"
+                aria-pressed={report.viewMode === "chart"}
             >
                 <BarChart3 className="h-4 w-4" />
             </Button>

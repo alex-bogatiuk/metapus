@@ -44,6 +44,28 @@ type VariantConfig struct {
 	SortDirection   string         `json:"sortDirection"`
 	Filters         map[string]any `json:"filters"`
 	AdvancedFilters []filter.Item  `json:"advancedFilters"`
+	// View is how the report is shown: a table (the default), a pivot or a chart.
+	View View `json:"view,omitempty"`
+	// Pivot lays out the pivot; without it the pivot takes the report's first columns.
+	Pivot *PivotLayout `json:"pivot,omitempty"`
+}
+
+// View is how a report variant is shown.
+type View string
+
+const (
+	ViewTable View = "table"
+	ViewPivot View = "pivot"
+	ViewChart View = "chart"
+)
+
+// PivotLayout is what a pivot is laid out by: the column of its rows, the
+// one it is split by (none without Columns) and the total it shows. The
+// keys are the report's columns, checked by the page as it shows the pivot.
+type PivotLayout struct {
+	Rows    string `json:"rows"`
+	Columns string `json:"columns,omitempty"`
+	Measure string `json:"measure"`
 }
 
 // Validate checks the basic integrity of the report variant.
@@ -64,6 +86,21 @@ func (r *ReportVariant) Validate(ctx context.Context) error {
 			err = apperror.NewValidation("validation failed")
 		}
 		err = err.WithDetail("visibility", "invalid visibility type")
+	}
+
+	switch r.Config.View {
+	case "", ViewTable, ViewPivot, ViewChart:
+	default:
+		if err == nil {
+			err = apperror.NewValidation("validation failed")
+		}
+		err = err.WithDetail("config.view", "unknown view")
+	}
+	if p := r.Config.Pivot; p != nil && (p.Rows == "" || p.Measure == "" || p.Columns == p.Rows) {
+		if err == nil {
+			err = apperror.NewValidation("validation failed")
+		}
+		err = err.WithDetail("config.pivot", "rows and measure are required, columns differ from rows")
 	}
 
 	if r.Visibility == VisibilityPersonal && r.AuthorID == nil {

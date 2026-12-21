@@ -39,6 +39,7 @@ import { restoreVariantState } from "@/lib/schemas/report-variants"
 import { createTabStateKey } from "@/stores/useTabStateStore"
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
 import type { DatasetQueryRequest } from "@/types/generated/http-contracts"
+import type { PivotLayout } from "@/lib/report-pivot"
 import type {
   DisplayRow,
   FieldTreeNode,
@@ -122,8 +123,16 @@ import type { ReportVariant } from "@/types/report-variant"
 import { downloadBlob } from "@/lib/download"
 import { refPresentationPath } from "@/lib/report-ref"
 
+/** How a variant keeps the view: the pivot's layout once the user has chosen it. */
+function variantView(view: ReportViewMode, pivot: PivotLayout | null) {
+    return {
+        view,
+        pivot: pivot ? { rows: pivot.rows, ...(pivot.columns ? { columns: pivot.columns } : {}), measure: pivot.measure } : undefined,
+    }
+}
+
 /** View mode for report display. */
-export type ReportViewMode = "table" | "chart"
+export type ReportViewMode = "table" | "pivot" | "chart"
 
 export interface UseReportPageReturn {
     // Metadata
@@ -188,6 +197,9 @@ export interface UseReportPageReturn {
     // ── View Mode ──────────────────────────────────────
     viewMode: ReportViewMode
     setViewMode: (mode: ReportViewMode) => void
+    /** How the pivot is laid out; null until the user chooses (its first columns). */
+    pivotLayout: PivotLayout | null
+    setPivotLayout: (layout: PivotLayout | null) => void
 
     // ── Query Engine: Field Selection ────────────────────────────────
     /** Tree of available fields from Auto-Discovery. */
@@ -209,6 +221,8 @@ export interface UseReportPageReturn {
 
     /** The request the shown rows were formed by, with the fields the server grouped them by. */
     shownQuery: DatasetQueryRequest | null
+    /** The query `items` are the rows of (every row of the report, when they are shown). */
+    itemsQuery: DatasetQueryRequest | null
 
     // ── Stale State ──────────────────────────────────────────────────
     /** True if filters or selected fields changed since last generate. */
@@ -234,6 +248,7 @@ const tabKeys = {
     variants: createTabStateKey<ReportVariant[]>("report.variants"),
     activeVariantId: createTabStateKey<string | null>("report.activeVariantId"),
     viewMode: createTabStateKey<ReportViewMode>("report.viewMode"),
+    pivotLayout: createTabStateKey<PivotLayout | null>("report.pivotLayout"),
     serverDisplayRows: createTabStateKey<DisplayRow[] | null>("report.serverDisplayRows"),
     generatedQuery: createTabStateKey<DatasetQueryRequest | null>("report.generatedQuery"),
     serverDisplayQuery: createTabStateKey<DatasetQueryRequest | null>("report.serverDisplayQuery"),
@@ -678,6 +693,9 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
         }).catch(console.error)
     }, [reportKey, setVariants])
 
+    const [viewMode, setViewMode] = useTabState(tabKeys.viewMode, "table")
+    const [pivotLayout, setPivotLayout] = useTabState(tabKeys.pivotLayout, null)
+
     const saveVariant = useCallback(async (name: string, visibility: import("@/types/report-variant").VariantVisibility, isDefault: boolean) => {
         try {
             const config = {
@@ -688,6 +706,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                 sortDirection,
                 filters: { ...filterValues, __advancedState: advancedFilterValues },
                 advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta, undefined, true),
+                ...variantView(viewMode, pivotLayout),
             }
 
             const newVariant = await api.reports.variants.create({
@@ -705,7 +724,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
             console.error(e)
             toast.error("Не удалось сохранить вариант. Проверьте соединение или попробуйте позже.")
         }
-    }, [reportKey, selectedFields, visibleColumnKeys, activeGroupBy, sortColumn, sortDirection, filterValues, advancedFilterValues, filterFieldsMeta, setVariants, setActiveVariantId])
+    }, [reportKey, selectedFields, visibleColumnKeys, activeGroupBy, sortColumn, sortDirection, filterValues, advancedFilterValues, filterFieldsMeta, viewMode, pivotLayout, setVariants, setActiveVariantId])
 
     const loadVariant = useCallback((id: string) => {
         const variant = variants.find((v) => v.id === id)
@@ -719,10 +738,12 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
         setSortDirection(config.sortDirection)
         setFilterValues(filters)
         setAdvancedFilterValues(advancedState)
+        setViewMode(config.view ?? "table")
+        setPivotLayout(config.pivot ? { rows: config.pivot.rows, columns: config.pivot.columns ?? null, measure: config.pivot.measure } : null)
 
         setIsDirty(true) // Loading variant makes state dirty, needing generate()
         setActiveVariantId(id)
-    }, [variants, setSelectedFields, setVisibleColumnKeys, setActiveGroupBy, setSortColumn, setSortDirection, setFilterValues, setAdvancedFilterValues, setIsDirty, setActiveVariantId])
+    }, [variants, setSelectedFields, setVisibleColumnKeys, setActiveGroupBy, setSortColumn, setSortDirection, setFilterValues, setAdvancedFilterValues, setViewMode, setPivotLayout, setIsDirty, setActiveVariantId])
 
     const deleteVariant = useCallback(async (id: string) => {
         try {
@@ -751,6 +772,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                 sortDirection,
                 filters: { ...filterValues, __advancedState: advancedFilterValues },
                 advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta, undefined, true),
+                ...variantView(viewMode, pivotLayout),
             }
 
             await api.reports.variants.update(id, {
@@ -770,7 +792,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
             console.error(e)
             toast.error("Не удалось обновить вариант. Проверьте соединение или попробуйте позже.")
         }
-    }, [variants, reportKey, selectedFields, visibleColumnKeys, activeGroupBy, sortColumn, sortDirection, filterValues, advancedFilterValues, filterFieldsMeta, setVariants, setActiveVariantId])
+    }, [variants, reportKey, selectedFields, visibleColumnKeys, activeGroupBy, sortColumn, sortDirection, filterValues, advancedFilterValues, filterFieldsMeta, viewMode, pivotLayout, setVariants, setActiveVariantId])
 
     // ── Cell Selection ───────────────────────────────────────────────
     const [isDraggingSelection, setIsDraggingSelection] = useState(false)
@@ -802,7 +824,6 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
     }, [])
 
     // ── View Mode ──────────────────────────────────────
-    const [viewMode, setViewMode] = useTabState(tabKeys.viewMode, "table")
 
     // ── Server-grouped rows ─────────────────────────────────
     // Group and export the acknowledged query, even while the user edits filters.
@@ -932,6 +953,8 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
         resetSelection,
         copyShareLink,
         viewMode,
+        pivotLayout,
+        setPivotLayout,
         setViewMode,
         // Query Engine
         availableFields,
@@ -944,5 +967,6 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
         onAdvancedFilterValuesChange,
         isDirty,
         shownQuery: items.length > CLIENT_GROUPING_THRESHOLD ? serverDisplayQuery : generatedQuery,
+        itemsQuery: generatedQuery,
     }
 }

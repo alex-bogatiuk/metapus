@@ -71,8 +71,22 @@ interface UseEntityListPageOptions<T extends { id: string }> {
   additionalFilterFields?: readonly FilterFieldMeta[]
 }
 
+/**
+ * The list's request without its page: the search, filters, sort and
+ * deleted rows it was last loaded with. Views that read the list in their
+ * own pages (kanban columns, a calendar month) ask the same thing.
+ */
+export interface AppliedListQuery {
+  orderBy?: string
+  filter?: AdvancedFilterItem[]
+  includeDeleted?: boolean
+  search?: string
+}
+
 interface UseEntityListPageReturn<T extends { id: string }> {
   items: T[]
+  /** What the list was last loaded with; a new object on every reload. */
+  appliedQuery: AppliedListQuery | null
   loading: boolean
   hasCachedItems: boolean
   refreshing: boolean
@@ -180,6 +194,7 @@ export function useEntityListPage<T extends { id: string }>(
 
   // ── Tab-cached state (persists across tab switches) ────────────────
   const [items, setItems] = useTabState(options.rowsState, [])
+  const [appliedQuery, setAppliedQuery] = useState<AppliedListQuery | null>(null)
   const [hasMore, setHasMore] = useTabState(tabStateKeys.hasMore, false)
   const [hasPrev, setHasPrev] = useTabState(tabStateKeys.hasPrev, false)
   const [totalCount, setTotalCount] = useTabState(tabStateKeys.totalCount, 0)
@@ -303,6 +318,7 @@ export function useEntityListPage<T extends { id: string }>(
           skipCount: skipCount || undefined,
           search: searchRef.current || undefined,
         }
+        setAppliedQuery({ orderBy: params.orderBy, filter: params.filter, includeDeleted: params.includeDeleted, search: params.search })
         let res: ListResponse<T>
         let targetFound = false
         try {
@@ -522,6 +538,7 @@ export function useEntityListPage<T extends { id: string }>(
 
   return {
     items,
+    appliedQuery,
     loading,
     hasCachedItems: hasLoadedItems,
     refreshing,

@@ -13,7 +13,7 @@ import type { JsonObject } from "@/lib/json-value"
 
 import { moneyTotals } from "@/lib/report-money"
 import { MoneyDecimal } from "@/lib/money"
-import type { DisplayRow, ReportTotalDef, ReportTotalValue } from "@/types/report-meta"
+import type { DisplayRow, MoneyTotal, ReportTotalDef, ReportTotalValue } from "@/types/report-meta"
 
 // ── Build Display Rows ──────────────────────────────────────────────────
 
@@ -136,41 +136,44 @@ function computeTotals(
     totalDefs: ReportTotalDef[],
 ): Record<string, ReportTotalValue> {
     const result: Record<string, ReportTotalValue> = {}
-
     for (const def of totalDefs) {
-        if (def.money) { result[def.column] = moneyTotals(items, def); continue }
-        const values = items.flatMap((item) => {
-            const value = item[def.column]
-            if (value == null) return []
-            if ((typeof value !== "string" && typeof value !== "number") || value === "") throw new Error("Некорректное числовое значение отчёта")
-            const number = new MoneyDecimal(value)
-            if (!number.isFinite()) throw new Error("Некорректное числовое значение отчёта")
-            return [number]
-        })
-        const sum = () => values.reduce((a, b) => a.plus(b), new MoneyDecimal(0))
-
-        switch (def.func) {
-            case "sum":
-                result[def.column] = sum().toNumber()
-                break
-            case "count":
-                result[def.column] = values.length
-                break
-            case "avg":
-                result[def.column] = values.length > 0
-                    ? sum().div(values.length).toDecimalPlaces(16, MoneyDecimal.ROUND_HALF_UP).toNumber()
-                    : 0
-                break
-            case "min":
-                result[def.column] = values.length > 0 ? MoneyDecimal.min(...values).toNumber() : 0
-                break
-            case "max":
-                result[def.column] = values.length > 0 ? MoneyDecimal.max(...values).toNumber() : 0
-                break
-        }
+        const total = exactTotal(items, def)
+        result[def.column] = typeof total === "string" ? Number(total) : total
     }
-
     return result
+}
+
+/**
+ * A total of the rows as the report defines it, exactly: a decimal string
+ * (a count too), or for money one amount per currency. A value that is not
+ * a number fails the whole report rather than being left out of the sum.
+ */
+export function exactTotal(items: readonly JsonObject[], def: ReportTotalDef): string | MoneyTotal[] {
+    if (def.money) {
+        const total = moneyTotals([...items], def)
+        return typeof total === "number" ? String(total) : total
+    }
+    const values = items.flatMap((item) => {
+        const value = item[def.column]
+        if (value == null) return []
+        if ((typeof value !== "string" && typeof value !== "number") || value === "") throw new Error("Некорректное числовое значение отчёта")
+        const number = new MoneyDecimal(value)
+        if (!number.isFinite()) throw new Error("Некорректное числовое значение отчёта")
+        return [number]
+    })
+    const sum = () => values.reduce((a, b) => a.plus(b), new MoneyDecimal(0))
+    switch (def.func) {
+        case "sum":
+            return sum().toFixed()
+        case "count":
+            return String(values.length)
+        case "avg":
+            return values.length > 0 ? sum().div(values.length).toDecimalPlaces(16, MoneyDecimal.ROUND_HALF_UP).toFixed() : "0"
+        case "min":
+            return values.length > 0 ? MoneyDecimal.min(...values).toFixed() : "0"
+        case "max":
+            return values.length > 0 ? MoneyDecimal.max(...values).toFixed() : "0"
+    }
 }
 
 // ── Utilities ───────────────────────────────────────────────────────────

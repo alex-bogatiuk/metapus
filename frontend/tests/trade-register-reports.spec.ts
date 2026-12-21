@@ -248,3 +248,91 @@ test("only a sum the report was formed with opens movements", async ({ page }) =
   await expect(page.getByRole("row").filter({ hasText: "Масло 5W-30" }).getByRole("button")).toHaveCount(1)
   await expect(receipt).toBeVisible()
 })
+
+// A pivot of the report: rows by one column, split by another, the report's
+// totals over every row. A total it explains opens the movements of the
+// report read with only the pivot's columns, so the total is one of its rows.
+test("a pivot totals every row and opens the movements of a cell and of a row", async ({ page }) => {
+  const { queries, drills } = await setupDrillDown(page)
+  await page.getByRole("button", { name: "Сводная таблица", exact: true }).click()
+  const pivot = page.getByRole("table", { name: "Сводная таблица" })
+  await expect(pivot.getByRole("columnheader", { name: "Номенклатура \\ Заказ покупателя" })).toBeVisible()
+  const oil = pivot.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Масло 5W-30" }) })
+  await expect(oil.getByRole("cell").nth(0)).toHaveText("—")
+  await expect(oil.getByRole("cell").nth(1)).toHaveText("10")
+  const footer = pivot.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Итого" }) })
+  await expect(footer.getByRole("cell").last()).toHaveText("15")
+
+  await oil.getByRole("button", { name: "Расшифровать Количество: приход: 10 (Масло 5W-30, ЗК-020)" }).click()
+  const sheet = page.getByRole("dialog", { name: "Количество: приход" })
+  await expect(sheet).toContainText("Номенклатура: Масло 5W-30 · Заказ покупателя: ЗК-020")
+  expect(drills[0]).toEqual({
+    // Without the page's limit and sort: the report as the pivot's columns tell its rows apart.
+    query: { ...queries[0], limit: undefined, orderDir: undefined, select: ["item_id.name", "item_id", "customer_order_id.number", "customer_order_id", "quantity_receipt"] },
+    column: "quantity_receipt", row: { item_id: ids.token, customer_order_id: ids.adjustment }, offset: 0,
+  })
+  await page.keyboard.press("Escape")
+  // The row's total, with the split shown: the report read by the item alone.
+  await oil.getByRole("button", { name: "Расшифровать Количество: приход: 10 (Масло 5W-30)" }).click()
+  await expect(page.getByRole("dialog", { name: "Количество: приход" })).toBeVisible()
+  expect(drills[1]).toEqual({
+    query: { ...queries[0], limit: undefined, orderDir: undefined, select: ["item_id.name", "item_id", "quantity_receipt"] },
+    column: "quantity_receipt", row: { item_id: ids.token }, offset: 0,
+  })
+  await page.keyboard.press("Escape")
+
+  // The other total; without a split, the row's total reads the report by the item alone.
+  await page.getByRole("combobox", { name: "Значение сводной таблицы" }).click()
+  await page.getByRole("option", { name: "Количество: конечный остаток" }).click()
+  await page.getByRole("combobox", { name: "Колонки сводной таблицы" }).click()
+  await page.getByRole("option", { name: "Без разбиения" }).click()
+  await expect(pivot.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Колодки" }) }).getByRole("cell").last()).toHaveText("4,0001")
+  await expect(footer.getByRole("cell").last()).toHaveText("5,2501")
+  await oil.getByRole("button", { name: /^Расшифровать Количество: конечный остаток: 1,25/ }).click()
+  await expect(page.getByRole("dialog", { name: "Количество: конечный остаток" })).toBeVisible()
+  expect(drills[2]).toEqual({
+    query: { ...queries[0], limit: undefined, orderDir: undefined, select: ["item_id.name", "item_id", "quantity_closing"] },
+    column: "quantity_closing", row: { item_id: ids.token }, offset: 0,
+  })
+  // The layout stays with the tab.
+  await page.keyboard.press("Escape")
+  await page.getByRole("button", { name: "Таблица", exact: true }).click()
+  await page.getByRole("button", { name: "Сводная таблица", exact: true }).click()
+  await expect(page.getByRole("combobox", { name: "Колонки сводной таблицы" })).toHaveText("Без разбиения")
+})
+
+test("a variant keeps the pivot and its layout", async ({ page }) => {
+  const at = "2026-12-01T10:00:00Z"
+  const config = {
+    selectedFields: ["item_id", "customer_order_id", "quantity_receipt", "quantity_closing"], visibleColumns: [], groupBy: [], sortColumn: null, sortDirection: "asc",
+    filters: {}, advancedFilters: [], view: "pivot", pivot: { rows: "item_id__name", measure: "quantity_closing" },
+  }
+  const saved = { id: ids.wallet, datasetKey: reportKey, name: "Остаток по номенклатуре", authorId: ids.user, visibility: "personal", isDefault: false, version: 1, createdAt: at, updatedAt: at, config }
+  const created: JsonObject[] = []
+  await setupDrillDown(page, undefined, async () => {
+    await page.route("**/api/v1/reports/**variants**", async route => {
+      if (route.request().method() === "POST") {
+        const body = jsonObjectSchema.parse(route.request().postDataJSON())
+        created.push(body)
+        return json(route, { ...saved, ...body, id: ids.network })
+      }
+      return json(route, [saved])
+    })
+  })
+  await page.getByRole("button", { name: /Варианты/ }).click()
+  await page.getByRole("menuitem", { name: "Остаток по номенклатуре" }).click()
+  await expect(page.getByRole("button", { name: "Сводная таблица", exact: true })).toHaveAttribute("aria-pressed", "true")
+  await expect(page.getByRole("combobox", { name: "Колонки сводной таблицы" })).toHaveText("Без разбиения")
+  await expect(page.getByRole("combobox", { name: "Значение сводной таблицы" })).toHaveText("Количество: конечный остаток")
+
+  await page.getByRole("combobox", { name: "Колонки сводной таблицы" }).click()
+  await page.getByRole("option", { name: "Заказ покупателя" }).click()
+  await page.getByRole("button", { name: /Варианты/ }).click()
+  await page.getByRole("menuitem", { name: "Сохранить текущий…" }).click()
+  await page.getByPlaceholder("Мой вариант").fill("Свод по заказам")
+  await page.getByRole("button", { name: "Сохранить", exact: true }).click()
+  await expect.poll(() => created.length).toBe(1)
+  expect(jsonObjectSchema.parse(created[0].config)).toMatchObject({
+    view: "pivot", pivot: { rows: "item_id__name", columns: "customer_order_id__number", measure: "quantity_closing" },
+  })
+})

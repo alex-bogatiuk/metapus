@@ -18,6 +18,8 @@ export const variantConfigSchema = z.object({
     selectedFields: z.array(z.string()), visibleColumns: z.array(z.string()), groupBy: z.array(z.string()),
     sortColumn: z.string().nullable(), sortDirection: z.enum(["asc", "desc"]),
     filters: variantFiltersSchema, advancedFilters: z.array(advancedFilterItemSchema),
+    view: z.enum(["table", "pivot", "chart"]).optional(),
+    pivot: z.object({ rows: z.string().min(1), columns: z.string().min(1).optional(), measure: z.string().min(1) }).optional(),
 })
 export const reportVariantSchema = z.object({
     id: z.uuid(), datasetKey: z.string().min(1), name: z.string().min(1), authorId: z.uuid().nullable(),

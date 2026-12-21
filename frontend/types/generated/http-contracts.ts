@@ -2545,6 +2545,18 @@ export type VariantResponse = {
   "updatedAt": string
 }
 
+export type VariantsPivotLayout = {
+  "rows": string
+  "columns"?: string
+  "measure": string
+}
+
+export type VariantsPivotLayoutInput = {
+  "rows"?: string
+  "columns"?: string
+  "measure"?: string
+}
+
 export type VariantsVariantConfig = {
   "selectedFields": Array<string>
   "visibleColumns": Array<string>
@@ -2553,6 +2565,8 @@ export type VariantsVariantConfig = {
   "sortDirection": string
   "filters": Record<string, JsonValue>
   "advancedFilters": Array<FilterItem>
+  "view"?: string
+  "pivot"?: VariantsPivotLayout
 }
 
 export type VariantsVariantConfigInput = {
@@ -2563,6 +2577,8 @@ export type VariantsVariantConfigInput = {
   "sortDirection"?: string
   "filters"?: Record<string, JsonValue>
   "advancedFilters"?: Array<FilterItemInput>
+  "view"?: string
+  "pivot"?: VariantsPivotLayoutInput | null
 }
 
 export type WebSocketTicketResponse = {
