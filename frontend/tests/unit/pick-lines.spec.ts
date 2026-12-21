@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test"
 import type { JsonObject } from "../../lib/json-value"
 import type { MetadataField } from "../../lib/schemas/metadata"
 import {
-    addToCart, cartTotal, documentQuantities, parseQuantity, pickTarget, setCartQuantity, splitQuantityPrefix, transferPicks,
+    addToCart, cartTotal, documentQuantities, parseQuantity, pickTarget, pickedAfter, setCartQuantity, setPickedQuantity, splitQuantityPrefix, transferPicks,
 } from "../../lib/pick-lines"
 import { ROW_KEY } from "../../lib/table-part-rows"
 
@@ -68,4 +68,69 @@ test("transfer merges into lines the document has and adds the rest at the end",
     expect(separate).toMatchObject({ added: 2, merged: 0 })
     expect(separate.rows).toHaveLength(4)
     expect(separate.rows[0].quantity).toBe("2.5")
+})
+
+// «Каталог» in the form: the number typed for an item is how much of it the
+// document holds. Two lines of one item stay two lines (review #16: they
+// became one line with the first line's price).
+test("picking in the form changes the item's last line and keeps its other lines", () => {
+    const target = pickTarget(columns, writable)!
+    const oil = { id: "oil", name: "Масло" }
+    const rows: JsonObject[] = [
+        { lineId: "l1", productId: "oil", quantity: 2, price: "100" },
+        { lineId: "l2", productId: "bolt", quantity: 1, price: "5" },
+        { lineId: "l3", productId: "oil", quantity: "3", price: "90", orderLine: "7" },
+    ]
+
+    const more = setPickedQuantity(rows, oil, "8", target)
+    expect(more.rows).toEqual([rows[0], rows[1], { ...rows[2], quantity: "6" }])
+    expect(more.touched).toBe("l3")
+    expect(documentQuantities(more.rows, target).get("oil")).toBe("8")
+
+    // Less comes off the last lines; a line left with nothing goes.
+    const less = setPickedQuantity(rows, oil, "1", target)
+    expect(less.rows).toEqual([{ ...rows[0], quantity: 1 }, rows[1]])
+    expect(less.touched).toBe("l1")
+    const fewer = setPickedQuantity(rows, oil, "2", target)
+    expect(fewer.rows).toEqual([rows[0], rows[1]])
+    expect(fewer.touched).toBeNull()
+
+    // Adding and taking back the same amount gives the lines as they were.
+    expect(setPickedQuantity(more.rows, oil, "5", target).rows).toEqual(rows)
+
+    // The amount the document holds already changes nothing.
+    expect(setPickedQuantity(rows, oil, "5", target).rows).toBe(rows)
+    expect(setPickedQuantity(rows, { id: "nut", name: "Гайка" }, null, target).rows).toBe(rows)
+
+    for (const zero of [null, "", "0"]) expect(setPickedQuantity(rows, oil, zero, target).rows).toEqual([rows[1]])
+})
+
+test("an item the document lacks gets a new line, with the defaults and its display", () => {
+    const target = pickTarget(columns, writable)!
+    const result = setPickedQuantity([{ lineId: "l1", productId: "oil", quantity: 2 }], { id: "nut", name: "Гайка", code: "Г-1" }, "2.5", target, { warehouseId: "w1" })
+    const added = result.rows[1]
+    expect(added).toMatchObject({ warehouseId: "w1", productId: "nut", product: { id: "nut", name: "Гайка", code: "Г-1" }, quantity: 2.5 })
+    expect(result.touched).toBe(added[ROW_KEY])
+
+    // A line with no quantity yet counts as none.
+    const blank = setPickedQuantity([{ lineId: "l1", productId: "oil" }], { id: "oil", name: "Масло" }, "4", target)
+    expect(blank.rows).toEqual([{ lineId: "l1", productId: "oil", quantity: 4 }])
+})
+
+test("a part without a quantity holds an item as lines", () => {
+    const target = pickTarget(columns.filter((column) => column.name !== "quantity"), writable)!
+    expect(target.quantity).toBeNull()
+    const rows: JsonObject[] = [{ lineId: "l1", productId: "oil" }, { lineId: "l2", productId: "oil" }]
+    expect(setPickedQuantity(rows, { id: "oil", name: "Масло" }, "1", target).rows).toEqual([rows[0]])
+    expect(setPickedQuantity(rows, { id: "oil", name: "Масло" }, null, target).rows).toEqual([])
+    const added = setPickedQuantity([], { id: "oil", name: "Масло" }, "1", target).rows
+    expect(added).toHaveLength(1)
+    expect(added[0]).toMatchObject({ productId: "oil" })
+})
+
+test("+ and − step what the document holds", () => {
+    expect(pickedAfter(undefined, "1")).toBe("1")
+    expect(pickedAfter("2.5", "1")).toBe("3.5")
+    expect(pickedAfter("1", "-1")).toBeNull()
+    expect(pickedAfter("0.5", "-1")).toBeNull()
 })

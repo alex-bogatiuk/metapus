@@ -130,3 +130,73 @@ export function transferPicks(rows: readonly JsonObject[], cart: readonly CartLi
     }
     return { rows: next, touched, added, merged }
 }
+
+/** A line's count toward its item: its quantity, or 1 when the part has none. */
+function lineCount(row: JsonObject, target: PickTarget): InstanceType<typeof MoneyDecimal> {
+    if (!target.quantity) return new MoneyDecimal(1)
+    const raw = row[target.quantity.name]
+    return typeof raw === "number" || (typeof raw === "string" && raw !== "") ? new MoneyDecimal(raw) : new MoneyDecimal(0)
+}
+
+/**
+ * Makes the document hold exactly `quantity` of an item ("Подбор" in the
+ * form: the number typed in «В документе»); null or zero takes the item out.
+ * The item's other lines stay as they are, with their price, reserve and
+ * order line: more goes to its last line, less comes off its last lines, and
+ * a line left with nothing is removed. So adding and taking back the same
+ * amount returns the lines as they were. A part without a quantity counts a
+ * line as one. Returns the rows unchanged (the same array) when the document
+ * already holds that much, and the key of the line that changed or was added.
+ */
+export function setPickedQuantity(
+    rows: readonly JsonObject[],
+    item: { id: string; name: string; code?: string },
+    quantity: string | null,
+    target: PickTarget,
+    defaults: JsonObject = {},
+): { rows: readonly JsonObject[]; touched: string | null } {
+    const wanted = quantity === null || quantity === "" ? new MoneyDecimal(0) : new MoneyDecimal(quantity)
+    const lines = rows.flatMap((row, index) => (row[target.item.name] === item.id ? [index] : []))
+    const held = lines.reduce((total, index) => total.plus(lineCount(rows[index], target)), new MoneyDecimal(0))
+    let delta = wanted.lte(0) ? held.negated() : wanted.minus(held)
+    if (delta.isZero()) return { rows, touched: null }
+    const next = [...rows]
+    if (delta.gt(0)) {
+        const last = lines.at(-1)
+        if (last !== undefined && target.quantity) {
+            next[last] = { ...next[last], [target.quantity.name]: plusCell(next[last][target.quantity.name], delta.toFixed()) }
+            return { rows: next, touched: rowKey(next[last], last) }
+        }
+        nextPickKey += 1
+        const row: JsonObject = { ...defaults, [ROW_KEY]: `pick-${nextPickKey}`, [target.item.name]: item.id }
+        const display = referenceDisplayKey(target.item.name)
+        if (display) row[display] = item.code ? { id: item.id, name: item.name, code: item.code } : { id: item.id, name: item.name }
+        if (target.quantity) row[target.quantity.name] = Number(delta.toFixed())
+        next.push(row)
+        return { rows: next, touched: rowKey(row, next.length - 1) }
+    }
+    const removed = new Set<number>()
+    let touched: number | null = null
+    for (const index of [...lines].reverse()) {
+        if (delta.isZero()) break
+        const count = lineCount(next[index], target)
+        if (count.plus(delta).lte(0)) {
+            removed.add(index)
+            delta = delta.plus(count)
+            continue
+        }
+        next[index] = { ...next[index], [target.quantity!.name]: plusCell(next[index][target.quantity!.name], delta.toFixed()) }
+        touched = index
+        delta = new MoneyDecimal(0)
+    }
+    const kept = next.filter((_, index) => !removed.has(index))
+    if (touched === null) return { rows: kept, touched: null }
+    const position = touched - [...removed].filter((index) => index < touched!).length
+    return { rows: kept, touched: rowKey(kept[position], position) }
+}
+
+/** What the document holds of an item once `delta` is added; null when nothing is left. */
+export function pickedAfter(held: string | undefined, delta: string): string | null {
+    const next = new MoneyDecimal(held ?? 0).plus(delta)
+    return next.lte(0) ? null : next.toFixed()
+}

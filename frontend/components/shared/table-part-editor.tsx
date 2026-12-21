@@ -29,7 +29,8 @@ import { SelectionSummaryPopover } from "@/components/shared/selection-summary-p
 import { copyText } from "@/lib/clipboard"
 import { useCompactMode, useTablePartCellMode } from "@/hooks/useCompactMode"
 import { TablePartPickDialog } from "@/components/shared/table-part-pick-dialog"
-import { documentQuantities, pickTarget, transferPicks, type CartLine } from "@/lib/pick-lines"
+import { TablePartInlinePicker } from "@/components/shared/table-part-inline-picker"
+import { documentQuantities, pickTarget, setPickedQuantity, transferPicks, type CartLine } from "@/lib/pick-lines"
 import { useColumnResize } from "@/hooks/useColumnResize"
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
 import { cn } from "@/lib/utils"
@@ -592,7 +593,18 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
     const target = useMemo(() => (editable ? pickTarget(part.columns, writable) : null), [editable, part.columns, writable])
     const pickEndpoint = target?.item.referenceType ? resolveRefEndpoint(target.item.referenceType) : null
     const [pickOpen, setPickOpen] = useState(false)
+    const [inlinePickMode, setInlinePickMode] = useState(false)
     const canPick = !!target && !!pickEndpoint && !disabled
+    const showInlinePicker = inlinePickMode && canPick
+    const inDocumentMap = useMemo(
+        () => (target ? documentQuantities(rows, target) : new Map<string, string>()),
+        [rows, target],
+    )
+    const handleInlineSetQuantity = (item: { id: string; name: string; code?: string }, quantity: string | null) => {
+        if (!target) return
+        const result = setPickedQuantity(rows, item, quantity, target, lineDefaults)
+        if (result.rows !== rows) change([...result.rows], "подбор")
+    }
     const transferPicked = (cart: CartLine[], merge: boolean) => {
         if (!target) return
         const result = transferPicks(rows, cart, target, merge, lineDefaults)
@@ -1122,6 +1134,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                 className={cn("overflow-clip rounded-md border bg-card text-sm shadow-control", cellMode && "outline-none focus-visible:ring-1 focus-visible:ring-ring")}
                 onPaste={onGridPaste}
                 onKeyDownCapture={(event) => {
+                    if (showInlinePicker) return
                     // Ctrl/Cmd+F searches the part, from a cell's input as from the grid.
                     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === "KeyF" && editable) {
                         event.preventDefault()
@@ -1129,7 +1142,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                         openSearch()
                     }
                 }}
-                {...(cellMode ? { tabIndex: 0, onKeyDown: onGridKeyDown, onBlur: onGridBlur, "data-cell-mode": "true" } : {})}
+                {...(cellMode && !showInlinePicker ? { tabIndex: 0, onKeyDown: onGridKeyDown, onBlur: onGridBlur, "data-cell-mode": "true" } : {})}
             >
                 {editable && (
                     // 1C command bar: line commands sit between the title and the grid
@@ -1137,6 +1150,28 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                     <TooltipProvider delayDuration={400}>
                         <div role="toolbar" aria-label={`Команды: ${title}`}
                             className="flex flex-wrap items-center gap-0.5 gap-y-1 border-b bg-muted/30 px-1.5 py-1">
+                            {canPick && (
+                                <>
+                                    {/* The part's lines, or its catalog to pick from in the form itself. */}
+                                    <div className="mr-1 inline-flex items-center rounded-md border bg-muted/50 p-0.5" role="group" aria-label={`Вид: ${title}`}>
+                                        {([[false, `Строки${rows.length > 0 ? ` (${rows.length})` : ""}`], [true, "Каталог"]] as const).map(([inline, caption]) => (
+                                            <button key={caption} type="button" aria-pressed={showInlinePicker === inline}
+                                                className={cn(
+                                                    "h-6 rounded px-2 text-xs font-medium transition-colors",
+                                                    showInlinePicker === inline ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                                                )}
+                                                onMouseDown={(event) => event.preventDefault()}
+                                                onClick={() => setInlinePickMode(inline)}
+                                            >
+                                                {caption}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <span className="mr-1 h-4 w-px bg-border" aria-hidden />
+                                </>
+                            )}
+                            {!showInlinePicker ? (
+                                <>
                             <CommandButton label="Добавить строку" shortcut={cellMode ? "Ins" : undefined} caption="Добавить"
                                 icon={<Plus className="h-3.5 w-3.5" />} disabled={disabled} onClick={insertLine} />
                             {target && pickEndpoint && (
@@ -1259,12 +1294,32 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                                 )}
                                 {!searchOpen && <span className="whitespace-nowrap px-1.5 text-xs tabular-nums text-muted-foreground" aria-live="polite">{statusText}</span>}
                             </div>
+                                </>
+                            ) : (
+                                <div className="flex flex-1 items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
+                                    <span>Количество в колонке «В документе» сразу меняет строки документа</span>
+                                    <div className="flex items-center gap-2">
+                                        <CommandButton label={history.length ? `Отменить: ${history[history.length - 1].label}` : "Отменить"}
+                                            icon={<Undo2 className="h-3.5 w-3.5" />} disabled={disabled || !history.length} onClick={undo} />
+                                        <span className="tabular-nums">{statusText}</span>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     </TooltipProvider>
                 )}
-                {/* The grid scrolls on its own once it is taller than the screen, as a
+                {showInlinePicker && target && pickEndpoint ? (
+                    <TablePartInlinePicker
+                        target={target}
+                        endpoint={pickEndpoint}
+                        inDocument={inDocumentMap}
+                        disabled={disabled}
+                        onSetQuantity={handleInlineSetQuantity}
+                    />
+                ) : (
+                /* The grid scrolls on its own once it is taller than the screen, as a
                     1C table part does: the column header and the totals stay in view,
-                    and sideways scrolling keeps № and the item column in place. */}
+                    and sideways scrolling keeps № and the item column in place. */
                 <div ref={scrollRef} className="max-h-[max(18rem,calc(100dvh-15rem))] overflow-auto overscroll-contain">
                 <table className={cn("w-full table-fixed border-separate border-spacing-0", isResizing && "select-none")} style={{ minWidth: tableWidth }}>
                     <colgroup>
@@ -1416,6 +1471,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                     )}
                 </table>
                 </div>
+                )}
             </div>
             {panelOpen && panelLine !== -1 && (
                 <TablePartLinePanel open={panelOpen} onOpenChange={(open) => { setPanelOpen(open); if (!open && cellMode) requestAnimationFrame(focusGrid) }}
@@ -1431,7 +1487,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
             {target && pickEndpoint && pickOpen && (
                 <TablePartPickDialog open={pickOpen} onOpenChange={(open) => { setPickOpen(open); if (!open && cellMode) requestAnimationFrame(focusGrid) }}
                     title={title} target={target} endpoint={pickEndpoint}
-                    inDocument={documentQuantities(rows, target)} onTransfer={transferPicked} />
+                    inDocument={inDocumentMap} onTransfer={transferPicked} />
             )}
         </section>
     )

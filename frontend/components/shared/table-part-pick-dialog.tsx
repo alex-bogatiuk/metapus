@@ -20,27 +20,21 @@
  * works within it, and the last group is remembered per catalog.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import React, { useEffect, useRef, useState } from "react"
 import { ChevronRight, Folder, FolderOpen, Layers, Loader2, Minus, PackagePlus, Plus, Search, X } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { ScrollSentinel } from "@/components/shared/scroll-sentinel"
-import { apiFetch } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import type { JsonObject } from "@/lib/json-value"
-import { resolveEntityFromEndpoint, withReferenceListParams } from "@/lib/reference-utils"
-import { buildColumnsFromFields, formatCellValue, type AutoColumn, type MetadataField } from "@/lib/metadata-columns"
+import { formatCellValue } from "@/lib/metadata-columns"
 import { formatSummaryNumber } from "@/lib/selection-summary"
 import {
-    addToCart, cartTotal, parseQuantity, setCartQuantity, splitQuantityPrefix, type CartLine, type PickTarget,
+    addToCart, cartTotal, parseQuantity, setCartQuantity, type CartLine, type PickTarget,
 } from "@/lib/pick-lines"
-import { buildGroupTree, groupPath, visibleGroups, type GroupFolder } from "@/lib/group-tree"
-import type { AdvancedFilterItem, CursorListResponse } from "@/types/common"
 import { isImeComposing } from "@/lib/keyboard-utils"
-
-type ItemRow = JsonObject & { id: string }
+import { pickerItemName, useCatalogPickerData, type PickerItemRow } from "@/hooks/useCatalogPickerData"
 
 export interface TablePartPickDialogProps {
     open: boolean
@@ -55,42 +49,7 @@ export interface TablePartPickDialogProps {
     onTransfer: (cart: CartLine[], merge: boolean) => void
 }
 
-const PAGE = 50
-/** Groups loaded for the tree: pages of this size, at most GROUP_PAGES of them. */
-const GROUP_PAGE = 500
-const GROUP_PAGES = 4
 const MERGE_KEY = "metapus-pick-merge"
-const GROUP_KEY = "metapus-pick-group:"
-
-function readStored(key: string): string | null {
-    try { return localStorage.getItem(key) } catch { return null }
-}
-function writeStored(key: string, value: string | null) {
-    try {
-        if (value) localStorage.setItem(key, value)
-        else localStorage.removeItem(key)
-    } catch { /* a per-viewer convenience only */ }
-}
-const columnsCache = new Map<string, AutoColumn[]>()
-const FALLBACK_COLUMNS: AutoColumn[] = [
-    { key: "code", label: "Код", type: "string" },
-    { key: "name", label: "Наименование", type: "string" },
-]
-
-/** Hierarchy fields: a pick is never a group, and its place in the tree is not a column. */
-const HIERARCHY_FIELDS = new Set(["parentId", "isFolder"])
-
-/** Catalog columns for picking: code and name first, then up to two more of the item's own fields. */
-function pickColumns(fields: MetadataField[]): AutoColumn[] {
-    const own = fields.filter((field) => !HIERARCHY_FIELDS.has(field.name))
-    const rank = (field: MetadataField) => (field.name === "code" ? 0 : field.name === "name" ? 1 : 2)
-    const ordered = own.map((field, index) => ({ field, index })).sort((a, b) => rank(a.field) - rank(b.field) || a.index - b.index).map(({ field }) => field)
-    return buildColumnsFromFields(ordered, 4)
-}
-
-function itemName(item: JsonObject): string {
-    return String(item.name ?? item.number ?? item.code ?? "")
-}
 
 function readMerge(): boolean {
     try {
@@ -107,92 +66,37 @@ function Kbd({ children }: { children: React.ReactNode }) {
 export function TablePartPickDialog({ open, onOpenChange, title, target, endpoint, inDocument, onTransfer }: TablePartPickDialogProps) {
     const integer = target.quantity?.type === "integer"
     const hasQuantity = target.quantity !== null
-    const resolved = useMemo(() => resolveEntityFromEndpoint(endpoint), [endpoint])
-    const catalogTitle = resolved?.entity.presentation.plural ?? target.item.label ?? "Справочник"
-    const entityName = resolved?.entityName ?? ""
-    // Only a catalog of groups and items has a tree of groups to load.
-    const hasGroups = resolved?.entity.hierarchy?.type === "groups_and_items"
+    const {
+        catalogTitle,
+        columns,
+        folders,
+        hasTree,
+        treeRows,
+        group,
+        groupName,
+        expanded,
+        chooseGroup,
+        toggleGroup,
+        search,
+        setSearch,
+        prefixQuantity,
+        query,
+        items,
+        loading,
+        loadingMore,
+        nextCursor,
+        loadMore,
+        highlight,
+        setHighlight,
+        resetData,
+    } = useCatalogPickerData({
+        active: open,
+        endpoint,
+        integer,
+        fallbackTitle: target.item.label,
+    })
 
-    // ── Catalog columns from metadata (cached per entity) ───────────────
-    const [loadedColumns, setLoadedColumns] = useState<Record<string, AutoColumn[]>>({})
-    const columns = columnsCache.get(entityName) ?? loadedColumns[entityName] ?? FALLBACK_COLUMNS
-    useEffect(() => {
-        if (!open || !entityName || columnsCache.has(entityName)) return
-        let cancelled = false
-        apiFetch<{ fields: MetadataField[] }>(`/meta/${entityName}`)
-            .then((meta) => {
-                const built = pickColumns(meta.fields)
-                const list = built.length ? built : FALLBACK_COLUMNS
-                columnsCache.set(entityName, list)
-                if (!cancelled) setLoadedColumns((previous) => ({ ...previous, [entityName]: list }))
-            })
-            .catch(() => {})
-        return () => { cancelled = true }
-    }, [open, entityName])
-
-    // ── Group tree (hierarchical catalogs) ───────────────────────────────
-    // The catalog's folders, loaded once per opening; none means a catalog
-    // without groups yet, and then there is no tree. A flat catalog has none
-    // to load.
-    const [folders, setFolders] = useState<GroupFolder[] | null>(null)
-    const [group, setGroup] = useState<string | null>(null)
-    const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
     const treeRef = useRef<HTMLDivElement>(null)
-    useEffect(() => {
-        if (!open || !hasGroups) return
-        let cancelled = false
-        const filter: AdvancedFilterItem[] = [{ field: "is_folder", operator: "eq", value: true }]
-        const load = async () => {
-            const found: GroupFolder[] = []
-            let after: string | undefined
-            for (let page = 0; page < GROUP_PAGES; page++) {
-                const result = await apiFetch<CursorListResponse<ItemRow>>(withReferenceListParams(endpoint, { limit: GROUP_PAGE, orderBy: "name", filter, after }))
-                for (const item of result.items ?? []) {
-                    if (item.isFolder !== true) continue
-                    found.push({ id: item.id, name: itemName(item), parentId: typeof item.parentId === "string" && item.parentId ? item.parentId : null })
-                }
-                if (!result.hasMore || !result.nextCursor) break
-                after = result.nextCursor
-            }
-            return found
-        }
-        load()
-            .then((found) => {
-                if (cancelled) return
-                setFolders(found)
-                // Reopening returns to the group the user picked from last time.
-                const last = readStored(GROUP_KEY + endpoint)
-                if (last && found.some((folder) => folder.id === last)) {
-                    setGroup(last)
-                    setExpanded(new Set(groupPath(found, last).slice(0, -1)))
-                }
-            })
-            .catch(() => { if (!cancelled) setFolders([]) })
-        return () => { cancelled = true }
-    }, [open, endpoint, hasGroups])
-    const hasTree = hasGroups && !!folders && folders.length > 0
-    const tree = useMemo(() => buildGroupTree(folders ?? []), [folders])
-    const treeRows = visibleGroups(tree, expanded)
-    const groupName = group ? folders?.find((folder) => folder.id === group)?.name : undefined
-    const chooseGroup = (id: string | null) => {
-        setGroup(id)
-        writeStored(GROUP_KEY + endpoint, id)
-    }
-    const toggleGroup = (id: string, open?: boolean) => {
-        setExpanded((previous) => {
-            const next = new Set(previous)
-            if (open ?? !next.has(id)) next.add(id)
-            else next.delete(id)
-            return next
-        })
-    }
-    /** Items of the chosen group and its subgroups; groups themselves are never listed. */
-    const listFilter = useMemo<AdvancedFilterItem[] | undefined>(() => {
-        if (!hasTree) return undefined
-        const items: AdvancedFilterItem[] = [{ field: "is_folder", operator: "eq", value: false }]
-        if (group) items.push({ field: "parent_id", operator: "in_hierarchy", value: group })
-        return items
-    }, [hasTree, group])
 
     // The tree works from the keyboard like a Finder sidebar: ↑/↓ choose a
     // group (the list follows), ←/→ fold and unfold, Tab goes back to search.
@@ -227,48 +131,6 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
         treeRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" })
     }, [group])
 
-    // ── Search: "3*гвозди" is a quantity and a query ────────────────────
-    const [search, setSearch] = useState("")
-    const { quantity: prefixQuantity, text: query } = splitQuantityPrefix(search, integer)
-    const [items, setItems] = useState<ItemRow[]>([])
-    const [loading, setLoading] = useState(false)
-    const [loadingMore, setLoadingMore] = useState(false)
-    const [nextCursor, setNextCursor] = useState<string | null>(null)
-    const [highlight, setHighlight] = useState(0)
-    const requestSeq = useRef(0)
-
-    useEffect(() => {
-        if (!open) return
-        const seq = ++requestSeq.current
-        const timer = setTimeout(() => {
-            setLoading(true)
-            apiFetch<CursorListResponse<ItemRow>>(withReferenceListParams(endpoint, { limit: PAGE, search: query.trim() || undefined, orderBy: "name", filter: listFilter }))
-                .then((result) => {
-                    if (seq !== requestSeq.current) return
-                    setItems((result.items ?? []).filter((item) => item.isFolder !== true))
-                    setNextCursor(result.hasMore ? result.nextCursor ?? null : null)
-                    setHighlight(0)
-                })
-                .catch(() => { if (seq === requestSeq.current) setItems([]) })
-                .finally(() => { if (seq === requestSeq.current) setLoading(false) })
-        }, query ? 180 : 0)
-        return () => clearTimeout(timer)
-    }, [open, endpoint, query, listFilter])
-
-    const loadMore = useCallback(() => {
-        if (!nextCursor || loadingMore) return
-        const seq = requestSeq.current
-        setLoadingMore(true)
-        apiFetch<CursorListResponse<ItemRow>>(withReferenceListParams(endpoint, { limit: PAGE, search: query.trim() || undefined, orderBy: "name", after: nextCursor, filter: listFilter }))
-            .then((result) => {
-                if (seq !== requestSeq.current) return
-                setItems((previous) => [...previous, ...(result.items ?? []).filter((item) => item.isFolder !== true)])
-                setNextCursor(result.hasMore ? result.nextCursor ?? null : null)
-            })
-            .catch(() => {})
-            .finally(() => setLoadingMore(false))
-    }, [endpoint, query, nextCursor, loadingMore, listFilter])
-
     // ── Cart ────────────────────────────────────────────────────────────
     const [cart, setCart] = useState<CartLine[]>([])
     const [merge, setMerge] = useState(readMerge)
@@ -280,8 +142,7 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
     const cartRef = useRef<HTMLDivElement>(null)
 
     const reset = () => {
-        setSearch("")
-        setFolders(null)
+        resetData()
         setCart([])
         setConfirmClose(false)
         setFlash(null)
@@ -296,9 +157,9 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
         else close()
     }
 
-    const pick = (item: ItemRow, focusQuantity = false) => {
+    const pick = (item: PickerItemRow, focusQuantity = false) => {
         const quantity = prefixQuantity ?? "1"
-        setCart((previous) => addToCart(previous, { id: item.id, name: itemName(item), code: typeof item.code === "string" ? item.code : undefined }, quantity))
+        setCart((previous) => addToCart(previous, { id: item.id, name: pickerItemName(item), code: typeof item.code === "string" ? item.code : undefined }, quantity))
         setFlash({ id: item.id, seq: Date.now() })
         setConfirmClose(false)
         // A quantity typed before "*" is used once; the query stays for the next pick.
@@ -479,7 +340,7 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
                                                     )}
                                                 </td>
                                                 <td className="px-1 py-1 text-right">
-                                                    <Button type="button" size="icon" variant="ghost" tabIndex={-1} aria-label={`Добавить «${itemName(item)}»`}
+                                                    <Button type="button" size="icon" variant="ghost" tabIndex={-1} aria-label={`Добавить «${pickerItemName(item)}»`}
                                                         className="h-6 w-6 opacity-0 group-hover:opacity-100 group-aria-selected:opacity-100"
                                                         onClick={(event) => { event.stopPropagation(); setHighlight(index); pick(item) }}>
                                                         <Plus className="h-3.5 w-3.5" />
