@@ -46,6 +46,12 @@ func CheckRLSAccess(ctx context.Context, entityName string, p2 any) error {
 	return core.CheckRLSAccess(ctx, entityName, p2)
 }
 
+// GetApplicableRules returns the record policies of the context that apply
+// to the action on the entity.
+func GetApplicableRules(ctx context.Context, entityName, action string) []core.PolicyRule {
+	return core.GetApplicableRules(ctx, entityName, action)
+}
+
 // GetDataScope returns DataScope from context.
 // If not found, creates one from UserContext (fail-closed).
 func GetDataScope(ctx context.Context) *core.DataScope { return core.GetDataScope(ctx) }

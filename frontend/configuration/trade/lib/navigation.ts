@@ -95,6 +95,7 @@ export function registerTradeNavigation(): void {
               { entityKey: "report-trade-stock-balances", fallback: "Остатки и обороты запасов", url: "/reports/trade-stock-balances", permission: "report:trade-stock-balances:read" },
               { entityKey: "report-trade-sales", fallback: "Продажи", url: "/reports/trade-sales", permission: "report:trade-sales:read" },
               { entityKey: "report-trade-customer-settlements", fallback: "Расчёты с покупателями", url: "/reports/trade-customer-settlements", permission: "report:trade-customer-settlements:read" },
+              { entityKey: "report-trade-customer-orders", fallback: "Исполнение заказов покупателей", url: "/reports/trade-customer-orders", permission: "report:trade-customer-orders:read" },
             ],
           },
         ],
@@ -136,6 +137,7 @@ export function registerTradeNavigation(): void {
       { id: "report:trade-stock-balances", label: "Остатки и обороты запасов", url: "/reports/trade-stock-balances", keywords: "остатки обороты запасы склад ведомость stock balances", section: "report", permission: "report:trade-stock-balances:read" },
       { id: "report:trade-sales", label: "Продажи", url: "/reports/trade-sales", keywords: "продажи выручка себестоимость sales", section: "report", permission: "report:trade-sales:read" },
       { id: "report:trade-customer-settlements", label: "Расчёты с покупателями", url: "/reports/trade-customer-settlements", keywords: "расчёты покупатели долг задолженность дебиторка settlements", section: "report", permission: "report:trade-customer-settlements:read" },
+      { id: "report:trade-customer-orders", label: "Исполнение заказов покупателей", url: "/reports/trade-customer-orders", keywords: "исполнение заказы покупателей отгрузка осталось отгрузить строки customer orders fulfilment", section: "report", permission: "report:trade-customer-orders:read" },
       { id: "create:goods-receipt", label: "Создать приходную накладную", url: "/documents/goods-receipts/new", icon: Plus, keywords: "создать приходная накладная поступление", section: "create" },
     ],
   })

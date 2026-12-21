@@ -23,6 +23,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/goods_issue_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -127,6 +129,9 @@ func (f *stockFixture) order(lines ...customer_order.GoodsLine) *customer_order.
 		line.LineID, line.LineNo = id.New(), i+1
 		doc.Goods = append(doc.Goods, line)
 	}
+	if err := customer_order.AssignCodes(f.ctx, line_code_repo.Codes{}, doc); err != nil {
+		panic(err) // the fixture has no test to fail
+	}
 	return doc
 }
 
@@ -146,14 +151,21 @@ func (f *stockFixture) awaited(t *testing.T, item, order id.ID) types.Quantity {
 	t.Helper()
 	balances, err := customer_orders.Register.Balances(f.ctx, accumulation.Filter{"customer_order_id": order, "item_id": item})
 	require.NoError(t, err)
-	if len(balances) == 0 {
-		return 0
+	var sum types.Quantity
+	for _, b := range balances {
+		sum += b.Quantity
 	}
-	return balances[0].Quantity
+	return sum
 }
 
+// post posts doc as the service does, after the hooks a goods issue needs.
 func (f *stockFixture) post(doc posting.Postable) error {
 	return f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
+		if issue, ok := doc.(*goods_issue.GoodsIssue); ok {
+			if err := goods_issue.PickOrderLines(serverReaders{}, goods_issue_repo.StoredLines{})(ctx, issue); err != nil {
+				return err
+			}
+		}
 		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, noUpdate)
 	})
 }
@@ -353,7 +365,7 @@ func TestDocumentsFilledFromACustomerOrder(t *testing.T) {
 	order.PayerID, order.ContractID = &payer, &contract
 
 	// An unposted order awaits nothing.
-	require.ErrorContains(t, goods_issue.FromCustomerOrder(f.ctx, order, &goods_issue.GoodsIssue{}), "nothing left to ship")
+	require.ErrorContains(t, goods_issue.FromCustomerOrder(serverReaders{})(f.ctx, order, &goods_issue.GoodsIssue{}), "nothing left to ship")
 	require.NoError(t, f.post(order))
 	buyerMovements, err := customer_settlements.Register.Movements(f.ctx, order.ID)
 	require.NoError(t, err)
@@ -372,7 +384,7 @@ func TestDocumentsFilledFromACustomerOrder(t *testing.T) {
 	require.Equal(t, order.ID, *purchase.Goods[0].CustomerOrderID)
 
 	issue := &goods_issue.GoodsIssue{}
-	require.NoError(t, goods_issue.FromCustomerOrder(f.ctx, order, issue))
+	require.NoError(t, goods_issue.FromCustomerOrder(serverReaders{})(f.ctx, order, issue))
 	require.Equal(t, order.ID, *issue.CustomerOrderID)
 	require.Equal(t, f.supplier, issue.CustomerID)
 	require.Equal(t, order.OrganizationID, issue.OrganizationID)
@@ -398,7 +410,7 @@ func TestDocumentsFilledFromACustomerOrder(t *testing.T) {
 	half.CustomerOrderID = &order.ID
 	require.NoError(t, f.post(half))
 	rest := &goods_issue.GoodsIssue{}
-	require.NoError(t, goods_issue.FromCustomerOrder(f.ctx, order, rest))
+	require.NoError(t, goods_issue.FromCustomerOrder(serverReaders{})(f.ctx, order, rest))
 	require.Len(t, rest.Goods, 1)
 	require.Equal(t, pieces(3), rest.Goods[0].Quantity)
 	require.Equal(t, pieces(3), rest.Goods[0].Reserve)
@@ -657,3 +669,8 @@ func TestCustomerOrderStatusFollowsItsModel(t *testing.T) {
 	require.NoError(t, rows.Err())
 	require.Equal(t, []string{"in_progress", "completed", "in_progress", "open"}, trail)
 }
+
+// serverReaders may read every order line: the fixture posts as the server.
+type serverReaders struct{}
+
+func (serverReaders) MayReadLines(context.Context, id.ID, id.ID) (bool, error) { return true, nil }

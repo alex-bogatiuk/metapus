@@ -89,7 +89,7 @@ test("document row contracts merge the base fields, writable extension fields an
   expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [{ ...line, fitmentChecked: 1 }] }))).toThrow()
   expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [{ ...line, itemId: 1 }] }))).toThrow()
 
-  const part = { ...line, lineId: "l", lineNo: 1, reserve: 0, price: "0", amount: "0", cancelled: 0, released: 0, requestedArticleNormalized: "OC90" }
+  const part = { ...line, lineId: "l", lineNo: 1, code: 1, reserve: 0, price: "0", amount: "0", cancelled: 0, released: 0, requestedArticleNormalized: "OC90" }
   const doc = { ...header, id: "id", version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "", status: "open", mileage: 0 }
   for (const route of [
     findHTTPContract("api", "GET", path + "/id")!,

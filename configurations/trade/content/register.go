@@ -25,6 +25,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/contract_trade_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/goods_issue_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
@@ -85,7 +87,7 @@ func register(reg *registry.Registry) {
 		// Settlement validation locks the contract before ApplyContractPriceType
 		// reads its extension. BeforeSave then checks the price type and fills lines.
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
-		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes, prices.Get())
+		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes, prices.Get(), line_code_repo.Codes{})
 		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *customer_order.CustomerOrder) error {
 			if err := customer_order.ApplyContractPriceType(ctx, contract_trade_repo.Reader{}, doc, stored == nil); err != nil {
 				return err
@@ -105,6 +107,9 @@ func register(reg *registry.Registry) {
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
 	}).Configure(func(s *domain.BaseDocumentService[*goods_issue.GoodsIssue]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
+		pick := goods_issue.PickOrderLines(orderLineReaders{}, goods_issue_repo.StoredLines{})
+		s.GetHooks().OnBeforeCreate(pick)
+		s.GetHooks().OnBeforeUpdate(pick)
 	})})
 	reg.RegisterDocument(priceSettingRegistration{registry.Document[price_setting.PriceSetting](registry.Presentation{
 		Singular: "Установка цен", Plural: "Установки цен номенклатуры", NewLabel: "Новая установка цен", Genitive: "установку цен",
@@ -121,7 +126,7 @@ func register(reg *registry.Registry) {
 	reg.RegisterDocument(registry.Document[month_closing.MonthClosing](registry.Presentation{
 		Singular: "Закрытие месяца", Plural: "Закрытия месяца", NewLabel: "Новое закрытие месяца", Genitive: "закрытие месяца",
 	}))
-	reg.RegisterBasis(registry.Basis("Расходная накладная", goods_issue.FromCustomerOrder))
+	reg.RegisterBasis(registry.Basis("Расходная накладная", goods_issue.FromCustomerOrder(orderLineReaders{})))
 	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder))
 }
 
@@ -185,8 +190,8 @@ type goodsIssueRegistration struct {
 func (goodsIssueRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity", "goods.reserve"},
-		"customer_order_id": {"customer_order_id"},
-		"organization_id":   {"organization_id"}, "counterparty_id": {"payer_id", "customer_id"},
+		"customer_order_id": {"customer_order_id"}, "order_line": {"goods.order_line"},
+		"organization_id": {"organization_id"}, "counterparty_id": {"payer_id", "customer_id"},
 		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount"},
 	}
 }
@@ -202,6 +207,7 @@ type customerOrderRegistration struct {
 func (customerOrderRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"},
+		"organization_id": {"organization_id"}, "order_line": {"goods.code"},
 		"quantity": {"goods.quantity", "goods.reserve", "goods.cancelled", "goods.released"},
 	}
 }

@@ -55,7 +55,8 @@ CREATE TABLE doc_goods_issues__goods (
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  reserve BIGINT NOT NULL DEFAULT 0 CHECK (reserve >= 0 AND reserve <= quantity),
  price BIGINT NOT NULL DEFAULT 0 CHECK (price >= 0),
- amount BIGINT NOT NULL DEFAULT 0 CHECK (amount >= 0)
+ amount BIGINT NOT NULL DEFAULT 0 CHECK (amount >= 0),
+ order_line INT CHECK (order_line > 0)
 );
 CREATE INDEX idx_doc_goods_issues__goods_document ON doc_goods_issues__goods (document_id, line_no);
 

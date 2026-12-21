@@ -52,17 +52,22 @@ CREATE TRIGGER trg_doc_customer_orders_updated_at BEFORE UPDATE ON doc_customer_
 -- Table part goods: reserve is how much of the quantity is reserved now;
 -- cancelled and released are what a closed order no longer ships and the
 -- reserve it gave back (the order fills them when it is closed).
+-- code names the line for its shipments: line_no changes when lines move.
+-- Codes come from one sequence, so a code names a line of one order only.
+CREATE SEQUENCE customer_order_line_codes;
 CREATE TABLE doc_customer_orders__goods (
  line_id UUID PRIMARY KEY,
  document_id UUID NOT NULL REFERENCES doc_customer_orders(id) ON DELETE CASCADE,
  line_no INT NOT NULL,
+ code INT NOT NULL CHECK (code > 0),
  item_id UUID NOT NULL REFERENCES cat_items(id),
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  reserve BIGINT NOT NULL DEFAULT 0 CHECK (reserve >= 0 AND reserve <= quantity),
  price BIGINT NOT NULL DEFAULT 0 CHECK (price >= 0),
  amount BIGINT NOT NULL DEFAULT 0 CHECK (amount >= 0),
  cancelled BIGINT NOT NULL DEFAULT 0 CHECK (cancelled >= 0 AND cancelled <= quantity),
- released BIGINT NOT NULL DEFAULT 0 CHECK (released >= 0)
+ released BIGINT NOT NULL DEFAULT 0 CHECK (released >= 0),
+ UNIQUE (document_id, code)
 );
 CREATE INDEX idx_doc_customer_orders__goods_document ON doc_customer_orders__goods (document_id, line_no);
 
@@ -216,31 +221,35 @@ CREATE TABLE reg_customer_orders_movements (
  record_type       TEXT        NOT NULL CHECK (record_type IN ('receipt', 'expense')),
  created_at        TIMESTAMPTZ NOT NULL,
  customer_order_id UUID        NOT NULL,
+ order_line        TEXT        NOT NULL,
  item_id           UUID        NOT NULL REFERENCES cat_items(id),
+ organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
  quantity          BIGINT      NOT NULL CHECK (quantity > 0)
 );
 COMMENT ON TABLE reg_customer_orders_movements IS 'Заказы покупателей — заказано (приход) и отгружено (расход)';
 CREATE INDEX idx_reg_customer_orders_movements_recorder ON reg_customer_orders_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_customer_orders_movements_dimensions ON reg_customer_orders_movements (customer_order_id, item_id, period);
+CREATE INDEX idx_reg_customer_orders_movements_dimensions ON reg_customer_orders_movements (customer_order_id, order_line, item_id, organization_id, period);
 CREATE TRIGGER trg_reg_customer_orders_immutable BEFORE UPDATE ON reg_customer_orders_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 
 CREATE TABLE reg_customer_orders_balances (
  customer_order_id UUID        NOT NULL,
+ order_line        TEXT        NOT NULL,
  item_id           UUID        NOT NULL REFERENCES cat_items(id),
+ organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
  quantity          BIGINT      NOT NULL DEFAULT 0,
  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- PRIMARY KEY (customer_order_id, item_id)
+ PRIMARY KEY (customer_order_id, order_line, item_id, organization_id)
 );
 COMMENT ON TABLE reg_customer_orders_balances IS 'Заказы покупателей — остаток к отгрузке, ведётся триггерами движений';
 CREATE TRIGGER trg_reg_customer_orders_balances_insert
     AFTER INSERT ON reg_customer_orders_movements
     REFERENCING NEW TABLE AS new_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_orders_balances', 'customer_order_id,item_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_orders_balances', 'customer_order_id,order_line,item_id,organization_id', 'quantity');
 CREATE TRIGGER trg_reg_customer_orders_balances_delete
     AFTER DELETE ON reg_customer_orders_movements
     REFERENCING OLD TABLE AS old_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_orders_balances', 'customer_order_id,item_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_orders_balances', 'customer_order_id,order_line,item_id,organization_id', 'quantity');
 
 CREATE TABLE reg_supplier_settlements_movements (
  line_id           UUID        PRIMARY KEY,
@@ -298,5 +307,6 @@ DROP TABLE doc_goods_receipts__goods;
 DROP TABLE doc_goods_receipts;
 DROP TABLE reg_order_state_history;
 DROP TABLE doc_customer_orders__goods;
+DROP SEQUENCE customer_order_line_codes;
 DROP TABLE doc_customer_orders;
 -- +goose StatementEnd

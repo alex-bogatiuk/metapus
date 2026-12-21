@@ -3,6 +3,7 @@ package goods_issue
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
@@ -14,9 +15,27 @@ import (
 
 // FromCustomerOrder fills a goods issue that ships the customer order: the
 // order's customer, settlement references, warehouse and currency. It takes
-// what the order still awaits for each item, from its reserve first. An order with nothing left to
-// ship (or not posted) gives no issue.
-func FromCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder, issue *GoodsIssue) error {
+// what each line of the order still awaits, from the order's reserve first. An order with nothing left to
+// ship gives no issue, and only an order in progress awaits shipment: an
+// unposted issue would leave a closed order awaiting what it had shipped,
+// and a reader who may not see the status gets nothing.
+// The fill shows what each line awaits, so it needs a reader who may see
+// that (LineReaders).
+func FromCustomerOrder(readers LineReaders) func(context.Context, *customer_order.CustomerOrder, *GoodsIssue) error {
+	return func(ctx context.Context, order *customer_order.CustomerOrder, issue *GoodsIssue) error {
+		return fromCustomerOrder(ctx, readers, order, issue)
+	}
+}
+
+func fromCustomerOrder(ctx context.Context, readers LineReaders, order *customer_order.CustomerOrder, issue *GoodsIssue) error {
+	if order.OrganizationID == nil {
+		return apperror.NewValidation("У заказа покупателя не указана организация")
+	}
+	if may, err := readers.MayReadLines(ctx, order.ID, *order.OrganizationID); err != nil {
+		return err
+	} else if !may {
+		return apperror.NewForbidden("Нет прав видеть, что ждёт отгрузки по строкам заказа покупателя")
+	}
 	issue.CustomerID, issue.WarehouseID, issue.CurrencyID = order.CustomerID, order.WarehouseID, order.CurrencyID
 	issue.CustomerOrderID = &order.ID
 	issue.OrganizationID = copyReference(order.OrganizationID)
@@ -27,9 +46,9 @@ func FromCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder,
 	if err != nil {
 		return err
 	}
-	left := map[id.ID]types.Quantity{}
+	left := map[orderLine]types.Quantity{}
 	for _, b := range awaited {
-		left[b.ItemID] += b.Quantity
+		left[orderLine{b.OrderLine, b.ItemID}] += b.Quantity
 	}
 	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"warehouse_id": order.WarehouseID, "customer_order_id": order.ID})
 	if err != nil {
@@ -41,16 +60,19 @@ func FromCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder,
 	}
 
 	for _, line := range order.Goods {
-		quantity := min(line.Quantity, left[line.ItemID])
+		if order.Status != order_state.InProgress {
+			break
+		}
+		quantity := min(line.Quantity, left[orderLine{customer_orders.Line(line.Code), line.ItemID}])
 		if !quantity.IsPositive() {
 			continue
 		}
-		left[line.ItemID] -= quantity
 		fromReserve := max(min(quantity, reserve[line.ItemID]), 0)
 		reserve[line.ItemID] -= fromReserve
 		issue.Goods = append(issue.Goods, GoodsLine{
 			LineID: id.New(), LineNo: len(issue.Goods) + 1, ItemID: line.ItemID,
 			Quantity: quantity, Reserve: fromReserve, Price: line.Price, Amount: share(line.Amount, quantity, line.Quantity),
+			OrderLine: new(line.Code),
 		})
 	}
 	if len(issue.Goods) == 0 {

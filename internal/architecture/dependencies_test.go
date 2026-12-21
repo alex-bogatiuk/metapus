@@ -26,6 +26,8 @@ func TestInternalLayerDependenciesPointInward(t *testing.T) {
 		directory     string
 		forbidden     []string
 		configuration string
+		// production skips the tests: they may call the routes they check.
+		production bool
 	}
 	rules := []rule{
 		{directory: "internal/core", forbidden: []string{"github.com/alex-bogatiuk/metapus/internal/application/", "github.com/alex-bogatiuk/metapus/internal/domain/", "github.com/alex-bogatiuk/metapus/internal/infrastructure/", "github.com/jackc/pgx", "github.com/georgysavva/scany/v2/pgxscan"}},
@@ -40,14 +42,17 @@ func TestInternalLayerDependenciesPointInward(t *testing.T) {
 		if c.base != "" {
 			roots = append(roots, configurationNamed(c.base).pkg())
 		}
-		var domain, application []string
+		var domain, application, http []string
 		for _, root := range roots {
 			domain = append(domain, root+"/application/", root+"/infrastructure/")
 			application = append(application, root+"/infrastructure/")
+			http = append(http, root+"/infrastructure/http/")
 		}
 		rules = append(rules,
-			rule{c.dir + "/domain", append([]string{"github.com/alex-bogatiuk/metapus/internal/application/", "github.com/alex-bogatiuk/metapus/internal/infrastructure/"}, domain...), c.name},
-			rule{c.dir + "/application", append([]string{"github.com/alex-bogatiuk/metapus/internal/infrastructure/"}, application...), c.name})
+			rule{directory: c.dir + "/domain", forbidden: append([]string{"github.com/alex-bogatiuk/metapus/internal/application/", "github.com/alex-bogatiuk/metapus/internal/infrastructure/"}, domain...), configuration: c.name},
+			rule{directory: c.dir + "/application", forbidden: append([]string{"github.com/alex-bogatiuk/metapus/internal/infrastructure/"}, application...), configuration: c.name},
+			// Storage answers in domain types, not in the DTOs of a route.
+			rule{directory: c.dir + "/infrastructure/storage", forbidden: http, configuration: c.name, production: true})
 	}
 
 	// A configuration reaches the platform through pkg/sdk: importing a
@@ -68,7 +73,7 @@ func TestInternalLayerDependenciesPointInward(t *testing.T) {
 				if walkErr != nil {
 					return walkErr
 				}
-				if entry.IsDir() || filepath.Ext(path) != ".go" {
+				if entry.IsDir() || filepath.Ext(path) != ".go" || rule.production && strings.HasSuffix(path, "_test.go") {
 					return nil
 				}
 				files++

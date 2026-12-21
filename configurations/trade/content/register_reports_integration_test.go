@@ -95,6 +95,13 @@ func workbookRows(t *testing.T, data []byte) [][]string {
 	return rows
 }
 
+// reportReader may read what the trade reports refer to, and permissions.
+func (f *stockFixture) reportReader(permissions ...string) context.Context {
+	base := []string{"catalog:item:read", "catalog:warehouse:read", "catalog:counterparty:read", "catalog:organization:read",
+		"catalog:contract:read", "catalog:currency:read", "document:customer_order:read"}
+	return f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: append(base, permissions...)})
+}
+
 // TestTradeRegisterReports: the trade reports through the server's report
 // handlers: metadata, the default report of each, grouping and the workbook,
 // a fractional quantity, the order shown by its number, opening and closing
@@ -118,11 +125,8 @@ func TestTradeRegisterReports(t *testing.T) {
 	require.NoError(t, f.post(f.issue(goods_issue.GoodsLine{ItemID: f.oil, Quantity: pieces(4), Price: 120000, Amount: 480000})))
 
 	router := f.reportRouter(t)
-	reader := func(permissions ...string) context.Context {
-		base := []string{"catalog:item:read", "catalog:warehouse:read", "catalog:counterparty:read", "catalog:organization:read",
-			"catalog:contract:read", "catalog:currency:read", "document:customer_order:read"}
-		return f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: append(base, permissions...)})
-	}
+	reader := f.reportReader
+
 	stock := reader("report:"+content.StockBalancesReport+":read", "register:stock:read")
 	sales := reader("report:"+content.SalesReport+":read", "register:sales:read")
 	debts := reader("report:"+content.CustomerSettlementsReport+":read", "register:customer_settlements:read")

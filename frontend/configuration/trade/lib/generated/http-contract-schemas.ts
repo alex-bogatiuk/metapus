@@ -319,7 +319,7 @@ export const CreateGoodsIssueRequestSchema: z.ZodType<Wire.CreateGoodsIssueReque
   "warehouseId": z.string(),
   "currencyId": z.string(),
   "customerOrderId": z.string().nullable().optional(),
-  "goods": z.array(CustomerOrderGoodsLineRequestSchema).optional(),
+  "goods": z.array(GoodsIssueGoodsLineRequestSchema).optional(),
   "postImmediately": z.boolean().optional(),
 }))
 
@@ -411,6 +411,7 @@ export const CustomerOrderGoodsLineResponseSchema: z.ZodType<Wire.CustomerOrderG
   "reserve": z.number().finite(),
   "price": minorUnitsSchema,
   "amount": minorUnitsSchema,
+  "code": z.number().int(),
   "cancelled": z.number().finite(),
   "released": z.number().finite(),
   "item": Platform.PostgresRefDisplaySchema.optional(),
@@ -476,6 +477,16 @@ export const GoodsIssueCursorResponseSchema: z.ZodType<Wire.GoodsIssueCursorResp
   "totalCount": z.number().int().nullable(),
 }))
 
+export const GoodsIssueGoodsLineRequestSchema: z.ZodType<Wire.GoodsIssueGoodsLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "itemId": z.string(),
+  "quantity": quantityInputSchema.optional(),
+  "reserve": quantityInputSchema.optional(),
+  "price": minorUnitsSchema.optional(),
+  "amount": minorUnitsSchema.optional(),
+  "orderLine": z.number().int().nullable().optional(),
+}))
+
 export const GoodsIssueGoodsLineResponseSchema: z.ZodType<Wire.GoodsIssueGoodsLineResponse> = z.lazy(() => z.object({
   "lineId": z.string(),
   "lineNo": z.number().int(),
@@ -484,6 +495,7 @@ export const GoodsIssueGoodsLineResponseSchema: z.ZodType<Wire.GoodsIssueGoodsLi
   "reserve": z.number().finite(),
   "price": minorUnitsSchema,
   "amount": minorUnitsSchema,
+  "orderLine": z.number().int().optional(),
   "item": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
@@ -808,7 +820,7 @@ export const UpdateGoodsIssueRequestSchema: z.ZodType<Wire.UpdateGoodsIssueReque
   "warehouseId": z.string(),
   "currencyId": z.string(),
   "customerOrderId": z.string().nullable().optional(),
-  "goods": z.array(CustomerOrderGoodsLineRequestSchema).optional(),
+  "goods": z.array(GoodsIssueGoodsLineRequestSchema).optional(),
   "version": z.number().int(),
 }))
 

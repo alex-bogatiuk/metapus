@@ -71,8 +71,12 @@ type CustomerOrder struct {
 // GoodsLine is a row of the goods table part (doc_customer_orders__goods).
 // Reserve is how much of Quantity the order takes from the free stock now.
 type GoodsLine struct {
-	LineID   id.ID            `db:"line_id" json:"lineId"`
-	LineNo   int              `db:"line_no" json:"lineNo" meta:"label:№"`
+	LineID id.ID `db:"line_id" json:"lineId"`
+	LineNo int   `db:"line_no" json:"lineNo" meta:"label:№"`
+	// Code names the line for as long as it exists: lines move and change
+	// their numbers, shipments refer to the code (КодСтроки). Codes come from
+	// one sequence of the tenant, so a code names a line of one order only.
+	Code     int              `db:"code" json:"code" meta:"label:Код строки,readOnly:true"`
 	ItemID   id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
 	Quantity types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество"`
 	Reserve  types.Quantity   `db:"reserve" json:"reserve" meta:"label:Резерв"`
@@ -168,10 +172,14 @@ func (e *CustomerOrder) RegisterMovements(_ context.Context, out *accumulation.M
 	if !e.Status.Moves() {
 		return nil
 	}
+	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
+		return err
+	}
 	for _, line := range e.Goods {
 		if awaited := line.Quantity - line.Cancelled; awaited.IsPositive() {
 			customer_orders.Register.Receipt(out, customer_orders.Movement{
-				CustomerOrderID: e.ID, ItemID: line.ItemID, Quantity: awaited,
+				OrganizationID: *e.OrganizationID, CustomerOrderID: e.ID, OrderLine: customer_orders.Line(line.Code),
+				ItemID: line.ItemID, Quantity: awaited,
 			})
 		}
 		e.moveStock(out, line.ItemID, stock.Free(), e.ID, line.Reserve)

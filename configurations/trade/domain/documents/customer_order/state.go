@@ -26,12 +26,16 @@ import (
 // a new order without a price type takes the main one of its currency and a
 // selected price type is checked (ApplyPriceType; creating tells a new order
 // from a stored one, previousPriceType is the stored order's price type),
-// lines without a price use the line pricer (FillPrices), the state sets
+// new lines get their codes (AssignCodes), lines without a price use the
+// line pricer (FillPrices), the state sets
 // the status and what a closed order gives up (ApplyState), and a changed
 // state is written to the order state history (RecordState).
-func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader, pricer pricing.LinePricer) func(context.Context, *CustomerOrder, bool, *id.ID) error {
+func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader, pricer pricing.LinePricer, codes LineCodes) func(context.Context, *CustomerOrder, bool, *id.ID) error {
 	return func(ctx context.Context, order *CustomerOrder, creating bool, previousPriceType *id.ID) error {
 		if err := ApplyPriceType(ctx, priceTypes, order, creating, previousPriceType); err != nil {
+			return err
+		}
+		if err := AssignCodes(ctx, codes, order); err != nil {
 			return err
 		}
 		if err := FillPrices(ctx, pricer, order); err != nil {
@@ -109,6 +113,37 @@ func RecordState(ctx context.Context, order *CustomerOrder, at time.Time) error 
 		RecordBase:      information.RecordBase{Period: at},
 		CustomerOrderID: order.ID, StateID: *order.StateID, Status: order.Status, AuthorID: author,
 	})
+}
+
+// LineCodes gives order lines their codes; the configuration's storage
+// implements it (infrastructure/storage/postgres/line_code_repo).
+type LineCodes interface {
+	NextLineCodes(ctx context.Context, n int) ([]int, error)
+}
+
+// AssignCodes gives every line without a code the next one of codes, all
+// taken at once.
+func AssignCodes(ctx context.Context, codes LineCodes, order *CustomerOrder) error {
+	var lines []int
+	for i := range order.Goods {
+		if order.Goods[i].Code == 0 {
+			lines = append(lines, i)
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	next, err := codes.NextLineCodes(ctx, len(lines))
+	if err != nil {
+		return err
+	}
+	if len(next) != len(lines) {
+		return fmt.Errorf("took %d order line codes for %d lines", len(next), len(lines))
+	}
+	for k, i := range lines {
+		order.Goods[i].Code = next[k]
+	}
+	return nil
 }
 
 // FillPrices prices lines with a zero price through the configured pricer
@@ -205,8 +240,8 @@ func ApplyState(ctx context.Context, statuses order_state.Statuses, order *Custo
 		return nil
 	}
 
-	// What the order's current posting adds, per item: awaited, and the
-	// order's own reserve less what it released.
+	// What the order's current posting adds: awaited per line, and the
+	// order's own reserve less what it released per item.
 	ownAwaited, ownReserve, err := order.ownMovements(ctx)
 	if err != nil {
 		return err
@@ -221,45 +256,54 @@ func ApplyState(ctx context.Context, statuses order_state.Statuses, order *Custo
 	}
 	// Left over once the order is reposted with nothing cancelled or
 	// released: the balance now, less the current posting, plus the new one.
-	cancel := map[id.ID]types.Quantity{}
+	cancel := map[orderLine]types.Quantity{}
 	release := map[id.ID]types.Quantity{}
 	for _, b := range awaited {
-		cancel[b.ItemID] += b.Quantity
+		cancel[orderLine{b.OrderLine, b.ItemID}] += b.Quantity
 	}
 	for _, b := range reserved {
 		release[b.ItemID] += b.Quantity
 	}
-	for item, q := range ownAwaited {
-		cancel[item] -= q
+	for line, q := range ownAwaited {
+		cancel[line] -= q
 	}
 	for item, q := range ownReserve {
 		release[item] -= q
 	}
 	for _, line := range order.Goods {
-		cancel[line.ItemID] += line.Quantity
+		cancel[lineOf(line)] += line.Quantity
 		release[line.ItemID] += line.Reserve
 	}
 
 	for i := range order.Goods {
 		line := &order.Goods[i]
-		line.Cancelled = max(min(cancel[line.ItemID], line.Quantity), 0)
-		cancel[line.ItemID] -= line.Cancelled
+		line.Cancelled = max(min(cancel[lineOf(*line)], line.Quantity), 0)
 		line.Released = max(release[line.ItemID], 0)
 		release[line.ItemID] = 0
 	}
 	return nil
 }
 
-// ownMovements sums, per item, what the order's posted movements add to
-// what it awaits and to its reserve.
-func (e *CustomerOrder) ownMovements(ctx context.Context) (awaited, reserve map[id.ID]types.Quantity, err error) {
-	awaited, reserve = map[id.ID]types.Quantity{}, map[id.ID]types.Quantity{}
+// orderLine is what the customer orders register awaits by within an order.
+type orderLine struct {
+	line string
+	item id.ID
+}
+
+func lineOf(line GoodsLine) orderLine {
+	return orderLine{customer_orders.Line(line.Code), line.ItemID}
+}
+
+// ownMovements sums what the order's posted movements add to what it awaits,
+// per line, and to its reserve, per item.
+func (e *CustomerOrder) ownMovements(ctx context.Context) (awaited map[orderLine]types.Quantity, reserve map[id.ID]types.Quantity, err error) {
+	awaited, reserve = map[orderLine]types.Quantity{}, map[id.ID]types.Quantity{}
 	orders, err := customer_orders.Register.Movements(ctx, e.ID)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, m := range orders {
-		awaited[m.ItemID] += signed(m.RecordType, m.Quantity)
+		awaited[orderLine{m.OrderLine, m.ItemID}] += signed(m.RecordType, m.Quantity)
 	}
 	moves, err := stock.Register.Movements(ctx, e.ID)
 	if err != nil {

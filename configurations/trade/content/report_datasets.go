@@ -1,6 +1,7 @@
 package content
 
 import (
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
@@ -14,15 +15,34 @@ const (
 	StockBalancesReport       = "trade-stock-balances"
 	CustomerSettlementsReport = "trade-customer-settlements"
 	SalesReport               = "trade-sales"
+	CustomerOrdersReport      = "trade-customer-orders"
 )
 
 // reportDatasets are the configuration's reports: stock balances and
 // turnovers by warehouse, item and order; customers' debts at a date; sales
-// of a period.
+// of a period; what of each customer order line is shipped and awaited.
 func reportDatasets() []*schema.Dataset {
 	return []*schema.Dataset{
 		registerreport.Dataset(StockBalancesReport, "Остатки и обороты запасов", stock.Register, schema.ViewBalancesAndTurnovers),
 		registerreport.Dataset(CustomerSettlementsReport, "Расчёты с покупателями", customer_settlements.Register, schema.ViewBalances),
 		registerreport.Dataset(SalesReport, "Продажи", sales.Register, schema.ViewTurnovers),
+		customerOrdersReport(),
 	}
+}
+
+// customerOrdersReport names the sums of the customer orders register as an
+// order's fulfilment. What a closed order cancelled is no longer to be
+// shipped, so the receipt is not called ordered.
+func customerOrdersReport() *schema.Dataset {
+	ds := registerreport.Dataset(CustomerOrdersReport, "Исполнение заказов покупателей", customer_orders.Register, schema.ViewBalancesAndTurnovers)
+	labels := map[string]string{
+		"quantity_opening": "Осталось отгрузить на начало", "quantity_receipt": "К отгрузке",
+		"quantity_expense": "Отгружено", "quantity_closing": "Осталось отгрузить",
+	}
+	for i := range ds.Fields {
+		if label, ok := labels[ds.Fields[i].Name]; ok {
+			ds.Fields[i].Label = label
+		}
+	}
+	return ds
 }

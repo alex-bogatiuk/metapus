@@ -316,7 +316,7 @@ export type CreateGoodsIssueRequest = {
   "warehouseId": string
   "currencyId": string
   "customerOrderId"?: string | null
-  "goods"?: Array<CustomerOrderGoodsLineRequest>
+  "goods"?: Array<GoodsIssueGoodsLineRequest>
   "postImmediately"?: boolean
 }
 
@@ -408,6 +408,7 @@ export type CustomerOrderGoodsLineResponse = {
   "reserve": number
   "price": MinorUnits
   "amount": MinorUnits
+  "code": number
   "cancelled": number
   "released": number
   "item"?: Platform.PostgresRefDisplay
@@ -473,6 +474,16 @@ export type GoodsIssueCursorResponse = {
   "totalCount": number | null
 }
 
+export type GoodsIssueGoodsLineRequest = {
+  "lineId"?: string | null
+  "itemId": string
+  "quantity"?: number | string
+  "reserve"?: number | string
+  "price"?: MinorUnits
+  "amount"?: MinorUnits
+  "orderLine"?: number | null
+}
+
 export type GoodsIssueGoodsLineResponse = {
   "lineId": string
   "lineNo": number
@@ -481,6 +492,7 @@ export type GoodsIssueGoodsLineResponse = {
   "reserve": number
   "price": MinorUnits
   "amount": MinorUnits
+  "orderLine"?: number
   "item"?: Platform.PostgresRefDisplay
 }
 
@@ -805,7 +817,7 @@ export type UpdateGoodsIssueRequest = {
   "warehouseId": string
   "currencyId": string
   "customerOrderId"?: string | null
-  "goods"?: Array<CustomerOrderGoodsLineRequest>
+  "goods"?: Array<GoodsIssueGoodsLineRequest>
   "version": number
 }
 

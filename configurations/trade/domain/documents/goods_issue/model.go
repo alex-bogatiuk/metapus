@@ -2,7 +2,7 @@
 // to a customer from a warehouse. Posting takes them from the warehouse stock
 // and from the stock: each line's Reserve from the reserve of the issue's
 // customer order, the rest from the free stock. Under an order it also takes
-// the shipped quantity from the order. The registers refuse an issue of more
+// the shipped quantity from the order's line each line names. The registers refuse an issue of more
 // than the warehouse holds, than is free, than the order reserved or than it
 // ordered.
 package goods_issue
@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
@@ -62,6 +63,9 @@ type GoodsLine struct {
 	Reserve types.Quantity   `db:"reserve" json:"reserve" meta:"label:Из резерва"`
 	Price   types.MinorUnits `db:"price" json:"price" meta:"label:Цена"`
 	Amount  types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма"`
+	// OrderLine is the code of the customer order's line this one ships
+	// (customer_order.GoodsLine.Code). PickOrderLines fills an empty one.
+	OrderLine *int `db:"order_line" json:"orderLine,omitempty" meta:"label:Строка заказа"`
 }
 
 func (GoodsIssue) EntityDefinition() entity.Definition { return Definition }
@@ -100,6 +104,9 @@ func (e *GoodsIssue) Validate(ctx context.Context) error {
 	if err := settlement_parties.ValidateReferences(e.OrganizationID, e.PayerID, e.ContractID); err != nil {
 		return err
 	}
+	if e.Basis.Type == customer_order.Definition.Name && (e.CustomerOrderID == nil || *e.CustomerOrderID != e.Basis.ID) {
+		return apperror.NewValidation("Заказ покупателя не совпадает с основанием накладной").WithDetail("field", "customer_order_id")
+	}
 	for _, line := range e.Goods {
 		if !line.Quantity.IsPositive() {
 			return apperror.NewValidation(fmt.Sprintf("line %d: the quantity must be positive", line.LineNo))
@@ -128,6 +135,11 @@ func (e *GoodsIssue) CanPost(ctx context.Context) error {
 	}
 	if len(e.Goods) == 0 {
 		return apperror.NewValidation("a goods issue needs at least one line")
+	}
+	for _, line := range e.Goods {
+		if e.CustomerOrderID != nil && line.OrderLine == nil {
+			return apperror.NewValidation(fmt.Sprintf("Строка %d: укажите строку заказа. Её можно определить, только если такое количество этой номенклатуры ждёт одна строка заказа", line.LineNo))
+		}
 	}
 	return e.Validate(ctx)
 }
@@ -166,7 +178,8 @@ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Move
 		}
 		if order != stock.Free() {
 			customer_orders.Register.Expense(out, customer_orders.Movement{
-				CustomerOrderID: order, ItemID: line.ItemID, Quantity: line.Quantity,
+				OrganizationID: *e.OrganizationID, CustomerOrderID: order, OrderLine: customer_orders.Line(*line.OrderLine),
+				ItemID: line.ItemID, Quantity: line.Quantity,
 			})
 		}
 		sales.Register.Turnover(out, sales.Movement{
