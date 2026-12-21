@@ -5,8 +5,10 @@
  */
 import { registerTradeContracts } from "./lib/api/contracts"
 import { registerTradeNavigation } from "./lib/navigation"
+import { registerTradeWidgets } from "./lib/widgets"
 
 export function registerTradeConfiguration(): void {
   registerTradeContracts()
   registerTradeNavigation()
+  registerTradeWidgets()
 }

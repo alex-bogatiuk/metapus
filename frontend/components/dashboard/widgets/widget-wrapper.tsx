@@ -30,7 +30,12 @@ export function WidgetWrapper({ placement, isEditMode, onCompactRows }: { placem
   const [size, setSize] = useState<WidgetSize>(placement.size)
   const instanceId = placement.instanceId
   const reportRows = useCallback((rows: number | null) => onCompactRows?.(instanceId, rows), [onCompactRows, instanceId])
-  if (!definition || (definition.adminOnly && !isSystemAdmin(user)) || (definition?.requiredPermission && !has(definition.requiredPermission))) return <Card className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">Этот виджет доступен администратору системы.</Card>
+  if (!definition || (definition.adminOnly && !isSystemAdmin(user))) {
+    return <Card className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">Этот виджет доступен администратору системы.</Card>
+  }
+  if (definition.requiredPermission && !has(definition.requiredPermission)) {
+    return <Card className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">Недостаточно прав для просмотра этого виджета.</Card>
+  }
   const Component = definition.component
   const settings = () => {
     setConfig(placement.config)

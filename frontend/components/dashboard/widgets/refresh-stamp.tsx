@@ -24,5 +24,5 @@ export function RefreshStamp() {
   const at = useSyncExternalStore(subscribe, () => lastSuccess, () => null)
   if (at == null) return null
   const time = new Date(at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
-  return <p className="text-xs text-muted-foreground" aria-live="polite">Обновлено в <time dateTime={new Date(at).toISOString()} className="tabular-nums">{time}</time> · данные обновляются каждую минуту</p>
+  return <p className="text-xs text-muted-foreground" aria-live="polite">Обновлено в <time dateTime={new Date(at).toISOString()} className="tabular-nums">{time}</time> · данные обновляются автоматически</p>
 }

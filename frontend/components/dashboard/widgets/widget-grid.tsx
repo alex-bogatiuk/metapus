@@ -9,6 +9,8 @@ import { CSS } from "@dnd-kit/utilities"
 import { GripVertical } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useDashboardStore } from "@/stores/useDashboardStore"
+import { useAuthStore, isSystemAdmin } from "@/stores/useAuthStore"
+import { usePermissions } from "@/hooks/use-permissions"
 import { widgetRegistry } from "@/lib/widget-registry"
 import { layoutLines, rowSpan, spanOf, type CompactRows, type LayoutLine, type LayoutMode } from "@/lib/dashboard-layout"
 import { ROW_COLUMNS, rowHeightPx, type WidgetPlacement } from "@/types/dashboard"
@@ -60,6 +62,9 @@ export function WidgetGrid() {
   const layout = useDashboardStore(s => s.layout)
   const isEditMode = useDashboardStore(s => s.isEditMode)
   const setRows = useDashboardStore(s => s.setRows)
+  const user = useAuthStore(s => s.user)
+  const admin = isSystemAdmin(user)
+  const { has } = usePermissions()
   const { ref, width } = useElementWidth()
   const mode = width == null ? null : modeFor(width)
   const canMove = isEditMode && mode === "wide"
@@ -80,7 +85,20 @@ export function WidgetGrid() {
   const [draft, setDraft] = useState<Rows | null>(null)
   const [active, setActive] = useState<WidgetPlacement | null>(null)
   const [overRow, setOverRow] = useState<number | null>(null)
-  const rows = draft ?? layout.rows
+  const visibleRows = useMemo(() => {
+    const base = draft ?? layout.rows
+    if (isEditMode) return base
+    return base
+      .map((row) => row.filter((w) => {
+        const def = widgetRegistry.get(w.widgetType)
+        if (!def) return false
+        if (def.adminOnly && !admin) return false
+        if (def.requiredPermission && !has(def.requiredPermission)) return false
+        return true
+      }))
+      .filter((row) => row.length > 0)
+  }, [draft, layout.rows, isEditMode, admin, has])
+  const rows = visibleRows
   const lines = useMemo(() => mode ? layoutLines(rows, mode, isEditMode ? FULL_HEIGHT : compactRows) : [], [rows, mode, isEditMode, compactRows])
 
   const sensors = useSensors(
