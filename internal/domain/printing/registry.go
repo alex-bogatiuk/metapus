@@ -4,8 +4,12 @@
 package printing
 
 import (
+	"cmp"
+	"context"
 	"slices"
 	"sync"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
 // PrintFormCategory distinguishes between built-in and custom print forms.
@@ -42,8 +46,32 @@ const TableTemplate = "table.gohtml"
 // PrintFormRegistry stores available print forms per document type.
 // Follows the same Abstract Factory pattern as catalogFactories / documentFactories.
 type PrintFormRegistry struct {
-	mu    sync.RWMutex
-	forms map[string][]PrintFormDef // docType → []PrintFormDef (ordered, first = default)
+	mu      sync.RWMutex
+	forms   map[string][]PrintFormDef // docType → []PrintFormDef (ordered, first = default)
+	sources map[string]PrintDataSource
+}
+
+// PrintDataSource fills a form of one document for whoever asks, with the
+// same rights as printing it: read access, row and field policies.
+type PrintDataSource func(ctx context.Context, docID id.ID) (*PrintData, error)
+
+// SetSource names how the forms of a document type get their data; the
+// administrator's preview of a template on a real document uses it.
+func (r *PrintFormRegistry) SetSource(docType string, source PrintDataSource) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sources == nil {
+		r.sources = make(map[string]PrintDataSource)
+	}
+	r.sources[docType] = source
+}
+
+// Source returns how the forms of docType get their data.
+func (r *PrintFormRegistry) Source(docType string) (PrintDataSource, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	source, ok := r.sources[docType]
+	return source, ok
 }
 
 // NewPrintFormRegistry creates an empty registry. Document registrations
@@ -105,5 +133,27 @@ func (r *PrintFormRegistry) ListForms(docType string) []PrintFormSummary {
 	for i, f := range sorted {
 		out[i] = PrintFormSummary{Name: f.Name, Label: f.Label, Category: f.Category}
 	}
+	return out
+}
+
+// RegisteredForm is a print form with the document type it prints.
+type RegisteredForm struct {
+	DocType string
+	Def     PrintFormDef
+}
+
+// All returns every registered form, by document type and display order.
+func (r *PrintFormRegistry) All() []RegisteredForm {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []RegisteredForm
+	for docType, forms := range r.forms {
+		for _, f := range forms {
+			out = append(out, RegisteredForm{DocType: docType, Def: f})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b RegisteredForm) int {
+		return cmp.Or(cmp.Compare(a.DocType, b.DocType), cmp.Compare(a.Def.SortOrder, b.Def.SortOrder), cmp.Compare(a.Def.Name, b.Def.Name))
+	})
 	return out
 }

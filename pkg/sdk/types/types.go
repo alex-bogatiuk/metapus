@@ -73,3 +73,6 @@ func NewRawAmountFromString(s string) (core.RawAmount, error) { return core.NewR
 
 // ZeroRawAmount returns the additive identity.
 func ZeroRawAmount() core.RawAmount { return core.ZeroRawAmount() }
+
+// CheckedAddInt64 adds two minor-unit or quantity values and fails on overflow.
+func CheckedAddInt64(a, b int64) (int64, error) { return core.CheckedAddInt64(a, b) }

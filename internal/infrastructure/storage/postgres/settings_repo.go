@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
+	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
@@ -108,6 +109,25 @@ func PeriodLock(ctx context.Context) (settings.PeriodLockSettings, string, error
 		return lock, "", fmt.Errorf("read period lock: %w", err)
 	}
 	return lock, timezone, nil
+}
+
+// TenantLocation is the tenant's time zone, which names the day of a
+// document; without settings or with an unknown zone it is UTC.
+func TenantLocation(ctx context.Context) (*time.Location, error) {
+	var timezone string
+	err := MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
+		`SELECT COALESCE(general->>'timezone', 'UTC') FROM sys_settings WHERE singleton = TRUE`).Scan(&timezone)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.UTC, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read tenant timezone: %w", err)
+	}
+	location, err := time.LoadLocation(timezone)
+	if err != nil {
+		return time.UTC, nil
+	}
+	return location, nil
 }
 
 // UpdateSection updates a single JSONB section with optimistic locking.

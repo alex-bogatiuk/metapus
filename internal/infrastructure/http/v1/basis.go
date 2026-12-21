@@ -186,6 +186,7 @@ type autoDocumentHandler[PT, C, U any] struct {
 	routes        []BasisRoute
 	statusHistory gin.HandlerFunc
 	sequence      gin.HandlerFunc
+	print         printRoutes
 }
 
 func (h autoDocumentHandler[PT, C, U]) BasisRoutes() []BasisRoute { return h.routes }

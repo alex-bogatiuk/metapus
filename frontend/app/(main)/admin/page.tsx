@@ -17,6 +17,7 @@ import {
   Gauge,
   Plug,
   Pencil,
+  Printer,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -110,6 +111,12 @@ const tools: ToolItem[] = [
     description: "Процессы базы и блокировки, сверка и пересчёт остатков регистров",
     icon: Gauge,
     href: "/admin/maintenance",
+  },
+  {
+    title: "Шаблоны печатных форм",
+    description: "Свои шаблоны печати документов в HTML и PDF",
+    icon: Printer,
+    href: "/admin/print-templates",
   },
 ]
 

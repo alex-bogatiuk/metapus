@@ -1,0 +1,256 @@
+// Package printforms fills the print forms of the trade documents: the goods
+// issue and the customer order. A form shows what its reader may read: the
+// document's fields by the read policy, referenced entities through readaccess.
+package printforms
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing/render"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+)
+
+const (
+	hidden = "скрыто"
+	notSet = "—"
+)
+
+// GoodsIssueForm is the goods issue's printed form.
+var GoodsIssueForm = printing.PrintFormDef{
+	Name: "standard", Label: "Расходная накладная", Template: printing.TableTemplate, PaperSize: "A4", Category: printing.CategoryStandard,
+}
+
+// CustomerOrderForm is the customer order's printed form.
+var CustomerOrderForm = printing.PrintFormDef{
+	Name: "standard", Label: "Заказ покупателя", Template: printing.TableTemplate, PaperSize: "A4", Category: printing.CategoryStandard,
+}
+
+// GoodsIssue fills the goods issue's form.
+func GoodsIssue(ctx context.Context, doc *goods_issue.GoodsIssue, policy *security.FieldPolicy) (*printing.PrintData, error) {
+	lines := make([]line, len(doc.Goods))
+	for i, l := range doc.Goods {
+		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount}
+	}
+	return fill(ctx, policy, header{
+		title: GoodsIssueForm.Label, number: doc.Number, date: doc.Date,
+		organization: doc.OrganizationID, customer: &doc.CustomerID, payer: doc.PayerID,
+		contract: doc.ContractID, warehouse: &doc.WarehouseID, currency: doc.CurrencyID,
+		signatures: []string{"Отпустил", "Получил"},
+	}, lines)
+}
+
+// CustomerOrder fills the customer order's form.
+func CustomerOrder(ctx context.Context, doc *customer_order.CustomerOrder, policy *security.FieldPolicy) (*printing.PrintData, error) {
+	lines := make([]line, len(doc.Goods))
+	for i, l := range doc.Goods {
+		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount}
+	}
+	return fill(ctx, policy, header{
+		title: CustomerOrderForm.Label, number: doc.Number, date: doc.Date,
+		organization: doc.OrganizationID, customer: &doc.CustomerID, payer: doc.PayerID,
+		contract: doc.ContractID, warehouse: &doc.WarehouseID, currency: doc.CurrencyID,
+		signatures: []string{"Менеджер", "Покупатель"},
+	}, lines)
+}
+
+type header struct {
+	title, number                           string
+	date                                    time.Time
+	organization, customer, payer, contract *id.ID
+	warehouse                               *id.ID
+	currency                                id.ID
+	signatures                              []string
+}
+
+type line struct {
+	item          id.ID
+	quantity      types.Quantity
+	price, amount types.MinorUnits
+}
+
+func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []line) (*printing.PrintData, error) {
+	reads, ok := readaccess.FromContext(ctx)
+	if !ok {
+		return nil, apperror.NewForbidden("authorized reference reader is unavailable")
+	}
+	visible := func(column string) bool { return policy == nil || policy.IsFieldAllowed(column) }
+	lineVisible := func(column string) bool { return policy == nil || policy.IsTablePartFieldAllowed("goods", column) }
+
+	names, err := referenceNames(ctx, reads, visible, h, lines, lineVisible("item_id"))
+	if err != nil {
+		return nil, err
+	}
+	location, err := postgres.TenantLocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	units, err := postgres.CurrencyUnits(ctx, []id.ID{h.currency})
+	if err != nil {
+		return nil, err
+	}
+	unit, scaled := units[h.currency]
+	scaled = scaled && visible("currency_id")
+	money := func(allowed bool, v types.MinorUnits) string {
+		switch {
+		case !allowed:
+			return hidden
+		case !scaled:
+			return strconv.FormatInt(v.MinorUnitsValue(), 10) + " мин. ед."
+		default:
+			return render.FormatMoney(v, unit.DecimalPlaces)
+		}
+	}
+
+	subtitle := "№ " + text(visible("number"), h.number)
+	if visible("date") && !h.date.IsZero() {
+		subtitle += " от " + h.date.In(location).Format("02.01.2006")
+	}
+	ref := func(column string, ref *id.ID) string {
+		if !visible(column) {
+			return hidden
+		}
+		if ref == nil || id.IsNil(*ref) {
+			return notSet
+		}
+		name, ok := names[*ref]
+		if !ok {
+			return hidden
+		}
+		return text(true, name)
+	}
+	headerRows := [][]printing.PrintHeaderField{
+		{{Label: "Организация", Value: ref("organization_id", h.organization)}, {Label: "Покупатель", Value: ref("customer_id", h.customer)}},
+		{{Label: "Склад", Value: ref("warehouse_id", h.warehouse)}, {Label: "Договор", Value: ref("contract_id", h.contract)}},
+	}
+	if h.payer != nil && !id.IsNil(*h.payer) {
+		headerRows = append(headerRows, []printing.PrintHeaderField{{Label: "Плательщик", Value: ref("payer_id", h.payer)}})
+	}
+
+	rows := make([]printing.PrintTableRow, len(lines))
+	var total int64
+	totalKnown := lineVisible("amount")
+	for i, l := range lines {
+		item := hidden
+		if lineVisible("item_id") {
+			if name, ok := names[l.item]; ok {
+				item = text(true, name)
+			}
+		}
+		quantity := hidden
+		if lineVisible("quantity") {
+			quantity = formatQuantity(l.quantity)
+		}
+		rows[i] = printing.PrintTableRow{Values: []string{
+			strconv.Itoa(i + 1), item, quantity, money(lineVisible("price"), l.price), money(lineVisible("amount"), l.amount),
+		}}
+		if totalKnown {
+			if total, err = types.CheckedAddInt64(total, l.amount.MinorUnitsValue()); err != nil {
+				return nil, apperror.NewValidation("Сумма документа слишком велика для печати")
+			}
+		}
+	}
+	totalText := hidden
+	if totalKnown {
+		totalText = money(true, types.MinorUnits(total))
+		if scaled {
+			totalText += " " + unit.Code
+		}
+	}
+	return &printing.PrintData{
+		FormLabel: h.title,
+		Table: &printing.PrintTable{
+			Title: h.title, Subtitle: subtitle, HeaderRows: headerRows,
+			Columns:        []string{"№", "Номенклатура", "Количество", "Цена", "Сумма"},
+			Rows:           rows,
+			Totals:         []printing.PrintTotalLine{{Label: "Итого", Value: totalText, Grand: true}},
+			SignatureBlock: printing.HorizontalSignatures(h.signatures...),
+		},
+	}, nil
+}
+
+// referenceNames reads the names of the entities the form shows, each table
+// once, as the reader may: a reference they may not read stays without name.
+func referenceNames(ctx context.Context, reads *readaccess.Service, visible func(string) bool, h header, lines []line, itemsVisible bool) (map[id.ID]string, error) {
+	byTable := map[string][]id.ID{}
+	add := func(table, column string, ref *id.ID) {
+		if ref != nil && !id.IsNil(*ref) && visible(column) {
+			byTable[table] = append(byTable[table], *ref)
+		}
+	}
+	add("cat_organizations", "organization_id", h.organization)
+	add("cat_counterparties", "customer_id", h.customer)
+	add("cat_counterparties", "payer_id", h.payer)
+	add("cat_contracts", "contract_id", h.contract)
+	add("cat_warehouses", "warehouse_id", h.warehouse)
+	if itemsVisible {
+		for _, l := range lines {
+			if !id.IsNil(l.item) {
+				byTable["cat_items"] = append(byTable["cat_items"], l.item)
+			}
+		}
+	}
+	names := map[id.ID]string{}
+	for table, ids := range byTable {
+		rows, err := reads.ReadIDs(ctx, table, unique(ids))
+		if err != nil {
+			if apperror.GetHTTPStatus(err) == http.StatusForbidden {
+				continue
+			}
+			return nil, err
+		}
+		for _, row := range rows {
+			if name, ok := row.Fields["name"].(string); ok {
+				names[row.ID] = name
+			}
+		}
+	}
+	return names, nil
+}
+
+func unique(ids []id.ID) []id.ID {
+	seen := make(map[id.ID]bool, len(ids))
+	out := ids[:0:0]
+	for _, v := range ids {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func text(allowed bool, value string) string {
+	switch {
+	case !allowed:
+		return hidden
+	case value == "":
+		return notSet
+	default:
+		return value
+	}
+}
+
+// formatQuantity writes a quantity without trailing zeros: 2, 1,5, 0,125.
+func formatQuantity(q types.Quantity) string {
+	s := q.String()
+	if whole, fraction, ok := strings.Cut(s, "."); ok {
+		fraction = strings.TrimRight(fraction, "0")
+		if fraction == "" {
+			return whole
+		}
+		return whole + "," + fraction
+	}
+	return s
+}

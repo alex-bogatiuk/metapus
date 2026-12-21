@@ -108,14 +108,15 @@ const (
 
 // System events
 const (
-	EventSystemOptionChanged   EventType = "system.option_changed"
-	EventSystemMigration       EventType = "system.migration"
-	EventSystemPanic           EventType = "system.panic"
-	EventSystemStartup         EventType = "system.startup"
-	EventSystemShutdown        EventType = "system.shutdown"
-	EventSystemQueryCancelled  EventType = "system.query_cancelled"
-	EventSystemBalancesRebuilt EventType = "system.balances_rebuilt"
-	EventSystemTablesAnalyzed  EventType = "system.tables_analyzed"
+	EventSystemOptionChanged        EventType = "system.option_changed"
+	EventSystemMigration            EventType = "system.migration"
+	EventSystemPanic                EventType = "system.panic"
+	EventSystemStartup              EventType = "system.startup"
+	EventSystemShutdown             EventType = "system.shutdown"
+	EventSystemQueryCancelled       EventType = "system.query_cancelled"
+	EventSystemBalancesRebuilt      EventType = "system.balances_rebuilt"
+	EventSystemTablesAnalyzed       EventType = "system.tables_analyzed"
+	EventSystemPrintTemplateChanged EventType = "system.print_template_changed"
 )
 
 // ---------------------------------------------------------------------------

@@ -1742,6 +1742,15 @@ export type PostgresRefDisplay = {
   "code"?: string
 }
 
+export type PreviewPrintTemplateRequest = {
+  "body": string
+  "documentId"?: string | null
+}
+
+export type PreviewPrintTemplateResponse = {
+  "html": string
+}
+
 export type PreviewResponse = {
   "entityType": string
   "entityKey": string
@@ -1754,6 +1763,27 @@ export type PreviewResponse = {
 }
 
 export type PrintFormsResponse = Array<PrintingPrintFormSummary>
+
+export type PrintTemplateForm = {
+  "entityKey": string
+  "entityLabel": string
+  "formName": string
+  "label": string
+  "paperSize": string
+  "customized": boolean
+  "version": number
+  "updatedBy": string | null
+  "updatedAt": string | null
+}
+
+export type PrintTemplateListResponse = {
+  "items": Array<PrintTemplateForm>
+}
+
+export type PrintTemplateResponse = {
+  "form": PrintTemplateForm
+  "body": string
+}
 
 export type PrintingPrintFormSummary = {
   "name": string
@@ -2002,6 +2032,10 @@ export type ReportMetadataResponse = {
   "drillDown"?: ContractReportDrillDown
 }
 
+export type ResetPrintTemplateRequest = {
+  "version"?: number
+}
+
 export type ResolveRefsRequest = {
   "refs": Array<DomainRefResolveRequestInput>
 }
@@ -2036,6 +2070,11 @@ export type RoleResponse = {
   "isSystem": boolean
   "permissions"?: Array<PermissionResponse>
   "userCount"?: number
+}
+
+export type SavePrintTemplateRequest = {
+  "body": string
+  "version"?: number
 }
 
 export type SearchPreviewField = {

@@ -13,6 +13,9 @@ export const searchApi = {
         ).then(value => wireSchemas.PreviewResponseSchema.parse(value)),
 }
 
+const printTemplatePath = (entityKey: string, formName: string) =>
+    `/system/print-templates/${encodeURIComponent(entityKey)}/${encodeURIComponent(formName)}`
+
 export const systemApi = {
     /** Public endpoint — no auth/tenant required. */
     version: async (): Promise<{ version: string; buildTime: string; expectedSchemaVersion: number }> => {
@@ -127,6 +130,27 @@ export const systemApi = {
                 "/system/diagnostics/registers/analyze",
                 { method: "POST" }
             ).then(value => wireSchemas.AnalyzeRegistersResponseSchema.parse(value)),
+    },
+
+    printTemplates: {
+        list: () =>
+            apiFetch<import("@/types/generated/http-contracts").PrintTemplateListResponse>("/system/print-templates")
+                .then(value => wireSchemas.PrintTemplateListResponseSchema.parse(value)),
+        get: (entityKey: string, formName: string) =>
+            apiFetch<import("@/types/generated/http-contracts").PrintTemplateResponse>(printTemplatePath(entityKey, formName))
+                .then(value => wireSchemas.PrintTemplateResponseSchema.parse(value)),
+        save: (entityKey: string, formName: string, req: import("@/types/generated/http-contracts").SavePrintTemplateRequest) =>
+            apiFetch<import("@/types/generated/http-contracts").PrintTemplateResponse>(
+                printTemplatePath(entityKey, formName), { method: "PUT", body: JSON.stringify(req) }
+            ).then(value => wireSchemas.PrintTemplateResponseSchema.parse(value)),
+        reset: (entityKey: string, formName: string, req: import("@/types/generated/http-contracts").ResetPrintTemplateRequest) =>
+            apiFetch<import("@/types/generated/http-contracts").PrintTemplateResponse>(
+                `${printTemplatePath(entityKey, formName)}/reset`, { method: "POST", body: JSON.stringify(req) }
+            ).then(value => wireSchemas.PrintTemplateResponseSchema.parse(value)),
+        preview: (entityKey: string, formName: string, req: import("@/types/generated/http-contracts").PreviewPrintTemplateRequest) =>
+            apiFetch<import("@/types/generated/http-contracts").PreviewPrintTemplateResponse>(
+                `${printTemplatePath(entityKey, formName)}/preview`, { method: "POST", body: JSON.stringify(req) }
+            ).then(value => wireSchemas.PreviewPrintTemplateResponseSchema.parse(value)),
     },
 }
 

@@ -57,7 +57,22 @@ func NewDocumentPrintHandler[T any](
 	base *BaseHandler,
 	cfg DocumentPrintHandlerConfig[T],
 ) *DocumentPrintHandler[T] {
-	return &DocumentPrintHandler[T]{BaseHandler: base, cfg: cfg}
+	h := &DocumentPrintHandler[T]{BaseHandler: base, cfg: cfg}
+	if cfg.Registry != nil {
+		cfg.Registry.SetSource(cfg.DocType, h.printData)
+	}
+	return h
+}
+
+// printData reads the document as its reader may and fills the form: RLS in
+// GetByID, FLS by the read projection, as GET /:id.
+func (h *DocumentPrintHandler[T]) printData(ctx context.Context, docID id.ID) (*printing.PrintData, error) {
+	doc, err := h.cfg.Service.GetByID(ctx, docID)
+	if err != nil {
+		return nil, err
+	}
+	readPolicy := security.GetFieldPolicy(ctx, h.cfg.EntityName, "read")
+	return h.cfg.BuildPrintData(ctx, security.ProjectForRead(doc, readPolicy), readPolicy)
 }
 
 // Print handles GET /document/{type}/:id/print?format=<name>&output=html|pdf|docx
@@ -92,16 +107,7 @@ func (h *DocumentPrintHandler[T]) Print(c *gin.Context) {
 		return
 	}
 
-	// Fetch document — triggers RLS dimension check via BaseDocumentService.
-	doc, err := h.cfg.Service.GetByID(ctx, docID)
-	if err != nil {
-		h.Error(c, err)
-		return
-	}
-
-	// FLS: the template sees only the read projection, exactly like GET /:id.
-	readPolicy := security.GetFieldPolicy(ctx, h.cfg.EntityName, "read")
-	printData, err := h.cfg.BuildPrintData(ctx, security.ProjectForRead(doc, readPolicy), readPolicy)
+	printData, err := h.printData(ctx, docID)
 	if err != nil {
 		h.Error(c, err)
 		return
@@ -116,8 +122,8 @@ func (h *DocumentPrintHandler[T]) Print(c *gin.Context) {
 	case "pdf":
 		// Render HTML first (same template as output=html), then convert to PDF.
 		var htmlBuf bytes.Buffer
-		if err := h.cfg.Renderer.Render(&htmlBuf, formDef.Template, printData); err != nil {
-			h.Error(c, apperror.NewInternal(err))
+		if err := h.cfg.Renderer.RenderForm(ctx, &htmlBuf, h.cfg.DocType, formDef, printData); err != nil {
+			h.Error(c, renderError(err))
 			return
 		}
 		if h.cfg.PDFRenderer == nil {
@@ -144,15 +150,27 @@ func (h *DocumentPrintHandler[T]) Print(c *gin.Context) {
 		c.Header("Content-Disposition", contentDisposition(filename, "docx"))
 
 	default: // html
-		if err := h.cfg.Renderer.Render(&buf, formDef.Template, printData); err != nil {
-			h.Error(c, apperror.NewInternal(err))
+		if err := h.cfg.Renderer.RenderForm(ctx, &buf, h.cfg.DocType, formDef, printData); err != nil {
+			h.Error(c, renderError(err))
 			return
 		}
 		c.Header("Content-Type", "text/html; charset=utf-8")
+		// Opened by itself the page keeps the policy of its own head; sandbox
+		// keeps it off the application's origin.
+		c.Header("Content-Security-Policy", printadapter.PrintCSP+"; sandbox allow-modals")
 	}
 
 	c.Status(http.StatusOK)
 	_, _ = c.Writer.Write(buf.Bytes())
+}
+
+// renderError keeps a tenant template's own fault (a validation error that
+// names it) and hides everything else.
+func renderError(err error) error {
+	if app, ok := apperror.AsAppError(err); ok && app.Code == apperror.CodeValidation {
+		return app
+	}
+	return apperror.NewInternal(err)
 }
 
 // ListPrintForms handles GET /document/{type}/print-forms

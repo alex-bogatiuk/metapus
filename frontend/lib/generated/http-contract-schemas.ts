@@ -1746,6 +1746,15 @@ export const PostgresRefDisplaySchema: z.ZodType<Wire.PostgresRefDisplay> = z.la
   "code": z.string().optional(),
 }))
 
+export const PreviewPrintTemplateRequestSchema: z.ZodType<Wire.PreviewPrintTemplateRequest> = z.lazy(() => z.strictObject({
+  "body": z.string(),
+  "documentId": z.string().nullable().optional(),
+}))
+
+export const PreviewPrintTemplateResponseSchema: z.ZodType<Wire.PreviewPrintTemplateResponse> = z.lazy(() => z.object({
+  "html": z.string(),
+}))
+
 export const PreviewResponseSchema: z.ZodType<Wire.PreviewResponse> = z.lazy(() => z.object({
   "entityType": z.string(),
   "entityKey": z.string(),
@@ -1758,6 +1767,27 @@ export const PreviewResponseSchema: z.ZodType<Wire.PreviewResponse> = z.lazy(() 
 }))
 
 export const PrintFormsResponseSchema: z.ZodType<Wire.PrintFormsResponse> = z.lazy(() => z.array(PrintingPrintFormSummarySchema))
+
+export const PrintTemplateFormSchema: z.ZodType<Wire.PrintTemplateForm> = z.lazy(() => z.object({
+  "entityKey": z.string(),
+  "entityLabel": z.string(),
+  "formName": z.string(),
+  "label": z.string(),
+  "paperSize": z.string(),
+  "customized": z.boolean(),
+  "version": z.number().int(),
+  "updatedBy": z.string().nullable(),
+  "updatedAt": z.string().nullable(),
+}))
+
+export const PrintTemplateListResponseSchema: z.ZodType<Wire.PrintTemplateListResponse> = z.lazy(() => z.object({
+  "items": z.array(PrintTemplateFormSchema),
+}))
+
+export const PrintTemplateResponseSchema: z.ZodType<Wire.PrintTemplateResponse> = z.lazy(() => z.object({
+  "form": PrintTemplateFormSchema,
+  "body": z.string(),
+}))
 
 export const PrintingPrintFormSummarySchema: z.ZodType<Wire.PrintingPrintFormSummary> = z.lazy(() => z.object({
   "name": z.string(),
@@ -2006,6 +2036,10 @@ export const ReportMetadataResponseSchema: z.ZodType<Wire.ReportMetadataResponse
   "drillDown": ContractReportDrillDownSchema.optional(),
 }))
 
+export const ResetPrintTemplateRequestSchema: z.ZodType<Wire.ResetPrintTemplateRequest> = z.lazy(() => z.strictObject({
+  "version": z.number().int().optional(),
+}))
+
 export const ResolveRefsRequestSchema: z.ZodType<Wire.ResolveRefsRequest> = z.lazy(() => z.strictObject({
   "refs": z.array(DomainRefResolveRequestInputSchema),
 }))
@@ -2040,6 +2074,11 @@ export const RoleResponseSchema: z.ZodType<Wire.RoleResponse> = z.lazy(() => z.o
   "isSystem": z.boolean(),
   "permissions": z.array(PermissionResponseSchema).optional(),
   "userCount": z.number().int().optional(),
+}))
+
+export const SavePrintTemplateRequestSchema: z.ZodType<Wire.SavePrintTemplateRequest> = z.lazy(() => z.strictObject({
+  "body": z.string(),
+  "version": z.number().int().optional(),
 }))
 
 export const SearchPreviewFieldSchema: z.ZodType<Wire.SearchPreviewField> = z.lazy(() => z.object({

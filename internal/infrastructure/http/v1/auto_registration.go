@@ -197,6 +197,7 @@ type AutoDocument[T entity.DefinitionProvider, PT documentModel[T]] struct {
 	presentation metadata.Presentation
 	configure    []func(*domain.BaseDocumentService[PT])
 	reader       atomic.Pointer[basisReader]
+	print        autoPrint[PT]
 }
 
 // Document declares a document from its model T, which embeds entity.Document
@@ -226,7 +227,9 @@ func (r *AutoDocument[T, PT]) Option(opt *options.Option) *AutoDocument[T, PT] {
 
 func (r *AutoDocument[T, PT]) EntityPresentation() metadata.Presentation { return r.presentation }
 func (r *AutoDocument[T, PT]) DocumentCapabilities() metadata.DocumentCapabilities {
-	return autoDocumentCapabilities
+	caps := autoDocumentCapabilities
+	caps.PrintForms = len(r.print.forms) > 0
+	return caps
 }
 
 func (r *AutoDocument[T, PT]) HTTPContracts() spec.Bundle {
@@ -339,7 +342,10 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 	if def.Sequence.Restores != "" {
 		wrapped.sequence = sequenceStateHandler(def, service.GetByID)
 	}
-	if len(wrapped.routes) == 0 && wrapped.statusHistory == nil && wrapped.sequence == nil {
+	if len(r.print.forms) > 0 {
+		wrapped.print = r.printHandler(deps, def, decorated)
+	}
+	if len(wrapped.routes) == 0 && wrapped.statusHistory == nil && wrapped.sequence == nil && wrapped.print == nil {
 		return handler
 	}
 	return wrapped

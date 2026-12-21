@@ -26,7 +26,8 @@ type (
 	// PrintTableRow is a single line item row with pre-formatted cell values.
 	PrintTableRow = core.PrintTableRow
 	// PrintTotalLine is a label-value pair in the totals section.
-	PrintTotalLine = core.PrintTotalLine
+	PrintTotalLine      = core.PrintTotalLine
+	PrintSignatureBlock = core.PrintSignatureBlock
 )
 
 const (
@@ -40,3 +41,8 @@ const (
 // NewPrintFormRegistry creates an empty registry. Document registrations
 // declare their forms through v1.PrintFormsProvider.
 func NewPrintFormRegistry() *core.PrintFormRegistry { return core.NewPrintFormRegistry() }
+
+// HorizontalSignatures is a row of signature lines with the given roles.
+func HorizontalSignatures(roles ...string) *core.PrintSignatureBlock {
+	return core.HorizontalSignatures(roles...)
+}

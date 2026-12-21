@@ -6,6 +6,7 @@ package postgres
 
 import (
 	"context"
+	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
@@ -193,3 +194,15 @@ func ActiveAdminIDs(ctx context.Context) ([]id.ID, error) { return core.ActiveAd
 func CurrencyCodes(ctx context.Context, currencyIDs []id.ID) (map[id.ID]string, error) {
 	return core.CurrencyCodes(ctx, currencyIDs)
 }
+
+// CurrencyUnit is a currency's ISO code and minor-unit decimal places.
+type CurrencyUnit = core.CurrencyUnit
+
+// CurrencyUnits returns the codes and decimal places of the currencies among
+// currencyIDs, including currencies marked for deletion.
+func CurrencyUnits(ctx context.Context, currencyIDs []id.ID) (map[id.ID]core.CurrencyUnit, error) {
+	return core.CurrencyUnits(ctx, currencyIDs)
+}
+
+// TenantLocation is the tenant's time zone, which names the day of a document.
+func TenantLocation(ctx context.Context) (*time.Location, error) { return core.TenantLocation(ctx) }

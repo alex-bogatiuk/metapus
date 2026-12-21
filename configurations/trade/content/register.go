@@ -24,6 +24,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/contract_trade_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/customer_order_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/goods_issue_repo"
@@ -88,7 +89,7 @@ func register(reg *registry.Registry) {
 	prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.RegisterPrices{})
 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
-	}).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
+	}).Print(printforms.CustomerOrder, printforms.CustomerOrderForm).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
 		// Settlement validation locks the contract before ApplyContractPriceType
 		// reads its extension. BeforeSave then checks the price type and fills lines.
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
@@ -110,7 +111,7 @@ func register(reg *registry.Registry) {
 	})})
 	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
-	}).Configure(func(s *domain.BaseDocumentService[*goods_issue.GoodsIssue]) {
+	}).Print(printforms.GoodsIssue, printforms.GoodsIssueForm).Configure(func(s *domain.BaseDocumentService[*goods_issue.GoodsIssue]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		pick := goods_issue.PickOrderLines(orderLineReaders{}, goods_issue_repo.StoredLines{})
 		s.GetHooks().OnBeforeCreate(pick)

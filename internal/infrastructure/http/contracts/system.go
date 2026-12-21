@@ -41,6 +41,13 @@ func systemContracts() []Contract {
 		Response[accumulation.IntegrityCheckResult]("RegisterIntegrityCheckResponse"),
 		Response[accumulation.RebuildBalancesResult]("RebuildRegisterBalancesResponse"),
 		Response[accumulation.AnalyzeResult]("AnalyzeRegistersResponse"),
+		Response[dto.PrintTemplateForm]("PrintTemplateForm"),
+		Response[dto.PrintTemplateListResponse]("PrintTemplateListResponse"),
+		Response[dto.PrintTemplateResponse]("PrintTemplateResponse"),
+		Request[dto.SavePrintTemplateRequest]("SavePrintTemplateRequest"),
+		Request[dto.ResetPrintTemplateRequest]("ResetPrintTemplateRequest"),
+		Request[dto.PreviewPrintTemplateRequest]("PreviewPrintTemplateRequest"),
+		Response[dto.PreviewPrintTemplateResponse]("PreviewPrintTemplateResponse"),
 		Request[compiler.DrillDownRequest]("ReportDrillDownRequest"),
 		Response[compiler.DrillDownResponse]("ReportDrillDownResponse"),
 	}
@@ -71,6 +78,11 @@ func systemRoutes() []RouteContract {
 	add("GET", "/system/diagnostics/registers/integrity", "", "RegisterIntegrityCheckResponse")
 	add("POST", "/system/diagnostics/registers/:key/rebuild", "", "RebuildRegisterBalancesResponse")
 	add("POST", "/system/diagnostics/registers/analyze", "", "AnalyzeRegistersResponse")
+	add("GET", "/system/print-templates", "", "PrintTemplateListResponse")
+	add("GET", "/system/print-templates/:entityKey/:formName", "", "PrintTemplateResponse")
+	add("PUT", "/system/print-templates/:entityKey/:formName", "SavePrintTemplateRequest", "PrintTemplateResponse")
+	add("POST", "/system/print-templates/:entityKey/:formName/reset", "ResetPrintTemplateRequest", "PrintTemplateResponse")
+	add("POST", "/system/print-templates/:entityKey/:formName/preview", "PreviewPrintTemplateRequest", "PreviewPrintTemplateResponse")
 	add("GET", "/system/notifications", "", "NotificationListResponse")
 	add("PUT", "/system/notifications/mark-all-read", "", "")
 	add("PUT", "/system/notifications/:id/read", "", "")

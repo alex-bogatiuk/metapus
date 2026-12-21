@@ -1,6 +1,6 @@
 # Система печатных форм (Printing System)
 
-> **TL;DR:** Code is Metadata. Печатные формы объявляет регистрация документа, а рендерятся они `.gohtml`-шаблонами платформы. Документ получает печать, когда объявляет capability `printForms`, перечисляет формы через `v1.PrintFormsProvider` и его handler реализует `Print`/`ListPrintForms`. Сейчас печать есть у `crypto_invoice`.
+> **TL;DR:** Code is Metadata. Печатные формы объявляет регистрация документа, а рендерятся они `.gohtml`-шаблонами платформы. Декларативный документ получает печать вызовом `AutoDocument.Print(build, forms...)`, документ со своим handler — capability `printForms`, `v1.PrintFormsProvider` и методы `Print`/`ListPrintForms`. Печать есть у `crypto_invoice`, у расходной накладной и заказа покупателя «Торговли». Администратор тенанта может заменить страницу формы [своим шаблоном](#7-свой-шаблон-тенанта).
 
 > **Тип:** Concept
 > **Аудитория:** Developer
@@ -9,7 +9,7 @@
 
 ## 1. Архитектура: Code is Metadata
 
-Печатные формы не хранятся в базе данных. Регистрация документа возвращает их из `PrintForms()`, а роутер при старте собирает их в реестр (`internal/domain/printing/registry.go`) под ключом определения документа. Платформа сама форм не регистрирует. Это даёт строгую типизацию, версионирование через Git и защищает от поломок при миграциях БД.
+Встроенные печатные формы не хранятся в базе данных. Регистрация документа возвращает их из `PrintForms()`, а роутер при старте собирает их в реестр (`internal/domain/printing/registry.go`) под ключом определения документа. Платформа сама форм не регистрирует. Это даёт строгую типизацию, версионирование через Git и защищает от поломок при миграциях БД.
 
 ### Определение формы
 Каждая форма (`PrintFormDef`) привязывается к ключу документа и имеет:
@@ -19,6 +19,8 @@
 - категорию (`standard` — системная, `custom` — добавленная интегратором).
 
 ## 2. Подключение к документу
+
+Декларативный документ (`registry.Document`) подключает печать одной строкой: `.Print(builder, form...)`. Первая форма — форма по умолчанию; `registry.PrintDataBuilder[PT]` заполняет любую из них. Так подключены формы «Торговли» (`configurations/trade/infrastructure/printforms`). Документ со своим handler подключает печать по таблице.
 
 | Шаг | Где |
 |---|---|
@@ -37,6 +39,7 @@
 - **Связанные сущности** (мерчант, токен, сеть, кошелёк) читаются только через `readaccess.Service`: проверяются право чтения, RLS, CEL-правила и FLS целевой сущности. Запрещённая ссылка показывается как «скрыто» и не прерывает форму. Без `readaccess` в контексте печать возвращает `403`.
 - **Суммы crypto:** `printing.FormatRawUnits` переводит `RawAmount` по `decimalPlaces` токена точно, без float. Если масштаб токена недоступен, печатаются сырые единицы с пометкой «мин. ед.» — масштаб не угадывается.
 - **Шаблоны** — `html/template`: значения экранируются; активного содержимого (`onclick`, скриптов) в формах нет.
+- **Политика страницы.** Каждая печатная страница начинается с `Content-Security-Policy` в своём `<head>` (`printing.PrintCSP`): без сети, скриптов, фреймов и форм, стили и изображения только встроенные. Политика внутри документа действует и в `srcdoc`-фрейме кнопки печати и предпросмотра, куда заголовок ответа не доходит. HTML-ответ печати несёт ту же политику заголовком с `sandbox`.
 
 ## 4. Форматы вывода
 
@@ -44,28 +47,68 @@
 2. **PDF:** HTML передаётся через domain-порт `PDFRenderer` внутреннему сервису с Chromium (`PDF_RENDERER_URL`). Основной server остаётся distroless. Sandbox, ограничения и smoke-test описаны в [руководстве renderer](../../deployments/pdf-renderer/README.md). Недоступный сервис даёт `503 PDF_RENDERER_UNAVAILABLE`; HTML и DOCX работают независимо.
 3. **DOCX:** `godocx` строит документ из той же `PrintData.Table` (`internal/infrastructure/printing/docx_renderer.go`), поэтому содержимое совпадает с HTML.
 
-## 5. Форма `crypto_invoice`
+## 5. Формы документов
+
+### `crypto_invoice`
 
 - **Заголовок:** «Инвойс», «№ <номер> от <дата>».
 - **Реквизиты:** мерчант, статус (подпись из `metadata.EnumLabel`), сеть, токен, адрес для оплаты, срок действия, требуемые подтверждения. Если заданы — номер заказа, внешний ID, описание, моменты оплаты, подтверждения, завершения и отзыва (UTC).
 - **Таблица:** получено, подтверждено, зачислено, переплата (если она положительна или скрыта).
 - **Итог:** «Сумма к оплате» = ожидаемая сумма.
 
+### Расходная накладная и заказ покупателя
+
+Заголовок — название формы и «№ <номер> от <дата>»; дата — день документа в часовом поясе тенанта (`postgres.TenantLocation`). Реквизиты: организация, покупатель, склад, договор, плательщик (если задан). Таблица: №, номенклатура, количество (без лишних нулей), цена, сумма. Итог — сумма строк с проверкой переполнения и кодом валюты; суммы точные, по знакам после запятой валюты (`postgres.CurrencyUnits`). Подписи: «Отпустил» и «Получил» у накладной, «Менеджер» и «Покупатель» у заказа. Поля, которые читателю не видны, и ссылки, которые он не может прочитать через `readaccess`, печатаются как «скрыто».
+
 ## 6. Frontend
 
 `AutoForm` показывает `PrintMenuButton` в слоте `printMenu` у `FormToolbar`, только если `capabilities.printForms === true` и документ сохранён. Кнопка загружает формы через `GET /api/v1/document/{routePrefix}/print-forms` (`usePrintForms`, кэш на сессию) и предлагает 🖨 HTML, 📄 PDF, 📃 DOCX. Тип `PrintFormSummary` — алиас сгенерированного контракта.
 
-## 7. Файловая карта
+## 7. Свой шаблон тенанта
+
+Администратор системы (роль, не выданное право `system:admin`) открывает «Управление → Шаблоны печатных форм» (`/admin/print-templates`). Свой шаблон заменяет страницу одной формы в HTML и PDF для всех пользователей тенанта; DOCX строится из той же `PrintData.Table` и остаётся стандартным. Шаблоны лежат в `sys_print_templates` базы тенанта (миграция `00012`), без строки форма печатается встроенным шаблоном.
+
+**API** (`/api/v1/system/print-templates`, `RequireSystemAdmin`):
+
+| Маршрут | Что делает |
+|---|---|
+| `GET /` | Все зарегистрированные формы: документ, форма, есть ли свой шаблон, его версия и время изменения |
+| `GET /:entityKey/:formName` | Форма и текст для правки: свой шаблон или встроенная страница, записанная шаблоном (`{{template "styles"}}` и `{{template "table_form" .}}`) |
+| `PUT /:entityKey/:formName` | Сохраняет шаблон вместо версии `version` (0 — шаблона ещё нет). Другая версия — `409`. Подтверждение входа `system.print_templates.write` |
+| `POST /:entityKey/:formName/reset` | Удаляет шаблон версии `version`, форма снова стандартная. То же подтверждение |
+| `POST /:entityKey/:formName/preview` | Выполняет несохранённый шаблон на документе `documentId` с правами вызывающего или на образце |
+
+Сохранение и сброс — одна транзакция с записью `system.print_template_changed` в журнале событий (`internal/application/printtemplates`).
+
+**Что может шаблон.** Автор шаблона — администратор, а данные — того, кто печатает, поэтому шаблон ограничен тем, что нужно печатной форме (`internal/infrastructure/printing/custom.go`, `printed_html.go`):
+
+- шаблон пишет содержимое `<body>`; `<!DOCTYPE>`, `<head>` с политикой и `<title>` добавляет платформа;
+- видны `.FormLabel` и `.Table` — та же подготовленная таблица, что у встроенной формы и DOCX;
+- функции: `eq ne lt le gt ge and or not len index add`; нет `printf`, `call` и своих `{{define}}`/`{{block}}`, поэтому нет рекурсии;
+- `{{range}}` перебирает только поле текущего значения (`.Rows`, `.Values`), не больше 32 циклов; внутри `{{range}}` `{{with}}` берёт только поле текущего значения, шаблоны платформы не подключаются. Так вложенные циклы проходят данные один раз, и работа шаблона ограничена объёмом документа;
+- шаблон — до 64 КиБ, страница — до 4 МиБ; предел проверяется во время вывода;
+- вывод проверяется по белому списку тегов и атрибутов печатного документа: нет ссылок, скриптов, фреймов, форм, `<meta>`, `<base>`, `<link>`, SVG; изображение — только `data:image/…;base64`; в стилях нет `@import`, экранирования и `url()` кроме `data:`.
+
+Нарушение называется ошибкой валидации при сохранении (шаблон проверяется на образце) и при печати. Скомпилированный шаблон кешируется по хешу текста.
+
+## 8. Файловая карта
 
 ```path
 internal/domain/printing/registry.go — реестр форм
 internal/domain/printing/data.go, table.go — PrintData и PrintTable
 internal/infrastructure/printing/renderer.go — HTML-рендерер, FormatRawUnits
+internal/infrastructure/printing/custom.go, printed_html.go — свой шаблон тенанта: правила, пределы, политика страницы
+internal/domain/printing/override.go — шаблон тенанта и порт хранилища
+internal/application/printtemplates/ — список, сохранение, сброс и предпросмотр шаблонов
+internal/infrastructure/storage/postgres/print_template_repo.go — sys_print_templates
+internal/infrastructure/http/v1/auto_print.go — AutoDocument.Print
+configurations/trade/infrastructure/printforms/ — формы «Торговли»
 internal/infrastructure/printing/templates/ — base.gohtml (styles, table_form), table.gohtml (страница с таблицей)
 internal/infrastructure/printing/docx_renderer.go — DOCX
 internal/infrastructure/http/v1/handlers/print.go — DocumentPrintHandler
 configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers/crypto_invoice_print.go — данные формы инвойса
 frontend/components/shared/print-menu-button.tsx, frontend/hooks/usePrintForms.ts — UI
+frontend/app/(main)/admin/print-templates/page.tsx, frontend/hooks/usePrintTemplates.ts — шаблоны тенанта
 ```
 
 ## Связанные документы

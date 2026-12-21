@@ -17,6 +17,7 @@ const sectionLabels: Record<string, string> = {
   "batch-modify": "Групповое изменение",
   "event-log": "Журнал событий",
   maintenance: "Диагностика и обслуживание",
+  "print-templates": "Шаблоны печатных форм",
   "automation-rules": "Правила автоматизации",
   crm: "CRM",
   help: "Помощь",

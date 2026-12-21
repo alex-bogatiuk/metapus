@@ -208,7 +208,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 
 		// Register entity routes (also populates metadata registry)
 		registerCatalogRoutes(protected, cfg, factoryReg, reg, eventLogRepo)
-		registerDocumentRoutes(protected, cfg, factoryReg, reg, eventLogRepo)
+		prints := registerDocumentRoutes(protected, cfg, factoryReg, reg, eventLogRepo)
 		registerRegisterRoutes(protected, cfg, factoryReg, reg)
 		RegisterInformationImportRoutes(protected, factoryReg, reg)
 		RegisterProcessingRoutes(protected, factoryReg, cfg.MFARepo, eventLogRepo)
@@ -232,6 +232,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		sysGroup := protected.Group("/system")
 		sysGroup.Use(middleware.RequirePermissionOrSystemAdmin(auth.PermissionSystemAdmin))
 		registerSystemRoutes(protected, sysGroup, wsGroup, cfg, eventLogRepo, reg, cfg.WSTicketStore, reportCompiler, factoryReg, inFlight)
+		registerPrintTemplateRoutes(sysGroup, cfg, prints, eventLogRepo)
 		moduleContext = RouteContext{Root: router, API: v1, Protected: protected, System: sysGroup, Config: cfg, Metadata: reg,
 			authenticated: authenticated, protected: protectedChain}
 

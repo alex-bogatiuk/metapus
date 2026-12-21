@@ -23,7 +23,15 @@ import (
 // registerDocumentRoutes registers document endpoints via the Abstract Factory registry.
 // Each document type is wired by its DocumentRegistration (see document_factory.go).
 // Also populates the metadata registry.
-func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry, reg *metadata.Registry, eventWriter eventlog.Writer) {
+// documentPrinting is what the print template administration needs from the
+// document routes: the forms, the renderer and the names of document types.
+type documentPrinting struct {
+	forms    *printing.PrintFormRegistry
+	renderer *printadapter.Renderer
+	labels   map[string]string
+}
+
+func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry, reg *metadata.Registry, eventWriter eventlog.Writer) documentPrinting {
 	docsGroup := rg.Group("/document")
 
 	// Use injected PostingEngine or create default
@@ -52,7 +60,10 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 	printRenderer, printErr := printadapter.NewRenderer()
 	if printErr != nil {
 		cfg.Logger.Errorw("failed to load print templates", "error", printErr)
+	} else {
+		printRenderer.WithOverrides(postgres.PrintTemplateRepo{})
 	}
+	labels := map[string]string{}
 
 	deps := DocumentDeps{
 		BaseHandler:      handlers.NewBaseHandler(),
@@ -93,6 +104,9 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 		caps := documentCapabilitiesForStandardRegistration(factory, handler)
 		RegisterDocumentRoutes(docsGroup.Group("/"+factory.RoutePrefix()), handler, factory.Permission(), caps)
 		registerDocumentMetadata(factory, factoryReg, reg, refEndpoints, caps)
+		if def, ok := reg.Get(factory.EntityName()); ok {
+			labels[factory.EntityDefinition().Key] = def.Presentation.Singular
+		}
 		if basedOn := factoryReg.basedOnMetadata(factory.EntityDefinition().Key); len(basedOn) > 0 {
 			if def, ok := reg.Get(factory.EntityName()); ok {
 				def.CreateBasedOn = basedOn
@@ -105,7 +119,11 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 		factory.RegisterRoutes(docsGroup.Group("/"+factory.RoutePrefix()), deps)
 		caps := documentCapabilitiesForCustomRegistration(factory)
 		registerDocumentMetadata(factory, factoryReg, reg, refEndpoints, caps)
+		if def, ok := reg.Get(factory.EntityName()); ok {
+			labels[factory.EntityDefinition().Key] = def.Presentation.Singular
+		}
 	}
+	return documentPrinting{forms: printRegistry, renderer: printRenderer, labels: labels}
 }
 
 type documentMetadataRegistration interface {

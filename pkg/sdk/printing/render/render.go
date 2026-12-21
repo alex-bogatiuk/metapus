@@ -24,6 +24,10 @@ func FormatRawUnits(v types.RawAmount, decimalPlaces int) string {
 }
 
 // NewRenderer loads all embedded templates and returns a ready Renderer.
+// FormatMoney writes minor units with dp decimal places, Russian style:
+// FormatMoney(123456, 2) is "1 234,56".
+func FormatMoney(v types.MinorUnits, dp int) string { return core.FormatMoney(v, dp) }
+
 func NewRenderer() (*core.Renderer, error) { return core.NewRenderer() }
 
 // RenderDOCX writes the printmodel.PrintTable data as a Word .docx file to w.

@@ -14,9 +14,12 @@ import (
 //go:embed templates
 var templateFS embed.FS
 
-// Renderer renders print form HTML using embedded Go templates.
+// Renderer renders print form HTML using embedded Go templates, or a tenant's
+// own template of a form (see custom.go).
 type Renderer struct {
 	templates *template.Template
+	overrides printmodel.TemplateOverrides
+	custom    customCache
 }
 
 // NewRenderer loads all embedded templates and returns a ready Renderer.

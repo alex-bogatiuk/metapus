@@ -69,6 +69,8 @@ type (
 	AutoCatalog[T core.DefinitionProvider, PT CatalogModel[T]] = v1.AutoCatalog[T, PT]
 	// AutoDocument is a document declared from its model.
 	AutoDocument[T core.DefinitionProvider, PT DocumentModel[T]] = v1.AutoDocument[T, PT]
+	// PrintDataBuilder fills a print form of a document (AutoDocument.Print).
+	PrintDataBuilder[PT any] = v1.PrintDataBuilder[PT]
 )
 
 // Catalog declares a catalog from its model T, which embeds entity.Catalog
