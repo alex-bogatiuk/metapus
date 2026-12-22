@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/application/cryptoapp"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/application/outboundapp"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/token"
@@ -418,13 +420,22 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 	// the attempt instead of waiting for a worker restart.
 	initialNetworkSet, _ := p.loadNetworkSetSignature(ctx)
 	var networkSetChanged atomic.Bool
-	var networkSetWatch sync.WaitGroup
-	networkSetWatch.Go(func() {
+	// The loops of one attempt share its drivers and in-memory state, so they
+	// end together: a panic in one cancels the others, and the supervisor
+	// starts a new processor from the state stored in the database.
+	loops, ctx := errgroup.WithContext(ctx)
+	defer func() { cancel(); _ = loops.Wait() }()
+	start := func(run func(context.Context)) {
+		loops.Go(func() error {
+			return workerjob.Protect(ctx, func(ctx context.Context) error { run(ctx); return nil })
+		})
+	}
+	start(func(ctx context.Context) {
 		watchNetworkSet(ctx, networkSetCheckPeriod, initialNetworkSet, p.loadNetworkSetSignature, &networkSetChanged, cancel)
 	})
-	defer networkSetWatch.Wait()
-	defer cancel()
+	// attemptResult is called once the attempt's context has ended.
 	attemptResult := func(err error) error {
+		err = errors.Join(err, loops.Wait())
 		if networkSetChanged.Load() && parentCtx.Err() == nil {
 			return errors.Join(err, errNetworkSetChanged)
 		}
@@ -445,10 +456,8 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 			p.cfg.Ready(true)
 		}
 		p.log.Info("no active blockchain networks found, crypto processing idle")
-		var maintenance sync.WaitGroup
-		maintenance.Go(func() { p.runInvoiceReconciliationLoop(ctx) })
+		start(p.runInvoiceReconciliationLoop)
 		p.runExpirationLoop(ctx)
-		maintenance.Wait()
 		return attemptResult(parentCtx.Err())
 	}
 	if p.cfg.Role == RoleWalletPool {
@@ -460,9 +469,6 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 		NewWalletPoolController(p.walletPoolRepo, p.drivers, p.RunWalletBalanceReconciliation, p.workerID, p.recorder, p.log).runLoop(ctx)
 		return attemptResult(parentCtx.Err())
 	}
-	var watcherWg sync.WaitGroup
-	var consumerWg sync.WaitGroup
-
 	// Start chain watchers through family-neutral capabilities.
 	for _, net := range networks {
 		driver, resolveErr := p.drivers.Resolve(net.ref.ID)
@@ -486,8 +492,7 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 			}
 			for _, watcher := range watchers {
 				p.registerManagedWatcher(net.ref.ID, watcher)
-				watcherWg.Add(1)
-				go p.runManagedWatcher(ctx, &watcherWg, net.ref, watcher)
+				start(func(ctx context.Context) { p.runManagedWatcher(ctx, net.ref, watcher) })
 			}
 			continue
 		}
@@ -501,8 +506,7 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 			p.log.Errorw("failed to create native watcher", "network_id", net.ref.ID, "error", watcherErr)
 		} else {
 			p.registerManagedWatcher(net.ref.ID, nativeWatcher)
-			watcherWg.Add(1)
-			go p.runManagedWatcher(ctx, &watcherWg, net.ref, nativeWatcher)
+			start(func(ctx context.Context) { p.runManagedWatcher(ctx, net.ref, nativeWatcher) })
 		}
 		for _, asset := range net.assets {
 			if asset.Standard == token.TokenStandardNative {
@@ -515,8 +519,7 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 				continue
 			}
 			p.registerManagedWatcher(net.ref.ID, watcher)
-			watcherWg.Add(1)
-			go p.runManagedWatcher(ctx, &watcherWg, net.ref, watcher)
+			start(func(ctx context.Context) { p.runManagedWatcher(ctx, net.ref, watcher) })
 		}
 	}
 
@@ -529,62 +532,36 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 		p.cfg.Ready(true)
 	}
 
-	consumerWg.Go(func() { p.runAMLJobLoop(ctx) })
+	start(p.runAMLJobLoop)
 
 	// Start expiration ticker
-	consumerWg.Go(func() {
-		p.runExpirationLoop(ctx)
-	})
-	consumerWg.Go(func() {
-		p.runWatcherLagLeaseBlockLoop(ctx)
-	})
-	consumerWg.Go(func() {
-		p.runInboxRetryLoop(ctx)
-	})
-	consumerWg.Go(func() {
-		p.runChainObservationLoop(ctx)
-	})
-	consumerWg.Go(func() {
-		p.runInvoiceReconciliationLoop(ctx)
-	})
+	start(p.runExpirationLoop)
+	start(p.runWatcherLagLeaseBlockLoop)
+	start(p.runInboxRetryLoop)
+	start(p.runChainObservationLoop)
+	start(p.runInvoiceReconciliationLoop)
 
 	// Refresh the managed-wallet set of every running watcher. This includes
 	// wallets created after worker startup and requires no watcher restart.
-	consumerWg.Go(func() {
-		p.runAddressRefreshLoop(ctx)
-	})
+	start(p.runAddressRefreshLoop)
 
 	// Publish sanitized runtime readiness for guarded Admin enablement.
-	consumerWg.Go(func() {
-		p.runNetworkRuntimeStatusLoop(ctx)
-	})
+	start(p.runNetworkRuntimeStatusLoop)
 
 	// Start confirmation poll loop (re-checks detected/confirming payments)
-	consumerWg.Go(func() {
-		p.runConfirmationLoop(ctx)
-	})
+	start(p.runConfirmationLoop)
 	// Account final unmatched incoming transfers as custody receipts.
-	consumerWg.Go(func() {
-		p.runReceiptIntakeLoop(ctx)
-	})
-	consumerWg.Go(func() {
-		p.runReceiptAuditLoop(ctx)
-	})
+	start(p.runReceiptIntakeLoop)
+	start(p.runReceiptAuditLoop)
 
 	// Start sweep evaluation loop (checks accumulated balances against thresholds)
-	consumerWg.Go(func() {
-		p.runSweepEvaluationLoop(ctx)
-	})
+	start(p.runSweepEvaluationLoop)
 
 	// Start outbound confirmation loop for already-broadcast withdrawals/sweeps.
 	if p.drivers != nil {
 		p.mustValidateOutboundDependencies()
-		consumerWg.Go(func() {
-			p.runOutboundConfirmationLoop(ctx)
-		})
-		consumerWg.Go(func() {
-			p.runReconciliationLoop(ctx)
-		})
+		start(p.runOutboundConfirmationLoop)
+		start(p.runReconciliationLoop)
 	}
 
 	// Outbound execution is fail-safe: disabled unless Vault signing is configured.
@@ -607,9 +584,7 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 			p.recorder,
 			p.log,
 		)
-		consumerWg.Go(func() {
-			accountActivationExecutor.runLoop(ctx)
-		})
+		start(accountActivationExecutor.runLoop)
 
 		withdrawalExecutor := NewWithdrawalExecutor(
 			p.drivers,
@@ -627,9 +602,7 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 			p.cfg.TenantID,
 			p.log,
 		)
-		consumerWg.Go(func() {
-			withdrawalExecutor.runLoop(ctx)
-		})
+		start(withdrawalExecutor.runLoop)
 
 		sweepExecutor := NewSweepExecutor(
 			p.drivers,
@@ -644,9 +617,7 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 			p.cfg.TenantID,
 			p.log,
 		)
-		consumerWg.Go(func() {
-			sweepExecutor.runLoop(ctx)
-		})
+		start(sweepExecutor.runLoop)
 
 		treasuryExecutor := NewTreasuryWithdrawalExecutor(
 			p.drivers,
@@ -663,9 +634,7 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 			p.cfg.TenantID,
 			p.log,
 		)
-		consumerWg.Go(func() {
-			treasuryExecutor.runLoop(ctx)
-		})
+		start(treasuryExecutor.runLoop)
 	} else {
 		p.log.Warn("outbound withdrawal, sweep, and treasury execution disabled: Vault signing or authorization is not configured")
 	}
@@ -674,9 +643,7 @@ func (p *CryptoProcessor) Start(ctx context.Context) error {
 		"networks", len(networks),
 	)
 
-	// Wait for consumer + expiration to finish
-	consumerWg.Wait()
-	watcherWg.Wait()
+	_ = loops.Wait()
 
 	p.log.Info("crypto processor stopped")
 	return attemptResult(errors.Join(startupErr, parentCtx.Err()))
@@ -688,8 +655,7 @@ func (p *CryptoProcessor) mustValidateOutboundDependencies() {
 	}
 }
 
-func (p *CryptoProcessor) runManagedWatcher(ctx context.Context, wg *sync.WaitGroup, network crypto.NetworkRef, watcher crypto.ManagedWatcher) {
-	defer wg.Done()
+func (p *CryptoProcessor) runManagedWatcher(ctx context.Context, network crypto.NetworkRef, watcher crypto.ManagedWatcher) {
 	p.log.Infow("starting chain watcher", "network_id", network.ID, "chain_family", network.Family)
 	workerjob.Supervise(ctx, 5*time.Second, time.Minute, func(runCtx context.Context) error {
 		return watcher.Start(runCtx, p)

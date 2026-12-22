@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/workerjob"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/trie"
 	"go.opentelemetry.io/otel/attribute"
@@ -30,7 +31,7 @@ func (w *Watcher) pollNativeWindow(ctx context.Context, state *crypto.WatcherSta
 	if start > end {
 		return nil
 	}
-	fetchCtx, cancel := context.WithCancel(ctx)
+	fetchCtx, cancel := context.WithCancelCause(ctx)
 	results := make([]chan nativeBlockResult, int(end-start+1))
 	// Heights close to head stay on the ordinary path: another provider may
 	// not have them yet or may still follow a competing short fork.
@@ -72,8 +73,16 @@ func (w *Watcher) pollNativeWindow(ctx context.Context, state *crypto.WatcherSta
 		return w.rpc.BlockByNumber(fetchCtx, big.NewInt(height))
 	}
 	var workers sync.WaitGroup
-	for range min(w.settings.NativeConcurrency, len(results)) {
+	// A worker that panicked delivers nothing, so it ends the whole window.
+	fetch := func(run func()) {
 		workers.Go(func() {
+			if err := workerjob.Protect(fetchCtx, func(context.Context) error { run(); return nil }); err != nil {
+				cancel(err)
+			}
+		})
+	}
+	for range min(w.settings.NativeConcurrency, len(results)) {
+		fetch(func() {
 			for _, queue := range []<-chan int64{deep, tip} {
 				for {
 					var height int64
@@ -99,11 +108,11 @@ func (w *Watcher) pollNativeWindow(ctx context.Context, state *crypto.WatcherSta
 		state := &nativeLaneState{width: lane.width}
 		laneStates[i] = state
 		for range lane.width {
-			workers.Go(func() { w.runNativeLane(fetchCtx, lane, state, deep, ordinary, deliver) })
+			fetch(func() { w.runNativeLane(fetchCtx, lane, state, deep, ordinary, deliver) })
 		}
 	}
 	defer func() {
-		cancel()
+		cancel(nil)
 		workers.Wait()
 		for i, lane := range lanes {
 			lane.finish(laneStates[i].outcome())
@@ -121,8 +130,8 @@ func (w *Watcher) pollNativeWindow(ctx context.Context, state *crypto.WatcherSta
 	for height := start; height <= end; height++ {
 		var result nativeBlockResult
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-fetchCtx.Done():
+			return context.Cause(fetchCtx)
 		case result = <-results[height-start]:
 		}
 		if result.block != nil {

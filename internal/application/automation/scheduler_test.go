@@ -179,7 +179,7 @@ func TestSchedulerShutdownDrainsPersistedExecutors(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})
-	go func() { defer close(done); s.Start(ctx) }()
+	go func() { defer close(done); _ = s.Start(ctx) }()
 	select {
 	case <-e.calls:
 	case <-time.After(5 * time.Second):
@@ -198,4 +198,53 @@ func TestSchedulerShutdownDrainsPersistedExecutors(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("scheduler did not drain")
 	}
+}
+
+type panickingScheduledRuns struct{ *memoryScheduledRuns }
+
+func (panickingScheduledRuns) Claim(context.Context, int) ([]automations.ScheduledRun, error) {
+	panic("claim defect")
+}
+
+func TestSchedulerReturnsPanicOfItsGoroutine(t *testing.T) {
+	s, _, _, runs := newSchedulerFixture()
+	s.runRepo = panickingScheduledRuns{runs}
+	done := make(chan error, 1)
+	go func() { done <- s.Start(t.Context()) }()
+	select {
+	case err := <-done:
+		require.EqualError(t, err, "panic: claim defect")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the scheduler keeps running without its executor")
+	}
+	require.True(t, s.stopped, "the calendar is drained before Start returns")
+}
+
+type panickingScheduledExecutor struct{ *schedulerExecutor }
+
+func (panickingScheduledExecutor) HandleScheduledRule(context.Context, automations.Rule, map[string]any) error {
+	panic("rule defect")
+}
+
+type recordingScheduledRuns struct {
+	*memoryScheduledRuns
+	finished []error
+}
+
+func (r *recordingScheduledRuns) Finish(ctx context.Context, run automations.ScheduledRun, status string, err error) error {
+	r.finished = append(r.finished, err)
+	return r.memoryScheduledRuns.Finish(ctx, run, status, err)
+}
+
+func TestScheduledRulePanicFailsOnlyItsRun(t *testing.T) {
+	s, r, e, memory := newSchedulerFixture()
+	runs := &recordingScheduledRuns{memoryScheduledRuns: memory}
+	s.engine, s.runRepo = panickingScheduledExecutor{e}, runs
+	memory.queue = []automations.ScheduledRun{{ID: id.New(), RuleID: r.rule.ID, Expression: r.rule.EventType, ScheduledFor: time.Now(), ClaimToken: id.New(), MaxAttempts: 4}}
+	processed, err := s.processPending(t.Context())
+	require.True(t, processed)
+	require.ErrorContains(t, err, "panic: rule defect")
+	require.Len(t, runs.finished, 1, "the run is finished, so its retry policy applies")
+	require.ErrorContains(t, runs.finished[0], "panic: rule defect")
+	require.Empty(t, memory.running)
 }

@@ -29,3 +29,14 @@ func TestHeartbeatRenewsIndependentlyCancelsAndJoins(t *testing.T) {
 	stop()
 	require.EqualValues(t, 3, calls.Load(), "stop joins the owner before returning")
 }
+
+func TestHeartbeatPanicCancelsTheWork(t *testing.T) {
+	ctx, stop := Start(t.Context(), time.Millisecond, time.Second, func(context.Context) error { panic("renewal defect") })
+	defer stop()
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("work goes on without a renewed lease")
+	}
+	require.EqualError(t, context.Cause(ctx), "panic: renewal defect")
+}

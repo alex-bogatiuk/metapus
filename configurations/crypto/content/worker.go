@@ -193,10 +193,10 @@ func (cryptoConfiguration) Worker(_ context.Context, env configuration.WorkerEnv
 				{Job: "outbox.webhook_jobs", AggregateType: crypto.MerchantWebhookAggregateType, Handler: merchantWebhookRoute{merchantWebhooks}},
 			},
 			Components: []configuration.Component{{
-				Name: "webhook_delivery",
-				Run: func(ctx context.Context, _ func(bool)) error {
-					delivery.Start(ctx)
-					return ctx.Err()
+				Name: "webhook_delivery", Supervised: true,
+				Run: func(ctx context.Context, ready func(bool)) error {
+					ready(true)
+					return delivery.Start(ctx)
 				},
 			}},
 		}

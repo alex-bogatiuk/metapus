@@ -59,6 +59,34 @@ func TestScheduledDeliveryFailurePropagatesToDurableExecutor(t *testing.T) {
 	require.ErrorIs(t, engine.HandleScheduledRule(t.Context(), rule, nil), failure)
 }
 
+type panickingAutomationAdapter struct{}
+
+func (panickingAutomationAdapter) Deliver(context.Context, map[string]any, map[string]any, []byte, Message, []Attachment) error {
+	panic("adapter defect")
+}
+
+type deliveryHistory struct {
+	automations.HistoryRepository
+	entries []automations.HistoryEntry
+}
+
+func (h *deliveryHistory) Create(_ context.Context, entry *automations.HistoryEntry) error {
+	h.entries = append(h.entries, *entry)
+	return nil
+}
+
+func TestAdapterPanicFailsItsDelivery(t *testing.T) {
+	history := &deliveryHistory{}
+	engine, err := NewEngine(deliveryFailureRules{}, history, nil, nil, nil, map[string]Adapter{"internal_notification": panickingAutomationAdapter{}}, nil)
+	require.NoError(t, err)
+	userID := id.New()
+	rule := automations.Rule{ID: id.New(), ReactionType: automations.ReactionNotify, ActionTemplate: "test", Subscribers: []automations.Subscriber{{SubscriberType: automations.SubUser, UserID: &userID}}}
+	require.ErrorContains(t, engine.HandleScheduledRule(t.Context(), rule, nil), "panic: adapter defect")
+	require.Len(t, history.entries, 1)
+	require.Equal(t, automations.HistoryError, history.entries[0].Status)
+	require.Equal(t, "panic: adapter defect", *history.entries[0].ErrorText)
+}
+
 func TestMoneyTemplateRejectsAmbiguousInput(t *testing.T) {
 	engine, err := NewEngine(nil, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)

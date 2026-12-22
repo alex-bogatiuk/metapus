@@ -9,6 +9,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/blockchain/chainconfig"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations/providerpolicy"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/workerjob"
 )
 
 func (p *rpcGeneration) independentPairExcept(role chainconfig.Role, excluded map[string]bool) ([]*rpcEndpoint, error) {
@@ -73,7 +74,10 @@ func pairRead[T any](ctx context.Context, pair []*rpcEndpoint, call func(context
 	var wg sync.WaitGroup
 	for i, endpoint := range pair {
 		wg.Go(func() {
-			values[i], errorsByProvider[i] = call(readCtx, endpoint)
+			errorsByProvider[i] = workerjob.Protect(readCtx, func(ctx context.Context) (err error) {
+				values[i], err = call(ctx, endpoint)
+				return err
+			})
 			if errorsByProvider[i] != nil {
 				if !errors.Is(errorsByProvider[i], context.Canceled) {
 					errorsByProvider[i] = &endpointFailure{endpoint: endpoint, cause: errorsByProvider[i]}

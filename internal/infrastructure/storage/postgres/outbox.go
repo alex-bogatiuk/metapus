@@ -305,7 +305,7 @@ func (r *OutboxRelay) ProcessBatch(ctx context.Context) (int, error) {
 	processed := 0
 	for _, msg := range messages {
 		wg.Go(func() {
-			err := r.processMessage(ctx, msg)
+			err := workerjob.Protect(ctx, func(ctx context.Context) error { return r.processMessage(ctx, msg) })
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {

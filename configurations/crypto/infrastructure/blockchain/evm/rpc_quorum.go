@@ -12,6 +12,8 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/workerjob"
 )
 
 // minQuorumHedgeDelay keeps a fast provider's latency estimate from turning
@@ -146,8 +148,12 @@ func (q *canonicalQuorum) launch(ctx context.Context, hedge bool) bool {
 			q.inFlight[group] = true
 			q.hedgeAt[endpoint] = time.Now().Add(q.p.hedgeDelay(endpoint))
 			q.reads.Go(func() {
-				header, err := endpointRead(ctx, q.p, endpoint, opHeader, func(attempt context.Context, client *ethclient.Client) (*types.Header, error) {
-					return q.p.readHeader(attempt, client, q.number)
+				var header *types.Header
+				err := workerjob.Protect(ctx, func(ctx context.Context) (err error) {
+					header, err = endpointRead(ctx, q.p, endpoint, opHeader, func(attempt context.Context, client *ethclient.Client) (*types.Header, error) {
+						return q.p.readHeader(attempt, client, q.number)
+					})
+					return err
 				})
 				q.votes <- headerVote{endpoint: endpoint, header: header, err: err}
 			})

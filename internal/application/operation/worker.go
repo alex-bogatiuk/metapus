@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/workerjob"
 )
 
 // AttemptTicks supplies monitor ticks. A worker normally uses real
@@ -59,7 +61,7 @@ func (w *Worker[P, R]) Run(ctx context.Context, ready func(bool)) error {
 	}
 	group.Go(func() error {
 		for ctx.Err() == nil {
-			if err := w.Attempts.Cleanup(ctx); err != nil {
+			if err := workerjob.Protect(ctx, w.Attempts.Cleanup); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -86,7 +88,10 @@ func wait(ctx context.Context, duration time.Duration) bool {
 }
 
 // RunOne claims and runs at most one attempt in the tenant bound to ctx.
-func (w *Worker[P, R]) RunOne(ctx context.Context) (bool, error) {
+func (w *Worker[P, R]) RunOne(ctx context.Context) (worked bool, err error) {
+	// Terminal runs configuration code too. Its panic stops this component,
+	// which the supervisor restarts, and not the whole worker process.
+	defer recoverTo(&err)
 	clock := w.AttemptClock
 	if clock == nil {
 		clock = systemAttemptClock{}
@@ -121,7 +126,8 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 	}
 	go func() {
 		defer close(done)
-		if err := progress.monitor(monitorCtx, ticks); err != nil && monitorCtx.Err() == nil {
+		err := workerjob.Protect(monitorCtx, func(ctx context.Context) error { return progress.monitor(ctx, ticks) })
+		if err != nil && monitorCtx.Err() == nil {
 			cancel(err)
 		}
 	}()
@@ -131,7 +137,7 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 	progress.stop = stopMonitor
 	progress.transaction = w.Transaction
 	progress.checkpoint = job.Checkpoint
-	out, err := w.Execute(ctx, job, progress)
+	out, err := w.run(ctx, job, progress)
 	stopMonitor()
 
 	switch {
@@ -160,7 +166,7 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 			out = w.failed(err)
 		}
 		if out.Code == apperror.CodeInternal {
-			logger.Warn(ctx, "operation failed", "queue", job.Key, "error", err)
+			logger.Error(ctx, "operation failed", "queue", job.Key, "operation_id", job.ID, "error", err)
 		}
 	case progress.completed:
 		return nil
@@ -177,6 +183,21 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 		_, err := w.Attempts.Finish(ctx, job, out)
 		return err
 	})
+}
+
+// run turns a panic of the executor into a failure of its own job. The
+// transactions it left open have rolled back by then.
+func (w *Worker[P, R]) run(ctx context.Context, job Job[P, R], p *Attempt[P, R]) (out Outcome[R], err error) {
+	defer recoverTo(&err)
+	return w.Execute(ctx, job, p)
+}
+
+// recoverTo must be deferred directly. The panic value is not wrapped: an error
+// passed to panic is a defect and not a reason to repeat the attempt.
+func recoverTo(err *error) {
+	if value := recover(); value != nil {
+		*err = fmt.Errorf("panic: %v\n%s", value, debug.Stack())
+	}
 }
 
 func (w *Worker[P, R]) failed(err error) Outcome[R] {

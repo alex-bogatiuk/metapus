@@ -13,6 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/blockchain/watcherlease"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/workerjob"
 )
 
 const latestWindow = int64(128)
@@ -290,7 +291,10 @@ func (w *blockWatcher) pollSolidified(ctx context.Context, state *crypto.Watcher
 					results[i].err = ctx.Err()
 					continue
 				}
-				results[i].data, results[i].sources, results[i].err = pool.readAgreedWindowBlock(ctx, missing[i], window)
+				results[i].err = workerjob.Protect(ctx, func(ctx context.Context) (err error) {
+					results[i].data, results[i].sources, err = pool.readAgreedWindowBlock(ctx, missing[i], window)
+					return err
+				})
 			}
 		})
 	}
@@ -382,7 +386,10 @@ func (w *blockWatcher) pollLatest(ctx context.Context, state *crypto.WatcherStat
 	for range min(2, len(heights)) {
 		wg.Go(func() {
 			for i := range jobs {
-				results[i].data, results[i].err = w.driver.rpc.ReadLatestBlock(ctx, heights[i])
+				results[i].err = workerjob.Protect(ctx, func(ctx context.Context) (err error) {
+					results[i].data, err = w.driver.rpc.ReadLatestBlock(ctx, heights[i])
+					return err
+				})
 			}
 		})
 	}

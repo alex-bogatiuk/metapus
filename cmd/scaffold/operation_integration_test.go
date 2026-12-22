@@ -11,6 +11,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/operation"
 	sdkpg "github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
@@ -423,4 +424,92 @@ func TestOperationTransientFailure(t *testing.T) {
 			require.Zero(t, f.scalar("SELECT count(*) FROM operation_effect"))
 		})
 	}
+}
+
+// A panic in configuration code ends its own operation, not the worker.
+func TestOperationPanic(t *testing.T) {
+	f := newRegisterImportFixture(t)
+	f.exec("CREATE TABLE operation_effect (position int PRIMARY KEY)")
+	write := func(ctx context.Context, n int) {
+		_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, "INSERT INTO operation_effect VALUES ($1)", n)
+		require.NoError(t, err)
+	}
+	for _, mode := range []operation.Mode{operation.Atomic, operation.Batched, operation.External} {
+		t.Run(string(mode), func(t *testing.T) {
+			f.exec("TRUNCATE operation_effect")
+			ended := map[operation.Status]int{}
+			q := sdkpg.NewOperationQueue(operation.Definition[bool, int]{
+				Kind: "panic_" + string(mode), Mode: mode,
+				Authorize: func(context.Context, operation.Action, string) error { return nil },
+				Terminal:  func(_ context.Context, state operation.State[int]) error { ended[state.Status]++; return nil },
+				Execute: func(ctx context.Context, run operation.Run[bool]) (int, error) {
+					work := func(ctx context.Context) error {
+						write(ctx, 2)
+						run.Advance(func(p *operation.Progress) { p.Applied++ })
+						if run.Options {
+							// Not repeated, although the same error returned would be.
+							panic(operation.ErrInterrupted)
+						}
+						return nil
+					}
+					if mode == operation.Atomic {
+						return 0, work(ctx)
+					}
+					if mode == operation.External {
+						return 0, postgres.MustGetTxManager(ctx).RunInTransaction(ctx, work)
+					}
+					if err := run.CommitBatch(ctx, 1, func(ctx context.Context) error {
+						if run.Options {
+							write(ctx, 1)
+							run.Advance(func(p *operation.Progress) { p.Applied++ })
+						}
+						return nil
+					}); err != nil {
+						return 0, err
+					}
+					return 0, run.CommitBatch(ctx, 2, work)
+				},
+			})
+			run := func(fails bool) operation.State[int] {
+				t.Helper()
+				uid, err := q.Enqueue(f.ctx, id.New().String(), operation.Request[bool]{Key: "one", Options: fails})
+				require.NoError(t, err)
+				worked, err := q.RunOne(f.ctx)
+				require.NoError(t, err)
+				require.True(t, worked)
+				state, err := q.Get(f.ctx, uid)
+				require.NoError(t, err)
+				return state
+			}
+			state := run(true)
+			require.Equal(t, operation.Failed, state.Status)
+			require.Equal(t, "INTERNAL_ERROR", state.ErrorCode)
+			require.Equal(t, "Не удалось выполнить операцию", state.ErrorMessage)
+			require.Zero(t, f.scalar("SELECT count(*) FROM operation_effect WHERE position=2"))
+			if mode == operation.Batched {
+				require.EqualValues(t, 1, state.Checkpoint)
+				require.EqualValues(t, 1, state.Progress.Applied)
+				require.EqualValues(t, 1, f.scalar("SELECT count(*) FROM operation_effect"))
+			}
+			require.Equal(t, operation.Completed, run(false).Status)
+			require.Equal(t, map[operation.Status]int{operation.Failed: 1, operation.Completed: 1}, ended)
+		})
+	}
+	t.Run("terminal", func(t *testing.T) {
+		q := sdkpg.NewOperationQueue(operation.Definition[int, int]{
+			Kind: "panic_terminal", Mode: operation.Atomic,
+			Authorize: func(context.Context, operation.Action, string) error { return nil },
+			Execute: func(context.Context, operation.Run[int]) (int, error) {
+				return 0, apperror.NewValidation("Нет данных")
+			},
+			Terminal: func(context.Context, operation.State[int]) error { panic("broken terminal") },
+		})
+		uid, err := q.Enqueue(f.ctx, "one", operation.Request[int]{Key: "one"})
+		require.NoError(t, err)
+		_, err = q.RunOne(f.ctx)
+		require.ErrorContains(t, err, "broken terminal")
+		state, err := q.Get(f.ctx, uid)
+		require.NoError(t, err)
+		require.Equal(t, operation.Running, state.Status, "the lease decides when the final state is written again")
+	})
 }

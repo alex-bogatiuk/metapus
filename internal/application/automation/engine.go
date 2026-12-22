@@ -21,6 +21,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+	"github.com/alex-bogatiuk/metapus/internal/core/workerjob"
 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
@@ -675,6 +676,41 @@ func (e *Engine) preloadDeliveryData(ctx context.Context, tasks []DeliveryTask) 
 	return cache
 }
 
+// deliverTask sends one message and records the attempt in the history. A
+// panic of the adapter is recorded like any other delivery error.
+func (e *Engine) deliverTask(ctx context.Context, t DeliveryTask, cache *deliveryCache) (skipped bool, err error) {
+	start := time.Now()
+	record := func(status automations.HistoryStatus, errText *string) {
+		durationMs := int(time.Since(start).Milliseconds())
+		e.recordHistoryWithDuration(ctx, t.Rule, &t.Subscriber, t.EventType, t.AggregateID, t.ReportFileID, status, t.Message.Text, errText, &durationMs)
+	}
+	if t.Subscriber.SubscriberType == automations.SubChannel {
+		if reason := inactiveChannelReason(t, cache); reason != "" {
+			record(automations.HistorySkipped, &reason)
+			return true, nil
+		}
+	}
+	err = workerjob.Protect(ctx, func(ctx context.Context) error {
+		switch t.Subscriber.SubscriberType {
+		case automations.SubChannel:
+			return e.deliverToChannelCached(ctx, t, cache)
+		case automations.SubUser, automations.SubRole, automations.SubDocField:
+			return e.deliverInternal(ctx, t)
+		default:
+			err := fmt.Errorf("unknown subscriber type: %s", t.Subscriber.SubscriberType)
+			logger.Error(ctx, err.Error(), "ruleId", t.Rule.ID)
+			return err
+		}
+	})
+	if err != nil {
+		text := err.Error()
+		record(automations.HistoryError, &text)
+		return false, err
+	}
+	record(automations.HistorySuccess, nil)
+	return false, nil
+}
+
 // Deliver is I/O-bound: execute adapters in parallel, record history, update stats.
 // Uses bounded concurrency (maxDeliveryConcurrency) to prevent overwhelming external APIs.
 func (e *Engine) Deliver(ctx context.Context, tasks []DeliveryTask) error {
@@ -702,48 +738,21 @@ func (e *Engine) Deliver(ctx context.Context, tasks []DeliveryTask) error {
 			defer wg.Done()
 			defer func() { <-sem }() // Release slot
 
-			start := time.Now()
-			var adapterErr error
-
-			switch t.Subscriber.SubscriberType {
-			case automations.SubChannel:
-				if reason := inactiveChannelReason(t, cache); reason != "" {
-					durationMs := int(time.Since(start).Milliseconds())
-					e.recordHistoryWithDuration(ctx, t.Rule, &t.Subscriber, t.EventType, t.AggregateID, t.ReportFileID, automations.HistorySkipped, t.Message.Text, &reason, &durationMs)
-					return
-				}
-				adapterErr = e.deliverToChannelCached(ctx, t, cache)
-			case automations.SubUser, automations.SubRole, automations.SubDocField:
-				adapterErr = e.deliverInternal(ctx, t)
-			default:
-				errMsg := fmt.Sprintf("unknown subscriber type: %s", t.Subscriber.SubscriberType)
-				logger.Error(ctx, errMsg, "ruleId", t.Rule.ID)
-				adapterErr = fmt.Errorf("%s", errMsg)
+			skipped := false
+			err := workerjob.Protect(ctx, func(ctx context.Context) error {
+				var err error
+				skipped, err = e.deliverTask(ctx, t, cache)
+				return err
+			})
+			if skipped {
+				return
 			}
-
-			durationMs := int(time.Since(start).Milliseconds())
-
-			// Record history per delivery
-			var status automations.HistoryStatus
-			var errText *string
-			if adapterErr != nil {
-				status = automations.HistoryError
-				msg := adapterErr.Error()
-				errText = &msg
-				mu.Lock()
-				ruleErrors[t.Rule.ID] = true
-				deliveryErrors = append(deliveryErrors, adapterErr)
-				mu.Unlock()
-			} else {
-				status = automations.HistorySuccess
-				mu.Lock()
-				if _, exists := ruleErrors[t.Rule.ID]; !exists {
-					ruleErrors[t.Rule.ID] = false
-				}
-				mu.Unlock()
+			mu.Lock()
+			defer mu.Unlock()
+			ruleErrors[t.Rule.ID] = ruleErrors[t.Rule.ID] || err != nil
+			if err != nil {
+				deliveryErrors = append(deliveryErrors, err)
 			}
-
-			e.recordHistoryWithDuration(ctx, t.Rule, &t.Subscriber, t.EventType, t.AggregateID, t.ReportFileID, status, t.Message.Text, errText, &durationMs)
 		}(task)
 	}
 

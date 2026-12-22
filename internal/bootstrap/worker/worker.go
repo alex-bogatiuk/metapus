@@ -330,7 +330,7 @@ func (w *MultiTenantWorker) refreshTenants(ctx context.Context, wg *sync.WaitGro
 			wg.Add(1)
 			go func(t *tenant.Tenant) {
 				defer wg.Done()
-				w.supervise(tenantCtx, t.ID, "tenant", func(ctx context.Context) error { return w.runTenantWorker(ctx, t) })
+				w.supervise(tenant.WithTenant(tenantCtx, t), t.ID, "tenant", func(ctx context.Context) error { return w.runTenantWorker(ctx, t) })
 			}(t)
 
 			w.log.Infow("started worker for tenant", "tenant_id", t.ID)
@@ -421,13 +421,9 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 	}
 	handler := newOutboxHandler(engine, w.log, part.Outbox)
 
-	cleanupTicker := time.NewTicker(1 * time.Hour)
-	defer cleanupTicker.Stop()
-
 	// Enrich context with Pool and TxManager so that repos can access them.
 	ctx = tenantdb.WithPool(ctx, mp.Pool())
 	ctx = tenant.WithTxManager(ctx, txManager)
-	ctx = tenant.WithTenant(ctx, t)
 
 	// subsWg tracks goroutines (scheduler, crypto processor) that use the
 	// tenant pool. We must wait for them to exit BEFORE the deferred release()
@@ -436,14 +432,30 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 	var subsWg sync.WaitGroup
 	defer func() { cancel(); subsWg.Wait() }()
 
-	// Start CRON scheduler for scheduled rules (runs in background goroutine).
-	scheduler := automation.NewScheduler(engine, postgres.NewAutomationRuleRepo(), postgres.NewAutomationRunRepo())
-	if w.Jobs.platform() {
+	// loop supervises a part of the platform that is ready once it runs. No
+	// goroutine of a tenant starts without a supervisor: a panic outside one
+	// ends the process with the jobs of every tenant.
+	loop := func(name string, run func(context.Context) error) {
 		subsWg.Go(func() {
-			scheduler.Start(ctx) // blocks until ctx is cancelled
+			w.supervise(ctx, t.ID, name, func(runCtx context.Context) error {
+				w.setReady(ctx, t.ID, name, true)
+				return run(runCtx)
+			})
+		})
+	}
+
+	if w.Jobs.platform() {
+		// CRON scheduler for scheduled rules.
+		loop("scheduler", func(ctx context.Context) error {
+			return automation.NewScheduler(engine, postgres.NewAutomationRuleRepo(), postgres.NewAutomationRunRepo()).Start(ctx)
 		})
 		if w.factories != nil {
-			subsWg.Go(func() { runMonthlyTotals(ctx, recorder, w.factories.AccumulationRegisters()) })
+			if schemas := monthlyTotalsSchemas(w.factories.AccumulationRegisters()); len(schemas) > 0 {
+				loop("register.monthly_totals", func(ctx context.Context) error {
+					runMonthlyTotals(ctx, recorder, schemas)
+					return ctx.Err()
+				})
+			}
 		}
 	}
 
@@ -458,7 +470,8 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 			continue
 		}
 		subsWg.Go(func() {
-			if err := component.Run(ctx, func(bool) {}); err != nil && ctx.Err() == nil {
+			err := workerjob.Protect(ctx, func(ctx context.Context) error { return component.Run(ctx, func(bool) {}) })
+			if err != nil && ctx.Err() == nil {
 				w.log.Errorw("background component stopped", "tenant_id", t.ID, "component", component.Name, "error", err)
 			}
 		})
@@ -473,12 +486,18 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 			fetcher = rate_feed.NewCoinGeckoFetcher()
 		}
 		rfWorker := rate_feed.NewWorker(register_repo.NewExchangeRateRepo(), fetcher, recorder, w.log)
-		subsWg.Go(func() { rfWorker.Start(ctx) })
+		loop("rate_feed", func(ctx context.Context) error {
+			rfWorker.Start(ctx)
+			return ctx.Err()
+		})
 	}
 
 	launchRelay := func(name string, include, exclude []string) {
 		relay := postgres.NewOutboxRelay(mp.Pool(), 1, handler).FilterAggregates(include, exclude)
-		subsWg.Go(func() { w.runOutboxLoop(ctx, recorder, name, relay) })
+		loop(name, func(ctx context.Context) error {
+			w.runOutboxLoop(ctx, recorder, name, relay)
+			return ctx.Err()
+		})
 	}
 	routed := make([]string, 0, len(part.Outbox))
 	for _, route := range part.Outbox {
@@ -490,49 +509,51 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 	recoveryRelay := postgres.NewOutboxRelay(mp.Pool(), 1, handler)
 	if w.Jobs.platform() {
 		launchAutomationRelays(launchRelay, routed)
-		w.recoverOutbox(ctx, &subsWg, recorder, recoveryRelay)
+		loop("outbox.recover_stuck", func(ctx context.Context) error { return recoverOutbox(ctx, recorder, recoveryRelay) })
 	}
-	w.setReady(ctx, t.ID, "tenant", true)
-	defer w.setReady(context.WithoutCancel(ctx), t.ID, "tenant", false)
-
-	for {
-		select {
-		case <-ctx.Done():
-			w.log.Infow("stopping worker for tenant", "tenant_id", t.ID)
-			return ctx.Err()
-		case <-cleanupTicker.C:
-			mp.Touch()
-			if w.Jobs.platform() {
-				w.cleanupPlatform(ctx, mp.Pool(), t.ID, recorder, recoveryRelay, jobRepo)
-				// Refresh scheduler jobs (picks up new/deactivated scheduled rules)
-				scheduler.Refresh(ctx)
-			}
-			if w.Jobs.configuration() {
-				for _, cleanup := range part.Cleanups {
-					recorder.RecordIfWork(ctx, cleanup.Job, "cleanup", cleanup.Run)
+	loop("cleanup", func(ctx context.Context) error {
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-ticker.C:
+				mp.Touch()
+				if w.Jobs.platform() {
+					w.cleanupPlatform(ctx, mp.Pool(), t.ID, recorder, recoveryRelay, jobRepo)
+				}
+				if w.Jobs.configuration() {
+					for _, cleanup := range part.Cleanups {
+						recorder.RecordIfWork(ctx, cleanup.Job, "cleanup", cleanup.Run)
+					}
 				}
 			}
 		}
-	}
+	})
+	w.setReady(ctx, t.ID, "tenant", true)
+	defer w.setReady(context.WithoutCancel(ctx), t.ID, "tenant", false)
+
+	<-ctx.Done()
+	w.log.Infow("stopping worker for tenant", "tenant_id", t.ID)
+	return ctx.Err()
 }
 
 // recoverOutbox returns stuck outbox messages of every aggregate.
-func (w *MultiTenantWorker) recoverOutbox(ctx context.Context, subsWg *sync.WaitGroup, recorder *workerjob.Recorder, recoveryRelay *postgres.OutboxRelay) {
-	subsWg.Go(func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for ctx.Err() == nil {
-			recorder.RecordIfWork(ctx, "outbox.recover_stuck", "outbox", func(ctx context.Context) (int, error) {
-				n, err := recoveryRelay.RecoverStuck(ctx)
-				return int(n), err
-			})
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
+func recoverOutbox(ctx context.Context, recorder *workerjob.Recorder, recoveryRelay *postgres.OutboxRelay) error {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		recorder.RecordIfWork(ctx, "outbox.recover_stuck", "outbox", func(ctx context.Context) (int, error) {
+			n, err := recoveryRelay.RecoverStuck(ctx)
+			return int(n), err
+		})
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
 		}
-	})
+	}
+	return ctx.Err()
 }
 
 // cleanupPlatform runs the platform's hourly cleanups of one tenant.

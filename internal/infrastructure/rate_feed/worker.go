@@ -2,6 +2,7 @@ package rate_feed
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -82,7 +83,13 @@ func (w *Worker) doFetch(ctx context.Context) (int, error) {
 			}},
 		}
 	} else {
-		result = w.fetchWithPool(ctx, cfg, token, active, *cfg.IntegrationPoolID)
+		result, err = w.fetchWithPool(ctx, cfg, token, active, *cfg.IntegrationPoolID)
+		if err != nil {
+			if failErr := w.repo.Fail(ctx, cfg, token, "Не удалось получить котировки", len(active)); failErr != nil {
+				return 0, fmt.Errorf("fetch rates: %w; record failure: %v", err, failErr)
+			}
+			return 0, err
+		}
 	}
 	state, err := w.repo.Finish(ctx, cfg, token, result)
 	if err != nil {
@@ -97,27 +104,8 @@ func (w *Worker) doFetch(ctx context.Context) (int, error) {
 	return max(1, state.Received), nil
 }
 
-func (w *Worker) fetchWithPool(ctx context.Context, cfg er.Configuration, token id.ID, active []er.Mapping, poolID id.ID) er.FetchResult {
+func (w *Worker) fetchWithPool(ctx context.Context, cfg er.Configuration, token id.ID, active []er.Mapping, poolID id.ID) (er.FetchResult, error) {
 	runtime := integration_repo.NewRuntime(_feedCatalog)
-	workCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(er.LeaseRenewInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-workCtx.Done():
-				return
-			case <-ticker.C:
-				ok, e := w.repo.Renew(workCtx, cfg, token)
-				if e != nil || !ok {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
 	fetcher := *w.fetcher
 	client := *fetcher.client
 	client.Transport = &integrationhttp.Transport{
@@ -133,13 +121,23 @@ func (w *Worker) fetchWithPool(ctx context.Context, cfg er.Configuration, token 
 	// recovery probe lease that the request's own selection needs. Losing the
 	// lease cancels workCtx and with it a check still waiting for the database.
 	var result er.FetchResult
-	if err := runtime.Available(workCtx, poolID, "default", integrations.CoinGeckoDemo); err != nil {
-		result = fetcher.PoolUnavailable(active, err)
-	} else {
-		result = fetcher.FetchRates(workCtx, active, cfg.RateLimitRPM)
+	err := workerjob.WithLease(ctx, er.LeaseRenewInterval, func(renewCtx context.Context) error {
+		ok, err := w.repo.Renew(renewCtx, cfg, token)
+		if err == nil && !ok {
+			err = workerjob.ErrLeaseLost
+		}
+		return err
+	}, func(workCtx context.Context) error {
+		if err := runtime.Available(workCtx, poolID, "default", integrations.CoinGeckoDemo); err != nil {
+			result = fetcher.PoolUnavailable(active, err)
+		} else {
+			result = fetcher.FetchRates(workCtx, active, cfg.RateLimitRPM)
+		}
+		return nil
+	})
+	if errors.Is(err, workerjob.ErrLeaseLost) {
+		// Finish checks the token itself and reports what was received.
+		err = nil
 	}
-	// Join the renewal goroutine before committing; no unowned background work.
-	cancel()
-	<-done
-	return result
+	return result, err
 }

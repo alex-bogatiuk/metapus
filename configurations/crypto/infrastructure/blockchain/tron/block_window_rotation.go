@@ -7,6 +7,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/blockchain/chainconfig"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/workerjob"
 )
 
 // maxWindowMembers bounds the independent sources one catch-up window spreads
@@ -50,7 +51,13 @@ func (p *rpcGeneration) extendBlockWindow(ctx context.Context, window agreedBloc
 	}
 	var wg sync.WaitGroup
 	for _, c := range candidates {
-		wg.Go(func() { c.joined = p.confirmsWindow(ctx, c.source, c.latest, window) })
+		wg.Go(func() {
+			// A candidate whose check panicked stays out of the window.
+			_ = workerjob.Protect(ctx, func(ctx context.Context) error {
+				c.joined = p.confirmsWindow(ctx, c.source, c.latest, window)
+				return nil
+			})
+		})
 	}
 	wg.Wait()
 	members := []*rpcEndpoint{window.pair[0], window.pair[1]}
@@ -116,7 +123,11 @@ func (p *rpcGeneration) confirmsWindow(ctx context.Context, source, latest *rpcE
 	for i, check := range pairs {
 		wg.Go(func() {
 			height := check.agreed.BlockHeader.RawData.Number
-			block, err := p.endpointBlock(ctx, check.endpoint, height)
+			var block *BlockInfo
+			err := workerjob.Protect(ctx, func(ctx context.Context) (err error) {
+				block, err = p.endpointBlock(ctx, check.endpoint, height)
+				return err
+			})
 			if err != nil {
 				return
 			}

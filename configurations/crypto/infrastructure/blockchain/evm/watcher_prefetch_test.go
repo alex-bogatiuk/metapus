@@ -111,6 +111,27 @@ func TestNativePrefetchGapRetriesWithoutSkippingOrLeakingWorkers(t *testing.T) {
 	require.NoError(t, w.poll(t.Context(), state, noopSink()))
 	require.Equal(t, []int64{1, 2, 3}, c.heights)
 }
+func TestNativePrefetchPanicFailsThePollAndRetries(t *testing.T) {
+	blocks, headers := linkedBlocks(3)
+	var broken atomic.Bool
+	broken.Store(true)
+	rpc := &controlledFetchRPC{fakeWatcherRPC: &fakeWatcherRPC{latest: headers[3], finalized: headers[1], headers: headers}}
+	rpc.fetch = func(_ context.Context, height int64) (*types.Block, error) {
+		if height == 2 && broken.Load() {
+			panic("decoder defect")
+		}
+		return blocks[height], nil
+	}
+	c := &fakeBlockCommitter{stateRepo: &fakeWatcherStateRepo{}, historyRepo: &fakeWatcherHistoryRepo{}}
+	w := newPrefetchTestWatcher(t, rpc, c)
+	state := &crypto.WatcherState{NetworkID: w.network.ID, WatcherKey: w.watcherKey}
+	require.ErrorContains(t, w.poll(t.Context(), state, noopSink()), "panic: decoder defect")
+	require.NotContains(t, c.heights, int64(2), "the block that was not read is not committed")
+	require.Zero(t, rpc.active.Load())
+	broken.Store(false)
+	require.NoError(t, w.poll(t.Context(), state, noopSink()))
+	require.Equal(t, []int64{1, 2, 3}, c.heights)
+}
 func TestNativePrefetchCancellationWaitsForFetchWorkers(t *testing.T) {
 	_, headers := linkedBlocks(3)
 	started := make(chan struct{})

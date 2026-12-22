@@ -4,6 +4,8 @@ package watcherlease
 import (
 	"context"
 	"time"
+
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/workerjob"
 )
 
 // Start renews while RPC or inbox capture is blocked. Stop cancels and joins
@@ -22,7 +24,7 @@ func Start(parent context.Context, interval, timeout time.Duration, renew func(c
 				return
 			case <-ticker.C:
 				attempt, stop := context.WithTimeout(ctx, timeout)
-				err := renew(attempt)
+				err := workerjob.Protect(attempt, renew)
 				stop()
 				if err != nil {
 					cancel(err)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
@@ -50,45 +51,57 @@ func NewScheduler(engine ScheduledRuleExecutor, ruleRepo automations.RuleReposit
 
 const _refreshInterval = 60 * time.Second
 
-func (s *Scheduler) Start(ctx context.Context) {
+// Start runs the scheduler until ctx ends or one of its goroutines panics, and
+// returns after all of them. A stopped Scheduler cannot be started again.
+func (s *Scheduler) Start(ctx context.Context) error {
+	group, ctx := errgroup.WithContext(ctx)
 	s.mu.Lock()
 	s.parentCtx = ctx
 	s.mu.Unlock()
+	for range 2 {
+		group.Go(func() error { return workerjob.Protect(ctx, s.runPending) })
+	}
+	group.Go(func() error { return workerjob.Protect(ctx, s.runCalendar) })
+	return group.Wait()
+}
+
+// runPending executes persisted runs, one at a time.
+func (s *Scheduler) runPending(ctx context.Context) error {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		processed, err := s.processPending(ctx)
+		if err != nil && ctx.Err() == nil {
+			logger.Error(ctx, "scheduler: execute persisted run", "error", err)
+		}
+		if processed && err == nil {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
+		}
+	}
+	return nil
+}
+
+// runCalendar keeps the cron entries in step with the rules.
+func (s *Scheduler) runCalendar(ctx context.Context) error {
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if err := s.Stop(shutdownCtx); err != nil {
+			logger.Error(ctx, "automation scheduler drain timed out", "error", err)
+		}
+	}()
 	s.Refresh(ctx)
 	s.cron.Start()
-	var workers sync.WaitGroup
-	for range 2 {
-		workers.Go(func() {
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
-			for ctx.Err() == nil {
-				processed, err := s.processPending(ctx)
-				if err != nil && ctx.Err() == nil {
-					logger.Error(ctx, "scheduler: execute persisted run", "error", err)
-				}
-				if processed && err == nil {
-					continue
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-				}
-			}
-		})
-	}
-	defer workers.Wait()
 	ticker := time.NewTicker(_refreshInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			defer cancel()
-			if err := s.Stop(shutdownCtx); err != nil {
-				logger.Error(ctx, "automation scheduler drain timed out", "error", err)
-			}
-			return
+			return nil
 		case <-ticker.C:
 			refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			s.Refresh(refreshCtx)
@@ -168,7 +181,14 @@ func (s *Scheduler) Refresh(ctx context.Context) {
 		}
 		generation := id.New()
 		ruleID := rule.ID
-		entry, err := s.cron.AddFunc(expression, func() { s.invoke(ruleID, generation, expression) })
+		// cron runs each callback in its own goroutine. Refresh plans the same
+		// occurrences, so a callback that panicked loses none of them.
+		entry, err := s.cron.AddFunc(expression, func() {
+			_ = workerjob.Protect(ctx, func(context.Context) error {
+				s.invoke(ruleID, generation, expression)
+				return nil
+			})
+		})
 		if err != nil {
 			logger.Error(ctx, "scheduler: invalid cron expression", "ruleId", key, "error", err)
 			continue

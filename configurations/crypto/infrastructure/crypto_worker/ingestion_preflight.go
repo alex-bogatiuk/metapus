@@ -12,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/crypto_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations/providerpolicy"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/workerjob"
 )
 
 type IngestionStreamReport struct {
@@ -121,7 +122,10 @@ func readIngestionNetworks(ctx context.Context, networks []networkInfo, read fun
 		workers.Go(func() {
 			for i := range jobs {
 				started := time.Now()
-				reports[i], failures[i] = read(ctx, networks[i])
+				failures[i] = workerjob.Protect(ctx, func(ctx context.Context) (err error) {
+					reports[i], err = read(ctx, networks[i])
+					return err
+				})
 				reports[i].ElapsedMS = time.Since(started).Milliseconds()
 			}
 		})
@@ -244,14 +248,24 @@ func readIngestionHeads(ctx context.Context, reader crypto.ChainIngestionReader,
 	var primary ingestionHeadRead
 	streamReads := make([]ingestionHeadRead, len(keys))
 	var workers sync.WaitGroup
-	workers.Go(func() { primary.head, primary.err = reader.ReadIngestionHead(ctx, assets) })
+	workers.Go(func() {
+		primary.err = workerjob.Protect(ctx, func(ctx context.Context) (err error) {
+			primary.head, err = reader.ReadIngestionHead(ctx, assets)
+			return err
+		})
+	})
 	specific, ok := driver.(crypto.StreamIngestionReader)
 	if ok {
 		for i, key := range keys {
 			if key != "tron:latest" {
 				continue
 			}
-			workers.Go(func() { streamReads[i].head, streamReads[i].err = specific.ReadStreamHead(ctx, key, assets) })
+			workers.Go(func() {
+				streamReads[i].err = workerjob.Protect(ctx, func(ctx context.Context) (err error) {
+					streamReads[i].head, err = specific.ReadStreamHead(ctx, key, assets)
+					return err
+				})
+			})
 		}
 	}
 	workers.Wait()

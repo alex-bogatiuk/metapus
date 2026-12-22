@@ -143,6 +143,36 @@ func TestWorkerReliabilityOutboxReturnsHandlerErrors(t *testing.T) {
 	require.Equal(t, 1, retry)
 }
 
+func TestWorkerReliabilityOutboxHandlerPanicFailsOnlyItsMessage(t *testing.T) {
+	ctx, pool := reliabilityPool(t)
+	aggregate := "Panic-" + id.Compact(id.New())
+	broken, healthy := insertReliabilityMessage(t, ctx, pool, aggregate), insertReliabilityMessage(t, ctx, pool, aggregate)
+	relay := NewOutboxRelay(pool, 2, reliabilityHandler(func(_ context.Context, msg *OutboxMessage) error {
+		if msg.ID == broken {
+			panic("handler defect")
+		}
+		return nil
+	})).FilterAggregates([]string{aggregate}, nil)
+	var delivered int
+	for range 2 {
+		count, err := relay.ProcessBatch(ctx)
+		if err != nil {
+			require.ErrorContains(t, err, "panic: handler defect")
+		}
+		delivered += count
+	}
+	require.Equal(t, 1, delivered)
+	var status, lastError string
+	var retry int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT status,retry_count,last_error FROM sys_outbox WHERE id=$1 AND claim_token IS NULL`, broken).Scan(&status, &retry, &lastError))
+	require.Equal(t, "pending", status)
+	require.Equal(t, 1, retry)
+	require.Contains(t, lastError, "panic: handler defect")
+	require.NotContains(t, lastError, "goroutine", "the stack belongs to the log")
+	require.NoError(t, pool.QueryRow(ctx, `SELECT status FROM sys_outbox WHERE id=$1`, healthy).Scan(&status))
+	require.Equal(t, "published", status)
+}
+
 type transientReliabilityAdapter struct{ calls int }
 
 func (a *transientReliabilityAdapter) Deliver(context.Context, map[string]any, map[string]any, []byte, automation.Message, []automation.Attachment) error {

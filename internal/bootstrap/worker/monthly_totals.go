@@ -9,19 +9,20 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
 )
 
-// Run a bounded catch-up pass at startup and once per minute. Each boundary
-// has its own transaction so historical rebuilds release database resources
-// between months and can resume after worker restarts.
-func runMonthlyTotals(ctx context.Context, recorder *workerjob.Recorder, declared []accumulation.Declared) {
+func monthlyTotalsSchemas(declared []accumulation.Declared) []*accumulation.Schema {
 	var schemas []*accumulation.Schema
 	for _, register := range declared {
 		if schema := register.Schema(); schema.MonthlyTotals {
 			schemas = append(schemas, schema)
 		}
 	}
-	if len(schemas) == 0 {
-		return
-	}
+	return schemas
+}
+
+// Run a bounded catch-up pass at startup and once per minute. Each boundary
+// has its own transaction so historical rebuilds release database resources
+// between months and can resume after worker restarts.
+func runMonthlyTotals(ctx context.Context, recorder *workerjob.Recorder, schemas []*accumulation.Schema) {
 	store := register_repo.NewAccumulationStore()
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
