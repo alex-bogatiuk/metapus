@@ -3678,7 +3678,6 @@ CREATE TABLE doc_crypto_custody_receipts (
 );
 CREATE INDEX idx_crypto_custody_receipts_wallet ON doc_crypto_custody_receipts(wallet_id,token_id,date,id);
 CREATE INDEX idx_crypto_custody_receipts_owner ON doc_crypto_custody_receipts(custody_merchant_id,date,id);
-CREATE INDEX idx_crypto_custody_receipts_txid ON doc_crypto_custody_receipts(_txid);
 
 -- Operational canonicality audit of accounted receipts: the single absence
 -- proof for every external receipt. An orphaned receipt opens an incident,

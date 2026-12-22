@@ -51,8 +51,6 @@ CREATE UNIQUE INDEX idx_cat_currencies_base ON cat_currencies (is_base) WHERE is
 CREATE INDEX idx_cat_currencies_name   ON cat_currencies USING gin (name gin_trgm_ops);
 CREATE INDEX idx_cat_currencies_parent ON cat_currencies (parent_id) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_currencies_attrs  ON cat_currencies USING gin (attributes);
--- CDC indexes & triggers
-CREATE INDEX idx_cat_currencies_txid ON cat_currencies (_txid) WHERE _deleted_at IS NULL;
 -- Keyset pagination
 CREATE INDEX idx_cat_currencies_name_id ON cat_currencies (name ASC, id ASC);
 COMMENT ON TABLE cat_currencies IS 'Справочник Валюты — денежные единицы с курсами обмена';
@@ -108,8 +106,6 @@ CREATE UNIQUE INDEX idx_org_inn  ON cat_organizations (inn) WHERE deletion_mark 
 CREATE INDEX idx_cat_organizations_parent          ON cat_organizations (parent_id) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_org_attributes                    ON cat_organizations USING GIN (attributes);
 CREATE INDEX idx_cat_organizations_base_currency_id ON cat_organizations (base_currency_id);
--- CDC indexes & triggers
-CREATE INDEX idx_cat_organizations_txid ON cat_organizations (_txid) WHERE _deleted_at IS NULL;
 -- Keyset pagination
 CREATE INDEX idx_cat_organizations_name_id ON cat_organizations (name ASC, id ASC);
 COMMENT ON TABLE cat_organizations IS 'Legal entities owned by tenant';
@@ -163,8 +159,6 @@ CREATE INDEX idx_cat_counterparties_full_name ON cat_counterparties USING gin (f
 CREATE INDEX idx_cat_counterparties_type      ON cat_counterparties (type) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_counterparties_parent    ON cat_counterparties (parent_id) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_counterparties_attrs     ON cat_counterparties USING gin (attributes);
--- CDC indexes & triggers
-CREATE INDEX idx_cat_counterparties_txid ON cat_counterparties (_txid) WHERE _deleted_at IS NULL;
 -- Keyset pagination
 CREATE INDEX idx_cat_counterparties_name_id ON cat_counterparties (name ASC, id ASC);
 COMMENT ON TABLE cat_counterparties IS 'Справочник Контрагенты — покупатели, поставщики и другие бизнес-партнеры';
@@ -212,8 +206,6 @@ CREATE INDEX idx_cat_contracts_currency     ON cat_contracts (currency_id) WHERE
 CREATE INDEX idx_cat_contracts_parent       ON cat_contracts (parent_id) WHERE parent_id IS NOT NULL;
 CREATE INDEX idx_cat_contracts_name         ON cat_contracts USING gin (name gin_trgm_ops);
 CREATE INDEX idx_cat_contracts_code_trgm    ON cat_contracts USING gin (code gin_trgm_ops);
--- CDC indexes & triggers
-CREATE INDEX idx_cat_contracts_txid ON cat_contracts (_txid) WHERE _deleted_at IS NULL;
 -- Keyset pagination
 CREATE INDEX idx_cat_contracts_name_id ON cat_contracts (name ASC, id ASC);
 COMMENT ON TABLE cat_contracts IS 'Справочник Договоры контрагентов';

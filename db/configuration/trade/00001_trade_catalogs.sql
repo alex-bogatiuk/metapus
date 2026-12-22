@@ -27,7 +27,6 @@ CREATE UNIQUE INDEX idx_cat_items_code ON cat_items (code)
  WHERE _deleted_at IS NULL AND code != '';
 CREATE INDEX idx_cat_items_keyset ON cat_items (name,id) WHERE _deleted_at IS NULL;
 CREATE INDEX idx_cat_items_article ON cat_items (article) WHERE _deleted_at IS NULL AND article != '';
-CREATE INDEX idx_cat_items_txid ON cat_items (_txid) WHERE _deleted_at IS NULL;
 CREATE TRIGGER trg_cat_items_txid BEFORE UPDATE ON cat_items FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_cat_items_soft_delete BEFORE UPDATE OF deletion_mark ON cat_items FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_items_updated_at BEFORE UPDATE ON cat_items FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -51,7 +50,6 @@ COMMENT ON TABLE cat_warehouses IS 'Склады: торговый зал, ос�
 CREATE UNIQUE INDEX idx_cat_warehouses_code ON cat_warehouses (code)
  WHERE _deleted_at IS NULL AND code != '';
 CREATE INDEX idx_cat_warehouses_keyset ON cat_warehouses (name,id) WHERE _deleted_at IS NULL;
-CREATE INDEX idx_cat_warehouses_txid ON cat_warehouses (_txid) WHERE _deleted_at IS NULL;
 CREATE TRIGGER trg_cat_warehouses_txid BEFORE UPDATE ON cat_warehouses FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_cat_warehouses_soft_delete BEFORE UPDATE OF deletion_mark ON cat_warehouses FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_warehouses_updated_at BEFORE UPDATE ON cat_warehouses FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -75,7 +73,6 @@ COMMENT ON TABLE cat_customer_order_states IS 'Состояния заказов
 CREATE UNIQUE INDEX idx_cat_customer_order_states_code ON cat_customer_order_states (code)
  WHERE _deleted_at IS NULL AND code != '';
 CREATE INDEX idx_cat_customer_order_states_keyset ON cat_customer_order_states (name,id) WHERE _deleted_at IS NULL;
-CREATE INDEX idx_cat_customer_order_states_txid ON cat_customer_order_states (_txid) WHERE _deleted_at IS NULL;
 CREATE TRIGGER trg_cat_customer_order_states_txid BEFORE UPDATE ON cat_customer_order_states FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_cat_customer_order_states_soft_delete BEFORE UPDATE OF deletion_mark ON cat_customer_order_states FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_customer_order_states_updated_at BEFORE UPDATE ON cat_customer_order_states FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -108,7 +105,6 @@ COMMENT ON TABLE cat_price_types IS 'Виды цен: не больше одно
 CREATE UNIQUE INDEX idx_cat_price_types_code ON cat_price_types (code)
  WHERE _deleted_at IS NULL AND code != '';
 CREATE INDEX idx_cat_price_types_keyset ON cat_price_types (name,id) WHERE _deleted_at IS NULL;
-CREATE INDEX idx_cat_price_types_txid ON cat_price_types (_txid) WHERE _deleted_at IS NULL;
 CREATE INDEX idx_cat_price_types_currency ON cat_price_types (currency_id);
 CREATE UNIQUE INDEX idx_cat_price_types_main ON cat_price_types (currency_id)
  WHERE is_main AND NOT deletion_mark AND _deleted_at IS NULL;

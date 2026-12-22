@@ -95,6 +95,31 @@ func TestPlatformMigrationsDoNotNameConfigurationTables(t *testing.T) {
 	}
 }
 
+var _txidIndexPattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:UNIQUE\s+)?INDEX\b[^;]*\b_txid\b[^;]*;`)
+
+// TestMigrationsDoNotIndexTxid: every UPDATE changes _txid, so an index on it
+// rules out heap-only updates of the table, and no query looks rows up by it.
+// The scaffold's template is checked with the migrations it starts.
+func TestMigrationsDoNotIndexTxid(t *testing.T) {
+	t.Parallel()
+	repoRoot := repositoryRoot(t)
+	files := []string{filepath.Join(repoRoot, "cmd", "scaffold", "templates", "migration.sql.tmpl")}
+	require.NoError(t, filepath.WalkDir(filepath.Join(repoRoot, "db"), func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && filepath.Ext(path) == ".sql" {
+			files = append(files, path)
+		}
+		return err
+	}))
+	require.Greater(t, len(files), 1)
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		for _, index := range _txidIndexPattern.FindAllString(sqlWithoutComments(string(raw)), -1) {
+			t.Errorf("%s indexes _txid: %s", filepath.Base(path), strings.Join(strings.Fields(index), " "))
+		}
+	}
+}
+
 // TestPlatformTestsDoNotImportConfiguration: a test of the assembled
 // application (all contracts, the configuration's datasets) lives in
 // configurations/crypto/content, and a test of configuration behaviour in the

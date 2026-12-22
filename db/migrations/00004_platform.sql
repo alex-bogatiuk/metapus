@@ -81,8 +81,6 @@ CREATE TABLE sys_automation_accounts (
 );
 CREATE INDEX idx_sys_auto_accounts_type
     ON sys_automation_accounts(account_type, status);
-CREATE INDEX idx_sys_auto_accounts_txid
-    ON sys_automation_accounts(_txid);
 COMMENT ON TABLE sys_automation_accounts IS
     'Centralized sender accounts with encrypted credentials (Bot Token, SMTP password, API Key)';
 COMMENT ON COLUMN sys_automation_accounts.credentials_enc IS
@@ -117,7 +115,6 @@ CREATE UNIQUE INDEX uq_integration_accounts_external ON cat_integration_accounts
  WHERE external_account_ref <> '' AND NOT deletion_mark;
 CREATE UNIQUE INDEX uq_cat_integration_accounts_code ON cat_integration_accounts(code) WHERE NOT deletion_mark;
 CREATE INDEX idx_cat_integration_accounts_name_id ON cat_integration_accounts(name,id);
-CREATE INDEX idx_cat_integration_accounts_txid ON cat_integration_accounts(_txid) WHERE _deleted_at IS NULL;
 
 CREATE TABLE cat_integration_pools (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
@@ -132,7 +129,6 @@ CREATE TABLE cat_integration_pools (
 );
 CREATE UNIQUE INDEX uq_cat_integration_pools_code ON cat_integration_pools(code) WHERE NOT deletion_mark;
 CREATE INDEX idx_cat_integration_pools_name_id ON cat_integration_pools(name,id);
-CREATE INDEX idx_cat_integration_pools_txid ON cat_integration_pools(_txid) WHERE _deleted_at IS NULL;
 
 CREATE TABLE sys_integration_pool_accounts (
     pool_id UUID NOT NULL REFERENCES cat_integration_pools(id) ON DELETE CASCADE,
@@ -224,8 +220,6 @@ CREATE INDEX idx_sys_auto_rules_target_entities
 CREATE INDEX idx_sys_auto_rules_trigger_type
     ON sys_automation_rules(trigger_type)
     WHERE is_active = TRUE AND deletion_mark = FALSE;
-CREATE INDEX idx_sys_auto_rules_txid
-    ON sys_automation_rules(_txid);
 COMMENT ON TABLE sys_automation_rules IS 'Event-driven automation rules with CEL conditions and pluggable reactions';
 COMMENT ON COLUMN sys_automation_rules.event_type IS 'Action: posted, unposted, created, updated, deleted; for scheduled: cron:0 9 * * 1-5';
 COMMENT ON COLUMN sys_automation_rules.target_entities IS 'Array of entity keys. NULL = wildcard (matches any entity)';
@@ -293,8 +287,6 @@ CREATE TABLE sys_automation_channels (
 );
 CREATE INDEX idx_sys_auto_channels_account
     ON sys_automation_channels(account_id);
-CREATE INDEX idx_sys_auto_channels_txid
-    ON sys_automation_channels(_txid);
 COMMENT ON TABLE sys_automation_channels IS
     'Delivery destinations (Telegram chat, email address, webhook URL, Slack channel, Rocket.Chat room). References Account for credentials.';
 COMMENT ON COLUMN sys_automation_channels.destination IS
@@ -321,7 +313,6 @@ CREATE TABLE sys_notifications (
 );
 CREATE INDEX idx_sys_notifications_user_unread ON sys_notifications(user_id) WHERE is_read = false AND deletion_mark = false;
 CREATE INDEX idx_sys_notifications_created_at_desc ON sys_notifications(created_at DESC);
-CREATE INDEX idx_sys_notifications_txid ON sys_notifications(_txid);
 
 -- sys_automation_subscribers: polymorphic binding between rules and delivery targets.
 -- Acts as a "table part" (табличная часть) of automation rules.
@@ -551,7 +542,6 @@ CREATE TABLE cat_rate_sources (
 );
 CREATE UNIQUE INDEX idx_cat_rate_sources_code ON cat_rate_sources (code) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_rate_sources_name ON cat_rate_sources USING gin (name gin_trgm_ops);
-CREATE INDEX idx_cat_rate_sources_txid ON cat_rate_sources (_txid) WHERE _deleted_at IS NULL;
 CREATE INDEX idx_cat_rate_sources_name_id ON cat_rate_sources (name ASC, id ASC);
 COMMENT ON TABLE cat_rate_sources IS 'Справочник Источники курсов — провайдеры курсов валют (CoinGecko, ручной ввод)';
 

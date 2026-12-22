@@ -113,7 +113,6 @@ COMMENT ON TABLE doc_month_closings IS 'Закрытие месяца: себе�
 CREATE UNIQUE INDEX idx_doc_month_closings_number ON doc_month_closings (number)
  WHERE _deleted_at IS NULL AND number != '';
 CREATE INDEX idx_doc_month_closings_keyset ON doc_month_closings (date,id) WHERE _deleted_at IS NULL;
-CREATE INDEX idx_doc_month_closings_txid ON doc_month_closings (_txid) WHERE _deleted_at IS NULL;
 CREATE TRIGGER trg_doc_month_closings_txid BEFORE UPDATE ON doc_month_closings FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_doc_month_closings_soft_delete BEFORE UPDATE OF deletion_mark ON doc_month_closings FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_month_closings_updated_at BEFORE UPDATE ON doc_month_closings FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();

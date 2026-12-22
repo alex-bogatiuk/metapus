@@ -25,7 +25,6 @@ CREATE TABLE {{.Table}} (
 CREATE UNIQUE INDEX idx_{{.Table}}_{{if .Document}}number{{else}}code{{end}} ON {{.Table}} ({{if .Document}}number{{else}}code{{end}})
  WHERE _deleted_at IS NULL AND {{if .Document}}number{{else}}code{{end}} != '';
 CREATE INDEX idx_{{.Table}}_keyset ON {{.Table}} ({{if .Document}}date{{else}}name{{end}},id) WHERE _deleted_at IS NULL;
-CREATE INDEX idx_{{.Table}}_txid ON {{.Table}} (_txid) WHERE _deleted_at IS NULL;
 CREATE TRIGGER trg_{{.Table}}_txid BEFORE UPDATE ON {{.Table}} FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_{{.Table}}_soft_delete BEFORE UPDATE OF deletion_mark ON {{.Table}} FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_{{.Table}}_updated_at BEFORE UPDATE ON {{.Table}} FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();

@@ -29,7 +29,6 @@ COMMENT ON TABLE doc_price_settings IS 'Установка цен номенкл
 CREATE UNIQUE INDEX idx_doc_price_settings_number ON doc_price_settings (number)
  WHERE _deleted_at IS NULL AND number != '';
 CREATE INDEX idx_doc_price_settings_keyset ON doc_price_settings (date,id) WHERE _deleted_at IS NULL;
-CREATE INDEX idx_doc_price_settings_txid ON doc_price_settings (_txid) WHERE _deleted_at IS NULL;
 CREATE INDEX idx_doc_price_settings_price_type ON doc_price_settings (price_type_id);
 CREATE TRIGGER trg_doc_price_settings_txid BEFORE UPDATE ON doc_price_settings FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_doc_price_settings_soft_delete BEFORE UPDATE OF deletion_mark ON doc_price_settings FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();

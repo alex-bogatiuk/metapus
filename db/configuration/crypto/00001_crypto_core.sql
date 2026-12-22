@@ -252,7 +252,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- CDC trigger
 CREATE OR REPLACE FUNCTION fn_doc_crypto_payments_cdc() RETURNS TRIGGER AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
@@ -622,8 +621,6 @@ CREATE UNIQUE INDEX idx_cat_blockchain_networks_family_identifier
 CREATE INDEX idx_cat_blockchain_networks_name   ON cat_blockchain_networks USING gin (name gin_trgm_ops);
 CREATE INDEX idx_cat_blockchain_networks_parent ON cat_blockchain_networks (parent_id) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_blockchain_networks_attrs  ON cat_blockchain_networks USING gin (attributes);
--- CDC indexes & triggers
-CREATE INDEX idx_cat_blockchain_networks_txid ON cat_blockchain_networks (_txid) WHERE _deleted_at IS NULL;
 -- Keyset pagination
 CREATE INDEX idx_cat_blockchain_networks_name_id ON cat_blockchain_networks (name ASC, id ASC);
 COMMENT ON TABLE cat_blockchain_networks IS 'Справочник Блокчейн-сети — поддерживаемые blockchain платформы (Bitcoin, Ethereum, TRON и др.)';
@@ -684,8 +681,6 @@ CREATE INDEX idx_cat_tokens_parent  ON cat_tokens (parent_id) WHERE deletion_mar
 CREATE INDEX idx_cat_tokens_network ON cat_tokens (network_id) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_tokens_currency ON cat_tokens (currency_id) WHERE deletion_mark = FALSE AND currency_id IS NOT NULL;
 CREATE INDEX idx_cat_tokens_attrs   ON cat_tokens USING gin (attributes);
--- CDC indexes & triggers
-CREATE INDEX idx_cat_tokens_txid ON cat_tokens (_txid) WHERE _deleted_at IS NULL;
 -- Keyset pagination
 CREATE INDEX idx_cat_tokens_name_id ON cat_tokens (name ASC, id ASC);
 COMMENT ON COLUMN cat_tokens.sweep_retain_amount IS
@@ -716,7 +711,6 @@ CREATE UNIQUE INDEX uq_rpc_endpoint_provider ON sys_crypto_rpc_endpoints(network
 CREATE INDEX idx_rpc_endpoint_name_id ON sys_crypto_rpc_endpoints(name,id);
 CREATE INDEX idx_rpc_endpoint_pool ON sys_crypto_rpc_endpoints(pool_id);
 CREATE INDEX idx_rpc_endpoint_network ON sys_crypto_rpc_endpoints(network_id);
-CREATE INDEX idx_rpc_endpoint_txid ON sys_crypto_rpc_endpoints(_txid) WHERE _deleted_at IS NULL;
 
 -- Crypto Invoice document (Документ «Крипто-инвойс»)
 CREATE TABLE doc_crypto_invoices (
@@ -823,8 +817,6 @@ CREATE INDEX idx_crypto_invoices_expires      ON doc_crypto_invoices (expires_at
 CREATE INDEX idx_crypto_invoices_posted       ON doc_crypto_invoices (posted) WHERE posted = FALSE;
 CREATE INDEX idx_crypto_invoices_number_trgm  ON doc_crypto_invoices USING gin (number gin_trgm_ops);
 CREATE INDEX idx_crypto_invoices_api_key      ON doc_crypto_invoices (api_key_id) WHERE api_key_id IS NOT NULL;
--- CDC indexes & triggers
-CREATE INDEX idx_doc_crypto_invoices_txid ON doc_crypto_invoices (_txid) WHERE _deleted_at IS NULL;
 -- Keyset pagination
 CREATE INDEX idx_doc_crypto_invoices_date_id    ON doc_crypto_invoices (date DESC, id DESC);
 CREATE INDEX idx_doc_crypto_invoices_created_id ON doc_crypto_invoices (created_at DESC, id DESC);
@@ -1340,8 +1332,6 @@ CREATE TABLE doc_payment_links (
 CREATE INDEX idx_payment_links_merchant    ON doc_payment_links (merchant_id);
 CREATE INDEX idx_payment_links_public_ref  ON doc_payment_links (public_ref) WHERE status = 'active';
 CREATE INDEX idx_payment_links_status      ON doc_payment_links (status, merchant_id);
--- CDC
-CREATE INDEX idx_doc_payment_links_txid ON doc_payment_links (_txid) WHERE _deleted_at IS NULL;
 COMMENT ON TABLE doc_payment_links IS 'Платёжные ссылки — многоразовые шаблоны для создания инвойсов без API интеграции';
 COMMENT ON COLUMN doc_payment_links.public_ref IS 'Opaque customer-facing checkout reference: pl_<128-bit-hex>';
 COMMENT ON COLUMN doc_payment_links.reusable IS 'true = можно использовать многократно (до max_uses)';
@@ -1419,9 +1409,6 @@ CREATE TABLE sys_crypto_wallet_pool_policies (
     ),
     CONSTRAINT chk_wallet_pool_version CHECK (version > 0)
 );
-CREATE INDEX idx_wallet_pool_policies_txid
-    ON sys_crypto_wallet_pool_policies (_txid)
-    WHERE _deleted_at IS NULL;
 
 -- Optional per-merchant exceptions. NULL means "inherit the network default".
 -- Tenant isolation is provided by the physical tenant database boundary.
@@ -1444,9 +1431,6 @@ CREATE TABLE reg_merchant_wallet_allocation_overrides (
            AND (max_lease_starts_per_minute IS NULL OR max_lease_starts_per_minute > 0)),
     CONSTRAINT chk_merchant_wallet_allocation_override_version CHECK (version > 0)
 );
-CREATE INDEX idx_merchant_wallet_allocation_overrides_txid
-    ON reg_merchant_wallet_allocation_overrides (_txid)
-    WHERE _deleted_at IS NULL;
 
 -- Fixed one-minute admission window. Updates are serialized by the matching
 -- network policy row, so a burst cannot oversubscribe the configured limit.
@@ -1462,9 +1446,6 @@ CREATE TABLE reg_merchant_wallet_lease_rate_windows (
     _deleted_at       TIMESTAMPTZ,
     PRIMARY KEY (merchant_id, network_id)
 );
-CREATE INDEX idx_merchant_wallet_lease_rate_windows_txid
-    ON reg_merchant_wallet_lease_rate_windows (_txid)
-    WHERE _deleted_at IS NULL;
 
 -- A single append-only publication registry fences every HD path across
 -- wallets and provisioning jobs. A path is inserted before it is
@@ -1487,9 +1468,6 @@ CREATE TABLE sys_crypto_wallet_derivations (
     CONSTRAINT chk_crypto_wallet_derivation_path_nonempty
         CHECK (BTRIM(derivation_path) <> '')
 );
-CREATE INDEX idx_wallet_derivations_txid
-    ON sys_crypto_wallet_derivations (_txid)
-    WHERE _deleted_at IS NULL;
 
 CREATE TABLE sys_crypto_wallet_derivation_cursors (
     network_id           UUID PRIMARY KEY REFERENCES cat_blockchain_networks(id),
@@ -1504,9 +1482,6 @@ CREATE TABLE sys_crypto_wallet_derivation_cursors (
     CONSTRAINT uq_wallet_derivation_cursor_namespace
         UNIQUE (network_id, derivation_namespace)
 );
-CREATE INDEX idx_wallet_derivation_cursors_txid
-    ON sys_crypto_wallet_derivation_cursors (_txid)
-    WHERE _deleted_at IS NULL;
 
 CREATE TABLE sys_crypto_wallet_provisioning_jobs (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
@@ -1539,9 +1514,6 @@ CREATE INDEX idx_wallet_provisioning_claim
     WHERE status IN ('pending','retry_wait','processing');
 CREATE INDEX idx_wallet_provisioning_network_status
     ON sys_crypto_wallet_provisioning_jobs (network_id, status);
-CREATE INDEX idx_wallet_provisioning_jobs_txid
-    ON sys_crypto_wallet_provisioning_jobs (_txid)
-    WHERE _deleted_at IS NULL;
 
 -- Operational policy is fail-closed. Runtime readiness (RPC roles and signer)
 -- is checked by the application immediately before an enable/update commit.
@@ -1830,9 +1802,6 @@ CREATE UNIQUE INDEX idx_crypto_wallet_allocations_wallet_leased_at
 CREATE INDEX idx_crypto_wallet_allocations_cover
     ON reg_crypto_wallet_allocations (wallet_id, token_id, leased_at, cooldown_until)
     WHERE _deleted_at IS NULL;
-CREATE INDEX idx_crypto_wallet_allocations_txid
-    ON reg_crypto_wallet_allocations (_txid)
-    WHERE _deleted_at IS NULL;
 
 CREATE TABLE cat_merchant_webhook_endpoints (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
@@ -1872,9 +1841,6 @@ CREATE UNIQUE INDEX uq_merchant_webhook_default
 CREATE INDEX idx_merchant_webhook_endpoints_merchant
     ON cat_merchant_webhook_endpoints(merchant_id, created_at DESC)
     WHERE deletion_mark = FALSE;
-CREATE INDEX idx_merchant_webhook_endpoints_txid
-    ON cat_merchant_webhook_endpoints(_txid)
-    WHERE _deleted_at IS NULL;
 
 CREATE TABLE sys_merchant_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
@@ -2259,9 +2225,6 @@ CREATE INDEX idx_crypto_inbound_chain_events_retry
 CREATE INDEX idx_crypto_inbound_chain_events_single_review
     ON reg_crypto_inbound_chain_events (match_status, created_at, id)
     WHERE match_reason IN ('additional_single_payment','retired_deposit_address') AND _deleted_at IS NULL;
-CREATE INDEX idx_crypto_inbound_chain_events_txid
-    ON reg_crypto_inbound_chain_events (_txid)
-    WHERE _deleted_at IS NULL;
 CREATE INDEX idx_crypto_inbound_chain_events_replay_due
     ON reg_crypto_inbound_chain_events (match_reason, next_retry_at, created_at, id)
     WHERE match_status = 'unmatched' AND _deleted_at IS NULL;

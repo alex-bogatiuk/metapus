@@ -40,7 +40,6 @@ COMMENT ON TABLE doc_customer_orders IS 'Заказ покупателя: зак
 CREATE UNIQUE INDEX idx_doc_customer_orders_number ON doc_customer_orders (number)
  WHERE _deleted_at IS NULL AND number != '';
 CREATE INDEX idx_doc_customer_orders_keyset ON doc_customer_orders (date,id) WHERE _deleted_at IS NULL;
-CREATE INDEX idx_doc_customer_orders_txid ON doc_customer_orders (_txid) WHERE _deleted_at IS NULL;
 CREATE INDEX idx_doc_customer_orders_organization ON doc_customer_orders (organization_id);
 CREATE INDEX idx_doc_customer_orders_payer ON doc_customer_orders (payer_id) WHERE payer_id IS NOT NULL;
 CREATE INDEX idx_doc_customer_orders_contract ON doc_customer_orders (contract_id) WHERE contract_id IS NOT NULL;
@@ -114,7 +113,6 @@ COMMENT ON TABLE doc_goods_receipts IS 'Приходная накладная: �
 CREATE UNIQUE INDEX idx_doc_goods_receipts_number ON doc_goods_receipts (number)
  WHERE _deleted_at IS NULL AND number != '';
 CREATE INDEX idx_doc_goods_receipts_keyset ON doc_goods_receipts (date,id) WHERE _deleted_at IS NULL;
-CREATE INDEX idx_doc_goods_receipts_txid ON doc_goods_receipts (_txid) WHERE _deleted_at IS NULL;
 CREATE INDEX idx_doc_goods_receipts_organization ON doc_goods_receipts (organization_id);
 CREATE INDEX idx_doc_goods_receipts_contract ON doc_goods_receipts (contract_id) WHERE contract_id IS NOT NULL;
 CREATE TRIGGER trg_doc_goods_receipts_txid BEFORE UPDATE ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION update_txid_column();

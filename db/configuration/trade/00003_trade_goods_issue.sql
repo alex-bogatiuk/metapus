@@ -38,7 +38,6 @@ COMMENT ON TABLE doc_goods_issues IS 'Расходная накладная: п�
 CREATE UNIQUE INDEX idx_doc_goods_issues_number ON doc_goods_issues (number)
  WHERE _deleted_at IS NULL AND number != '';
 CREATE INDEX idx_doc_goods_issues_keyset ON doc_goods_issues (date,id) WHERE _deleted_at IS NULL;
-CREATE INDEX idx_doc_goods_issues_txid ON doc_goods_issues (_txid) WHERE _deleted_at IS NULL;
 CREATE INDEX idx_doc_goods_issues_organization ON doc_goods_issues (organization_id);
 CREATE INDEX idx_doc_goods_issues_payer ON doc_goods_issues (payer_id) WHERE payer_id IS NOT NULL;
 CREATE INDEX idx_doc_goods_issues_contract ON doc_goods_issues (contract_id) WHERE contract_id IS NOT NULL;

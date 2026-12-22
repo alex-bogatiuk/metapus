@@ -108,6 +108,11 @@ Mutable catalog/document/configuration tables содержат `version`, `_txid
 `deletion_mark`, `_deleted_at`, `created_at`, `updated_at` и соответствующие
 triggers. Application update выполняется с optimistic lock по `version`.
 
+Индекс по `_txid` не создавайте (проверяет `internal/architecture`). По этой
+колонке никто не ищет, а значение меняется при каждом UPDATE: с индексом
+PostgreSQL не может обновить строку на месте (HOT) и пишет во все индексы
+таблицы. Индексы для обмена данными выбираются вместе с запросом обмена.
+
 Append-only event, movement и delivery audit tables не получают искусственный
 soft delete: их контракт — immutable rows и reversal/compensating records.
 Перестраиваемые projections/balances могут не иметь CDC, если source register
