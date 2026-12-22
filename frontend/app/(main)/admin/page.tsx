@@ -242,7 +242,7 @@ function AdminPageContent() {
       </div>
 
       {/* Right content — active section */}
-      <ScrollArea data-material="workspace" className="min-h-0 w-full flex-1">
+      <ScrollArea fitWidth data-material="workspace" className="min-h-0 w-full flex-1">
         <div className={cn("mx-auto px-6 py-6", activeSection === "matrix" ? "max-w-6xl" : "max-w-4xl")}>
           <div className="mb-6">
             <h2 className="text-lg font-semibold text-foreground">

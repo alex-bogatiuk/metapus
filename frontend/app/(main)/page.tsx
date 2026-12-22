@@ -71,7 +71,7 @@ export default function DashboardPage() {
   }, [mutate])
 
   return (
-    <ScrollArea className="flex-1">
+    <ScrollArea fitWidth className="flex-1">
       <div className="p-4 md:p-6">
         <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
           <div className="space-y-1">

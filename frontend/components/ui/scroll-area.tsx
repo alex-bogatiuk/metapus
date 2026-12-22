@@ -8,12 +8,18 @@ interface ScrollAreaProps
   extends React.ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.Root> {
   /** Optional ref forwarded to the inner Viewport element (the actual scrollable container). */
   viewportRef?: React.Ref<HTMLDivElement>
+  /**
+   * Keeps the content as wide as the area, so it wraps and wide tables scroll
+   * in their own container. Without it Radix lets the content grow, and what
+   * does not fit is cut off unless the area has a horizontal scroll bar.
+   */
+  fitWidth?: boolean
 }
 
 const ScrollArea = React.forwardRef<
   React.ComponentRef<typeof ScrollAreaPrimitive.Root>,
   ScrollAreaProps
->(({ className, children, viewportRef, ...props }, ref) => (
+>(({ className, children, viewportRef, fitWidth, ...props }, ref) => (
   <ScrollAreaPrimitive.Root
     ref={ref}
     className={cn("relative overflow-hidden", className)}
@@ -21,7 +27,7 @@ const ScrollArea = React.forwardRef<
   >
     <ScrollAreaPrimitive.Viewport
       ref={viewportRef}
-      className="h-full w-full rounded-[inherit]"
+      className={cn("h-full w-full rounded-[inherit]", fitWidth && "[&>div]:!block [&>div]:!min-w-0")}
     >
       {children}
     </ScrollAreaPrimitive.Viewport>

@@ -10,7 +10,7 @@ export default function BatchModifyPage() {
   const router = useRouter()
 
   return (
-    <ScrollArea className="flex-1">
+    <ScrollArea fitWidth className="flex-1">
       <div className="space-y-6 p-6">
         {/* Header */}
         <div className="flex items-center gap-3">

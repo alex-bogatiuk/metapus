@@ -145,7 +145,7 @@ function RegisterImportContent() {
     }
 
     return (
-        <ScrollArea className="flex-1">
+        <ScrollArea fitWidth className="flex-1">
             <div className="space-y-4 p-6">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>

@@ -30,7 +30,7 @@ function MaintenancePageContent() {
           </p>
         </div>
       </div>
-      <ScrollArea className="flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0">
+      <ScrollArea fitWidth className="flex-1">
         <div className="mx-auto max-w-7xl p-6">
           <Tabs value={tab} onValueChange={setTab} className="space-y-4">
             <TabsList>

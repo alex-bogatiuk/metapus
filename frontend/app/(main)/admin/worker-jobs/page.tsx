@@ -339,7 +339,7 @@ function WorkerJobsPageContent() {
   }
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col gap-4 p-4 max-w-[1400px] mx-auto overflow-hidden">
+    <div className="flex w-full flex-1 min-h-0 flex-col gap-4 p-4 max-w-[1400px] mx-auto overflow-hidden max-md:overflow-y-auto">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -434,7 +434,7 @@ function WorkerJobsPageContent() {
       </div>
 
       {/* Table */}
-      <ScrollArea className="flex-1 min-h-0 border rounded-lg" viewportRef={scrollContainerRef}>
+      <ScrollArea fitWidth className="flex-1 min-h-0 border rounded-lg max-md:h-[70dvh] max-md:flex-none" viewportRef={scrollContainerRef}>
         <Table>
           <TableHeader>
             <TableRow>

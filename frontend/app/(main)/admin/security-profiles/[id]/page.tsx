@@ -78,7 +78,7 @@ function SecurityProfilePageContent() {
       </div>
 
       {/* Content */}
-      <ScrollArea className="flex-1">
+      <ScrollArea fitWidth className="flex-1">
         <div className="max-w-5xl mx-auto px-6 py-6">
           <Tabs value={activeTab} onValueChange={setActiveTab}>
             <TabsList className="w-fit mb-6">

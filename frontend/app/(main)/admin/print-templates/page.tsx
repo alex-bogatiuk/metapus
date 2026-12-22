@@ -94,7 +94,7 @@ function PrintTemplatesContent() {
           <p className="text-xs text-muted-foreground">Свой шаблон заменяет страницу формы в HTML и PDF для всех пользователей. DOCX остаётся стандартным</p>
         </div>
       </div>
-      <ScrollArea className="flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0">
+      <ScrollArea fitWidth className="flex-1">
         <div className="mx-auto grid max-w-7xl gap-6 p-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
           <section aria-label="Список форм">
             {t.listError ? (
