@@ -29,8 +29,10 @@
 
 `frontend/lib/settings-registry.ts` описывает секции, поля, виджеты и подписи. `SettingsSectionRenderer` строит форму по этому локальному реестру. Endpoint `/meta/settings/sections` отсутствует.
 
+Несохранённые правки секций — один черновик вкладки (`frontend/hooks/useSettingsForm.ts`, тот же механизм, что у карточек). Они переживают переход на другую вкладку и исчезают при её закрытии и при перезагрузке страницы. Если за это время настройки изменил другой пользователь, форма показывает конфликт и не сохраняет черновик поверх чужих изменений. Страницы модулей («Пул кошельков») хранят правки сами, черновика у них нет.
+
 1. Измените Go-модель в `internal/domain/settings/model.go`, DTO/валидацию и repository при необходимости.
-2. Добавьте поле в соответствующую секцию `frontend/lib/settings-registry.ts` и TS-контракт.
+2. Добавьте поле в соответствующую секцию `frontend/lib/settings-registry.ts` и в схему `frontend/lib/schemas/settings.ts`.
 3. Обновите defaults исходной миграции для новой БД; для заполненного окружения подготовьте явный upgrade по правилам проекта.
 4. Если поле меняет HTTP DTO, обновите generated contracts через `go run ./cmd/http-contracts` и проверьте `-check`.
 
@@ -52,6 +54,7 @@ internal/infrastructure/http/v1/handlers/settings.go
 internal/infrastructure/storage/postgres/settings_repo.go
 frontend/lib/settings-registry.ts
 frontend/components/settings/settings-section-renderer.tsx
+frontend/hooks/useSettingsForm.ts
 frontend/components/settings/functional-options-section.tsx
 frontend/stores/useOptionsStore.ts
 internal/domain/settings/period_lock.go

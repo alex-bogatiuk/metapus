@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test"
-import { beginRead, editForm, emptyForm, receiveRead, receiveSave, saveTicket } from "../../lib/form-draft"
+import { beginRead, editForm, emptyForm, fieldSaveTicket, receiveRead, receiveSave, saveTicket } from "../../lib/form-draft"
 
 function loaded() {
   const [state, ticket] = beginRead(emptyForm())
@@ -42,6 +42,18 @@ test("save acknowledges sent fields and preserves only subsequent edits with the
   expect(response.conflict).toBe(false)
   const saved = receiveSave(response, response.draft, saveTicket(response))
   expect(saved.dirty).toBe(false)
+})
+test("a save of one field keeps the edits of the others, unsaved", () => {
+  const sent = editForm(editForm(loaded(), "name", "Sent"), "details", { city: "Kazan" })
+  const ticket = fieldSaveTicket(sent, "name")
+  const saved = receiveSave(sent, { id: "A", name: "Sent", version: 2, details: { city: "Moscow" } }, ticket)
+  expect(saved.draft).toEqual({ id: "A", name: "Sent", version: 2, details: { city: "Kazan" } })
+  expect(saved.baseVersion).toBe(2)
+  expect(saved.dirty).toBe(true)
+
+  const retyped = receiveSave(editForm(sent, "name", "Later"), { id: "A", name: "Sent", version: 2, details: { city: "Moscow" } }, ticket)
+  expect(retyped.draft).toMatchObject({ name: "Later", version: 2 })
+  expect(receiveSave(saved, { ...saved.draft, version: 3 }, fieldSaveTicket(saved, "details")).dirty).toBe(false)
 })
 test("old GET cannot revert a save, and a later GET wins over an earlier response", () => {
   const [waiting, oldRead] = beginRead(loaded())

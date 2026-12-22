@@ -11,7 +11,7 @@
 
 import type { ComponentType } from "react"
 import type { LucideIcon } from "lucide-react"
-import type { SettingsSection } from "@/stores/useSettingsStore"
+import type { SettingsSection } from "@/lib/schemas/settings"
 import {
   Clock,
   Gauge,

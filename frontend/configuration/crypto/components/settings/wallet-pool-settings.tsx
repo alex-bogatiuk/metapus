@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Save,
 } from "lucide-react"
+import { usePathname } from "next/navigation"
 import { toast } from "sonner"
 
 import { ApiError } from "@/lib/api"
@@ -44,6 +45,7 @@ import { Progress } from "@/components/ui/progress"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
+import { hasSettingsDraft } from "@/hooks/useSettingsForm"
 import { useTabDirty } from "@/hooks/useTabDirty"
 import { useExpandedCards } from "@/hooks/useExpandedCards"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -165,6 +167,7 @@ export function WalletPoolSettings() {
   const [loading, setLoading] = useState(true)
   const dirtyNetworks = useRef(new Set<string>())
   const { markDirty, markClean } = useTabDirty()
+  const pathname = usePathname()
 
   const handleDirtyChange = useCallback(
     (networkId: string, dirty: boolean) => {
@@ -173,13 +176,14 @@ export function WalletPoolSettings() {
       } else {
         dirtyNetworks.current.delete(networkId)
       }
-      if (dirtyNetworks.current.size > 0) {
+      // The settings sections share this tab and may hold unsaved edits too.
+      if (dirtyNetworks.current.size > 0 || hasSettingsDraft(pathname)) {
         markDirty()
       } else {
         markClean()
       }
     },
-    [markClean, markDirty]
+    [markClean, markDirty, pathname]
   )
 
   const load = useCallback(async () => {

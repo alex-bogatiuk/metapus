@@ -27,7 +27,6 @@ import { AccessMatrix } from "@/components/settings/access-matrix"
 import { SystemInfoSection } from "@/components/settings/system-info-section"
 import { TenantOverviewSection } from "@/components/settings/tenant-overview-section"
 import { IntegrationsSection } from "@/components/settings/integrations-section"
-import { useSettingsStore } from "@/stores/useSettingsStore"
 import { getAdminSections, type AdminSectionDef } from "@/lib/admin-registry"
 import { createTabStateKey } from "@/stores/useTabStateStore"
 
@@ -144,12 +143,6 @@ function AdminPageContent() {
   const { sections, sectionComponents } = useMemo(() => adminSections(), [])
   const [activeSection, setActiveSection] =
     useTabState(tabStateKeys["activeSection"], "users")
-
-  const fetchSettings = useSettingsStore((s) => s.fetchSettings)
-
-  useEffect(() => {
-    fetchSettings()
-  }, [fetchSettings])
 
   const activeMeta = sections.find((s) => s.id === activeSection) ?? sections[0]
   const ActiveComponent = sectionComponents[activeMeta.id]

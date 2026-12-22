@@ -1,4 +1,3 @@
-import { defaultSystemSettings } from "../types/settings"
 import type { JsonObject } from "@/lib/json-value"
 import { expect, test, type Page, type Route } from "@playwright/test"
 import {
@@ -8,7 +7,8 @@ import {
   installPortalSession,
   installSession,
   json,
-  portalOwner
+  portalOwner,
+  systemSettings
 } from "./helpers"
 
 const usd = {
@@ -348,7 +348,7 @@ test("exchange rate settings direct administrators to the CoinGecko account pool
   await installSession(page, admin)
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname
-    if (path === "/api/v1/settings") return json(route, defaultSystemSettings())
+    if (path === "/api/v1/settings") return json(route, systemSettings)
     const common = commonAPIResponse(path, admin)
     return json(route, common ?? { items: [] })
   })

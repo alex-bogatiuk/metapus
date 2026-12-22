@@ -6,14 +6,13 @@ import type { SettingValue } from "@/lib/schemas/settings"
  * SettingsSectionRenderer — generic metadata-driven renderer for settings sections.
  *
  * Renders groups of fields from a SettingSectionDef definition.
- * Reads values from useSettingsStore and writes via updateSection.
+ * Values and edits live in the tab's draft (useSettingsForm).
  * Includes a sticky save footer.
  *
  * Usage:
  *   <SettingsSectionRenderer section={sectionDef} />
  */
 
-import { useCallback, useEffect } from "react"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { TimezonePicker } from "@/components/shared/timezone-picker"
 import { Input } from "@/components/ui/input"
@@ -27,8 +26,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { hasUnsavedSettings, useSettingsStore } from "@/stores/useSettingsStore"
-import { useTabDirty } from "@/hooks/useTabDirty"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Skeleton } from "@/components/ui/skeleton"
+import { useSettingsForm } from "@/hooks/useSettingsForm"
+import type { JsonValue } from "@/lib/json-value"
 import type { SettingSectionDef, SettingFieldDef } from "@/lib/settings-registry"
 
 interface SettingsSectionRendererProps {
@@ -36,35 +37,34 @@ interface SettingsSectionRendererProps {
 }
 
 export function SettingsSectionRenderer({ section }: SettingsSectionRendererProps) {
-  const settings = useSettingsStore((s) => s.settings)
-  const updateSection = useSettingsStore((s) => s.updateSection)
-  const saveSection = useSettingsStore((s) => s.saveSection)
-  const isSaving = useSettingsStore((s) => s.isSaving)
-  const unsaved = useSettingsStore(hasUnsavedSettings)
-  const { markDirty, markClean } = useTabDirty()
+  const { loaded, conflict, loadError, saving, sectionValues, change, save, load } = useSettingsForm()
 
-  useEffect(() => {
-    if (unsaved) markDirty()
-    else markClean()
-  }, [unsaved, markDirty, markClean])
+  if (!loaded) {
+    if (!loadError) return <Skeleton className="h-24 w-full" aria-label="Загрузка настроек" />
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>Настройки не загружены</AlertTitle>
+        <AlertDescription className="flex flex-col items-start gap-3">
+          {loadError}
+          <Button variant="outline" size="sm" onClick={() => void load()}>Повторить</Button>
+        </AlertDescription>
+      </Alert>
+    )
+  }
 
-  // Get current values for this section.
-  // Spread creates a plain object with an index signature, satisfying JsonObject.
-  const sectionData: Record<string, SettingValue> = { ...settings[section.id] }
-
-  const handleChange = useCallback(
-    (key: string, value: SettingValue) => {
-      updateSection(section.id, key, value)
-    },
-    [section.id, updateSection]
-  )
-
-  const handleSave = useCallback(() => {
-    saveSection(section.id)
-  }, [section.id, saveSection])
+  const values = sectionValues(section.id)
 
   return (
     <div className="space-y-6">
+      {conflict && (
+        <Alert variant="destructive">
+          <AlertTitle>Настройки изменил другой пользователь</AlertTitle>
+          <AlertDescription className="flex flex-col items-start gap-3">
+            Ваши правки пока на экране, но сохранить их нельзя. Загрузите новые настройки и внесите правки заново.
+            <Button variant="outline" size="sm" onClick={() => void load(true)}>Загрузить без моих правок</Button>
+          </AlertDescription>
+        </Alert>
+      )}
       {section.groups.map((group, gi) => (
         <div key={gi} className="space-y-4">
           <h3 className="text-sm font-semibold text-foreground">
@@ -75,8 +75,8 @@ export function SettingsSectionRenderer({ section }: SettingsSectionRendererProp
               <FieldRow
                 key={field.key}
                 field={field}
-                value={sectionData[field.key]}
-                onChange={handleChange}
+                value={values[field.key]}
+                onChange={(key, value) => change(section.id, key, value)}
               />
             ))}
           </div>
@@ -88,8 +88,8 @@ export function SettingsSectionRenderer({ section }: SettingsSectionRendererProp
 
       {/* Sticky Save footer */}
       <div data-material="workspace" className="sticky bottom-0 -mx-6 flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-6 py-3">
-        <Button onClick={handleSave} disabled={isSaving}>
-          {isSaving ? "Сохранение…" : "Сохранить"}
+        <Button onClick={() => void save(section.id)} disabled={saving || conflict}>
+          {saving ? "Сохранение…" : "Сохранить"}
         </Button>
         {section.saveHint && (
           <p className="text-xs text-muted-foreground">
@@ -105,7 +105,7 @@ export function SettingsSectionRenderer({ section }: SettingsSectionRendererProp
 
 interface FieldRowProps {
   field: SettingFieldDef
-  value: SettingValue | undefined
+  value: JsonValue | undefined
   onChange: (key: string, value: SettingValue) => void
 }
 

@@ -9,8 +9,7 @@ import { FunctionalOptionsSection } from "@/components/settings/functional-optio
 import { functionalOptionsSection } from "@/components/shared/option-create-gate"
 import { useOptionsStore } from "@/stores/useOptionsStore"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { useSettingsStore } from "@/stores/useSettingsStore"
-import type { SettingsSection } from "@/stores/useSettingsStore"
+import type { SettingsSection } from "@/lib/schemas/settings"
 import { useTabState } from "@/hooks/useTabState"
 import { PermissionGate } from "@/components/auth/permission-gate"
 import { SYSTEM_ADMIN } from "@/lib/system-permissions"
@@ -70,12 +69,6 @@ function SettingsPageContent() {
       router.replace(query.size ? `/settings?${query}` : "/settings")
     }
   }
-
-  const fetchSettings = useSettingsStore((s) => s.fetchSettings)
-
-  useEffect(() => {
-    fetchSettings()
-  }, [fetchSettings])
 
   const activeDef = settingsSections.find((s) => s.id === activeSection) as SettingSectionDef | undefined
   const pageGroups = settingsPageGroups()

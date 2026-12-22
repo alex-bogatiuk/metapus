@@ -42,6 +42,10 @@ export function receiveRead(state: FormDraft, data: JsonObject, ticket: ReadTick
   return { ...state, serverSnapshot: data, conflict: state.baseVersion !== version(data) }
 }
 export function saveTicket(state: FormDraft): SaveTicket { return { revision: state.revision, draft: state.draft } }
+/** A save of one field: the edits of the others stay in the draft, unsaved. */
+export function fieldSaveTicket(state: FormDraft, name: string): SaveTicket {
+  return { revision: -1, draft: { ...state.serverSnapshot, [name]: state.draft[name] } }
+}
 export function receiveSave(state: FormDraft, data: JsonObject, ticket: SaveTicket): FormDraft {
   const draft = { ...data }
   if (state.revision !== ticket.revision) {

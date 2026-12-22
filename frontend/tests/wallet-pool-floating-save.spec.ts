@@ -3,7 +3,7 @@ import type {
   UpdateWalletPoolPolicyRequest as WalletPoolPolicyPatch,
   WalletPoolStateResponse as WalletPoolState,
 } from "../configuration/crypto/types/generated/http-contracts"
-import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
+import { commonAPIResponse, erpUser, ids, installSession, json, systemSettings } from "./helpers"
 
 const admin = { ...erpUser, isAdmin: true }
 const now = new Date().toISOString()
@@ -39,6 +39,7 @@ async function setup(page: Page, extra: WalletPoolState[] = []) {
     if (path === "/api/v1/auth/me/permissions") return json(route, { items: ["system:admin"] })
     const common = commonAPIResponse(path, admin)
     if (common !== undefined) return json(route, common)
+    if (path === "/api/v1/settings") return json(route, systemSettings)
     if (path === "/api/v1/crypto/wallet-pools") return json(route, { items: [current, ...extra] })
     if (path.endsWith("/policy") && route.request().method() === "PATCH") {
       const patch: WalletPoolPolicyPatch = route.request().postDataJSON()
@@ -72,6 +73,18 @@ test("an unsaved pool setting brings the floating save beside the card, and it s
   await expect.poll(() => state.patches.length).toBe(1)
   expect(state.patches[0]).toMatchObject({ targetReady: 12 })
   await expect(railState(page)).toHaveAttribute("data-floating-save", "hidden")
+})
+
+test("saving a pool leaves the tab marked for an unsaved settings section", async ({ page }) => {
+  const state = await setup(page)
+  await page.getByRole("button", { name: /Производительность/ }).click()
+  await page.getByRole("spinbutton").fill("8")
+  await page.getByRole("button", { name: /Пул кошельков/ }).first().click()
+  await page.getByLabel("Целевое количество", { exact: true }).fill("12")
+  await floatingSave(page).click()
+  await expect.poll(() => state.patches.length).toBe(1)
+  await expect(railState(page)).toHaveAttribute("data-floating-save", "hidden")
+  await expect(page.locator("[data-dirty=true]")).toHaveCount(1)
 })
 
 test("the floating save steps aside once the card's own save button is on screen", async ({ page }) => {

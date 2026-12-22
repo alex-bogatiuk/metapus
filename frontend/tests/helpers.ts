@@ -1,6 +1,16 @@
 import type { Page, Route } from "@playwright/test"
 import type { EntityMetadata } from "../lib/schemas/metadata"
 import type { AuthUserResponse } from "../types/auth"
+import type { SystemSettings } from "../types/settings"
+
+export const systemSettings: SystemSettings = {
+  general: { timezone: "UTC" },
+  exchangeRates: { sourceId: null },
+  performance: { batchConcurrency: 5 },
+  periodLock: { date: "" },
+  version: 1,
+  updatedAt: "2026-01-01T00:00:00Z",
+}
 
 export const ids = {
   user: "10000000-0000-4000-8000-000000000001",
