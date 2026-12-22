@@ -148,6 +148,9 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 	case errors.Is(err, ErrOwnership) || errors.Is(context.Cause(ctx), ErrOwnership):
 		// Finish can only win here if the current owner received a cancellation.
 		out = Outcome[R]{Status: Cancelled}
+	case err != nil && w.Attempts.Transient(err):
+		logger.Warn(ctx, "operation interrupted", "queue", job.Key, "operation_id", job.ID, "error", err)
+		out = Outcome[R]{Status: Queued, Interrupted: true, Backoff: true}
 	case err != nil:
 		var issues *RowErrors
 		if errors.As(err, &issues) {

@@ -130,6 +130,8 @@ func boolInt(value bool) int {
 	return 0
 }
 
+func (r *Jobs[P, R]) Transient(err error) bool { return postgres.IsTransient(err) }
+
 func (r *Jobs[P, R]) Ready(ctx context.Context) error {
 	var ready bool
 	err := db(ctx).QueryRow(ctx, `SELECT to_regclass('sys_operations') IS NOT NULL

@@ -121,9 +121,6 @@ func (w *Worker) runData(ctx context.Context, job Job, p *progress) (Outcome, er
 	if errors.Is(err, rollbackData{}) {
 		return out, nil
 	}
-	if err != nil && p.Snapshot().Phase == "applying" && w.ClassifyApplyError != nil {
-		err = w.ClassifyApplyError(err)
-	}
 	return out, err
 }
 

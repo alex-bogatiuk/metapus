@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
@@ -313,12 +312,6 @@ func testRegisterImportInterrupted(t *testing.T) {
 				_, err := postgres.MustGetTxManager(ctx).GetTx(ctx).Exec(ctx, "SET LOCAL statement_timeout='30ms'")
 				return err
 			}}, err
-		}
-		f.worker.ClassifyApplyError = func(err error) error {
-			var pgErr *pgconn.PgError
-			require.ErrorAs(t, err, &pgErr)
-			require.Equal(t, "57014", pgErr.Code)
-			return register_repo.ClassifyImportApplyError(err)
 		}
 		job := f.run(uid, registerimport.Failed)
 		require.Equal(t, 1, job.Run)

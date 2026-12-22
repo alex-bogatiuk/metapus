@@ -179,7 +179,7 @@ func newRegisterImportFixture(t *testing.T) *registerImportFixture {
 	}
 	f.service = f.newService(f.jobs)
 	f.worker = registerimport.Worker{
-		Service: f.service, Attempts: f.jobs, ClassifyApplyError: register_repo.ClassifyImportApplyError, Open: importing.OpenRegisterFile,
+		Service: f.service, Attempts: f.jobs, Open: importing.OpenRegisterFile,
 		Stage: func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
 			return register_repo.NewImportStage(ctx, plan, reads)
 		},

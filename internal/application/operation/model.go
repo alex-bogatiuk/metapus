@@ -90,6 +90,8 @@ type Attempts[P, R any] interface {
 	Publish(context.Context, Job[P, R], Progress) (bool, error)
 	Finish(context.Context, Job[P, R], Outcome[R]) (bool, error)
 	SaveCheckpoint(context.Context, Job[P, R], Batch) error
+	// Transient reports a storage failure after which the attempt may be repeated.
+	Transient(error) bool
 	Cleanup(context.Context) error
 	Ready(context.Context) error
 }

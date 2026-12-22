@@ -21,13 +21,12 @@ type rollbackData struct{}
 func (rollbackData) Error() string { return "roll back register import data" }
 
 type Worker struct {
-	Service            *Service
-	Attempts           Attempts
-	Open               OpenUpload
-	Stage              OpenStage
-	Principal          func(context.Context, id.ID) (context.Context, error)
-	FieldOptions       *options.Fields
-	ClassifyApplyError func(error) error
+	Service      *Service
+	Attempts     Attempts
+	Open         OpenUpload
+	Stage        OpenStage
+	Principal    func(context.Context, id.ID) (context.Context, error)
+	FieldOptions *options.Fields
 	// Barrier observes a milestone inside the attempt. Production leaves it nil.
 	Barrier      func(context.Context, Job, string) error
 	MonitorTicks operation.AttemptTicks

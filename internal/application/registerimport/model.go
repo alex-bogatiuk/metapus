@@ -43,9 +43,8 @@ const (
 )
 
 var (
-	ErrOwnership   = operation.ErrOwnership
-	ErrWriterBusy  = operation.ErrBusy
-	ErrInterrupted = operation.ErrInterrupted
+	ErrOwnership  = operation.ErrOwnership
+	ErrWriterBusy = operation.ErrBusy
 )
 
 func Permission(key string) string { return "register:" + key + ":import" }

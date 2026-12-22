@@ -341,3 +341,86 @@ func TestOperationJournalLimit(t *testing.T) {
 	require.EqualValues(t, 1800, state.Progress.ErrorCount)
 	require.EqualValues(t, 1000, f.scalar("SELECT count(*) FROM sys_operation_errors WHERE operation_id=$1", uid))
 }
+
+// A storage failure that may pass repeats the attempt in every mode. Other
+// errors end the operation at once.
+func TestOperationTransientFailure(t *testing.T) {
+	f := newRegisterImportFixture(t)
+	f.exec("CREATE TABLE operation_effect (attempt int PRIMARY KEY)")
+	raise := func(state string) string { return "DO $$ BEGIN RAISE SQLSTATE '" + state + "'; END $$" }
+	tests := []struct {
+		name   string
+		mode   operation.Mode
+		sql    string
+		times  int
+		status operation.Status
+		code   string
+	}{
+		{"deadlock", operation.Atomic, raise("40P01"), 1, operation.Completed, ""},
+		{"deadlock_batch", operation.Batched, raise("40P01"), 2, operation.Completed, ""},
+		{"deadlock_external", operation.External, raise("40001"), 1, operation.Completed, ""},
+		{"lost_connection", operation.Atomic, "SELECT pg_terminate_backend(pg_backend_pid())", 1, operation.Completed, ""},
+		{"exhausted", operation.Atomic, raise("40P01"), 3, operation.Failed, "OPERATION_INTERRUPTED"},
+		{"slow_statement", operation.Atomic, raise("57014"), 1, operation.Failed, "INTERNAL_ERROR"},
+		{"constraint", operation.Atomic, raise("23514"), 1, operation.Failed, "INTERNAL_ERROR"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f.exec("TRUNCATE operation_effect")
+			attempts := 0
+			write := func(ctx context.Context) error {
+				attempts++
+				db := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+				if _, err := db.Exec(ctx, "INSERT INTO operation_effect VALUES ($1)", attempts); err != nil {
+					return err
+				}
+				if attempts > tt.times {
+					return nil
+				}
+				if _, err := db.Exec(ctx, tt.sql); err != nil {
+					return apperror.NewInternal(err)
+				}
+				return nil
+			}
+			q := sdkpg.NewOperationQueue(operation.Definition[int, int]{
+				Kind: tt.name, Mode: tt.mode,
+				Authorize: func(context.Context, operation.Action, string) error { return nil },
+				Execute: func(ctx context.Context, run operation.Run[int]) (int, error) {
+					switch tt.mode {
+					case operation.Batched:
+						return 0, run.CommitBatch(ctx, 1, write)
+					case operation.External:
+						return 0, postgres.MustGetTxManager(ctx).RunInTransaction(ctx, write)
+					}
+					return 0, write(ctx)
+				},
+			})
+			uid, err := q.Enqueue(f.ctx, tt.name, operation.Request[int]{Key: "one"})
+			require.NoError(t, err)
+			var state operation.State[int]
+			for {
+				worked, err := q.RunOne(f.ctx)
+				require.NoError(t, err)
+				require.True(t, worked)
+				state, err = q.Get(f.ctx, uid)
+				require.NoError(t, err)
+				if state.Status != operation.Queued {
+					break
+				}
+				worked, err = q.RunOne(f.ctx)
+				require.NoError(t, err)
+				require.False(t, worked, "a repeated attempt waits for its pause")
+				f.exec("UPDATE sys_operations SET retry_at=NULL WHERE id=$1", uid)
+			}
+			require.Equal(t, tt.status, state.Status)
+			require.Equal(t, tt.code, state.ErrorCode)
+			if tt.status == operation.Completed {
+				require.Equal(t, tt.times+1, attempts)
+				require.EqualValues(t, 1, f.scalar("SELECT count(*) FROM operation_effect"))
+				return
+			}
+			require.Equal(t, tt.times, attempts)
+			require.Zero(t, f.scalar("SELECT count(*) FROM operation_effect"))
+		})
+	}
+}

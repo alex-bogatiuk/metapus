@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
@@ -288,14 +286,4 @@ func (s *importStage) deleteMissing(ctx context.Context, batchSize int, progress
 func (s *importStage) deleteStatement() string {
 	return "DELETE FROM " + quote(s.plan.Schema.Table) + " target USING " + _importDeletes + " victim WHERE victim._n > $1 AND victim._n <= $2 AND " +
 		matchKey(s.key, "target", "victim")
-}
-
-// ClassifyImportApplyError preserves the SQL error and classifies an
-// interrupted application, including an error from its final commit.
-func ClassifyImportApplyError(err error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && slices.Contains([]string{"40P01", "40001", "55P03"}, pgErr.Code) {
-		return fmt.Errorf("%w: %w", registerimport.ErrInterrupted, err)
-	}
-	return err
 }

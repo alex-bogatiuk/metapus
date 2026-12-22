@@ -299,9 +299,8 @@ func TestRegisterImportComponentRejectsDisabledOption(t *testing.T) {
 	executor := registerimport.Worker{
 		Service: registerimport.NewService(jobs, register_repo.ImportTransaction, importing.OpenRegisterPreview,
 			postgres.ImportCatalogLookup(registry), factories.InformationRegisters()),
-		Attempts:           jobs,
-		ClassifyApplyError: register_repo.ClassifyImportApplyError,
-		Open:               importing.OpenRegisterFile,
+		Attempts: jobs,
+		Open:     importing.OpenRegisterFile,
 		Stage: func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
 			return register_repo.NewImportStage(ctx, plan, reads)
 		},

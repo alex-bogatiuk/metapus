@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -34,6 +35,23 @@ func IsConcurrencyAbort(err error) bool {
 		return true
 	}
 	return false
+}
+
+// IsTransient reports a failure that repeating the same work can outlive: a
+// deadlock, a serialization failure, a lock_timeout or a lost connection. A
+// statement_timeout is not one, since the statement would be as slow again.
+func IsTransient(err error) bool {
+	switch state := SQLState(err); state {
+	case "40P01", "40001", "55P03", // Concurrent transactions.
+		"57P01", "57P02", "57P03", "53300": // The server is stopping, starting or full.
+		return true
+	case "":
+		var connect *pgconn.ConnectError
+		return errors.As(err, &connect) ||
+			pgconn.SafeToRetry(err) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+	default:
+		return strings.HasPrefix(state, "08")
+	}
 }
 
 // SQLState returns the SQLSTATE of a PostgreSQL error, or "" for other errors.

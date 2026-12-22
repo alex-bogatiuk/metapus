@@ -471,10 +471,9 @@ func TestAccountingCurrencyGuardsPostingReadAndImport(t *testing.T) {
 		},
 	}))
 	worker := registerimport.Worker{
-		Service:            impSvc,
-		Attempts:           jobs,
-		ClassifyApplyError: register_repo.ClassifyImportApplyError,
-		Open:               importing.OpenRegisterFile,
+		Service:  impSvc,
+		Attempts: jobs,
+		Open:     importing.OpenRegisterFile,
 		Stage: func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
 			return register_repo.NewImportStage(ctx, plan, reads)
 		},
