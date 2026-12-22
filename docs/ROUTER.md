@@ -34,6 +34,7 @@
 | [systems/document-sequences.md](systems/document-sequences.md) | Последовательности документов, перепроведение закрытий, закрытие месяца и себестоимость по средней | sequence, period closing, month closing, cost, average cost, последовательность, закрытие месяца, себестоимость |
 | [systems/document-statuses.md](systems/document-statuses.md) | Статусная модель документа: статусы, переходы, права на переход, история статусов | status, state machine, transitions, workflow, статусы, переходы, история статусов |
 | [systems/domain-layer.md](systems/domain-layer.md) | Бизнес-логика, сервисы, хуки | domain, services, hooks, logic, repository |
+| [equipment/architecture.md](equipment/architecture.md) | Проект подсистемы подключаемого оборудования и Metapus Agent, [план реализации](equipment/tasks.md) | оборудование, рабочие места, ККТ, агент, принтер, equipment, device, agent |
 | [systems/exchange-rates.md](systems/exchange-rates.md) | Эксплуатация курсов: CoinGecko, неизменяемые наблюдения, оценка Portal и диагностика | exchange rate, rate source, currency, coingecko, rate feed, currency mapping, multiplier |
 | [systems/exchange-rates-design.md](systems/exchange-rates-design.md) | Загрузчик CoinGecko, история котировок, freshness и оценка Portal | exchange rates, architecture, UX, history, asOf, freshness, manual rates, rate policy, currency pair |
 | [systems/extension-api.md](systems/extension-api.md) | Плагины, кастомные расширения, модули | extensions, plugins, api, modules, custom |
