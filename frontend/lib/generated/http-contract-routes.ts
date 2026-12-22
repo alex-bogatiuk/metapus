@@ -158,6 +158,7 @@ export const httpRoutes = [
   { scope: "api", method: "GET", path: "/meta/processings", request: null, requestFields: null, response: Wire.ProcessingTreeResponseSchema },
   { scope: "api", method: "GET", path: "/processings", request: null, requestFields: null, response: Wire.ProcessingListResponseSchema },
   { scope: "api", method: "GET", path: "/processings/:key", request: null, requestFields: null, response: Wire.ProcessingMetadataResponseSchema },
+  { scope: "api", method: "GET", path: "/processings/:key/jobs", request: null, requestFields: null, response: Wire.ProcessingJobsResponseSchema },
   { scope: "api", method: "POST", path: "/processings/:key/commands/:command/preview", request: Wire.ProcessingParametersRequestSchema, requestFields: null, response: Wire.ProcessingResultResponseSchema },
   { scope: "api", method: "POST", path: "/processings/:key/commands/:command/run", request: Wire.ProcessingParametersRequestSchema, requestFields: null, response: Wire.ProcessingRunResponseSchema },
   { scope: "api", method: "GET", path: "/processings/:key/commands/:command/jobs/:id", request: null, requestFields: null, response: Wire.ProcessingJobResponseSchema },

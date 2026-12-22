@@ -8,6 +8,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/application/command"
 	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 )
@@ -56,22 +57,29 @@ type State[R any] struct {
 	Result       R
 	ErrorCode    string
 	ErrorMessage string
+	// CancelledBy is the user who requested the cancellation, if any.
+	CancelledBy *id.ID
 }
 
 func (j Job[P, R]) State() State[R] {
 	return State[R]{ID: j.ID, Author: j.Author, Key: j.Key, Status: j.Status, Progress: j.Progress,
-		Checkpoint: j.Checkpoint, Result: j.Result, ErrorCode: j.ErrorCode, ErrorMessage: j.ErrorMessage}
+		Checkpoint: j.Checkpoint, Result: j.Result, ErrorCode: j.ErrorCode, ErrorMessage: j.ErrorMessage, CancelledBy: j.CancelledBy}
 }
 
 // Run is valid only during Execute. In batched mode CommitBatch writes a
-// resume position atomically with work. External calls must deduplicate by ID.
+// resume position atomically with work, together with the counters and errors
+// that work reported; they are dropped if the batch rolls back. External calls
+// must deduplicate by ID.
 type Run[P any] struct {
-	ID          id.ID
-	Key         string
-	Options     P
-	Checkpoint  int64
-	File        io.Reader
-	Advance     func(func(*Progress))
+	ID         id.ID
+	Key        string
+	Options    P
+	Checkpoint int64
+	File       io.Reader
+	Advance    func(func(*Progress))
+	// Report records errors of single objects without failing the operation and
+	// adds them to Progress.ErrorCount. Supply only public diagnostics.
+	Report      func(...RowError)
 	CommitBatch func(context.Context, int64, func(context.Context) error) error
 }
 
@@ -82,7 +90,7 @@ type Repository[P, R any] interface {
 	Create(context.Context, Job[P, R]) error
 	Start(context.Context, Job[P, R]) error
 	Get(context.Context, id.ID, bool) (Job[P, R], error)
-	Cancel(context.Context, Job[P, R]) error
+	Cancel(ctx context.Context, job Job[P, R], by id.ID) error
 	Errors(context.Context, id.ID, int, int) ([]RowError, error)
 }
 
@@ -139,8 +147,10 @@ func (q *Queue[P, R]) Enqueue(ctx context.Context, key string, request Request[P
 	})
 }
 
-func (q *Queue[P, R]) owned(ctx context.Context, uid id.ID, action Action) (Job[P, R], error) {
-	author, err := tempfile.Owner(ctx)
+// accessible loads a job for its author or an administrator, who must be able to
+// release a queue that someone else's job holds.
+func (q *Queue[P, R]) accessible(ctx context.Context, uid id.ID, action Action) (Job[P, R], error) {
+	user, err := tempfile.Owner(ctx)
 	if err != nil {
 		return Job[P, R]{}, err
 	}
@@ -148,14 +158,14 @@ func (q *Queue[P, R]) owned(ctx context.Context, uid id.ID, action Action) (Job[
 	if err != nil {
 		return Job[P, R]{}, err
 	}
-	if author != job.Author {
+	if user != job.Author && !appctx.GetUser(ctx).IsAdmin {
 		return Job[P, R]{}, apperror.NewNotFound("operation", uid)
 	}
 	return job, q.definition.Authorize(ctx, action, job.Key)
 }
 
 func (q *Queue[P, R]) Get(ctx context.Context, uid id.ID) (State[R], error) {
-	job, err := q.owned(ctx, uid, Inspect)
+	job, err := q.accessible(ctx, uid, Inspect)
 	if err != nil {
 		return State[R]{}, err
 	}
@@ -167,7 +177,7 @@ func (q *Queue[P, R]) Errors(ctx context.Context, uid id.ID, after, limit int) (
 	if after < 0 || limit < 1 || limit > 1000 {
 		return nil, apperror.NewValidation("Неверные границы страницы ошибок")
 	}
-	if _, err := q.owned(ctx, uid, Inspect); err != nil {
+	if _, err := q.accessible(ctx, uid, Inspect); err != nil {
 		return nil, err
 	}
 	return q.repo.Errors(ctx, uid, after, limit)
@@ -175,14 +185,18 @@ func (q *Queue[P, R]) Errors(ctx context.Context, uid id.ID, after, limit int) (
 
 func (q *Queue[P, R]) Cancel(ctx context.Context, uid id.ID) error {
 	return tenant.ContextTxManager{}.RunInTransaction(ctx, func(tx context.Context) error {
-		job, err := q.owned(tx, uid, Cancel)
+		user, err := tempfile.Owner(tx)
+		if err != nil {
+			return err
+		}
+		job, err := q.accessible(tx, uid, Cancel)
 		if err != nil {
 			return err
 		}
 		if job.Status != Queued && job.Status != Running {
 			return apperror.NewConflict("Операцию уже нельзя отменить")
 		}
-		return q.repo.Cancel(tx, job)
+		return q.repo.Cancel(tx, job, user)
 	})
 }
 
@@ -205,7 +219,7 @@ func (q *Queue[P, R]) execute(ctx context.Context, job Job[P, R], p *Attempt[P, 
 	if err := q.definition.Authorize(principal, Start, job.Key); err != nil {
 		return Outcome[R]{}, err
 	}
-	run := Run[P]{ID: job.ID, Key: job.Key, Options: job.Options, Checkpoint: job.Checkpoint, Advance: p.Advance}
+	run := Run[P]{ID: job.ID, Key: job.Key, Options: job.Options, Checkpoint: job.Checkpoint, Advance: p.Advance, Report: p.Report}
 	if q.definition.Mode == Batched {
 		run.CommitBatch = p.CommitBatch
 	}

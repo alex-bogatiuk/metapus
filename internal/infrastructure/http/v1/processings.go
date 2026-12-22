@@ -3,7 +3,9 @@ package v1
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -11,7 +13,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/application/command"
 	"github.com/alex-bogatiuk/metapus/internal/application/operation"
 	"github.com/alex-bogatiuk/metapus/internal/application/processing"
+	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
@@ -21,10 +25,11 @@ import (
 
 // ProcessingQueues builds matching HTTP/worker queues from the same declarations.
 func ProcessingQueues(r *FactoryRegistry, bind func(context.Context) (context.Context, error)) map[string]*processing.Queue {
+	outcomes := processing.Outcomes{Events: postgres.NewEventLogRepo(), Notices: postgres.NewNotificationRepo()}
 	queues := make(map[string]*processing.Queue)
 	for _, a := range r.processings.Actions() {
 		if a.Background() {
-			queues[a.Code()] = operation_repo.NewQueue(a.Operation(bind))
+			queues[a.Code()] = operation_repo.NewQueue(a.Operation(bind, outcomes))
 		}
 	}
 	return queues
@@ -50,6 +55,7 @@ func RegisterProcessingRoutes(group *gin.RouterGroup, r *FactoryRegistry, checke
 		}
 		c.JSON(http.StatusOK, meta)
 	})
+	root.GET("/:key/jobs", h.runs)
 	actions := root.Group("/:key/commands/:command")
 	actions.POST("/preview", h.handle(true))
 	actions.POST("/run", func(c *gin.Context) {
@@ -119,6 +125,63 @@ func (h processingHTTP) handle(preview bool) gin.HandlerFunc {
 		}
 		c.JSON(status, out)
 	}
+}
+
+// runs lists the user's own background runs, or everyone's to an administrator.
+func (h processingHTTP) runs(c *gin.Context) {
+	ctx := c.Request.Context()
+	actions, err := h.registry.BackgroundActions(ctx, c.Param("key"))
+	if err != nil {
+		processingError(c, err)
+		return
+	}
+	offset, limit, err := operationPage(c, "offset", 1_000_000)
+	if err != nil {
+		processingError(c, err)
+		return
+	}
+	jobs, err := processingRuns(ctx, actions, offset, limit)
+	if err != nil {
+		processingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, jobs)
+}
+
+func processingRuns(ctx context.Context, actions []*processing.Action, offset, limit int) ([]processing.JobSummary, error) {
+	user, err := tempfile.Owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	everyone := appctx.GetUser(ctx).IsAdmin
+	author := &user
+	if everyone {
+		author = nil
+	}
+	commands := make(map[string]string, len(actions))
+	for _, a := range actions {
+		commands[a.Code()] = a.Info.Key
+	}
+	rows, err := operation_repo.Recent(ctx, slices.Sorted(maps.Keys(commands)), author, offset, limit)
+	if err != nil {
+		return nil, err
+	}
+	var names map[id.ID]postgres.UserCard
+	if everyone {
+		authors := make([]id.ID, len(rows))
+		for i, row := range rows {
+			authors[i] = row.Author
+		}
+		if names, err = postgres.UserCards(ctx, authors); err != nil {
+			return nil, err
+		}
+	}
+	jobs := make([]processing.JobSummary, len(rows))
+	for i, row := range rows {
+		jobs[i] = processing.JobSummary{ID: row.ID, Command: commands[row.Kind], AuthorID: row.Author, AuthorName: names[row.Author].DisplayName,
+			Status: row.Status, Progress: row.Progress, Message: row.Message, CreatedAt: row.CreatedAt, FinishedAt: row.FinishedAt}
+	}
+	return jobs, nil
 }
 
 func (h processingHTTP) job(action string) gin.HandlerFunc {

@@ -21,6 +21,8 @@ export const processingsApi = {
         apiFetch<Wire.ProcessingResultResponse>(`${command(key, name)}/preview`, { method: "POST", body: JSON.stringify(params) }),
     run: (key: string, name: string, params: JsonObject) =>
         apiFetch<Wire.ProcessingRunResponse>(`${command(key, name)}/run`, { method: "POST", body: JSON.stringify(params) }),
+    jobs: (key: string, offset: number, limit: number) =>
+        apiFetch<Wire.ProcessingJobsResponse>(`${item(key)}/jobs?offset=${offset}&limit=${limit}`),
     status: (key: string, name: string, id: string) => apiFetch<Wire.ProcessingJobResponse>(job(key, name, id)),
     errors: (key: string, name: string, id: string, after: number) =>
         apiFetch<Wire.ProcessingErrorsResponse>(`${job(key, name, id)}/errors?after=${after}&limit=100`),

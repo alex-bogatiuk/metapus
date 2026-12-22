@@ -5,13 +5,8 @@ import Link from "next/link"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { processingsApi, type ProcessingMetadata } from "@/lib/api/processings"
+import { isActiveJob, jobStatusLabel } from "@/lib/processing-jobs"
 import type { ProcessingCommandInfo } from "@/types/generated/http-contracts"
-
-const statuses: Record<string, string> = {
-    queued: "В очереди", running: "В работе", cancel_requested: "Отменяется",
-    completed: "Завершено", cancelled: "Отменено", failed: "Ошибка", expired: "Срок хранения истёк",
-}
-const active = (status: string) => ["queued", "running", "cancel_requested"].includes(status)
 
 type JobProps = { meta: ProcessingMetadata; command: ProcessingCommandInfo; id: string }
 
@@ -25,7 +20,7 @@ function JobErrors({ meta, command, id, count }: JobProps & { count: number }) {
     const last = data.at(-1)
     return (
         <div className="space-y-2">
-            {data.map(row => <p key={row.seq}>Строка {row.line} {row.column} — {row.message}</p>)}
+            {data.map(row => <p key={row.seq}>{[row.line > 0 && `Строка ${row.line}`, row.column].filter(Boolean).join(" ") || `Ошибка ${row.seq}`} — {row.message}</p>)}
             {after > 0 && <Button variant="outline" onClick={() => setCursors(cursors.slice(0, -1))}>Назад</Button>}
             {last && data.length === 100 && last.seq < Math.min(count, 1000) &&
                 <Button variant="outline" onClick={() => setCursors([...cursors, last.seq])}>Далее</Button>}
@@ -39,7 +34,7 @@ export function JobPanel(props: JobProps) {
     const [errorText, setErrorText] = useState("")
     const { data, error, mutate } = useSWR(["processing-job", meta.key, command.key, id],
         () => processingsApi.status(meta.key, command.key, id),
-        { refreshInterval: state => state && active(state.status) ? 1500 : 0 })
+        { refreshInterval: state => state && isActiveJob(state.status) ? 1500 : 0 })
     async function cancel() {
         setCancelling(true)
         setErrorText("")
@@ -57,7 +52,7 @@ export function JobPanel(props: JobProps) {
     const { status, progress, result } = data
     return (
         <section className="space-y-4 rounded-lg border p-4">
-            <h2 className="font-medium" role="status">{command.label} — {statuses[status] ?? status}</h2>
+            <h2 className="font-medium" role="status">{command.label} — {jobStatusLabel(status)}</h2>
             {progress.phase && progress.phase !== status && <p>{progress.phase}</p>}
             {progress.bytesRead > 0 && <p className="text-sm">Прочитано байт {progress.bytesRead}</p>}
             <p className="text-sm">Строк обработано {progress.rows} · Применено {progress.applied} · Ошибок {progress.errorCount}</p>
@@ -67,7 +62,7 @@ export function JobPanel(props: JobProps) {
             {result.message && <p>{result.message}</p>}
             {result.data !== undefined && <pre className="overflow-auto text-xs">{JSON.stringify(result.data, null, 2)}</pre>}
             {errorText && <p role="alert">{errorText}</p>}
-            {active(status)
+            {isActiveJob(status)
                 ? <Button variant="outline" disabled={cancelling || status === "cancel_requested"} onClick={cancel}>Отменить задание</Button>
                 : <Button asChild variant="outline"><Link href={meta.url} replace>Вернуться к параметрам</Link></Button>}
         </section>

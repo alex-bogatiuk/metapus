@@ -25,6 +25,10 @@ async function setup(page: Page) {
         if (path === "/auth/me/permissions") return json(route, { items: [item.permission] })
         if (path === "/processings") return json(route, [item])
         if (path === item.url) return json(route, meta)
+        if (path === `${item.url}/jobs`) return json(route, cancelled ? [
+            { id, command: "apply", authorId: id, authorName: "", status: "cancelled", message: "",
+                progress: { phase: "", rows: 4, applied: 3, bytesRead: 0, errorCount: 1 }, createdAt: "2026-12-22T10:00:00Z", finishedAt: "2026-12-22T10:01:00Z" },
+        ] : [])
         if (path.endsWith("/check/preview")) return json(route, { message: "Совпадений нет" })
         if (path.endsWith("/check/run")) return json(route, { result: { message: "Проверка завершена" } })
         if (path.endsWith("/apply/run")) return json(route, { jobId: id }, 202)
@@ -70,6 +74,12 @@ test("Статус после перезагрузки, ошибки и отме
     await page.reload()
     await expect(page.getByText(/Нет артикула/)).toBeVisible()
     await page.getByRole("button", { name: "Отменить задание" }).click()
+    await expect(page.getByText(/Применить — Отменено/)).toBeVisible()
+    // The run stays in the list after its page is left.
+    await page.getByRole("link", { name: "Вернуться к параметрам" }).click()
+    const runs = page.getByRole("region", { name: "Мои запуски" })
+    await expect(runs.getByRole("cell", { name: "Отменено" })).toBeVisible()
+    await runs.getByRole("link").click()
     await expect(page.getByText(/Применить — Отменено/)).toBeVisible()
 })
 

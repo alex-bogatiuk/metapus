@@ -38,7 +38,7 @@ func transaction(ctx context.Context, run func(context.Context) error) error {
 const _jobColumns = `id, queue_key, author_id, file_info, checkpoint,
     status, options, phase, bytes_read, rows, applied, error_count,
     result, run, failures, claim_token,
-    created_at, last_activity_at, queued_at, started_at, finished_at, error_code, error_message`
+    created_at, last_activity_at, queued_at, started_at, finished_at, error_code, error_message, cancelled_by`
 
 func scanJob[P, R any](row pgx.Row) (operation.Job[P, R], error) {
 	var job operation.Job[P, R]
@@ -47,7 +47,7 @@ func scanJob[P, R any](row pgx.Row) (operation.Job[P, R], error) {
 	err := row.Scan(&job.ID, &job.Key, &job.Author, &info, &job.Checkpoint,
 		&job.Status, &data, &job.Progress.Phase, &job.Progress.Bytes, &job.Progress.Rows, &job.Progress.Applied, &job.Progress.ErrorCount,
 		&result, &job.Run, &job.Failures, &token,
-		&job.CreatedAt, &job.LastActivityAt, &job.QueuedAt, &job.StartedAt, &job.FinishedAt, &job.ErrorCode, &job.ErrorMessage)
+		&job.CreatedAt, &job.LastActivityAt, &job.QueuedAt, &job.StartedAt, &job.FinishedAt, &job.ErrorCode, &job.ErrorMessage, &job.CancelledBy)
 	if err != nil {
 		return job, err
 	}
@@ -156,9 +156,10 @@ func (r *Jobs[P, R]) Start(ctx context.Context, job operation.Job[P, R]) error {
 	return err
 }
 
-func (r *Jobs[P, R]) Cancel(ctx context.Context, job operation.Job[P, R]) error {
+func (r *Jobs[P, R]) Cancel(ctx context.Context, job operation.Job[P, R], by id.ID) error {
+	job.CancelledBy = &by
 	if job.Status == operation.Running {
-		_, err := db(ctx).Exec(ctx, "UPDATE sys_operations SET status='cancel_requested' WHERE id=$1", job.ID)
+		_, err := db(ctx).Exec(ctx, "UPDATE sys_operations SET status='cancel_requested', cancelled_by=$2 WHERE id=$1", job.ID, by)
 		return err
 	}
 	return r.expireOrCancel(ctx, job, operation.Cancelled)
@@ -166,7 +167,7 @@ func (r *Jobs[P, R]) Cancel(ctx context.Context, job operation.Job[P, R]) error 
 
 func (r *Jobs[P, R]) expireOrCancel(ctx context.Context, job operation.Job[P, R], status operation.Status) error {
 	_, err := db(ctx).Exec(ctx, `UPDATE sys_operations SET status=$2, finished_at=clock_timestamp(),
-		claim_token=NULL, lease_until=NULL, retry_at=NULL WHERE id=$1`, job.ID, status)
+		claim_token=NULL, lease_until=NULL, retry_at=NULL, cancelled_by=$3 WHERE id=$1`, job.ID, status, job.CancelledBy)
 	if err != nil {
 		return err
 	}
@@ -174,19 +175,8 @@ func (r *Jobs[P, R]) expireOrCancel(ctx context.Context, job operation.Job[P, R]
 }
 
 func (r *Jobs[P, R]) terminal(ctx context.Context, job operation.Job[P, R], status operation.Status, failures []operation.RowError) error {
-	if len(failures) > 0 {
-		tx := postgres.MustGetTxManager(ctx).GetTx(ctx)
-		if tx == nil {
-			return fmt.Errorf("saving operation errors requires a transaction")
-		}
-		_, err := tx.CopyFrom(ctx, pgx.Identifier{"sys_operation_errors"}, []string{"operation_id", "seq", "line", "column", "code", "message"},
-			pgx.CopyFromSlice(len(failures), func(i int) ([]any, error) {
-				row := failures[i]
-				return []any{job.ID, i + 1, row.Line, row.Column, row.Code, row.Message}, nil
-			}))
-		if err != nil {
-			return err
-		}
+	if err := saveErrors(ctx, job.ID, failures); err != nil {
+		return err
 	}
 	if !id.IsNil(job.FileID) {
 		if _, err := db(ctx).Exec(ctx, "DELETE FROM sys_temporary_files WHERE operation_id=$1", job.ID); err != nil {
@@ -198,6 +188,28 @@ func (r *Jobs[P, R]) terminal(ctx context.Context, job operation.Job[P, R], stat
 		return r.Terminal(ctx, job, status)
 	}
 	return nil
+}
+
+// saveErrors appends to the journal, which keeps the first MaxErrors entries.
+func saveErrors(ctx context.Context, uid id.ID, rows []operation.RowError) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	tx := postgres.MustGetTxManager(ctx).GetTx(ctx)
+	if tx == nil {
+		return fmt.Errorf("saving operation errors requires a transaction")
+	}
+	var last int
+	if err := tx.QueryRow(ctx, "SELECT coalesce(max(seq), 0) FROM sys_operation_errors WHERE operation_id=$1", uid).Scan(&last); err != nil {
+		return err
+	}
+	rows = rows[:min(len(rows), max(0, operation.MaxErrors-last))]
+	_, err := tx.CopyFrom(ctx, pgx.Identifier{"sys_operation_errors"}, []string{"operation_id", "seq", "line", "column", "code", "message"},
+		pgx.CopyFromSlice(len(rows), func(i int) ([]any, error) {
+			row := rows[i]
+			return []any{uid, last + i + 1, row.Line, row.Column, row.Code, row.Message}, nil
+		}))
+	return err
 }
 
 func (r *Jobs[P, R]) Commands() *command.Executor {

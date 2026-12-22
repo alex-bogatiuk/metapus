@@ -1824,6 +1824,20 @@ export const ProcessingJobResponseSchema: z.ZodType<Wire.ProcessingJobResponse> 
   "errorMessage": z.string(),
 }))
 
+export const ProcessingJobSummarySchema: z.ZodType<Wire.ProcessingJobSummary> = z.lazy(() => z.object({
+  "id": z.string(),
+  "command": z.string(),
+  "authorId": z.string(),
+  "authorName": z.string(),
+  "status": z.string(),
+  "progress": OperationProgressSchema,
+  "message": z.string(),
+  "createdAt": z.string(),
+  "finishedAt": z.string().optional(),
+}))
+
+export const ProcessingJobsResponseSchema: z.ZodType<Wire.ProcessingJobsResponse> = z.lazy(() => z.array(ProcessingJobSummarySchema))
+
 export const ProcessingListResponseSchema: z.ZodType<Wire.ProcessingListResponse> = z.lazy(() => z.array(ProcessingSummarySchema))
 
 export const ProcessingMetadataResponseSchema: z.ZodType<Wire.ProcessingMetadataResponse> = z.lazy(() => z.object({

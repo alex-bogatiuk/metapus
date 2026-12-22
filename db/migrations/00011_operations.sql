@@ -22,6 +22,11 @@ CREATE TABLE sys_operations (
     result JSONB NOT NULL DEFAULT 'null',
     checkpoint BIGINT NOT NULL DEFAULT 0 CHECK (checkpoint >= 0),
     error_count BIGINT NOT NULL DEFAULT 0,
+    -- The counters as of the last committed batch: a resumed attempt continues
+    -- from them, while rows, applied and error_count follow the running attempt.
+    saved_rows BIGINT NOT NULL DEFAULT 0,
+    saved_applied BIGINT NOT NULL DEFAULT 0,
+    saved_error_count BIGINT NOT NULL DEFAULT 0,
     run INTEGER NOT NULL DEFAULT 0,
     failures INTEGER NOT NULL DEFAULT 0,
     claim_token UUID,
@@ -35,11 +40,13 @@ CREATE TABLE sys_operations (
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     error_code TEXT NOT NULL DEFAULT '',
     error_message TEXT NOT NULL DEFAULT '',
+    cancelled_by UUID,
     CHECK ((queued_at IS NULL) = (queue_position IS NULL))
 );
 CREATE INDEX idx_operations_queue ON sys_operations (kind, queue_key, queue_position)
     WHERE status IN ('queued', 'running', 'cancel_requested');
 CREATE INDEX idx_operations_journal ON sys_operations (kind, queue_key, created_at DESC, id DESC);
+CREATE INDEX idx_operations_recent ON sys_operations (kind, created_at DESC, id DESC);
 CREATE INDEX idx_operations_uploads ON sys_operations (last_activity_at) WHERE status = 'uploading';
 CREATE INDEX idx_operations_finished ON sys_operations (finished_at) WHERE finished_at IS NOT NULL;
 

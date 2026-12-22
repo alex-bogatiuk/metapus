@@ -78,6 +78,21 @@ func (r *Registry) Metadata(ctx context.Context, key string) (Metadata, error) {
 	return m, nil
 }
 
+// BackgroundActions lists the commands of a processing that run as jobs and that
+// the user may start.
+func (r *Registry) BackgroundActions(ctx context.Context, key string) ([]*Action, error) {
+	if _, err := r.Metadata(ctx, key); err != nil {
+		return nil, err
+	}
+	var actions []*Action
+	for _, a := range r.entries[key].commands {
+		if a.Background() && a.Authorize(ctx) == nil {
+			actions = append(actions, a)
+		}
+	}
+	return actions, nil
+}
+
 func (r *Registry) Tree(ctx context.Context) []Metadata {
 	result := make([]Metadata, 0, len(r.keys))
 	for _, key := range r.keys {

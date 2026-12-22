@@ -235,7 +235,7 @@ func (s *Service) Cancel(ctx context.Context, uid id.ID) error {
 		}
 		switch job.Status {
 		case Uploading, Queued, Running:
-			return s.jobs.Cancel(ctx, job)
+			return s.jobs.Cancel(ctx, job, job.Author)
 		default:
 			return apperror.NewConflict("Загрузку уже нельзя отменить")
 		}

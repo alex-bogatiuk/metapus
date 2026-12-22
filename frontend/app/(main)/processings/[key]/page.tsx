@@ -13,6 +13,8 @@ import { processingForm, type ProcessingFormProps } from "@/lib/processing-forms
 import { withFieldDefaults } from "@/lib/field-defaults"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 import type { ProcessingResultResponse } from "@/types/generated/http-contracts"
+import { jobUrl } from "@/lib/processing-jobs"
+import { JobList } from "./job-list"
 import { JobPanel } from "./job-panel"
 
 const hidden = new Set<string>()
@@ -97,7 +99,7 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
                 setOutput({ preview, result: await processingsApi.preview(meta.key, name, params) })
             } else {
                 const { result, jobId } = await processingsApi.run(meta.key, name, params)
-                if (jobId) router.replace(`${meta.url}?${new URLSearchParams({ command: name, job: jobId })}`)
+                if (jobId) router.replace(jobUrl(meta.url, name, jobId))
                 else if (result) setOutput({ preview, result })
             }
         } catch (e) {
@@ -128,6 +130,7 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
                         {Form === StandardForm && output.result.data !== undefined &&
                             <pre className="overflow-auto text-xs">{JSON.stringify(output.result.data, null, 2)}</pre>}
                     </section>}
+                    {meta.commands.some(c => c.mode !== "sync") && <JobList meta={meta} />}
                 </>}
         </main>
     )

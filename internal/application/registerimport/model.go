@@ -123,7 +123,7 @@ type Jobs interface {
 	Errors(ctx context.Context, uid id.ID, after, limit int) ([]RowError, error)
 	tempfile.Store
 	Start(context.Context, Job) error
-	Cancel(context.Context, Job) error
+	Cancel(ctx context.Context, job Job, by id.ID) error
 }
 
 type Attempts = operation.Attempts[Options, Result]

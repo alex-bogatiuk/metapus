@@ -53,6 +53,7 @@ type Job[P, R any] struct {
 	Run            int
 	Failures       int
 	Token          id.ID
+	CancelledBy    *id.ID
 	CreatedAt      time.Time
 	LastActivityAt time.Time
 	QueuedAt       *time.Time
@@ -62,14 +63,17 @@ type Job[P, R any] struct {
 	ErrorMessage   string
 }
 
+// MaxErrors bounds the journal of one operation. Progress.ErrorCount counts every error.
 const MaxErrors = 1000
 
 // RowErrors returned from Execute rolls back the current transaction.
-// Supply only public diagnostics. The journal stores the first MaxErrors entries.
+// Supply only public diagnostics. To record an error and carry on, use Run.Report.
 type RowErrors struct{ Rows []RowError }
 
 func (*RowErrors) Error() string { return "operation row errors" }
 
+// RowError is one diagnostic. Seq is assigned by the journal; Line is zero for
+// an object that did not come from a file.
 type RowError struct {
 	Seq     int    `json:"seq"`
 	Line    int    `json:"line"`
@@ -85,9 +89,16 @@ type Attempts[P, R any] interface {
 	Renew(context.Context, Job[P, R]) (Status, error)
 	Publish(context.Context, Job[P, R], Progress) (bool, error)
 	Finish(context.Context, Job[P, R], Outcome[R]) (bool, error)
-	SaveCheckpoint(context.Context, Job[P, R], int64, int64) error
+	SaveCheckpoint(context.Context, Job[P, R], Batch) error
 	Cleanup(context.Context) error
 	Ready(context.Context) error
+}
+
+// Batch is what a committed batch leaves behind besides its business writes.
+type Batch struct {
+	From, To int64
+	Progress Progress
+	Errors   []RowError
 }
 
 type Outcome[R any] struct {

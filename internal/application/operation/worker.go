@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"golang.org/x/sync/errgroup"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 
@@ -109,7 +111,8 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 	monitorCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	progress := &Attempt[P, R]{
-		progress: Progress{Phase: w.InitialPhase}, ctx: ctx, attempt: job, store: w.Attempts,
+		progress: Progress{Phase: w.InitialPhase, Rows: job.Progress.Rows, Applied: job.Progress.Applied, ErrorCount: job.Progress.ErrorCount},
+		ctx:      ctx, attempt: job, store: w.Attempts,
 		lease: lease,
 	}
 	ticks := w.MonitorTicks
@@ -149,7 +152,7 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 		var issues *RowErrors
 		if errors.As(err, &issues) {
 			out = Outcome[R]{Status: Failed, Code: "ROW_ERRORS", Message: "Ошибки при обработке строк", Errors: issues.Rows[:min(len(issues.Rows), MaxErrors)]}
-			progress.Advance(func(p *Progress) { p.ErrorCount = int64(len(issues.Rows)) })
+			progress.Advance(func(p *Progress) { p.ErrorCount += int64(len(issues.Rows)) })
 		} else {
 			out = w.failed(err)
 		}
@@ -164,6 +167,7 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 		return fmt.Errorf("operation attempt returned no outcome")
 	}
 	out.Progress = progress.Snapshot()
+	out.Errors = append(progress.reported(), out.Errors...)
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer finishCancel()
 	return w.Transaction(finishCtx, func(ctx context.Context) error {
@@ -180,8 +184,11 @@ func (w *Worker[P, R]) failed(err error) Outcome[R] {
 }
 
 type Attempt[P, R any] struct {
-	mu          sync.Mutex
-	progress    Progress
+	mu       sync.Mutex
+	progress Progress
+	errors   []RowError
+	// batch stages what the running CommitBatch reports until it commits.
+	batch       *Batch
 	bytes       atomic.Int64
 	ctx         context.Context
 	attempt     Job[P, R]
@@ -204,7 +211,30 @@ func (p *Attempt[P, R]) Snapshot() Progress {
 func (p *Attempt[P, R]) Advance(update func(*Progress)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.batch != nil {
+		update(&p.batch.Progress)
+		return
+	}
 	update(&p.progress)
+}
+
+// Report keeps errors for the journal, which is written with the current batch
+// or with the outcome of the operation.
+func (p *Attempt[P, R]) Report(rows ...RowError) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	progress, errors := &p.progress, &p.errors
+	if p.batch != nil {
+		progress, errors = &p.batch.Progress, &p.batch.Errors
+	}
+	progress.ErrorCount += int64(len(rows))
+	*errors = append(*errors, rows[:min(len(rows), max(0, MaxErrors-len(*errors)))]...)
+}
+
+func (p *Attempt[P, R]) reported() []RowError {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.errors)
 }
 
 func (p *Attempt[P, R]) publish(ctx context.Context) error {
@@ -294,7 +324,7 @@ func (p *Attempt[P, R]) AddBytes(n int64) { p.bytes.Add(n) }
 // A stale or cancelled attempt cannot commit its effects.
 func (p *Attempt[P, R]) Complete(ctx context.Context, result R) error {
 	p.stop()
-	ok, err := p.store.Finish(ctx, p.attempt, Outcome[R]{Status: Completed, Progress: p.Snapshot(), Result: result})
+	ok, err := p.store.Finish(ctx, p.attempt, Outcome[R]{Status: Completed, Progress: p.Snapshot(), Result: result, Errors: p.reported()})
 	if err != nil {
 		return err
 	}
@@ -305,19 +335,29 @@ func (p *Attempt[P, R]) Complete(ctx context.Context, result R) error {
 	return nil
 }
 
-// CommitBatch commits work and a monotonically increasing resume position together.
+// CommitBatch commits work, a monotonically increasing resume position and what
+// work reported together.
 func (p *Attempt[P, R]) CommitBatch(ctx context.Context, next int64, work func(context.Context) error) error {
 	if next <= p.checkpoint {
 		return fmt.Errorf("operation checkpoint must advance")
 	}
+	p.mu.Lock()
+	p.batch = &Batch{From: p.checkpoint, To: next, Progress: p.progress, Errors: slices.Clone(p.errors)}
+	p.mu.Unlock()
 	err := p.transaction(ctx, func(tx context.Context) error {
 		if err := work(tx); err != nil {
 			return err
 		}
-		return p.store.SaveCheckpoint(tx, p.attempt, p.checkpoint, next)
+		p.mu.Lock()
+		batch := *p.batch
+		p.mu.Unlock()
+		return p.store.SaveCheckpoint(tx, p.attempt, batch)
 	})
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if err == nil {
-		p.checkpoint = next
+		p.checkpoint, p.progress, p.errors = next, p.batch.Progress, nil
 	}
+	p.batch = nil
 	return err
 }

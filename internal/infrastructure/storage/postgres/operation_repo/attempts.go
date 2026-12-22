@@ -52,7 +52,8 @@ func (r *Jobs[P, R]) claimNext(ctx context.Context) (job operation.Job[P, R], cl
 		job, err = scanJob[P, R](db(ctx).QueryRow(ctx, `UPDATE sys_operations SET
 			failures=failures+(status='running')::int, run=run+1,
 			status='running', claim_token=$2, lease_until=clock_timestamp()+make_interval(secs => $3),
-			started_at=clock_timestamp(), retry_at=NULL, phase=$4, bytes_read=0, rows=0, applied=0, error_count=0
+			started_at=clock_timestamp(), retry_at=NULL, phase=$4, bytes_read=0,
+			rows=saved_rows, applied=saved_applied, error_count=saved_error_count
 			WHERE id=$1 RETURNING `+_jobColumns, job.ID, token, operation.LeaseDuration.Seconds(), r.FirstPhase))
 		if err != nil {
 			return err
@@ -119,9 +120,6 @@ func (r *Jobs[P, R]) Finish(ctx context.Context, job operation.Job[P, R], out op
 	if err != nil || finished.Status == operation.Queued {
 		return err == nil, err
 	}
-	if finished.Status != operation.Failed {
-		out.Errors = nil
-	}
 	return true, r.terminal(ctx, finished, finished.Status, out.Errors)
 }
 
@@ -179,15 +177,20 @@ func (r *Jobs[P, R]) Cleanup(ctx context.Context) error {
 
 // SaveCheckpoint runs last in the batch transaction. Losing a lease, a
 // concurrent cancellation or a replay of a committed batch aborts its writes.
-func (r *Jobs[P, R]) SaveCheckpoint(ctx context.Context, job operation.Job[P, R], from, to int64) error {
+func (r *Jobs[P, R]) SaveCheckpoint(ctx context.Context, job operation.Job[P, R], batch operation.Batch) error {
 	if postgres.MustGetTxManager(ctx).GetTx(ctx) == nil {
 		return fmt.Errorf("operation checkpoint requires a transaction")
 	}
-	tag, err := db(ctx).Exec(ctx, `UPDATE sys_operations SET checkpoint=$4
+	tag, err := db(ctx).Exec(ctx, `UPDATE sys_operations SET checkpoint=$4,
+        saved_rows=$6, saved_applied=$7, saved_error_count=$8
         WHERE id=$1 AND claim_token=$2 AND kind=$5 AND status='running' AND lease_until>clock_timestamp()
-        AND checkpoint=$3 AND checkpoint<$4`, job.ID, job.Token, from, to, r.Kind)
+        AND checkpoint=$3 AND checkpoint<$4`, job.ID, job.Token, batch.From, batch.To, r.Kind,
+		batch.Progress.Rows, batch.Progress.Applied, batch.Progress.ErrorCount)
 	if err == nil && tag.RowsAffected() != 1 {
 		return operation.ErrOwnership
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return saveErrors(ctx, job.ID, batch.Errors)
 }

@@ -54,6 +54,7 @@ func TestProcessingDeclarationFailsEarly(t *testing.T) {
 		"missing_handler":      {{Key: "check", Label: "Проверка"}},
 		"mixed":                {{Key: "check", Label: "Проверка", Run: run, Background: job}},
 		"mode":                 {{Key: "check", Label: "Проверка", Background: job, Mode: "unknown"}},
+		"sync_queue":           {{Key: "check", Label: "Проверка", Run: run, QueueKey: func(context.Context, p) string { return "" }}},
 		"permission_collision": {{Key: "run", Label: "Пуск", Run: run, Restricted: true}},
 		"invalid_route":        {{Key: "a/b", Label: "Пуск", Run: run}},
 	} {

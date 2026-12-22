@@ -1820,6 +1820,20 @@ export type ProcessingJobResponse = {
   "errorMessage": string
 }
 
+export type ProcessingJobSummary = {
+  "id": string
+  "command": string
+  "authorId": string
+  "authorName": string
+  "status": string
+  "progress": OperationProgress
+  "message": string
+  "createdAt": string
+  "finishedAt"?: string
+}
+
+export type ProcessingJobsResponse = Array<ProcessingJobSummary>
+
 export type ProcessingListResponse = Array<ProcessingSummary>
 
 export type ProcessingMetadataResponse = {

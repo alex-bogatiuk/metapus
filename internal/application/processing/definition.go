@@ -37,6 +37,11 @@ type Command[P any] struct {
 	// Background and Run are mutually exclusive. Mode defaults to Atomic.
 	Background func(context.Context, operation.Run[P]) (Result, error)
 	Mode       operation.Mode
+	// QueueKey splits the background runs of the command into queues: runs with
+	// the same key execute one after another, different keys in parallel. Derive
+	// it from the parameters or the user, so that a repeated request gets the
+	// same key. Without it, or for a blank key, the command has a single queue.
+	QueueKey func(context.Context, P) string
 }
 
 type Result struct {
@@ -126,7 +131,7 @@ func (d Definition[P]) compile(check validator) *entry {
 	for _, cmd := range d.Commands {
 		if !identifier.MatchString(cmd.Key) || seen[cmd.Key] || strings.TrimSpace(cmd.Label) == "" ||
 			utf8.RuneCountInString(d.Label+cmd.Label) > 190 || (cmd.Run == nil) == (cmd.Background == nil) ||
-			(cmd.Run != nil && cmd.Mode != "") || (cmd.Restricted && cmd.Key == "run") {
+			(cmd.Run != nil && (cmd.Mode != "" || cmd.QueueKey != nil)) || (cmd.Restricted && cmd.Key == "run") {
 			panic("invalid processing command: " + d.Key + "." + cmd.Key)
 		}
 		seen[cmd.Key] = true
@@ -146,7 +151,12 @@ func (d Definition[P]) compile(check validator) *entry {
 			if err != nil {
 				return prepared{}, err
 			}
-			req := prepared{input: input}
+			req := prepared{input: input, queue: d.Key}
+			if cmd.QueueKey != nil {
+				if key := strings.TrimSpace(cmd.QueueKey(ctx, params)); key != "" {
+					req.queue = key
+				}
+			}
 			if cmd.Run != nil {
 				req.call = func(ctx context.Context) (Result, error) { return cmd.Run(ctx, params) }
 			}
@@ -166,7 +176,7 @@ func (d Definition[P]) compile(check validator) *entry {
 				if err != nil {
 					return Result{}, err
 				}
-				return cmd.Background(ctx, operation.Run[P]{ID: r.ID, Key: r.Key, Options: params, Checkpoint: r.Checkpoint, Advance: r.Advance, CommitBatch: r.CommitBatch})
+				return cmd.Background(ctx, operation.Run[P]{ID: r.ID, Key: r.Key, Options: params, Checkpoint: r.Checkpoint, Advance: r.Advance, Report: r.Report, CommitBatch: r.CommitBatch})
 			}
 		}
 		e.commands = append(e.commands, a)

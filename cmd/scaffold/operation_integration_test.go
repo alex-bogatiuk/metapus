@@ -260,3 +260,84 @@ func TestOperationAtomicTerminal(t *testing.T) {
 		require.Zero(t, f.scalar("SELECT count(*) FROM operation_effect"))
 	}
 }
+
+// A resumed batched job keeps what its committed batches counted and reported,
+// and nothing of the batch that rolled back.
+func TestOperationBatchJournal(t *testing.T) {
+	f := newRegisterImportFixture(t)
+	interrupted := false
+	issue := func(run operation.Run[int], line int) {
+		run.Report(operation.RowError{Line: line, Code: "CONFLICT", Message: "Запись изменил другой пользователь"})
+	}
+	q := sdkpg.NewOperationQueue(operation.Definition[int, int]{
+		Kind: "journal", Mode: operation.Batched,
+		Authorize: func(context.Context, operation.Action, string) error { return nil },
+		Execute: func(ctx context.Context, run operation.Run[int]) (int, error) {
+			for n := run.Checkpoint + 1; n <= 3; n++ {
+				err := run.CommitBatch(ctx, n, func(context.Context) error {
+					run.Advance(func(p *operation.Progress) { p.Rows += 2; p.Applied++ })
+					issue(run, int(n))
+					if n == 3 && !interrupted {
+						interrupted = true
+						return operation.ErrInterrupted
+					}
+					return nil
+				})
+				if err != nil {
+					return 0, err
+				}
+			}
+			issue(run, 4)
+			return 0, nil
+		},
+	})
+	uid, err := q.Enqueue(f.ctx, "journal", operation.Request[int]{Key: "batch"})
+	require.NoError(t, err)
+	check := func(status operation.Status, applied, failed int64, lines ...int) {
+		t.Helper()
+		worked, err := q.RunOne(f.ctx)
+		require.NoError(t, err)
+		require.True(t, worked)
+		state, err := q.Get(f.ctx, uid)
+		require.NoError(t, err)
+		require.Equal(t, status, state.Status)
+		require.Equal(t, applied, state.Progress.Applied)
+		require.Equal(t, applied*2, state.Progress.Rows)
+		require.Equal(t, failed, state.Progress.ErrorCount)
+		rows, err := q.Errors(f.ctx, uid, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, rows, len(lines))
+		for i, row := range rows {
+			require.Equal(t, i+1, row.Seq)
+			require.Equal(t, lines[i], row.Line)
+		}
+	}
+	check(operation.Queued, 2, 2, 1, 2)
+	f.exec("UPDATE sys_operations SET retry_at=NULL WHERE id=$1", uid)
+	check(operation.Completed, 3, 4, 1, 2, 3, 4)
+}
+
+func TestOperationJournalLimit(t *testing.T) {
+	f := newRegisterImportFixture(t)
+	rows := make([]operation.RowError, 600)
+	q := sdkpg.NewOperationQueue(operation.Definition[int, int]{
+		Kind: "limit", Mode: operation.Batched,
+		Authorize: func(context.Context, operation.Action, string) error { return nil },
+		Execute: func(ctx context.Context, run operation.Run[int]) (int, error) {
+			if err := run.CommitBatch(ctx, 1, func(context.Context) error { run.Report(rows...); return nil }); err != nil {
+				return 0, err
+			}
+			run.Report(rows...)
+			return 0, &operation.RowErrors{Rows: rows}
+		},
+	})
+	uid, err := q.Enqueue(f.ctx, "limit", operation.Request[int]{Key: "batch"})
+	require.NoError(t, err)
+	_, err = q.RunOne(f.ctx)
+	require.NoError(t, err)
+	state, err := q.Get(f.ctx, uid)
+	require.NoError(t, err)
+	require.Equal(t, operation.Failed, state.Status)
+	require.EqualValues(t, 1800, state.Progress.ErrorCount)
+	require.EqualValues(t, 1000, f.scalar("SELECT count(*) FROM sys_operation_errors WHERE operation_id=$1", uid))
+}

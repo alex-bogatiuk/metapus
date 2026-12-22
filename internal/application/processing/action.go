@@ -17,6 +17,7 @@ type Queue = operation.Queue[json.RawMessage, Result]
 
 type prepared struct {
 	input json.RawMessage
+	queue string
 	call  func(context.Context) (Result, error)
 }
 
@@ -39,7 +40,7 @@ func (a *Action) Authorize(ctx context.Context) error {
 
 // Operation is used for both submission and worker construction. The worker
 // checks both permissions after 034 reloads the principal on each attempt.
-func (a *Action) Operation(bind func(context.Context) (context.Context, error)) operation.Definition[json.RawMessage, Result] {
+func (a *Action) Operation(bind func(context.Context) (context.Context, error), outcomes Outcomes) operation.Definition[json.RawMessage, Result] {
 	return operation.Definition[json.RawMessage, Result]{
 		Kind: a.Code(), Mode: operation.Mode(a.Info.Mode),
 		Authorize: func(ctx context.Context, _ operation.Action, _ string) error { return a.Authorize(ctx) },
@@ -50,6 +51,7 @@ func (a *Action) Operation(bind func(context.Context) (context.Context, error)) 
 			}
 			return a.execute(bound, run)
 		},
+		Terminal: func(ctx context.Context, state operation.State[Result]) error { return outcomes.record(ctx, a, state) },
 	}
 }
 
@@ -84,7 +86,7 @@ func (a *Action) Invoke(ctx context.Context, raw json.RawMessage, key string, co
 		return Response{}, err
 	}
 	if a.Background() {
-		uid, err := queue.Enqueue(ctx, key, operation.Request[json.RawMessage]{Key: a.owner.Key, Options: p.input})
+		uid, err := queue.Enqueue(ctx, key, operation.Request[json.RawMessage]{Key: p.queue, Options: p.input})
 		if err != nil {
 			return Response{}, err
 		}
