@@ -2,7 +2,8 @@
  * Telling a barcode scanner from a person: a scanner types a whole code in a
  * burst (a few milliseconds per key) and ends it with Enter; people type
  * slower and unevenly. A burst of at least MIN_LENGTH printable keys, each
- * within MAX_GAP of the one before, ended by Enter, is a scan.
+ * within MAX_GAP of the one before, ended by Enter, is a scan. The Shift a
+ * scanner presses for a capital letter is part of the burst.
  */
 export const SCAN_MAX_GAP_MS = 40
 export const SCAN_MIN_LENGTH = 4
@@ -24,6 +25,11 @@ export function createScanDetector(maxGap = SCAN_MAX_GAP_MS, minLength = SCAN_MI
     return {
         push(key, time) {
             const quick = time - last <= maxGap
+            if (key === "Shift") {
+                // After a pause it is a person's: the key it shifts starts anew.
+                if (quick) last = time
+                return null
+            }
             last = time
             if (key === "Enter") {
                 const code = quick && buffer.length >= minLength ? buffer : null

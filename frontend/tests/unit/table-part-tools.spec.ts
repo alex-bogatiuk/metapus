@@ -66,3 +66,16 @@ test("a scanner's burst ended by Enter is a scan; a person's typing is not", () 
     expect(scan.pending()).toBe("P-002")
     expect(scan.push("Enter", 7325)).toBe("P-002")
 })
+
+test("the Shift a scanner presses for capitals keeps its burst", () => {
+    const scan = createScanDetector()
+    const feed = (keys: string[], start: number) => keys.map((key, i) => scan.push(key, start + i * 5))
+    expect(feed(["Shift", "O", "Shift", "C", "9", "0", "Shift", "W", "1", "Enter"], 0).at(-1)).toBe("OC90W1")
+    // A person's Shift after a pause does not join the next key to what was typed before.
+    feed(["a", "b", "c"], 1000)
+    feed(["Shift", "D"], 2000)
+    expect(scan.pending()).toBe("D")
+    // Any other named key still ends the burst.
+    feed(["4", "6", "0", "0", "Tab", "1", "2"], 3000)
+    expect(scan.pending()).toBe("12")
+})
