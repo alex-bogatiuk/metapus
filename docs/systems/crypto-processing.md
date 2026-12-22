@@ -56,7 +56,7 @@ Crypto movements **append-only**: reversal добавляет противопо
 
 Исходящая операция проходит durable reserve → build/authorization → Vault sign → сохранение signed envelope → broadcast → receipt/finality → settlement/posting. Неопределённый broadcast требует lookup и повторения сохранённых bytes. Истёкший lease сам по себе не разрешает повторную экономическую операцию. Fee и resource caps проверяются независимо от merchant principal.
 
-JIT funding и свип связывают обе controlled стороны одним владельцем признания. При успешном финальном доказательстве строка свипа проводит principal и применяет свой AML net/fee split независимо от соседних строк. Казначейский вывод держит wallet/revenue reservations до финального исхода. Детали проводок и обработки revert описаны в [Posting Engine](posting-engine.md#3-неизменяемый-crypto-ledger).
+JIT funding и свип связывают обе controlled стороны одним владельцем признания. При успешном финальном доказательстве строка свипа проводит principal и применяет свой AML net/fee split независимо от соседних строк. Казначейский вывод держит wallet/revenue reservations до финального исхода. Детали проводок и обработки revert описаны в [Posting Engine](posting-engine.md#неизменяемый-crypto-ledger).
 
 `WithdrawalRequest` использует **debit-first**: merchant debit происходит при создании заявки. `CryptoWithdrawal` фиксирует исполнение и не списывает merchant balance второй раз. Approval policy, frozen intent и object-bound step-up связывают решение с точной суммой, активом и адресом. Treasury withdrawal — отдельный платформенный сценарий.
 
