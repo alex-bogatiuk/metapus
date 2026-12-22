@@ -4,6 +4,7 @@ import * as React from "react"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { X } from "lucide-react"
+import { FadeText } from "@/components/ui/fade-text"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import {
@@ -49,32 +50,6 @@ const TAB_SEPARATOR =
   "first:before:opacity-0 hover:before:opacity-0 aria-[current=page]:before:opacity-0 " +
   "[:hover+&]:before:opacity-0 [[aria-current=page]+&]:before:opacity-0"
 
-/** Clipped titles dissolve into the tab instead of ending in an ellipsis. */
-const TAB_TITLE_FADE =
-  "data-[overflow=true]:[-webkit-mask-image:linear-gradient(to_right,black_calc(100%_-_1.25rem),transparent)] data-[overflow=true]:[mask-image:linear-gradient(to_right,black_calc(100%_-_1.25rem),transparent)]"
-
-/** Tracks whether the element's text is wider than its box, so only clipped titles fade. */
-function useOverflowFlag<E extends HTMLElement>(text: string) {
-  const ref = React.useRef<E>(null)
-  const [overflow, setOverflow] = React.useState(false)
-  React.useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const measure = () => setOverflow(el.scrollWidth > el.clientWidth + 1)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    // Web fonts can land after the first measure and change the text width.
-    let alive = true
-    void document.fonts?.ready.then(() => { if (alive) measure() })
-    return () => {
-      alive = false
-      observer.disconnect()
-    }
-  }, [text])
-  return [ref, overflow] as const
-}
-
 function tabClassName({
   isActive,
   isDragging,
@@ -95,8 +70,6 @@ function tabClassName({
 function TabTitle({ tab, isActive }: { tab: Tab; isActive: boolean }) {
   // Metadata may arrive after the tab opens; re-render so entity tabs pick up their icon.
   useMetadataStore((s) => s.loaded)
-  // Active tabs use a heavier weight, which widens the text without resizing the box.
-  const [titleRef, overflow] = useOverflowFlag<HTMLSpanElement>(`${isActive ? 1 : 0}${tab.isDirty ? "● " : ""}${tab.title}`)
   return (
     <>
     {React.createElement(getRouteIcon(tab.url), {
@@ -107,16 +80,12 @@ function TabTitle({ tab, isActive }: { tab: Tab; isActive: boolean }) {
         isActive ? "opacity-100" : "opacity-75 group-hover:opacity-100",
       ),
     })}
-    <span
-      ref={titleRef}
-      data-overflow={overflow ? "true" : undefined}
-      className={cn("min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left", TAB_TITLE_FADE)}
-    >
+    <FadeText active={isActive} text={`${tab.isDirty ? "● " : ""}${tab.title}`} className="flex-1 text-left">
       {tab.isDirty && (
         <span className="mr-1 text-destructive">●</span>
       )}
       {tab.title}
-    </span>
+    </FadeText>
     </>
   )
 }

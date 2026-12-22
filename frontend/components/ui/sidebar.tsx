@@ -9,6 +9,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { formatCombo } from "@/lib/keyboard-utils"
 import { cn } from "@/lib/utils"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { ClippedTextTooltip } from "@/components/ui/fade-text"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -656,15 +657,10 @@ const SidebarMenuButton = React.forwardRef<
         }
 
         return (
-            <Tooltip>
-                <TooltipTrigger asChild>{button}</TooltipTrigger>
-                <TooltipContent
-                    side="right"
-                    align="center"
-                    hidden={state !== "collapsed" || isMobile}
-                    {...tooltip}
-                />
-            </Tooltip>
+            // Collapsed, the hint names the icon; expanded, it completes a clipped label.
+            <ClippedTextTooltip label={state === "collapsed" && !isMobile ? tooltip : undefined}>
+                {button}
+            </ClippedTextTooltip>
         )
     }
 )

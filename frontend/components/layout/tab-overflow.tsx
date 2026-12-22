@@ -5,6 +5,7 @@ import { ChevronDown } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useTabsStore, type Tab } from "@/stores/useTabsStore"
 import { Badge } from "@/components/ui/badge"
+import { ClippedTextTooltip, FadeText } from "@/components/ui/fade-text"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Popover,
@@ -43,26 +44,27 @@ export function TabOverflow({ onTabClick, onCloseAll }: TabOverflowProps) {
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-64 p-1" align="end">
-        <ScrollArea className="max-h-[300px]">
+        <ScrollArea className="max-h-[300px] [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0">
           {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => {
-                onTabClick(tab)
-                setOpen(false)
-              }}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-xs transition-colors text-left",
-                tab.id === activeTabId
-                  ? "bg-accent text-accent-foreground font-medium"
-                  : "hover:bg-muted text-foreground",
-              )}
-            >
-              {tab.isDirty && (
-                <span className="shrink-0 text-destructive text-[10px]">●</span>
-              )}
-              <span className="truncate">{tab.title}</span>
-            </button>
+            <ClippedTextTooltip key={tab.id} side="left">
+              <button
+                onClick={() => {
+                  onTabClick(tab)
+                  setOpen(false)
+                }}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-xs transition-colors text-left",
+                  tab.id === activeTabId
+                    ? "bg-accent text-accent-foreground font-medium"
+                    : "hover:bg-muted text-foreground",
+                )}
+              >
+                {tab.isDirty && (
+                  <span className="shrink-0 text-destructive text-[10px]">●</span>
+                )}
+                <FadeText active={tab.id === activeTabId}>{tab.title}</FadeText>
+              </button>
+            </ClippedTextTooltip>
           ))}
         </ScrollArea>
         {tabs.length > 1 && (

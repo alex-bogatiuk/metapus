@@ -4,6 +4,7 @@
 import { useEffect, useRef, useCallback, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { ChevronLeft, X } from "lucide-react"
+import { ClippedTextTooltip, FadeText } from "@/components/ui/fade-text"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { SidebarContent, useSidebar } from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
@@ -60,37 +61,41 @@ function SectionGroups({ groups, currentPath, onItemClick, touch = false }: {
               const isActive = currentPath.startsWith(item.url)
               return (
                 <li key={item.url}>
-                  <a
-                    href={item.url}
-                    onClick={(e) => onItemClick(e, item)}
-                    aria-current={isActive ? "page" : undefined}
-                    className={cn(
-                      "group flex w-full items-center gap-3 rounded-md px-2 text-left text-sm transition-colors",
-                      "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25",
-                      touch ? "min-h-11 py-1.5" : "min-h-9 py-1",
-                      isActive
-                        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                        : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                    )}
-                  >
-                    {item.icon && (
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-card shadow-control [&_svg]:size-4",
-                          isActive ? "text-foreground" : "text-muted-foreground group-hover:text-foreground",
-                        )}
-                      >
-                        <item.icon />
-                      </span>
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className={cn("block", touch ? "leading-snug" : "truncate")}>{item.title}</span>
-                      {item.description && (
-                        <span className="block truncate text-xs font-normal text-muted-foreground">{item.description}</span>
+                  <ClippedTextTooltip>
+                    <a
+                      href={item.url}
+                      onClick={(e) => onItemClick(e, item)}
+                      aria-current={isActive ? "page" : undefined}
+                      className={cn(
+                        "group flex w-full items-center gap-3 rounded-md px-2 text-left text-sm transition-colors",
+                        "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25",
+                        touch ? "min-h-11 py-1.5" : "min-h-9 py-1",
+                        isActive
+                          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                          : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                       )}
-                    </span>
-                  </a>
+                    >
+                      {item.icon && (
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-card shadow-control [&_svg]:size-4",
+                            isActive ? "text-foreground" : "text-muted-foreground group-hover:text-foreground",
+                          )}
+                        >
+                          <item.icon />
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1">
+                        {touch
+                          ? <span className="block leading-snug">{item.title}</span>
+                          : <FadeText active={isActive} className="block">{item.title}</FadeText>}
+                        {item.description && (
+                          <FadeText className="block text-xs font-normal text-muted-foreground">{item.description}</FadeText>
+                        )}
+                      </span>
+                    </a>
+                  </ClippedTextTooltip>
                 </li>
               )
             })}
@@ -183,9 +188,9 @@ export function SectionPanel({
                   <Icon className="size-4" />
                 </div>
               )}
-              <h2 className="flex-1 truncate text-base font-semibold text-foreground">
+              <FadeText as="h2" className="flex-1 text-base font-semibold text-foreground">
                 {section.title}
-              </h2>
+              </FadeText>
               <button
                 type="button"
                 onClick={onClose}
@@ -196,7 +201,8 @@ export function SectionPanel({
               </button>
             </div>
 
-            <ScrollArea className="flex-1">
+            {/* Radix sizes the viewport's content by its longest line; keep it to the panel's width. */}
+            <ScrollArea className="flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0">
               <div className="px-2 py-3">
                 <SectionGroups groups={section.groups} currentPath={currentPath} onItemClick={handleItemClick} />
               </div>
@@ -240,7 +246,7 @@ export function MobileSectionDrill({ children, currentPath, onItemClick, section
       </div>
       <div className="flex items-center gap-2.5 px-4 pb-3 pt-1">
         <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground shadow-control [&_svg]:size-4"><Icon /></span>
-        <h2 className="truncate text-base font-semibold text-foreground">{section.title}</h2>
+        <FadeText as="h2" className="text-base font-semibold text-foreground">{section.title}</FadeText>
       </div>
       <div className="px-2 pb-4">
         <SectionGroups groups={section.groups} currentPath={currentPath} onItemClick={onItemClick} touch />

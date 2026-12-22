@@ -28,6 +28,7 @@ import {
 } from "@/components/layout/section-panel"
 import { getNavigation } from "@/lib/navigation"
 import { Badge } from "@/components/ui/badge"
+import { ClippedTextTooltip, FadeText } from "@/components/ui/fade-text"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -250,7 +251,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         onClick={(e) => handleNavClick(e, item)}
                       >
                         <item.icon />
-                        <span>{item.title}</span>
+                        <FadeText active={isActive(item.url)}>{item.title}</FadeText>
                       </a>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -271,7 +272,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       }
                     >
                       <section.icon />
-                      <span>{section.title}</span>
+                      <FadeText active={isSectionActive(section) || activeSection?.title === section.title}>{section.title}</FadeText>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ))}
@@ -302,17 +303,19 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         <SidebarMenuSub>
                           {extensionItems.map((child) => (
                             <SidebarMenuSubItem key={child.url}>
-                              <SidebarMenuSubButton
-                                asChild
-                                isActive={pathname.startsWith(child.url)}
-                              >
-                                <a
-                                  href={child.url}
-                                  onClick={(e) => handleNavClick(e, child)}
+                              <ClippedTextTooltip>
+                                <SidebarMenuSubButton
+                                  asChild
+                                  isActive={pathname.startsWith(child.url)}
                                 >
-                                  <span>{child.title}</span>
-                                </a>
-                              </SidebarMenuSubButton>
+                                  <a
+                                    href={child.url}
+                                    onClick={(e) => handleNavClick(e, child)}
+                                  >
+                                    <FadeText>{child.title}</FadeText>
+                                  </a>
+                                </SidebarMenuSubButton>
+                              </ClippedTextTooltip>
                             </SidebarMenuSubItem>
                           ))}
                         </SidebarMenuSub>
@@ -341,7 +344,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         onClick={(e) => handleNavClick(e, item)}
                       >
                         <item.icon />
-                        <span>{item.title}</span>
+                        <FadeText active={isActive(item.url)}>{item.title}</FadeText>
                       </a>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -367,12 +370,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       <User className="h-4 w-4 text-foreground" />
                     </div>
                     <div className="grid flex-1 text-left text-sm leading-tight">
-                      <span className="truncate font-semibold text-sm">
+                      <FadeText className="font-semibold text-sm">
                         {user?.fullName || "Пользователь"}
-                      </span>
-                      <span className="truncate text-xs text-muted-foreground">
+                      </FadeText>
+                      <FadeText className="text-xs text-muted-foreground">
                         {user?.email || ""}
-                      </span>
+                      </FadeText>
                     </div>
                     <MoreHorizontal className="ml-auto h-4 w-4 text-muted-foreground" />
                   </SidebarMenuButton>
