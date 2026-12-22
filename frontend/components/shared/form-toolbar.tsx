@@ -97,41 +97,46 @@ export function FormToolbar({
   return (
     <div data-material="workspace" className={cn("border-b", sticky && "sticky top-0 z-20")}>
       <div className={cn("flex flex-wrap items-center gap-2 px-4", compact ? "py-1" : "py-2")}>
-        <div className="flex items-center gap-1">
-          <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="К списку" onClick={handleBack} asChild={!!backLink}>
-            {backLink ? (
-              <Link href={backLink} aria-label="К списку">
+        {/* The way back stays beside the title, and a long title wraps within its own row. */}
+        <div className="flex min-w-0 max-w-full items-center gap-2 max-md:flex-1">
+          <div className="flex shrink-0 items-center gap-1">
+            <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="К списку" onClick={handleBack} asChild={!!backLink}>
+              {backLink ? (
+                <Link href={backLink} aria-label="К списку">
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                </Link>
+              ) : (
                 <ArrowLeft className="h-3.5 w-3.5" />
-              </Link>
-            ) : (
-              <ArrowLeft className="h-3.5 w-3.5" />
-            )}
-          </Button>
-        </div>
-
-        <div className="mr-4 flex min-w-0 flex-wrap items-center gap-2">
-          <div className="min-w-0">
-            <h1 className={cn("break-words font-semibold text-foreground", compact ? "text-xs" : "text-sm")}>{title}</h1>
-          </div>
-          {status && (
-            <Badge
-              variant="secondary"
-              className={cn(
-                "rounded-full px-2.5 text-[11px] font-bold uppercase tracking-wider animate-badge-in",
-                compact ? "h-5" : "h-6",
-                status.variant === "success" && "bg-success/10 text-success",
-                status.variant === "destructive" && "bg-destructive/10 text-destructive",
-                (status.variant === "outline" || !status.variant) && "bg-muted text-muted-foreground",
-                status.variant === "default" && "bg-primary/10 text-primary-foreground",
-                status.variant === "secondary" && "bg-secondary text-secondary-foreground"
               )}
-            >
-              {status.label}
-            </Badge>
-          )}
+            </Button>
+          </div>
+
+          <div className="flex min-w-0 md:mr-4 flex-wrap items-center gap-2">
+            <div className="min-w-0">
+              <h1 className={cn("break-words font-semibold text-foreground", compact ? "text-xs" : "text-sm")}>{title}</h1>
+            </div>
+            {status && (
+              <Badge
+                variant="secondary"
+                className={cn(
+                  "rounded-full px-2.5 text-[11px] font-bold uppercase tracking-wider animate-badge-in",
+                  compact ? "h-5" : "h-6",
+                  status.variant === "success" && "bg-success/10 text-success",
+                  status.variant === "destructive" && "bg-destructive/10 text-destructive",
+                  (status.variant === "outline" || !status.variant) && "bg-muted text-muted-foreground",
+                  status.variant === "default" && "bg-primary/10 text-primary-foreground",
+                  status.variant === "secondary" && "bg-secondary text-secondary-foreground"
+                )}
+              >
+                {status.label}
+              </Badge>
+            )}
+          </div>
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        {/* Commands that do not fit beside the title take the next row whole; on a phone they always do.
+            Below lg the star goes before them and stays in the title's row. */}
+        <div className="flex min-w-0 grow basis-auto flex-wrap items-center gap-2 empty:hidden max-lg:order-last max-md:basis-full">
           {primaryAction && (
             <Button
               type="button"

@@ -289,3 +289,20 @@ test("a late around response cannot overwrite a newer sort request", async ({ pa
   await expect(page.getByText("Устаревший ответ", { exact: true })).toHaveCount(0)
   await expect(page.locator(`[data-row-id="${targetId}"]`)).toContainText("Запись актуальная")
 })
+
+for (const width of [320, 390]) {
+  test(`the form commands fit a ${width} px wide phone`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    const server = await setup(page, "counterparty")
+    for (const path of ["new", targetId]) {
+      await page.goto(`${server.listPath}/${path}`)
+      const save = page.getByRole("button", { name: "Записать и закрыть", exact: true })
+      await expect(save).toBeInViewport({ ratio: 1 })
+      await expect(page.getByRole("button", { name: "Ещё", exact: true })).toBeInViewport({ ratio: 1 })
+      const back = (await page.getByLabel("К списку", { exact: true }).boundingBox())!
+      const title = (await page.getByRole("heading", { level: 1 }).boundingBox())!
+      expect(back.y).toBeLessThan(title.y + title.height)
+      expect(title.x + title.width).toBeLessThanOrEqual(width)
+    }
+  })
+}
