@@ -54,6 +54,15 @@ jobs:
         with:
           version: v2.14.0
 
+  monitoring:
+    name: Alert rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check deployments/monitoring
+        run: bash scripts/ci/check-monitoring.sh
+
   integration:
     name: Integration gate
     runs-on: ubuntu-latest

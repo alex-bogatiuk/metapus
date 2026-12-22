@@ -1,0 +1,25 @@
+# Alerts on the logs of the API server and the workers. Any Loki ruler can
+# load this file; the streams need the label service_name.
+# What to do about an alert: docs/operations/worker-reliability.md.
+groups:
+  - name: metapus-panics
+    rules:
+      # The only signal for the pool checks and the policy cache: they have no
+      # metric, and the API server, which runs them too, exports none. A line
+      # that is not JSON still counts, only without its tenant.
+      - alert: BackgroundTaskPanicked
+        expr: >-
+          sum by (service_name, component, tenant_id) (
+            count_over_time(
+              {service_name=~".+"} |= "background task panicked"
+              | json tenant_id="tenant_id", component="component"
+              | drop __error__, __error_details__ [10m]
+            )
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: >-
+            Паника в фоновой задаче, сервис {{ $labels.service_name }}{{ with $labels.component }}, компонент {{ . }}{{ end }}{{ with $labels.tenant_id }}, тенант {{ . }}{{ end }}.
+            Случаев за 10 минут: {{ $value | printf "%.0f" }}. Стек в логе сервиса, запись «background task panicked».
+          runbook: docs/operations/worker-reliability.md#оповещения

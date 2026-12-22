@@ -1,0 +1,23 @@
+# Alerts on the metrics of the workers. Any backend with PromQL rules can load
+# this file; prometheus-rules.test.yml tests it (scripts/ci/check-monitoring.sh).
+# What to do about an alert: docs/operations/worker-reliability.md.
+groups:
+  - name: metapus-worker
+    rules:
+      # A healthy worker never restarts a component, so one restart is enough.
+      # increase() does not see a counter's first sample, and a process that
+      # has not restarted anything exports none: the first restart is the
+      # series that was not there ten minutes ago.
+      - alert: WorkerComponentRestarted
+        expr: >-
+          sum by (job, tenant_id, component) (
+            (worker_component_restarts_total unless worker_component_restarts_total offset 10m)
+            or increase(worker_component_restarts_total[10m])
+          ) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            Воркер перезапустил компонент {{ $labels.component }}{{ with $labels.tenant_id }}, тенант {{ . }}{{ end }}.
+            Перезапусков за 10 минут: {{ $value | printf "%.0f" }}.
+          runbook: docs/operations/worker-reliability.md#оповещения

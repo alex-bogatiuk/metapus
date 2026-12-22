@@ -1,0 +1,38 @@
+# Receives the workers' metrics over OTLP and the containers' logs from
+# Docker's fluentd logging driver.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+  fluent_forward:
+    endpoint: 0.0.0.0:24224
+processors:
+  # The Compose service becomes the label service_name in Loki.
+  groupbyattrs:
+    keys: [com.docker.compose.service]
+  transform:
+    log_statements:
+      - set(resource.attributes["service.name"], resource.attributes["com.docker.compose.service"])
+exporters:
+  otlp_http/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp
+    sending_queue: &queue
+      batch:
+        flush_timeout: 5s
+        min_size: 1000
+  otlp_http/loki:
+    endpoint: http://loki:3100/otlp
+    sending_queue: *queue
+service:
+  telemetry:
+    logs:
+      level: warn
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      exporters: [otlp_http/prometheus]
+    logs:
+      receivers: [fluent_forward]
+      processors: [groupbyattrs, transform]
+      exporters: [otlp_http/loki]

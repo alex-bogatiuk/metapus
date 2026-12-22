@@ -1,0 +1,120 @@
+# Alerts of a TEST STAND: metrics and logs of the services, the rules from
+# deployments/monitoring, messages in Telegram. The last -f of the stand:
+#   docker compose -f docker-compose.yml [-f ...] -f docker-compose.monitoring.yml up -d
+# Production loads the same rules into its own metrics and log backends
+# (docs/operations/worker-reliability.md, «Оповещения»).
+#
+# The services log through Docker's fluentd driver. It is asynchronous: they
+# start and work without the collector, and `docker compose logs` still works.
+x-logging: &logging
+  driver: fluentd
+  options:
+    fluentd-address: 127.0.0.1:${MONITORING_LOG_PORT:-24224}
+    fluentd-async: "true"
+    labels: com.docker.compose.service
+
+x-worker: &worker
+  logging: *logging
+  environment:
+    OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: http://otel-collector:4317
+    OTEL_METRIC_EXPORT_INTERVAL: "15000"
+
+services:
+  metapus-app:
+    logging: *logging
+  metapus-worker: *worker
+  metapus-platform-worker: *worker
+  metapus-approval-signer: *worker
+  metapus-wallet-pool: *worker
+  crypto-ingestion-monitor: *worker
+
+  # In both networks of the workers, so that the processing worker still
+  # shares none with the API (P001 I1).
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yml"]
+    volumes:
+      - ../deployments/monitoring/otel-collector.yml:/etc/otelcol/config.yml:ro
+    ports:
+      - "127.0.0.1:${MONITORING_LOG_PORT:-24224}:24224"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    networks:
+      - monitoring
+      - metapus-net
+      - worker-net
+
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-otlp-receiver
+    volumes:
+      - ../deployments/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../deployments/monitoring/prometheus-rules.yml:/etc/prometheus/rules/metapus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    networks:
+      - monitoring
+
+  loki:
+    image: grafana/loki:3.6.24@sha256:d17f748c4d41d613de015ffff0c1625f135dd1a0c21a2df88541c7448c4b043c
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ../deployments/monitoring/loki.yml:/etc/loki/loki.yml:ro
+      - ../deployments/monitoring/loki-rules.yml:/etc/loki/rules/fake/metapus.yml:ro
+      - loki-data:/loki
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    networks:
+      - monitoring
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --cluster.listen-address=
+    volumes:
+      - ../deployments/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    secrets:
+      - alert_telegram_bot_token
+      - alert_telegram_chat_id
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    networks:
+      - monitoring
+
+secrets:
+  alert_telegram_bot_token:
+    file: ${ALERT_TELEGRAM_BOT_TOKEN_FILE:?set ALERT_TELEGRAM_BOT_TOKEN_FILE}
+  alert_telegram_chat_id:
+    file: ${ALERT_TELEGRAM_CHAT_ID_FILE:?set ALERT_TELEGRAM_CHAT_ID_FILE}
+
+volumes:
+  prometheus-data:
+  loki-data:
+  alertmanager-data:
+
+networks:
+  monitoring:

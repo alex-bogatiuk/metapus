@@ -85,6 +85,8 @@ step-up-проверки через интерфейс.
 | `vault-test` | 8200, только `127.0.0.1` | Опциональный test-only Vault с Integrated Raft |
 | `vault-proxy` | не публикуется | Tokenless boundary между worker и Vault |
 
+Оповещения о паниках и перезапусках в Telegram подключает `docker-compose.monitoring.yml` ([настройка](../docs/operations/worker-reliability.md#оповещения)).
+
 ## Публичный disposable-стенд TRON Nile
 
 Полный путь от свежего checkout до HTTPS, tenant/Vault bootstrap, preflight,

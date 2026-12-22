@@ -1,0 +1,67 @@
+rule_files:
+  - prometheus-rules.yml
+evaluation_interval: 1m
+tests:
+  - name: the first restart of a process is reported once
+    interval: 1m
+    input_series:
+      - series: worker_component_restarts_total{job="metapus/metapus-worker", instance="a", tenant_id="t1", component="crypto"}
+        values: _x20 1x40
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: WorkerComponentRestarted
+      - eval_time: 21m
+        alertname: WorkerComponentRestarted
+        exp_alerts:
+          - exp_labels: {severity: warning, job: metapus/metapus-worker, tenant_id: t1, component: crypto}
+            exp_annotations:
+              summary: "Воркер перезапустил компонент crypto, тенант t1. Перезапусков за 10 минут: 1."
+              runbook: docs/operations/worker-reliability.md#оповещения
+      - eval_time: 45m
+        alertname: WorkerComponentRestarted
+
+  - name: a later restart is reported and an old total is not
+    interval: 1m
+    input_series:
+      - series: worker_component_restarts_total{job="metapus/metapus-worker", instance="a", tenant_id="t1", component="crypto"}
+        values: 5x30 6x30
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: WorkerComponentRestarted
+      - eval_time: 33m
+        alertname: WorkerComponentRestarted
+        exp_alerts:
+          - exp_labels: {severity: warning, job: metapus/metapus-worker, tenant_id: t1, component: crypto}
+            exp_annotations:
+              summary: "Воркер перезапустил компонент crypto, тенант t1. Перезапусков за 10 минут: 1."
+              runbook: docs/operations/worker-reliability.md#оповещения
+      - eval_time: 50m
+        alertname: WorkerComponentRestarted
+
+  # The refresh of the tenants belongs to no tenant.
+  - name: a panicked refresh of the tenants names no tenant
+    interval: 1m
+    input_series:
+      - series: worker_component_restarts_total{job="metapus/metapus-worker", instance="a", component="tenants"}
+        values: _x20 1x10
+    alert_rule_test:
+      - eval_time: 21m
+        alertname: WorkerComponentRestarted
+        exp_alerts:
+          - exp_labels: {severity: warning, job: metapus/metapus-worker, component: tenants}
+            exp_annotations:
+              summary: "Воркер перезапустил компонент tenants. Перезапусков за 10 минут: 1."
+              runbook: docs/operations/worker-reliability.md#оповещения
+
+  # Several processes run as metapus-worker. Their totals differ and must not
+  # look like a counter that keeps changing.
+  - name: processes with different old totals raise nothing
+    interval: 1m
+    input_series:
+      - series: worker_component_restarts_total{job="metapus/metapus-worker", instance="a", tenant_id="t1", component="tenant"}
+        values: 7x60
+      - series: worker_component_restarts_total{job="metapus/metapus-worker", instance="b", tenant_id="t1", component="tenant"}
+        values: 2x60
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: WorkerComponentRestarted

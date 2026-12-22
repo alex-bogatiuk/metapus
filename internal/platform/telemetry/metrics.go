@@ -34,8 +34,20 @@ func ConfigureMetrics(ctx context.Context, serviceName, serviceVersion string, g
 		return nil, fmt.Errorf("create OTLP metric exporter: %w", err)
 	}
 
+	// Several processes report under one service name. Without an instance of
+	// their own, their counters are one series that jumps between the totals,
+	// and a backend reads each jump as growth. OTEL_RESOURCE_ATTRIBUTES can name
+	// the instance.
+	base, err := resource.New(connectCtx, resource.WithService())
+	if err == nil {
+		base, err = resource.Merge(base, resource.Default())
+	}
+	if err != nil {
+		_ = exporter.Shutdown(context.Background())
+		return nil, fmt.Errorf("build telemetry resource: %w", err)
+	}
 	serviceResource, err := resource.Merge(
-		resource.Default(),
+		base,
 		resource.NewWithAttributes(
 			semconv.SchemaURL,
 			semconv.ServiceNamespace("metapus"),

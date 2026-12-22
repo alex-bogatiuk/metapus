@@ -1,0 +1,13 @@
+# Metrics arrive over OTLP from the collector, nothing is scraped.
+global:
+  evaluation_interval: 30s
+rule_files:
+  - /etc/prometheus/rules/*.yml
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+storage:
+  tsdb:
+    # The collector retries a batch the server did not take.
+    out_of_order_time_window: 10m

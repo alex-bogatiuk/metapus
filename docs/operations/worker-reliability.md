@@ -120,6 +120,40 @@ Cron принимает шесть полей, включая секунды; ti
 - `sys_automation_runs` — календарная дата, статус, попытка, аренда и `last_error` cron-запуска.
 - Existing webhook metrics и `sys_webhook_deliveries` — попытки, результат и возраст очереди.
 
+### Оповещения
+
+После паники процесс продолжает работать, поэтому по его остановке сбой не заметить. О нём сообщают два правила из `deployments/monitoring`:
+
+| Правило | Источник | Когда срабатывает |
+|---|---|---|
+| `WorkerComponentRestarted` (warning) | `prometheus-rules.yml`, метрика `worker.component.restarts` | Компонент воркера перезапущен хотя бы раз за 10 минут |
+| `BackgroundTaskPanicked` (critical) | `loki-rules.yml`, запись `background task panicked` в логе | В логе API-сервера или воркера появилась паника |
+
+Второе правило читает лог, потому что проверки пулов и очистка кэша политик метрики не имеют, а API-сервер, где они тоже работают, метрики не экспортирует. Паника в компоненте воркера вызывает оба оповещения.
+
+**Что делать.**
+
+1. Найдите стек: `docker compose logs <сервис> | grep "background task panicked"`. Поле `component` называет источник: `tenant-manager` — пулы и проверка статусов тенантов.
+2. Перезапуск без паники объясняет запись `background component restarting`, поле `error`. Частая причина — недоступная база: тогда перезапускаются компоненты сразу многих тенантов.
+3. Если паникует проверка тенантов, приостановка тенанта не действует на уже открытый пул. До исправления перезапустите процесс: новый пул приостановленному тенанту не откроется.
+4. Панику исправляют в коде: повтор её не устраняет.
+
+**Production.** Загрузите оба файла правил в свои Prometheus и Loki или совместимые с ними системы. Метрики должны приходить по OTLP с преобразованием имён Prometheus (`worker_component_restarts_total`), у потоков логов нужна метка `service_name`. Каждый процесс получает свой `service.instance.id`; не удаляйте его в коллекторе, иначе счётчики нескольких воркеров сольются в один и правило будет срабатывать ложно. Своё имя экземпляра задаёт `OTEL_RESOURCE_ATTRIBUTES`.
+
+**Стенд.** `single-tenant-deployment/docker-compose.monitoring.yml` добавляет коллектор, Prometheus, Loki и Alertmanager с отправкой в Telegram. Он идёт последним `-f`:
+
+```bash
+export ALERT_TELEGRAM_BOT_TOKEN_FILE=/path/to/bot-token   # файл с токеном бота
+export ALERT_TELEGRAM_CHAT_ID_FILE=/path/to/chat-id       # файл с числовым ID чата
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+```
+
+Файлы должен читать пользователь `nobody` контейнера. Prometheus открыт на `127.0.0.1:9090`, Alertmanager на `127.0.0.1:9093`, там же оповещение можно временно заглушить. Сообщение перечисляет все сработавшие оповещения одного правила и, пока причина остаётся, повторяется раз в сутки. Об окончании не сообщается: через 10 минут без новых событий оповещение гаснет, но причина от этого не исчезает.
+
+Если Prometheus не получал метрики дольше 5 минут, после восстановления возможно одно лишнее `WorkerComponentRestarted` о старых перезапусках.
+
+Проверка правил: `bash scripts/ci/check-monitoring.sh`, нужен Docker. Имена метрики и записи лога сверяет с кодом `TestAlertRulesMatchWhatAPanicReports`.
+
 ## Проверки
 
 Полный Go build, lint и unit suite с race detector дополняются PostgreSQL integration tests: competing claims, истечение и повторный захват аренды, stale acknowledgement, независимый checkout consumer, webhook cap на мерчанта, пропущенные cron-даты и equivalence свежей схемы с двукратно применённым legacy upgrade. Тест запуска worker воспроизводит временный сбой Registry и проверяет повторный запуск и освобождение ссылки на пул. `TestWorkerReliabilityComponentPanicStaysInItsComponent` вызывает панику в компонентах одного тенанта и проверяет, что процесс, соседний компонент и второй тенант продолжают работать, а стек есть в логе.

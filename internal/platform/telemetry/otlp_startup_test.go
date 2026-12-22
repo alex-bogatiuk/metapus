@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -79,6 +80,10 @@ func TestOTLPStartupAndExportUseCompatibleResourceSchema(t *testing.T) {
 			rm := request.ResourceMetrics[0]
 			require.Equal(t, resource.Default().SchemaURL(), rm.SchemaUrl)
 			assertStartupServiceAttributes(t, rm.Resource.Attributes, "worker")
+			// Without it the counters of several workers are one series.
+			instance := slices.IndexFunc(rm.Resource.Attributes, func(a *commonpb.KeyValue) bool { return a.Key == "service.instance.id" })
+			require.NotEqual(t, -1, instance)
+			require.NotEmpty(t, rm.Resource.Attributes[instance].Value.GetStringValue())
 		case <-ctx.Done():
 			t.Fatal("OTLP metrics were not exported")
 		}
