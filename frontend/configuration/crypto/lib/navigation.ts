@@ -216,7 +216,7 @@ export function registerCryptoNavigation(): void {
       },
     ],
     systemLinks: [
-      { title: "Криптосети", url: "/admin/crypto-networks", icon: Network, before: "/help", permission: "crypto_network:read" },
+      { title: "Криптосети", url: "/admin/crypto-networks", icon: Network, permission: "crypto_network:read" },
     ],
     commands: [
       // Navigate

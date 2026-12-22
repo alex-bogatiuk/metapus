@@ -8,6 +8,7 @@ import type { LucideIcon } from "lucide-react"
 import {
   Bell,
   ChevronRight,
+  Keyboard,
   LayoutDashboard,
   LogOut,
   MoreHorizontal,
@@ -57,12 +58,14 @@ import {
 import { usePermissions } from "@/hooks/use-permissions"
 import { api } from "@/lib/api"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
+import { formatCombo } from "@/lib/keyboard-utils"
 import { allowed, entityEntryRoute, entityReadPermission } from "@/lib/navigation-access"
 import { useAuthStore } from "@/stores/useAuthStore"
 import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
 import { useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useNotificationStore } from "@/stores/useNotificationStore"
+import { runShortcut } from "@/stores/useShortcutStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 import {
   Collapsible,
@@ -328,8 +331,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             </SidebarGroup>
           )}
 
-          {/* ── System section (Журнал событий, Настройки, Помощь) ── */}
-          <SidebarGroup>
+          {/* ── System section (Журнал событий, Настройки, Горячие клавиши) ── */}
+          {(navBottom.length > 0 || !isMobile) && <SidebarGroup>
             <SidebarGroupLabel>Система</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
@@ -350,9 +353,26 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ))}
+                {/* Keeps the keys that open the list of shortcuts in sight. A phone has no keyboard. */}
+                {!isMobile && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      type="button"
+                      aria-haspopup="dialog"
+                      tooltip={`Горячие клавиши (${formatCombo("mod+/")})`}
+                      onClick={() => runShortcut("general.help")}
+                    >
+                      <Keyboard />
+                      <FadeText className="flex-1">Горячие клавиши</FadeText>
+                      <kbd className="-ml-1 shrink-0 font-sans text-[11px] tracking-tight text-muted-foreground group-data-[collapsible=icon]:hidden">
+                        {formatCombo("mod+/")}
+                      </kbd>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
               </SidebarMenu>
             </SidebarGroupContent>
-          </SidebarGroup>
+          </SidebarGroup>}
         </SidebarContent>
         )}</MobileSectionDrill>
 

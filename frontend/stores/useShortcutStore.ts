@@ -95,4 +95,9 @@ export const useShortcutStore = create<ShortcutState>((set, get) => ({
   },
 }))
 
+/** Runs a registered shortcut's action, for a control that does the same as its keys. */
+export function runShortcut(id: string): void {
+  useShortcutStore.getState().entries.get(id)?.action()
+}
+
 registerScopedStore(useShortcutStore)

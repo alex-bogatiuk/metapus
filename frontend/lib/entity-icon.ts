@@ -15,7 +15,6 @@ import {
   FileSignature,
   FileText,
   Gauge,
-  HelpCircle,
   KeyRound,
   Layers,
   LayoutDashboard,
@@ -78,7 +77,6 @@ let pageIcons: [prefix: string, icon: LucideIcon][] = ([
   ["/admin", ShieldCheck],
   ["/settings", Settings],
   ["/notifications", Bell],
-  ["/help", HelpCircle],
 ] satisfies [string, LucideIcon][]).sort(([a], [b]) => b.length - a.length)
 
 /**

@@ -29,6 +29,7 @@ import {
   Copy,
   Equal,
   Eye,
+  Keyboard,
   Link2,
   Loader2,
   StarOff,
@@ -64,6 +65,7 @@ import {
 } from "@/lib/command-nav-items"
 import { getEntityIcon } from "@/lib/entity-icon"
 import { parseEntityTypeFromUrl } from "@/lib/entity-url"
+import { formatCombo } from "@/lib/keyboard-utils"
 import { resolveTitleFromUrl } from "@/lib/tab-utils"
 import { cn } from "@/lib/utils"
 import { useCommandPaletteStore } from "@/stores/useCommandPaletteStore"
@@ -72,6 +74,7 @@ import { withEntityOptions } from "@/lib/option-access"
 import { useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useRecentStore } from "@/stores/useRecentStore"
+import { runShortcut } from "@/stores/useShortcutStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 
 // ── Constants ───────────────────────────────────────────────────────────
@@ -755,8 +758,9 @@ export function CommandPalette() {
             {/* ── Search-state: Navigation items by section (hidden in data search mode) */}
             {!isDataSearchMode && !isUrlMode && <CommandSeparator />}
             {!isDataSearchMode && !isUrlMode && (["navigate", "create", "report", "system"] as const).map((section) => {
-              const items = navBySection.get(section)
-              if (!items || items.length === 0) return null
+              const items = navBySection.get(section) ?? []
+              const isSystem = section === "system"
+              if (items.length === 0 && !isSystem) return null
               return (
                 <CollapsibleCommandGroup key={section} heading={COMMAND_SECTION_LABELS[section]}>
                   {items.map((item) => (
@@ -770,6 +774,20 @@ export function CommandPalette() {
                       <span>{item.label}</span>
                     </CommandItem>
                   ))}
+                  {isSystem && (
+                    <CommandItem
+                      value="sys:shortcuts Горячие клавиши"
+                      keywords={["горячие клавиши сочетания хоткеи помощь справка help shortcuts hotkeys keyboard"]}
+                      onSelect={() => {
+                        setOpen(false)
+                        runShortcut("general.help")
+                      }}
+                    >
+                      <Keyboard className="mr-2 h-4 w-4 text-muted-foreground" />
+                      <span>Горячие клавиши</span>
+                      <CommandShortcut>{formatCombo("mod+/")}</CommandShortcut>
+                    </CommandItem>
+                  )}
                 </CollapsibleCommandGroup>
               )
             })}

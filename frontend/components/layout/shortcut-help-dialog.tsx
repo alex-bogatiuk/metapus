@@ -23,7 +23,7 @@ import {
   type ShortcutGroup,
 } from "@/stores/useShortcutStore"
 import { Keyboard } from "lucide-react"
-import { useMemo } from "react"
+import { useMemo, useRef } from "react"
 
 interface ShortcutHelpDialogProps {
   open: boolean
@@ -32,6 +32,8 @@ interface ShortcutHelpDialogProps {
 
 export function ShortcutHelpDialog({ open, onOpenChange }: ShortcutHelpDialogProps) {
   const entries = useShortcutStore((s) => s.entries)
+  // The dialog has no trigger of its own, so it remembers where the user was.
+  const openerRef = useRef<HTMLElement | null>(null)
 
   const grouped = useMemo(() => {
     const all = Array.from(entries.values())
@@ -58,7 +60,16 @@ export function ShortcutHelpDialog({ open, onOpenChange }: ShortcutHelpDialogPro
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg p-0 gap-0">
+      <DialogContent
+        className="max-w-lg p-0 gap-0"
+        onOpenAutoFocus={() => {
+          openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          openerRef.current?.focus({ preventScroll: true })
+        }}
+      >
         <DialogHeader className="px-5 pt-4 pb-3">
           <div className="flex items-center gap-2">
             <Keyboard className="h-4 w-4 text-muted-foreground" />

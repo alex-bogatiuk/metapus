@@ -18,7 +18,7 @@ test("a contribution extends groups, inserts groups and links at their anchors",
       },
       { section: "Новый раздел", icon: Star, groups: [{ label: "Г", items: [{ entityKey: "probe_section", fallback: "Р" }] }] },
     ],
-    systemLinks: [{ title: "Проба", url: "/probe", icon: Star, before: "/help" }],
+    systemLinks: [{ title: "Проба", url: "/probe", icon: Star, before: "/registers/imports" }],
     commands: [{ id: "nav:probe", label: "Проба", url: "/probe", keywords: "проба", section: "navigate" }],
   })
   const { sections, systemLinks } = getNavigation()
@@ -30,7 +30,8 @@ test("a contribution extends groups, inserts groups and links at their anchors",
   expect(catalogs.groups[0].items[0].entityKey).toBe("probe_first")
   expect(catalogs.groups.find(g => g.label === "Интеграции")?.items.at(-1)?.entityKey).toBe("probe_last")
   expect(sections.at(-1)?.title).toBe("Новый раздел")
-  expect(systemLinks.map(l => l.url).slice(-2)).toEqual(["/probe", "/help"])
+  const links = systemLinks.map(l => l.url)
+  expect(links.indexOf("/probe")).toBe(links.indexOf("/registers/imports") - 1)
   const command = getStaticNavItems().find(i => i.id === "nav:probe")
   expect(command?.icon).toBeDefined()
 })
@@ -44,11 +45,10 @@ test("a preset goes after its anchor and an extension adds to an existing preset
   expect(presets.find(p => p.code === "viewer")?.fieldPolicies.at(-1)?.entityName).toBe("Probe")
 })
 
-test("system administration links and commands require their permissions, help does not", () => {
+test("system administration links and commands require their permissions", () => {
   const { systemLinks, commands } = getNavigation()
   const linkPermission = (url: string) => systemLinks.find(l => l.url === url)?.permission
   expect(linkPermission("/settings")).toBe(SYSTEM_ADMIN)
-  expect(linkPermission("/help")).toBeUndefined()
   expect(linkPermission("/admin")).toBe(SYSTEM_ADMIN)
   expect(linkPermission("/admin/event-log")).toBe(EVENT_LOG_READ)
   expect(linkPermission("/admin/worker-jobs")).toBe(WORKER_JOB_READ)

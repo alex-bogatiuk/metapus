@@ -13,7 +13,6 @@ import {
   FileText,
   FileUp,
   Gauge,
-  HelpCircle,
   Plus,
   Printer,
   ScrollText,
@@ -147,7 +146,6 @@ const platformNavigation: Navigation = {
     { title: "Диагностика и обслуживание", url: "/admin/maintenance", icon: Gauge, permission: SYSTEM_ADMIN },
     { title: "Шаблоны печатных форм", url: "/admin/print-templates", icon: Printer, permission: SYSTEM_ADMIN },
     { title: "Загрузка регистров", url: "/registers/imports", icon: FileUp, permission: REGISTER_IMPORT_ANY },
-    { title: "Помощь", url: "/help", icon: HelpCircle },
   ],
   commands: [
     // Navigate
@@ -171,7 +169,6 @@ const platformNavigation: Navigation = {
     { id: "sys:maintenance", label: "Диагностика и обслуживание", url: "/admin/maintenance", icon: Gauge, keywords: "диагностика обслуживание процессы блокировки запросы регистры остатки сверка пересчёт maintenance", section: "system", permission: SYSTEM_ADMIN },
     { id: "sys:print-templates", label: "Шаблоны печатных форм", url: "/admin/print-templates", icon: Printer, keywords: "печать печатные формы шаблоны накладная счёт html pdf print templates", section: "system", permission: SYSTEM_ADMIN },
     { id: "sys:register-imports", label: "Загрузка регистров", url: "/registers/imports", keywords: "загрузка регистров сведений импорт файл csv xlsx register import", section: "system", permission: REGISTER_IMPORT_ANY },
-    { id: "sys:help", label: "Помощь", url: "/help", keywords: "помощь help", section: "system" },
   ],
 }
 

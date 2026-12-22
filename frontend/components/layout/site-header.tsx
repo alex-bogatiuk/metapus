@@ -30,6 +30,7 @@ import { UnreadBadge, unreadLabel } from "./unread-badge"
 import { useNotificationStore } from "@/stores/useNotificationStore"
 import { useRecentStore } from "@/stores/useRecentStore"
 import { useShortcut } from "@/hooks/useShortcut"
+import { formatCombo } from "@/lib/keyboard-utils"
 import { useCommandPaletteStore } from "@/stores/useCommandPaletteStore"
 import { Search } from "lucide-react"
 
@@ -217,12 +218,12 @@ export function SiteHeader() {
                                 >
                                     {/* Phones only, where the shortcut is hidden: elsewhere it repeats the list's search icon. */}
                                     <Search className="sm:hidden" />
-                                    <kbd className="pointer-events-none hidden select-none font-mono text-[11px] font-medium sm:inline">
-                                        Ctrl K
+                                    <kbd className="pointer-events-none hidden select-none font-sans text-xs font-medium sm:inline">
+                                        {formatCombo("mod+k")}
                                     </kbd>
                                 </Button>
                             </TooltipTrigger>
-                            <TooltipContent side="bottom">Поиск и команды (Ctrl+K)</TooltipContent>
+                            <TooltipContent side="bottom">Поиск и команды ({formatCombo("mod+k")})</TooltipContent>
                         </Tooltip>
                     </div>
                 </TooltipProvider>
