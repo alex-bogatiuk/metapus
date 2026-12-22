@@ -6,6 +6,7 @@ import { resolveTitleFromUrl, tabIdForLocation } from "@/lib/tab-utils"
 import { useOptionsStore } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useTabsStore } from "@/stores/useTabsStore"
+import { useTabStateStore } from "@/stores/useTabStateStore"
 import dynamic from "next/dynamic"
 import { usePathname, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useState } from "react"
@@ -56,6 +57,8 @@ function RouteSync() {
       })
       if (result.warning) toast.warning(result.warning)
     }
+    // The page of a tab closed before this navigation is gone: its cache may go too.
+    useTabStateStore.getState().clearLeftTabs(tabId, useTabsStore.getState().tabs.map((t) => t.id))
   }, [pathname, searchParams, hydrated])
 
   // A title read from the URL before metadata loaded can miss the entity's

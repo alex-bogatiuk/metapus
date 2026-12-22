@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation"
 import { useTabsStore, type Tab } from "@/stores/useTabsStore"
 import { useRecentStore } from "@/stores/useRecentStore"
 import { useTabStateStore } from "@/stores/useTabStateStore"
-import { resolveTitleFromUrl } from "@/lib/tab-utils"
+import { resolveTitleFromUrl, tabIdForLocation } from "@/lib/tab-utils"
 
 const TAB_CLOSE_ANIMATION_MS = 180
 
@@ -15,11 +15,14 @@ const TAB_CLOSE_ANIMATION_MS = 180
  * Implements smooth Apple-style closing transitions:
  *  1. Tabs are marked closing and animate out (shrink, scale, fade out).
  *  2. Active tab navigation starts immediately.
- *  3. After 180ms, tabs are removed from state and cache is cleaned up.
+ *  3. After 180ms, tabs are removed from state and cache is cleaned up. The page
+ *     on screen keeps its cache until the route leaves it: navigation can take
+ *     longer than the animation, and the page would go blank meanwhile.
  */
 export function useCloseTab() {
   const router = useRouter()
   const clearTabState = useTabStateStore((s) => s.clearTab)
+  const clearTabStateOnLeave = useTabStateStore((s) => s.clearTabOnLeave)
 
   /**
    * Record closed tabs as recent and clean up associated state.
@@ -28,6 +31,8 @@ export function useCloseTab() {
    */
   const cleanupClosedTabs = useCallback(
     (closedIds: string[], tabSnapshot: Tab[]) => {
+      const { pathname, search } = window.location
+      const shownId = tabIdForLocation(pathname, new URLSearchParams(search))
       for (const id of closedIds) {
         // Record as recent using pre-mutation snapshot
         const tab = tabSnapshot.find((t) => t.id === id)
@@ -37,10 +42,11 @@ export function useCloseTab() {
             title: tab.title,
           })
         }
-        clearTabState(id)
+        if (id === shownId) clearTabStateOnLeave(id)
+        else clearTabState(id)
       }
     },
-    [clearTabState],
+    [clearTabState, clearTabStateOnLeave],
   )
 
   const navigateAfterClose = useCallback(

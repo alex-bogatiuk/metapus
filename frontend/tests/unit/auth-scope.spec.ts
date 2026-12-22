@@ -39,6 +39,21 @@ test("saving a draft preserves sibling state and closing the tab clears both", (
   expect(previewKey.read("/A")).toBeUndefined()
 })
 
+test("a closed tab still on screen is cleared once the route leaves it, unless it was opened again", () => {
+  const tabs = useTabStateStore.getState()
+  tabs.set("/A", draftKey, { secret: "edit" })
+  tabs.clearTabOnLeave("/A")
+  tabs.clearLeftTabs("/A", ["/B"])
+  expect(tabs.get("/A", draftKey)?.secret).toBe("edit")
+  tabs.clearLeftTabs("/B", ["/A", "/B"])
+  tabs.clearLeftTabs("/B", ["/B"])
+  expect(tabs.get("/A", draftKey)?.secret).toBe("edit")
+  tabs.clearTabOnLeave("/A")
+  tabs.clearLeftTabs("/B", ["/B"])
+  expect(draftKey.read("/A")).toBeUndefined()
+  expect(useTabStateStore.getState().leaving).toEqual([])
+})
+
 test("identity, tenant, session and rights transitions clear drafts and caches; rotation preserves edits", () => {
   const auth = useAuthStore.getState()
   auth.setAuth(tokens(), erpUser)

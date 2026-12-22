@@ -223,6 +223,31 @@ test("AutoForm back to list selects the open record, keeps the list's sort and l
   await expect(page.locator(`[data-tab-id="${server.listPath}/${targetId}"]`)).toHaveCount(1)
 })
 
+test("a closed form keeps its values on screen until the list is ready and drops its draft after", async ({ page }) => {
+  const server = await setup(page)
+  await page.goto(server.listPath)
+  await (await targetRow(page)).dblclick()
+  await expect(autoField(page, "name")).toHaveValue("Запись исходная")
+  await autoField(page, "name").fill("Брошенный черновик")
+
+  // The list's route payload arrives well after the closing animation.
+  let release!: () => void
+  const released = new Promise<void>(resolve => { release = resolve })
+  await page.route(url => url.pathname === server.listPath && url.searchParams.has("_rsc"), async route => { await released; await route.continue() })
+  const tab = page.locator(`[data-tab-id="${server.listPath}/${targetId}"]`)
+  await tab.getByRole("button").click()
+  await page.getByRole("button", { name: "Закрыть без сохранения", exact: true }).click()
+  await expect(tab).toHaveCount(0)
+  await expect(page).toHaveURL(`${server.listPath}/${targetId}`)
+  await expect(autoField(page, "name")).toHaveValue("Брошенный черновик")
+
+  release()
+  await expect(page).toHaveURL(server.listPath)
+  await (await targetRow(page)).dblclick()
+  await expect(autoField(page, "name")).toHaveValue("Запись исходная")
+  await expect(tab).not.toHaveAttribute("data-dirty", "true")
+})
+
 test("useCatalogForm back to list selects the open record", async ({ page }) => {
   const server = await setup(page, "counterparty")
   await page.goto(`${server.listPath}/${targetId}`)

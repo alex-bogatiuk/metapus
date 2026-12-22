@@ -14,7 +14,7 @@ type SetStateAction<T> = T | ((prev: T) => T)
  * On mount, restores the cached value if it exists; otherwise uses `defaultValue`.
  * On every `setValue` call, updates both local React state and the store.
  *
- * When the tab is closed, the cache is cleared by site-header.tsx → clearTab().
+ * When the tab is closed, the cache is cleared by useCloseTab.
  *
  * Usage:
  * ```tsx
