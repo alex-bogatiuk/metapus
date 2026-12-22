@@ -453,8 +453,9 @@ func (r *EventLogRepo) ListChanges(ctx context.Context, eventType eventlog.Event
 	return events, nil
 }
 
-// GetStats returns aggregated counts by severity.
-func (r *EventLogRepo) GetStats(ctx context.Context, f eventlog.StatsFilter) (eventlog.Stats, error) {
+// GetStats returns how many events of each severity match the filter, whatever
+// severities it names itself.
+func (r *EventLogRepo) GetStats(ctx context.Context, f eventlog.Filter) (eventlog.Stats, error) {
 	var stats eventlog.Stats
 
 	q := r.psql().
@@ -465,13 +466,10 @@ func (r *EventLogRepo) GetStats(ctx context.Context, f eventlog.StatsFilter) (ev
 			"COUNT(*) FILTER (WHERE severity = 'error') AS error",
 			"COUNT(*) FILTER (WHERE severity = 'critical') AS critical",
 		).
-		From("sys_event_log")
-
-	if f.DateFrom != nil {
-		q = q.Where(squirrel.GtOrEq{"created_at": *f.DateFrom})
-	}
-	if f.DateTo != nil {
-		q = q.Where(squirrel.LtOrEq{"created_at": *f.DateTo})
+		From("sys_event_log e")
+	f.Severities = nil
+	for _, cond := range r.buildWhereConditions(f) {
+		q = q.Where(cond)
 	}
 
 	sqlStr, args, err := q.ToSql()
@@ -505,6 +503,8 @@ func (r *EventLogRepo) buildWhereConditions(f eventlog.Filter) []squirrel.Sqlize
 	}
 	if f.EventType != "" {
 		conds = append(conds, squirrel.Eq{"e.event_type": f.EventType})
+	} else if len(f.ExcludeEventTypes) > 0 {
+		conds = append(conds, squirrel.NotEq{"e.event_type": f.ExcludeEventTypes})
 	}
 	if f.UserID != "" {
 		conds = append(conds, squirrel.Eq{"e.user_id": f.UserID})

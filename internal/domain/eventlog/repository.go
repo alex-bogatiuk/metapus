@@ -37,8 +37,9 @@ type Reader interface {
 	// GetByTraceID returns all events sharing the same trace ID, ordered chronologically.
 	GetByTraceID(ctx context.Context, traceID string) ([]Event, error)
 
-	// GetStats returns aggregated counts by severity for the given time range.
-	GetStats(ctx context.Context, filter StatsFilter) (Stats, error)
+	// GetStats returns how many events of each severity match the filter. The
+	// filter's own severities do not narrow it: the counts are what to choose from.
+	GetStats(ctx context.Context, filter Filter) (Stats, error)
 }
 
 // ChangeReader reads the history of one object with the recorded values. Its

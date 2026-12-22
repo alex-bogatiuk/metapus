@@ -3,7 +3,6 @@ package handlers
 import (
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -35,11 +34,6 @@ func parseDateParam(raw string, endOfDay bool) (time.Time, error) {
 type EventLogHandler struct {
 	BaseHandler
 	reader eventlog.Reader
-
-	// In-memory stats cache (TTL 30s)
-	statsMu    sync.RWMutex
-	statsCache *eventlog.Stats
-	statsAt    time.Time
 }
 
 // NewEventLogHandler creates a new event log handler.
@@ -47,13 +41,9 @@ func NewEventLogHandler(reader eventlog.Reader) *EventLogHandler {
 	return &EventLogHandler{reader: reader}
 }
 
-// List handles GET /system/event-log — list events with cursor pagination.
-func (h *EventLogHandler) List(c *gin.Context) {
-	ctx := c.Request.Context()
-
+// parseEventLogFilter reads the filter that the list and its statistics share.
+func parseEventLogFilter(c *gin.Context) (eventlog.Filter, error) {
 	f := eventlog.DefaultFilter()
-
-	// Parse filter params
 	if v := c.Query("category"); v != "" {
 		for cat := range strings.SplitSeq(v, ",") {
 			f.Categories = append(f.Categories, eventlog.Category(strings.TrimSpace(cat)))
@@ -67,6 +57,11 @@ func (h *EventLogHandler) List(c *gin.Context) {
 	if v := c.Query("eventType"); v != "" {
 		f.EventType = v
 	}
+	if v := c.Query("excludeEventType"); v != "" {
+		for eventType := range strings.SplitSeq(v, ",") {
+			f.ExcludeEventTypes = append(f.ExcludeEventTypes, eventlog.EventType(strings.TrimSpace(eventType)))
+		}
+	}
 	if v := c.Query("userId"); v != "" {
 		f.UserID = v
 	}
@@ -76,8 +71,7 @@ func (h *EventLogHandler) List(c *gin.Context) {
 	if v := c.Query("entityId"); v != "" {
 		parsed, err := id.Parse(v)
 		if err != nil {
-			h.Error(c, apperror.NewValidation("invalid entityId"))
-			return
+			return f, apperror.NewValidation("invalid entityId")
 		}
 		f.EntityID = &parsed
 	}
@@ -96,18 +90,28 @@ func (h *EventLogHandler) List(c *gin.Context) {
 	if v := c.Query("dateFrom"); v != "" {
 		t, err := parseDateParam(v, false)
 		if err != nil {
-			h.Error(c, apperror.NewValidation("invalid dateFrom format, expected YYYY-MM-DD or RFC3339"))
-			return
+			return f, apperror.NewValidation("invalid dateFrom format, expected YYYY-MM-DD or RFC3339")
 		}
 		f.DateFrom = &t
 	}
 	if v := c.Query("dateTo"); v != "" {
 		t, err := parseDateParam(v, true)
 		if err != nil {
-			h.Error(c, apperror.NewValidation("invalid dateTo format, expected YYYY-MM-DD or RFC3339"))
-			return
+			return f, apperror.NewValidation("invalid dateTo format, expected YYYY-MM-DD or RFC3339")
 		}
 		f.DateTo = &t
+	}
+	return f, nil
+}
+
+// List handles GET /system/event-log — list events with cursor pagination.
+func (h *EventLogHandler) List(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	f, err := parseEventLogFilter(c)
+	if err != nil {
+		h.Error(c, err)
+		return
 	}
 	if v := c.Query("orderBy"); v != "" {
 		f.OrderBy = v
@@ -175,54 +179,18 @@ func (h *EventLogHandler) Trace(c *gin.Context) {
 	c.JSON(http.StatusOK, dto.EventLogTraceResponse{Items: dto.FromEventLogEntries(events)})
 }
 
-// Stats handles GET /system/event-log/stats — aggregated statistics.
-// Cached in memory for 30 seconds to avoid expensive COUNT queries on every request.
+// Stats handles GET /system/event-log/stats — the count of each severity among
+// the events of the list's filter.
 func (h *EventLogHandler) Stats(c *gin.Context) {
-	ctx := c.Request.Context()
-
-	var sf eventlog.StatsFilter
-	if v := c.Query("dateFrom"); v != "" {
-		t, err := parseDateParam(v, false)
-		if err != nil {
-			h.Error(c, apperror.NewValidation("invalid dateFrom format"))
-			return
-		}
-		sf.DateFrom = &t
-	}
-	if v := c.Query("dateTo"); v != "" {
-		t, err := parseDateParam(v, true)
-		if err != nil {
-			h.Error(c, apperror.NewValidation("invalid dateTo format"))
-			return
-		}
-		sf.DateTo = &t
-	}
-
-	// Check cache with read lock (only for unfiltered stats)
-	if sf.DateFrom == nil && sf.DateTo == nil {
-		h.statsMu.RLock()
-		if h.statsCache != nil && time.Since(h.statsAt) < 30*time.Second {
-			cached := *h.statsCache
-			h.statsMu.RUnlock()
-			c.JSON(http.StatusOK, dto.FromEventLogStats(cached))
-			return
-		}
-		h.statsMu.RUnlock()
-	}
-
-	stats, err := h.reader.GetStats(ctx, sf)
+	f, err := parseEventLogFilter(c)
 	if err != nil {
 		h.Error(c, err)
 		return
 	}
-
-	// Update cache for unfiltered queries (write lock)
-	if sf.DateFrom == nil && sf.DateTo == nil {
-		h.statsMu.Lock()
-		h.statsCache = &stats
-		h.statsAt = time.Now()
-		h.statsMu.Unlock()
+	stats, err := h.reader.GetStats(c.Request.Context(), f)
+	if err != nil {
+		h.Error(c, err)
+		return
 	}
-
 	c.JSON(http.StatusOK, dto.FromEventLogStats(stats))
 }

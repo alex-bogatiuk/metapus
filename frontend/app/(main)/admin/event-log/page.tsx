@@ -57,9 +57,12 @@ import type {
 } from "@/types/event-log"
 import {
   EVENT_CATEGORIES,
-  EVENT_SEVERITIES,
   EVENT_SOURCES,
   EVENT_TYPES,
+  EVERY_EVENT_TYPE,
+  ROUTINE_EVENT_TYPE,
+  eventTypeLabel,
+  eventUser,
 } from "@/types/event-log"
 
 import { createTabStateKey } from "@/stores/useTabStateStore"
@@ -72,7 +75,6 @@ import { TraceDialog } from "./_components/trace-dialog"
 const tabStateKeys = {
   "items": createTabStateKey<EventLogEntry[]>("frontend/app/(main)/admin/event-log/page.tsx:items"),
   "stats": createTabStateKey<EventLogStats | null>("frontend/app/(main)/admin/event-log/page.tsx:stats"),
-  "totalCount": createTabStateKey<number>("frontend/app/(main)/admin/event-log/page.tsx:totalCount"),
   "hasMore": createTabStateKey<boolean>("frontend/app/(main)/admin/event-log/page.tsx:hasMore"),
   "category": createTabStateKey<string>("frontend/app/(main)/admin/event-log/page.tsx:category"),
   "severity": createTabStateKey<string>("frontend/app/(main)/admin/event-log/page.tsx:severity"),
@@ -116,7 +118,6 @@ function EventLogPageContent() {
 
   const [items, setItems] = useTabState(tabStateKeys["items"], [])
   const [stats, setStats] = useTabState(tabStateKeys["stats"], null)
-  const [totalCount, setTotalCount] = useTabState(tabStateKeys["totalCount"], 0)
   const [hasMore, setHasMore] = useTabState(tabStateKeys["hasMore"], false)
 
   const [loading, setLoading] = useState(!hasCachedItems)
@@ -163,20 +164,26 @@ function EventLogPageContent() {
   const hasAnyAdvancedFilter = !!(entityType || entityId || eventType || source || userId)
   const hasAnyFilter = !!(category || severity || search || dateFrom || dateTo || hasAnyAdvancedFilter)
 
-  const buildParams = useCallback(() => {
+  // What the counters and the list share: the counters show each severity of it.
+  const buildStatsParams = useCallback(() => {
     const params: Record<string, string | undefined> = {}
     if (category) params.category = category
-    if (severity) params.severity = severity
     if (debouncedSearch) params.search = debouncedSearch
     if (dateFrom) params.dateFrom = dateFrom
     if (dateTo) params.dateTo = dateTo
     if (entityType) params.entityType = entityType
     if (entityId) params.entityId = entityId
-    if (eventType) params.eventType = eventType
+    if (!eventType) params.excludeEventType = ROUTINE_EVENT_TYPE
+    else if (eventType !== EVERY_EVENT_TYPE) params.eventType = eventType
     if (source) params.source = source
     if (userId) params.userId = userId
     return params
-  }, [category, severity, debouncedSearch, dateFrom, dateTo, entityType, entityId, eventType, source, userId])
+  }, [category, debouncedSearch, dateFrom, dateTo, entityType, entityId, eventType, source, userId])
+
+  const buildParams = useCallback(
+    () => ({ ...buildStatsParams(), severity: severity || undefined }),
+    [buildStatsParams, severity],
+  )
 
   const fetchData = useCallback(
     async () => {
@@ -188,7 +195,6 @@ function EventLogPageContent() {
         if (!isCurrent()) return
         setItems(result.items)
         setHasMore(result.hasMore)
-        setTotalCount(result.totalCount ?? 0)
         nextCursorRef.current = result.nextCursor ?? ""
       } catch (err) {
         if (!isCurrent()) return
@@ -198,7 +204,7 @@ function EventLogPageContent() {
         if (isCurrent()) setLoading(false)
       }
     },
-    [buildParams, setItems, setHasMore, setTotalCount, listRequests]
+    [buildParams, setItems, setHasMore, listRequests]
   )
 
   const loadMore = useCallback(async () => {
@@ -228,17 +234,14 @@ function EventLogPageContent() {
     const isCurrent = statsRequests.begin()
     setStatsLoading(true)
     try {
-      const params: Record<string, string> = {}
-      if (dateFrom) params.dateFrom = dateFrom
-      if (dateTo) params.dateTo = dateTo
-      const s = await api.system.eventLog.stats(params)
+      const s = await api.system.eventLog.stats(buildStatsParams())
       if (isCurrent()) setStats(s)
     } catch {
       /* ignore */
     } finally {
       if (isCurrent()) setStatsLoading(false)
     }
-  }, [dateFrom, dateTo, setStats, statsRequests])
+  }, [buildStatsParams, setStats, statsRequests])
 
   // Keep ref in sync so debounced search always calls latest fetchData
   // Initial load (skip if we have cached items from a tab switch)
@@ -291,7 +294,7 @@ function EventLogPageContent() {
     + (entityType && !entityId ? 1 : 0)
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col gap-4 p-4 max-w-[1400px] mx-auto overflow-hidden">
+    <div className="flex w-full flex-1 min-h-0 flex-col gap-4 p-4 max-w-[1400px] mx-auto overflow-hidden max-md:overflow-y-auto">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -307,7 +310,7 @@ function EventLogPageContent() {
       </div>
 
       {/* Stats */}
-      <StatsCards stats={stats} loading={statsLoading} />
+      <StatsCards stats={stats} loading={statsLoading} severity={severity} onSeverityChange={setSeverity} />
 
       {/* Basic Filters */}
       <div className="flex flex-wrap items-center gap-2">
@@ -344,20 +347,6 @@ function EventLogPageContent() {
           </SelectContent>
         </Select>
 
-        <Select value={severity || "all"} onValueChange={(v) => setSeverity(v === "all" ? "" : v)}>
-          <SelectTrigger className="w-[160px] h-9">
-            <SelectValue placeholder="Важность" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Все уровни</SelectItem>
-            {EVENT_SEVERITIES.map((s) => (
-              <SelectItem key={s.value} value={s.value}>
-                {s.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
         {/* Date+time range filters */}
         <DateTimePicker
           value={dateFrom ? new Date(dateFrom) : undefined}
@@ -383,12 +372,6 @@ function EventLogPageContent() {
             <X className="h-3.5 w-3.5" />
             Сбросить
           </Button>
-        )}
-
-        {totalCount > 0 && (
-          <span className="text-sm text-muted-foreground ml-auto">
-            Всего: {totalCount.toLocaleString("ru-RU")}
-          </span>
         )}
       </div>
 
@@ -440,12 +423,13 @@ function EventLogPageContent() {
               </div>
 
               {/* Event Type */}
-              <Select value={eventType || "all"} onValueChange={(v) => setEventType(v === "all" ? "" : v)}>
-                <SelectTrigger className="w-[200px] h-9">
-                  <SelectValue placeholder="Тип события" />
+              <Select value={eventType || "default"} onValueChange={(v) => setEventType(v === "default" ? "" : v)}>
+                <SelectTrigger className="w-[260px] h-9" aria-label="Тип события">
+                  <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Все типы</SelectItem>
+                  <SelectItem value="default">Все, кроме обновления токена</SelectItem>
+                  <SelectItem value={EVERY_EVENT_TYPE}>Все типы</SelectItem>
                   {EVENT_TYPES.map((t) => (
                     <SelectItem key={t.value} value={t.value}>
                       {t.label}
@@ -505,7 +489,7 @@ function EventLogPageContent() {
               )}
               {eventType && (
                 <Badge variant="secondary" className="gap-1 pl-2 pr-1 h-6 text-xs">
-                  Тип: {EVENT_TYPES.find((t) => t.value === eventType)?.label ?? eventType}
+                  Тип: {eventType === EVERY_EVENT_TYPE ? "все" : eventTypeLabel(eventType)}
                   <button onClick={() => setEventType("")} className="ml-0.5 hover:text-foreground">
                     <X className="h-3 w-3" />
                   </button>
@@ -533,12 +517,12 @@ function EventLogPageContent() {
       </Collapsible>
 
       {/* Scrollable table area */}
-      <ScrollArea className="flex-1 min-h-0 border rounded-lg" viewportRef={scrollContainerRef}>
+      <ScrollArea fitWidth className="flex-1 min-h-0 border rounded-lg max-md:h-[70dvh] max-md:flex-none" viewportRef={scrollContainerRef}>
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead className="w-[160px]">Время</TableHead>
-              <TableHead className="w-[100px]">Важность</TableHead>
+              <TableHead className="w-[140px]">Важность</TableHead>
               <TableHead className="w-[100px]">Категория</TableHead>
               <TableHead className="w-[160px]">Тип</TableHead>
               <TableHead>Сообщение</TableHead>
@@ -591,12 +575,12 @@ function EventLogPageContent() {
                   <TableCell>
                     <CategoryBadge category={e.category} />
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{e.eventType}</TableCell>
+                  <TableCell className="text-sm" title={e.eventType}>{eventTypeLabel(e.eventType)}</TableCell>
                   <TableCell className="max-w-[300px] truncate text-sm">
                     {e.message}
                   </TableCell>
                   <TableCell className="text-xs truncate">
-                    {e.userEmail || e.userId || "—"}
+                    {eventUser(e) || "—"}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {e.durationMs != null ? `${e.durationMs}ms` : "—"}

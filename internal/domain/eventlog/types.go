@@ -109,6 +109,7 @@ const (
 // System events
 const (
 	EventSystemOptionChanged        EventType = "system.option_changed"
+	EventSystemSettingsChanged      EventType = "system.settings_changed"
 	EventSystemMigration            EventType = "system.migration"
 	EventSystemPanic                EventType = "system.panic"
 	EventSystemStartup              EventType = "system.startup"
@@ -155,20 +156,22 @@ type Event struct {
 
 // Filter contains parameters for querying the event log.
 type Filter struct {
-	Categories   []Category
-	Severities   []Severity
-	EventType    string
-	UserID       string
-	EntityType   string
-	EntityID     *id.ID
-	EntityNumber string // exact match on entity_number column
-	Source       string
-	Search       string // trigram search on message
-	TraceID      string
-	DateFrom     *time.Time
-	DateTo       *time.Time
-	OrderBy      string
-	Limit        int
+	Categories []Category
+	Severities []Severity
+	EventType  string
+	// ExcludeEventTypes leaves out routine events, unless EventType asks for one.
+	ExcludeEventTypes []EventType
+	UserID            string
+	EntityType        string
+	EntityID          *id.ID
+	EntityNumber      string // exact match on entity_number column
+	Source            string
+	Search            string // trigram search on message
+	TraceID           string
+	DateFrom          *time.Time
+	DateTo            *time.Time
+	OrderBy           string
+	Limit             int
 }
 
 // DefaultFilter returns sensible defaults.
@@ -182,12 +185,6 @@ func DefaultFilter() Filter {
 // ---------------------------------------------------------------------------
 // Stats — aggregated counts for KPI cards
 // ---------------------------------------------------------------------------
-
-// StatsFilter limits the time range for statistics.
-type StatsFilter struct {
-	DateFrom *time.Time
-	DateTo   *time.Time
-}
 
 // Stats contains aggregated event counts by severity.
 type Stats struct {

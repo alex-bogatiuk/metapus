@@ -42,7 +42,7 @@ func NewAuthHandler(base *BaseHandler, service *auth.Service, profileRepo securi
 }
 
 // emitSessionEvent writes a session event to the event log (best-effort).
-func (h *AuthHandler) emitSessionEvent(ctx context.Context, eventType eventlog.EventType, severity eventlog.Severity, email, clientIP, message string, details map[string]any) {
+func (h *AuthHandler) emitSessionEvent(ctx context.Context, eventType eventlog.EventType, severity eventlog.Severity, userID, email, clientIP, message string, details map[string]any) {
 	if h.eventWriter == nil {
 		return
 	}
@@ -51,6 +51,7 @@ func (h *AuthHandler) emitSessionEvent(ctx context.Context, eventType eventlog.E
 		Severity:  severity,
 		EventType: eventType,
 		Source:    "api",
+		UserID:    userID,
 		ClientIP:  clientIP,
 		Message:   message,
 		Details:   details,
@@ -130,7 +131,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	result, err := h.service.Login(ctx, req.ToCredentials(), info)
 	if err != nil {
 		h.emitSessionEvent(ctx, eventlog.EventSessionLoginFailed, eventlog.SeverityWarning,
-			req.Email, c.ClientIP(),
+			"", req.Email, c.ClientIP(),
 			fmt.Sprintf("Login failed: %s", req.Email),
 			map[string]any{"email": req.Email, "user_agent": c.Request.UserAgent(), "error": err.Error()},
 		)
@@ -148,7 +149,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	h.emitSessionEvent(ctx, eventlog.EventSessionLogin, eventlog.SeverityInfo,
-		req.Email, c.ClientIP(),
+		result.User.ID.String(), req.Email, c.ClientIP(),
 		fmt.Sprintf("User logged in: %s", result.User.Email),
 		map[string]any{"email": result.User.Email, "user_id": result.User.ID.String(), "user_agent": c.Request.UserAgent()},
 	)
@@ -324,7 +325,7 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 	}
 
 	h.emitSessionEvent(ctx, eventlog.EventSessionRefresh, eventlog.SeverityInfo,
-		"", c.ClientIP(),
+		tokens.CacheScope.PrincipalID, "", c.ClientIP(),
 		"Token refreshed",
 		map[string]any{"user_agent": c.Request.UserAgent()},
 	)
@@ -360,7 +361,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	h.clearRefreshTokenCookie(c)
 
 	h.emitSessionEvent(ctx, eventlog.EventSessionLogout, eventlog.SeverityInfo,
-		user.Email, c.ClientIP(),
+		user.UserID, user.Email, c.ClientIP(),
 		fmt.Sprintf("User logged out: %s", user.Email),
 		map[string]any{"email": user.Email, "user_id": user.UserID},
 	)
@@ -840,7 +841,7 @@ func (h *AuthHandler) Impersonate(c *gin.Context) {
 		adminID = adminUser.UserID
 	}
 	h.emitSessionEvent(ctx, eventlog.EventSessionImpersonate, eventlog.SeverityWarning,
-		adminEmail, c.ClientIP(),
+		adminID, adminEmail, c.ClientIP(),
 		fmt.Sprintf("Admin %s impersonated user %s", adminEmail, user.Email),
 		map[string]any{
 			"admin_email":    adminEmail,

@@ -15,7 +15,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useTabsStore } from "@/stores/useTabsStore"
-import type { EventLogEntry } from "@/types/event-log"
+import { EVENT_CATEGORIES, EVENT_SEVERITIES, eventTypeLabel, eventUser, type EventLogEntry } from "@/types/event-log"
 import { SeverityBadge } from "./severity-badge"
 
 /** Resolves entity metadata for display in the detail dialog. */
@@ -68,11 +68,11 @@ export function DetailDialog({
 
   const fields = [
     { label: "ID", value: event.id },
-    { label: "Категория", value: event.category },
-    { label: "Важность", value: event.severity },
+    { label: "Категория", value: EVENT_CATEGORIES.find((c) => c.value === event.category)?.label ?? event.category },
+    { label: "Важность", value: EVENT_SEVERITIES.find((s) => s.value === event.severity)?.label ?? event.severity },
     { label: "Тип", value: event.eventType },
     { label: "Источник", value: event.source },
-    { label: "Пользователь", value: event.userEmail || event.userId || "—" },
+    { label: "Пользователь", value: eventUser(event) || "—" },
     { label: "IP", value: event.clientIp || "—" },
     { label: "Сущность", value: entityDisplay },
     { label: "Номер", value: event.entityNumber || "—" },
@@ -97,7 +97,7 @@ export function DetailDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <SeverityBadge severity={event.severity} />
-            <span className="truncate">{event.eventType}</span>
+            <span className="truncate">{eventTypeLabel(event.eventType)}</span>
           </DialogTitle>
           <DialogDescription className="sr-only">Детали события</DialogDescription>
         </DialogHeader>

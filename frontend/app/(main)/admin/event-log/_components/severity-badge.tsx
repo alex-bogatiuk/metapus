@@ -1,6 +1,6 @@
 import { AlertCircle, AlertTriangle, Info, XCircle } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import type { EventSeverity } from "@/types/event-log"
+import { EVENT_SEVERITIES, type EventSeverity } from "@/types/event-log"
 
 const SEVERITY_CONFIG: Record<
   EventSeverity,
@@ -18,7 +18,7 @@ export function SeverityBadge({ severity }: { severity: EventSeverity }) {
   return (
     <Badge variant="outline" className={`gap-1 ${cfg.color} border-current/20`}>
       <Icon className="h-3 w-3" />
-      {severity}
+      {EVENT_SEVERITIES.find((s) => s.value === severity)?.label ?? severity}
     </Badge>
   )
 }

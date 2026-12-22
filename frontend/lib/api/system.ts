@@ -38,7 +38,8 @@ export const systemApi = {
             apiFetch<{ items: import("@/types/event-log").EventLogEntry[] }>(
                 `/system/event-log/trace/${traceId}`
             ),
-        stats: (params: { dateFrom?: string; dateTo?: string } = {}) => {
+        /** Counts of each severity under the list's filter. */
+        stats: (params: Record<string, string | undefined> = {}) => {
             const entries = Object.entries(params).filter(([, v]) => v !== undefined) as [string, string][]
             const qs = entries.length > 0 ? "?" + new URLSearchParams(entries).toString() : ""
             return apiFetch<import("@/types/event-log").EventLogStats>(
