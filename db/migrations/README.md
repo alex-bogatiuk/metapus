@@ -52,7 +52,7 @@
 | `00002_auth.sql` | Пользователи, роли, права платформы и их seed, сессии, MFA, RLS/FLS/CEL. Права зарегистрированных сущностей создаёт `migration.SyncPermissions` после миграций |
 | `00003_catalogs.sql` | Валюты, организации, контрагенты, договоры |
 | `00004_platform.sql` | Настройки, сервисные и интеграционные аккаунты (провайдер — идентификатор каталога, список задаёт конфигурация), курсы валют (источники, соответствия, котировки, состояние загрузки), автоматизация, уведомления, варианты отчётов, list views, worker jobs |
-| `00005_accumulation_registers.sql` | Общие функции триггеров декларативных регистров накопления: `sys_accumulation_balances` ведёт остатки, `sys_accumulation_movements_immutable` запрещает UPDATE движений |
+| `00005_accumulation_registers.sql` | Общие функции триггеров декларативных регистров накопления: `sys_accumulation_balances` ведёт остатки, `sys_accumulation_movements_immutable` запрещает UPDATE движений; `sys_accumulation_monthly_dirty` отмечает месяц, с которого устарели месячные итоги |
 | `00006_period_lock.sql` | `sys_period_locks`: даты запрета изменения документов (общая и по организациям) |
 | `00007_document_status_history.sql` | `sys_document_status_history`: история статусов документов со статусной моделью |
 | `00008_sequence_boundaries.sql` | `sys_sequence_boundaries`: границы последовательностей документов (перепроведение закрытий периода) |

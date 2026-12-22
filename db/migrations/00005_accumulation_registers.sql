@@ -61,11 +61,32 @@ BEGIN
         USING ERRCODE = 'restrict_violation';
 END;
 $func$ LANGUAGE plpgsql;
+-- Checkpoint invalidation is append-only until a worker consumes it. It is
+-- part of the movement statement's transaction, including COPY and reversal.
+-- No common state row is locked by document writers.
+CREATE FUNCTION sys_accumulation_monthly_dirty()
+RETURNS TRIGGER AS $func$
+DECLARE
+    dirty_table TEXT := TG_ARGV[0];
+    source TEXT := CASE TG_OP WHEN 'INSERT' THEN 'new_rows' ELSE 'old_rows' END;
+BEGIN
+    IF TG_OP = 'TRUNCATE' THEN
+        EXECUTE format('INSERT INTO %I (_boundary) VALUES (''-infinity''::date)', dirty_table);
+    ELSE
+        EXECUTE format(
+            'INSERT INTO %I (_boundary) SELECT (date_trunc(''month'', min(period) AT TIME ZONE ''UTC'') + interval ''1 month'')::date FROM %I HAVING count(*) > 0',
+            dirty_table, source);
+    END IF;
+    RETURN NULL;
+END;
+$func$ LANGUAGE plpgsql;
+
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+DROP FUNCTION sys_accumulation_monthly_dirty();
 DROP FUNCTION sys_accumulation_movements_immutable();
 DROP FUNCTION sys_accumulation_balances();
 -- +goose StatementEnd

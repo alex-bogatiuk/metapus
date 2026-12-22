@@ -10,9 +10,12 @@ type RegisterMeta struct {
 	Balances       bool
 	MovementsTable string
 	// BalancesTable is empty for a register of turnovers.
-	BalancesTable string
-	Dimensions    []RegisterField
-	Resources     []RegisterField
+	BalancesTable          string
+	MonthlyTotalsTable     string
+	MonthlyBoundariesTable string
+	MonthlyDirtyTable      string
+	Dimensions             []RegisterField
+	Resources              []RegisterField
 }
 
 // RegisterFieldType is how a register field is stored.

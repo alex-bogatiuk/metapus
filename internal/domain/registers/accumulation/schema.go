@@ -68,6 +68,11 @@ type Definition struct {
 	// combination the document leaves below zero without lowering it, such
 	// as a receipt into a balance that is already negative, passes.
 	NonNegative bool
+	// MonthlyTotals enables optional cumulative checkpoints of historical
+	// balances. The owner migration supplies the tables and invalidation
+	// triggers; the platform worker builds them. Only balance registers
+	// support checkpoints.
+	MonthlyTotals bool
 	// RLSDimensions limits who reads the register's rows (RLS): each security
 	// dimension of a profile (for example "organization") names the column of
 	// a reference dimension that holds it. Reports and the document's
@@ -153,6 +158,32 @@ func (s *Schema) BalancesTable() string {
 		return ""
 	}
 	return s.Table + "_balances"
+}
+
+// MonthlyTotalsTable stores non-zero cumulative balances at UTC month boundaries.
+func (s *Schema) MonthlyTotalsTable() string {
+	if !s.MonthlyTotals {
+		return ""
+	}
+	return s.Table + "_month_totals"
+}
+
+// MonthlyBoundariesTable identifies completely published checkpoints, even
+// when their balances are empty.
+func (s *Schema) MonthlyBoundariesTable() string {
+	if !s.MonthlyTotals {
+		return ""
+	}
+	return s.Table + "_months"
+}
+
+// MonthlyDirtyTable records the earliest affected boundary of each committed
+// movement statement.
+func (s *Schema) MonthlyDirtyTable() string {
+	if !s.MonthlyTotals {
+		return ""
+	}
+	return s.Table + "_month_dirty"
 }
 
 // HeaderColumns are the movements' columns every register has.
@@ -260,6 +291,10 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 	if def.NonNegative && def.Kind != Balances {
 		add("a %s register has no balances to keep non-negative", def.Kind)
 	}
+	if def.MonthlyTotals && def.Kind != Balances {
+		add("a %s register has no historical balances to checkpoint", def.Kind)
+	}
+
 	schema := &Schema{Definition: def, movement: movement}
 	if movement.Kind() != reflect.Struct {
 		add("movement type %s is not a struct", movement)

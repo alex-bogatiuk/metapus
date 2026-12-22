@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/registerquery"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -84,6 +85,27 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
 		return squirrel.SelectBuilder{}, err
 	}
 	b := squirrel.Select().From(table + " AS r").Where(constraints)
+	// Only the balance prefix may use a checkpoint. Header-level CEL can
+	// distinguish original movements, so it must run on the original rows.
+	// RLS uses registered dimensions, all of which the checkpoint preserves.
+	var cutoff time.Time
+	if meta.MonthlyTotalsTable != "" && len(rules) == 0 && fromMovements {
+		if view == schema.ViewBalances {
+			cutoff = q.To
+		}
+		if view == schema.ViewBalancesAndTurnovers && !q.From.IsZero() {
+			cutoff = q.From
+			if !q.To.IsZero() && q.To.Before(cutoff) {
+				cutoff = q.To
+			}
+		}
+	}
+	choose := func(b squirrel.SelectBuilder) squirrel.SelectBuilder {
+		if cutoff.IsZero() {
+			return b
+		}
+		return registerquery.ForMetadata(meta).Choose(b, cutoff, q.To, "r")
+	}
 	if fromMovements {
 		if !q.From.IsZero() && view != schema.ViewBalancesAndTurnovers && view != schema.ViewBalances {
 			b = b.Where(squirrel.GtOrEq{"r.period": q.From})
@@ -224,8 +246,9 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
 			// The reader sees none of the sums: no row may stand for them.
 			return b.Having("FALSE"), nil
 		}
-		return b.Having(squirrel.Or(having)), nil
+		return choose(b.Having(squirrel.Or(having))), nil
 	}
+	b = choose(b)
 	// The sums were split by currencies the report does not read: one row
 	// per combination it reads, kept by its sums over them.
 	var outputs []string

@@ -210,6 +210,32 @@ CREATE TRIGGER trg_reg_stock_balances_delete
     REFERENCING OLD TABLE AS old_rows
     FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_stock_balances', 'warehouse_id,item_id,customer_order_id', 'quantity');
 
+-- Historical checkpoints of stock balances, independent of the current
+-- balance table. The platform worker publishes complete UTC month boundaries.
+CREATE INDEX idx_reg_stock_movements_period ON reg_stock_movements (period);
+CREATE TABLE reg_stock_months (
+ _boundary DATE PRIMARY KEY CHECK (extract(day FROM _boundary)=1)
+);
+CREATE TABLE reg_stock_month_totals (
+ _boundary DATE NOT NULL REFERENCES reg_stock_months(_boundary) ON DELETE CASCADE,
+ warehouse_id UUID NOT NULL,
+ item_id UUID NOT NULL,
+ customer_order_id UUID NOT NULL,
+ quantity NUMERIC NOT NULL,
+ PRIMARY KEY (_boundary, warehouse_id, item_id, customer_order_id)
+);
+CREATE TABLE reg_stock_month_dirty (_boundary DATE NOT NULL);
+CREATE INDEX idx_reg_stock_month_dirty_boundary ON reg_stock_month_dirty (_boundary);
+CREATE TRIGGER trg_reg_stock_month_dirty_insert
+    AFTER INSERT ON reg_stock_movements REFERENCING NEW TABLE AS new_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_monthly_dirty('reg_stock_month_dirty');
+CREATE TRIGGER trg_reg_stock_month_dirty_delete
+    AFTER DELETE ON reg_stock_movements REFERENCING OLD TABLE AS old_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_monthly_dirty('reg_stock_month_dirty');
+CREATE TRIGGER trg_reg_stock_month_dirty_truncate
+    AFTER TRUNCATE ON reg_stock_movements
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_monthly_dirty('reg_stock_month_dirty');
+
 CREATE TABLE reg_customer_orders_movements (
  line_id           UUID        PRIMARY KEY,
  recorder_id       UUID        NOT NULL,
@@ -297,8 +323,11 @@ DROP TABLE reg_supplier_settlements_balances;
 DROP TABLE reg_supplier_settlements_movements;
 DROP TABLE reg_customer_orders_balances;
 DROP TABLE reg_customer_orders_movements;
-DROP TABLE reg_stock_balances;
 DROP TABLE reg_stock_movements;
+DROP TABLE reg_stock_month_dirty;
+DROP TABLE reg_stock_month_totals;
+DROP TABLE reg_stock_months;
+DROP TABLE reg_stock_balances;
 DROP TABLE reg_warehouse_stock_balances;
 DROP TABLE reg_warehouse_stock_movements;
 DROP TABLE doc_goods_receipts__goods;

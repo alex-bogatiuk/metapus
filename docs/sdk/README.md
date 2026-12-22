@@ -28,7 +28,7 @@
 | `pkg/sdk/registers` | хранение движений регистров, написанных вручную: `BaseAccumulationRepo`. Декларативные регистры хранит сама платформа |
 | `pkg/sdk/configuration` | контракт `Configuration` и части процессов: `Server`, `Worker`, `SeedEnv`, маршруты outbox, компоненты, очистки |
 | `pkg/sdk/integrations`, `contracts` | каталог интеграций, потребители пулов, HTTP-контракты собственных маршрутов |
-| `pkg/sdk/sdktest` | только для тестов. `Check` — контрактная проверка конфигурации; фикстуры своей базы: `Migrate`, `OpenPool`, `NewTxManager`, `WithPool`; с тегом `integration`: `NewTenant` — свежий тенант с её миграциями, `NewTenantWithMigrations` — то же для тестов внутри пакетов конфигурации, `NewMetaDatabase` — свежая мета-база, `NewExchangeRateDatabase` — пустая база в тестовом кластере (`METAPUS_TEST_ADMIN_DSN`); без тега: `NewRouter` — роутер платформы с тестовыми заглушками, через `RouteModule` отдаёт реестр метаданных с полями расширений |
+| `pkg/sdk/sdktest` | только для тестов. `Check` — контрактная проверка конфигурации; фикстуры своей базы: `Migrate`, `OpenPool`, `NewTxManager`, `WithPool`; с тегом `integration`: `NewTenant` — свежий тенант с её миграциями, `NewTenantWithMigrations` — то же для тестов внутри пакетов конфигурации, `NewMetaDatabase` — свежая мета-база, `NewExchangeRateDatabase` — пустая база в тестовом кластере (`METAPUS_TEST_ADMIN_DSN`); без тега: `NewRouter` — роутер платформы с тестовыми заглушками, через `RouteModule` отдаёт реестр метаданных с полями расширений; `AdvanceMonthlyTotals` — следующая контрольная точка [месячных итогов](../systems/posting-engine.md#месячные-итоги-исторических-остатков) |
 
 ### Расширенный слой
 

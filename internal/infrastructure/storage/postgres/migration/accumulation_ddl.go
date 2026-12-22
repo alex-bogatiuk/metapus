@@ -68,6 +68,32 @@ func AccumulationDDL(schema *accumulation.Schema) string {
 		fmt.Fprintf(&b, "CREATE TRIGGER trg_%s_balances_%s\n    AFTER %s ON %s\n    REFERENCING %s\n    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('%s');\n",
 			schema.Table, op.name, op.event, movements, op.transition, strings.Join(args, "', '"))
 	}
+	if schema.MonthlyTotals {
+		b.WriteString(monthlyTotalsDDL(schema))
+	}
+	return b.String()
+}
+
+func monthlyTotalsDDL(schema *accumulation.Schema) string {
+	var b strings.Builder
+	movements, months, totals, dirty := schema.MovementsTable(), schema.MonthlyBoundariesTable(), schema.MonthlyTotalsTable(), schema.MonthlyDirtyTable()
+	fmt.Fprintf(&b, "\nCREATE INDEX idx_%s_period ON %s (period);\n", movements, movements)
+	fmt.Fprintf(&b, "CREATE TABLE %s (_boundary DATE PRIMARY KEY CHECK (extract(day FROM _boundary)=1));\n", months)
+	fmt.Fprintf(&b, "CREATE TABLE %s (\n _boundary DATE NOT NULL REFERENCES %s(_boundary) ON DELETE CASCADE,\n", totals, months)
+	for _, field := range schema.PhysicalDimensions() {
+		fmt.Fprintf(&b, " %s %s NOT NULL,\n", field.Column, strings.ToUpper(field.SQLType))
+	}
+	for _, field := range schema.Resources {
+		// Cumulative resources are numeric to avoid intermediate bigint
+		// overflow when later movements bring a balance back into range.
+		fmt.Fprintf(&b, " %s NUMERIC NOT NULL,\n", field.Column)
+	}
+	fmt.Fprintf(&b, " PRIMARY KEY (_boundary, %s)\n);\n", strings.Join(schema.DimensionColumns(), ", "))
+	fmt.Fprintf(&b, "CREATE TABLE %s (_boundary DATE NOT NULL);\n", dirty)
+	fmt.Fprintf(&b, "CREATE INDEX idx_%s_boundary ON %s (_boundary);\n", dirty, dirty)
+	for _, event := range []struct{ name, action, transition string }{{"insert", "INSERT", "REFERENCING NEW TABLE AS new_rows"}, {"delete", "DELETE", "REFERENCING OLD TABLE AS old_rows"}, {"truncate", "TRUNCATE", ""}} {
+		fmt.Fprintf(&b, "CREATE TRIGGER trg_%s_month_dirty_%s\n    AFTER %s ON %s %s\n    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_monthly_dirty('%s');\n", schema.Table, event.name, event.action, movements, event.transition, dirty)
+	}
 	return b.String()
 }
 

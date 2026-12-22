@@ -62,8 +62,6 @@ type reportInvoice struct {
 func (r *reportInvoice) GetID() id.ID { return r.ID }
 
 var (
-	debtsRegister = accumulation.New[debtMovement](accumulation.Definition{Key: "debts", Label: "Долги", Table: "reg_report_debts", Kind: accumulation.Balances,
-		RLSDimensions: map[string]string{"organization": "organization_id"}})
 	soldRegister = accumulation.New[soldMovement](accumulation.Definition{Key: "sold", Label: "Продано", Table: "reg_report_sold", Kind: accumulation.Turnovers})
 )
 
@@ -75,6 +73,7 @@ type Registers struct {
 	OrgA, OrgB id.ID
 	Invoice    id.ID
 	USD        id.ID
+	Debts      *accumulation.Schema
 }
 
 // Moscow is the tenant zone of Registers: a date parameter is a Moscow day.
@@ -91,6 +90,19 @@ var Moscow = func() *time.Location {
 // sold-movements.
 func NewRegisters(t *testing.T) Registers {
 	t.Helper()
+	return newRegisters(t, false)
+}
+
+// NewMonthlyRegisters enables checkpoints on the balance register.
+func NewMonthlyRegisters(t *testing.T) Registers {
+	t.Helper()
+	return newRegisters(t, true)
+}
+
+func newRegisters(t *testing.T, monthly bool) Registers {
+	t.Helper()
+	debtsRegister := accumulation.New[debtMovement](accumulation.Definition{Key: "debts", Label: "Долги", Table: "reg_report_debts", Kind: accumulation.Balances, MonthlyTotals: monthly,
+		RLSDimensions: map[string]string{"organization": "organization_id"}})
 	db := testsupport.NewSecurityTenants(t)[0]
 	names := map[string]string{"invoice": "Invoice"}
 	debtsRegister.Schema().BindTypedRefs(func(path string, keys []string) []string { return metadata.ResolveRefNames(path, keys, names) }, map[string]string{"Invoice": "Счёт"})
@@ -105,7 +117,7 @@ func NewRegisters(t *testing.T) Registers {
 	exec(`CREATE TABLE report_currency(id uuid PRIMARY KEY, iso_code text, decimal_places int, name text NOT NULL DEFAULT 'Валюта');
 CREATE TABLE report_invoice(id uuid PRIMARY KEY, number text, date timestamptz);
 CREATE TABLE report_organization(id uuid PRIMARY KEY, name text)`)
-	r := Registers{DB: db, OrgA: id.New(), OrgB: id.New(), Invoice: id.New(), USD: id.New()}
+	r := Registers{DB: db, OrgA: id.New(), OrgB: id.New(), Invoice: id.New(), USD: id.New(), Debts: debtsRegister.Schema()}
 	exec(`INSERT INTO report_currency VALUES($1,'USD',2)`, r.USD)
 	exec(`INSERT INTO report_invoice VALUES($1,'N-1','2026-01-05')`, r.Invoice)
 	exec(`INSERT INTO report_organization VALUES($1,'Организация A'),($2,'Организация B')`, r.OrgA, r.OrgB)

@@ -71,9 +71,14 @@ type accumulationFixture struct {
 
 func newAccumulationFixture(t *testing.T) *accumulationFixture {
 	t.Helper()
+	return newAccumulationFixtureWithMonthly(t, false)
+}
+
+func newAccumulationFixtureWithMonthly(t *testing.T, monthly bool) *accumulationFixture {
+	t.Helper()
 	tenant := testsupport.NewSecurityTenants(t)[0]
 	register := accumulation.New[salesMovement](accumulation.Definition{
-		Key: "test_sales", Label: "Продажи (тест)", Table: "reg_test_sales", Kind: accumulation.Balances,
+		Key: "test_sales", Label: "Продажи (тест)", Table: "reg_test_sales", Kind: accumulation.Balances, MonthlyTotals: monthly,
 	})
 	register.Bind(register_repo.NewAccumulationStore())
 	f := &accumulationFixture{
@@ -189,4 +194,12 @@ func TestDeclarativeRegisterCheckFindsDrift(t *testing.T) {
 	require.ErrorContains(t, err, "reg_test_sales_balances.amount is nullable")
 	require.ErrorContains(t, err, "no AFTER DELETE statement trigger")
 	require.ErrorContains(t, err, "CREATE TABLE reg_test_sales_movements")
+}
+
+func TestMonthlyRegisterCheckFindsDrift(t *testing.T) {
+	f := newAccumulationFixtureWithMonthly(t, true)
+	require.NoError(t, f.check(t))
+	_, err := f.tenant.Pool.Exec(f.ctx, "DROP TRIGGER trg_reg_test_sales_month_dirty_delete ON reg_test_sales_movements")
+	require.NoError(t, err)
+	require.ErrorContains(t, f.check(t), "no AFTER DELETE statement trigger invalidating monthly totals")
 }

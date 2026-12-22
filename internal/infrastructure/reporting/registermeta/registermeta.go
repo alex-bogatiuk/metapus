@@ -22,9 +22,10 @@ func ReadPermission(key string) string { return "register:" + key + ":read" }
 // composite reference over documents.
 func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
 	meta := &metadata.RegisterMeta{
-		Balances:       s.Kind == accumulation.Balances,
-		MovementsTable: s.MovementsTable(),
-		BalancesTable:  s.BalancesTable(),
+		Balances:           s.Kind == accumulation.Balances,
+		MovementsTable:     s.MovementsTable(),
+		BalancesTable:      s.BalancesTable(),
+		MonthlyTotalsTable: s.MonthlyTotalsTable(), MonthlyBoundariesTable: s.MonthlyBoundariesTable(), MonthlyDirtyTable: s.MonthlyDirtyTable(),
 	}
 	def := metadata.EntityDef{
 		Name:           s.Key,

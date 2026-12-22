@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/registerquery"
 )
 
 // AccumulationStore keeps the movements and balances of declarative
@@ -96,8 +97,11 @@ func (s *AccumulationStore) SelectBalances(ctx context.Context, schema *accumula
 
 // SelectBalancesAt sums the movements before at.
 func (s *AccumulationStore) SelectBalancesAt(ctx context.Context, schema *accumulation.Schema, at time.Time, filter accumulation.Filter, dst any) error {
-	q := s.sums(schema).Where(squirrel.Lt{"period": at}).Where(dimensionFilter(filter))
-	return s.selectInto(ctx, schema.Table, s.grouped(schema, q), dst)
+	q := s.grouped(schema, s.sums(schema).Where(squirrel.Lt{"period": at}).Where(dimensionFilter(filter)))
+	if schema.MonthlyTotals {
+		q = registerquery.ForSchema(schema).Choose(q, at, at, "movements").OrderBy(quoted(schema.DimensionColumns())...).PlaceholderFormat(squirrel.Dollar)
+	}
+	return s.selectInto(ctx, schema.Table, q, dst)
 }
 
 // SelectTurnovers sums the movements of [from, to).

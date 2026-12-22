@@ -442,6 +442,9 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 		subsWg.Go(func() {
 			scheduler.Start(ctx) // blocks until ctx is cancelled
 		})
+		if w.factories != nil {
+			subsWg.Go(func() { runMonthlyTotals(ctx, recorder, w.factories.AccumulationRegisters()) })
+		}
 	}
 
 	// ── The configuration's components ─────────────────────────────────

@@ -26,7 +26,7 @@ type Movement struct {
 // Neither the free stock nor a reserve goes below zero.
 var Register = accumulation.New[Movement](accumulation.Definition{
 	Key: "stock", Label: "Запасы", Table: "reg_stock", Kind: accumulation.Balances,
-	NonNegative: true,
+	NonNegative: true, MonthlyTotals: true,
 })
 
 // Free is the order of the free stock: none.

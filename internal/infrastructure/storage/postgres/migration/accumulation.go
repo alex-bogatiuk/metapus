@@ -109,6 +109,70 @@ func accumulationProblems(ctx context.Context, db *sql.DB, schema *accumulation.
 				schema.MovementsTable(), event.name, strings.Join(args, "', '")))
 		}
 	}
+	if schema.MonthlyTotals {
+		monthly, err := monthlyProblems(ctx, db, schema, triggers)
+		if err != nil {
+			return nil, err
+		}
+		problems = append(problems, monthly...)
+	}
+	return problems, nil
+}
+
+func monthlyProblems(ctx context.Context, db *sql.DB, schema *accumulation.Schema, triggers []trigger) ([]string, error) {
+	months, totals, dirty := schema.MonthlyBoundariesTable(), schema.MonthlyTotalsTable(), schema.MonthlyDirtyTable()
+	sums := []column{{"_boundary", "date"}}
+	for _, f := range schema.PhysicalDimensions() {
+		sums = append(sums, column{f.Column, f.SQLType})
+	}
+	for _, f := range schema.Resources {
+		sums = append(sums, column{f.Column, "numeric"})
+	}
+	var problems []string
+	for _, table := range []struct {
+		name    string
+		columns []column
+		key     []string
+	}{
+		{months, []column{{"_boundary", "date"}}, []string{"_boundary"}},
+		{totals, sums, append([]string{"_boundary"}, schema.DimensionColumns()...)},
+		{dirty, []column{{"_boundary", "date"}}, nil},
+	} {
+		p, err := tableProblems(ctx, db, table.name, table.columns, "")
+		if err != nil {
+			return nil, err
+		}
+		problems = append(problems, p...)
+		if table.key != nil {
+			key, err := primaryKey(ctx, db, table.name)
+			if err != nil {
+				return nil, err
+			}
+			if !slices.Equal(key, slices.Sorted(slices.Values(table.key))) {
+				problems = append(problems, fmt.Sprintf("%s has unexpected checkpoint key", table.name))
+			}
+		}
+	}
+	var cascading bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE contype='f' AND convalidated
+       AND conrelid=to_regclass($1) AND confrelid=to_regclass($2) AND confdeltype='c'
+       AND conkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=to_regclass($1) AND attname='_boundary')]
+       AND confkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=to_regclass($2) AND attname='_boundary')])`, totals, months).Scan(&cascading); err != nil {
+		return nil, err
+	}
+	if !cascading {
+		problems = append(problems, fmt.Sprintf("%s requires a cascading checkpoint boundary reference", totals))
+	}
+	for _, event := range []struct {
+		name string
+		bit  int
+	}{{"INSERT", triggerInsert}, {"DELETE", triggerDelete}, {"TRUNCATE", triggerTruncate}} {
+		if !slices.ContainsFunc(triggers, func(t trigger) bool {
+			return t.function == "sys_accumulation_monthly_dirty" && t.on(event.bit) && !t.before() && !t.row() && slices.Equal(t.args, []string{dirty})
+		}) {
+			problems = append(problems, fmt.Sprintf("%s has no AFTER %s statement trigger invalidating monthly totals", schema.MovementsTable(), event.name))
+		}
+	}
 	return problems, nil
 }
 
@@ -208,11 +272,12 @@ func primaryKey(ctx context.Context, db *sql.DB, table string) ([]string, error)
 
 // Bits of pg_trigger.tgtype.
 const (
-	triggerRow    = 1 << 0
-	triggerBefore = 1 << 1
-	triggerInsert = 1 << 2
-	triggerDelete = 1 << 3
-	triggerUpdate = 1 << 4
+	triggerRow      = 1 << 0
+	triggerBefore   = 1 << 1
+	triggerInsert   = 1 << 2
+	triggerDelete   = 1 << 3
+	triggerUpdate   = 1 << 4
+	triggerTruncate = 1 << 5
 )
 
 type trigger struct {
