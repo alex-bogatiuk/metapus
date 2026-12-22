@@ -1,0 +1,4 @@
+interface:
+  display_name: "Иллюстрации Metapus"
+  short_description: "Технические иллюстрации для статей о Metapus"
+  default_prompt: "Используй $metapus-illustrator для иллюстрации слоёв приложения Metapus."
