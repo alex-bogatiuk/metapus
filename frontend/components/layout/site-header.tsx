@@ -202,14 +202,15 @@ export function SiteHeader() {
                             <TooltipTrigger asChild>
                                 <Button
                                     id="command-palette-trigger"
-                                    variant="outline"
+                                    variant="secondary"
                                     size="sm"
                                     aria-label="Поиск и команды"
                                     className="gap-1.5 px-2 font-normal text-muted-foreground hover:text-foreground"
                                     onClick={() => useCommandPaletteStore.getState().setOpen(true)}
                                 >
-                                    <Search data-icon="inline-start" />
-                                    <kbd className="pointer-events-none hidden h-[18px] select-none items-center gap-0.5 rounded-[5px] border bg-muted px-1.5 font-mono text-[10.5px] font-medium text-muted-foreground sm:inline-flex">
+                                    {/* Phones only, where the shortcut is hidden: elsewhere it repeats the list's search icon. */}
+                                    <Search className="sm:hidden" />
+                                    <kbd className="pointer-events-none hidden select-none font-mono text-[11px] font-medium sm:inline">
                                         Ctrl K
                                     </kbd>
                                 </Button>
