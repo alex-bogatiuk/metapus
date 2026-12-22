@@ -633,6 +633,7 @@ signature = HMAC-SHA256(signed_payload, webhook_secret)
 | `429` | `MERCHANT_WALLET_LEASE_LIMIT_EXCEEDED` | Достигнут лимит активных invoice lease или starts/minute; повторите запрос после `Retry-After`. |
 | `422` | `MERCHANT_PERSISTENT_ADDRESS_LIMIT_EXCEEDED` | Достигнута квота постоянных адресов для мерчанта и сети. |
 | `503` | `WALLET_POOL_EXHAUSTED` | Нет свободного адреса; повторите запрос после `Retry-After`. |
+| `503` | `INTERNAL_ERROR` | Сервис временно недоступен, например идёт обновление. Ключ исправен, повторите запрос позже. |
 | `409` | `CONFLICT` | Конфликт бизнес-состояния. |
 | `500` | `INTERNAL_ERROR` | Внутренняя ошибка сервера. |
 

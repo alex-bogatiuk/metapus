@@ -311,7 +311,10 @@ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool
 		}
 
 		if err := m.poolRejection(tenant); err != nil {
-			if errors.Is(err, tenantcore.ErrSchemaMismatch) {
+			switch {
+			case errors.Is(err, tenantcore.ErrConfigurationMismatch):
+				return nil, fmt.Errorf("%w: got %s, expected %s", err, tenant.Schema().Stack(), m.expected.Stack())
+			case errors.Is(err, tenantcore.ErrSchemaMismatch):
 				return nil, fmt.Errorf("%w: got %s, expected %s", err, tenant.Schema().Versions(), m.expected.Versions())
 			}
 			return nil, err

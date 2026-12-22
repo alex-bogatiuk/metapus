@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -28,9 +29,10 @@ const (
 func BindTenant(ctx context.Context, manager *tenantdb.Manager, tenantID string) (bound context.Context, release func(), err error) {
 	managedPool, release, err := manager.Acquire(ctx, tenantID)
 	if err != nil {
-		// A tenant served by a different application is unknown to this API.
+		// A tenant served by a different application is unknown to this API:
+		// callers answer as for a missing one, and their logs keep the reason.
 		if errors.Is(err, tenant.ErrConfigurationMismatch) {
-			err = tenant.ErrTenantNotFound
+			err = fmt.Errorf("%w: %w", tenant.ErrTenantNotFound, err)
 		}
 		return ctx, func() {}, err
 	}

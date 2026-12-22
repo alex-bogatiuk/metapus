@@ -3,6 +3,8 @@ package cryptomiddleware
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -120,7 +122,7 @@ func MerchantAPIKey(repo MerchantAPIKeyAuthenticator, manager *tenantdb.Manager,
 		if err != nil {
 			logger.Warn(c.Request.Context(), "merchant api: tenant pool error",
 				"tenant_id", tenantID, "error", err)
-			_ = c.Error(apperror.NewUnauthorized("invalid tenant or api key"))
+			_ = c.Error(merchantTenantError(err))
 			c.Abort()
 			return
 		}
@@ -200,6 +202,20 @@ func MerchantAPIKey(repo MerchantAPIKeyAuthenticator, manager *tenantdb.Manager,
 
 		c.Next()
 	}
+}
+
+// merchantTenantError answers a key whose tenant cannot be bound. Only a
+// tenant this API does not serve makes the key invalid. Any other failure,
+// such as a tenant waiting for its migration, is temporary: the merchant
+// should repeat the request, not replace the key.
+func merchantTenantError(err error) *apperror.AppError {
+	if errors.Is(err, tenant.ErrTenantNotFound) || errors.Is(err, tenant.ErrTenantNotActive) {
+		return apperror.NewUnauthorized("invalid tenant or api key")
+	}
+	appErr := apperror.NewInternal(err)
+	appErr.HTTPStatus = http.StatusServiceUnavailable
+	appErr.Message = "service temporarily unavailable"
+	return appErr
 }
 
 // RequireMerchantScope checks that the authenticated API key has the required scope.
