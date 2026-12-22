@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gin-gonic/gin/binding"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/processing"
 
@@ -98,7 +97,7 @@ func RegisterInLayer(reg *FactoryRegistry, layer RegistrationLayer, fn func(*Fac
 
 // NewFactoryRegistry creates an empty registry.
 func NewFactoryRegistry() *FactoryRegistry {
-	return &FactoryRegistry{processings: processing.NewRegistry(binding.Validator.ValidateStruct)}
+	return &FactoryRegistry{processings: processing.NewRegistry(parameterViolation)}
 }
 
 // RegisterCatalog adds a catalog factory to the registry.

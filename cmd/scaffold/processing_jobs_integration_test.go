@@ -125,3 +125,39 @@ func TestProcessingRuns(t *testing.T) {
 		AND user_id=$1 AND link=$2`, f.author, "/processings/labels?command=print&job="+waiting))
 	require.EqualValues(t, 3, f.scalar("SELECT count(*) FROM sys_notifications"))
 }
+
+// A request repeated while the first one runs is told to keep its key: with a
+// new one the client would run the command twice.
+func TestProcessingRepeatedWhileRunning(t *testing.T) {
+	f := newRegisterImportFixture(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	runs := 0
+	reg := v1.NewFactoryRegistry()
+	reg.RegisterProcessing(registry.Processing[struct{}]{Key: "slow", Label: "Долгая", Subsystem: "Склад",
+		Commands: []sdkprocessing.Command[struct{}]{{Key: "count", Label: "Посчитать", Run: func(context.Context, struct{}) (sdkprocessing.Result, error) {
+			runs++
+			close(started)
+			<-release
+			return sdkprocessing.Result{Message: "Готово"}, nil
+		}}}})
+	router := gin.New()
+	router.Use(middleware.ErrorHandler())
+	v1.RegisterProcessingRoutes(router.Group(""), reg, nil, nil)
+	run := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(f.admin, "POST", "/processings/slow/commands/count/run", strings.NewReader(body))
+		req.Header.Set("Idempotency-Key", "one")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- run("{}") }()
+	<-started
+	repeated := run("{}")
+	close(release)
+	require.Equal(t, 200, (<-first).Code)
+	require.Equal(t, 409, repeated.Code, repeated.Body.String())
+	require.Contains(t, repeated.Body.String(), "IDEMPOTENCY_IN_PROGRESS")
+	require.Contains(t, run("{}").Body.String(), "Готово")
+	require.Equal(t, 1, runs)
+}

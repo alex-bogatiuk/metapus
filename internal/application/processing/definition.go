@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/operation"
-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -85,7 +84,7 @@ type CommandInfo struct {
 }
 
 type Declaration interface{ compile(validator) *entry }
-type validator func(any) error
+type validator func(any) *Violation
 type entry struct {
 	summary  Summary
 	fields   []metadata.FieldDef
@@ -106,19 +105,23 @@ func (d Definition[P]) compile(check validator) *entry {
 		URL: "/processings/" + d.Key, Permission: "processing:" + d.Key + ":run"}, fields: schema.Fields, parts: schema.TableParts}
 	decode := func(ctx context.Context, raw json.RawMessage) (P, error) {
 		var params P
-		if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) || json.UnmarshalStrict(raw, &params) != nil {
-			return params, apperror.NewValidation("Проверьте состав и типы параметров обработки")
+		if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+			return params, e.invalid(location{}, false)
 		}
-		if err := check(&params); err != nil {
-			return params, apperror.NewValidation("Проверьте обязательные поля и значения параметров")
+		if err := json.UnmarshalStrict(raw, &params); err != nil {
+			return params, e.invalidJSON(err)
+		}
+		if v := check(&params); v != nil {
+			return params, e.violated(t, location{}, v)
 		}
 		// The validator descends into a slice only with binding:"dive".
 		// Column constraints must hold even when the form declares no slice rules.
 		for _, index := range rows {
 			values := reflect.ValueOf(&params).Elem().Field(index)
 			for i := 0; i < values.Len(); i++ {
-				if err := check(values.Index(i).Addr().Interface()); err != nil {
-					return params, apperror.NewValidation("Проверьте значения в строках обработки").WithDetail("row", i+1)
+				if v := check(values.Index(i).Addr().Interface()); v != nil {
+					name, _, _ := strings.Cut(t.Field(index).Tag.Get("json"), ",")
+					return params, e.violated(values.Type().Elem(), location{part: name, row: i + 1}, v)
 				}
 			}
 		}

@@ -2,13 +2,16 @@ package v1
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/operation"
 	"github.com/alex-bogatiuk/metapus/internal/application/processing"
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -64,4 +67,59 @@ func TestProcessingDeclarationFailsEarly(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestProcessingNamesTheWrongParameter(t *testing.T) {
+	type line struct {
+		Article  string `json:"article" meta:"label:Артикул" binding:"required"`
+		Quantity int    `json:"qty" meta:"label:Количество" binding:"max=5"`
+	}
+	type params struct {
+		Name  string `json:"name" meta:"label:Название" binding:"required"`
+		Copy  int    `json:"copies" meta:"label:Копий"`
+		Items []line `json:"items" meta:"label:Товары" binding:"required,min=1"`
+		Dived []line `json:"dived" meta:"label:Замены" binding:"dive"`
+	}
+	reg := NewFactoryRegistry()
+	reg.RegisterProcessing(processing.Definition[params]{Key: "labels", Label: "Этикетки", Subsystem: "Склад",
+		Commands: []processing.Command[params]{{Key: "print", Label: "Печать",
+			Preview: func(context.Context, params) (processing.Result, error) { return processing.Result{Message: "ok"}, nil },
+			Run:     func(context.Context, params) (processing.Result, error) { return processing.Result{}, nil }}}})
+	ctx := appctx.WithUser(t.Context(), &appctx.UserContext{IsAdmin: true})
+	action, err := reg.processings.Lookup(ctx, "labels", "print")
+	require.NoError(t, err)
+	const items = `"items":[{"article":"A","qty":1}]`
+	tests := []struct {
+		name, body, message string
+		details             map[string]any
+	}{
+		{"missing", `{"name":"",` + items + `}`, "Заполните поле «Название»", map[string]any{"field": "name"}},
+		{"type", `{"name":"a","copies":"two",` + items + `}`, "Проверьте поле «Копий»", map[string]any{"field": "copies"}},
+		{"no_rows", `{"name":"a"}`, "Заполните таблицу «Товары»", map[string]any{"tablePart": "items"}},
+		{"row_missing", `{"name":"a","items":[{"article":"A"},{"article":""}]}`, "Заполните поле «Артикул» в строке 2 таблицы «Товары»",
+			map[string]any{"field": "article", "tablePart": "items", "row": 2}},
+		{"row_rule", `{"name":"a","items":[{"article":"A","qty":6}]}`, "Проверьте поле «Количество» в строке 1 таблицы «Товары»",
+			map[string]any{"field": "qty", "tablePart": "items", "row": 1}},
+		{"row_dived", `{"name":"a",` + items + `,"dived":[{"article":"A"},{}]}`, "Заполните поле «Артикул» в строке 2 таблицы «Замены»",
+			map[string]any{"field": "article", "tablePart": "dived", "row": 2}},
+		{"row_type", `{"name":"a","items":[{"article":"A","qty":"x"}]}`, "Проверьте поле «Количество» в строке 1 таблицы «Товары»",
+			map[string]any{"field": "qty", "tablePart": "items", "row": 1}},
+		{"row_not_object", `{"name":"a","items":[7]}`, "Проверьте строку 1 таблицы «Товары»", map[string]any{"tablePart": "items", "row": 1}},
+		{"unknown", `{"name":"a","extra":1,` + items + `}`, "Проверьте параметр «extra»", map[string]any{"field": "extra"}},
+		{"long_unknown", `{"` + strings.Repeat("x", 1000) + `":1}`, "Проверьте состав параметров", nil},
+		{"syntax", `{"name":`, "Проверьте состав и типы параметров обработки", nil},
+		{"not_object", `[]`, "Проверьте состав и типы параметров обработки", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := action.Preview(ctx, json.RawMessage(tt.body))
+			app, ok := apperror.AsAppError(err)
+			require.True(t, ok, "%v", err)
+			require.Equal(t, apperror.CodeValidation, app.Code)
+			require.Equal(t, tt.message, app.Message)
+			require.Equal(t, tt.details, app.Details)
+		})
+	}
+	_, err = action.Preview(ctx, json.RawMessage(`{"name":"a",`+items+`}`))
+	require.NoError(t, err)
 }

@@ -132,7 +132,7 @@ func TestProcessingCommands(t *testing.T) {
 	out := call(user, check+"run", body, "once", 200)
 	require.Contains(t, out, "A-1")
 	require.JSONEq(t, out, call(user, check+"run", body, "once", 200))
-	call(user, check+"run", strings.Replace(body, "A-1", "A-2", 1), "once", 409)
+	require.Contains(t, call(user, check+"run", strings.Replace(body, "A-1", "A-2", 1), "once", 409), "IDEMPOTENCY_KEY_REUSED")
 	require.Equal(t, 1, syncRuns)
 
 	reads, ok := readaccess.FromContext(f.admin)

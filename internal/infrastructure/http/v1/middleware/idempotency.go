@@ -144,14 +144,7 @@ func commandIdempotency(required bool, replay ReplayPresenter, document bool) gi
 		c.Writer = originalWriter
 		if execErr != nil {
 			c.Abort()
-			switch {
-			case errors.Is(execErr, command.ErrKeyReused):
-				_ = c.Error(apperror.NewIdempotencyMismatch(key))
-			case errors.Is(execErr, command.ErrInProgress):
-				_ = c.Error(apperror.NewIdempotencyConflict(key).WithDetail("retryAfterSeconds", 3))
-			default:
-				_ = c.Error(execErr)
-			}
+			_ = c.Error(command.ClientError(key, execErr))
 			return
 		}
 

@@ -2,7 +2,6 @@ package processing
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/command"
@@ -106,11 +105,8 @@ func (a *Action) Invoke(ctx context.Context, raw json.RawMessage, key string, co
 		data, err := json.Marshal(result)
 		return command.Result{Outcome: "completed", Payload: data}, err
 	})
-	if errors.Is(err, command.ErrKeyReused) || errors.Is(err, command.ErrInProgress) {
-		return Response{}, apperror.NewConflict("Ключ запуска уже используется")
-	}
 	if err != nil {
-		return Response{}, err
+		return Response{}, command.ClientError(key, err)
 	}
 	var result Result
 	if err := json.Unmarshal(execution.Result.Payload, &result); err != nil {

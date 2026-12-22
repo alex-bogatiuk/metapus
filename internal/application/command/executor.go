@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/tx"
 )
@@ -20,6 +21,20 @@ var (
 	// ErrKeyReused means a durable key was presented with a different request.
 	ErrKeyReused = errors.New("idempotency key reused with another request")
 )
+
+// ClientError translates a refused key for the caller and returns other errors
+// as they are. After IDEMPOTENCY_IN_PROGRESS the caller must repeat the request
+// with the same key: a new one could run the command twice.
+func ClientError(key string, err error) error {
+	switch {
+	case errors.Is(err, ErrKeyReused):
+		return apperror.NewIdempotencyMismatch(key)
+	case errors.Is(err, ErrInProgress):
+		return apperror.NewIdempotencyConflict(key).WithDetail("retryAfterSeconds", 3)
+	default:
+		return err
+	}
+}
 
 // Metadata is the immutable identity of an application command.
 type Metadata struct {

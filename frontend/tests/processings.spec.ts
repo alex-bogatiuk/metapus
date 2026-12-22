@@ -97,3 +97,80 @@ test("Доступная обработка открывается из меню
     await page.getByRole("option", { name: item.label }).click()
     await expect(page.getByRole("heading", { name: item.label })).toBeVisible()
 })
+
+const tab = (page: Page, id: string) => page.locator(`[data-tab-id="${id}"]`)
+const nameField = (page: Page) => page.getByLabel("Название", { exact: false }).first()
+
+async function visitHome(page: Page) {
+    await tab(page, "/").click()
+    await expect(page).toHaveURL(/\/$/)
+    await expect(page.getByRole("heading", { name: item.label })).toHaveCount(0)
+}
+
+test("Параметры, строки и результат переживают смену вкладки, но не её закрытие", async ({ page }) => {
+    await setup(page)
+    await page.goto("/")
+    await page.goto(item.url)
+    await nameField(page).fill("Тест")
+    await page.getByRole("button", { name: /Добавить строку/ }).first().click()
+    await page.locator("main input#article").first().fill("A-1")
+    await page.getByRole("button", { name: /Предпросмотр/ }).click()
+    await expect(page.getByText("Совпадений нет")).toBeVisible()
+
+    await visitHome(page)
+    await tab(page, item.url).click()
+    await expect(nameField(page)).toHaveValue("Тест")
+    await expect(page.locator("main input#article").first()).toHaveValue("A-1")
+    await expect(page.getByText("Совпадений нет")).toBeVisible()
+
+    await visitHome(page)
+    await tab(page, item.url).getByRole("button").click()
+    await expect(tab(page, item.url)).toHaveCount(0)
+    await page.getByRole("button", { name: "Обработки", exact: true }).click()
+    await page.getByRole("dialog", { name: "Обработки" }).getByRole("link", { name: /Проверка артикулов/ }).click()
+    await expect(nameField(page)).toHaveValue("")
+})
+
+test("Фоновый запуск не уводит из другой вкладки, а его вкладка открывает задание", async ({ page }) => {
+    await setup(page)
+    let answer = () => {}
+    const held = new Promise<void>(resolve => { answer = resolve })
+    await page.route("**/apply/run", async route => {
+        await held
+        await json(route, { jobId: id }, 202)
+    })
+    await page.goto("/")
+    await page.goto(item.url)
+    const sent = page.waitForRequest("**/apply/run")
+    await page.getByRole("button", { name: "Применить" }).click()
+    await sent
+    await visitHome(page)
+    await tab(page, item.url).click()
+    await expect(page.getByRole("button", { name: "Применить" })).toBeDisabled()
+    await visitHome(page)
+    const answered = page.waitForResponse("**/apply/run")
+    answer()
+    await answered
+    await expect(page).toHaveURL(/\/$/)
+    await tab(page, item.url).click()
+    await expect(page.getByText(/Применить — В работе/)).toBeVisible()
+})
+
+test("Повтор после ответа «уже выполняется» идёт с тем же ключом", async ({ page }) => {
+    await setup(page)
+    const keys: (string | undefined)[] = []
+    await page.route("**/check/run", route => {
+        keys.push(route.request().headers()["idempotency-key"])
+        return keys.length === 1
+            ? json(route, { code: "IDEMPOTENCY_IN_PROGRESS", message: "Операция уже выполняется или завершена." }, 409)
+            : json(route, { result: { message: "Проверка завершена" } })
+    })
+    await page.goto(item.url)
+    const run = page.getByRole("button", { name: "Проверить", exact: true })
+    await run.click()
+    await expect(page.getByText("Операция уже выполняется или завершена.")).toBeVisible()
+    await run.click()
+    await expect(page.getByText("Проверка завершена")).toBeVisible()
+    expect(keys[0]).toBeTruthy()
+    expect(keys[1]).toBe(keys[0])
+})

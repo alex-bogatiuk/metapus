@@ -19,7 +19,7 @@ type Registry struct {
 	validate validator
 }
 
-func NewRegistry(validate func(any) error) *Registry {
+func NewRegistry(validate func(any) *Violation) *Registry {
 	r := &Registry{entries: map[string]*entry{}, validate: validate}
 	for _, item := range []Summary{
 		{Key: "find_references", Label: "Поиск ссылок на объект", Description: "Показать документы и справочники, в которых используется объект.", URL: "/admin/find-references"},

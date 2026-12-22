@@ -2,7 +2,6 @@ package operation
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/command"
@@ -30,11 +29,8 @@ func Submit[P any](ctx context.Context, commands *command.Executor, author id.ID
 		}
 		return command.Result{Outcome: "queued", ResourceType: "operation", ResourceID: uid.String()}, nil
 	})
-	if errors.Is(err, command.ErrKeyReused) || errors.Is(err, command.ErrInProgress) {
-		return id.ID{}, apperror.NewConflict("Ключ запуска уже используется")
-	}
 	if err != nil {
-		return id.ID{}, err
+		return id.ID{}, command.ClientError(key, err)
 	}
 	return id.Parse(execution.Result.ResourceID)
 }

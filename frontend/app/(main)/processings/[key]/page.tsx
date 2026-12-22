@@ -1,12 +1,13 @@
 "use client"
 
-import { Suspense, useState } from "react"
-import { redirect, useParams, useRouter, useSearchParams } from "next/navigation"
+import { Suspense } from "react"
+import { redirect, useParams, usePathname, useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { fieldToInput } from "@/components/shared/auto-form"
 import { TablePartEditor } from "@/components/shared/table-part-editor"
+import { useTabState } from "@/hooks/useTabState"
 import { useTabTitle } from "@/hooks/useTabTitle"
 import { processingsApi, type ProcessingMetadata } from "@/lib/api/processings"
 import { processingForm, type ProcessingFormProps } from "@/lib/processing-forms"
@@ -14,8 +15,17 @@ import { withFieldDefaults } from "@/lib/field-defaults"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 import type { ProcessingResultResponse } from "@/types/generated/http-contracts"
 import { jobUrl } from "@/lib/processing-jobs"
+import { createTabStateKey, useTabStateStore } from "@/stores/useTabStateStore"
+import { useTabsStore } from "@/stores/useTabsStore"
 import { JobList } from "./job-list"
 import { JobPanel } from "./job-panel"
+
+type Outcome = { error: string } | { preview: boolean; result: ProcessingResultResponse }
+
+const valuesKey = createTabStateKey<JsonObject>("processing.values")
+const outcomeKey = createTabStateKey<Outcome | null>("processing.outcome")
+/** Identifies the request in progress: a tab closed meanwhile takes no answer. */
+const requestKey = createTabStateKey<symbol | null>("processing.request")
 
 const hidden = new Set<string>()
 const cancellation: Record<string, string> = {
@@ -83,29 +93,38 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
     const search = useSearchParams()
     const job = search.get("job")
     const command = meta.commands.find(c => c.key === search.get("command") && c.mode !== "sync")
-    const [values, setValues] = useState(() => withFieldDefaults({}, meta.fields))
-    const [pending, setPending] = useState(false)
-    const [error, setError] = useState("")
-    const [output, setOutput] = useState<{ preview: boolean; result: ProcessingResultResponse }>()
+    const tabId = usePathname()
+    const [values, setValues] = useTabState(valuesKey, withFieldDefaults({}, meta.fields))
+    const [outcome, setOutcome] = useTabState(outcomeKey, null)
+    const [request, setRequest] = useTabState(requestKey, null)
+    const pending = request !== null
+    const output = outcome && "result" in outcome ? outcome : undefined
     const Form = processingForm(meta.key) ?? StandardForm
     const execute = async (name: string, preview = false) => {
         if (pending || !meta.commands.some(c => c.key === name && (!preview || c.preview))) return
-        setPending(true)
-        setError("")
-        setOutput(undefined)
+        const own = Symbol(name)
+        const current = () => useTabStateStore.getState().get(tabId, requestKey) === own
+        setRequest(own)
+        setOutcome(null)
         try {
             const params = parameters(meta, values)
             if (preview) {
-                setOutput({ preview, result: await processingsApi.preview(meta.key, name, params) })
+                const result = await processingsApi.preview(meta.key, name, params)
+                if (current()) setOutcome({ preview, result })
             } else {
                 const { result, jobId } = await processingsApi.run(meta.key, name, params)
-                if (jobId) router.replace(jobUrl(meta.url, name, jobId))
-                else if (result) setOutput({ preview, result })
+                if (!current()) return
+                if (jobId) {
+                    const url = jobUrl(meta.url, name, jobId)
+                    // The user may be in another tab by now: do not take them away from it.
+                    if (window.location.pathname === tabId) router.replace(url)
+                    else useTabsStore.getState().updateTabUrl(tabId, url)
+                } else if (result) setOutcome({ preview, result })
             }
         } catch (e) {
-            setError(e instanceof Error ? e.message : "Не удалось выполнить команду")
+            if (current()) setOutcome({ error: e instanceof Error ? e.message : "Не удалось выполнить команду" })
         } finally {
-            setPending(false)
+            if (current()) setRequest(null)
         }
     }
 
@@ -121,9 +140,9 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
                 : <p role="alert">Команда недоступна.</p>
                 : <>
                     <Form meta={meta} values={values} disabled={pending} execute={execute} result={output?.result}
-                        onChange={next => { setValues(next); setOutput(undefined); setError("") }} />
+                        onChange={next => { setValues(next); setOutcome(null) }} />
                     {pending && <p role="status">Выполнение…</p>}
-                    {error && <p role="alert" className="text-destructive">{error}</p>}
+                    {outcome && "error" in outcome && <p role="alert" className="text-destructive">{outcome.error}</p>}
                     {output && <section role="status" className="space-y-2 rounded-lg border p-4">
                         <h2 className="font-medium">{output.preview ? "Предпросмотр" : "Результат"}</h2>
                         <p>{output.result.message}</p>

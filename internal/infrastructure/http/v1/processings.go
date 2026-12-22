@@ -2,12 +2,17 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
+	"github.com/go-playground/validator/v10"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/command"
@@ -33,6 +38,20 @@ func ProcessingQueues(r *FactoryRegistry, bind func(context.Context) (context.Co
 		}
 	}
 	return queues
+}
+
+// parameterViolation checks the binding rules of processing parameters.
+func parameterViolation(params any) *processing.Violation {
+	err := binding.Validator.ValidateStruct(params)
+	if err == nil {
+		return nil
+	}
+	var broken validator.ValidationErrors
+	if !errors.As(err, &broken) || len(broken) == 0 {
+		return &processing.Violation{}
+	}
+	path := strings.TrimPrefix(broken[0].StructNamespace(), reflect.Indirect(reflect.ValueOf(params)).Type().Name()+".")
+	return &processing.Violation{Path: path, Missing: strings.HasPrefix(broken[0].Tag(), "required")}
 }
 
 type processingHTTP struct {
