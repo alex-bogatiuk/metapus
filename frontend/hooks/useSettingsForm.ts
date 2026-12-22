@@ -12,11 +12,6 @@ import { createTabStateKey, useTabStateStore } from "@/stores/useTabStateStore"
 
 const savingKey = createTabStateKey<boolean>("settings.saving")
 
-/** Whether the tab holds edits of the system settings that are not saved. */
-export function hasSettingsDraft(tabId: string): boolean {
-  return useTabStateStore.getState().get(tabId, AUTO_FORM_STATE_KEY)?.dirty ?? false
-}
-
 /**
  * The system settings as one draft of the tab. Edits of every section survive
  * a switch to another tab and go when the tab is closed. Sections are saved

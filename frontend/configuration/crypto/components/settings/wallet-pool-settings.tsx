@@ -8,7 +8,6 @@ import {
   RefreshCw,
   Save,
 } from "lucide-react"
-import { usePathname } from "next/navigation"
 import { toast } from "sonner"
 
 import { ApiError } from "@/lib/api"
@@ -45,30 +44,13 @@ import { Progress } from "@/components/ui/progress"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
-import { hasSettingsDraft } from "@/hooks/useSettingsForm"
-import { useTabDirty } from "@/hooks/useTabDirty"
+import { useWalletPoolDraft } from "@/configuration/crypto/hooks/useWalletPoolDraft"
+import type { EditablePolicy } from "@/configuration/crypto/lib/wallet-pool-draft"
 import { useExpandedCards } from "@/hooks/useExpandedCards"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { cn } from "@/lib/utils"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
-type EditablePolicy = Pick<
-  WalletPoolPolicy,
-  | "enabled"
-  | "lowWatermark"
-  | "targetReady"
-  | "maxTotalWallets"
-  | "maxProvisionBatch"
-  | "maxActiveInvoiceLeasesPerMerchant"
-  | "maxPersistentAddressesPerMerchant"
-  | "maxLeaseStartsPerMinutePerMerchant"
-  | "minGlobalReadyReserve"
-  | "retryAfterSeconds"
-  | "addressReuseCooldownSeconds"
-  | "maxWatcherLagSeconds"
-  | "version"
-> & { activation: WalletPoolActivationPolicy }
-
 const healthLabels: Record<WalletPoolState["state"], string> = {
   healthy: "Адресов достаточно",
   low: "Мало готовых адресов",
@@ -135,59 +117,10 @@ const healthVariants: Record<
   paused: "outline",
 }
 
-function toEditable(policy: WalletPoolPolicy): EditablePolicy {
-  return {
-    enabled: policy.enabled,
-    lowWatermark: policy.lowWatermark,
-    targetReady: policy.targetReady,
-    maxTotalWallets: policy.maxTotalWallets,
-    maxProvisionBatch: policy.maxProvisionBatch,
-    maxActiveInvoiceLeasesPerMerchant:
-      policy.maxActiveInvoiceLeasesPerMerchant,
-    maxPersistentAddressesPerMerchant:
-      policy.maxPersistentAddressesPerMerchant,
-    maxLeaseStartsPerMinutePerMerchant:
-      policy.maxLeaseStartsPerMinutePerMerchant,
-    minGlobalReadyReserve: policy.minGlobalReadyReserve,
-    activation: policy.activation ?? {
-      maxConcurrent: 0,
-      reserveMinor: "0",
-      minHotBalanceMinor: "0",
-      dailyBudgetMinor: "0",
-    },
-    retryAfterSeconds: policy.retryAfterSeconds,
-    addressReuseCooldownSeconds: policy.addressReuseCooldownSeconds ?? 0,
-    maxWatcherLagSeconds: policy.maxWatcherLagSeconds ?? 0,
-    version: policy.version,
-  }
-}
-
 export function WalletPoolSettings() {
   const [items, setItems] = useState<WalletPoolState[]>([])
   const [loading, setLoading] = useState(true)
-  const dirtyNetworks = useRef(new Set<string>())
-  const { markDirty, markClean } = useTabDirty()
-  const pathname = usePathname()
-
-  const handleDirtyChange = useCallback(
-    (networkId: string, dirty: boolean) => {
-      if (dirty) {
-        dirtyNetworks.current.add(networkId)
-      } else {
-        dirtyNetworks.current.delete(networkId)
-      }
-      // The settings sections share this tab and may hold unsaved edits too.
-      if (dirtyNetworks.current.size > 0 || hasSettingsDraft(pathname)) {
-        markDirty()
-      } else {
-        markClean()
-      }
-    },
-    [markClean, markDirty, pathname]
-  )
-
   const load = useCallback(async () => {
-    setLoading(true)
     try {
       const response = await cryptoApi.walletPools.list()
       setItems(response.items)
@@ -243,7 +176,7 @@ export function WalletPoolSettings() {
       {items.map((item) => (
         <WalletPoolNetworkCard
           key={item.policy.networkId}
-          initial={item}
+          loaded={item}
           expanded={expansion.isExpanded(item.policy.networkId)}
           onExpandedChange={(expanded) => expansion.setExpanded(item.policy.networkId, expanded)}
           onChanged={(updated) =>
@@ -256,7 +189,6 @@ export function WalletPoolSettings() {
             )
           }
           onReload={load}
-          onDirtyChange={handleDirtyChange}
         />
       ))}
     </div>
@@ -264,34 +196,22 @@ export function WalletPoolSettings() {
 }
 
 interface WalletPoolNetworkCardProps {
-  initial: WalletPoolState
+  loaded: WalletPoolState
   onChanged: (state: WalletPoolState) => void
   onReload: () => Promise<void>
-  onDirtyChange: (networkId: string, dirty: boolean) => void
   expanded: boolean
   onExpandedChange: (expanded: boolean) => void
 }
 
 function WalletPoolNetworkCard({
-  initial,
+  loaded,
   onChanged,
   onReload,
-  onDirtyChange,
   expanded,
   onExpandedChange,
 }: WalletPoolNetworkCardProps) {
-  const [state, setState] = useState(initial)
-  const [form, setForm] = useState<EditablePolicy>(() =>
-    toEditable(initial.policy)
-  )
-  const [saving, setSaving] = useState(false)
+  const { state, form, isDirty, conflict, saving, edit, discard, save: saveDraft } = useWalletPoolDraft(loaded)
   const [reconciling, setReconciling] = useState(false)
-
-  useEffect(() => {
-    setState(initial)
-    setForm(toEditable(initial.policy))
-    onDirtyChange(initial.policy.networkId, false)
-  }, [initial, onDirtyChange])
 
   const provisioningSupported =
     state.capabilities.walletProvisioning !== "unsupported"
@@ -302,7 +222,6 @@ function WalletPoolNetworkCard({
     [form, requiresActivation]
   )
   const hasErrors = Object.keys(errors).length > 0
-  const isDirty = !editablePolicyEquals(form, state.policy)
   const progress =
     state.policy.targetReady > 0
       ? Math.min(100, (state.stats.ready / state.policy.targetReady) * 100)
@@ -313,12 +232,7 @@ function WalletPoolNetworkCard({
     raw: string
   ) => {
     const parsed = Number(raw)
-    const next = {
-      ...form,
-      [field]: Number.isFinite(parsed) ? Math.trunc(parsed) : 0,
-    }
-    setForm(next)
-    onDirtyChange(state.policy.networkId, !editablePolicyEquals(next, state.policy))
+    edit({ [field]: Number.isFinite(parsed) ? Math.trunc(parsed) : 0 })
   }
 
   const updateActivationNumber = (
@@ -328,15 +242,7 @@ function WalletPoolNetworkCard({
 	const value = field === "maxConcurrent"
 	  ? Math.trunc(Number(raw) || 0)
 	  : raw.replace(/\D/g, "")
-    const next = {
-      ...form,
-      activation: {
-        ...form.activation,
-		[field]: value,
-      },
-    }
-    setForm(next)
-    onDirtyChange(state.policy.networkId, !editablePolicyEquals(next, state.policy))
+    edit({ activation: { ...form.activation, [field]: value } })
   }
 
   const save = async () => {
@@ -344,31 +250,24 @@ function WalletPoolNetworkCard({
       toast.error("Исправьте ошибки в настройках")
       return
     }
-    setSaving(true)
     try {
-      const { activation, ...common } = form
-      const payload: WalletPoolPolicyPatch = {
-        ...common,
-        ...(requiresActivation ? { activation } : {}),
-      }
-      const updated = await cryptoApi.walletPools.updatePolicy(
-        state.policy.networkId,
-        payload
-      )
-      setState(updated)
-      setForm(toEditable(updated.policy))
-      onDirtyChange(updated.policy.networkId, false)
+      const updated = await saveDraft(({ activation, ...common }) => {
+        const payload: WalletPoolPolicyPatch = {
+          ...common,
+          ...(requiresActivation ? { activation } : {}),
+        }
+        return cryptoApi.walletPools.updatePolicy(state.policy.networkId, payload)
+      })
+      if (!updated) return
       onChanged(updated)
       toast.success("Настройки пула сохранены")
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
-        toast.error("Настройки уже изменены. Загружаю актуальную версию.")
+        toast.error("Настройки пула изменены другим пользователем")
         await onReload()
       } else {
         toast.error("Не удалось сохранить настройки. Проверьте значения и повторите попытку.")
       }
-    } finally {
-      setSaving(false)
     }
   }
 
@@ -376,9 +275,6 @@ function WalletPoolNetworkCard({
     setReconciling(true)
     try {
       const response = await cryptoApi.walletPools.reconcile(state.policy.networkId)
-      setState(response.state)
-      setForm(toEditable(response.state.policy))
-      onDirtyChange(response.state.policy.networkId, false)
       onChanged(response.state)
       const created = response.results.reduce(
         (total, result) => total + result.created,
@@ -436,7 +332,7 @@ function WalletPoolNetworkCard({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {isDirty ? <Badge variant="warning">Не сохранено</Badge> : null}
+              {isDirty ? <Badge variant={conflict ? "destructive" : "warning"}>{conflict ? "Конфликт правок" : "Не сохранено"}</Badge> : null}
               <Badge variant={healthVariants[state.state]}>
                 {healthLabels[state.state]}
               </Badge>
@@ -446,6 +342,15 @@ function WalletPoolNetworkCard({
 
         <CollapsibleContent className="data-[state=closed]:hidden">
           <CardContent className="flex flex-col gap-6">
+            {conflict && (
+              <Alert variant="destructive">
+                <AlertTitle>Настройки пула изменил другой пользователь</AlertTitle>
+                <AlertDescription className="flex flex-col items-start gap-3">
+                  Ваши правки пока на экране, но сохранить их нельзя. Загрузите новые настройки и внесите правки заново.
+                  <Button variant="outline" size="sm" onClick={discard}>Загрузить без моих правок</Button>
+                </AlertDescription>
+              </Alert>
+            )}
             {(state.state === "depleted" ||
               !provisioningSupported ||
               policy.needsReview ||
@@ -507,14 +412,7 @@ function WalletPoolNetworkCard({
                 id={`${policy.networkId}-enabled`}
                 checked={form.enabled}
                 disabled={policy.needsReview || !provisioningSupported}
-                onCheckedChange={(enabled) => {
-                  const next = { ...form, enabled }
-                  setForm(next)
-                  onDirtyChange(
-                    state.policy.networkId,
-                    !editablePolicyEquals(next, state.policy)
-                  )
-                }}
+                onCheckedChange={(enabled) => edit({ enabled })}
               />
             </Field>
 
@@ -711,7 +609,7 @@ function WalletPoolNetworkCard({
               )}
               Запланировать создание адресов
             </Button>
-            <Button disabled={saving || hasErrors || !isDirty} onClick={save}>
+            <Button disabled={saving || conflict || hasErrors || !isDirty} onClick={save}>
               {saveIcon}
               Сохранить настройки
             </Button>
@@ -719,8 +617,8 @@ function WalletPoolNetworkCard({
         </CollapsibleContent>
       </Card>
       {/* A pool's settings run long: while they are unsaved, the save action waits beside the card. */}
-      <FloatingSaveRail active={expanded && isDirty} anchorRef={footerRef}>
-        <FloatingSaveButton disabled={saving || hasErrors || !isDirty} onClick={() => void save()}
+      <FloatingSaveRail active={expanded && isDirty && !conflict} anchorRef={footerRef}>
+        <FloatingSaveButton disabled={saving || conflict || hasErrors || !isDirty} onClick={() => void save()}
           aria-label={`Сохранить настройки пула ${policy.networkName}`}>
           {saveIcon}
           Сохранить
@@ -848,35 +746,4 @@ function validatePolicy(
 
 function isCanonicalRawAmount(value: string): boolean {
   return /^(0|[1-9]\d*)$/.test(value)
-}
-
-function editablePolicyEquals(
-  editable: EditablePolicy,
-  policy: WalletPoolPolicy
-): boolean {
-  const current = toEditable(policy)
-  return (
-    editable.enabled === current.enabled &&
-    editable.lowWatermark === current.lowWatermark &&
-    editable.targetReady === current.targetReady &&
-    editable.maxTotalWallets === current.maxTotalWallets &&
-    editable.maxProvisionBatch === current.maxProvisionBatch &&
-    editable.maxActiveInvoiceLeasesPerMerchant ===
-      current.maxActiveInvoiceLeasesPerMerchant &&
-    editable.maxPersistentAddressesPerMerchant ===
-      current.maxPersistentAddressesPerMerchant &&
-    editable.maxLeaseStartsPerMinutePerMerchant ===
-      current.maxLeaseStartsPerMinutePerMerchant &&
-    editable.minGlobalReadyReserve === current.minGlobalReadyReserve &&
-    editable.activation.maxConcurrent === current.activation.maxConcurrent &&
-    editable.activation.reserveMinor === current.activation.reserveMinor &&
-    editable.activation.minHotBalanceMinor ===
-      current.activation.minHotBalanceMinor &&
-    editable.activation.dailyBudgetMinor ===
-      current.activation.dailyBudgetMinor &&
-    editable.retryAfterSeconds === current.retryAfterSeconds &&
-    editable.addressReuseCooldownSeconds === current.addressReuseCooldownSeconds &&
-    editable.maxWatcherLagSeconds === current.maxWatcherLagSeconds &&
-    editable.version === current.version
-  )
 }

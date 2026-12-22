@@ -7,6 +7,8 @@ export interface Tab {
   title: string
   url: string
   isDirty?: boolean
+  /** The drafts of the tab that hold unsaved changes; it is dirty while there is one. */
+  dirtyBy?: string[]
   /** The title was guessed from the URL and gives way to a better one. */
   provisional?: boolean
 }
@@ -24,6 +26,7 @@ export interface OpenTabResult {
 }
 
 const TAB_SOFT_LIMIT = 30
+const MAIN_DRAFT = "form"
 
 interface TabsState {
   tabs: Tab[]
@@ -50,8 +53,8 @@ interface TabsState {
   closeTabsToRight: (id: string) => string[]
   /** Close all tabs (reset to default). Returns array of closed tab ids. */
   closeAllTabs: () => string[]
-  /** Marks a tab as dirty (unsaved changes) or clean. */
-  setTabDirty: (id: string, isDirty: boolean) => void
+  /** Marks a draft of the tab as dirty (unsaved changes) or clean. A tab with several drafts names them. */
+  setTabDirty: (id: string, isDirty: boolean, draft?: string) => void
   /** Updates the title of a tab (e.g. after loading entity data). */
   updateTabTitle: (id: string, title: string) => void
   /** Updates the URL of a tab (e.g. when search params change). */
@@ -281,9 +284,14 @@ export const useTabsStore = create<TabsState>()(
         return closedIds
       },
 
-      setTabDirty: (id, isDirty) => {
+      setTabDirty: (id, isDirty, draft = MAIN_DRAFT) => {
         set((state) => ({
-          tabs: state.tabs.map((t) => (t.id === id ? { ...t, isDirty } : t)),
+          tabs: state.tabs.map((t) => {
+            if (t.id !== id) return t
+            const others = (t.dirtyBy ?? (t.isDirty ? [MAIN_DRAFT] : [])).filter((d) => d !== draft)
+            const dirtyBy = isDirty ? [...others, draft] : others
+            return { ...t, dirtyBy, isDirty: dirtyBy.length > 0 }
+          }),
         }))
       },
 
@@ -316,7 +324,7 @@ export const useTabsStore = create<TabsState>()(
       name: "metapus-tabs",
       skipHydration: true,
       partialize: (state) => ({
-        tabs: state.tabs.map(({ isDirty, ...t }) => t),
+        tabs: state.tabs.map(({ isDirty, dirtyBy, ...t }) => t),
         activeTabId: state.activeTabId,
         activationHistory: state.activationHistory,
       }),
