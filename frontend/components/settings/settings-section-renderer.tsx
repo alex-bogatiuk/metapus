@@ -13,7 +13,7 @@ import type { SettingValue } from "@/lib/schemas/settings"
  *   <SettingsSectionRenderer section={sectionDef} />
  */
 
-import { useCallback } from "react"
+import { useCallback, useEffect } from "react"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { TimezonePicker } from "@/components/shared/timezone-picker"
 import { Input } from "@/components/ui/input"
@@ -27,7 +27,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { useSettingsStore } from "@/stores/useSettingsStore"
+import { hasUnsavedSettings, useSettingsStore } from "@/stores/useSettingsStore"
 import { useTabDirty } from "@/hooks/useTabDirty"
 import type { SettingSectionDef, SettingFieldDef } from "@/lib/settings-registry"
 
@@ -40,7 +40,13 @@ export function SettingsSectionRenderer({ section }: SettingsSectionRendererProp
   const updateSection = useSettingsStore((s) => s.updateSection)
   const saveSection = useSettingsStore((s) => s.saveSection)
   const isSaving = useSettingsStore((s) => s.isSaving)
-  const { markDirty } = useTabDirty()
+  const unsaved = useSettingsStore(hasUnsavedSettings)
+  const { markDirty, markClean } = useTabDirty()
+
+  useEffect(() => {
+    if (unsaved) markDirty()
+    else markClean()
+  }, [unsaved, markDirty, markClean])
 
   // Get current values for this section.
   // Spread creates a plain object with an index signature, satisfying JsonObject.
@@ -49,9 +55,8 @@ export function SettingsSectionRenderer({ section }: SettingsSectionRendererProp
   const handleChange = useCallback(
     (key: string, value: SettingValue) => {
       updateSection(section.id, key, value)
-      markDirty()
     },
-    [section.id, updateSection, markDirty]
+    [section.id, updateSection]
   )
 
   const handleSave = useCallback(() => {
