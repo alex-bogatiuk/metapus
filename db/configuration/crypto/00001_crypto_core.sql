@@ -1283,7 +1283,7 @@ CREATE INDEX idx_fee_schedule_global ON reg_fee_schedule (token_id, direction)
 -- CHAIN WATCHER STATE (checkpoint persistence)
 CREATE TABLE sys_chain_watcher_state (
     network_id      UUID NOT NULL,
-    watcher_key     TEXT NOT NULL DEFAULT 'trc20_primary',
+    watcher_key     TEXT NOT NULL,
     last_block      BIGINT NOT NULL DEFAULT 0,
     last_timestamp  BIGINT NOT NULL DEFAULT 0,
     fingerprint     TEXT NOT NULL DEFAULT '',
