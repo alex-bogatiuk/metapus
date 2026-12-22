@@ -32,7 +32,11 @@ import { Input } from "@/components/ui/input"
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 import { useFieldMetadataRevision } from "@/stores/useOptionsStore"
-import { getCachedMetaEntity } from "@/lib/api/meta"
+import { getCachedMetaEntity, readCachedMetaEntity } from "@/lib/api/meta"
+import { collectPickerFields } from "@/lib/list-projection"
+import { useLatestRequest } from "@/hooks/useLatestRequest"
+import { useListCount } from "@/hooks/useListCount"
+import { ListCount } from "./list-count"
 import { apiFetch } from "@/lib/api"
 import { useCompactMode } from "@/hooks/useCompactMode"
 import { resolveEntityFromEndpoint, withReferenceListParams } from "@/lib/reference-utils"
@@ -125,22 +129,39 @@ export function ReferencePickerDialog({
 
     // ── Columns from metadata ───────────────────────────────────────────
     const revision = useFieldMetadataRevision()
-    const [columns, setColumns] = useState<AutoColumn[]>([])
+    const cachedMeta = open && entityName ? readCachedMetaEntity(entityName) : undefined
+    const cachedColumns = useMemo(
+        () => (cachedMeta ? buildColumnsFromFields(cachedMeta.fields ?? [], 6) : null),
+        [cachedMeta],
+    )
+    const [loadedColumns, setLoadedColumns] = useState<{ key: string; columns: AutoColumn[]; listProjection?: boolean } | null>(null)
+    const columnsKey = `${entityName}|${revision}`
+    const columns = useMemo(
+        () => (loadedColumns?.key === columnsKey ? loadedColumns.columns : (cachedColumns ?? [])),
+        [loadedColumns, columnsKey, cachedColumns],
+    )
+    const columnsReady = !open || !entityName || loadedColumns?.key === columnsKey || cachedColumns !== null
+    const supportsFieldProjection = Boolean(
+        resolved?.entity.listProjection || (loadedColumns?.key === columnsKey ? loadedColumns.listProjection : cachedMeta?.listProjection),
+    )
+    const pickerFields = useMemo(
+        () => (supportsFieldProjection && columns.length > 0 ? collectPickerFields(columns, { isDocument }) : undefined),
+        [supportsFieldProjection, columns, isDocument],
+    )
     const [columnsLoading, setColumnsLoading] = useState(false)
 
     // Load metadata columns (cached)
     useEffect(() => {
         if (!open || !entityName) return
 
-        setColumns([])
         let cancelled = false
-        setColumnsLoading(true)
+        setColumnsLoading(!cachedColumns)
 
         getCachedMetaEntity(entityName)
             .then((meta) => {
                 if (cancelled) return
                 const cols = buildColumnsFromFields(meta.fields ?? [], 6)
-                setColumns(cols)
+                setLoadedColumns({ key: columnsKey, columns: cols, listProjection: meta.listProjection })
             })
             .catch(() => {
                 if (cancelled) return
@@ -149,14 +170,14 @@ export function ReferencePickerDialog({
                     { key: "code", label: "Код", type: "string" },
                     { key: "name", label: "Наименование", type: "string" },
                 ]
-                setColumns(fallback)
+                setLoadedColumns({ key: columnsKey, columns: fallback })
             })
             .finally(() => {
                 if (!cancelled) setColumnsLoading(false)
             })
 
         return () => { cancelled = true }
-    }, [open, entityName, revision])
+    }, [open, entityName, columnsKey, cachedColumns])
 
     // ── Column resize (drag handles + localStorage persistence) ─────────
     const resizeColumns = useMemo<ColumnResizeDef[]>(
@@ -190,7 +211,7 @@ export function ReferencePickerDialog({
     const [items, setItems] = useState<RowData[]>([])
     const [loading, setLoading] = useState(false)
     const [loadingMore, setLoadingMore] = useState(false)
-    const [totalCount, setTotalCount] = useState(0)
+    const requests = useLatestRequest()
     const [hasMore, setHasMore] = useState(false)
     const [nextCursor, setNextCursor] = useState<string | null>(null)
 
@@ -208,23 +229,28 @@ export function ReferencePickerDialog({
     // ── Scroll container ref for ScrollSentinel ─────────────────────────
     const scrollContainerRef = useRef<HTMLDivElement>(null)
 
+    const counter = useListCount(apiEndpoint, open ? { filter, search: search.trim() || undefined } : null)
+
     // ── Fetch data (initial load or full reset) ─────────────────────────
     const fetchData = useCallback(
         async () => {
             if (!apiEndpoint) return
+            const current = requests.begin()
             setLoading(true)
+            setLoadingMore(false)
             try {
                 const orderBy = sortDir === "desc" ? `-${sortField}` : sortField
                 const result = await apiFetch<CursorListResponse<RowData>>(
                     withReferenceListParams(apiEndpoint, {
-                        limit: DEFAULT_LIMIT,
+                        limit: DEFAULT_LIMIT, skipCount: true,
                         search: search.trim() || undefined,
                         orderBy,
                         filter,
+                        fields: pickerFields,
                     })
                 )
+                if (!current()) return
                 setItems(result.items ?? [])
-                setTotalCount(result.totalCount ?? 0)
                 setHasMore(result.hasMore)
                 setNextCursor(result.nextCursor ?? null)
 
@@ -235,44 +261,51 @@ export function ReferencePickerDialog({
                     setFocusedId(null)
                 }
             } catch {
+                if (!current()) return
                 setItems([])
+                setHasMore(false)
+                setNextCursor(null)
                 setFocusedId(null)
             } finally {
-                setLoading(false)
+                if (current()) setLoading(false)
             }
         },
-        [apiEndpoint, filter, search, sortField, sortDir],
+        [apiEndpoint, filter, search, sortField, sortDir, pickerFields, requests],
     )
 
     // ── Load more (infinite scroll — append to existing items) ───────────
     const fetchMore = useCallback(async () => {
         if (!apiEndpoint || !nextCursor || loadingMore) return
+        const current = requests.capture()
         setLoadingMore(true)
         try {
             const orderBy = sortDir === "desc" ? `-${sortField}` : sortField
             const result = await apiFetch<CursorListResponse<RowData>>(
                 withReferenceListParams(apiEndpoint, {
-                    limit: DEFAULT_LIMIT,
+                    limit: DEFAULT_LIMIT, skipCount: true,
                     search: search.trim() || undefined,
                     orderBy,
                     after: nextCursor,
                     filter,
+                    fields: pickerFields,
                 })
             )
+            if (!current()) return
             setItems((prev) => [...prev, ...(result.items ?? [])])
-            setHasMore(result.hasMore)
+            setHasMore(result.hasMore && !!result.nextCursor && result.nextCursor !== nextCursor)
             setNextCursor(result.nextCursor ?? null)
         } catch {
-            // silently fail — user can scroll up
+            if (current()) setHasMore(false)
         } finally {
-            setLoadingMore(false)
+            if (current()) setLoadingMore(false)
         }
-    }, [apiEndpoint, filter, nextCursor, loadingMore, search, sortField, sortDir])
+    }, [requests, apiEndpoint, filter, nextCursor, loadingMore, search, sortField, sortDir, pickerFields])
 
     // ── Initial load & debounced search ─────────────────────────────────
     const initialLoadRef = useRef(false)
 
     useEffect(() => {
+        requests.invalidate()
         if (!open) {
             // Reset state when dialog closes
             initialLoadRef.current = false
@@ -285,11 +318,17 @@ export function ReferencePickerDialog({
             setHasMore(false)
             return
         }
+        if (supportsFieldProjection && !columnsReady) return
 
+        setHasMore(false)
         if (!initialLoadRef.current) {
-            initialLoadRef.current = true
-            fetchData()
-            return
+            let cancelled = false
+            queueMicrotask(() => {
+                if (cancelled) return
+                initialLoadRef.current = true
+                void fetchData()
+            })
+            return () => { cancelled = true }
         }
 
         // Debounce subsequent search changes
@@ -299,7 +338,7 @@ export function ReferencePickerDialog({
         return () => {
             if (debounceRef.current) clearTimeout(debounceRef.current)
         }
-    }, [open, fetchData, defaultSortField, defaultSortDir])
+    }, [open, fetchData, defaultSortField, defaultSortDir, supportsFieldProjection, columnsReady, requests])
 
     // ── Sort handler (resets to first page) ─────────────────────────────
     const handleSort = (key: string) => {
@@ -520,6 +559,7 @@ export function ReferencePickerDialog({
 
                         {/* Infinite scroll sentinel */}
                         <ScrollSentinel
+                            recheckAfterLoad
                             onIntersect={fetchMore}
                             loading={loadingMore}
                             enabled={hasMore && !loading}
@@ -533,7 +573,7 @@ export function ReferencePickerDialog({
                 {/* Footer */}
                 <DialogFooter className="px-6 py-3 border-t flex-row items-center justify-between sm:justify-between">
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span>Показано: {items.length} из {totalCount}</span>
+                        <ListCount loaded={items.length} complete={!hasMore && !loading} counter={counter} />
                     </div>
                     <div className="flex gap-2">
                         <Button

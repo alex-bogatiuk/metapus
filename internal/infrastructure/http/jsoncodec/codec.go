@@ -16,14 +16,34 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
 )
 
+var httpMarshalOpt json.Options
+
 func init() {
 	ginjson.API = codec{}
 	binding.EnableDecoderDisallowUnknownFields = true
+	presentMarshal := json.MarshalToFunc(func(enc *jsontext.Encoder, value httpvalue.PresentCarrier) error {
+		return json.MarshalEncode(enc, value.PresentValue(), httpMarshalOpt)
+	})
+	projectedMarshal := json.MarshalToFunc(func(enc *jsontext.Encoder, obj httpvalue.ProjectedObject) error {
+		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+			return err
+		}
+		for _, field := range obj {
+			if err := enc.WriteToken(jsontext.String(field.Name)); err != nil {
+				return err
+			}
+			if err := json.MarshalEncode(enc, field.Value, httpMarshalOpt); err != nil {
+				return err
+			}
+		}
+		return enc.WriteToken(jsontext.EndObject)
+	})
+	httpMarshalOpt = json.WithMarshalers(moneyMarshal, presentMarshal, projectedMarshal)
 }
 
 type codec struct{}
 
-var moneyMarshal = json.MarshalToOption(func(enc *jsontext.Encoder, value types.MinorUnits) error {
+var moneyMarshal = json.MarshalToFunc(func(enc *jsontext.Encoder, value types.MinorUnits) error {
 	return httpvalue.MinorUnits(value).MarshalJSONTo(enc)
 })
 var moneyUnmarshal = json.UnmarshalFromOption(func(dec *jsontext.Decoder, value *types.MinorUnits) error {
@@ -37,7 +57,7 @@ var moneyUnmarshal = json.UnmarshalFromOption(func(dec *jsontext.Decoder, value 
 
 // Marshal serializes an HTTP response, including domain values in generic
 // projections. The core JSON facade keeps its independent storage codec.
-func Marshal(v any) ([]byte, error) { return json.MarshalWithOptions(v, moneyMarshal) }
+func Marshal(v any) ([]byte, error) { return json.MarshalWithOptions(v, httpMarshalOpt) }
 
 func (codec) Marshal(v any) ([]byte, error) {
 	return Marshal(v)
@@ -48,11 +68,11 @@ func (codec) Unmarshal(data []byte, v any) error {
 }
 
 func (codec) MarshalIndent(v any, prefix, indent string) ([]byte, error) {
-	return json.MarshalIndentWithOptions(v, prefix, indent, moneyMarshal)
+	return json.MarshalIndentWithOptions(v, prefix, indent, httpMarshalOpt)
 }
 
 func (codec) NewEncoder(w io.Writer) ginjson.Encoder {
-	return json.NewEncoderWithOptions(w, moneyMarshal)
+	return json.NewEncoderWithOptions(w, httpMarshalOpt)
 }
 
 func (codec) NewDecoder(r io.Reader) ginjson.Decoder {

@@ -153,7 +153,7 @@ func (c *Compiler) DrillDown(ctx context.Context, req DrillDownRequest) (*DrillD
 	if err != nil {
 		return nil, err
 	}
-	view, err := c.registerQuery(ctx, ds, report, selected)
+	view, err := c.registerQuery(ctx, ds, report, selected, c.tenantLocation(ctx))
 	if err != nil {
 		return nil, err
 	}

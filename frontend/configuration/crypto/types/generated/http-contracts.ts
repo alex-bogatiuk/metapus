@@ -1055,13 +1055,34 @@ export type CryptoSweepWalletDisplay = {
 }
 
 export type CryptoTokenCursorResponse = {
-  "items": Array<CryptoTokenResponse>
+  "items": Array<CryptoTokenListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type CryptoTokenListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+  "networkId"?: string
+  "contractAddress"?: string
+  "symbol"?: string
+  "decimalPlaces"?: number
+  "tokenStandard"?: string
+  "isActive"?: boolean
+  "currencyId"?: string
+  "sweepThreshold"?: string
+  "sweepMaxAgeHours"?: number
+  "sweepRetainAmount"?: string
+  "network"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
 }
 
 export type CryptoTokenResponse = {

@@ -208,7 +208,7 @@ func (r *IntegrationPoolRepo) GetByCode(ctx context.Context, code string) (*inte
 }
 func (r *IntegrationPoolRepo) List(ctx context.Context, f domain.ListFilter) (domain.CursorListResult[*integrations.Pool], error) {
 	res, err := r.BaseCatalogRepo.List(ctx, f)
-	if err != nil {
+	if err != nil || f.CountOnly {
 		return res, err
 	}
 	return res, r.loadMembers(ctx, res.Items)

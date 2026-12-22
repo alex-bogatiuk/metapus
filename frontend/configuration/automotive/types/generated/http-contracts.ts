@@ -2,6 +2,11 @@
 // HTTP codecs only; JSONB and signed protocols are intentionally separate.
 import type * as Platform from "@/types/generated/http-contracts"
 
+export type CustomerOrderAutomotiveListRow = {
+  "vin"?: string
+  "mileage"?: number
+}
+
 export type CustomerOrderAutomotiveRecommendationsLineRequest = {
   "lineId"?: string | null
   "itemId"?: string | null
@@ -39,6 +44,11 @@ export type CustomerOrderGoodsLineAutomotiveResponse = {
   "requestedArticle": string
   "requestedArticleNormalized": string
   "fitmentChecked": boolean
+}
+
+export type ItemAutomotiveListRow = {
+  "brand"?: string
+  "normalizedArticle"?: string
 }
 
 export type ItemAutomotiveRequest = {

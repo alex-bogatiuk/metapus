@@ -173,6 +173,13 @@ func generateRoutes(base *Layer, modules Modules, contracts []Contract, routes [
 		if len(nullable) > 0 {
 			parts += ", nullablePartFields: { " + strings.Join(nullable, ", ") + " }"
 		}
+		if route.ResponseItem != "" {
+			validator, err := schema(route.ResponseItem, Output)
+			if err != nil {
+				return nil, err
+			}
+			parts += ", responseItem: " + validator
+		}
 		extends := ""
 		if route.Extends {
 			extends = ", extends: true"

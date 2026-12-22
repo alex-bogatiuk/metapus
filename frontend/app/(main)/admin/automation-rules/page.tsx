@@ -5,8 +5,9 @@ import { SYSTEM_ADMIN } from "@/lib/system-permissions"
 import { Badge } from "@/components/ui/badge"
 import { CatalogListPage } from "@/components/shared/catalog-list-page"
 import { createTabStateKey } from "@/stores/useTabStateStore"
+import type { ListPageWindow } from "@/lib/list-window"
 
-const rowsState = createTabStateKey<import("@/types/automation").AutomationRule[]>("automationRules.items")
+const windowState = createTabStateKey<ListPageWindow<import("@/types/automation").AutomationRule>>("automationRules.window")
 import type { Column } from "@/components/shared/data-table"
 import { api } from "@/lib/api"
 import type { AutomationRule } from "@/types/automation"
@@ -68,7 +69,7 @@ function AutomationRulesListPageContent() {
   return (
     <CatalogListPage
       config={{
-        rowsState,
+        windowState,
         title: "Правила автоматизации",
         entityKey: "automation_rule",
         createHref: "/admin/automation-rules/new",

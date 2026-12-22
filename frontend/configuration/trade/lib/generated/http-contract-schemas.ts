@@ -8,13 +8,30 @@ import type * as Wire from "@/configuration/trade/types/generated/http-contracts
 import * as Platform from "@/lib/generated/http-contract-schemas"
 
 export const BankAccountCursorResponseSchema: z.ZodType<Wire.BankAccountCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(BankAccountResponseSchema),
+  "items": z.array(BankAccountListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const BankAccountListRowSchema: z.ZodType<Wire.BankAccountListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "ownerId": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string().optional(),
+  "accountNumber": z.string().optional(),
+  "bic": z.string().optional(),
+  "bankName": z.string().optional(),
+  "correspondentAccount": z.string().optional(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const BankAccountResponseSchema: z.ZodType<Wire.BankAccountResponse> = z.lazy(() => z.object({
@@ -35,13 +52,37 @@ export const BankAccountResponseSchema: z.ZodType<Wire.BankAccountResponse> = z.
 }))
 
 export const BankPaymentCursorResponseSchema: z.ZodType<Wire.BankPaymentCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(BankPaymentResponseSchema),
+  "items": z.array(BankPaymentListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const BankPaymentListRowSchema: z.ZodType<Wire.BankPaymentListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string().optional(),
+  "organizationId": z.string().optional(),
+  "bankAccountId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "counterpartyId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "bankAccount": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "counterparty": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const BankPaymentResponseSchema: z.ZodType<Wire.BankPaymentResponse> = z.lazy(() => z.object({
@@ -69,13 +110,37 @@ export const BankPaymentResponseSchema: z.ZodType<Wire.BankPaymentResponse> = z.
 }))
 
 export const BankReceiptCursorResponseSchema: z.ZodType<Wire.BankReceiptCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(BankReceiptResponseSchema),
+  "items": z.array(BankReceiptListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const BankReceiptListRowSchema: z.ZodType<Wire.BankReceiptListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string().optional(),
+  "organizationId": z.string().optional(),
+  "bankAccountId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "counterpartyId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "bankAccount": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "counterparty": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const BankReceiptResponseSchema: z.ZodType<Wire.BankReceiptResponse> = z.lazy(() => z.object({
@@ -103,13 +168,26 @@ export const BankReceiptResponseSchema: z.ZodType<Wire.BankReceiptResponse> = z.
 }))
 
 export const CashDeskCursorResponseSchema: z.ZodType<Wire.CashDeskCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(CashDeskResponseSchema),
+  "items": z.array(CashDeskListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const CashDeskListRowSchema: z.ZodType<Wire.CashDeskListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "ownerId": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string().optional(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const CashDeskResponseSchema: z.ZodType<Wire.CashDeskResponse> = z.lazy(() => z.object({
@@ -126,13 +204,37 @@ export const CashDeskResponseSchema: z.ZodType<Wire.CashDeskResponse> = z.lazy((
 }))
 
 export const CashPaymentCursorResponseSchema: z.ZodType<Wire.CashPaymentCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(CashPaymentResponseSchema),
+  "items": z.array(CashPaymentListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const CashPaymentListRowSchema: z.ZodType<Wire.CashPaymentListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string().optional(),
+  "organizationId": z.string().optional(),
+  "cashDeskId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "counterpartyId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "cashDesk": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "counterparty": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const CashPaymentResponseSchema: z.ZodType<Wire.CashPaymentResponse> = z.lazy(() => z.object({
@@ -160,13 +262,37 @@ export const CashPaymentResponseSchema: z.ZodType<Wire.CashPaymentResponse> = z.
 }))
 
 export const CashReceiptCursorResponseSchema: z.ZodType<Wire.CashReceiptCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(CashReceiptResponseSchema),
+  "items": z.array(CashReceiptListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const CashReceiptListRowSchema: z.ZodType<Wire.CashReceiptListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "operation": z.string().optional(),
+  "organizationId": z.string().optional(),
+  "cashDeskId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "counterpartyId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "amount": minorUnitsSchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "cashDesk": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "counterparty": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const CashReceiptResponseSchema: z.ZodType<Wire.CashReceiptResponse> = z.lazy(() => z.object({
@@ -191,6 +317,11 @@ export const CashReceiptResponseSchema: z.ZodType<Wire.CashReceiptResponse> = z.
   "currency": Platform.PostgresRefDisplaySchema.optional(),
   "counterparty": Platform.PostgresRefDisplaySchema.optional(),
   "contract": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const ContractTradeListRowSchema: z.ZodType<Wire.ContractTradeListRow> = z.lazy(() => z.object({
+  "priceType": Platform.PostgresRefDisplaySchema.optional(),
+  "priceTypeId": z.string().optional(),
 }))
 
 export const ContractTradeRequestSchema: z.ZodType<Wire.ContractTradeRequest> = z.lazy(() => z.strictObject({
@@ -385,7 +516,7 @@ export const CreateWarehouseRequestSchema: z.ZodType<Wire.CreateWarehouseRequest
 }))
 
 export const CustomerOrderCursorResponseSchema: z.ZodType<Wire.CustomerOrderCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(CustomerOrderResponseSchema),
+  "items": z.array(CustomerOrderListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
@@ -415,6 +546,35 @@ export const CustomerOrderGoodsLineResponseSchema: z.ZodType<Wire.CustomerOrderG
   "cancelled": z.number().finite(),
   "released": z.number().finite(),
   "item": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const CustomerOrderListRowSchema: z.ZodType<Wire.CustomerOrderListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "payerId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "customerId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "priceTypeId": z.string().optional(),
+  "stateId": z.string().optional(),
+  "status": z.string().optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "payer": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
+  "customer": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "priceType": Platform.PostgresRefDisplaySchema.optional(),
+  "state": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const CustomerOrderResponseSchema: z.ZodType<Wire.CustomerOrderResponse> = z.lazy(() => z.object({
@@ -448,13 +608,23 @@ export const CustomerOrderResponseSchema: z.ZodType<Wire.CustomerOrderResponse> 
 }))
 
 export const CustomerOrderStateCursorResponseSchema: z.ZodType<Wire.CustomerOrderStateCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(CustomerOrderStateResponseSchema),
+  "items": z.array(CustomerOrderStateListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const CustomerOrderStateListRowSchema: z.ZodType<Wire.CustomerOrderStateListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "status": z.string().optional(),
 }))
 
 export const CustomerOrderStateResponseSchema: z.ZodType<Wire.CustomerOrderStateResponse> = z.lazy(() => z.object({
@@ -468,7 +638,7 @@ export const CustomerOrderStateResponseSchema: z.ZodType<Wire.CustomerOrderState
 }))
 
 export const GoodsIssueCursorResponseSchema: z.ZodType<Wire.GoodsIssueCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(GoodsIssueResponseSchema),
+  "items": z.array(GoodsIssueListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
@@ -497,6 +667,34 @@ export const GoodsIssueGoodsLineResponseSchema: z.ZodType<Wire.GoodsIssueGoodsLi
   "amount": minorUnitsSchema,
   "orderLine": z.number().int().optional(),
   "item": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const GoodsIssueListRowSchema: z.ZodType<Wire.GoodsIssueListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().optional(),
+  "payerId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "customerId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "customerOrderId": z.string().optional(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "payer": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
+  "customer": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "customerOrder": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const GoodsIssueResponseSchema: z.ZodType<Wire.GoodsIssueResponse> = z.lazy(() => z.object({
@@ -529,7 +727,7 @@ export const GoodsIssueResponseSchema: z.ZodType<Wire.GoodsIssueResponse> = z.la
 }))
 
 export const GoodsReceiptCursorResponseSchema: z.ZodType<Wire.GoodsReceiptCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(GoodsReceiptResponseSchema),
+  "items": z.array(GoodsReceiptListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
@@ -559,6 +757,30 @@ export const GoodsReceiptGoodsLineResponseSchema: z.ZodType<Wire.GoodsReceiptGoo
   "customerOrder": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
+export const GoodsReceiptListRowSchema: z.ZodType<Wire.GoodsReceiptListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "supplierId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
+  "supplier": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
 export const GoodsReceiptResponseSchema: z.ZodType<Wire.GoodsReceiptResponse> = z.lazy(() => z.object({
   "id": z.string(),
   "version": z.number().int(),
@@ -585,13 +807,28 @@ export const GoodsReceiptResponseSchema: z.ZodType<Wire.GoodsReceiptResponse> = 
 }))
 
 export const ItemCursorResponseSchema: z.ZodType<Wire.ItemCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(ItemResponseSchema),
+  "items": z.array(ItemListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const ItemListRowSchema: z.ZodType<Wire.ItemListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "parentId": z.string().optional(),
+  "isFolder": z.boolean().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "article": z.string().optional(),
+  "manufacturer": z.string().optional(),
+  "unit": z.string().optional(),
+  "parent": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const ItemResponseSchema: z.ZodType<Wire.ItemResponse> = z.lazy(() => z.object({
@@ -612,13 +849,27 @@ export const ItemResponseSchema: z.ZodType<Wire.ItemResponse> = z.lazy(() => z.o
 export const ItemTreeResponseSchema: z.ZodType<Wire.ItemTreeResponse> = z.lazy(() => z.array(ItemResponseSchema))
 
 export const MonthClosingCursorResponseSchema: z.ZodType<Wire.MonthClosingCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(MonthClosingResponseSchema),
+  "items": z.array(MonthClosingListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const MonthClosingListRowSchema: z.ZodType<Wire.MonthClosingListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string().optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const MonthClosingResponseSchema: z.ZodType<Wire.MonthClosingResponse> = z.lazy(() => z.object({
@@ -636,13 +887,29 @@ export const MonthClosingResponseSchema: z.ZodType<Wire.MonthClosingResponse> = 
 }))
 
 export const PriceSettingCursorResponseSchema: z.ZodType<Wire.PriceSettingCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(PriceSettingResponseSchema),
+  "items": z.array(PriceSettingListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const PriceSettingListRowSchema: z.ZodType<Wire.PriceSettingListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "priceTypeId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "priceType": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const PriceSettingPricesLineRequestSchema: z.ZodType<Wire.PriceSettingPricesLineRequest> = z.lazy(() => z.strictObject({
@@ -677,13 +944,25 @@ export const PriceSettingResponseSchema: z.ZodType<Wire.PriceSettingResponse> = 
 }))
 
 export const PriceTypeCursorResponseSchema: z.ZodType<Wire.PriceTypeCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(PriceTypeResponseSchema),
+  "items": z.array(PriceTypeListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const PriceTypeListRowSchema: z.ZodType<Wire.PriceTypeListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "currencyId": z.string().optional(),
+  "isMain": z.boolean().optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const PriceTypeResponseSchema: z.ZodType<Wire.PriceTypeResponse> = z.lazy(() => z.object({
@@ -889,13 +1168,23 @@ export const UpdateWarehouseRequestSchema: z.ZodType<Wire.UpdateWarehouseRequest
 }))
 
 export const WarehouseCursorResponseSchema: z.ZodType<Wire.WarehouseCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(WarehouseResponseSchema),
+  "items": z.array(WarehouseListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const WarehouseListRowSchema: z.ZodType<Wire.WarehouseListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "address": z.string().optional(),
 }))
 
 export const WarehouseResponseSchema: z.ZodType<Wire.WarehouseResponse> = z.lazy(() => z.object({

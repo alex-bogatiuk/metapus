@@ -54,6 +54,11 @@ type BaseDocumentHandler[T any, CreateDTO any, UpdateDTO any] struct {
 	mapToDTOWithRefs   func(entity T, refs any) any
 	enrichReadResponse func(context.Context, T, any) (any, error)
 
+	// List projection callbacks populated by declarative registrations.
+	// When nil, ?fields=... is rejected explicitly and List uses presentList().
+	resolveListRefs func(ctx context.Context, included map[string]bool, entities ...T) (any, error)
+	mapToListRow    func(entity T, refs any, included map[string]bool) any
+
 	// Movement providers for the document
 	movementProviders   []entity.MovementProvider
 	movementRefResolver domain.RefResolver
@@ -89,6 +94,11 @@ type BaseDocumentHandlerConfig[T any, CreateDTO any, UpdateDTO any] struct {
 	// FLS and standard DTO mapping for reads, mutations and replays.
 	EnrichReadResponse func(context.Context, T, any) (any, error)
 
+	// ResolveListRefs and MapToListRow enable <Name>ListRow responses and
+	// ?fields=... server-side projection on GET /list.
+	ResolveListRefs func(ctx context.Context, included map[string]bool, entities ...T) (any, error)
+	MapToListRow    func(entity T, refs any, included map[string]bool) any
+
 	// MovementProviders allow the handler to resolve cross-register movements
 	MovementProviders   []entity.MovementProvider
 	MovementRefResolver domain.RefResolver
@@ -117,6 +127,8 @@ func NewBaseDocumentHandler[T any, CreateDTO any, UpdateDTO any](
 		resolveRefs:         cfg.ResolveRefs,
 		mapToDTOWithRefs:    cfg.MapToDTOWithRefs,
 		enrichReadResponse:  cfg.EnrichReadResponse,
+		resolveListRefs:     cfg.ResolveListRefs,
+		mapToListRow:        cfg.MapToListRow,
 		movementProviders:   cfg.MovementProviders,
 		movementRefResolver: cfg.MovementRefResolver,
 		settingsRepo:        cfg.SettingsRepo,
@@ -501,10 +513,36 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) SetDeletionMark(c *gin.Co
 func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) List(c *gin.Context) {
 	ctx := c.Request.Context()
 
+	requestedFields, hasFields, err := parseListFields(c)
+	if err != nil {
+		h.Error(c, err)
+		return
+	}
+	if hasFields && h.mapToListRow == nil {
+		h.Error(c, apperror.NewValidation("fields projection is not supported for this entity"))
+		return
+	}
+
 	filter, err := h.ParseListFilter(c, "-date")
 	if err != nil {
 		h.Error(c, err)
 		return
+	}
+
+	var responseFields map[string]bool
+	if hasFields {
+		reads, ok := readaccess.FromContext(ctx)
+		if !ok {
+			h.Error(c, apperror.NewForbidden("authorized reader is unavailable"))
+			return
+		}
+		plan, err := reads.PlanList(ctx, h.entityName, requestedFields)
+		if err != nil {
+			h.Error(c, err)
+			return
+		}
+		filter = domain.WithListProjection(filter, plan.Projection)
+		responseFields = plan.ResponseFields
 	}
 
 	result, err := h.service.List(ctx, filter)
@@ -513,24 +551,18 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) List(c *gin.Context) {
 		return
 	}
 
-	// Resolve FK references for all items in batch (if configured)
-	var refs any
-	if h.resolveRefs != nil {
-		refs, err = h.resolveRefs(ctx, result.Items...)
-		if err != nil {
-			h.Error(c, err)
-			return
-		}
+	var items []any
+	if h.mapToListRow != nil {
+		items, err = h.presentListRows(ctx, responseFields, result.Items)
+	} else {
+		items, err = h.presentList(ctx, result.Items)
+	}
+	if err != nil {
+		h.Error(c, err)
+		return
 	}
 
-	// Map entities to DTOs (with FLS masking)
-	items := make([]any, len(result.Items))
-	for i, item := range result.Items {
-		h.ApplyFLSRead(c, item)
-		items[i] = h.ToDTO(item, refs)
-	}
-
-	c.JSON(http.StatusOK, dto.CursorListResponse{
+	jsoncodec.WriteList(c, dto.CursorListResponse{
 		Items:       items,
 		NextCursor:  result.NextCursor,
 		PrevCursor:  result.PrevCursor,
@@ -564,17 +596,10 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) ExportList(c *gin.Context
 		return
 	}
 
-	// Resolve FK references for all items in batch (if configured)
-	var refs any
-	if h.resolveRefs != nil {
-		refs, _ = h.resolveRefs(ctx, result.Items...)
-	}
-
-	// Map entities to DTOs (with FLS masking)
-	dtoItems := make([]any, len(result.Items))
-	for i, item := range result.Items {
-		h.ApplyFLSRead(c, item)
-		dtoItems[i] = h.ToDTO(item, refs)
+	dtoItems, err := h.presentList(ctx, result.Items)
+	if err != nil {
+		h.Error(c, err)
+		return
 	}
 
 	WriteExportXLSX(c, h.entityName, req, dtoItems)

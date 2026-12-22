@@ -283,7 +283,7 @@ export type CancelQueryResponse = {
 }
 
 export type ContractCursorResponse = {
-  "items": Array<ContractResponse>
+  "items": Array<ContractListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
@@ -310,6 +310,24 @@ export type ContractFieldTreeNode = {
   "refCategory"?: string
   "refPresentation"?: string
   "enumValues"?: Array<ContractEnumValue>
+}
+
+export type ContractListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+  "counterpartyId"?: string
+  "type"?: string
+  "currencyId"?: string
+  "validFrom"?: string
+  "validTo"?: string
+  "paymentTermDays"?: number
+  "description"?: string
+  "counterparty"?: PostgresRefDisplay
+  "currency"?: PostgresRefDisplay
 }
 
 export type ContractMoneySources = {
@@ -386,13 +404,37 @@ export type ContractResponse = {
 }
 
 export type CounterpartyCursorResponse = {
-  "items": Array<CounterpartyResponse>
+  "items": Array<CounterpartyListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type CounterpartyListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "parentId"?: string
+  "isFolder"?: boolean
+  "attributes"?: Record<string, JsonValue>
+  "type"?: string
+  "legalForm"?: string
+  "fullName"?: string | null
+  "inn"?: string | null
+  "kpp"?: string
+  "ogrn"?: string
+  "legalAddress"?: string
+  "actualAddress"?: string
+  "phone"?: string
+  "email"?: string
+  "contactPerson"?: string
+  "comment"?: string
+  "parent"?: PostgresRefDisplay
 }
 
 export type CounterpartyResponse = {
@@ -612,13 +654,28 @@ export type CreateVariantRequest = {
 }
 
 export type CurrencyCursorResponse = {
-  "items": Array<CurrencyResponse>
+  "items": Array<CurrencyListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type CurrencyListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+  "isoCode"?: string | null
+  "isoNumericCode"?: string
+  "symbol"?: string | null
+  "decimalPlaces"?: number
+  "isBase"?: boolean
+  "country"?: string
 }
 
 export type CurrencyResponse = {
@@ -926,6 +983,7 @@ export type EntityMetadataResponse = {
   "tableParts"?: Array<MetadataTablePartDef>
   "capabilities"?: MetadataDocumentCapabilities
   "actions"?: Array<MetadataEntityActionDef>
+  "listProjection"?: boolean
   "createBasedOn"?: Array<MetadataCreateBasedOnDef>
   "statuses"?: MetadataStatusModelDef
   "restoresSequence"?: string
@@ -964,6 +1022,7 @@ export type EntitySummaryResponse = {
   "code"?: MetadataCodeAssignment
   "hierarchy"?: MetadataHierarchyRule
   "readPermission"?: string
+  "listProjection"?: boolean
 }
 
 export type EventLogCursorResponse = {
@@ -1384,6 +1443,10 @@ export type IntegrationsNamedKeyInput = {
   "value"?: string
 }
 
+export type ListCountResponse = {
+  "totalCount": number | null
+}
+
 export type ListViewListResponse = Array<ListViewResponse>
 
 export type ListViewResponse = {
@@ -1422,6 +1485,21 @@ export type LoginRequest = {
 export type LoginResponse = {
   "tokens": TokenResponse | null
   "user": UserResponse | null
+}
+
+export type LookupItem = {
+  "id": string
+  "name"?: string
+  "code"?: string
+  "number"?: string
+  "isFolder"?: boolean
+  "parentId"?: string
+}
+
+export type LookupResponse = {
+  "items": Array<LookupItem>
+  "hasMore": boolean
+  "nextCursor"?: string
 }
 
 export type MFAChallengeResponse = {
@@ -1643,13 +1721,40 @@ export type OptionResponse = {
 }
 
 export type OrganizationCursorResponse = {
-  "items": Array<OrganizationResponse>
+  "items": Array<OrganizationListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type OrganizationListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+  "fullName"?: string
+  "inn"?: string
+  "kpp"?: string
+  "ogrn"?: string
+  "legalAddress"?: string
+  "actualAddress"?: string
+  "phone"?: string
+  "email"?: string
+  "website"?: string
+  "baseCurrencyId"?: string
+  "isDefault"?: boolean
+  "director"?: string
+  "accountant"?: string
+  "logoUrl"?: string
+  "taxSystem"?: string
+  "vatPayer"?: boolean
+  "fiscalYearStart"?: string
+  "baseCurrency"?: PostgresRefDisplay
 }
 
 export type OrganizationResponse = {
@@ -1740,6 +1845,8 @@ export type PostgresRefDisplay = {
   "id": string
   "name": string
   "code"?: string
+  "symbol"?: string
+  "decimalPlaces"?: number
 }
 
 export type PreviewPrintTemplateRequest = {
@@ -1893,13 +2000,27 @@ export type RLSDimensionItem = {
 }
 
 export type RateSourceCursorResponse = {
-  "items": Array<RateSourceResponse>
+  "items": Array<RateSourceListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type RateSourceListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+  "sourceType"?: string
+  "integrationPoolId"?: string
+  "rateLimitRpm"?: number
+  "isActive"?: boolean
+  "integrationPool"?: PostgresRefDisplay
 }
 
 export type RateSourceResponse = {

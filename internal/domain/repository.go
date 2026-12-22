@@ -48,11 +48,12 @@ type ListFilter struct {
 	// visibility by organization_id, counterparty_id, etc.
 	DataScope *security.DataScope
 
-	// SkipCount controls whether the repository should skip COUNT(*).
-	// Default false = always count (backwards-compatible).
-	// When true, TotalCount in the result will be nil (unknown).
-	// Frontend uses this to skip expensive COUNT on sort-only changes.
+	// SkipCount omits totals for ordinary list pages.
 	SkipCount bool
+	// CountOnly requests a total without a page. An unavailable total is nil.
+	CountOnly    bool
+	countColumns []string
+	projection   *ListProjection
 }
 
 // DefaultListFilter returns sensible defaults.
@@ -72,7 +73,7 @@ type CursorListResult[T any] struct {
 	HasPrev     bool   `json:"hasPrev"`
 	TargetIndex *int   `json:"targetIndex,omitempty"`
 	// TotalCount is the total number of matching records.
-	// nil means COUNT was skipped (SkipCount=true or cursor-based navigation).
+	// nil means the total was skipped or is unavailable under the read policy.
 	TotalCount *int64 `json:"totalCount"`
 }
 

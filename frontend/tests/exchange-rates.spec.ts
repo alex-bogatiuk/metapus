@@ -329,6 +329,7 @@ test("rate source saves an account pool without an API key field", async ({ page
     }
     if (path.endsWith(`/rate-sources/${source.id}`)) return json(route, response(1))
     if (path.endsWith(`/integration-pools/${ids.wallet}`)) return json(route, pool)
+    if (path.endsWith("/integration-pools/lookup")) return json(route, { items: [{ id: pool.id, name: pool.name, code: pool.code }], hasMore: false })
     if (path.endsWith("/integration-pools")) return json(route, { items: [pool], hasMore: false, hasPrev: false, totalCount: 1 })
     return json(route, { items: [] })
   })

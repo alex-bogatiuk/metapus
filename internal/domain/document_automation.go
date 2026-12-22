@@ -191,3 +191,7 @@ func (d *DocumentOutboxDecorator[T]) List(ctx context.Context, filter ListFilter
 func (d *DocumentOutboxDecorator[T]) ListIDs(ctx context.Context, filter ListFilter, maxIDs int) ([]id.ID, error) {
 	return d.next.ListIDs(ctx, filter, maxIDs)
 }
+
+func (d *DocumentOutboxDecorator[T]) Lookup(ctx context.Context, filter ListFilter, fields LookupFields) (LookupPage, error) {
+	return LookupFrom(d.next).Lookup(ctx, filter, fields)
+}

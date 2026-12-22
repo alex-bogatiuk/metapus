@@ -114,27 +114,35 @@ test("responses from tenant A leave tenant B's list and pending PUT intact", asy
 })
 
 test("an option change invalidates both metadata caches, including reads still in flight", async () => {
-  const { getCachedMetaEntity, getCachedMetaFilters, readCachedMetaEntity, readCachedMetaFilters } = await import("@/lib/api/meta")
+  const { metaApi, getCachedMetaEntity, getCachedMetaFilters, readCachedMetaEntity, readCachedMetaFilters } = await import("@/lib/api/meta")
   const old = Promise.withResolvers<Response>()
   const data = { key: "vehicle", name: "Vehicle", type: "catalog", presentation: { singular: "Car", plural: "Cars" } }
   let changed = false
   globalThis.fetch = async (input, init) => {
     const path = String(input).split("/api/v1").at(-1)
     if (init?.method === "PUT") changed = true
+    if (path === "/meta/entities") return Response.json([data])
     if (path?.startsWith("/options")) return Response.json([{ ...fleet, enabled: changed }])
     if (path?.endsWith("/filters")) return Response.json([])
     return changed ? Response.json({ ...data, fields: [{ name: "plate", type: "string" }] }) : old.promise
   }
   await store().fetch()
+  await metaApi.listEntities()
   const pending = getCachedMetaEntity("Vehicle")
-  await getCachedMetaFilters("Vehicle")
+  expect(getCachedMetaEntity("vehicle")).toBe(pending)
+  const filters = getCachedMetaFilters("vehicle")
+  expect(getCachedMetaFilters("Vehicle")).toBe(filters)
+  await filters
   expect(readCachedMetaFilters("Vehicle")).toEqual([])
   expect(await store().setEnabled(fleet.key, true)).toBe(true)
   expect(readCachedMetaFilters("Vehicle")).toBeUndefined()
   await getCachedMetaEntity("Vehicle")
   old.resolve(Response.json({ ...data, fields: [] }))
   await pending
-  expect(readCachedMetaEntity("Vehicle")?.fields.map(({ name }) => name)).toEqual(["plate"])
+  expect(readCachedMetaEntity("vehicle")?.fields.map(({ name }) => name)).toEqual(["plate"])
+  transitionScope(scope("B"))
+  expect(readCachedMetaEntity("Vehicle")).toBeUndefined()
+  expect(readCachedMetaEntity("vehicle")).toBeUndefined()
 })
 
 test("list overlays cannot restore disabled scalar, reference or typed reference columns", () => {

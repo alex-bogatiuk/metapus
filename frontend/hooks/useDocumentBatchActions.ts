@@ -11,6 +11,7 @@ import { toast } from "sonner"
 import { batchProgressSchema } from "@/lib/schemas/events"
 import { allowsDocumentBatchAction } from "@/lib/document-capabilities"
 import { jsonObjectSnapshot } from "@/lib/json-value"
+import { EXPLICIT_BATCH_LIMIT } from "@/hooks/useListSelection"
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -38,6 +39,8 @@ interface UseDocumentBatchActionsOptions<T extends DocumentLike> {
     refresh: () => void
     /** Current items (needed for keyboard shortcut targets). */
     items: T[]
+    /** IDs currently present in the loaded window (used to detect off-window targets). */
+    windowIdSet?: ReadonlySet<string>
     /** Currently selected IDs. */
     selectedIds: string[]
     /** Focused item ID (for single-item actions). */
@@ -48,6 +51,9 @@ interface UseDocumentBatchActionsOptions<T extends DocumentLike> {
     excludedIds: string[]
     /** Current resolved filter items (for filter-based batch). */
     currentFilters: AdvancedFilterItem[]
+    search?: string
+    orderBy?: string
+    totalCount: number | null
     /** Whether showing deleted entities. */
     showDeleted: boolean
     /** Clear selection (called after filter-based batch completes). */
@@ -58,11 +64,11 @@ interface UseDocumentBatchActionsOptions<T extends DocumentLike> {
 
 interface UseDocumentBatchActionsReturn<T extends DocumentLike> {
     /** Post selected/targeted documents. */
-    handlePostBatch: (docs: T[]) => Promise<void>
+    handlePostBatch: (docs: T[], explicitIds?: readonly string[]) => Promise<void>
     /** Unpost selected/targeted documents. */
-    handleUnpostBatch: (docs: T[]) => Promise<void>
+    handleUnpostBatch: (docs: T[], explicitIds?: readonly string[]) => Promise<void>
     /** Set or clear deletion mark on documents. */
-    handleToggleDeletionMarkBatch: (docs: T[], mark: boolean) => Promise<void>
+    handleToggleDeletionMarkBatch: (docs: T[], mark: boolean, explicitIds?: readonly string[]) => Promise<void>
     /** Whether a batch action is currently in progress. */
     batchBusy: boolean
     /** Build context menu items for DataTable's renderContextMenu. */
@@ -77,11 +83,11 @@ interface UseDocumentBatchActionsReturn<T extends DocumentLike> {
 // ── Constants ───────────────────────────────────────────────────────────
 
 /**
- * Threshold: if N ≤ this value we do point-update (individual GET per doc),
- * otherwise we call `refresh()` which re-fetches the entire list.
- * Point-update preserves scroll & focus; refresh is an O(1) HTTP call.
+ * Threshold: if N ≤ this value we do point-update (single list request with `in`),
+ * otherwise we call `refresh()` which re-fetches the active list window.
  */
 const POINT_UPDATE_THRESHOLD = 20
+const REFETCH_CHUNK_SIZE = 100
 
 // ── Hook ────────────────────────────────────────────────────────────────
 
@@ -89,17 +95,16 @@ const POINT_UPDATE_THRESHOLD = 20
  * Universal hook for batch document operations (post, unpost, deletion mark).
  *
  * Supports two modes:
- *  1. ID-based: sends explicit IDs (normal multi-select)
+ *  1. ID-based: sends explicit IDs (normal multi-select, re-reading off-window
+ *     IDs from the server with current permissions before acting)
  *  2. Filter-based: sends current filter (virtual "select all by filter", Gmail-style)
- *
- * Patterns applied: #3 (Custom Hooks), #6 (Composition over Copy-Paste), #7 (Strict Typing)
  */
 export function useDocumentBatchActions<T extends DocumentLike>(
     options: UseDocumentBatchActionsOptions<T>,
 ): UseDocumentBatchActionsReturn<T> {
     const {
-        api: docApi, replaceItems, refresh,
-        selectAllByFilter, excludedIds, currentFilters, showDeleted,
+        api: docApi, replaceItems, refresh, items, windowIdSet,
+        selectAllByFilter, excludedIds, currentFilters, search, orderBy, totalCount, showDeleted,
         clearSelection,
         capabilities,
     } = options
@@ -113,15 +118,71 @@ export function useDocumentBatchActions<T extends DocumentLike>(
         [capabilities, selectAllByFilter],
     )
 
+    // Re-read selected records whose page was evicted from the active window so
+    // actions always evaluate current permissions and up-to-date server state.
+    const resolveFreshDocuments = useCallback(
+        async (docs: T[], explicitIds?: readonly string[]): Promise<T[] | null> => {
+            const candidateIds = explicitIds && explicitIds.length > 0
+                ? [...new Set(explicitIds)]
+                : [...new Set(docs.map((d) => d.id))]
+            if (candidateIds.length === 0) return []
+
+            if (candidateIds.length > EXPLICIT_BATCH_LIMIT) {
+                toast.error(
+                    `За один раз можно обработать не более ${EXPLICIT_BATCH_LIMIT} выбранных записей. Уменьшите выделение или используйте «Выбрать всё по отбору».`,
+                )
+                return null
+            }
+
+            const inWindowById = new Map<string, T>()
+            for (const item of items) inWindowById.set(item.id, item)
+            const activeSet = windowIdSet ?? inWindowById
+
+            const resolved: T[] = []
+            const missingIds: string[] = []
+            for (const id of candidateIds) {
+                const live = inWindowById.get(id)
+                if (live && activeSet.has(id)) {
+                    resolved.push(live)
+                } else {
+                    missingIds.push(id)
+                }
+            }
+
+            if (missingIds.length === 0) return resolved
+
+            if (!docApi?.list) {
+                const fallbackById = new Map(docs.map((d) => [d.id, d]))
+                for (const id of missingIds) {
+                    const snap = fallbackById.get(id)
+                    if (snap) resolved.push(snap)
+                }
+                return resolved
+            }
+
+            // Re-read missing records in bounded chunks with current server permissions.
+            for (let offset = 0; offset < missingIds.length; offset += REFETCH_CHUNK_SIZE) {
+                const chunk = missingIds.slice(offset, offset + REFETCH_CHUNK_SIZE)
+                const res = await docApi.list({
+                    limit: chunk.length,
+                    filter: [{ field: "id", operator: "in", value: chunk }],
+                    includeDeleted: true,
+                })
+                for (const fresh of res.items ?? []) {
+                    resolved.push(fresh)
+                }
+            }
+            return resolved
+        },
+        [docApi, items, windowIdSet],
+    )
+
     // ── Adaptive refetch ────────────────────────────────────────────────
     const refetchAfterBatch = useCallback(
         async (ids: string[]) => {
             if (ids.length > POINT_UPDATE_THRESHOLD || !docApi?.list) {
-                // Large batch → single list refresh (no N+1)
                 refresh()
             } else {
-                // Small batch → point-update (preserves scroll)
-                // ERP Rule: NEVER do API calls in a loop. Use a single list request with 'in' operator.
                 try {
                     const res = await docApi.list({
                         limit: ids.length,
@@ -131,8 +192,8 @@ export function useDocumentBatchActions<T extends DocumentLike>(
                     if (res.items && res.items.length > 0) {
                         replaceItems(res.items)
                     }
-                } catch (err) {
-                    refresh() // Fallback to full refresh on error
+                } catch {
+                    refresh()
                 }
             }
         },
@@ -140,27 +201,35 @@ export function useDocumentBatchActions<T extends DocumentLike>(
     )
 
     // ── Generic batch executor (ID-based) ───────────────────────────────
-    const executeBatch = useCallback(
+    const executeResolvedBatch = useCallback(
         async (
-            ids: string[],
+            docs: T[],
             action: BatchActionType,
+            filterEligible: (doc: T) => boolean,
             successMsg: (result: BatchActionResponse) => string,
+            explicitIds?: readonly string[],
         ) => {
-            if (!docApi || ids.length === 0 || busyRef.current || !isActionAllowed(action)) return
+            if (!docApi || busyRef.current || !isActionAllowed(action)) return
             busyRef.current = true
             setBatchBusy(true)
 
             try {
+                const verified = await resolveFreshDocuments(docs, explicitIds)
+                if (verified === null) return
+
+                const eligible = verified.filter(filterEligible)
+                if (eligible.length === 0) {
+                    toast.info("Нет доступных документов, подходящих для этого действия.")
+                    return
+                }
+
+                const ids = eligible.map((d) => d.id)
                 const result = await docApi.batchAction(ids, action)
 
-                // Refetch affected documents (adaptive strategy)
                 await refetchAfterBatch(ids)
 
-                // Toast — always show for all operations (including single)
                 if (result.failed > 0) {
-                    toast.warning(
-                        `${successMsg(result)}, ошибок: ${result.failed}`,
-                    )
+                    toast.warning(`${successMsg(result)}, ошибок: ${result.failed}`)
                 } else {
                     toast.success(successMsg(result))
                 }
@@ -173,7 +242,7 @@ export function useDocumentBatchActions<T extends DocumentLike>(
                 setBatchBusy(false)
             }
         },
-        [docApi, isActionAllowed, refetchAfterBatch],
+        [docApi, isActionAllowed, resolveFreshDocuments, refetchAfterBatch],
     )
 
     // ── Filter-based batch executor with SSE progress ────────
@@ -183,6 +252,10 @@ export function useDocumentBatchActions<T extends DocumentLike>(
             successLabel: string,
         ) => {
             if (!docApi || busyRef.current || !isActionAllowed(action)) return
+            const labels = { post: "Провести", unpost: "Отменить проведение", setDeletionMark: "Пометить на удаление", clearDeletionMark: "Снять пометку удаления" }
+            const scope = totalCount === null ? "все доступные документы по текущему отбору" : `документы по текущему отбору (${Math.max(0, totalCount - excludedIds.length)})`
+            const excluded = excludedIds.length ? ` Исключено документов: ${excludedIds.length}.` : ""
+            if (!window.confirm(`${labels[action]} — ${scope}?${excluded}`)) return
             busyRef.current = true
             setBatchBusy(true)
 
@@ -203,6 +276,7 @@ export function useDocumentBatchActions<T extends DocumentLike>(
                     `${basePath}/batch-action-by-filter`,
                     jsonObjectSnapshot({
                         filter: currentFilters,
+                        search, orderBy,
                         action,
                         excludeIds: excludedIds.length > 0 ? excludedIds : undefined,
                         includeDeleted: showDeleted || undefined,
@@ -262,12 +336,10 @@ export function useDocumentBatchActions<T extends DocumentLike>(
                     abortController.signal,
                 )
 
-
                 refresh()
                 clearSelection()
             } catch (err) {
                 if (abortController.signal.aborted) {
-                    // User cancelled — toast already updated by "cancelled" event or we handle here
                     toast.warning("Операция отменена пользователем", { id: toastId })
                 } else {
                     toast.error(
@@ -282,48 +354,48 @@ export function useDocumentBatchActions<T extends DocumentLike>(
                 setBatchBusy(false)
             }
         },
-        [docApi, currentFilters, excludedIds, showDeleted, refresh, clearSelection, isActionAllowed],
+        [docApi, currentFilters, search, orderBy, totalCount, excludedIds, showDeleted, refresh, clearSelection, isActionAllowed],
     )
 
     // ── Post batch ──────────────────────────────────────────────────────
     const handlePostBatch = useCallback(
-        async (docs: T[]) => {
+        async (docs: T[], explicitIds?: readonly string[]) => {
             if (selectAllByFilter) {
                 await executeFilterBatch("post", "Проведено")
                 return
             }
-            const toPost = docs.filter((d) => !d.deletionMark)
-            if (toPost.length === 0) return
-            await executeBatch(
-                toPost.map((d) => d.id),
+            await executeResolvedBatch(
+                docs,
                 "post",
+                (d) => !d.deletionMark,
                 (r) => `Проведено: ${r.success}`,
+                explicitIds,
             )
         },
-        [executeBatch, executeFilterBatch, selectAllByFilter],
+        [executeResolvedBatch, executeFilterBatch, selectAllByFilter],
     )
 
     // ── Unpost batch ────────────────────────────────────────────────────
     const handleUnpostBatch = useCallback(
-        async (docs: T[]) => {
+        async (docs: T[], explicitIds?: readonly string[]) => {
             if (selectAllByFilter) {
                 await executeFilterBatch("unpost", "Отменено проведение")
                 return
             }
-            const toUnpost = docs.filter((d) => d.posted)
-            if (toUnpost.length === 0) return
-            await executeBatch(
-                toUnpost.map((d) => d.id),
+            await executeResolvedBatch(
+                docs,
                 "unpost",
+                (d) => d.posted,
                 (r) => `Отменено проведение: ${r.success}`,
+                explicitIds,
             )
         },
-        [executeBatch, executeFilterBatch, selectAllByFilter],
+        [executeResolvedBatch, executeFilterBatch, selectAllByFilter],
     )
 
     // ── Deletion mark batch ─────────────────────────────────────────────
     const handleToggleDeletionMarkBatch = useCallback(
-        async (docs: T[], mark: boolean) => {
+        async (docs: T[], mark: boolean, explicitIds?: readonly string[]) => {
             if (selectAllByFilter) {
                 const action = mark ? "setDeletionMark" as const : "clearDeletionMark" as const
                 await executeFilterBatch(
@@ -332,30 +404,22 @@ export function useDocumentBatchActions<T extends DocumentLike>(
                 )
                 return
             }
-            const ids = docs.map((d) => d.id)
-            if (ids.length === 0) return
-            const action = mark
-                ? ("setDeletionMark" as const)
-                : ("clearDeletionMark" as const)
-            await executeBatch(
-                ids,
+            const action = mark ? ("setDeletionMark" as const) : ("clearDeletionMark" as const)
+            await executeResolvedBatch(
+                docs,
                 action,
-                (r) =>
-                    mark
-                        ? `Помечено на удаление: ${r.success}`
-                        : `Снято пометок: ${r.success}`,
+                (d) => (mark ? !d.deletionMark : d.deletionMark),
+                (r) => (mark ? `Помечено на удаление: ${r.success}` : `Снято пометок: ${r.success}`),
+                explicitIds,
             )
         },
-        [executeBatch, executeFilterBatch, selectAllByFilter],
+        [executeResolvedBatch, executeFilterBatch, selectAllByFilter],
     )
 
     // ── Accurate counts for context menu ────────────────────────────────
     const getBatchMenuCounts = useCallback((targets: T[]) => {
         return {
-            // All non-deleted docs are postable (already-posted = repost, like 1C)
-            postableCount: isActionAllowed("post") ? targets.filter(
-                (d) => !d.deletionMark,
-            ).length : 0,
+            postableCount: isActionAllowed("post") ? targets.filter((d) => !d.deletionMark).length : 0,
             unpostableCount: isActionAllowed("unpost") ? targets.filter((d) => d.posted).length : 0,
             markableCount: isActionAllowed("setDeletionMark") ? targets.filter((d) => !d.deletionMark).length : 0,
             unmarkeableCount: isActionAllowed("clearDeletionMark") ? targets.filter((d) => d.deletionMark).length : 0,

@@ -1,7 +1,9 @@
 import type {
+    CounterpartyListRow,
     CounterpartyResponse,
     CreateCounterpartyRequest,
     UpdateCounterpartyRequest,
+    OrganizationListRow,
     OrganizationResponse,
     CreateOrganizationRequest,
     UpdateOrganizationRequest,
@@ -9,7 +11,7 @@ import type {
 import { createCatalogApi } from "./core"
 
 export const catalogsApi = {
-    counterparties: createCatalogApi<CounterpartyResponse, CreateCounterpartyRequest, UpdateCounterpartyRequest>("/catalog/counterparties"),
+    counterparties: createCatalogApi<CounterpartyResponse, CreateCounterpartyRequest, UpdateCounterpartyRequest, CounterpartyListRow>("/catalog/counterparties"),
 
-    organizations: createCatalogApi<OrganizationResponse, CreateOrganizationRequest, UpdateOrganizationRequest>("/catalog/organizations"),
+    organizations: createCatalogApi<OrganizationResponse, CreateOrganizationRequest, UpdateOrganizationRequest, OrganizationListRow>("/catalog/organizations"),
 }

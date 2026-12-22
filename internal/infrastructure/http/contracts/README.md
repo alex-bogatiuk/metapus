@@ -38,3 +38,27 @@ and custom codecs. Required false/zero, omitted values and explicit null are
 distinct. ERP monetary values are canonical int64 minor-unit strings over HTTP;
 crypto amount strings retain their separate arbitrary-precision contract. Neither
 contract permits a float conversion as a transport shortcut.
+
+The standard catalog and document list routes support `GET .../count` with
+the same read permission and filter inputs. Cursors are rejected.
+`ListCountResponse.totalCount` is required and nullable. Zero is exact.
+A null value means an exact count is unavailable under the current read policy.
+
+Standard list handlers also register a literal `GET .../lookup` with the list
+read permission. A matching `/:id` route alone does not imply support.
+`LookupResponse` has `items`, `hasMore` and an optional opaque `nextCursor`.
+Each `LookupItem` contains `id` plus authorized catalog fields (`name`, `code`,
+`isFolder`, `parentId`) or the document `number`. There is no total.
+Keep the same search, filters and order when sending the token as `after`.
+The server returns at most 50 suggestions and scans at most eight candidate
+pages per call. Check `hasMore` even for an empty page.
+
+Auto-registered catalog and document list routes return `<Name>CursorResponse`
+holding `<Name>ListRow` items (header fields only, no table parts) and expose
+`listProjection: true` in metadata. Optional `GET ...?fields=a,b` selects public
+row keys plus the mandatory minimum (`id`, `version`, `deletionMark`, and
+document `posted`/`postedVersion`). Omitted keys disappear; included zero
+values (`false`, `0`, `""`, `"0"`) and explicit `null` stay intact via
+`httpvalue.Present[T]` / `httpvalue.ProjectedObject`. Header add-on extensions
+augment list routes through `RouteContract.ResponseItem` (`<Entity><AddOn>ListRow`).
+Manual registrations without projection support reject `fields` with 400.

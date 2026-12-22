@@ -12,6 +12,8 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useCompactMode } from "@/hooks/useCompactMode"
 import { onScopeReset } from "@/lib/auth-scope"
+import { findHTTPContract } from "@/lib/http-contracts"
+import type { LookupResponse } from "@/types/generated/http-contracts"
 import { apiFetch } from "@/lib/api"
 import {
   getRecentSelections,
@@ -25,6 +27,7 @@ import { resolveReferenceUrl, withReferenceListParams } from "@/lib/reference-ut
 import { resolveTitleFromUrl } from "@/lib/tab-utils"
 import { advanceToNextField } from "@/lib/table-field-navigation"
 import { cn } from "@/lib/utils"
+import { useAuthStore } from "@/stores/useAuthStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 import type { AdvancedFilterItem, CursorListResponse } from "@/types/common"
 import { ChevronsUpDown, ExternalLink, Loader2, X } from "lucide-react"
@@ -131,10 +134,13 @@ export function ReferenceField({
   const [open, setOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [search, setSearch] = useState("")
-  const [options, setOptions] = useState<ReferenceOption[]>([])
+  const [suggestions, setSuggestions] = useState<{ key: string; items: ReferenceOption[] }>()
   const [loading, setLoading] = useState(false)
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const requestFilter = useMemo(() => referenceRequestFilter(filter, excludeSubtreeOf), [filter, excludeSubtreeOf])
+  // The debounce window must never offer a result from another owner or query.
+  const generation = useAuthStore((s) => s.generation)
+  const suggestionKey = JSON.stringify([generation, apiEndpoint, requestFilter, search.trim()])
+  const options = suggestions?.key === suggestionKey ? suggestions.items : []
 
   // ── Reference navigation ──────────────────────────────────────────────
   const router = useRouter()
@@ -263,74 +269,55 @@ export function ReferenceField({
   const resolvedName = displayName || internalName
   const displayText = resolvedName || (resolving ? "" : (value ? `${value.slice(0, 8)}…` : ""))
 
-  // Fetch options from the catalog API with search
-  const fetchOptions = useCallback(
-    async (query: string) => {
-      // When search is empty — show recent selections if available,
-      // otherwise fetch first 5 items as initial suggestions (like 1C)
-      if (!query.trim()) {
-        const recent = offeredRecents(getRecentSelections(apiEndpoint, filter), excludeSubtreeOf)
-        if (recent.length > 0) {
-          // Recent history exists — show it directly, no API call
-          setOptions([])
-          setLoading(false)
-          return
-        }
-        // No history yet — fetch first 5 items as initial suggestions
-        setLoading(true)
-        try {
-          const data = await apiFetch<CursorListResponse<ReferenceOption>>(
-            withReferenceListParams(apiEndpoint, { limit: 5, filter: requestFilter })
-          )
-          setOptions(data.items ?? [])
-        } catch {
-          setOptions([])
-        } finally {
-          setLoading(false)
-        }
-        return
-      }
-      setLoading(true)
-      try {
-        const data = await apiFetch<CursorListResponse<ReferenceOption>>(
-          withReferenceListParams(apiEndpoint, { limit: 20, search: query.trim(), filter: requestFilter })
-        )
-        setOptions(data.items ?? [])
-      } catch {
-        setOptions([])
-      } finally {
-        setLoading(false)
-      }
-    },
-    [apiEndpoint, filter, requestFilter, excludeSubtreeOf]
-  )
-
-  // Single merged effect replaces two separate effects that both fired on open,
-  // causing duplicate API calls. Now: immediate fetch on open, debounced on search changes.
+  // One signal per search also guards callbacks after a response has arrived.
   const wasOpenRef = useRef(false)
-
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false
       return
     }
-
-    // Just opened — fetch immediately without debounce delay
-    if (!wasOpenRef.current) {
-      wasOpenRef.current = true
-      fetchOptions(search)
-      return
+    const controller = new AbortController()
+    const { signal } = controller
+    const query = search.trim()
+    const setOptions = (items: ReferenceOption[]) => {
+      if (!signal.aborted) setSuggestions({ key: suggestionKey, items })
     }
-
-    // Search text changed while already open — debounce
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-    debounceRef.current = setTimeout(() => {
-      fetchOptions(search)
-    }, 200)
+    const fetchOptions = async () => {
+      if (!query && offeredRecents(getRecentSelections(apiEndpoint, filter), excludeSubtreeOf).length) {
+        setOptions([])
+        setLoading(false)
+        return
+      }
+      setLoading(true)
+      try {
+        const params = { limit: query ? 20 : 5, search: query, filter: requestFilter }
+        const path = apiEndpoint + "/lookup"
+        // A dynamic /:id contract also matches "lookup". Require the literal route.
+        if (findHTTPContract("api", "GET", path)?.path === path) {
+          const data = await apiFetch<LookupResponse>(withReferenceListParams(path, params), { signal })
+          setOptions(data.items.map(({ id, name, number, code }) => ({
+            id, name: name || number || code || id, number, code: name || number ? code : undefined,
+          })))
+        } else {
+          const data = await apiFetch<CursorListResponse<ReferenceOption>>(
+            withReferenceListParams(apiEndpoint, { ...params, skipCount: true }), { signal },
+          )
+          setOptions(data.items ?? [])
+        }
+      } catch {
+        setOptions([])
+      } finally {
+        if (!signal.aborted) setLoading(false)
+      }
+    }
+    const timer = wasOpenRef.current ? setTimeout(fetchOptions, 200) : undefined
+    wasOpenRef.current = true
+    if (timer === undefined) void fetchOptions()
     return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current)
+      clearTimeout(timer)
+      controller.abort()
     }
-  }, [search, open, fetchOptions])
+  }, [search, open, apiEndpoint, filter, requestFilter, excludeSubtreeOf, suggestionKey])
 
   const handleSelect = (option: ReferenceOption) => {
     // Store in internal state + module cache so name is never lost

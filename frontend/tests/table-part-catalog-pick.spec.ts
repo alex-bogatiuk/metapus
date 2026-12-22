@@ -44,14 +44,15 @@ const itemMeta = {
 }
 const issuePath = `/api/v1/document/goods-issue/${issue.id}`
 
-async function open(page: Page, writes: UpdateGoodsIssueRequest[]) {
+async function open(page: Page, writes: UpdateGoodsIssueRequest[], hierarchical = false) {
   await installSession(page, admin)
   await page.route("**/api/v1/**", (route) => {
     const request = route.request()
     const { pathname } = new URL(request.url())
     if (pathname === "/api/v1/meta/entities") {
       const { fields: _fields, tableParts: _parts, ...summary } = issueMeta
-      return json(route, [summary, { key: itemMeta.key, name: itemMeta.name, type: itemMeta.type, routePrefix: itemMeta.routePrefix, presentation: itemMeta.presentation }])
+      return json(route, [summary, { key: itemMeta.key, name: itemMeta.name, type: itemMeta.type, routePrefix: itemMeta.routePrefix, presentation: itemMeta.presentation,
+        hierarchy: hierarchical ? { type: "groups_and_items", folderParentOnly: true } : undefined }])
     }
     if (["/api/v1/meta/goods_issue", "/api/v1/meta/GoodsIssue"].includes(pathname)) return json(route, issueMeta)
     if (["/api/v1/meta/item", "/api/v1/meta/Item"].includes(pathname)) return json(route, itemMeta)
@@ -142,4 +143,148 @@ test("the «Подбор» window still moves its cart into the document", async
   // The bolt the document has grows its own line.
   await expect(page.locator('td[data-field="goods.1.quantity"] input')).toHaveValue("2")
   await expect(page.getByRole("button", { name: "Строки (3)" })).toBeVisible()
+})
+
+test("profile catalog picker opening", async ({ page }) => {
+  test.skip(process.env.METAPUS_LIST_PROFILE !== "1", "Local performance profile")
+  test.setTimeout(120000)
+  let calls = 0
+  let counts = 0
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname !== "/api/v1/catalog/items") return
+    calls++
+    if (url.searchParams.get("skipCount") !== "true") counts++
+  })
+  await open(page, [])
+  const times: number[] = []
+  for (let i = 0; i < 56; i++) {
+    const start = performance.now()
+    await page.getByRole("button", { name: "Каталог", exact: true }).click()
+    await held(page, oil).waitFor()
+    if (i >= 6) times.push(performance.now() - start)
+    if (!i) console.log({ first: performance.now() - start, inputs: await page.getByRole("textbox", { name: /^Количество «/ }).count(), rows: await page.locator("tr").count() })
+    await page.getByRole("button", { name: /^Строки/ }).click()
+  }
+  times.sort((a, b) => a - b)
+  console.log({ calls, counts, p50: times[24], p95: times[47] })
+})
+
+test("the picker cancels a stale quantity search and never requests a count", async ({ page }) => {
+  await open(page, [])
+  const calls: URL[] = []
+  let release!: () => void
+  const delayed = new Promise<void>((resolve) => { release = resolve })
+  await page.route("**/api/v1/catalog/items?*", async (route) => {
+    const url = new URL(route.request().url())
+    calls.push(url)
+    const query = url.searchParams.get("search")
+    if (query === "бол") await delayed
+    return json(route, { items: query === "гай" ? [nut] : [bolt], hasMore: false, hasPrev: false, totalCount: null })
+  })
+  await page.getByRole("button", { name: "Подбор: Номенклатура" }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByText("Болт", { exact: true })).toBeVisible()
+  const search = dialog.getByRole("textbox", { name: "Поиск в справочнике" })
+  const aborted = page.waitForEvent("requestfailed", (request) => new URL(request.url()).searchParams.get("search") === "бол")
+  await search.fill("3*бол")
+  await expect.poll(() => calls.at(-1)?.searchParams.get("search")).toBe("бол")
+  await search.fill("3*гай")
+  await expect(dialog.getByText("Гайка", { exact: true })).toBeVisible()
+  release()
+  await aborted
+  await expect(dialog.getByText("Болт", { exact: true })).toBeHidden()
+  expect(calls.map((url) => url.searchParams.get("skipCount"))).toEqual(["true", "true", "true"])
+})
+
+test("a saved group scopes the first page before the tree is ready", async ({ page }) => {
+  await open(page, [], true)
+  await page.evaluate((group) => localStorage.setItem("metapus-scoped-pick-group:" +
+    JSON.stringify([localStorage.getItem("metapus-cache-scope"), "/catalog/items", []]), group), ids.address)
+  const calls: URL[] = []
+  const folder = { ...oil, id: ids.address, isFolder: true, name: "Детали" }
+  let release!: () => void
+  const delayed = new Promise<void>((resolve) => { release = resolve })
+  await page.route("**/api/v1/catalog/items?*", async (route) => {
+    const url = new URL(route.request().url())
+    calls.push(url)
+    const tree = url.searchParams.get("limit") === "500"
+    if (tree) await delayed
+    return json(route, { items: tree ? [folder] : [bolt], hasMore: false, hasPrev: false, totalCount: null })
+  })
+  await page.getByRole("button", { name: "Подбор: Номенклатура" }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByText("Болт", { exact: true })).toBeVisible()
+  release()
+  await expect(dialog.getByRole("tree")).toContainText(folder.name)
+  const pages = calls.filter((url) => url.searchParams.get("limit") === "50")
+  expect(pages).toHaveLength(1)
+  expect(JSON.parse(pages[0].searchParams.get("filter") ?? "[]")).toEqual([
+    { field: "is_folder", operator: "eq", value: false },
+    { field: "parent_id", operator: "in_hierarchy", value: folder.id },
+  ])
+  expect(calls.every((url) => url.searchParams.get("skipCount") === "true")).toBe(true)
+})
+
+test("reopening a picker reuses the loaded tree", async ({ page }) => {
+  await open(page, [], true)
+  let calls = 0
+  await page.route("**/api/v1/catalog/items?*", async (route) => {
+    const tree = new URL(route.request().url()).searchParams.get("limit") === "500"
+    if (tree) calls++
+    const folder = { ...oil, id: ids.address, isFolder: true, name: "Детали" }
+    return json(route, { items: tree ? [folder] : [bolt], hasMore: false, hasPrev: false, totalCount: null })
+  })
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole("button", { name: "Подбор: Номенклатура" }).click()
+    await expect(page.getByRole("dialog").getByRole("tree")).toContainText("Детали")
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+  }
+  expect(calls).toBe(1)
+})
+
+test("the first four pages of groups expose a continuation", async ({ page }) => {
+  await open(page, [], true)
+  const cursors: (string | null)[] = []
+  await page.route("**/api/v1/catalog/items?*", (route) => {
+    const params = new URL(route.request().url()).searchParams
+    if (params.get("limit") !== "500") return json(route, { items: [bolt], hasMore: false, hasPrev: false, totalCount: null })
+    cursors.push(params.get("after"))
+    const i = cursors.length
+    const folder = { ...oil, id: ids.address.slice(0, -1) + i, isFolder: true, name: "Группа " + i }
+    return json(route, { items: [folder], hasPrev: i > 1, totalCount: null, hasMore: i < 5, nextCursor: i < 5 ? "c" + i : undefined })
+  })
+  await page.getByRole("button", { name: "Подбор: Номенклатура" }).click()
+  const dialog = page.getByRole("dialog")
+  const more = dialog.getByRole("button", { name: "Загрузить ещё группы" })
+  await expect(more).toBeVisible()
+  expect(cursors).toEqual([null, "c1", "c2", "c3"])
+  await more.click()
+  await expect(dialog.getByRole("treeitem", { name: "Группа 5" })).toBeVisible()
+  await expect(more).toHaveCount(0)
+  expect(cursors.at(-1)).toBe("c4")
+})
+
+test("closing the picker discards an unfinished tree", async ({ page }) => {
+  await open(page, [], true)
+  let release!: () => void
+  const delayed = new Promise<void>((resolve) => { release = resolve })
+  let trees = 0
+  await page.route("**/api/v1/catalog/items?*", async (route) => {
+    const tree = new URL(route.request().url()).searchParams.get("limit") === "500"
+    const first = tree && ++trees === 1
+    if (first) await delayed
+    const folder = { ...oil, id: ids.address, isFolder: true, name: first ? "Старая группа" : "Новая группа" }
+    return json(route, { items: tree ? [folder] : [bolt], hasMore: false, hasPrev: false, totalCount: null })
+  })
+  const trigger = page.getByRole("button", { name: "Подбор: Номенклатура" })
+  await trigger.click()
+  await expect.poll(() => trees).toBe(1)
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  release()
+  await trigger.click()
+  await expect(page.getByRole("dialog").getByRole("tree")).toContainText("Новая группа")
+  expect(trees).toBe(2)
 })

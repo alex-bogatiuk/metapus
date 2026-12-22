@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
 	"github.com/gin-gonic/gin"
@@ -23,6 +25,10 @@ func ErrorHandler() gin.HandlerFunc {
 
 		// Get last error
 		err := c.Errors.Last().Err
+		// Disconnected clients have no response channel. Preserve unrelated DB errors.
+		if errors.Is(c.Request.Context().Err(), context.Canceled) && errors.Is(err, context.Canceled) {
+			return
+		}
 
 		// If response already written by handler, do not override it.
 		if c.Writer.Written() {

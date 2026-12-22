@@ -53,6 +53,7 @@ func (h *MetadataHandler) ListEntitiesSummary(c *gin.Context) {
 			Code:           e.Code,
 			Hierarchy:      e.Hierarchy,
 			ReadPermission: e.ReadPermission,
+			ListProjection: e.ListProjection,
 		})
 	}
 	c.JSON(http.StatusOK, result)

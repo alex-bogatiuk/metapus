@@ -42,6 +42,7 @@ async function setup(page: Page, provider = "alchemy") {
       return json(route, first)
     }
     if (path === "/api/v1/catalog/integration-pools" && route.request().method() === "POST") { const request = route.request().postDataJSON(); writes.push(request); return json(route, { ...activePool, ...request }) }
+    if (path === "/api/v1/catalog/integration-pools/lookup") return json(route, { items: [{ id: activePool.id, name: activePool.name, code: activePool.code }], hasMore: false })
     if (path === "/api/v1/catalog/integration-pools") return json(route, { items: [activePool], hasMore: false, hasPrev: false, totalCount: 1 })
     if (path === `/api/v1/catalog/integration-pools/${pool.id}`) {
       if (route.request().method() === "PUT") { const request = route.request().postDataJSON(); writes.push(request); return json(route, { ...pool, ...request, version: 2 }) }

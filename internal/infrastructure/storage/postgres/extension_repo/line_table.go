@@ -27,7 +27,7 @@ func (t *LineTable) Load(ctx context.Context, documentID id.ID) (map[id.ID]any, 
 	sql := "SELECT ext.line_id, ext." + strings.Join(t.table.Columns(), ", ext.") +
 		" FROM " + t.table.table + " ext JOIN " + t.partTable +
 		" part ON part.line_id = ext.line_id WHERE part.document_id = $1"
-	return t.table.load(ctx, sql, documentID, make(map[id.ID]any))
+	return t.table.load(ctx, sql, documentID, t.table.columns, make(map[id.ID]any))
 }
 
 // Replace writes the current rows, after the base part has been saved.

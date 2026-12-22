@@ -154,3 +154,7 @@ func (s *CheckoutInvoiceService) ListIDs(ctx context.Context, filter domain.List
 }
 
 var _ domain.DocumentService[*crypto_invoice.CryptoInvoice] = (*CheckoutInvoiceService)(nil)
+
+func (s *CheckoutInvoiceService) Lookup(ctx context.Context, filter domain.ListFilter, fields domain.LookupFields) (domain.LookupPage, error) {
+	return domain.LookupFrom(s.next).Lookup(ctx, filter, fields)
+}

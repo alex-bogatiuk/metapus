@@ -1,7 +1,9 @@
 "use client"
 
 import { useShallow } from "zustand/react/shallow"
-import React, { useMemo, useCallback, useRef, useState, useEffect } from "react"
+import { useListCount } from "@/hooks/useListCount"
+import { ListCount } from "./list-count"
+import React, { useMemo, useCallback, useRef, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Plus, Copy, Pencil, Trash2, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -16,15 +18,17 @@ import { DataToolbar } from "@/components/shared/data-toolbar"
 import { CatalogImportDialog } from "@/components/shared/catalog-import-dialog"
 import { allowsDocumentBatchAction, hasDocumentCapability } from "@/lib/document-capabilities"
 import { findHTTPContract } from "@/lib/http-contracts"
-import { DataTable, type Column } from "@/components/shared/data-table"
+import { DataTable, type Column, type TableViewportHandle } from "@/components/shared/data-table"
 import { ListKanbanView, type ListKanbanConfig, type ListKanbanStatusOption } from "@/components/shared/list-kanban-view"
 import { ListCalendarView, type ListCalendarConfig } from "@/components/shared/list-calendar-view"
 import { ColumnChooserPopover } from "@/components/shared/column-chooser-popover"
 import { FilterSidebar } from "@/components/shared/filter-sidebar"
 import { ListContent } from "@/components/shared/list-content"
-import { SelectAllBanner } from "@/components/shared/select-all-banner"
+import { ListSelectionStatus } from "@/components/shared/list-selection-status"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { ScrollSentinel } from "@/components/shared/scroll-sentinel"
+import { EXPLICIT_BATCH_LIMIT } from "@/hooks/useListSelection"
+import { collectTableFields } from "@/lib/list-projection"
+import type { ListPageWindow } from "@/lib/list-window"
 import {
   ContextMenuItem,
   ContextMenuSeparator,
@@ -59,7 +63,7 @@ export interface CatalogListViewsConfig<T> {
 export type { ListKanbanConfig, ListKanbanStatusOption, ListCalendarConfig }
 
 export interface CatalogListPageConfig<T extends { id: string }> {
-  rowsState: import("@/stores/useTabStateStore").TabStateKey<T[]>
+  windowState: import("@/stores/useTabStateStore").TabStateKey<ListPageWindow<T>>
   /** Page title shown in toolbar. If entityKey is provided, resolved from metadata store. */
   title: string
   /** Entity key for metadata-driven label resolution and filter metadata (e.g. "token"). */
@@ -71,6 +75,7 @@ export interface CatalogListPageConfig<T extends { id: string }> {
   /** Column definitions for DataTable. */
   columns: Column<T>[]
   /** API fetcher function (e.g. api.counterparties.list). */
+  prepareQuery?: (params?: CursorListParams) => CursorListParams
   fetcher: (params?: CursorListParams) => Promise<CursorListResponse<T>>
   /** Empty state message. */
   emptyMessage?: string
@@ -118,6 +123,10 @@ export interface CatalogListPageConfig<T extends { id: string }> {
   }
   /** Optional alternative list views (Kanban by status, Calendar by date). */
   views?: CatalogListViewsConfig<T>
+  /** True when the backend GET /list endpoint accepts ?fields=... projection. */
+  supportsFieldProjection?: boolean
+  /** Extra public list-row keys always required by table renderers/commands/selection panel. */
+  extraTableFields?: readonly string[]
 }
 
 // ── Component ───────────────────────────────────────────────────────────
@@ -144,18 +153,72 @@ export function CatalogListPage<T extends { id: string }>({
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const viewportHandleRef = useRef<TableViewportHandle | null>(null)
 
+  // ── Alternative views (Table / Kanban / Calendar, URL-driven) ─────
+  const hasKanban = Boolean(config.views?.kanban)
+  const hasCalendar = Boolean(config.views?.calendar)
+  const hasAltViews = hasKanban || hasCalendar
+
+  const rawViewParam = searchParams.has("around") ? "table" : searchParams.get("view")
+  const viewMode: ListViewMode =
+    rawViewParam === "kanban" && hasKanban
+      ? "kanban"
+      : rawViewParam === "calendar" && hasCalendar
+        ? "calendar"
+        : "table"
+
+  const setViewMode = useCallback(
+    (next: ListViewMode) => {
+      const params = new URLSearchParams(searchParams.toString())
+      if (next === "table") {
+        params.delete("view")
+      } else {
+        params.set("view", next)
+      }
+      const qs = params.toString()
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
+    },
+    [pathname, router, searchParams],
+  )
+
+  const kanbanConfig = config.views?.kanban
+
+  // ── Column Chooser (opt-in — computed before list fetch for ?fields=) ─
+  const hasColumnChooser = !!config.allColumns && !!config.defaultVisibleKeys
+  const colChooser = useVisibleColumns({
+    entityKey: config.entityKey,
+    allColumns: config.allColumns ?? config.columns,
+    defaultVisibleKeys: config.defaultVisibleKeys ?? config.columns.map((c) => c.key),
+  })
+  const effectiveColumns = hasColumnChooser ? colChooser.visibleColumns : config.columns
+  const [columnChooserOpen, setColumnChooserOpen] = useState(false)
+
+  const tableFields = useMemo(
+    () => (config.supportsFieldProjection ? collectTableFields(effectiveColumns, config.extraTableFields) : undefined),
+    [config.supportsFieldProjection, effectiveColumns, config.extraTableFields],
+  )
+
+  const tableActive = viewMode === "table"
   const {
-    items,
+    items: tableItems,
+    windowIdSet,
+    windowRevision,
+    windowQuery,
+    heldFields,
     appliedQuery,
     loading,
     refreshing,
     loadingMore,
+    loadingPrev,
     error,
     refresh,
     hasMore,
+    hasPrev,
     loadMore,
+    loadPrev,
     selectedIds,
+    selectedRecords,
     isAllSelected,
     isIndeterminate,
     toggleItem,
@@ -171,14 +234,13 @@ export function CatalogListPage<T extends { id: string }>({
     handleFilterValuesChange,
     showDeleted,
     toggleShowDeleted,
-    focusedId,
+    focusedId: tableFocusedId,
     handleRowClick: focusRow,
     focusedColumnKey,
     handleCellClick: focusCell,
     searchQuery,
     setSearchQuery,
-    currentFilters,
-    totalCount,
+    revision,
     selectAllByFilter,
     excludedIds,
     activateSelectAll,
@@ -186,13 +248,36 @@ export function CatalogListPage<T extends { id: string }>({
     replaceItems,
     revealTarget,
   } = useEntityListPage<T>({
-    rowsState: config.rowsState,
+    tableActive,
+    viewMode,
+    fields: tableFields,
+    windowState: config.windowState,
     entityKey: config.entityKey,
     api: { list: config.fetcher },
     periodField: config.periodField,
     limit: config.limit ?? 100,
     additionalFilterFields: config.additionalFilterFields,
   })
+
+  const prepared = appliedQuery && (config.prepareQuery?.(appliedQuery) ?? appliedQuery)
+  const currentFilters = useMemo(() => prepared?.filter ?? [], [prepared?.filter])
+  const counter = useListCount(config.basePath, tableActive ? prepared : null, revision)
+  // Without a page before or after, the loaded rows are the whole list and its size is exact.
+  const rowsComplete = tableActive && !!appliedQuery && !loading && !error && !hasMore && !hasPrev
+  const listComplete = rowsComplete && !refreshing
+  const totalCount = listComplete ? tableItems.length : counter.totalCount
+  const [card, setCard] = useState<{item: T; query: typeof appliedQuery; mode: ListViewMode} | null>(null)
+  const activeCard = card && card.mode === viewMode && card.query === appliedQuery ? card.item : null
+  const clearCard = useCallback(() => setCard(null), [])
+  if (card && !activeCard) setCard(null)
+  // A column just turned on waits for rows that carry its fields.
+  const shownColumns = useMemo(() => {
+    if (!heldFields) return effectiveColumns
+    const read = new Set(heldFields)
+    return effectiveColumns.filter((column) => collectTableFields([column])?.every((field) => read.has(field)) ?? true)
+  }, [effectiveColumns, heldFields])
+  const items = useMemo(() => tableActive ? tableItems : activeCard ? [activeCard] : [], [tableActive, tableItems, activeCard])
+  const focusedId = tableActive ? tableFocusedId : activeCard?.id ?? null
 
   // ── Document mode: batch actions + context menu ──────────────────────
   const isDocumentMode = !!config.documentMode
@@ -233,7 +318,7 @@ export function CatalogListPage<T extends { id: string }>({
     if (!isDocumentMode) return null
     return {
       list: (params?: { limit?: number; filter?: AdvancedFilterItem[]; includeDeleted?: boolean }) =>
-        fetchList(params).then(response => ({ items: response.items.filter(isDocumentRow) })),
+        fetchList({ ...params, skipCount: true, fields: config.supportsFieldProjection ? ["id"] : undefined }).then(response => ({ items: response.items.filter(isDocumentRow) })),
       batchAction: (ids: string[], action: BatchActionType) =>
         apiFetch<BatchActionResponse>(`${docBasePath}/batch-action`, {
           method: "POST",
@@ -241,20 +326,24 @@ export function CatalogListPage<T extends { id: string }>({
         }),
       _basePath: docBasePath,
     }
-  }, [isDocumentMode, docBasePath, fetchList])
+  }, [isDocumentMode, docBasePath, fetchList, config.supportsFieldProjection])
 
   const docItems = items.filter(isDocumentRow)
 
   const batchActions = useDocumentBatchActions<T & DocumentLike>({
     api: batchApi,
-    replaceItems,
+    replaceItems: tableActive ? replaceItems : refresh,
     refresh,
     items: docItems,
+    windowIdSet,
     selectedIds,
     focusedId,
     selectAllByFilter,
     excludedIds,
     currentFilters,
+    search: prepared?.search,
+    orderBy: prepared?.orderBy,
+    totalCount,
     showDeleted,
     clearSelection,
     capabilities: documentCapabilities,
@@ -266,10 +355,11 @@ export function CatalogListPage<T extends { id: string }>({
   const extraOnRowClick = config.onRowClick
   const onRowClick = useCallback(
     (item: T) => {
-      focusRow(item)
+      if (tableActive) focusRow(item)
+      else setCard({item, query: appliedQuery, mode: viewMode})
       extraOnRowClick?.(item)
     },
-    [focusRow, extraOnRowClick],
+    [focusRow, extraOnRowClick, tableActive, appliedQuery, viewMode],
   )
 
   // ── Universal Copy handler (both document & catalog) ─────────────
@@ -297,57 +387,100 @@ export function CatalogListPage<T extends { id: string }>({
   // ── Document mode: deletion mark handler ──────────────────────────
   const handleDocDeleteMark = useCallback(() => {
     if (!isDocumentMode || !canDocSetDeletionMark) return
-    const targets = selectedIds.length > 0
-      ? docItems.filter((d) => selectedIds.includes(d.id))
-      : docItems.filter((d) => d.id === focusedId)
-    if (targets.length === 0) return
-    const shouldMark = targets.some((d) => !d.deletionMark)
-    batchActions.handleToggleDeletionMarkBatch(targets, shouldMark)
-  }, [isDocumentMode, canDocSetDeletionMark, focusedId, docItems, selectedIds, batchActions])
+    const targetIds = selectedIds.length > 0 ? selectedIds : focusedId ? [focusedId] : []
+    if (targetIds.length === 0) return
+    const docById = new Map(docItems.map((d) => [d.id, d]))
+    const targets: (T & DocumentLike)[] = []
+    for (const id of targetIds) {
+      const row = docById.get(id) ?? selectedRecords.get(id)
+      if (row && isDocumentRow(row)) targets.push(row)
+    }
+    const shouldMark = targets.length === 0 || targets.some((d) => !d.deletionMark)
+    void batchActions.handleToggleDeletionMarkBatch(targets, shouldMark, targetIds)
+  }, [isDocumentMode, canDocSetDeletionMark, focusedId, docItems, selectedIds, selectedRecords, batchActions])
 
   // ── Catalog mode: deletion mark handler ────────────────────────────
-  const handleToggleCatalogDeletionMark = useCallback(async (targets: T[], mark: boolean) => {
-    if (!config.basePath || targets.length === 0) return
+  const handleToggleCatalogDeletionMark = useCallback(async (targets: T[], mark: boolean, explicitIds?: readonly string[]) => {
+    if (!config.basePath) return
+    const candidateIds = explicitIds && explicitIds.length > 0
+      ? [...new Set(explicitIds)]
+      : [...new Set(targets.map((t) => t.id))]
+    if (candidateIds.length === 0) return
+    if (candidateIds.length > EXPLICIT_BATCH_LIMIT) {
+      toast.error(`За один раз можно обработать не более ${EXPLICIT_BATCH_LIMIT} выбранных записей.`)
+      return
+    }
     try {
+      const inWindowById = new Map(items.map((item) => [item.id, item]))
+      const resolved: T[] = []
+      const missingIds: string[] = []
+      for (const id of candidateIds) {
+        const live = inWindowById.get(id)
+        if (live && windowIdSet.has(id)) resolved.push(live)
+        else missingIds.push(id)
+      }
+      if (missingIds.length > 0) {
+        for (let offset = 0; offset < missingIds.length; offset += 100) {
+          const chunk = missingIds.slice(offset, offset + 100)
+          const res = await fetchList({
+            limit: chunk.length,
+            filter: [{ field: "id", operator: "in", value: chunk }],
+            includeDeleted: true,
+            skipCount: true,
+            fields: tableFields,
+          })
+          for (const fresh of res.items ?? []) resolved.push(fresh)
+        }
+      }
+      const eligible = resolved.filter((item) => {
+        const isMarked = Boolean((item as { deletionMark?: boolean }).deletionMark)
+        return mark ? !isMarked : isMarked
+      })
+      if (eligible.length === 0) {
+        toast.info("Нет доступных записей, подходящих для этого действия.")
+        return
+      }
       await Promise.all(
-        targets.map((t) =>
+        eligible.map((t) =>
           apiFetch<void>(`${config.basePath}/${t.id}/deletion-mark`, {
             method: "POST",
             body: JSON.stringify({ marked: mark }),
           })
         )
       )
-      const targetMap = new Map(targets.map((t) => [t.id, { ...t, deletionMark: mark }]))
+      const updated = eligible.map((t) => ({ ...t, deletionMark: mark }))
       if (!showDeleted && mark) {
         refresh()
       } else {
-        replaceItems(
-          items.map((item) => (targetMap.has(item.id) ? (targetMap.get(item.id) as T) : item))
-        )
+        replaceItems(updated)
       }
       toast.success(
         mark
-          ? targets.length === 1
+          ? eligible.length === 1
             ? "Помечено на удаление"
-            : `Помечено на удаление: ${targets.length}`
-          : targets.length === 1
+            : `Помечено на удаление: ${eligible.length}`
+          : eligible.length === 1
           ? "Пометка удаления снята"
-          : `Пометка удаления снята: ${targets.length}`
+          : `Пометка удаления снята: ${eligible.length}`
       )
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не удалось изменить пометку удаления")
     }
-  }, [config.basePath, showDeleted, refresh, replaceItems, items])
+  }, [config.basePath, showDeleted, refresh, replaceItems, items, windowIdSet, fetchList, tableFields])
 
   const handleCatalogDeleteMarkShortcut = useCallback(() => {
     if (isDocumentMode || !config.basePath) return
-    const targets = selectedIds.length > 0
-      ? items.filter((d) => selectedIds.includes(d.id))
-      : items.filter((d) => d.id === focusedId)
-    if (targets.length === 0) return
-    const shouldMark = targets.some((d) => !(d as { deletionMark?: boolean }).deletionMark)
-    handleToggleCatalogDeletionMark(targets, shouldMark)
-  }, [isDocumentMode, config.basePath, selectedIds, items, focusedId, handleToggleCatalogDeletionMark])
+    const targetIds = selectedIds.length > 0 ? selectedIds : focusedId ? [focusedId] : []
+    if (targetIds.length === 0) return
+    const byId = new Map(items.map((item) => [item.id, item]))
+    const targets: T[] = []
+    for (const id of targetIds) {
+      const row = byId.get(id) ?? selectedRecords.get(id)
+      if (row) targets.push(row)
+    }
+    const shouldMark = targets.length === 0 || targets.some((d) => !(d as { deletionMark?: boolean }).deletionMark)
+    void handleToggleCatalogDeletionMark(targets, shouldMark, targetIds)
+  }, [isDocumentMode, config.basePath, selectedIds, items, selectedRecords, focusedId, handleToggleCatalogDeletionMark])
 
   // ── Keyboard shortcuts ─────────────────────────────────────────────
   useShortcut("list.copy", "f9", "Создать копию", "list", handleCopy, { enabled: canCopy })
@@ -381,10 +514,10 @@ export function CatalogListPage<T extends { id: string }>({
     const docTargets = targets.filter(isDocumentRow)
     const isBatch = selectAllByFilter || targets.length > 1
     const { postableCount, unpostableCount, markableCount, unmarkeableCount } = batchActions.getBatchMenuCounts(docTargets)
-    const virtualTotal = totalCount - excludedIds.length
+    const virtualTotal = totalCount === null ? null : Math.max(0, totalCount - excludedIds.length)
     const fmtCount = (n: number) =>
       selectAllByFilter
-        ? ` (${virtualTotal.toLocaleString("ru-RU")})`
+        ? virtualTotal === null ? " по отбору" : ` (${virtualTotal.toLocaleString("ru-RU")})`
         : isBatch ? ` (${n})` : ""
 
     return (
@@ -411,28 +544,28 @@ export function CatalogListPage<T extends { id: string }>({
           </ContextMenuItem>
         )}
         {(canDocSetDeletionMark || canDocPost || canDocUnpost) && <ContextMenuSeparator />}
-        {markableCount > 0 && (
-          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handleToggleDeletionMarkBatch(docTargets.filter((d) => !d.deletionMark), true)}>
+        {(selectAllByFilter ? allowsDocumentBatchAction(documentCapabilities, batchRoute, "setDeletionMark") : markableCount > 0) && (
+          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handleToggleDeletionMarkBatch(docTargets, true)}>
             <Trash2 className="mr-2 h-4 w-4" />
             Пометить на удаление{fmtCount(markableCount)}
             {!isBatch && <ContextMenuShortcut>Del</ContextMenuShortcut>}
           </ContextMenuItem>
         )}
-        {unmarkeableCount > 0 && (
-          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handleToggleDeletionMarkBatch(docTargets.filter((d) => d.deletionMark), false)}>
+        {(selectAllByFilter ? allowsDocumentBatchAction(documentCapabilities, batchRoute, "clearDeletionMark") : unmarkeableCount > 0) && (
+          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handleToggleDeletionMarkBatch(docTargets, false)}>
             <Trash2 className="mr-2 h-4 w-4" />
             Снять пометку удаления{fmtCount(unmarkeableCount)}
             {!isBatch && <ContextMenuShortcut>Del</ContextMenuShortcut>}
           </ContextMenuItem>
         )}
         {(canDocPost || canDocUnpost) && <ContextMenuSeparator />}
-        {postableCount > 0 && (
+        {(selectAllByFilter ? allowsDocumentBatchAction(documentCapabilities, batchRoute, "post") : postableCount > 0) && (
           <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handlePostBatch(docTargets)}>
             <CircleCheckBig className="mr-2 h-4 w-4" />
             Провести{fmtCount(postableCount)}
           </ContextMenuItem>
         )}
-        {unpostableCount > 0 && (
+        {(selectAllByFilter ? allowsDocumentBatchAction(documentCapabilities, batchRoute, "unpost") : unpostableCount > 0) && (
           <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handleUnpostBatch(docTargets)}>
             <CircleOff className="mr-2 h-4 w-4" />
             Отменить проведение{fmtCount(unpostableCount)}
@@ -440,7 +573,7 @@ export function CatalogListPage<T extends { id: string }>({
         )}
       </>
     )
-  }, [isDocumentMode, createHref, canDocUpdate, canCopy, copyFromItem, canDocSetDeletionMark, canDocPost, canDocUnpost, batchActions, selectAllByFilter, totalCount, excludedIds, config, router])
+  }, [documentCapabilities, batchRoute, isDocumentMode, createHref, canDocUpdate, canCopy, copyFromItem, canDocSetDeletionMark, canDocPost, canDocUnpost, batchActions, selectAllByFilter, totalCount, excludedIds, config, router])
 
   // ── Catalog mode: context menu ────────────────────────────────────
   const renderCatalogContextMenu = useCallback((item: T, targets: T[]) => {
@@ -476,14 +609,14 @@ export function CatalogListPage<T extends { id: string }>({
         )}
         {canDelete && (markableTargets.length > 0 || unmarkableTargets.length > 0) && <ContextMenuSeparator />}
         {markableTargets.length > 0 && (
-          <ContextMenuItem onClick={() => handleToggleCatalogDeletionMark(markableTargets, true)}>
+          <ContextMenuItem onClick={() => handleToggleCatalogDeletionMark(targets, true)}>
             <Trash2 className="mr-2 h-4 w-4" />
             Пометить на удаление{isBatch ? ` (${markableTargets.length})` : ""}
             {!isBatch && <ContextMenuShortcut>Del</ContextMenuShortcut>}
           </ContextMenuItem>
         )}
         {unmarkableTargets.length > 0 && (
-          <ContextMenuItem onClick={() => handleToggleCatalogDeletionMark(unmarkableTargets, false)}>
+          <ContextMenuItem onClick={() => handleToggleCatalogDeletionMark(targets, false)}>
             <Trash2 className="mr-2 h-4 w-4" />
             Снять пометку удаления{isBatch ? ` (${unmarkableTargets.length})` : ""}
             {!isBatch && <ContextMenuShortcut>Del</ContextMenuShortcut>}
@@ -504,21 +637,11 @@ export function CatalogListPage<T extends { id: string }>({
       ? (focusedId || selectedIds.length === 1 ? handleCopy : null)
       : undefined
   const effectiveSelectAll = isDocumentMode && canDocBatchActionByFilter
-    ? { totalCount, selectAllByFilter, excludedIds, activateSelectAll, clearSelection }
+    ? { activateSelectAll, clearSelection }
     : undefined
 
   const metaLabel = useMetadataStore((s) => s.getLabel(config.entityKey, "plural"))
   const title = metaLabel || config.title
-
-  // ── Column Chooser (opt-in) ───────────────────────────────────────────
-  const hasColumnChooser = !!config.allColumns && !!config.defaultVisibleKeys
-  const colChooser = useVisibleColumns({
-    entityKey: config.entityKey,
-    allColumns: config.allColumns ?? config.columns,
-    defaultVisibleKeys: config.defaultVisibleKeys ?? config.columns.map((c) => c.key),
-  })
-  const effectiveColumns = hasColumnChooser ? colChooser.visibleColumns : config.columns
-  const [columnChooserOpen, setColumnChooserOpen] = useState(false)
 
   // ── List Export ────────────────────────────────────────────────────────
   const { exportToExcel, exporting } = useListExport({
@@ -526,6 +649,7 @@ export function CatalogListPage<T extends { id: string }>({
   })
 
   const handleExport = useCallback(() => {
+    if (!appliedQuery) return
     const cols: ExportColumn[] = effectiveColumns.map((c) => ({
       key: c.key,
       label: c.label,
@@ -535,9 +659,9 @@ export function CatalogListPage<T extends { id: string }>({
       filters: currentFilters,
       orderBy: sortColumn ? `${sortDirection === "desc" ? "-" : ""}${sortColumn}` : undefined,
       includeDeleted: showDeleted,
-      search: searchQuery,
+      search: appliedQuery.search,
     })
-  }, [effectiveColumns, exportToExcel, sortColumn, sortDirection, showDeleted, searchQuery, currentFilters])
+  }, [effectiveColumns, exportToExcel, sortColumn, sortDirection, showDeleted, appliedQuery, currentFilters])
 
   // ── Column resize with persistence ────────────────────────────────────
   const storedWidths = useUserPrefsStore((s) => s.getListColumnWidths(config.entityKey))
@@ -580,19 +704,10 @@ export function CatalogListPage<T extends { id: string }>({
   })
 
   // ── Scroll restoration on tab switch (M2) ─────────────────────────
-  useScrollRestore(scrollContainerRef)
-
-  useEffect(() => {
-    if (!revealTarget) return
-    const frame = requestAnimationFrame(() => {
-      const row = scrollContainerRef.current?.querySelector<HTMLElement>(
-        `[data-row-id="${CSS.escape(revealTarget.id)}"]`,
-      )
-      row?.scrollIntoView({ block: "center", inline: "nearest" })
-      row?.focus({ preventScroll: true })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [revealTarget])
+  const scrollRestoring = useScrollRestore(scrollContainerRef, {
+    viewportHandleRef,
+    ready: !loading && tableActive,
+  })
 
   // ── Saved Views ───────────────────────────────────────────────────
   const getCurrentConfig = useCallback((): ListViewConfig => ({
@@ -651,35 +766,6 @@ export function CatalogListPage<T extends { id: string }>({
     return candidate.number ?? candidate.name ?? null
   }, [focusedItem])
 
-  // ── Alternative views (Table / Kanban / Calendar, URL-driven) ─────
-  const hasKanban = Boolean(config.views?.kanban)
-  const hasCalendar = Boolean(config.views?.calendar)
-  const hasAltViews = hasKanban || hasCalendar
-
-  const rawViewParam = searchParams.get("view")
-  const viewMode: ListViewMode =
-    rawViewParam === "kanban" && hasKanban
-      ? "kanban"
-      : rawViewParam === "calendar" && hasCalendar
-        ? "calendar"
-        : "table"
-
-  const setViewMode = useCallback(
-    (next: ListViewMode) => {
-      const params = new URLSearchParams(searchParams.toString())
-      if (next === "table") {
-        params.delete("view")
-      } else {
-        params.set("view", next)
-      }
-      const qs = params.toString()
-      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
-    },
-    [pathname, router, searchParams],
-  )
-
-  const kanbanConfig = config.views?.kanban
-
   return (
     <div className="flex h-full flex-col" data-list-page>
       <DataToolbar
@@ -693,6 +779,7 @@ export function CatalogListPage<T extends { id: string }>({
             <Button variant="outline" size="sm" onClick={refresh}>
               Обновить
             </Button>
+            {error && isPrefsLoaded && !appliedQuery && <Button variant="outline" size="sm" onClick={() => handleFilterValuesChange({})}>Сбросить отбор</Button>}
             {hasAltViews && (
               <div className="inline-flex items-center rounded-md border bg-muted/40 p-0.5" role="group" aria-label="Режим отображения">
                 <Button
@@ -768,7 +855,7 @@ export function CatalogListPage<T extends { id: string }>({
               initialLoading={loading}
               refreshing={refreshing}
               error={error}
-              isEmpty={items.length === 0}
+              isEmpty={!appliedQuery || (tableActive && items.length === 0 && !hasMore)}
               onRetry={refresh}
               emptyMessage={config.emptyMessage ?? "Список пуст."}
             >
@@ -789,16 +876,26 @@ export function CatalogListPage<T extends { id: string }>({
                   query={appliedQuery}
                   config={config.views.calendar}
                   focusedId={focusedId}
+                  onMonthChange={clearCard}
                   onItemClick={onRowClick}
                   onItemOpen={(item) => router.push(config.editHref(item))}
                   renderPrefix={config.renderPrefix}
                 />
               ) : (
                 <>
+                  {loadingPrev && (
+                    <div className="sticky top-10 z-20 h-0 overflow-visible pointer-events-none flex justify-center">
+                      <span className="mt-1 rounded-full border bg-background/95 px-3 py-1 text-xs text-muted-foreground shadow-sm">
+                        Загрузка предыдущих строк…
+                      </span>
+                    </div>
+                  )}
                   <DataTable
                     data={items}
-                    columns={effectiveColumns}
+                    columns={shownColumns}
                     selectedIds={selectedIds}
+                    selectedRecords={selectedRecords}
+                    selectAllByFilter={selectAllByFilter}
                     isAllSelected={isAllSelected}
                     isIndeterminate={isIndeterminate}
                     onToggleAll={toggleAll}
@@ -812,6 +909,18 @@ export function CatalogListPage<T extends { id: string }>({
                     onCellClick={focusCell}
                     onSelectRows={selectRows}
                     onRowDoubleClick={(item) => router.push(config.editHref(item))}
+                    scrollContainerRef={scrollContainerRef}
+                    revealTarget={revealTarget}
+                    hasMore={hasMore}
+                    hasPrev={hasPrev}
+                    loadingMore={loadingMore}
+                    loadingPrev={loadingPrev}
+                    onLoadMore={loadMore}
+                    onLoadPrev={loadPrev}
+                    suppressBoundaryLoad={scrollRestoring || refreshing || !!error || !appliedQuery}
+                    resetScrollKey={String(windowRevision)}
+                    scrollTopKey={windowQuery}
+                    viewportHandleRef={viewportHandleRef}
                     colWidths={colWidths}
                     onResizeStart={onResizeStart}
                     isResizing={isResizing}
@@ -819,30 +928,30 @@ export function CatalogListPage<T extends { id: string }>({
                     rowClassName={config.rowClassName}
                     renderContextMenu={effectiveRenderContextMenu}
                   />
-                  {/* Below the rows and pinned to the bottom, so selecting rows does not move them. */}
-                  {effectiveSelectAll && (
-                    <div className="sticky bottom-0 z-20 bg-background shadow-[0_-1px_0_hsl(var(--border))] empty:hidden">
-                      <SelectAllBanner
-                        selectedCount={selectedIds.length}
-                        totalCount={effectiveSelectAll.totalCount}
-                        selectAllByFilter={effectiveSelectAll.selectAllByFilter}
-                        excludedCount={effectiveSelectAll.excludedIds.length}
-                        onSelectAll={effectiveSelectAll.activateSelectAll}
-                        onClearAll={effectiveSelectAll.clearSelection}
-                      />
+                  {loadingMore && (
+                    <div className="flex items-center justify-center py-2 text-xs text-muted-foreground">
+                      Загрузка следующих строк…
                     </div>
                   )}
                 </>
               )}
             </ListContent>
-            <ScrollSentinel
-              onIntersect={loadMore}
-              loading={loadingMore}
-              enabled={hasMore}
-              rootMargin="0px 0px 2000px 0px"
-              scrollContainer={scrollContainerRef}
-            />
           </ScrollArea>
+
+          {/* Status line: the list's size and the selection, outside the rows so it never covers them. */}
+          {tableActive && appliedQuery && !loading && !error && !(rowsComplete && items.length === 0) && (
+            <div className="flex h-8 shrink-0 items-center gap-4 border-t border-border px-3" data-list-status>
+              <ListCount loaded={items.length} complete={rowsComplete} counter={counter} />
+              <ListSelectionStatus
+                selectedCount={selectedIds.length}
+                totalCount={totalCount}
+                selectAllByFilter={!!effectiveSelectAll && selectAllByFilter}
+                excludedCount={excludedIds.length}
+                onSelectAll={effectiveSelectAll?.activateSelectAll}
+                onClearAll={effectiveSelectAll?.clearSelection}
+              />
+            </div>
+          )}
 
           {config.renderSelectionPanel && (
             <div

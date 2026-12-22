@@ -113,7 +113,7 @@ func (r *RefResolverRepo) resolveRefs(ctx context.Context, refs []domain.RefReso
 				}
 			} else {
 				result.Presentation, _ = row.Fields["name"].(string)
-				if code, ok := row.Fields["code"].(string); !r.presentationOnly && ok && code != "" {
+				if code, ok := row.Fields["code"].(string); ok && code != "" {
 					result.Presentation = strings.TrimSpace(result.Presentation + " (" + code + ")")
 				}
 				if result.Presentation == "" {

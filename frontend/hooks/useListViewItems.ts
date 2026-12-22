@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { AppliedListQuery } from "@/hooks/useEntityListPage"
+import { normalizeListFields } from "@/lib/list-projection"
 import type { AdvancedFilterItem, CursorListParams, CursorListResponse } from "@/types/common"
 
 export type ListFetcher<T> = (params?: CursorListParams) => Promise<CursorListResponse<T>>
@@ -15,6 +16,8 @@ export interface ListViewItemsOptions {
      * and says so (`tooMany`), rather than a part that looks like the whole.
      */
     all?: { cap: number }
+    /** Public list-row JSON keys requested by this view (kanban/calendar). */
+    fields?: readonly string[]
 }
 
 export interface ListViewItems<T> {
@@ -33,6 +36,7 @@ export interface ListViewItems<T> {
 interface Request {
     query: AppliedListQuery
     extra: AdvancedFilterItem[]
+    fields?: readonly string[]
 }
 
 interface Result<T> {
@@ -55,12 +59,13 @@ export function useListViewItems<T>(
     fetcher: ListFetcher<T>,
     query: AppliedListQuery | null,
     extra: readonly AdvancedFilterItem[],
-    { pageSize, all }: ListViewItemsOptions,
+    { pageSize, all, fields }: ListViewItemsOptions,
 ): ListViewItems<T> {
     const extraKey = JSON.stringify(extra)
+    const fieldsKey = useMemo(() => normalizeListFields(fields)?.join(",") ?? "", [fields])
     const request = useMemo<Request | null>(
-        () => (query ? { query, extra: JSON.parse(extraKey) as AdvancedFilterItem[] } : null),
-        [query, extraKey],
+        () => (query ? { query, extra: JSON.parse(extraKey) as AdvancedFilterItem[], fields: fieldsKey ? fieldsKey.split(",") : undefined } : null),
+        [query, extraKey, fieldsKey],
     )
     const [result, setResult] = useState<Result<T> | null>(null)
     const [loadingMore, setLoadingMore] = useState(false)
@@ -70,29 +75,38 @@ export function useListViewItems<T>(
     useEffect(() => {
         current.current = request
         if (!request) return
-        const stale = () => current.current !== request
+        let cancelled = false
+        const stale = () => cancelled || current.current !== request
         const params = (after?: string): CursorListParams => ({
-            ...request.query, filter: [...(request.query.filter ?? []), ...request.extra], limit: pageSize, after,
+            ...request.query, filter: [...(request.query.filter ?? []), ...request.extra], limit: pageSize, after, skipCount: cap !== undefined || !!after || undefined, fields: request.fields,
         })
         const load = async (): Promise<Result<T>> => {
             let response = await fetcher(params())
+            const cursors = new Set<string>()
             const totalCount = response.totalCount ?? null
             const items = [...(response.items ?? [])]
-            while (cap !== undefined && response.hasMore && response.nextCursor && items.length < cap && !stale()) {
+            while (cap !== undefined && response.hasMore && response.nextCursor && items.length <= cap && !stale()) {
+                if (cursors.has(response.nextCursor)) throw new Error("Не удалось продолжить загрузку списка")
+                cursors.add(response.nextCursor)
                 response = await fetcher(params(response.nextCursor))
                 items.push(...(response.items ?? []))
             }
+            if (response.hasMore && !response.nextCursor) throw new Error("Не удалось продолжить загрузку списка")
             const more = response.hasMore && !!response.nextCursor
             if (cap !== undefined && (more || items.length > cap)) {
                 return { request, items: [], totalCount, cursor: null, error: null, tooMany: true }
             }
             return { request, items, totalCount, cursor: more && cap === undefined ? response.nextCursor ?? null : null, error: null, tooMany: false }
         }
-        load()
+        queueMicrotask(() => {
+          if (stale()) return
+          void load()
             .then((loaded) => { if (!stale()) setResult(loaded) })
             .catch((err: Error) => {
                 if (!stale()) setResult({ request, items: [], totalCount: null, cursor: null, error: err.message || "Не удалось загрузить список", tooMany: false })
             })
+        })
+        return () => { cancelled = true; current.current = null }
     }, [fetcher, request, pageSize, cap])
 
     const answered = result !== null && result.request === request ? result : null
@@ -100,7 +114,7 @@ export function useListViewItems<T>(
         if (!answered?.cursor || loadingMore) return
         const { request: asked, cursor } = answered
         setLoadingMore(true)
-        fetcher({ ...asked.query, filter: [...(asked.query.filter ?? []), ...asked.extra], limit: pageSize, after: cursor })
+        fetcher({ ...asked.query, filter: [...(asked.query.filter ?? []), ...asked.extra], limit: pageSize, skipCount: true, after: cursor, fields: asked.fields })
             .then((response) => {
                 if (current.current !== asked) return
                 setResult((previous) => previous && previous.request === asked

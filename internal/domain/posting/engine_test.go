@@ -257,3 +257,54 @@ func TestPostRequiresStoredState(t *testing.T) {
 	require.Equal(t, 6, ordinary.calls[0].version)
 	require.Nil(t, unrelated.saved)
 }
+
+type postingLockProbe struct{ locked bool }
+
+func (l *postingLockProbe) LockDocument(context.Context, string, id.ID) error {
+	l.locked = true
+	return nil
+}
+
+func TestPostStoredWithStateReadsUnderLock(t *testing.T) {
+	for _, typed := range []bool{false, true} {
+		ctx := tenant.WithTxManager(t.Context(), postingTestTxManager{})
+		doc := &postingTestDocument{entity.NewDocument()}
+		// The submitted document was read before another transaction posted it.
+		stored := *doc
+		stored.RestorePostingState(true, 7)
+		locker := &postingLockProbe{}
+		ordinary := &postingTestRegister{name: "plain"}
+		check := &recorderProbe{postingTestRegister: postingTestRegister{name: "typed"}}
+		engine := NewEngine(locker, ordinary, check)
+		engine.AddVisitor(ordinary)
+		if typed {
+			engine.AddVisitor(check)
+		}
+		stateReads, modelReads := 0, 0
+		err := engine.PostStoredWithState(ctx, doc, func(context.Context) error {
+			require.Equal(t, 1, stateReads)
+			require.Zero(t, modelReads)
+			stored = *doc
+			return nil
+		}, func(context.Context) (*StoredState, error) {
+			require.True(t, locker.locked)
+			stateReads++
+			return StateOf(&stored), nil
+		}, func(context.Context) (Postable, error) {
+			require.Equal(t, 8, stored.PostedVersion)
+			modelReads++
+			return &stored, nil
+		}, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, stateReads)
+		require.Equal(t, 8, doc.PostedVersion)
+		require.Equal(t, "reverse", ordinary.calls[0].operation)
+		require.Equal(t, 8, ordinary.calls[0].version)
+		if typed {
+			require.Equal(t, 1, modelReads)
+			require.Same(t, &stored, check.saved)
+		} else {
+			require.Zero(t, modelReads)
+		}
+	}
+}

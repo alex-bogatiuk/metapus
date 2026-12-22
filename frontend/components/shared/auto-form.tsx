@@ -66,6 +66,7 @@ import { FieldError } from "@/components/ui/field"
 import { useAutoFormDraft, AUTO_FORM_STATE_KEY } from "@/hooks/useAutoFormDraft"
 import { tabIdForLocation } from "@/lib/tab-utils"
 import { SubordinateSections } from "./subordinate-sections"
+import { invalidateListPage } from "@/lib/entity-list-cache"
 import { useTabStateStore } from "@/stores/useTabStateStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 import { jsonObjectSchema, type JsonValue } from "@/lib/json-value"
@@ -729,6 +730,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     // Background refresh observes the server without replacing a dirty draft.
     const refetchDoc = useCallback(async (discard = false) => {
         if (!id || isNew || !meta) return
+        if (!discard && isCurrentSession(generation)) invalidateListPage(listPath)
         const ticket = startRead()
         setRefreshing(true)
         try {
@@ -741,7 +743,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             setError("Не удалось обновить карточку")
             throw err
         } finally { if (isCurrentSession(generation)) setRefreshing(false) }
-    }, [id, isNew, basePath, startRead, finishRead, generation, meta, clearAllErrors])
+    }, [id, isNew, basePath, listPath, startRead, finishRead, generation, meta, clearAllErrors])
 
     const requestReload = () => {
         if (currentDraft().dirty) setConfirmReload(true)
@@ -780,6 +782,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             parseEntityValues(meta, payload, "request")
             const response = await apiFetch<Record<string, JsonValue>>(target, { method: isNew ? "POST" : "PUT", body: JSON.stringify(payload) })
             const next = finishSave(parseEntityValues(meta, response), ticket)
+            invalidateListPage(listPath)
             toast.success(repost ? "Записано и перепроведено" : "Записано")
             const savedId = typeof response.id === "string" ? response.id : id
             if (andClose && !next.dirty && savedId) {
@@ -836,6 +839,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 parseEntityValues(meta, payload, "request")
                 const updated = await apiFetch<Record<string, JsonValue>>(target, { method: "PUT", body: JSON.stringify(payload) })
                 finishSave(parseEntityValues(meta, updated), ticket)
+                invalidateListPage(listPath)
             } else {
                 // Without the repost right a writable draft is saved first:
                 // posting takes the stored document, and the edits would be
@@ -849,6 +853,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     parseEntityValues(meta, payload, "request")
                     const updated = await apiFetch<Record<string, JsonValue>>(target, { method: "PUT", body: JSON.stringify(payload) })
                     finishSave(parseEntityValues(meta, updated), ticket)
+                    invalidateListPage(listPath)
                 }
                 await apiFetch<void>(`${basePath}/${id}/post`, { method: "POST" })
                 await refetchDoc()

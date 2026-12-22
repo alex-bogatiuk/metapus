@@ -122,7 +122,7 @@ func (r *AutoCatalog[T, PT]) searchFields() *platform.SearchFields { return r.se
 
 func (r *AutoCatalog[T, PT]) HTTPContracts() spec.Bundle {
 	shape := autoShapeFor[T]()
-	bundle := spec.EntityOf(r.EntityDefinition(), metadata.DocumentCapabilities{}, shape.create, shape.update, shape.read, r.responseName)
+	bundle := spec.EntityOf(r.EntityDefinition(), metadata.DocumentCapabilities{}, shape.create, shape.update, shape.listRow, shape.read, r.responseName)
 	bundle.AddRoute(r.EntityDefinition(), "POST", "/import/preview", "ImportPreviewRequest", "ImportPreviewResponse")
 	bundle.AddRoute(r.EntityDefinition(), "POST", "/import", "ImportCatalogRequest", "ImportCatalogResponse")
 	return bundle
@@ -150,11 +150,14 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 	tables := r.referenceTables(shape)
 	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables, r.registry)
 	resolveRefs, mapWithRefs = maskedExtensionMappers(def.Key, specs, shape, tables, resolveRefs, mapWithRefs)
+	resolveListRefs, mapListRow := autoListRowMappers[PT](def.Key, specs, shape, tables, r.registry)
 	handler := handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[PT, AutoCreate[T], AutoUpdate[T]]{
 		Service:          service,
 		EntityName:       def.Key,
 		ResolveRefs:      resolveRefs,
 		MapToDTOWithRefs: mapWithRefs,
+		ResolveListRefs:  resolveListRefs,
+		MapToListRow:     mapListRow,
 		MapCreateDTO: func(req AutoCreate[T]) PT {
 			model := newAutoModel[T](req.value, entity.CatalogKind)
 			shape.applyAutoRequest(req.value, model)
@@ -235,7 +238,7 @@ func (r *AutoDocument[T, PT]) DocumentCapabilities() metadata.DocumentCapabiliti
 func (r *AutoDocument[T, PT]) HTTPContracts() spec.Bundle {
 	def := r.EntityDefinition()
 	shape := autoShapeFor[T]()
-	bundle := spec.EntityOf(def, r.DocumentCapabilities(), shape.create, shape.update, shape.read, "")
+	bundle := spec.EntityOf(def, r.DocumentCapabilities(), shape.create, shape.update, shape.listRow, shape.read, "")
 	if r.registry != nil {
 		for _, rule := range r.registry.basisRulesTo(def.Key) {
 			bundle.AddRoute(def, "GET", "/based-on/"+rule.SourceKey()+"/:id", "", def.Name+"Response")
@@ -305,12 +308,15 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 	tables := r.referenceTables(shape)
 	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables, r.registry)
 	resolveRefs, mapWithRefs = maskedExtensionMappers(def.Key, specs, shape, tables, resolveRefs, mapWithRefs)
+	resolveListRefs, mapListRow := autoListRowMappers[PT](def.Key, specs, shape, tables, r.registry)
 	r.storeBasisReader(service.GetByID, specs)
 	handler := handlers.NewBaseDocumentHandler(deps.BaseHandler, handlers.BaseDocumentHandlerConfig[PT, AutoCreate[T], AutoUpdate[T]]{
 		Service:          decorated,
 		EntityName:       def.Key,
 		ResolveRefs:      resolveRefs,
 		MapToDTOWithRefs: mapWithRefs,
+		ResolveListRefs:  resolveListRefs,
+		MapToListRow:     mapListRow,
 		MapCreateDTO: func(req AutoCreate[T]) (PT, error) {
 			model := newAutoModel[T](req.value, entity.DocumentKind)
 			shape.applyAutoRequest(req.value, model)
@@ -460,7 +466,7 @@ func autoReferenceMappers[PT any](shape *autoShape, tables map[string]string, fa
 			return nil, fmt.Errorf("unresolved typed reference metadata")
 		}
 		reg := factories.typedRegistry
-		resolved, err := postgres.NewRefResolverRepo(reg).ResolveRefs(ctx, requests)
+		resolved, err := postgres.NewPresentationResolver(reg).ResolveRefs(ctx, requests)
 		if err != nil {
 			return nil, err
 		}
@@ -478,6 +484,59 @@ func autoReferenceMappers[PT any](shape *autoShape, tables map[string]string, fa
 		return shape.response(model, tables, resolved)
 	}
 	return resolve, mapWithRefs
+}
+
+// autoListRowMappers masks extensions and resolves only the header reference
+// displays included in the active list projection (never table-part refs, and
+// zero DB queries when no reference display is included).
+func autoListRowMappers[PT any](entityName string, specs []*extensionSpec, shape *autoShape, tables map[string]string, factories *FactoryRegistry) (
+	func(context.Context, map[string]bool, ...PT) (any, error),
+	func(PT, any, map[string]bool) any,
+) {
+	resolve := func(ctx context.Context, included map[string]bool, models ...PT) (any, error) {
+		if len(specs) > 0 {
+			maskExtensions(ctx, entityName, specs, models)
+		}
+		if len(shape.refs) == 0 || (included != nil && !shape.hasRequestedRef(included)) {
+			return noRefs{}, nil
+		}
+		resolver := postgres.NewReferenceResolver()
+		seen := map[entity.TypedRef]bool{}
+		var requests []domain.RefResolveRequest
+		for _, model := range models {
+			for _, pair := range shape.collectHeaderRefs(resolver, tables, model, included) {
+				if !seen[pair] {
+					seen[pair] = true
+					requests = append(requests, domain.RefResolveRequest{RefType: pair.Type, RefID: pair.ID})
+				}
+			}
+		}
+		result, err := resolver.Resolve(ctx)
+		if err != nil || len(requests) == 0 {
+			return result, err
+		}
+		if factories == nil || factories.typedRegistry == nil {
+			return nil, fmt.Errorf("unresolved typed reference metadata")
+		}
+		reg := factories.typedRegistry
+		resolved, err := postgres.NewPresentationResolver(reg).ResolveRefs(ctx, requests)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range resolved {
+			if result[r.RefType] == nil {
+				result[r.RefType] = map[string]postgres.RefDisplay{}
+			}
+			d, _ := reg.Get(r.RefType)
+			result[r.RefType][r.RefID.String()] = postgres.RefDisplay{ID: r.RefID.String(), Name: r.Presentation, TypeLabel: d.Presentation.Singular}
+		}
+		return result, nil
+	}
+	mapRow := func(model PT, refs any, included map[string]bool) any {
+		resolved, _ := refs.(postgres.ResolvedRefs)
+		return shape.listRowResponse(model, tables, resolved, included)
+	}
+	return resolve, mapRow
 }
 
 // autoSearchable is implemented by declared catalogs that set Search.

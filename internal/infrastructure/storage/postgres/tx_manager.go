@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	coretx "github.com/alex-bogatiuk/metapus/internal/core/tx"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
@@ -63,17 +64,23 @@ func SerializableTxOptions() TxOptions {
 // - Context cancellation handling
 // - Distributed tracing integration
 type TxManager struct {
-	pool *pgxpool.Pool
+	columns *tenantdb.Columns
+	pool    *pgxpool.Pool
 }
 
 // NewTxManager creates a new transaction manager.
 func NewTxManager(pool *Pool) *TxManager {
-	return &TxManager{pool: pool.Pool}
+	return NewTxManagerFromRawPool(pool.Pool)
 }
 
 // NewTxManagerFromRawPool creates a new transaction manager from raw pgxpool.Pool.
 func NewTxManagerFromRawPool(pool *pgxpool.Pool) *TxManager {
-	return &TxManager{pool: pool}
+	return &TxManager{pool: pool, columns: new(tenantdb.Columns)}
+}
+
+// NewTenantTxManager shares physical metadata across requests on this pool.
+func NewTenantTxManager(pool *tenantdb.ManagedPool) *TxManager {
+	return &TxManager{pool: pool.Pool(), columns: pool.Columns()}
 }
 
 // txKey is the context key for active transaction.

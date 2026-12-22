@@ -146,3 +146,7 @@ func (s *LoggingDocumentService[T]) ListIDs(ctx context.Context, filter ListFilt
 	defer func(start time.Time) { s.log(ctx, "ListIDs", start, err) }(time.Now())
 	return s.next.ListIDs(ctx, filter, maxIDs)
 }
+
+func (s *LoggingDocumentService[T]) Lookup(ctx context.Context, filter ListFilter, fields LookupFields) (LookupPage, error) {
+	return LookupFrom(s.next).Lookup(ctx, filter, fields)
+}

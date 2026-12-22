@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -51,42 +52,60 @@ import (
 // carried over, so validation rules such as binding:"required" apply to the
 // request as declared on the model.
 type autoShape struct {
-	create, update, read reflect.Type
-	hasOwner             bool
-	writable             []string  // Go field names copied from a request onto the model
-	readable             []string  // Go field names copied from the model onto the response
-	refs                 []autoRef // reference fields resolved into the response
-	parts                []autoPart
-	calcs                autoCalcs // calculated header fields (meta:"calc:..."), in order
-	model                reflect.Type
-	extensions           []autoExtension // fields add-ons declare for the catalog (extendAutoShape)
+	create, update, read, listRow reflect.Type
+	hasOwner                      bool
+	writable                      []string        // Go field names copied from a request onto the model
+	readFields                    []autoReadField // precomputed model and response paths
+	idIndex                       []int           // precomputed path to model.ID
+	minFields                     []autoListField // mandatory minimum list fields besides ID (version, deletionMark, posted, postedVersion)
+	listFields                    []autoListField // optional projected header fields of listRow
+	refs                          []autoRef       // reference fields resolved into the response
+	parts                         []autoPart
+	calcs                         autoCalcs // calculated header fields (meta:"calc:..."), in order
+	model                         reflect.Type
+	extensions                    []autoExtension // fields add-ons declare for the catalog (extendAutoShape)
 	// self is a hierarchical catalog, whose parent references the catalog itself.
 	self entity.Definition
 }
 
+// autoListField maps one header field on the model to its wire field in listRow.
+type autoListField struct {
+	name     string // Go struct field name on both model and listRow
+	jsonName string // public JSON key (e.g. "number", "customerId", "totalAmount")
+	index    []int  // precomputed reflect.StructField.Index on model
+	omitNil  bool   // true for pointer fields with json:",omitempty"
+}
+
 // autoPart is the wire projection of one table part.
 type autoPart struct {
-	field        string       // Go field of the wire collection (also the model field for base parts)
-	added        bool         // the lines live in an extension slot
-	elem         reflect.Type // model line type
-	create, read reflect.Type // request and response line types
-	contract     string       // PascalCase part name used in contract names
-	lineID       string       // line field mapped to line_id
-	lineNo       string       // line field mapped to line_no
-	writable     []string
-	readable     []string
-	refs         []autoRef
-	calcs        autoCalcs // calculated line fields, in order
-	extensions   []autoExtension
+	field         string       // Go field of the wire collection (also the model field for base parts)
+	added         bool         // the lines live in an extension slot
+	elem          reflect.Type // model line type
+	create, read  reflect.Type // request and response line types
+	contract      string       // PascalCase part name used in contract names
+	lineID        string       // line field mapped to line_id
+	lineNo        string       // line field mapped to line_no
+	writable      []string
+	readFields    []autoReadField
+	responseIndex []int
+	modelIndex    []int
+	lineIDIndex   []int
+	refs          []autoRef
+	calcs         autoCalcs // calculated line fields, in order
+	extensions    []autoExtension
 }
 
 // autoRef is a reference field of the model and its display in the response.
 type autoRef struct {
-	typed     bool
-	field     string // model field holding the id.ID or *id.ID
-	display   string // response field holding *postgres.RefDisplay
-	key       string // referenced entity key (meta ref)
-	extension *extensionSpec
+	typed        bool
+	field        string // model field holding the id.ID or *id.ID
+	jsonName     string // public JSON key of the reference field (e.g. "customerId" or "basis")
+	display      string // response field holding *postgres.RefDisplay
+	displayJSON  string // public JSON key of the resolved display (e.g. "customer" or "basisDisplay")
+	key          string // referenced entity key (meta ref)
+	extension    *extensionSpec
+	index        []int
+	displayIndex []int
 }
 
 func (ref autoRef) pair(model any, source reflect.Value) entity.TypedRef {
@@ -94,14 +113,18 @@ func (ref autoRef) pair(model any, source reflect.Value) entity.TypedRef {
 		if s.part == nil {
 			source = s.valueOf(model, false)
 		} else {
-			lineID := source.FieldByName(s.line.lineID).Interface().(id.ID)
+			lineID := source.FieldByIndex(s.line.lineIDIndex).Interface().(id.ID)
 			source = s.lineValue(s.lineValues(model.(entity.Extensible), false), lineID, false)
 		}
 		if !source.IsValid() {
 			return entity.TypedRef{}
 		}
 	}
-	return source.FieldByName(ref.field).Interface().(entity.TypedRef)
+	v, err := source.FieldByIndexErr(ref.index)
+	if err != nil {
+		return entity.TypedRef{}
+	}
+	return v.Interface().(entity.TypedRef)
 }
 
 func (ref autoRef) value(model any, source reflect.Value) (id.ID, bool) {
@@ -111,7 +134,11 @@ func (ref autoRef) value(model any, source reflect.Value) (id.ID, bool) {
 			return id.ID{}, false
 		}
 	}
-	return autoRefID(source.FieldByName(ref.field))
+	v, err := source.FieldByIndexErr(ref.index)
+	if err != nil {
+		return id.ID{}, false
+	}
+	return autoRefID(v)
 }
 
 var autoShapes sync.Map // reflect.Type (model struct) → *autoShape
@@ -229,14 +256,38 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 		f, _ := model.FieldByName(s.name)
 		read = append(read, reflect.StructField{Name: f.Name, Type: f.Type, Tag: reflect.StructTag(`json:"` + s.json + `"`)})
 	}
-	read = append(append(read, writable...), readOnly...)
-	for _, f := range read[1:] {
-		shape.readable = append(shape.readable, f.Name)
+	if idField, ok := model.FieldByName("ID"); ok {
+		shape.idIndex = idField.Index
 	}
+	listMinCount := len(read)
+	listRow := append([]reflect.StructField(nil), read...)
+	for _, f := range read[1:listMinCount] {
+		jsonName, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		mf, _ := model.FieldByName(f.Name)
+		shape.minFields = append(shape.minFields, autoListField{
+			name:     f.Name,
+			jsonName: jsonName,
+			index:    mf.Index,
+		})
+	}
+	headerFields := append(append([]reflect.StructField(nil), writable...), readOnly...)
+	for _, f := range headerFields {
+		jsonName, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+		mf, _ := model.FieldByName(f.Name)
+		shape.listFields = append(shape.listFields, autoListField{
+			name:     f.Name,
+			jsonName: jsonName,
+			index:    mf.Index,
+			omitNil:  f.Type.Kind() == reflect.Pointer && slices.Contains(strings.Split(opts, ","), "omitempty"),
+		})
+		listRow = append(listRow, listRowField(f))
+	}
+	read = append(read, headerFields...)
 	displays, refs, err := fields.refDisplays(model, def.Owner, parentKey)
 	if err != nil {
 		return nil, err
 	}
+	listRow = append(listRow, displays...)
 	read = append(append(read, displays...), partResponse...)
 	shape.refs = refs
 
@@ -246,7 +297,11 @@ func deriveAutoShape(model reflect.Type, def entity.Definition) (*autoShape, err
 	}
 	shape.calcs = calcs
 
-	shape.create, shape.update, shape.read = reflect.StructOf(create), reflect.StructOf(update), reflect.StructOf(read)
+	shape.create, shape.update, shape.read, shape.listRow = reflect.StructOf(create), reflect.StructOf(update), reflect.StructOf(read), reflect.StructOf(listRow)
+	for _, f := range append(append([]reflect.StructField(nil), read[1:listMinCount]...), headerFields...) {
+		shape.readFields = append(shape.readFields, readFieldPath(model, shape.read, f.Name, f.Name))
+	}
+	shape.bindReadPaths()
 	return shape, nil
 }
 
@@ -387,7 +442,7 @@ func (a *autoFields) refDisplays(model reflect.Type, owner, parent string) ([]re
 		a.names[displayJSON] = f.Name
 		display := strings.TrimSuffix(f.Name, "ID") + "Ref"
 		displays = append(displays, reflect.StructField{Name: display, Type: reflect.TypeFor[*postgres.RefDisplay](), Tag: reflect.StructTag(`json:"` + displayJSON + `,omitempty"`)})
-		refs = append(refs, autoRef{field: f.Name, display: display, key: key, typed: typed})
+		refs = append(refs, autoRef{field: f.Name, jsonName: jsonName, display: display, displayJSON: displayJSON, key: key, typed: typed, index: original.Index})
 	}
 	return displays, refs, nil
 }
@@ -400,7 +455,9 @@ func deriveAutoPart(model reflect.Type, part entity.Part) (autoPart, error) {
 	if f.Type.Kind() != reflect.Slice || f.Type.Elem().Kind() != reflect.Struct || len(f.Index) != 1 {
 		return autoPart{}, fmt.Errorf("field %s must be a slice of a line struct declared on the model", f.Name)
 	}
-	return deriveAutoLine(f.Name, part.Field, f.Type.Elem())
+	p, err := deriveAutoLine(f.Name, part.Field, f.Type.Elem())
+	p.modelIndex = f.Index
+	return p, err
 }
 
 func deriveAutoLine(field, name string, elem reflect.Type) (autoPart, error) {
@@ -409,6 +466,7 @@ func deriveAutoLine(field, name string, elem reflect.Type) (autoPart, error) {
 		switch column, _, _ := strings.Cut(lf.Tag.Get("db"), ","); column {
 		case "line_id":
 			p.lineID = lf.Name
+			p.lineIDIndex = lf.Index
 		case "line_no":
 			p.lineNo = lf.Name
 		}
@@ -436,11 +494,12 @@ func deriveAutoLine(field, name string, elem reflect.Type) (autoPart, error) {
 		{Name: "LineID", Type: reflect.TypeFor[id.ID](), Tag: `json:"lineId"`},
 		{Name: "LineNo", Type: reflect.TypeFor[int](), Tag: `json:"lineNo"`},
 	}
-	for _, rf := range append(append([]reflect.StructField(nil), fields.writable...), fields.readOnly...) {
-		p.readable = append(p.readable, rf.Name)
-	}
 	read = append(append(append(read, fields.writable...), fields.readOnly...), displays...)
 	p.create, p.read, p.refs = reflect.StructOf(create), reflect.StructOf(read), refs
+	p.readFields = append(p.readFields, readFieldPath(elem, p.read, p.lineID, "LineID"), readFieldPath(elem, p.read, p.lineNo, "LineNo"))
+	for _, rf := range append(append([]reflect.StructField(nil), fields.writable...), fields.readOnly...) {
+		p.readFields = append(p.readFields, readFieldPath(elem, p.read, rf.Name, rf.Name))
+	}
 	return p, nil
 }
 
@@ -495,7 +554,7 @@ func (p autoPart) lines(model any, create bool) reflect.Value {
 	if p.added {
 		return entity.AddedPartLines(model.(entity.Extensible), p.elem, create)
 	}
-	return reflect.ValueOf(model).Elem().FieldByName(p.field)
+	return reflect.ValueOf(model).Elem().FieldByIndex(p.modelIndex)
 }
 
 func (p autoPart) wireFields(name string) (request, response reflect.StructField) {
@@ -595,16 +654,181 @@ func (p autoPart) apply(requested, stored reflect.Value, model any) {
 	stored.Set(lines)
 }
 
+// listRowField builds the wire field of a header property inside <Name>ListRow:
+// pointer fields that already omit nil keep their pointer+omitempty contract;
+// every other field wraps its type in httpvalue.PresentType with omitzero so
+// omitted projection fields disappear while explicit null, false, 0, "" and "0"
+// stay intact when included.
+func listRowField(f reflect.StructField) reflect.StructField {
+	name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+	if f.Type.Kind() == reflect.Pointer && slices.Contains(strings.Split(opts, ","), "omitempty") {
+		return reflect.StructField{Name: f.Name, Type: f.Type, Tag: reflect.StructTag(`json:"` + name + `,omitempty"`)}
+	}
+	return reflect.StructField{Name: f.Name, Type: httpvalue.PresentType(f.Type), Tag: reflect.StructTag(`json:"` + name + `,omitzero"`)}
+}
+
+// listRowResponse projects a model onto <Name>ListRow. When included is nil,
+// every header field and resolved display is emitted; when non-nil, only the
+// mandatory minimum fields plus keys present in included are emitted.
+func (s *autoShape) listRowResponse(model any, tables map[string]string, refs postgres.ResolvedRefs, included map[string]bool) any {
+	source := reflect.ValueOf(model).Elem()
+	capHint := 1 + len(s.minFields)
+	if included == nil {
+		capHint += len(s.listFields) + len(s.refs)
+	} else {
+		capHint += len(included)
+	}
+	out := make(httpvalue.ProjectedObject, 0, capHint)
+	var idStr string
+	if uid, ok := source.FieldByIndex(s.idIndex).Interface().(id.ID); ok {
+		idStr = uid.String()
+	} else {
+		idStr = fmt.Sprint(source.FieldByIndex(s.idIndex).Interface())
+	}
+	out = append(out, httpvalue.ProjectedField{Name: "id", Value: idStr})
+	for _, field := range s.minFields {
+		out = append(out, httpvalue.ProjectedField{Name: field.jsonName, Value: source.FieldByIndex(field.index).Interface()})
+	}
+	for _, field := range s.listFields {
+		if included != nil && !included[field.jsonName] {
+			continue
+		}
+		v, err := source.FieldByIndexErr(field.index)
+		if err != nil {
+			continue
+		}
+		if field.omitNil && v.IsNil() {
+			continue
+		}
+		out = append(out, httpvalue.ProjectedField{Name: field.jsonName, Value: v.Interface()})
+	}
+	out = s.appendListExtensions(model, out, included)
+	out = appendListRefDisplays(s.refs, model, source, out, tables, refs, included)
+	return out
+}
+
+func appendListRefDisplays(list []autoRef, model any, source reflect.Value, out httpvalue.ProjectedObject, tables map[string]string, refs postgres.ResolvedRefs, included map[string]bool) httpvalue.ProjectedObject {
+	if refs == nil {
+		return out
+	}
+	for _, ref := range list {
+		if included != nil && !included[ref.displayJSON] {
+			continue
+		}
+		var display postgres.RefDisplay
+		if ref.typed {
+			pair := ref.pair(model, source)
+			display = refs.Get(pair.Type, pair.ID)
+		} else if target, ok := ref.value(model, source); ok {
+			display = refs.Get(tables[ref.key], target)
+		}
+		if display.ID != "" {
+			d := display
+			out = append(out, httpvalue.ProjectedField{Name: ref.displayJSON, Value: &d})
+		}
+	}
+	return out
+}
+
+// hasRequestedRef reports whether any header reference display is included in
+// the requested response field set.
+func (s *autoShape) hasRequestedRef(included map[string]bool) bool {
+	for _, ref := range s.refs {
+		if included[ref.displayJSON] {
+			return true
+		}
+	}
+	return false
+}
+
+// listRowFieldNames lists every public JSON key declared by shape.listRow.
+func (s *autoShape) listRowFieldNames() []string {
+	names := make([]string, 0, s.listRow.NumField())
+	for i := range s.listRow.NumField() {
+		name, _, _ := strings.Cut(s.listRow.Field(i).Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// collectHeaderRefs registers only the header references whose display is
+// needed (all header references when included is nil; only keys in included
+// otherwise). Table part references are never collected for list rows.
+func (s *autoShape) collectHeaderRefs(resolver *postgres.ReferenceResolver, tables map[string]string, model any, included map[string]bool) []entity.TypedRef {
+	var pairs []entity.TypedRef
+	source := reflect.ValueOf(model).Elem()
+	for _, ref := range s.refs {
+		if included != nil && !included[ref.displayJSON] {
+			continue
+		}
+		if ref.typed {
+			pair := ref.pair(model, source)
+			if !pair.IsZero() {
+				pairs = append(pairs, pair)
+			}
+			continue
+		}
+		if target, ok := ref.value(model, source); ok {
+			resolver.Add(tables[ref.key], target)
+		}
+	}
+	return pairs
+}
+
+// autoReadField binds paths independently because the generated DTO is flat
+// while the model can promote fields from embedded structures.
+type autoReadField struct{ source, destination []int }
+
+func readFieldPath(model, dto reflect.Type, source, destination string) autoReadField {
+	from, _ := model.FieldByName(source)
+	to, _ := dto.FieldByName(destination)
+	return autoReadField{from.Index, to.Index}
+}
+
+func copyReadFields(source, destination reflect.Value, fields []autoReadField) {
+	for _, field := range fields {
+		value, err := source.FieldByIndexErr(field.source)
+		if err == nil {
+			destination.FieldByIndex(field.destination).Set(value)
+		}
+	}
+}
+
+func bindRefDisplays(refs []autoRef, dto reflect.Type) []autoRef {
+	refs = slices.Clone(refs)
+	for i := range refs {
+		f, _ := dto.FieldByName(refs[i].display)
+		refs[i].displayIndex = f.Index
+	}
+	return refs
+}
+
+// Extensions append fields to a copied shape. Bind the destination paths in
+// that shape without changing the base or another tenant's registered stack.
+func (s *autoShape) bindReadPaths() {
+	s.refs = bindRefDisplays(s.refs, s.read)
+	for i := range s.parts {
+		part := &s.parts[i]
+		f, _ := s.read.FieldByName(part.field)
+		part.responseIndex = f.Index
+		part.refs = bindRefDisplays(part.refs, part.read)
+	}
+}
+
 // response projects the model onto the response type. tables maps each
 // reference key to its table; refs are the displays resolved for the batch,
 // nil when the entity has no references.
 func (s *autoShape) response(model any, tables map[string]string, refs postgres.ResolvedRefs) any {
 	source := reflect.ValueOf(model).Elem()
 	out := reflect.New(s.read).Elem()
-	out.FieldByName("ID").SetString(fmt.Sprint(source.FieldByName("ID").Interface()))
-	for _, name := range s.readable {
-		out.FieldByName(name).Set(source.FieldByName(name))
+	if uid, ok := source.FieldByIndex(s.idIndex).Interface().(id.ID); ok {
+		out.Field(0).SetString(uid.String())
+	} else {
+		out.Field(0).SetString(fmt.Sprint(source.FieldByIndex(s.idIndex).Interface()))
 	}
+	copyReadFields(source, out, s.readFields)
 	s.respondExtensions(model, out)
 	setRefDisplays(s.refs, model, source, out, tables, refs)
 	for _, part := range s.parts {
@@ -615,17 +839,13 @@ func (s *autoShape) response(model any, tables map[string]string, refs postgres.
 		projected := reflect.MakeSlice(reflect.SliceOf(part.read), lines.Len(), lines.Len())
 		for i := 0; i < lines.Len(); i++ {
 			line, into := lines.Index(i), projected.Index(i)
-			into.FieldByName("LineID").Set(line.FieldByName(part.lineID))
-			into.FieldByName("LineNo").Set(line.FieldByName(part.lineNo))
-			for _, name := range part.readable {
-				into.FieldByName(name).Set(line.FieldByName(name))
-			}
+			copyReadFields(line, into, part.readFields)
 			setRefDisplays(part.refs, model, line, into, tables, refs)
 			if len(part.extensions) != 0 {
-				part.respondExtensions(model, line.FieldByName(part.lineID).Interface().(id.ID), into)
+				part.respondExtensions(model, line.FieldByIndex(part.lineIDIndex).Interface().(id.ID), into)
 			}
 		}
-		out.FieldByName(part.field).Set(projected)
+		out.FieldByIndex(part.responseIndex).Set(projected)
 	}
 	return out.Interface()
 }
@@ -643,7 +863,7 @@ func setRefDisplays(list []autoRef, model any, source, out reflect.Value, tables
 			display = refs.Get(tables[ref.key], target)
 		}
 		if display.ID != "" {
-			out.FieldByName(ref.display).Set(reflect.ValueOf(&display))
+			out.FieldByIndex(ref.displayIndex).Set(reflect.ValueOf(&display))
 		}
 	}
 }

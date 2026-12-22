@@ -17,6 +17,68 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
+// presentList receives rows already filtered by the document service (RLS
+// and read rules). Mask independent copies before collecting any references.
+// List and export share the same projection, without card-only enrichment.
+func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) presentList(ctx context.Context, docs []T) ([]any, error) {
+	reads, ok := readaccess.FromContext(ctx)
+	if !ok {
+		return nil, apperror.NewForbidden("authorized reader is unavailable")
+	}
+	if _, err := reads.Require(ctx, h.entityName); err != nil {
+		return nil, err
+	}
+	policy := security.GetFieldPolicy(ctx, h.entityName, "read")
+	projections := make([]T, len(docs))
+	for i, doc := range docs {
+		projections[i] = security.ProjectForRead(doc, policy)
+	}
+	var refs any
+	if h.resolveRefs != nil && len(docs) > 0 {
+		var err error
+		refs, err = h.resolveRefs(ctx, projections...)
+		if err != nil {
+			return nil, err
+		}
+	}
+	items := make([]any, len(docs))
+	for i, doc := range projections {
+		items[i] = h.ToDTO(doc, refs)
+	}
+	return items, nil
+}
+
+// presentListRows projects authorized document headers into <Name>ListRow
+// using only the reference presentations and fields included in included (all
+// header fields when included is nil). Table parts are never loaded or emitted.
+func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) presentListRows(ctx context.Context, included map[string]bool, docs []T) ([]any, error) {
+	reads, ok := readaccess.FromContext(ctx)
+	if !ok {
+		return nil, apperror.NewForbidden("authorized reader is unavailable")
+	}
+	if _, err := reads.Require(ctx, h.entityName); err != nil {
+		return nil, err
+	}
+	policy := security.GetFieldPolicy(ctx, h.entityName, "read")
+	projections := make([]T, len(docs))
+	for i, doc := range docs {
+		projections[i] = security.ProjectForRead(doc, policy)
+	}
+	var refs any
+	if h.resolveListRefs != nil && len(docs) > 0 {
+		var err error
+		refs, err = h.resolveListRefs(ctx, included, projections...)
+		if err != nil {
+			return nil, err
+		}
+	}
+	items := make([]any, len(docs))
+	for i, doc := range projections {
+		items[i] = h.mapToListRow(doc, refs, included)
+	}
+	return items, nil
+}
+
 // Mask before resolving references so hidden fields cannot disclose related names.
 func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) present(ctx context.Context, doc T) (any, error) {
 	return h.projectResponse(ctx, doc, false)

@@ -256,15 +256,28 @@ for (const delayed of [false, true]) {
   })
 }
 
+const invoicePage: CryptoInvoiceResponse[] = [
+  invoice,
+  ...Array.from({ length: 99 }, (_, i) => ({
+    ...invoice,
+    id: `019f0000-0000-7000-8000-${String(i + 2).padStart(12, "0")}`,
+    number: `INV-${String(i + 2).padStart(3, "0")}`,
+  })),
+]
+
 async function selectAllInvoices(page: Page) {
   await page.getByRole("checkbox", { name: "Выбрать все строки" }).click()
-  await page.getByRole("button", { name: "Выбрать все 2", exact: true }).click()
+  await page.getByRole("button", { name: "Выбрать все по отбору", exact: true }).click()
 }
 
 test("filter batch reports a format error and releases the operation for retry", async ({ page }) => {
   await installSession(page)
   const meta = { ...invoiceMeta, capabilities: { ...readOnlyCapabilities, post: true, batchActionByFilter: true } }
   const requests: string[] = []
+  page.on("dialog", async dialog => {
+    expect(dialog.message()).toContain("все доступные документы по текущему отбору")
+    await dialog.accept()
+  })
   let respond!: () => void
   const pending = new Promise<void>(resolve => { respond = resolve })
   await page.route("**/api/v1/**", async route => {
@@ -272,7 +285,8 @@ test("filter batch reports a format error and releases the operation for retry",
     const path = new URL(request.url()).pathname
     if (path === "/api/v1/meta/entities") return json(route, [meta])
     if (path === "/api/v1/meta/CryptoInvoice") return json(route, meta)
-    if (path === invoicePath) return json(route, { ...windowed, totalCount: 2, items: [invoice] })
+    // More rows than one page holds, so the selection can extend to the whole filter.
+    if (path === invoicePath) return json(route, { ...windowed, hasMore: true, nextCursor: "c1", totalCount: null, items: invoicePage })
     if (path === `${invoicePath}/batch-action-by-filter`) {
       requests.push(request.headers()["accept"])
       const event = { type: "completed", total: 2, success: 2, failed: 0 }

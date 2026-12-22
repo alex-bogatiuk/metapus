@@ -5,6 +5,11 @@ import { quantityInputSchema } from "@/lib/quantity"
 import type * as Wire from "@/configuration/automotive/types/generated/http-contracts"
 import * as Platform from "@/lib/generated/http-contract-schemas"
 
+export const CustomerOrderAutomotiveListRowSchema: z.ZodType<Wire.CustomerOrderAutomotiveListRow> = z.lazy(() => z.object({
+  "vin": z.string().optional(),
+  "mileage": z.number().int().optional(),
+}))
+
 export const CustomerOrderAutomotiveRecommendationsLineRequestSchema: z.ZodType<Wire.CustomerOrderAutomotiveRecommendationsLineRequest> = z.lazy(() => z.strictObject({
   "lineId": z.string().nullable().optional(),
   "itemId": z.string().nullable().optional(),
@@ -42,6 +47,11 @@ export const CustomerOrderGoodsLineAutomotiveResponseSchema: z.ZodType<Wire.Cust
   "requestedArticle": z.string(),
   "requestedArticleNormalized": z.string(),
   "fitmentChecked": z.boolean(),
+}))
+
+export const ItemAutomotiveListRowSchema: z.ZodType<Wire.ItemAutomotiveListRow> = z.lazy(() => z.object({
+  "brand": z.string().optional(),
+  "normalizedArticle": z.string().optional(),
 }))
 
 export const ItemAutomotiveRequestSchema: z.ZodType<Wire.ItemAutomotiveRequest> = z.lazy(() => z.strictObject({

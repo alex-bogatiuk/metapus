@@ -59,7 +59,7 @@ type negotiatingDocuments struct {
 }
 
 func (s negotiatingDocuments) ListIDs(context.Context, domain.ListFilter, int) ([]id.ID, error) {
-	return s.ids, nil
+	return append([]id.ID(nil), s.ids...), nil
 }
 
 func (s negotiatingDocuments) Post(_ context.Context, docID id.ID) error {
@@ -151,4 +151,20 @@ func TestBatchActionByFilterNegotiatesByAccept(t *testing.T) {
 		require.Equal(t, baseline, got)
 	})
 
+}
+
+func TestBatchByFilterExclusions(t *testing.T) {
+	service := negotiatingDocuments{ids: []id.ID{id.New(), id.New(), id.New()}}
+	handler := &BaseDocumentHandler[batchTestDocument, struct{}, struct{}]{BaseHandler: NewBaseHandler(), service: service}
+	router := gin.New()
+	router.POST("/batch", handler.BatchActionByFilter)
+	body := `{"action":"post","filter":[],"excludeIds":["` + service.ids[1].String() + `"]}`
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/batch", strings.NewReader(body)))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var result dto.BatchActionResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	require.Equal(t, 2, result.Total)
+	require.Equal(t, 2, result.Success)
+	require.NotContains(t, rec.Body.String(), service.ids[1].String())
 }

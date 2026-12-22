@@ -11,7 +11,8 @@ export const cryptoCatalogsApi = {
     tokens: createCatalogApi<
         contracts.CryptoTokenResponse,
         contracts.CreateTokenRequest,
-        contracts.UpdateTokenRequest
+        contracts.UpdateTokenRequest,
+        contracts.CryptoTokenListRow
     >("/catalog/tokens"),
 
     cryptoProviderAccounts: createCatalogApi<

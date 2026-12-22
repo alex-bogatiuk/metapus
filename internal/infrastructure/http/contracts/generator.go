@@ -108,6 +108,7 @@ func routeContractNames(routes []RouteContract) map[string]bool {
 	for _, route := range routes {
 		required[route.Request] = true
 		required[route.Response] = true
+		required[route.ResponseItem] = true
 		for _, name := range route.ResponseVariants {
 			required[name] = true
 		}
@@ -300,6 +301,9 @@ func (g *generator) describe(t reflect.Type, direction Direction, inline bool) (
 		if elem.Kind() != reflect.Pointer {
 			elem = reflect.PointerTo(elem)
 		}
+		return g.describe(elem, direction, false)
+	}
+	if elem, ok := httpvalue.PresentElement(t); ok {
 		return g.describe(elem, direction, false)
 	}
 	if scalar, ok := scalarMapping(t, direction); ok {
@@ -511,7 +515,13 @@ func (g *generator) object(t reflect.Type, direction Direction) (string, error) 
 			return "", fmt.Errorf("field %s: %w", field.name, err)
 		}
 		target := field.Type
-		if target.Kind() == reflect.Pointer {
+		if elem, ok := httpvalue.PresentElement(target); ok {
+			target = elem
+			if target.Kind() == reflect.Pointer {
+				target = target.Elem()
+				nullable = true
+			}
+		} else if target.Kind() == reflect.Pointer {
 			target = target.Elem()
 		}
 		wire, err := g.describe(target, direction, false)

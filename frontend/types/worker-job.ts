@@ -33,6 +33,7 @@ export const JOB_CATEGORIES: { value: string; label: string }[] = [
   { value: "outbox", label: "Outbox" },
   { value: "cleanup", label: "Очистка" },
   { value: "automation", label: "Автоматизация" },
+  { value: "registers", label: "Регистры" },
 ]
 
 export const KNOWN_JOB_NAMES: { value: string; label: string }[] = [

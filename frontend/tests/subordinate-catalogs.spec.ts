@@ -112,7 +112,7 @@ for (const state of [
         const fixture = await setup(page, state.flags)
         const options = page.waitForResponse((response) => response.url().endsWith("/api/v1/options"))
         const filters = state.flags.filter === false
-            ? page.waitForResponse((response) => response.url().endsWith(`/meta/${modelMeta.name}/filters`)) : null
+            ? page.waitForResponse((response) => response.url().endsWith(`/meta/${modelKey}/filters`)) : null
         await page.goto(`${makePath}/${a.id}`)
         await expect(nameField(page)).toHaveValue(a.name)
         await options

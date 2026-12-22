@@ -156,6 +156,12 @@ CREATE UNIQUE INDEX idx_cat_counterparties_inn  ON cat_counterparties (inn) WHER
 -- Search / filter indexes
 CREATE INDEX idx_cat_counterparties_name      ON cat_counterparties USING gin (name gin_trgm_ops);
 CREATE INDEX idx_cat_counterparties_full_name ON cat_counterparties USING gin (full_name gin_trgm_ops);
+-- Search is "name OR code" in lists and all five columns in the global search:
+-- one column without its index makes PostgreSQL read the whole table.
+CREATE INDEX idx_cat_counterparties_code_trgm ON cat_counterparties USING gin (code gin_trgm_ops);
+CREATE INDEX idx_cat_counterparties_inn_trgm  ON cat_counterparties USING gin (inn gin_trgm_ops);
+CREATE INDEX idx_cat_counterparties_phone_trgm ON cat_counterparties USING gin (phone gin_trgm_ops);
+CREATE INDEX idx_cat_counterparties_email_trgm ON cat_counterparties USING gin (email gin_trgm_ops);
 CREATE INDEX idx_cat_counterparties_type      ON cat_counterparties (type) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_counterparties_parent    ON cat_counterparties (parent_id) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_counterparties_attrs     ON cat_counterparties USING gin (attributes);

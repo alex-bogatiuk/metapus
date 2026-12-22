@@ -102,6 +102,18 @@ function extendContract(base: RegisteredRoute, extension: HTTPRouteContract): Re
 
   let response = base.response
   if (response && extension.response) response = z.intersection(response, extension.response)
+  if (response && extension.responseItem) {
+    const baseResponse = response
+    const itemSchema = extension.responseItem
+    response = jsonObjectSchema.superRefine((value, ctx) => {
+      checkSchema(baseResponse, value, ctx)
+      if (Array.isArray(value.items)) {
+        value.items.forEach((item, index) => {
+          checkSchema(itemSchema, item, ctx, ["items", index])
+        })
+      }
+    })
+  }
   if (response && extension.responsePartSchemas) {
     const baseResponse = response
     response = jsonObjectSchema.superRefine((value, ctx) => {

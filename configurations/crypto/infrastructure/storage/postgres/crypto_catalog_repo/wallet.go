@@ -53,7 +53,7 @@ func (r *WalletRepo) GetByCode(ctx context.Context, code string) (*wallet.Wallet
 
 func (r *WalletRepo) List(ctx context.Context, filter domain.ListFilter) (domain.CursorListResult[*wallet.Wallet], error) {
 	result, err := r.BaseCatalogRepo.List(ctx, filter)
-	if err != nil {
+	if err != nil || filter.CountOnly {
 		return result, err
 	}
 	if err := r.loadAllocationHolds(ctx, result.Items); err != nil {

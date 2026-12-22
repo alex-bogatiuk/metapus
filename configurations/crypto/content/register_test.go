@@ -29,6 +29,8 @@ func TestCryptoSweepHTTPExposesReadRoutesAndRetry(t *testing.T) {
 	handler := registration.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler()})
 	v1.RegisterDocumentRoutes(router.Group("/document/crypto-sweep"), handler, registration.Permission(), caps)
 	want := map[string]bool{
+		"GET /document/crypto-sweep/count":                 true,
+		"GET /document/crypto-sweep/lookup":                true,
 		"GET /document/crypto-sweep":                       true,
 		"GET /document/crypto-sweep/:id":                   true,
 		"POST /document/crypto-sweep/export-list":          true,

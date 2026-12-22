@@ -71,6 +71,8 @@ func Registry(bundles ...spec.Bundle) []Contract {
 		Request[dto.CreateSecurityProfileRequest]("CreateSecurityProfileRequest"),
 		Request[dto.CreateUserAdminRequest]("CreateUserAdminRequest"),
 		Request[dto.CreateVariantRequest]("CreateVariantRequest"),
+		Response[dto.ListCountResponse]("ListCountResponse"),
+		Response[dto.LookupItem]("LookupItem"), Response[dto.LookupResponse]("LookupResponse"),
 		Response[dto.CursorListResponse]("CursorListResponse"),
 		Response[dto.DocumentResponse]("DocumentResponse"),
 		Response[dto.EffectiveAccessResponse]("EffectiveAccessResponse"),

@@ -21,7 +21,7 @@ func TestBuildConditions(t *testing.T) {
 		{Field: "amount", Operator: filter.Greater, Value: "10050"},
 	}
 
-	conds, err := BuildConditions(items, fields, "test_table")
+	conds, err := Builder{}.BuildConditions(items, fields, "test_table")
 	require.NoError(t, err)
 	require.Len(t, conds, 2)
 }
@@ -82,17 +82,17 @@ func TestExactFiltersIgnoreClientStorageHints(t *testing.T) {
 				item := filter.Item{Field: "amount", Operator: filter.Equal, FieldType: hint, Value: tc.value}
 				for _, build := range []func() (squirrel.Sqlizer, error){
 					func() (squirrel.Sqlizer, error) {
-						items, err := BuildConditions([]filter.Item{item}, fields, "parent")
+						items, err := Builder{}.BuildConditions([]filter.Item{item}, fields, "parent")
 						if err != nil {
 							return nil, err
 						}
 						return squirrel.And(items), nil
 					},
 					func() (squirrel.Sqlizer, error) {
-						return BuildTablePartCondition(item, "parent", filter.TablePartInfo{TableName: "lines", ForeignKey: "document_id", Fields: fields}, "amount")
+						return Builder{}.BuildTablePartCondition(item, "parent", filter.TablePartInfo{TableName: "lines", ForeignKey: "document_id", Fields: fields}, "amount")
 					},
 					func() (squirrel.Sqlizer, error) {
-						return BuildReferenceFieldCondition(item, "parent", filter.ReferenceFieldInfo{TableName: "linked", ForeignKey: "reference_id", Fields: fields}, "amount")
+						return Builder{}.BuildReferenceFieldCondition(item, "parent", filter.ReferenceFieldInfo{TableName: "linked", ForeignKey: "reference_id", Fields: fields}, "amount")
 					},
 				} {
 					condition, err := build()
@@ -120,7 +120,7 @@ func TestExtensionNullFilterIncludesMissingRows(t *testing.T) {
 		{filter.IsNotNull, "EXISTS (SELECT 1 FROM catalog__addon WHERE catalog__addon.id = catalog.id AND catalog__addon.brand_id IS NOT NULL)"},
 	}
 	for _, tt := range tests {
-		condition, err := BuildExtensionCondition(filter.Item{Field: "brand_id", Operator: tt.give}, "catalog", "catalog__addon", fields)
+		condition, err := Builder{}.BuildExtensionCondition(filter.Item{Field: "brand_id", Operator: tt.give}, "catalog", "catalog__addon", fields)
 		require.NoError(t, err)
 		sql, args, err := condition.ToSql()
 		require.NoError(t, err)
@@ -131,7 +131,7 @@ func TestExtensionNullFilterIncludesMissingRows(t *testing.T) {
 
 func TestExactFilterListsAndRelatedNegativeSemantics(t *testing.T) {
 	fields := map[string]filter.FieldSpec{"amount": {Kind: filter.MoneyValue}}
-	condition, err := BuildTablePartCondition(filter.Item{Field: "lines.amount", Operator: filter.NotInList, Value: []string{"1", "9007199254740993"}}, "parent", filter.TablePartInfo{TableName: "lines", ForeignKey: "document_id", Fields: fields}, "amount")
+	condition, err := Builder{}.BuildTablePartCondition(filter.Item{Field: "lines.amount", Operator: filter.NotInList, Value: []string{"1", "9007199254740993"}}, "parent", filter.TablePartInfo{TableName: "lines", ForeignKey: "document_id", Fields: fields}, "amount")
 	require.NoError(t, err)
 	sql, args, err := condition.ToSql()
 	require.NoError(t, err)
@@ -148,7 +148,6 @@ func TestResolveDeclaredFieldKindsPreserveSQL(t *testing.T) {
 		wantValue any
 	}{
 		{"native", filter.NativeValue, "1.25", "value = ?", "1.25"},
-		{"date", filter.DateValue, "2026-09-21", "DATE(value) = ?", "2026-09-21"},
 		{"quantity", filter.QuantityValue, "1.25", "value = ?", int64(12500)},
 		{"money", filter.MoneyValue, "125", "value = ?", int64(125)},
 		{"crypto", filter.RawAmountValue, "9007199254740993", "value = ?", "9007199254740993"},
@@ -191,4 +190,25 @@ func TestContainsEscapesLikeWildcards(t *testing.T) {
 			require.Equal(t, []any{tt.want}, args)
 		})
 	}
+}
+
+func TestRelatedCalendarFilters(t *testing.T) {
+	b := Builder{Zone: func() (string, error) { return "Europe/Berlin", nil }}
+	fields := map[string]filter.FieldSpec{"created": {Kind: filter.DateValue}}
+	item := filter.Item{Field: "created", Operator: filter.NotEqual, Value: "2024-02-29"}
+	check := func(cond squirrel.Sqlizer, err error) {
+		t.Helper()
+		require.NoError(t, err)
+		sql, args, err := cond.ToSql()
+		require.NoError(t, err)
+		require.Contains(t, sql, "NOT EXISTS")
+		require.NotContains(t, sql, "DATE(")
+		require.Equal(t, []any{"2024-02-29 00:00:00 Europe/Berlin", "2024-03-01 00:00:00 Europe/Berlin"}, args)
+	}
+	check(b.BuildTablePartCondition(item, "docs", filter.TablePartInfo{TableName: "lines", ForeignKey: "document_id", Fields: fields}, "created"))
+	check(b.BuildReferenceFieldCondition(item, "docs", filter.ReferenceFieldInfo{TableName: "target", ForeignKey: "target_id", Fields: fields}, "created"))
+	check(b.BuildExtensionCondition(item, "docs", "docs__extra", fields))
+	item.Value = "2025-02-29"
+	_, err := b.BuildConditions([]filter.Item{item}, fields, "docs")
+	require.Error(t, err)
 }

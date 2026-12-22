@@ -1057,13 +1057,34 @@ export const CryptoSweepWalletDisplaySchema: z.ZodType<Wire.CryptoSweepWalletDis
 }))
 
 export const CryptoTokenCursorResponseSchema: z.ZodType<Wire.CryptoTokenCursorResponse> = z.lazy(() => z.object({
-  "items": z.array(CryptoTokenResponseSchema),
+  "items": z.array(CryptoTokenListRowSchema),
   "nextCursor": z.string().optional(),
   "prevCursor": z.string().optional(),
   "hasMore": z.boolean(),
   "hasPrev": z.boolean(),
   "targetIndex": z.number().int().optional(),
   "totalCount": z.number().int().nullable(),
+}))
+
+export const CryptoTokenListRowSchema: z.ZodType<Wire.CryptoTokenListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "networkId": z.string().optional(),
+  "contractAddress": z.string().optional(),
+  "symbol": z.string().optional(),
+  "decimalPlaces": z.number().int().optional(),
+  "tokenStandard": z.string().optional(),
+  "isActive": z.boolean().optional(),
+  "currencyId": z.string().optional(),
+  "sweepThreshold": z.string().optional(),
+  "sweepMaxAgeHours": z.number().int().optional(),
+  "sweepRetainAmount": z.string().optional(),
+  "network": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const CryptoTokenResponseSchema: z.ZodType<Wire.CryptoTokenResponse> = z.lazy(() => z.object({

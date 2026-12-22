@@ -18,10 +18,14 @@ type documentListRepository[T any] interface {
 
 // listReadableDocumentIDs resolves the entire selection after FLS validation and RLS scoping.
 func listReadableDocumentIDs[T DocumentEntity](ctx context.Context, repo documentListRepository[T], engine *security.PolicyEngine, name string, filter ListFilter, maxIDs int) ([]id.ID, error) {
-	if engine == nil || len(security.GetApplicableRules(ctx, name, "read")) == 0 {
+	if len(security.GetApplicableRules(ctx, name, "read")) == 0 {
 		return repo.ListIDs(ctx, filter, maxIDs)
 	}
 
+	if engine == nil {
+		return nil, apperror.NewForbidden("policy evaluator is unavailable")
+	}
+	filter.CountOnly = false
 	filter.CursorReq = nil
 	filter.SkipCount = true
 	filter.Limit = 500

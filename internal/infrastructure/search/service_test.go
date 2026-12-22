@@ -83,8 +83,7 @@ func TestSearchSkipsDisabledOptions(t *testing.T) {
 				keys = append(keys, row.EntityKey)
 			}
 			require.ElementsMatch(t, tt.want, keys)
-			wantRequired := append(append([]string(nil), tt.want...), tt.want...)
-			require.ElementsMatch(t, wantRequired, repo.required)
+			require.ElementsMatch(t, tt.want, repo.required)
 		})
 	}
 }

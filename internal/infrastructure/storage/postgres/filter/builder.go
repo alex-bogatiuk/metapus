@@ -49,19 +49,23 @@ func escapeLikePattern(s string) string {
 	return s
 }
 
+// BuildSingleCondition compiles a standalone SDK predicate without a tenant context.
+func BuildSingleCondition(item filter.ResolvedItem, sqlExpr string) (squirrel.Sqlizer, error) {
+	return Builder{}.BuildSingleCondition(item, sqlExpr)
+}
+
 // BuildSingleCondition translates a single resolved filter Item into a squirrel.Sqlizer condition.
 //
 // sqlExpr is the fully resolved SQL expression for the field, e.g.:
 //   - "base.merchant_id"            (direct column)
 //   - "j1.name"                     (joined reference attribute)
-//   - "DATE(base.date)"             (date-wrapped)
-func BuildSingleCondition(item filter.ResolvedItem, sqlExpr string) (squirrel.Sqlizer, error) {
+func (b Builder) BuildSingleCondition(item filter.ResolvedItem, sqlExpr string) (squirrel.Sqlizer, error) {
 	if item.Kind() == filter.TypedRefValue || item.Kind() == filter.RefTypeValue {
 		return referenceCondition(item, sqlExpr), nil
 	}
 	val := item.Value()
-	if item.Kind() == filter.DateValue {
-		sqlExpr = "DATE(" + sqlExpr + ")"
+	if item.Kind() == filter.DateValue && item.Operator() != filter.IsNull && item.Operator() != filter.IsNotNull {
+		return b.calendarCondition(item, sqlExpr)
 	}
 
 	switch item.Operator() {
@@ -112,7 +116,7 @@ func BuildSingleCondition(item filter.ResolvedItem, sqlExpr string) (squirrel.Sq
 //
 // This is the shared core of the filtering engine, used by both
 // BaseCatalogRepo and BaseDocumentRepo.
-func BuildConditions(items []filter.Item, fields map[string]filter.FieldSpec, tableName string) ([]squirrel.Sqlizer, error) {
+func (b Builder) BuildConditions(items []filter.Item, fields map[string]filter.FieldSpec, tableName string) ([]squirrel.Sqlizer, error) {
 	conditions := make([]squirrel.Sqlizer, 0, len(items))
 	for _, item := range items {
 		spec, ok := fields[item.Field]
@@ -127,7 +131,7 @@ func BuildConditions(items []filter.Item, fields map[string]filter.FieldSpec, ta
 			conditions = append(conditions, buildHierarchyCondition(resolved, tableName))
 			continue
 		}
-		condition, err := BuildSingleCondition(resolved, item.Field)
+		condition, err := b.BuildSingleCondition(resolved, item.Field)
 		if err != nil {
 			return nil, err
 		}
@@ -166,33 +170,33 @@ func buildHierarchyCondition(item filter.ResolvedItem, tableName string) squirre
 }
 
 // BuildTablePartCondition filters a parent by an authorized child column.
-func BuildTablePartCondition(item filter.Item, parentTable string, tp filter.TablePartInfo, column string) (squirrel.Sqlizer, error) {
+func (b Builder) BuildTablePartCondition(item filter.Item, parentTable string, tp filter.TablePartInfo, column string) (squirrel.Sqlizer, error) {
 	from, table := tp.TableName, tp.TableName
 	if ext := tp.ExtensionTables[column]; ext != "" {
 		from += " LEFT JOIN " + ext + " USING(line_id)"
 		table = ext
 	}
-	return buildRelatedCondition(item, tp.Fields, from, table, column,
+	return b.buildRelatedCondition(item, tp.Fields, from, table, column,
 		tp.TableName+"."+tp.ForeignKey+" = "+parentTable+".id", false)
 }
 
 // BuildReferenceFieldCondition filters a parent by a registered reference column.
-func BuildReferenceFieldCondition(item filter.Item, parentTable string, ref filter.ReferenceFieldInfo, column string) (squirrel.Sqlizer, error) {
+func (b Builder) BuildReferenceFieldCondition(item filter.Item, parentTable string, ref filter.ReferenceFieldInfo, column string) (squirrel.Sqlizer, error) {
 	if ref.Fields[column].IsReferencePair() {
 		return nil, apperror.NewValidation("invalid related filter column").WithDetail("field", item.Field)
 	}
-	return buildRelatedCondition(item, ref.Fields, ref.TableName, ref.TableName, column,
+	return b.buildRelatedCondition(item, ref.Fields, ref.TableName, ref.TableName, column,
 		ref.TableName+".id = "+parentTable+"."+ref.ForeignKey, false)
 }
 
 // BuildExtensionCondition filters a one-to-one extension whose missing row reads as null.
-func BuildExtensionCondition(item filter.Item, parentTable, extensionTable string, fields map[string]filter.FieldSpec) (squirrel.Sqlizer, error) {
-	return buildRelatedCondition(item, fields, extensionTable, extensionTable, item.Field, extensionTable+".id = "+parentTable+".id", true)
+func (b Builder) BuildExtensionCondition(item filter.Item, parentTable, extensionTable string, fields map[string]filter.FieldSpec) (squirrel.Sqlizer, error) {
+	return b.buildRelatedCondition(item, fields, extensionTable, extensionTable, item.Field, extensionTable+".id = "+parentTable+".id", true)
 }
 
 // Negative related filters mean that no matching child exists. This preserves
 // the same NOT EXISTS semantics for table parts and nullable references.
-func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec, from, table, column, link string, missingIsNull bool) (squirrel.Sqlizer, error) {
+func (b Builder) buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec, from, table, column, link string, missingIsNull bool) (squirrel.Sqlizer, error) {
 	spec, ok := fields[column]
 	if !ok {
 		return nil, apperror.NewValidation("invalid related filter column: "+item.Field).WithDetail("field", item.Field)
@@ -225,7 +229,7 @@ func buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec,
 	}
 	resolved = resolved.WithOperator(op)
 
-	condition, err := BuildSingleCondition(resolved, table+"."+column)
+	condition, err := b.BuildSingleCondition(resolved, table+"."+column)
 	if err != nil {
 		return nil, err
 	}

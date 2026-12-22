@@ -53,10 +53,10 @@ test("merchant access uses the server cursor and resets it when searching", asyn
 
 test("fee token search reaches entries outside the initial catalog page", async ({ page }) => {
   await setup(page)
-  await page.route("**/api/v1/catalog/tokens?*", route => {
+  await page.route("**/api/v1/catalog/tokens/lookup?*", route => {
     const search = new URL(route.request().url()).searchParams.get("search")
-    const items = search === "TKN" ? [tokenRecord] : []
-    return json(route, { items, totalCount: items.length, hasMore: false, hasPrev: false })
+    const items = search === "TKN" ? [{ id: tokenRecord.id, name: tokenRecord.name, code: tokenRecord.code }] : []
+    return json(route, { items, hasMore: false })
   })
   await page.goto("/catalogs/merchants/" + ids.merchant)
   await page.getByRole("button", { name: "Добавить", exact: true }).first().click()

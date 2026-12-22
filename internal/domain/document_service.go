@@ -576,37 +576,28 @@ func (s *BaseDocumentService[T]) UpdateAndRepost(ctx context.Context, doc T) err
 
 // List retrieves documents with cursor-based pagination.
 func (s *BaseDocumentService[T]) List(ctx context.Context, filter ListFilter) (CursorListResult[T], error) {
+	if err := s.prepareList(ctx, &filter); err != nil {
+		return CursorListResult[T]{}, err
+	}
+	return readList(ctx, filter, s.EntityName, s.PolicyEngine, s.Repo.List)
+}
+
+func (s *BaseDocumentService[T]) prepareList(ctx context.Context, filter *ListFilter) error {
 	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames[T](filter), s.partNames...); err != nil {
-			return CursorListResult[T]{}, err
+		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames[T](*filter), s.partNames...); err != nil {
+			return err
 		}
 	}
 	if filter.DataScope == nil {
 		filter.DataScope = security.GetDataScope(ctx)
 	}
-	result, err := s.Repo.List(ctx, filter)
-	if err != nil {
-		return result, err
-	}
-
-	filtered, removed := security.FilterByReadPolicy(ctx, s.PolicyEngine, s.EntityName, result.Items)
-	result.Items = filtered
-	if result.TotalCount != nil && removed > 0 {
-		adjusted := *result.TotalCount - int64(removed)
-		result.TotalCount = &adjusted
-	}
-	return result, nil
+	return nil
 }
 
 // ListIDs returns all document IDs matching the filter.
 func (s *BaseDocumentService[T]) ListIDs(ctx context.Context, filter ListFilter, maxIDs int) ([]id.ID, error) {
-	if readPolicy := security.GetFieldPolicy(ctx, s.EntityName, "read"); readPolicy != nil {
-		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "date", filter.Search, []string{"number"}, filterFieldNames[T](filter), s.partNames...); err != nil {
-			return nil, err
-		}
-	}
-	if filter.DataScope == nil {
-		filter.DataScope = security.GetDataScope(ctx)
+	if err := s.prepareList(ctx, &filter); err != nil {
+		return nil, err
 	}
 	return listReadableDocumentIDs[T](ctx, s.Repo, s.PolicyEngine, s.EntityName, filter, maxIDs)
 }
@@ -618,7 +609,13 @@ func (s *BaseDocumentService[T]) postStored(ctx context.Context, doc T, save fun
 			return s.typedRefs.CheckWriteWithRefs(ctx, doc, existing, extra)
 		}
 	}
-	return s.PostingEngine.PostStored(ctx, doc, save, func(ctx context.Context) (posting.Postable, error) { return s.getStored(ctx, doc.GetID()) }, checkWrite)
+	load := func(ctx context.Context) (posting.Postable, error) { return s.getStored(ctx, doc.GetID()) }
+	if reader, ok := s.Repo.(posting.StateReader); ok {
+		return s.PostingEngine.PostStoredWithState(ctx, doc, save, func(ctx context.Context) (*posting.StoredState, error) {
+			return reader.ReadPostingState(ctx, doc.GetID())
+		}, load, checkWrite)
+	}
+	return s.PostingEngine.PostStored(ctx, doc, save, load, checkWrite)
 }
 
 // numberPeriod is the date whose year (or month) numbers a document: its

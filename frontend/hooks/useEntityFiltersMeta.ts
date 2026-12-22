@@ -11,19 +11,22 @@ import type { FilterFieldMeta } from "@/components/shared/filter-config-dialog"
  *
  * @param entityName - metadata registry name, e.g. "GoodsReceipt"
  */
-export function useEntityFiltersMeta(entityName: string) {
+export function useEntityFiltersMeta(entityName: string, retry = 0) {
     const metadataRevision = useFieldMetadataRevision()
     const initialEntityName = entityName.trim()
     const initialFieldsMeta = initialEntityName
         ? readCachedMetaFilters(initialEntityName)
         : undefined
 
+    const token = JSON.stringify([entityName, metadataRevision, retry])
+    const [loadedToken, setLoadedToken] = useState(token)
     const [fieldsMeta, setFieldsMeta] = useState<FilterFieldMeta[]>(() => initialFieldsMeta ?? [])
     const [loading, setLoading] = useState(() => Boolean(initialEntityName) && initialFieldsMeta === undefined)
     const [error, setError] = useState<string | null>(null)
 
     useEffect(() => {
         let cancelled = false
+        setLoadedToken(token)
         const normalizedEntityName = entityName.trim()
 
         if (!normalizedEntityName) {
@@ -63,9 +66,9 @@ export function useEntityFiltersMeta(entityName: string) {
 
         fetchMeta()
         return () => { cancelled = true }
-    }, [entityName, metadataRevision])
+    }, [entityName, metadataRevision, token])
 
-    return { fieldsMeta, loading, error }
+    return loadedToken === token ? { fieldsMeta, loading, error } : { fieldsMeta: [], loading: true, error: null }
 }
 
 /**

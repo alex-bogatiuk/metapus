@@ -92,3 +92,25 @@ func StringPtrToIDPtr(s *string) *id.ID {
 	}
 	return &parsed
 }
+
+// ListCountResponse uses null when the read policy cannot be counted within the budget.
+type ListCountResponse struct {
+	TotalCount *int64 `json:"totalCount"`
+}
+
+// LookupItem is the complete public vocabulary of a suggestion. The absence
+// of an optional field does not imply its zero value.
+type LookupItem struct {
+	ID       id.ID   `json:"id"`
+	Name     *string `json:"name,omitempty"`
+	Code     *string `json:"code,omitempty"`
+	Number   *string `json:"number,omitempty"`
+	IsFolder *bool   `json:"isFolder,omitempty"`
+	ParentID *id.ID  `json:"parentId,omitempty"`
+}
+
+type LookupResponse struct {
+	Items      []LookupItem `json:"items"`
+	HasMore    bool         `json:"hasMore"`
+	NextCursor string       `json:"nextCursor,omitempty"`
+}

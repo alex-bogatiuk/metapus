@@ -21,6 +21,8 @@ export interface ListCalendarConfig<T> {
   getSubtitle?: (item: T) => string | null
   /** Optional status label used for semantic color tinting. */
   getStatusLabel?: (item: T) => string | null
+  /** Public list-row JSON keys required by calendar events (independent of table columns). */
+  requiredFields?: readonly string[]
 }
 
 interface ListCalendarViewProps<T extends { id: string }> {
@@ -28,6 +30,7 @@ interface ListCalendarViewProps<T extends { id: string }> {
   query: AppliedListQuery | null
   config: ListCalendarConfig<T>
   focusedId: string | null
+  onMonthChange?: () => void
   onItemClick: (item: T) => void
   onItemOpen: (item: T) => void
   renderPrefix?: (item: T) => React.ReactNode
@@ -101,7 +104,7 @@ export function ListCalendarView<T extends { id: string }>({
   query,
   config,
   focusedId,
-  onItemClick,
+  onMonthChange, onItemClick,
   onItemOpen,
   renderPrefix,
 }: ListCalendarViewProps<T>) {
@@ -124,7 +127,7 @@ export function ListCalendarView<T extends { id: string }>({
       { field: config.dateFilterField, operator: "lt" as const, value: new Date(last.year, last.month, last.day + 1).toISOString() },
     ]
   }, [cells, config.dateFilterField])
-  const month = useListViewItems(fetcher, query, range, { pageSize: MONTH_PAGE, all: { cap: MONTH_CAP } })
+  const month = useListViewItems(fetcher, query, range, { pageSize: MONTH_PAGE, all: { cap: MONTH_CAP }, fields: config.requiredFields })
 
   const byDay = useMemo(() => {
     const map = new Map<string, T[]>()
@@ -149,25 +152,28 @@ export function ListCalendarView<T extends { id: string }>({
   }, [cells, byDay])
 
   const goPrevMonth = useCallback(() => {
+    onMonthChange?.()
     setViewMonth((prev) =>
       prev.month === 0
         ? { year: prev.year - 1, month: 11 }
         : { year: prev.year, month: prev.month - 1 },
     )
-  }, [])
+  }, [onMonthChange])
 
   const goNextMonth = useCallback(() => {
+    onMonthChange?.()
     setViewMonth((prev) =>
       prev.month === 11
         ? { year: prev.year + 1, month: 0 }
         : { year: prev.year, month: prev.month + 1 },
     )
-  }, [])
+  }, [onMonthChange])
 
   const goToday = useCallback(() => {
     const d = new Date()
+    onMonthChange?.()
     setViewMonth({ year: d.getFullYear(), month: d.getMonth() })
-  }, [])
+  }, [onMonthChange])
 
   const monthTitle = useMemo(() => {
     const formatted = monthTitleFormatter.format(new Date(viewMonth.year, viewMonth.month, 1))

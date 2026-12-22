@@ -49,6 +49,8 @@ func TestSearchContinuesPastDeniedCandidateBatch(t *testing.T) {
 	repo := repository{read: func(q readaccess.Query) ([]readaccess.Record, error) {
 		calls++
 		require.Equal(t, []string{"code"}, q.SearchColumns)
+		require.Equal(t, []string{"code"}, q.ResponseColumns)
+		require.Equal(t, map[string]bool{"code": true}, q.PolicyColumns)
 		if calls == 1 {
 			result := make([]readaccess.Record, 100)
 			for i := range result {
@@ -61,8 +63,14 @@ func TestSearchContinuesPastDeniedCandidateBatch(t *testing.T) {
 	}}
 	ctx := security.WithFieldPolicies(readerContext(), map[string]*security.FieldPolicy{"entry:read": {AllowedFields: []string{"code"}}})
 	ctx = security.WithPolicyRules(ctx, []security.PolicyRule{deny("doc.code == 'blocked'")})
-	rows, err := readaccess.New(registry{}, repo, engine).Search(ctx, "entry", "needle", []string{"code", "name"}, 1)
+	groups, err := readaccess.New(registry{}, repo, engine).SearchEntities(ctx, []readaccess.SearchTarget{
+		{Key: "entry", SearchColumns: []string{"code", "name"}, DisplayColumns: []string{"name", "code"}},
+		{Key: "unknown", SearchColumns: []string{"code"}, DisplayColumns: []string{"code"}},
+	}, "needle", 1)
 	require.NoError(t, err)
+	require.Len(t, groups, 2)
+	require.Empty(t, groups[1])
+	rows := groups[0]
 	require.Len(t, rows, 1)
 	require.Equal(t, 2, calls)
 	require.Equal(t, map[string]any{"code": "visible"}, rows[0].Fields)

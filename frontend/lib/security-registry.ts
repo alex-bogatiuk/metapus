@@ -29,14 +29,14 @@ const dimensions = new Map<string, SecurityDimension>([
     key: "organization",
     search: async (search) => {
       const res = await api.organizations.list({ search: search || undefined, limit: 20 })
-      return (res.items ?? []).map((o) => ({ id: o.id, name: o.name, code: o.code }))
+      return (res.items ?? []).map((o) => ({ id: o.id, name: o.name ?? o.code ?? o.id, code: o.code }))
     },
   }],
   ["counterparty", {
     key: "counterparty",
     search: async (search) => {
       const res = await api.counterparties.list({ search: search || undefined, limit: 20 })
-      return (res.items ?? []).map((c) => ({ id: c.id, name: c.name, code: c.code }))
+      return (res.items ?? []).map((c) => ({ id: c.id, name: c.name ?? c.code ?? c.id, code: c.code }))
     },
   }],
 ])

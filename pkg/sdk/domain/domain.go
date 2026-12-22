@@ -10,6 +10,9 @@ import (
 )
 
 type (
+	LookupFields  = core.LookupFields
+	LookupPage    = core.LookupPage
+	LookupService = core.LookupService
 	// BaseDocumentService provides generic business logic for documents. The
 	// header is one row; table parts, any number of them, are loaded and stored
 	// with it through Parts.
@@ -137,4 +140,9 @@ func WithLogging[T any](entityName string) core.ServiceMiddleware[T] {
 // business operations to the transactional outbox system for automation.
 func WithOutboxEvents[T any](entityName string, publisher core.OutboxPublisher) core.ServiceMiddleware[T] {
 	return core.WithOutboxEvents[T](entityName, publisher)
+}
+
+// LookupFrom forwards an optional read capability through service decorators.
+func LookupFrom[T any](service core.DocumentService[T]) core.LookupService {
+	return core.LookupFrom(service)
 }

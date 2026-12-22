@@ -177,6 +177,13 @@ function columnFromField(field: MetadataField, entityName: string, unit?: Metada
     const type = mapFieldType(field.type)
     const isRef = type === "reference"
     const key = listKeyForField(field)
+    const requiredFields: string[] = [key]
+    if (field.type === "typed_ref") {
+        requiredFields.push(field.name)
+    }
+    if (type === "money" && unit) {
+        requiredFields.push(listKeyForField(unit))
+    }
     return {
         key,
         summary: fieldSummaryExtractor(field, key, unit),
@@ -186,6 +193,7 @@ function columnFromField(field: MetadataField, entityName: string, unit?: Metada
         sortable: !isRef,
         enumEntity: field.type === "enum" ? entityName : undefined,
         filterKey: field.name,
+        requiredFields,
         ...(field.type === "typed_ref" && {
             render: (item: JsonObject) => item[key]
                 ? formatCellValue(item[key], "reference")
@@ -209,6 +217,7 @@ function applyOverlay(base: AutoListColumn, overlay: AutoListColumn): AutoListCo
         enumEntity: overlay.enumEntity ?? base.enumEntity,
         refEndpoint: overlay.refEndpoint ?? base.refEndpoint,
         filterKey: overlay.filterKey ?? base.filterKey,
+        requiredFields: overlay.requiredFields ?? base.requiredFields,
     }
 }
 
@@ -276,6 +285,12 @@ export function getFieldValue(item: JsonObject, key: string): JsonValue | undefi
  * Formats a cell value for display based on column type.
  * Shared across AutoList and ReferencePickerDialog.
  */
+const cellCurrencySchema = z.object({
+    currency: z.object({ decimalPlaces: z.int().min(0).max(18), symbol: z.string().optional() }),
+})
+const cellDateFormatter = new Intl.DateTimeFormat("ru-RU")
+const cellNumberFormatter = new Intl.NumberFormat("ru-RU")
+
 export function formatCellValue<T>(value: T, type: ColumnDisplayType, row?: object): string {
     if (value === null || value === undefined) return "—"
 
@@ -295,7 +310,8 @@ export function formatCellValue<T>(value: T, type: ColumnDisplayType, row?: obje
         case "date":
             if (typeof value === "string") {
                 try {
-                    return new Date(value).toLocaleDateString("ru-RU")
+                    const date = new Date(value)
+                    return Number.isNaN(date.getTime()) ? date.toLocaleDateString("ru-RU") : cellDateFormatter.format(date)
                 } catch {
                     return String(value)
                 }
@@ -303,13 +319,13 @@ export function formatCellValue<T>(value: T, type: ColumnDisplayType, row?: obje
             return String(value)
         case "money": {
             const amount = minorUnitsSchema.parse(value)
-            const unit = z.object({ currency: z.object({ decimalPlaces: z.int().min(0).max(18), symbol: z.string().optional() }) }).safeParse(row)
+            const unit = cellCurrencySchema.safeParse(row)
             if (!unit.success) return "—"
             return `${formatRawMinor(amount, unit.data.currency.decimalPlaces)} ${unit.data.currency.symbol ?? ""}`.trim()
         }
         case "number":
             if (typeof value === "number") {
-                return value.toLocaleString("ru-RU")
+                return cellNumberFormatter.format(value)
             }
             return String(value)
         default:

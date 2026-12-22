@@ -13,6 +13,8 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/version"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/keyset"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
@@ -115,10 +117,20 @@ func TestOpenPoolRechecksVersionsAndNewAddOn(t *testing.T) {
 	held, release, err := manager.Acquire(ctx, entry.ID)
 	require.NoError(t, err)
 	defer release()
+	_, err = held.Pool().Exec(ctx, "CREATE TABLE list_sample (value text)")
+	require.NoError(t, err)
+	spec := keyset.SortSpec{Field: "value"}
+	initial, err := postgres.NewTenantTxManager(held).ResolveSortSpec(ctx, "list_sample", spec)
+	require.NoError(t, err)
+	require.Equal(t, "text", initial.FieldType)
+	original := held.Columns()
 	ahead := expected
 	ahead.Version++
 	update(ahead, tenant.ErrSchemaMismatch)
 	require.NoError(t, held.Pool().Ping(ctx), "in-flight request can finish")
+	require.NotSame(t, original, held.Columns())
+	_, err = held.Pool().Exec(ctx, "ALTER TABLE list_sample ALTER COLUMN value TYPE int USING value::int")
+	require.NoError(t, err)
 	release()
 	require.Eventually(t, func() bool { return manager.Stats().TotalPools == 0 }, 5*time.Second, 5*time.Millisecond)
 	require.Error(t, held.Pool().Ping(ctx))
@@ -132,6 +144,9 @@ func TestOpenPoolRechecksVersionsAndNewAddOn(t *testing.T) {
 	defer releaseNext()
 	require.NotSame(t, held, reopened)
 	require.NoError(t, reopened.Pool().Ping(ctx))
+	now, err := postgres.NewTenantTxManager(reopened).ResolveSortSpec(ctx, "list_sample", spec)
+	require.NoError(t, err)
+	require.Equal(t, "int4", now.FieldType)
 	withAddOn := expected
 	withAddOn.AddOn = "shop"
 	update(withAddOn, tenant.ErrConfigurationMismatch)

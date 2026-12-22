@@ -10,12 +10,13 @@ import (
 )
 
 type (
-	Definition = core.Definition
-	Field      = core.Field
-	Projection = core.Projection
-	Query      = core.Query
-	Record     = core.Record
-	Service    = core.Service
+	Definition   = core.Definition
+	Field        = core.Field
+	Projection   = core.Projection
+	Query        = core.Query
+	Record       = core.Record
+	Service      = core.Service
+	SearchTarget = core.SearchTarget
 )
 
 func FromContext(ctx context.Context) (*core.Service, bool) { return core.FromContext(ctx) }

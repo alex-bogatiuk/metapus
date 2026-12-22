@@ -168,15 +168,49 @@ func (t *Table) writeError(err error) error {
 // Load reads the rows of ids, in the transaction of ctx when there is one;
 // an entity without a row is absent from the result.
 func (t *Table) Load(ctx context.Context, ids []id.ID) (map[id.ID]any, error) {
-	result := make(map[id.ID]any, len(ids))
-	if len(ids) == 0 {
-		return result, nil
-	}
-	sql := fmt.Sprintf("SELECT id, %s FROM %s WHERE id = ANY($1)", strings.Join(t.Columns(), ", "), t.table)
-	return t.load(ctx, sql, ids, result)
+	return t.loadColumns(ctx, ids, t.columns, t.Columns())
 }
 
-func (t *Table) load(ctx context.Context, sql string, arg any, result map[id.ID]any) (map[id.ID]any, error) {
+// LoadColumns reads only the requested logical columns of the extension rows
+// for ids, in the table's canonical column order.
+func (t *Table) LoadColumns(ctx context.Context, ids []id.ID, cols []string) (map[id.ID]any, error) {
+	if len(cols) == 0 {
+		return make(map[id.ID]any), nil
+	}
+	want := make(map[string]bool, len(cols))
+	for _, c := range cols {
+		want[c] = true
+	}
+	selected := make([]column, 0, len(want))
+	sqlCols := make([]string, 0, len(want))
+	for _, c := range t.columns {
+		if !want[c.name] {
+			continue
+		}
+		delete(want, c.name)
+		selected = append(selected, c)
+		if t.model.FieldByIndex(c.index).Type == reflect.TypeFor[entity.TypedRef]() {
+			sqlCols = append(sqlCols, c.name+"_type", c.name+"_id")
+		} else {
+			sqlCols = append(sqlCols, c.name)
+		}
+	}
+	if len(want) > 0 {
+		return nil, apperror.NewValidation("invalid extension fields parameter")
+	}
+	return t.loadColumns(ctx, ids, selected, sqlCols)
+}
+
+func (t *Table) loadColumns(ctx context.Context, ids []id.ID, cols []column, sqlCols []string) (map[id.ID]any, error) {
+	result := make(map[id.ID]any, len(ids))
+	if len(ids) == 0 || len(cols) == 0 {
+		return result, nil
+	}
+	sql := fmt.Sprintf("SELECT id, %s FROM %s WHERE id = ANY($1)", strings.Join(sqlCols, ", "), t.table)
+	return t.load(ctx, sql, ids, cols, result)
+}
+
+func (t *Table) load(ctx context.Context, sql string, arg any, cols []column, result map[id.ID]any) (map[id.ID]any, error) {
 	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, sql, arg)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", t.table, err)
@@ -186,9 +220,9 @@ func (t *Table) load(ctx context.Context, sql string, arg any, result map[id.ID]
 	for rows.Next() {
 		var rowID id.ID
 		value := reflect.New(t.model)
-		targets := make([]any, 0, len(t.columns)+1)
+		targets := make([]any, 0, len(cols)+1)
 		targets = append(targets, &rowID)
-		for _, c := range t.columns {
+		for _, c := range cols {
 			targets = append(targets, value.Elem().FieldByIndex(c.index).Addr().Interface())
 		}
 		if err := rows.Scan(targets...); err != nil {
@@ -245,6 +279,20 @@ func (t *Table) WriteOf(ctx context.Context, item interface{ GetID() id.ID }, cr
 // Attach loads the extension of each entity and puts it on the entity: its
 // row, or a zero value for an entity without one.
 func (t *Table) Attach(ctx context.Context, items ...any) error {
+	return t.attach(ctx, nil, items...)
+}
+
+// AttachColumns loads only the requested extension columns for each entity and
+// puts them on the entity (or a zero value for an entity without a row). When
+// cols is empty, no SQL query is issued.
+func (t *Table) AttachColumns(ctx context.Context, cols []string, items ...any) error {
+	if len(cols) == 0 {
+		return nil
+	}
+	return t.attach(ctx, cols, items...)
+}
+
+func (t *Table) attach(ctx context.Context, cols []string, items ...any) error {
 	type target struct {
 		id   id.ID
 		into entity.Extensible
@@ -260,7 +308,15 @@ func (t *Table) Attach(ctx context.Context, items ...any) error {
 		targets = append(targets, target{id: identified.GetID(), into: extensible})
 		ids = append(ids, identified.GetID())
 	}
-	rows, err := t.Load(ctx, ids)
+	var (
+		rows map[id.ID]any
+		err  error
+	)
+	if cols == nil {
+		rows, err = t.Load(ctx, ids)
+	} else {
+		rows, err = t.LoadColumns(ctx, ids, cols)
+	}
 	if err != nil {
 		return err
 	}

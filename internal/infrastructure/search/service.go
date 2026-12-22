@@ -5,12 +5,10 @@ package search
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -151,21 +149,22 @@ func (s *Service) Search(ctx context.Context, query string, limitPerEntity int) 
 		}
 	}
 
-	results := make([]SearchResult, 0)
+	entities := make([]SearchableEntity, 0, len(s.entities))
+	targets := make([]readaccess.SearchTarget, 0, len(s.entities))
 	for _, entity := range s.entities {
 		if entity.Option != "" && !enabled[entity.Option] {
 			continue
 		}
-		if _, err := s.reads.Require(ctx, entity.EntityKey); err != nil {
-			if apperror.GetHTTPStatus(err) == http.StatusForbidden {
-				continue
-			}
-			return nil, err
-		}
-		rows, err := s.reads.Search(ctx, entity.EntityKey, query, entity.SearchCols, limitPerEntity)
-		if err != nil {
-			return nil, err
-		}
+		entities = append(entities, entity)
+		targets = append(targets, readaccess.SearchTarget{Key: entity.EntityKey, SearchColumns: entity.SearchCols, DisplayColumns: []string{entity.TitleCol, entity.SubtitleCol}})
+	}
+	grouped, err := s.reads.SearchEntities(ctx, targets, query, limitPerEntity)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]SearchResult, 0)
+	for i, entity := range entities {
+		rows := grouped[i]
 		def, _ := s.registry.Get(entity.EntityKey)
 		for _, row := range rows {
 			title := projectionText(def, row, entity.TitleCol)

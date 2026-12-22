@@ -2,14 +2,17 @@ import { useMetadataStore } from "@/stores/useMetadataStore"
 import type { AdvancedFilterItem } from "@/types/common"
 import type { EntityMeta, EntityType } from "@/types/metadata"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
+import { MAX_LIST_URL_LENGTH, normalizeListFields } from "@/lib/list-projection"
 
 /** Query params for catalog/document list requests made by reference pickers. */
 export interface ReferenceListParams {
+  skipCount?: boolean
   limit?: number | string
   search?: string
   orderBy?: string
   after?: string
   filter?: AdvancedFilterItem[]
+  fields?: readonly string[]
 }
 
 /**
@@ -20,11 +23,19 @@ export interface ReferenceListParams {
 export function withReferenceListParams(apiEndpoint: string, params: ReferenceListParams): string {
   const qs = new URLSearchParams()
   if (params.limit !== undefined) qs.set("limit", String(params.limit))
+  if (params.skipCount) qs.set("skipCount", "true")
   if (params.search?.trim()) qs.set("search", params.search.trim())
   if (params.orderBy) qs.set("orderBy", params.orderBy)
   if (params.after) qs.set("after", params.after)
   if (params.filter && params.filter.length > 0) {
     qs.set("filter", JSON.stringify(params.filter))
+  }
+  const normalizedFields = normalizeListFields(params.fields)
+  if (normalizedFields) {
+    qs.set("fields", normalizedFields.join(","))
+    if (qs.toString().length > MAX_LIST_URL_LENGTH) {
+      qs.delete("fields")
+    }
   }
   const encoded = qs.toString()
   return encoded ? `${apiEndpoint}?${encoded}` : apiEndpoint

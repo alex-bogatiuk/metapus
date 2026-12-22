@@ -17,9 +17,9 @@ test("a record's exclusion narrows the requests, not the key of recent selection
     expect(referenceRequestFilter(undefined, undefined)).toBeUndefined()
 })
 
-test("recent selections never offer the record itself", () => {
+test("subtree exclusion cannot be checked using recent presentations", () => {
     const recent: ReferenceOption[] = [{ id: "group-a", name: "А" }, { id: "group-c", name: "В" }]
-    expect(offeredRecents(recent, "group-a").map((r) => r.id)).toEqual(["group-c"])
+    expect(offeredRecents(recent, "group-a")).toEqual([])
     expect(offeredRecents(recent, undefined)).toBe(recent)
     // When the record was the only recent selection, nothing is left to offer
     // and the field loads its first items from the server instead.

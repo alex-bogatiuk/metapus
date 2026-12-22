@@ -49,12 +49,12 @@ func (s *Tables) of(column string) *Table {
 
 // FilterCondition is the condition of a list filter on an extension column
 // (see Has).
-func (s *Tables) FilterCondition(item filterPkg.Item) (squirrel.Sqlizer, error) {
+func (s *Tables) FilterCondition(builder pgfilter.Builder, item filterPkg.Item) (squirrel.Sqlizer, error) {
 	table := s.of(item.Field)
 	if table == nil {
 		return nil, fmt.Errorf("%s is not a column of an extension of %s", item.Field, s.parent)
 	}
-	return pgfilter.BuildExtensionCondition(item, s.parent, table.table, table.filter)
+	return builder.BuildExtensionCondition(item, s.parent, table.table, table.filter)
 }
 
 // SearchCondition is the list search: base, the entity's own condition

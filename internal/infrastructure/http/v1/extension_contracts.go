@@ -49,6 +49,10 @@ func groupedExtensionContracts(extensions []ExtensionRegistration, baseRoutes []
 		bundle.Contracts = append(bundle.Contracts,
 			spec.Contract{Name: name + "Request", Type: request, Direction: spec.Input},
 			spec.Contract{Name: name + "Response", Type: response, Direction: spec.Output})
+		if s.part == nil && s.added == nil {
+			bundle.Contracts = append(bundle.Contracts,
+				spec.Contract{Name: name + "ListRow", Type: s.listRowType(ownName), Direction: spec.Output})
+		}
 	}
 	for _, group := range order {
 		bundle.Routes = append(bundle.Routes, group.routes(baseRoutes)...)
@@ -109,8 +113,17 @@ func (g *documentExtensionGroup) routes(baseRoutes []spec.RouteContract) []spec.
 	}
 	// The standard declarative routes are available even for an extension
 	// declared on its own. Basis routes come from the actual registrations.
+	if g.header != nil {
+		result = append(result, spec.RouteContract{
+			Scope:        "api",
+			Method:       "GET",
+			Path:         base,
+			ResponseItem: g.header.contractName() + "ListRow",
+			Extends:      true,
+		})
+	}
 	placeholder := reflect.TypeFor[struct{}]()
-	for _, route := range spec.EntityOf(g.target, autoDocumentCapabilities, placeholder, placeholder, placeholder, "").Routes {
+	for _, route := range spec.EntityOf(g.target, autoDocumentCapabilities, placeholder, placeholder, placeholder, placeholder, "").Routes {
 		add(route)
 	}
 	for _, route := range baseRoutes {

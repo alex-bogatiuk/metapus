@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
@@ -41,6 +42,11 @@ type CatalogHandler[T entity.CatalogEntity, CreateDTO any, UpdateDTO any] struct
 	// If nil, no resolution is performed (same pattern as BaseDocumentHandler).
 	resolveRefs      func(ctx context.Context, entities ...T) (any, error)
 	mapToDTOWithRefs func(entity T, refs any) any
+
+	// List projection callbacks populated by declarative registrations.
+	// When nil, ?fields=... is rejected explicitly and List uses present().
+	resolveListRefs func(ctx context.Context, included map[string]bool, entities ...T) (any, error)
+	mapToListRow    func(entity T, refs any, included map[string]bool) any
 }
 
 // CatalogHandlerConfig configures the catalog handler.
@@ -63,6 +69,11 @@ type CatalogHandlerConfig[T entity.CatalogEntity, CreateDTO any, UpdateDTO any] 
 	// MapToDTOWithRefs is an enhanced mapper that receives the resolved refs bag.
 	// Used instead of MapToDTO when ResolveRefs is configured.
 	MapToDTOWithRefs func(entity T, refs any) any
+
+	// ResolveListRefs and MapToListRow enable <Name>ListRow responses and
+	// ?fields=... server-side projection on GET /list.
+	ResolveListRefs func(ctx context.Context, included map[string]bool, entities ...T) (any, error)
+	MapToListRow    func(entity T, refs any, included map[string]bool) any
 }
 
 // NewCatalogHandler creates a new catalog handler.
@@ -81,6 +92,8 @@ func NewCatalogHandler[T entity.CatalogEntity, CreateDTO any, UpdateDTO any](
 		newUpdateDTO:     cfg.NewUpdateDTO,
 		resolveRefs:      cfg.ResolveRefs,
 		mapToDTOWithRefs: cfg.MapToDTOWithRefs,
+		resolveListRefs:  cfg.ResolveListRefs,
+		mapToListRow:     cfg.MapToListRow,
 	}
 }
 
@@ -151,23 +164,18 @@ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) ToDTO(entity T, refs any) any 
 	return h.mapToDTO(entity)
 }
 
-// List handles GET /{entity} - list with filtering and pagination.
-func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) List(c *gin.Context) {
-	ctx := c.Request.Context()
-
+func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) catalogFilter(c *gin.Context) (domain.ListFilter, error) {
 	// Parse common filter params via shared helper
 	filter, err := h.ParseListFilter(c, "name")
 	if err != nil {
-		h.Error(c, err)
-		return
+		return filter, err
 	}
 
 	// Catalog-specific: hierarchical filters
 	if parentIDStr := c.Query("parentId"); parentIDStr != "" {
 		parsed, err := id.Parse(parentIDStr)
 		if err != nil {
-			h.Error(c, apperror.NewValidation("invalid parentId format"))
-			return
+			return filter, apperror.NewValidation("invalid parentId format")
 		}
 		filter.ParentID = &parsed
 	}
@@ -177,19 +185,63 @@ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) List(c *gin.Context) {
 		filter.IsFolder = &val
 	}
 
+	return filter, nil
+}
+
+// List handles GET /{entity} - list with filtering and pagination.
+func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) List(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	requestedFields, hasFields, err := parseListFields(c)
+	if err != nil {
+		h.Error(c, err)
+		return
+	}
+	if hasFields && h.mapToListRow == nil {
+		h.Error(c, apperror.NewValidation("fields projection is not supported for this entity"))
+		return
+	}
+
+	filter, err := h.catalogFilter(c)
+	if err != nil {
+		h.Error(c, err)
+		return
+	}
+
+	var responseFields map[string]bool
+	if hasFields {
+		reads, ok := readaccess.FromContext(ctx)
+		if !ok {
+			h.Error(c, apperror.NewForbidden("authorized reader is unavailable"))
+			return
+		}
+		plan, err := reads.PlanList(ctx, h.entityName, requestedFields)
+		if err != nil {
+			h.Error(c, err)
+			return
+		}
+		filter = domain.WithListProjection(filter, plan.Projection)
+		responseFields = plan.ResponseFields
+	}
+
 	result, err := h.service.List(ctx, filter)
 	if err != nil {
 		h.Error(c, err)
 		return
 	}
 
-	items, _, err := h.present(ctx, result.Items...)
+	var items []any
+	if h.mapToListRow != nil {
+		items, err = h.presentListRows(ctx, responseFields, result.Items...)
+	} else {
+		items, _, err = h.present(ctx, result.Items...)
+	}
 	if err != nil {
 		h.Error(c, err)
 		return
 	}
 
-	c.JSON(http.StatusOK, dto.CursorListResponse{
+	jsoncodec.WriteList(c, dto.CursorListResponse{
 		Items:       items,
 		NextCursor:  result.NextCursor,
 		PrevCursor:  result.PrevCursor,
@@ -342,7 +394,9 @@ func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) SetDeletionMark(c *gin.Context
 }
 
 // Hierarchical tells whether the catalog serves a tree (see RegisterCatalogRoutes).
-func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) Hierarchical() bool { return h.service.Hierarchical() }
+func (h *CatalogHandler[T, CreateDTO, UpdateDTO]) Hierarchical() bool {
+	return h.service.Hierarchical()
+}
 
 // GetTree handles GET /{entity}/tree - get hierarchical structure.
 // Returns a nested tree with "children" arrays for frontend consumption.

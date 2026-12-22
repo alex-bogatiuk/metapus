@@ -219,6 +219,26 @@ type RecorderCheck interface {
 	CheckRecorder(context.Context, Postable) error
 }
 
+// StoredState contains the durable fields used before reversing a posting.
+// It is read after the document lock, independently of the submitted model.
+type StoredState struct {
+	ID            id.ID
+	DocumentType  string
+	Posted        bool
+	PostedVersion int
+}
+
+type StateReader interface {
+	ReadPostingState(context.Context, id.ID) (*StoredState, error)
+}
+
+func StateOf(doc Postable) *StoredState {
+	if doc == nil {
+		return nil
+	}
+	return &StoredState{ID: doc.GetID(), DocumentType: doc.GetDocumentType(), Posted: doc.IsPosted(), PostedVersion: doc.GetPostedVersion()}
+}
+
 // PostStored is the unified posting implementation.
 // Handles both first-time posting and re-posting.
 // If the document is already posted, old movements are reversed before recording new ones.
@@ -231,6 +251,27 @@ func (e *Engine) PostStored(
 ) error {
 	if load == nil {
 		return fmt.Errorf("posting requires a document loader")
+	}
+	return e.PostStoredWithState(ctx, doc, updateDoc, func(ctx context.Context) (*StoredState, error) {
+		stored, err := load(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return StateOf(stored), nil
+	}, load, checkWrite)
+}
+
+// PostStoredWithState separates the initial state read from the full
+// post-write recorder validation. Both loaders run inside the transaction
+// and after the document lock has been acquired.
+func (e *Engine) PostStoredWithState(
+	ctx context.Context, doc Postable, updateDoc func(context.Context) error,
+	loadState func(context.Context) (*StoredState, error),
+	load func(context.Context) (Postable, error),
+	checkWrite func(context.Context, bool, []PlannedTypedRef) (context.Context, error),
+) error {
+	if loadState == nil || load == nil {
+		return fmt.Errorf("posting requires state and document loaders")
 	}
 	recorderID, recorderType := doc.GetID(), doc.GetDocumentType()
 	var isRepost bool
@@ -253,7 +294,7 @@ func (e *Engine) PostStored(
 			}
 		}
 
-		stored, err := load(ctx)
+		stored, err := loadState(ctx)
 		if err != nil && !apperror.IsNotFound(err) {
 			return fmt.Errorf("load posting state: %w", err)
 		}
@@ -261,10 +302,10 @@ func (e *Engine) PostStored(
 		oldVersion := 0
 		isRepost = false
 		if exists {
-			if stored.GetID() != recorderID || stored.GetDocumentType() != recorderType {
+			if stored.ID != recorderID || stored.DocumentType != recorderType {
 				return fmt.Errorf("unexpected stored recorder")
 			}
-			isRepost, oldVersion = stored.IsPosted(), stored.GetPostedVersion()
+			isRepost, oldVersion = stored.Posted, stored.PostedVersion
 		}
 		if state, ok := doc.(interface{ RestorePostingState(bool, int) }); ok {
 			state.RestorePostingState(isRepost, oldVersion)

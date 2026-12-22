@@ -23,7 +23,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/extension_repo"
-	pgfilter "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/filter"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/keyset"
 )
 
@@ -358,7 +357,7 @@ func (r *BaseCatalogRepo[T]) buildWhereConditions(ctx context.Context, filter do
 		advFilters = remaining
 	}
 
-	advConditions, err := r.buildAdvancedFilterConditions(advFilters)
+	advConditions, err := r.buildAdvancedFilterConditions(ctx, advFilters)
 	if err != nil {
 		return nil, err
 	}
@@ -427,17 +426,6 @@ func (r *BaseCatalogRepo[T]) getByCode(ctx context.Context, owner id.ID, code st
 func (r *BaseCatalogRepo[T]) List(ctx context.Context, f domain.ListFilter) (domain.CursorListResult[T], error) {
 	var result domain.CursorListResult[T]
 
-	// Parse sort spec
-	spec, err := keyset.ParseOrderBy(f.OrderBy, "name", "ASC", r.orderCols)
-	if err != nil {
-		return result, err
-	}
-
-	spec, err = postgres.ResolveSortSpec(ctx, r.GetTxManager(ctx).GetQuerier(ctx), r.tableName, spec)
-	if err != nil {
-		return result, err
-	}
-
 	// Build WHERE conditions
 	conditions, err := r.buildWhereConditions(ctx, f)
 	if err != nil {
@@ -445,164 +433,66 @@ func (r *BaseCatalogRepo[T]) List(ctx context.Context, f domain.ListFilter) (dom
 	}
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	limit := f.Limit
-	if limit <= 0 {
-		limit = 50
+	if f.CountOnly {
+		return postgres.CountRows[T](ctx, querier, r.tableName, r.selectCols, conditions, f)
 	}
 
-	// Dispatch based on cursor direction
-	if f.CursorReq != nil {
-		switch f.CursorReq.Direction {
-		case cursor.DirAround:
-			return r.listAround(ctx, f, spec, conditions, limit)
-		case cursor.DirAfter:
-			return r.listForward(ctx, spec, conditions, f.CursorReq.Token, limit, true)
-		case cursor.DirBefore:
-			return r.listBackward(ctx, spec, conditions, f.CursorReq.Token, limit)
-		}
+	page, err := r.listPage(ctx, f, conditions)
+	if err != nil {
+		return result, err
 	}
-
-	// First page (no cursor) — count total (unless skipped) + forward from start
-	if !f.SkipCount {
-		countQ := r.Builder().Select("COUNT(*)").From(r.tableName)
-		for _, cond := range conditions {
-			countQ = countQ.Where(cond)
+	if f.CursorReq != nil && f.CursorReq.Direction == cursor.DirAround {
+		limit := f.Limit
+		if limit <= 0 {
+			limit = 50
 		}
-		countSQL, countArgs, err := countQ.ToSql()
+		return r.listAround(ctx, f, page.Sort, page.Columns, conditions, limit)
+	}
+	if f.CursorReq == nil && !f.SkipCount {
+		result, err = postgres.CountRows[T](ctx, querier, r.tableName, r.selectCols, conditions, f)
 		if err != nil {
-			return result, fmt.Errorf("build count: %w", err)
-		}
-		var total int64
-		if err := querier.QueryRow(ctx, countSQL, countArgs...).Scan(&total); err != nil {
-			return result, fmt.Errorf("count: %w", err)
-		}
-		result.TotalCount = &total
-	}
-
-	// Fetch limit+1 rows to detect hasMore
-	q := r.Builder().Select(r.selectCols...).From(r.tableName)
-	for _, cond := range conditions {
-		q = q.Where(cond)
-	}
-	q = q.Column(spec.Field + "::text AS __cursor_sort").OrderBy(spec.OrderByClause()).Limit(uint64(limit + 1))
-
-	sql, args, err := q.ToSql()
-	if err != nil {
-		return result, fmt.Errorf("build query: %w", err)
-	}
-	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
-	if err != nil {
-		return result, fmt.Errorf("list: %w", err)
-	}
-
-	// Trim extra row and set hasMore
-	if len(result.Items) > limit {
-		result.Items = result.Items[:limit]
-		result.HasMore = true
-	}
-	result.HasPrev = false // first page
-
-	// Build cursors
-	if len(result.Items) > 0 {
-		if err := postgres.ApplyPageCursors(&result, pageCursors); err != nil {
 			return result, err
 		}
 	}
-
-	return result, nil
+	rows, err := postgres.SelectPage(ctx, page, r.newFn)
+	rows.TotalCount = result.TotalCount
+	return rows, err
 }
 
-// listForward fetches items after a cursor (scroll down).
-func (r *BaseCatalogRepo[T]) listForward(ctx context.Context, spec keyset.SortSpec, conditions []squirrel.Sqlizer, token string, limit int, setPrev bool) (domain.CursorListResult[T], error) {
-	var result domain.CursorListResult[T]
-
-	values, err := keyset.DecodeCursor(token, spec)
+func (r *BaseCatalogRepo[T]) listPage(ctx context.Context, f domain.ListFilter, conditions []squirrel.Sqlizer) (postgres.ListPage, error) {
+	spec, err := keyset.ParseOrderBy(f.OrderBy, "name", "ASC", r.orderCols)
 	if err != nil {
-		return result, err
+		return postgres.ListPage{}, err
 	}
-
-	q := r.Builder().Select(r.selectCols...).From(r.tableName)
-	for _, cond := range conditions {
-		q = q.Where(cond)
-	}
-	q = q.Where(keyset.TupleCondition(spec, values, true))
-	q = q.Column(spec.Field + "::text AS __cursor_sort").OrderBy(spec.OrderByClause()).Limit(uint64(limit + 1))
-
-	sql, args, err := q.ToSql()
+	manager := r.GetTxManager(ctx)
+	spec, err = manager.ResolveSortSpec(ctx, r.tableName, spec)
 	if err != nil {
-		return result, fmt.Errorf("build forward query: %w", err)
+		return postgres.ListPage{}, err
 	}
-
-	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
-	if err != nil {
-		return result, fmt.Errorf("list forward: %w", err)
-	}
-
-	if len(result.Items) > limit {
-		result.Items = result.Items[:limit]
-		result.HasMore = true
-	}
-	result.HasPrev = setPrev
-
-	if len(result.Items) > 0 {
-		if err := postgres.ApplyPageCursors(&result, pageCursors); err != nil {
-			return result, err
+	cols := r.selectCols
+	if proj, ok := domain.ProjectedList(f); ok {
+		cols, err = postgres.SelectProjectedColumns[T](r.selectCols, proj.BaseColumns, r.rlsDimensions, r.entityName, f.DataScope)
+		if err != nil {
+			return postgres.ListPage{}, err
 		}
 	}
-	return result, nil
+	return postgres.ListPage{Querier: manager.GetQuerier(ctx), Table: r.tableName, Entity: r.entityName, Dimensions: r.rlsDimensions, Columns: cols, Conditions: conditions, Sort: spec, Filter: f, Catalog: true}, nil
 }
 
-// listBackward fetches items before a cursor (scroll up).
-func (r *BaseCatalogRepo[T]) listBackward(ctx context.Context, spec keyset.SortSpec, conditions []squirrel.Sqlizer, token string, limit int) (domain.CursorListResult[T], error) {
-	var result domain.CursorListResult[T]
-
-	values, err := keyset.DecodeCursor(token, spec)
+func (r *BaseCatalogRepo[T]) LookupRows(ctx context.Context, f domain.ListFilter, fields domain.LookupFields, policy []string, project func(T) *domain.LookupRow) (domain.LookupPage, error) {
+	conditions, err := r.buildWhereConditions(ctx, f)
 	if err != nil {
-		return result, err
+		return domain.LookupPage{}, err
 	}
-
-	// Fetch in inverted order, then reverse
-	q := r.Builder().Select(r.selectCols...).From(r.tableName)
-	for _, cond := range conditions {
-		q = q.Where(cond)
-	}
-	q = q.Where(keyset.TupleCondition(spec, values, false))
-	q = q.Column(spec.Field + "::text AS __cursor_sort").OrderBy(spec.InvertedOrderByClause()).Limit(uint64(limit + 1))
-
-	sql, args, err := q.ToSql()
+	page, err := r.listPage(ctx, f, conditions)
 	if err != nil {
-		return result, fmt.Errorf("build backward query: %w", err)
+		return domain.LookupPage{}, err
 	}
-
-	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
-	if err != nil {
-		return result, fmt.Errorf("list backward: %w", err)
-	}
-
-	if len(result.Items) > limit {
-		result.Items = result.Items[:limit]
-		result.HasPrev = true
-	}
-	result.HasMore = true // we came from a cursor, so there are items after
-
-	// Reverse to restore original sort order
-	reverseSlice(result.Items)
-
-	if len(result.Items) > 0 {
-		if err := postgres.ApplyPageCursors(&result, pageCursors); err != nil {
-			return result, err
-		}
-	}
-	return result, nil
+	return postgres.SelectLookup(ctx, page, fields, policy, r.newFn, project)
 }
 
 // listAround fetches items around a target ID (teleportation / "show in list").
-func (r *BaseCatalogRepo[T]) listAround(ctx context.Context, f domain.ListFilter, spec keyset.SortSpec, conditions []squirrel.Sqlizer, limit int) (domain.CursorListResult[T], error) {
+func (r *BaseCatalogRepo[T]) listAround(ctx context.Context, f domain.ListFilter, spec keyset.SortSpec, selectCols []string, conditions []squirrel.Sqlizer, limit int) (domain.CursorListResult[T], error) {
 	var result domain.CursorListResult[T]
 	half := max(limit/2, 1)
 
@@ -632,7 +522,7 @@ func (r *BaseCatalogRepo[T]) listAround(ctx context.Context, f domain.ListFilter
 	targetValues := []any{sortValue, targetID}
 
 	// 2. Fetch rows BEFORE target (including target) — inverted order
-	qBefore := r.Builder().Select(r.selectCols...).From(r.tableName)
+	qBefore := r.Builder().Select(selectCols...).From(r.tableName)
 	for _, cond := range conditions {
 		qBefore = qBefore.Where(cond)
 	}
@@ -661,7 +551,7 @@ func (r *BaseCatalogRepo[T]) listAround(ctx context.Context, f domain.ListFilter
 	reverseSlice(beforeItems)
 
 	// 3. Fetch rows AFTER target (exclusive)
-	qAfter := r.Builder().Select(r.selectCols...).From(r.tableName)
+	qAfter := r.Builder().Select(selectCols...).From(r.tableName)
 	for _, cond := range conditions {
 		qAfter = qAfter.Where(cond)
 	}
@@ -717,7 +607,8 @@ func reverseSlice[T any](s []T) {
 
 // buildAdvancedFilterConditions builds conditions from advanced filters.
 // Delegates to the shared filter.BuildConditions engine and handles nested reference fields.
-func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(filters []filterPkg.Item) ([]squirrel.Sqlizer, error) {
+func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(ctx context.Context, filters []filterPkg.Item) ([]squirrel.Sqlizer, error) {
+	builder := postgres.ListFilterBuilder(ctx)
 	if len(filters) == 0 {
 		return nil, nil
 	}
@@ -734,7 +625,7 @@ func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(filters []filterPkg.I
 			prefix, subfield := parts[0], parts[1]
 
 			if ref, ok := r.referenceFields[prefix]; ok {
-				cond, err := pgfilter.BuildReferenceFieldCondition(item, r.tableName, ref, subfield)
+				cond, err := builder.BuildReferenceFieldCondition(item, r.tableName, ref, subfield)
 				if err != nil {
 					return nil, err
 				}
@@ -743,7 +634,7 @@ func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(filters []filterPkg.I
 				return nil, apperror.NewValidation("invalid related filter field").WithDetail("field", item.Field)
 			}
 		} else if r.extensions.Has(item.Field) {
-			cond, err := r.extensions.FilterCondition(item)
+			cond, err := r.extensions.FilterCondition(builder, item)
 			if err != nil {
 				return nil, err
 			}
@@ -754,7 +645,7 @@ func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(filters []filterPkg.I
 	}
 
 	if len(baseFilters) > 0 {
-		advConditions, err := pgfilter.BuildConditions(baseFilters, r.filterFields, r.tableName)
+		advConditions, err := builder.BuildConditions(baseFilters, r.filterFields, r.tableName)
 		if err != nil {
 			return nil, err
 		}

@@ -15,6 +15,10 @@ type (
 	Engine = core.Engine
 	// Postable is a document the engine posts.
 	Postable = core.Postable
+	// StoredState is the version and posting flag of a locked document.
+	StoredState = core.StoredState
+	// StateReader reads the posting state without loading document parts.
+	StateReader = core.StateReader
 	// MovementSet holds the movements a posting collected; a register keeps
 	// its own under its key (SetMovements, Movements). Registers lists the keys.
 	MovementSet = core.MovementSet

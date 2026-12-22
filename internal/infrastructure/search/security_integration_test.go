@@ -164,6 +164,24 @@ func TestAuthorizedSupplementalReadMatrixAcrossTenants(t *testing.T) {
 			}
 		})
 	}
+	t.Run("custom search presentation and hidden title", func(t *testing.T) {
+		custom := metadata.NewRegistry()
+		customDef := def
+		customDef.SearchColumns = &metadata.SearchColumns{SearchCols: []string{"code"}, TitleCol: "address", SubtitleCol: "name"}
+		custom.Register(customDef)
+		service := search.NewService(custom, postgres.NewAuthorizedReadService(custom, engine), nil)
+		result, err := service.Search(base, "VISIBLE", 5)
+		require.NoError(t, err)
+		require.Len(t, result.Results, 1)
+		require.Equal(t, "secret-address", result.Results[0].Title)
+		require.Equal(t, "Needle allowed", result.Results[0].Subtitle)
+		hidden := security.WithFieldPolicies(base, map[string]*security.FieldPolicy{"wallet:read": {AllowedFields: []string{"*", "-address"}}})
+		result, err = service.Search(hidden, "VISIBLE", 5)
+		require.NoError(t, err)
+		require.Len(t, result.Results, 1)
+		require.Equal(t, "Кошелек", result.Results[0].Title)
+		require.Equal(t, "Needle allowed", result.Results[0].Subtitle)
+	})
 	t.Run("nullable dimensions never bypass RLS", func(t *testing.T) {
 		for _, ids := range [][]string{{}, {orgA.String()}} {
 			ctx := security.WithDataScope(base, &security.DataScope{Dimensions: map[string][]string{"organization": ids}})

@@ -6,33 +6,23 @@ import type { JsonObject } from "@/lib/json-value"
 import { resolveEntityFromEndpoint, withReferenceListParams } from "@/lib/reference-utils"
 import { buildColumnsFromFields, type AutoColumn, type MetadataField } from "@/lib/metadata-columns"
 import { splitQuantityPrefix } from "@/lib/pick-lines"
-import { buildGroupTree, groupPath, visibleGroups, type GroupFolder } from "@/lib/group-tree"
+import { scopeKey } from "@/lib/auth-scope"
+import { useAuthStore } from "@/stores/useAuthStore"
+import { useFieldMetadataRevision } from "@/stores/useOptionsStore"
+import { getCachedMetaEntity, readCachedMetaEntity } from "@/lib/api/meta"
+import { collectPickerFields } from "@/lib/list-projection"
+import { useCatalogGroups } from "./useCatalogGroups"
 import type { AdvancedFilterItem, CursorListResponse } from "@/types/common"
 
 export type PickerItemRow = JsonObject & { id: string }
 
 const PAGE = 50
-const GROUP_PAGE = 500
-const GROUP_PAGES = 4
-const GROUP_KEY = "metapus-pick-group:"
-
-const columnsCache = new Map<string, AutoColumn[]>()
+const EMPTY_FILTER: AdvancedFilterItem[] = []
 const FALLBACK_COLUMNS: AutoColumn[] = [
     { key: "code", label: "Код", type: "string" },
     { key: "name", label: "Наименование", type: "string" },
 ]
 const HIERARCHY_FIELDS = new Set(["parentId", "isFolder"])
-
-function readStored(key: string): string | null {
-    try { return localStorage.getItem(key) } catch { return null }
-}
-
-function writeStored(key: string, value: string | null) {
-    try {
-        if (value) localStorage.setItem(key, value)
-        else localStorage.removeItem(key)
-    } catch { /* per-viewer convenience only */ }
-}
 
 function pickColumns(fields: MetadataField[]): AutoColumn[] {
     const own = fields.filter((field) => !HIERARCHY_FIELDS.has(field.name))
@@ -53,6 +43,8 @@ export interface UseCatalogPickerDataOptions {
     endpoint: string
     integer: boolean
     fallbackTitle?: string
+    /** Owner and other constraints apply equally to folders and items. */
+    filter?: AdvancedFilterItem[]
 }
 
 /**
@@ -60,136 +52,116 @@ export interface UseCatalogPickerDataOptions {
  * Handles metadata columns, hierarchical group tree, debounced search with "3*query" prefix,
  * and cursor pagination.
  */
-export function useCatalogPickerData({ active, endpoint, integer, fallbackTitle }: UseCatalogPickerDataOptions) {
+export function useCatalogPickerData({ active, endpoint, integer, fallbackTitle, filter: conditions = EMPTY_FILTER }: UseCatalogPickerDataOptions) {
     const resolved = useMemo(() => resolveEntityFromEndpoint(endpoint), [endpoint])
     const catalogTitle = resolved?.entity.presentation.plural ?? fallbackTitle ?? "Справочник"
     const entityName = resolved?.entityName ?? ""
     const hasGroups = resolved?.entity.hierarchy?.type === "groups_and_items"
 
-    // ── Columns from metadata (cached per entity) ───────────────────────
-    const [loadedColumns, setLoadedColumns] = useState<Record<string, AutoColumn[]>>({})
-    const columns = columnsCache.get(entityName) ?? loadedColumns[entityName] ?? FALLBACK_COLUMNS
+    const scope = useAuthStore((s) => scopeKey(s.cacheScope))
+    const revision = useFieldMetadataRevision()
+    const columnKey = JSON.stringify([scope, revision, entityName])
+    const cachedMeta = active && entityName ? readCachedMetaEntity(entityName) : undefined
+    const cachedColumns = useMemo(() => {
+        if (!cachedMeta) return null
+        const built = pickColumns(cachedMeta.fields)
+        return built.length ? built : FALLBACK_COLUMNS
+    }, [cachedMeta])
+    const [loaded, setLoaded] = useState<{ key: string; columns: AutoColumn[]; listProjection?: boolean }>()
+    const columns = loaded?.key === columnKey ? loaded.columns : (cachedColumns ?? FALLBACK_COLUMNS)
+    const columnsReady = !active || !entityName || loaded?.key === columnKey || cachedColumns !== null
+    const supportsFieldProjection = Boolean(
+        resolved?.entity.listProjection || (loaded?.key === columnKey ? loaded.listProjection : cachedMeta?.listProjection),
+    )
+    const pickerFields = useMemo(
+        () => (supportsFieldProjection ? collectPickerFields(columns, { isDocument: resolved?.entityType === "document", hasGroups }) : undefined),
+        [supportsFieldProjection, columns, resolved?.entityType, hasGroups],
+    )
+    const fieldsKey = pickerFields ? pickerFields.join(",") : ""
     useEffect(() => {
-        if (!active || !entityName || columnsCache.has(entityName)) return
-        let cancelled = false
-        apiFetch<{ fields: MetadataField[] }>(`/meta/${entityName}`)
+        if (!active || !entityName) return
+        let live = true
+        getCachedMetaEntity(entityName)
             .then((meta) => {
+                if (!live) return
                 const built = pickColumns(meta.fields)
-                const list = built.length ? built : FALLBACK_COLUMNS
-                columnsCache.set(entityName, list)
-                if (!cancelled) setLoadedColumns((previous) => ({ ...previous, [entityName]: list }))
+                setLoaded({ key: columnKey, columns: built.length ? built : FALLBACK_COLUMNS, listProjection: meta.listProjection })
             })
-            .catch(() => {})
-        return () => { cancelled = true }
-    }, [active, entityName])
-
-    // ── Group tree (hierarchical catalogs) ──────────────────────────────
-    const [folders, setFolders] = useState<GroupFolder[] | null>(null)
-    const [group, setGroup] = useState<string | null>(null)
-    const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
-
-    useEffect(() => {
-        if (!active || !hasGroups) return
-        let cancelled = false
-        const filter: AdvancedFilterItem[] = [{ field: "is_folder", operator: "eq", value: true }]
-        const load = async () => {
-            const found: GroupFolder[] = []
-            let after: string | undefined
-            for (let page = 0; page < GROUP_PAGES; page++) {
-                const result = await apiFetch<CursorListResponse<PickerItemRow>>(
-                    withReferenceListParams(endpoint, { limit: GROUP_PAGE, orderBy: "name", filter, after }),
-                )
-                for (const item of result.items ?? []) {
-                    if (item.isFolder !== true) continue
-                    found.push({
-                        id: item.id,
-                        name: pickerItemName(item),
-                        parentId: typeof item.parentId === "string" && item.parentId ? item.parentId : null,
-                    })
-                }
-                if (!result.hasMore || !result.nextCursor) break
-                after = result.nextCursor
-            }
-            return found
-        }
-        load()
-            .then((found) => {
-                if (cancelled) return
-                setFolders(found)
-                const last = readStored(GROUP_KEY + endpoint)
-                if (last && found.some((folder) => folder.id === last)) {
-                    setGroup(last)
-                    setExpanded(new Set(groupPath(found, last).slice(0, -1)))
-                }
+            .catch(() => {
+                if (!live) return
+                setLoaded({ key: columnKey, columns: FALLBACK_COLUMNS })
             })
-            .catch(() => { if (!cancelled) setFolders([]) })
-        return () => { cancelled = true }
-    }, [active, endpoint, hasGroups])
+        return () => { live = false }
+    }, [active, entityName, columnKey])
 
-    const hasTree = hasGroups && !!folders && folders.length > 0
-    const tree = useMemo(() => buildGroupTree(folders ?? []), [folders])
-    const treeRows = useMemo(() => visibleGroups(tree, expanded), [tree, expanded])
-    const groupName = group ? folders?.find((folder) => folder.id === group)?.name : undefined
-
-    const chooseGroup = useCallback((id: string | null) => {
-        setGroup(id)
-        writeStored(GROUP_KEY + endpoint, id)
-    }, [endpoint])
-
-    const toggleGroup = useCallback((id: string, open?: boolean) => {
-        setExpanded((previous) => {
-            const next = new Set(previous)
-            if (open ?? !next.has(id)) next.add(id)
-            else next.delete(id)
-            return next
-        })
-    }, [])
-
-    const listFilter = useMemo<AdvancedFilterItem[] | undefined>(() => {
-        if (!hasTree) return undefined
-        const items: AdvancedFilterItem[] = [{ field: "is_folder", operator: "eq", value: false }]
+    // Equivalent inline filters must not restart pending reads on every render.
+    const filterKey = JSON.stringify(conditions)
+    const filter = useMemo(() => JSON.parse(filterKey) as AdvancedFilterItem[], [filterKey])
+    const { resetGroups, ...groups } = useCatalogGroups(active && hasGroups, scope, revision, endpoint, filter)
+    const { group } = groups
+    const listFilter = useMemo<AdvancedFilterItem[]>(() => {
+        if (!hasGroups) return filter
+        const items: AdvancedFilterItem[] = [...filter, { field: "is_folder", operator: "eq", value: false }]
         if (group) items.push({ field: "parent_id", operator: "in_hierarchy", value: group })
         return items
-    }, [hasTree, group])
+    }, [hasGroups, group, filter])
 
     // ── Search & pagination ─────────────────────────────────────────────
     const [search, setSearch] = useState("")
     const { quantity: prefixQuantity, text: query } = splitQuantityPrefix(search, integer)
-    const [items, setItems] = useState<PickerItemRow[]>([])
+    const pageKey = JSON.stringify([scope, revision, endpoint, listFilter, query, fieldsKey])
+    const [page, setPage] = useState<{ key: string; items: PickerItemRow[]; after?: string }>()
+    const items = page?.key === pageKey ? page.items : []
+    const nextCursor = page?.key === pageKey ? page.after ?? null : null
     const [loading, setLoading] = useState(false)
     const [loadingMore, setLoadingMore] = useState(false)
-    const [nextCursor, setNextCursor] = useState<string | null>(null)
     const [highlight, setHighlight] = useState(0)
-    const requestSeq = useRef(0)
+    const pageSignal = useRef<AbortSignal | null>(null)
+
+    const waitForColumns = supportsFieldProjection && !columnsReady
 
     useEffect(() => {
-        if (!active) return
-        const seq = ++requestSeq.current
+        if (!active || waitForColumns) return
+        const controller = new AbortController()
+        const { signal } = controller
+        pageSignal.current = null
+        const requestFields = fieldsKey ? fieldsKey.split(",") : undefined
         const timer = setTimeout(() => {
             setLoading(true)
+            setLoadingMore(false)
             apiFetch<CursorListResponse<PickerItemRow>>(
                 withReferenceListParams(endpoint, {
                     limit: PAGE,
                     search: query.trim() || undefined,
                     orderBy: "name",
                     filter: listFilter,
+                    skipCount: true,
+                    fields: requestFields,
                 }),
+                { signal },
             )
                 .then((result) => {
-                    if (seq !== requestSeq.current) return
-                    setItems((result.items ?? []).filter((item) => item.isFolder !== true))
-                    setNextCursor(result.hasMore ? result.nextCursor ?? null : null)
+                    if (signal.aborted) return
+                    pageSignal.current = signal
+                    setPage({
+                        key: pageKey,
+                        items: (result.items ?? []).filter((item) => item.isFolder !== true),
+                        after: result.hasMore ? result.nextCursor : undefined,
+                    })
                     setHighlight(0)
                 })
-                .catch(() => { if (seq === requestSeq.current) setItems([]) })
-                .finally(() => { if (seq === requestSeq.current) setLoading(false) })
+                .catch(() => { if (!signal.aborted) setPage(undefined) })
+                .finally(() => { if (!signal.aborted) setLoading(false) })
         }, query ? 180 : 0)
-        return () => clearTimeout(timer)
-    }, [active, endpoint, query, listFilter])
+        return () => {
+            clearTimeout(timer)
+            controller.abort()
+        }
+    }, [active, endpoint, query, listFilter, pageKey, waitForColumns, fieldsKey])
 
     const loadMore = useCallback(() => {
-        if (!nextCursor || loadingMore) return
-        const seq = requestSeq.current
+        const signal = pageSignal.current
+        if (!signal || signal.aborted || !nextCursor || loadingMore) return
         setLoadingMore(true)
         apiFetch<CursorListResponse<PickerItemRow>>(
             withReferenceListParams(endpoint, {
@@ -198,33 +170,32 @@ export function useCatalogPickerData({ active, endpoint, integer, fallbackTitle 
                 orderBy: "name",
                 after: nextCursor,
                 filter: listFilter,
+                skipCount: true,
+                fields: pickerFields,
             }),
+            { signal },
         )
             .then((result) => {
-                if (seq !== requestSeq.current) return
-                setItems((previous) => [...previous, ...(result.items ?? []).filter((item) => item.isFolder !== true)])
-                setNextCursor(result.hasMore ? result.nextCursor ?? null : null)
+                if (signal.aborted) return
+                setPage((previous) => previous?.key === pageKey ? {
+                    key: pageKey,
+                    items: [...previous.items, ...(result.items ?? []).filter((item) => item.isFolder !== true)],
+                    after: result.hasMore ? result.nextCursor : undefined,
+                } : previous)
             })
             .catch(() => {})
-            .finally(() => setLoadingMore(false))
-    }, [endpoint, query, nextCursor, loadingMore, listFilter])
+            .finally(() => { if (!signal.aborted) setLoadingMore(false) })
+    }, [endpoint, query, nextCursor, loadingMore, listFilter, pageKey, pickerFields])
 
     const resetData = useCallback(() => {
         setSearch("")
-        setFolders(null)
-    }, [])
+        resetGroups()
+    }, [resetGroups, setSearch])
 
     return {
         catalogTitle,
         columns,
-        folders,
-        hasTree,
-        treeRows,
-        group,
-        groupName,
-        expanded,
-        chooseGroup,
-        toggleGroup,
+        ...groups,
         search,
         setSearch,
         prefixQuantity,

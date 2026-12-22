@@ -420,12 +420,17 @@ func (s *CatalogService[T]) completeMutation(ctx context.Context, ent T, phase, 
 // fall back to context — ensures RLS is enforced even for direct service calls.
 // After RLS filtering at DB level, applies CEL read rules to remove denied items.
 //
-// NOTE: When CEL read rules are active, TotalCount is approximate — it reflects
-// the DB count minus items removed on THIS page only. Returned Items may be fewer
-// than the requested limit. Clients should rely on HasMore/HasPrev for navigation.
+// With read rules, only an explicit count can return an exact total.
 func (s *CatalogService[T]) List(ctx context.Context, filter ListFilter) (CursorListResult[T], error) {
+	if err := s.prepareList(ctx, &filter); err != nil {
+		return CursorListResult[T]{}, err
+	}
+	return readList(ctx, filter, s.entityName, s.policyEngine, s.repo.List)
+}
+
+func (s *CatalogService[T]) prepareList(ctx context.Context, filter *ListFilter) error {
 	if readPolicy := security.GetFieldPolicy(ctx, s.entityName, "read"); readPolicy != nil {
-		fields := filterFieldNames[T](filter)
+		fields := filterFieldNames[T](*filter)
 		if s.ownerKey != "" {
 			for i, name := range fields {
 				if name == "ownerId" {
@@ -441,26 +446,13 @@ func (s *CatalogService[T]) List(ctx context.Context, filter ListFilter) (Cursor
 			fields = append(fields, "is_folder")
 		}
 		if err := security.ValidateListQueryReadPolicy[T](readPolicy, filter.OrderBy, "name", filter.Search, []string{"name", "code"}, fields); err != nil {
-			return CursorListResult[T]{}, err
+			return err
 		}
 	}
 	if filter.DataScope == nil {
 		filter.DataScope = security.GetDataScope(ctx)
 	}
-	result, err := s.repo.List(ctx, filter)
-	if err != nil {
-		return result, err
-	}
-
-	// Apply CEL read rules to filter out denied entities
-	filtered, removed := security.FilterByReadPolicy(ctx, s.policyEngine, s.entityName, result.Items)
-	result.Items = filtered
-	if result.TotalCount != nil && removed > 0 {
-		adjusted := *result.TotalCount - int64(removed)
-		result.TotalCount = &adjusted
-	}
-
-	return result, nil
+	return nil
 }
 
 // Exists checks if entity exists.

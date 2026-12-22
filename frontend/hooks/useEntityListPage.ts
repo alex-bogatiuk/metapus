@@ -4,31 +4,46 @@ import type { FilterFieldMeta } from "@/components/shared/filter-config-dialog"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
 import { useEntityFiltersMeta } from "@/hooks/useEntityFiltersMeta"
 import { useLatestRequest } from "@/hooks/useLatestRequest"
-import { useListSelection } from "@/hooks/useListSelection"
+import { useListSelection, type ListSelectionState } from "@/hooks/useListSelection"
 import { useHasTabCache, useTabState } from "@/hooks/useTabState"
 import { useUrlSort } from "@/hooks/useUrlSort"
-import { buildFilterItems, type FilterValues } from "@/lib/filter-utils"
+import { buildFilterItems, indexFilterFields, restoreTypedFilters, PERIOD_FILTER_KEY, isNullaryOperator, type FilterValues } from "@/lib/filter-utils"
+import { loadedListQuery } from "@/lib/entity-list-cache"
+import { normalizeListFields } from "@/lib/list-projection"
+import { scopeKey } from "@/lib/auth-scope"
+import { useAuthStore } from "@/stores/useAuthStore"
+import {
+  appendWindowPage,
+  createEmptyWindow,
+  createWindowFromPage,
+  prependWindowPage,
+  replaceWindowItems,
+  type ListPageWindow,
+} from "@/lib/list-window"
 import { ApiError } from "@/lib/api"
 import { createTabStateKey, useTabStateStore, type TabStateKey } from "@/stores/useTabStateStore"
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
 import type { AdvancedFilterItem } from "@/types/common"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useFieldMetadataRevision } from "@/stores/useOptionsStore"
 import { toast } from "sonner"
 
 const tabStateKeys = {
-  hasMore: createTabStateKey<boolean>("entityList.hasMore"),
-  hasPrev: createTabStateKey<boolean>("entityList.hasPrev"),
-  totalCount: createTabStateKey<number>("entityList.totalCount"),
   focusedId: createTabStateKey<string | null>("entityList.focusedId"),
   focusedColumnKey: createTabStateKey<string | null>("entityList.focusedColumnKey"),
   searchQuery: createTabStateKey<string>("entityList.searchQuery"),
+  filterValues: createTabStateKey<FilterValues | undefined>("entityList.filterValues"),
+  selection: createTabStateKey<ListSelectionState>("entityList.selection"),
+  windowSource: createTabStateKey<WindowSource | null>("entityList.windowSource"),
 }
-interface ListCacheFields { nextCursor: string | undefined; prevCursor: string | undefined; filterValues: FilterValues }
-const cacheKeys: { [K in keyof ListCacheFields]: TabStateKey<ListCacheFields[K]> } = {
-  nextCursor: createTabStateKey("entityList.nextCursor"),
-  prevCursor: createTabStateKey("entityList.prevCursor"),
-  filterValues: createTabStateKey("entityList.filterValues"),
+
+/** The request the window's rows answer. They stay on screen while the next one runs. */
+interface WindowSource {
+  /** Session and roles the rows were read with: rows never outlive them. */
+  access: string
+  query: string
+  fields?: readonly string[]
 }
 
 // ── Types ───────────────────────────────────────────────────────────────
@@ -54,11 +69,17 @@ interface EntityListApi<T> {
     before?: string
     around?: string
     skipCount?: boolean
+    fields?: readonly string[]
   }) => Promise<ListResponse<T>>
 }
 
 interface UseEntityListPageOptions<T extends { id: string }> {
-  rowsState: TabStateKey<T[]>
+  tableActive: boolean
+  /** Current view mode included in cache identity (table/kanban/calendar). */
+  viewMode?: string
+  /** Public list-row keys requested from the server; normalized deterministically. */
+  fields?: readonly string[]
+  windowState: TabStateKey<ListPageWindow<T>>
   /** Entity key for metadata & prefs (e.g. "GoodsReceipt", "currency"). */
   entityKey: string
   /** API object with `list` method. */
@@ -85,22 +106,32 @@ export interface AppliedListQuery {
 
 interface UseEntityListPageReturn<T extends { id: string }> {
   items: T[]
+  /** IDs currently present in the active loaded window. */
+  windowIdSet: ReadonlySet<string>
+  /** Increments on every primary fetch (not incremental pagination) for scroll reset tracking. */
+  windowRevision: number
+  /** Query the shown rows answer; the applied one may still be loading. */
+  windowQuery: string | null
+  /** Fields the shown rows were read with, while they differ from the requested ones. */
+  heldFields: readonly string[] | undefined
   /** What the list was last loaded with; a new object on every reload. */
   appliedQuery: AppliedListQuery | null
   loading: boolean
   hasCachedItems: boolean
   refreshing: boolean
   loadingMore: boolean
+  loadingPrev: boolean
   error: string | null
   refresh: () => void
   // Cursor pagination
   hasMore: boolean
   hasPrev: boolean
-  totalCount: number
+  revision: number
   loadMore: () => void
   loadPrev: () => void
   // Selection
   selectedIds: string[]
+  selectedRecords: ReadonlyMap<string, T>
   isAllSelected: boolean
   isIndeterminate: boolean
   toggleItem: (id: string, shiftKey: boolean) => void
@@ -140,7 +171,7 @@ interface UseEntityListPageReturn<T extends { id: string }> {
   /** One-shot request to scroll to and focus a freshly loaded target row. */
   revealTarget: { id: string } | null
   // In-place updates (avoids full list refresh)
-  /** Replace matching items by ID in the current list (preserves scroll & focus). */
+  /** Replace matching items by ID in the current window & selection snapshot. */
   replaceItems: (updated: T[]) => void
   // Search
   /** Current search text (instant, not debounced). */
@@ -149,33 +180,39 @@ interface UseEntityListPageReturn<T extends { id: string }> {
   setSearchQuery: (q: string) => void
 }
 
+// A saved condition with an unknown field must never become an unfiltered request.
+export function buildListQuery(values: FilterValues, fields: FilterFieldMeta[], periodField: string | undefined,
+  orderBy: string | undefined, search: string, showDeleted: boolean): AppliedListQuery | null {
+  const indexed = indexFilterFields(fields)
+  const restored = restoreTypedFilters(values, fields)
+  for (const [key, entry] of Object.entries(restored)) {
+    if (!entry || (!isNullaryOperator(entry.operator) && (entry.value == null || entry.value === ""))) continue
+    if (key !== PERIOD_FILTER_KEY && !indexed.has(key)) return null
+  }
+  const filter = buildFilterItems(restored, fields, periodField)
+  return { orderBy, search: search || undefined, includeDeleted: showDeleted || undefined, filter: filter.length ? filter : undefined }
+}
+
 // ── Hook ────────────────────────────────────────────────────────────────
 
-/**
- * Universal hook for entity list pages (catalogs AND documents).
- *
- * Encapsulates:
- *  - Data fetching with metadata-driven advanced filters
- *  - User prefs persistence (filter values, show deleted)
- *  - Cursor-based pagination (infinite scroll)
- *  - Selection, sorting, current-row/column focus (click → focusedId + focusedColumnKey)
- *  - Filter metadata from backend
- *
- * Usage:
- * ```tsx
- * // Documents
- * const list = useEntityListPage({ entityKey: "GoodsReceipt", api: api.goodsReceipts, periodField: "date" })
- *
- * // Catalogs (no period field)
- * const list = useEntityListPage({ entityKey: "counterparty", api: api.counterparties })
- * ```
- */
 export function useEntityListPage<T extends { id: string }>(
   options: UseEntityListPageOptions<T>,
 ): UseEntityListPageReturn<T> {
-  const { entityKey, api: entityApi, periodField, limit = 100 } = options
+  const { entityKey, api: entityApi, periodField, tableActive, viewMode = "table", limit = 100 } = options
   const listEntities = entityApi.list
   const requests = useLatestRequest()
+  const authScope = useAuthStore((s) => `${s.generation}|${scopeKey(s.cacheScope)}`)
+  const authRoles = useAuthStore((s) => {
+    if (!s.user) return ""
+    const roles = (s.user.roles ?? []).map((r) => r.code).sort().join(",")
+    return `${s.user.isAdmin ? "1" : "0"}:${roles}`
+  })
+  const normalizedFields = useMemo(() => normalizeListFields(options.fields), [options.fields])
+  const fieldsKey = useMemo(() => (normalizedFields ? normalizedFields.join(",") : ""), [normalizedFields])
+  const stableFields = useMemo<readonly string[] | undefined>(
+    () => (fieldsKey ? fieldsKey.split(",") : undefined),
+    [fieldsKey],
+  )
 
   // ── URL search params (for ?around= teleportation) ─────────────────
   const pathname = usePathname()
@@ -187,17 +224,20 @@ export function useEntityListPage<T extends { id: string }>(
   const { sortColumn, sortDirection, handleSort, orderBy } = useUrlSort()
 
   // ── Filter metadata from backend ─────────────────────────────────────
-  const { fieldsMeta: storedFieldsMeta, loading: fieldsMetaLoading } = useEntityFiltersMeta(entityKey)
+  const [metadataRetry, setMetadataRetry] = useState(0)
+  const { fieldsMeta: storedFieldsMeta, loading: fieldsMetaLoading, error: metadataError } = useEntityFiltersMeta(entityKey, metadataRetry)
   const fieldsMeta = useMemo(() => options.additionalFilterFields?.length
     ? [...storedFieldsMeta, ...options.additionalFilterFields]
     : storedFieldsMeta, [storedFieldsMeta, options.additionalFilterFields])
 
-  // ── Tab-cached state (persists across tab switches) ────────────────
-  const [items, setItems] = useTabState(options.rowsState, [])
-  const [appliedQuery, setAppliedQuery] = useState<AppliedListQuery | null>(null)
-  const [hasMore, setHasMore] = useTabState(tabStateKeys.hasMore, false)
-  const [hasPrev, setHasPrev] = useTabState(tabStateKeys.hasPrev, false)
-  const [totalCount, setTotalCount] = useTabState(tabStateKeys.totalCount, 0)
+  // ── Tab-cached bounded page window (persists across tab switches) ────
+  const emptyWindow = useMemo(() => createEmptyWindow<T>(), [])
+  const [pageWindow, setPageWindow] = useTabState(options.windowState, emptyWindow)
+  const revision = useFieldMetadataRevision()
+  const [reload, setReload] = useState(0)
+  const [windowRevision, setWindowRevision] = useState(0)
+  const [loadedQuery, setLoadedQuery] = useTabState(loadedListQuery, null)
+  const [windowSource, setWindowSource] = useTabState(tabStateKeys.windowSource, null)
   const [focusedId, setFocusedId] = useTabState(tabStateKeys.focusedId, null)
   const [focusedColumnKey, setFocusedColumnKey] = useTabState(tabStateKeys.focusedColumnKey, null)
 
@@ -211,14 +251,16 @@ export function useEntityListPage<T extends { id: string }>(
   }, [setFocusedId, setFocusedColumnKey])
 
   // Check if we have cached data (for skipping initial fetch)
-  const hasCachedItems = useHasTabCache(options.rowsState)
+  const hasCachedItems = useHasTabCache(options.windowState)
 
   // ── Transient state (not cached — derived from cache hit) ──────────
   const [loading, setLoading] = useState(!hasCachedItems)
   const [refreshing, setRefreshing] = useState(false)
   const [hasLoadedItems, setHasLoadedItems] = useState(hasCachedItems)
   const [loadingMore, setLoadingMore] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [loadingPrev, setLoadingPrev] = useState(false)
+  // A failure belongs to its query: another one starts without it.
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null)
   const [targetIndex, setTargetIndex] = useState<number | null>(null)
   const [revealTarget, setRevealTarget] = useState<{ id: string } | null>(null)
   const hasListContentRef = useRef(hasCachedItems)
@@ -226,48 +268,58 @@ export function useEntityListPage<T extends { id: string }>(
   // ── Search (M5) ─────────────────────────────────────────────────────
   const [searchQuery, setSearchQuery] = useTabState(tabStateKeys.searchQuery, "")
   const debouncedSearch = useDebouncedValue(searchQuery, 300)
-  const searchRef = useRef(debouncedSearch)
-  searchRef.current = debouncedSearch
 
-  // ── Refs — initialize from tab cache if available ──────────────────
-  const getTabCache = <K extends keyof ListCacheFields>(key: K) => useTabStateStore.getState().get(pathname, cacheKeys[key])
-  const setTabCache = useCallback(<K extends keyof ListCacheFields>(key: K, value: ListCacheFields[K]) => {
-    useTabStateStore.getState().set(pathname, cacheKeys[key], value)
-  }, [pathname])
-
-  const nextCursorRef = useRef(getTabCache("nextCursor"))
-  const prevCursorRef = useRef(getTabCache("prevCursor"))
   const busyRef = useRef(false)
-  const orderByRef = useRef<string | undefined>(orderBy)
-  const [filterValues, setFilterValues] = useTabState(cacheKeys.filterValues, {})
-  const filterValuesRef = useRef<FilterValues>(filterValues)
+  const [savedFilters, setFilterValues] = useTabState(tabStateKeys.filterValues, undefined)
 
   // ── User prefs ───────────────────────────────────────────────────────
   const isPrefsLoaded = useUserPrefsStore((s) => s.isLoaded)
+  const prefsFailed = useUserPrefsStore((s) => s.loadFailed)
   const initialListFilters = useUserPrefsStore((s) => s.listFilters[entityKey])
   const setListFilters = useUserPrefsStore((s) => s.setListFilters)
   const showDeleted = useUserPrefsStore(
     (s) => s.interface.showDeletedEntities?.[entityKey] ?? false,
   )
   const updateInterface = useUserPrefsStore((s) => s.updateInterface)
-  const showDeletedRef = useRef(showDeleted)
-  showDeletedRef.current = showDeleted
+  const values = savedFilters ?? initialListFilters ?? {}
+  const needsMeta = Object.keys(values).some((key) => key !== PERIOD_FILTER_KEY && values[key] != null)
+  const ready = isPrefsLoaded && (!needsMeta || !fieldsMetaLoading)
+  const query = ready && !prefsFailed && !(needsMeta && metadataError)
+    ? buildListQuery(values, fieldsMeta, periodField, orderBy, debouncedSearch, showDeleted) : null
+  const filterError = prefsFailed ? "Не удалось загрузить настройки списка. Повторите запрос."
+    : ready && !query ? "Не удалось восстановить отбор. Проверьте сохранённые фильтры или сбросьте их." : null
+  const accessKey = `${authScope}|${authRoles}`
+  const baseQueryKey = JSON.stringify([accessKey, entityKey, viewMode, query, revision])
+  const queryKey = JSON.stringify([accessKey, entityKey, viewMode, query, revision, fieldsKey])
+  const requestKey = JSON.stringify([query, revision, reload])
+  const contentKey = JSON.stringify(query)
+  const error = failure?.key === queryKey ? failure.message : null
+  const setError = useCallback((message: string | null) => {
+    setFailure(message === null ? null : { key: queryKey, message })
+  }, [queryKey])
+  // A metadata response that does not change the query must not restart any view.
+  const appliedQuery = useMemo<AppliedListQuery | null>(() => {
+    const [request] = JSON.parse(requestKey) as [AppliedListQuery | null, number, number]
+    return request
+  }, [requestKey])
+  const currentFilters = useMemo(() => appliedQuery?.filter ?? [], [appliedQuery])
 
-  // ── Filter fingerprint (for skipCount optimization) ──────────────────
-  // Tracks a deterministic hash of {filterValues, showDeleted}.
-  // When only sort changes, fingerprint stays the same → skipCount=true.
-  const filterFingerprintRef = useRef<string>("")
-
-  const computeFingerprint = useCallback((filterValues: FilterValues, deleted: boolean): string => {
-    const entries = Object.entries(filterValues)
-      .filter(([, v]) => v !== undefined && v !== null)
-      .sort(([a], [b]) => a.localeCompare(b))
-    return JSON.stringify([entries, deleted])
-  }, [])
+  // Clear held rows immediately whenever session, tenant or permissions change.
+  const lastAccessKeyRef = useRef(accessKey)
+  useEffect(() => {
+    if (lastAccessKeyRef.current !== accessKey) {
+      lastAccessKeyRef.current = accessKey
+      requests.invalidate()
+      setPageWindow(emptyWindow)
+      setLoadedQuery(null)
+    }
+  }, [accessKey, requests, setPageWindow, emptyWindow, setLoadedQuery])
 
   // ── Fetch ────────────────────────────────────────────────────────────
   const beginPrimaryLoad = useCallback(() => {
     setLoadingMore(false)
+    setLoadingPrev(false)
+    busyRef.current = false
     setError(null)
     if (hasListContentRef.current) {
       setLoading(false)
@@ -276,7 +328,7 @@ export function useEntityListPage<T extends { id: string }>(
       setRefreshing(false)
       setLoading(true)
     }
-  }, [])
+  }, [setError])
 
   const finishPrimaryLoad = useCallback(() => {
     setLoading(false)
@@ -288,269 +340,266 @@ export function useEntityListPage<T extends { id: string }>(
     setHasLoadedItems(true)
   }, [])
 
+  const handledAround = useRef<string | null>(null)
+  const prevBaseQueryKeyRef = useRef<string | null>(null)
   const fetchData = useCallback(
-    async (filterValues?: FilterValues, opts?: { skipCount?: boolean; around?: string }) => {
+    async (query: AppliedListQuery, around?: string, silentAround = false) => {
       const isCurrent = requests.begin()
       beginPrimaryLoad()
-      // Pagination must not reuse the previous window while a new query is loading.
-      nextCursorRef.current = undefined
-      prevCursorRef.current = undefined
-      setTabCache("nextCursor", undefined)
-      setTabCache("prevCursor", undefined)
-
-      // Compute fingerprint and decide whether to skip COUNT
-      const currentFP = computeFingerprint(filterValues ?? {}, showDeletedRef.current)
-      const shouldSkipCount = opts?.skipCount ?? false
-      // If fingerprint changed → must recount. Otherwise respect caller's hint.
-      const fpChanged = currentFP !== filterFingerprintRef.current
-      filterFingerprintRef.current = currentFP
-      const skipCount = fpChanged ? false : shouldSkipCount
 
       try {
-        const advancedFilters = filterValues
-          ? buildFilterItems(filterValues, fieldsMeta, periodField)
-          : []
-        const params = {
-          limit,
-          orderBy: orderByRef.current,
-          filter: advancedFilters.length > 0 ? advancedFilters : undefined,
-          includeDeleted: showDeletedRef.current || undefined,
-          skipCount: skipCount || undefined,
-          search: searchRef.current || undefined,
-        }
-        setAppliedQuery({ orderBy: params.orderBy, filter: params.filter, includeDeleted: params.includeDeleted, search: params.search })
+        const params = { ...query, limit, skipCount: true, fields: stableFields }
         let res: ListResponse<T>
         let targetFound = false
         try {
-          res = await listEntities({ ...params, around: opts?.around })
-          targetFound = !!opts?.around && res.items.some((item) => item.id === opts.around)
+          res = await listEntities({ ...params, around })
+          targetFound = !!around && res.items.some((item) => item.id === around)
         } catch (err) {
           if (!isCurrent()) return
-          if (!opts?.around || !(err instanceof ApiError) || err.status !== 404) throw err
+          if (!around || !(err instanceof ApiError) || err.status !== 404) throw err
           res = await listEntities(params)
         }
         if (!isCurrent()) return
-        if (opts?.around && !targetFound) {
+        if (around && !targetFound && !silentAround) {
           toast.info("Не удалось показать запись в текущем списке. Возможно, она скрыта фильтрами или недоступна.")
         }
-        setItems(res.items ?? [])
-        setHasMore(res.hasMore ?? false)
-        setHasPrev(res.hasPrev ?? false)
-        // Only update totalCount when backend actually returned it
-        if (res.totalCount != null) {
-          setTotalCount(res.totalCount)
-        }
+        if (res.hasMore && !res.nextCursor) throw new Error("Не удалось продолжить загрузку списка")
+        setPageWindow(
+          createWindowFromPage({
+            items: res.items ?? [],
+            prevCursor: res.prevCursor,
+            nextCursor: res.nextCursor,
+            hasPrev: res.hasPrev,
+            hasMore: res.hasMore,
+          }),
+        )
+        // A silent reload keeps the rows under the reader's eyes in place.
+        if (!silentAround) setWindowRevision((v) => v + 1)
+        setWindowSource({ access: accessKey, query: contentKey, fields: stableFields })
+        setLoadedQuery(queryKey)
         setTargetIndex(targetFound ? res.targetIndex ?? null : null)
-        setRevealTarget(targetFound && opts?.around ? { id: opts.around } : null)
-        if (opts?.around) setFocusedId(targetFound ? opts.around : null)
-        nextCursorRef.current = res.nextCursor
-        prevCursorRef.current = res.prevCursor
-        setTabCache("nextCursor", res.nextCursor)
-        setTabCache("prevCursor", res.prevCursor)
+        setRevealTarget(targetFound && around && !silentAround ? { id: around } : null)
+        if (around && !silentAround) setFocusedId(targetFound ? around : null)
         markItemsLoaded()
-        if (opts?.around) {
+        if (around && !silentAround) {
+          handledAround.current = around
           // Consume only this command; preserve sort, other params and any newer navigation.
           const url = new URL(window.location.href)
-          if (url.pathname === pathname && url.searchParams.get("around") === opts.around) {
+          if (url.pathname === pathname && url.searchParams.get("around") === around) {
             url.searchParams.delete("around")
+            url.searchParams.delete("view")
             router.replace(`${url.pathname}${url.search}${url.hash}`, { scroll: false })
-          }
-          // Around windows may omit the count. Refresh it without delaying row reveal.
-          if (targetFound && res.totalCount == null) {
-            void listEntities({ ...params, limit: 1, skipCount: undefined }).then((count) => {
-              if (isCurrent() && count.totalCount != null) setTotalCount(count.totalCount)
-            }).catch(() => { /* A count failure must not hide successfully loaded rows. */ })
           }
         }
       } catch (err) {
         if (isCurrent()) {
+          const denied = err instanceof ApiError && (err.status === 401 || err.status === 403)
+          if (denied) {
+            setPageWindow(emptyWindow)
+            setLoadedQuery(null)
+            hasListContentRef.current = false
+            setHasLoadedItems(false)
+          }
+          const tab = useTabStateStore.getState()
+          const kept = !denied && tab.get(pathname, tabStateKeys.windowSource)?.query === contentKey
+            && !!tab.get(pathname, options.windowState)?.items.length
           setError(err instanceof Error ? err.message : "Не удалось загрузить список. Проверьте соединение или обновите страницу.")
-          if (opts?.around && hasListContentRef.current) toast.error("Не удалось показать запись. Обновите список.")
+          if (around && !silentAround && hasListContentRef.current) toast.error("Не удалось показать запись. Обновите список.")
+          else if (kept) toast.error("Не удалось обновить список. Показаны прежние строки.")
         }
       } finally {
         if (isCurrent()) finishPrimaryLoad()
       }
     },
-
-    [listEntities, fieldsMeta, periodField, limit, computeFingerprint, setItems, setHasMore, setHasPrev, setTotalCount, setFocusedId, beginPrimaryLoad, finishPrimaryLoad, markItemsLoaded, setTabCache, requests, pathname, router],
+    [listEntities, limit, stableFields, setPageWindow, emptyWindow, setLoadedQuery, setWindowSource, setError, queryKey, accessKey, contentKey, options.windowState, setFocusedId, beginPrimaryLoad, finishPrimaryLoad, markItemsLoaded, requests, pathname, router],
   )
-
-  // One loader handles initial, around, search and sort requests, including cached tabs.
-  const initialized = useRef(hasCachedItems)
-  const handledAround = useRef<string | null>(null)
-  const previousQuery = useRef({ orderBy, search: debouncedSearch })
 
   useEffect(() => {
-    if (!isPrefsLoaded || fieldsMetaLoading) return
-    const previous = previousQuery.current
-    const queryChanged = previous.orderBy !== orderBy || previous.search !== debouncedSearch
-    previousQuery.current = { orderBy, search: debouncedSearch }
-    orderByRef.current = orderBy
-    const target = aroundId && handledAround.current !== aroundId ? aroundId : undefined
+    if (!tableActive || !appliedQuery) {
+      requests.invalidate()
+      if (!tableActive && loadedQuery !== null) setLoadedQuery(null)
+      return
+    }
     if (!aroundId) handledAround.current = null
-    if (initialized.current && !queryChanged && !target) return
-
-    const values = initialized.current ? filterValuesRef.current : initialListFilters ?? {}
-    if (!initialized.current) {
-      filterValuesRef.current = values
-      setFilterValues(values)
+    if (loadedQuery === queryKey && (!aroundId || aroundId === handledAround.current)) {
+      prevBaseQueryKeyRef.current = baseQueryKey
+      return
     }
-    initialized.current = true
-    if (target) handledAround.current = target
-    requests.invalidate()
+    const projectionOnlyChange = !aroundId && loadedQuery !== null && prevBaseQueryKeyRef.current === baseQueryKey
+    prevBaseQueryKeyRef.current = baseQueryKey
+    let targetAround: string | undefined = aroundId ?? undefined
+    let silentAround = false
+    if (projectionOnlyChange) {
+      const currentWin = useTabStateStore.getState().get(pathname, options.windowState)
+      if (focusedId && currentWin?.idSet.has(focusedId)) {
+        targetAround = focusedId
+        silentAround = true
+      } else if (currentWin?.hasPrev && currentWin.items.length > 0) {
+        targetAround = currentWin.items[0].id
+        silentAround = true
+      }
+    }
     let cancelled = false
-    // Let effect cleanup cancel a StrictMode replay before sending its request.
     queueMicrotask(() => {
-      if (!cancelled) void fetchData(values, {
-        around: target,
-        skipCount: !target && queryChanged && previous.search === debouncedSearch,
-      })
+      if (!cancelled) void fetchData(appliedQuery, targetAround, silentAround)
     })
-    return () => {
-      cancelled = true
-      // A StrictMode replay must restart an invalidated request, even with cached rows.
-      if (target) handledAround.current = null
-      if (!hasListContentRef.current) initialized.current = false
-    }
-  }, [isPrefsLoaded, fieldsMetaLoading, aroundId, orderBy, debouncedSearch, initialListFilters, fetchData, setFilterValues, requests])
+    return () => { cancelled = true; requests.invalidate() }
+  }, [tableActive, appliedQuery, aroundId, queryKey, baseQueryKey, loadedQuery, focusedId, pathname, options.windowState, fetchData, requests, setLoadedQuery])
 
-  // ── Filter change handler ────────────────────────────────────────────
-  const handleFilterValuesChange = useCallback(
-    (values: FilterValues) => {
-      filterValuesRef.current = values
-      setFilterValues(values)
-      setListFilters(entityKey, values)
-      fetchData(values)
-    },
+  const handleFilterValuesChange = useCallback((next: FilterValues) => {
+    setFilterValues(next)
+    setListFilters(entityKey, next)
+  }, [setListFilters, entityKey, setFilterValues])
 
-    [fetchData, setListFilters, entityKey, setFilterValues],
-  )
-
-  // ── Refresh ──────────────────────────────────────────────────────────
   const refresh = useCallback(() => {
-    void fetchData(filterValuesRef.current, { around: aroundId ?? undefined })
-  }, [fetchData, aroundId])
+    if (prefsFailed) {
+      void useUserPrefsStore.getState().loadPreferences()
+      return
+    }
+    if (metadataError) setMetadataRetry((n) => n + 1)
+    setLoadedQuery(null)
+    setReload((n) => n + 1)
+  }, [setLoadedQuery, prefsFailed, metadataError])
 
-  // ── Toggle show deleted ──────────────────────────────────────────────
   const toggleShowDeleted = useCallback(() => {
     const current = useUserPrefsStore.getState().interface.showDeletedEntities ?? {}
-    // The request must not wait for a re-render to see the new flag.
-    showDeletedRef.current = !showDeleted
     updateInterface({ showDeletedEntities: { ...current, [entityKey]: !showDeleted } })
-    void fetchData(filterValuesRef.current)
-  }, [entityKey, showDeleted, updateInterface, fetchData])
+  }, [entityKey, showDeleted, updateInterface])
 
-  // ── Load more (forward cursor) ──────────────────────────────────────
+  // ── Load more (forward cursor with bounded window eviction) ─────────
   const loadMore = useCallback(async () => {
-    if (!nextCursorRef.current || busyRef.current) return
+    const currentWin = useTabStateStore.getState().get(pathname, options.windowState) ?? emptyWindow
+    const afterCursor = currentWin.nextCursor
+    if (!tableActive || !appliedQuery || loadedQuery !== queryKey || !afterCursor || busyRef.current) return
     const isCurrent = requests.capture()
     busyRef.current = true
     setLoadingMore(true)
     try {
-      const advancedFilters = filterValuesRef.current
-        ? buildFilterItems(filterValuesRef.current, fieldsMeta, periodField)
-        : []
-      const res = await listEntities({
-        limit,
-        orderBy: orderByRef.current,
-        filter: advancedFilters.length > 0 ? advancedFilters : undefined,
-        includeDeleted: showDeletedRef.current || undefined,
-        after: nextCursorRef.current,
-        search: searchRef.current || undefined,
-      })
+      const res = await listEntities({ ...appliedQuery, limit, skipCount: true, after: afterCursor, fields: stableFields })
       if (!isCurrent()) return
-      setItems((prev) => {
-        const existingIds = new Set(prev.map((i) => i.id))
-        const newItems = (res.items ?? []).filter((i) => !existingIds.has(i.id))
-        return [...prev, ...newItems]
-      })
-      setHasMore(res.hasMore ?? false)
-      nextCursorRef.current = res.nextCursor
-      setTabCache("nextCursor", res.nextCursor)
+      if (res.hasMore && (!res.nextCursor || res.nextCursor === afterCursor)) {
+        throw new Error("Не удалось продолжить загрузку списка")
+      }
+      setPageWindow((prev) =>
+        appendWindowPage(prev, {
+          items: res.items ?? [],
+          prevCursor: res.prevCursor,
+          nextCursor: res.nextCursor,
+          hasMore: res.hasMore,
+        }),
+      )
     } catch (err) {
-      if (isCurrent()) setError(err instanceof Error ? err.message : "Не удалось загрузить список. Проверьте соединение или обновите страницу.")
+      if (isCurrent()) {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          setPageWindow(emptyWindow)
+          setLoadedQuery(null)
+        }
+        setError(err instanceof Error ? err.message : "Не удалось загрузить список. Проверьте соединение или обновите страницу.")
+      }
     } finally {
       busyRef.current = false
       if (isCurrent()) setLoadingMore(false)
     }
+  }, [pathname, options.windowState, emptyWindow, listEntities, appliedQuery, tableActive, loadedQuery, queryKey, limit, stableFields, setPageWindow, setLoadedQuery, setError, requests])
 
-  }, [listEntities, fieldsMeta, periodField, limit, setItems, setHasMore, setTabCache, requests])
-
-  // ── Load prev (backward cursor) ─────────────────────────────────────
+  // ── Load prev (backward cursor with bounded window eviction) ────────
   const loadPrev = useCallback(async () => {
-    if (!prevCursorRef.current || busyRef.current) return
+    const currentWin = useTabStateStore.getState().get(pathname, options.windowState) ?? emptyWindow
+    const beforeCursor = currentWin.prevCursor
+    if (!tableActive || !appliedQuery || loadedQuery !== queryKey || !beforeCursor || busyRef.current) return
     const isCurrent = requests.capture()
     busyRef.current = true
-    setLoadingMore(true)
+    setLoadingPrev(true)
     try {
-      const advancedFilters = filterValuesRef.current
-        ? buildFilterItems(filterValuesRef.current, fieldsMeta, periodField)
-        : []
-      const res = await listEntities({
-        limit,
-        orderBy: orderByRef.current,
-        filter: advancedFilters.length > 0 ? advancedFilters : undefined,
-        includeDeleted: showDeletedRef.current || undefined,
-        before: prevCursorRef.current,
-        search: searchRef.current || undefined,
-      })
+      const res = await listEntities({ ...appliedQuery, limit, skipCount: true, before: beforeCursor, fields: stableFields })
       if (!isCurrent()) return
-      setItems((prev) => {
-        const existingIds = new Set(prev.map((i) => i.id))
-        const newItems = (res.items ?? []).filter((i) => !existingIds.has(i.id))
-        return [...newItems, ...prev]
-      })
-      setHasPrev(res.hasPrev ?? false)
-      prevCursorRef.current = res.prevCursor
-      setTabCache("prevCursor", res.prevCursor)
+      if (res.hasPrev && (!res.prevCursor || res.prevCursor === beforeCursor)) {
+        throw new Error("Не удалось загрузить предыдущую страницу списка")
+      }
+      setPageWindow((prev) =>
+        prependWindowPage(prev, {
+          items: res.items ?? [],
+          prevCursor: res.prevCursor,
+          nextCursor: res.nextCursor,
+          hasPrev: res.hasPrev,
+        }),
+      )
     } catch (err) {
-      if (isCurrent()) setError(err instanceof Error ? err.message : "Не удалось загрузить список. Проверьте соединение или обновите страницу.")
+      if (isCurrent()) {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          setPageWindow(emptyWindow)
+          setLoadedQuery(null)
+        }
+        setError(err instanceof Error ? err.message : "Не удалось загрузить список. Проверьте соединение или обновите страницу.")
+      }
     } finally {
       busyRef.current = false
-      if (isCurrent()) setLoadingMore(false)
+      if (isCurrent()) setLoadingPrev(false)
     }
+  }, [pathname, options.windowState, emptyWindow, listEntities, appliedQuery, tableActive, loadedQuery, queryKey, limit, stableFields, setPageWindow, setLoadedQuery, setError, requests])
 
-  }, [listEntities, fieldsMeta, periodField, limit, setItems, setHasPrev, setTabCache, requests])
+  // ── Rows on screen ─────────────────────────────────────────────────
+  // While a request runs, the rows of the previous one stay. If a different
+  // query fails, they go: they must not pass for its result.
+  const fresh = loadedQuery === queryKey
+  const held = !fresh && pageWindow.items.length > 0 && windowSource?.access === accessKey
+    && (!error || windowSource.query === contentKey)
+  const rowsShown = !!appliedQuery && tableActive && (fresh || held)
 
-  // ── Selection ────────────────────────────────────────────────────────
-  const visibleIds = useMemo(() => items.map((d) => d.id), [items])
+  // ── Selection (decoupled from active window) ────────────────────────
+  const activeItems = useMemo(
+    () => (rowsShown ? pageWindow.items : []),
+    [rowsShown, pageWindow.items],
+  )
+  // Held rows are left out, so an action reads them again before it runs.
+  const activeIdSet = useMemo(
+    () => (rowsShown && fresh ? pageWindow.idSet : emptyWindow.idSet),
+    [rowsShown, fresh, pageWindow.idSet, emptyWindow.idSet],
+  )
+
   const {
-    selectedIds, isAllSelected, isIndeterminate, toggleItem, selectRows, toggleAll,
-    selectAllByFilter, excludedIds, activateSelectAll, clearSelection,
-  } = useListSelection(visibleIds)
+    selectedIds, selectedRecords, isAllSelected, isIndeterminate, toggleItem, selectRows, toggleAll,
+    selectAllByFilter, excludedIds, activateSelectAll, clearSelection, syncSelectedRecords, retainFor,
+  } = useListSelection(activeItems, tabStateKeys.selection)
 
-  // ── In-place item replacement (no scroll reset) ───────────────────
+  // ── In-place item replacement (updates active window + selection snapshots) ─
   const replaceItems = useCallback(
     (updated: T[]) => {
       if (updated.length === 0) return
-      const map = new Map(updated.map((u) => [u.id, u]))
-      setItems((prev) => prev.map((item) => map.get(item.id) ?? item))
+      setPageWindow((prev) => replaceWindowItems(prev, updated))
+      syncSelectedRecords(updated)
     },
-    [setItems],
+    [setPageWindow, syncSelectedRecords],
   )
 
-  // ── Current filters (for filter-based batch operations) ─────────────
-  const currentFilters = useMemo(
-    () => buildFilterItems(filterValues, fieldsMeta, periodField),
-
-    [filterValues, fieldsMeta, periodField],
-  )
+  // Another set of rows clears the selection; the same one, as on a return to the tab, keeps it.
+  // Before the list query is known (preferences, metadata) the selection is left alone.
+  const membership = appliedQuery
+    ? JSON.stringify([currentFilters, debouncedSearch, showDeleted, tableActive, revision])
+    : null
+  useEffect(() => { if (membership !== null) retainFor(membership) }, [membership, retainFor])
 
   return {
-    items,
+    items: activeItems,
+    windowIdSet: activeIdSet,
+    windowRevision,
+    windowQuery: windowSource?.query ?? null,
+    heldFields: rowsShown && held ? windowSource?.fields : undefined,
     appliedQuery,
-    loading,
+    loading: !ready || (tableActive && !filterError && (loading || (!fresh && !held && !error))),
     hasCachedItems: hasLoadedItems,
-    refreshing,
+    refreshing: refreshing || (rowsShown && held && !error),
     loadingMore,
-    error,
+    loadingPrev,
+    error: filterError ?? (tableActive ? error : null),
     refresh,
-    hasMore,
-    hasPrev,
-    totalCount,
+    hasMore: (fresh || held) && pageWindow.hasMore,
+    hasPrev: (fresh || held) && pageWindow.hasPrev,
+    revision: reload,
     loadMore,
     loadPrev,
     selectedIds,
+    selectedRecords,
     isAllSelected,
     isIndeterminate,
     toggleItem,
@@ -565,8 +614,8 @@ export function useEntityListPage<T extends { id: string }>(
     handleSort,
     fieldsMeta,
     fieldsMetaLoading,
-    isPrefsLoaded,
-    initialFilterValues: initialListFilters ?? {},
+    isPrefsLoaded: isPrefsLoaded && !prefsFailed,
+    initialFilterValues: values,
     handleFilterValuesChange,
     currentFilters,
     showDeleted,

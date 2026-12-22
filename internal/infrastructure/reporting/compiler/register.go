@@ -15,9 +15,9 @@ import (
 // of its parameters and the view columns of every field it selects, groups,
 // sorts, filters or exports. A dimension it does not read folds into the
 // view's sums.
-func (c *Compiler) registerQuery(ctx context.Context, ds *schema.Dataset, req QueryRequest, selected []string) (readpolicy.RegisterQuery, error) {
+func (c *Compiler) registerQuery(ctx context.Context, ds *schema.Dataset, req QueryRequest, selected []string, location *time.Location) (readpolicy.RegisterQuery, error) {
 	var query readpolicy.RegisterQuery
-	from, to, err := registerPeriod(req.Filters, c.tenantLocation(ctx))
+	from, to, err := registerPeriod(req.Filters, location)
 	if err != nil {
 		return query, err
 	}

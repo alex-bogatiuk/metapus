@@ -20,10 +20,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/cursor"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
+	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/extension_repo"
-	pgfilter "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/filter"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/keyset"
 )
 
@@ -236,23 +236,16 @@ func (r *BaseDocumentRepo[T]) checkPeriodLock(ctx context.Context, entityID any,
 }
 
 // statusChange checks the status a write gives a document of a Definition
-// with statuses (entity.StatusModel) and returns it with the stored one; a
+// with statuses (entity.StatusModel) against the stored one; a
 // new document's stored status is empty, and one written without a status
 // gets the model's initial one. changed reports whether the write changes
 // the status, so that its history gets a row.
-func (r *BaseDocumentRepo[T]) statusChange(ctx context.Context, doc T, entityID any) (status, stored string, changed bool, err error) {
+func (r *BaseDocumentRepo[T]) statusChange(ctx context.Context, doc T, stored string) (status string, changed bool, err error) {
 	model := r.definition.Statuses
 	if !model.Declared() {
-		return "", "", false, nil
+		return "", false, nil
 	}
 	status, _ = postgres.StringField(doc, model.Column)
-	if entityID != nil {
-		err := r.GetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
-			fmt.Sprintf("SELECT %s FROM %s WHERE id = $1", model.Column, r.tableName), entityID).Scan(&stored)
-		if err != nil && err != pgx.ErrNoRows {
-			return "", "", false, fmt.Errorf("read stored status: %w", err)
-		}
-	}
 	if status == "" {
 		status = stored
 		if status == "" {
@@ -261,14 +254,14 @@ func (r *BaseDocumentRepo[T]) statusChange(ctx context.Context, doc T, entityID 
 		postgres.SetStringField(doc, model.Column, status)
 	}
 	if err := domain.CheckStatusChange(ctx, r.definition, stored, status); err != nil {
-		return "", "", false, err
+		return "", false, err
 	}
-	return status, stored, status != stored, nil
+	return status, status != stored, nil
 }
 
 // Create inserts a new document.
 func (r *BaseDocumentRepo[T]) Create(ctx context.Context, entity T) error {
-	status, _, changed, err := r.statusChange(ctx, entity, nil)
+	status, changed, err := r.statusChange(ctx, entity, "")
 	if err != nil {
 		return err
 	}
@@ -339,22 +332,47 @@ type storedForSequence struct {
 	posted bool
 }
 
-// storedSequenceState reads the stored date and posted flag of a document
-// in a sequence; nil for a document that is not in one.
-func (r *BaseDocumentRepo[T]) storedSequenceState(ctx context.Context, entityID any) (*storedForSequence, error) {
-	if !r.definition.Sequence.Declared() {
-		return nil, nil
+// storedWriteState contains only the durable fields the update's checks need.
+type storedWriteState struct {
+	date   time.Time
+	status string
+	posted bool
+	found  bool
+}
+
+func (r *BaseDocumentRepo[T]) storedWriteState(ctx context.Context, entityID any, periodLocked bool) (storedWriteState, error) {
+	var state storedWriteState
+	columns := make([]string, 0, 3)
+	destinations := make([]any, 0, 3)
+	sequence := r.definition.Sequence.Declared()
+	if periodLocked || sequence {
+		columns = append(columns, "date")
+		destinations = append(destinations, &state.date)
 	}
-	var stored storedForSequence
-	err := r.GetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
-		fmt.Sprintf("SELECT date, posted FROM %s WHERE id = $1", r.tableName), entityID).Scan(&stored.date, &stored.posted)
+	if r.definition.Statuses.Declared() {
+		columns = append(columns, r.definition.Statuses.Column)
+		destinations = append(destinations, &state.status)
+	}
+	if sequence {
+		columns = append(columns, "posted")
+		destinations = append(destinations, &state.posted)
+	}
+	if len(columns) == 0 {
+		return state, nil
+	}
+	sql, args, err := r.Builder().Select(columns...).From(r.tableName).Where(squirrel.Eq{"id": entityID}).ToSql()
+	if err != nil {
+		return state, err
+	}
+	err = r.GetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, sql, args...).Scan(destinations...)
 	if err == pgx.ErrNoRows {
-		return nil, nil
+		return state, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read stored document: %w", err)
+		return state, fmt.Errorf("read stored document write state: %w", err)
 	}
-	return &stored, nil
+	state.found = true
+	return state, nil
 }
 
 // duplicateNumber is the error of a write whose number another document holds.
@@ -378,17 +396,30 @@ func (r *BaseDocumentRepo[T]) Update(ctx context.Context, entity T) error {
 	if !ok {
 		return fmt.Errorf("entity has no 'version' field or it is not an int")
 	}
-	if err := r.checkPeriodLock(ctx, entityID, data["date"]); err != nil {
-		return err
-	}
-	status, stored, changed, err := r.statusChange(ctx, entity, entityID)
+	lock, timezone, err := postgres.PeriodLock(ctx)
 	if err != nil {
 		return err
 	}
-	storedSequence, err := r.storedSequenceState(ctx, entityID)
+	state, err := r.storedWriteState(ctx, entityID, lock.Date != "")
 	if err != nil {
 		return err
 	}
+	if lock.Date != "" {
+		var dates []time.Time
+		if d, ok := data["date"].(time.Time); ok {
+			dates = append(dates, d)
+		}
+		dates = append(dates, state.date)
+		if err := lock.CheckDocumentDates(ctx, timezone, dates...); err != nil {
+			return err
+		}
+	}
+	stored := state.status
+	status, changed, err := r.statusChange(ctx, entity, stored)
+	if err != nil {
+		return err
+	}
+
 	if r.definition.Statuses.Declared() {
 		data[r.definition.Statuses.Column] = status
 	}
@@ -454,8 +485,8 @@ func (r *BaseDocumentRepo[T]) Update(ctx context.Context, entity T) error {
 			return err
 		}
 	}
-	if storedSequence != nil {
-		return r.keepSequences(ctx, entity, data, storedSequence)
+	if r.definition.Sequence.Declared() && state.found {
+		return r.keepSequences(ctx, entity, data, &storedForSequence{date: state.date, posted: state.posted})
 	}
 	return nil
 }
@@ -495,6 +526,29 @@ func (r *BaseDocumentRepo[T]) baseSelect(ctx context.Context) squirrel.SelectBui
 	return r.Builder().
 		Select(r.selectCols...).
 		From(r.tableName)
+}
+
+// ReadPostingState reads the locked document's posting identity without
+// hydrating table parts. The posting engine loads the complete saved document
+// separately when a recorder needs to validate typed references.
+func (r *BaseDocumentRepo[T]) ReadPostingState(ctx context.Context, docID id.ID) (*posting.StoredState, error) {
+	state := posting.StoredState{DocumentType: r.definition.Name}
+	if state.DocumentType == "" {
+		doc, ok := any(r.newFn()).(posting.Postable)
+		if !ok {
+			return nil, fmt.Errorf("document has no posting state")
+		}
+		state.DocumentType = doc.GetDocumentType()
+	}
+	err := r.GetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
+		fmt.Sprintf("SELECT id, posted, posted_version FROM %s WHERE id = $1", r.tableName), docID).Scan(&state.ID, &state.Posted, &state.PostedVersion)
+	if err == pgx.ErrNoRows {
+		return nil, apperror.NewNotFound(r.tableName, docID.String())
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read posting state: %w", err)
+	}
+	return &state, nil
 }
 
 // GetByID retrieves a document by ID.
@@ -600,6 +654,7 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 	}
 
 	if len(advFilters) > 0 {
+		builder := postgres.ListFilterBuilder(ctx)
 		headerFilters := make([]filter.Item, 0, len(advFilters))
 		for _, item := range advFilters {
 			if strings.Contains(item.Field, ".") {
@@ -612,7 +667,7 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 					if _, allowed := tp.Fields[subfield]; !allowed {
 						return nil, apperror.NewValidation("invalid table part filter field").WithDetail("field", item.Field)
 					}
-					cond, err := pgfilter.BuildTablePartCondition(item, r.tableName, tp, subfield)
+					cond, err := builder.BuildTablePartCondition(item, r.tableName, tp, subfield)
 					if err != nil {
 						return nil, err
 					}
@@ -622,7 +677,7 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 
 				// 2. Check if prefix is a reference field
 				if ref, ok := r.referenceFields[prefix]; ok {
-					cond, err := pgfilter.BuildReferenceFieldCondition(item, r.tableName, ref, subfield)
+					cond, err := builder.BuildReferenceFieldCondition(item, r.tableName, ref, subfield)
 					if err != nil {
 						return nil, err
 					}
@@ -632,7 +687,7 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 
 				return nil, apperror.NewValidation("invalid related filter field").WithDetail("field", item.Field)
 			} else if r.extensions.Has(item.Field) {
-				cond, err := r.extensions.FilterCondition(item)
+				cond, err := r.extensions.FilterCondition(builder, item)
 				if err != nil {
 					return nil, err
 				}
@@ -642,7 +697,7 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 			}
 		}
 		if len(headerFilters) > 0 {
-			advConditions, err := pgfilter.BuildConditions(headerFilters, r.filterFields, r.tableName)
+			advConditions, err := builder.BuildConditions(headerFilters, r.filterFields, r.tableName)
 			if err != nil {
 				return nil, err
 			}
@@ -657,17 +712,6 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 func (r *BaseDocumentRepo[T]) List(ctx context.Context, f domain.ListFilter) (domain.CursorListResult[T], error) {
 	var result domain.CursorListResult[T]
 
-	// Parse sort spec (documents default to date DESC)
-	spec, err := r.parseOrder(f.OrderBy)
-	if err != nil {
-		return result, err
-	}
-
-	spec, err = postgres.ResolveSortSpec(ctx, r.GetTxManager(ctx).GetQuerier(ctx), r.tableName, spec)
-	if err != nil {
-		return result, err
-	}
-
 	// Build WHERE conditions
 	conditions, err := r.buildWhereConditions(ctx, f)
 	if err != nil {
@@ -675,160 +719,66 @@ func (r *BaseDocumentRepo[T]) List(ctx context.Context, f domain.ListFilter) (do
 	}
 
 	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	limit := f.Limit
-	if limit <= 0 {
-		limit = 50
+	if f.CountOnly {
+		return postgres.CountRows[T](ctx, querier, r.tableName, r.selectCols, conditions, f)
 	}
 
-	// Dispatch based on cursor direction
-	if f.CursorReq != nil {
-		switch f.CursorReq.Direction {
-		case cursor.DirAround:
-			return r.listAround(ctx, f, spec, conditions, limit)
-		case cursor.DirAfter:
-			return r.listForward(ctx, spec, conditions, f.CursorReq.Token, limit, true)
-		case cursor.DirBefore:
-			return r.listBackward(ctx, spec, conditions, f.CursorReq.Token, limit)
-		}
+	page, err := r.listPage(ctx, f, conditions)
+	if err != nil {
+		return result, err
 	}
-
-	// First page (no cursor) — count total (unless skipped) + forward from start
-	if !f.SkipCount {
-		baseQ := r.baseSelect(ctx)
-		for _, cond := range conditions {
-			baseQ = baseQ.Where(cond)
+	if f.CursorReq != nil && f.CursorReq.Direction == cursor.DirAround {
+		limit := f.Limit
+		if limit <= 0 {
+			limit = 50
 		}
-		countQ := r.Builder().Select("COUNT(*)").FromSelect(baseQ, "sub")
-		countSQL, countArgs, err := countQ.ToSql()
+		return r.listAround(ctx, f, page.Sort, page.Columns, conditions, limit)
+	}
+	if f.CursorReq == nil && !f.SkipCount {
+		result, err = postgres.CountRows[T](ctx, querier, r.tableName, r.selectCols, conditions, f)
 		if err != nil {
-			return result, fmt.Errorf("build count: %w", err)
-		}
-		var total int64
-		if err := querier.QueryRow(ctx, countSQL, countArgs...).Scan(&total); err != nil {
-			return result, fmt.Errorf("count: %w", err)
-		}
-		result.TotalCount = &total
-	}
-
-	// Fetch limit+1 rows to detect hasMore
-	q := r.baseSelect(ctx)
-	for _, cond := range conditions {
-		q = q.Where(cond)
-	}
-	q = q.Column(spec.Field + "::text AS __cursor_sort").OrderBy(spec.OrderByClause()).Limit(uint64(limit + 1))
-
-	sql, args, err := q.ToSql()
-	if err != nil {
-		return result, fmt.Errorf("build query: %w", err)
-	}
-	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
-	if err != nil {
-		return result, fmt.Errorf("list: %w", err)
-	}
-
-	if len(result.Items) > limit {
-		result.Items = result.Items[:limit]
-		result.HasMore = true
-	}
-	result.HasPrev = false
-
-	if len(result.Items) > 0 {
-		if err := postgres.ApplyPageCursors(&result, pageCursors); err != nil {
 			return result, err
 		}
 	}
-	return result, nil
+	rows, err := postgres.SelectPage(ctx, page, r.newFn)
+	rows.TotalCount = result.TotalCount
+	return rows, err
 }
 
-// listForward fetches items after a cursor (scroll down).
-func (r *BaseDocumentRepo[T]) listForward(ctx context.Context, spec keyset.SortSpec, conditions []squirrel.Sqlizer, token string, limit int, setPrev bool) (domain.CursorListResult[T], error) {
-	var result domain.CursorListResult[T]
-
-	values, err := keyset.DecodeCursor(token, spec)
+func (r *BaseDocumentRepo[T]) listPage(ctx context.Context, f domain.ListFilter, conditions []squirrel.Sqlizer) (postgres.ListPage, error) {
+	spec, err := r.parseOrder(f.OrderBy)
 	if err != nil {
-		return result, err
+		return postgres.ListPage{}, err
 	}
-
-	q := r.baseSelect(ctx)
-	for _, cond := range conditions {
-		q = q.Where(cond)
-	}
-	q = q.Where(keyset.TupleCondition(spec, values, true))
-	q = q.Column(spec.Field + "::text AS __cursor_sort").OrderBy(spec.OrderByClause()).Limit(uint64(limit + 1))
-
-	sql, args, err := q.ToSql()
+	manager := r.GetTxManager(ctx)
+	spec, err = manager.ResolveSortSpec(ctx, r.tableName, spec)
 	if err != nil {
-		return result, fmt.Errorf("build forward query: %w", err)
+		return postgres.ListPage{}, err
 	}
-
-	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
-	if err != nil {
-		return result, fmt.Errorf("list forward: %w", err)
-	}
-
-	if len(result.Items) > limit {
-		result.Items = result.Items[:limit]
-		result.HasMore = true
-	}
-	result.HasPrev = setPrev
-
-	if len(result.Items) > 0 {
-		if err := postgres.ApplyPageCursors(&result, pageCursors); err != nil {
-			return result, err
+	cols := r.selectCols
+	if proj, ok := domain.ProjectedList(f); ok {
+		cols, err = postgres.SelectProjectedColumns[T](r.selectCols, proj.BaseColumns, r.rlsDimensions, r.entityName, f.DataScope)
+		if err != nil {
+			return postgres.ListPage{}, err
 		}
 	}
-	return result, nil
+	return postgres.ListPage{Querier: manager.GetQuerier(ctx), Table: r.tableName, Entity: r.entityName, Dimensions: r.rlsDimensions, Columns: cols, Conditions: conditions, Sort: spec, Filter: f, Catalog: false}, nil
 }
 
-// listBackward fetches items before a cursor (scroll up).
-func (r *BaseDocumentRepo[T]) listBackward(ctx context.Context, spec keyset.SortSpec, conditions []squirrel.Sqlizer, token string, limit int) (domain.CursorListResult[T], error) {
-	var result domain.CursorListResult[T]
-
-	values, err := keyset.DecodeCursor(token, spec)
+func (r *BaseDocumentRepo[T]) LookupRows(ctx context.Context, f domain.ListFilter, fields domain.LookupFields, policy []string, project func(T) *domain.LookupRow) (domain.LookupPage, error) {
+	conditions, err := r.buildWhereConditions(ctx, f)
 	if err != nil {
-		return result, err
+		return domain.LookupPage{}, err
 	}
-
-	q := r.baseSelect(ctx)
-	for _, cond := range conditions {
-		q = q.Where(cond)
-	}
-	q = q.Where(keyset.TupleCondition(spec, values, false))
-	q = q.Column(spec.Field + "::text AS __cursor_sort").OrderBy(spec.InvertedOrderByClause()).Limit(uint64(limit + 1))
-
-	sql, args, err := q.ToSql()
+	page, err := r.listPage(ctx, f, conditions)
 	if err != nil {
-		return result, fmt.Errorf("build backward query: %w", err)
+		return domain.LookupPage{}, err
 	}
-
-	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	var pageCursors map[id.ID]string
-	result.Items, pageCursors, err = postgres.ScanCursorPage(ctx, querier, r.tableName, r.newFn, spec, sql, args...)
-	if err != nil {
-		return result, fmt.Errorf("list backward: %w", err)
-	}
-
-	if len(result.Items) > limit {
-		result.Items = result.Items[:limit]
-		result.HasPrev = true
-	}
-	result.HasMore = true
-
-	reverseSlice(result.Items)
-
-	if len(result.Items) > 0 {
-		if err := postgres.ApplyPageCursors(&result, pageCursors); err != nil {
-			return result, err
-		}
-	}
-	return result, nil
+	return postgres.SelectLookup(ctx, page, fields, policy, r.newFn, project)
 }
 
 // listAround fetches items around a target ID (teleportation / "show in list").
-func (r *BaseDocumentRepo[T]) listAround(ctx context.Context, f domain.ListFilter, spec keyset.SortSpec, conditions []squirrel.Sqlizer, limit int) (domain.CursorListResult[T], error) {
+func (r *BaseDocumentRepo[T]) listAround(ctx context.Context, f domain.ListFilter, spec keyset.SortSpec, selectCols []string, conditions []squirrel.Sqlizer, limit int) (domain.CursorListResult[T], error) {
 	var result domain.CursorListResult[T]
 	half := max(limit/2, 1)
 
@@ -857,7 +807,7 @@ func (r *BaseDocumentRepo[T]) listAround(ctx context.Context, f domain.ListFilte
 	targetValues := []any{sortValue, targetID}
 
 	// Fetch rows <= target in inverted order (includes target)
-	qBefore := r.baseSelect(ctx)
+	qBefore := r.Builder().Select(selectCols...).From(r.tableName)
 	for _, cond := range conditions {
 		qBefore = qBefore.Where(cond)
 	}
@@ -881,7 +831,7 @@ func (r *BaseDocumentRepo[T]) listAround(ctx context.Context, f domain.ListFilte
 	reverseSlice(beforeItems)
 
 	// Fetch rows after target (exclusive)
-	qAfter := r.baseSelect(ctx)
+	qAfter := r.Builder().Select(selectCols...).From(r.tableName)
 	for _, cond := range conditions {
 		qAfter = qAfter.Where(cond)
 	}

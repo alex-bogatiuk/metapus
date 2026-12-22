@@ -22,4 +22,6 @@ type EntitySummaryResponse struct {
 	// ReadPermission is the permission that opens the entity's list and
 	// records; navigation hides the entity from users without it.
 	ReadPermission string `json:"readPermission,omitempty"`
+	// ListProjection reports whether GET /list accepts ?fields=... projection.
+	ListProjection bool `json:"listProjection,omitzero"`
 }

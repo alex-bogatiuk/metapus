@@ -416,6 +416,13 @@ func TestSubordinateCatalogWrites(t *testing.T) {
 			out := optionResponse[struct {
 				Items []subordinateRecord `json:"items"`
 			}](t, f.call(f.ctx, "GET", modelPath+"?filter="+url.QueryEscape(string(filter)), nil), 200)
+			suggestions := optionResponse[struct {
+				Items []subordinateRecord `json:"items"`
+			}](t, f.call(f.ctx, "GET", modelPath+"/lookup?filter="+url.QueryEscape(string(filter)), nil), 200)
+			require.Len(t, suggestions.Items, len(out.Items))
+			for i, row := range suggestions.Items {
+				require.Equal(t, out.Items[i].ID, row.ID)
+			}
 			switch test.operator {
 			case "null":
 				require.Empty(t, out.Items)

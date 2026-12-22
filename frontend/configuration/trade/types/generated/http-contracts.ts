@@ -5,13 +5,30 @@ import type { MinorUnits } from "@/lib/money"
 import type * as Platform from "@/types/generated/http-contracts"
 
 export type BankAccountCursorResponse = {
-  "items": Array<BankAccountResponse>
+  "items": Array<BankAccountListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type BankAccountListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "ownerId"?: string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId"?: string
+  "accountNumber"?: string
+  "bic"?: string
+  "bankName"?: string
+  "correspondentAccount"?: string
+  "owner"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
 }
 
 export type BankAccountResponse = {
@@ -32,13 +49,37 @@ export type BankAccountResponse = {
 }
 
 export type BankPaymentCursorResponse = {
-  "items": Array<BankPaymentResponse>
+  "items": Array<BankPaymentListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type BankPaymentListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "operation"?: string
+  "organizationId"?: string
+  "bankAccountId"?: string
+  "currencyId"?: string
+  "counterpartyId"?: string
+  "contractId"?: string
+  "amount"?: MinorUnits
+  "organization"?: Platform.PostgresRefDisplay
+  "bankAccount"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "counterparty"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
 }
 
 export type BankPaymentResponse = {
@@ -66,13 +107,37 @@ export type BankPaymentResponse = {
 }
 
 export type BankReceiptCursorResponse = {
-  "items": Array<BankReceiptResponse>
+  "items": Array<BankReceiptListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type BankReceiptListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "operation"?: string
+  "organizationId"?: string
+  "bankAccountId"?: string
+  "currencyId"?: string
+  "counterpartyId"?: string
+  "contractId"?: string
+  "amount"?: MinorUnits
+  "organization"?: Platform.PostgresRefDisplay
+  "bankAccount"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "counterparty"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
 }
 
 export type BankReceiptResponse = {
@@ -100,13 +165,26 @@ export type BankReceiptResponse = {
 }
 
 export type CashDeskCursorResponse = {
-  "items": Array<CashDeskResponse>
+  "items": Array<CashDeskListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type CashDeskListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "ownerId"?: string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId"?: string
+  "owner"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
 }
 
 export type CashDeskResponse = {
@@ -123,13 +201,37 @@ export type CashDeskResponse = {
 }
 
 export type CashPaymentCursorResponse = {
-  "items": Array<CashPaymentResponse>
+  "items": Array<CashPaymentListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type CashPaymentListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "operation"?: string
+  "organizationId"?: string
+  "cashDeskId"?: string
+  "currencyId"?: string
+  "counterpartyId"?: string
+  "contractId"?: string
+  "amount"?: MinorUnits
+  "organization"?: Platform.PostgresRefDisplay
+  "cashDesk"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "counterparty"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
 }
 
 export type CashPaymentResponse = {
@@ -157,13 +259,37 @@ export type CashPaymentResponse = {
 }
 
 export type CashReceiptCursorResponse = {
-  "items": Array<CashReceiptResponse>
+  "items": Array<CashReceiptListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type CashReceiptListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "operation"?: string
+  "organizationId"?: string
+  "cashDeskId"?: string
+  "currencyId"?: string
+  "counterpartyId"?: string
+  "contractId"?: string
+  "amount"?: MinorUnits
+  "organization"?: Platform.PostgresRefDisplay
+  "cashDesk"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "counterparty"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
 }
 
 export type CashReceiptResponse = {
@@ -188,6 +314,11 @@ export type CashReceiptResponse = {
   "currency"?: Platform.PostgresRefDisplay
   "counterparty"?: Platform.PostgresRefDisplay
   "contract"?: Platform.PostgresRefDisplay
+}
+
+export type ContractTradeListRow = {
+  "priceType"?: Platform.PostgresRefDisplay
+  "priceTypeId"?: string
 }
 
 export type ContractTradeRequest = {
@@ -382,7 +513,7 @@ export type CreateWarehouseRequest = {
 }
 
 export type CustomerOrderCursorResponse = {
-  "items": Array<CustomerOrderResponse>
+  "items": Array<CustomerOrderListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
@@ -412,6 +543,35 @@ export type CustomerOrderGoodsLineResponse = {
   "cancelled": number
   "released": number
   "item"?: Platform.PostgresRefDisplay
+}
+
+export type CustomerOrderListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "payerId"?: string
+  "contractId"?: string
+  "customerId"?: string
+  "warehouseId"?: string
+  "currencyId"?: string
+  "priceTypeId"?: string
+  "stateId"?: string
+  "status"?: string
+  "organization"?: Platform.PostgresRefDisplay
+  "payer"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
+  "customer"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "priceType"?: Platform.PostgresRefDisplay
+  "state"?: Platform.PostgresRefDisplay
 }
 
 export type CustomerOrderResponse = {
@@ -445,13 +605,23 @@ export type CustomerOrderResponse = {
 }
 
 export type CustomerOrderStateCursorResponse = {
-  "items": Array<CustomerOrderStateResponse>
+  "items": Array<CustomerOrderStateListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type CustomerOrderStateListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+  "status"?: string
 }
 
 export type CustomerOrderStateResponse = {
@@ -465,7 +635,7 @@ export type CustomerOrderStateResponse = {
 }
 
 export type GoodsIssueCursorResponse = {
-  "items": Array<GoodsIssueResponse>
+  "items": Array<GoodsIssueListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
@@ -494,6 +664,34 @@ export type GoodsIssueGoodsLineResponse = {
   "amount": MinorUnits
   "orderLine"?: number
   "item"?: Platform.PostgresRefDisplay
+}
+
+export type GoodsIssueListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
+  "organizationId"?: string
+  "payerId"?: string
+  "contractId"?: string
+  "customerId"?: string
+  "warehouseId"?: string
+  "currencyId"?: string
+  "customerOrderId"?: string
+  "basisDisplay"?: Platform.PostgresRefDisplay
+  "organization"?: Platform.PostgresRefDisplay
+  "payer"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
+  "customer"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "customerOrder"?: Platform.PostgresRefDisplay
 }
 
 export type GoodsIssueResponse = {
@@ -526,7 +724,7 @@ export type GoodsIssueResponse = {
 }
 
 export type GoodsReceiptCursorResponse = {
-  "items": Array<GoodsReceiptResponse>
+  "items": Array<GoodsReceiptListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
@@ -556,6 +754,30 @@ export type GoodsReceiptGoodsLineResponse = {
   "customerOrder"?: Platform.PostgresRefDisplay
 }
 
+export type GoodsReceiptListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
+  "organizationId"?: string
+  "contractId"?: string
+  "supplierId"?: string
+  "warehouseId"?: string
+  "currencyId"?: string
+  "basisDisplay"?: Platform.PostgresRefDisplay
+  "organization"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
+  "supplier"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+}
+
 export type GoodsReceiptResponse = {
   "id": string
   "version": number
@@ -582,13 +804,28 @@ export type GoodsReceiptResponse = {
 }
 
 export type ItemCursorResponse = {
-  "items": Array<ItemResponse>
+  "items": Array<ItemListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type ItemListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "parentId"?: string
+  "isFolder"?: boolean
+  "attributes"?: Record<string, JsonValue>
+  "article"?: string
+  "manufacturer"?: string
+  "unit"?: string
+  "parent"?: Platform.PostgresRefDisplay
 }
 
 export type ItemResponse = {
@@ -609,13 +846,27 @@ export type ItemResponse = {
 export type ItemTreeResponse = Array<ItemResponse>
 
 export type MonthClosingCursorResponse = {
-  "items": Array<MonthClosingResponse>
+  "items": Array<MonthClosingListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type MonthClosingListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId"?: string
+  "currency"?: Platform.PostgresRefDisplay
 }
 
 export type MonthClosingResponse = {
@@ -633,13 +884,29 @@ export type MonthClosingResponse = {
 }
 
 export type PriceSettingCursorResponse = {
-  "items": Array<PriceSettingResponse>
+  "items": Array<PriceSettingListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type PriceSettingListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "priceTypeId"?: string
+  "currencyId"?: string
+  "priceType"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
 }
 
 export type PriceSettingPricesLineRequest = {
@@ -674,13 +941,25 @@ export type PriceSettingResponse = {
 }
 
 export type PriceTypeCursorResponse = {
-  "items": Array<PriceTypeResponse>
+  "items": Array<PriceTypeListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type PriceTypeListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+  "currencyId"?: string
+  "isMain"?: boolean
+  "currency"?: Platform.PostgresRefDisplay
 }
 
 export type PriceTypeResponse = {
@@ -886,13 +1165,23 @@ export type UpdateWarehouseRequest = {
 }
 
 export type WarehouseCursorResponse = {
-  "items": Array<WarehouseResponse>
+  "items": Array<WarehouseListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
+}
+
+export type WarehouseListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+  "address"?: string
 }
 
 export type WarehouseResponse = {

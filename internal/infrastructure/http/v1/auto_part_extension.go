@@ -310,7 +310,7 @@ func (s *autoShape) extendPart(extension autoExtension) {
 		part.refs = slices.Clone(part.refs)
 		for _, f := range extension.spec.fields {
 			if f.typed() {
-				part.refs = append(part.refs, autoRef{field: f.name, display: extension.wire(f.display), typed: true, extension: extension.spec})
+				part.refs = append(part.refs, autoRef{field: f.name, display: extension.wire(f.display), typed: true, extension: extension.spec, index: f.field.Index})
 			}
 		}
 		request := fieldsOf(extension.spec.requestType(extension.wire))

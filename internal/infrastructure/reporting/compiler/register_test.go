@@ -82,10 +82,10 @@ func TestRegisterQueryReadsWhatTheReportUses(t *testing.T) {
 		Filters:         map[string]any{"counterparty_id": []any{}, "currency_id": []any{"x"}},
 		AdvancedFilters: []filter.Item{{Field: "basis_type", Operator: filter.Equal, Value: "Invoice"}},
 		OrderBy:         "amount",
-	}, []string{"counterparty_id.name"})
+	}, []string{"counterparty_id.name"}, time.UTC)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"counterparty_id", "currency_id", "basis", "amount"}, q.Columns)
-	q, err = c.registerQuery(context.Background(), ds, QueryRequest{Filters: map[string]any{"counterparty_id": []any{}}}, nil)
+	q, err = c.registerQuery(context.Background(), ds, QueryRequest{Filters: map[string]any{"counterparty_id": []any{}}}, nil, time.UTC)
 	require.NoError(t, err)
 	require.Empty(t, q.Columns)
 }

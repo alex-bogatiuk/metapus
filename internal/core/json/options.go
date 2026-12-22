@@ -7,6 +7,14 @@ import (
 
 // Type-specific options keep boundary codecs local instead of changing the
 // default representation used by storage or signed protocols.
+type MarshalerFunc = *jsonv2.Marshalers
+
+func MarshalToFunc[T any](fn func(*jsontext.Encoder, T) error) MarshalerFunc {
+	return jsonv2.MarshalToFunc(fn)
+}
+func WithMarshalers(marshalers ...MarshalerFunc) Options {
+	return jsonv2.WithMarshalers(jsonv2.JoinMarshalers(marshalers...))
+}
 func MarshalToOption[T any](fn func(*jsontext.Encoder, T) error) Options {
 	return jsonv2.WithMarshalers(jsonv2.MarshalToFunc(fn))
 }
@@ -29,4 +37,10 @@ func UnmarshalStrictWithOptions(data []byte, v any, options ...Options) error {
 // type chosen at run time.
 func UnmarshalDecode(dec *jsontext.Decoder, v any, options ...Options) error {
 	return jsonv2.UnmarshalDecode(dec, v, options...)
+}
+
+// MarshalEncode writes v into enc with the options of the enclosing call,
+// e.g. inside a MarshalToOption for a wrapper type built at run time.
+func MarshalEncode(enc *jsontext.Encoder, v any, options ...Options) error {
+	return jsonv2.MarshalEncode(enc, v, options...)
 }

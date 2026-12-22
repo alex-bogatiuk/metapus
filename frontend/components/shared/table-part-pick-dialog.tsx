@@ -72,6 +72,7 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
         folders,
         hasTree,
         treeRows,
+        moreGroups, groupsError, groupsLoading, loadMoreGroups,
         group,
         groupName,
         expanded,
@@ -271,6 +272,11 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
                                     )
                                 })}
                             </div>
+                            {moreGroups && (
+                                <Button type="button" variant="ghost" size="sm" disabled={groupsLoading} onClick={loadMoreGroups}>
+                                    {groupsLoading ? "Загрузка…" : groupsError ? "Повторить загрузку групп" : "Загрузить ещё группы"}
+                                </Button>
+                            )}
                         </div>
                     )}
                     {/* ── Catalog ─────────────────────────────────────────── */}

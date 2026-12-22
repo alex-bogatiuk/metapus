@@ -35,7 +35,7 @@ func BindTenant(ctx context.Context, manager *tenantdb.Manager, tenantID string)
 		return ctx, func() {}, err
 	}
 	bound = tenantdb.WithPool(ctx, managedPool.Pool())
-	bound = tenant.WithTxManager(bound, postgres.NewTxManagerFromRawPool(managedPool.Pool()))
+	bound = tenant.WithTxManager(bound, postgres.NewTenantTxManager(managedPool))
 	bound = tenant.WithTenant(bound, managedPool.Tenant())
 	return bound, release, nil
 }

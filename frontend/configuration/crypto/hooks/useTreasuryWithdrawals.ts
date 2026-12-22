@@ -18,7 +18,7 @@ import type {
   TreasuryAddressResponse as TreasuryAddress,
   TreasuryAvailabilityResponse as TreasuryAvailability,
   TreasurySourceWalletResponse as TreasurySourceWallet,
-  CryptoTokenResponse as TreasuryTokenOption,
+  CryptoTokenListRow as TreasuryTokenOption,
   TreasuryWithdrawalResponse as TreasuryWithdrawal,
 } from "@/configuration/crypto/types/generated/http-contracts"
 import { treasuryAmount } from "@/configuration/crypto/lib/treasury-amount"
@@ -89,7 +89,7 @@ export function useTreasuryWithdrawals() {
   const selectedWallet = sourceWallets.find((wallet) => wallet.id === sourceWalletId)
   const selectedAddress = filteredAddresses.find((address) => address.id === addressId)
   const normalizedAmount = amount.trim().replace(",", ".")
-  const amountMinor = selectedToken
+  const amountMinor = selectedToken && selectedToken.decimalPlaces !== undefined
     ? toRawUnits(normalizedAmount, selectedToken.decimalPlaces)
     : null
 
@@ -183,7 +183,7 @@ export function useTreasuryWithdrawals() {
   }, [filteredAddresses, setField])
 
   const handleCreateAddress = async () => {
-    if (!selectedToken || !newAddress.trim()) {
+    if (!selectedToken?.networkId || !newAddress.trim()) {
       toast.error("Укажите адрес назначения")
       return
     }

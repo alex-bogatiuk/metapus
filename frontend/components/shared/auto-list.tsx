@@ -27,12 +27,14 @@ import { camelToSnake } from "@/lib/filter-utils"
 import {
     formatCellValue,
     getFieldValue,
+    listKeyForField,
     mapFieldType,
     mergeListColumns,
     resolveDefaultVisibleKeys,
     SYSTEM_FIELDS_SKIP,
     type MetadataField,
 } from "@/lib/metadata-columns"
+import { normalizeListFields } from "@/lib/list-projection"
 import { entityRegistry, type AutoListColumn } from "@/lib/entity-registry"
 import { registerFromMetadata } from "@/lib/entity-registry-defaults"
 import { useMetadataStore } from "@/stores/useMetadataStore"
@@ -40,6 +42,7 @@ import { useEnumFormatter } from "@/hooks/useEntityFiltersMeta"
 import { CatalogListPage, type CatalogListViewsConfig } from "@/components/shared/catalog-list-page"
 import { DataTableSkeleton } from "@/components/shared/data-table-skeleton"
 import { createTabStateKey } from "@/stores/useTabStateStore"
+import type { ListPageWindow } from "@/lib/list-window"
 import type { Column } from "@/components/shared/data-table"
 import type { CursorListParams, CursorListResponse } from "@/types/common"
 import { buildListQS } from "@/lib/api"
@@ -49,7 +52,7 @@ import { buildEntityUrlByRoute } from "@/lib/entity-url"
 
 /** Dynamic row type: always has `id`, all other fields are unknown. */
 type DynamicRow = JsonObject & { id: string }
-const rowsState = createTabStateKey<DynamicRow[]>("autoList.items")
+const windowState = createTabStateKey<ListPageWindow<DynamicRow>>("autoList.window")
 
 interface AutoListProps {
     additionalColumns?: AutoListColumn[]
@@ -107,6 +110,7 @@ function useResolvedColumns(
                     filterKey: col.filterKey,
                     render: col.render,
                     summary: col.summary,
+                    requiredFields: col.requiredFields,
                 }
             }
 
@@ -119,6 +123,7 @@ function useResolvedColumns(
                     sortable: col.sortable,
                     width: col.width ?? 120,
                     filterKey: col.filterKey,
+                    requiredFields: col.requiredFields,
                     render: (item) => {
                         const raw = String(getFieldValue(item, col.key) ?? "")
                         const label = fmt ? fmt(col.key, raw) : raw
@@ -140,6 +145,7 @@ function useResolvedColumns(
                 className: col.className,
                 filterKey: col.filterKey,
                 summary: col.summary,
+                requiredFields: col.requiredFields,
                 render: (item) => {
                     const value = getFieldValue(item, col.key)
                     return React.createElement("span", {
@@ -157,43 +163,49 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
 
     // Resolve UIRegistry entry (contains column overlays, entityKey, etc.)
     const regEntry = entityRegistry.getByRoute(routePrefix)
-    const entityKey = regEntry?.entityKey ?? routePrefix
+    const registeredKey = useMetadataStore(state => state.byName[entityName]?.key ?? state.byRoute[routePrefix]?.key)
+    const entityKey = registeredKey ?? regEntry?.entityKey ?? entityName
     const metadataRevision = useFieldMetadataRevision()
     const owner = useMetadataStore((state) => state.byKey[entityKey]?.owner ?? state.byRoute[routePrefix]?.owner)
 
     const [metadata, setMetadata] = useState<{
+        revision: number
         entityName: string
         fields: MetadataField[]
         disabledFields?: string[]
         statuses?: Contract.MetadataStatusModelDef
+        listProjection?: boolean
         failed: boolean
     } | null>(null)
 
     useEffect(() => {
         let cancelled = false
+        // Both consumers share the metadata promise, including during StrictMode replay.
+        void api.meta.getFilters(entityKey).catch(() => undefined)
         api.meta.getEntity(entityName)
             .then((meta) => {
                 if (cancelled) return
                 setMetadata({
-                    entityName,
+                    revision: metadataRevision, entityName,
                     fields: meta.fields ?? [],
                     disabledFields: meta.disabledFields,
                     statuses: meta.statuses,
+                    listProjection: meta.listProjection,
                     failed: false,
                 })
             })
             .catch(() => {
                 if (!cancelled) {
-                    setMetadata({ entityName, fields: [], failed: true })
+                    setMetadata({ revision: metadataRevision, entityName, fields: [], failed: true })
                 }
             })
         return () => { cancelled = true }
-    }, [entityName, metadataRevision])
+    }, [entityName, entityKey, metadataRevision])
 
     const cached = readCachedMetaEntity(entityName)
-    const effectiveMetadata = (metadata?.entityName === entityName)
+    const effectiveMetadata = (metadata?.entityName === entityName && metadata.revision === metadataRevision)
         ? metadata
-        : (cached ? { entityName, fields: cached.fields ?? [], disabledFields: cached.disabledFields, statuses: cached.statuses, failed: false } : null)
+        : (cached ? { entityName, fields: cached.fields ?? [], disabledFields: cached.disabledFields, statuses: cached.statuses, listProjection: cached.listProjection, failed: false } : null)
 
     const metaFields = effectiveMetadata?.fields ?? null
     const disabledFields = effectiveMetadata?.disabledFields
@@ -231,26 +243,38 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
     const columns = useResolvedColumns(rawColumns)
 
     // Build generic fetcher from entityType + routePrefix
-    const fetcher = useCallback(
-        (params?: CursorListParams) => {
-            const basePath = entityType === "catalog"
-                ? `/catalog/${routePrefix}`
-                : `/document/${routePrefix}`
+    const prepareQuery = useCallback((params?: CursorListParams) => {
             const query = transformParams ? transformParams(params) : params
             const filter = owner && query?.filter
                 ? query.filter.map((item) => item.field === "owner_id" ? { ...item, field: "ownerId" } : item)
                 : query?.filter
-            return apiFetch<CursorListResponse<DynamicRow>>(`${basePath}${buildListQS({ ...query, filter })}`)
-        },
-        [entityType, routePrefix, owner, transformParams],
+            return { ...query, filter }
+        }, [owner, transformParams])
+    const fetcher = useCallback(
+        (params?: CursorListParams) => {
+            const basePath = entityType === "catalog" ? `/catalog/${routePrefix}` : `/document/${routePrefix}`
+            return apiFetch<CursorListResponse<DynamicRow>>(`${basePath}${buildListQS(prepareQuery(params))}`)
+        }, [entityType, routePrefix, prepareQuery],
     )
 
     // Resolve navigation paths
     const metaLabel = useMetadataStore(s => s.getLabel(entityKey, "plural"))
     const entityMetaByKey = useMetadataStore(s => s.getEntity(entityKey))
     const entityMetaByRoute = useMetadataStore(s => s.getEntityByRoute(routePrefix))
+    const entitySummary = entityMetaByRoute ?? entityMetaByKey
+    const supportsFieldProjection = Boolean(entitySummary?.listProjection || effectiveMetadata?.listProjection)
+    const entityHierarchy = entitySummary?.hierarchy
+    const extraTableFields = useMemo<readonly string[] | undefined>(() => {
+        if (!supportsFieldProjection) return undefined
+        const extra: string[] = []
+        if (entityType === "catalog" && entityHierarchy) {
+            extra.push("parentId")
+            if (entityHierarchy.type === "groups_and_items") extra.push("isFolder")
+        }
+        return extra.length > 0 ? extra : undefined
+    }, [supportsFieldProjection, entityType, entityHierarchy])
     const documentCapabilities: DocumentCapabilities | undefined = entityType === "document"
-        ? (entityMetaByRoute ?? entityMetaByKey)?.capabilities
+        ? entitySummary?.capabilities
         : undefined
     const title = metaLabel || entityName
 
@@ -300,9 +324,10 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
             return text || item.id
         }
 
-        const getSubtitle = subtitleField
+        const subtitleKey = subtitleField ? listKeyForField(subtitleField) : undefined
+        const getSubtitle = subtitleField && subtitleKey
             ? (item: DynamicRow): string | null => {
-                const raw = getFieldValue(item, subtitleField.name)
+                const raw = getFieldValue(item, subtitleKey) ?? getFieldValue(item, subtitleField.name)
                 const formatted = formatCellValue(raw, mapFieldType(subtitleField.type), item)
                 return formatted && formatted !== "—" ? formatted : null
             }
@@ -328,9 +353,14 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
             ? new Map(metaStatuses.values.map((v) => [v.value, v.label]))
             : null
 
+        const baseTitleFields = isDocument ? ["number"] : ["name", "code"]
         const result: CatalogListViewsConfig<DynamicRow> = {}
 
         if (metaStatuses && metaStatuses.values.length > 0) {
+            const kanbanFields: string[] = [...baseTitleFields, metaStatuses.field]
+            if (subtitleKey) kanbanFields.push(subtitleKey)
+            if (dateField) kanbanFields.push(dateField.name)
+            if (amountField) kanbanFields.push(amountField.name, "currency")
             result.kanban = {
                 statusFilterField: camelToSnake(metaStatuses.field),
                 statuses: metaStatuses.values,
@@ -338,10 +368,14 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
                 getSubtitle,
                 getDate: getDateText,
                 getAmount: getAmountText,
+                requiredFields: supportsFieldProjection ? normalizeListFields(kanbanFields) : undefined,
             }
         }
 
         if (dateField) {
+            const calendarFields: string[] = [...baseTitleFields, dateField.name]
+            if (subtitleKey) calendarFields.push(subtitleKey)
+            if (metaStatuses?.field) calendarFields.push(metaStatuses.field)
             result.calendar = {
                 dateFilterField: camelToSnake(dateField.name),
                 getDate: (item) => {
@@ -356,11 +390,12 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
                         return statusLabelByValue?.get(raw) ?? (raw || null)
                     }
                     : undefined,
+                requiredFields: supportsFieldProjection ? normalizeListFields(calendarFields) : undefined,
             }
         }
 
         return result.kanban || result.calendar ? result : undefined
-    }, [metaFields, disabledFields, metaStatuses, isDocument])
+    }, [metaFields, disabledFields, metaStatuses, isDocument, supportsFieldProjection])
 
     if (!metaFields && !metaFailed) {
         return <DataTableSkeleton />
@@ -369,7 +404,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
     return (
         <CatalogListPage
             config={{
-                rowsState,
+                windowState,
                 title,
                 entityKey: entityMetaByKey?.key ?? entityMetaByRoute?.key ?? entityKey,
                 createHref: canCreate ? buildEntityUrlByRoute(routePrefix, entityType, undefined, "new") : undefined,
@@ -380,6 +415,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
                 defaultFilterKeys: regEntry?.defaultFilterKeys,
                 additionalFilterFields,
                 fetcher,
+                prepareQuery,
                 limit: 100,
                 basePath: apiBasePath,
                 periodField: isDocument ? "date" : undefined,
@@ -388,6 +424,8 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
                 renderSelectionPanel,
                 documentMode: isDocument ? { basePath: apiBasePath, capabilities: documentCapabilities } : undefined,
                 views,
+                supportsFieldProjection,
+                extraTableFields,
             }}
         />
     )

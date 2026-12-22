@@ -9,6 +9,8 @@ interface ScrollSentinelProps {
   onIntersect: () => void
   /** Whether data is currently loading (shows spinner). */
   loading?: boolean
+  /** A filtered page can be empty, leaving the sentinel continuously visible. */
+  recheckAfterLoad?: boolean
   /** Whether there is more data to load. Hidden when false. */
   enabled?: boolean
   /** Root margin for IntersectionObserver. Default "200px" (prefetch). */
@@ -26,6 +28,7 @@ interface ScrollSentinelProps {
 export function ScrollSentinel({
   onIntersect,
   loading = false,
+  recheckAfterLoad = false,
   enabled = true,
   rootMargin = "200px",
   scrollContainer,
@@ -42,8 +45,9 @@ export function ScrollSentinel({
     onIntersectRef.current = onIntersect
   }, [onIntersect])
 
+  const paused = recheckAfterLoad && loading
   useEffect(() => {
-    if (!enabled || !ref.current) return
+    if (!enabled || paused || !ref.current) return
 
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -56,7 +60,7 @@ export function ScrollSentinel({
 
     observer.observe(ref.current)
     return () => observer.disconnect()
-  }, [enabled, rootMargin, scrollContainer])
+  }, [enabled, paused, rootMargin, scrollContainer])
 
   if (!enabled) return null
 

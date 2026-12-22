@@ -56,13 +56,9 @@ export function pushRecentSelection(apiEndpoint: string, item: ReferenceOption, 
   storeRecentSelections(apiEndpoint, [item, ...previous.filter(r => r.id !== item.id)], filter)
 }
 
-/**
- * The recent selections a field may offer: without the record whose subtree
- * is excluded. Its descendants cannot be told apart here; the server refuses
- * them as a cycle.
- */
+// Recents carry no ancestry. Only the server can exclude the entire subtree.
 export function offeredRecents(recent: ReferenceOption[], excludeSubtreeOf?: string): ReferenceOption[] {
-  return excludeSubtreeOf ? recent.filter((r) => r.id !== excludeSubtreeOf) : recent
+  return excludeSubtreeOf ? [] : recent
 }
 
 /** The list filter of a field: its static filter and, for a record's own parent, no record of its subtree. */

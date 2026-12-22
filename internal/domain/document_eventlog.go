@@ -163,3 +163,7 @@ func (s *EventLogDocumentService[T]) List(ctx context.Context, filter ListFilter
 func (s *EventLogDocumentService[T]) ListIDs(ctx context.Context, filter ListFilter, maxIDs int) ([]id.ID, error) {
 	return s.next.ListIDs(ctx, filter, maxIDs)
 }
+
+func (s *EventLogDocumentService[T]) Lookup(ctx context.Context, filter ListFilter, fields LookupFields) (LookupPage, error) {
+	return LookupFrom(s.next).Lookup(ctx, filter, fields)
+}

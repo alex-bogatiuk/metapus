@@ -56,6 +56,21 @@ func TestDocumentListIDsReadPolicy(t *testing.T) {
 			require.Equal(t, backend.directIDs, ids)
 			require.Empty(t, backend.filters)
 
+			rawTotal := int64(3)
+			candidates := []*rlsTestDocument{hidden, visible, other}
+			backend.pages = []CursorListResult[*rlsTestDocument]{{Items: candidates, TotalCount: &rawTotal}, {Items: candidates}}
+			page, err := target.svc.List(readCtx, ListFilter{})
+			require.NoError(t, err)
+			require.Nil(t, page.TotalCount)
+			require.True(t, backend.filters[0].SkipCount)
+			count, err := target.svc.List(readCtx, ListFilter{CountOnly: true})
+			require.NoError(t, err)
+			require.Empty(t, count.Items)
+			require.NotNil(t, count.TotalCount)
+			require.Equal(t, int64(2), *count.TotalCount)
+			require.ElementsMatch(t, []string{"id", "organization_id"}, CountColumns(backend.filters[1]))
+			backend.filters = nil
+
 			backend.pages = []CursorListResult[*rlsTestDocument]{
 				{Items: []*rlsTestDocument{hidden}, HasMore: true, NextCursor: "next"},
 				{Items: []*rlsTestDocument{visible, other}},
@@ -64,6 +79,7 @@ func TestDocumentListIDsReadPolicy(t *testing.T) {
 			ids, err = target.svc.ListIDs(readCtx, filter, 2)
 			require.NoError(t, err)
 			require.Equal(t, []id.ID{visible.ID, other.ID}, ids)
+			require.Equal(t, ids, []id.ID{page.Items[0].ID, page.Items[1].ID})
 			require.Len(t, backend.filters, 2)
 			require.Nil(t, backend.filters[0].CursorReq)
 			require.Equal(t, &cursor.Request{Direction: cursor.DirAfter, Token: "next"}, backend.filters[1].CursorReq)

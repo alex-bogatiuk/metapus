@@ -97,6 +97,19 @@ type DocumentCustomRoutesHandler interface {
 	RegisterCustomDocumentRoutes(group *gin.RouterGroup, permission string)
 }
 
+type ListCountHandler interface{ Count(c *gin.Context) }
+
+func registerList(group *gin.RouterGroup, handler interface{ List(*gin.Context) }, permission string) {
+	read := middleware.RequirePermission(permission + ":read")
+	group.GET("", read, handler.List)
+	if reader, ok := handler.(interface{ Lookup(*gin.Context) }); ok {
+		group.GET("/lookup", read, reader.Lookup)
+	}
+	if counter, ok := handler.(ListCountHandler); ok {
+		group.GET("/count", read, counter.Count)
+	}
+}
+
 // ListExportHandler is an optional interface for exporting a list to XLSX.
 // When a handler implements this interface, RegisterCatalogRoutes / RegisterDocumentRoutes
 // automatically adds POST /export-list requiring the entity read permission.
@@ -121,7 +134,7 @@ func RegisterCatalogRoutes(group *gin.RouterGroup, handler CatalogRouteHandler, 
 		replay = presenter.ReplayPresenter()
 	}
 	idempotency := middleware.CommandIdempotencyWithReplay(false, replay)
-	group.GET("", middleware.RequirePermission(permission+":read"), handler.List)
+	registerList(group, handler, permission)
 	group.POST("", middleware.RequirePermission(permission+":create"), idempotency, handler.Create)
 	group.GET("/:id", middleware.RequirePermission(permission+":read"), handler.Get)
 	group.PUT("/:id", middleware.RequirePermission(permission+":update"), idempotency, handler.Update)
@@ -221,7 +234,7 @@ func RegisterDocumentRoutes(group *gin.RouterGroup, handler DocumentRouteHandler
 		return []gin.HandlerFunc{check, boundary, handle}
 	}
 	if caps.List {
-		group.GET("", middleware.RequirePermission(permission+":read"), handler.List)
+		registerList(group, handler, permission)
 	}
 	if caps.Create {
 		group.POST("", command("create", handler.Create)...)

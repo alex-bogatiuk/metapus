@@ -108,6 +108,7 @@ async function setup(page: Page, url = path + "new", { resolve, cellMode, noBase
       const prefix = "/api/v1/catalog/" + catalog.routePrefix
       const baseQuery = catalog.key === "currency" && searchParams.get("filter")?.includes('"is_base"')
       const items = noBase && baseQuery ? [] : entries[catalog.key]
+      if (pathname === prefix + "/lookup") return json(route, { items: items.map(({ id, name, code }) => ({ id, name, code })), hasMore: false })
       if (pathname === prefix) return json(route, { items, hasMore: false, hasPrev: false, totalCount: items.length })
       if (pathname.startsWith(prefix + "/")) return json(route, items.find(item => pathname.endsWith(item.id)))
     }

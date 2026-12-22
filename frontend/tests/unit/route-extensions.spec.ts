@@ -140,4 +140,6 @@ test("the add-on's own part joins document requests and responses", () => {
   expect(() => detail.response!.parse({ ...doc, recommendations: [{ ...row, urgent: "yes" }] })).toThrow()
   expect(() => post.response!.parse({ ...doc, posted: true, postedVersion: 1, recommendations: [row] })).not.toThrow()
   expect(() => list.response!.parse({ items: [doc], hasMore: false, hasPrev: false, totalCount: 1 })).not.toThrow()
+  expect(() => list.response!.parse({ items: [{ id: "id", version: 1, deletionMark: false, posted: false, postedVersion: 0 }], hasMore: false, hasPrev: false, totalCount: null })).not.toThrow()
+  expect(() => list.response!.parse({ items: [{ ...doc, mileage: "bad" }], hasMore: false, hasPrev: false, totalCount: null })).toThrow()
 })

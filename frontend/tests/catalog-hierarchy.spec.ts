@@ -75,7 +75,7 @@ async function serve(page: Page) {
         }
         if (path === "/meta/Counterparty/filters" || path === "/meta/counterparty/filters") return json(route, [])
         if (path === "/meta/Counterparty" || path === "/meta/counterparty") return json(route, metadata)
-        if (path === api && request.method() === "GET") {
+        if ((path === api || path === api + "/lookup") && request.method() === "GET") {
             const filter: AdvancedFilterItem[] = JSON.parse(searchParams.get("filter") ?? "[]")
             lists.push({ filter, orderBy: searchParams.get("orderBy") })
             let found = rows
@@ -86,6 +86,7 @@ async function serve(page: Page) {
                     found = found.filter((row) => !excluded.has(row.id))
                 }
             }
+            if (path === api + "/lookup") return json(route, { items: found, hasMore: false })
             return json(route, { items: found.map((row) => response(row)), hasMore: false, hasPrev: false, totalCount: found.length })
         }
         if (path === api && request.method() === "POST") {
@@ -122,9 +123,9 @@ test("a stored group offers neither itself nor its subtree, even from recent sel
     const fixture = await serve(page)
     await page.goto(`/catalogs/counterparties/${groupA}`)
     await expect(page.locator('[data-field="name"] input')).toHaveValue("Группа А")
-    // The group was chosen as a parent elsewhere; it is the only recent selection.
+    // Both the group and its child were previously selected elsewhere.
     await page.evaluate(([key, value]) => localStorage.setItem(`metapus-scoped-ref-recent:${localStorage.getItem("metapus-cache-scope")}:${key}`, value), [
-        `${api}::${JSON.stringify(foldersOnly)}`, JSON.stringify([{ id: groupA, name: "Группа А", code: "G-A" }]),
+        `${api}::${JSON.stringify(foldersOnly)}`, JSON.stringify([rows[0], rows[1]].map(({ id, name, code }) => ({ id, name, code }))),
     ])
     // A stored group shows a badge, not the switch.
     await expect(page.locator('[data-field="isFolder"]')).toHaveCount(0)
@@ -202,4 +203,15 @@ test("event log filters by catalog key, then record, and clears them independent
     await expect.poll(() => filters.at(-1)).toEqual([metadata.key, null])
     await page.getByRole("button", { name: "Очистить фильтр объекта" }).click()
     await expect.poll(() => filters.at(-1)).toEqual([null, null])
+})
+
+test("parent suggestions use lookup and display an allowed code when the name is hidden", async ({ page }) => {
+    await serve(page)
+    await page.route("**/api/v1/catalog/counterparties/lookup?*", (route) =>
+        json(route, { items: [{ id: groupC, code: "ONLY-CODE", isFolder: true }], hasMore: false }))
+    await page.goto("/catalogs/counterparties/new")
+    await parentField(page).click()
+    await expect(offered(page)).toHaveText(["ONLY-CODE"])
+    await offered(page).click()
+    await expect(parentField(page)).toContainText("ONLY-CODE")
 })

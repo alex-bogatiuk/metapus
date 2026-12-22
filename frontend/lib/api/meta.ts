@@ -14,6 +14,7 @@ export type MetadataEntityResponse = EntityMetadata
 
 // ── Caches ─────────────────────────────────────────────────────────────
 
+const registeredKeys = new Map<string, string>()
 const metaEntityCache = new Map<string, Promise<MetadataEntityResponse>>()
 const metaEntityValueCache = new Map<string, MetadataEntityResponse>()
 const metaFiltersCache = new Map<string, Promise<FilterFieldMeta[]>>()
@@ -29,6 +30,7 @@ export function clearFieldMetadata() {
 }
 
 onScopeReset(() => {
+    registeredKeys.clear()
     clearFieldMetadata()
     listViewsCache.clear(); listViewsValueCache.clear()
 })
@@ -38,7 +40,7 @@ function normalizeMetadataName(entityName: string): string {
     if (!normalized) {
         throw new Error("Metadata entity name is required")
     }
-    return normalized
+    return registeredKeys.get(normalized) ?? normalized
 }
 
 function normalizeListViewEntityType(entityType: string): string {
@@ -59,7 +61,7 @@ export function getCachedMetaEntity(entityName: string): Promise<MetadataEntityR
     if (cached) return cached
 
     const request = apiFetch<JsonValue>(
-        `/meta/${encodeURIComponent(normalized)}`
+        `/meta/${encodeURIComponent(entityName.trim())}`
     ).then(val => entityMetadataSchema.parse(val)).then((data) => {
         assertCurrentSession(generation)
         if (metaEntityCache.get(normalized) === request) metaEntityValueCache.set(normalized, data)
@@ -100,14 +102,14 @@ export function getCachedMetaFilters(entityName: string): Promise<FilterFieldMet
 }
 
 export function readCachedMetaFilters(entityName: string): FilterFieldMeta[] | undefined {
-    const normalized = entityName.trim()
-    if (!normalized) return undefined
+    if (!entityName.trim()) return undefined
+    const normalized = normalizeMetadataName(entityName)
     return metaFiltersValueCache.get(normalized)
 }
 
 export function readCachedMetaEntity(entityName: string): MetadataEntityResponse | undefined {
-    const normalized = entityName.trim()
-    if (!normalized) return undefined
+    if (!entityName.trim()) return undefined
+    const normalized = normalizeMetadataName(entityName)
     return metaEntityValueCache.get(normalized)
 }
 
@@ -157,8 +159,14 @@ export function readCachedListViews(entityType: string): ListView[] | undefined 
 // ── Meta APIs ─────────────────────────────────────────────────────────
 
 export const metaApi = {
-    listEntities: () =>
-        apiFetch<JsonValue>("/meta/entities").then(value => z.array(entitySummarySchema).parse(value)),
+    listEntities: async () => {
+        const generation = getSessionGeneration()
+        const entities = z.array(entitySummarySchema).parse(await apiFetch<JsonValue>("/meta/entities"))
+        assertCurrentSession(generation)
+        registeredKeys.clear()
+        for (const entity of entities) registeredKeys.set(entity.name, entity.key)
+        return entities
+    },
     getFilters: getCachedMetaFilters,
     getEntity: getCachedMetaEntity,
 }

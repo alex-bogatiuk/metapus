@@ -456,3 +456,29 @@ func TestAutoDocumentPartsRejectUndeclaredLines(t *testing.T) {
 	_, err = deriveAutoShape(reflect.TypeFor[autoProbe](), catalog)
 	require.ErrorContains(t, err, "documents only")
 }
+
+// A promoted field on an absent optional embedded struct is represented by
+// its zero response value. The next row must still read its actual value.
+type ProjectionOptional struct {
+	Note string `db:"note" json:"note"`
+}
+
+func TestAutoProjectionEmbeddedNil(t *testing.T) {
+	type line struct {
+		LineID id.ID `db:"line_id" json:"lineId"`
+		LineNo int   `db:"line_no" json:"lineNo"`
+		*ProjectionOptional
+	}
+	part, err := deriveAutoLine("Lines", "lines", reflect.TypeFor[line]())
+	require.NoError(t, err)
+	for _, model := range []line{{LineID: id.New(), LineNo: 1}, {LineID: id.New(), LineNo: 2, ProjectionOptional: &ProjectionOptional{Note: "value"}}} {
+		dst := reflect.New(part.read).Elem()
+		copyReadFields(reflect.ValueOf(model), dst, part.readFields)
+		require.Equal(t, model.LineID, dst.FieldByName("LineID").Interface())
+		want := ""
+		if model.ProjectionOptional != nil {
+			want = model.Note
+		}
+		require.Equal(t, want, dst.FieldByName("Note").String())
+	}
+}

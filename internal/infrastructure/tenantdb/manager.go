@@ -57,6 +57,7 @@ func DefaultManagerConfig() ManagerConfig {
 
 // ManagedPool wraps pgxpool.Pool with lifecycle tracking.
 type ManagedPool struct {
+	columns  *Columns
 	pool     *pgxpool.Pool
 	tenant   *tenantcore.Tenant
 	lastUsed atomic.Int64 // Unix timestamp
@@ -73,6 +74,16 @@ type ManagedPool struct {
 // Touch updates last used timestamp.
 func (mp *ManagedPool) Touch() {
 	mp.lastUsed.Store(time.Now().Unix())
+}
+
+// Columns returns the metadata for this pool generation.
+func (mp *ManagedPool) Columns() *Columns {
+	mp.mu.Lock()
+	defer mp.mu.Unlock()
+	if mp.columns == nil {
+		mp.columns = new(Columns)
+	}
+	return mp.columns
 }
 
 // Pool returns underlying pgxpool.Pool.
@@ -494,6 +505,11 @@ func (m *Manager) checkTenantStatuses() {
 		mp.mu.Lock()
 		previous := mp.blocked
 		mp.blocked = rejection
+		// A held request can outlive a schema change and its rollback.
+		// Leave that request its snapshot, but never reuse it on readmission.
+		if rejection != nil {
+			mp.columns = nil
+		}
 		mp.mu.Unlock()
 		if previous != rejection {
 			if errors.Is(rejection, tenantcore.ErrSchemaMismatch) {

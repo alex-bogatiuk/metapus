@@ -65,6 +65,8 @@ export interface AutoListColumn {
     enumEntity?: string
     /** Canonical filter field key (e.g. networkId for a `network` display column). */
     filterKey?: string
+    /** Public list-row JSON keys required to render or summarize this column. */
+    requiredFields?: readonly string[]
 }
 
 /** Props passed to custom form components rendered via UIRegistry */

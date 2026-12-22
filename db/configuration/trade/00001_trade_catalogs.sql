@@ -25,7 +25,9 @@ CREATE TABLE cat_items (
 COMMENT ON TABLE cat_items IS 'Номенклатура: запчасти, жидкости и аксессуары по артикулу производителя';
 CREATE UNIQUE INDEX idx_cat_items_code ON cat_items (code)
  WHERE _deleted_at IS NULL AND code != '';
-CREATE INDEX idx_cat_items_keyset ON cat_items (name,id) WHERE _deleted_at IS NULL;
+CREATE INDEX idx_cat_items_keyset ON cat_items (name,id);
+CREATE INDEX idx_cat_items_name_trgm ON cat_items USING gin (name gin_trgm_ops);
+CREATE INDEX idx_cat_items_code_trgm ON cat_items USING gin (code gin_trgm_ops);
 CREATE INDEX idx_cat_items_article ON cat_items (article) WHERE _deleted_at IS NULL AND article != '';
 CREATE TRIGGER trg_cat_items_txid BEFORE UPDATE ON cat_items FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_cat_items_soft_delete BEFORE UPDATE OF deletion_mark ON cat_items FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
@@ -49,7 +51,7 @@ CREATE TABLE cat_warehouses (
 COMMENT ON TABLE cat_warehouses IS 'Склады: торговый зал, основной склад, склад брака, зона сервиса';
 CREATE UNIQUE INDEX idx_cat_warehouses_code ON cat_warehouses (code)
  WHERE _deleted_at IS NULL AND code != '';
-CREATE INDEX idx_cat_warehouses_keyset ON cat_warehouses (name,id) WHERE _deleted_at IS NULL;
+CREATE INDEX idx_cat_warehouses_keyset ON cat_warehouses (name,id);
 CREATE TRIGGER trg_cat_warehouses_txid BEFORE UPDATE ON cat_warehouses FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_cat_warehouses_soft_delete BEFORE UPDATE OF deletion_mark ON cat_warehouses FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_warehouses_updated_at BEFORE UPDATE ON cat_warehouses FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -72,7 +74,7 @@ CREATE TABLE cat_customer_order_states (
 COMMENT ON TABLE cat_customer_order_states IS 'Состояния заказов покупателей: названия магазина, каждое со статусом open / in_progress / completed / cancelled';
 CREATE UNIQUE INDEX idx_cat_customer_order_states_code ON cat_customer_order_states (code)
  WHERE _deleted_at IS NULL AND code != '';
-CREATE INDEX idx_cat_customer_order_states_keyset ON cat_customer_order_states (name,id) WHERE _deleted_at IS NULL;
+CREATE INDEX idx_cat_customer_order_states_keyset ON cat_customer_order_states (name,id);
 CREATE TRIGGER trg_cat_customer_order_states_txid BEFORE UPDATE ON cat_customer_order_states FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_cat_customer_order_states_soft_delete BEFORE UPDATE OF deletion_mark ON cat_customer_order_states FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_customer_order_states_updated_at BEFORE UPDATE ON cat_customer_order_states FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -104,7 +106,7 @@ CREATE TABLE cat_price_types (
 COMMENT ON TABLE cat_price_types IS 'Виды цен: не больше одного основного в каждой валюте';
 CREATE UNIQUE INDEX idx_cat_price_types_code ON cat_price_types (code)
  WHERE _deleted_at IS NULL AND code != '';
-CREATE INDEX idx_cat_price_types_keyset ON cat_price_types (name,id) WHERE _deleted_at IS NULL;
+CREATE INDEX idx_cat_price_types_keyset ON cat_price_types (name,id);
 CREATE INDEX idx_cat_price_types_currency ON cat_price_types (currency_id);
 CREATE UNIQUE INDEX idx_cat_price_types_main ON cat_price_types (currency_id)
  WHERE is_main AND NOT deletion_mark AND _deleted_at IS NULL;

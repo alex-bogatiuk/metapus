@@ -42,7 +42,7 @@ export interface CursorListResponse<T> {
   hasMore: boolean
   hasPrev: boolean
   targetIndex?: number
-  /** Total count. null means COUNT was skipped (skipCount=true or cursor navigation). */
+  /** Total count. null means a count was skipped or is unavailable under the read policy. */
   totalCount: number | null
 }
 
@@ -61,8 +61,10 @@ export interface CursorListParams {
   before?: string
   /** Target ID — teleport to this item in the list */
   around?: string
-  /** Skip COUNT(*) for performance. Frontend sets this to skip expensive count on sort-only changes. */
+  /** Skip COUNT(*) for performance. Tables and pickers request exact totals separately. */
   skipCount?: boolean
+  /** Public list-row JSON keys to project on the server (?fields=a,b,c). */
+  fields?: readonly string[]
 }
 
 /**

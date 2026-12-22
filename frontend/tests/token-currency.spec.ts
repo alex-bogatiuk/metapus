@@ -102,6 +102,7 @@ test("token currency can be selected and saved repeatedly with a strict update b
       }
       return json(route, token)
     }
+    if (url.pathname === "/api/v1/catalog/currencies/lookup") return json(route, { items: [{ id: currency.id, name: currency.name, code: currency.code }], hasMore: false })
     if (url.pathname === "/api/v1/catalog/currencies") return json(route, { items: [currency], totalCount: 1, hasMore: false, hasPrev: false })
     if (url.pathname === `/api/v1/catalog/currencies/${currencyId}`) return json(route, currency)
     return json(route, { items: [], total: 0 })

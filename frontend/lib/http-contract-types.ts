@@ -10,6 +10,8 @@ export interface HTTPRouteContract {
   requestParts?: Readonly<Record<string, readonly string[]>>
   nullablePartFields?: Readonly<Record<string, readonly string[]>>
   response: z.ZodType | null
+  /** Add-on item contract merged into each element of a cursor list response. */
+  responseItem?: z.ZodType
   /** Table parts declared by this route, including collections owned by an add-on. */
   responseParts?: readonly string[]
   requestPartSchemas?: Readonly<Record<string, z.ZodType>>

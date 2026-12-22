@@ -106,6 +106,17 @@ async function setup(page: Page, kind: "currency" | "counterparty" = "currency",
   }
 }
 
+/** Scrolls to the target: the table draws only the rows near the viewport. */
+async function targetRow(page: Page) {
+  const row = page.locator(`[data-row-id="${targetId}"]`)
+  await expect(page.locator("tr[data-row-id]").first()).toBeVisible()
+  await expect(async () => {
+    await (await row.count() ? row : page.locator("tr[data-row-id]").last()).scrollIntoViewIfNeeded()
+    await expect(row).toBeInViewport({ timeout: 200 })
+  }).toPass()
+  return row
+}
+
 function autoField(page: Page, name: string) {
   return page.locator(`label[for="${name}"]`).locator("..").locator("input")
 }
@@ -124,12 +135,12 @@ async function expectRevealed(page: Page, listPath: string) {
 
 test("AutoForm reveals repeated saves in a cached list, preserving sort, search and filters despite MRU history", async ({ page }) => {
   const server = await setup(page)
-  await page.goto(`${server.listPath}?sort=name&dir=desc&view=kept`)
-  await expect(page.locator(`[data-row-id="${targetId}"]`)).toBeVisible()
+  await page.goto(`${server.listPath}?sort=name&dir=desc&keep=1`)
+  await targetRow(page)
   await page.getByPlaceholder("Поиск (Ctrl+F)").fill("Запись")
   await expect.poll(() => server.lists.at(-1)?.searchParams.get("search")).toBe("Запись")
   for (const revision of [1, 2]) {
-    await page.locator(`[data-row-id="${targetId}"]`).dblclick()
+    await (await targetRow(page)).dblclick()
     await expect(autoField(page, "name")).toBeVisible()
     await page.locator('[data-tab-id="/"]').click()
     await expect(page).toHaveURL("/")
@@ -139,7 +150,7 @@ test("AutoForm reveals repeated saves in a cached list, preserving sort, search 
     await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
     await expectRevealed(page, server.listPath)
     await expect(page.locator(`[data-row-id="${targetId}"]`)).toContainText(`Запись обновлена ${revision}`)
-    await expect(page).toHaveURL(`${server.listPath}?sort=name&dir=desc&view=kept`)
+    await expect(page).toHaveURL(`${server.listPath}?sort=name&dir=desc&keep=1`)
     await expect(page.getByPlaceholder("Поиск (Ctrl+F)")).toHaveValue("Запись")
     const around = server.aroundRequests().at(-1)!
     expect(around.searchParams.get("orderBy")).toBe("-name")
@@ -202,7 +213,7 @@ for (const create of [false, true]) {
 test("AutoForm back to list selects the open record, keeps the list's sort and leaves the form open", async ({ page }) => {
   const server = await setup(page)
   await page.goto(`${server.listPath}?sort=name&dir=desc`)
-  await page.locator(`[data-row-id="${targetId}"]`).dblclick()
+  await (await targetRow(page)).dblclick()
   await expect(autoField(page, "name")).toBeVisible()
   await page.getByRole("button", { name: "К списку", exact: true }).click()
   await expectRevealed(page, server.listPath)
@@ -226,7 +237,7 @@ test("back to list from a new record opens the list without selecting anything",
   await expect(autoField(page, "name")).toBeVisible()
   await page.getByRole("link", { name: "К списку", exact: true }).click()
   await expect(page).toHaveURL(server.listPath)
-  await expect(page.locator("tr[data-row-id]")).toHaveCount(80)
+  await expect(page.getByText("Запись 001", { exact: true })).toBeVisible()
   expect(server.aroundRequests()).toHaveLength(0)
 })
 
@@ -237,7 +248,7 @@ test("a target excluded from the list keeps filters and falls back to fresh rows
   await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
   await expect(page).toHaveURL(server.listPath)
   await expect(page.getByText("Не удалось показать запись в текущем списке. Возможно, она скрыта фильтрами или недоступна.", { exact: true })).toBeVisible()
-  await expect(page.locator("tr[data-row-id]")).toHaveCount(80)
+  await expect(page.getByText("Запись 001", { exact: true })).toBeVisible()
   await expect(page.locator('[data-focused="true"]')).toHaveCount(0)
   expect(JSON.parse(server.aroundRequests()[0].searchParams.get("filter")!)).toContainEqual({ field: "name", fieldType: "string", operator: "contains", value: "Запись" })
 })
@@ -254,7 +265,7 @@ test("a transient around failure can be retried", async ({ page }) => {
 test("an around failure on a cached list explains the failure and allows refresh to retry", async ({ page }) => {
   const server = await setup(page, "currency", { failOnce: true })
   await page.goto(server.listPath)
-  await page.locator(`[data-row-id="${targetId}"]`).dblclick()
+  await (await targetRow(page)).dblclick()
   await autoField(page, "name").fill("Запись после ошибки")
   await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
   await expect(page.getByText("Не удалось показать запись. Обновите список.", { exact: true })).toBeVisible()
@@ -266,7 +277,7 @@ test("an around failure on a cached list explains the failure and allows refresh
 test("a late around response cannot overwrite a newer sort request", async ({ page }) => {
   const server = await setup(page)
   await page.goto(`${server.listPath}?sort=name&dir=desc`)
-  await page.locator(`[data-row-id="${targetId}"]`).dblclick()
+  await (await targetRow(page)).dblclick()
   await autoField(page, "name").fill("Запись актуальная")
   server.holdAround()
   await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()

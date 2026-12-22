@@ -7,34 +7,26 @@ package postgres
 
 import (
 	"context"
-	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
-	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
 // RefDisplay is a lightweight representation of a referenced catalog entity.
 // Sent alongside the raw ID so the frontend can display human-readable names.
 type RefDisplay struct {
-	TypeLabel string `json:"typeLabel,omitempty"`
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Code      string `json:"code,omitempty"`
+	TypeLabel     string `json:"typeLabel,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Code          string `json:"code,omitempty"`
+	Symbol        string `json:"symbol,omitempty"`
+	DecimalPlaces *int   `json:"decimalPlaces,omitempty"`
 }
 
 // ReferenceResolver batch-resolves catalog IDs to display names.
-// It collects IDs per table, executes one SELECT per table, and returns a map.
-//
-// Usage:
-//
-//	resolver := NewReferenceResolver()
-//	resolver.Add("cat_counterparties", doc.CounterpartyID)
-//	resolver.Add("cat_merchants", doc.MerchantID)
-//	resolved, err := resolver.Resolve(ctx)
-//	supplierName := resolved["cat_counterparties"][doc.CounterpartyID.String()]
+// Each table gets one SELECT per IDBatchSize distinct keys. Multiple
+// statements can share a single batch on the request's connection.
 type ReferenceResolver struct {
 	// table → set of IDs to resolve
 	pending map[string]map[id.ID]struct{}
@@ -98,55 +90,20 @@ func (rr ResolvedRefs) GetPtr(table string, entityID *id.ID) *RefDisplay {
 // Empty reports whether no reference was added, so nothing needs to be read.
 func (r *ReferenceResolver) Empty() bool { return len(r.pending) == 0 }
 
-// Resolve reads the names of all pending IDs, one batch per table, through
-// the request's authorized reader (readaccess): a reference the user may not
-// read stays unresolved.
+// Resolve reads only authorized display fields, grouped by target table.
 func (r *ReferenceResolver) Resolve(ctx context.Context) (ResolvedRefs, error) {
-	result := make(ResolvedRefs, len(r.pending))
-
-	for table, idSet := range r.pending {
-		if len(idSet) == 0 {
-			continue
-		}
-
-		ids := make([]id.ID, 0, len(idSet))
-		for eid := range idSet {
-			ids = append(ids, eid)
-		}
-
-		refs, err := batchResolveName(ctx, table, ids)
-		if err != nil {
-			return nil, fmt.Errorf("resolve %s: %w", table, err)
-		}
-		result[table] = refs
-	}
-
-	return result, nil
-}
-
-// referenceRows reads reference projections through the authorized reader.
-func referenceRows(ctx context.Context, table string, ids []id.ID) ([]readaccess.Projection, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	reads, ok := readaccess.FromContext(ctx)
-	if !ok {
-		return nil, apperror.NewForbidden("authorized reference reader is unavailable")
-	}
-	if _, err := reads.Require(ctx, table); err != nil {
-		if apperror.GetHTTPStatus(err) == http.StatusForbidden {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return reads.ReadIDs(ctx, table, ids)
-}
-
-func batchResolveName(ctx context.Context, table string, ids []id.ID) (map[string]RefDisplay, error) {
-	rows, err := referenceRows(ctx, table, ids)
+	groups, err := readaccess.ReadReferenceGroups(ctx, r.pending)
 	if err != nil {
 		return nil, err
 	}
+	result := make(ResolvedRefs, len(r.pending))
+	for table := range r.pending {
+		result[table] = referenceDisplays(table, groups[table])
+	}
+	return result, nil
+}
+
+func referenceDisplays(table string, rows []readaccess.Projection) map[string]RefDisplay {
 	result := make(map[string]RefDisplay, len(rows))
 	for _, row := range rows {
 		name, _ := row.Fields["name"].(string)
@@ -159,9 +116,16 @@ func batchResolveName(ctx context.Context, table string, ids []id.ID) (map[strin
 				name, _ = row.Fields["email"].(string)
 			}
 		}
-		result[row.ID.String()] = RefDisplay{ID: row.ID.String(), Name: name, Code: code}
+		display := RefDisplay{ID: row.ID.String(), Name: name, Code: code}
+		if symbol, ok := row.Fields["symbol"].(string); ok && symbol != "" {
+			display.Symbol = symbol
+		}
+		if dp, ok := row.Fields["decimalPlaces"].(int); ok {
+			display.DecimalPlaces = &dp
+		}
+		result[row.ID.String()] = display
 	}
-	return result, nil
+	return result
 }
 
 func (d RefDisplay) DisplayName() string { return d.Name }

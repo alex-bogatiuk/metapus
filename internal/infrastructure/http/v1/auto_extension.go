@@ -349,6 +349,29 @@ func (s *extensionSpec) responseType(wire func(string) string) reflect.Type {
 	return reflect.StructOf(fields)
 }
 
+// listRowType is the extension's part of a <Name>ListRow: every header field
+// made projection-optional using listRowField, plus reference displays.
+func (s *extensionSpec) listRowType(wire func(string) string) reflect.Type {
+	fields := make([]reflect.StructField, 0, len(s.fields))
+	for _, f := range s.fields {
+		tag := `json:"` + f.json
+		if f.hasDisplay() {
+			if !f.typed() {
+				tag += ",omitempty"
+			}
+			fields = append(fields, reflect.StructField{
+				Name: wire(f.display),
+				Type: reflect.TypeFor[*postgres.RefDisplay](),
+				Tag:  reflect.StructTag(`json:"` + f.displayJSON() + `,omitempty"`),
+			})
+		} else if _, options, ok := strings.Cut(f.field.Tag.Get("json"), ","); ok {
+			tag += "," + options
+		}
+		fields = append(fields, listRowField(reflect.StructField{Name: wire(f.name), Type: f.field.Type, Tag: reflect.StructTag(tag + `"`)}))
+	}
+	return reflect.StructOf(fields)
+}
+
 // optional is the request type of a field: a pointer, nil when omitted.
 func optional(t reflect.Type) reflect.Type {
 	if t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Map {
@@ -365,13 +388,15 @@ func ownName(name string) string { return name }
 // frontend route table merges them into the base's (registerHTTPRoutes).
 func (s *extensionSpec) HTTPContracts() spec.Bundle {
 	name := s.contractName()
-	request, response := name+"Request", name+"Response"
+	request, response, listRow := name+"Request", name+"Response", name+"ListRow"
 	bundle := spec.Bundle{Contracts: []spec.Contract{
 		{Name: request, Type: s.requestType(ownName), Direction: spec.Input},
 		{Name: response, Type: s.responseType(ownName), Direction: spec.Output},
+		{Name: listRow, Type: s.listRowType(ownName), Direction: spec.Output},
 	}}
 	base := "/" + string(s.target.Kind) + "/" + s.target.Route
 	bundle.Routes = append(bundle.Routes,
+		spec.RouteContract{Scope: "api", Method: "GET", Path: base, ResponseItem: listRow, Extends: true},
 		spec.RouteContract{Scope: "api", Method: "GET", Path: base + "/:id", Response: response, Extends: true},
 		spec.RouteContract{Scope: "api", Method: "POST", Path: base, Request: request, Response: response, Extends: true},
 		spec.RouteContract{Scope: "api", Method: "PUT", Path: base + "/:id", Request: request, Response: response, Extends: true},
@@ -719,6 +744,12 @@ type extensibleEntity interface {
 	extensionSpecs() []*extensionSpec
 }
 
+// listProjectionEntity is an entity registration whose GET /list serves
+// <Name>ListRow and supports the ?fields=... projection parameter.
+type listProjectionEntity interface {
+	listRowFields() []string
+}
+
 // extensionSpecsOf are the extensions of the entity key, checked against
 // the entity's shape.
 func (a *autoRegistry) extensionSpecsOf(key string, base *autoShape) []*extensionSpec {
@@ -756,14 +787,26 @@ func (r *AutoCatalog[T, PT]) extensionSpecs() []*extensionSpec {
 	return r.extensionSpecsOf(r.EntityDefinition().Key, autoShapeFor[T]())
 }
 
+func (r *AutoCatalog[T, PT]) listRowFields() []string {
+	return extendAutoShape(autoShapeFor[T](), r.extensionSpecs()).listRowFieldNames()
+}
+
 // extensionSpecs are the extensions of the document, checked against its shape.
 func (r *AutoDocument[T, PT]) extensionSpecs() []*extensionSpec {
 	return r.extensionSpecsOf(r.EntityDefinition().Key, autoShapeFor[T]())
 }
 
+func (r *AutoDocument[T, PT]) listRowFields() []string {
+	return extendAutoShape(autoShapeFor[T](), r.extensionSpecs()).listRowFieldNames()
+}
+
 // appendExtensionMetadata adds the fields of the entity's extensions to its
-// metadata.
+// metadata, and marks declarative list-projection entities.
 func appendExtensionMetadata(def *metadata.EntityDef, factory any) {
+	if lp, ok := factory.(listProjectionEntity); ok {
+		def.ListProjection = true
+		def.ListFields = lp.listRowFields()
+	}
 	extensible, ok := factory.(extensibleEntity)
 	if !ok {
 		return
@@ -805,7 +848,7 @@ func extendAutoShape(base *autoShape, specs []*extensionSpec) *autoShape {
 	}
 	shape := *base
 	shape.parts = slices.Clone(base.parts)
-	create, update, read := fieldsOf(base.create), fieldsOf(base.update), fieldsOf(base.read)
+	create, update, read, listRow := fieldsOf(base.create), fieldsOf(base.update), fieldsOf(base.read), fieldsOf(base.listRow)
 	shape.extensions = nil
 	shape.refs = slices.Clone(base.refs)
 	for i, s := range specs {
@@ -829,10 +872,11 @@ func extendAutoShape(base *autoShape, specs []*extensionSpec) *autoShape {
 		create = append(create, request...)
 		update = append(update, request...)
 		read = append(read, fieldsOf(s.responseType(ext.wire))...)
+		listRow = append(listRow, fieldsOf(s.listRowType(ext.wire))...)
 		for _, f := range s.fields {
 			if f.hasDisplay() {
 				shape.refs = append(shape.refs, autoRef{
-					field: f.name, typed: f.typed(), display: ext.wire(f.display), key: f.refKey, extension: s,
+					field: f.name, jsonName: f.json, typed: f.typed(), display: ext.wire(f.display), displayJSON: f.displayJSON(), key: f.refKey, extension: s, index: f.field.Index,
 				})
 			}
 		}
@@ -845,7 +889,8 @@ func extendAutoShape(base *autoShape, specs []*extensionSpec) *autoShape {
 		setPartType(update, part.field, part.create)
 		setPartType(read, part.field, part.read)
 	}
-	shape.create, shape.update, shape.read = reflect.StructOf(create), reflect.StructOf(update), reflect.StructOf(read)
+	shape.create, shape.update, shape.read, shape.listRow = reflect.StructOf(create), reflect.StructOf(update), reflect.StructOf(read), reflect.StructOf(listRow)
+	shape.bindReadPaths()
 	return &shape
 }
 
@@ -886,6 +931,36 @@ func (s *autoShape) respondExtensions(model any, out reflect.Value) {
 			out.FieldByName(ext.wire(f.name)).Set(value.FieldByName(f.name))
 		}
 	}
+}
+
+// respondListExtensions copies included extension fields onto a <Name>ListRow.
+// A model without a stored extension row still shows its zero value for every
+// included extension field, matching the full authorized response.
+func (s *autoShape) appendListExtensions(model any, out httpvalue.ProjectedObject, included map[string]bool) httpvalue.ProjectedObject {
+	for _, ext := range s.extensions {
+		value := ext.spec.valueOf(model, false)
+		var zero reflect.Value
+		for _, f := range ext.spec.fields {
+			if included != nil && !included[f.json] {
+				continue
+			}
+			var src reflect.Value
+			if value.IsValid() {
+				src = value.FieldByName(f.name)
+			} else {
+				if !zero.IsValid() {
+					zero = reflect.Zero(ext.spec.model)
+				}
+				src = zero.FieldByName(f.name)
+			}
+			_, opts, _ := strings.Cut(f.field.Tag.Get("json"), ",")
+			if f.field.Type.Kind() == reflect.Pointer && slices.Contains(strings.Split(opts, ","), "omitempty") && src.IsNil() {
+				continue
+			}
+			out = append(out, httpvalue.ProjectedField{Name: f.json, Value: src.Interface()})
+		}
+	}
+	return out
 }
 
 // extensionHooksOf are the hooks of the extensions of the entity key, whose

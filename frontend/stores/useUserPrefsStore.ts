@@ -57,6 +57,7 @@ interface UserPrefsState {
     listColumns: Record<string, string[]>
     listColumnWidths: Record<string, Record<string, number>>
     isLoaded: boolean
+    loadFailed: boolean
 
     // Actions
     loadPreferences: () => Promise<void>
@@ -76,6 +77,7 @@ const initialState = {
     listColumns: {} as Record<string, string[]>,
     listColumnWidths: {} as Record<string, Record<string, number>>,
     isLoaded: false,
+    loadFailed: false,
 }
 
 export const useUserPrefsStore = create<UserPrefsState>()(
@@ -109,6 +111,7 @@ export const useUserPrefsStore = create<UserPrefsState>()(
                         listColumns,
                         listColumnWidths,
                         isLoaded: true,
+                        loadFailed: false,
                     })
                     // Apply compact mode attribute to DOM (same as in updateInterface)
                     if (typeof document !== "undefined" && interfacePrefs.compactMode !== undefined) {
@@ -119,8 +122,8 @@ export const useUserPrefsStore = create<UserPrefsState>()(
                 } catch (err) {
             if (!isCurrentSession(generation)) return
                     console.error("Failed to load preferences:", err)
-                    // Mark as loaded even on failure — use localStorage fallback
-                    set({ isLoaded: true })
+                    // Only interface preferences are persisted locally. Lists need the server filters.
+                    set({ isLoaded: true, loadFailed: true })
                 }
             },
 

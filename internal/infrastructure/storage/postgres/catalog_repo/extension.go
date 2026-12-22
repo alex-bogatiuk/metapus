@@ -66,6 +66,17 @@ func (r *ExtendedRepository[T]) attach(ctx context.Context, items ...T) error {
 	return r.table.Attach(ctx, values...)
 }
 
+func (r *ExtendedRepository[T]) attachColumns(ctx context.Context, cols []string, items ...T) error {
+	if len(cols) == 0 || len(items) == 0 {
+		return nil
+	}
+	values := make([]any, len(items))
+	for i, item := range items {
+		values[i] = item
+	}
+	return r.table.AttachColumns(ctx, cols, values...)
+}
+
 // Create stores the item, then its extension (a zero one when it has none).
 func (r *ExtendedRepository[T]) Create(ctx context.Context, item T) error {
 	if err := r.inner.Create(ctx, item); err != nil {
@@ -122,8 +133,15 @@ func (r *ExtendedRepository[T]) ExistsByOwnerCode(ctx context.Context, owner id.
 
 func (r *ExtendedRepository[T]) List(ctx context.Context, filter domain.ListFilter) (domain.CursorListResult[T], error) {
 	result, err := r.inner.List(ctx, filter)
-	if err != nil {
+	if err != nil || filter.CountOnly {
 		return result, err
+	}
+	if proj, ok := domain.ProjectedList(filter); ok {
+		cols := proj.ExtensionColumns[r.table.Name()]
+		if len(cols) == 0 {
+			return result, nil
+		}
+		return result, r.attachColumns(ctx, cols, result.Items...)
 	}
 	return result, r.attach(ctx, result.Items...)
 }
@@ -184,4 +202,13 @@ func (r *ExtendedRepository[T]) LockHierarchy(ctx context.Context) error {
 		return apperror.NewInternal(fmt.Errorf("repository %T has no locking port", r.inner))
 	}
 	return locker.LockHierarchy(ctx)
+}
+
+// The inner list builder already includes the registered extension predicates.
+func (r *ExtendedRepository[T]) LookupRows(ctx context.Context, f domain.ListFilter, fields domain.LookupFields, policy []string, project func(T) *domain.LookupRow) (domain.LookupPage, error) {
+	reader, ok := r.inner.(domain.LookupRepository[T])
+	if !ok {
+		return domain.LookupPage{}, fmt.Errorf("extension: lookup reader unavailable")
+	}
+	return reader.LookupRows(ctx, f, fields, policy, project)
 }

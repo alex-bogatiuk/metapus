@@ -1,3 +1,4 @@
+import { invalidateCatalogGroups } from "@/lib/catalog-group-cache"
 import { z } from "zod"
 import { requireHTTPContract, validateHTTPBody } from "@/lib/http-contracts"
 import { jsonObjectSchema } from "@/lib/json-value"
@@ -6,6 +7,7 @@ import { tokenResponseSchema } from "@/lib/schemas/auth"
 import { useAuthStore } from "@/stores/useAuthStore"
 import { requestStepUp } from "@/lib/step-up"
 import { sha256Hex } from "@/lib/api/sha256"
+import { MAX_LIST_URL_LENGTH, normalizeListFields } from "@/lib/list-projection"
 import type { TokenResponse } from "@/types/auth"
 import type { CursorListResponse, CursorListParams } from "@/types/common"
 import type { SetDeletionMarkRequest } from "@/types/catalog"
@@ -299,6 +301,7 @@ async function scopedJSON<T>(scope: string, base: string, path: string, options?
         assertCurrentSession(generation)
         if (contract.response && contract.response !== decode) contract.response.parse(value)
         const result = decode ? decode.parse(value) : value
+        if (scope === "api" && path.startsWith("/catalog/") && /^(POST|PUT|PATCH|DELETE)$/i.test(options?.method ?? "")) invalidateCatalogGroups()
         release()
         return result
     } catch (err) {
@@ -360,14 +363,26 @@ export function checkedJSON<T>(path: string, schema: z.ZodType<T>, options?: Req
 export function buildListQS(params?: CursorListParams): string {
     if (!params) return ""
     const entries: [string, string][] = []
+    let fieldsParam: string | undefined
     for (const [k, v] of Object.entries(params)) {
         if (v === undefined || v === null) continue
         if (k === "filter") {
             if (Array.isArray(v) && v.length > 0) {
                 entries.push(["filter", JSON.stringify(v)])
             }
+        } else if (k === "fields") {
+            const normalized = Array.isArray(v) ? normalizeListFields(v as readonly string[]) : undefined
+            if (normalized) {
+                fieldsParam = normalized.join(",")
+            }
         } else {
             entries.push([k, String(v)])
+        }
+    }
+    if (fieldsParam) {
+        const withFields = new URLSearchParams([...entries, ["fields", fieldsParam]]).toString()
+        if (withFields.length <= MAX_LIST_URL_LENGTH) {
+            return "?" + withFields
         }
     }
     return entries.length > 0 ? "?" + new URLSearchParams(entries).toString() : ""
@@ -375,8 +390,8 @@ export function buildListQS(params?: CursorListParams): string {
 
 // ── Generic CRUD factory ────────────────────────────────────────────────
 
-export interface CatalogApi<TRes, TCreate, TUpdate> {
-    list: (params?: CursorListParams) => Promise<CursorListResponse<TRes>>
+export interface CatalogApi<TRes, TCreate, TUpdate, TListRow = TRes> {
+    list: (params?: CursorListParams) => Promise<CursorListResponse<TListRow>>
     get: (id: string) => Promise<TRes>
     create: (data: TCreate) => Promise<TRes>
     update: (id: string, data: TUpdate) => Promise<TRes>
@@ -389,11 +404,11 @@ export interface CatalogApi<TRes, TCreate, TUpdate> {
  * CRUD client of a catalog. Bodies and responses are checked by the route
  * contracts (generated from the Go DTOs), so the factory needs no schemas.
  */
-export function createCatalogApi<TRes, TCreate, TUpdate>(basePath: string): CatalogApi<TRes, TCreate, TUpdate> {
+export function createCatalogApi<TRes, TCreate, TUpdate, TListRow = TRes>(basePath: string): CatalogApi<TRes, TCreate, TUpdate, TListRow> {
     return {
         _basePath: basePath,
         list: (params?: CursorListParams) =>
-            apiFetch<CursorListResponse<TRes>>(`${basePath}${buildListQS(params)}`),
+            apiFetch<CursorListResponse<TListRow>>(`${basePath}${buildListQS(params)}`),
         get: (id: string) =>
             apiFetch<TRes>(`${basePath}/${id}`),
         create: (data: TCreate) =>

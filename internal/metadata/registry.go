@@ -165,6 +165,10 @@ type EntityDef struct {
 	// omit them because catalog CRUD is still a fixed generic contract.
 	Capabilities *DocumentCapabilities `json:"capabilities,omitempty"`
 	Actions      []EntityActionDef     `json:"actions,omitempty"`
+	// ListProjection reports whether GET /list accepts the ?fields=... projection parameter.
+	ListProjection bool `json:"listProjection,omitzero"`
+	// ListFields lists the public JSON keys selectable via ?fields=... on <Name>ListRow.
+	ListFields []string `json:"-"`
 	// CreateBasedOn lists the documents a document of this type fills
 	// (ввод на основании); the form offers them.
 	CreateBasedOn []CreateBasedOnDef `json:"createBasedOn,omitempty"`
@@ -498,6 +502,7 @@ func (r *Registry) FieldPolicyVocabulary(key string) (fields map[string]bool, pa
 
 // Registry stores entity definitions and reference type mappings.
 type Registry struct {
+	readSchemas map[string]*ReadSchema
 	hidden      func(entity, part, name string) bool
 	entities    map[string]EntityDef
 	byKey       map[string]EntityDef // key (snake_case) → EntityDef for lookup by key
@@ -506,6 +511,7 @@ type Registry struct {
 
 func NewRegistry() *Registry {
 	return &Registry{
+		readSchemas: make(map[string]*ReadSchema),
 		entities:    make(map[string]EntityDef),
 		byKey:       make(map[string]EntityDef),
 		refMappings: make(map[string]string),
@@ -519,6 +525,13 @@ func (r *Registry) Register(def EntityDef) {
 		for i := range def.TableParts {
 			def.TableParts[i].Columns = bindPolicyKeys(def.TableParts[i].Columns)
 		}
+	}
+	if def.Key != "" && (def.Type == TypeCatalog || def.Type == TypeDocument) {
+		schema, err := compileReadSchema(def)
+		if err != nil {
+			panic(err)
+		}
+		r.readSchemas[def.Key] = schema
 	}
 	r.entities[def.Name] = def
 	if def.Key != "" {

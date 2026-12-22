@@ -71,11 +71,11 @@ func TestFilterBodiesRejectUnknownItemKeys(t *testing.T) {
 			for _, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {
 					service := &filterBodyService{}
-					h := NewBaseDocumentHandler(NewBaseHandler(), BaseDocumentHandlerConfig[struct{}, struct{}, struct{}]{Service: service})
+					h := NewBaseDocumentHandler(NewBaseHandler(), BaseDocumentHandlerConfig[struct{}, struct{}, struct{}]{EntityName: "fixture", Service: service})
 					router := gin.New()
 					router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
 						c.Set("permissions_set", map[string]struct{}{"document:fixture:post": {}})
-						c.Request = c.Request.WithContext(appctx.WithUser(c.Request.Context(), &appctx.UserContext{UserID: id.New().String()}))
+						c.Request = c.Request.WithContext(appctx.WithUser(withDocumentReader(c.Request.Context()), &appctx.UserContext{UserID: id.New().String(), Permissions: []string{"document:fixture:read"}}))
 					})
 					h.ConfigureRouteAccess("document:fixture", metadata.DocumentCapabilities{Post: true})
 					router.POST("/docs/export", h.ExportList)

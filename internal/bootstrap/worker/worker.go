@@ -385,7 +385,7 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 		return err
 	}
 
-	txManager := postgres.NewTxManagerFromRawPool(mp.Pool())
+	txManager := postgres.NewTenantTxManager(mp)
 
 	// ── Worker Job Recorder (observability) ────────────────────────────
 	// Writes to sys_worker_jobs for the /admin/worker-jobs UI.

@@ -58,6 +58,15 @@ func TestAnAutomotiveItemIsFoundByItsNormalizedArticle(t *testing.T) {
 	found := func(search string) []string {
 		status, list := call("GET", "/catalog/items?limit=10&search="+url.QueryEscape(search), "")
 		require.Equal(t, 200, status, list)
+		status, lookup := call("GET", "/catalog/items/lookup?limit=10&search="+url.QueryEscape(search), "")
+		require.Equal(t, 200, status, lookup)
+		require.Len(t, lookup["items"], len(list["items"].([]any)))
+		for i, suggestion := range lookup["items"].([]any) {
+			row := suggestion.(map[string]any)
+			require.Equal(t, list["items"].([]any)[i].(map[string]any)["id"], row["id"])
+			require.NotContains(t, row, "brand")
+			require.NotContains(t, row, "normalizedArticle")
+		}
 		var codes []string
 		for _, row := range list["items"].([]any) {
 			codes = append(codes, row.(map[string]any)["code"].(string))

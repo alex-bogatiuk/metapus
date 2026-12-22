@@ -15,6 +15,7 @@ import (
 type testDocumentRouteHandler struct{}
 
 func (testDocumentRouteHandler) List(c *gin.Context)            { c.Status(http.StatusOK) }
+func (testDocumentRouteHandler) Lookup(c *gin.Context)          { c.Status(http.StatusOK) }
 func (testDocumentRouteHandler) Create(c *gin.Context)          { c.Status(http.StatusCreated) }
 func (testDocumentRouteHandler) Get(c *gin.Context)             { c.Status(http.StatusOK) }
 func (testDocumentRouteHandler) Update(c *gin.Context)          { c.Status(http.StatusOK) }
@@ -118,6 +119,9 @@ func TestRegisterDocumentRoutesSkipsDisabledCapabilities(t *testing.T) {
 		metadata.DocumentCapabilities{List: true, Read: true},
 	)
 
+	RegisterDocumentRoutes(router.Group("/api/v1/document/read-only"), testDocumentRouteHandler{},
+		"document:read_only", metadata.DocumentCapabilities{Read: true})
+
 	routes := map[string]bool{}
 	for _, route := range router.Routes() {
 		routes[route.Method+" "+route.Path] = true
@@ -125,6 +129,7 @@ func TestRegisterDocumentRoutesSkipsDisabledCapabilities(t *testing.T) {
 
 	for _, path := range []string{
 		"GET /api/v1/document/withdrawal-request",
+		"GET /api/v1/document/withdrawal-request/lookup",
 		"GET /api/v1/document/withdrawal-request/:id",
 		"POST /api/v1/document/withdrawal-request/:id/approve",
 	} {
@@ -134,6 +139,7 @@ func TestRegisterDocumentRoutesSkipsDisabledCapabilities(t *testing.T) {
 	}
 
 	for _, path := range []string{
+		"GET /api/v1/document/read-only/lookup",
 		"POST /api/v1/document/withdrawal-request",
 		"PUT /api/v1/document/withdrawal-request/:id",
 		"DELETE /api/v1/document/withdrawal-request/:id",

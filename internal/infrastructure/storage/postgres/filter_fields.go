@@ -1,15 +1,18 @@
 package postgres
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
+	pgfilter "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/filter"
 )
 
 // ExtractFilterFields derives trusted filter storage semantics from actual Go
@@ -58,6 +61,7 @@ func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]fil
 			case reflect.TypeFor[types.Quantity]():
 				kind = filter.QuantityValue
 			case reflect.TypeFor[time.Time]():
+				// PostgreSQL infers date, timestamp or timestamptz from the physical column.
 				kind = filter.DateValue
 			}
 			fields[column] = filter.FieldSpec{Kind: kind}
@@ -113,4 +117,19 @@ func OwnedFilterFields(owner reflect.Type, prefix string, fields map[string]filt
 		}
 	}
 	return out
+}
+
+// ListFilterBuilder reads only the tenant calendar, once, and only for a day predicate.
+func ListFilterBuilder(ctx context.Context) pgfilter.Builder {
+	return pgfilter.Builder{Zone: sync.OnceValues(func() (string, error) {
+		var zone string
+		err := MustGetTxManager(ctx).QueryRow(ctx, `SELECT COALESCE(NULLIF(general->>'timezone',''),'UTC') FROM sys_settings WHERE singleton`).Scan(&zone)
+		if err != nil {
+			return "", fmt.Errorf("read list calendar: %w", err)
+		}
+		if _, err = time.LoadLocation(zone); err != nil {
+			return "UTC", nil
+		}
+		return zone, nil
+	})}
 }

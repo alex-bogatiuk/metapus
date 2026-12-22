@@ -155,7 +155,7 @@ func newDocumentFixture(t *testing.T) *documentFixture {
 		c.Set("permissions_set", set)
 		c.Next()
 	})
-	caps := metadata.DocumentCapabilities{Create: true, Read: true, Update: true, Copy: true, SetDeletionMark: true, BatchAction: true}
+	caps := metadata.DocumentCapabilities{List: true, ExportList: true, Create: true, Read: true, Update: true, Copy: true, SetDeletionMark: true, BatchAction: true}
 	v1.RegisterDocumentRoutes(f.router.Group("/docs"), f.h, "doc", caps)
 	v1.RegisterDocumentRoutes(f.router.Group("/own"), independentHandler{f.h}, "doc", caps)
 	return f
@@ -419,4 +419,20 @@ func TestDocumentIdempotencyScope(t *testing.T) {
 		require.Equal(t, before+1, f.count(t, "SELECT count(*) FROM doc_replay"))
 	}
 	require.Equal(t, 1, f.count(t, "SELECT count(*) FROM sys_idempotency"))
+}
+
+func TestDocumentListReferenceFailure(t *testing.T) {
+	f := newDocumentFixture(t)
+	f.call(t, f.ctx, "POST", "/docs", "", _privateDoc, 201)
+	f.fail = true
+	for _, req := range []struct{ method, path, body string }{
+		{"GET", "/docs", ""},
+		{"POST", "/docs/export-list", `{"columns":[{"key":"description","label":"Description"}]}`},
+	} {
+		f.resolved = "unexpected"
+		failed := f.call(t, f.masked(), req.method, req.path, "", req.body, 500)
+		require.Empty(t, f.resolved)
+		require.Empty(t, failed.Header().Get("Content-Disposition"))
+		require.NotContains(t, failed.Body.String(), "private-note")
+	}
 }

@@ -120,3 +120,30 @@ func availableExpression(node *exprpb.Expr, fields, used map[string]bool) error 
 	}
 	return nil
 }
+
+// ReadRuleColumns uses the same JSON field vocabulary as CEL evaluation.
+// Unavailable inputs cannot be silently replaced with a model's zero values.
+func ReadRuleColumns[T any](engine *PolicyEngine, rules []PolicyRule, model T) ([]string, bool) {
+	t := docType(model)
+	if t == nil {
+		return nil, false
+	}
+	fields := globalFieldCache.getFields(t)
+	available := make(map[string]bool, len(fields))
+	for _, field := range fields {
+		if field.DBName != "" && field.JSONName != "" {
+			available[field.JSONName] = true
+		}
+	}
+	used := map[string]bool{}
+	if engine.CheckProjection(rules, available, used) != nil {
+		return nil, false
+	}
+	columns := []string{"id"}
+	for _, field := range fields {
+		if used[field.JSONName] && field.DBName != "id" {
+			columns = append(columns, field.DBName)
+		}
+	}
+	return columns, true
+}

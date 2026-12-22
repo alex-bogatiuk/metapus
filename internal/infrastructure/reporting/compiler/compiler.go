@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Masterminds/squirrel"
@@ -268,6 +269,8 @@ func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req Query
 	}
 
 	// 2. Resolve all field paths → collect JoinSteps and SELECT expressions
+	location := sync.OnceValue(func() *time.Location { return c.tenantLocation(ctx) })
+	builder := pgfilter.Builder{Zone: func() (string, error) { return location().String(), nil }}
 	resolver := newResolver(c.registry, ds, MaxJoinDepth)
 	resolver.authorizeField = func(entity, field string) error { return c.reads.RequireFields(ctx, entity, field) }
 	resolver.authorizeDatasetField = func(field *schema.Field) error {
@@ -317,7 +320,7 @@ func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req Query
 		}
 	} else if _, _, register := access.RegisterView("base"); register {
 		// Register view — its SQL depends on the columns the report reads.
-		query, err := c.registerQuery(ctx, ds, req, selectPaths)
+		query, err := c.registerQuery(ctx, ds, req, selectPaths, location())
 		if err != nil {
 			return squirrel.SelectBuilder{}, err
 		}
@@ -325,7 +328,7 @@ func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req Query
 		if err != nil {
 			return squirrel.SelectBuilder{}, err
 		}
-		qb, err = c.applySimpleFilters(qb, ds, req.Filters)
+		qb, err = c.applySimpleFilters(builder, qb, ds, req.Filters)
 		if err != nil {
 			return squirrel.SelectBuilder{}, err
 		}
@@ -336,7 +339,7 @@ func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req Query
 		if err != nil {
 			return squirrel.SelectBuilder{}, err
 		}
-		qb, err = c.applySimpleFilters(qb, ds, req.Filters)
+		qb, err = c.applySimpleFilters(builder, qb, ds, req.Filters)
 		if err != nil {
 			return squirrel.SelectBuilder{}, err
 		}
@@ -350,7 +353,7 @@ func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req Query
 	// appending JOINs, because filter resolution may register additional JOINs.
 	if len(req.AdvancedFilters) > 0 {
 		var err error
-		qb, err = c.applyAdvancedFilters(qb, resolver, req.AdvancedFilters)
+		qb, err = c.applyAdvancedFilters(builder, qb, resolver, req.AdvancedFilters)
 		if err != nil {
 			return squirrel.SelectBuilder{}, err
 		}
@@ -533,6 +536,7 @@ func (c *Compiler) run(ctx context.Context, ds *schema.Dataset, req QueryRequest
 //
 // All filtering happens at the SQL level (push-down) — zero post-fetch filtering.
 func (c *Compiler) applyAdvancedFilters(
+	builder pgfilter.Builder,
 	qb squirrel.SelectBuilder,
 	r *resolver,
 	items []filter.Item,
@@ -554,7 +558,7 @@ func (c *Compiler) applyAdvancedFilters(
 		}
 
 		// Delegate operator→SQL to the shared filter package
-		cond, err := pgfilter.BuildSingleCondition(resolved, sqlExpr)
+		cond, err := builder.BuildSingleCondition(resolved, sqlExpr)
 		if err != nil {
 			return qb, apperror.NewValidation("invalid report filter").WithDetail("field", item.Field).WithCause(err)
 		}
@@ -565,7 +569,7 @@ func (c *Compiler) applyAdvancedFilters(
 
 // applySimpleFilters adds WHERE clauses for simple (non-executor) datasets.
 // Only processes filters that match declared Fields with FilterOnly or dimension kind.
-func (c *Compiler) applySimpleFilters(qb squirrel.SelectBuilder, ds *schema.Dataset, filters map[string]any) (squirrel.SelectBuilder, error) {
+func (c *Compiler) applySimpleFilters(builder pgfilter.Builder, qb squirrel.SelectBuilder, ds *schema.Dataset, filters map[string]any) (squirrel.SelectBuilder, error) {
 	for key, value := range filters {
 		field := ds.FindField(key)
 		if field == nil {
@@ -587,7 +591,7 @@ func (c *Compiler) applySimpleFilters(qb squirrel.SelectBuilder, ds *schema.Data
 		if err != nil {
 			return qb, err
 		}
-		condition, err := pgfilter.BuildSingleCondition(resolved, "base."+field.Name)
+		condition, err := builder.BuildSingleCondition(resolved, "base."+field.Name)
 		if err != nil {
 			return qb, apperror.NewValidation("invalid report parameter").WithDetail("field", key).WithCause(err)
 		}

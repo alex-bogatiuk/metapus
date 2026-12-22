@@ -195,7 +195,7 @@ func TestExtensionIsNamedAfterItsCatalogAndAddOn(t *testing.T) {
 		require.True(t, route.Extends)
 		routes = append(routes, route.Method+" "+route.Path)
 	}
-	require.Equal(t, []string{"GET /catalog/ext-parts/:id", "POST /catalog/ext-parts", "PUT /catalog/ext-parts/:id"}, routes)
+	require.Equal(t, []string{"GET /catalog/ext-parts", "GET /catalog/ext-parts/:id", "POST /catalog/ext-parts", "PUT /catalog/ext-parts/:id"}, routes)
 }
 
 func TestExtendedShapeCarriesTheExtensionBesideTheCatalog(t *testing.T) {
@@ -325,7 +325,7 @@ func TestDocumentExtensionIsTheHeaderBesideTheParts(t *testing.T) {
 	for _, route := range ext.HTTPContracts().Routes {
 		routes = append(routes, route.Method+" "+route.Path)
 	}
-	require.Equal(t, []string{"GET /document/auto-receipts/:id", "POST /document/auto-receipts", "PUT /document/auto-receipts/:id",
+	require.Equal(t, []string{"GET /document/auto-receipts", "GET /document/auto-receipts/:id", "POST /document/auto-receipts", "PUT /document/auto-receipts/:id",
 		"PUT /document/auto-receipts/:id/repost"}, routes, "a repost takes the update body")
 
 	reg := NewFactoryRegistry()

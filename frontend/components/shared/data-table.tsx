@@ -2,8 +2,10 @@
 
 import type { JsonObject } from "@/lib/json-value"
 
-import React, { useEffect, useMemo, useRef, useState } from "react"
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react"
+import { toast } from "sonner"
 import { Checkbox } from "@/components/ui/checkbox"
 import { cn } from "@/lib/utils"
 import { summarize, type SummaryOperand } from "@/lib/selection-summary"
@@ -39,6 +41,18 @@ export interface Column<T> {
     filterKey?: string
     /** Number of a row for selection totals; absent for non-numeric columns. */
     summary?: (item: T) => SummaryOperand | null
+    /** Public list-row JSON keys required to render or summarize this column. */
+    requiredFields?: readonly string[]
+}
+
+export interface TableScrollAnchor {
+    rowId: string
+    rowOffset: number
+}
+
+export interface TableViewportHandle {
+    getAnchor: () => TableScrollAnchor | null
+    resolveAnchorTop: (anchor: TableScrollAnchor) => number | null
 }
 
 export interface DataTableProps<T extends { id: string }> {
@@ -49,6 +63,10 @@ export interface DataTableProps<T extends { id: string }> {
 
     // ── Selection (from useListSelection) ──────────────────────────────
     selectedIds: string[]
+    /** Snapshot of explicitly selected rows, including rows evicted from the active window. */
+    selectedRecords?: ReadonlyMap<string, T>
+    /** True when Gmail-style "select all by filter" is active. */
+    selectAllByFilter?: boolean
     isAllSelected: boolean
     isIndeterminate: boolean
     onToggleAll: () => void
@@ -81,6 +99,34 @@ export interface DataTableProps<T extends { id: string }> {
     /** Key of the current column (the cell last clicked in the current row). */
     focusedColumnKey?: string | null
 
+    // ── Virtualization & windowing ────────────────────────────────────
+    /** Scroll viewport element (Radix ScrollArea viewport). */
+    scrollContainerRef?: React.RefObject<HTMLElement | null>
+    /** One-shot target to center and focus after ?around= load. */
+    revealTarget?: { id: string } | null
+    /** Whether more rows exist below the current window. */
+    hasMore?: boolean
+    /** Whether previous rows exist above the current window. */
+    hasPrev?: boolean
+    /** True while a forward page request is in flight. */
+    loadingMore?: boolean
+    /** True while a backward page request is in flight. */
+    loadingPrev?: boolean
+    /** Request next page when approaching bottom window boundary. */
+    onLoadMore?: () => void
+    /** Request previous page when approaching top window boundary. */
+    onLoadPrev?: () => void
+    /** Pause top-boundary auto-loading while initial tab scroll restore is pending. */
+    suppressBoundaryLoad?: boolean
+    /** Changes when query/sort/filter changes so old scroll anchors are not reused. */
+    resetScrollKey?: string
+    /** Query the rows answer: rows of another one are read from the top. */
+    scrollTopKey?: string | null
+    /** Height reserved at the bottom of the viewport (e.g. sticky selection banner). */
+    bottomInset?: number
+    /** Exposes row-based scroll anchor helpers for tab scroll restoration. */
+    viewportHandleRef?: React.MutableRefObject<TableViewportHandle | null>
+
     // ── Optional prefix column (e.g. status icon) ─────────────────────
     renderPrefix?: (item: T) => React.ReactNode
 
@@ -110,6 +156,13 @@ export interface DataTableProps<T extends { id: string }> {
 export const COPY_VALUE_ATTR = "data-copy-value"
 
 const EMPTY_CELL_TEXT = "—"
+const VIRTUAL_OVERSCAN = 10
+const BOUNDARY_PREFETCH_ROWS = 25
+const DEFAULT_ROW_HEIGHT = 36
+const COMPACT_ROW_HEIGHT = 28
+const INITIAL_VIEWPORT_HEIGHT = 600
+const RANGE_OUT_OF_WINDOW_MESSAGE =
+    "Начало диапазона вне загруженного окна. Выберите диапазон в пределах загруженных строк или используйте «Выбрать всё по отбору»."
 
 function isEditable(el: Element | null): boolean {
     if (!el) return false
@@ -288,12 +341,14 @@ const LIST_PAGE_SELECTOR = "[data-list-page]"
 export const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'
 const OPEN_OVERLAY_SELECTOR = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]'
 
-/** Rows that fit the table's scroll viewport below its header: a PageUp/PageDown step. */
-function visibleRowCount(table: HTMLTableElement): number {
-    const viewport = table.closest<HTMLElement>("[data-radix-scroll-area-viewport]") ?? table.parentElement
-    const rowHeight = table.tBodies[0]?.rows[0]?.offsetHeight || 36
-    const header = table.tHead?.offsetHeight ?? 0
-    return Math.max(1, Math.floor(((viewport?.clientHeight ?? 0) - header) / rowHeight) - 1)
+/** Spacer row keeps semantic <table> geometry without entering keyboard nav or a11y tree. */
+function SpacerRow({ height, colSpan, slot }: { height: number; colSpan: number; slot: string }) {
+    if (height <= 0) return null
+    return (
+        <tr aria-hidden="true" data-virtual-spacer={slot} className="pointer-events-none border-0">
+            <td colSpan={colSpan} style={{ height, padding: 0, border: 0 }} />
+        </tr>
+    )
 }
 
 // ── Component ───────────────────────────────────────────────────────────
@@ -302,6 +357,8 @@ export function DataTable<T extends { id: string }>({
     data,
     columns,
     selectedIds,
+    selectedRecords,
+    selectAllByFilter = false,
     isAllSelected,
     isIndeterminate,
     onToggleAll,
@@ -315,6 +372,19 @@ export function DataTable<T extends { id: string }>({
     onRowDoubleClick,
     focusedId = null,
     focusedColumnKey = null,
+    scrollContainerRef,
+    revealTarget = null,
+    hasMore = false,
+    hasPrev = false,
+    loadingMore = false,
+    loadingPrev = false,
+    onLoadMore,
+    onLoadPrev,
+    suppressBoundaryLoad = false,
+    resetScrollKey,
+    scrollTopKey = null,
+    bottomInset = 0,
+    viewportHandleRef,
     renderPrefix,
     renderContextMenu,
     rowClassName,
@@ -327,21 +397,283 @@ export function DataTable<T extends { id: string }>({
     const cellPx = compact ? "px-2" : "px-4"
     const thPy = compact ? "py-1" : "py-2"
     const fontSize = compact ? "text-xs" : "text-sm"
+    const defaultRowHeight = compact ? COMPACT_ROW_HEIGHT : DEFAULT_ROW_HEIGHT
+
+    const tableRef = useRef<HTMLTableElement>(null)
+    const theadRef = useRef<HTMLTableSectionElement>(null)
+    const [measuredRowHeight, setMeasuredRowHeight] = useState<{ compact: boolean; height: number } | null>(null)
+    const [headerHeight, setHeaderHeight] = useState(33)
+    const [tableOffsetTop, setTableOffsetTop] = useState(0)
+
+    const rowHeight = measuredRowHeight && measuredRowHeight.compact === compact
+        ? measuredRowHeight.height
+        : defaultRowHeight
+
+    const resolveViewport = useCallback((): HTMLElement | null => {
+        if (scrollContainerRef?.current) return scrollContainerRef.current
+        const table = tableRef.current
+        if (!table) return null
+        return table.closest<HTMLElement>("[data-radix-scroll-area-viewport]") ?? table.parentElement
+    }, [scrollContainerRef])
+
+    // Index map for O(1) lookup of rows in the active window.
+    const dataIndexById = useMemo(() => {
+        const map = new Map<string, number>()
+        for (let i = 0; i < data.length; i++) map.set(data[i].id, i)
+        return map
+    }, [data])
+
+    const focusedIndex = focusedId ? (dataIndexById.get(focusedId) ?? -1) : -1
+
+    const scrollMargin = tableOffsetTop + headerHeight
+    const getItemKey = useCallback((index: number) => data[index]?.id ?? index, [data])
+    const estimateSize = useCallback(() => rowHeight, [rowHeight])
+    const rangeExtractor = useCallback((range: Parameters<typeof defaultRangeExtractor>[0]) => {
+        const base = defaultRangeExtractor(range)
+        if (focusedIndex < 0 || focusedIndex >= range.count) return base
+        if (base.length === 0) return [focusedIndex]
+        if (focusedIndex < base[0]) return [focusedIndex, ...base]
+        if (focusedIndex > base[base.length - 1]) return [...base, focusedIndex]
+        return base
+    }, [focusedIndex])
+
+    // eslint-disable-next-line react-hooks/incompatible-library
+    const virtualizer = useVirtualizer({
+        count: data.length,
+        getScrollElement: resolveViewport,
+        estimateSize,
+        overscan: VIRTUAL_OVERSCAN,
+        getItemKey,
+        rangeExtractor,
+        scrollMargin,
+        scrollPaddingStart: headerHeight,
+        scrollPaddingEnd: bottomInset,
+        initialRect: { width: 0, height: INITIAL_VIEWPORT_HEIGHT },
+    })
+
+    // Recalculate virtualizer measurements when density or measured row height changes.
+    useLayoutEffect(() => {
+        virtualizer.measure()
+    }, [virtualizer, rowHeight, compact, scrollMargin])
+
+    // Measure actual row height and sticky thead height from the rendered DOM.
+    useLayoutEffect(() => {
+        const table = tableRef.current
+        if (!table) return
+        const firstRow = table.querySelector<HTMLElement>("tr[data-row-id]")
+        if (firstRow) {
+            const h = firstRow.getBoundingClientRect().height
+            if (h > 0 && Math.abs(h - rowHeight) > 0.5) {
+                setMeasuredRowHeight({ compact, height: h })
+            }
+        }
+        const thead = theadRef.current
+        if (thead) {
+            const hh = thead.getBoundingClientRect().height
+            if (hh > 0 && Math.abs(hh - headerHeight) > 0.5) {
+                setHeaderHeight(hh)
+            }
+        }
+        const viewport = resolveViewport()
+        if (viewport) {
+            const offset = Math.max(0, table.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop)
+            if (Math.abs(offset - tableOffsetTop) > 1) {
+                setTableOffsetTop(offset)
+            }
+        }
+    }, [compact, data.length, rowHeight, headerHeight, tableOffsetTop, resolveViewport])
+
+    // Keep thead height updated on column/layout resizes.
+    useEffect(() => {
+        const thead = theadRef.current
+        if (!thead || typeof ResizeObserver === "undefined") return
+        const observer = new ResizeObserver(() => {
+            const hh = thead.getBoundingClientRect().height
+            if (hh > 0) setHeaderHeight((prev) => (Math.abs(prev - hh) > 0.5 ? hh : prev))
+        })
+        observer.observe(thead)
+        return () => observer.disconnect()
+    }, [])
+
+    // Track last scrollTop so scroll-anchor restoration works even if the browser
+    // clamps scrollTop when an eviction shrinks scrollHeight slightly.
+    const lastScrollTopRef = useRef(0)
+    useEffect(() => {
+        const viewport = resolveViewport()
+        if (!viewport) return
+        lastScrollTopRef.current = viewport.scrollTop
+        const onScroll = () => {
+            lastScrollTopRef.current = viewport.scrollTop
+        }
+        viewport.addEventListener("scroll", onScroll, { passive: true })
+        return () => viewport.removeEventListener("scroll", onScroll)
+    }, [resolveViewport])
+
+    // Preserve visual scroll position whenever prepending or evicting pages shifts row indices.
+    const prevSnapshotRef = useRef<{ data: T[]; resetKey: string | undefined; topKey: string | null }>({
+        data,
+        resetKey: resetScrollKey,
+        topKey: scrollTopKey,
+    })
+    const pendingRevealRef = useRef<{ id: string; columnKey: string | null; align: "auto" | "center" } | null>(null)
+
+    useLayoutEffect(() => {
+        const prev = prevSnapshotRef.current
+        prevSnapshotRef.current = { data, resetKey: resetScrollKey, topKey: scrollTopKey }
+
+        if (prev.topKey !== scrollTopKey) {
+            const viewport = resolveViewport()
+            if (viewport) viewport.scrollTop = 0
+            lastScrollTopRef.current = 0
+            return
+        }
+        if (prev.resetKey !== resetScrollKey) {
+            return
+        }
+        if (prev.data === data || prev.data.length === 0 || data.length === 0) return
+
+        const viewport = resolveViewport()
+        if (!viewport) return
+
+        const prevScrollTop = lastScrollTopRef.current
+        const relativeTop = Math.max(0, prevScrollTop - tableOffsetTop)
+        const prevTopIndex = Math.min(prev.data.length - 1, Math.floor(relativeTop / rowHeight))
+        const anchorRow = prev.data[prevTopIndex]
+        if (!anchorRow) return
+
+        const newIndex = dataIndexById.get(anchorRow.id)
+        if (newIndex === undefined || newIndex === prevTopIndex) return
+
+        const rowDelta = relativeTop - prevTopIndex * rowHeight
+        const nextScrollTop = Math.max(0, tableOffsetTop + newIndex * rowHeight + rowDelta)
+        viewport.scrollTop = nextScrollTop
+        lastScrollTopRef.current = nextScrollTop
+        virtualizer.measure()
+    }, [data, dataIndexById, resetScrollKey, scrollTopKey, resolveViewport, rowHeight, tableOffsetTop, virtualizer])
+
+    // Expose scroll anchor helpers for tab scroll restoration (useScrollRestore).
+    useEffect(() => {
+        if (!viewportHandleRef) return
+        viewportHandleRef.current = {
+            getAnchor: () => {
+                const viewport = resolveViewport()
+                if (!viewport || data.length === 0) return null
+                const relativeTop = Math.max(0, viewport.scrollTop - tableOffsetTop)
+                const idx = Math.min(data.length - 1, Math.floor(relativeTop / rowHeight))
+                const row = data[idx]
+                if (!row) return null
+                return { rowId: row.id, rowOffset: relativeTop - idx * rowHeight }
+            },
+            resolveAnchorTop: (anchor) => {
+                const idx = dataIndexById.get(anchor.rowId)
+                if (idx === undefined) return null
+                return Math.max(0, tableOffsetTop + idx * rowHeight + anchor.rowOffset)
+            },
+        }
+        return () => {
+            viewportHandleRef.current = null
+        }
+    }, [viewportHandleRef, resolveViewport, data, dataIndexById, tableOffsetTop, rowHeight])
+
+    // Reveal and focus target after ?around= load.
+    const revealSettledRef = useRef<object | null>(null)
+    useLayoutEffect(() => {
+        if (!revealTarget || revealSettledRef.current === revealTarget) return
+        const idx = dataIndexById.get(revealTarget.id)
+        if (idx === undefined) return
+        revealSettledRef.current = revealTarget
+        pendingRevealRef.current = { id: revealTarget.id, columnKey: null, align: "center" }
+        virtualizer.scrollToIndex(idx, { align: "center" })
+    }, [revealTarget, dataIndexById, virtualizer])
+
+    // Once a virtualized target row mounts in DOM, focus it and ensure horizontal cell visibility.
+    const virtualItems = virtualizer.getVirtualItems()
+    useEffect(() => {
+        const pending = pendingRevealRef.current
+        if (!pending) return
+        if (isEditable(document.activeElement)) {
+            pendingRevealRef.current = null
+            return
+        }
+        const table = tableRef.current
+        if (!table) return
+        const row = table.querySelector<HTMLElement>(`tr[data-row-id="${CSS.escape(pending.id)}"]`)
+        if (!row) return
+        pendingRevealRef.current = null
+        const cell = pending.columnKey
+            ? row.querySelector<HTMLElement>(`td[data-column-key="${CSS.escape(pending.columnKey)}"]`)
+            : null
+        if (cell) {
+            cell.scrollIntoView({ block: "nearest", inline: "nearest" })
+        }
+        row.focus({ preventScroll: true })
+    }, [virtualItems, data, focusedId, focusedColumnKey])
+
+    // Window-boundary pagination: load next/previous pages as the visible range nears an edge.
+    // Read live viewport.scrollTop so a synchronous scroll-anchor adjustment in useLayoutEffect
+    // immediately prevents duplicate boundary loads before the async scroll event fires.
+    const rangeStart = virtualizer.range?.startIndex ?? 0
+    const rangeEnd = virtualizer.range?.endIndex ?? -1
+    const pendingAround = Boolean(revealTarget && revealSettledRef.current !== revealTarget)
+
+    useEffect(() => {
+        if (suppressBoundaryLoad || pendingAround) return
+        if (hasMore && !loadingMore && onLoadMore) {
+            if (data.length === 0) {
+                onLoadMore()
+                return
+            }
+            const viewport = resolveViewport()
+            const effectiveEnd = viewport && viewport.clientHeight > 0
+                ? Math.min(data.length - 1, Math.ceil((Math.max(0, viewport.scrollTop - tableOffsetTop) + viewport.clientHeight) / rowHeight))
+                : rangeEnd
+            if (effectiveEnd >= 0 && effectiveEnd >= data.length - 1 - BOUNDARY_PREFETCH_ROWS) {
+                onLoadMore()
+            }
+        }
+    }, [suppressBoundaryLoad, pendingAround, hasMore, loadingMore, onLoadMore, data.length, rangeEnd, resolveViewport, tableOffsetTop, rowHeight])
+
+    useEffect(() => {
+        if (suppressBoundaryLoad || pendingAround) return
+        if (hasPrev && !loadingPrev && onLoadPrev && data.length > 0) {
+            const viewport = resolveViewport()
+            const effectiveStart = viewport && viewport.clientHeight > 0
+                ? Math.floor(Math.max(0, viewport.scrollTop - tableOffsetTop) / rowHeight)
+                : rangeStart
+            if (effectiveStart <= BOUNDARY_PREFETCH_ROWS) {
+                onLoadPrev()
+            }
+        }
+    }, [suppressBoundaryLoad, pendingAround, hasPrev, loadingPrev, onLoadPrev, data.length, rangeStart, resolveViewport, tableOffsetTop, rowHeight])
 
     // O(1) selection lookup via Set instead of O(N) Array.includes() per row.
     const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
+
+    const resolveSelectedRows = useCallback((): T[] => {
+        const rows: T[] = []
+        for (const id of selectedIds) {
+            const idx = dataIndexById.get(id)
+            const row = idx !== undefined ? data[idx] : selectedRecords?.get(id)
+            if (row) rows.push(row)
+        }
+        return rows
+    }, [selectedIds, dataIndexById, data, selectedRecords])
 
     // Anchor of Shift+click ranges: the row clicked last without Shift.
     const anchorRef = useRef<string | null>(null)
     const handleCellClick = (item: T, columnKey: string, event: React.MouseEvent) => {
         if (event.shiftKey && onSelectRows) {
             const anchor = anchorRef.current ?? focusedId ?? item.id
-            const from = data.findIndex((row) => row.id === anchor)
-            const to = data.findIndex((row) => row.id === item.id)
+            const from = dataIndexById.get(anchor) ?? -1
+            const to = dataIndexById.get(item.id) ?? -1
             if (from !== -1 && to !== -1) {
                 onSelectRows(data.slice(Math.min(from, to), Math.max(from, to) + 1).map((row) => row.id), "replace")
+                anchorRef.current = anchor
+            } else {
+                toast.info(RANGE_OUT_OF_WINDOW_MESSAGE)
+                onSelectRows([item.id], "replace")
+                anchorRef.current = item.id
             }
-            anchorRef.current = anchor
         } else {
             if ((event.metaKey || event.ctrlKey) && onSelectRows) onSelectRows([item.id], "toggle")
             anchorRef.current = item.id
@@ -349,14 +681,14 @@ export function DataTable<T extends { id: string }>({
         onCellClick?.(item, columnKey)
     }
 
-    // Totals of the current column over the selection that holds the current row.
+    // Totals of the current column over the explicit selection that holds the current row.
     const summaryColumn = columns.find((col) => col.key === focusedColumnKey)
     const summary = useMemo(() => {
-        if (!summaryColumn?.summary || !focusedId || !selectedSet.has(focusedId)) return null
-        const rows = data.filter((row) => selectedSet.has(row.id))
+        if (selectAllByFilter || !summaryColumn?.summary || !focusedId || !selectedSet.has(focusedId)) return null
+        const rows = resolveSelectedRows()
         if (rows.length < 2) return null
         return summarize(rows.map((row) => summaryColumn.summary!(row)))
-    }, [summaryColumn, focusedId, selectedSet, data])
+    }, [selectAllByFilter, summaryColumn, focusedId, selectedSet, resolveSelectedRows])
     const summaryKey = summary ? `${focusedColumnKey}|${selectedIds.length}|${focusedId}` : ""
     const [dismissedSummary, setDismissedSummary] = useState("")
     const shownSummary = summary && dismissedSummary !== summaryKey ? summary : null
@@ -379,11 +711,15 @@ export function DataTable<T extends { id: string }>({
     // it opens becomes its subject (1C / Windows Explorer pattern: a row in
     // the selection targets the whole selection, any other row only itself).
     const [menuRowId, setMenuRowId] = useState<string | null>(null)
-    const menuRow = menuRowId === null ? undefined : data.find((row) => row.id === menuRowId)
+    const menuRow = useMemo(() => {
+        if (menuRowId === null) return undefined
+        const idx = dataIndexById.get(menuRowId)
+        return idx !== undefined ? data[idx] : undefined
+    }, [menuRowId, dataIndexById, data])
     const menuTargets = useMemo(() => {
         if (!menuRow) return []
-        return selectedSet.has(menuRow.id) ? data.filter((row) => selectedSet.has(row.id)) : [menuRow]
-    }, [menuRow, selectedSet, data])
+        return selectedSet.has(menuRow.id) ? resolveSelectedRows() : [menuRow]
+    }, [menuRow, selectedSet, resolveSelectedRows])
     const rowIdAt = (target: EventTarget) =>
         target instanceof Element ? target.closest<HTMLElement>("tr[data-row-id]")?.dataset.rowId ?? null : null
     const noteMenuRow = (event: React.MouseEvent) => {
@@ -400,7 +736,6 @@ export function DataTable<T extends { id: string }>({
     // 1C-style copy: Cmd/Ctrl+C (or Edit → Copy) with no text selected puts
     // the current cell's value on the clipboard. A real text selection,
     // focus in an editor, or focus outside this table keeps the native copy.
-    const tableRef = useRef<HTMLTableElement>(null)
     useEffect(() => {
         const currentCellText = (): string | null => {
             const table = tableRef.current
@@ -410,6 +745,7 @@ export function DataTable<T extends { id: string }>({
             const active = document.activeElement
             if (isEditable(active)) return null
             if (active && active !== document.body && !table.contains(active)) return null
+            if ((!active || active === document.body) && document.querySelector(OPEN_OVERLAY_SELECTOR)) return null
             const cell = table.querySelector<HTMLElement>('td[data-current-cell="true"]')
             return cell ? cellCopyText(cell) : null
         }
@@ -443,7 +779,7 @@ export function DataTable<T extends { id: string }>({
     // Keyboard navigation (1C style) while focus is in the table or nowhere:
     // ↑/↓, PageUp/PageDown, Home/End move the current row, and with Shift
     // select the rows from the anchor to it; ←/→ move the current column;
-    // Enter opens the current row. Keys typed into an editor are left alone.
+    // Enter opens the current row. Keys typed into an editor or dialog are left alone.
     const navigateRef = useRef<(event: KeyboardEvent) => void>(() => {})
     useEffect(() => {
         navigateRef.current = (event) => {
@@ -453,16 +789,35 @@ export function DataTable<T extends { id: string }>({
             const active = document.activeElement
             if (isEditable(active)) return
             const idle = !active || active === document.body
+            if (idle && document.querySelector(OPEN_OVERLAY_SELECTOR)) return
             if (!idle && !table.contains(active)) return
 
-            const reveal = (id: string, columnKey: string | null) => {
-                const row = table.querySelector<HTMLElement>(`tr[data-row-id="${CSS.escape(id)}"]`)
-                if (!row) return
-                const cell = columnKey ? row.querySelector<HTMLElement>(`td[data-column-key="${CSS.escape(columnKey)}"]`) : null
-                ;(cell ?? row).scrollIntoView({ block: "nearest", inline: "nearest" })
-                row.focus({ preventScroll: true })
+            const visiblePageSize = () => {
+                const viewport = resolveViewport()
+                const viewportH = viewport?.clientHeight ?? INITIAL_VIEWPORT_HEIGHT
+                return Math.max(1, Math.floor((viewportH - headerHeight - bottomInset) / rowHeight) - 1)
             }
-            const index = focusedId ? data.findIndex((row) => row.id === focusedId) : -1
+
+            const revealIndex = (targetIdx: number, id: string, columnKey: string | null) => {
+                pendingRevealRef.current = { id, columnKey, align: "auto" }
+                virtualizer.scrollToIndex(targetIdx, { align: "auto" })
+                // If the row is already mounted right now, focus after scroll unless already handled or user focused an editor.
+                requestAnimationFrame(() => {
+                    if (pendingRevealRef.current?.id !== id) return
+                    if (isEditable(document.activeElement)) {
+                        pendingRevealRef.current = null
+                        return
+                    }
+                    const row = table.querySelector<HTMLElement>(`tr[data-row-id="${CSS.escape(id)}"]`)
+                    if (!row) return
+                    pendingRevealRef.current = null
+                    const cell = columnKey ? row.querySelector<HTMLElement>(`td[data-column-key="${CSS.escape(columnKey)}"]`) : null
+                    if (cell) cell.scrollIntoView({ block: "nearest", inline: "nearest" })
+                    row.focus({ preventScroll: true })
+                })
+            }
+
+            const index = focusedId ? (dataIndexById.get(focusedId) ?? -1) : -1
 
             if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                 if (event.shiftKey || index === -1 || columns.length === 0) return
@@ -471,7 +826,7 @@ export function DataTable<T extends { id: string }>({
                 const next = at === -1 ? 0 : Math.min(columns.length - 1, Math.max(0, at + step))
                 event.preventDefault()
                 onCellClick?.(data[index], columns[next].key)
-                reveal(data[index].id, columns[next].key)
+                revealIndex(index, data[index].id, columns[next].key)
                 return
             }
             if (event.key === "Enter") {
@@ -482,20 +837,26 @@ export function DataTable<T extends { id: string }>({
                 return
             }
 
-            const target = rowMoveTarget(event.key, index, data.length, () => visibleRowCount(table))
+            const target = rowMoveTarget(event.key, index, data.length, visiblePageSize)
             if (target === null) return
             event.preventDefault()
             const item = data[target]
             if (event.shiftKey && onSelectRows) {
                 const anchor = anchorRef.current ?? focusedId ?? item.id
-                onSelectRows(rowRange(data.map((row) => row.id), anchor, item.id), "replace")
-                anchorRef.current = anchor
+                if (!dataIndexById.has(anchor)) {
+                    toast.info(RANGE_OUT_OF_WINDOW_MESSAGE)
+                    onSelectRows([item.id], "replace")
+                    anchorRef.current = item.id
+                } else {
+                    onSelectRows(rowRange(data.map((row) => row.id), anchor, item.id), "replace")
+                    anchorRef.current = anchor
+                }
             } else {
                 anchorRef.current = item.id
             }
             onRowClick?.(item)
             if (focusedColumnKey) onCellClick?.(item, focusedColumnKey)
-            reveal(item.id, focusedColumnKey)
+            revealIndex(target, item.id, focusedColumnKey)
         }
     })
     useEffect(() => {
@@ -547,25 +908,53 @@ export function DataTable<T extends { id: string }>({
             ? ("indeterminate" as const)
             : false
 
-    const rows = data.map((item) => {
-        const isFocused = focusedId === item.id
-        return (
-            <DataTableRow
-                key={item.id}
-                item={item}
-                columns={columns}
-                isSelected={selectedSet.has(item.id)}
-                isFocused={isFocused}
-                currentColumnKey={isFocused ? focusedColumnKey : null}
-                summary={isFocused ? shownSummary : null}
-                rangeSelect={Boolean(onSelectRows)}
-                compact={compact}
-                renderPrefix={renderPrefix}
-                rowClassName={rowClassName}
-                events={rowEvents}
-            />
-        )
-    })
+    const totalColSpan = 1 + (renderPrefix ? 1 : 0) + columns.length
+    const totalSize = virtualizer.getTotalSize()
+
+    const renderedBody: React.ReactNode[] = []
+    if (virtualItems.length > 0) {
+        let cursorY = scrollMargin
+        for (let i = 0; i < virtualItems.length; i++) {
+            const vItem = virtualItems[i]
+            const item = data[vItem.index]
+            if (!item) continue
+            const gap = Math.round(vItem.start - cursorY)
+            if (gap > 0) {
+                renderedBody.push(
+                    <SpacerRow
+                        key={`spacer-before-${vItem.index}`}
+                        height={gap}
+                        colSpan={totalColSpan}
+                        slot={i === 0 ? "top" : `gap-${i}`}
+                    />
+                )
+            }
+            const isFocused = focusedId === item.id
+            renderedBody.push(
+                <DataTableRow
+                    key={item.id}
+                    item={item}
+                    columns={columns}
+                    isSelected={selectedSet.has(item.id)}
+                    isFocused={isFocused}
+                    currentColumnKey={isFocused ? focusedColumnKey : null}
+                    summary={isFocused ? shownSummary : null}
+                    rangeSelect={Boolean(onSelectRows)}
+                    compact={compact}
+                    renderPrefix={renderPrefix}
+                    rowClassName={rowClassName}
+                    events={rowEvents}
+                />
+            )
+            cursorY = vItem.end
+        }
+        const trailing = Math.round(scrollMargin + totalSize - cursorY)
+        if (trailing > 0) {
+            renderedBody.push(
+                <SpacerRow key="spacer-bottom" height={trailing} colSpan={totalColSpan} slot="bottom" />
+            )
+        }
+    }
 
     return (
         <table
@@ -593,7 +982,7 @@ export function DataTable<T extends { id: string }>({
                 ))}
             </colgroup>
 
-            <thead className="sticky top-0 z-10">
+            <thead ref={theadRef} className="sticky top-0 z-10">
                 <tr className="border-b border-border/70 bg-muted/85 backdrop-blur-sm">
                     {/* Checkbox column — fixed width, centered */}
                     <th scope="col" className={cn("w-[40px] min-w-[40px] max-w-[40px] px-0", thPy)}>
@@ -682,14 +1071,14 @@ export function DataTable<T extends { id: string }>({
             {renderContextMenu ? (
                 <ContextMenu onOpenChange={(open) => { if (!open) setMenuRowId(null) }}>
                     <ContextMenuTrigger asChild onContextMenu={noteMenuRow} onPointerDown={noteTouchMenuRow}>
-                        <tbody className="bg-workspace-surface">{rows}</tbody>
+                        <tbody className="bg-workspace-surface">{renderedBody}</tbody>
                     </ContextMenuTrigger>
                     <ContextMenuContent className="w-56">
                         {menuRow && renderContextMenu(menuRow, menuTargets)}
                     </ContextMenuContent>
                 </ContextMenu>
             ) : (
-                <tbody className="bg-workspace-surface">{rows}</tbody>
+                <tbody className="bg-workspace-surface">{renderedBody}</tbody>
             )}
         </table>
     )

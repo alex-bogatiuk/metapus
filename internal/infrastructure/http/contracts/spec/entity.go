@@ -30,9 +30,12 @@ func Response[T any](name string) Contract { return Contract{name, reflect.TypeF
 type RouteContract struct {
 	Scope, Method, Path string
 	Request, Response   string
-	ResponseVariants    []string
-	ResponseParts       []string // table parts declared by this response
-	AddedRequestFields  []string // add-on parts whose schemas are in RequestPartSchemas
+	// ResponseItem is an add-on's item contract for a cursor list route
+	// (GET /catalog/... or GET /document/...), validated per element of items.
+	ResponseItem       string
+	ResponseVariants   []string
+	ResponseParts      []string // table parts declared by this response
+	AddedRequestFields []string // add-on parts whose schemas are in RequestPartSchemas
 	// The add-on's row contracts, keyed by the JSON name of the table part.
 	RequestPartSchemas, ResponsePartSchemas map[string]string
 	// Extends marks an add-on's part of a route of a lower layer (an
@@ -62,10 +65,11 @@ func EntityWithDetail[Create, Update, List, Read any](def entity.Definition, cap
 
 // EntityOf is Entity for wire types built at run time, e.g. derived from the
 // model by a declarative registration. They get the standard names
-// Create<Name>Request, Update<Name>Request and <Name>Response; readName
-// replaces the response name for an entity whose standard name is taken.
-func EntityOf(def entity.Definition, caps metadata.DocumentCapabilities, create, update, read reflect.Type, readName string) Bundle {
-	return entityBundleNamed(def, caps, create, update, read, read, cursorOf(read), readName)
+// Create<Name>Request, Update<Name>Request, <Name>ListRow (when list differs
+// from read) and <Name>Response; readName replaces the response name for an
+// entity whose standard name is taken.
+func EntityOf(def entity.Definition, caps metadata.DocumentCapabilities, create, update, list, read reflect.Type, readName string) Bundle {
+	return entityBundleNamed(def, caps, create, update, list, read, cursorOf(list), readName)
 }
 
 // cursorOf mirrors dto.TypedCursorListResponse for an item type that only
@@ -92,12 +96,18 @@ func entityBundleNamed(def entity.Definition, caps metadata.DocumentCapabilities
 	}
 	name := def.Name
 	create, update := wireNameOf(createType, "Create"+name+"Request"), wireNameOf(updateType, "Update"+name+"Request")
-	read, list := wireNameOf(readType, name+"Response"), wireNameOf(listType, name+"Response")
+	read := wireNameOf(readType, name+"Response")
 	if readName != "" {
-		read, list = readName, readName
+		read = readName
 	}
-	cursor := strings.TrimSuffix(list, "Response") + "CursorResponse"
-	tree := strings.TrimSuffix(list, "Response") + "TreeResponse"
+	list := read
+	if listType != readType {
+		listFallback := strings.TrimSuffix(read, "Response") + "ListRow"
+		list = wireNameOf(listType, listFallback)
+	}
+	stem := strings.TrimSuffix(strings.TrimSuffix(list, "ListRow"), "Response")
+	cursor := stem + "CursorResponse"
+	tree := stem + "TreeResponse"
 	b := Bundle{Contracts: []Contract{{create, createType, Input}, {update, updateType, Input}, {read, readType, Output}, {cursor, cursorType, Output}}}
 	if read != list || readType != listType {
 		b.Contracts = append(b.Contracts, Contract{list, listType, Output})
@@ -116,6 +126,8 @@ func entityBundleNamed(def entity.Definition, caps metadata.DocumentCapabilities
 		}
 	}
 	add(caps.List, "GET", "", "", cursor)
+	add(caps.List, "GET", "/count", "", "ListCountResponse")
+	add(caps.List, "GET", "/lookup", "", "LookupResponse")
 	add(caps.Read, "GET", "/:id", "", read)
 	add(caps.Create, "POST", "", create, read)
 	add(caps.Update, "PUT", "/:id", update, read)

@@ -27,6 +27,8 @@ export interface ListKanbanConfig<T> {
   getDate?: (item: T) => string | null
   /** Optional formatted amount shown in card footer. */
   getAmount?: (item: T) => string | null
+  /** Public list-row JSON keys required by kanban cards (independent of table columns). */
+  requiredFields?: readonly string[]
 }
 
 interface ListKanbanViewProps<T extends { id: string }> {
@@ -68,7 +70,7 @@ function KanbanColumn<T extends { id: string }>({
   status, fetcher, query, config, focusedId, onCardClick, onCardOpen, renderPrefix, rowClassName,
 }: KanbanColumnProps<T>) {
   const extra = useMemo(() => [{ field: config.statusFilterField, operator: "eq" as const, value: status.value }], [config.statusFilterField, status.value])
-  const column = useListViewItems(fetcher, query, extra, { pageSize: COLUMN_PAGE })
+  const column = useListViewItems(fetcher, query, extra, { pageSize: COLUMN_PAGE, fields: config.requiredFields })
   const count = column.totalCount ?? column.items.length
   const titleId = `kanban-${status.value}`
   return (
@@ -79,7 +81,7 @@ function KanbanColumn<T extends { id: string }>({
         </span>
         {column.loading
           ? <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="Загрузка" />
-          : <Badge variant="secondary" className="tabular-nums" aria-label={`Документов: ${count}`}>{count}</Badge>}
+          : <Badge variant="secondary" className="tabular-nums" aria-label={column.totalCount === null ? `Загружено ${count}` : `Документов: ${count}`}>{column.totalCount === null ? `Загружено ${count}` : count}</Badge>}
       </header>
       <div className="flex min-h-24 flex-col gap-2 p-2">
         {column.error && (
@@ -87,7 +89,7 @@ function KanbanColumn<T extends { id: string }>({
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />{column.error}
           </p>
         )}
-        {!column.loading && !column.error && column.items.length === 0 && (
+        {!column.loading && !column.error && !column.hasMore && column.items.length === 0 && (
           <p className="px-1 py-4 text-center text-xs text-muted-foreground">Нет документов</p>
         )}
         {column.items.map((item) => {
