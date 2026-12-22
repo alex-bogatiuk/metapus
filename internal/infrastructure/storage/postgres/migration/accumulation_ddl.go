@@ -22,7 +22,8 @@ func accountingReference(unit, column string) string {
 // migration checks the tables against the same schema
 // (CheckAccumulationRegisters), so a migration that starts from
 // this text passes the check. Only the accounting currency foreign key is
-// supplied. The author knows the remaining referenced tables.
+// supplied. The author knows the remaining referenced tables; a column that
+// may be empty stores the nil UUID then and takes no foreign key.
 func AccumulationDDL(schema *accumulation.Schema) string {
 	var b strings.Builder
 	movements := schema.MovementsTable()
@@ -37,14 +38,14 @@ func AccumulationDDL(schema *accumulation.Schema) string {
 	for _, f := range schema.PhysicalDimensions() {
 		fmt.Fprintf(&b, " %s %s NOT NULL%s,\n", f.Column, strings.ToUpper(f.SQLType), accountingReference(schema.AccountingColumn(), f.Column))
 	}
-	for i, f := range schema.Resources {
-		sep := ","
-		if i == len(schema.Resources)-1 {
-			sep = ""
-		}
-		fmt.Fprintf(&b, " %s BIGINT NOT NULL%s\n", f.Column, sep)
+	own := make([]string, 0, len(schema.Resources)+len(schema.Attributes))
+	for _, f := range schema.Resources {
+		own = append(own, f.Column+" BIGINT NOT NULL")
 	}
-	fmt.Fprintf(&b, ");\n")
+	for _, f := range schema.PhysicalAttributes() {
+		own = append(own, f.Column+" "+strings.ToUpper(f.SQLType)+" NOT NULL")
+	}
+	fmt.Fprintf(&b, " %s\n);\n", strings.Join(own, ",\n "))
 	fmt.Fprintf(&b, "COMMENT ON TABLE %s IS '%s — движения';\n", movements, escapeLiteral(schema.Label))
 	fmt.Fprintf(&b, "CREATE INDEX idx_%s_recorder ON %s (recorder_id, recorder_version);\n", movements, movements)
 	fmt.Fprintf(&b, "CREATE INDEX idx_%s_dimensions ON %s (%s, period);\n", movements, movements, strings.Join(schema.DimensionColumns(), ", "))
@@ -101,7 +102,7 @@ func monthlyTotalsDDL(schema *accumulation.Schema) string {
 // the balances table, the dimension columns and the resource columns.
 func TriggerArguments(schema *accumulation.Schema) []string {
 	args := []string{schema.BalancesTable(), strings.Join(schema.DimensionColumns(), ","), strings.Join(schema.ResourceColumns(), ",")}
-	if schema.HasTypedRefs() {
+	if schema.HasTypedRefDimensions() {
 		args = append(args, "drop_zero")
 	}
 	return args

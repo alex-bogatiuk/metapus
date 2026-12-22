@@ -234,6 +234,7 @@ func (r *FactoryRegistry) ResolveMetadata() {
 		}
 		hasRefs = hasRefs || reg.Schema().HasTypedRefs()
 	}
+	hasRefs = r.resolveSettings(allRefNames, tables) || hasRefs
 	r.fieldOptions = options.NewFields(options.NewService(r.options, postgres.NewOptionsRepo(), nil), fields)
 	if hasRefs || len(r.datasets) > 0 {
 		registry := BuildReadRegistry(r)
@@ -257,7 +258,7 @@ func (r *FactoryRegistry) ResolveMetadata() {
 			r.typedRegistry = registry
 			for _, d := range r.typedRegistry.List() {
 				if d.ReadModel != nil && (d.Type == metadata.TypeCatalog || d.Type == metadata.TypeDocument) {
-					domain.BindTypedReferenceGuard(d.ReadModel, postgres.NewTypedGuard(r.typedRegistry, d.Name, r.information...), typedFilterIndex(d))
+					domain.BindTypedReferenceGuard(d.ReadModel, postgres.NewTypedGuard(r.typedRegistry, d.Name, r.settings, r.information...), typedFilterIndex(d))
 				}
 			}
 		}

@@ -14,10 +14,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/application/processing"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
@@ -56,6 +58,8 @@ type FactoryRegistry struct {
 	registers          []RouteRegistration
 	accumulation       []accumulation.Declared
 	information        []information.Declared
+	settings           []settings.DeclaredGroup
+	settingTables      map[string]string
 	basis              []BasisRule
 	datasets           []*schema.Dataset
 	extensions         []ExtensionRegistration
@@ -66,6 +70,7 @@ type FactoryRegistry struct {
 	movementSources    []registeredMovementSource
 	points             map[string]pointRegistration
 	options            []options.Declared
+	roles              []auth.DeclaredRole
 	declarationsClosed bool
 	pointsResolved     bool
 }
@@ -168,6 +173,9 @@ func (r *FactoryRegistry) validateEntity(reg entityIdentity, kind entity.Kind) {
 	check := func(existing entityIdentity, existingKind entity.Kind) {
 		if strings.EqualFold(existing.EntityName(), reg.EntityName()) || existing.Permission() == reg.Permission() || (existingKind == kind && existing.RoutePrefix() == reg.RoutePrefix()) {
 			panic("duplicate entity registration: " + reg.EntityName())
+		}
+		if !existing.EntityDefinition().Sequence.SplitsLike(def.Sequence) {
+			panic(fmt.Sprintf("entities %s and %s split one sequence of documents differently", existing.EntityName(), reg.EntityName()))
 		}
 	}
 	for _, existing := range r.catalogs {

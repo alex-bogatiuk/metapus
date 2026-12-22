@@ -12,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 )
 
@@ -19,6 +20,8 @@ import (
 // schema names; the platform's PostgreSQL store implements it. dst is a
 // pointer to a slice of the register's record type.
 type Store interface {
+	// Location is the tenant's time zone, in which a Day register's days are.
+	Location(ctx context.Context) (*time.Location, error)
 	// Upsert writes record, replacing the one with its key. For Import
 	// registers it shares the writer lock with DeleteKey, in the same
 	// transaction as the write.
@@ -94,13 +97,13 @@ func (r *Register[R]) storage() (Store, error) {
 }
 
 // prepare checks a record's period and keeps it as the register keeps it.
-func (r *Register[R]) prepare(record *R, keyOnly bool) error {
+func (r *Register[R]) prepare(ctx context.Context, record *R, keyOnly bool) error {
 	if !keyOnly {
 		if err := r.schema.declaration.ValidateUnit(reflect.ValueOf(record).Elem()); err != nil {
 			return err
 		}
 	}
-	if err := r.schema.validateRefs(any(record).(Record), keyOnly); err != nil {
+	if err := r.schema.validate(any(record).(Record), keyOnly); err != nil {
 		return err
 	}
 	h := any(record).(Record).Header()
@@ -111,7 +114,15 @@ func (r *Register[R]) prepare(record *R, keyOnly bool) error {
 	if h.Period.IsZero() {
 		return apperror.NewValidation(fmt.Sprintf("a record of %s needs its period", r.schema.Label))
 	}
-	h.Period = r.schema.PeriodOf(h.Period)
+	store, err := r.storage()
+	if err != nil {
+		return err
+	}
+	period, err := r.schema.StoredPeriod(ctx, store, h.Period)
+	if err != nil {
+		return err
+	}
+	h.Period = period
 	return nil
 }
 
@@ -121,7 +132,7 @@ func (r *Register[R]) Set(ctx context.Context, record R) error {
 	if r.schema.Mode != Independent {
 		return apperror.NewInternal(fmt.Errorf("register %s is written by documents, not Set", r.schema.Key))
 	}
-	if err := r.prepare(&record, false); err != nil {
+	if err := r.prepare(ctx, &record, false); err != nil {
 		return err
 	}
 	store, err := r.storage()
@@ -140,7 +151,7 @@ func (r *Register[R]) Delete(ctx context.Context, key R) error {
 	if r.schema.Mode != Independent {
 		return apperror.NewInternal(fmt.Errorf("register %s is written by documents, not Delete", r.schema.Key))
 	}
-	if err := r.prepare(&key, true); err != nil {
+	if err := r.prepare(ctx, &key, true); err != nil {
 		return err
 	}
 	store, err := r.storage()
@@ -195,7 +206,7 @@ func (r *Register[R]) RecordFromSet(ctx context.Context, set *posting.MovementSe
 	copy(rows, plan)
 	records := make([]Record, len(rows))
 	for i := range rows {
-		if err := r.prepare(&rows[i], false); err != nil {
+		if err := r.prepare(ctx, &rows[i], false); err != nil {
 			return err
 		}
 		records[i] = any(&rows[i]).(Record)
@@ -298,13 +309,12 @@ func (r *Register[R]) GetDocumentMovements(ctx context.Context, recorderID id.ID
 		data := make(map[string]any, len(fields))
 		for _, f := range fields {
 			value := v.FieldByIndex(f.index).Interface()
-			if f.Type == FieldTypedRef {
-				ref := value.(entity.TypedRef)
-				value = entity.MovementRefValue{RefType: ref.Type, RefID: ref.ID.String(), ID: ref.ID.String()}
-			}
-			if f.Type == FieldRef {
-				ref := value.(id.ID).String()
-				value = entity.MovementRefValue{ID: ref, Name: ref}
+			switch f.Type {
+			case FieldRef, FieldTypedRef, FieldText, FieldDate:
+				if registers.Empty(value) {
+					continue
+				}
+				value = registers.MovementValue(value, f.EnumValues())
 			}
 			data[f.Column] = value
 		}

@@ -85,7 +85,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
     <FieldError id={`${fieldId}-${field}-error`}>{fieldErrors[field]}</FieldError>
 
   return (
-      <ScrollArea className="flex-1">
+      <ScrollArea fitWidth className="flex-1">
         <FieldGroup className="p-6 max-w-5xl gap-6">
           {current?.error && (
             <Alert variant="destructive"><AlertDescription className="flex items-center gap-2">
@@ -363,7 +363,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
                 />
               </div>
               <p className="text-[10px] text-muted-foreground">
-                Используйте <code>doc.</code> для автозаполнения полей сущности. Суммы проверяйте в минимальных единицах валюты. Пример: <code>int(doc.totalAmount) &gt; 1000000 &amp;&amp; action == &apos;posted&apos;</code>
+                Без условия правило срабатывает на каждое событие. Используйте <code>doc.</code> для автозаполнения полей сущности. Суммы проверяйте в минимальных единицах валюты. Пример: <code>int(doc.totalAmount) &gt; 1000000 &amp;&amp; action == &apos;posted&apos;</code>
               </p>
             </Field>
           )}

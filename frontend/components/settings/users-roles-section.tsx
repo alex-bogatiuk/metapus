@@ -54,7 +54,7 @@ export function UsersRolesSection() {
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as SubTab)}>
           <TabsList>
             <TabsTrigger value="users">Пользователи</TabsTrigger>
@@ -62,14 +62,14 @@ export function UsersRolesSection() {
           </TabsList>
         </Tabs>
 
-        <div className="relative ml-auto flex items-center gap-2">
-          <div className="relative">
+        <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:basis-full sm:justify-end">
+          <div className="relative min-w-0 flex-1 sm:max-w-56">
             <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Поиск..."
-              className="h-8 w-56 pl-8 text-xs"
+              className="h-8 pl-8 text-xs"
             />
           </div>
           {activeTab === "users" ? (
@@ -148,7 +148,7 @@ function UsersTable({ search, reloadKey }: { search: string; reloadKey: number }
 
   return (
     <>
-      <div className="rounded-md border">
+      <div className="overflow-x-auto rounded-md border">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/40">

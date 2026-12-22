@@ -29,7 +29,7 @@ import (
 type stockMovement struct {
 	entity.MovementBase
 	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
-	OrderID  id.ID          `db:"order_id" json:"orderId" meta:"label:Заказ покупателя,ref:customer_order" register:"dimension"`
+	OrderID  id.ID          `db:"order_id" json:"orderId" meta:"label:Заказ покупателя,ref:customer_order" register:"dimension,optional"`
 	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
 }
 

@@ -1,6 +1,6 @@
 import { registerScopedStore } from "@/lib/auth-scope"
 import { create } from "zustand"
-import { persist } from "zustand/middleware"
+import { createJSONStorage, persist } from "zustand/middleware"
 
 export interface Tab {
   id: string
@@ -323,6 +323,16 @@ export const useTabsStore = create<TabsState>()(
     {
       name: "metapus-tabs",
       skipHydration: true,
+      // A page may touch its tab before the saved tabs are restored; writing
+      // then would put the default set over them.
+      storage: createJSONStorage(() => {
+        const local = window.localStorage
+        return {
+          getItem: (key) => local.getItem(key),
+          setItem: (key, value) => { if (useTabsStore.getState()._hasHydrated) local.setItem(key, value) },
+          removeItem: (key) => local.removeItem(key),
+        }
+      }),
       partialize: (state) => ({
         tabs: state.tabs.map(({ isDirty, dirtyBy, ...t }) => t),
         activeTabId: state.activeTabId,

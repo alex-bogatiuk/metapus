@@ -320,24 +320,30 @@ func (r *BaseDocumentRepo[T]) keepSequences(ctx context.Context, doc T, data map
 	write := postgres.SequenceWrite{}
 	write.Date, _ = data["date"].(time.Time)
 	write.Posted, _ = data["posted"].(bool)
+	var err error
+	if write.Partition, err = postgres.SequencePartition(r.definition.Sequence, data); err != nil {
+		return err
+	}
 	if stored != nil {
-		write.Stored, write.StoredDate, write.StoredPosted = true, stored.date, stored.posted
+		write.Stored, write.StoredDate, write.StoredPosted, write.StoredPartition = true, stored.date, stored.posted, stored.partition
 	}
 	return postgres.KeepSequences(ctx, r.definition, any(doc), write)
 }
 
 // storedForSequence is a stored document as its sequences see it.
 type storedForSequence struct {
-	date   time.Time
-	posted bool
+	date      time.Time
+	posted    bool
+	partition id.ID
 }
 
 // storedWriteState contains only the durable fields the update's checks need.
 type storedWriteState struct {
-	date   time.Time
-	status string
-	posted bool
-	found  bool
+	date      time.Time
+	status    string
+	posted    bool
+	partition *id.ID // of a split sequence
+	found     bool
 }
 
 func (r *BaseDocumentRepo[T]) storedWriteState(ctx context.Context, entityID any, periodLocked bool) (storedWriteState, error) {
@@ -356,6 +362,10 @@ func (r *BaseDocumentRepo[T]) storedWriteState(ctx context.Context, entityID any
 	if sequence {
 		columns = append(columns, "posted")
 		destinations = append(destinations, &state.posted)
+		if by := r.definition.Sequence.By; by != "" {
+			columns = append(columns, by)
+			destinations = append(destinations, &state.partition)
+		}
 	}
 	if len(columns) == 0 {
 		return state, nil
@@ -486,7 +496,11 @@ func (r *BaseDocumentRepo[T]) Update(ctx context.Context, entity T) error {
 		}
 	}
 	if r.definition.Sequence.Declared() && state.found {
-		return r.keepSequences(ctx, entity, data, &storedForSequence{date: state.date, posted: state.posted})
+		before := storedForSequence{date: state.date, posted: state.posted}
+		if state.partition != nil {
+			before.partition = *state.partition
+		}
+		return r.keepSequences(ctx, entity, data, &before)
 	}
 	return nil
 }

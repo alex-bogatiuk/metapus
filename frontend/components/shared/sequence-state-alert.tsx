@@ -10,10 +10,11 @@
 import { useEffect, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { apiFetch } from "@/lib/api"
+import { parseWireDate } from "@/lib/calendar-date"
 import type * as Contract from "@/types/generated/http-contracts"
 
-function day(iso: string): string {
-    return new Date(iso).toLocaleDateString("ru-RU", { timeZone: "UTC" })
+function day(date: string): string {
+    return parseWireDate(date)?.toLocaleDateString("ru-RU") ?? date
 }
 
 export function SequenceStateAlert({ documentPath }: { documentPath: string }) {
@@ -27,13 +28,13 @@ export function SequenceStateAlert({ documentPath }: { documentPath: string }) {
         return () => { cancelled = true }
     }, [documentPath])
 
-    if (!state?.boundary) return null
+    if (!state?.boundaryDate) return null
     if (state.earlierBroken) {
         return (
             <Alert variant="destructive">
                 <AlertTitle>Сначала закройте предыдущий период</AlertTitle>
                 <AlertDescription>
-                    Документы изменены задним числом с {day(state.boundary)}. Перепроведите закрытие периода с этой даты, затем следующие по порядку.
+                    Документы изменены задним числом с {day(state.boundaryDate)}. Перепроведите закрытие периода с этой даты, затем следующие по порядку.
                 </AlertDescription>
             </Alert>
         )
@@ -43,7 +44,7 @@ export function SequenceStateAlert({ documentPath }: { documentPath: string }) {
             <Alert variant="destructive">
                 <AlertTitle>Закрытие устарело</AlertTitle>
                 <AlertDescription>
-                    Документы периода изменены после закрытия, с {day(state.boundary)}. Перепроведите этот документ и закрытия следующих периодов.
+                    Документы периода изменены после закрытия, с {day(state.boundaryDate)}. Перепроведите этот документ и закрытия следующих периодов.
                 </AlertDescription>
             </Alert>
         )

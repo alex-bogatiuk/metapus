@@ -3,6 +3,7 @@
  * Pure render functions: no hooks, no state.
  */
 import React from "react"
+import { parseWireDate } from "@/lib/calendar-date"
 import type { JsonObject } from "@/lib/json-value"
 import { getStatusColorClass } from "@/lib/status-colors"
 import { formatRawMinor } from "@/lib/money"
@@ -62,12 +63,8 @@ export function cellDate(key: string) {
     const Cell = (item: JsonObject) => {
         const value = item[key]
         if (!value) return React.createElement("span", { className: "text-xs text-muted-foreground" }, "—")
-        try {
-            return React.createElement("span", { className: "text-xs text-muted-foreground" },
-                new Date(String(value)).toLocaleDateString())
-        } catch {
-            return React.createElement("span", { className: "text-xs text-muted-foreground" }, String(value))
-        }
+        return React.createElement("span", { className: "text-xs text-muted-foreground" },
+            parseWireDate(String(value))?.toLocaleDateString() ?? String(value))
     }
     Cell.displayName = `CellDate(${key})`
     return Cell

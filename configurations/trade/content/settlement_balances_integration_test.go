@@ -56,6 +56,7 @@ func TestGoodsIssueOwesThePayer(t *testing.T) {
 	payer := f.addCounterparty(t, "PAYER")
 	contract := f.addContract(t, payer, settlement_parties.Sale, nil)
 	otherOrganization := f.addOrganization(t, "ORG-B")
+	f.stockUp(t, otherOrganization)
 	usd := f.addCurrency(t)
 	router := f.settlementRouter(t)
 	def := goods_issue.Definition
@@ -141,6 +142,7 @@ func TestSettlementsFollowRepostAndUnpost(t *testing.T) {
 	f.fundIssues(t)
 	newPayer := f.addCounterparty(t, "PAYER")
 	newOrganization := f.addOrganization(t, "ORG-B")
+	f.stockUp(t, newOrganization)
 	router := f.settlementRouter(t)
 	tests := []struct {
 		def      entity.Definition

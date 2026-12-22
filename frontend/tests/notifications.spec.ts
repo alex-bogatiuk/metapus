@@ -34,7 +34,7 @@ test("the user menu shows the unread number, a new message raises it and reading
   const badge = page.locator("[data-unread-badge]").filter({ visible: true })
   await expect(badge).toHaveText("2")
   await expect(user).toHaveAccessibleName(/непрочитанных уведомлений: 2/)
-  await expect(page.locator("header").getByRole("button", { name: /Уведомления/ })).toHaveCount(0)
+  await expect(page.locator("header").getByRole("button", { name: /^Уведомления/ })).toHaveCount(0)
 
   await expect.poll(server.connected).toBe(true)
   server.push(notification(ids.outflow, "Новое сообщение"))

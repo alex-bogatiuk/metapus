@@ -522,11 +522,21 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 		}
 		value = reflect.ValueOf(types.MinorUnits(n))
 	case base == reflect.TypeFor[time.Time]():
-		parsed, err := parseImportDate(text)
+		loc, err := postgres.TenantLocation(ctx)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		parsed, err := parseImportDate(text, loc)
 		if err != nil {
 			return reflect.Value{}, err
 		}
 		value = reflect.ValueOf(parsed)
+	case base == reflect.TypeFor[types.Date]():
+		parsed, err := parseImportDate(text, time.UTC)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		value = reflect.ValueOf(types.DateOf(parsed, parsed.Location()))
 	case base.Kind() == reflect.Bool:
 		switch strings.ToLower(text) {
 		case "да", "1", "true", "истина", "yes", "+":
@@ -558,9 +568,10 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 	return value, nil
 }
 
-func parseImportDate(text string) (time.Time, error) {
+// parseImportDate reads a cell's date; one without a time zone is in loc.
+func parseImportDate(text string, loc *time.Location) (time.Time, error) {
 	for _, layout := range []string{"02.01.2006", "2006-01-02", "02.01.2006 15:04", "2006-01-02T15:04:05Z07:00"} {
-		if t, err := time.Parse(layout, text); err == nil {
+		if t, err := time.ParseInLocation(layout, text, loc); err == nil {
 			return t, nil
 		}
 	}

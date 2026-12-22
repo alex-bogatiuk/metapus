@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 )
 
 // Definition is shared by persistence, service, registration and wire contracts.
@@ -27,6 +28,9 @@ type Item struct {
 	Manufacturer string `db:"manufacturer" json:"manufacturer" meta:"label:Производитель"`
 	// Unit is the unit the stock is kept in (шт., л, комплект).
 	Unit string `db:"unit" json:"unit" meta:"label:Единица измерения"`
+	// VATRateID is the item's own rate; without one its lines take the main
+	// rate (vat_rate).
+	VATRateID *id.ID `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate"`
 }
 
 func (Item) EntityDefinition() entity.Definition { return Definition }

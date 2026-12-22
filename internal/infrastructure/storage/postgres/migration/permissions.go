@@ -23,6 +23,8 @@ type options struct {
 	addOn               string
 	addOnSource         fs.FS
 	permissions         []auth.Permission
+	roles               []auth.DeclaredRole
+	syncRoles           bool
 	registers           []*accumulation.Schema
 	information         []*information.Schema
 }

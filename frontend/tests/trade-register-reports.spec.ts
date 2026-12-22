@@ -29,6 +29,10 @@ const metadata: JsonObject = {
     quantity("quantity_closing", "Количество: конечный остаток"),
   ],
 }
+async function openGrouping(page: Page) {
+  await page.getByRole("button", { name: "Настроить", exact: true }).click()
+  await page.getByRole("menuitem", { name: /^Группировка/ }).click()
+}
 const nilOrder = "00000000-0000-0000-0000-000000000000"
 const rows = [
   { item_id: ids.token, item_id__name: "Масло 5W-30", customer_order_id: ids.adjustment, customer_order_id__number: "ЗК-020", quantity_receipt: "10", quantity_closing: "1.25" },
@@ -77,8 +81,8 @@ test("a register report shows presentations and exact quantities and opens the o
   await setup(page, [`report:${reportKey}:read`], body => { query = body })
   await page.goto(`/reports/${reportKey}`)
   await expect(page.getByRole("heading", { name: "Остатки и обороты запасов" })).toBeVisible()
-  await expect(page.getByText("Начало периода")).toBeVisible()
-  await expect(page.getByText("Конец периода")).toBeVisible()
+  await expect(page.getByRole("textbox", { name: "Начало периода" })).toBeVisible()
+  await expect(page.getByRole("textbox", { name: "Конец периода" })).toBeVisible()
   await page.getByRole("button", { name: "Сформировать", exact: true }).click()
   await expect.poll(() => query?.select).toEqual(["item_id.name", "item_id", "customer_order_id.number", "customer_order_id", "quantity_receipt", "quantity_closing"])
 
@@ -91,11 +95,11 @@ test("a register report shows presentations and exact quantities and opens the o
   await expect(footer).toContainText("5,2501")
 
   await page.getByRole("row").filter({ hasText: "Колодки" }).getByRole("cell").nth(1).dblclick()
-  await expect(page).toHaveURL(new RegExp(`/reports/${reportKey}$`), { timeout: 1000 })
-  await page.getByRole("button", { name: "Группировка" }).click()
+  await expect(page).toHaveURL(new RegExp(`/reports/${reportKey}\\?`), { timeout: 1000 })
+  await openGrouping(page)
   await page.getByRole("menuitemcheckbox", { name: "Заказ покупателя" }).click()
   await page.keyboard.press("Escape")
-  await expect(page.getByRole("menu")).toBeHidden()
+  await expect(page.getByRole("menu")).toHaveCount(0)
   await expect(page.getByRole("row").filter({ hasText: "ЗК-020" }).first()).toBeVisible()
   const download = page.waitForEvent("download")
   await page.getByRole("button", { name: "Экспорт", exact: true }).click()
@@ -137,10 +141,80 @@ async function setupDrillDown(page: Page, answer: (offset: number) => JsonObject
   return { queries, drills, receipt }
 }
 
+const periodStart = (page: Page) => page.getByRole("textbox", { name: "Начало периода" })
+
+test("a new report starts on the current month, a link keeps its own period", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-02-10T09:00:00"))
+  const queries: JsonObject[] = []
+  await setup(page, [`report:${reportKey}:read`], body => { queries.push(body) })
+  await page.goto(`/reports/${reportKey}`)
+  await expect(periodStart(page)).toHaveValue("01.02.2026")
+  await expect(page.getByRole("textbox", { name: "Конец периода" })).toHaveValue("28.02.2026")
+  await page.getByRole("button", { name: "Сформировать", exact: true }).click()
+  await expect.poll(() => queries.map(query => query.filters)).toEqual([{ from_date: "2026-02-01", to_date: "2026-02-28" }])
+
+  // An open end means all time on that side.
+  await page.goto(`/reports/${reportKey}?f.from_date=2025-01-01`)
+  await expect(periodStart(page)).toHaveValue("01.01.2025")
+  await expect(page.getByRole("textbox", { name: "Конец периода" })).toHaveValue("")
+  await expect.poll(() => queries.at(-1)?.filters).toEqual({ from_date: "2025-01-01" })
+})
+
+test("the setup menu stays open while several columns are chosen", async ({ page }) => {
+  await setup(page, [`report:${reportKey}:read`])
+  await page.goto(`/reports/${reportKey}?f.from_date=2026-02-01&f.to_date=2026-02-28`)
+  await expect(page.getByRole("columnheader", { name: "Заказ покупателя" })).toBeVisible()
+  await page.getByRole("button", { name: "Настроить", exact: true }).click()
+  await expect(page.getByRole("menuitem", { name: /^Поля/ })).toBeVisible()
+  await page.getByRole("menuitem", { name: /^Колонки/ }).click()
+  await page.getByRole("menuitemcheckbox", { name: "Заказ покупателя" }).click()
+  await page.getByRole("menuitemcheckbox", { name: "Количество: приход" }).click()
+  await expect(page.getByRole("menuitemcheckbox", { name: "Количество: приход" })).not.toBeChecked()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(page.getByRole("columnheader", { name: "Заказ покупателя" })).toHaveCount(0)
+  await expect(page.getByRole("columnheader", { name: "Количество: приход" })).toHaveCount(0)
+})
+
+test("a date being typed stays when the report arrives", async ({ page }) => {
+  await setup(page, [`report:${reportKey}:read`])
+  let answer!: () => void
+  const answered = new Promise<void>(resolve => { answer = resolve })
+  await page.route(`**${reportPath}`, async route => { await answered; await route.fallback() })
+  await page.goto(`/reports/${reportKey}?f.from_date=2026-02-01&f.to_date=2026-02-28`)
+  const from = periodStart(page)
+  await expect(from).toHaveValue("01.02.2026")
+  await from.fill("15.02.2026")
+  answer()
+  await expect(page.getByRole("row").filter({ hasText: "Масло 5W-30" })).toBeVisible()
+  await expect(from).toHaveValue("15.02.2026")
+  await from.press("Tab")
+  await expect(from).toHaveValue("15.02.2026")
+})
+
+test.describe("west of Greenwich", () => {
+  test.use({ timezoneId: "America/New_York" })
+  test("a report shows the day it was asked for", async ({ page }) => {
+    const queries: JsonObject[] = []
+    await setup(page, [`report:${reportKey}:read`], body => { queries.push(body) })
+    await page.goto(`/reports/${reportKey}?f.from_date=2026-02-01&f.to_date=2026-02-28`)
+    const from = periodStart(page)
+    await expect(from).toHaveValue("01.02.2026")
+    // Leaving the field unchanged must not move the day either.
+    await from.focus()
+    await from.press("Tab")
+    await expect(from).toHaveValue("01.02.2026")
+    await expect(page.getByRole("row").filter({ hasText: "Масло 5W-30" })).toBeVisible()
+    await page.getByRole("button", { name: "Сформировать" }).click()
+    await expect.poll(() => queries.length).toBe(2)
+    expect(queries[1].filters).toEqual({ from_date: "2026-02-01", to_date: "2026-02-28" })
+  })
+})
+
 test("a sum opens the movements of the report as it was formed, page by page", async ({ page }) => {
   const { queries, drills, receipt } = await setupDrillDown(page)
   // The filters are edited, but the report is not formed again.
-  const from = page.locator("div").filter({ hasText: /^Начало периода$/ }).getByRole("textbox")
+  const from = page.getByRole("textbox", { name: "Начало периода" })
   await from.fill("15.02.2026")
   await from.press("Tab")
   await expect(from).toHaveValue("15.02.2026")
@@ -225,7 +299,7 @@ test("a sum of a report grouped by the server tells its group", async ({ page })
     await new Promise<void>(resolve => { regroup = resolve })
     await json(route, { rows: [{ kind: "data", item: rows[0] }], totalItems: 1 })
   })
-  await page.getByRole("button", { name: "Группировка" }).click()
+  await openGrouping(page)
   await page.getByRole("menuitemcheckbox", { name: "Склад" }).click()
   await page.keyboard.press("Escape")
   await sum.dblclick()
@@ -335,4 +409,62 @@ test("a variant keeps the pivot and its layout", async ({ page }) => {
   expect(jsonObjectSchema.parse(created[0].config)).toMatchObject({
     view: "pivot", pivot: { rows: "item_id__name", columns: "customer_order_id__number", measure: "quantity_closing" },
   })
+})
+
+test("a variant saved on the current month opens on the month of the day, another keeps its dates", async ({ page }) => {
+  const at = "2026-01-10T10:00:00Z"
+  const base = { selectedFields: ["item_id", "quantity_receipt"], visibleColumns: [], groupBy: [], sortColumn: null, sortDirection: "asc", advancedFilters: [] }
+  const january = { from_date: "2026-01-01", to_date: "2026-01-31" }
+  const variant = (id: string, name: string, config: JsonObject) => ({
+    id, datasetKey: reportKey, name, authorId: ids.user, visibility: "personal", isDefault: false, version: 1, createdAt: at, updatedAt: at, config: { ...base, ...config },
+  })
+  const saved = [
+    variant(ids.wallet, "Помесячно", { filters: january, period: "current_month" }),
+    variant(ids.network, "Январь", { filters: january }),
+  ]
+  const created: JsonObject[] = []
+  await page.clock.setFixedTime(new Date("2026-02-10T09:00:00"))
+  await setup(page, [`report:${reportKey}:read`])
+  await page.route("**/api/v1/reports/**variants**", route => {
+    if (route.request().method() !== "POST") return json(route, saved)
+    const body = jsonObjectSchema.parse(route.request().postDataJSON())
+    created.push(body)
+    return json(route, { ...saved[0], ...body, id: [ids.token, ids.address, ids.outflow][created.length - 1] })
+  })
+  await page.goto(`/reports/${reportKey}`)
+  const open = async (name: string) => {
+    await page.getByRole("button", { name: /^Варианты/ }).click()
+    await page.getByRole("menuitem", { name }).click()
+  }
+  const follow = page.getByRole("checkbox", { name: "Открывать за текущий месяц" })
+  const save = async (name: string) => {
+    await page.getByPlaceholder("Мой вариант").fill(name)
+    await page.getByRole("button", { name: "Сохранить", exact: true }).click()
+  }
+
+  // Dates of another month are saved as they are.
+  await open("Январь")
+  await expect(periodStart(page)).toHaveValue("01.01.2026")
+  await open("Сохранить текущий…")
+  await expect(page.getByPlaceholder("Мой вариант")).toBeVisible()
+  await expect(follow).toHaveCount(0)
+  await save("Январь ещё раз")
+  await expect.poll(() => created.length).toBe(1)
+  expect(created[0].config).not.toHaveProperty("period")
+
+  await open("Помесячно")
+  await expect(periodStart(page)).toHaveValue("01.02.2026")
+  await expect(page.getByRole("textbox", { name: "Конец периода" })).toHaveValue("28.02.2026")
+  await open("Сохранить текущий…")
+  await expect(follow).toBeChecked()
+  await save("Каждый месяц")
+  await expect.poll(() => created.length).toBe(2)
+  expect(created[1].config).toMatchObject({ period: "current_month" })
+
+  await open("Сохранить текущий…")
+  await follow.click()
+  await save("Только февраль")
+  await expect.poll(() => created.length).toBe(3)
+  expect(created[2].config).not.toHaveProperty("period")
+  expect(created[2].config).toMatchObject({ filters: { from_date: "2026-02-01", to_date: "2026-02-28" } })
 })

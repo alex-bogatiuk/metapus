@@ -14,6 +14,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/month_closing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -53,6 +54,9 @@ func newCostFixture(t *testing.T) *costFixture {
 // when it is posted again.
 func store[T posting.Postable](f *costFixture, repo *document_repo.BaseDocumentRepo[T], doc T) error {
 	return f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
+		if err := calculateVAT(ctx, doc); err != nil {
+			return err
+		}
 		created := doc.IsPosted()
 		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return repo.GetByID(ctx, doc.GetID()) }, func(ctx context.Context) error {
 			if created {
@@ -80,7 +84,7 @@ func (f *costFixture) sold(t *testing.T, at time.Time, customer id.ID, quantity 
 }
 
 func (f *costFixture) closing(at time.Time) *month_closing.MonthClosing {
-	doc := &month_closing.MonthClosing{Document: entity.NewDocument(), CurrencyID: f.currency}
+	doc := &month_closing.MonthClosing{Document: entity.NewDocument(), OrganizationID: new(f.organization), CurrencyID: f.currency}
 	doc.Number, doc.Date = "ЗМ-"+doc.ID.String()[24:], at
 	return doc
 }
@@ -187,10 +191,106 @@ func TestMonthClosingCostsSalesAtTheMonthsAverage(t *testing.T) {
 	require.Empty(t, f.costOfSales(t, 12))
 }
 
-// boundary is how far the cost sequence is restored.
+// The month is the tenant's: a document of the first minutes of 1 December in
+// Moscow, still November in UTC, belongs to December, and the closing's cost
+// is in the month it closes.
+func TestMonthClosingClosesTheTenantsMonth(t *testing.T) {
+	f := newCostFixture(t)
+	_, err := f.db.Pool.Exec(f.ctx, `UPDATE sys_settings SET general = '{"timezone": "Europe/Moscow"}'`)
+	require.NoError(t, err)
+	moscow, err := time.LoadLocation("Europe/Moscow")
+	require.NoError(t, err)
+	at := func(month time.Month, d, hour, minute int) time.Time {
+		return time.Date(2026, month, d, hour, minute, 0, 0, moscow)
+	}
+	f.bought(t, at(11, 1, 0, 0), 10, 100000)
+	f.sold(t, at(11, 30, 23, 59), f.other, 4)
+	f.bought(t, at(12, 1, 0, 0), 10, 300000)
+	f.sold(t, at(12, 1, 0, 1), f.other, 1)
+	require.NoError(t, store(f, f.closings, f.closing(at(11, 30, 12, 0))))
+	require.True(t, f.boundary(t).Equal(at(12, 1, 0, 0)))
+	quantity, cost := f.stockCost(t, at(12, 1, 0, 0))
+	require.Equal(t, pieces(6), quantity, "the December receipt and sale are not in November")
+	require.Equal(t, types.MinorUnits(60000), cost)
+
+	// Dated by the first moment of December, the closing closes December.
+	december := f.closing(at(12, 1, 0, 0))
+	require.NoError(t, store(f, f.closings, december))
+	require.True(t, f.boundary(t).Equal(at(12, 31, 24, 0)))
+	rows, err := sales.Register.Turnovers(f.ctx, at(12, 1, 0, 0), at(12, 31, 24, 0), accumulation.Filter{"item_id": f.oil})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	// 60 000 + 300 000 for 16: one costs 22 500.
+	require.Equal(t, types.MinorUnits(22500), rows[0].Cost, "the cost of December's sales is in December")
+}
+
+// Organizations close the month apart: each at the cost of its own goods, and
+// a document of one does not move the other's sequence back.
+func TestMonthClosingIsTheOrganizations(t *testing.T) {
+	f := newCostFixture(t)
+	first, second := f.organization, f.addOrganization(t, "ORG-B")
+	as := func(organization id.ID, do func()) {
+		f.organization = organization
+		do()
+		f.organization = first
+	}
+	f.bought(t, day(10, 5), 10, 100000)
+	f.sold(t, day(10, 25), f.supplier, 5)
+	as(second, func() {
+		f.bought(t, day(10, 5), 10, 300000)
+		f.sold(t, day(10, 26), f.other, 5)
+	})
+	october := f.closing(day(10, 31))
+	require.NoError(t, store(f, f.closings, october))
+	require.Equal(t, map[id.ID]types.MinorUnits{f.supplier: 50000}, f.costOfSales(t, 10), "the other organization's sale is not costed")
+	as(second, func() {
+		require.NoError(t, store(f, f.closings, f.closing(day(10, 31))), "the month is still open for the other organization")
+	})
+	require.Equal(t, map[id.ID]types.MinorUnits{f.supplier: 50000, f.other: 150000}, f.costOfSales(t, 10))
+
+	as(second, func() {
+		f.bought(t, day(10, 20), 10, 100000)
+		require.Equal(t, day(10, 20), f.boundary(t))
+	})
+	require.Equal(t, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), f.boundary(t))
+	require.NoError(t, store(f, f.closings, f.closing(day(11, 30))))
+
+	// Input VAT that is not deducted is a part of the cost, deducted is not.
+	bought := f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(5), Amount: 122000})
+	bought.Number, bought.Date, bought.VATMode, bought.InputVAT = "ПН-НДС", day(12, 3), vat.Included, vat.Deduct
+	require.NoError(t, store(f, f.receipts, bought))
+	f.sold(t, day(12, 5), f.other, 10)
+	require.NoError(t, store(f, f.closings, f.closing(day(12, 31))))
+	require.Equal(t, map[id.ID]types.MinorUnits{f.other: 150000}, f.costOfSales(t, 12), "50 000 left from October and 100 000 without VAT")
+}
+
+// A posted closing moved to another organization closes the month of that one
+// and gives the month of the first back.
+func TestMonthClosingMovesToAnotherOrganization(t *testing.T) {
+	f := newCostFixture(t)
+	first, second := f.organization, f.addOrganization(t, "ORG-B")
+	f.bought(t, day(10, 5), 10, 100000)
+	f.sold(t, day(10, 25), f.supplier, 5)
+	f.organization = second
+	f.bought(t, day(10, 5), 10, 300000)
+	f.sold(t, day(10, 26), f.other, 5)
+	f.organization = first
+	october := f.closing(day(10, 31))
+	require.NoError(t, store(f, f.closings, october))
+
+	october.OrganizationID = &second
+	require.NoError(t, store(f, f.closings, october))
+	require.Equal(t, map[id.ID]types.MinorUnits{f.other: 150000}, f.costOfSales(t, 10))
+	require.Equal(t, day(10, 31), f.boundary(t), "the first organization's month is open again")
+	require.NoError(t, store(f, f.closings, f.closing(day(10, 31))))
+	require.Equal(t, map[id.ID]types.MinorUnits{f.supplier: 50000, f.other: 150000}, f.costOfSales(t, 10))
+	require.Equal(t, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), f.boundary(t))
+}
+
+// boundary is how far the organization's cost sequence is restored.
 func (f *costFixture) boundary(t *testing.T) time.Time {
 	t.Helper()
 	var at time.Time
-	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT boundary FROM sys_sequence_boundaries WHERE sequence = $1`, inventory_cost.Sequence).Scan(&at))
+	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT boundary FROM sys_sequence_boundaries WHERE sequence = $1 AND partition = $2`, inventory_cost.Sequence, f.organization).Scan(&at))
 	return at.UTC()
 }

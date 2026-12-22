@@ -585,7 +585,6 @@ export type CreateOrganizationRequest = {
   "phone"?: string | null
   "email"?: string | null
   "website"?: string | null
-  "baseCurrencyId"?: string | null
   "isDefault"?: boolean
   "director"?: string | null
   "accountant"?: string | null
@@ -1623,6 +1622,8 @@ export type MetadataFieldDef = {
   "required"?: boolean
   "readOnly"?: boolean
   "calc"?: string
+  "recalc"?: string
+  "recalcOn"?: string
   "default"?: string
   "writeOnly"?: boolean
   "scale"?: number
@@ -1746,7 +1747,6 @@ export type OrganizationListRow = {
   "phone"?: string
   "email"?: string
   "website"?: string
-  "baseCurrencyId"?: string
   "isDefault"?: boolean
   "director"?: string
   "accountant"?: string
@@ -1754,7 +1754,6 @@ export type OrganizationListRow = {
   "taxSystem"?: string
   "vatPayer"?: boolean
   "fiscalYearStart"?: string
-  "baseCurrency"?: PostgresRefDisplay
 }
 
 export type OrganizationResponse = {
@@ -1773,7 +1772,6 @@ export type OrganizationResponse = {
   "phone"?: string
   "email"?: string
   "website"?: string
-  "baseCurrencyId": string
   "isDefault": boolean
   "director"?: string
   "accountant"?: string
@@ -1781,7 +1779,6 @@ export type OrganizationResponse = {
   "taxSystem": string
   "vatPayer": boolean
   "fiscalYearStart": string
-  "baseCurrency"?: PostgresRefDisplay
 }
 
 export type PermissionCodesResponse = {
@@ -2267,6 +2264,7 @@ export type SequenceStateResponse = {
   "periodFrom": string
   "periodTo": string
   "boundary"?: string
+  "boundaryDate"?: string
   "outdated": boolean
   "earlierBroken": boolean
 }
@@ -2293,6 +2291,17 @@ export type SettingsGeneralSettings = {
 
 export type SettingsGeneralSettingsInput = {
   "timezone"?: string
+}
+
+export type SettingsGroupListResponse = Array<SettingsGroupResponse>
+
+export type SettingsGroupResponse = {
+  "key": string
+  "label": string
+  "description": string
+  "version": number
+  "fields": Array<MetadataFieldDef>
+  "values": JsonValue | null
 }
 
 export type SettingsPerformanceSettings = {
@@ -2574,7 +2583,6 @@ export type UpdateOrganizationRequest = {
   "phone"?: string | null
   "email"?: string | null
   "website"?: string | null
-  "baseCurrencyId"?: string | null
   "isDefault"?: boolean
   "director"?: string | null
   "accountant"?: string | null
@@ -2635,6 +2643,11 @@ export type UpdateSecurityProfileRequest = {
   "dimensions"?: Record<string, Array<string>>
   "entityDimensions"?: Record<string, Record<string, Array<string>>>
   "fieldPolicies"?: Array<DtoFieldPolicyInputInput>
+}
+
+export type UpdateSettingsGroupRequest = {
+  "values": JsonValue
+  "version": number
 }
 
 export type UpdateUserRequest = {
@@ -2742,6 +2755,7 @@ export type VariantsVariantConfig = {
   "advancedFilters": Array<FilterItem>
   "view"?: string
   "pivot"?: VariantsPivotLayout
+  "period"?: string
 }
 
 export type VariantsVariantConfigInput = {
@@ -2754,6 +2768,7 @@ export type VariantsVariantConfigInput = {
   "advancedFilters"?: Array<FilterItemInput>
   "view"?: string
   "pivot"?: VariantsPivotLayoutInput | null
+  "period"?: string
 }
 
 export type WebSocketTicketResponse = {

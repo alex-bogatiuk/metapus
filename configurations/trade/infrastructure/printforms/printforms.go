@@ -12,6 +12,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
@@ -41,13 +42,13 @@ var CustomerOrderForm = printing.PrintFormDef{
 func GoodsIssue(ctx context.Context, doc *goods_issue.GoodsIssue, policy *security.FieldPolicy) (*printing.PrintData, error) {
 	lines := make([]line, len(doc.Goods))
 	for i, l := range doc.Goods {
-		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount}
+		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
 	}
 	return fill(ctx, policy, header{
 		title: GoodsIssueForm.Label, number: doc.Number, date: doc.Date,
 		organization: doc.OrganizationID, customer: &doc.CustomerID, payer: doc.PayerID,
 		contract: doc.ContractID, warehouse: &doc.WarehouseID, currency: doc.CurrencyID,
-		signatures: []string{"Отпустил", "Получил"},
+		mode: doc.VATMode, total: doc.TotalAmount, signatures: []string{"Отпустил", "Получил"},
 	}, lines)
 }
 
@@ -55,13 +56,13 @@ func GoodsIssue(ctx context.Context, doc *goods_issue.GoodsIssue, policy *securi
 func CustomerOrder(ctx context.Context, doc *customer_order.CustomerOrder, policy *security.FieldPolicy) (*printing.PrintData, error) {
 	lines := make([]line, len(doc.Goods))
 	for i, l := range doc.Goods {
-		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount}
+		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
 	}
 	return fill(ctx, policy, header{
 		title: CustomerOrderForm.Label, number: doc.Number, date: doc.Date,
 		organization: doc.OrganizationID, customer: &doc.CustomerID, payer: doc.PayerID,
 		contract: doc.ContractID, warehouse: &doc.WarehouseID, currency: doc.CurrencyID,
-		signatures: []string{"Менеджер", "Покупатель"},
+		mode: doc.VATMode, total: doc.TotalAmount, signatures: []string{"Менеджер", "Покупатель"},
 	}, lines)
 }
 
@@ -71,6 +72,8 @@ type header struct {
 	organization, customer, payer, contract *id.ID
 	warehouse                               *id.ID
 	currency                                id.ID
+	mode                                    vat.Mode
+	total                                   types.MinorUnits
 	signatures                              []string
 }
 
@@ -78,6 +81,8 @@ type line struct {
 	item          id.ID
 	quantity      types.Quantity
 	price, amount types.MinorUnits
+	rate          *id.ID
+	vat, total    types.MinorUnits
 }
 
 func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []line) (*printing.PrintData, error) {
@@ -88,7 +93,7 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 	visible := func(column string) bool { return policy == nil || policy.IsFieldAllowed(column) }
 	lineVisible := func(column string) bool { return policy == nil || policy.IsTablePartFieldAllowed("goods", column) }
 
-	names, err := referenceNames(ctx, reads, visible, h, lines, lineVisible("item_id"))
+	names, err := referenceNames(ctx, reads, visible, h, lines, lineVisible)
 	if err != nil {
 		return nil, err
 	}
@@ -138,9 +143,17 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 		headerRows = append(headerRows, []printing.PrintHeaderField{{Label: "Плательщик", Value: ref("payer_id", h.payer)}})
 	}
 
+	// A document without VAT prints as one amount; the others also print the
+	// rate, the tax and the total of each line.
+	// The tax and the total tell the amount, so they are hidden with it.
+	amounts := lineVisible("amount") && lineVisible("total")
+	taxed := h.mode != vat.None && h.mode != "" || !visible("vat_mode")
+	columns := []string{"№", "Номенклатура", "Количество", "Цена", "Сумма"}
+	if taxed {
+		columns = append(columns, "Ставка НДС", "НДС", "Всего")
+	}
 	rows := make([]printing.PrintTableRow, len(lines))
-	var total int64
-	totalKnown := lineVisible("amount")
+	var tax int64
 	for i, l := range lines {
 		item := hidden
 		if lineVisible("item_id") {
@@ -152,29 +165,41 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 		if lineVisible("quantity") {
 			quantity = formatQuantity(l.quantity)
 		}
-		rows[i] = printing.PrintTableRow{Values: []string{
-			strconv.Itoa(i + 1), item, quantity, money(lineVisible("price"), l.price), money(lineVisible("amount"), l.amount),
-		}}
-		if totalKnown {
-			if total, err = types.CheckedAddInt64(total, l.amount.MinorUnitsValue()); err != nil {
-				return nil, apperror.NewValidation("Сумма документа слишком велика для печати")
+		values := []string{strconv.Itoa(i + 1), item, quantity, money(lineVisible("price"), l.price), money(lineVisible("amount"), l.amount)}
+		if taxed {
+			rate := hidden
+			switch {
+			case !lineVisible("vat_rate_id"):
+			case l.rate == nil:
+				rate = notSet
+			default:
+				if name, ok := names[*l.rate]; ok {
+					rate = text(true, name)
+				}
 			}
+			values = append(values, rate, money(amounts && lineVisible("vat_amount"), l.vat), money(amounts, l.total))
 		}
+		rows[i] = printing.PrintTableRow{Values: values}
+		tax += l.vat.MinorUnitsValue() // never more than the total
 	}
-	totalText := hidden
-	if totalKnown {
-		totalText = money(true, types.MinorUnits(total))
-		if scaled {
-			totalText += " " + unit.Code
+	sum := func(allowed bool, v types.MinorUnits) string {
+		value := money(allowed, v)
+		if allowed && scaled {
+			value += " " + unit.Code
 		}
+		return value
+	}
+	totals := []printing.PrintTotalLine{{Label: "Итого", Value: sum(amounts && visible("total_amount"), h.total), Grand: true}}
+	if taxed {
+		totals = append(totals, printing.PrintTotalLine{Label: "В том числе НДС", Value: sum(amounts && lineVisible("vat_amount"), types.MinorUnits(tax))})
 	}
 	return &printing.PrintData{
 		FormLabel: h.title,
 		Table: &printing.PrintTable{
 			Title: h.title, Subtitle: subtitle, HeaderRows: headerRows,
-			Columns:        []string{"№", "Номенклатура", "Количество", "Цена", "Сумма"},
+			Columns:        columns,
 			Rows:           rows,
-			Totals:         []printing.PrintTotalLine{{Label: "Итого", Value: totalText, Grand: true}},
+			Totals:         totals,
 			SignatureBlock: printing.HorizontalSignatures(h.signatures...),
 		},
 	}, nil
@@ -182,7 +207,7 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 
 // referenceNames reads the names of the entities the form shows, each table
 // once, as the reader may: a reference they may not read stays without name.
-func referenceNames(ctx context.Context, reads *readaccess.Service, visible func(string) bool, h header, lines []line, itemsVisible bool) (map[id.ID]string, error) {
+func referenceNames(ctx context.Context, reads *readaccess.Service, visible func(string) bool, h header, lines []line, lineVisible func(string) bool) (map[id.ID]string, error) {
 	byTable := map[string][]id.ID{}
 	add := func(table, column string, ref *id.ID) {
 		if ref != nil && !id.IsNil(*ref) && visible(column) {
@@ -194,11 +219,12 @@ func referenceNames(ctx context.Context, reads *readaccess.Service, visible func
 	add("cat_counterparties", "payer_id", h.payer)
 	add("cat_contracts", "contract_id", h.contract)
 	add("cat_warehouses", "warehouse_id", h.warehouse)
-	if itemsVisible {
-		for _, l := range lines {
-			if !id.IsNil(l.item) {
-				byTable["cat_items"] = append(byTable["cat_items"], l.item)
-			}
+	for _, l := range lines {
+		if lineVisible("item_id") && !id.IsNil(l.item) {
+			byTable["cat_items"] = append(byTable["cat_items"], l.item)
+		}
+		if lineVisible("vat_rate_id") && l.rate != nil {
+			byTable["cat_vat_rates"] = append(byTable["cat_vat_rates"], *l.rate)
 		}
 	}
 	names := map[id.ID]string{}

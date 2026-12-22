@@ -5,6 +5,7 @@ package types
 import (
 	"math/big"
 	"slices"
+	"time"
 
 	core "github.com/alex-bogatiuk/metapus/internal/core/types"
 )
@@ -14,6 +15,9 @@ type (
 	Quantity = core.Quantity
 	// MinorUnits is an amount in the minor units of a document's currency.
 	MinorUnits = core.MinorUnits
+	// Date is a calendar day without a time or a time zone, stored in a DATE
+	// column and written "2026-12-31". The zero Date is no date.
+	Date = core.Date
 )
 
 // QuantityScale is the scale of Quantity: 1 is 10000.
@@ -21,6 +25,16 @@ const QuantityScale = core.QuantityScale
 
 // PaletteChoices returns a copy of the palette in the order a picker shows it.
 func PaletteChoices() []PaletteChoice { return slices.Clone(core.PaletteChoices) }
+
+// NewDate returns the day; out-of-range values are normalized as by time.Date.
+func NewDate(year int, month time.Month, day int) Date { return core.NewDate(year, month, day) }
+
+// DateOf is the calendar day the moment t falls on in loc, the tenant's time
+// zone (postgres.TenantLocation, a register's Location).
+func DateOf(t time.Time, loc *time.Location) Date { return core.DateOf(t, loc) }
+
+// ParseDate reads a day written YYYY-MM-DD.
+func ParseDate(text string) (Date, error) { return core.ParseDate(text) }
 
 // NewQuantityFromInt64Scaled returns the quantity v/QuantityScale.
 func NewQuantityFromInt64Scaled(v int64) Quantity { return core.NewQuantityFromInt64Scaled(v) }

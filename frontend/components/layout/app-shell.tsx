@@ -61,6 +61,13 @@ function RouteSync() {
     useTabStateStore.getState().clearLeftTabs(tabId, useTabsStore.getState().tabs.map((t) => t.id))
   }, [pathname, searchParams, hydrated])
 
+  // A closed tab opened again while its page is still on screen changes no
+  // route; it starts anew instead of showing what was discarded.
+  const tabs = useTabsStore((s) => s.tabs)
+  useEffect(() => {
+    useTabStateStore.getState().clearReopenedTabs(tabs.map((t) => t.id))
+  }, [tabs])
+
   // A title read from the URL before metadata loaded can miss the entity's
   // name; resolve it again once metadata is in. This also heals tabs saved
   // with such a guess before tabs recorded it.
@@ -74,6 +81,7 @@ function RouteSync() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const fetchMeta = useMetadataStore((s) => s.fetch)
   const fetchOptions = useOptionsStore((s) => s.fetch)
+  const reopened = useTabStateStore((s) => s.reopened)
   useEffect(() => {
     void fetchMeta()
     void fetchOptions()
@@ -105,7 +113,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <MFAEnrollmentBanner />
         <RouteSync />
         <SiteHeader />
-        <div id="main-content" tabIndex={-1} className="flex flex-1 flex-col min-h-0 overflow-hidden bg-workspace-surface outline-none">
+        <div key={reopened} id="main-content" tabIndex={-1} className="flex flex-1 flex-col min-h-0 overflow-hidden bg-workspace-surface outline-none">
           {children}
         </div>
       </SidebarInset>

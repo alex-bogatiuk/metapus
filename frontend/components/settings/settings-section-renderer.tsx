@@ -29,6 +29,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useSettingsForm } from "@/hooks/useSettingsForm"
+import { calendarDay, parseWireDate } from "@/lib/calendar-date"
 import type { JsonValue } from "@/lib/json-value"
 import type { SettingSectionDef, SettingFieldDef } from "@/lib/settings-registry"
 
@@ -190,8 +191,8 @@ function FieldRow({ field, value, onChange }: FieldRowProps) {
           <FieldLabel field={field} />
           <div className="flex items-center gap-2">
             <DatePicker
-              value={typeof value === "string" && value ? parseCalendarDay(value) : null}
-              onChange={(date) => onChange(field.key, date ? formatCalendarDay(date) : "")}
+              value={typeof value === "string" && value ? parseWireDate(value) : null}
+              onChange={(date) => onChange(field.key, date ? calendarDay(date) : "")}
               placeholder="Не задана"
               className="flex-1"
             />
@@ -225,16 +226,4 @@ function FieldLabel({ field }: { field: SettingFieldDef }) {
       <p className="text-xs text-muted-foreground">{field.description}</p>
     </div>
   )
-}
-
-/** A YYYY-MM-DD day as a local date, so the picker shows that day. */
-function parseCalendarDay(day: string): Date {
-  const [year, month, date] = day.split("-").map(Number)
-  return new Date(year, month - 1, date)
-}
-
-/** The picked local day as YYYY-MM-DD. */
-function formatCalendarDay(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }

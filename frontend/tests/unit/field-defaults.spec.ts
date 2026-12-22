@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { withFieldDefaults } from "../../lib/field-defaults"
+import { withDocumentDate, withFieldDefaults } from "../../lib/field-defaults"
 import { transferPicks } from "../../lib/pick-lines"
 import type { MetadataField } from "../../lib/schemas/metadata"
 import { ROW_KEY, addRow } from "../../lib/table-part-rows"
@@ -37,4 +37,11 @@ test("a new or picked line starts with the defaults; what the pick brings wins",
   const quantity: MetadataField = { name: "quantity", type: "number" }
   const picked = transferPicks([], [{ id: "i-1", name: "Гвозди", quantity: "3" }], { item, quantity }, false, { quantity: 1, unit: "pcs" })
   expect(picked.rows[0]).toMatchObject({ itemId: "i-1", quantity: 3, unit: "pcs" })
+})
+
+test("a new document is dated now, a given date stays", () => {
+  const moment = { name: "date", type: "datetime" } as MetadataField
+  expect(Date.now() - Date.parse(String(withDocumentDate({}, [moment]).date))).toBeLessThan(5000)
+  expect(withDocumentDate({ date: "2026-01-05T10:00:00Z" }, [moment]).date).toBe("2026-01-05T10:00:00Z")
+  expect(withDocumentDate({}, [{ name: "name", type: "string" } as MetadataField])).toEqual({})
 })

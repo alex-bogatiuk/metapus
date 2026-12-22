@@ -1,7 +1,6 @@
 -- Goods issues (Расходная накладная): parts sold to a customer from a
 -- warehouse, under a customer order or not. Posting takes them from the
--- warehouse stock, the stock (reserve is the part from the order's reserve)
--- and the order; none of the registers goes below zero.
+-- stock (reserve is the part from the order's reserve) and the order; none of the registers goes below zero.
 
 -- +goose Up
 -- +goose StatementBegin
@@ -23,7 +22,9 @@ CREATE TABLE doc_goods_issues (
  contract_id   UUID REFERENCES cat_contracts(id),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
+ vat_mode TEXT NOT NULL DEFAULT 'none' CHECK (vat_mode IN ('included', 'on_top', 'none')),
  customer_order_id UUID REFERENCES doc_customer_orders(id),
+ total_amount BIGINT NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -55,6 +56,9 @@ CREATE TABLE doc_goods_issues__goods (
  reserve BIGINT NOT NULL DEFAULT 0 CHECK (reserve >= 0 AND reserve <= quantity),
  price BIGINT NOT NULL DEFAULT 0 CHECK (price >= 0),
  amount BIGINT NOT NULL DEFAULT 0 CHECK (amount >= 0),
+ vat_rate_id UUID REFERENCES cat_vat_rates(id),
+ vat_amount BIGINT NOT NULL DEFAULT 0 CHECK (vat_amount >= 0),
+ total BIGINT NOT NULL DEFAULT 0 CHECK (total >= vat_amount),
  order_line INT CHECK (order_line > 0)
 );
 CREATE INDEX idx_doc_goods_issues__goods_document ON doc_goods_issues__goods (document_id, line_no);

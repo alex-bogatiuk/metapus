@@ -24,6 +24,12 @@ export function entityCreatePermission(entity: EntityMeta | undefined): string |
   return read?.endsWith(":read") ? read.slice(0, -":read".length) + ":create" : read
 }
 
+/** The permission that posts the document; undefined while its read permission is unknown. */
+export function entityPostPermission(entity: EntityMeta | undefined): string | undefined {
+  const read = entityReadPermission(entity)
+  return read?.endsWith(":read") ? read.slice(0, -":read".length) + ":post" : undefined
+}
+
 /**
  * The URLs of the entity's list: the canonical one, and the one with the
  * route prefix as declared, which palette entries also use

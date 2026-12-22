@@ -108,7 +108,7 @@ function FindReferencesPageContent() {
 
     // ── Render ────────────────────────────────────────────────────────────
     return (
-        <ScrollArea className="flex-1">
+        <ScrollArea fitWidth className="flex-1">
         <div className="space-y-6 p-6">
             {/* Header */}
             <div className="flex items-center gap-3">
@@ -134,8 +134,8 @@ function FindReferencesPageContent() {
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
-                    <div className="flex gap-3 items-end">
-                        <div className="flex-1">
+                    <div className="flex items-end gap-3 max-sm:flex-col">
+                        <div className="min-w-0 flex-1 max-sm:w-full">
                             <CompoundReferenceField
                                 value={targetRef.refId ? targetRef : null}
                                 allowedRefTypes={entities.filter(e => e.type === "catalog" || e.type === "document").map(e => e.name)}
@@ -241,14 +241,14 @@ function FindReferencesPageContent() {
                         )}
                         {registers.length > 0 && (
                             <div className={results.length > 0 ? "mt-6 space-y-2" : "space-y-2"}>
-                                <h3 className="text-sm font-medium">Записи регистров сведений</h3>
+                                <h3 className="text-sm font-medium">Записи регистров сведений и настройки</h3>
                                 <p className="text-xs text-muted-foreground">
-                                    У записей регистров нет карточки: показано, сколько записей ссылаются на объект в каждом поле.
+                                    У них нет карточки: показано, сколько записей ссылаются на объект в каждом поле.
                                 </p>
-                                <Table aria-label="Записи регистров сведений">
+                                <Table aria-label="Записи регистров сведений и настройки">
                                     <TableHeader>
                                         <TableRow>
-                                            <TableHead>Регистр</TableHead>
+                                            <TableHead>Регистр или настройки</TableHead>
                                             <TableHead>Поле</TableHead>
                                             <TableHead className="text-right">Записей</TableHead>
                                         </TableRow>

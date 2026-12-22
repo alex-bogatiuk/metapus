@@ -17,7 +17,8 @@
 // The configuration registers it (registry.Registry.RegisterInformation) and
 // creates its table in a migration (migration.InformationDDL prints it). An
 // Independent register is written with Set and Delete; a Recorder register
-// by documents that implement accumulation.Source and call Record.
+// by documents that implement accumulation.Source and call Record. Every
+// dimension is filled unless it is register:"dimension,optional".
 package information
 
 import (

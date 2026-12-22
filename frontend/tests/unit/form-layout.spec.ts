@@ -80,7 +80,7 @@ test("server-owned values are shown as text", () => {
   expect(displayValue(f("paid", "boolean"), true)).toBe("Да")
   expect(displayValue(f("txHash", "string"), "")).toBe("—")
   expect(displayValue(f("status", "enum", { enumValues: [{ value: "paid", label: "Оплачен" }] } as Partial<MetadataField>), "paid")).toBe("Оплачен")
-  expect(displayValue(f("paidAt", "date"), "2026-11-17T00:00:00Z")).toMatch(/2026/)
+  expect(displayValue(f("validTo", "date"), "2026-12-31")).toBe("31.12.2026")
 })
 
 test("a catalog pairs an amount only with a unit named like it", () => {

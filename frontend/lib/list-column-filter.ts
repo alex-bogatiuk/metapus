@@ -1,3 +1,4 @@
+import { calendarDay, parseWireDate } from "@/lib/calendar-date"
 import type { JsonObject } from "@/lib/json-value"
 import { exactFilterEntryError } from "@/lib/filter-numbers"
 /**
@@ -133,7 +134,8 @@ export function extractFilterValue(
         }
         case "date": {
             const value = extractScalar(item, columnKey, field.key)
-            return typeof value === "string" && value ? value.slice(0, 10) : undefined
+            const date = typeof value === "string" ? parseWireDate(value) : undefined
+            return date && calendarDay(date)
         }
         default: {
             const value = extractScalar(item, columnKey, field.key)

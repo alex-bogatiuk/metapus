@@ -51,6 +51,8 @@ func (e *schedulerExecutor) HandleScheduledRule(ctx context.Context, rule automa
 	}
 	return nil
 }
+func (*schedulerExecutor) Location(context.Context) *time.Location { return time.UTC }
+
 func (e *schedulerExecutor) HandleScheduledReportRule(ctx context.Context, rule automations.Rule, _ time.Time) error {
 	return e.HandleScheduledRule(ctx, rule, nil)
 }

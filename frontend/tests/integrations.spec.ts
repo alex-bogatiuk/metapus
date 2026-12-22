@@ -78,7 +78,7 @@ for (const editCopy of [false, true]) {
     await expect(name).toHaveValue(accountA.name)
     const expectedName = editCopy ? "Alchemy — незаписанная копия" : accountA.name
     if (editCopy) await name.fill(expectedName)
-    const title = `Создание копии: ${expectedName} (Аккаунт интеграции)`
+    const title = `${expectedName} (Аккаунт интеграции, копия)`
     const copyTab = page.locator(`[data-tab-id="${copyPath}"]`)
     const initialSourceReads = sourceReads
     expect(initialSourceReads).toBeGreaterThan(0)

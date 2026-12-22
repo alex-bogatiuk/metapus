@@ -25,18 +25,36 @@ type SequenceRule struct {
 	// Restores is the key of the sequence the document closes; its model
 	// implements SequencePeriod.
 	Restores string
+	// By is a column of the document, a reference such as organization_id,
+	// that splits the sequence: each value has its own boundary and is closed
+	// on its own. Every document of the sequence names the same split.
+	By string
 }
 
 // SequencePeriod is the period [From, To) a document restoring a sequence
-// closes.
+// closes. Its days and months are those of loc, the tenant's time zone, as in
+// reports and the period lock (types.DateOf, types.Date.Start).
 type SequencePeriod interface {
-	SequencePeriod() (from, to time.Time)
+	SequencePeriod(loc *time.Location) (from, to time.Time)
 }
 
 // Declared reports whether the rule places the document in any sequence.
 func (r SequenceRule) Declared() bool { return len(r.In) > 0 || r.Restores != "" }
 
+// SplitsLike reports whether the rules agree on how the sequences they share
+// are split.
+func (r SequenceRule) SplitsLike(other SequenceRule) bool {
+	if r.By == other.By {
+		return true
+	}
+	shared := func(key string) bool { return key != "" && (key == other.Restores || slices.Contains(other.In, key)) }
+	return !shared(r.Restores) && !slices.ContainsFunc(r.In, shared)
+}
+
 func (r SequenceRule) validate(entityName string) error {
+	if r.By != "" && (!r.Declared() || !definitionKey.MatchString(r.By)) {
+		return fmt.Errorf("entity %q: a sequence is split by a column of its documents, not %q", entityName, r.By)
+	}
 	for i, key := range r.In {
 		if !definitionKey.MatchString(key) || slices.Contains(r.In[:i], key) {
 			return fmt.Errorf("entity %q: sequence %q must be a snake_case key listed once", entityName, key)

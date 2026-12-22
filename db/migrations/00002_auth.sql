@@ -56,8 +56,10 @@ CREATE INDEX idx_permissions_resource ON auth_permissions (resource);
 CREATE TABLE auth_role_permissions (
     role_id       UUID NOT NULL REFERENCES auth_roles(id) ON DELETE CASCADE,
     permission_id UUID NOT NULL REFERENCES auth_permissions(id) ON DELETE CASCADE,
+    declared      BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (role_id, permission_id)
 );
+COMMENT ON COLUMN auth_role_permissions.declared IS 'Granted by the application''s role declaration: the migration run adds and removes such grants (migration.SyncRoles)';
 
 -- User ↔ Role (M2M)
 CREATE TABLE auth_user_roles (

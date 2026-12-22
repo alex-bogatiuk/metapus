@@ -1,3 +1,4 @@
+import { parseWireDate } from "@/lib/calendar-date"
 import type { JsonValue } from "@/lib/json-value"
 import type { MetadataField } from "@/lib/schemas/metadata"
 
@@ -64,8 +65,8 @@ export function displayValue(field: MetadataField, value: JsonValue | undefined)
     if (field.type === "typed_ref") return "Объект недоступен"
     if (field.type === "boolean") return value ? "Да" : "Нет"
     if ((field.type === "date" || field.type === "datetime") && typeof value === "string") {
-        const date = new Date(value)
-        if (Number.isNaN(date.getTime())) return value
+        const date = parseWireDate(value)
+        if (!date) return value
         return field.type === "date" ? date.toLocaleDateString("ru-RU") : date.toLocaleString("ru-RU")
     }
     const option = field.enumValues?.find((item) => item.value === value)

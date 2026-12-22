@@ -6,6 +6,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
@@ -18,6 +19,13 @@ const (
 	SupplierPayment    = "supplier_payment"
 	SupplierRefund     = "supplier_refund"
 	Other              = "other"
+)
+
+// The catalogs money is kept in, by the entity names of their definitions: a
+// cash desk or a bank account is the account of the money register.
+const (
+	CashDesk    = "CashDesk"
+	BankAccount = "BankAccount"
 )
 
 // Separate enum types let metadata offer only operations of the right direction.
@@ -111,6 +119,14 @@ func (h Header) validateInput() error {
 		return apperror.NewValidation("Укажите контрагента").WithDetail("field", "counterpartyId")
 	}
 	return settlement_parties.ValidateOptionalReferences(nil, h.ContractID)
+}
+
+// Account is where the document's money is.
+func (h Header) Account() entity.TypedRef {
+	if h.Bank {
+		return entity.NewTypedRef(BankAccount, h.AccountID)
+	}
+	return entity.NewTypedRef(CashDesk, h.AccountID)
 }
 
 type Reader interface {

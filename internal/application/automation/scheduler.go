@@ -19,6 +19,8 @@ import (
 )
 
 type ScheduledRuleExecutor interface {
+	// Location is the tenant's time zone, in which a rule's text writes when it ran.
+	Location(context.Context) *time.Location
 	HandleScheduledRule(context.Context, automations.Rule, map[string]any) error
 	HandleScheduledReportRule(context.Context, automations.Rule, time.Time) error
 }
@@ -257,7 +259,7 @@ func (s *Scheduler) processPending(ctx context.Context) (bool, error) {
 		if rule.ReactionType == automations.ReactionGenerateReport {
 			return s.engine.HandleScheduledReportRule(workCtx, *rule, run.ScheduledFor)
 		}
-		now := run.ScheduledFor
+		now := run.ScheduledFor.In(s.engine.Location(workCtx))
 		payload := map[string]any{"action": "scheduled", "entityType": "automation", "doc": map[string]any{
 			"ruleName": rule.Name, "ruleId": rule.ID.String(), "runId": run.ID.String(),
 			"timestamp": now.Format(time.RFC3339), "date": now.Format("02.01.2006"), "time": now.Format("15:04:05"),

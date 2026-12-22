@@ -172,26 +172,13 @@ func seedDemoData(ctx context.Context, pool *postgres.Pool, log *logger.Logger, 
 
 	// 1. Seed Organization (Root entity)
 	// Required for documents in later stages
-	orgID := id.New()
-	orgCode := "ORG-001"
-	commandTag, err := pool.Exec(ctx, `
+	_, err := pool.Exec(ctx, `
 		INSERT INTO cat_organizations (id, code, name, full_name, inn, kpp, legal_address, version, deletion_mark, attributes)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, 1, false, '{}')
 		ON CONFLICT (code) WHERE deletion_mark = FALSE DO NOTHING
-	`, orgID, orgCode, "ООО Ромашка", "Общество с ограниченной ответственностью 'Ромашка'", "7700000001", "770001001", "г. Москва, ул. Ленина, 1")
+	`, id.New(), "ORG-001", "ООО Ромашка", "Общество с ограниченной ответственностью 'Ромашка'", "7700000001", "770001001", "г. Москва, ул. Ленина, 1")
 	if err != nil {
 		log.Warnw("failed to seed organization", "error", err)
-	}
-
-	orgAvailable := err == nil
-	if orgAvailable && commandTag.RowsAffected() == 0 {
-		err = pool.Pool.QueryRow(ctx, `
-			SELECT id FROM cat_organizations WHERE code = $1 AND deletion_mark = FALSE
-		`, orgCode).Scan(&orgID)
-		if err != nil {
-			log.Warnw("failed to fetch existing organization", "code", orgCode, "error", err)
-			orgAvailable = false
-		}
 	}
 
 	// Organization access is now managed via Security Profiles (RLS dimensions).
@@ -256,18 +243,6 @@ func seedDemoData(ctx context.Context, pool *postgres.Pool, log *logger.Logger, 
 		_ = pool.QueryRow(ctx, `SELECT id FROM cat_rate_sources WHERE code = 'coingecko' AND deletion_mark = FALSE`).Scan(&rateSourceCoinGeckoID)
 		_ = pool.QueryRow(ctx, `SELECT id FROM cat_rate_sources WHERE code = 'manual' AND deletion_mark = FALSE`).Scan(&rateSourceManualID)
 		log.Info("rate sources seeded (coingecko, manual)")
-	}
-
-	// 3d. Update organization base_currency_id
-	if orgAvailable && !id.IsNil(orgID) {
-		if rubID, ok := currencyIDs["RUB"]; ok {
-			_, err := pool.Exec(ctx, `
-				UPDATE cat_organizations SET base_currency_id = $1 WHERE id = $2
-			`, rubID, orgID)
-			if err != nil {
-				log.Warnw("failed to set organization base currency", "error", err)
-			}
-		}
 	}
 
 	// 4. Seed Counterparties

@@ -805,10 +805,12 @@ type ledgerClose struct{ entity.Document }
 
 func (ledgerClose) EntityDefinition() entity.Definition { return closeDefinition }
 func (*ledgerClose) GetDocumentType() string            { return closeDefinition.Name }
-func (c *ledgerClose) SequencePeriod() (time.Time, time.Time) {
-	from := time.Date(c.Date.Year(), c.Date.Month(), 1, 0, 0, 0, 0, time.UTC)
-	return from, from.AddDate(0, 1, 0)
+func (c *ledgerClose) SequencePeriod(loc *time.Location) (time.Time, time.Time) {
+	day := types.DateOf(c.Date, loc)
+	return day.MonthStart().Start(loc), day.NextMonthStart().Start(loc)
 }
+
+var _ entity.SequencePeriod = (*ledgerClose)(nil)
 
 // Posting a document of a sequence before the sequence's boundary moves the
 // boundary back; a close posts only while the boundary is not before its
@@ -875,6 +877,16 @@ func TestDeclaredSequenceIsRestoredByItsClosesInOrder(t *testing.T) {
 	status, body = post("ledger-record", "2026-12-05T10:00:00Z")
 	require.Equal(t, 201, status, body)
 	require.Equal(t, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), boundary(), "a posting after the boundary leaves it")
+
+	// In Moscow 21:30 UTC of 30 November is 1 December: the form names that day.
+	_, err = tenant.Pool.Exec(ctx, `UPDATE sys_settings SET general = '{"timezone": "Europe/Moscow"}'`)
+	require.NoError(t, err)
+	status, body = call("POST", "/document/ledger-close/"+november["id"].(string)+"/post", "")
+	require.Equal(t, 200, status, body)
+	require.Equal(t, time.Date(2026, 11, 30, 21, 0, 0, 0, time.UTC), boundary())
+	status, state = call("GET", "/document/ledger-close/"+november["id"].(string)+"/sequence", "")
+	require.Equal(t, 200, status, state)
+	require.Equal(t, "2026-12-01", state["boundaryDate"])
 }
 
 // The period lock refuses every change of a document dated in the closed

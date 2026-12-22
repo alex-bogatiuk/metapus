@@ -101,7 +101,7 @@ test("settings reopened before the closed tab left the screen are read again", a
   await tab(page, "/").click()
   await tab(page, "/settings").click()
   await pickShanghai(page)
-  // The tab is cleared on a timer, however long the page it goes to takes.
+  // The page the closed tab goes to takes as long as it likes.
   let leave = () => {}
   const left = new Promise<void>((resolve) => { leave = resolve })
   await page.route((url) => url.pathname === "/" && url.searchParams.has("_rsc"), async (route) => {
@@ -112,6 +112,10 @@ test("settings reopened before the closed tab left the screen are read again", a
   await page.getByRole("button", { name: "Закрыть без сохранения" }).click()
   await expect(tab(page, "/settings")).toHaveCount(0)
   await expect(page).toHaveURL(/\/settings$/)
+  // Until the next page is ready the closed one stays as it was.
+  await expect(timezone(page, "Asia/Shanghai")).toBeVisible()
+  await page.getByRole("link", { name: "Настройки", exact: true }).click()
+  await expect(tab(page, "/settings")).toHaveCount(1)
   await expect(page.getByRole("spinbutton")).toHaveValue("5")
   await expect(unsavedTab(page)).toHaveCount(0)
   leave()

@@ -34,8 +34,9 @@ export function useSecurityProfile() {
   const [activeTab, setActiveTab] = useTabState(tabStateKeys.activeTab, "general")
 
   useTabTitle(
-    profile ? profile.name : isNew ? "Новый профиль" : undefined,
-    "Профиль безопасности"
+    profile?.name,
+    "Профиль безопасности",
+    isNew ? "новый" : undefined,
   )
 
   useEffect(() => {

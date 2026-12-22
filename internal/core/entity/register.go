@@ -113,7 +113,7 @@ type MovementColumnDef struct {
 	PolicyField     string   `json:"-"`     // Explicit register field, independent of UI key.
 	Key             string   `json:"key"`   // Field key in Data map, e.g. "product"
 	Label           string   `json:"label"` // Human-readable, e.g. "Товар"
-	Type            string   `json:"type"`  // "ref" | "amount" | "quantity" | "text"
+	Type            string   `json:"type"`  // "ref" | "typed_ref" | "amount" | "quantity" | "text" | "date"
 	// RefEntity names the metadata entity a "ref" column points to, e.g.
 	// "Counterparty". Readers resolve the reference and its link through it;
 	// a ref column without it is not shown.

@@ -10,7 +10,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
+	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
 // SettingsRepo implements settings.Repository using the tenant database.
@@ -111,23 +114,24 @@ func PeriodLock(ctx context.Context) (settings.PeriodLockSettings, string, error
 	return lock, timezone, nil
 }
 
+// LocationOrUTC is TenantLocation for texts and reports, which are written in
+// UTC rather than not at all when the zone cannot be read.
+func LocationOrUTC(ctx context.Context) *time.Location {
+	if _, err := tenant.GetTxManager(ctx); err != nil {
+		return time.UTC
+	}
+	loc, err := TenantLocation(ctx)
+	if err != nil {
+		logger.Warn(ctx, "tenant time zone is not read, using UTC", "error", err)
+		return time.UTC
+	}
+	return loc
+}
+
 // TenantLocation is the tenant's time zone, which names the day of a
 // document; without settings or with an unknown zone it is UTC.
 func TenantLocation(ctx context.Context) (*time.Location, error) {
-	var timezone string
-	err := MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
-		`SELECT COALESCE(general->>'timezone', 'UTC') FROM sys_settings WHERE singleton = TRUE`).Scan(&timezone)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return time.UTC, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read tenant timezone: %w", err)
-	}
-	location, err := time.LoadLocation(timezone)
-	if err != nil {
-		return time.UTC, nil
-	}
-	return location, nil
+	return tenantdb.Location(ctx, MustGetTxManager(ctx).GetQuerier(ctx))
 }
 
 // UpdateSection updates a single JSONB section with optimistic locking.

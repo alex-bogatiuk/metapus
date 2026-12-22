@@ -10,6 +10,7 @@ package registerreport
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
@@ -50,7 +51,8 @@ func Source(reg Register, view schema.RegisterView) schema.Source {
 	return schema.Source{Key: "base", Entity: reg.Schema().Key, Alias: "base", View: view}
 }
 
-// Fields are the dataset fields of the view of s. Each field's policy names
+// Fields are the dataset fields of the view of s; the register's attributes
+// are among those of ViewMovements only. Each field's policy names
 // the register fields it discloses: a resource's receipt and expense also
 // disclose the kind of movement, an amount its currency. The recorder lists
 // no targets: the platform binds it to every document when it registers the
@@ -77,15 +79,26 @@ func Fields(s *accumulation.Schema, view schema.RegisterView) []schema.Field {
 		}
 	}
 	units := map[string]bool{}
-	for _, d := range s.Dimensions {
+	described := s.Dimensions
+	if view == schema.ViewMovements {
+		described = slices.Concat(s.Dimensions, s.Attributes)
+	}
+	for _, d := range described {
 		field := schema.Field{Name: d.Column, Label: d.Label, Kind: schema.FieldDimension, Access: access(d.Column)}
 		switch d.Type {
 		case accumulation.FieldRef:
 			field.Type, field.RefEntity = schema.TypeRef, d.Ref
 		case accumulation.FieldTypedRef:
 			field.Type, field.RefEntities = schema.TypeTypedRef, d.RefKeys()
+		case accumulation.FieldDate:
+			field.Type, field.Sortable = schema.TypeDate, true
 		default:
 			field.Type, field.Sortable = schema.TypeString, true
+			for _, v := range d.EnumValues() {
+				// Sorted by its code, a label would look unsorted.
+				field.Type, field.Sortable = schema.TypeEnum, false
+				field.EnumValues = append(field.EnumValues, schema.EnumValue{Value: v.Value, Label: v.Label})
+			}
 		}
 		fields = append(fields, field)
 	}

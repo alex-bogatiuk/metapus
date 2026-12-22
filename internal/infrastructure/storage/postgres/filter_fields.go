@@ -60,7 +60,7 @@ func ExtractFilterFieldsOf(model reflect.Type, columns ...string) map[string]fil
 				kind = filter.MoneyValue
 			case reflect.TypeFor[types.Quantity]():
 				kind = filter.QuantityValue
-			case reflect.TypeFor[time.Time]():
+			case reflect.TypeFor[time.Time](), reflect.TypeFor[types.Date]():
 				// PostgreSQL infers date, timestamp or timestamptz from the physical column.
 				kind = filter.DateValue
 			}

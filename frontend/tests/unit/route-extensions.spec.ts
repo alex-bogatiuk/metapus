@@ -78,7 +78,7 @@ test("document row contracts merge the base fields, writable extension fields an
   const path = "/document/customer-order"
   const contract = findHTTPContract("api", "POST", path)!
   expect(contract.requestParts?.goods).toEqual([
-    "lineId", "itemId", "quantity", "reserve", "price", "amount", "requestedArticle", "fitmentChecked",
+    "lineId", "itemId", "quantity", "reserve", "price", "amount", "vatRateId", "requestedArticle", "fitmentChecked",
   ])
   expect(formRequestParts("POST", path).goods).toEqual(contract.requestParts?.goods)
 
@@ -89,8 +89,8 @@ test("document row contracts merge the base fields, writable extension fields an
   expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [{ ...line, fitmentChecked: 1 }] }))).toThrow()
   expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [{ ...line, itemId: 1 }] }))).toThrow()
 
-  const part = { ...line, lineId: "l", lineNo: 1, code: 1, reserve: 0, price: "0", amount: "0", cancelled: 0, released: 0, requestedArticleNormalized: "OC90" }
-  const doc = { ...header, id: "id", version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "", status: "open", mileage: 0 }
+  const part = { ...line, lineId: "l", lineNo: 1, code: 1, reserve: 0, price: "0", amount: "0", vatAmount: "0", total: "0", cancelled: 0, released: 0, requestedArticleNormalized: "OC90" }
+  const doc = { ...header, id: "id", version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "", status: "open", vatMode: "none", totalAmount: "0", mileage: 0 }
   for (const route of [
     findHTTPContract("api", "GET", path + "/id")!,
     findHTTPContract("api", "POST", path + "/id/post")!,
@@ -134,7 +134,7 @@ test("the add-on's own part joins document requests and responses", () => {
   expect(() => validateHTTPBody(create, JSON.stringify({ ...header, recommendations: null }))).toThrow()
   expect(projectFormRequest("POST", path, { ...header, id: "old-doc", recommendations: [row] })).toEqual({ ...header, recommendations: [line] })
 
-  const doc = { ...header, id: "id", version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "", status: "open", mileage: 0 }
+  const doc = { ...header, id: "id", version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "", status: "open", vatMode: "none", totalAmount: "0", mileage: 0 }
   expect(() => detail.response!.parse({ ...doc, recommendations: [] })).not.toThrow()
   expect(() => detail.response!.parse({ ...doc, recommendations: [row] })).not.toThrow()
   expect(() => detail.response!.parse({ ...doc, recommendations: [{ ...row, urgent: "yes" }] })).toThrow()

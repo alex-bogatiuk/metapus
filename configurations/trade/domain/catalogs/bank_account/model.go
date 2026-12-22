@@ -13,7 +13,7 @@ import (
 )
 
 var Definition = entity.Definition{
-	Key: "bank_account", Name: "BankAccount", Route: "bank-accounts", Table: "cat_bank_accounts",
+	Key: "bank_account", Name: payments.BankAccount, Route: "bank-accounts", Table: "cat_bank_accounts",
 	Kind: entity.CatalogKind, Owner: "organization", Code: entity.CodeRule{Prefix: "БС"},
 	RLSDimensions: map[string]string{"organization": "owner_id"},
 }

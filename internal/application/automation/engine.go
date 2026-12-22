@@ -122,6 +122,9 @@ type Engine struct {
 	userResolver UserResolver // For resolving user/role subscribers → target_users
 	celEnv       *cel.Env
 
+	// location is the tenant's time zone, in which templates write dates.
+	location func(context.Context) *time.Location
+
 	// Report generation (optional, nil if not configured)
 	reportGen     ReportGenerator
 	emailRenderer ReportEmailRenderer
@@ -185,6 +188,20 @@ func NewEngine(
 		tmplLookup:   make(map[string]*list.Element, _tmplCacheMaxSize),
 		tmplOrder:    list.New(),
 	}, nil
+}
+
+// SetLocation sets how the engine finds the tenant's time zone, in which
+// templates write dates and times. Without it they are in UTC.
+func (e *Engine) SetLocation(location func(context.Context) *time.Location) { e.location = location }
+
+// Location is the tenant's time zone (SetLocation).
+func (e *Engine) Location(ctx context.Context) *time.Location {
+	if e.location != nil {
+		if loc := e.location(ctx); loc != nil {
+			return loc
+		}
+	}
+	return time.UTC
 }
 
 // SetReportGenerator injects the report generation subsystem into the engine.
@@ -273,7 +290,7 @@ func (e *Engine) HandleScheduledRule(ctx context.Context, rule automations.Rule,
 	}
 	eventType := fmt.Sprintf("scheduled.%s", rule.ID)
 
-	renderedPayload, renderErr := e.RenderTemplate(rule.ActionTemplate, payload)
+	renderedPayload, renderErr := e.RenderTemplate(ctx, rule.ActionTemplate, payload)
 	if renderErr != nil {
 		errMsg := renderErr.Error()
 		e.recordHistory(ctx, &rule, nil, eventType, nil, automations.HistoryError, "", &errMsg)
@@ -379,7 +396,7 @@ func (e *Engine) reportMessage(ctx context.Context, rule *automations.Rule, ref 
 		vars := make(map[string]any, len(payload)+4)
 		maps.Copy(vars, payload)
 		vars["report"], vars["periodFrom"], vars["periodTo"], vars["rowCount"] = ref, from, to, ref.RowCount
-		rendered, err := e.RenderTemplate(rule.ActionTemplate, vars)
+		rendered, err := e.RenderTemplate(ctx, rule.ActionTemplate, vars)
 		if err != nil {
 			logger.Warn(ctx, "report rule: template render failed, sending the report without its text", "ruleId", rule.ID, "error", err)
 		} else {
@@ -524,7 +541,7 @@ func (e *Engine) evaluateRules(ctx context.Context, eventType string, occurredAt
 		}
 
 		// Template rendering
-		renderedPayload, renderErr := e.RenderTemplate(rule.ActionTemplate, payload)
+		renderedPayload, renderErr := e.RenderTemplate(ctx, rule.ActionTemplate, payload)
 		if renderErr != nil {
 			logger.Error(ctx, "template render failed", "ruleId", rule.ID, "error", renderErr)
 			errMsg := renderErr.Error()
@@ -1059,22 +1076,9 @@ var safeFuncMap = template.FuncMap{
 	// money converts MinorUnits to human-readable string with proper decimal places and thousand separators.
 	// Usage: {{money .doc.totalAmount 2}}
 	"money": formatMoney,
-	// date formats a time value as DD.MM.YYYY.
-	"date": func(v any) string {
-		t, ok := parseTime(v)
-		if !ok {
-			return fmt.Sprintf("%v", v)
-		}
-		return t.Format("02.01.2006")
-	},
-	// datetime formats a time value as DD.MM.YYYY HH:MM.
-	"datetime": func(v any) string {
-		t, ok := parseTime(v)
-		if !ok {
-			return fmt.Sprintf("%v", v)
-		}
-		return t.Format("02.01.2006 15:04")
-	},
+	// date and datetime are replaced by calendarFuncs when a template runs.
+	"date":     func(v any) string { return fmt.Sprint(v) },
+	"datetime": func(v any) string { return fmt.Sprint(v) },
 	// number formats a numeric value with thousand separators (no decimals).
 	"number": func(value any) (string, error) {
 		number, err := exactInteger(value)
@@ -1083,6 +1087,21 @@ var safeFuncMap = template.FuncMap{
 		}
 		return formatIntegerWithSeparators(strconv.FormatInt(number, 10)), nil
 	},
+}
+
+// calendarFuncs write moments in loc, the tenant's time zone: date as
+// DD.MM.YYYY, datetime as DD.MM.YYYY HH:MM. A calendar day stays that day.
+func calendarFuncs(loc *time.Location) template.FuncMap {
+	format := func(layout string) func(any) string {
+		return func(v any) string {
+			t, ok := parseTime(v, loc)
+			if !ok {
+				return fmt.Sprint(v)
+			}
+			return t.Format(layout)
+		}
+	}
+	return template.FuncMap{"date": format("02.01.2006"), "datetime": format("02.01.2006 15:04")}
 }
 
 // formatIntegerWithSeparators formats an integer string with space separators every 3 digits.
@@ -1107,11 +1126,14 @@ func formatIntegerWithSeparators(intPart string) string {
 	return negative + string(result)
 }
 
-// parseTime attempts to parse a value as time.Time from string or time.Time.
-func parseTime(v any) (time.Time, bool) {
+// parseTime reads a moment, returned in loc, or a day or time without a time
+// zone, taken as it is.
+func parseTime(v any, loc *time.Location) (time.Time, bool) {
 	switch t := v.(type) {
 	case time.Time:
-		return t, true
+		return t.In(loc), true
+	case types.Date:
+		return t.Start(loc), !t.IsZero()
 	case string:
 		for _, layout := range []string{
 			time.RFC3339,
@@ -1119,9 +1141,9 @@ func parseTime(v any) (time.Time, bool) {
 			"2006-01-02 15:04:05",
 			"2006-01-02",
 		} {
-			parsed, err := time.Parse(layout, t)
+			parsed, err := time.ParseInLocation(layout, t, loc)
 			if err == nil {
-				return parsed, true
+				return parsed.In(loc), true
 			}
 		}
 	}
@@ -1172,11 +1194,17 @@ func (e *Engine) getOrParseTemplate(tmplText string) (*template.Template, error)
 
 // RenderTemplate renders a Go text/template against data with safety limits.
 // Uses a restricted FuncMap (no `call`) and enforces output size limits.
-func (e *Engine) RenderTemplate(tmplText string, data map[string]any) (string, error) {
-	tmpl, err := e.getOrParseTemplate(tmplText)
+func (e *Engine) RenderTemplate(ctx context.Context, tmplText string, data map[string]any) (string, error) {
+	cached, err := e.getOrParseTemplate(tmplText)
 	if err != nil {
 		return "", err
 	}
+	// The cache is shared by tenants, the time zone is not.
+	tmpl, err := cached.Clone()
+	if err != nil {
+		return "", fmt.Errorf("clone template: %w", err)
+	}
+	tmpl.Funcs(calendarFuncs(e.Location(ctx)))
 
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {

@@ -16,7 +16,7 @@ type Movement struct {
 
 	OrganizationID id.ID            `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
 	CounterpartyID id.ID            `db:"counterparty_id" json:"counterpartyId" meta:"label:Поставщик,ref:counterparty" register:"dimension"`
-	ContractID     id.ID            `db:"contract_id" json:"contractId" meta:"label:Договор,ref:contract" register:"dimension"`
+	ContractID     id.ID            `db:"contract_id" json:"contractId" meta:"label:Договор,ref:contract" register:"dimension,optional"`
 	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
 	Amount         types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
 }

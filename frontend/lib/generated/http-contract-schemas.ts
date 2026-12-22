@@ -589,7 +589,6 @@ export const CreateOrganizationRequestSchema: z.ZodType<Wire.CreateOrganizationR
   "phone": z.string().nullable().optional(),
   "email": z.string().nullable().optional(),
   "website": z.string().nullable().optional(),
-  "baseCurrencyId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "isDefault": z.boolean().optional(),
   "director": z.string().nullable().optional(),
   "accountant": z.string().nullable().optional(),
@@ -1627,6 +1626,8 @@ export const MetadataFieldDefSchema: z.ZodType<Wire.MetadataFieldDef> = z.lazy((
   "required": z.boolean().optional(),
   "readOnly": z.boolean().optional(),
   "calc": z.string().optional(),
+  "recalc": z.string().optional(),
+  "recalcOn": z.string().optional(),
   "default": z.string().optional(),
   "writeOnly": z.boolean().optional(),
   "scale": z.number().int().optional(),
@@ -1750,7 +1751,6 @@ export const OrganizationListRowSchema: z.ZodType<Wire.OrganizationListRow> = z.
   "phone": z.string().optional(),
   "email": z.string().optional(),
   "website": z.string().optional(),
-  "baseCurrencyId": z.string().optional(),
   "isDefault": z.boolean().optional(),
   "director": z.string().optional(),
   "accountant": z.string().optional(),
@@ -1758,7 +1758,6 @@ export const OrganizationListRowSchema: z.ZodType<Wire.OrganizationListRow> = z.
   "taxSystem": z.string().optional(),
   "vatPayer": z.boolean().optional(),
   "fiscalYearStart": z.string().optional(),
-  "baseCurrency": PostgresRefDisplaySchema.optional(),
 }))
 
 export const OrganizationResponseSchema: z.ZodType<Wire.OrganizationResponse> = z.lazy(() => z.object({
@@ -1777,7 +1776,6 @@ export const OrganizationResponseSchema: z.ZodType<Wire.OrganizationResponse> = 
   "phone": z.string().optional(),
   "email": z.string().optional(),
   "website": z.string().optional(),
-  "baseCurrencyId": z.string(),
   "isDefault": z.boolean(),
   "director": z.string().optional(),
   "accountant": z.string().optional(),
@@ -1785,7 +1783,6 @@ export const OrganizationResponseSchema: z.ZodType<Wire.OrganizationResponse> = 
   "taxSystem": z.string(),
   "vatPayer": z.boolean(),
   "fiscalYearStart": z.string(),
-  "baseCurrency": PostgresRefDisplaySchema.optional(),
 }))
 
 export const PermissionCodesResponseSchema: z.ZodType<Wire.PermissionCodesResponse> = z.lazy(() => z.object({
@@ -2271,6 +2268,7 @@ export const SequenceStateResponseSchema: z.ZodType<Wire.SequenceStateResponse> 
   "periodFrom": z.string(),
   "periodTo": z.string(),
   "boundary": z.string().optional(),
+  "boundaryDate": z.string().optional(),
   "outdated": z.boolean(),
   "earlierBroken": z.boolean(),
 }))
@@ -2297,6 +2295,17 @@ export const SettingsGeneralSettingsSchema: z.ZodType<Wire.SettingsGeneralSettin
 
 export const SettingsGeneralSettingsInputSchema: z.ZodType<Wire.SettingsGeneralSettingsInput> = z.lazy(() => z.strictObject({
   "timezone": z.string().optional(),
+}))
+
+export const SettingsGroupListResponseSchema: z.ZodType<Wire.SettingsGroupListResponse> = z.lazy(() => z.array(SettingsGroupResponseSchema))
+
+export const SettingsGroupResponseSchema: z.ZodType<Wire.SettingsGroupResponse> = z.lazy(() => z.object({
+  "key": z.string(),
+  "label": z.string(),
+  "description": z.string(),
+  "version": z.number().int(),
+  "fields": z.array(MetadataFieldDefSchema),
+  "values": jsonValueSchema.nullable(),
 }))
 
 export const SettingsPerformanceSettingsSchema: z.ZodType<Wire.SettingsPerformanceSettings> = z.lazy(() => z.object({
@@ -2578,7 +2587,6 @@ export const UpdateOrganizationRequestSchema: z.ZodType<Wire.UpdateOrganizationR
   "phone": z.string().nullable().optional(),
   "email": z.string().nullable().optional(),
   "website": z.string().nullable().optional(),
-  "baseCurrencyId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "isDefault": z.boolean().optional(),
   "director": z.string().nullable().optional(),
   "accountant": z.string().nullable().optional(),
@@ -2639,6 +2647,11 @@ export const UpdateSecurityProfileRequestSchema: z.ZodType<Wire.UpdateSecurityPr
   "dimensions": z.record(z.string(), z.array(z.string())).optional(),
   "entityDimensions": z.record(z.string(), z.record(z.string(), z.array(z.string()))).optional(),
   "fieldPolicies": z.array(DtoFieldPolicyInputInputSchema).optional(),
+}))
+
+export const UpdateSettingsGroupRequestSchema: z.ZodType<Wire.UpdateSettingsGroupRequest> = z.lazy(() => z.strictObject({
+  "values": jsonValueSchema,
+  "version": z.number().int(),
 }))
 
 export const UpdateUserRequestSchema: z.ZodType<Wire.UpdateUserRequest> = z.lazy(() => z.strictObject({
@@ -2746,6 +2759,7 @@ export const VariantsVariantConfigSchema: z.ZodType<Wire.VariantsVariantConfig> 
   "advancedFilters": z.array(FilterItemSchema),
   "view": z.string().optional(),
   "pivot": VariantsPivotLayoutSchema.optional(),
+  "period": z.string().optional(),
 }))
 
 export const VariantsVariantConfigInputSchema: z.ZodType<Wire.VariantsVariantConfigInput> = z.lazy(() => z.strictObject({
@@ -2758,6 +2772,7 @@ export const VariantsVariantConfigInputSchema: z.ZodType<Wire.VariantsVariantCon
   "advancedFilters": z.array(FilterItemInputSchema).optional(),
   "view": z.string().optional(),
   "pivot": VariantsPivotLayoutInputSchema.nullable().optional(),
+  "period": z.string().optional(),
 }))
 
 export const WebSocketTicketResponseSchema: z.ZodType<Wire.WebSocketTicketResponse> = z.lazy(() => z.object({

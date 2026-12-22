@@ -6,7 +6,7 @@
  */
 
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
-import { format as dateFnsFormat } from "date-fns"
+import { format as dateFnsFormat, parseISO } from "date-fns"
 import { rawMinorToMajor, formatRawMinor } from "@/lib/money"
 
 /** Exact aggregate/raw-amount display; does not impose int64 on a sum of rows. */
@@ -19,7 +19,7 @@ export function fmtRawAmount(minor: string, decimalPlaces: number | null | undef
 /** Format ISO date string dynamically based on user format. */
 export function fmtDate(iso: string | Date | undefined | null): string {
   if (!iso) return ""
-  const d = typeof iso === "string" ? new Date(iso) : iso
+  const d = typeof iso === "string" ? parseISO(iso) : iso
   const dateFormat = useUserPrefsStore.getState().interface.dateFormat ?? "dd.MM.yyyy"
   return dateFnsFormat(d, dateFormat)
 }

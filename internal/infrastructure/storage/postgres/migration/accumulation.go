@@ -57,6 +57,9 @@ func accumulationProblems(ctx context.Context, db *sql.DB, schema *accumulation.
 	for _, f := range schema.Resources {
 		movements = append(movements, column{f.Column, "bigint"})
 	}
+	for _, f := range schema.PhysicalAttributes() {
+		movements = append(movements, column{f.Column, f.SQLType})
+	}
 	p, err := tableProblems(ctx, db, schema.MovementsTable(), movements, schema.AccountingColumn())
 	if err != nil {
 		return nil, err

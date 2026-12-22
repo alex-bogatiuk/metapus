@@ -6,6 +6,7 @@ import { useFormValidation, type FieldRule } from "@/hooks/useFormValidation"
 import { useTabDirty } from "@/hooks/useTabDirty"
 import { useTabTitle } from "@/hooks/useTabTitle"
 import { ApiError } from "@/lib/api"
+import { newRecordMark } from "@/lib/tab-utils"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
@@ -172,9 +173,10 @@ export function useCatalogForm<
 
   // Tab title — resolve from metadata store when entityKey is provided
   const metaLabel = useMetadataStore((s) => options.entityKey ? s.getLabel(options.entityKey, "singular") : undefined)
+  const newLabel = useMetadataStore((s) => options.entityKey ? s.byKey[options.entityKey]?.presentation.new : undefined)
   const resolvedEntityName = metaLabel || entityName
   const displayTitle = titleField ? titleField(f) : undefined
-  const tabTitle = useTabTitle(displayTitle, resolvedEntityName, isEditMode ? "edit" : copyFromId ? "copy" : "create")
+  const tabTitle = useTabTitle(displayTitle, resolvedEntityName, isEditMode ? undefined : newRecordMark(newLabel, !!copyFromId))
   const formTitle = isEditMode ? displayTitle || resolvedEntityName : tabTitle || resolvedEntityName
 
   const getEntity = entityApi.get

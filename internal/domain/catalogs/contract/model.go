@@ -4,11 +4,11 @@ package contract
 
 import (
 	"context"
-	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/types"
 )
 
 // ContractType defines the type of contract.
@@ -33,11 +33,11 @@ type Contract struct {
 	// CurrencyID is the optional currency for this contract
 	CurrencyID *id.ID `db:"currency_id" json:"currencyId,omitempty" meta:"label:Валюта,ref:currency"`
 
-	// ValidFrom is the start date of the contract
-	ValidFrom *time.Time `db:"valid_from" json:"validFrom,omitempty" meta:"label:Дата начала"`
+	// ValidFrom is the first day of the contract
+	ValidFrom *types.Date `db:"valid_from" json:"validFrom,omitempty" meta:"label:Дата начала"`
 
-	// ValidTo is the end date of the contract
-	ValidTo *time.Time `db:"valid_to" json:"validTo,omitempty" meta:"label:Дата окончания"`
+	// ValidTo is the last day of the contract, inclusive
+	ValidTo *types.Date `db:"valid_to" json:"validTo,omitempty" meta:"label:Дата окончания"`
 
 	// PaymentTermDays is the payment term in days
 	PaymentTermDays int `db:"payment_term_days" json:"paymentTermDays" meta:"label:Срок оплаты (дн.)"`
@@ -90,12 +90,12 @@ func (c *Contract) Validate(ctx context.Context) error {
 	return nil
 }
 
-// IsActive checks if the contract is active at the given date.
-func (c *Contract) IsActive(at time.Time) bool {
-	if c.ValidFrom != nil && at.Before(*c.ValidFrom) {
+// IsActive reports whether the contract is in force on the day.
+func (c *Contract) IsActive(day types.Date) bool {
+	if c.ValidFrom != nil && day.Before(*c.ValidFrom) {
 		return false
 	}
-	if c.ValidTo != nil && at.After(*c.ValidTo) {
+	if c.ValidTo != nil && day.After(*c.ValidTo) {
 		return false
 	}
 	return true

@@ -7,7 +7,7 @@ const report = (registerKey: string, registerLabel: string): RegisterIntegrityCh
   registerKey, registerLabel, balancesTable: `reg_${registerKey}_balances`, checkedAt: "2026-12-20T12:00:00Z", mismatches: 0, samples: [],
 })
 const stock = report("stock", "Запасы")
-const funds = report("cash_funds", "Денежные средства")
+const funds = report("funds", "Деньги")
 const drifted = { ...stock, mismatches: 1, samples: [{ dimensions: { item_id: "oil" }, stored: { quantity: "150000" }, computed: { quantity: "100000" } }] }
 const rebuilt: RebuildRegisterBalancesResponse = { writtenRows: 1, deletedRows: 0 }
 

@@ -1,13 +1,13 @@
 "use client"
 
 import * as React from "react"
-import { startOfWeek, startOfMonth, endOfMonth, addDays } from "date-fns"
+import { startOfWeek, startOfMonth, endOfMonth, addDays, isValid } from "date-fns"
 import { ru } from "date-fns/locale"
 import { Calendar as CalendarIcon, XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { DateInput } from "@/components/ui/date-input"
 import { Calendar } from "@/components/ui/calendar"
 import {
   Popover,
@@ -15,7 +15,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
-import { applyDateMask, parseSmartDate, tryParse, fmtDateStr } from "@/lib/date-parser"
+import { parseSmartDate, tryParse, fmtDateStr } from "@/lib/date-parser"
 import { isImeComposing } from "@/lib/keyboard-utils"
 
 export type DateShortcutContext = "past" | "future" | "any"
@@ -26,6 +26,10 @@ export interface DateShortcut {
 }
 
 export interface DatePickerProps {
+  /** Associates a visible label with the input. */
+  id?: string
+  /** Names the input when it has no visible label of its own. */
+  "aria-label"?: string
   /** Currently selected date */
   value?: Date | null
   /** Called when user selects a date */
@@ -65,6 +69,8 @@ const ANY_SHORTCUTS: DateShortcut[] = [
  * DatePicker — smart keyboard-first date input for Metapus ERP.
  */
 export function DatePicker({
+  id,
+  "aria-label": ariaLabel,
   value,
   onChange,
   placeholder,
@@ -80,11 +86,13 @@ export function DatePicker({
   // Local state for the input field to allow partial typing
   const [localValue, setLocalValue] = React.useState("")
 
-  // Sync with external value when it changes
+  // Sync with external value when it changes. Compared as text: callers often
+  // build a new Date for the same day on each render, and that must not wipe
+  // what is being typed.
+  const valueText = value && isValid(value) ? fmtDateStr(value, dateFormat) : ""
   React.useEffect(() => {
-    // If external value is null or undefined, empty the field
-    setLocalValue(value ? fmtDateStr(value, dateFormat) : "")
-  }, [value, dateFormat])
+    setLocalValue(valueText)
+  }, [valueText])
 
   const activeShortcuts = React.useMemo(() => {
     if (!shortcuts) return null
@@ -93,10 +101,6 @@ export function DatePicker({
     if (shortcuts === "future") return FUTURE_SHORTCUTS
     return ANY_SHORTCUTS
   }, [shortcuts])
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setLocalValue(applyDateMask(e.target.value, dateFormat))
-  }
 
   const handleCommit = () => {
     const rawDigits = localValue.replace(/\D/g, "")
@@ -116,7 +120,7 @@ export function DatePicker({
       if (parsedDate) onChange?.(parsedDate)
     } else {
       // Invalid date -> revert to last known good value
-      setLocalValue(value ? fmtDateStr(value, dateFormat) : "")
+      setLocalValue(valueText)
     }
   }
 
@@ -134,14 +138,16 @@ export function DatePicker({
 
   return (
     <div className={cn("relative flex items-center w-full", className)}>
-      <Input
+      <DateInput
+        id={id}
+        aria-label={ariaLabel}
         value={localValue}
-        onChange={handleChange}
+        onChange={setLocalValue}
+        dateFormat={dateFormat}
         onBlur={handleCommit}
         onKeyDown={handleKeyDown}
-        placeholder={placeholder ?? dateFormat.toLowerCase()}
-        className="w-full pr-14 font-mono text-sm"
-        maxLength={10}
+        placeholder={placeholder}
+        className="w-full pr-14"
         disabled={disabled}
       />
 

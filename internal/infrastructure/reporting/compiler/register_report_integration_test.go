@@ -271,14 +271,14 @@ func TestRegisterReportFieldPolicyAndCEL(t *testing.T) {
 		return result.Items
 	}
 	require.ElementsMatch(t, []map[string]any{
-		{"lot": "L1", "quantity": "5", "record_type": "receipt"},
-		{"lot": "L1", "quantity": "7", "record_type": "receipt"},
-		{"lot": "L3", "quantity": "10", "record_type": "receipt"},
+		{"lot": "L1", "quantity": "5", "record_type": "receipt", "record_type__name": "Приход"},
+		{"lot": "L1", "quantity": "7", "record_type": "receipt", "record_type__name": "Приход"},
+		{"lot": "L3", "quantity": "10", "record_type": "receipt", "record_type__name": "Приход"},
 	}, movements(expenses))
 	require.ElementsMatch(t, []map[string]any{
-		{"lot": "L2", "quantity": "1.25", "record_type": "expense"},
-		{"lot": "L3", "quantity": "10", "record_type": "receipt"},
-		{"lot": "L3", "quantity": "10", "record_type": "expense"},
+		{"lot": "L2", "quantity": "1.25", "record_type": "expense", "record_type__name": "Расход"},
+		{"lot": "L3", "quantity": "10", "record_type": "receipt", "record_type__name": "Приход"},
+		{"lot": "L3", "quantity": "10", "record_type": "expense", "record_type__name": "Расход"},
 	}, movements(denyL1))
 	_, err = r.Compiler.Execute(rule("doc.record_type == 'expense'"), february("movements", "quantity"))
 	requireCode(t, err, 403)

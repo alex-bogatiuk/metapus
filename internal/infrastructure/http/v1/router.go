@@ -218,6 +218,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		registerUserPrefsRoutes(protected)
 		registerListViewRoutes(protected)
 		registerSettingsRoutes(protected, cfg)
+		RegisterSettingsGroupRoutes(protected, cfg, factoryReg)
 		optionService := options.NewService(factoryReg.DeclaredOptions(), postgres.NewOptionsRepo(), eventLogRepo)
 		RegisterOptionsRoutes(protected, cfg, optionService)
 		registerSecurityRoutes(protected, cfg, reg)

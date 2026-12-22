@@ -990,7 +990,7 @@ export function DataTable<T extends { id: string }>({
                             <Checkbox
                                 checked={headerChecked}
                                 onCheckedChange={onToggleAll}
-                                aria-label="Выбрать все строки"
+                                aria-label={headerChecked === false ? "Выбрать все строки" : "Очистить выбор"}
                             />
                         </div>
                     </th>

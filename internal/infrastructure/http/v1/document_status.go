@@ -13,6 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
@@ -151,13 +152,25 @@ func sequenceStateHandler[PT any](def entity.Definition, get func(context.Contex
 			c.Abort()
 			return
 		}
-		boundary, restored, err := postgres.SequenceBoundary(ctx, key)
+		partition, err := postgres.SequencePartition(def.Sequence, postgres.StructToMap(doc))
+		if err != nil {
+			_ = c.Error(apperror.NewInternal(err))
+			c.Abort()
+			return
+		}
+		boundary, restored, err := postgres.SequenceBoundary(ctx, key, partition)
 		if err != nil {
 			_ = c.Error(err)
 			c.Abort()
 			return
 		}
-		from, to := closing.SequencePeriod()
+		loc, err := postgres.TenantLocation(ctx)
+		if err != nil {
+			_ = c.Error(err)
+			c.Abort()
+			return
+		}
+		from, to := closing.SequencePeriod(loc)
 		response := dto.SequenceStateResponse{Sequence: key, PeriodFrom: from, PeriodTo: to}
 		if restored {
 			posted := false
@@ -165,6 +178,8 @@ func sequenceStateHandler[PT any](def entity.Definition, get func(context.Contex
 				posted = postable.IsPosted()
 			}
 			response.Boundary = &boundary
+			day := types.DateOf(boundary, loc)
+			response.BoundaryDate = &day
 			response.Outdated = posted && boundary.Before(to)
 			response.EarlierBroken = boundary.Before(from)
 		}

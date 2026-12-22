@@ -15,11 +15,11 @@ const nut = { id: ids.network, code: "N-1", name: "Гайка", isFolder: false,
 const money = (value: string) => minorUnitsSchema.parse(value)
 const issue: GoodsIssueResponse = {
   id: ids.outflow, number: "РН-007", date: "2026-12-20T10:00:00Z", posted: false, postedVersion: 0, deletionMark: false, version: 3,
-  customerId: ids.merchant, warehouseId: ids.address, currencyId: ids.adjustment, basis: null,
+  customerId: ids.merchant, warehouseId: ids.address, currencyId: ids.adjustment, vatMode: "none", totalAmount: money("20500"), basis: null,
   goods: [
-    { lineId: "l1", lineNo: 1, itemId: oil.id, quantity: 2, reserve: 0, price: money("10000"), amount: money("20000"), item: { id: oil.id, name: oil.name } },
-    { lineId: "l2", lineNo: 2, itemId: bolt.id, quantity: 1, reserve: 0, price: money("500"), amount: money("500"), item: { id: bolt.id, name: bolt.name } },
-    { lineId: "l3", lineNo: 3, itemId: oil.id, quantity: 3, reserve: 0, price: money("9000"), amount: money("27000"), orderLine: 7, item: { id: oil.id, name: oil.name } },
+    { lineId: "l1", lineNo: 1, itemId: oil.id, quantity: 2, reserve: 0, price: money("10000"), amount: money("20000"), vatAmount: money("0"), total: money("20000"), item: { id: oil.id, name: oil.name } },
+    { lineId: "l2", lineNo: 2, itemId: bolt.id, quantity: 1, reserve: 0, price: money("500"), amount: money("500"), vatAmount: money("0"), total: money("500"), item: { id: bolt.id, name: bolt.name } },
+    { lineId: "l3", lineNo: 3, itemId: oil.id, quantity: 3, reserve: 0, price: money("9000"), amount: money("27000"), vatAmount: money("0"), total: money("27000"), orderLine: 7, item: { id: oil.id, name: oil.name } },
   ],
 }
 const capabilities: MetadataDocumentCapabilities = {

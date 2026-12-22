@@ -38,3 +38,9 @@ export function withFieldDefaults(data: JsonObject, fields: readonly MetadataFie
     if (!filled) return data
     return hasFormulas(fields) ? applyFormulas(next, fields) : next
 }
+
+/** Dates a new document by this moment (a document date has a time), unless it already has a date. */
+export function withDocumentDate(data: JsonObject, fields: readonly MetadataField[]): JsonObject {
+    if (!blank(data.date) || !fields.some((field) => field.name === "date")) return data
+    return { ...data, date: new Date().toISOString() }
+}

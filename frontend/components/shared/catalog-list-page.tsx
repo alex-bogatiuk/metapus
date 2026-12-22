@@ -734,6 +734,14 @@ export function CatalogListPage<T extends { id: string }>({
     setViewResetKey((k) => k + 1)
   }, [handleFilterValuesChange, hasColumnChooser, colChooser, handleSort])
 
+  // An empty list says whether there is nothing at all or nothing of what was asked.
+  const narrowed = !!appliedQuery && (!!appliedQuery.search || !!appliedQuery.filter?.length)
+  const showEverything = () => {
+    setSearchQuery("")
+    handleFilterValuesChange({})
+    setViewResetKey((k) => k + 1)
+  }
+
   const listViewsHook = useListViews({
     entityType: config.entityKey,
     onApplyConfig: handleApplyViewConfig,
@@ -857,7 +865,10 @@ export function CatalogListPage<T extends { id: string }>({
               error={error}
               isEmpty={!appliedQuery || (tableActive && items.length === 0 && !hasMore)}
               onRetry={refresh}
-              emptyMessage={config.emptyMessage ?? "Список пуст."}
+              emptyMessage={narrowed
+                ? "По этим условиям ничего не найдено."
+                : config.emptyMessage ?? (createHref ? "Здесь пока нет записей. Чтобы добавить первую, нажмите «Создать»." : undefined)}
+              emptyAction={narrowed && <Button variant="outline" size="sm" onClick={showEverything}>Сбросить поиск и отбор</Button>}
             >
               {viewMode === "kanban" && kanbanConfig ? (
                 <ListKanbanView

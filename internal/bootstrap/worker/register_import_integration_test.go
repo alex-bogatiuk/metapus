@@ -27,6 +27,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
@@ -43,8 +44,10 @@ import (
 
 type importComponentRow struct {
 	information.RecordBase
-	Currency id.ID  `db:"currency_id" meta:"ref:currency" register:"dimension"`
-	Value    string `db:"value" register:"resource"`
+	Currency id.ID      `db:"currency_id" meta:"ref:currency" register:"dimension"`
+	Received types.Date `db:"received" register:"dimension"`
+	Checked  types.Date `db:"checked" register:"resource"`
+	Value    string     `db:"value" register:"resource"`
 }
 
 func TestRegisterImportComponent(t *testing.T) {
@@ -105,7 +108,11 @@ func TestRegisterImportComponent(t *testing.T) {
 		router.ServeHTTP(response, req)
 		return response
 	}
-	data := []byte("Валюта;Значение\nTST;Проверка\n")
+	replaced := types.NewDate(2026, time.June, 1)
+	other := importComponentRow{Currency: currency, Received: types.NewDate(2026, time.June, 2), Value: "Другой день"}
+	require.NoError(t, register.Set(ctx, importComponentRow{Currency: id.New(), Received: replaced, Value: "Прежняя"}))
+	require.NoError(t, register.Set(ctx, other))
+	data := []byte("Валюта;Проверено;Значение\nTST;2026-05-31;Проверка\n")
 	hash := sha256.Sum256(data)
 	sha := hex.EncodeToString(hash[:])
 	response := request(http.MethodPost, "/api/v1/registers/information/probe_component/imports",
@@ -117,7 +124,8 @@ func TestRegisterImportComponent(t *testing.T) {
 	response = request(http.MethodPut, path+"/chunks/0", dto.PutRegisterImportChunkRequest{Content: base64.StdEncoding.EncodeToString(data), SHA256: sha})
 	require.Equal(t, http.StatusNoContent, response.Code, response.Body.String())
 	response = request(http.MethodPost, path+"/start", registerimport.Options{
-		Mode: registerimport.Upsert, Mapping: map[string]string{"Валюта": "currency_id", "Значение": "value"},
+		Mode: registerimport.Replace, Scope: map[string]string{"received": "01.06.2026"},
+		Mapping: map[string]string{"Валюта": "currency_id", "Проверено": "checked", "Значение": "value"},
 	})
 	require.Equal(t, http.StatusAccepted, response.Code, response.Body.String())
 	run, stop := context.WithCancel(ctx)
@@ -142,9 +150,9 @@ func TestRegisterImportComponent(t *testing.T) {
 	}, 8*time.Second, 25*time.Millisecond)
 	records, err := register.Records(ctx, nil, time.Time{}, time.Time{})
 	require.NoError(t, err)
-	require.Len(t, records, 1)
-	require.Equal(t, currency, records[0].Currency)
-	require.Equal(t, "Проверка", records[0].Value)
+	require.ElementsMatch(t, []importComponentRow{
+		other, {Currency: currency, Received: replaced, Checked: types.NewDate(2026, time.May, 31), Value: "Проверка"},
+	}, records, "the file replaces the records of the day it names")
 	stop()
 	select {
 	case err := <-done:

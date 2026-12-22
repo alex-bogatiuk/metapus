@@ -137,7 +137,7 @@ export function CompoundReferenceField({
                         textSize,
                     )}
                 >
-                    Сначала выберите тип
+                    <span className="truncate">Сначала выберите тип</span>
                 </div>
             )}
         </div>

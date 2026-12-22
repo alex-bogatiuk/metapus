@@ -26,6 +26,7 @@ const receipt: EntityMetadataResponse = {
   key: "cash_receipt", name: "CashReceipt", type: "document", capabilities: { ...capabilities, post: true }, routePrefix: "cash-receipt",
   presentation: { singular: "Приходный кассовый ордер", plural: "Приходные кассовые ордера" },
   fields: [
+    { name: "number", type: "string", label: "Номер" },
     { name: "date", type: "datetime", label: "Дата" },
     { name: "operation", type: "enum", label: "Вид операции", enumValues: [{ value: "other", label: "Прочее поступление" }] },
     { name: "cashDeskId", type: "reference", referenceType: "cash_desk", label: "Касса", required: true },
@@ -42,16 +43,16 @@ const goods: EntityMetadataResponse = {
     currency,
   ],
   tableParts: [{ name: "goods", label: "Товары", columns: [
-    { name: "price", type: "money", label: "Цена" },
+    { name: "price", type: "money", label: "Цена", recalc: "amount/quantity", recalcOn: "amount" },
     { name: "quantity", type: "number", label: "Количество", valueScale: 10000 },
-    { name: "amount", type: "money", label: "Сумма" },
+    { name: "amount", type: "money", label: "Сумма", recalc: "quantity*price" },
     { name: "itemId", type: "reference", referenceType: "item", label: "Номенклатура" },
   ] }],
 }
 const closing: EntityMetadataResponse = {
   key: "month_closing", name: "MonthClosing", type: "document", capabilities, routePrefix: "month-closing",
   presentation: { singular: "Закрытие месяца", plural: "Закрытия месяца" },
-  fields: [{ name: "date", type: "datetime", label: "Дата" }, currency],
+  fields: [{ name: "date", type: "datetime", label: "Дата" }, { ...currency, readOnly: true }],
 }
 const path = "/documents/cash-receipts/"
 const field = (page: Page, name: string) => page.locator(`[data-field="${name}"]`)
@@ -69,15 +70,17 @@ interface SetupOptions {
   cellMode?: boolean
   noBase?: boolean
   postDelay?: Promise<void>
+  /** Signs in without administrator rights, holding only these. */
+  permissions?: string[]
 }
 
-async function setup(page: Page, url = path + "new", { resolve, cellMode, noBase, postDelay }: SetupOptions = {}) {
-  await installSession(page, admin)
+async function setup(page: Page, url = path + "new", { resolve, cellMode, noBase, postDelay, permissions }: SetupOptions = {}) {
+  await installSession(page, permissions ? erpUser : admin)
   const writes: { amount?: string; currencyId?: string; goods?: { price: string; amount: string; quantity: number | string }[] }[] = []
   const saved = { id: ids.outflow, version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "ПКО-1",
     date: "2026-11-25T10:00:00Z", operation: "other", cashDeskId: desk.id, currencyId: ids.merchant, amount: "123" }
-  const invoice: GoodsReceiptResponse = { ...saved, basis: null, number: "ПН-1", warehouseId: ids.wallet, supplierId: ids.user, currencyId: ids.network,
-    goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.token, quantity: 1, price: minorUnits("12500"), amount: minorUnits("12500") }] }
+  const invoice: GoodsReceiptResponse = { ...saved, basis: null, number: "ПН-1", warehouseId: ids.wallet, supplierId: ids.user, currencyId: ids.network, vatMode: "none", inputVat: "cost", totalAmount: minorUnits("12500"),
+    goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.token, quantity: 1, price: minorUnits("12500"), amount: minorUnits("12500"), vatAmount: minorUnits("0"), total: minorUnits("12500") }] }
   const entries = { currency: units, cash_desk: [desk, rubDesk], item: [item], counterparty: [supplier], warehouse: [warehouse] }
   const catalogs = [
     { key: "item", name: "Item", routePrefix: "items", type: "catalog", presentation: { singular: "Товар", plural: "Товары" } },
@@ -89,10 +92,12 @@ async function setup(page: Page, url = path + "new", { resolve, cellMode, noBase
   await page.route("**/api/v1/**", async route => {
     const req = route.request()
     const { pathname, searchParams } = new URL(req.url())
+    if (permissions && pathname === "/api/v1/auth/me") return json(route, erpUser)
+    if (permissions && pathname === "/api/v1/auth/me/permissions") return json(route, { items: permissions })
     if (cellMode && pathname === "/api/v1/me/preferences") {
       return json(route, { ...commonAPIResponse(pathname, admin), interface: { tablePartCellMode: true } })
     }
-    if (pathname === "/api/v1/meta/entities") return json(route, [...catalogs, ...[receipt, goods, closing].map(({ fields: _fields, tableParts: _parts, ...summary }) => summary)])
+    if (pathname === "/api/v1/meta/entities") return json(route, [...catalogs, ...[receipt, goods, closing].map(({ fields: _fields, tableParts: _parts, ...summary }) => ({ ...summary, readPermission: `document:${summary.key}:read` }))])
     for (const meta of [receipt, goods, closing]) {
       if ([meta.name, meta.key].some(key => pathname === "/api/v1/meta/" + key)) return json(route, meta)
     }
@@ -226,6 +231,25 @@ test("a goods receipt line keeps its unit price", async ({ page }) => {
   await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "125", amount: "250" }] }])
 })
 
+test("a line's amount follows its quantity and price, and the price follows the amount", async ({ page }) => {
+  const writes = await setup(page, invoicePath)
+  const cell = (name: string) => field(page, `goods.0.${name}`).locator("input")
+  await expect(cell("amount")).toHaveValue("125,00")
+  await cell("quantity").fill("3")
+  await cell("quantity").blur()
+  await expect(cell("amount")).toHaveValue("375,00")
+  await cell("price").fill("200")
+  await cell("price").blur()
+  await expect(cell("amount")).toHaveValue("600,00")
+  // The supplier's amount stands as typed; only the price is worked out.
+  await cell("amount").fill("1000")
+  await cell("amount").blur()
+  await expect(cell("price")).toHaveValue("333,33")
+  await expect(cell("amount")).toHaveValue("1000,00")
+  await save(page).click()
+  await expect.poll(() => writes).toMatchObject([{ goods: [{ price: "33333", amount: "100000" }] }])
+})
+
 test("a new goods receipt starts in the base currency its columns show", async ({ page }) => {
   const writes = await setup(page, "/documents/goods-receipts/new")
   await expect(field(page, "currencyId").getByRole("combobox")).toContainText("RUB")
@@ -290,7 +314,7 @@ test("editing quantity before RUB resolves preserves the stored price", async ({
   }
   await expect(field(page, "goods.0.price").locator("input")).toHaveValue("125,00")
   await save(page).click()
-  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.network, goods: [{ price: "12500", amount: "12500" }] }])
+  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.network, goods: [{ price: "12500", amount: "25000" }] }])
   expect(Number(writes[0].goods?.[0].quantity)).toBe(2)
 })
 
@@ -314,18 +338,12 @@ test("undo cannot restore RUB rows after switching to JPY", async ({ page }) => 
   await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "125", amount: "125" }] }])
 })
 
-test("month closing saves without a resolved currency scale", async ({ page }) => {
-  let failed = false
-  const writes = await setup(page, "/documents/month-closings/new", { resolve: route => {
-    if (!route.request().postData()?.includes(ids.merchant)) return route.fallback()
-    failed = true
-    return json(route, [])
-  } })
+test("month closing saves without a currency, which the server fills in", async ({ page }) => {
+  const writes = await setup(page, "/documents/month-closings/new", { resolve: route => json(route, []) })
   await chooseDate(page)
-  await choose(page, "currencyId", "JPY")
-  await expect.poll(() => failed).toBe(true)
   await save(page).click()
-  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant }])
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0]).not.toHaveProperty("currencyId")
 })
 
 test("unavailable scale explains blocked save and post and can be retried", async ({ page }) => {
@@ -494,7 +512,7 @@ test("a delayed scan applies to lines edited during its lookup", async ({ page }
   await expect(quantity).toHaveValue("6")
   await save(page).click()
   await expect.poll(() => writes).toMatchObject([{
-    currencyId: ids.network, goods: [{ itemId: item.id, price: "12500", quantity: 6 }],
+    currencyId: ids.network, goods: [{ itemId: item.id, price: "12500", amount: "75000", quantity: 6 }],
   }])
 })
 
@@ -540,6 +558,71 @@ for (const change of ["currency", "rows"]) {
   })
 }
 
+test("choosing the cash desk fills in its currency", async ({ page }) => {
+  const writes = await openReceipt(page)
+  await amount(page).fill("100")
+  await choose(page, "cashDeskId", desk.name)
+  await expect(field(page, "currencyId").getByRole("combobox")).toContainText("JPY")
+  await expect(field(page, "amount")).toContainText("JPY")
+  await expect(amount(page)).toHaveValue("100")
+  await choose(page, "cashDeskId", rubDesk.name)
+  await expect(field(page, "currencyId").getByRole("combobox")).toContainText("RUB")
+  await expect(amount(page)).toHaveValue("100,00")
+  await save(page).click()
+  await expect.poll(() => writes).toMatchObject([{ cashDeskId: rubDesk.id, currencyId: ids.network, amount: "10000" }])
+})
+
+test("a new document is dated now, says who numbers it and is posted at once", async ({ page }) => {
+  const opened = Date.now()
+  const writes = await setup(page)
+  await expect(field(page, "number").locator("input")).toHaveAttribute("placeholder", "Присвоится при записи")
+  await expect(field(page, "date").getByRole("button").first()).toHaveAttribute("data-empty", "false")
+  await expect(page.locator(`[data-tab-id="${path}new"]`)).not.toHaveAttribute("data-dirty", "true")
+  await choose(page, "operation", "Прочее поступление")
+  await choose(page, "cashDeskId", rubDesk.name)
+  await expect(field(page, "currencyId").getByRole("combobox")).toContainText("RUB")
+  await amount(page).fill("100")
+  await page.getByRole("button", { name: "Провести и закрыть", exact: true }).click()
+  await expect(page.locator(`[data-tab-id="${path}new"]`)).toHaveCount(0)
+  await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Проведено" })).toBeVisible()
+  expect(writes).toMatchObject([{ postImmediately: true, cashDeskId: rubDesk.id, amount: "10000" }])
+  const date = Date.parse(String((writes[0] as { date?: string }).date))
+  expect(date).toBeGreaterThanOrEqual(opened - 1000)
+  expect(date).toBeLessThanOrEqual(Date.now())
+})
+
+test("a copy of a document is dated now, not by its source", async ({ page }) => {
+  const opened = Date.now()
+  const writes = await setup(page, `${path}new?copyFrom=${ids.outflow}`)
+  await expect(amount(page)).toHaveValue("123")
+  await expect(page.locator(`[data-tab-id="${path}new"]`)).toContainText("(копия)")
+  await save(page).click()
+  await expect.poll(() => writes).toMatchObject([{ cashDeskId: desk.id, amount: "123" }])
+  expect(Date.parse(String((writes[0] as { date?: string }).date))).toBeGreaterThanOrEqual(opened - 1000)
+})
+
+test("a new document that fails to post stays in the form and can be saved as a draft", async ({ page }) => {
+  const writes = await openReceipt(page)
+  await choose(page, "cashDeskId", rubDesk.name)
+  await amount(page).fill("100")
+  await page.route("**/api/v1/document/cash-receipt", (route) => route.request().postDataJSON()?.postImmediately
+    ? json(route, { code: "BUSINESS_RULE", message: "Период закрыт" }, 422) : route.fallback())
+  await page.getByRole("button", { name: "Провести", exact: true }).click()
+  await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Период закрыт" })).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(path + "new$"))
+  await expect(amount(page)).toHaveValue("100,00")
+  expect(writes).toHaveLength(0)
+  await save(page).click()
+  await expect.poll(() => writes).toHaveLength(1)
+  expect(writes[0]).not.toHaveProperty("postImmediately")
+})
+
+test("without the right to post a new document is only saved", async ({ page }) => {
+  await setup(page, path + "new", { permissions: ["document:cash_receipt:read", "document:cash_receipt:create"] })
+  await expect(page.getByRole("button", { name: "Записать и закрыть", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: /^Провести/ })).toHaveCount(0)
+})
+
 test("a new receipt can select JPY without a base currency", async ({ page }) => {
   const writes = await setup(page, path + "new", { noBase: true })
   await expect(field(page, "currencyId")).toContainText(currencyError)
@@ -576,11 +659,12 @@ test("a fractional line amount blocks JPY save until corrected", async ({ page }
   await total.blur()
   await choose(page, "currencyId", "JPY")
   await expect(total).toHaveValue("")
-  await expect(page.getByRole("alert").filter({ hasText: "Строка 1, Сумма" })).toContainText("Введите сумму в JPY")
+  // The price followed the amount, so it has no JPY value either; the new amount gives both.
+  await expect(page.getByRole("alert").filter({ hasText: "Строка 1, Цена" })).toContainText("Введите сумму в JPY")
   await save(page).click()
   await expect(page.locator("[data-sonner-toast]").filter({ hasText: "Введите сумму в JPY" })).toBeVisible()
   expect(writes).toHaveLength(0)
   await total.fill("126")
   await save(page).click()
-  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "125", amount: "126" }] }])
+  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "126", amount: "126" }] }])
 })

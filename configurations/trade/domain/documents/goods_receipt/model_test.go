@@ -5,7 +5,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -39,7 +41,7 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
 	doc := &GoodsReceipt{
 		Document: entity.NewDocument(), OrganizationID: &organization, SupplierID: counterparty, ContractID: &contract,
 		CurrencyID: currency, WarehouseID: id.New(),
-		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123}, {ItemID: id.New(), Quantity: 1000, Amount: 456}},
+		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123, Total: 123}, {ItemID: id.New(), Quantity: 1000, Amount: 456, Total: 456}},
 	}
 	movements := &posting.MovementSet{}
 	err := (accumulation.Visitor{}).CollectMovements(t.Context(), doc, movements)
@@ -65,7 +67,7 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
 		require.Equal(t, want, got, key)
 	}
 
-	doc.Goods[0].Amount, doc.Goods[1].Amount = 0, 0
+	doc.Goods[0].Total, doc.Goods[1].Total = 0, 0
 	empty := &posting.MovementSet{}
 	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, empty)
 	require.NoError(t, err)
@@ -90,6 +92,29 @@ func TestRegisterMovementsRequiresOrganization(t *testing.T) {
 			err := (accumulation.Visitor{}).CollectMovements(t.Context(), doc, &posting.MovementSet{})
 			require.ErrorContains(t, err, "Укажите организацию")
 			require.Equal(t, 400, apperror.GetHTTPStatus(err))
+		})
+	}
+}
+
+// The supplier is owed the total. A tax that is deducted is no part of the
+// cost, one that is not is.
+func TestRegisterMovementsCostTheGoodsByTheInputVAT(t *testing.T) {
+	for _, tt := range []struct {
+		input              vat.Input
+		wantCost, wantLess int
+	}{{vat.Deduct, 1000, 220}, {vat.Cost, 1220, 0}} {
+		t.Run(string(tt.input), func(t *testing.T) {
+			doc := &GoodsReceipt{
+				Document: entity.NewDocument(), OrganizationID: new(id.New()), SupplierID: id.New(), CurrencyID: id.New(), WarehouseID: id.New(), InputVAT: tt.input,
+				Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 1220, VATAmount: 220, Total: 1220}},
+			}
+			movements := &posting.MovementSet{}
+			require.NoError(t, (accumulation.Visitor{}).CollectMovements(t.Context(), doc, movements))
+			raw, _ := movements.Movements(purchases.Register.Key())
+			require.EqualValues(t, tt.wantCost, raw.([]purchases.Movement)[0].Amount)
+			require.EqualValues(t, tt.wantLess, raw.([]purchases.Movement)[0].VATAmount)
+			debts, _ := movements.Movements(supplier_settlements.Register.Key())
+			require.EqualValues(t, 1220, debts.([]supplier_settlements.Movement)[0].Amount)
 		})
 	}
 }

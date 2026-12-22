@@ -22,14 +22,22 @@ type Builder struct {
 func dayBounds(value any, zone string) (string, string, error) {
 	var day time.Time
 	var err error
+	loc := time.UTC
+	if zone != "" {
+		if loc, err = time.LoadLocation(zone); err != nil {
+			return "", "", err
+		}
+	}
 	switch v := value.(type) {
 	case string:
 		day, err = time.Parse(time.DateOnly, v)
 		if err != nil {
+			// A moment names the tenant's day it falls on.
 			day, err = time.Parse(time.RFC3339, v)
+			day = day.In(loc)
 		}
 	case time.Time:
-		day = v
+		day = v.In(loc)
 	default:
 		return "", "", apperror.NewValidation("expected calendar date")
 	}

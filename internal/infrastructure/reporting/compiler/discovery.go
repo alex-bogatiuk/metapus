@@ -173,8 +173,10 @@ func metaFieldToSchemaField(mf metadata.FieldDef) schema.Field {
 		f.Type = schema.TypeMoney
 	case metadata.TypeBoolean:
 		f.Type = schema.TypeBoolean
-	case metadata.TypeDate, metadata.TypeDatetime:
+	case metadata.TypeDate:
 		f.Type = schema.TypeDate
+	case metadata.TypeDatetime:
+		f.Type = schema.TypeDatetime
 	case metadata.TypeReference:
 		f.Type = schema.TypeRef
 		f.RefEntity = mf.ReferenceType

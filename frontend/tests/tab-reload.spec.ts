@@ -45,3 +45,16 @@ test("a reload keeps the saved tabs and names each page as the navigation does",
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("metapus-tabs") ?? "null")?.state?.tabs?.map((t: { id: string }) => t.id))
   expect(saved).toEqual(["/", "/settings", "/catalogs/integration-pools", "/admin/crypto-networks"])
 })
+
+for (const path of ["/", "/notifications"]) {
+  test(`opening ${path} by its address keeps the saved tabs`, async ({ page }) => {
+    await setup(page)
+    await page.goto(path)
+    await expect(tab(page, "/settings")).toContainText("Настройки")
+    await expect(tab(page, "/catalogs/integration-pools")).toBeVisible()
+    await expect(tab(page, path)).toContainText(path === "/" ? "Главное" : "Уведомления")
+    await page.reload()
+    await expect(tab(page, "/settings")).toBeVisible()
+    await expect(tab(page, path)).toContainText(path === "/" ? "Главное" : "Уведомления")
+  })
+}

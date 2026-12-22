@@ -74,6 +74,11 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 	for _, d := range meta.Dimensions {
 		required[d.Column] = []schema.FieldAccess{own(d.Column)}
 	}
+	if view.View == schema.ViewMovements {
+		for _, a := range meta.Attributes {
+			required[a.Column] = []schema.FieldAccess{own(a.Column)}
+		}
+	}
 	money := map[string]metadata.RegisterField{}
 	for _, r := range meta.Resources {
 		var units schema.FieldAccess

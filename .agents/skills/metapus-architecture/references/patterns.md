@@ -104,7 +104,7 @@ reg.RegisterCatalog(registry.Catalog[warehouse.Warehouse](registry.Presentation{
 **Как — по умолчанию декларативно.** Регистр с измерениями, ресурсами и остатками объявляется структурой движения и одной переменной; visitor, recorder, репозиторий и plpgsql пишет платформа (`internal/domain/registers/accumulation`, фасад `pkg/sdk/registers/accumulation`).
 
 ```go
-// configurations/trade/domain/registers/warehouse_stock/movement.go
+// configurations/trade/domain/registers/stock/movement.go
 type Movement struct {
 	entity.MovementBase
 	WarehouseID id.ID          `db:"warehouse_id" meta:"label:Склад,ref:warehouse" register:"dimension"`
@@ -113,20 +113,20 @@ type Movement struct {
 }
 
 var Register = accumulation.New[Movement](accumulation.Definition{
-	Key: "warehouse_stock", Label: "Запасы на складах", Table: "reg_warehouse_stock", Kind: accumulation.Balances,
+	Key: "stock", Label: "Запасы", Table: "reg_stock", Kind: accumulation.Balances,
 	NonNegative: true, // остаток не уходит в минус: проведение с нехваткой отклоняется
 })
 
 // документ — accumulation.Source, чистая функция от своих полей
 func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
 	for _, line := range e.Goods {
-		warehouse_stock.Register.Receipt(out, warehouse_stock.Movement{WarehouseID: e.WarehouseID, ItemID: line.ItemID, Quantity: line.Quantity})
+		stock.Register.Receipt(out, stock.Movement{WarehouseID: e.WarehouseID, ItemID: line.ItemID, Quantity: line.Quantity})
 	}
 	return nil
 }
 ```
 
-Дальше — `reg.RegisterAccumulation(warehouse_stock.Register)` в `content/register.go` и миграция таблиц по образцу `migration.AccumulationDDL(Register.Schema())`: таблица движений, таблица остатков, триггеры на общих функциях `sys_accumulation_balances` и `sys_accumulation_movements_immutable`. Миграция тенанта сверяет таблицы с объявлением и остановится при расхождении. Запросы — `Register.Balances`, `BalancesAt`, `Turnovers` с `accumulation.Filter` по колонкам измерений. Для FLS регистрация документа по-прежнему объявляет `MovementSources()`; ключи колонок движений — имена колонок (`warehouse_id`, `quantity`).
+Дальше — `reg.RegisterAccumulation(stock.Register)` в `content/register.go` и миграция таблиц по образцу `migration.AccumulationDDL(Register.Schema())`: таблица движений, таблица остатков, триггеры на общих функциях `sys_accumulation_balances` и `sys_accumulation_movements_immutable`. Миграция тенанта сверяет таблицы с объявлением и остановится при расхождении. Запросы — `Register.Balances`, `BalancesAt`, `Turnovers` с `accumulation.Filter` по колонкам измерений. Для FLS регистрация документа по-прежнему объявляет `MovementSources()`; ключи колонок движений — имена колонок (`warehouse_id`, `quantity`).
 
 Регистр сведений (цены, история состояний, настройки по измерениям) объявляется так же: структура записи с `information.RecordBase`, `information.New[R](Definition{Key, Label, Table, Periodicity, Mode})`, `reg.RegisterInformation`. Независимый пишет код (`Set`), подчинённый — документ в том же `RegisterMovements` (`Register.Record`); читают срезом последних `SliceLast`.
 
@@ -141,7 +141,7 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 
 Всё вместе отдаётся `posting.Module`, который также возвращает `MovementProvider` для отчёта «Движения документа». Ресурсы, которые надо заблокировать до проверки остатков, — через `PostingResourceLocker` (ключи отсортированы). Проверка остатков — `PostingValidator.ValidateBeforePost` или `PostingController` (проверка после записи всех регистров).
 
-**Где.** Декларативный: `internal/domain/registers/accumulation`, `configurations/trade/domain/registers/warehouse_stock`, `db/migrations/00005_accumulation_registers.sql`. Ручной: `crypto/infrastructure/crypto/cryptoregisters`, `crypto/domain/registers/*`. Обзор — `docs/systems/posting-engine.md`.
+**Где.** Декларативный: `internal/domain/registers/accumulation`, `configurations/trade/domain/registers/stock`, `db/migrations/00005_accumulation_registers.sql`. Ручной: `crypto/infrastructure/crypto/cryptoregisters`, `crypto/domain/registers/*`. Обзор — `docs/systems/posting-engine.md`.
 
 **Ловушка.** Генерировать движения с обращением к базе (курс, остаток) — тогда перепроведение даёт другой результат. Нужные данные загружаются в документ до проведения или проверяются валидатором; генератор остаётся чистым. Вторая ловушка — выбрать режим движений самому или нарушить выбранный: в регистре со сторно нет UPDATE и DELETE, отмена — `AppendReversalsByRecorder`, а декларативный регистр для него не подходит, потому что удаляет движения прежних версий. Третья — миграция регистра, разошедшаяся с объявлением: исправляй миграцию (до релиза) или объявление, а не проверку.
 

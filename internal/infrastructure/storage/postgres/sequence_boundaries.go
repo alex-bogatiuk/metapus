@@ -1,15 +1,19 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 )
 
@@ -18,24 +22,44 @@ import (
 // sequence's shared advisory lock and a closing its exclusive one, taken
 // before the closing reads what it closes: a closing never misses a
 // document posted while it is calculated, and the boundary moves back for
-// one posted after it.
+// one posted after it. A sequence split by a column (SequenceRule.By) has a
+// boundary and a lock per value of it.
 
-func lockSequence(ctx context.Context, key string, exclusive bool) error {
+// SequencePartition is the part of its sequences a document with the column
+// values belongs to: the value of rule.By, zero for a sequence not split.
+func SequencePartition(rule entity.SequenceRule, values map[string]any) (id.ID, error) {
+	if rule.By == "" {
+		return id.Nil(), nil
+	}
+	switch value := values[rule.By].(type) {
+	case id.ID:
+		return value, nil
+	case *id.ID:
+		if value == nil {
+			return id.Nil(), nil
+		}
+		return *value, nil
+	default:
+		return id.Nil(), fmt.Errorf("a sequence is split by %s, which is not a reference of the document", rule.By)
+	}
+}
+
+func lockSequence(ctx context.Context, key string, partition id.ID, exclusive bool) error {
 	statement := "SELECT pg_advisory_xact_lock_shared(hashtext($1))"
 	if exclusive {
 		statement = "SELECT pg_advisory_xact_lock(hashtext($1))"
 	}
-	if _, err := MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, statement, "sequence:"+key); err != nil {
+	if _, err := MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, statement, "sequence:"+key+":"+partition.String()); err != nil {
 		return fmt.Errorf("lock sequence %s: %w", key, err)
 	}
 	return nil
 }
 
-// SequenceBoundary returns the boundary of the sequence key; ok is false for
-// a sequence that was never closed.
-func SequenceBoundary(ctx context.Context, key string) (boundary time.Time, ok bool, err error) {
+// SequenceBoundary returns the boundary of the partition of the sequence key;
+// ok is false for one that was never closed.
+func SequenceBoundary(ctx context.Context, key string, partition id.ID) (boundary time.Time, ok bool, err error) {
 	err = MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
-		"SELECT boundary FROM sys_sequence_boundaries WHERE sequence = $1", key).Scan(&boundary)
+		"SELECT boundary FROM sys_sequence_boundaries WHERE sequence = $1 AND partition = $2", key, partition).Scan(&boundary)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return time.Time{}, false, nil
 	}
@@ -47,9 +71,9 @@ func SequenceBoundary(ctx context.Context, key string) (boundary time.Time, ok b
 
 // moveSequenceBack moves the boundary of the sequence key back to at when it
 // is later.
-func moveSequenceBack(ctx context.Context, key string, at time.Time) error {
+func moveSequenceBack(ctx context.Context, key string, partition id.ID, at time.Time) error {
 	_, err := MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx,
-		"UPDATE sys_sequence_boundaries SET boundary = $2, updated_at = now() WHERE sequence = $1 AND boundary > $2", key, at)
+		"UPDATE sys_sequence_boundaries SET boundary = $3, updated_at = now() WHERE sequence = $1 AND partition = $2 AND boundary > $3", key, partition, at)
 	if err != nil {
 		return fmt.Errorf("move sequence boundary: %w", err)
 	}
@@ -57,11 +81,11 @@ func moveSequenceBack(ctx context.Context, key string, at time.Time) error {
 }
 
 // setSequenceBoundary sets the boundary of the sequence key to at.
-func setSequenceBoundary(ctx context.Context, key string, at time.Time) error {
+func setSequenceBoundary(ctx context.Context, key string, partition id.ID, at time.Time) error {
 	_, err := MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
-		INSERT INTO sys_sequence_boundaries (sequence, boundary) VALUES ($1, $2)
-		ON CONFLICT (sequence) DO UPDATE SET boundary = EXCLUDED.boundary, updated_at = now()
-	`, key, at)
+		INSERT INTO sys_sequence_boundaries (sequence, partition, boundary) VALUES ($1, $2, $3)
+		ON CONFLICT (sequence, partition) DO UPDATE SET boundary = EXCLUDED.boundary, updated_at = now()
+	`, key, partition, at)
 	if err != nil {
 		return fmt.Errorf("set sequence boundary: %w", err)
 	}
@@ -69,14 +93,16 @@ func setSequenceBoundary(ctx context.Context, key string, at time.Time) error {
 }
 
 // SequenceWrite is a document write as its sequences see it: the document's
-// date and whether it is posted, before (Stored, for a stored document) and
-// after the write.
+// date, partition and whether it is posted, before (Stored, for a stored
+// document) and after the write.
 type SequenceWrite struct {
-	Stored       bool
-	StoredDate   time.Time
-	StoredPosted bool
-	Date         time.Time
-	Posted       bool
+	Stored          bool
+	StoredDate      time.Time
+	StoredPosted    bool
+	StoredPartition id.ID
+	Date            time.Time
+	Posted          bool
+	Partition       id.ID
 }
 
 // KeepSequences keeps the boundaries of the sequences of def after a write
@@ -84,21 +110,27 @@ type SequenceWrite struct {
 // after the write, moves its boundary back to the earlier date; a closing
 // posts only while its sequence's boundary is not before its period's
 // start, and moves the boundary to the period's end, or back to its start
-// when it is unposted.
+// when it is unposted. A posted closing moved to another period or partition
+// leaves the one it closed.
 func KeepSequences(ctx context.Context, def entity.Definition, doc any, write SequenceWrite) error {
 	rule := def.Sequence
 	storedPosted := write.Stored && write.StoredPosted
 	if len(rule.In) > 0 && (write.Posted || storedPosted) {
-		at := write.Date
-		if !write.Posted || storedPosted && write.StoredDate.Before(at) {
-			at = write.StoredDate
+		moves := map[id.ID]time.Time{}
+		if write.Posted {
+			moves[write.Partition] = write.Date
+		}
+		if at, ok := moves[write.StoredPartition]; storedPosted && (!ok || write.StoredDate.Before(at)) {
+			moves[write.StoredPartition] = write.StoredDate
 		}
 		for _, key := range rule.In {
-			if err := lockSequence(ctx, key, false); err != nil {
-				return err
-			}
-			if err := moveSequenceBack(ctx, key, at); err != nil {
-				return err
+			for _, partition := range sortedPartitions(moves) {
+				if err := lockSequence(ctx, key, partition, false); err != nil {
+					return err
+				}
+				if err := moveSequenceBack(ctx, key, partition, moves[partition]); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -109,21 +141,41 @@ func KeepSequences(ctx context.Context, def entity.Definition, doc any, write Se
 	if !ok {
 		return fmt.Errorf("document %s restores sequence %s but has no period", def.Name, rule.Restores)
 	}
-	from, to := closing.SequencePeriod()
-	if err := lockSequence(ctx, rule.Restores, true); err != nil {
+	loc, err := TenantLocation(ctx)
+	if err != nil {
 		return err
 	}
-	if !write.Posted {
-		return moveSequenceBack(ctx, rule.Restores, from)
+	from, to := closing.SequencePeriod(loc)
+	partitions := map[id.ID]time.Time{write.Partition: from}
+	if storedPosted {
+		partitions[write.StoredPartition] = from
 	}
-	boundary, closed, err := SequenceBoundary(ctx, rule.Restores)
+	for _, partition := range sortedPartitions(partitions) {
+		if err := lockSequence(ctx, rule.Restores, partition, true); err != nil {
+			return err
+		}
+	}
+	if storedPosted && (write.StoredPartition != write.Partition || write.StoredDate.Before(from) || !write.StoredDate.Before(to)) {
+		if err := moveSequenceBack(ctx, rule.Restores, write.StoredPartition, write.StoredDate); err != nil {
+			return err
+		}
+	}
+	if !write.Posted {
+		return moveSequenceBack(ctx, rule.Restores, write.Partition, from)
+	}
+	boundary, closed, err := SequenceBoundary(ctx, rule.Restores, write.Partition)
 	if err != nil {
 		return err
 	}
 	if closed && boundary.Before(from) {
-		return posting.NewSequenceNotRestored(boundary)
+		return posting.NewSequenceNotRestored(types.DateOf(boundary, loc))
 	}
-	return setSequenceBoundary(ctx, rule.Restores, to)
+	return setSequenceBoundary(ctx, rule.Restores, write.Partition, to)
+}
+
+// sortedPartitions orders partitions, so writes lock them in one order.
+func sortedPartitions(partitions map[id.ID]time.Time) []id.ID {
+	return slices.SortedFunc(maps.Keys(partitions), func(a, b id.ID) int { return bytes.Compare(a[:], b[:]) })
 }
 
 // SequenceLocker is the posting engine's recorder that takes the locks of
@@ -147,13 +199,20 @@ func (*SequenceLocker) LockPostingResources(ctx context.Context, doc posting.Pos
 		return nil
 	}
 	rule := provider.EntityDefinition().Sequence
+	if !rule.Declared() {
+		return nil
+	}
+	partition, err := SequencePartition(rule, StructToMap(doc))
+	if err != nil {
+		return err
+	}
 	if rule.Restores != "" {
-		if err := lockSequence(ctx, rule.Restores, true); err != nil {
+		if err := lockSequence(ctx, rule.Restores, partition, true); err != nil {
 			return err
 		}
 	}
 	for _, key := range rule.In {
-		if err := lockSequence(ctx, key, false); err != nil {
+		if err := lockSequence(ctx, key, partition, false); err != nil {
 			return err
 		}
 	}

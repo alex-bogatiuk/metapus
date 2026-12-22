@@ -32,7 +32,12 @@ func TestSchemaFollowsTheRecordType(t *testing.T) {
 	require.Equal(t, []string{"period", "recorder_id", "recorder_type", "item_id", "kind", "price", "currency_id", "active"}, schema.Columns())
 	require.Equal(t, []string{"period", "item_id", "kind"}, schema.KeyColumns())
 	require.Equal(t, information.FieldFlag, schema.Resources[2].Type)
-	require.Equal(t, time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC), schema.PeriodOf(time.Date(2026, 11, 26, 23, 30, 0, 0, time.UTC)))
+	moscow, err := time.LoadLocation("Europe/Moscow")
+	require.NoError(t, err)
+	evening := time.Date(2026, 11, 26, 23, 30, 0, 0, time.UTC)
+	require.Equal(t, time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC), schema.PeriodOf(evening, time.UTC))
+	require.Equal(t, time.Date(2026, 11, 27, 0, 0, 0, 0, moscow), schema.PeriodOf(evening, moscow), "the day is the tenant's")
+	require.Equal(t, schema.PeriodOf(evening, moscow), schema.PeriodOf(schema.PeriodOf(evening, moscow), moscow))
 
 	schema, err = information.NewSchema(information.Definition{
 		Key: "prices", Label: "Цены", Table: "reg_prices", Periodicity: information.NonPeriodic, Mode: information.Independent,
@@ -119,9 +124,9 @@ func TestIndexNeedsAReferenceOrTextAndNotTheKeyHead(t *testing.T) {
 	_, err := information.NewSchema(def, reflect.TypeFor[badIndexes]())
 	for _, want := range []string{
 		"dimension supplier_id leads the primary key, which already indexes it",
-		"field Price has type amount; only reference and text fields are indexed",
+		"field Price has type amount; only reference, text and date fields are indexed",
 		"field CurrencyID: option index is not known",
-		"field Active has type flag; only reference and text fields are indexed",
+		"field Active has type flag; only reference, text and date fields are indexed",
 	} {
 		require.ErrorContains(t, err, want)
 	}
@@ -169,4 +174,35 @@ func TestTypedRefSchemaAndFilters(t *testing.T) {
 	def.Import = true
 	_, err = information.NewSchema(def, reflect.TypeFor[row]())
 	require.ErrorContains(t, err, "file import does not support TypedRef")
+}
+
+func TestDatesAndOptionalFields(t *testing.T) {
+	t.Parallel()
+	type lot struct {
+		information.RecordBase
+		Lot      string          `db:"lot" register:"dimension"`
+		Received types.Date      `db:"received" register:"dimension,optional"`
+		Expires  types.Date      `db:"expires" register:"resource,index"`
+		Basis    entity.TypedRef `db:"basis" meta:"refs:order" register:"resource,optional"`
+	}
+	def := information.Definition{Key: "lots", Label: "Партии", Table: "reg_lots", Periodicity: information.NonPeriodic, Mode: information.Independent}
+	schema, err := information.NewSchema(def, reflect.TypeFor[lot]())
+	require.NoError(t, err)
+	require.False(t, schema.Dimensions[0].Optional)
+	require.True(t, schema.Dimensions[1].Optional)
+	require.Equal(t, "date", schema.Resources[0].Type.SQLType())
+	require.True(t, schema.Resources[1].Optional)
+
+	def.Import = true
+	_, err = information.NewSchema(def, reflect.TypeFor[lot]())
+	require.ErrorContains(t, err, "field Received: file import needs every dimension")
+
+	type note struct {
+		information.RecordBase
+		Lot  string `db:"lot" register:"dimension"`
+		Note string `db:"note" register:"resource,optional"`
+	}
+	def.Import = false
+	_, err = information.NewSchema(def, reflect.TypeFor[note]())
+	require.ErrorContains(t, err, "field Note: option optional is not known", "a plain resource may always be empty")
 }

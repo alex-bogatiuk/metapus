@@ -78,6 +78,9 @@ export function referenceAction(
     selected: boolean,
     canSetDeletionMark: boolean,
 ): ReferenceAction {
+    if (ref.sourceEntityType === "settings") {
+        return { kind: "none", hint: "Выберите в настройках другой объект" }
+    }
     if (ref.sourceEntityType === "system" || ref.sourceEntityType === "register" || !ref.sourceId) {
         return { kind: "none", hint: "Эти записи нельзя пометить на удаление" }
     }

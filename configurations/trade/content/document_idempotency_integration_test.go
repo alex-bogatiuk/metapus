@@ -112,7 +112,7 @@ func (m *commandMoney) effects(t *testing.T) receiptEffects {
 	return receiptEffects{
 		m.count(t, "SELECT count(*) FROM doc_cash_receipts"),
 		m.count(t, "SELECT coalesce(max(version),0) FROM doc_cash_receipts"),
-		m.count(t, "SELECT count(*) FROM reg_cash_funds_movements"),
+		m.count(t, "SELECT count(*) FROM reg_funds_movements"),
 		m.count(t, "SELECT count(*) FROM reg_customer_settlements_movements"),
 		m.count(t, "SELECT count(*) FROM sys_event_log"),
 		m.count(t, "SELECT coalesce(sum(current_val),0) FROM sys_sequences"),
@@ -130,8 +130,8 @@ func (m *commandMoney) receiptState(t *testing.T) receiptState {
 	var state receiptState
 	require.NoError(t, m.db.Pool.QueryRow(m.ctx, `
 		SELECT amount, posted, deletion_mark,
-		       (SELECT coalesce(sum(amount), 0) FROM reg_cash_funds_balances
-		        WHERE organization_id=$1 AND currency_id=$2 AND cash_desk_id=$3),
+		       (SELECT coalesce(sum(amount), 0) FROM reg_funds_balances
+		        WHERE organization_id=$1 AND currency_id=$2 AND account_id=$3),
 		       (SELECT coalesce(sum(amount), 0) FROM reg_customer_settlements_balances
 		        WHERE organization_id=$1 AND currency_id=$2 AND counterparty_id=$4)
 		FROM doc_cash_receipts`, m.organization, m.currency, m.cash, m.supplier).
@@ -208,7 +208,7 @@ func TestDocumentCommandsAreIdempotent(t *testing.T) {
 				t.Helper()
 				require.Equal(t, tt.wantState, m.receiptState(t))
 				if tt.name == "repost" {
-					require.Equal(t, 1, m.count(t, "SELECT count(*) FROM reg_cash_funds_movements WHERE record_type='receipt' AND amount=400"))
+					require.Equal(t, 1, m.count(t, "SELECT count(*) FROM reg_funds_movements WHERE record_type='receipt' AND amount=400"))
 					require.Equal(t, 1, m.count(t, "SELECT count(*) FROM reg_customer_settlements_movements WHERE record_type='expense' AND amount=400"))
 				}
 			}

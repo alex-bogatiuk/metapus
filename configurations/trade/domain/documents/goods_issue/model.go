@@ -1,9 +1,9 @@
 // Package goods_issue is the goods issue (Расходная накладная): parts sold
-// to a customer from a warehouse. Posting takes them from the warehouse stock
-// and from the stock: each line's Reserve from the reserve of the issue's
+// to a customer from a warehouse. Posting takes them from the organization's
+// stock: each line's Reserve from the reserve of the issue's
 // customer order, the rest from the free stock. Under an order it also takes
 // the shipped quantity from the order's line each line names. The registers refuse an issue of more
-// than the warehouse holds, than is free, than the order reserved or than it
+// than the organization has at the warehouse, than is free, than the order reserved or than it
 // ordered.
 package goods_issue
 
@@ -12,13 +12,14 @@ import (
 	"fmt"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -34,7 +35,7 @@ var Definition = entity.Definition{
 	Number: entity.NumberRule{Prefix: "РН"},
 	Parts:  []entity.Part{{Key: "goods", Field: "goods"}},
 	// An issue changed in a closed month moves the cost sequence back.
-	Sequence: entity.SequenceRule{In: []string{inventory_cost.Sequence}},
+	Sequence: entity.SequenceRule{In: []string{inventory_cost.Sequence}, By: inventory_cost.SequenceBy},
 }
 
 // GoodsIssue is one sale of parts to a customer.
@@ -48,9 +49,14 @@ type GoodsIssue struct {
 	CustomerID     id.ID  `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" binding:"required"`
 	WarehouseID    id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
 	CurrencyID     id.ID  `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
+	// VATMode says whether the lines' amounts include VAT; empty takes the
+	// default of the organization.
+	VATMode vat.Mode `db:"vat_mode" json:"vatMode" meta:"label:НДС"`
 	// CustomerOrderID is the order the issue ships, if any.
-	CustomerOrderID *id.ID      `db:"customer_order_id" json:"customerOrderId,omitempty" meta:"label:Заказ покупателя,ref:customer_order"`
-	Goods           []GoodsLine `db:"-" json:"goods" meta:"label:Товары"`
+	CustomerOrderID *id.ID `db:"customer_order_id" json:"customerOrderId,omitempty" meta:"label:Заказ покупателя,ref:customer_order"`
+	// TotalAmount is what is owed for the document: the sum of the lines' Total.
+	TotalAmount types.MinorUnits `db:"total_amount" json:"totalAmount" meta:"label:Сумма,readOnly:true"`
+	Goods       []GoodsLine      `db:"-" json:"goods" meta:"label:Товары"`
 }
 
 // GoodsLine is a row of the goods table part (doc_goods_issues__goods).
@@ -61,8 +67,12 @@ type GoodsLine struct {
 	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
 	// Reserve is how much of Quantity comes from the order's reserve.
 	Reserve types.Quantity   `db:"reserve" json:"reserve" meta:"label:Из резерва"`
-	Price   types.MinorUnits `db:"price" json:"price" meta:"label:Цена"`
-	Amount  types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма"`
+	Price   types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
+	Amount  types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
+	// VATRateID, VATAmount and Total: see vat.Apply. Total is what is owed.
+	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate"`
+	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:НДС,readOnly:true"`
+	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
 	// OrderLine is the code of the customer order's line this one ships
 	// (customer_order.GoodsLine.Code). PickOrderLines fills an empty one.
 	OrderLine *int `db:"order_line" json:"orderLine,omitempty" meta:"label:Строка заказа"`
@@ -95,6 +105,26 @@ func (e *GoodsIssue) SettlementParties() settlement_parties.Parties {
 // SetOrganizationID assigns the default organization by value.
 func (e *GoodsIssue) SetOrganizationID(organization id.ID) {
 	e.OrganizationID = &organization
+}
+
+// PricedLines are the fields pricing.FillAmounts completes.
+func (e *GoodsIssue) PricedLines() []pricing.PricedLine {
+	lines := make([]pricing.PricedLine, len(e.Goods))
+	for i := range e.Goods {
+		line := &e.Goods[i]
+		lines[i] = pricing.PricedLine{Quantity: line.Quantity, Price: &line.Price, Amount: &line.Amount}
+	}
+	return lines
+}
+
+// VATTerms are the fields VAT is calculated from and written to.
+func (e *GoodsIssue) VATTerms() vat.Terms {
+	terms := vat.Terms{Organization: e.OrganizationID, Mode: &e.VATMode, DocumentTotal: &e.TotalAmount, Lines: make([]vat.Line, len(e.Goods))}
+	for i := range e.Goods {
+		line := &e.Goods[i]
+		terms.Lines[i] = vat.Line{ItemID: line.ItemID, Amount: line.Amount, RateID: &line.VATRateID, VATAmount: &line.VATAmount, Total: &line.Total}
+	}
+	return terms
 }
 
 func (e *GoodsIssue) Validate(ctx context.Context) error {
@@ -144,10 +174,11 @@ func (e *GoodsIssue) CanPost(ctx context.Context) error {
 	return e.Validate(ctx)
 }
 
-// RegisterMovements takes every line's quantity from the warehouse's stock:
+// RegisterMovements takes every line's quantity from the organization's stock:
 // its reserve from the order's, the rest from the free stock; under an order
 // it also takes the quantity from the order. The line is a sale: its
-// quantity and revenue, costed by the month closing.
+// quantity, revenue and VAT, costed by the month closing. The customer owes
+// the total with VAT.
 func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
 	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
 		return err
@@ -155,25 +186,22 @@ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Move
 	order := stock.OrderOf(e.CustomerOrderID)
 	var amount types.MinorUnits
 	for _, line := range e.Goods {
-		amount += line.Amount
+		amount += line.Total
 		if amount.IsNegative() {
 			return apperror.NewValidation("Сумма накладной превышает допустимое значение")
 		}
-		warehouse_stock.Register.Expense(out, warehouse_stock.Movement{
-			WarehouseID: e.WarehouseID, ItemID: line.ItemID, Quantity: line.Quantity,
-		})
 		reserve := line.Reserve
 		if order == stock.Free() {
 			reserve = 0 // Validate refuses a reserve without an order
 		}
 		if reserve.IsPositive() {
 			stock.Register.Expense(out, stock.Movement{
-				WarehouseID: e.WarehouseID, ItemID: line.ItemID, CustomerOrderID: order, Quantity: reserve,
+				OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, CustomerOrderID: order, Quantity: reserve,
 			})
 		}
 		if free := line.Quantity - reserve; free.IsPositive() {
 			stock.Register.Expense(out, stock.Movement{
-				WarehouseID: e.WarehouseID, ItemID: line.ItemID, CustomerOrderID: stock.Free(), Quantity: free,
+				OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, CustomerOrderID: stock.Free(), Quantity: free,
 			})
 		}
 		if order != stock.Free() {
@@ -183,8 +211,8 @@ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Move
 			})
 		}
 		sales.Register.Turnover(out, sales.Movement{
-			WarehouseID: e.WarehouseID, ItemID: line.ItemID, CustomerID: e.CustomerID, CurrencyID: e.CurrencyID,
-			Quantity: line.Quantity, Revenue: line.Amount,
+			OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, CustomerID: e.CustomerID, CurrencyID: e.CurrencyID,
+			Quantity: line.Quantity, Revenue: line.Total - line.VATAmount, VATAmount: line.VATAmount,
 		})
 	}
 	if !amount.IsZero() {

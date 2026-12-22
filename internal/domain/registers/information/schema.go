@@ -24,6 +24,7 @@
 package information
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -35,6 +36,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
 // Periodicity is how a register keeps its records in time.
@@ -115,6 +117,8 @@ const (
 	FieldAmount FieldType = "amount"
 	// FieldFlag is a bool (boolean).
 	FieldFlag FieldType = "flag"
+	// FieldDate is a calendar day (types.Date, date).
+	FieldDate FieldType = "date"
 )
 
 // SQLType is the PostgreSQL type of the field's column.
@@ -126,6 +130,8 @@ func (t FieldType) SQLType() string {
 		return "text"
 	case FieldFlag:
 		return "boolean"
+	case FieldDate:
+		return "date"
 	default:
 		return "bigint"
 	}
@@ -133,7 +139,10 @@ func (t FieldType) SQLType() string {
 
 // Field is a dimension or resource of a register.
 type Field struct {
-	Option          string // functional option of a dimension
+	Option string // functional option of a dimension
+	// Optional marks a dimension, or a composite reference among the
+	// resources, that may be empty (register:"dimension,optional").
+	Optional        bool
 	Column          string
 	Label           string
 	Type            FieldType
@@ -145,7 +154,12 @@ type Field struct {
 	// Indexed fields have an index of their own (register:"...,index").
 	Indexed bool
 	index   []int
+	goType  reflect.Type
 }
+
+// EnumValues are the values of a text field of an enumeration type with
+// their labels; nil for any other field.
+func (f Field) EnumValues() []metadata.EnumValue { return metadata.EnumValuesOf(f.goType) }
 
 // Schema is a register's definition with the fields of its record type.
 type Schema struct {
@@ -244,13 +258,27 @@ func (s *Schema) KeyValues(record Record) []any {
 	return values
 }
 
-// PeriodOf is t as the register keeps it: to the day in UTC for a Day
-// register, to the second for a Second one.
-func (s *Schema) PeriodOf(t time.Time) time.Time {
+// StoredPeriod is PeriodOf t in the time zone of the tenant whose store it
+// is; only a Day register reads it.
+func (s *Schema) StoredPeriod(ctx context.Context, store interface {
+	Location(ctx context.Context) (*time.Location, error)
+}, t time.Time) (time.Time, error) {
+	if s.Periodicity != Day {
+		return s.PeriodOf(t, time.UTC), nil
+	}
+	loc, err := store.Location(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return s.PeriodOf(t, loc), nil
+}
+
+// PeriodOf is t as the register keeps it: the start of its day in loc, the
+// tenant's time zone, for a Day register, to the second for a Second one.
+func (s *Schema) PeriodOf(t time.Time, loc *time.Location) time.Time {
 	switch s.Periodicity {
 	case Day:
-		u := t.UTC()
-		return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+		return types.DateOf(t, loc).Start(loc)
 	case Second:
 		return t.UTC().Truncate(time.Second)
 	default:
@@ -325,7 +353,9 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 			continue
 		}
 		seen[column] = true
-		f := Field{Option: registers.Meta(field, "option"), Column: column, Label: registers.Meta(field, "label"), Ref: registers.Meta(field, "ref"), index: field.Index}
+		f := Field{Option: registers.Meta(field, "option"), Column: column, Label: registers.Meta(field, "label"), Ref: registers.Meta(field, "ref"), index: field.Index, goType: field.Type}
+		// A dimension of a disabled functional option has nothing to fill it.
+		f.Optional = f.Optional || f.Option != ""
 		if f.Option != "" && role != "dimension" {
 			add("field %s: only dimensions accept a functional option", field.Name)
 		}
@@ -358,12 +388,14 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 			f.Type = FieldQuantity
 		case field.Type == minorUnitsType:
 			f.Type = FieldAmount
+		case field.Type == reflect.TypeFor[types.Date]():
+			f.Type = FieldDate
 		case field.Type.Kind() == reflect.String:
 			f.Type = FieldText
 		case field.Type.Kind() == reflect.Bool:
 			f.Type = FieldFlag
 		default:
-			add("field %s has type %s; a field is an id.ID, entity.TypedRef, string, bool, types.Quantity or types.MinorUnits", field.Name, field.Type)
+			add("field %s has type %s; a field is an id.ID, entity.TypedRef, types.Date, string, bool, types.Quantity or types.MinorUnits", field.Name, field.Type)
 		}
 		for name, value := range options {
 			switch {
@@ -371,17 +403,22 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 				f.Currency = value
 			case name == "index" && value == "":
 				f.Indexed = true
+			case name == "optional" && value == "" && (role == "dimension" || f.Type == FieldTypedRef):
+				f.Optional = true
+				if def.Import {
+					add("field %s: file import needs every dimension", field.Name)
+				}
 			default:
 				add("field %s: option %s is not known", field.Name, name)
 			}
 		}
-		if f.Indexed && f.Type != FieldRef && f.Type != FieldTypedRef && f.Type != FieldText {
-			add("field %s has type %s; only reference and text fields are indexed", field.Name, f.Type)
+		if f.Indexed && f.Type != FieldRef && f.Type != FieldTypedRef && f.Type != FieldText && f.Type != FieldDate {
+			add("field %s has type %s; only reference, text and date fields are indexed", field.Name, f.Type)
 		}
 		switch role {
 		case "dimension":
 			if f.Type == FieldAmount || f.Type == FieldQuantity || f.Type == FieldFlag {
-				add("dimension %s has type %s; a dimension is an id.ID, entity.TypedRef or a string", field.Name, field.Type)
+				add("dimension %s has type %s; a dimension is an id.ID, entity.TypedRef, types.Date or a string", field.Name, field.Type)
 			}
 			schema.Dimensions = append(schema.Dimensions, f)
 		case "resource":

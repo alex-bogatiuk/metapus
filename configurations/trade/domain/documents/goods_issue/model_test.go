@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -59,7 +60,7 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
 	doc := &GoodsIssue{
 		Document: entity.NewDocument(), OrganizationID: &organization, CustomerID: id.New(), PayerID: &counterparty, ContractID: &contract,
 		CurrencyID: currency, WarehouseID: id.New(),
-		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123}, {ItemID: id.New(), Quantity: 1000, Amount: 456}},
+		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123, Total: 123}, {ItemID: id.New(), Quantity: 1000, Amount: 456, Total: 456}},
 	}
 	movements := &posting.MovementSet{}
 	err := (accumulation.Visitor{}).CollectMovements(t.Context(), doc, movements)
@@ -85,7 +86,7 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
 		require.Equal(t, want, got, key)
 	}
 
-	doc.Goods[0].Amount, doc.Goods[1].Amount = 0, 0
+	doc.Goods[0].Total, doc.Goods[1].Total = 0, 0
 	empty := &posting.MovementSet{}
 	err = (accumulation.Visitor{}).CollectMovements(t.Context(), doc, empty)
 	require.NoError(t, err)
@@ -112,4 +113,20 @@ func TestRegisterMovementsRequiresOrganization(t *testing.T) {
 			require.Equal(t, 400, apperror.GetHTTPStatus(err))
 		})
 	}
+}
+
+// The customer owes the total, the revenue is without the tax.
+func TestRegisterMovementsKeepVATApart(t *testing.T) {
+	doc := &GoodsIssue{
+		Document: entity.NewDocument(), OrganizationID: new(id.New()), CustomerID: id.New(), CurrencyID: id.New(), WarehouseID: id.New(),
+		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 1220, VATAmount: 220, Total: 1220}},
+	}
+	movements := &posting.MovementSet{}
+	require.NoError(t, (accumulation.Visitor{}).CollectMovements(t.Context(), doc, movements))
+	raw, _ := movements.Movements(sales.Register.Key())
+	require.EqualValues(t, 1000, raw.([]sales.Movement)[0].Revenue)
+	require.EqualValues(t, 220, raw.([]sales.Movement)[0].VATAmount)
+	require.Equal(t, *doc.OrganizationID, raw.([]sales.Movement)[0].OrganizationID)
+	debts, _ := movements.Movements(customer_settlements.Register.Key())
+	require.EqualValues(t, 1220, debts.([]customer_settlements.Movement)[0].Amount)
 }

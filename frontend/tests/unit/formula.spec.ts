@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test"
 import type { JsonObject } from "../../lib/json-value"
 import type { MetadataField } from "../../lib/schemas/metadata"
 import { MoneyDecimal } from "../../lib/money"
-import { applyFormulas, formulaLabel, formulaScale, parseFormula } from "../../lib/formula"
+import { applyFormulas, formulaLabel, formulaScale, parseFormula, recalculateRows } from "../../lib/formula"
 
 const evaluate = (source: string, values: Record<string, string>) =>
     parseFormula(source)!.evaluate({
@@ -49,6 +49,32 @@ test("a row's calculated fields follow its inputs, in dependency order, rounded 
     expect(formulaScale(lineFields[1])).toBe(0)
     expect(formulaLabel("quantity*price", lineFields)).toBe("Количество × Цена")
     expect(formulaLabel("gross - discount", lineFields)).toBe("Без скидки - Скидка")
+})
+
+test("editable columns follow the one the user changed", () => {
+    const columns = [
+        { name: "quantity", label: "Количество", type: "number", valueScale: 10000 },
+        { name: "price", label: "Цена", type: "money", recalc: "amount/quantity", recalcOn: "amount" },
+        { name: "amount", label: "Сумма", type: "money", recalc: "quantity*price" },
+    ] as MetadataField[]
+    const line = (quantity: number | null, price: string | null, amount: string | null): JsonObject => ({ lineId: "a", quantity, price, amount })
+    const recalculate = (before: JsonObject[], after: JsonObject[], accepts = (_: MetadataField) => true) =>
+        recalculateRows(before, after, columns, (row, index) => String(row.lineId ?? index), accepts)
+    const before = line(10, "12200", "122000")
+    expect(recalculate([before], [{ ...before, quantity: 5 }])).toEqual([line(5, "12200", "61000")])
+    expect(recalculate([before], [{ ...before, price: "100" }])).toEqual([line(10, "100", "1000")])
+    expect(recalculate([before], [{ ...before, price: null }]), "given away").toEqual([line(10, null, "0")])
+    expect(recalculate([line(3, "1", "3")], [line(3, "1", "100000")]), "the typed amount stands").toEqual([line(3, "33333", "100000")])
+    // An amount typed first waits for the quantity, and the quantity does not wipe it.
+    expect(recalculate([line(null, null, null)], [line(null, null, "100000")])).toEqual([line(null, null, "100000")])
+    expect(recalculate([line(null, null, "100000")], [line(3, null, "100000")])).toEqual([line(3, null, "100000")])
+    // A new line: pasted without an amount it gets one, pasted or copied with one it keeps it.
+    expect(recalculate([], [line(2, "500", null)])).toEqual([line(2, "500", "1000")])
+    expect(recalculate([], [line(3, "33333", "100000")])).toEqual([line(3, "33333", "100000")])
+    // Lines without ids are known by position: a removal above must not touch the ones that stay.
+    const kept: JsonObject = { quantity: 3, price: "33333", amount: "100000" }
+    expect(recalculate([{ quantity: 1, price: "5", amount: "5" }, kept], [kept])[0]).toBe(kept)
+    expect(recalculate([before], [{ ...before, quantity: 5 }], (column) => column.name !== "amount"), "a column the user may not write").toEqual([line(5, "12200", "122000")])
 })
 
 test("a header totals a table-part column, as the server does", () => {

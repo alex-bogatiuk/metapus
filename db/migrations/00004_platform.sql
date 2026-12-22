@@ -41,6 +41,20 @@ COMMENT ON COLUMN sys_settings.performance  IS 'Batch concurrency, processing li
 COMMENT ON COLUMN sys_settings.exchange_rates IS 'Exchange rates feed settings: sourceId';
 COMMENT ON COLUMN sys_settings.version      IS 'Optimistic locking version — incremented on each update';
 
+-- sys_configuration_settings: values of the settings groups a configuration
+-- declares (settings.Group). A group without a row has its default values.
+CREATE TABLE sys_configuration_settings (
+    key        TEXT        PRIMARY KEY CHECK (key ~ '^[a-z][a-z0-9_]{0,62}$'),
+    data       JSONB       NOT NULL CHECK (jsonb_typeof(data) = 'object'),
+    version    INT         NOT NULL CHECK (version > 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by UUID
+);
+COMMENT ON TABLE  sys_configuration_settings         IS 'Настройки конфигурации. При отсутствии строки действуют значения по умолчанию из конфигурации';
+COMMENT ON COLUMN sys_configuration_settings.key     IS 'Ключ группы настроек, объявленной конфигурацией';
+COMMENT ON COLUMN sys_configuration_settings.data    IS 'Значения группы: имя поля и значение';
+COMMENT ON COLUMN sys_configuration_settings.version IS 'Версия для проверки одновременного изменения';
+
 -- sys_automation_accounts: centralized sender accounts with encrypted credentials.
 -- Replaces old sys_service_accounts. Bot Token, SMTP password, API Key — stored once.
 CREATE TABLE sys_automation_accounts (
@@ -760,6 +774,7 @@ DROP TABLE sys_integration_pool_accounts;
 DROP TABLE cat_integration_pools;
 DROP TABLE cat_integration_accounts;
 DROP TABLE sys_automation_accounts;
+DROP TABLE sys_configuration_settings;
 DROP TABLE sys_settings;
 DROP TYPE worker_job_status;
 -- +goose StatementEnd

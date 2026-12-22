@@ -3,16 +3,16 @@
  * the sidebar and the command palette, and the route icons, labels and
  * entity keys the tabs need before metadata loads.
  */
-import { Wallet, ArrowDownToLine, ArrowUpFromLine, Landmark, ArrowDownLeft, ArrowUpRight, CalendarCheck, ClipboardList, ListChecks, PackageCheck, PackageOpen, Plus, Tag, Tags, Warehouse, Wrench } from "lucide-react"
+import { Wallet, ArrowDownToLine, ArrowUpFromLine, Landmark, ArrowDownLeft, ArrowUpRight, CalendarCheck, ClipboardList, ListChecks, PackageCheck, PackageOpen, Percent, Plus, Tag, Tags, Warehouse, Wrench } from "lucide-react"
 import { registerIcons } from "@/lib/entity-icon"
 import { registerRouteEntities } from "@/lib/entity-url"
 import { registerNavigation } from "@/lib/navigation"
 import { registerRouteLabels } from "@/lib/tab-utils"
 
 export function registerTradeNavigation(): void {
-  registerIcons({ entities: { cash_desk: Wallet, cash_receipt: ArrowDownToLine, cash_payment: ArrowUpFromLine, bank_account: Landmark, bank_receipt: ArrowDownLeft, bank_payment: ArrowUpRight, item: Wrench, warehouse: Warehouse, goods_receipt: PackageOpen, goods_issue: PackageCheck, customer_order: ClipboardList, customer_order_state: ListChecks, price_type: Tag, price_setting: Tags, month_closing: CalendarCheck } })
+  registerIcons({ entities: { cash_desk: Wallet, cash_receipt: ArrowDownToLine, cash_payment: ArrowUpFromLine, bank_account: Landmark, bank_receipt: ArrowDownLeft, bank_payment: ArrowUpRight, item: Wrench, warehouse: Warehouse, goods_receipt: PackageOpen, goods_issue: PackageCheck, customer_order: ClipboardList, customer_order_state: ListChecks, price_type: Tag, vat_rate: Percent, price_setting: Tags, month_closing: CalendarCheck } })
 
-  registerRouteEntities({ "cash-desks": "cash_desk", "cash-receipts": "cash_receipt", "cash-payments": "cash_payment", "bank-accounts": "bank_account", "bank-receipts": "bank_receipt", "bank-payments": "bank_payment", items: "item", warehouses: "warehouse", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "customer-orders": "customer_order", "customer-order-states": "customer_order_state", "price-types": "price_type", "price-settings": "price_setting", "month-closings": "month_closing" })
+  registerRouteEntities({ "cash-desks": "cash_desk", "cash-receipts": "cash_receipt", "cash-payments": "cash_payment", "bank-accounts": "bank_account", "bank-receipts": "bank_receipt", "bank-payments": "bank_payment", items: "item", warehouses: "warehouse", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "customer-orders": "customer_order", "customer-order-states": "customer_order_state", "price-types": "price_type", "vat-rates": "vat_rate", "price-settings": "price_setting", "month-closings": "month_closing" })
 
   registerRouteLabels({
     entities: {
@@ -40,6 +40,7 @@ export function registerTradeNavigation(): void {
       "customer-order": "Заказы покупателей",
       "customer-order-states": "Состояния заказов покупателей",
       "price-types": "Виды цен",
+      "vat-rates": "Ставки НДС",
       "price-settings": "Установки цен номенклатуры",
       "price-setting": "Установки цен номенклатуры",
       "month-closings": "Закрытия месяца",
@@ -111,6 +112,7 @@ export function registerTradeNavigation(): void {
               { entityKey: "warehouse", fallback: "Склады" },
               { entityKey: "customer_order_state", fallback: "Состояния заказов покупателей" },
               { entityKey: "price_type", fallback: "Виды цен" },
+              { entityKey: "vat_rate", fallback: "Ставки НДС" },
             ],
           },
         ],
@@ -127,6 +129,7 @@ export function registerTradeNavigation(): void {
       { id: "nav:warehouses", label: "Склады", url: "/catalogs/warehouses", keywords: "склады склад warehouses", section: "navigate" },
       { id: "nav:customer-order-states", label: "Состояния заказов покупателей", url: "/catalogs/customer-order-states", keywords: "состояния статусы заказов покупателей order states", section: "navigate" },
       { id: "nav:price-types", label: "Виды цен", url: "/catalogs/price-types", keywords: "виды цен прайс розница опт price types", section: "navigate" },
+      { id: "nav:vat-rates", label: "Ставки НДС", url: "/catalogs/vat-rates", keywords: "ставки ндс налог процент vat rates", section: "navigate" },
       { id: "nav:goods-receipts", label: "Приходные накладные", url: "/documents/goods-receipts", keywords: "приходная накладная поступление поставщик goods receipt", section: "navigate" },
       { id: "nav:customer-orders", label: "Заказы покупателей", url: "/documents/customer-orders", keywords: "заказ покупателя резерв под заказ клиент customer order", section: "navigate" },
       { id: "create:customer-order", label: "Создать заказ покупателя", url: "/documents/customer-orders/new", icon: Plus, keywords: "создать заказ покупателя резерв", section: "create" },

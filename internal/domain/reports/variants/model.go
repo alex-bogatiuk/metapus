@@ -48,7 +48,16 @@ type VariantConfig struct {
 	View View `json:"view,omitempty"`
 	// Pivot lays out the pivot; without it the pivot takes the report's first columns.
 	Pivot *PivotLayout `json:"pivot,omitempty"`
+	// Period makes the report open on a period that moves with the calendar;
+	// without it the dates among Filters stay as they were saved.
+	Period Period `json:"period,omitempty"`
 }
+
+// Period is a report period told by its meaning, not by its dates.
+type Period string
+
+// PeriodCurrentMonth is the month in which the variant is opened.
+const PeriodCurrentMonth Period = "current_month"
 
 // View is how a report variant is shown.
 type View string
@@ -95,6 +104,12 @@ func (r *ReportVariant) Validate(ctx context.Context) error {
 			err = apperror.NewValidation("validation failed")
 		}
 		err = err.WithDetail("config.view", "unknown view")
+	}
+	if r.Config.Period != "" && r.Config.Period != PeriodCurrentMonth {
+		if err == nil {
+			err = apperror.NewValidation("validation failed")
+		}
+		err = err.WithDetail("config.period", "unknown period")
 	}
 	if p := r.Config.Pivot; p != nil && (p.Rows == "" || p.Measure == "" || p.Columns == p.Rows) {
 		if err == nil {

@@ -29,7 +29,7 @@ test("trigger changes preserve custom expressions and reset incompatible setting
   expect(webhook.subscribers).toEqual([initial.subscribers[1]])
   expect(mapTriggerChange(initial, "scheduled").subscribers).toEqual([initial.subscribers[1]])
   expect({ ...initial, ...mapTriggerChange(initial, "business_event") }.subscribers).toEqual(initial.subscribers)
-  expect(mapTriggerChange(webhook, "entity_event")).toMatchObject({ conditionCel: INITIAL_RULE_STATE.conditionCel, actionTemplate: INITIAL_RULE_STATE.actionTemplate, eventType: "posted" })
+  expect({ ...webhook, ...mapTriggerChange(webhook, "entity_event") }).toMatchObject({ conditionCel: "", actionTemplate: INITIAL_RULE_STATE.actionTemplate, eventType: "posted" })
   const custom = { ...INITIAL_RULE_STATE, conditionCel: "doc.status == 'firing'", actionTemplate: "{{ .doc.status }}" }
   const customWebhook = { ...custom, ...mapTriggerChange(custom, "incoming_webhook") }
   expect(customWebhook.conditionCel).toBe(custom.conditionCel)

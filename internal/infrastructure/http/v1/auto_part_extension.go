@@ -69,7 +69,7 @@ func checkLineExtensionField(t reflect.Type) error {
 	switch t {
 	case reflect.TypeFor[id.ID]():
 		return fmt.Errorf("ID fields are not allowed in line extensions")
-	case reflect.TypeFor[time.Time](), reflect.TypeFor[decimal.Decimal](), reflect.TypeFor[types.RawAmount](), reflect.TypeFor[types.RawDelta]():
+	case reflect.TypeFor[time.Time](), reflect.TypeFor[types.Date](), reflect.TypeFor[decimal.Decimal](), reflect.TypeFor[types.RawAmount](), reflect.TypeFor[types.RawDelta]():
 		return nil
 	}
 	switch t.Kind() {

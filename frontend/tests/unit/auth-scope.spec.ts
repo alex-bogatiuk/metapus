@@ -54,6 +54,23 @@ test("a closed tab still on screen is cleared once the route leaves it, unless i
   expect(useTabStateStore.getState().leaving).toEqual([])
 })
 
+test("a closed tab opened again before the route left it starts without its draft and keeps new edits", () => {
+  const tabs = useTabStateStore.getState()
+  const { reopened } = tabs
+  tabs.set("/A", draftKey, { secret: "discarded" })
+  tabs.clearTabOnLeave("/A")
+  tabs.clearReopenedTabs(["/B"])
+  expect(tabs.get("/A", draftKey)?.secret).toBe("discarded")
+  tabs.clearReopenedTabs(["/A", "/B"])
+  expect(draftKey.read("/A")).toBeUndefined()
+  expect(useTabStateStore.getState()).toMatchObject({ leaving: [], reopened: reopened + 1 })
+  tabs.set("/A", draftKey, { secret: "new" })
+  tabs.clearReopenedTabs(["/A", "/B"])
+  tabs.clearLeftTabs("/B", ["/A", "/B"])
+  expect(tabs.get("/A", draftKey)?.secret).toBe("new")
+  tabs.clearTab("/A")
+})
+
 test("identity, tenant, session and rights transitions clear drafts and caches; rotation preserves edits", () => {
   const auth = useAuthStore.getState()
   auth.setAuth(tokens(), erpUser)

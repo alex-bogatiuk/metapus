@@ -33,6 +33,7 @@ import type { JsonObject, JsonValue } from "@/lib/json-value"
 import { reportMetaToFilterFieldsMeta } from "@/lib/report-filter-adapter"
 import { buildDisplayRows, getDefaultGroupByKeys, sortItems } from "@/lib/report-grouping"
 import { validateReportMoney } from "@/lib/report-money"
+import { withCurrentMonth } from "@/lib/report-period"
 import { reportMetadataSchema } from "@/lib/schemas/report-metadata"
 import { groupedReportResponseSchema, reportResultSchema } from "@/lib/schemas/report-results"
 import { restoreVariantState } from "@/lib/schemas/report-variants"
@@ -178,8 +179,8 @@ export interface UseReportPageReturn {
     // ── Report Variants ────────────────────────────────
     variants: ReportVariant[]
     activeVariantId: string | null
-    saveVariant: (name: string, visibility: import("@/types/report-variant").VariantVisibility, isDefault: boolean) => Promise<void>
-    updateVariant: (id: string, name: string, visibility: import("@/types/report-variant").VariantVisibility, isDefault: boolean) => Promise<void>
+    saveVariant: (name: string, visibility: import("@/types/report-variant").VariantVisibility, isDefault: boolean, followMonth: boolean) => Promise<void>
+    updateVariant: (id: string, name: string, visibility: import("@/types/report-variant").VariantVisibility, isDefault: boolean, followMonth: boolean) => Promise<void>
     loadVariant: (id: string) => void
     deleteVariant: (id: string) => Promise<void>
 
@@ -467,7 +468,8 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                                 merged[f.key] = f.default
                             }
                         }
-                        return merged
+                        // A changed report keeps what the user has set, a cleared period too.
+                        return loadedRevision >= 0 ? merged : withCurrentMonth(merged, data.filters)
                     })
                 }
             })
@@ -696,7 +698,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
     const [viewMode, setViewMode] = useTabState(tabKeys.viewMode, "table")
     const [pivotLayout, setPivotLayout] = useTabState(tabKeys.pivotLayout, null)
 
-    const saveVariant = useCallback(async (name: string, visibility: import("@/types/report-variant").VariantVisibility, isDefault: boolean) => {
+    const saveVariant = useCallback(async (name: string, visibility: import("@/types/report-variant").VariantVisibility, isDefault: boolean, followMonth: boolean) => {
         try {
             const config = {
                 selectedFields,
@@ -707,6 +709,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                 filters: { ...filterValues, __advancedState: advancedFilterValues },
                 advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta, undefined, true),
                 ...variantView(viewMode, pivotLayout),
+                ...(followMonth ? { period: "current_month" as const } : {}),
             }
 
             const newVariant = await api.reports.variants.create({
@@ -759,7 +762,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
         }
     }, [activeVariantId, setVariants, setActiveVariantId])
 
-    const updateVariant = useCallback(async (id: string, name: string, visibility: import("@/types/report-variant").VariantVisibility, isDefault: boolean) => {
+    const updateVariant = useCallback(async (id: string, name: string, visibility: import("@/types/report-variant").VariantVisibility, isDefault: boolean, followMonth: boolean) => {
         const existing = variants.find((v) => v.id === id)
         if (!existing) return
 
@@ -773,6 +776,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
                 filters: { ...filterValues, __advancedState: advancedFilterValues },
                 advancedFilters: buildFilterItems(advancedFilterValues, filterFieldsMeta, undefined, true),
                 ...variantView(viewMode, pivotLayout),
+                ...(followMonth ? { period: "current_month" as const } : {}),
             }
 
             await api.reports.variants.update(id, {

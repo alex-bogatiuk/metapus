@@ -3,6 +3,7 @@ package register_repo
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -24,6 +25,11 @@ type ImportJobs struct {
 	events  eventlog.Writer
 	notices ImportNotifier
 	labels  map[string]string
+}
+
+// Location is the tenant's time zone, in which a file's periods are.
+func (*ImportJobs) Location(ctx context.Context) (*time.Location, error) {
+	return postgres.TenantLocation(ctx)
 }
 
 // NewImportJobs stores import jobs. With notices, the author of a started

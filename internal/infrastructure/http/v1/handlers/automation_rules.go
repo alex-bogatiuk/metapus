@@ -10,6 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
 
 // AutomationRuleHandler handles API endpoints for automation rules.
@@ -24,6 +25,9 @@ type AutomationRuleHandler struct {
 func NewAutomationRuleHandler(base *BaseHandler, repo automations.RuleRepository, webhook *automation.WebhookService) *AutomationRuleHandler {
 	// Pre-initialize a test engine (CEL env creation is expensive — avoid per-request)
 	testEngine, _ := automation.NewEngine(nil, nil, nil, nil, nil, nil, nil)
+	if testEngine != nil {
+		testEngine.SetLocation(postgres.LocationOrUTC)
+	}
 	return &AutomationRuleHandler{
 		BaseHandler: base,
 		repo:        repo,
@@ -213,7 +217,7 @@ func (h *AutomationRuleHandler) Test(c *gin.Context) {
 	}
 
 	if req.ActionTemplate != "" {
-		rendered, renderErr := h.testEngine.RenderTemplate(req.ActionTemplate, req.Payload)
+		rendered, renderErr := h.testEngine.RenderTemplate(c.Request.Context(), req.ActionTemplate, req.Payload)
 		if renderErr != nil {
 			resp.RenderError = renderErr.Error()
 		} else {

@@ -5,7 +5,6 @@ import (
 	"context"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
-	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
 // TaxSystem represents supported tax regimes.
@@ -38,9 +37,7 @@ type Organization struct {
 	Email   *string `db:"email" json:"email,omitempty" meta:"label:Email,group:Контакты"`
 	Website *string `db:"website" json:"website,omitempty" meta:"label:Вебсайт,group:Контакты"`
 
-	// ── Currency ────────────────────────────────────────────────────────
-	BaseCurrencyID id.ID `db:"base_currency_id" json:"baseCurrencyId,omitempty" meta:"label:Валюта учёта,ref:currency"`
-	IsDefault      bool  `db:"is_default" json:"isDefault" meta:"label:Основная"`
+	IsDefault bool `db:"is_default" json:"isDefault" meta:"label:Основная"`
 
 	// ── Responsible persons ─────────────────────────────────────────────
 	Director   *string `db:"director" json:"director,omitempty" meta:"label:Руководитель,group:Ответственные"`
@@ -54,10 +51,9 @@ type Organization struct {
 }
 
 // NewOrganization creates a new Organization with required fields.
-func NewOrganization(code, name string, baseCurrencyID id.ID) *Organization {
+func NewOrganization(code, name string) *Organization {
 	return &Organization{
 		Catalog:         entity.NewCatalog(code, name),
-		BaseCurrencyID:  baseCurrencyID,
 		TaxSystem:       TaxSystemOSNO,
 		FiscalYearStart: "01-01",
 	}

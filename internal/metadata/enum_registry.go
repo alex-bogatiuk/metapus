@@ -45,6 +45,34 @@ func lookupEnum(t reflect.Type) (EnumDef, bool) {
 	return def, exists
 }
 
+// EnumValuesOf are the registered values of the enumeration type t, nil when
+// t is no enumeration.
+func EnumValuesOf(t reflect.Type) []EnumValue {
+	if t == nil {
+		return nil
+	}
+	def, _ := lookupEnum(t)
+	return def.Values
+}
+
+// EnumLabelOf is the label of value among values. A value none of them names
+// is returned as it is.
+func EnumLabelOf(values []EnumValue, value any) any {
+	if len(values) == 0 {
+		return value
+	}
+	text := reflect.ValueOf(value)
+	if text.Kind() != reflect.String {
+		return value
+	}
+	for _, v := range values {
+		if v.Value == text.String() {
+			return v.Label
+		}
+	}
+	return value
+}
+
 // EnumLabel returns the registered human-readable label of an enum value.
 // Unregistered types and unknown values report false so callers can choose
 // their own fallback instead of displaying an invented label.

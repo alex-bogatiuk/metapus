@@ -12,7 +12,9 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/registerquery"
@@ -132,7 +134,7 @@ func (s *AccumulationStore) SelectBalancesOf(ctx context.Context, schema *accumu
 	for i, f := range schema.PhysicalDimensions() {
 		values := make([]string, len(combinations))
 		for j, c := range expanded {
-			values[j] = fmt.Sprint(c[i])
+			values[j] = keyText(c[i])
 		}
 		arrays[i] = fmt.Sprintf("$%d::text[]::%s[]", i+1, f.SQLType)
 		args[i] = values
@@ -141,6 +143,14 @@ func (s *AccumulationStore) SelectBalancesOf(ctx context.Context, schema *accumu
 		strings.Join(quoted(schema.FieldColumns()), ", "), quote(schema.BalancesTable()),
 		strings.Join(arrays, ", "), strings.Join(dimensions, ", "), strings.Join(dimensions, ", "))
 	return postgres.ReadModel(ctx, postgres.MustGetTxManager(ctx).GetQuerier(ctx), schema.BalancesTable(), dst, sql, args...)
+}
+
+// keyText is a dimension's stored value as PostgreSQL reads it from text.
+func keyText(value any) string {
+	if day, ok := value.(time.Time); ok {
+		return day.Format(time.DateOnly)
+	}
+	return fmt.Sprint(value)
 }
 
 // LockCombinations takes a transaction-scoped advisory lock on each key, in
@@ -217,6 +227,11 @@ func quoted(columns []string) []string {
 	return result
 }
 
+// Location is the tenant's time zone.
+func (*AccumulationStore) Location(ctx context.Context) (*time.Location, error) {
+	return postgres.TenantLocation(ctx)
+}
+
 var _ accumulation.Store = (*AccumulationStore)(nil)
 
 // LockTypedRefs validates and locks planned polymorphic targets in global
@@ -239,7 +254,8 @@ func dimensionFilter(filter accumulation.Filter) squirrel.Sqlizer {
 	return conditions
 }
 
-// registerCondition keeps each type paired with its ID, including in lists.
+// registerCondition keeps each type paired with its ID, including in lists,
+// and looks for an empty value as the column stores it.
 func registerCondition(column string, value any) squirrel.Sqlizer {
 	pair := func(ref entity.TypedRef) squirrel.Eq {
 		return squirrel.Eq{quote(column + "_type"): ref.Type, quote(column + "_id"): ref.ID}
@@ -253,6 +269,14 @@ func registerCondition(column string, value any) squirrel.Sqlizer {
 			pairs = append(pairs, pair(ref))
 		}
 		return pairs
+	case types.Date:
+		return squirrel.Eq{quote(column): registers.StoredDate(v)}
+	case []types.Date:
+		days := make([]time.Time, len(v))
+		for i, day := range v {
+			days[i] = registers.StoredDate(day)
+		}
+		return squirrel.Eq{quote(column): days}
 	default:
 		return squirrel.Eq{quote(column): value}
 	}

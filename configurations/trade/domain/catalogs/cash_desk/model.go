@@ -11,7 +11,7 @@ import (
 )
 
 var Definition = entity.Definition{
-	Key: "cash_desk", Name: "CashDesk", Route: "cash-desks", Table: "cat_cash_desks",
+	Key: "cash_desk", Name: payments.CashDesk, Route: "cash-desks", Table: "cat_cash_desks",
 	Kind: entity.CatalogKind, Owner: "organization", Code: entity.CodeRule{Prefix: "К"},
 	RLSDimensions: map[string]string{"organization": "owner_id"},
 }

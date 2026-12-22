@@ -45,8 +45,8 @@ func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
 	if meta.Balances {
 		def.Fields = append(def.Fields, metadata.FieldDef{Name: "recordType", DBColumn: "record_type", Label: "Вид движения", Type: metadata.TypeEnum, EnumValues: RecordTypeValues()})
 	}
-	for _, f := range s.Dimensions {
-		field := metadata.RegisterField{Column: f.Column, Label: f.Label, Ref: f.Ref, Currency: f.Currency}
+	for i, f := range slices.Concat(s.Dimensions, s.Attributes) {
+		field := metadata.RegisterField{Column: f.Column, Label: f.Label, Ref: f.Ref, Optional: f.Optional}
 		fd := metadata.FieldDef{Option: f.Option, Name: f.JSON, DBColumn: f.Column, Label: f.Label}
 		switch f.Type {
 		case accumulation.FieldRef:
@@ -56,11 +56,21 @@ func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
 			field.Type = metadata.RegisterTypedRef
 			field.RefTypes = slices.Clone(f.AllowedRefTypes)
 			fd.Type, fd.AllowedRefTypes = metadata.TypeTypedRef, slices.Clone(f.AllowedRefTypes)
+		case accumulation.FieldDate:
+			field.Type = metadata.RegisterDate
+			fd.Type = metadata.TypeDate
 		default:
 			field.Type = metadata.RegisterText
 			fd.Type = metadata.TypeString
+			if fd.EnumValues = f.EnumValues(); len(fd.EnumValues) > 0 {
+				fd.Type = metadata.TypeEnum
+			}
 		}
-		meta.Dimensions = append(meta.Dimensions, field)
+		if i < len(s.Dimensions) {
+			meta.Dimensions = append(meta.Dimensions, field)
+		} else {
+			meta.Attributes = append(meta.Attributes, field)
+		}
 		def.Fields = append(def.Fields, fd)
 	}
 	for _, f := range s.Resources {

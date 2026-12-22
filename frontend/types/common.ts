@@ -119,7 +119,7 @@ export type BlockReason = "liveReference" | "notSelected" | "chain" | "cycle"
 
 /** One object (or, for system tables, a group of rows) referencing a marked object. */
 export type IncomingReference = Wire.DomainIncomingReference & {
-  sourceEntityType: "catalog" | "document" | "register" | "system"
+  sourceEntityType: "catalog" | "document" | "register" | "settings" | "system"
   sourceStatus?: DeletionStatus
 }
 
@@ -178,7 +178,7 @@ export type DocumentMovement = Omit<Wire.EntityDocumentMovement, "columns" | "da
   data: Record<string, string | number | boolean | null | MovementRefValue>
 }
 
-export type MovementColumnDef = Wire.EntityMovementColumnDef & { type: "ref" | "typed_ref" | "amount" | "quantity" | "text" }
+export type MovementColumnDef = Wire.EntityMovementColumnDef & { type: "ref" | "typed_ref" | "amount" | "quantity" | "text" | "date" }
 
 export interface MovementRefValue {
   refId?: string

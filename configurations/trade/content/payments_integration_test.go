@@ -24,7 +24,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/cash_funds"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/funds"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
@@ -110,12 +110,12 @@ func (m *moneyFixture) postMoney(t *testing.T, kind, op string, amount int) stri
 
 func (m *moneyFixture) funds(t *testing.T, bank bool, account, org, currency id.ID, want int) {
 	t.Helper()
-	table, col := "reg_cash_funds_balances", "cash_desk_id"
+	place := payments.CashDesk
 	if bank {
-		table, col = "reg_bank_funds_balances", "bank_account_id"
+		place = payments.BankAccount
 	}
 	var got int
-	require.NoError(t, m.db.Pool.QueryRow(m.ctx, "SELECT COALESCE(sum(amount),0) FROM "+table+" WHERE "+col+"=$1 AND organization_id=$2 AND currency_id=$3", account, org, currency).Scan(&got))
+	require.NoError(t, m.db.Pool.QueryRow(m.ctx, "SELECT COALESCE(sum(amount),0) FROM reg_funds_balances WHERE account_type=$1 AND account_id=$2 AND organization_id=$3 AND currency_id=$4", place, account, org, currency).Scan(&got))
 	require.Equal(t, want, got)
 }
 
@@ -125,6 +125,7 @@ func TestCustomerPaymentReducesTheDebt(t *testing.T) {
 	p := m.addCounterparty(t, "P")
 	contract := m.addContract(t, p, "sale", nil)
 	org := m.addOrganization(t, "B")
+	m.stockUp(t, org)
 	usd := m.addCurrency(t)
 	tests := []struct {
 		name          string
@@ -229,7 +230,7 @@ func TestPaymentsFollowRepostAndUnpost(t *testing.T) {
 func (m *moneyFixture) snapshot(t *testing.T) string {
 	t.Helper()
 	tables := []string{"doc_cash_receipts", "doc_cash_payments", "doc_bank_receipts", "doc_bank_payments"}
-	for _, reg := range []string{"cash_funds", "bank_funds", "customer_settlements", "supplier_settlements"} {
+	for _, reg := range []string{"funds", "customer_settlements", "supplier_settlements"} {
 		tables = append(tables, "reg_"+reg+"_movements", "reg_"+reg+"_balances")
 	}
 	queries := make([]string, 0, len(tables))
@@ -323,7 +324,7 @@ func TestMoneyCannotGoNegative(t *testing.T) {
 	future["date"] = "2026-11-26T10:00:00Z"
 	m.save(t, "cash-receipt", future, true)
 	m.postMoney(t, "cash-payment", "other", 250)
-	rows, err := cash_funds.Register.BalancesAt(m.ctx, time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC), nil)
+	rows, err := funds.Register.BalancesAt(m.ctx, time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC), nil)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.EqualValues(t, -250, rows[0].Amount)
@@ -737,7 +738,7 @@ func TestPaymentMovementsFollowFieldPolicy(t *testing.T) {
 	for _, tt := range []struct {
 		kind, op, field string
 		account         id.ID
-	}{{"cash-receipt", "customer_payment", "cash_desk_id", m.cash}, {"bank-payment", "supplier_payment", "bank_account_id", m.bank}} {
+	}{{"cash-receipt", "customer_payment", "account", m.cash}, {"bank-payment", "supplier_payment", "account", m.bank}} {
 		path := m.postMoney(t, tt.kind, tt.op, 100) + "/movements"
 		for _, hidden := range []string{"amount", "counterparty_id", "description"} {
 			ctx := withSecurityProfile(m.user(), nil, map[string]*security.FieldPolicy{strings.ReplaceAll(tt.kind, "-", "_") + ":read": {AllowedFields: []string{"*", "-" + hidden}}})
@@ -773,16 +774,16 @@ func TestMoneyAccountsDeletionPlan(t *testing.T) {
 	meta := v1.BuildReadRegistry(m.reg)
 	ctx := readaccess.WithService(m.ctx, postgres.NewAuthorizedReadService(meta, nil))
 	repo := postgres.NewMarkedObjectsRepo(meta, postgres.NewEventLogRepo())
-	for _, state := range []string{"unused", "draft", "posted", "unposted", "balance_only"} {
+	for _, state := range []string{"unused", "draft", "posted", "unposted", "left"} {
 		t.Run(state, func(t *testing.T) {
 			key := m.account(t, false, m.organization, m.currency)
 			if state != "unused" {
 				b := m.body("cash-receipt", "other", 100)
 				b["cashDeskId"] = key
 				path := m.save(t, "cash-receipt", b, state != "draft")
-				if state == "unposted" || state == "balance_only" {
+				if state == "unposted" || state == "left" {
 					m.call(t, "POST", path+"/unpost", nil, 200)
-					if state == "balance_only" {
+					if state == "left" {
 						b["version"] = m.call(t, "GET", path, nil, 200)["version"]
 						b["cashDeskId"] = m.cash
 						m.call(t, "PUT", path, b, 200)
@@ -790,12 +791,14 @@ func TestMoneyAccountsDeletionPlan(t *testing.T) {
 						require.NoError(t, m.db.Pool.QueryRow(ctx, `SELECT
 							(SELECT count(*) FROM doc_cash_receipts WHERE cash_desk_id=$1) +
 							(SELECT count(*) FROM doc_cash_payments WHERE cash_desk_id=$1) +
-							(SELECT count(*) FROM reg_cash_funds_movements WHERE cash_desk_id=$1)`, key).Scan(&refs))
+							(SELECT count(*) FROM reg_funds_movements WHERE account_id=$1)`, key).Scan(&refs))
 						require.Zero(t, refs)
 					}
-					var amount int
-					require.NoError(t, m.db.Pool.QueryRow(ctx, "SELECT amount FROM reg_cash_funds_balances WHERE cash_desk_id=$1", key).Scan(&amount))
-					require.Zero(t, amount)
+					// A place without money has no balance row: it does not
+					// keep the account from being deleted.
+					var balances int
+					require.NoError(t, m.db.Pool.QueryRow(ctx, "SELECT count(*) FROM reg_funds_balances WHERE account_id=$1", key).Scan(&balances))
+					require.Zero(t, balances)
 				}
 			}
 			m.call(t, "POST", "/catalog/cash-desks/"+key.String()+"/deletion-mark", map[string]any{"marked": true}, 200)
@@ -810,23 +813,20 @@ func TestMoneyAccountsDeletionPlan(t *testing.T) {
 				}
 			}
 			require.Equal(t, key, item.EntityID)
-			if state == "unused" {
+			free := state == "unused" || state == "left"
+			if free {
 				require.Equal(t, domain.DeletionReady, item.Status)
 			} else {
 				require.Equal(t, domain.DeletionBlocked, item.Status)
 				require.NotEmpty(t, item.Reason)
 				require.NotNil(t, item.BlockedBy)
-				if state == "balance_only" {
-					require.Equal(t, 1, item.RefCount)
-					require.Equal(t, "reg_cash_funds_balances.cash_desk_id", item.BlockedBy.SourceField)
-				}
 			}
 			result, err := repo.DeleteMarked(ctx, refs)
 			require.NoError(t, err)
-			require.Equal(t, state == "unused", result.Deleted == 1)
+			require.Equal(t, free, result.Deleted == 1)
 			var exists bool
 			require.NoError(t, m.db.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM cat_cash_desks WHERE id=$1)", key).Scan(&exists))
-			require.Equal(t, state != "unused", exists)
+			require.Equal(t, !free, exists)
 		})
 	}
 }

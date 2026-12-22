@@ -8,14 +8,14 @@ const admin = { ...erpUser, isAdmin: true }
 const date = "2026-09-20T12:00:00Z"
 const order: CustomerOrderResponse = {
   id: ids.adjustment, number: "ЗК-020", date, posted: true, postedVersion: 1, deletionMark: false, version: 1,
-  customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, status: "confirmed",
+  customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, status: "confirmed", vatMode: "none", totalAmount: minorUnitsSchema.parse("7975"),
   description: "Исходный заказ",
 }
 const draft: GoodsIssueResponse = {
   id: ids.token, number: "", date, posted: false, postedVersion: 0, deletionMark: false, version: 0,
-  customerId: order.customerId, warehouseId: order.warehouseId, currencyId: order.currencyId,
+  customerId: order.customerId, warehouseId: order.warehouseId, currencyId: order.currencyId, vatMode: "none", totalAmount: minorUnitsSchema.parse("7975"),
   basis: { refType: "CustomerOrder", refId: order.id }, customerOrderId: order.id,
-  goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.outflow, quantity: 7.25, reserve: 0, price: minorUnitsSchema.parse("1100"), amount: minorUnitsSchema.parse("7975") }],
+  goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.outflow, quantity: 7.25, reserve: 0, price: minorUnitsSchema.parse("1100"), amount: minorUnitsSchema.parse("7975"), vatAmount: minorUnitsSchema.parse("0"), total: minorUnitsSchema.parse("7975") }],
 }
 const saved = { ...draft, id: ids.outflow, number: "РН-020", version: 1 }
 const disabledOrders: OptionResponse = {

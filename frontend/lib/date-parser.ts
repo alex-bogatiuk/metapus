@@ -1,7 +1,7 @@
 import { format, parse, isValid } from "date-fns"
 
 /** Apply a date mask dynamically based on user format */
-export function applyDateMask(raw: string, dateFormat: string): string {
+function applyDateMask(raw: string, dateFormat: string): string {
   const digits = raw.replace(/\D/g, "").slice(0, 8)
   let result = ""
   
@@ -25,6 +25,29 @@ export function applyDateMask(raw: string, dateFormat: string): string {
     }
   }
   return result
+}
+
+/** The mask shown for a date being typed: dd.MM.yyyy reads "дд.мм.гггг". */
+export function dateMask(dateFormat: string): string {
+  return dateFormat.replace(/d/g, "д").replace(/M/g, "м").replace(/y/g, "г")
+}
+
+/**
+ * Puts what an edit left in the field back under the mask and says where the
+ * caret goes: after the same digit as before. A digit typed into a full date
+ * replaces the next one instead of being lost.
+ */
+export function editDateText(raw: string, caret: number, dateFormat: string): { text: string; caret: number } {
+  const before = raw.slice(0, caret).replace(/\D/g, "")
+  const after = raw.slice(caret).replace(/\D/g, "")
+  const excess = Math.max(0, before.length + after.length - 8)
+  const text = applyDateMask(before + after.slice(excess), dateFormat)
+
+  let position = 0
+  for (let left = Math.min(before.length, 8); left > 0; position++) {
+    if (/\d/.test(text[position])) left--
+  }
+  return { text, caret: position }
 }
 
 /** Try to parse a string into a valid Date */

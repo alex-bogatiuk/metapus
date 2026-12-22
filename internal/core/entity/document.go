@@ -73,11 +73,6 @@ func (d *Document) MarkUnposted() {
 	d.Posted = false
 }
 
-// IsBackdated checks if document date is in the past.
-func (d *Document) IsBackdated() bool {
-	return d.Date.Before(time.Now().UTC().Truncate(24 * time.Hour))
-}
-
 // --- Postable interface default implementations ---
 // These methods provide default implementations for the Postable interface.
 // Document-specific types only need to implement GetDocumentType() and GenerateMovements().

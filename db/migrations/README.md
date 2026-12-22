@@ -15,7 +15,7 @@
 | Надстройка | `db/configuration/<надстройка>/` | `goose_db_version_<надстройка>` | `00001…`, ниже `10000` |
 | Модули расширений | `db/extensions/<модуль>/` | `goose_db_version_extensions` | `10000+`, общая для всех модулей |
 
-`migration.Run` применяет миграции в порядке «платформа → база → надстройка → расширения» (`migration.WithConfiguration`, `migration.WithAddOn`). Затем он синхронизирует права и сверяет таблицы декларативных регистров с их объявлениями. Процессы получают все опции из `configuration.MigrationOptions(cfg, extensions...)`.
+`migration.Run` применяет миграции в порядке «платформа → база → надстройка → расширения» (`migration.WithConfiguration`, `migration.WithAddOn`). Затем он синхронизирует права и [роли конфигурации](../../docs/systems/auth-security.md#роли-конфигурации) и сверяет таблицы декларативных регистров с их объявлениями. Процессы получают все опции из `configuration.MigrationOptions(cfg, extensions...)`.
 
 - **Тенант принадлежит одной базовой конфигурации навсегда.** Её имя записано в метабазе (`tenants.configuration`), а в tenant-базе есть таблица её истории. Надстройку можно подключить к тенанту её базы, после чего её имя хранится в `tenants.addon`. База или надстройка без файлов миграций создаёт именную историю с версией 0. `migration.Run` отвергает tenant-базу с чужой историей.
 - **Версии схемы.** `tenants.schema_version` хранит версию платформы (`version.ExpectedSchemaVersion`). `tenants.configuration_schema_version` и `tenants.addon_schema_version` хранят версии базы и надстройки (`configuration.ExpectedSchema`).
@@ -51,7 +51,7 @@
 | `00001_core.sql` | Расширения, общие функции, outbox, idempotency, audit, sequences, event log |
 | `00002_auth.sql` | Пользователи, роли, права платформы и их seed, сессии, MFA, RLS/FLS/CEL. Права зарегистрированных сущностей создаёт `migration.SyncPermissions` после миграций |
 | `00003_catalogs.sql` | Валюты, организации, контрагенты, договоры |
-| `00004_platform.sql` | Настройки, сервисные и интеграционные аккаунты (провайдер — идентификатор каталога, список задаёт конфигурация), курсы валют (источники, соответствия, котировки, состояние загрузки), автоматизация, уведомления, варианты отчётов, list views, worker jobs |
+| `00004_platform.sql` | Настройки платформы и конфигурации, сервисные и интеграционные аккаунты (провайдер — идентификатор каталога, список задаёт конфигурация), курсы валют (источники, соответствия, котировки, состояние загрузки), автоматизация, уведомления, варианты отчётов, list views, worker jobs |
 | `00005_accumulation_registers.sql` | Общие функции триггеров декларативных регистров накопления: `sys_accumulation_balances` ведёт остатки, `sys_accumulation_movements_immutable` запрещает UPDATE движений; `sys_accumulation_monthly_dirty` отмечает месяц, с которого устарели месячные итоги |
 | `00006_period_lock.sql` | `sys_period_locks`: даты запрета изменения документов (общая и по организациям) |
 | `00007_document_status_history.sql` | `sys_document_status_history`: история статусов документов со статусной моделью |
@@ -64,8 +64,8 @@
 | `configuration/crypto/00002_crypto_outbound.sql` | Выводы, sweep, treasury, signing, approvals и signing jobs, native funding, аренда ресурсов, сверка и инциденты |
 | `configuration/crypto/00003_crypto_aml.sql` | AML |
 | `configuration/crypto/00004_crypto_custody.sql` | Custody-учёт: identity, receipts и suspense, реестр признания, сетевые комиссии, expected routing |
-| `configuration/trade/00001_trade_catalogs.sql` | «Торговля и сервис»: номенклатура, склады и состояния заказов покупателей (с шестью начальными) |
-| `configuration/trade/00002_trade_stock.sql` | «Торговля и сервис»: заказы покупателей, история их состояний, приходные накладные и декларативные регистры «Запасы на складах», «Запасы» (с резервами), «Заказы покупателей» на общих триггерах платформы |
+| `configuration/trade/00001_trade_catalogs.sql` | «Торговля и сервис»: ставки НДС (с семью начальными), номенклатура, склады и состояния заказов покупателей (с шестью начальными) |
+| `configuration/trade/00002_trade_stock.sql` | «Торговля и сервис»: заказы покупателей, история их состояний, приходные накладные и декларативные регистры «Запасы» (по организациям, с резервами), «Заказы покупателей» на общих триггерах платформы |
 | `configuration/trade/00003_trade_goods_issue.sql` | «Торговля и сервис»: расходные накладные (по заказу и без) |
 | `configuration/trade/00004_trade_prices.sql` | «Торговля и сервис»: установка цен и регистр сведений «Цены номенклатуры» |
 | `configuration/trade/00005_trade_cost.sql` | «Торговля и сервис»: регистры «Закупки», «Продажи», «Себестоимость запасов» и документ «Закрытие месяца» |

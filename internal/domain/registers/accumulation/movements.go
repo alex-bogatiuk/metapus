@@ -23,7 +23,7 @@ import (
 //
 //	func (d *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
 //		for _, line := range d.Goods {
-//			warehouse_stock.Register.Receipt(out, warehouse_stock.Movement{WarehouseID: d.WarehouseID, ItemID: line.ItemID, Quantity: line.Quantity})
+//			stock.Register.Receipt(out, stock.Movement{WarehouseID: d.WarehouseID, ItemID: line.ItemID, Quantity: line.Quantity})
 //		}
 //		return nil
 //	}

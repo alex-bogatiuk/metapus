@@ -139,6 +139,9 @@ func FormatCell(row map[string]any, col reportcontract.ReportColumn) (string, er
 		}
 		return "Нет", nil
 	}
+	if label := presentationLabel(row, col.Key); label != "" && col.Type == "string" {
+		return label, nil
+	}
 	return fmt.Sprint(value), nil
 }
 
@@ -162,10 +165,14 @@ func ExcelDecimal(text string) (any, error) {
 	return number, nil
 }
 
-// presentationLabel is the presentation selected next to the reference
-// key: a catalog's name, a document's number.
+// LabelSuffix names the label of an enumeration value next to the value, as
+// a catalog's name is next to its reference.
+const LabelSuffix = "__name"
+
+// presentationLabel is the presentation selected next to the key: a
+// catalog's name, a document's number, an enumeration value's label.
 func presentationLabel(row map[string]any, key string) string {
-	for _, suffix := range []string{"__name", "__number"} {
+	for _, suffix := range []string{LabelSuffix, "__number"} {
 		if value, ok := row[key+suffix].(string); ok && value != "" {
 			return value
 		}

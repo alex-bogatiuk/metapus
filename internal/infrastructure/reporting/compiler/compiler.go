@@ -37,6 +37,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
+	"github.com/alex-bogatiuk/metapus/internal/domain/reports/tabular"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	pgfilter "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/filter"
@@ -502,7 +503,12 @@ func (c *Compiler) run(ctx context.Context, ds *schema.Dataset, req QueryRequest
 				}
 				row[key] = amount
 			} else {
-				row[key] = normalizeValue(val)
+				row[key] = normalizeValue(val, fd.DataTypeOID)
+			}
+			if values := outputs.enumOutputs[key]; len(values) > 0 && row[key] != nil {
+				// The value filters and groups; its label is shown, as the
+				// presentation of a reference is.
+				row[key+tabular.LabelSuffix] = metadata.EnumLabelOf(values, row[key])
 			}
 		}
 		items = append(items, row)
@@ -603,9 +609,9 @@ func (c *Compiler) applySimpleFilters(builder pgfilter.Builder, qb squirrel.Sele
 // normalizeValue converts pgx-specific Go types to JSON-friendly representations.
 // Specifically handles:
 //   - [16]byte (UUID) → "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" string
-//   - time.Time → ISO 8601 string
+//   - time.Time → ISO 8601 string, a DATE column (oid) → "YYYY-MM-DD"
 //   - []byte → hex string
-func normalizeValue(v any) any {
+func normalizeValue(v any, oid uint32) any {
 	if v == nil {
 		return nil
 	}
@@ -614,6 +620,9 @@ func normalizeValue(v any) any {
 		// UUID: format as standard UUID string
 		return formatUUID(val)
 	case time.Time:
+		if oid == pgtype.DateOID {
+			return val.Format(time.DateOnly)
+		}
 		return val.Format(time.RFC3339)
 	case []byte:
 		// Could be a UUID or raw bytes — try UUID first

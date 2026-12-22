@@ -142,13 +142,6 @@ export default function NotificationsPage() {
     const listRequests = useLatestRequest()
     const loadMoreBusy = useRef(false)
 
-    const updateTabTitle = useTabsStore((s) => s.updateTabTitle)
-
-    // P6: Set proper tab title on mount
-    useEffect(() => {
-        updateTabTitle("/notifications", "Уведомления")
-    }, [updateTabTitle])
-
     // ── Fetch ───────────────────────────────────────────────────────────
 
     const fetchData = useCallback(
@@ -388,7 +381,7 @@ export default function NotificationsPage() {
             </Tabs>
 
             {/* Content */}
-            <ScrollArea className="flex-1 min-h-0" viewportRef={scrollRef}>
+            <ScrollArea fitWidth className="flex-1 min-h-0" viewportRef={scrollRef}>
                 {loading && items.length === 0 ? (
                     <NotificationListSkeleton />
                 ) : items.length === 0 ? (

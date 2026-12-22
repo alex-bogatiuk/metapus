@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { jsonObjectSchema, jsonValueSchema } from "@/lib/json-value"
 import { comparisonOperatorSchema, filterValuesSchema } from "@/lib/schemas/filters"
+import { onCurrentMonth } from "@/lib/report-period"
 import type { VariantResponse } from "@/types/generated/http-contracts"
 
 const variantFiltersSchema = jsonObjectSchema.superRefine((value, context) => {
@@ -19,6 +20,7 @@ export const variantConfigSchema = z.object({
     sortColumn: z.string().nullable(), sortDirection: z.enum(["asc", "desc"]),
     filters: variantFiltersSchema, advancedFilters: z.array(advancedFilterItemSchema),
     view: z.enum(["table", "pivot", "chart"]).optional(),
+    period: z.enum(["current_month"]).optional(),
     pivot: z.object({ rows: z.string().min(1), columns: z.string().min(1).optional(), measure: z.string().min(1) }).optional(),
 })
 export const reportVariantSchema = z.object({
@@ -31,7 +33,8 @@ export const reportVariantSchema = z.object({
 /** Validate the whole saved variant before applying any part to the current tab. */
 export function restoreVariantState<T>(value: T) {
     const variant = reportVariantSchema.parse(value)
-    const { __advancedState, ...filters } = variant.config.filters
+    const { __advancedState, ...saved } = variant.config.filters
+    const filters = variant.config.period === "current_month" ? onCurrentMonth(saved) : saved
     const advancedState = __advancedState === undefined ? {} : filterValuesSchema.parse(__advancedState)
     return { config: variant.config, filters, advancedState }
 }

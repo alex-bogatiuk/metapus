@@ -226,7 +226,7 @@ test("the loading screen is closed without an import right", async ({ page }) =>
 test("find references summarizes information register records", async ({ page }) => {
     await setup(page, { permissions: ["system:admin"] })
     await page.goto(`/admin/find-references?entityName=Supplier&entityId=${jobID}`)
-    const table = page.getByRole("table", { name: "Записи регистров сведений" })
+    const table = page.getByRole("table", { name: "Записи регистров сведений и настройки" })
     await expect(table.getByRole("row", { name: `${offers.label} Поставщик 1250` })).toBeVisible()
     await expect(page.getByText("Ссылки на данный объект не найдены.")).toHaveCount(0)
 })

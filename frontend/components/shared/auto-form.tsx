@@ -51,8 +51,11 @@ import { CompoundReferenceField } from "@/components/shared/compound-reference-f
 import { typedRefValue } from "@/lib/schemas/entity-values"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { UserPicker } from "@/components/shared/user-picker"
+import { DatePicker } from "@/components/ui/date-picker"
 import { DateTimePicker } from "@/components/ui/date-time-picker"
 import { usePermissions } from "@/hooks/use-permissions"
+import { calendarDay, parseWireDate } from "@/lib/calendar-date"
+import { entityPostPermission } from "@/lib/navigation-access"
 import { availableBasisTargets } from "@/lib/option-access"
 import { useFieldMetadataRevision, useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
@@ -61,6 +64,7 @@ import { Save, ArrowLeft, ArrowRightLeft, ChevronRight, History, Network } from 
 import { FormSkeleton } from "@/components/shared/form-skeleton"
 import { toast } from "sonner"
 import { useTabTitle } from "@/hooks/useTabTitle"
+import { newRecordMark } from "@/lib/tab-utils"
 import { useFormValidation, type FieldRule } from "@/hooks/useFormValidation"
 import { FieldError } from "@/components/ui/field"
 import { useAutoFormDraft, AUTO_FORM_STATE_KEY } from "@/hooks/useAutoFormDraft"
@@ -83,7 +87,7 @@ import type { EntityMetadata, MetadataField } from "@/lib/schemas/metadata"
 import type { AdvancedFilterItem } from "@/types/common"
 import { withReachableStatuses } from "@/lib/document-status"
 import { formRequestErrorMessage } from "@/lib/form-request-error"
-import { withFieldDefaults } from "@/lib/field-defaults"
+import { withDocumentDate, withFieldDefaults } from "@/lib/field-defaults"
 import { DocumentStatusHistoryDialog } from "@/components/shared/document-status-history-dialog"
 import { SequenceStateAlert } from "@/components/shared/sequence-state-alert"
 import { parseEntityValues } from "@/lib/schemas/entity-values"
@@ -296,11 +300,24 @@ export function fieldToInput(
                 />
             )
         case "date":
+            // A calendar day: no time, and the same day in every time zone.
+            return (
+                <DatePicker
+                    id={field.name}
+                    value={typeof v === "string" ? parseWireDate(v) : undefined}
+                    onChange={(date) => {
+                        // The picker also reports a day left as it was on blur; that is no edit.
+                        const day = date ? calendarDay(date) : null
+                        if (day !== (v || null)) handleChange(day)
+                    }}
+                    disabled={disabled || effectiveReadOnly}
+                />
+            )
         case "datetime":
             return (
                 <DateTimePicker
                     id={field.name}
-                    value={typeof v === "string" && v ? new Date(v) : undefined}
+                    value={typeof v === "string" ? parseWireDate(v) : undefined}
                     onChange={(date) => handleChange(date ? date.toISOString() : null)}
                     disabled={disabled || effectiveReadOnly}
                 />
@@ -557,8 +574,11 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     const base = await loadBaseCurrency()
                     return base ? { ...data, [pricedIn.name]: base } : data
                 }
-                const fillDefaults = (data: JsonObject) => copyFromId ? data
-                    : withFieldDefaults(data, metaData.fields.filter((field) => field.calc || isWritableField(field, accepted)))
+                const fillDefaults = (data: JsonObject) => {
+                    const fields = metaData.fields.filter((field) => field.calc || isWritableField(field, accepted))
+                    const dated = isDocument ? withDocumentDate(data, fields) : data
+                    return copyFromId ? dated : withFieldDefaults(dated, fields)
+                }
 
                 if (existingRead && id) {
                     const entity = await apiFetch<JsonObject>(`${basePath}/${id}`)
@@ -590,6 +610,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     if ("posted" in copiedData) {
                         copiedData.posted = false
                     }
+                    // A copy is a new document of today, not one more of its
+                    // source's date, which may be in a month already closed.
+                    // Set here, as the form may not show the date at all.
+                    if (isDocument && copyFromId && copiedData.date) copiedData.date = new Date().toISOString()
                     // A draft leaves the references it does not fill as the
                     // nil ID: they are empty, not a missing element.
                     for (const field of metaData.fields) {
@@ -628,7 +652,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         ?? meta?.presentation?.singular
         ?? getLabel(entityName, "singular")
     const displayNumber = (typeof formData.number === "string" && formData.number) || (typeof formData.name === "string" ? formData.name : undefined)
-    const tabTitle = useTabTitle(displayNumber, entityLabel, !isNew ? "edit" : copyFromId ? "copy" : "create", tabId)
+    const tabTitle = useTabTitle(displayNumber, entityLabel, isNew ? newRecordMark(entityMeta?.presentation?.new ?? meta?.presentation?.new, !!copyFromId) : undefined, tabId)
 
     const documentCapabilities = isDocument ? meta?.capabilities : undefined
     const hasDocCapability = useCallback(
@@ -639,6 +663,12 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const supportsUnpost = isDocument && !isNew && hasDocCapability("unpost")
     const supportsSetDeletionMark = isDocument && !isNew && hasDocCapability("setDeletionMark")
     const canPost = supportsPost
+    // A new document is posted by the request that creates it. Without the
+    // right to post the form only saves it.
+    const postPermission = entityPostPermission(entityMeta)
+    const canPostNew = isDocument && isNew && supportsCreate && hasDocCapability("post")
+        && !!postPermission && permissions.has(postPermission)
+        && !!formRequestFieldNames("POST", basePath)?.has("postImmediately")
     const canUnpost = supportsUnpost
     const canRepost = isDocument && !isNew && hasDocCapability("repost")
     const canSetDeletionMark = supportsSetDeletionMark
@@ -683,6 +713,24 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const hasAmounts = !!needsScale && (hasMoney(formData, headerMoney)
         || lineMoney.some(({ rows, columns }) => columns.length > 0 && rows.some(row => hasMoney(row, columns))))
     const currencyLocked = saving || (awaitingScale && hasAmounts && previousScale === null)
+    // A payment is in the currency of its cash desk or bank account, and the
+    // server accepts no other: choosing the account chooses the currency.
+    const [accountCurrency, setAccountCurrency] = useState<string | null>(null)
+    const followAccountCurrency = useCallback(async (name: string, value: JsonValue) => {
+        if (!isDocument || !currencyField?.required || typeof value !== "string" || !value) return
+        if (meta?.tableParts?.some((part) => part.columns.some(editableMoney))) return
+        const field = meta?.fields.find((item) => item.name === name)
+        if (field?.type !== "reference" || !field.required || !field.referenceType || field.name === currencyField.name) return
+        const endpoint = resolveRefEndpoint(field.referenceType)
+        if (!endpoint) return
+        try {
+            const account = await apiFetch<JsonObject>(`${endpoint}/${value}`)
+            if (!isCurrentSession(generation) || currentDraft().draft[name] !== value) return
+            if (typeof account.currencyId === "string" && account.currencyId) setAccountCurrency(account.currencyId)
+        } catch {
+            // The currency stays for the user to choose.
+        }
+    }, [isDocument, currencyField, meta, generation, currentDraft])
     const handleFieldChange = useCallback((name: string, value: JsonValue) => {
         if (isDocument && name === currencyField?.name && formData[name] !== value) {
             if (currencyLocked) return
@@ -690,6 +738,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             setPreviousScale(hasAmounts ? previousScale ?? scale ?? null : null)
         }
         const next = editDraft(name, value)
+        void followAccountCurrency(name, value)
         // Calculated header fields follow their inputs as the user types; the
         // server computes the stored value on save.
         const fields = meta?.fields ?? []
@@ -698,7 +747,13 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         for (const field of fields) {
             if (field.calc && computed[field.name] !== next.draft[field.name]) editDraft(field.name, computed[field.name])
         }
-    }, [editDraft, meta, isDocument, currencyField, formData, currencyLocked, hasAmounts, previousScale, scale, setPreviousScale])
+    }, [editDraft, meta, isDocument, currencyField, formData, currencyLocked, hasAmounts, previousScale, scale, setPreviousScale, followAccountCurrency])
+
+    useEffect(() => {
+        if (accountCurrency === null || currencyLocked || !currencyField) return
+        setAccountCurrency(null)
+        if (formData[currencyField.name] !== accountCurrency) handleFieldChange(currencyField.name, accountCurrency)
+    }, [accountCurrency, currencyLocked, currencyField, formData, handleFieldChange])
 
     useLayoutEffect(() => {
         if (previousScale === null) return
@@ -778,7 +833,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     })).safeParse(formData.actionAvailability)
     const actionAvailability = actionAvailabilityResult.success ? actionAvailabilityResult.data : undefined
 
-    const handleSave = async (andClose: boolean = false) => {
+    const handleSave = async (andClose: boolean = false, andPost: boolean = false) => {
         if (formReadOnly || !meta || saving) return
         if (!validateAll(currentDraft().draft)) return
         if (moneyBlocked) {
@@ -797,7 +852,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             }
             checkRequiredCells(meta.tableParts ?? [], data, tablePartFields)
             setPartError(null)
-            const requisites = entityType === "catalog" ? buildCatalogFormPayload(meta.fields, data, isNew, hiddenFields) : data
+            const requisites = entityType === "catalog" ? buildCatalogFormPayload(meta.fields, data, isNew, hiddenFields)
+                : andPost ? { ...data, postImmediately: true } : data
             const repost = !isNew && isDocument && ticket.draft.posted
             const target = isNew ? basePath : `${basePath}/${id}${repost ? "/repost" : ""}`
             const payload = projectFormRequest(isNew ? "POST" : "PUT", target, requisites, meta.disabledFields)
@@ -805,7 +861,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             const response = await apiFetch<Record<string, JsonValue>>(target, { method: isNew ? "POST" : "PUT", body: JSON.stringify(payload) })
             const next = finishSave(parseEntityValues(meta, response), ticket)
             invalidateListPage(listPath)
-            toast.success(repost ? "Записано и перепроведено" : "Записано")
+            toast.success(repost ? "Записано и перепроведено" : andPost ? "Проведено" : "Записано")
             const savedId = typeof response.id === "string" ? response.id : id
             if (andClose && !next.dirty && savedId) {
                 closeCurrentTabOrGoToList(savedId)
@@ -823,7 +879,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         } catch (err) {
             if (!isCurrentSession(generation)) return
             if (err instanceof ApiError) {
-                toast.error(err.parsedBody?.message ?? `Не удалось сохранить данные (код ${err.status})`)
+                toast.error(err.parsedBody?.message ?? `${andPost ? "Не удалось провести документ" : "Не удалось сохранить данные"} (код ${err.status})`)
             } else if (err instanceof LineInputError) {
                 setPartError(err.part)
                 setActivePart(err.part)
@@ -1111,7 +1167,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                         field.name === firstEditable,
                         writeOnlyConfigured,
                         currency,
-                        field.name === "code" ? codePlaceholder(meta?.code) : undefined,
+                        field.name === "code" ? codePlaceholder(meta?.code)
+                            : isDocument && field.name === "number" ? codePlaceholder({ source: "series" }) : undefined,
                         parentPicker,
                         errorId,
                     )}
@@ -1180,7 +1237,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         </React.Fragment>
     )
     const title = isNew
-        ? (tabTitle ?? meta.presentation?.new ?? `Новый: ${meta.presentation?.singular ?? entityName}`)
+        ? (tabTitle ?? entityLabel)
         : (meta.presentation?.singular ?? entityName)
 
     // ── Build document status badge ──────────────────────────────────────
@@ -1215,12 +1272,15 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const supportsPostCurrent = supportsPost && !formData.posted
     const supportsUnpostCurrent = supportsUnpost && !!formData.posted
 
-    const toolbarPrimaryAction = supportsPostCurrent
+    const showsPost = canPostNew || supportsPostCurrent
+    const postDisabled = saving || !(canPostNew || canPostCurrent)
+    const postDocument = (closeAfter: boolean) => canPostNew ? handleSave(closeAfter, true) : postCurrentDocument(closeAfter)
+    const toolbarPrimaryAction = showsPost
         ? {
             label: saving ? "Сохранение…" : "Провести и закрыть",
             variant: "default" as const,
-            onClick: () => postCurrentDocument(true),
-            disabled: saving || !canPostCurrent,
+            onClick: () => postDocument(true),
+            disabled: postDisabled,
         }
         : supportsSaveCurrent
             ? {
@@ -1233,7 +1293,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const toolbarSecondaryActions = [
         ...(!isNew ? [{ label: "Перезагрузить", onClick: requestReload, disabled: saving || refreshing }] : []),
         ...(supportsSaveCurrent ? [{ label: "Записать", onClick: () => handleSave(false), disabled: saving || !canSaveCurrent }] : []),
-        ...(supportsPostCurrent ? [{ label: "Провести", onClick: () => postCurrentDocument(false), disabled: saving || !canPostCurrent }] : []),
+        ...(showsPost ? [{ label: "Провести", onClick: () => postDocument(false), disabled: postDisabled }] : []),
         ...(supportsUnpostCurrent ? [{ label: "Отменить проведение", onClick: handleUnpost, disabled: saving || !canUnpostCurrent }] : []),
         ...customFormActions.map((action) => ({
             label: action.label,

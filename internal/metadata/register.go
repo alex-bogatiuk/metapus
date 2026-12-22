@@ -16,6 +16,8 @@ type RegisterMeta struct {
 	MonthlyDirtyTable      string
 	Dimensions             []RegisterField
 	Resources              []RegisterField
+	// Attributes are columns of the movements table alone.
+	Attributes []RegisterField
 }
 
 // RegisterFieldType is how a register field is stored.
@@ -25,18 +27,22 @@ const (
 	RegisterRef      RegisterFieldType = "ref"
 	RegisterTypedRef RegisterFieldType = "typed_ref"
 	RegisterText     RegisterFieldType = "text"
+	RegisterDate     RegisterFieldType = "date"
 	RegisterQuantity RegisterFieldType = "quantity"
 	RegisterAmount   RegisterFieldType = "amount"
 )
 
-// RegisterField is a dimension or resource of a register.
+// RegisterField is a dimension, resource or attribute of a register.
 type RegisterField struct {
 	Column string
 	Label  string
 	Type   RegisterFieldType
-	// Ref is the entity key of a reference dimension.
+	// Optional marks a dimension or attribute that may be empty: the report
+	// views read its stored empty value as NULL.
+	Optional bool
+	// Ref is the entity key of a reference field.
 	Ref string
-	// RefTypes are the entity names a composite dimension may hold.
+	// RefTypes are the entity names a composite reference may hold.
 	RefTypes []string
 	// Currency is the column of the dimension that holds an amount's currency.
 	Currency string

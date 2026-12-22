@@ -12,9 +12,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_payment"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bank_funds"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/cash_funds"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/funds"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -126,6 +125,12 @@ func TestCheckValidatesBeforeReading(t *testing.T) {
 }
 
 func TestPaymentMovements(t *testing.T) {
+	// The server binds the declared keys to entity names when it installs the
+	// register.
+	funds.Register.Schema().BindTypedRefs(func(_ string, keys []string) []string {
+		require.Equal(t, []string{"cash_desk", "bank_account"}, keys)
+		return []string{payments.CashDesk, payments.BankAccount}
+	}, nil)
 	tests := []struct {
 		op         string
 		receipt    bool
@@ -162,11 +167,11 @@ func TestPaymentMovements(t *testing.T) {
 				if tt.receipt {
 					b.RecordType = entity.RecordTypeReceipt
 				}
+				account := entity.NewTypedRef(payments.CashDesk, h.AccountID)
 				if bank {
-					assertRows("bank_funds", []bank_funds.Movement{{MovementBase: b, OrganizationID: *h.OrganizationID, BankAccountID: h.AccountID, CurrencyID: h.CurrencyID, Amount: h.Amount}})
-				} else {
-					assertRows("cash_funds", []cash_funds.Movement{{MovementBase: b, OrganizationID: *h.OrganizationID, CashDeskID: h.AccountID, CurrencyID: h.CurrencyID, Amount: h.Amount}})
+					account = entity.NewTypedRef(payments.BankAccount, h.AccountID)
 				}
+				assertRows("funds", []funds.Movement{{MovementBase: b, OrganizationID: *h.OrganizationID, Account: account, CurrencyID: h.CurrencyID, Amount: h.Amount}})
 				if tt.settlement == "" {
 					require.Len(t, first.Registers(), 1)
 					return

@@ -163,8 +163,8 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
 		if meta.Balances {
 			columns = append(columns, "r.record_type")
 		}
-		for _, f := range meta.Dimensions {
-			columns = append(columns, physical("r", f)...)
+		for _, f := range slices.Concat(meta.Dimensions, meta.Attributes) {
+			columns = append(columns, selected("r", f)...)
 		}
 		for _, f := range meta.Resources {
 			for _, c := range schema.ViewResourceColumns(view, meta.Balances, f.Column) {
@@ -184,7 +184,7 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
 	for _, f := range meta.Dimensions {
 		if wanted[f.Column] {
 			groups = append(groups, physical("r", f)...)
-			columns = append(columns, physical("r", f)...)
+			columns = append(columns, selected("r", f)...)
 		}
 	}
 	inPeriod := "TRUE"
@@ -348,12 +348,39 @@ func physicalNames(f metadata.RegisterField) []string {
 	return []string{f.Column}
 }
 
+// physical are the stored columns of the dimension f, which group its rows.
 func physical(alias string, f metadata.RegisterField) []string {
-	if f.Type == metadata.RegisterTypedRef {
-		return []string{alias + "." + f.Column + "_type", alias + "." + f.Column + "_id"}
+	names := physicalNames(f)
+	for i, name := range names {
+		names[i] = alias + "." + name
 	}
-	return []string{alias + "." + f.Column}
+	return names
 }
+
+// selected are the output columns of the dimension or attribute f. A field
+// that may be empty stores an empty value, as register columns are NOT NULL;
+// a report shows and filters it as NULL.
+func selected(alias string, f metadata.RegisterField) []string {
+	columns := physical(alias, f)
+	if !f.Optional {
+		return columns
+	}
+	empty := []string{"''"}
+	switch f.Type {
+	case metadata.RegisterRef:
+		empty = []string{_emptyUUID}
+	case metadata.RegisterTypedRef:
+		empty = []string{"''", _emptyUUID}
+	case metadata.RegisterDate:
+		empty = []string{"'0001-01-01'::date"}
+	}
+	for i, name := range physicalNames(f) {
+		columns[i] = fmt.Sprintf("NULLIF(%s, %s) AS %s", columns[i], empty[i], name)
+	}
+	return columns
+}
+
+const _emptyUUID = "'00000000-0000-0000-0000-000000000000'::uuid"
 
 // authorizeRegister checks a register source: the register exists and has
 // the view. Its SQL waits for the report's columns and period.

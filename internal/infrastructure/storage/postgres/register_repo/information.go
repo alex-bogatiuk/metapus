@@ -105,7 +105,11 @@ func (s *InformationStore) SelectSliceLast(ctx context.Context, schema *informat
 	if !schema.Periodic() {
 		return s.selectInto(ctx, q.Where(resources).OrderBy(dims...), dst)
 	}
-	period := squirrel.LtOrEq{"period": schema.PeriodOf(at)}
+	last, err := schema.StoredPeriod(ctx, s, at)
+	if err != nil {
+		return err
+	}
+	period := squirrel.LtOrEq{"period": last}
 	q = q.Where(period)
 	if len(dims) == 0 {
 		q = q.OrderBy("period DESC").Limit(1)
@@ -146,7 +150,11 @@ func (s *InformationStore) SelectRecords(ctx context.Context, schema *informatio
 	q := s.builder.Select(quoted(schema.Columns())...).From(quote(schema.Table)).Where(keys).Where(resources)
 	if schema.Periodic() {
 		if !from.IsZero() {
-			q = q.Where(squirrel.GtOrEq{"period": schema.PeriodOf(from)})
+			first, err := schema.StoredPeriod(ctx, s, from)
+			if err != nil {
+				return err
+			}
+			q = q.Where(squirrel.GtOrEq{"period": first})
 		}
 		if !to.IsZero() {
 			q = q.Where(squirrel.LtOrEq{"period": to})
@@ -197,6 +205,11 @@ func (s *InformationStore) exec(ctx context.Context, q squirrel.Sqlizer) error {
 
 func (s *InformationStore) selectInto(ctx context.Context, q squirrel.SelectBuilder, dst any) error {
 	return (&AccumulationStore{builder: s.builder}).selectInto(ctx, "information", q, dst)
+}
+
+// Location is the tenant's time zone.
+func (*InformationStore) Location(ctx context.Context) (*time.Location, error) {
+	return postgres.TenantLocation(ctx)
 }
 
 var _ information.Store = (*InformationStore)(nil)

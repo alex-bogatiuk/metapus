@@ -13,6 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 )
 
 func (f Field) Columns() []string {
@@ -23,11 +24,7 @@ func (f Field) Columns() []string {
 }
 
 func (f Field) appendValues(values []any, v reflect.Value) []any {
-	value := v.FieldByIndex(f.index).Interface()
-	if ref, ok := value.(entity.TypedRef); ok {
-		return append(values, ref.Type, ref.ID)
-	}
-	return append(values, value)
+	return registers.AppendStored(values, v.FieldByIndex(f.index).Interface())
 }
 
 func (s *Schema) HasTypedRefs() bool {
@@ -73,13 +70,25 @@ func (f Field) Reference(record Record) (entity.TypedRef, string) {
 }
 
 func (f Field) validate(ref entity.TypedRef) error {
+	if ref.IsZero() && f.Optional {
+		return nil
+	}
 	if ref.IsZero() || ref.Validate() != nil || !slices.Contains(f.AllowedRefTypes, ref.Type) {
 		return apperror.NewValidation("Недопустимая ссылка").WithDetail("field", f.Column)
 	}
 	return nil
 }
 
-func (s *Schema) validateRefs(record Record, keyOnly bool) error {
+// validate refuses a record with an empty dimension that is not optional or
+// a composite reference its field does not admit; keyOnly leaves the
+// resources unchecked.
+func (s *Schema) validate(record Record, keyOnly bool) error {
+	v := reflect.ValueOf(record).Elem()
+	for _, f := range s.Dimensions {
+		if !f.Optional && registers.Empty(v.FieldByIndex(f.index).Interface()) {
+			return registers.Unfilled(s.Label, f.Label, f.Column)
+		}
+	}
 	for _, fields := range [][]Field{s.Dimensions, s.Resources} {
 		for _, f := range fields {
 			if f.Type == FieldTypedRef {
@@ -189,6 +198,9 @@ func (s *Schema) CollectTypedRefTargets(records []Record, targets map[string]map
 		}
 		for _, record := range records {
 			ref, table := f.Reference(record)
+			if ref.IsZero() && f.Optional {
+				continue
+			}
 			if table == "" || ref.Validate() != nil {
 				return apperror.NewValidation("Недопустимая ссылка").WithDetail("field", f.Column)
 			}
@@ -244,6 +256,9 @@ func (r *Register[R]) PlannedTypedRefs(set *posting.MovementSet) ([]posting.Plan
 			if err := f.validate(ref); err != nil {
 				return nil, err
 			}
+			if ref.IsZero() {
+				continue
+			}
 			if table == "" {
 				return nil, apperror.NewValidation("Недопустимая ссылка").WithDetail("field", f.Column)
 			}
@@ -284,6 +299,9 @@ func (r *Register[R]) CheckRecorder(ctx context.Context, stored posting.Postable
 		}
 		for i := range rows {
 			ref, _ := f.Reference(any(&rows[i]).(Record))
+			if ref.IsZero() && f.Optional {
+				continue
+			}
 			if !allowed[ref] || f.validate(ref) != nil {
 				return apperror.NewValidation(fmt.Sprintf("%s.%s: ссылка отсутствует в документе", r.schema.Key, f.Column))
 			}

@@ -46,6 +46,8 @@ const (
 	SourceKindCatalog  = "catalog"
 	SourceKindDocument = "document"
 	SourceKindRegister = "register"
+	// SourceKindSettings is a field of a configuration's settings.
+	SourceKindSettings = "settings"
 	// SourceKindSystem is a table outside the metadata registry that holds a
 	// foreign key to the object. Such rows can never be marked for deletion.
 	SourceKindSystem = "system"

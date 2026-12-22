@@ -208,7 +208,7 @@ export function sortItems(
 
 /**
  * A reference is grouped by its ID and labelled by its presentation: a
- * catalog's name, a document's number.
+ * catalog's name, a document's number. An enumeration value is labelled alike.
  */
 export function presentationLabel(item: JsonObject, key: string) {
     for (const suffix of ["__name", "__number"]) {

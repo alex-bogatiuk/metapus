@@ -1,7 +1,8 @@
 // Package price_type is the catalog of price types (Виды цен): retail,
 // wholesale and other price lists, each in one currency. One active price
-// type per currency is the main one that a new customer order takes. The
-// currency of a price type that prices, orders or contracts use cannot change.
+// type per currency is the main one that a new customer order takes. What a
+// price type's prices mean, their currency and whether VAT is in them, cannot
+// change once prices, orders or contracts use it.
 package price_type
 
 import (
@@ -25,6 +26,7 @@ const (
 	CodeInvalid          = "TRADE_INVALID_PRICE_TYPE"
 	CodeCurrencyMismatch = "TRADE_PRICE_TYPE_CURRENCY_MISMATCH"
 	CodeCurrencyLocked   = "TRADE_PRICE_TYPE_CURRENCY_LOCKED"
+	CodeVATLocked        = "TRADE_PRICE_TYPE_VAT_LOCKED"
 )
 
 // PriceType is one price type; IsMain marks the main one of its currency.
@@ -32,6 +34,8 @@ type PriceType struct {
 	entity.Catalog
 	CurrencyID id.ID `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
 	IsMain     bool  `db:"is_main" json:"isMain" meta:"label:Основной вид цен в своей валюте"`
+	// WithoutVAT: the prices do not include VAT; by default they do.
+	WithoutVAT bool `db:"without_vat" json:"withoutVat" meta:"label:Цены без НДС"`
 }
 
 func (PriceType) EntityDefinition() entity.Definition { return Definition }
@@ -52,6 +56,7 @@ type Info struct {
 	Name         string
 	CurrencyID   id.ID
 	DeletionMark bool
+	WithoutVAT   bool
 }
 
 // Reader checks price types in the transaction of the current write.
@@ -64,7 +69,7 @@ type Reader interface {
 // Writer serializes catalog writes and enforces the price type invariants.
 type Writer interface {
 	LockWrites(ctx context.Context) error
-	Lock(ctx context.Context, priceTypeID id.ID) (currencyID id.ID, found bool, err error)
+	Lock(ctx context.Context, priceTypeID id.ID) (stored Info, found bool, err error)
 	Referenced(ctx context.Context, priceTypeID id.ID) (bool, error)
 	ClearMain(ctx context.Context, currencyID, except id.ID) error
 }
@@ -79,14 +84,17 @@ func BeforeSave(writer Writer) func(context.Context, *PriceType) error {
 		if priceType.DeletionMark {
 			priceType.IsMain = false
 		}
-		currency, found, err := writer.Lock(ctx, priceType.ID)
+		stored, found, err := writer.Lock(ctx, priceType.ID)
 		if err != nil {
 			return err
 		}
-		if found && currency != priceType.CurrencyID {
+		if found && (stored.CurrencyID != priceType.CurrencyID || stored.WithoutVAT != priceType.WithoutVAT) {
 			used, err := writer.Referenced(ctx, priceType.ID)
 			if err != nil {
 				return err
+			}
+			if used && stored.CurrencyID == priceType.CurrencyID {
+				return apperror.NewBusinessRule(CodeVATLocked, "Признак «Цены без НДС» нельзя изменить: по виду цен уже есть цены, заказы или договоры. Заведите новый вид цен")
 			}
 			if used {
 				return apperror.NewBusinessRule(CodeCurrencyLocked, "Валюту вида цен нельзя изменить: по нему уже есть цены, заказы или договоры. Заведите новый вид цен")

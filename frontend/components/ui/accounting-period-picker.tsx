@@ -18,7 +18,7 @@ import * as React from "react"
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
 
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { DateInput } from "@/components/ui/date-input"
 import {
   Popover,
   PopoverContent,
@@ -56,7 +56,7 @@ const MONTH_LABELS = [
   "Окт", "Ноя", "Дек",
 ]
 
-import { applyDateMask, fmtDateStr, parseSmartDate, tryParse } from "@/lib/date-parser"
+import { fmtDateStr, parseSmartDate, tryParse } from "@/lib/date-parser"
 import { isImeComposing } from "@/lib/keyboard-utils"
 
 /** Convert year + monthIndex to a comparable number (e.g. 2026*12 + 1 = 24313) */
@@ -118,11 +118,6 @@ function DateInputField({ value, onChange, onClear, placeholder, dateFormat }: D
     setLocalValue(value)
   }, [value])
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    // Allow typing, applying the visual mask immediately based on dateFormat
-    setLocalValue(applyDateMask(e.target.value, dateFormat))
-  }
-
   const handleCommit = () => {
     const rawDigits = localValue.replace(/\D/g, "")
 
@@ -154,14 +149,14 @@ function DateInputField({ value, onChange, onClear, placeholder, dateFormat }: D
   return (
     <div className="relative flex items-center">
       <CalendarIcon className="absolute left-2.5 size-4 text-muted-foreground pointer-events-none" />
-      <Input
+      <DateInput
         value={localValue}
-        onChange={handleChange}
+        onChange={setLocalValue}
+        dateFormat={dateFormat}
         onBlur={handleCommit}
         onKeyDown={handleKeyDown}
-        placeholder={placeholder ?? dateFormat.toLowerCase()}
-        className="pl-8 pr-8 w-[160px] font-mono text-sm"
-        maxLength={10}
+        placeholder={placeholder}
+        className="pl-8 pr-8 w-[160px]"
       />
       {localValue && (
         <button

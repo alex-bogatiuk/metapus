@@ -12,8 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -77,7 +79,7 @@ func TestFillPricesAsksThePricer(t *testing.T) {
 				}, q)
 				return map[id.ID]pricing.LinePrice{first: {Price: 101}, second: {Price: 300}}, nil
 			})
-			require.NoError(t, customer_order.FillPrices(ctx, pricer, order))
+			require.NoError(t, customer_order.FillPrices(ctx, pricer, order, price_type.Info{}, nil))
 			require.Equal(t, 1, calls)
 			require.Equal(t, types.MinorUnits(101), order.Goods[0].Price)
 			require.Equal(t, types.MinorUnits(51), order.Goods[0].Amount)
@@ -85,7 +87,7 @@ func TestFillPricesAsksThePricer(t *testing.T) {
 			require.Equal(t, types.MinorUnits(600), order.Goods[1].Amount)
 			require.Equal(t, manualLine, order.Goods[2])
 
-			require.NoError(t, customer_order.FillPrices(ctx, pricer, order))
+			require.NoError(t, customer_order.FillPrices(ctx, pricer, order, price_type.Info{}, nil))
 			require.Equal(t, 1, calls, "all lines already have prices")
 		})
 	}
@@ -96,7 +98,7 @@ func TestFillPricesAsksThePricer(t *testing.T) {
 			return nil, want
 		})
 		order := &customer_order.CustomerOrder{Goods: []customer_order.GoodsLine{{LineID: first, ItemID: item}}}
-		require.ErrorIs(t, customer_order.FillPrices(t.Context(), pricer, order), want)
+		require.ErrorIs(t, customer_order.FillPrices(t.Context(), pricer, order, price_type.Info{}, nil), want)
 		require.Zero(t, order.Goods[0].Price)
 	})
 
@@ -112,7 +114,7 @@ func TestFillPricesAsksThePricer(t *testing.T) {
 			calls++
 			return nil, nil
 		})
-		err := customer_order.FillPrices(t.Context(), pricer, order)
+		err := customer_order.FillPrices(t.Context(), pricer, order, price_type.Info{}, nil)
 		var internal *apperror.AppError
 		require.ErrorAs(t, err, &internal)
 		require.Equal(t, apperror.CodeInternal, internal.Code)
@@ -145,7 +147,7 @@ func TestFillPricesAsksThePricer(t *testing.T) {
 				return map[id.ID]pricing.LinePrice{other: {Price: 85}, tt.lineID: {Price: tt.give}}, nil
 			})
 			if tt.wantError == "" {
-				require.NoError(t, customer_order.FillPrices(t.Context(), pricer, order))
+				require.NoError(t, customer_order.FillPrices(t.Context(), pricer, order, price_type.Info{}, nil))
 				otherUnpricedLine.Price, otherUnpricedLine.Amount = 85, 255
 				require.Equal(t, []customer_order.GoodsLine{unpricedLine, otherUnpricedLine, manualLine}, order.Goods)
 				return
@@ -153,7 +155,7 @@ func TestFillPricesAsksThePricer(t *testing.T) {
 			// Exercise varying map iteration orders so an early error cannot
 			// mask the application of a valid price before full validation.
 			for range 64 {
-				err := customer_order.FillPrices(t.Context(), pricer, order)
+				err := customer_order.FillPrices(t.Context(), pricer, order, price_type.Info{}, nil)
 				var internal *apperror.AppError
 				require.ErrorAs(t, err, &internal)
 				require.Equal(t, apperror.CodeInternal, internal.Code)
@@ -165,6 +167,39 @@ func TestFillPricesAsksThePricer(t *testing.T) {
 				require.NotContains(t, err.Error(), manualPrice.ToDecimal(0).String())
 				require.Equal(t, original, order.Goods)
 			}
+		})
+	}
+}
+
+// A price list with VAT gives an order counted without it the price less the
+// tax, and the other way round.
+func TestFillPricesFollowsTheOrdersVAT(t *testing.T) {
+	t.Parallel()
+	rate := id.New()
+	for _, tt := range []struct {
+		name       string
+		withoutVAT bool
+		mode       vat.Mode
+		want       types.MinorUnits
+	}{
+		{"with VAT into an order with VAT", false, vat.Included, 12200},
+		{"with VAT into an order with VAT on top", false, vat.OnTop, 10000},
+		{"without VAT into an order with VAT", true, vat.Included, 14884},
+		{"without VAT into an order with VAT on top", true, vat.OnTop, 12200},
+		{"an order without VAT", false, vat.None, 12200},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			line := customer_order.GoodsLine{LineID: id.New(), ItemID: id.New(), Quantity: types.Quantity(2 * types.QuantityScale), VATRateID: &rate}
+			if tt.mode == vat.None {
+				line.VATRateID = nil
+			}
+			order := &customer_order.CustomerOrder{PriceTypeID: new(id.New()), VATMode: tt.mode, Goods: []customer_order.GoodsLine{line}}
+			pricer := linePricerFunc(func(_ context.Context, q pricing.Query) (map[id.ID]pricing.LinePrice, error) {
+				return map[id.ID]pricing.LinePrice{q.Lines[0].LineID: {Price: 12200}}, nil
+			})
+			require.NoError(t, customer_order.FillPrices(t.Context(), pricer, order, price_type.Info{WithoutVAT: tt.withoutVAT}, vat.Rates{rate: types.Quantity(22 * types.QuantityScale)}))
+			require.Equal(t, tt.want, order.Goods[0].Price)
+			require.Equal(t, 2*tt.want, order.Goods[0].Amount)
 		})
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
+	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -26,6 +27,7 @@ import (
 type RefFinderRepo struct {
 	registry    *metadata.Registry
 	information []*information.Schema
+	settings    []settings.DeclaredGroup
 }
 
 // NewRefFinderRepo creates a new RefFinderRepo. The information registers,
@@ -38,8 +40,14 @@ func NewRefFinderRepo(registry *metadata.Registry, registers ...information.Decl
 	return &RefFinderRepo{registry: registry, information: schemas}
 }
 
-// RegisterReferences counts, per register field, the information register
-// records that refer to the target. Fields referring to another entity with
+// WithSettings makes RegisterReferences count the settings of the given groups too.
+func (r *RefFinderRepo) WithSettings(groups ...settings.DeclaredGroup) *RefFinderRepo {
+	r.settings = groups
+	return r
+}
+
+// RegisterReferences counts, per field, the records of information registers
+// and the settings that refer to the target. Fields referring to another entity with
 // the target's table count too, as in the deletion plan.
 func (r *RefFinderRepo) RegisterReferences(ctx context.Context, req domain.FindReferencesRequest) ([]domain.RegisterReference, error) {
 	var target metadata.EntityDef
@@ -75,6 +83,16 @@ func (r *RefFinderRepo) RegisterReferences(ctx context.Context, req domain.FindR
 				found = append(found, domain.RegisterReference{RegisterKey: register.Key, RegisterLabel: register.Label,
 					Field: field.Column, FieldLabel: field.Label, Count: count})
 			}
+		}
+	}
+	for _, ref := range settingReferences(r.registry, r.settings, target) {
+		used, err := ref.used(ctx, req.EntityID)
+		if err != nil {
+			return nil, err
+		}
+		if used {
+			found = append(found, domain.RegisterReference{RegisterKey: "settings:" + ref.group.Key, RegisterLabel: ref.source(),
+				Field: ref.Field, FieldLabel: ref.Label, Count: 1})
 		}
 	}
 	return found, nil

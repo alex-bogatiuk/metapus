@@ -262,21 +262,21 @@ type pausingPriceTypes struct {
 	resume <-chan struct{}
 }
 
-func (r pausingPriceTypes) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
-	currency, found, err := r.Writer.Lock(ctx, priceTypeID)
+func (r pausingPriceTypes) Lock(ctx context.Context, priceTypeID id.ID) (price_type.Info, bool, error) {
+	stored, found, err := r.Writer.Lock(ctx, priceTypeID)
 	if err != nil {
-		return currency, found, err
+		return stored, found, err
 	}
 	var pid int
 	if err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-		return currency, found, err
+		return stored, found, err
 	}
 	r.locked <- pid
 	select {
 	case <-r.resume:
-		return currency, found, err
+		return stored, found, err
 	case <-ctx.Done():
-		return currency, found, ctx.Err()
+		return stored, found, ctx.Err()
 	}
 }
 

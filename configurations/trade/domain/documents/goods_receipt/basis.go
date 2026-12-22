@@ -18,9 +18,10 @@ import (
 // purchase prices are the user's to fill.
 func ForCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder, receipt *GoodsReceipt) error {
 	receipt.WarehouseID, receipt.CurrencyID = order.WarehouseID, order.CurrencyID
-	if order.OrganizationID != nil {
-		receipt.OrganizationID = new(*order.OrganizationID)
+	if order.OrganizationID == nil {
+		return apperror.NewValidation("У заказа покупателя не указана организация")
 	}
+	receipt.OrganizationID = new(*order.OrganizationID)
 
 	awaited, err := customer_orders.Register.Balances(ctx, accumulation.Filter{"customer_order_id": order.ID})
 	if err != nil {
@@ -30,7 +31,7 @@ func ForCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder, 
 	for _, b := range awaited {
 		need[b.ItemID] += b.Quantity
 	}
-	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"warehouse_id": order.WarehouseID, "customer_order_id": order.ID})
+	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"organization_id": *order.OrganizationID, "warehouse_id": order.WarehouseID, "customer_order_id": order.ID})
 	if err != nil {
 		return err
 	}

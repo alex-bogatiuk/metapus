@@ -17,6 +17,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
@@ -377,6 +379,9 @@ func presentations(ctx context.Context, found []shortage) map[domain.RefResolveR
 func presentDimension(f Field, value any, names map[domain.RefResolveRequest]domain.RefResolveResult) string {
 	switch v := value.(type) {
 	case entity.TypedRef:
+		if v.IsZero() {
+			return "—"
+		}
 		if r, ok := names[domain.RefResolveRequest{RefType: v.Type, RefID: v.ID}]; ok && r.Presentation != "" && !strings.Contains(r.Presentation, v.ID.String()) {
 			return r.Presentation
 		}
@@ -393,14 +398,11 @@ func presentDimension(f Field, value any, names map[domain.RefResolveRequest]dom
 			return r.Presentation
 		}
 		return v.String()
-	case string:
-		if v == "" {
-			return "—"
-		}
-		return v
-	default:
-		return fmt.Sprintf("%v", v)
 	}
+	if registers.Empty(value) {
+		return "—"
+	}
+	return fmt.Sprint(metadata.EnumLabelOf(f.EnumValues(), value))
 }
 
 // formatResource shows a quantity with its decimals and an amount in its

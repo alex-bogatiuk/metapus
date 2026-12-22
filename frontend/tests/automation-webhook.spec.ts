@@ -126,7 +126,7 @@ test("webhook trigger, issuance, rotation and save", async ({ page }) => {
   await expect(page.getByRole("option", { name: /Сформировать отчёт/ })).toHaveAttribute("data-disabled", "")
   await page.keyboard.press("Escape")
   await trigger(page, "По событию документа")
-  await testTemplate(page, fixture.tested, INITIAL_RULE_STATE.conditionCel, INITIAL_RULE_STATE.actionTemplate, false)
+  await testTemplate(page, fixture.tested, undefined, INITIAL_RULE_STATE.actionTemplate, false)
   const condition = page.locator(".monaco-editor").filter({ has: page.getByLabel(/Условие выполнения \(CEL\)/) })
   await condition.locator(".view-lines").click()
   await page.keyboard.press("Control+a")

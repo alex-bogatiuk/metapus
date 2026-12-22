@@ -1,7 +1,6 @@
--- Customer orders, goods receipts and the stock registers:
--- - warehouse stock (ЗапасыНаСкладах): quantities by warehouse and item;
--- - stock (Запасы): by warehouse, item and customer order, the zero order
---   (00000000-…) being the free stock and any other a reserve;
+-- Customer orders, goods receipts and their registers:
+-- - stock (Запасы): by organization, warehouse, item and customer order, the
+--   zero order (00000000-…) being the free stock and any other a reserve;
 -- - customer orders (ЗаказыПокупателей): what an order still awaits.
 -- The platform's statement triggers keep the balances in step with the
 -- movements.
@@ -24,8 +23,10 @@ CREATE TABLE doc_customer_orders (
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  price_type_id UUID REFERENCES cat_price_types(id),
+ vat_mode TEXT NOT NULL DEFAULT 'none' CHECK (vat_mode IN ('included', 'on_top', 'none')),
  state_id UUID REFERENCES cat_customer_order_states(id),
  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'completed', 'cancelled')),
+ total_amount BIGINT NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -65,6 +66,9 @@ CREATE TABLE doc_customer_orders__goods (
  reserve BIGINT NOT NULL DEFAULT 0 CHECK (reserve >= 0 AND reserve <= quantity),
  price BIGINT NOT NULL DEFAULT 0 CHECK (price >= 0),
  amount BIGINT NOT NULL DEFAULT 0 CHECK (amount >= 0),
+ vat_rate_id UUID REFERENCES cat_vat_rates(id),
+ vat_amount BIGINT NOT NULL DEFAULT 0 CHECK (vat_amount >= 0),
+ total BIGINT NOT NULL DEFAULT 0 CHECK (total >= vat_amount),
  cancelled BIGINT NOT NULL DEFAULT 0 CHECK (cancelled >= 0 AND cancelled <= quantity),
  released BIGINT NOT NULL DEFAULT 0 CHECK (released >= 0),
  UNIQUE (document_id, code)
@@ -100,6 +104,9 @@ CREATE TABLE doc_goods_receipts (
  contract_id   UUID REFERENCES cat_contracts(id),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
+ vat_mode TEXT NOT NULL DEFAULT 'none' CHECK (vat_mode IN ('included', 'on_top', 'none')),
+ input_vat TEXT NOT NULL DEFAULT 'cost' CHECK (input_vat IN ('deduct', 'cost')),
+ total_amount BIGINT NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -129,6 +136,9 @@ CREATE TABLE doc_goods_receipts__goods (
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  price BIGINT NOT NULL DEFAULT 0 CHECK (price >= 0),
  amount BIGINT NOT NULL DEFAULT 0 CHECK (amount >= 0),
+ vat_rate_id UUID REFERENCES cat_vat_rates(id),
+ vat_amount BIGINT NOT NULL DEFAULT 0 CHECK (vat_amount >= 0),
+ total BIGINT NOT NULL DEFAULT 0 CHECK (total >= vat_amount),
  customer_order_id UUID REFERENCES doc_customer_orders(id)
 );
 CREATE INDEX idx_doc_goods_receipts__goods_document ON doc_goods_receipts__goods (document_id, line_no);
@@ -139,41 +149,6 @@ CREATE INDEX idx_doc_goods_receipts__goods_document ON doc_goods_receipts__goods
 -- order's movements must not depend on when its own row is written, and the tenant
 -- migration checks them against it. The platform's shared triggers keep the
 -- balances (db/migrations/00005_accumulation_registers.sql).
-CREATE TABLE reg_warehouse_stock_movements (
- line_id          UUID        PRIMARY KEY,
- recorder_id      UUID        NOT NULL,
- recorder_type    TEXT        NOT NULL,
- recorder_version INT         NOT NULL,
- period           TIMESTAMPTZ NOT NULL,
- record_type      TEXT        NOT NULL CHECK (record_type IN ('receipt', 'expense')),
- created_at       TIMESTAMPTZ NOT NULL,
- warehouse_id     UUID        NOT NULL REFERENCES cat_warehouses(id),
- item_id          UUID        NOT NULL REFERENCES cat_items(id),
- quantity         BIGINT      NOT NULL CHECK (quantity > 0)
-);
-COMMENT ON TABLE reg_warehouse_stock_movements IS 'Запасы на складах — движения (количество в 1/10000 единицы)';
-CREATE INDEX idx_reg_warehouse_stock_movements_recorder ON reg_warehouse_stock_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_warehouse_stock_movements_dimensions ON reg_warehouse_stock_movements (warehouse_id, item_id, period);
-CREATE TRIGGER trg_reg_warehouse_stock_immutable BEFORE UPDATE ON reg_warehouse_stock_movements
-    FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
-
-CREATE TABLE reg_warehouse_stock_balances (
- warehouse_id UUID        NOT NULL REFERENCES cat_warehouses(id),
- item_id      UUID        NOT NULL REFERENCES cat_items(id),
- quantity     BIGINT      NOT NULL DEFAULT 0,
- updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- PRIMARY KEY (warehouse_id, item_id)
-);
-COMMENT ON TABLE reg_warehouse_stock_balances IS 'Запасы на складах — остатки, ведутся триггерами движений';
-CREATE TRIGGER trg_reg_warehouse_stock_balances_insert
-    AFTER INSERT ON reg_warehouse_stock_movements
-    REFERENCING NEW TABLE AS new_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_warehouse_stock_balances', 'warehouse_id,item_id', 'quantity');
-CREATE TRIGGER trg_reg_warehouse_stock_balances_delete
-    AFTER DELETE ON reg_warehouse_stock_movements
-    REFERENCING OLD TABLE AS old_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_warehouse_stock_balances', 'warehouse_id,item_id', 'quantity');
-
 CREATE TABLE reg_stock_movements (
  line_id           UUID        PRIMARY KEY,
  recorder_id       UUID        NOT NULL,
@@ -182,6 +157,7 @@ CREATE TABLE reg_stock_movements (
  period            TIMESTAMPTZ NOT NULL,
  record_type       TEXT        NOT NULL CHECK (record_type IN ('receipt', 'expense')),
  created_at        TIMESTAMPTZ NOT NULL,
+ organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
  warehouse_id      UUID        NOT NULL REFERENCES cat_warehouses(id),
  item_id           UUID        NOT NULL REFERENCES cat_items(id),
  customer_order_id UUID        NOT NULL,
@@ -189,27 +165,28 @@ CREATE TABLE reg_stock_movements (
 );
 COMMENT ON TABLE reg_stock_movements IS 'Запасы — движения свободного остатка (нулевой заказ) и резервов под заказы';
 CREATE INDEX idx_reg_stock_movements_recorder ON reg_stock_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_stock_movements_dimensions ON reg_stock_movements (warehouse_id, item_id, customer_order_id, period);
+CREATE INDEX idx_reg_stock_movements_dimensions ON reg_stock_movements (organization_id, warehouse_id, item_id, customer_order_id, period);
 CREATE TRIGGER trg_reg_stock_immutable BEFORE UPDATE ON reg_stock_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 
 CREATE TABLE reg_stock_balances (
+ organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
  warehouse_id      UUID        NOT NULL REFERENCES cat_warehouses(id),
  item_id           UUID        NOT NULL REFERENCES cat_items(id),
  customer_order_id UUID        NOT NULL,
  quantity          BIGINT      NOT NULL DEFAULT 0,
  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- PRIMARY KEY (warehouse_id, item_id, customer_order_id)
+ PRIMARY KEY (organization_id, warehouse_id, item_id, customer_order_id)
 );
 COMMENT ON TABLE reg_stock_balances IS 'Запасы — свободный остаток и резервы, ведутся триггерами движений';
 CREATE TRIGGER trg_reg_stock_balances_insert
     AFTER INSERT ON reg_stock_movements
     REFERENCING NEW TABLE AS new_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_stock_balances', 'warehouse_id,item_id,customer_order_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_stock_balances', 'organization_id,warehouse_id,item_id,customer_order_id', 'quantity');
 CREATE TRIGGER trg_reg_stock_balances_delete
     AFTER DELETE ON reg_stock_movements
     REFERENCING OLD TABLE AS old_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_stock_balances', 'warehouse_id,item_id,customer_order_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_stock_balances', 'organization_id,warehouse_id,item_id,customer_order_id', 'quantity');
 
 -- Historical checkpoints of stock balances, independent of the current
 -- balance table. The platform worker publishes complete UTC month boundaries.
@@ -219,11 +196,12 @@ CREATE TABLE reg_stock_months (
 );
 CREATE TABLE reg_stock_month_totals (
  _boundary DATE NOT NULL REFERENCES reg_stock_months(_boundary) ON DELETE CASCADE,
+ organization_id UUID NOT NULL,
  warehouse_id UUID NOT NULL,
  item_id UUID NOT NULL,
  customer_order_id UUID NOT NULL,
  quantity NUMERIC NOT NULL,
- PRIMARY KEY (_boundary, warehouse_id, item_id, customer_order_id)
+ PRIMARY KEY (_boundary, organization_id, warehouse_id, item_id, customer_order_id)
 );
 CREATE TABLE reg_stock_month_dirty (_boundary DATE NOT NULL);
 CREATE INDEX idx_reg_stock_month_dirty_boundary ON reg_stock_month_dirty (_boundary);
@@ -329,8 +307,6 @@ DROP TABLE reg_stock_month_dirty;
 DROP TABLE reg_stock_month_totals;
 DROP TABLE reg_stock_months;
 DROP TABLE reg_stock_balances;
-DROP TABLE reg_warehouse_stock_balances;
-DROP TABLE reg_warehouse_stock_movements;
 DROP TABLE doc_goods_receipts__goods;
 DROP TABLE doc_goods_receipts;
 DROP TABLE reg_order_state_history;

@@ -64,7 +64,9 @@ func (r *typedRows) Scan(dest ...any) error {
 		return err
 	}
 	for _, p := range pairs {
-		if p.name == nil && p.key == nil {
+		// NULLs are an empty reference of an object, an empty type with the
+		// nil UUID one of a register, whose key columns are NOT NULL.
+		if p.name == nil && p.key == nil || p.name != nil && p.key != nil && *p.name == "" && id.IsNil(*p.key) {
 			*p.target = entity.TypedRef{}
 			continue
 		}

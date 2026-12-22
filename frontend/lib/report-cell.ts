@@ -1,5 +1,7 @@
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
+import { parseWireDate } from "@/lib/calendar-date"
 import type { JsonObject } from "@/lib/json-value"
+import { presentationLabel } from "@/lib/report-grouping"
 import { formatReportMoney } from "@/lib/report-money"
 import { refPagePath } from "@/lib/report-ref"
 import { pairSchema } from "@/lib/schemas/filters"
@@ -22,10 +24,12 @@ export function formatReportCell<T>(value: T, col: ReportColumnDef, row?: object
             return value ? "✓" : "—"
         case "date":
             if (typeof value === "string") {
-                const d = new Date(value)
-                return isNaN(d.getTime()) ? value : d.toLocaleDateString("ru-RU")
+                return parseWireDate(value)?.toLocaleDateString("ru-RU") ?? value
             }
             return String(value)
+        case "string":
+            // An enumeration value comes with its label.
+            return (row && presentationLabel(row as JsonObject, col.key)) ?? String(value)
         default:
             return String(value)
     }

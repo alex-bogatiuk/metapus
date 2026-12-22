@@ -62,8 +62,9 @@ export const INITIAL_RULE_STATE: RuleFormState = {
   cronExpression: "0 0 9 * * *",
   reactionType: "notify",
   notifSeverity: "info",
-  conditionCel: "doc.totalAmount > 0",
-  actionTemplate: 'Проведение документа #{{ .doc.number }}, сумма: {{ .doc.totalAmount }}',
+  // A new rule runs for every event: no field is common to all entities.
+  conditionCel: "",
+  actionTemplate: "Проведён документ № {{ .doc.number }}",
   isActive: true,
   messageFormat: "text",
   priority: 50,
@@ -324,7 +325,6 @@ export function mapTriggerChange(f: RuleFormState, triggerType: TriggerType): Pa
     patch.subscribers = f.subscribers.filter(sub => sub.subscriberType !== "doc_field")
   }
   if (webhook) {
-    if (f.conditionCel === INITIAL_RULE_STATE.conditionCel) patch.conditionCel = ""
     if (f.actionTemplate === INITIAL_RULE_STATE.actionTemplate) patch.actionTemplate = "{{ json .doc }}"
     if (f.reactionType === "generate_report") patch.reactionType = "notify"
     patch.reportExtraFilters = undefined
@@ -335,7 +335,6 @@ export function mapTriggerChange(f: RuleFormState, triggerType: TriggerType): Pa
     patch.reportTimezone = INITIAL_RULE_STATE.reportTimezone
     patch.reportSkipEmpty = INITIAL_RULE_STATE.reportSkipEmpty
   } else if (leavingWebhook) {
-    if (f.conditionCel === "") patch.conditionCel = INITIAL_RULE_STATE.conditionCel
     if (f.actionTemplate === "{{ json .doc }}") patch.actionTemplate = INITIAL_RULE_STATE.actionTemplate
   } else if (triggerType === "scheduled") {
     patch.conditionCel = ""

@@ -1,3 +1,4 @@
+import { minorUnitsSchema } from "@/lib/money"
 import { expect, test, type Page } from "@playwright/test"
 import type { CustomerOrderListRow, CustomerOrderResponse } from "@/configuration/trade/types/generated/http-contracts"
 import type { EntityMetadataResponse, MetadataDocumentCapabilities } from "@/types/generated/http-contracts"
@@ -59,6 +60,8 @@ const order = (n: number, status: string, date = "2026-12-10T09:00:00Z"): Custom
   customerId: ids.merchant,
   warehouseId: ids.wallet,
   currencyId: ids.network,
+  vatMode: "none",
+  totalAmount: minorUnitsSchema.parse("0"),
   status,
 })
 
@@ -245,10 +248,10 @@ test("a calendar month shows every document of its six weeks, or asks to narrow 
   await expect(page.getByRole("button", { name: "ЗК-003" })).toBeVisible()
   expect(requests).toHaveLength(2)
   const month = requests.filter((request) => request.filter.some((item) => item.field === "date"))
-  // From the Monday before the 1st to the day after the last Sunday shown, at local midnight.
+  // From the Monday before the 1st to the last Sunday shown: days, whose bounds the server takes in the tenant's timezone.
   expect(month[0].filter).toEqual([
-    { field: "date", operator: "gte", value: new Date(2026, 10, 30).toISOString() },
-    { field: "date", operator: "lt", value: new Date(2027, 0, 11).toISOString() },
+    { field: "date", operator: "gte", value: "2026-11-30" },
+    { field: "date", operator: "lte", value: "2027-01-10" },
   ])
   expect(month[0].limit).toBe("500")
   // The month's second page is read without asking, by the first one's cursor.
@@ -463,7 +466,7 @@ test("around consumes one page without a recount, a stale count cannot overwrite
   await page.getByPlaceholder(/Поиск/).first().fill("no rows")
   await expect.poll(() => urls.length).toBe(2)
   // An empty result has no further pages: it needs no count and shows no status line.
-  await expect(page.getByText("Список пуст.")).toBeVisible()
+  await expect(page.getByText("По этим условиям ничего не найдено.")).toBeVisible()
   await expect(page.locator("[data-list-status]")).toHaveCount(0)
   delayed.release()
   await page.waitForTimeout(100)
@@ -784,7 +787,7 @@ test("selection survives page eviction, preserves totals, and re-reads evicted I
   const orderWithAmount = (n: number): CustomerOrderResponse & { totalAmount: string } => ({
     ...order(n, "open"),
     posted: false,
-    totalAmount: String(n * 10),
+    totalAmount: minorUnitsSchema.parse(String(n * 10)),
   })
   const allById = new Map(
     Array.from({ length: totalPages * pageSize }, (_, i) => {
@@ -1047,7 +1050,8 @@ test("list projection sends sorted fields, skips reload on reorder, reloads arou
 
   await expect(page.locator("tr[data-row-id]")).toHaveCount(3)
   await expect(page.getByText("ЗК-001")).toBeVisible()
-  expect(requests.at(-1)?.fields).toBe("date,number")
+  // The trade configuration shows the status in the order list (entity-overlays.ts).
+  expect(requests.at(-1)?.fields).toBe("date,number,status")
 
   // Focus row 2 so subsequent projection change reloads around focusedId.
   await page.locator(`tr[data-row-id="${fullOrders[1].id}"]`).click()
@@ -1074,7 +1078,8 @@ test("list projection sends sorted fields, skips reload on reorder, reloads arou
   await page.waitForTimeout(200)
   expect(requests.length).toBe(countBeforeReorder)
 
-  // Enable hidden "Комментарий": triggers a projected reload around the focused row with "description".
+  // Hide "Статус" and enable hidden "Комментарий": triggers a projected reload around the focused row with "description".
+  await dialog.locator("label", { hasText: "Статус" }).click()
   await dialog.locator("label", { hasText: "Комментарий" }).click()
   await expect.poll(() => requests.at(-1)?.fields).toBe("date,description,number")
   expect(requests.at(-1)?.around).toBe(fullOrders[1].id)
@@ -1127,4 +1132,54 @@ test("a document list frames only the status, other enum values are plain text",
   const row = page.locator(`tr[data-row-id="${order(1, "open").id}"]`)
   await expect(row.getByText("in_progress", { exact: true })).toHaveCSS("border-top-width", "1px")
   await expect(row.getByText("urgent", { exact: true })).toHaveCSS("border-top-width", "0px")
+})
+
+test("the header checkbox drops any selection and takes the loaded rows only from an empty one", async ({ page }) => {
+  const rows = [order(1, "open"), order(2, "open"), order(3, "open")]
+  await open(page, listPath, () => ({ items: rows, hasMore: true, totalCount: 600 }), {
+    meta: { capabilities: { ...capabilities, batchAction: true, batchActionByFilter: true } },
+  })
+  const tick = (id: string) => page.locator(`tr[data-row-id="${id}"]`).getByRole("checkbox")
+  const all = page.getByRole("checkbox", { name: "Выбрать все строки" })
+  const clear = page.getByRole("checkbox", { name: "Очистить выбор" })
+  const selected = page.getByText(/^Выбран/)
+
+  await tick(rows[1].id).click()
+  await expect(clear).toHaveAttribute("aria-checked", "mixed")
+  await clear.press("Space")
+  await expect(selected).toHaveCount(0)
+  await expect(tick(rows[1].id)).not.toBeChecked()
+
+  await all.click()
+  await expect(page.getByText(/^Выбрано 3$/)).toBeVisible()
+  await clear.click()
+  await expect(selected).toHaveCount(0)
+
+  // The rows of the filter that are not loaded stay selected when every loaded one is excluded.
+  await all.click()
+  await page.getByRole("button", { name: "Выбрать все по отбору", exact: true }).click()
+  for (const row of rows) await tick(row.id).click()
+  await expect(clear).toHaveAttribute("aria-checked", "mixed")
+  await clear.click()
+  await expect(selected).toHaveCount(0)
+  await expect(all).toHaveAttribute("aria-checked", "false")
+})
+
+test("an empty list tells nothing found from nothing yet and drops the search", async ({ page }) => {
+  let any = true
+  const { requests } = await open(page, listPath, (req) => ({ items: any && !req.search ? [order(1, "open")] : [] }))
+  await expect(page.locator(`tr[data-row-id="${order(1, "open").id}"]`)).toBeVisible()
+  const search = page.getByPlaceholder(/Поиск/).first()
+  await search.fill("нет такого")
+  await expect(page.getByText("По этим условиям ничего не найдено.")).toBeVisible()
+  await page.getByRole("button", { name: "Сбросить поиск и отбор", exact: true }).click()
+  await expect(search).toHaveValue("")
+  await expect(page.locator(`tr[data-row-id="${order(1, "open").id}"]`)).toBeVisible()
+
+  any = false
+  const before = requests.length
+  await page.getByRole("button", { name: "Обновить", exact: true }).click()
+  await expect.poll(() => requests.length).toBeGreaterThan(before)
+  await expect(page.getByText(/^Здесь пока нет записей/)).toBeVisible()
+  await expect(page.getByRole("button", { name: "Сбросить поиск и отбор" })).toHaveCount(0)
 })

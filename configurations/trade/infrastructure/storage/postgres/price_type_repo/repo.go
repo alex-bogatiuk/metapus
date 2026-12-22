@@ -34,8 +34,8 @@ func (Writer) LockWrites(ctx context.Context) error {
 func (Reader) Get(ctx context.Context, priceTypeID id.ID) (price_type.Info, error) {
 	var info price_type.Info
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
-		SELECT id, name, currency_id, deletion_mark FROM cat_price_types WHERE id = $1 FOR SHARE`, priceTypeID).
-		Scan(&info.ID, &info.Name, &info.CurrencyID, &info.DeletionMark)
+		SELECT id, name, currency_id, deletion_mark, without_vat FROM cat_price_types WHERE id = $1 FOR SHARE`, priceTypeID).
+		Scan(&info.ID, &info.Name, &info.CurrencyID, &info.DeletionMark, &info.WithoutVAT)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return info, apperror.NewBusinessRule(price_type.CodeUnknown, "Вид цен не найден")
 	}
@@ -48,9 +48,9 @@ func (Reader) Get(ctx context.Context, priceTypeID id.ID) (price_type.Info, erro
 func (Reader) Main(ctx context.Context, currencyID id.ID) (price_type.Info, bool, error) {
 	var info price_type.Info
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
-		SELECT id, name, currency_id, deletion_mark FROM cat_price_types
+		SELECT id, name, currency_id, deletion_mark, without_vat FROM cat_price_types
 		WHERE currency_id = $1 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL FOR SHARE`, currencyID).
-		Scan(&info.ID, &info.Name, &info.CurrencyID, &info.DeletionMark)
+		Scan(&info.ID, &info.Name, &info.CurrencyID, &info.DeletionMark, &info.WithoutVAT)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return info, false, nil
 	}
@@ -60,17 +60,17 @@ func (Reader) Main(ctx context.Context, currencyID id.ID) (price_type.Info, bool
 	return info, true, nil
 }
 
-func (Writer) Lock(ctx context.Context, priceTypeID id.ID) (id.ID, bool, error) {
-	var currencyID id.ID
+func (Writer) Lock(ctx context.Context, priceTypeID id.ID) (price_type.Info, bool, error) {
+	stored := price_type.Info{ID: priceTypeID}
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
-		SELECT currency_id FROM cat_price_types WHERE id = $1 FOR UPDATE`, priceTypeID).Scan(&currencyID)
+		SELECT currency_id, without_vat FROM cat_price_types WHERE id = $1 FOR UPDATE`, priceTypeID).Scan(&stored.CurrencyID, &stored.WithoutVAT)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return currencyID, false, nil
+		return stored, false, nil
 	}
 	if err != nil {
-		return currencyID, false, fmt.Errorf("lock price type: %w", err)
+		return stored, false, fmt.Errorf("lock price type: %w", err)
 	}
-	return currencyID, true, nil
+	return stored, true, nil
 }
 
 func (Writer) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {

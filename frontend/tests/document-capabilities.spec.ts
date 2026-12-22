@@ -368,6 +368,8 @@ for (const copy of [false, true]) {
     expect(writes).toMatchObject([{ description: "Копия инвойса", merchantId: invoice.merchantId }])
     expect(writes[0]).not.toHaveProperty("id")
     expect(writes[0]).not.toHaveProperty("number")
+    // The form does not show the date here, and the copy is still of today.
+    expect(Math.abs(Date.now() - Date.parse((writes[0] as { date: string }).date))).toBeLessThan(5 * 60_000)
   })
 }
 
@@ -571,3 +573,32 @@ for (const scenario of [
     })
   }
 }
+
+test("the checkbox over the marked objects drops a partial selection", async ({ page }) => {
+  await installSession(page)
+  const object = (entityId: string, presentation: string) => ({
+    entityName: "Counterparty", entityType: "catalog", entityId, presentation, status: "ready", refCount: 0, liveRefCount: 0, references: [], referencesTruncated: false,
+  })
+  const items = [object(ids.wallet, "Первый"), object(ids.token, "Второй")]
+  await page.route("**/api/v1/**", route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === "/api/v1/auth/me/permissions") return json(route, { items: ["system:admin"] })
+    if (path.startsWith("/api/v1/system/marked-objects")) {
+      const chosen = route.request().method() === "POST" ? new Set(route.request().postDataJSON().items.map((item: { entityId: string }) => item.entityId)) : new Set(items.map(item => item.entityId))
+      return json(route, { items: items.map(item => chosen.has(item.entityId) ? item : { ...item, status: "excluded" }), total: 2, selected: chosen.size, deletable: chosen.size, blocked: 0, truncated: false })
+    }
+    return json(route, commonAPIResponse(path) ?? [])
+  })
+  await page.goto("/admin/marked-objects")
+  const rows = page.locator("tbody").getByRole("checkbox")
+  await expect(rows).toHaveCount(2)
+  await rows.first().click()
+  const clear = page.getByRole("checkbox", { name: "Очистить выбор" })
+  await expect(clear).toHaveAttribute("aria-checked", "mixed")
+  await clear.click()
+  await expect(rows.first()).not.toBeChecked()
+  await expect(rows.last()).not.toBeChecked()
+  await page.getByRole("checkbox", { name: "Выбрать все", exact: true }).click()
+  await expect(rows.first()).toBeChecked()
+  await expect(rows.last()).toBeChecked()
+})

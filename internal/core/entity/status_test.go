@@ -100,6 +100,12 @@ func TestDefinitionChecksItsSequences(t *testing.T) {
 	require.Error(t, document(SequenceRule{In: []string{"cost", "cost"}}).Validate(), "a sequence is listed once")
 	require.Error(t, document(SequenceRule{In: []string{"Cost"}}).Validate())
 	require.Error(t, document(SequenceRule{In: []string{"cost"}, Restores: "cost"}).Validate(), "a closing is not in the sequence it restores")
+	split := SequenceRule{In: []string{"cost"}, By: "organization_id"}
+	require.NoError(t, document(split).Validate())
+	require.Error(t, document(SequenceRule{By: "organization_id"}).Validate(), "only a sequence is split")
+	require.False(t, split.SplitsLike(SequenceRule{Restores: "cost"}), "one sequence has one split")
+	require.True(t, split.SplitsLike(SequenceRule{Restores: "cost", By: "organization_id"}))
+	require.True(t, split.SplitsLike(SequenceRule{In: []string{"ledger"}}))
 	catalog := document(SequenceRule{In: []string{"cost"}})
 	catalog.Kind, catalog.Table = CatalogKind, "cat_issues"
 	require.Error(t, catalog.Validate(), "only documents are in sequences")

@@ -23,6 +23,9 @@ func systemContracts() []Contract {
 		Request[dto.SettingsSectionRequest[settings.PerformanceSettings]]("UpdatePerformanceSettingsRequest"),
 		Request[dto.SettingsSectionRequest[settings.ExchangeRatesSettings]]("UpdateExchangeRatesSettingsRequest"),
 		Request[dto.SettingsSectionRequest[settings.PeriodLockSettings]]("UpdatePeriodLockSettingsRequest"),
+		Response[dto.SettingsGroupResponse]("SettingsGroupResponse"),
+		Response[[]dto.SettingsGroupResponse]("SettingsGroupListResponse"),
+		Request[dto.UpdateSettingsGroupRequest]("UpdateSettingsGroupRequest"),
 		Response[userpref.UserPreferences]("UserPreferencesResponse"),
 		Request[userpref.InterfacePrefs]("UpdateInterfacePreferencesRequest"),
 		Response[dto.SystemVersionResponse]("SystemVersionResponse"),
@@ -66,6 +69,8 @@ func systemRoutes() []RouteContract {
 	} {
 		add("PATCH", "/settings/"+section.path, "Update"+section.name+"SettingsRequest", "SystemSettingsResponse")
 	}
+	add("GET", "/settings/configuration", "", "SettingsGroupListResponse")
+	add("PUT", "/settings/configuration/:key", "UpdateSettingsGroupRequest", "SettingsGroupResponse")
 	add("GET", "/system/version", "", "SystemVersionResponse")
 	add("GET", "/system/event-log", "", "EventLogCursorResponse")
 	add("GET", "/system/event-log/stats", "", "EventLogStatsResponse")

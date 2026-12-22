@@ -14,6 +14,7 @@ import {
     SelectValue,
 } from "@/components/ui/select"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { parseISO } from "date-fns"
 import { DatePicker } from "@/components/ui/date-picker"
 import { ReferenceField, type ReferenceOption } from "@/components/shared/reference-field"
 import { X } from "lucide-react"
@@ -157,7 +158,7 @@ function DateValue({ entry, onChange, className }: {
     className?: string
 }) {
     const dateStr = typeof entry.value === "string" ? entry.value : ""
-    const dateObj = dateStr ? new Date(dateStr) : undefined
+    const dateObj = dateStr ? parseISO(dateStr) : undefined
     return (
         <DatePicker
             value={dateObj}
@@ -173,8 +174,8 @@ function BetweenDateValue({ entry, onChange, className }: {
     className?: string
 }) {
     const range = filterRangeSchema.safeParse(entry.value).data ?? {}
-    const fromDate = typeof range.from === "string" && range.from ? new Date(range.from) : undefined
-    const toDate = typeof range.to === "string" && range.to ? new Date(range.to) : undefined
+    const fromDate = typeof range.from === "string" && range.from ? parseISO(range.from) : undefined
+    const toDate = typeof range.to === "string" && range.to ? parseISO(range.to) : undefined
     return (
         <div className="flex items-center gap-1">
             <DatePicker

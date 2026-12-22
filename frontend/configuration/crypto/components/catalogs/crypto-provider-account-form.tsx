@@ -95,7 +95,7 @@ function Editor({ initial }: { initial?: CryptoProviderAccountResponse }) {
   const { code, name, provider, networkId, balanceTokenId, externalAccountRef, isActive, credentials } = fields
   const { hasCredentials = false, maskedApiKey, credentialsVersion, credentialsUpdatedAt, version } = record ?? {}
 
-  useTabTitle(isNew ? "Новый аккаунт" : name || "Аккаунт провайдера", "Аккаунт провайдера")
+  useTabTitle(name || (isNew ? undefined : "Аккаунт провайдера"), "Аккаунт провайдера", isNew ? "новый" : undefined)
 
   const handleClose = () => {
     if (!isNew && id) {

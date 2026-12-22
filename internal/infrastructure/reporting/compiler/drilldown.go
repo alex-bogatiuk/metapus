@@ -181,7 +181,7 @@ func (c *Compiler) DrillDown(ctx context.Context, req DrillDownRequest) (*DrillD
 		amount = sum.columns[0]
 	}
 	query.AdvancedFilters = append(query.AdvancedFilters, filter.Item{Field: amount, Operator: filter.NotEqual, Value: "0"})
-	query.Select = c.movementSelect(ctx, ds, read, sum)
+	query.Select = c.movementSelect(ctx, ds, register, read, sum)
 	movements, err := c.buildQuery(ctx, ds.Movements, query)
 	if err != nil {
 		return nil, err
@@ -322,8 +322,9 @@ func filteredValue(query QueryRequest, key string) (any, bool) {
 
 // movementSelect is what a movement shows: when and what wrote it, the
 // dimensions the report folded, if the report offers them to the reader, with
-// the identity of each reference, and its part of the sum.
-func (c *Compiler) movementSelect(ctx context.Context, ds *schema.Dataset, read []metadata.RegisterField, sum registerSum) []string {
+// the identity of each reference, the attributes of the movement, which no
+// sum shows, and its part of the sum.
+func (c *Compiler) movementSelect(ctx context.Context, ds *schema.Dataset, register *metadata.RegisterMeta, read []metadata.RegisterField, sum registerSum) []string {
 	var paths []string
 	offered := c.readableDataset(ctx, ds).Fields
 	for _, path := range c.defaultSelect(ctx, ds.Movements) {
@@ -332,7 +333,8 @@ func (c *Compiler) movementSelect(ctx context.Context, ds *schema.Dataset, read 
 		if field.Kind != schema.FieldDimension || root == schema.ColumnRecordType {
 			continue
 		}
-		if root != schema.ColumnPeriod && root != schema.ColumnRecorder {
+		attribute := slices.ContainsFunc(register.Attributes, func(a metadata.RegisterField) bool { return a.Column == root })
+		if root != schema.ColumnPeriod && root != schema.ColumnRecorder && !attribute {
 			if !slices.ContainsFunc(offered, func(f schema.Field) bool { return f.Name == root && !f.Hidden && !f.FilterOnly }) ||
 				slices.ContainsFunc(read, func(d metadata.RegisterField) bool { return d.Column == root }) {
 				continue

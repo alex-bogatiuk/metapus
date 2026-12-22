@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -86,4 +87,28 @@ func TestPlanRejectsHiddenDimensionOption(t *testing.T) {
 	plan, err := service.plan(rebound, job)
 	require.NoError(t, err)
 	require.Equal(t, "cat_targets", plan.Fields[0].RefTable)
+}
+
+func TestDateCells(t *testing.T) {
+	t.Parallel()
+	day := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		text     string
+		required bool
+		want     any
+		message  string
+	}{
+		{text: "01.06.2026", want: day},
+		{text: "2026-06-01", want: day},
+		{text: "", want: time.Time{}},
+		{text: "", required: true, message: "Обязательное значение"},
+		{text: "31.06.2026", message: "Некорректная дата"},
+		{text: "2026-06-01T00:00:00Z", message: "Некорректная дата"},
+	} {
+		got, message := Plan{}.parseCell(Field{Type: information.FieldDate, Required: tt.required}, tt.text)
+		require.Equal(t, tt.message, message, tt.text)
+		if message == "" {
+			require.True(t, tt.want.(time.Time).Equal(got.(time.Time)), "%q: %v", tt.text, got)
+		}
+	}
 }

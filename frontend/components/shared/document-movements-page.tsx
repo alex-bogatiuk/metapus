@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { parseWireDate } from "@/lib/calendar-date"
 import { formatMovementMoney, movementMoneyTotal, validateMovementMoney } from "@/lib/movement-money"
 import { toast } from "sonner"
 import { MoneyDecimal as Decimal } from "@/lib/money"
@@ -579,6 +580,8 @@ function CellValue({ row, val, col }: {
         return <>{(Number(val) || 0).toLocaleString("ru-RU", { maximumFractionDigits: 3 })}</>
     }
 
+    if (col.type === "date") return <>{formatMovementDay(String(val))}</>
+
     return <span title={String(val)}>{String(val)}</span>
 }
 
@@ -651,5 +654,10 @@ function formatCellRaw(
     }
     if (col.type === "amount") return formatMovementMoney(row, col)
     if (col.type === "quantity") return (Number(val) || 0).toLocaleString("ru-RU", { maximumFractionDigits: 3 })
+    if (col.type === "date") return formatMovementDay(String(val))
     return String(val)
+}
+
+function formatMovementDay(day: string): string {
+    return parseWireDate(day)?.toLocaleDateString("ru-RU") ?? day
 }

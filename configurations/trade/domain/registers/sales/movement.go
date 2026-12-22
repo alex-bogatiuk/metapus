@@ -1,11 +1,12 @@
 // Package sales is the turnover register of sales (Продажи): quantities,
-// revenue and cost of goods sold, by warehouse, item, customer and
-// currency. The goods issue writes the quantity and the revenue in its
-// currency; the month closing writes the cost of each month's sales in the
+// revenue, VAT and cost of goods sold, by organization, warehouse, item,
+// customer and currency. The goods issue writes the quantity, the revenue
+// without VAT and the VAT in its currency; the month closing writes the cost of each month's sales in the
 // accounting currency, so the gross profit is the revenue less the cost.
 package sales
 
 import (
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
@@ -16,16 +17,19 @@ import (
 type Movement struct {
 	entity.MovementBase
 
-	WarehouseID id.ID            `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
-	ItemID      id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
-	CustomerID  id.ID            `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" register:"dimension"`
-	CurrencyID  id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
-	Quantity    types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
-	Revenue     types.MinorUnits `db:"revenue" json:"revenue" meta:"label:Выручка" register:"resource,currency=currency_id"`
-	Cost        types.MinorUnits `db:"cost" json:"cost" meta:"label:Себестоимость" register:"resource,currency=currency_id"`
+	OrganizationID id.ID            `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
+	WarehouseID    id.ID            `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
+	ItemID         id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	CustomerID     id.ID            `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" register:"dimension"`
+	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
+	Quantity       types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+	Revenue        types.MinorUnits `db:"revenue" json:"revenue" meta:"label:Выручка без НДС" register:"resource,currency=currency_id"`
+	VATAmount      types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:НДС" register:"resource,currency=currency_id"`
+	Cost           types.MinorUnits `db:"cost" json:"cost" meta:"label:Себестоимость" register:"resource,currency=currency_id"`
 }
 
 // Register is the sales register (reg_sales_movements).
 var Register = accumulation.New[Movement](accumulation.Definition{
 	Key: "sales", Label: "Продажи", Table: "reg_sales", Kind: accumulation.Turnovers,
+	RLSDimensions: map[string]string{settlement_parties.OrganizationDimension: "organization_id"},
 })

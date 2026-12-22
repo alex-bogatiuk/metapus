@@ -40,7 +40,9 @@ test("report preserves amounts above 2^53 at every currency scale and keeps curr
     }
     return json(route, { items: rows, totalItems: rows.length, truncated: false })
   })
-  await expect(page.getByRole("button", { name: /^Поля/ })).toBeVisible()
+  await page.getByRole("button", { name: "Настроить", exact: true }).click()
+  await expect(page.getByRole("menuitem", { name: /^Поля/ })).toBeVisible()
+  await page.keyboard.press("Escape")
   await page.getByRole("button", { name: "Сформировать", exact: true }).click()
   await expect.poll(() => query?.select).toEqual(["number", "amount"])
   const expected = ["9 007 199 254 740 993 JPY", "90 071 992 547 409,93 USD", "9 007 199 254 740,993 KWD", "9 007 199,254740993 TON"]
@@ -89,8 +91,10 @@ test("server grouping and export use the generated query and superseded grouping
   await page.getByRole("button", { name: "Сформировать", exact: true }).click()
   await expect.poll(() => grouped.length).toBe(1)
   await page.getByPlaceholder("Сумма фильтра").fill("2")
-  await page.getByRole("button", { name: "Группировка" }).click()
+  await page.getByRole("button", { name: "Настроить", exact: true }).click()
+  await page.getByRole("menuitem", { name: /^Группировка/ }).click()
   await page.getByRole("menuitemcheckbox", { name: "Валюта" }).click()
+  await page.keyboard.press("Escape")
   await expect(page.getByRole("row", { name: "Новая группировка 5001" })).toBeVisible()
   expect(grouped[1]).toMatchObject({ method: "POST", groups: ["currency"], body: { filters: { amount: "9007199254740993" } } })
   expect(grouped[1].body).toEqual(grouped[0].body)

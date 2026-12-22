@@ -40,7 +40,7 @@ import {
 } from "@/lib/table-part-rows"
 import { convertCellText, evaluateNumberInput, moneyFromNumber, moneyText, parseClipboardGrid, parseNumberText, pasteGrid } from "@/lib/grid-paste"
 import type { DocumentCurrency } from "@/hooks/useDocumentCurrency"
-import { applyFormulas, formulaLabel, hasFormulas } from "@/lib/formula"
+import { applyFormulas, formulaLabel, hasFormulas, recalculateRows } from "@/lib/formula"
 import { withFieldDefaults } from "@/lib/field-defaults"
 import { apiFetch } from "@/lib/api"
 import { withReferenceListParams } from "@/lib/reference-utils"
@@ -126,6 +126,8 @@ const CELL_EDITORS = cn(
     "[&_div.border]:rounded-none [&_div.border]:border-0 [&_div.border]:px-2",
     // One type across the line: a picker or a date reads like the text and numbers beside it.
     "[&_[role=combobox]]:text-sm [&_input]:font-sans",
+    // The mask of a date lies exactly over its input.
+    "[&_[data-date-mask]]:border-0 [&_[data-date-mask]]:pl-2 [&_[data-date-mask]]:font-sans",
     "[&_[role=combobox]_svg]:opacity-0 hover:[&_[role=combobox]_svg]:opacity-100 focus-within:[&_[role=combobox]_svg]:opacity-100",
 )
 
@@ -134,7 +136,7 @@ function defaultColumnWidth(column: MetadataField): number {
     if (column.type === "reference" || column.type === "typed_ref") return 240
     if (NUMERIC.has(column.type)) return 120
     if (column.type === "boolean") return 84
-    if (column.type === "date") return 130
+    if (column.type === "date") return 145
     if (column.type === "datetime") return 170
     if (column.enumValues?.length) return 160
     return 200
@@ -437,11 +439,13 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
     }
     // Calculated columns (meta:"calc:...") follow their inputs on every change,
     // as 1C recalculates a line's amount; the server stores its own result.
+    // Before them, the editable columns that follow another (meta:"recalc:...").
     const calculated = hasFormulas(part.columns)
     const change = (next: JsonObject[], label: string, cell?: string) => {
         const top = history[history.length - 1]
         if (!(cell && top?.cell === cell)) setHistory([...history, { before: rows, label, cell }].slice(-HISTORY_LIMIT))
-        onChange(calculated ? next.map((row) => applyFormulas(row, part.columns)) : next)
+        const filled = recalculateRows(rows, next, part.columns, rowKey, (column) => !!writable?.includes(column.name))
+        onChange(calculated ? filled.map((row) => applyFormulas(row, part.columns)) : filled)
     }
     const undo = () => {
         const steps = historyRef.current

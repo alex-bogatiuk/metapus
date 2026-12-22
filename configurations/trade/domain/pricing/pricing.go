@@ -37,7 +37,9 @@ type Line struct {
 	Price    types.MinorUnits
 }
 
-// LinePrice is the calculated price in the document currency's minor units.
+// LinePrice is the calculated price in the document currency's minor units,
+// with VAT or without it as the price type states (price_type.WithoutVAT);
+// without a price type, as the document's own amounts are counted.
 type LinePrice struct {
 	Price types.MinorUnits
 }
@@ -94,13 +96,52 @@ func (RegisterPrices) LinePrices(ctx context.Context, q Query) (map[id.ID]LinePr
 	return result, nil
 }
 
+// PricedLine is the price and amount of a document's line.
+type PricedLine struct {
+	Quantity      types.Quantity
+	Price, Amount *types.MinorUnits
+}
+
+// FillAmounts gives each line the one of its price and amount it came
+// without: the amount is price × quantity, the price is amount / quantity.
+// Given both, the line keeps them, even when they differ: 3 pieces for
+// 1000.00 cost 333.33 each, and what is owed is the amount.
+func FillAmounts(lines []PricedLine) error {
+	for i, line := range lines {
+		if !line.Quantity.IsPositive() {
+			continue
+		}
+		var err error
+		switch {
+		case line.Price.IsPositive() && line.Amount.IsZero():
+			*line.Amount, err = LineAmount(*line.Price, line.Quantity)
+		case line.Price.IsZero() && line.Amount.IsPositive():
+			*line.Price, err = linePrice(*line.Amount, line.Quantity)
+		}
+		if err != nil {
+			return apperror.NewValidation(fmt.Sprintf("Строка %d: цена или сумма превышает допустимое значение", i+1))
+		}
+	}
+	return nil
+}
+
+// linePrice is amount / quantity rounded as LineAmount rounds.
+func linePrice(amount types.MinorUnits, quantity types.Quantity) (types.MinorUnits, error) {
+	return minorUnits(decimal.NewFromInt(int64(amount)).Mul(decimal.NewFromInt(types.QuantityScale)).
+		DivRound(decimal.NewFromInt(quantity.Int64Scaled()), 0))
+}
+
 // LineAmount multiplies a price in minor units by a scaled quantity and
 // rounds to the nearest minor unit, with halves rounded away from zero.
 func LineAmount(price types.MinorUnits, quantity types.Quantity) (types.MinorUnits, error) {
 	product := decimal.NewFromInt(int64(price)).Mul(decimal.NewFromInt(quantity.Int64Scaled()))
-	amount := product.DivRound(decimal.NewFromInt(types.QuantityScale), 0).BigInt()
-	if !amount.IsInt64() {
+	return minorUnits(product.DivRound(decimal.NewFromInt(types.QuantityScale), 0))
+}
+
+func minorUnits(value decimal.Decimal) (types.MinorUnits, error) {
+	result := value.BigInt()
+	if !result.IsInt64() {
 		return 0, errors.New("line amount outside int64 range")
 	}
-	return types.MinorUnits(amount.Int64()), nil
+	return types.MinorUnits(result.Int64()), nil
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
+	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -96,15 +97,18 @@ type typedGuard struct {
 	order        []string
 	incoming     []refFieldSpec
 	registerRefs []registerTypedRefSpec
+	settingRefs  []settingReference
 }
 
-func NewTypedGuard(reg *metadata.Registry, name string, registers ...information.Declared) domain.TypedReferenceGuard {
+// NewTypedGuard guards the entity name against references no foreign key
+// protects: composite ones, and those of the settings groups and registers.
+func NewTypedGuard(reg *metadata.Registry, name string, groups []settings.DeclaredGroup, registers ...information.Declared) domain.TypedReferenceGuard {
 	d, ok := reg.Get(name)
 	if !ok {
 		panic("unknown entity " + name)
 	}
 	repo := NewMarkedObjectsRepo(reg, nil)
-	g := &typedGuard{repo: repo, def: d, order: repo.globalOrder()}
+	g := &typedGuard{repo: repo, def: d, order: repo.globalOrder(), settingRefs: settingReferences(reg, groups, d)}
 	for _, register := range registers {
 		schema := register.Schema()
 		for _, field := range slices.Concat(schema.Dimensions, schema.Resources) {
@@ -122,12 +126,21 @@ func NewTypedGuard(reg *metadata.Registry, name string, registers ...information
 }
 
 func (g *typedGuard) CheckDelete(ctx context.Context, key id.ID) error {
-	if len(g.incoming) == 0 && len(g.registerRefs) == 0 {
+	if len(g.incoming) == 0 && len(g.registerRefs) == 0 && len(g.settingRefs) == 0 {
 		return nil
 	}
 	q := MustGetTxManager(ctx).GetQuerier(ctx)
 	if _, err := q.Exec(ctx, "SELECT id FROM "+g.def.TableName+" WHERE id=$1 FOR UPDATE", key); err != nil {
 		return err
+	}
+	for _, ref := range g.settingRefs {
+		used, err := ref.used(ctx, key)
+		if err != nil {
+			return err
+		}
+		if used {
+			return apperror.NewConflict(fmt.Sprintf("Объект выбран в настройках: «%s», поле «%s». Удаление невозможно.", ref.group.Label, ref.Label))
+		}
 	}
 	for _, spec := range g.registerRefs {
 		var count int64

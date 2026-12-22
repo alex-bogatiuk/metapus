@@ -10,8 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_payment"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bank_funds"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/cash_funds"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/funds"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/payments_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -33,7 +32,7 @@ func registerMoney(reg *registry.Registry) {
 		{Value: payments.CustomerRefund, Label: "Возврат покупателю"},
 		{Value: payments.Other, Label: "Прочее списание"},
 	})
-	reg.RegisterAccumulation(cash_funds.Register)
+	reg.RegisterAccumulation(funds.Register)
 	reg.RegisterCatalog(registry.Catalog[cash_desk.CashDesk](registry.Presentation{Singular: "Касса", Plural: "Кассы", NewLabel: "Новая касса", Genitive: "кассу"}).
 		Configure(func(s *domain.CatalogService[*cash_desk.CashDesk]) {
 			s.Hooks().OnBeforeUpdate(payments.BeforeUpdate(s.GetByID))
@@ -44,7 +43,6 @@ func registerMoney(reg *registry.Registry) {
 	reg.RegisterDocument(paymentDocument[cash_payment.CashPayment](registry.Presentation{
 		Singular: "Расходный кассовый ордер", Plural: "Расходные кассовые ордера", NewLabel: "Новый расходный кассовый ордер", Genitive: "расходный кассовый ордер",
 	}, "cash_desk_id"))
-	reg.RegisterAccumulation(bank_funds.Register)
 	reg.RegisterCatalog(registry.Catalog[bank_account.BankAccount](registry.Presentation{Singular: "Банковский счёт", Plural: "Банковские счета", NewLabel: "Новый банковский счёт", Genitive: "банковский счёт"}).Service(bankAccountService))
 	reg.RegisterDocument(paymentDocument[bank_receipt.BankReceipt](registry.Presentation{
 		Singular: "Поступление на счёт", Plural: "Поступления на счёт", NewLabel: "Новое поступление на счёт", Genitive: "поступление на счёт",
@@ -68,7 +66,7 @@ type paymentRegistration[T entity.DefinitionProvider, PT registry.DocumentModel[
 }
 
 func (r paymentRegistration[T, PT]) MovementSources() map[string][]string {
-	return map[string][]string{"organization_id": {"organization_id"}, r.account: {r.account}, "currency_id": {"currency_id"}, "amount": {"amount"}, "counterparty_id": {"counterparty_id"}, "contract_id": {"contract_id"}}
+	return map[string][]string{"organization_id": {"organization_id"}, "account": {r.account}, "currency_id": {"currency_id"}, "amount": {"amount"}, "counterparty_id": {"counterparty_id"}, "contract_id": {"contract_id"}}
 }
 
 func paymentDocument[T entity.DefinitionProvider, PT interface {

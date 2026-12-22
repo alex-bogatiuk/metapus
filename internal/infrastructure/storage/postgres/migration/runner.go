@@ -165,6 +165,13 @@ func Run(dsn string, opts ...Option) (result Result, err error) {
 		fmt.Fprintf(&out, "[permissions] %d created and granted to %s, %d regrouped\n",
 			len(synced.Created), AdminRoleCode, len(synced.Updated))
 	}
+	if o.syncRoles {
+		synced, serr := SyncRoles(ctx, db, o.roles)
+		if serr != nil {
+			return result, serr
+		}
+		fmt.Fprintf(&out, "[roles] %d created, %d permissions granted, %d revoked\n", synced.Created, synced.Granted, synced.Revoked)
+	}
 	if len(o.registers) > 0 {
 		if err := CheckAccumulationRegisters(ctx, db, o.registers); err != nil {
 			return result, err

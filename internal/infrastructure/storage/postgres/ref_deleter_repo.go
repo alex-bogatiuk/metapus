@@ -16,6 +16,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
+	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
@@ -44,6 +45,7 @@ type MarkedObjectsRepo struct {
 	resolver    *RefResolverRepo
 	events      eventlog.Writer
 	information []*information.Schema
+	settings    []settings.DeclaredGroup
 }
 
 // NewMarkedObjectsRepo creates a MarkedObjectsRepo. events may be nil; when
@@ -62,6 +64,12 @@ func NewMarkedObjectsRepo(registry *metadata.Registry, events eventlog.Writer, r
 	}
 }
 
+// WithSettings makes the settings of the given groups keep the objects they refer to.
+func (r *MarkedObjectsRepo) WithSettings(groups ...settings.DeclaredGroup) *MarkedObjectsRepo {
+	r.settings = groups
+	return r
+}
+
 // referenceSource is one column that can hold references to a target table.
 type referenceSource struct {
 	table                      string // table holding the column
@@ -77,6 +85,8 @@ type referenceSource struct {
 	header      string
 	ownerColumn string
 	lineTable   string
+	// setting is set for a field of a settings group instead of a column.
+	setting *settingReference
 }
 
 // schemaColumns records which tables carry the columns deletion relies on.
@@ -141,6 +151,9 @@ func (r *MarkedObjectsRepo) referenceSources(ctx context.Context, target metadat
 					field: field.Column, registerKey: register.Key, registerLabel: register.Label})
 			}
 		}
+	}
+	for _, ref := range settingReferences(r.registry, r.settings, target) {
+		sources = append(sources, referenceSource{table: "sys_configuration_settings", column: ref.group.Key + "." + ref.Field, field: ref.Label, setting: &ref})
 	}
 	declaredSources := len(sources)
 	for _, spec := range r.finder.buildRefSpecs(target.Name) {
@@ -259,9 +272,15 @@ func (r *MarkedObjectsRepo) incomingReferences(ctx context.Context, cols schemaC
 		if source.registerKey != "" {
 			kind = domain.SourceKindRegister
 		}
+		if source.setting != nil {
+			kind = domain.SourceKindSettings
+		}
 		for rows.Next() {
 			ref := incomingRef{kind: kind, field: source.field, label: source.registerLabel}
 			ref.source.EntityName = source.registerKey
+			if source.setting != nil {
+				ref.label = source.setting.source()
+			}
 			if markable {
 				var sourceID id.ID
 				var liveTotal int64
@@ -301,6 +320,9 @@ func ownerTable(source referenceSource) string {
 
 // incomingQuery builds the reference query for one source column.
 func incomingQuery(cols schemaColumns, source referenceSource, targetName string, ids []id.ID) (string, []any) {
+	if source.setting != nil {
+		return source.setting.query(ids)
+	}
 	table := pgx.Identifier{source.table}.Sanitize()
 	if source.lineTable != "" {
 		table = fmt.Sprintf("(SELECT ext.*,part.document_id FROM %s ext JOIN %s part USING(line_id))", table, pgx.Identifier{source.lineTable}.Sanitize())

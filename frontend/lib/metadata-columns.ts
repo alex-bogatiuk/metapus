@@ -1,5 +1,6 @@
 import { fieldSummaryExtractor } from "@/lib/selection-summary"
 import { amountUnitPairs, displayValue } from "@/lib/form-layout"
+import { parseWireDate } from "@/lib/calendar-date"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 /**
  * metadata-columns.ts — shared utility for auto-generating table columns
@@ -309,12 +310,8 @@ export function formatCellValue<T>(value: T, type: ColumnDisplayType, row?: obje
             return value ? "✓" : "—"
         case "date":
             if (typeof value === "string") {
-                try {
-                    const date = new Date(value)
-                    return Number.isNaN(date.getTime()) ? date.toLocaleDateString("ru-RU") : cellDateFormatter.format(date)
-                } catch {
-                    return String(value)
-                }
+                const date = parseWireDate(value)
+                return date ? cellDateFormatter.format(date) : value
             }
             return String(value)
         case "money": {

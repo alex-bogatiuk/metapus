@@ -1,3 +1,4 @@
+import { minorUnitsSchema } from "@/lib/money"
 import { expect, test, type Page } from "@playwright/test"
 import type { CustomerOrderResponse } from "@/configuration/trade/types/generated/http-contracts"
 import type { JsonValue } from "@/lib/json-value"
@@ -9,7 +10,7 @@ import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers
 // of open and working orders, and opens them as a board.
 const order = (n: number, status: string): CustomerOrderResponse => ({
   id: `20000000-0000-4000-8000-${String(n).padStart(12, "0")}`, version: 1, deletionMark: false, posted: true, postedVersion: 1,
-  number: `ЗК-${String(n).padStart(3, "0")}`, date: "2026-12-10T09:00:00Z", customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, status,
+  number: `ЗК-${String(n).padStart(3, "0")}`, date: "2026-12-10T09:00:00Z", customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, vatMode: "none", totalAmount: minorUnitsSchema.parse("0"), status,
 })
 
 async function open(page: Page, permissions: string[], count: number | null = 7) {

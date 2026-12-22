@@ -86,7 +86,6 @@ CREATE TABLE cat_organizations (
     phone            VARCHAR(50),
     email            VARCHAR(255),
     website          VARCHAR(255),
-    base_currency_id UUID REFERENCES cat_currencies(id),
     is_default       BOOLEAN NOT NULL DEFAULT FALSE,
 
     -- Responsible persons (moved from sys_settings.organization)
@@ -105,11 +104,9 @@ CREATE UNIQUE INDEX idx_org_inn  ON cat_organizations (inn) WHERE deletion_mark 
 -- Search / filter indexes
 CREATE INDEX idx_cat_organizations_parent          ON cat_organizations (parent_id) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_org_attributes                    ON cat_organizations USING GIN (attributes);
-CREATE INDEX idx_cat_organizations_base_currency_id ON cat_organizations (base_currency_id);
 -- Keyset pagination
 CREATE INDEX idx_cat_organizations_name_id ON cat_organizations (name ASC, id ASC);
 COMMENT ON TABLE cat_organizations IS 'Legal entities owned by tenant';
-COMMENT ON COLUMN cat_organizations.base_currency_id IS 'Main accounting currency for the organization';
 COMMENT ON COLUMN cat_organizations.is_default IS 'Indicates if this is the default organization';
 
 CREATE TABLE cat_counterparties (

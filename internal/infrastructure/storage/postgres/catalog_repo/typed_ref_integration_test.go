@@ -84,7 +84,7 @@ func TestTypedRefWriteValidation(t *testing.T) {
 		{Name: "a", DBColumn: "a", Type: metadata.TypeTypedRef, AllowedRefTypes: []string{"Cat"}},
 		{Name: "b", DBColumn: "b", Type: metadata.TypeTypedRef, AllowedRefTypes: []string{"Doc"}},
 	}})
-	guard := postgres.NewTypedGuard(reg, "Cat")
+	guard := postgres.NewTypedGuard(reg, "Cat", nil)
 	target := id.New()
 	row := &refRow{ID: id.New(), A: entity.NewTypedRef("Cat", target)}
 	require.ErrorContains(t, guard.CheckWrite(ctx, row, false), "Объект не найден")

@@ -14,7 +14,7 @@ import (
 )
 
 // FromCustomerOrder fills a goods issue that ships the customer order: the
-// order's customer, settlement references, warehouse and currency. It takes
+// order's customer, settlement references, warehouse, currency and VAT. It takes
 // what each line of the order still awaits, from the order's reserve first. An order with nothing left to
 // ship gives no issue, and only an order in progress awaits shipment: an
 // unposted issue would leave a closed order awaiting what it had shipped,
@@ -37,7 +37,7 @@ func fromCustomerOrder(ctx context.Context, readers LineReaders, order *customer
 		return apperror.NewForbidden("Нет прав видеть, что ждёт отгрузки по строкам заказа покупателя")
 	}
 	issue.CustomerID, issue.WarehouseID, issue.CurrencyID = order.CustomerID, order.WarehouseID, order.CurrencyID
-	issue.CustomerOrderID = &order.ID
+	issue.CustomerOrderID, issue.VATMode = &order.ID, order.VATMode
 	issue.OrganizationID = copyReference(order.OrganizationID)
 	issue.PayerID = copyReference(order.PayerID)
 	issue.ContractID = copyReference(order.ContractID)
@@ -50,7 +50,7 @@ func fromCustomerOrder(ctx context.Context, readers LineReaders, order *customer
 	for _, b := range awaited {
 		left[orderLine{b.OrderLine, b.ItemID}] += b.Quantity
 	}
-	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"warehouse_id": order.WarehouseID, "customer_order_id": order.ID})
+	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"organization_id": *order.OrganizationID, "warehouse_id": order.WarehouseID, "customer_order_id": order.ID})
 	if err != nil {
 		return err
 	}
@@ -72,6 +72,7 @@ func fromCustomerOrder(ctx context.Context, readers LineReaders, order *customer
 		issue.Goods = append(issue.Goods, GoodsLine{
 			LineID: id.New(), LineNo: len(issue.Goods) + 1, ItemID: line.ItemID,
 			Quantity: quantity, Reserve: fromReserve, Price: line.Price, Amount: share(line.Amount, quantity, line.Quantity),
+			VATRateID: copyReference(line.VATRateID), VATAmount: share(line.VATAmount, quantity, line.Quantity), Total: share(line.Total, quantity, line.Quantity),
 			OrderLine: new(line.Code),
 		})
 	}

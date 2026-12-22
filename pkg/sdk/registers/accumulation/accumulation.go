@@ -12,14 +12,19 @@
 //	}
 //
 //	var Register = accumulation.New[Movement](accumulation.Definition{
-//		Key: "warehouse_stock", Label: "Запасы на складах", Table: "reg_warehouse_stock", Kind: accumulation.Balances,
+//		Key: "stock", Label: "Запасы", Table: "reg_stock", Kind: accumulation.Balances,
 //	})
 //
 // The configuration registers it (registry.Registry.RegisterAccumulation)
 // and creates its tables in a migration (migration.AccumulationDDL prints
 // them). A document moves it by implementing Source. Definition.NonNegative
 // refuses postings that take a balance below zero; a reserve is a dimension
-// such as the customer order, empty (id.Nil) for the free balance.
+// such as the customer order, empty for the free balance.
+//
+// A dimension splits the balance and is filled in every movement unless it is
+// register:"dimension,optional". A register:"attribute" describes the movement
+// (the kind of operation, its basis) and splits nothing. Both are an id.ID, an
+// entity.TypedRef, a types.Date, a string or a registered enumeration.
 package accumulation
 
 import (

@@ -117,7 +117,8 @@ export function useListSelection<T extends { id: string }>(
 
     const isIndeterminate = useMemo(() => {
         if (selectAllByFilter) {
-            return excludedSet.size > 0 && !visibleIds.every((id) => excludedSet.has(id))
+            // Rows not loaded yet stay selected even when every loaded one is excluded.
+            return excludedSet.size > 0 && !isAllSelected
         }
         return !isAllSelected && (selectedSet.size > 0 || visibleIds.some((id) => selectedSet.has(id)))
     }, [visibleIds, selectedSet, excludedSet, isAllSelected, selectAllByFilter])
@@ -232,41 +233,21 @@ export function useListSelection<T extends { id: string }>(
         [itemsById, selectedSet, setSelectedIds, setSavedRecords, setSelectAllByFilter, setExcludedIds],
     )
 
-    const toggleAll = useCallback(() => {
-        if (selectAllByFilter) {
-            setSelectAllByFilter(false)
-            setExcludedIds([])
-            setSelectedIds([])
-            setSavedRecords(new Map())
-            return
-        }
-
-        if (isAllSelected) {
-            const visibleSet = new Set(visibleIds)
-            setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)))
-            setSavedRecords((prev) => {
-                const next = new Map(prev)
-                for (const id of visibleIds) next.delete(id)
-                return next
-            })
-        } else {
-            setSelectedIds((prev) => {
-                const set = new Set(prev)
-                visibleIds.forEach((id) => set.add(id))
-                return Array.from(set)
-            })
-            setSavedRecords((prev) => {
-                const next = new Map(prev)
-                for (const item of items) next.set(item.id, item)
-                return next
-            })
-        }
-    }, [isAllSelected, visibleIds, items, selectAllByFilter, setSelectedIds, setSavedRecords, setSelectAllByFilter, setExcludedIds])
-
     const clearSelection = useCallback(() => {
         setStored((prev) => ({ ...emptySelection, membership: prev.membership }))
         lastClickedIdRef.current = null
     }, [setStored])
+
+    // Any selection is dropped whole, rows outside the loaded window included;
+    // only an empty one takes the loaded rows.
+    const toggleAll = useCallback(() => {
+        if (selectAllByFilter || selectedIds.length > 0) {
+            clearSelection()
+            return
+        }
+        setSelectedIds(visibleIds.slice())
+        setSavedRecords(new Map(items.map((item) => [item.id, item])))
+    }, [selectAllByFilter, selectedIds, visibleIds, items, clearSelection, setSelectedIds, setSavedRecords])
 
     const retainFor = useCallback((membership: string) => {
         setStored((prev) => (prev.membership === membership ? prev : { ...emptySelection, membership }))

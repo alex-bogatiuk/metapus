@@ -582,10 +582,10 @@ func TestContractPriceTypeImport(t *testing.T) {
 		require.NoError(t, err)
 		return map[string]any{"fileName": "Договоры.xlsx", "content": base64.StdEncoding.EncodeToString(buf.Bytes())}
 	}
-	headers := []any{"Код", "Наименование", "Контрагент", "Тип", "Валюта", "Вид цен продажи"}
+	headers := []any{"Код", "Наименование", "Контрагент", "Тип", "Валюта", "Вид цен продажи", "Дата окончания"}
 	mapping := map[string]string{
 		"Код": "code", "Наименование": "name", "Контрагент": "counterpartyId",
-		"Тип": "type", "Валюта": "currencyId", "Вид цен продажи": "priceTypeId",
+		"Тип": "type", "Валюта": "currencyId", "Вид цен продажи": "priceTypeId", "Дата окончания": "validTo",
 	}
 	find := func(code string) (string, string, id.ID) {
 		t.Helper()
@@ -596,7 +596,7 @@ func TestContractPriceTypeImport(t *testing.T) {
 			JOIN cat_contracts__trade ext USING (id) WHERE c.code = $1`, code).Scan(&contractID, &name, &stored))
 		return contractID, name, stored
 	}
-	book := file(headers, []any{"SALE", "Договор", "SUP-1", "sale", "RUB", "PT-W"})
+	book := file(headers, []any{"SALE", "Договор", "SUP-1", "sale", "RUB", "PT-W", "31.12.2026"})
 	preview := callDocument(t, router, f.ctx, http.MethodPost, _contractsPath+"/import/preview", book, 200)
 	require.Contains(t, preview["columns"], map[string]any{"header": "Вид цен продажи", "field": "priceTypeId"})
 	book["mapping"] = mapping
@@ -606,6 +606,8 @@ func TestContractPriceTypeImport(t *testing.T) {
 	require.Empty(t, loaded["errors"])
 	contractID, _, stored := find("SALE")
 	require.Equal(t, priceID, stored)
+	read := callDocument(t, router, f.ctx, http.MethodGet, _contractsPath+"/"+contractID, nil, 200)
+	require.Equal(t, "2026-12-31", read["validTo"])
 
 	failed := file(headers,
 		[]any{"SALE", "Это имя откатится", "SUP-1", "sale", "RUB", "PT-W"},

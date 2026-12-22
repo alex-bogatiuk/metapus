@@ -1,3 +1,4 @@
+import { parseWireDate } from "@/lib/calendar-date"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 import type { MetadataField } from "@/lib/schemas/metadata"
 import { evaluateExpression } from "@/lib/calc-engine"
@@ -150,6 +151,10 @@ export function convertCellText(column: MetadataField, text: string, resolve: (c
         case "date": {
             const date = parseDateText(value)
             return date ? { value: date } : null
+        }
+        case "datetime": {
+            const moment = parseWireDate(parseDateText(value) ?? value)
+            return moment ? { value: moment.toISOString() } : null
         }
         default: {
             const option = column.enumValues?.find((item) => item.label.toLowerCase() === value.toLowerCase() || item.value === value)

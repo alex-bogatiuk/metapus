@@ -1,6 +1,10 @@
 package dto
 
-import "time"
+import (
+	"time"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/types"
+)
 
 // DocumentStatusChange is one row of a document's status history: the
 // status the document was written in and the one it had before (empty for a
@@ -46,10 +50,12 @@ type DocumentStatusHistoryResponse struct {
 // outdated (documents before its period's end changed after it), and
 // whether an earlier period is to be closed again before it can be posted.
 type SequenceStateResponse struct {
-	Sequence      string     `json:"sequence"`
-	PeriodFrom    time.Time  `json:"periodFrom"`
-	PeriodTo      time.Time  `json:"periodTo"`
-	Boundary      *time.Time `json:"boundary,omitempty"`
-	Outdated      bool       `json:"outdated"`
-	EarlierBroken bool       `json:"earlierBroken"`
+	Sequence   string     `json:"sequence"`
+	PeriodFrom time.Time  `json:"periodFrom"`
+	PeriodTo   time.Time  `json:"periodTo"`
+	Boundary   *time.Time `json:"boundary,omitempty"`
+	// BoundaryDate is the boundary's day in the tenant's time zone.
+	BoundaryDate  *types.Date `json:"boundaryDate,omitempty"`
+	Outdated      bool        `json:"outdated"`
+	EarlierBroken bool        `json:"earlierBroken"`
 }

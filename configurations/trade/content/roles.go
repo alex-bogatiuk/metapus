@@ -1,0 +1,116 @@
+package content
+
+import (
+	"slices"
+
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/bank_account"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/cash_desk"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/vat_rate"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/warehouse"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_payment"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_payment"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/month_closing"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/funds"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+)
+
+// The roles the configuration adds to the platform's.
+const (
+	RoleStorekeeper = "storekeeper"
+	RoleCashier     = "cashier"
+)
+
+var (
+	_read = []string{"read"}
+	_edit = []string{"read", "create", "update"}
+	// _process is a document's work without marking it for deletion.
+	_process = []string{"read", "create", "update", "post", "unpost"}
+	_full    = []string{"read", "create", "update", "delete", "post", "unpost"}
+)
+
+// registerRoles declares who does what in the trade: the manager sells, buys
+// and sets prices, the storekeeper ships and receives, the cashier handles
+// cash, the accountant keeps the documents, the money and the cost. Reopening
+// a closed order stays with the administrator.
+func registerRoles(reg *registry.Registry) {
+	goods := []entity.Definition{item.Definition, warehouse.Definition, vat_rate.Definition, price_type.Definition, order_state.Definition}
+	money := []entity.Definition{cash_desk.Definition, bank_account.Definition}
+	parties := []string{"catalog:organization:read", "catalog:counterparty:read", "catalog:contract:read", "catalog:currency:read"}
+	cash := []entity.Definition{cash_receipt.Definition, cash_payment.Definition}
+	bank := []entity.Definition{bank_receipt.Definition, bank_payment.Definition}
+	invoices := []entity.Definition{goods_issue.Definition, goods_receipt.Definition}
+
+	registry.DeclareRole(reg, registry.Role{Code: registry.RoleUser, Grants: allow(_read, goods...)})
+	registry.DeclareRole(reg, registry.Role{Code: registry.RoleManager, Grants: slices.Concat(
+		allow(_read, goods...), allow(_edit, item.Definition), allow(_read, money...),
+		allow(_full, customer_order.Definition, price_setting.Definition), allow(_full, invoices...),
+		allow(_read, cash...), allow(_read, bank...),
+		readRegisters(stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register),
+		readReports(StockBalancesReport, CustomerOrdersReport, CustomerSettlementsReport, SalesReport),
+	)})
+	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(
+		allow(_read, goods...), allow(_edit, vat_rate.Definition), allow(_edit, money...),
+		allow(_read, customer_order.Definition, price_setting.Definition), allow(_full, invoices...),
+		allow(_full, cash...), allow(_full, bank...), allow(_full, month_closing.Definition),
+		readRegisters(stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register,
+			sales.Register, purchases.Register, inventory_cost.Register, funds.Register),
+		readReports(StockBalancesReport, CustomerOrdersReport, CustomerSettlementsReport, SalesReport),
+	)})
+	registry.DeclareRole(reg, registry.Role{
+		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка и отгрузка товаров, остатки на складах",
+		Grants: slices.Concat(
+			allow(_read, goods...), parties, allow(_read, customer_order.Definition), allow(_process, invoices...),
+			readRegisters(stock.Register, customer_orders.Register), readReports(StockBalancesReport, CustomerOrdersReport),
+		),
+	})
+	registry.DeclareRole(reg, registry.Role{
+		Code: RoleCashier, Name: "Кассир", Description: "Приём и выдача наличных, расчёты с контрагентами",
+		Grants: slices.Concat(
+			parties, allow(_read, cash_desk.Definition), allow(_process, cash...),
+			readRegisters(customer_settlements.Register, supplier_settlements.Register), readReports(CustomerSettlementsReport),
+		),
+	})
+}
+
+func allow(actions []string, entities ...entity.Definition) []string {
+	var codes []string
+	for _, def := range entities {
+		for _, action := range actions {
+			codes = append(codes, def.Permission()+":"+action)
+		}
+	}
+	return codes
+}
+
+func readRegisters(registers ...interface{ Key() string }) []string {
+	codes := make([]string, len(registers))
+	for i, r := range registers {
+		codes[i] = "register:" + r.Key() + ":read"
+	}
+	return codes
+}
+
+func readReports(keys ...string) []string {
+	codes := make([]string, len(keys))
+	for i, key := range keys {
+		codes[i] = "report:" + key + ":read"
+	}
+	return codes
+}

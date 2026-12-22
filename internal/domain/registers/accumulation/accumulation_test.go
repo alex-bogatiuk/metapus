@@ -18,7 +18,7 @@ import (
 type stockMovement struct {
 	entity.MovementBase
 	WarehouseID id.ID            `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
-	Lot         string           `db:"lot" json:"lot" register:"dimension"`
+	Lot         string           `db:"lot" json:"lot" register:"dimension,optional"`
 	Quantity    types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
 	Cost        types.MinorUnits `db:"cost" json:"cost" meta:"label:Себестоимость" register:"resource,currency=currency_id"`
 	CurrencyID  id.ID            `db:"currency_id" json:"currencyId" meta:"ref:currency" register:"dimension"`
@@ -87,6 +87,7 @@ type receipt struct {
 	entity.Document
 	register  *accumulation.Register[stockMovement]
 	warehouse id.ID
+	currency  id.ID
 	quantity  int64
 	ownPeriod time.Time
 }
@@ -94,8 +95,8 @@ type receipt struct {
 func (r *receipt) GetDocumentType() string { return "Receipt" }
 
 func (r *receipt) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
-	r.register.Receipt(out, stockMovement{WarehouseID: r.warehouse, Quantity: types.Quantity(r.quantity)})
-	r.register.Expense(out, stockMovement{MovementBase: entity.MovementBase{Period: r.ownPeriod}, WarehouseID: r.warehouse, Quantity: 1})
+	r.register.Receipt(out, stockMovement{WarehouseID: r.warehouse, CurrencyID: r.currency, Quantity: types.Quantity(r.quantity)})
+	r.register.Expense(out, stockMovement{MovementBase: entity.MovementBase{Period: r.ownPeriod}, WarehouseID: r.warehouse, CurrencyID: r.currency, Quantity: 1})
 	return nil
 }
 
@@ -105,7 +106,7 @@ func (r *receipt) RegisterMovements(_ context.Context, out *accumulation.Movemen
 func TestVisitorStampsTheDocumentsMovements(t *testing.T) {
 	t.Parallel()
 	register := accumulation.New[stockMovement](stockDefinition)
-	doc := &receipt{Document: entity.NewDocument(), register: register, warehouse: id.New(), quantity: 7, ownPeriod: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)}
+	doc := &receipt{Document: entity.NewDocument(), register: register, warehouse: id.New(), currency: id.New(), quantity: 7, ownPeriod: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)}
 	doc.Date = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	set := posting.NewMovementSet()
 	require.NoError(t, accumulation.Visitor{}.CollectMovements(context.Background(), doc, set))

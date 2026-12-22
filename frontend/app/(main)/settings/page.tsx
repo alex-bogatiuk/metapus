@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ChevronRight, SlidersHorizontal } from "lucide-react"
+import { ChevronRight, Settings2, SlidersHorizontal } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { FunctionalOptionsSection } from "@/components/settings/functional-options-section"
@@ -15,6 +15,9 @@ import { PermissionGate } from "@/components/auth/permission-gate"
 import { SYSTEM_ADMIN } from "@/lib/system-permissions"
 import { getSettingsPages, settingsSections } from "@/lib/settings-registry"
 import type { SettingSectionDef } from "@/lib/settings-registry"
+import { SettingsGroupForm } from "@/components/settings/settings-group-form"
+import { Button } from "@/components/ui/button"
+import { useSettingsGroups } from "@/hooks/useSettingsGroups"
 import { SettingsSectionRenderer } from "@/components/settings/settings-section-renderer"
 import { createTabStateKey } from "@/stores/useTabStateStore"
 
@@ -25,7 +28,8 @@ const tabStateKeys = {
 // The system settings. The user's own preferences (theme, formats) open from
 // the profile menu in the sidebar (UserPreferencesDialog).
 
-// A sys_settings JSONB section, or the id of a page a configuration registers.
+// A sys_settings JSONB section, the id of a page a configuration registers, or
+// "configuration:<key>" of a group of settings it declares.
 type ActiveSection = SettingsSection | (string & {})
 
 const DEFAULT_SECTION = "performance"
@@ -36,6 +40,8 @@ const optionsPage = {
   title: "Функциональные опции",
   description: "Доступность функций",
 }
+
+const groupSection = (key: string) => `configuration:${key}`
 
 const generalSections = settingsSections.filter((s) => s.category === "general")
 const moduleSections = settingsSections.filter((s) => s.category === "module")
@@ -73,14 +79,17 @@ function SettingsPageContent() {
   const activeDef = settingsSections.find((s) => s.id === activeSection) as SettingSectionDef | undefined
   const pageGroups = settingsPageGroups()
   const activePage = getSettingsPages().find((p) => p.id === activeSection)
+  const groups = useSettingsGroups()
+  const activeGroup = groups.data?.find((group) => groupSection(group.key) === activeSection)
   // A remembered section that no longer exists (the former profile among
   // them) opens the first one.
-  const sectionExists = !!activeDef || !!activePage || activeOptions
+  const sectionExists = !!activeDef || !!activePage || activeOptions || !!activeGroup
+  const awaitingGroups = !groups.data && activeSection.startsWith(groupSection(""))
   const awaitingOptions = (status === "idle" || status === "loading")
     && (requestedSection === optionsPage.id || rememberedSection === optionsPage.id)
   useEffect(() => {
-    if (!sectionExists && !awaitingOptions) setRememberedSection(DEFAULT_SECTION)
-  }, [sectionExists, awaitingOptions, setRememberedSection])
+    if (!sectionExists && !awaitingOptions && !awaitingGroups) setRememberedSection(DEFAULT_SECTION)
+  }, [sectionExists, awaitingOptions, awaitingGroups, setRememberedSection])
 
   return (
     <div className="flex h-full flex-col md:flex-row">
@@ -126,6 +135,33 @@ function SettingsPageContent() {
           </div>
         )}
 
+        {/* Groups of settings the configuration declares */}
+        {(!!groups.data?.length || !!groups.error) && (
+          <div className="mt-4 border-t pt-4 px-2">
+            <div className="px-3 mb-2">
+              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                Конфигурация
+              </span>
+            </div>
+            <nav aria-label="Конфигурация" className="flex flex-col gap-0.5">
+              {groups.data?.map((group) => (
+                <SidebarItem
+                  key={group.key}
+                  section={{ icon: Settings2, title: group.label, description: group.description }}
+                  isActive={groupSection(group.key) === activeSection}
+                  onClick={() => setActiveSection(groupSection(group.key))}
+                />
+              ))}
+            </nav>
+            {!groups.data && (
+              <div role="alert" className="flex flex-col items-start gap-2 px-3 text-xs text-muted-foreground">
+                Настройки конфигурации не загружены.
+                <Button variant="outline" size="sm" onClick={() => void groups.mutate()}>Повторить</Button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Settings pages registered by configurations */}
         {pageGroups.map(([group, pages]) => (
           <div key={group} className="mt-4 border-t pt-4 px-2">
@@ -168,6 +204,13 @@ function SettingsPageContent() {
               ))}
             </optgroup>
           )}
+          {!!groups.data?.length && (
+            <optgroup label="Конфигурация">
+              {groups.data.map((group) => (
+                <option key={group.key} value={groupSection(group.key)}>{group.label}</option>
+              ))}
+            </optgroup>
+          )}
           {pageGroups.map(([group, pages]) => (
             <optgroup key={group} label={group}>
               {pages.map((page) => (
@@ -179,7 +222,7 @@ function SettingsPageContent() {
       </div>
 
       {/* Right content area */}
-      <ScrollArea data-material="workspace" className="min-h-0 w-full flex-1">
+      <ScrollArea fitWidth data-material="workspace" className="min-h-0 w-full flex-1">
         <div className="mx-auto max-w-4xl px-6 py-6">
           {activeOptions ? (
             <>
@@ -193,6 +236,14 @@ function SettingsPageContent() {
                 <p className="mt-0.5 text-sm text-muted-foreground">{activePage.description}</p>
               </div>
               <activePage.component />
+            </>
+          ) : activeGroup ? (
+            <>
+              <div className="mb-6">
+                <h2 className="text-lg font-semibold text-foreground">{activeGroup.label}</h2>
+                {activeGroup.description && <p className="mt-0.5 text-sm text-muted-foreground">{activeGroup.description}</p>}
+              </div>
+              <SettingsGroupForm key={activeGroup.key} group={activeGroup} />
             </>
           ) : activeDef ? (
             <>

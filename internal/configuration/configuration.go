@@ -125,6 +125,7 @@ func Compose(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) *v1.Fac
 	}
 	v1.ResolvePoints(reg)
 	reg.ResolveMetadata()
+	reg.Roles() // a grant without a permission fails here, not in a tenant's migration
 	return reg
 }
 

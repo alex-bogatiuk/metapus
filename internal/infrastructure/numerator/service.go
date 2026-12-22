@@ -62,14 +62,18 @@ func (s *Service) getQuerier(ctx context.Context) Querier {
 }
 
 // GetNextNumber takes the next number of the series for the period, e.g.
-// INV-2026-00001.
+// INV-2026-00001. The year and month are the period's in the tenant's time zone.
 func (s *Service) GetNextNumber(ctx context.Context, cfg corenumerator.Config, period time.Time) (string, error) {
 	if s == nil {
 		return "", fmt.Errorf("numerator service is not initialized")
 	}
 	started := time.Now()
+	period, err := s.localPeriod(ctx, cfg, period)
+	if err != nil {
+		return "", err
+	}
 	var num int64
-	err := s.getQuerier(ctx).QueryRow(ctx, `
+	err = s.getQuerier(ctx).QueryRow(ctx, `
 		INSERT INTO sys_sequences (key, current_val)
 		VALUES ($1, 1)
 		ON CONFLICT (key) DO UPDATE SET current_val = sys_sequences.current_val + 1
@@ -80,6 +84,27 @@ func (s *Service) GetNextNumber(ctx context.Context, cfg corenumerator.Config, p
 		return "", fmt.Errorf("next number: %w", err)
 	}
 	return cfg.Format(period, num), nil
+}
+
+// The time zones farthest from UTC.
+var (
+	westmost = time.FixedZone("UTC-12", -12*60*60)
+	eastmost = time.FixedZone("UTC+14", 14*60*60)
+)
+
+// localPeriod is the period in the tenant's time zone. The zone is read only
+// for a moment near the turn of the series' year or month, when the number
+// depends on it.
+func (s *Service) localPeriod(ctx context.Context, cfg corenumerator.Config, period time.Time) (time.Time, error) {
+	west, east := period.In(westmost), period.In(eastmost)
+	if cfg.SequenceKey(west) == cfg.SequenceKey(east) && cfg.Format(west, 0) == cfg.Format(east, 0) {
+		return west, nil
+	}
+	loc, err := tenantdb.Location(ctx, s.getQuerier(ctx))
+	if err != nil {
+		return time.Time{}, err
+	}
+	return period.In(loc), nil
 }
 
 // seriesName labels a series without its period, so the metric keeps one

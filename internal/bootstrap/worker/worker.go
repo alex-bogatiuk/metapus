@@ -626,6 +626,8 @@ func (w *MultiTenantWorker) buildAutomationEngine(policies *security.PolicyEngin
 		return nil, err
 	}
 
+	engine.SetLocation(postgres.LocationOrUTC)
+
 	// ── Report Generator ────────────────────────────────────────────────
 	comp := w.reportCompiler(policies)
 

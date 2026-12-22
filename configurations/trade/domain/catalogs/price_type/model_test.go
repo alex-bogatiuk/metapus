@@ -15,6 +15,7 @@ import (
 type saveWriter struct {
 	calls       []string
 	currency    id.ID
+	withoutVAT  bool
 	found, used bool
 	lockErr     error
 	locked      id.ID
@@ -27,10 +28,10 @@ func (r *saveWriter) LockWrites(context.Context) error {
 	return r.lockErr
 }
 
-func (r *saveWriter) Lock(_ context.Context, priceType id.ID) (id.ID, bool, error) {
+func (r *saveWriter) Lock(_ context.Context, priceType id.ID) (Info, bool, error) {
 	r.calls = append(r.calls, "Lock")
 	r.locked = priceType
-	return r.currency, r.found, nil
+	return Info{CurrencyID: r.currency, WithoutVAT: r.withoutVAT}, r.found, nil
 }
 
 func (r *saveWriter) Referenced(_ context.Context, priceType id.ID) (bool, error) {
@@ -100,6 +101,15 @@ func TestBeforeSave(t *testing.T) {
 		e := &PriceType{Catalog: entity.NewCatalog("PT", "Основная"), CurrencyID: currency, IsMain: true}
 		require.ErrorIs(t, BeforeSave(r)(t.Context(), e), lockErr)
 		require.Equal(t, []string{"LockWrites"}, r.calls)
+	})
+	t.Run("used_prices_keep_their_VAT", func(t *testing.T) {
+		r := &saveWriter{currency: currency, withoutVAT: true, found: true, used: true}
+		err := BeforeSave(r)(t.Context(), &PriceType{Catalog: entity.NewCatalog("PT", "Оптовая"), CurrencyID: currency})
+		appErr, ok := apperror.AsAppError(err)
+		require.True(t, ok)
+		require.Equal(t, CodeVATLocked, appErr.Code)
+		r.used = false
+		require.NoError(t, BeforeSave(r)(t.Context(), &PriceType{Catalog: entity.NewCatalog("PT", "Оптовая"), CurrencyID: currency}))
 	})
 	t.Run("zero_currency", func(t *testing.T) {
 		e := PriceType{Catalog: entity.NewCatalog("PT", "Розничная"), CurrencyID: id.Nil()}

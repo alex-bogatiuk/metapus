@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { AppliedListQuery } from "@/hooks/useEntityListPage"
 import { useListViewItems, type ListFetcher } from "@/hooks/useListViewItems"
+import { parseWireDate } from "@/lib/calendar-date"
 
 export interface ListCalendarConfig<T> {
   /** The list filter field of the date (its column, e.g. "date"). */
@@ -44,8 +45,8 @@ const MONTH_PAGE = 500
 
 function parseItemDate(raw: string | Date | null): Date | null {
   if (!raw) return null
-  const d = raw instanceof Date ? raw : new Date(raw)
-  return Number.isNaN(d.getTime()) ? null : d
+  if (typeof raw === "string") return parseWireDate(raw) ?? null
+  return Number.isNaN(raw.getTime()) ? null : raw
 }
 
 function dayKey(year: number, month: number, day: number): string {
@@ -118,13 +119,13 @@ export function ListCalendarView<T extends { id: string }>({
     () => buildMonthGrid(viewMonth.year, viewMonth.month),
     [viewMonth.year, viewMonth.month],
   )
-  // The grid's days, from local midnight of its first to that of the day after its last.
+  // The grid's days, from its first to its last.
   const range = useMemo(() => {
     const first = cells[0]
     const last = cells[cells.length - 1]
     return [
-      { field: config.dateFilterField, operator: "gte" as const, value: new Date(first.year, first.month, first.day).toISOString() },
-      { field: config.dateFilterField, operator: "lt" as const, value: new Date(last.year, last.month, last.day + 1).toISOString() },
+      { field: config.dateFilterField, operator: "gte" as const, value: dayKey(first.year, first.month, first.day) },
+      { field: config.dateFilterField, operator: "lte" as const, value: dayKey(last.year, last.month, last.day) },
     ]
   }, [cells, config.dateFilterField])
   const month = useListViewItems(fetcher, query, range, { pageSize: MONTH_PAGE, all: { cap: MONTH_CAP }, fields: config.requiredFields })

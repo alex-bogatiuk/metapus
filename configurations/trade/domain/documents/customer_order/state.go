@@ -13,6 +13,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/order_state_history"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -26,19 +28,34 @@ import (
 // a new order without a price type takes the main one of its currency and a
 // selected price type is checked (ApplyPriceType; creating tells a new order
 // from a stored one, previousPriceType is the stored order's price type),
-// new lines get their codes (AssignCodes), lines without a price use the
-// line pricer (FillPrices), the state sets
-// the status and what a closed order gives up (ApplyState), and a changed
-// state is written to the order state history (RecordState).
-func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader, pricer pricing.LinePricer, codes LineCodes) func(context.Context, *CustomerOrder, bool, *id.ID) error {
+// new lines get their codes (AssignCodes), a line with only a price or only
+// an amount gets the other (pricing.FillAmounts), VAT takes its defaults,
+// lines without a price use the line pricer (FillPrices), VAT and totals are
+// calculated, the state sets the status and what a closed order gives up
+// (ApplyState), and a changed state is written to the order state history
+// (RecordState).
+func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader, taxes vat.Reader, pricer pricing.LinePricer, codes LineCodes) func(context.Context, *CustomerOrder, bool, *id.ID) error {
 	return func(ctx context.Context, order *CustomerOrder, creating bool, previousPriceType *id.ID) error {
-		if err := ApplyPriceType(ctx, priceTypes, order, creating, previousPriceType); err != nil {
+		priceType, err := ApplyPriceType(ctx, priceTypes, order, creating, previousPriceType)
+		if err != nil {
 			return err
 		}
 		if err := AssignCodes(ctx, codes, order); err != nil {
 			return err
 		}
-		if err := FillPrices(ctx, pricer, order); err != nil {
+		if err := pricing.FillAmounts(order.PricedLines()); err != nil {
+			return err
+		}
+		terms := order.VATTerms()
+		terms.PricesWithoutVAT = priceType.WithoutVAT
+		rates, err := vat.Fill(ctx, taxes, terms)
+		if err != nil {
+			return err
+		}
+		if err := FillPrices(ctx, pricer, order, priceType, rates); err != nil {
+			return err
+		}
+		if err := vat.Calculate(order.VATTerms(), rates); err != nil {
 			return err
 		}
 		if err := ApplyState(ctx, statuses, order); err != nil {
@@ -63,33 +80,34 @@ func ApplyContractPriceType(ctx context.Context, contracts contract_trade.Reader
 
 // ApplyPriceType defaults a new order and checks its selected price type.
 // An existing order can keep a marked price type it already references.
-func ApplyPriceType(ctx context.Context, priceTypes price_type.Reader, order *CustomerOrder, creating bool, previousPriceType *id.ID) error {
+// The result is the order's price type, zero without one.
+func ApplyPriceType(ctx context.Context, priceTypes price_type.Reader, order *CustomerOrder, creating bool, previousPriceType *id.ID) (price_type.Info, error) {
 	if err := order.validatePriceType(); err != nil {
-		return err
+		return price_type.Info{}, err
 	}
 	if creating && order.PriceTypeID == nil {
 		main, found, err := priceTypes.Main(ctx, order.CurrencyID)
 		if err != nil {
-			return err
+			return price_type.Info{}, err
 		}
 		if found {
 			order.PriceTypeID = &main.ID
 		}
 	}
 	if order.PriceTypeID == nil {
-		return nil
+		return price_type.Info{}, nil
 	}
 	info, err := priceTypes.Get(ctx, *order.PriceTypeID)
 	if err != nil {
-		return err
+		return price_type.Info{}, err
 	}
 	if info.DeletionMark && (creating || previousPriceType == nil || *previousPriceType != *order.PriceTypeID) {
-		return apperror.NewBusinessRule(price_type.CodeInvalid, "Выберите действующий вид цен")
+		return price_type.Info{}, apperror.NewBusinessRule(price_type.CodeInvalid, "Выберите действующий вид цен")
 	}
 	if info.CurrencyID != order.CurrencyID {
-		return apperror.NewBusinessRule(price_type.CodeCurrencyMismatch, "Валюта вида цен не совпадает с валютой заказа")
+		return price_type.Info{}, apperror.NewBusinessRule(price_type.CodeCurrencyMismatch, "Валюта вида цен не совпадает с валютой заказа")
 	}
-	return nil
+	return info, nil
 }
 
 // RecordState writes the order's state to the history at the moment at,
@@ -147,8 +165,10 @@ func AssignCodes(ctx context.Context, codes LineCodes, order *CustomerOrder) err
 }
 
 // FillPrices prices lines with a zero price through the configured pricer
-// and calculates the corresponding line amounts.
-func FillPrices(ctx context.Context, pricer pricing.LinePricer, order *CustomerOrder) error {
+// and calculates the corresponding line amounts. The pricer's prices are
+// those of the order's price type, with VAT or without it; the order takes
+// them as its own amounts are counted (vat.ConvertPrice).
+func FillPrices(ctx context.Context, pricer pricing.LinePricer, order *CustomerOrder, priceType price_type.Info, rates vat.Rates) error {
 	if !slices.ContainsFunc(order.Goods, func(line GoodsLine) bool { return line.Price.IsZero() }) {
 		return nil
 	}
@@ -197,11 +217,18 @@ func FillPrices(ctx context.Context, pricer pricing.LinePricer, order *CustomerO
 		case result.Price.IsZero():
 			continue
 		}
-		amount, err := pricing.LineAmount(result.Price, line.Quantity)
+		price := result.Price
+		if order.PriceTypeID != nil && line.VATRateID != nil {
+			price, err = vat.ConvertPrice(price, priceType.WithoutVAT, order.VATMode, rates[*line.VATRateID])
+			if err != nil {
+				return apperror.NewInternal(fmt.Errorf("line_prices: line %s: %w", lineID, err))
+			}
+		}
+		amount, err := pricing.LineAmount(price, line.Quantity)
 		if err != nil {
 			return apperror.NewInternal(fmt.Errorf("line_prices: line %s: %w", lineID, err))
 		}
-		calculated = append(calculated, pricedLine{line: line, price: result.Price, amount: amount})
+		calculated = append(calculated, pricedLine{line: line, price: price, amount: amount})
 	}
 	for _, result := range calculated {
 		result.line.Price, result.line.Amount = result.price, result.amount
@@ -217,7 +244,7 @@ func copyID(value *id.ID) *id.ID {
 }
 
 // ApplyState runs before the order is saved, in its transaction: it gives a
-// new order the state «Новый», takes the status of the order's state and,
+// new order the state of the settings, takes the status of the order's state and,
 // for a closed order, works out from the registers how much of each line is
 // cancelled and how much reserve is released, so that after the order's
 // posting it awaits nothing more and holds no reserve. RegisterMovements
@@ -225,8 +252,11 @@ func copyID(value *id.ID) *id.ID {
 // cancels and releases nothing, so reopening one restores it.
 func ApplyState(ctx context.Context, statuses order_state.Statuses, order *CustomerOrder) error {
 	if order.StateID == nil {
-		state := order_state.New
-		order.StateID = &state
+		values, err := Settings.Get(ctx)
+		if err != nil {
+			return err
+		}
+		order.StateID = &values.NewOrderStateID
 	}
 	status, err := statuses.StatusOf(ctx, *order.StateID)
 	if err != nil {
@@ -239,6 +269,9 @@ func ApplyState(ctx context.Context, statuses order_state.Statuses, order *Custo
 	if !status.Closed() {
 		return nil
 	}
+	if err := settlement_parties.ValidateOrganizationReference(order.OrganizationID); err != nil {
+		return err
+	}
 
 	// What the order's current posting adds: awaited per line, and the
 	// order's own reserve less what it released per item.
@@ -250,7 +283,7 @@ func ApplyState(ctx context.Context, statuses order_state.Statuses, order *Custo
 	if err != nil {
 		return err
 	}
-	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"warehouse_id": order.WarehouseID, "customer_order_id": order.ID})
+	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"organization_id": *order.OrganizationID, "warehouse_id": order.WarehouseID, "customer_order_id": order.ID})
 	if err != nil {
 		return err
 	}

@@ -248,6 +248,27 @@ test("a closed form keeps its values on screen until the list is ready and drops
   await expect(tab).not.toHaveAttribute("data-dirty", "true")
 })
 
+test("a closed form opened again before the list is ready shows the saved record", async ({ page }) => {
+  const server = await setup(page)
+  const path = `${server.listPath}/${targetId}`
+  await page.goto(server.listPath)
+  await (await targetRow(page)).dblclick()
+  await autoField(page, "name").fill("Брошенный черновик")
+
+  await page.route(url => url.pathname === server.listPath && url.searchParams.has("_rsc"), () => {})
+  const tab = page.locator(`[data-tab-id="${path}"]`)
+  await tab.getByRole("button").click()
+  await page.getByRole("button", { name: "Закрыть без сохранения", exact: true }).click()
+  await expect(tab).toHaveCount(0)
+  await expect(page).toHaveURL(path)
+
+  await page.getByRole("button", { name: "Поиск и команды" }).click()
+  await page.getByRole("option", { name: /Брошенный черновик/ }).click()
+  await expect(tab).toHaveCount(1)
+  await expect(autoField(page, "name")).toHaveValue("Запись исходная")
+  await expect(tab).not.toHaveAttribute("data-dirty", "true")
+})
+
 test("useCatalogForm back to list selects the open record", async ({ page }) => {
   const server = await setup(page, "counterparty")
   await page.goto(`${server.listPath}/${targetId}`)

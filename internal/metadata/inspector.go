@@ -21,6 +21,7 @@ var (
 	rawAmountType    = reflect.TypeFor[types.RawAmount]()
 	typedRefType     = reflect.TypeFor[entity.TypedRef]()
 	decimalType      = reflect.TypeFor[decimal.Decimal]()
+	dateType         = reflect.TypeFor[types.Date]()
 	paletteColorType = reflect.TypeFor[types.PaletteColor]()
 )
 
@@ -86,7 +87,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 				tp := TablePartDef{
 					Name:    partName,
 					Label:   label,
-					Columns: inspectColumns(elemType, def.Name+"."+partName),
+					Columns: checkedColumns(inspectColumns(elemType, def.Name+"."+partName), def.Name+"."+partName),
 				}
 				def.TableParts = append(def.TableParts, tp)
 				continue
@@ -94,6 +95,9 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 		}
 
 		// Regular Field
+		if metaValue(field, "recalc") != "" || metaValue(field, "recalcOn") != "" {
+			panic(def.Name + "." + field.Name + ": recalc is for the columns of a table part")
+		}
 		label := metaLabel(field)
 		if label == "" {
 			label = guessLabel(field.Name)
@@ -155,7 +159,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 
 // InspectTablePart describes a collection already bound to its storage table.
 func InspectTablePart(name, table, label string, line reflect.Type) TablePartDef {
-	return TablePartDef{Name: name, SQLTable: table, Label: label, Columns: inspectColumns(line, name)}
+	return TablePartDef{Name: name, SQLTable: table, Label: label, Columns: checkedColumns(inspectColumns(line, name), name)}
 }
 
 func inspectColumns(t reflect.Type, owner string) []FieldDef {
@@ -188,6 +192,8 @@ func inspectColumns(t reflect.Type, owner string) []FieldDef {
 			ReadOnly:   isReadOnly(field),
 			ListHidden: metaHasListFalse(field),
 			Calc:       metaValue(field, "calc"),
+			Recalc:     metaValue(field, "recalc"),
+			RecalcOn:   metaValue(field, "recalcOn"),
 		}
 		mapFieldType(&fDef, field, owner)
 		fDef.Default = fieldDefault(&fDef, field, owner)
@@ -286,7 +292,12 @@ func mapFieldType(def *FieldDef, field reflect.StructField, owner string) {
 		return
 	}
 
+	// A moment has a time; only types.Date is a calendar day.
 	if actual == reflect.TypeFor[time.Time]() {
+		def.Type = TypeDatetime
+		return
+	}
+	if actual == dateType {
 		def.Type = TypeDate
 		return
 	}

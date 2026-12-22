@@ -190,7 +190,7 @@ func TestWebhookNotificationIsNotControlled(t *testing.T) {
 		adapter.messages = nil
 		history.entries = nil
 		payload := map[string]any{"doc": doc, "action": "incoming_webhook", "entityType": "automation_webhook"}
-		want, err := engine.RenderTemplate(rule.ActionTemplate, payload)
+		want, err := engine.RenderTemplate(t.Context(), rule.ActionTemplate, payload)
 		require.NoError(t, err)
 		require.NoError(t, engine.HandleWebhook(t.Context(), rule.ID, payload))
 		require.Len(t, adapter.messages, 2)

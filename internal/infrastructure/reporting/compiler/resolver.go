@@ -31,6 +31,7 @@ type resolver struct {
 	typedOutputs          map[string]bool
 	moneyOutputs          map[string]bool
 	quantityOutputs       map[string]bool
+	enumOutputs           map[string][]metadata.EnumValue
 	rawOutputs            map[string]bool
 	filterFields          map[string]filter.FieldSpec
 	authorizeField        func(entity, field string) error
@@ -53,6 +54,7 @@ func newResolver(reg *metadata.Registry, ds *schema.Dataset, maxDepth int) *reso
 		registry:        reg,
 		moneyOutputs:    make(map[string]bool),
 		quantityOutputs: make(map[string]bool),
+		enumOutputs:     make(map[string][]metadata.EnumValue),
 		rawOutputs:      make(map[string]bool),
 		filterFields:    make(map[string]filter.FieldSpec),
 		dataset:         ds,
@@ -139,6 +141,13 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 		}
 		r.moneyOutputs[field.OutputName()] = field.Type == schema.TypeMoney
 		r.quantityOutputs[field.OutputName()] = field.Type == schema.TypeQuantity
+		if field.Type == schema.TypeEnum {
+			values := make([]metadata.EnumValue, len(field.EnumValues))
+			for i, v := range field.EnumValues {
+				values[i] = metadata.EnumValue{Value: v.Value, Label: v.Label}
+			}
+			r.enumOutputs[field.OutputName()] = values
+		}
 		r.rawOutputs[field.OutputName()] = field.Type == schema.TypeMoney && field.Money != nil && field.Money.AmountType == reportcontract.AmountTypeRaw
 		r.filterFields[path] = datasetFilterSpec(field)
 		return expr, field.OutputName(), nil
@@ -278,6 +287,9 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 
 	r.moneyOutputs[outputAlias] = finalField.Type == metadata.TypeMoney
 	r.quantityOutputs[outputAlias] = finalField.Type == metadata.TypeNumber && finalField.ValueScale == int(types.QuantityScale)
+	if len(finalField.EnumValues) > 0 {
+		r.enumOutputs[outputAlias] = finalField.EnumValues
+	}
 	r.filterFields[path] = referenceFilterSpec(finalField)
 	return expr, outputAlias, nil
 }

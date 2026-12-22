@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test"
 import { Star } from "lucide-react"
 import { registerNavigation } from "../../lib/navigation"
-import { navigationTitleForUrl, resolveTitleFromUrl } from "../../lib/tab-utils"
+import { navigationTitleForUrl, newRecordMark, newRecordTitle, resolveTitleFromUrl } from "../../lib/tab-utils"
 import { useTabsStore } from "../../stores/useTabsStore"
 
 registerNavigation({ systemLinks: [{ title: "Пробная сеть", url: "/admin/probe-networks", icon: Star }] })
@@ -19,6 +19,16 @@ test("an entity item matches only its list route, and an unknown page keeps the 
   expect(resolveTitleFromUrl("/catalogs/integration-pools/0190a1b2-0000-7000-8000-000000000000")).toBe("Пулы аккаунтов…")
   expect(navigationTitleForUrl("/settings/integration-pools")).toBeUndefined()
   expect(resolveTitleFromUrl("/catalogs/unknown-things")).toBe("Справочники…")
+})
+
+test("an unsaved record is named by its type, marked in the type's gender", () => {
+  expect(newRecordTitle("Контрагент", newRecordMark("Новый контрагент"))).toBe("Контрагент (новый)")
+  expect(newRecordTitle("Касса", newRecordMark("Новая касса"), "Главная")).toBe("Главная (Касса, новая)")
+  expect(newRecordTitle("Закрытие месяца", newRecordMark("Новое закрытие месяца"))).toBe("Закрытие месяца (новое)")
+  expect(newRecordTitle("Контрагент", newRecordMark("Новый контрагент", true), "Ромашка")).toBe("Ромашка (Контрагент, копия)")
+  expect(newRecordMark("Создать")).toBe("создание")
+  expect(newRecordMark(undefined)).toBe("создание")
+  expect(resolveTitleFromUrl("/admin/automation-rules/new")).toBe("Правила автоматизации (создание)")
 })
 
 test("guessed titles are resolved again, a title a page set is kept", () => {

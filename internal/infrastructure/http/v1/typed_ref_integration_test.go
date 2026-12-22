@@ -839,9 +839,10 @@ func TestTypedRefInvalidMovementHTTP(t *testing.T) {
 	tests := []struct {
 		name string
 		give entity.TypedRef
+		want string
 	}{
-		{name: "empty target"},
-		{name: "forbidden target", give: entity.NewTypedRef("Forbidden", id.New())},
+		{name: "empty target", want: "не заполнено измерение «Target»"},
+		{name: "forbidden target", give: entity.NewTypedRef("Forbidden", id.New()), want: "pair_register.target"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -854,7 +855,7 @@ func TestTypedRefInvalidMovementHTTP(t *testing.T) {
 			w := httptest.NewRecorder()
 			f.router.ServeHTTP(w, req)
 			require.Equal(t, 400, w.Code, w.Body.String())
-			require.Contains(t, w.Body.String(), "pair_register.target")
+			require.Contains(t, w.Body.String(), tt.want)
 		})
 	}
 }
@@ -965,7 +966,7 @@ func TestTypedRefExtensionOrder(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- db.Tx.RunInTransaction(ctx, func(tx context.Context) error {
-			if err := postgres.NewTypedGuard(factories.typedRegistry, "OrderSource").CheckWrite(tx, src, false); err != nil {
+			if err := postgres.NewTypedGuard(factories.typedRegistry, "OrderSource", nil).CheckWrite(tx, src, false); err != nil {
 				return err
 			}
 			_, err := db.Tx.GetQuerier(tx).Exec(tx, "INSERT INTO cat_order_source(id,name,code,deletion_mark,first_type,first_id,second_type,second_id) VALUES($1,'Source','S',false,'OrderA',$2,'OrderB',$3)", src.ID, a, b)

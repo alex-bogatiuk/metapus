@@ -15,9 +15,11 @@ import (
 	"fmt"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -61,11 +63,16 @@ type CustomerOrder struct {
 	WarehouseID    id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
 	CurrencyID     id.ID  `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
 	PriceTypeID    *id.ID `db:"price_type_id" json:"priceTypeId,omitempty" meta:"label:Вид цен,ref:price_type"`
+	// VATMode says whether the lines' amounts include VAT; empty takes the
+	// default of the organization.
+	VATMode vat.Mode `db:"vat_mode" json:"vatMode" meta:"label:НДС"`
 	// StateID is the order's state; an order without one is new.
 	StateID *id.ID `db:"state_id" json:"stateId,omitempty" meta:"label:Состояние,ref:customer_order_state"`
 	// Status is the status of the state when the order was last saved.
 	Status order_state.Status `db:"status" json:"status" meta:"label:Статус,readOnly:true"`
-	Goods  []GoodsLine        `db:"-" json:"goods" meta:"label:Товары"`
+	// TotalAmount is what is owed for the document: the sum of the lines' Total.
+	TotalAmount types.MinorUnits `db:"total_amount" json:"totalAmount" meta:"label:Сумма,readOnly:true"`
+	Goods       []GoodsLine      `db:"-" json:"goods" meta:"label:Товары"`
 }
 
 // GoodsLine is a row of the goods table part (doc_customer_orders__goods).
@@ -80,8 +87,12 @@ type GoodsLine struct {
 	ItemID   id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
 	Quantity types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество"`
 	Reserve  types.Quantity   `db:"reserve" json:"reserve" meta:"label:Резерв"`
-	Price    types.MinorUnits `db:"price" json:"price" meta:"label:Цена"`
-	Amount   types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма"`
+	Price    types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
+	Amount   types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
+	// VATRateID, VATAmount and Total: see vat.Apply. Total is what is owed.
+	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate"`
+	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:НДС,readOnly:true"`
+	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
 	// Cancelled is how much of Quantity a closed order no longer ships, and
 	// Released how much reserve it returned to the free stock; ApplyState
 	// fills both when the order is closed.
@@ -116,6 +127,26 @@ func (e *CustomerOrder) SettlementParties() settlement_parties.Parties {
 // SetOrganizationID assigns the default organization by value.
 func (e *CustomerOrder) SetOrganizationID(organization id.ID) {
 	e.OrganizationID = &organization
+}
+
+// PricedLines are the fields pricing.FillAmounts completes.
+func (e *CustomerOrder) PricedLines() []pricing.PricedLine {
+	lines := make([]pricing.PricedLine, len(e.Goods))
+	for i := range e.Goods {
+		line := &e.Goods[i]
+		lines[i] = pricing.PricedLine{Quantity: line.Quantity, Price: &line.Price, Amount: &line.Amount}
+	}
+	return lines
+}
+
+// VATTerms are the fields VAT is calculated from and written to.
+func (e *CustomerOrder) VATTerms() vat.Terms {
+	terms := vat.Terms{Organization: e.OrganizationID, Mode: &e.VATMode, DocumentTotal: &e.TotalAmount, Lines: make([]vat.Line, len(e.Goods))}
+	for i := range e.Goods {
+		line := &e.Goods[i]
+		terms.Lines[i] = vat.Line{ItemID: line.ItemID, Amount: line.Amount, RateID: &line.VATRateID, VATAmount: &line.VATAmount, Total: &line.Total}
+	}
+	return terms
 }
 
 func (e *CustomerOrder) Validate(ctx context.Context) error {
@@ -193,8 +224,8 @@ func (e *CustomerOrder) moveStock(out *accumulation.Movements, item, from, to id
 	if !quantity.IsPositive() {
 		return
 	}
-	stock.Register.Expense(out, stock.Movement{WarehouseID: e.WarehouseID, ItemID: item, CustomerOrderID: from, Quantity: quantity})
-	stock.Register.Receipt(out, stock.Movement{WarehouseID: e.WarehouseID, ItemID: item, CustomerOrderID: to, Quantity: quantity})
+	stock.Register.Expense(out, stock.Movement{OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: item, CustomerOrderID: from, Quantity: quantity})
+	stock.Register.Receipt(out, stock.Movement{OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: item, CustomerOrderID: to, Quantity: quantity})
 }
 
 var (

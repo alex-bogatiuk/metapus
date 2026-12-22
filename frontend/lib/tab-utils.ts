@@ -1,6 +1,20 @@
 import { getNavigation } from "@/lib/navigation"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 
+/**
+ * What tells an unsaved record's tab from a saved one's, in the gender of its
+ * type: «новый» for «Новый контрагент», «новая» for «Новая касса».
+ */
+export function newRecordMark(newLabel: string | undefined, copy = false): string {
+  if (copy) return "копия"
+  return newLabel?.match(/^нов(?:ый|ая|ое)(?=\s)/i)?.[0].toLowerCase() ?? "создание"
+}
+
+/** «Контрагент (новый)»; with a name, «Ромашка (Контрагент, новый)». The type goes first: a narrow tab cuts the end. */
+export function newRecordTitle(typeLabel: string, mark: string, name?: string): string {
+  return name ? `${name} (${typeLabel}, ${mark})` : `${typeLabel} (${mark})`
+}
+
 /** Static section labels — navigation groups that are NOT entities */
 const sectionLabels: Record<string, string> = {
   catalogs: "Справочники",
@@ -10,6 +24,7 @@ const sectionLabels: Record<string, string> = {
   "exchange-rates": "Курсы валют",
   company: "Компания",
   settings: "Настройки",
+  notifications: "Уведомления",
   admin: "Управление",
   "security-profiles": "Профили безопасности",
   "find-references": "Найти ссылки",
@@ -118,14 +133,14 @@ export function resolveTitleFromUrl(pathname: string): string {
   const segments = pathname.split("/").filter(Boolean)
   const lastSegment = segments[segments.length - 1]
 
-  // /…/new → "New (ParentLabel)" using entity metadata
+  // /…/new → "Type (new)" using entity metadata
   if (lastSegment === "new" && segments.length >= 2) {
     const parentSegment = segments[segments.length - 2]
     const entity = useMetadataStore.getState().getEntityByRoute(parentSegment)
-    if (entity) return entity.presentation.new ?? `Новый (${entity.presentation.plural})`
+    if (entity) return newRecordTitle(entity.presentation.singular, newRecordMark(entity.presentation.new))
     const sectionLabel = sectionLabels[parentSegment]
-    if (sectionLabel) return `Новый (${sectionLabel})`
-    return "Новый"
+    if (sectionLabel) return newRecordTitle(sectionLabel, newRecordMark(undefined))
+    return "Создание"
   }
 
   // A page the navigation names; entity metadata, once loaded, names it as the sidebar does

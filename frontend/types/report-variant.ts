@@ -11,6 +11,8 @@ export interface VariantConfig {
   sortDirection: 'asc' | 'desc'
   filters: JsonObject
   advancedFilters: AdvancedFilterItem[]
+  /** A period told by its meaning: the variant opens on it, whatever dates it was saved with. */
+  period?: "current_month"
 }
 
 export interface ReportVariant {

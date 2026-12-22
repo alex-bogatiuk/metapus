@@ -152,7 +152,7 @@ func TestApplyPriceType(t *testing.T) {
 			if tt.giveWrongCurrency {
 				r.info.CurrencyID = id.New()
 			}
-			err := ApplyPriceType(t.Context(), r, order, tt.giveCreating, tt.givePrevious)
+			_, err := ApplyPriceType(t.Context(), r, order, tt.giveCreating, tt.givePrevious)
 			if tt.wantCode == "" {
 				require.NoError(t, err)
 			} else {
@@ -178,9 +178,8 @@ func TestApplyPriceType(t *testing.T) {
 
 func TestValidateRejectsNilPriceType(t *testing.T) {
 	order := &CustomerOrder{Document: entity.NewDocument(), OrganizationID: new(id.New()), PriceTypeID: new(id.Nil())}
-	for _, err := range []error{
-		order.Validate(t.Context()), ApplyPriceType(t.Context(), nil, order, true, nil),
-	} {
+	_, applied := ApplyPriceType(t.Context(), nil, order, true, nil)
+	for _, err := range []error{order.Validate(t.Context()), applied} {
 		require.Equal(t, 400, apperror.GetHTTPStatus(err))
 		appErr, ok := apperror.AsAppError(err)
 		require.True(t, ok)

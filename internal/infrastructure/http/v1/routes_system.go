@@ -21,6 +21,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/listview"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
+	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
@@ -157,7 +158,7 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
 	notifUserGroup.DELETE("/:id", notifHandler.Delete)
 
 	// Processing: Find References (Найти ссылки на объект)
-	refFinderRepo := postgres.NewRefFinderRepo(reg, factories.InformationRegisters()...)
+	refFinderRepo := postgres.NewRefFinderRepo(reg, factories.InformationRegisters()...).WithSettings(factories.SettingsGroups()...)
 	refFinderHandler := handlers.NewRefFinderHandler(refFinderRepo, refFinderRepo)
 	sysGroup.POST("/find-references", refFinderHandler.FindReferences)
 
@@ -166,7 +167,7 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
 	if cfg.EventLogRepo != nil {
 		deletionEvents = cfg.EventLogRepo
 	}
-	markedRepo := postgres.NewMarkedObjectsRepo(reg, deletionEvents, factories.InformationRegisters()...)
+	markedRepo := postgres.NewMarkedObjectsRepo(reg, deletionEvents, factories.InformationRegisters()...).WithSettings(factories.SettingsGroups()...)
 	markedHandler := handlers.NewMarkedObjectsHandler(markedRepo)
 	sysGroup.GET("/marked-objects", markedHandler.List)
 	sysGroup.POST("/marked-objects/plan", markedHandler.Plan)
@@ -247,6 +248,13 @@ func registerSettingsRoutes(rg *gin.RouterGroup, cfg RouterConfig) {
 	repo := postgres.NewSettingsRepo()
 	handler := handlers.NewSettingsHandler(baseHandler, repo)
 	handler.RegisterRoutes(rg, middleware.SensitiveActionGuard(cfg.MFARepo, "system.settings.update", cfg.EventLogRepo))
+}
+
+// RegisterSettingsGroupRoutes mounts the settings the configuration declares.
+func RegisterSettingsGroupRoutes(rg *gin.RouterGroup, cfg RouterConfig, factories *FactoryRegistry) {
+	service := settings.NewGroupService(factories.SettingsGroups(), postgres.NewEventLogRepo())
+	handlers.NewSettingsGroupHandler(handlers.NewBaseHandler(), service).
+		RegisterRoutes(rg, middleware.SensitiveActionGuard(cfg.MFARepo, "system.settings.update", cfg.EventLogRepo))
 }
 
 // RegisterOptionsRoutes mounts functional options on the authenticated tenant group.

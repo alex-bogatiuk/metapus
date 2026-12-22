@@ -33,7 +33,7 @@ func TestMoneyTemplatesPreserveEveryMinorUnit(t *testing.T) {
 		{"maximum scale", "1", 18, "0,000000000000000001"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := engine.RenderTemplate("{{ money .amount .scale }}", map[string]any{"amount": test.amount, "scale": test.scale})
+			got, err := engine.RenderTemplate(t.Context(), "{{ money .amount .scale }}", map[string]any{"amount": test.amount, "scale": test.scale})
 			require.NoError(t, err)
 			require.Equal(t, test.expected, got)
 		})
@@ -91,17 +91,17 @@ func TestMoneyTemplateRejectsAmbiguousInput(t *testing.T) {
 	engine, err := NewEngine(nil, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	for _, amount := range []any{"+1", "01", "-0", float64(9007199254740993), 1.5, math.Inf(1), math.NaN(), "9223372036854775808", json.Number("1.5"), nil} {
-		_, err := engine.RenderTemplate("{{ money .amount 2 }}", map[string]any{"amount": amount})
+		_, err := engine.RenderTemplate(t.Context(), "{{ money .amount 2 }}", map[string]any{"amount": amount})
 		require.Error(t, err)
 	}
 	for _, scale := range []any{-1, 19, 2.5, "invalid", nil} {
-		_, err := engine.RenderTemplate("{{ money 100 .scale }}", map[string]any{"scale": scale})
+		_, err := engine.RenderTemplate(t.Context(), "{{ money 100 .scale }}", map[string]any{"scale": scale})
 		require.Error(t, err)
 	}
-	got, err := engine.RenderTemplate("{{ number .count }}", map[string]any{"count": json.Number("9007199254740993")})
+	got, err := engine.RenderTemplate(t.Context(), "{{ number .count }}", map[string]any{"count": json.Number("9007199254740993")})
 	require.NoError(t, err)
 	require.Equal(t, "9 007 199 254 740 993", got)
-	_, err = engine.RenderTemplate("{{ currency 100 }}", nil)
+	_, err = engine.RenderTemplate(t.Context(), "{{ currency 100 }}", nil)
 	require.Error(t, err, "removed legacy formatter must not remain available")
 }
 

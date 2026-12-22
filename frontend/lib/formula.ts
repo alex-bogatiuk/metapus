@@ -211,15 +211,53 @@ export function applyFormulas(row: JsonObject, fields: readonly MetadataField[])
                 return lines.reduce<Decimal>((total, line) =>
                     line && typeof line === "object" && !Array.isArray(line) ? total.plus(operand(line[column])) : total, new MoneyDecimal(0))
             },
-        }).toDecimalPlaces(formulaScale(field), MoneyDecimal.ROUND_HALF_UP)
+        })
         const current = next[field.name]
-        // The wire's JSON type: money (minor units) and decimals travel as text, other numbers as numbers.
-        const text = typeof current === "string" || ((current === undefined || current === null) && (field.type === "decimal" || field.type === "money"))
-        const value: JsonValue = text ? result.toFixed() : result.toNumber()
-        if (current === value || (current !== undefined && current !== null && operand(current).equals(result) && typeof current === typeof value)) continue
+        const value = wireNumber(result, field, current)
+        if (current === value || (current !== undefined && current !== null && operand(current).equals(operand(value)) && typeof current === typeof value)) continue
         next = { ...next, [field.name]: value }
     }
     return next
+}
+
+/**
+ * Refills the editable columns that follow another one (meta:"recalc:…") in
+ * the lines the user has just changed, as 1C recalculates a line's amount by
+ * its price and the price by the amount. A column refills when one the
+ * formula reads (or only recalcOn) has changed and keeps the value the user
+ * gave it in the same change, so nothing goes round. While another number of
+ * the formula is empty there is nothing to work out, and the value stays: an
+ * amount typed before the quantity is not lost.
+ */
+export function recalculateRows(before: readonly JsonObject[], after: JsonObject[], columns: readonly MetadataField[],
+    keyOf: (row: JsonObject, index: number) => string, accepts: (column: MetadataField) => boolean): JsonObject[] {
+    const following = columns.filter((column) => column.recalc && accepts(column))
+    if (!following.length) return after
+    // A line moved or left after a removal is the same object: only edited and new ones are looked up.
+    const kept = new Set(before)
+    const stored = new Map(before.map((row, index) => [keyOf(row, index), row]))
+    return after.map((row, index) => {
+        if (kept.has(row)) return row
+        const old = stored.get(keyOf(row, index)) ?? {}
+        const changed = (name: string) => !operand(old[name]).equals(operand(row[name]))
+        let next = row
+        for (const column of following) {
+            const formula = parseFormula(column.recalc ?? "")
+            if (!formula || changed(column.name)) continue
+            if (!(column.recalcOn ? changed(column.recalcOn) : formula.vars.some(changed))) continue
+            if (formula.vars.some((name) => !changed(name) && operand(row[name]).isZero())) continue
+            const result = formula.evaluate({ value: (name) => operand(row[name]), sum: () => new MoneyDecimal(0) })
+            next = { ...next, [column.name]: wireNumber(result, column, row[column.name]) }
+        }
+        return next
+    })
+}
+
+/** A result rounded to the field's scale in its JSON type: money (minor units) and decimals travel as text, other numbers as numbers. */
+function wireNumber(result: Decimal, field: MetadataField, current: JsonValue | undefined): JsonValue {
+    const rounded = result.toDecimalPlaces(formulaScale(field), MoneyDecimal.ROUND_HALF_UP)
+    const text = typeof current === "string" || ((current === undefined || current === null) && (field.type === "decimal" || field.type === "money"))
+    return text ? rounded.toFixed() : rounded.toNumber()
 }
 
 /** A formula for people: names replaced by the fields' labels ("Количество × Цена"). */

@@ -83,7 +83,7 @@ function cellText(row: JsonObject, col: ReportColumnDef): string {
   const value = row[col.key]
   if (col.type === "typed_ref") return reportReferenceLabel(row, col.key) ?? ""
   // The moment of a movement matters, not only its day.
-  if (col.type === "date" && typeof value === "string") return formatDateTime(value)
+  if (col.type === "date" && typeof value === "string") return periodText(value)
   return formatReportCell(value, col, row)
 }
 

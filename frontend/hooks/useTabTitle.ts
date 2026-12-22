@@ -1,5 +1,6 @@
 import { useEffect } from "react"
 import { usePathname } from "next/navigation"
+import { newRecordTitle } from "@/lib/tab-utils"
 import { useTabsStore } from "@/stores/useTabsStore"
 
 /**
@@ -8,17 +9,16 @@ import { useTabsStore } from "@/stores/useTabsStore"
  *
  * @param entityName — display name of the entity (e.g. "Tether USD")
  * @param metadataType — human-readable type label (e.g. "Токен")
- * @param mode — keep creation visible until the form navigates to a saved entity
+ * @param mark — what an unsaved record is (see newRecordMark); shown until the form navigates to the saved one
  * @returns The resolved title, also usable in the form toolbar.
  */
-export function useTabTitle(entityName: string | undefined, metadataType: string, mode: "edit" | "create" | "copy" = "edit", tabId?: string) {
+export function useTabTitle(entityName: string | undefined, metadataType: string, mark?: string, tabId?: string) {
     const pathname = usePathname()
     const key = tabId ?? pathname
     const updateTabTitle = useTabsStore((s) => s.updateTabTitle)
     const currentTitle = useTabsStore((s) => s.tabs.find((tab) => tab.id === key)?.title)
-    const prefix = mode === "copy" ? "Создание копии" : mode === "create" ? "Создание" : undefined
-    const title = prefix
-        ? `${prefix}${entityName ? `: ${entityName}` : ""} (${metadataType})`
+    const title = mark
+        ? newRecordTitle(metadataType, mark, entityName)
         : entityName ? `${entityName} (${metadataType})` : undefined
 
     useEffect(() => {

@@ -8,13 +8,14 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -30,7 +31,7 @@ var Definition = entity.Definition{
 	Number: entity.NumberRule{Prefix: "ПН"},
 	Parts:  []entity.Part{{Key: "goods", Field: "goods"}},
 	// A receipt changed in a closed month moves the cost sequence back.
-	Sequence: entity.SequenceRule{In: []string{inventory_cost.Sequence}},
+	Sequence: entity.SequenceRule{In: []string{inventory_cost.Sequence}, By: inventory_cost.SequenceBy},
 }
 
 // GoodsReceipt is one delivery from a supplier.
@@ -38,12 +39,20 @@ type GoodsReceipt struct {
 	entity.Document
 	Basis entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:customer_order"`
 
-	OrganizationID *id.ID      `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
-	ContractID     *id.ID      `db:"contract_id" json:"contractId,omitempty" meta:"label:Договор,ref:contract"`
-	SupplierID     id.ID       `db:"supplier_id" json:"supplierId" meta:"label:Поставщик,ref:counterparty" binding:"required"`
-	WarehouseID    id.ID       `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
-	CurrencyID     id.ID       `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
-	Goods          []GoodsLine `db:"-" json:"goods" meta:"label:Товары"`
+	OrganizationID *id.ID `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
+	ContractID     *id.ID `db:"contract_id" json:"contractId,omitempty" meta:"label:Договор,ref:contract"`
+	SupplierID     id.ID  `db:"supplier_id" json:"supplierId" meta:"label:Поставщик,ref:counterparty" binding:"required"`
+	WarehouseID    id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
+	CurrencyID     id.ID  `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
+	// VATMode says whether the lines' amounts include VAT; empty takes the
+	// default of the organization.
+	VATMode vat.Mode `db:"vat_mode" json:"vatMode" meta:"label:НДС"`
+	// InputVAT says whether the supplier's VAT is deducted or is part of the
+	// cost of the goods; empty takes the default of the organization.
+	InputVAT vat.Input `db:"input_vat" json:"inputVat" meta:"label:Входящий НДС"`
+	// TotalAmount is what is owed for the document: the sum of the lines' Total.
+	TotalAmount types.MinorUnits `db:"total_amount" json:"totalAmount" meta:"label:Сумма,readOnly:true"`
+	Goods       []GoodsLine      `db:"-" json:"goods" meta:"label:Товары"`
 }
 
 // GoodsLine is a row of the goods table part (doc_goods_receipts__goods).
@@ -52,8 +61,12 @@ type GoodsLine struct {
 	LineNo   int              `db:"line_no" json:"lineNo" meta:"label:№"`
 	ItemID   id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
 	Quantity types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество"`
-	Price    types.MinorUnits `db:"price" json:"price" meta:"label:Цена"`
-	Amount   types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма"`
+	Price    types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
+	Amount   types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
+	// VATRateID, VATAmount and Total: see vat.Apply. Total is what is owed.
+	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate"`
+	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:НДС,readOnly:true"`
+	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
 	// CustomerOrderID is the order the line was bought for; it arrives
 	// reserved for that order (авторезерв).
 	CustomerOrderID *id.ID `db:"customer_order_id" json:"customerOrderId,omitempty" meta:"label:Заказ покупателя,ref:customer_order"`
@@ -78,6 +91,26 @@ func (e *GoodsReceipt) SettlementParties() settlement_parties.Parties {
 // SetOrganizationID assigns the default organization by value.
 func (e *GoodsReceipt) SetOrganizationID(organization id.ID) {
 	e.OrganizationID = &organization
+}
+
+// PricedLines are the fields pricing.FillAmounts completes.
+func (e *GoodsReceipt) PricedLines() []pricing.PricedLine {
+	lines := make([]pricing.PricedLine, len(e.Goods))
+	for i := range e.Goods {
+		line := &e.Goods[i]
+		lines[i] = pricing.PricedLine{Quantity: line.Quantity, Price: &line.Price, Amount: &line.Amount}
+	}
+	return lines
+}
+
+// VATTerms are the fields VAT is calculated from and written to.
+func (e *GoodsReceipt) VATTerms() vat.Terms {
+	terms := vat.Terms{Organization: e.OrganizationID, Mode: &e.VATMode, Input: &e.InputVAT, DocumentTotal: &e.TotalAmount, Lines: make([]vat.Line, len(e.Goods))}
+	for i := range e.Goods {
+		line := &e.Goods[i]
+		terms.Lines[i] = vat.Line{ItemID: line.ItemID, Amount: line.Amount, RateID: &line.VATRateID, VATAmount: &line.VATAmount, Total: &line.Total}
+	}
+	return terms
 }
 
 func (e *GoodsReceipt) Validate(ctx context.Context) error {
@@ -112,28 +145,31 @@ func (e *GoodsReceipt) CanPost(ctx context.Context) error {
 	return e.Validate(ctx)
 }
 
-// RegisterMovements adds every line's quantity to the warehouse's stock,
+// RegisterMovements adds every line's quantity to the organization's stock,
 // free or reserved for the line's customer order, and records the line as
-// a purchase, which the month closing takes into the stock's cost.
+// a purchase, which the month closing takes into the stock's cost. The
+// supplier is owed the total with VAT.
 func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
 	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
 		return err
 	}
 	var amount types.MinorUnits
 	for _, line := range e.Goods {
-		amount += line.Amount
+		amount += line.Total
 		if amount.IsNegative() {
 			return apperror.NewValidation("Сумма накладной превышает допустимое значение")
 		}
-		warehouse_stock.Register.Receipt(out, warehouse_stock.Movement{
-			WarehouseID: e.WarehouseID, ItemID: line.ItemID, Quantity: line.Quantity,
-		})
+		// VAT that is not deducted is part of what the goods cost.
+		cost, deducted := line.Total-line.VATAmount, line.VATAmount
+		if e.InputVAT != vat.Deduct {
+			cost, deducted = line.Total, 0
+		}
 		stock.Register.Receipt(out, stock.Movement{
-			WarehouseID: e.WarehouseID, ItemID: line.ItemID, CustomerOrderID: stock.OrderOf(line.CustomerOrderID), Quantity: line.Quantity,
+			OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, CustomerOrderID: stock.OrderOf(line.CustomerOrderID), Quantity: line.Quantity,
 		})
 		purchases.Register.Turnover(out, purchases.Movement{
-			WarehouseID: e.WarehouseID, ItemID: line.ItemID, SupplierID: e.SupplierID, CurrencyID: e.CurrencyID,
-			Quantity: line.Quantity, Amount: line.Amount,
+			OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, SupplierID: e.SupplierID, CurrencyID: e.CurrencyID,
+			Quantity: line.Quantity, Amount: cost, VATAmount: deducted,
 		})
 	}
 	if !amount.IsZero() {

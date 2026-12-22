@@ -13,6 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 )
 
 // Store keeps the movements and balances of any declarative register. The
@@ -20,6 +21,8 @@ import (
 // and takes the transaction from the context. dst is a pointer to a slice of
 // the register's movement type.
 type Store interface {
+	// Location is the tenant's time zone.
+	Location(ctx context.Context) (*time.Location, error)
 	CreateMovements(ctx context.Context, schema *Schema, movements []Movement) error
 	DeleteMovements(ctx context.Context, schema *Schema, recorderID id.ID, beforeVersion int) error
 	SelectMovements(ctx context.Context, schema *Schema, recorderID id.ID, dst any) error
@@ -120,6 +123,17 @@ func (r *Register[M]) Key() string { return r.schema.Key }
 // is given; binding again replaces the store.
 func (r *Register[M]) Bind(store Store) { r.store.Store(&storeBox{store}) }
 
+// Location is the tenant's time zone: the days and months of the register's
+// reports are days and months in it. A document whose movements depend on a
+// calendar period, such as a month closing, takes the period in it.
+func (r *Register[M]) Location(ctx context.Context) (*time.Location, error) {
+	store, err := r.storage()
+	if err != nil {
+		return nil, err
+	}
+	return store.Location(ctx)
+}
+
 func (r *Register[M]) storage() (Store, error) {
 	box := r.store.Load()
 	if box == nil {
@@ -146,18 +160,9 @@ func (r *Register[M]) Expense(out *Movements, m M) {
 func (r *Register[M]) Turnover(out *Movements, m M) { r.add(out, entity.RecordTypeReceipt, m) }
 
 func (r *Register[M]) add(out *Movements, recordType entity.RecordType, m M) {
-	if err := r.schema.declaration.ValidateUnit(reflect.ValueOf(m)); err != nil {
+	if err := r.schema.check(reflect.ValueOf(m)); err != nil {
 		out.fail(err)
 		return
-	}
-	for _, f := range r.schema.Dimensions {
-		if f.Type == FieldTypedRef {
-			ref := reflect.ValueOf(m).FieldByIndex(f.index).Interface().(entity.TypedRef)
-			if ref.IsZero() || ref.Validate() != nil || !slices.Contains(f.AllowedRefTypes, ref.Type) {
-				out.fail(apperror.NewValidation(fmt.Sprintf("%s.%s: недопустимая ссылка", r.schema.Key, f.Column)))
-				return
-			}
-		}
 	}
 	h := any(&m).(Movement).Header()
 	period := h.Period
@@ -193,7 +198,7 @@ func (r *Register[M]) RecordFromSet(ctx context.Context, set *posting.MovementSe
 	copy(rows, plan)
 	movements := make([]Movement, len(rows))
 	for i := range rows {
-		if err := r.schema.declaration.ValidateUnit(reflect.ValueOf(&rows[i]).Elem()); err != nil {
+		if err := r.schema.check(reflect.ValueOf(&rows[i]).Elem()); err != nil {
 			return err
 		}
 		movements[i] = any(&rows[i]).(Movement)
@@ -297,8 +302,9 @@ func (r *Register[M]) ReadableDocumentMovements(ctx context.Context, recorderID 
 	if err != nil {
 		return nil, err
 	}
-	columns := make([]entity.MovementColumnDef, 0, len(r.schema.Dimensions)+len(r.schema.Resources))
-	for _, f := range append(append([]Field(nil), r.schema.Dimensions...), r.schema.Resources...) {
+	fields := slices.Concat(r.schema.Dimensions, r.schema.Attributes, r.schema.Resources)
+	columns := make([]entity.MovementColumnDef, 0, len(fields))
+	for _, f := range fields {
 		columns = append(columns, entity.MovementColumnDef{
 			AllowedRefTypes: slices.Clone(f.AllowedRefTypes), Key: f.Column, PolicyField: f.Column, Label: f.Label, Type: string(f.Type), RefEntity: f.Ref, CurrencyRef: f.Currency,
 		})
@@ -319,17 +325,10 @@ func (r *Register[M]) ReadableDocumentMovements(ctx context.Context, recorderID 
 		}
 		h := any(&movements[i]).(Movement).Header()
 		data := make(map[string]any, len(columns))
-		for _, f := range r.schema.Dimensions {
-			value := v.FieldByIndex(f.index).Interface()
-			if f.Type == FieldTypedRef {
-				ref := value.(entity.TypedRef)
-				value = entity.MovementRefValue{RefType: ref.Type, RefID: ref.ID.String(), ID: ref.ID.String()}
+		for _, f := range slices.Concat(r.schema.Dimensions, r.schema.Attributes) {
+			if value := v.FieldByIndex(f.index).Interface(); !registers.Empty(value) {
+				data[f.Column] = registers.MovementValue(value, f.EnumValues())
 			}
-			if f.Type == FieldRef {
-				ref := value.(id.ID).String()
-				value = entity.MovementRefValue{ID: ref, Name: ref}
-			}
-			data[f.Column] = value
 		}
 		for _, f := range r.schema.Resources {
 			data[f.Column] = v.FieldByIndex(f.index).Interface()
@@ -382,14 +381,16 @@ func (r *Register[M]) PlannedTypedRefs(set *posting.MovementSet) ([]posting.Plan
 		return nil, nil
 	}
 	var refs []posting.PlannedTypedRef
-	for _, f := range r.schema.Dimensions {
-		if f.Type != FieldTypedRef {
-			continue
+	for i := range plan {
+		if err := r.schema.check(reflect.ValueOf(&plan[i]).Elem()); err != nil {
+			return nil, err
 		}
+	}
+	for _, f := range r.schema.typedRefs() {
 		for i := range plan {
 			ref := reflect.ValueOf(&plan[i]).Elem().FieldByIndex(f.index).Interface().(entity.TypedRef)
-			if ref.IsZero() || ref.Validate() != nil || !slices.Contains(f.AllowedRefTypes, ref.Type) {
-				return nil, apperror.NewValidation(fmt.Sprintf("%s.%s: недопустимая ссылка", r.schema.Key, f.Column))
+			if ref.IsZero() {
+				continue
 			}
 			refs = append(refs, posting.PlannedTypedRef{
 				Ref:   ref,
@@ -423,11 +424,11 @@ func (r *Register[M]) CheckRecorder(ctx context.Context, stored posting.Postable
 		return err
 	}
 	for _, row := range rows {
-		for _, field := range r.schema.Dimensions {
-			if field.Type != FieldTypedRef {
+		for _, field := range r.schema.typedRefs() {
+			ref := reflect.ValueOf(row).FieldByIndex(field.index).Interface().(entity.TypedRef)
+			if ref.IsZero() {
 				continue
 			}
-			ref := reflect.ValueOf(row).FieldByIndex(field.index).Interface().(entity.TypedRef)
 			if !allowed[ref] || !slices.Contains(field.AllowedRefTypes, ref.Type) {
 				return apperror.NewValidation(fmt.Sprintf("%s.%s: ссылка отсутствует в документе", r.schema.Key, field.Column))
 			}

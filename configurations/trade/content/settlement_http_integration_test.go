@@ -76,8 +76,15 @@ func (f *stockFixture) addCurrency(t *testing.T) id.ID {
 
 func (f *stockFixture) fundIssues(t *testing.T) {
 	t.Helper()
-	require.NoError(t, f.post(f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(50)},
-		goods_receipt.GoodsLine{ItemID: f.pads, Quantity: pieces(50)})))
+	f.stockUp(t, f.organization)
+}
+
+// stockUp puts goods an organization may sell into its stock, at no debt.
+func (f *stockFixture) stockUp(t *testing.T, organization id.ID) {
+	t.Helper()
+	receipt := f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(50)}, goods_receipt.GoodsLine{ItemID: f.pads, Quantity: pieces(50)})
+	receipt.OrganizationID = &organization
+	require.NoError(t, f.post(receipt))
 }
 
 func documentPath(def entity.Definition) string { return "/document/" + def.Route }
@@ -166,6 +173,7 @@ func TestDocumentsTakeTheDefaultOrganization(t *testing.T) {
 	f := newStockFixture(t)
 	f.fundIssues(t)
 	other := f.addOrganization(t, "ORG-B")
+	f.stockUp(t, other)
 	marked := f.addOrganization(t, "ORG-M")
 	f.exec(t, `UPDATE cat_organizations SET is_default = TRUE, deletion_mark = TRUE WHERE id = $1`, marked)
 	router := f.settlementRouter(t)

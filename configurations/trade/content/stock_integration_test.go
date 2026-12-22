@@ -11,6 +11,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
@@ -21,11 +22,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/order_state_history"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/goods_issue_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
@@ -123,7 +125,7 @@ func (f *stockFixture) issue(lines ...goods_issue.GoodsLine) *goods_issue.GoodsI
 func (f *stockFixture) order(lines ...customer_order.GoodsLine) *customer_order.CustomerOrder {
 	working := order_state.Working
 	doc := &customer_order.CustomerOrder{Document: entity.NewDocument(), OrganizationID: new(f.organization), CustomerID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency,
-		StateID: &working, Status: order_state.InProgress}
+		StateID: &working, Status: order_state.InProgress, VATMode: vat.None}
 	doc.Date = time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	for i, line := range lines {
 		line.LineID, line.LineNo = id.New(), i+1
@@ -166,19 +168,32 @@ func (f *stockFixture) post(doc posting.Postable) error {
 				return err
 			}
 		}
+		if err := calculateVAT(ctx, doc); err != nil {
+			return err
+		}
 		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, noUpdate)
 	})
 }
 
+// calculateVAT fills the VAT and totals of a document as its service's hook
+// does.
+func calculateVAT(ctx context.Context, doc any) error {
+	if taxed, ok := doc.(interface{ VATTerms() vat.Terms }); ok {
+		return vat.Apply(ctx, vat_repo.Reader{}, taxed.VATTerms())
+	}
+	return nil
+}
+
+// stock is all of the item at the warehouse, free and reserved.
 func (f *stockFixture) stock(t *testing.T, item id.ID) types.Quantity {
 	t.Helper()
-	balances, err := warehouse_stock.Register.Balances(f.ctx, accumulation.Filter{"warehouse_id": f.warehouse, "item_id": item})
+	balances, err := stock.Register.Balances(f.ctx, accumulation.Filter{"warehouse_id": f.warehouse, "item_id": item})
 	require.NoError(t, err)
-	if len(balances) == 0 {
-		return 0
+	var sum types.Quantity
+	for _, b := range balances {
+		sum += b.Quantity
 	}
-	require.Len(t, balances, 1)
-	return balances[0].Quantity
+	return sum
 }
 
 func pieces(n int64) types.Quantity { return types.NewQuantityFromInt64Scaled(n * types.QuantityScale) }
@@ -201,12 +216,12 @@ func TestGoodsReceiptMovesWarehouseStock(t *testing.T) {
 	require.Equal(t, pieces(15), f.stock(t, f.oil))
 	require.Equal(t, pieces(2), f.stock(t, f.pads))
 
-	movements, err := warehouse_stock.Register.GetDocumentMovements(f.ctx, doc.ID)
+	movements, err := stock.Register.GetDocumentMovements(f.ctx, doc.ID)
 	require.NoError(t, err)
 	require.Len(t, movements, 3)
 	for _, m := range movements {
-		require.Equal(t, warehouse_stock.Register.Key(), m.PolicyEntity)
-		require.Equal(t, "Запасы на складах", m.RegisterName)
+		require.Equal(t, stock.Register.Key(), m.PolicyEntity)
+		require.Equal(t, "Запасы", m.RegisterName)
 		require.Equal(t, string(entity.RecordTypeReceipt), m.RecordType)
 	}
 
@@ -224,7 +239,7 @@ func TestGoodsReceiptMovesWarehouseStock(t *testing.T) {
 	require.False(t, doc.IsPosted())
 	require.Zero(t, f.stock(t, f.oil))
 	require.Zero(t, f.stock(t, f.pads))
-	movements, err = warehouse_stock.Register.GetDocumentMovements(f.ctx, doc.ID)
+	movements, err = stock.Register.GetDocumentMovements(f.ctx, doc.ID)
 	require.NoError(t, err)
 	require.Empty(t, movements)
 }
@@ -247,7 +262,7 @@ func TestGoodsReceiptWithoutLinesIsNotPosted(t *testing.T) {
 func TestTradeTenantHasNoCryptoTables(t *testing.T) {
 	f := newStockFixture(t)
 	var trade, crypto bool
-	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT to_regclass('reg_warehouse_stock_balances') IS NOT NULL, to_regclass('cat_merchants') IS NOT NULL`).Scan(&trade, &crypto))
+	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT to_regclass('reg_stock_balances') IS NOT NULL, to_regclass('cat_merchants') IS NOT NULL`).Scan(&trade, &crypto))
 	require.True(t, trade)
 	require.False(t, crypto)
 }
@@ -275,7 +290,7 @@ func TestGoodsIssueCannotTakeMoreThanTheWarehouseHolds(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, accumulation.CodeInsufficientBalance, appErr.Code)
 	shortages := appErr.Details["shortages"].([]accumulation.Shortage)
-	require.Len(t, shortages, 4, "both lines are short in the warehouse and in the free stock: the oil by one, the pads entirely")
+	require.Len(t, shortages, 2, "the oil is short by one, the pads entirely")
 	require.Contains(t, appErr.Message, "в наличии 6.0000, требуется 7.0000, не хватает 1.0000")
 	require.Equal(t, pieces(6), f.stock(t, f.oil), "the refused issue moved nothing")
 
@@ -521,7 +536,7 @@ func TestOrderLinesTakeThePriceList(t *testing.T) {
 			customer_order.GoodsLine{ItemID: f.pads, Quantity: pieces(1), Price: 380000, Amount: 380000},
 		)
 		order.Date, order.PriceTypeID = date, priceType
-		require.NoError(t, customer_order.FillPrices(f.ctx, pricer, order))
+		require.NoError(t, customer_order.FillPrices(f.ctx, pricer, order, price_type.Info{}, nil))
 		require.Equal(t, want, order.Goods[0].Price)
 		require.Equal(t, want*2, order.Goods[0].Amount)
 		require.Equal(t, want, order.Goods[1].Price)
@@ -551,7 +566,7 @@ func TestOrderLinesTakeThePriceList(t *testing.T) {
 	t.Run("no record in the order currency", func(t *testing.T) {
 		order := f.order(customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(2)})
 		order.Date, order.PriceTypeID, order.CurrencyID = orderDate, &wholesale, f.addCurrency(t)
-		require.NoError(t, customer_order.FillPrices(f.ctx, pricer, order))
+		require.NoError(t, customer_order.FillPrices(f.ctx, pricer, order, price_type.Info{}, nil))
 		require.Zero(t, order.Goods[0].Price)
 		require.Zero(t, order.Goods[0].Amount)
 	})

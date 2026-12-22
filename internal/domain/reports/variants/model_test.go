@@ -36,11 +36,13 @@ func TestVariantKeepsItsViewAndPivot(t *testing.T) {
 		{View: ViewPivot, Pivot: &PivotLayout{Rows: "item_id__name", Columns: "warehouse_id__name", Measure: "quantity_closing"}},
 		{View: ViewTable, Pivot: &PivotLayout{Rows: "item_id__name", Measure: "quantity_closing"}},
 		{View: ViewChart},
+		{Period: PeriodCurrentMonth},
 	} {
 		require.NoError(t, variant(config).Validate(ctx), "%+v", config)
 	}
 	for _, config := range []VariantConfig{
 		{View: "kanban"},
+		{Period: "last_week"},
 		{Pivot: &PivotLayout{Measure: "quantity_closing"}},
 		{Pivot: &PivotLayout{Rows: "item_id__name"}},
 		{Pivot: &PivotLayout{Rows: "item_id__name", Columns: "item_id__name", Measure: "quantity_closing"}},
@@ -49,6 +51,6 @@ func TestVariantKeepsItsViewAndPivot(t *testing.T) {
 	}
 
 	var saved VariantConfig
-	require.NoError(t, json.Unmarshal([]byte(`{"view":"pivot","pivot":{"rows":"item_id__name","measure":"quantity_closing"}}`), &saved))
-	require.Equal(t, VariantConfig{View: ViewPivot, Pivot: &PivotLayout{Rows: "item_id__name", Measure: "quantity_closing"}}, saved)
+	require.NoError(t, json.Unmarshal([]byte(`{"view":"pivot","pivot":{"rows":"item_id__name","measure":"quantity_closing"},"period":"current_month"}`), &saved))
+	require.Equal(t, VariantConfig{View: ViewPivot, Pivot: &PivotLayout{Rows: "item_id__name", Measure: "quantity_closing"}, Period: PeriodCurrentMonth}, saved)
 }

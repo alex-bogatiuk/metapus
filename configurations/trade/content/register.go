@@ -7,6 +7,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/vat_rate"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/warehouse"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
@@ -23,7 +24,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/contract_trade_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/customer_order_repo"
@@ -32,11 +33,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/catalog_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
@@ -47,6 +50,22 @@ var ContractExtension = registry.Extend[contract.Contract, contract_trade.Contra
 func register(reg *registry.Registry) {
 	registerMoney(reg)
 	registerLabels(reg)
+	metadata.RegisterEnum[vat.Mode]([]metadata.EnumValue{
+		{Value: string(vat.Included), Label: "В сумме"},
+		{Value: string(vat.OnTop), Label: "Сверху"},
+		{Value: string(vat.None), Label: "Без НДС"},
+	})
+	metadata.RegisterEnum[vat.Input]([]metadata.EnumValue{
+		{Value: string(vat.Deduct), Label: "К вычету"},
+		{Value: string(vat.Cost), Label: "В стоимость"},
+	})
+	reg.RegisterCatalog(registry.Catalog[vat_rate.VATRate](registry.Presentation{
+		Singular: "Ставка НДС", Plural: "Ставки НДС", NewLabel: "Новая ставка НДС", Genitive: "ставку НДС",
+	}).Configure(func(s *domain.CatalogService[*vat_rate.VATRate]) {
+		hook := vat_rate.BeforeSave(vat_repo.Writer{})
+		s.Hooks().OnBeforeCreate(hook)
+		s.Hooks().OnBeforeUpdate(hook)
+	}))
 	reg.RegisterCatalog(registry.Catalog[item.Item](registry.Presentation{
 		Singular: "Номенклатура", Plural: "Номенклатура", NewLabel: "Новая позиция", Genitive: "позицию номенклатуры",
 	}))
@@ -70,7 +89,6 @@ func register(reg *registry.Registry) {
 		s.Hooks().OnBeforeUpdate(hook)
 	}))
 	reg.RegisterExtension(ContractExtension)
-	reg.RegisterAccumulation(warehouse_stock.Register)
 	reg.RegisterAccumulation(stock.Register)
 	reg.RegisterAccumulation(supplier_settlements.Register)
 	reg.RegisterAccumulation(customer_orders.Register)
@@ -84,6 +102,7 @@ func register(reg *registry.Registry) {
 	stock.Register.Control(customer_order.ControlReserve(customer_order_repo.Orders{}))
 	reg.RegisterInformation(order_state_history.Register)
 	reg.RegisterInformation(item_prices.Register)
+	reg.RegisterSettings(customer_order.Settings.Checked(customer_order.CheckSettings(order_state_repo.New())))
 	for _, ds := range reportDatasets() {
 		reg.RegisterDataset(ds)
 	}
@@ -94,7 +113,7 @@ func register(reg *registry.Registry) {
 		// Settlement validation locks the contract before ApplyContractPriceType
 		// reads its extension. BeforeSave then checks the price type and fills lines.
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
-		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes, prices.Get(), line_code_repo.Codes{})
+		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes, vat_repo.Reader{}, prices.Get(), line_code_repo.Codes{})
 		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *customer_order.CustomerOrder) error {
 			if err := customer_order.ApplyContractPriceType(ctx, contract_trade_repo.Reader{}, doc, stored == nil); err != nil {
 				return err
@@ -109,11 +128,15 @@ func register(reg *registry.Registry) {
 		Singular: "Приходная накладная", Plural: "Приходные накладные", NewLabel: "Новая приходная накладная", Genitive: "приходную накладную",
 	}).Configure(func(s *domain.BaseDocumentService[*goods_receipt.GoodsReceipt]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
+		configureAmounts(s)
+		configureVAT(s)
 	})})
 	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
 	}).Print(printforms.GoodsIssue, printforms.GoodsIssueForm).Configure(func(s *domain.BaseDocumentService[*goods_issue.GoodsIssue]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
+		configureAmounts(s)
+		configureVAT(s)
 		pick := goods_issue.PickOrderLines(orderLineReaders{}, goods_issue_repo.StoredLines{})
 		s.GetHooks().OnBeforeCreate(pick)
 		s.GetHooks().OnBeforeUpdate(pick)
@@ -132,9 +155,38 @@ func register(reg *registry.Registry) {
 	})})
 	reg.RegisterDocument(registry.Document[month_closing.MonthClosing](registry.Presentation{
 		Singular: "Закрытие месяца", Plural: "Закрытия месяца", NewLabel: "Новое закрытие месяца", Genitive: "закрытие месяца",
+	}).Configure(func(s *domain.BaseDocumentService[*month_closing.MonthClosing]) {
+		configureSettlementHooks(s, settlement_parties_repo.Reader{})
+		s.GetHooks().OnBeforeCreate(month_closing.BeforeCreate(func(ctx context.Context) (id.ID, error) {
+			currency, err := catalog_repo.AccountingCurrency(ctx)
+			return currency.ID, err
+		}))
 	}))
 	reg.RegisterBasis(registry.Basis("Расходная накладная", goods_issue.FromCustomerOrder(orderLineReaders{})))
 	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder))
+	registerRoles(reg)
+}
+
+// configureAmounts completes the prices and amounts of a document's lines
+// (pricing.FillAmounts) before configureVAT takes the tax from them.
+func configureAmounts[T any, PT interface {
+	registry.DocumentModel[T]
+	PricedLines() []pricing.PricedLine
+}](s *domain.BaseDocumentService[PT]) {
+	fill := func(_ context.Context, doc PT) error { return pricing.FillAmounts(doc.PricedLines()) }
+	s.GetHooks().OnBeforeCreate(fill)
+	s.GetHooks().OnBeforeUpdate(fill)
+}
+
+// configureVAT calculates VAT of a document whose prices the user enters. It
+// runs after the settlement hooks, which give the document its organization.
+func configureVAT[T any, PT interface {
+	registry.DocumentModel[T]
+	VATTerms() vat.Terms
+}](s *domain.BaseDocumentService[PT]) {
+	apply := func(ctx context.Context, doc PT) error { return vat.Apply(ctx, vat_repo.Reader{}, doc.VATTerms()) }
+	s.GetHooks().OnBeforeCreate(apply)
+	s.GetHooks().OnBeforeUpdate(apply)
 }
 
 func configurePriceTypeHooks[T any, PT registry.DocumentModel[T]](s *domain.BaseDocumentService[PT], hook func(context.Context, PT, PT) error) {
@@ -181,8 +233,9 @@ func (goodsReceiptRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity"},
 		"customer_order_id": {"goods.customer_order_id"},
-		"organization_id":   {"organization_id"}, "counterparty_id": {"supplier_id"},
-		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount"},
+		"organization_id":   {"organization_id"}, "counterparty_id": {"supplier_id"}, "supplier_id": {"supplier_id"},
+		"contract_id": {"contract_id"}, "currency_id": {"currency_id"},
+		"amount": {"goods.amount", "goods.vat_amount", "goods.total", "total_amount"}, "vat_amount": {"input_vat", "goods.vat_amount"},
 	}
 }
 
@@ -198,8 +251,9 @@ func (goodsIssueRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity", "goods.reserve"},
 		"customer_order_id": {"customer_order_id"}, "order_line": {"goods.order_line"},
-		"organization_id": {"organization_id"}, "counterparty_id": {"payer_id", "customer_id"},
-		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount"},
+		"organization_id": {"organization_id"}, "counterparty_id": {"payer_id", "customer_id"}, "customer_id": {"customer_id"},
+		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount", "goods.total", "total_amount"},
+		"revenue": {"goods.amount", "goods.vat_amount", "goods.total"}, "vat_amount": {"goods.vat_amount"}, "cost": {},
 	}
 }
 

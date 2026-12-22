@@ -1,10 +1,58 @@
--- Auto parts catalogs: items (Номенклатура), warehouses (Склады) and
--- customer order states (Состояния заказов покупателей) with the states
+-- Trade catalogs: VAT rates (Ставки НДС), items (Номенклатура), warehouses
+-- (Склады), price types (Виды цен) and customer order states (Состояния заказов покупателей) with the states
 -- every store starts with.
 
 -- +goose Up
 -- +goose StatementBegin
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+-- VAT rates (Ставки НДС): a rate is a row, not a constant, since the law
+-- changes them. The first ones every tenant starts with are named in Go
+-- (vat_rate.Standard, …).
+CREATE TABLE cat_vat_rates (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+ code TEXT NOT NULL DEFAULT '',
+ name TEXT NOT NULL,
+ parent_id UUID REFERENCES cat_vat_rates(id),
+ is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ percent BIGINT NOT NULL DEFAULT 0 CHECK (percent BETWEEN 0 AND 1000000),
+ exempt BOOLEAN NOT NULL DEFAULT FALSE,
+ is_main BOOLEAN NOT NULL DEFAULT FALSE,
+ deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
+ version INT NOT NULL DEFAULT 1,
+ attributes JSONB NOT NULL DEFAULT '{}',
+ _deleted_at TIMESTAMPTZ,
+ _txid BIGINT NOT NULL DEFAULT txid_current(),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ CHECK (NOT exempt OR percent = 0)
+);
+COMMENT ON TABLE cat_vat_rates IS 'Ставки НДС: процент в 1/10000, «Без НДС» отличается от 0%';
+CREATE UNIQUE INDEX idx_cat_vat_rates_code ON cat_vat_rates (code)
+ WHERE _deleted_at IS NULL AND code != '';
+CREATE INDEX idx_cat_vat_rates_keyset ON cat_vat_rates (name,id);
+CREATE UNIQUE INDEX idx_cat_vat_rates_main ON cat_vat_rates (is_main)
+ WHERE is_main AND NOT deletion_mark AND _deleted_at IS NULL;
+CREATE FUNCTION trade_clear_main_on_mark() RETURNS trigger AS $$
+BEGIN
+ NEW.is_main := FALSE;
+ RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER trg_cat_vat_rates_clear_main BEFORE UPDATE OF deletion_mark ON cat_vat_rates
+ FOR EACH ROW WHEN (NEW.deletion_mark AND NOT OLD.deletion_mark)
+ EXECUTE FUNCTION trade_clear_main_on_mark();
+CREATE TRIGGER trg_cat_vat_rates_txid BEFORE UPDATE ON cat_vat_rates FOR EACH ROW EXECUTE FUNCTION update_txid_column();
+CREATE TRIGGER trg_cat_vat_rates_soft_delete BEFORE UPDATE OF deletion_mark ON cat_vat_rates FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
+CREATE TRIGGER trg_cat_vat_rates_updated_at BEFORE UPDATE ON cat_vat_rates FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+INSERT INTO cat_vat_rates (id, code, name, percent, exempt, is_main) VALUES
+ ('01960000-0000-7000-8000-000000000101', 'VAT22', '22%', 220000, FALSE, TRUE),
+ ('01960000-0000-7000-8000-000000000102', 'VAT20', '20%', 200000, FALSE, FALSE),
+ ('01960000-0000-7000-8000-000000000103', 'VAT10', '10%', 100000, FALSE, FALSE),
+ ('01960000-0000-7000-8000-000000000104', 'VAT7', '7%', 70000, FALSE, FALSE),
+ ('01960000-0000-7000-8000-000000000105', 'VAT5', '5%', 50000, FALSE, FALSE),
+ ('01960000-0000-7000-8000-000000000106', 'VAT0', '0%', 0, FALSE, FALSE),
+ ('01960000-0000-7000-8000-000000000107', 'NOVAT', 'Без НДС', 0, TRUE, FALSE);
+
 CREATE TABLE cat_items (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
  code TEXT NOT NULL DEFAULT '',
@@ -14,6 +62,7 @@ CREATE TABLE cat_items (
  article TEXT NOT NULL DEFAULT '',
  manufacturer TEXT NOT NULL DEFAULT '',
  unit TEXT NOT NULL DEFAULT '',
+ vat_rate_id UUID REFERENCES cat_vat_rates(id),
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
@@ -95,6 +144,7 @@ CREATE TABLE cat_price_types (
  is_folder BOOLEAN NOT NULL DEFAULT FALSE,
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  is_main BOOLEAN NOT NULL DEFAULT FALSE,
+ without_vat BOOLEAN NOT NULL DEFAULT FALSE,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
@@ -111,15 +161,9 @@ CREATE INDEX idx_cat_price_types_currency ON cat_price_types (currency_id);
 CREATE UNIQUE INDEX idx_cat_price_types_main ON cat_price_types (currency_id)
  WHERE is_main AND NOT deletion_mark AND _deleted_at IS NULL;
 
-CREATE FUNCTION trade_price_type_clear_main_on_mark() RETURNS trigger AS $$
-BEGIN
- NEW.is_main := FALSE;
- RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_cat_price_types_clear_main BEFORE UPDATE OF deletion_mark ON cat_price_types
  FOR EACH ROW WHEN (NEW.deletion_mark AND NOT OLD.deletion_mark)
- EXECUTE FUNCTION trade_price_type_clear_main_on_mark();
+ EXECUTE FUNCTION trade_clear_main_on_mark();
 CREATE TRIGGER trg_cat_price_types_txid BEFORE UPDATE ON cat_price_types FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_cat_price_types_soft_delete BEFORE UPDATE OF deletion_mark ON cat_price_types FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_price_types_updated_at BEFORE UPDATE ON cat_price_types FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -140,8 +184,9 @@ CREATE INDEX idx_cat_contracts__trade_price_type ON cat_contracts__trade (price_
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 DROP TABLE cat_contracts__trade;
 DROP TABLE cat_price_types;
-DROP FUNCTION trade_price_type_clear_main_on_mark();
 DROP TABLE cat_customer_order_states;
 DROP TABLE cat_warehouses;
 DROP TABLE cat_items;
+DROP TABLE cat_vat_rates;
+DROP FUNCTION trade_clear_main_on_mark();
 -- +goose StatementEnd

@@ -53,6 +53,7 @@ import { useAuthStore } from "@/stores/useAuthStore"
 import { canEditSavedView } from "@/lib/saved-view-policy"
 import { exactFilterEntryError } from "@/lib/filter-numbers"
 import { isImeComposing } from "@/lib/keyboard-utils"
+import { parseWireDate } from "@/lib/calendar-date"
 
 interface FilterSidebarProps {
   showGroups?: boolean
@@ -378,8 +379,8 @@ export function FilterSidebar({
             value={
               range
                 ? {
-                  from: range.from ? new Date(range.from) : undefined,
-                  to: range.to ? new Date(range.to) : undefined,
+                  from: range.from ? parseWireDate(range.from) : undefined,
+                  to: range.to ? parseWireDate(range.to) : undefined,
                 }
                 : undefined
             }

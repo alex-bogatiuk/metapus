@@ -27,12 +27,11 @@ import (
 func TestOrganizationCodesComeFromTheirSeriesInTheWriteTransaction(t *testing.T) {
 	tenant := testsupport.NewSecurityTenants(t)[0]
 	ctx := tenant.Context(appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}})
-	currencyID := id.New()
-	_, err := tenant.Pool.Exec(ctx, `INSERT INTO cat_currencies(id, code, name, iso_code, symbol) VALUES($1, 'RUB', 'Рубль', 'RUB', '₽')`, currencyID)
+	_, err := tenant.Pool.Exec(ctx, `INSERT INTO cat_currencies(id, code, name, iso_code, symbol) VALUES($1, 'RUB', 'Рубль', 'RUB', '₽')`, id.New())
 	require.NoError(t, err)
 	svc := organization.NewService(catalog_repo.NewOrganizationRepo(), numerator.New())
 	create := func(ctx context.Context, code string) (*organization.Organization, error) {
-		org := organization.NewOrganization(code, "Организация "+id.New().String()[:8], currencyID)
+		org := organization.NewOrganization(code, "Организация "+id.New().String()[:8])
 		return org, svc.Create(ctx, org)
 	}
 

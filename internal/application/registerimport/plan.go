@@ -3,6 +3,7 @@ package registerimport
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 )
 
@@ -87,9 +89,26 @@ func (s *Service) plan(ctx context.Context, job Job) (Plan, error) {
 			return Plan{}, invalid("Область замещения должна содержать значения измерений")
 		}
 	}
+	for _, field := range schema.Dimensions {
+		text, ok := opt.Scope[field.Column]
+		if field.Type != information.FieldDate || !ok {
+			continue
+		}
+		day, err := parseDay(strings.TrimSpace(text))
+		if err != nil {
+			return Plan{}, invalid("Недопустимая дата в области замещения")
+		}
+		// The stage writes the scope as it is, so a day goes there in ISO.
+		plan.Scope = maps.Clone(plan.Scope)
+		plan.Scope[field.Column] = day.Format(time.DateOnly)
+	}
+	if schema.Periodic() {
+		if plan.Location, err = s.jobs.Location(ctx); err != nil {
+			return Plan{}, err
+		}
+	}
 	if opt.Period != "" {
-		var err error
-		plan.Period, err = parsePeriod(schema, opt.Period)
+		plan.Period, err = parsePeriod(schema, opt.Period, plan.Location)
 		if err != nil {
 			return Plan{}, invalid("Недопустимый период загрузки")
 		}
@@ -120,15 +139,27 @@ func (s *Service) plan(ctx context.Context, job Job) (Plan, error) {
 	return plan, nil
 }
 
-func parsePeriod(schema *information.Schema, text string) (time.Time, error) {
+func parsePeriod(schema *information.Schema, text string, loc *time.Location) (time.Time, error) {
 	if !schema.Periodic() {
 		return time.Time{}, fmt.Errorf("register has no period")
 	}
-	value, err := time.Parse("02.01.2006", text)
+	value, err := time.ParseInLocation("02.01.2006", text, loc)
 	if err != nil && schema.Periodicity == information.Second {
-		value, err = time.Parse("02.01.2006 15:04:05", text)
+		value, err = time.ParseInLocation("02.01.2006 15:04:05", text, loc)
 	}
-	return schema.PeriodOf(value), err
+	if err != nil {
+		return time.Time{}, err
+	}
+	return schema.PeriodOf(value, loc), nil
+}
+
+// parseDay reads a calendar day as a person writes it or as a workbook's date
+// cell is exported.
+func parseDay(text string) (time.Time, error) {
+	if day, err := time.Parse("02.01.2006", text); err == nil {
+		return day, nil
+	}
+	return time.Parse(time.DateOnly, text)
 }
 
 func (p Plan) positions(header []string) ([]int, error) {
@@ -201,6 +232,15 @@ func (p Plan) parseCell(field Field, text string) (any, string) {
 			return nil, "Сумма должна быть целым числом минимальных единиц"
 		}
 		return num, ""
+	case information.FieldDate:
+		if text == "" {
+			return registers.StoredDate(types.Date{}), ""
+		}
+		day, err := parseDay(text)
+		if err != nil {
+			return nil, "Некорректная дата"
+		}
+		return day, ""
 	case information.FieldFlag:
 		switch strings.ToLower(text) {
 		case "да", "1", "true", "истина", "yes", "+":
@@ -211,7 +251,7 @@ func (p Plan) parseCell(field Field, text string) (any, string) {
 			return nil, "Укажите «да» или «нет»"
 		}
 	default: // period
-		period, err := parsePeriod(p.Schema, text)
+		period, err := parsePeriod(p.Schema, text, p.Location)
 		if err != nil {
 			return nil, "Некорректный период"
 		}

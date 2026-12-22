@@ -1,7 +1,7 @@
 // Package accumulation declares accumulation registers (регистры
 // накопления) from their movement type. A configuration describes a register
 // once: a movement struct that embeds entity.MovementBase and tags its
-// dimensions and resources, and a Definition with the register's key, name,
+// dimensions, resources and attributes, and a Definition with the register's key, name,
 // table and kind. The platform derives the rest from that description:
 // storage of the movements, the balances their triggers keep, posting,
 // reposting and unposting, the document's movements view, balance and
@@ -12,12 +12,21 @@
 //		entity.MovementBase
 //		WarehouseID id.ID          `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
 //		ItemID      id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+//		OrderID     id.ID          `db:"order_id" json:"orderId" meta:"label:Заказ,ref:customer_order" register:"dimension,optional"`
 //		Quantity    types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+//		Operation   Operation      `db:"operation" json:"operation" meta:"label:Операция" register:"attribute"`
 //	}
 //
 //	var Register = accumulation.New[Movement](accumulation.Definition{
-//		Key: "warehouse_stock", Label: "Запасы на складах", Table: "reg_warehouse_stock", Kind: accumulation.Balances,
+//		Key: "stock", Label: "Запасы", Table: "reg_stock", Kind: accumulation.Balances,
 //	})
+//
+// Every dimension of a movement is filled: a movement without one is
+// refused. A dimension that may be empty says so with register:"dimension,
+// optional", like the order above, which the free stock has not. An
+// attribute (реквизит) describes a movement without splitting the balances:
+// it is stored with the movement alone, may always be empty and is seen in
+// the document's movements and in reports over the movements.
 package accumulation
 
 import (
@@ -29,10 +38,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
 // Kind is what a register keeps.
@@ -53,7 +64,7 @@ type Definition struct {
 	// Key identifies the register: its movements' field policy entity and
 	// its place in a posting's movement set. Snake case, unique.
 	Key string
-	// Label is the register's name for people ("Запасы на складах").
+	// Label is the register's name for people ("Запасы").
 	Label string
 	// Table is the prefix of the register's tables: movements are stored in
 	// Table+"_movements" and, for Balances, balances in Table+"_balances".
@@ -81,15 +92,18 @@ type Definition struct {
 	RLSDimensions map[string]string
 }
 
-// FieldType is how a dimension or resource is stored and shown.
+// FieldType is how a dimension, resource or attribute is stored and shown.
 type FieldType string
 
 const (
 	// FieldRef is a reference to a catalog or document (id.ID, uuid).
 	FieldRef      FieldType = "ref"
 	FieldTypedRef FieldType = "typed_ref"
-	// FieldText is a string dimension (text).
+	// FieldText is a string dimension or attribute (text). One of a type
+	// registered with metadata.RegisterEnum is shown by its label.
 	FieldText FieldType = "text"
+	// FieldDate is a calendar day (types.Date, date).
+	FieldDate FieldType = "date"
 	// FieldQuantity is a types.Quantity resource (bigint, 4 decimal places).
 	FieldQuantity FieldType = "quantity"
 	// FieldAmount is a types.MinorUnits resource (bigint in minor units of
@@ -104,14 +118,20 @@ func (t FieldType) SQLType() string {
 		return "uuid"
 	case FieldText:
 		return "text"
+	case FieldDate:
+		return "date"
 	default:
 		return "bigint"
 	}
 }
 
-// Field is a dimension or resource of a register.
+// Field is a dimension, resource or attribute of a register.
 type Field struct {
 	Option string // functional option of a dimension
+	// Optional marks a dimension that may be empty: one of a functional
+	// option, or declared so
+	// (register:"dimension,optional"); an attribute always may.
+	Optional bool
 	// Column is the field's column, from its db tag.
 	Column string
 	// JSON is the field name in metadata and CEL.
@@ -120,7 +140,7 @@ type Field struct {
 	Label string
 	// Type is how the field is stored and shown.
 	Type FieldType
-	// Ref is the entity a FieldRef dimension refers to, from meta:"ref:…".
+	// Ref is the entity a FieldRef field refers to, from meta:"ref:…".
 	Ref             string
 	AllowedRefTypes []string
 	refKeys         []string
@@ -129,23 +149,30 @@ type Field struct {
 	// that holds the amount's currency (register:"resource,currency=…").
 	Currency string
 	index    []int
+	goType   reflect.Type
 }
+
+// EnumValues are the values of a text field of an enumeration type with
+// their labels; nil for any other field.
+func (f Field) EnumValues() []metadata.EnumValue { return metadata.EnumValuesOf(f.goType) }
 
 // Header columns are the movements' columns every register has, in the
 // order they are stored, from entity.MovementBase.
 var headerColumns = []string{"line_id", "recorder_id", "recorder_type", "recorder_version", "period", "record_type", "created_at"}
 
-// Schema is a register's definition with the dimensions and resources of its
-// movement type.
+// Schema is a register's definition with the dimensions, resources and
+// attributes of its movement type.
 type Schema struct {
 	Definition
 	declaration registers.Declaration
 	Dimensions  []Field
 	Resources   []Field
-	movement    reflect.Type
-	lockRank    map[string]int
-	refTables   map[string]string
-	refNames    map[string]string
+	// Attributes are stored with the movements only, never in the balances.
+	Attributes []Field
+	movement   reflect.Type
+	lockRank   map[string]int
+	refTables  map[string]string
+	refNames   map[string]string
 }
 
 // MovementsTable is the table of the register's movements.
@@ -190,13 +217,15 @@ func (s *Schema) MonthlyDirtyTable() string {
 func HeaderColumns() []string { return slices.Clone(headerColumns) }
 
 // MovementColumns are the columns of the movements table in the order Values
-// returns them: the header, the dimensions, the resources.
+// returns them: the header, the dimensions, the resources, the attributes.
 func (s *Schema) MovementColumns() []string {
 	columns := slices.Clone(headerColumns)
-	return append(columns, s.FieldColumns()...)
+	columns = append(columns, s.FieldColumns()...)
+	return append(columns, columnsOf(s.Attributes)...)
 }
 
-// FieldColumns are the dimensions' columns followed by the resources'.
+// FieldColumns are the dimensions' columns followed by the resources': the
+// columns of a balance.
 func (s *Schema) FieldColumns() []string {
 	return append(s.DimensionColumns(), s.ResourceColumns()...)
 }
@@ -232,7 +261,49 @@ func (s *Schema) Values(movement Movement) []any {
 	for _, f := range s.Resources {
 		values = append(values, v.FieldByIndex(f.index).Interface())
 	}
+	for _, f := range s.Attributes {
+		values = registers.AppendStored(values, v.FieldByIndex(f.index).Interface())
+	}
 	return values
+}
+
+// check refuses a movement with an empty dimension that is not optional, or
+// with a composite reference its field does not admit.
+func (s *Schema) check(v reflect.Value) error {
+	if err := s.declaration.ValidateUnit(v); err != nil {
+		return err
+	}
+	for _, f := range s.Dimensions {
+		value := v.FieldByIndex(f.index).Interface()
+		if registers.Empty(value) {
+			if f.Optional {
+				continue
+			}
+			return registers.Unfilled(s.Label, f.Label, f.Column)
+		}
+		if err := s.checkTypedRef(f, value); err != nil {
+			return err
+		}
+	}
+	for _, f := range s.Attributes {
+		if err := s.checkTypedRef(f, v.FieldByIndex(f.index).Interface()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkTypedRef refuses a composite reference the field f does not admit;
+// an empty one passes.
+func (s *Schema) checkTypedRef(f Field, value any) error {
+	ref, ok := value.(entity.TypedRef)
+	if !ok || ref.IsZero() {
+		return nil
+	}
+	if ref.Validate() != nil || !slices.Contains(f.AllowedRefTypes, ref.Type) {
+		return apperror.NewValidation(fmt.Sprintf("%s.%s: недопустимая ссылка", s.Key, f.Column))
+	}
+	return nil
 }
 
 // dimensionValues are movement's dimensions in schema order.
@@ -267,6 +338,8 @@ var (
 	idType         = reflect.TypeFor[id.ID]()
 	quantityType   = reflect.TypeFor[types.Quantity]()
 	minorUnitsType = reflect.TypeFor[types.MinorUnits]()
+	dateType       = reflect.TypeFor[types.Date]()
+	typedRefType   = reflect.TypeFor[entity.TypedRef]()
 	baseType       = reflect.TypeFor[entity.MovementBase]()
 )
 
@@ -320,7 +393,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 		column := strings.Split(field.Tag.Get("db"), ",")[0]
 		if role == "" {
 			if field.IsExported() && column != "" && column != "-" {
-				add("field %s has a column but no register:\"dimension\" or register:\"resource\" tag", field.Name)
+				add("field %s has a column but no register tag: dimension, resource or attribute", field.Name)
 			}
 			continue
 		}
@@ -351,7 +424,9 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			continue
 		}
 		seen[column] = true
-		f := Field{Option: registers.Meta(field, "option"), Column: column, JSON: name, Label: registers.Meta(field, "label"), Ref: registers.Meta(field, "ref"), index: field.Index}
+		f := Field{Option: registers.Meta(field, "option"), Column: column, JSON: name, Label: registers.Meta(field, "label"), Ref: registers.Meta(field, "ref"), index: field.Index, goType: field.Type}
+		// A dimension of a disabled functional option has nothing to fill it.
+		f.Optional = f.Optional || f.Option != ""
 		if f.Option != "" && role != "dimension" {
 			add("field %s: only dimensions accept a functional option", field.Name)
 		}
@@ -359,14 +434,14 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			f.Label = field.Name
 		}
 		switch role {
-		case "dimension":
+		case "dimension", "attribute":
 			switch {
-			case field.Type == reflect.TypeFor[entity.TypedRef]():
+			case field.Type == typedRefType:
 				f.Type = FieldTypedRef
 				f.refKeys = strings.Split(registers.Meta(field, "refs"), "|")
 				f.AllowedRefTypes = slices.Clone(f.refKeys)
 				if f.AllowedRefTypes[0] == "" {
-					add("dimension %s needs refs", field.Name)
+					add("%s %s needs refs", role, field.Name)
 				}
 				for _, physical := range []string{column + "_type", column + "_id"} {
 					if seen[physical] || len(physical) > 63 {
@@ -377,15 +452,29 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			case field.Type == idType:
 				f.Type = FieldRef
 				if f.Ref == "" {
-					add("dimension %s refers to nothing: add meta:\"ref:<entity key>\"", field.Name)
+					add("%s %s refers to nothing: add meta:\"ref:<entity key>\"", role, field.Name)
 				}
+			case field.Type == dateType:
+				f.Type = FieldDate
 			case field.Type.Kind() == reflect.String:
 				f.Type = FieldText
 			default:
-				add("dimension %s has type %s; a dimension is an id.ID or a string", field.Name, field.Type)
+				add("%s %s has type %s; it is an id.ID, entity.TypedRef, types.Date or a string", role, field.Name, field.Type)
 			}
-			if len(options) > 0 {
-				add("dimension %s takes no options", field.Name)
+			if role == "attribute" {
+				f.Optional = true
+				if len(options) > 0 {
+					add("attribute %s takes no options: it may always be empty", field.Name)
+				}
+				schema.Attributes = append(schema.Attributes, f)
+				break
+			}
+			for name, value := range options {
+				if name != "optional" || value != "" {
+					add("dimension %s: option %s is not known", field.Name, name)
+					continue
+				}
+				f.Optional = true
 			}
 			schema.Dimensions = append(schema.Dimensions, f)
 		case "resource":
@@ -406,7 +495,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			}
 			schema.Resources = append(schema.Resources, f)
 		default:
-			add("field %s has register tag %q; it is dimension or resource", field.Name, role)
+			add("field %s has register tag %q; it is dimension, resource or attribute", field.Name, role)
 		}
 	}
 	schema.declaration.Check(add)
@@ -425,8 +514,10 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 		}
 		if r.Currency == "" {
 			add("amount resource %s names no currency dimension: add register:\"resource,currency=<column>\"", r.Column)
-		} else if !schema.IsDimension(r.Currency) {
+		} else if i := slices.IndexFunc(schema.Dimensions, func(f Field) bool { return f.Column == r.Currency }); i < 0 {
 			add("currency %s of resource %s is not a dimension", r.Currency, r.Column)
+		} else if d := schema.Dimensions[i]; d.Optional && d.Option == "" { // the registry refuses the option itself
+			add("currency %s of resource %s cannot be optional", r.Currency, r.Column)
 		}
 	}
 	schema.RLSDimensions = maps.Clone(def.RLSDimensions)
@@ -455,7 +546,7 @@ func describe(def Definition, problems []string) error {
 	return fmt.Errorf("accumulation register %q: %s", def.Key, strings.Join(problems, "; "))
 }
 
-// RefKeys are the entity keys a composite dimension declares
+// RefKeys are the entity keys a composite reference declares
 // (meta:"refs:goods_issue|cash_receipt"), before they are resolved to names.
 func (f Field) RefKeys() []string { return slices.Clone(f.refKeys) }
 
@@ -467,9 +558,14 @@ func (f Field) PhysicalColumns() []PhysicalColumn {
 	}
 	return []PhysicalColumn{{f.Column, f.Type.SQLType()}}
 }
-func (s *Schema) PhysicalDimensions() []PhysicalColumn {
-	cols := make([]PhysicalColumn, 0, len(s.Dimensions))
-	for _, f := range s.Dimensions {
+func (s *Schema) PhysicalDimensions() []PhysicalColumn { return physicalColumns(s.Dimensions) }
+
+// PhysicalAttributes are the attributes' columns of the movements table.
+func (s *Schema) PhysicalAttributes() []PhysicalColumn { return physicalColumns(s.Attributes) }
+
+func physicalColumns(fields []Field) []PhysicalColumn {
+	cols := make([]PhysicalColumn, 0, len(fields))
+	for _, f := range fields {
 		cols = append(cols, f.PhysicalColumns()...)
 	}
 	return cols
@@ -477,8 +573,13 @@ func (s *Schema) PhysicalDimensions() []PhysicalColumn {
 
 // BindTypedRefs resolves the original keys even when a configuration is assembled more than once.
 func (s *Schema) BindTypedRefs(resolve func(path string, keys []string) []string, labels map[string]string) {
-	for i := range s.Dimensions {
-		f := &s.Dimensions[i]
+	for i := range len(s.Dimensions) + len(s.Attributes) {
+		var f *Field
+		if i < len(s.Dimensions) {
+			f = &s.Dimensions[i]
+		} else {
+			f = &s.Attributes[i-len(s.Dimensions)]
+		}
 		if f.Type != FieldTypedRef {
 			continue
 		}
@@ -497,8 +598,24 @@ func (s *Schema) BindTypedRefs(resolve func(path string, keys []string) []string
 	}
 }
 
-func (s *Schema) HasTypedRefs() bool {
+// HasTypedRefs reports whether a dimension or attribute is a composite
+// reference: its targets are locked and checked by the posting.
+func (s *Schema) HasTypedRefs() bool { return len(s.typedRefs()) > 0 }
+
+// HasTypedRefDimensions reports whether a balance names a composite
+// reference: a zero balance is then removed, so that it holds no object.
+func (s *Schema) HasTypedRefDimensions() bool {
 	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.Type == FieldTypedRef })
+}
+
+func (s *Schema) typedRefs() []Field {
+	var fields []Field
+	for _, f := range slices.Concat(s.Dimensions, s.Attributes) {
+		if f.Type == FieldTypedRef {
+			fields = append(fields, f)
+		}
+	}
+	return fields
 }
 
 // SetLockOrder records the platform's global table lock order (targets before
@@ -539,14 +656,13 @@ func (s *Schema) OrderedTables(targets map[string]map[id.ID]string) []string {
 	})
 	return tables
 }
+
+// ExpandDimensions are the stored values of a combination's dimensions, in
+// the order of PhysicalDimensions.
 func ExpandDimensions(values []any) []any {
 	out := make([]any, 0, len(values))
 	for _, v := range values {
-		if ref, ok := v.(entity.TypedRef); ok {
-			out = append(out, ref.Type, ref.ID)
-		} else {
-			out = append(out, v)
-		}
+		out = registers.AppendStored(out, v)
 	}
 	return out
 }

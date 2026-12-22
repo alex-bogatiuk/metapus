@@ -1,5 +1,5 @@
 import type { JsonObject, JsonValue } from "@/lib/json-value"
-import { exactTotal, reportReferenceLabel } from "@/lib/report-grouping"
+import { exactTotal, presentationLabel, reportReferenceLabel } from "@/lib/report-grouping"
 import type { MoneyTotal, ReportColumnDef, ReportTotalDef } from "@/types/report-meta"
 
 /**
@@ -46,7 +46,8 @@ export function pivotValueKey(column: ReportColumnDef): string {
 
 function keyOf(row: JsonObject, column: ReportColumnDef): PivotKey {
     const value = row[pivotValueKey(column)] ?? null
-    const shown = column.type === "typed_ref" ? reportReferenceLabel(row, column.key) : row[column.key]
+    const shown = column.type === "typed_ref" ? reportReferenceLabel(row, column.key)
+        : (column.type === "string" ? presentationLabel(row, column.key) : undefined) ?? row[column.key]
     const label = shown === null || shown === undefined || shown === "" ? "—" : String(shown)
     const id = value === null || value === "" ? NULL_ID : typeof value === "object" ? JSON.stringify(value) : String(value)
     return { id, label, value }

@@ -1,3 +1,4 @@
+import { minorUnitsSchema } from "@/lib/money"
 import { expect, test } from "@playwright/test"
 import type { CustomerOrderResponse } from "@/configuration/trade/types/generated/http-contracts"
 import type { DocumentStatusHistoryResponse, EntityMetadataResponse } from "@/types/generated/http-contracts"
@@ -6,7 +7,7 @@ import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers
 const admin = { ...erpUser, isAdmin: true }
 const order: CustomerOrderResponse = {
   id: ids.adjustment, number: "ЗК-021", date: "2026-09-20T12:00:00Z", posted: false, postedVersion: 0, deletionMark: false, version: 5,
-  customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, status: "completed", description: "Закрытый заказ",
+  customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, status: "completed", vatMode: "none", totalAmount: minorUnitsSchema.parse("0"), description: "Закрытый заказ",
 }
 const meta: EntityMetadataResponse = {
   key: "customer_order", name: "CustomerOrder", type: "document", routePrefix: "customer-order",

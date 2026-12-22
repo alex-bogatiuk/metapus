@@ -16,6 +16,8 @@ const (
 	TypeDocument   EntityType = "document"
 	TypeRegister   EntityType = "register"
 	TypeProcessing EntityType = "processing"
+	// TypeSettings is a declared group of settings: a form without records.
+	TypeSettings EntityType = "settings"
 )
 
 // FieldWidget names a dedicated form input for a field.
@@ -254,6 +256,13 @@ type FieldDef struct {
 	// arithmetic over sibling fields' json names. The server computes and
 	// stores it; forms recompute it as the user types (lib/formula.ts).
 	Calc string `json:"calc,omitempty"`
+	// Recalc is the formula a form refills an editable table-part column by
+	// (meta:"recalc:quantity*price") when the user changes a column it reads,
+	// or only RecalcOn (meta:"recalcOn:amount"). The user may then type over
+	// the result. It only fills the form: the server stores what a request
+	// carries.
+	Recalc   string `json:"recalc,omitempty"`
+	RecalcOn string `json:"recalcOn,omitempty"`
 	// Default is what a form puts into the field of a new record or line
 	// (meta:"default:company"), in text: an enum's value, true, 30, 0.20. It
 	// only fills the form; a write request without the field stays without it.
@@ -333,7 +342,7 @@ func filterFieldType(ft FieldType) string {
 		return "number"
 	case TypeMoney:
 		return "money"
-	case TypeDate:
+	case TypeDate, TypeDatetime:
 		return "date"
 	case TypeBoolean:
 		return "boolean"

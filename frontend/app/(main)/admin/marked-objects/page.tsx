@@ -164,7 +164,8 @@ function MarkedObjectsPageContent() {
         replan(next)
     }
 
-    const toggleAll = () => replan(allSelected ? new Set() : new Set(items.map(markedKey)))
+    // As in the lists: any selection is cleared, only an empty one takes every object.
+    const toggleAll = () => replan(selected.size > 0 ? new Set() : new Set(items.map(markedKey)))
 
     const toggleExpanded = (key: string) =>
         setExpanded((prev) => {
@@ -295,10 +296,10 @@ function MarkedObjectsPageContent() {
 
     // ── Render ───────────────────────────────────────────────────────
     return (
-        <ScrollArea className="flex-1">
+        <ScrollArea fitWidth className="flex-1">
             <div className="space-y-6 p-6">
-                <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex min-w-0 flex-1 items-center gap-3 max-sm:basis-full">
                         <Button variant="ghost" size="icon" onClick={() => router.back()} aria-label="Назад">
                             <ArrowLeft className="h-4 w-4" />
                         </Button>
@@ -394,7 +395,7 @@ function MarkedObjectsPageContent() {
                                                 <Checkbox
                                                     checked={allSelected ? true : someSelected ? "indeterminate" : false}
                                                     onCheckedChange={toggleAll}
-                                                    aria-label="Выбрать все"
+                                                    aria-label={allSelected || someSelected ? "Очистить выбор" : "Выбрать все"}
                                                 />
                                             </TableHead>
                                             <TableHead className="w-[32px]" />

@@ -11,6 +11,7 @@ import (
 	core "github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
@@ -51,6 +52,20 @@ func OptionDependsOn(opts ...*Option) OptionSetting { return options.DependsOn(o
 
 // DeclareOption registers the option in the current base or add-on.
 func DeclareOption(reg *Registry, opt *Option) { v1.DeclareOption(reg, opt) }
+
+// Role is a role that comes with the configuration, or permissions it adds to
+// an existing one.
+type Role = auth.DeclaredRole
+
+// The platform's roles a configuration may add permissions to.
+const (
+	RoleAccountant = auth.RoleAccountant
+	RoleManager    = auth.RoleManager
+	RoleUser       = auth.RoleUser
+)
+
+// DeclareRole declares the role; the migration run syncs it into each tenant.
+func DeclareRole(reg *Registry, role Role) { v1.DeclareRole(reg, role) }
 
 // CatalogModel is satisfied by *T for a catalog model T.
 type CatalogModel[T any] interface {

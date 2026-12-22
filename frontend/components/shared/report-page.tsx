@@ -18,7 +18,7 @@ import { canEditSavedView } from "@/lib/saved-view-policy"
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from "react"
-import { format } from "date-fns"
+import { format, parseISO } from "date-fns"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -32,6 +32,9 @@ import {
     DropdownMenuSeparator,
     DropdownMenuItem,
     DropdownMenuLabel,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
     Dialog,
@@ -49,12 +52,12 @@ import {
 import {
     Loader2, Play, Download, Columns3, Layers, AlertCircle, Inbox,
     ChevronDown, ChevronRight, Link2, Save, BookmarkCheck, Trash2, Table2, Grid3X3, BarChart3, X,
-    ListTree,
+    ListTree, SlidersHorizontal,
 } from "lucide-react"
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { DatePicker } from "@/components/ui/date-picker"
 import type { UseReportPageReturn } from "@/hooks/useReportPage"
-import type { DisplayRow, ReportColumnDef, FieldTreeNode } from "@/types/report-meta"
+import type { DisplayRow, ReportColumnDef, ReportFilterDef, FieldTreeNode } from "@/types/report-meta"
 import { FilterSidebar } from "@/components/shared/filter-sidebar"
 import { ReportDrillDownSheet, type DrillDownTarget } from "@/components/shared/report-drilldown-sheet"
 import { ReportPivotView } from "@/components/shared/report-pivot-view"
@@ -74,6 +77,7 @@ import {
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { MoneyDecimal as Decimal } from "@/lib/money"
+import { PERIOD_FROM, PERIOD_TO, hasReportPeriod, isCurrentMonth } from "@/lib/report-period"
 import { formatReportMoney, formatReportTotal, moneyTotals, readReportMoney } from "@/lib/report-money"
 
 // ── Props ───────────────────────────────────────────────────────────────
@@ -112,7 +116,7 @@ export function ReportPage({ report, filterSlot, headerSlot }: ReportPageProps) 
     return (
         <div className="flex flex-col h-full">
             {/* Header */}
-            <div className="px-4 py-3 border-b flex items-center justify-between">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-3 pb-1">
                 <div>
                     {headerSlot}
                     <h1 className="text-lg font-semibold">{meta.name}</h1>
@@ -120,58 +124,39 @@ export function ReportPage({ report, filterSlot, headerSlot }: ReportPageProps) 
                         <p className="text-sm text-muted-foreground">{meta.description}</p>
                     )}
                 </div>
+                {/* How the result looks and where it goes */}
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                    <ViewModeToggle report={report} />
+                    <ReportSetupMenu report={report} />
+                    <VariantsDropdown report={report} />
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={report.copyShareLink}
+                        title="Копировать ссылку"
+                        aria-label="Копировать ссылку"
+                    >
+                        <Link2 className="h-4 w-4" />
+                    </Button>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        className="gap-1.5"
+                        disabled={report.status !== "done"}
+                        onClick={() => report.exportReport()}
+                    >
+                        <Download className="h-4 w-4" />
+                        Экспорт
+                    </Button>
+                </div>
             </div>
 
-            {/* Toolbar + Filters */}
+            {/* Parameters */}
             <div className="px-4 py-2 border-b flex items-center gap-2 flex-wrap">
                 {/* Filter slot */}
                 {filterSlot ?? <ReportFilterControls report={report} />}
 
-                <div className="flex-1" />
-
-                {/* View mode toggle */}
-                <ViewModeToggle report={report} />
-
-                {/* Grouping toggle */}
-                {meta.groupBy.length > 0 && (
-                    <GroupByDropdown report={report} />
-                )}
-
-                {/* Column chooser */}
-                <ColumnChooserDropdown report={report} />
-
-                {/* Field chooser (Query Engine mode) */}
-                {report.availableFields.length > 0 && (
-                    <FieldChooserDropdown report={report} />
-                )}
-
-                {/* Variants */}
-                <VariantsDropdown report={report} />
-
-                {/* Share link */}
-                <Button
-                    variant="outline"
-                    size="sm"
-                    className="gap-1.5"
-                    onClick={report.copyShareLink}
-                    title="Копировать ссылку"
-                >
-                    <Link2 className="h-4 w-4" />
-                </Button>
-
-                {/* Export */}
-                <Button
-                    variant="outline"
-                    size="sm"
-                    className="gap-1.5"
-                    disabled={report.status !== "done"}
-                    onClick={() => report.exportReport()}
-                >
-                    <Download className="h-4 w-4" />
-                    Экспорт
-                </Button>
-
-                {/* Generate button */}
+                {/* Next to the parameters it runs with */}
                 <Button
                     onClick={generate}
                     disabled={status === "loading"}
@@ -958,64 +943,89 @@ function ViewModeToggle({ report }: { report: UseReportPageReturn }) {
     )
 }
 
-function GroupByDropdown({ report }: { report: UseReportPageReturn }) {
+/** Fields, columns and grouping: what the result is made of, in one menu. */
+function ReportSetupMenu({ report }: { report: UseReportPageReturn }) {
+    const groups = report.meta?.groupBy ?? []
+    // Several items are usually ticked in a row, so a choice leaves the menu open.
+    const keepOpen = (event: Event) => event.preventDefault()
+    const count = (value: number) => <span className="ml-auto pl-4 tabular-nums text-muted-foreground">{value}</span>
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="sm" className="gap-1.5">
-                    <Layers className="h-4 w-4" />
-                    Группировка
-                    {report.activeGroupBy.length > 0 && (
-                        <Badge variant="secondary" className="text-xs ml-1">
-                            {report.activeGroupBy.length}
-                        </Badge>
-                    )}
+                    <SlidersHorizontal className="h-4 w-4" />
+                    Настроить
                 </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-                {report.meta?.groupBy.map((g) => (
-                    <DropdownMenuCheckboxItem
-                        key={g.key}
-                        checked={report.activeGroupBy.includes(g.key)}
-                        onCheckedChange={() => report.toggleGroupBy(g.key)}
-                    >
-                        {g.label}
-                    </DropdownMenuCheckboxItem>
-                ))}
+            <DropdownMenuContent align="end" className="w-52">
+                {groups.length > 0 && (
+                    <DropdownMenuSub>
+                        <DropdownMenuSubTrigger className="[&>svg:last-child]:ml-1">
+                            <Layers className="mr-2 h-4 w-4" />
+                            Группировка
+                            {count(report.activeGroupBy.length)}
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent>
+                            {groups.map((g) => (
+                                <DropdownMenuCheckboxItem
+                                    key={g.key}
+                                    checked={report.activeGroupBy.includes(g.key)}
+                                    onCheckedChange={() => report.toggleGroupBy(g.key)}
+                                    onSelect={keepOpen}
+                                >
+                                    {g.label}
+                                </DropdownMenuCheckboxItem>
+                            ))}
+                        </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                )}
+                <DropdownMenuSub>
+                    <DropdownMenuSubTrigger className="[&>svg:last-child]:ml-1">
+                        <Columns3 className="mr-2 h-4 w-4" />
+                        Колонки
+                        {count(report.effectiveColumns.filter((col) => report.visibleColumnKeys.includes(col.key)).length)}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto">
+                        {report.effectiveColumns.map((col) => (
+                            <DropdownMenuCheckboxItem
+                                key={col.key}
+                                checked={report.visibleColumnKeys.includes(col.key)}
+                                onCheckedChange={() => report.toggleColumn(col.key)}
+                                onSelect={keepOpen}
+                            >
+                                {col.label}
+                            </DropdownMenuCheckboxItem>
+                        ))}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={report.resetColumns}>
+                            Сбросить по умолчанию
+                        </DropdownMenuItem>
+                    </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                {report.availableFields.length > 0 && (
+                    <DropdownMenuSub>
+                        <DropdownMenuSubTrigger className="[&>svg:last-child]:ml-1">
+                            <ListTree className="mr-2 h-4 w-4" />
+                            Поля
+                            {count(report.selectedFields.length)}
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent className="w-72 max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto">
+                            {report.availableFields.map((node) => (
+                                <FieldTreeItem
+                                    key={node.key}
+                                    node={node}
+                                    selectedFields={report.selectedFields}
+                                    toggleField={report.toggleField}
+                                    depth={0}
+                                />
+                            ))}
+                        </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                )}
             </DropdownMenuContent>
         </DropdownMenu>
     )
 }
-
-function ColumnChooserDropdown({ report }: { report: UseReportPageReturn }) {
-    return (
-        <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="gap-1.5">
-                    <Columns3 className="h-4 w-4" />
-                    Колонки
-                </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="max-h-[300px] overflow-y-auto">
-                {report.effectiveColumns.map((col) => (
-                    <DropdownMenuCheckboxItem
-                        key={col.key}
-                        checked={report.visibleColumnKeys.includes(col.key)}
-                        onCheckedChange={() => report.toggleColumn(col.key)}
-                    >
-                        {col.label}
-                    </DropdownMenuCheckboxItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={report.resetColumns}>
-                    Сбросить по умолчанию
-                </DropdownMenuItem>
-            </DropdownMenuContent>
-        </DropdownMenu>
-    )
-}
-
-
 
 // ── Report Variants Dropdown ──────────────────────────────────────
 
@@ -1029,6 +1039,9 @@ function VariantsDropdown({ report }: { report: UseReportPageReturn }) {
     const [variantName, setVariantName] = useState("")
     const [visibility, setVisibility] = useState<VariantVisibility>("personal")
     const [isDefault, setIsDefault] = useState(false)
+    const [followMonth, setFollowMonth] = useState(true)
+    // Only a report of exactly this month can go on with the next one.
+    const onThisMonth = isCurrentMonth(report.filterValues, report.meta?.filters ?? [])
 
     const activeVariant = report.variants.find((v) => v.id === report.activeVariantId)
     const canEditActive = canEditSavedView(activeVariant, user)
@@ -1044,6 +1057,7 @@ function VariantsDropdown({ report }: { report: UseReportPageReturn }) {
             setVisibility("personal")
             setIsDefault(false)
         }
+        setFollowMonth(!activeVariant || activeVariant.config.period === "current_month")
         setSaveOpen(true)
     }, [activeVariant, canEditActive])
 
@@ -1053,9 +1067,9 @@ function VariantsDropdown({ report }: { report: UseReportPageReturn }) {
 
         // If the active variant exists and name hasn't changed — overwrite (update)
         if (activeVariant && canEditActive && name === activeVariant.name) {
-            await report.updateVariant(activeVariant.id, name, visibility, isDefault)
+            await report.updateVariant(activeVariant.id, name, visibility, isDefault, onThisMonth && followMonth)
         } else {
-            await report.saveVariant(name, visibility, isDefault)
+            await report.saveVariant(name, visibility, isDefault, onThisMonth && followMonth)
         }
         setSaveOpen(false)
     }
@@ -1149,6 +1163,14 @@ function VariantsDropdown({ report }: { report: UseReportPageReturn }) {
                                 </SelectContent>
                             </Select>
                         </div>
+                        {onThisMonth && (
+                            <div className="flex items-center space-x-2">
+                                <Checkbox id="variant-current-month" checked={followMonth} onCheckedChange={(c) => setFollowMonth(!!c)} />
+                                <label htmlFor="variant-current-month" className="text-sm font-medium leading-none cursor-pointer">
+                                    Открывать за текущий месяц
+                                </label>
+                            </div>
+                        )}
                         <div className="flex items-center space-x-2">
                             <Checkbox id="is-default-variant" checked={isDefault} onCheckedChange={(c) => setIsDefault(!!c)} />
                             <label htmlFor="is-default-variant" className="text-sm font-medium leading-none cursor-pointer">
@@ -1176,19 +1198,36 @@ function ReportFilterControls({ report }: { report: UseReportPageReturn }) {
     const { meta, filterValues, setFilterValue } = report
     if (!meta) return null
 
+    const dateInput = (filter: ReportFilterDef) => (
+        <DatePicker
+            aria-label={filter.label}
+            value={filterValues[filter.key] ? parseISO(String(filterValues[filter.key])) : undefined}
+            onChange={(date) => setFilterValue(filter.key, date ? format(date, "yyyy-MM-dd") : undefined)}
+            className="w-[156px]"
+        />
+    )
+    // The two ends of a period read as one parameter.
+    const period = hasReportPeriod(meta.filters)
+    const from = meta.filters.find((filter) => filter.key === PERIOD_FROM)
+    const to = meta.filters.find((filter) => filter.key === PERIOD_TO)
+
     return (
         <div className="flex items-center gap-2 flex-wrap">
-            {meta.filters.map((filter) => {
+            {period && from && to && (
+                <div role="group" aria-label="Период" className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm text-muted-foreground max-sm:hidden" aria-hidden>Период</span>
+                    {dateInput(from)}
+                    <span className="text-muted-foreground" aria-hidden>–</span>
+                    {dateInput(to)}
+                </div>
+            )}
+            {meta.filters.filter((filter) => !period || (filter !== from && filter !== to)).map((filter) => {
                 switch (filter.type) {
                     case "date":
                         return (
                             <div key={filter.key} className="flex items-center gap-2">
-                                <span className="text-sm text-muted-foreground">{filter.label}</span>
-                                <DatePicker
-                                    value={filterValues[filter.key] ? new Date(String(filterValues[filter.key])) : undefined}
-                                    onChange={(date) => setFilterValue(filter.key, date ? format(date, "yyyy-MM-dd") : undefined)}
-                                    className="w-[140px]"
-                                />
+                                <span className="text-sm text-muted-foreground" aria-hidden>{filter.label}</span>
+                                {dateInput(filter)}
                             </div>
                         )
                     case "boolean":
@@ -1224,40 +1263,6 @@ function ReportFilterControls({ report }: { report: UseReportPageReturn }) {
 }
 
 // ── Field Chooser (Query Engine) ────────────────────────────────────────
-
-function FieldChooserDropdown({ report }: { report: UseReportPageReturn }) {
-    const { availableFields, selectedFields, toggleField } = report
-
-    return (
-        <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="gap-1.5">
-                    <ListTree className="h-4 w-4" />
-                    Поля
-                    <Badge variant="secondary" className="ml-1 text-xs">
-                        {selectedFields.length}
-                    </Badge>
-                    <ChevronDown className="h-3 w-3 opacity-50" />
-                </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-72 max-h-96 overflow-y-auto">
-                <DropdownMenuLabel>Доступные поля</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                {availableFields.map((node) => (
-                    <FieldTreeItem
-                        key={node.key}
-                        node={node}
-                        selectedFields={selectedFields}
-                        toggleField={toggleField}
-                        depth={0}
-                    />
-                ))}
-            </DropdownMenuContent>
-        </DropdownMenu>
-    )
-}
-
-FieldChooserDropdown.displayName = "FieldChooserDropdown"
 
 function FieldTreeItem({
     node,

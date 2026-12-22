@@ -116,6 +116,8 @@ type Transaction = operation.Transaction
 
 type Jobs interface {
 	Commands() *command.Executor
+	// Location is the tenant's time zone, in which a file's periods are.
+	Location(ctx context.Context) (*time.Location, error)
 	Create(context.Context, Job) error
 	Get(ctx context.Context, uid id.ID, lock bool) (Job, error)
 	List(ctx context.Context, key string, offset, limit uint64) ([]Job, error)
@@ -135,6 +137,8 @@ type Plan struct {
 	Scope   map[string]string
 	Period  time.Time
 	Mapping map[string]string
+	// Location is the time zone the periods of the file are read in.
+	Location *time.Location
 }
 
 type Row struct {
