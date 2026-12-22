@@ -25,8 +25,9 @@ import { useCloseTab } from "@/hooks/useCloseTab"
 import { useBeforeUnload } from "@/hooks/useBeforeUnload"
 import { TabBar } from "./tab-bar"
 import { TabOverflow } from "./tab-overflow"
-import { NotificationBell } from "./notification-bell"
 import { NotificationPanel } from "./notification-panel"
+import { UnreadBadge, unreadLabel } from "./unread-badge"
+import { useNotificationStore } from "@/stores/useNotificationStore"
 import { useRecentStore } from "@/stores/useRecentStore"
 import { useShortcut } from "@/hooks/useShortcut"
 import { useCommandPaletteStore } from "@/stores/useCommandPaletteStore"
@@ -177,12 +178,18 @@ export function SiteHeader() {
     useShortcut("nav.prev-tab", "alt+arrowleft", "Предыдущая вкладка", "navigation", handlePrevTab)
     useShortcut("nav.next-tab", "alt+arrowright", "Следующая вкладка", "navigation", handleNextTab)
 
+    const unread = unreadLabel(useNotificationStore((s) => s.unreadCount))
+
     return (
         <>
             <header className="relative flex h-12 shrink-0 items-center gap-1 border-b border-border bg-workspace-surface pr-2 md:pl-4">
                 {/* Mobile only: on desktop the sidebar toggles from its edge (SidebarRail) */}
                 <div className="flex h-full items-center pl-2 md:hidden">
-                    <SidebarTrigger className="h-7 w-7 shrink-0 text-muted-foreground" />
+                    {/* Notifications open from the user menu, which is behind this button on a phone. */}
+                    <div className="relative">
+                        <SidebarTrigger className="h-7 w-7 shrink-0 text-muted-foreground" aria-label={unread ? `Меню, ${unread}` : undefined} />
+                        <UnreadBadge className="-right-1.5 -top-1 ring-workspace-surface" />
+                    </div>
                     <div className="mx-2 h-4 w-px bg-border" />
                 </div>
 
@@ -194,7 +201,7 @@ export function SiteHeader() {
                     onCloseRight={handleCloseRight}
                 />
 
-                {/* Tab overflow dropdown + Command Palette + Notification Bell */}
+                {/* Tab overflow dropdown + Command Palette */}
                 <TooltipProvider delayDuration={300}>
                     <div className="flex shrink-0 items-center justify-end gap-1 pl-2">
                         <TabOverflow onTabClick={handleTabClick} onCloseAll={handleCloseAll} />
@@ -217,11 +224,11 @@ export function SiteHeader() {
                             </TooltipTrigger>
                             <TooltipContent side="bottom">Поиск и команды (Ctrl+K)</TooltipContent>
                         </Tooltip>
-                        <NotificationBell />
-                        <NotificationPanel />
                     </div>
                 </TooltipProvider>
             </header>
+
+            <NotificationPanel />
 
             {/* Dirty-state AlertDialog */}
             <AlertDialog

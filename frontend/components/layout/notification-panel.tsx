@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Separator } from "@/components/ui/separator"
 import { useNotificationStore } from "@/stores/useNotificationStore"
 import { useTabsStore } from "@/stores/useTabsStore"
+import { useNotificationFeed } from "@/hooks/useNotificationFeed"
 import { useShortcut } from "@/hooks/useShortcut"
 import {
     NotificationItem,
@@ -65,6 +66,7 @@ function EmptyState() {
 // ── Main panel ──────────────────────────────────────────────────────────
 
 export function NotificationPanel() {
+    useNotificationFeed()
     const router = useRouter()
     const openTab = useTabsStore((s) => s.openTab)
 

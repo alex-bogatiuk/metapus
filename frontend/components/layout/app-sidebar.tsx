@@ -26,6 +26,7 @@ import {
   SectionPanel,
   type ResolvedNavSection,
 } from "@/components/layout/section-panel"
+import { UnreadBadge, unreadLabel } from "@/components/layout/unread-badge"
 import { getNavigation } from "@/lib/navigation"
 import { Badge } from "@/components/ui/badge"
 import { ClippedTextTooltip, FadeText } from "@/components/ui/fade-text"
@@ -364,7 +365,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   <SidebarMenuButton
                     size="lg"
                     className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
-                    tooltip="Пользователь"
+                    tooltip={unreadCount > 0 ? `Пользователь, ${unreadLabel(unreadCount)}` : "Пользователь"}
                   >
                     <div className="flex aspect-square size-8 items-center justify-center rounded-full bg-muted border border-border">
                       <User className="h-4 w-4 text-foreground" />
@@ -377,6 +378,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         {user?.email || ""}
                       </FadeText>
                     </div>
+                    {unreadCount > 0 && <span className="sr-only">, {unreadLabel(unreadCount)}</span>}
                     <MoreHorizontal className="ml-auto h-4 w-4 text-muted-foreground" />
                   </SidebarMenuButton>
                 </DropdownMenuTrigger>
@@ -386,7 +388,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   align="end"
                   sideOffset={4}
                 >
-                  <DropdownMenuItem className="gap-2" onSelect={() => setPanelOpen(true)}>
+                  <DropdownMenuItem className="gap-2" onSelect={() => {
+                    if (isMobile) setOpenMobile(false)
+                    setPanelOpen(true)
+                  }}>
                     <Bell className="h-4 w-4" />
                     <span className="flex-1">Уведомления</span>
                     {unreadCount > 0 && (
@@ -409,6 +414,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              {/* The avatar's box again, beside the button: the button clips what sticks out of it.
+                  The number is held at the right and grows over the avatar, not over the name. */}
+              <div className="pointer-events-none absolute left-2 top-2 size-8 group-data-[collapsible=icon]:left-0 group-data-[collapsible=icon]:top-0">
+                <UnreadBadge className="-right-1 -top-1 ring-sidebar" />
+              </div>
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarFooter>
