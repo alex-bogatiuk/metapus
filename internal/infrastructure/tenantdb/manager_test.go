@@ -74,3 +74,25 @@ func TestPrewarmPoolsPreservesErrors(t *testing.T) {
 		})
 	}
 }
+
+type panickingLookup struct{ prewarmRegistry }
+
+func (r panickingLookup) GetByID(ctx context.Context, tenantID string) (*tenantcore.Tenant, error) {
+	if tenantID == "broken" {
+		panic("lookup defect")
+	}
+	return r.prewarmRegistry.GetByID(ctx, tenantID)
+}
+
+func TestPanickedPrewarmFailsOneTenantAndGivesItsSlotBack(t *testing.T) {
+	failure := errors.New("ordinary lookup failure")
+	m := newTestManager(t, panickingLookup{prewarmRegistry{
+		tenants:      []*tenantcore.Tenant{{ID: "broken", Status: tenantcore.StatusActive}, {ID: "other", Status: tenantcore.StatusActive}},
+		lookupErrors: map[string]error{"other": failure},
+	}})
+	err := m.PrewarmPools(t.Context())
+	require.ErrorContains(t, err, "prewarm broken: panic: ")
+	require.ErrorContains(t, err, "lookup defect")
+	require.ErrorIs(t, err, failure, "the other tenant is still tried")
+	require.Zero(t, m.poolCount.Load(), "repeated panics must not use up the pool limit")
+}

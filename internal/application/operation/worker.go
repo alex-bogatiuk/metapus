@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -91,7 +90,14 @@ func wait(ctx context.Context, duration time.Duration) bool {
 func (w *Worker[P, R]) RunOne(ctx context.Context) (worked bool, err error) {
 	// Terminal runs configuration code too. Its panic stops this component,
 	// which the supervisor restarts, and not the whole worker process.
-	defer recoverTo(&err)
+	err = workerjob.Protect(ctx, func(ctx context.Context) error {
+		worked, err = w.runOne(ctx)
+		return err
+	})
+	return worked, err
+}
+
+func (w *Worker[P, R]) runOne(ctx context.Context) (bool, error) {
 	clock := w.AttemptClock
 	if clock == nil {
 		clock = systemAttemptClock{}
@@ -186,18 +192,14 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 }
 
 // run turns a panic of the executor into a failure of its own job. The
-// transactions it left open have rolled back by then.
+// transactions it left open have rolled back by then. An error passed to panic
+// is a defect and not a reason to repeat the attempt: Protect does not wrap it.
 func (w *Worker[P, R]) run(ctx context.Context, job Job[P, R], p *Attempt[P, R]) (out Outcome[R], err error) {
-	defer recoverTo(&err)
-	return w.Execute(ctx, job, p)
-}
-
-// recoverTo must be deferred directly. The panic value is not wrapped: an error
-// passed to panic is a defect and not a reason to repeat the attempt.
-func recoverTo(err *error) {
-	if value := recover(); value != nil {
-		*err = fmt.Errorf("panic: %v\n%s", value, debug.Stack())
-	}
+	err = workerjob.Protect(ctx, func(ctx context.Context) error {
+		out, err = w.Execute(ctx, job, p)
+		return err
+	})
+	return out, err
 }
 
 func (w *Worker[P, R]) failed(err error) Outcome[R] {

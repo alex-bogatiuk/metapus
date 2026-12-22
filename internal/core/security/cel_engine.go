@@ -15,6 +15,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+	"github.com/alex-bogatiuk/metapus/internal/core/workerjob"
 )
 
 // PolicyRule is a minimal interface to avoid circular imports with security_profile package.
@@ -118,7 +119,7 @@ func (e *PolicyEngine) evictionLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			e.EvictStale(cacheMaxAge)
+			_ = workerjob.Protect(ctx, func(context.Context) error { e.EvictStale(cacheMaxAge); return nil })
 		}
 	}
 }

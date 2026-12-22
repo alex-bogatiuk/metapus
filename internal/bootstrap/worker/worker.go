@@ -20,6 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/automation"
@@ -279,7 +280,7 @@ func (w *MultiTenantWorker) Run(ctx context.Context) {
 	var mu sync.Mutex
 
 	// Initial start
-	w.refreshTenants(ctx, &wg, tenantContexts, &mu)
+	w.tryRefresh(ctx, &wg, tenantContexts, &mu)
 
 	for {
 		select {
@@ -293,8 +294,20 @@ func (w *MultiTenantWorker) Run(ctx context.Context) {
 			return
 
 		case <-ticker.C:
-			w.refreshTenants(ctx, &wg, tenantContexts, &mu)
+			w.tryRefresh(ctx, &wg, tenantContexts, &mu)
 		}
+	}
+}
+
+// tryRefresh leaves a refresh that panicked to the next one, like one that
+// failed: the tenants already started keep working. Were the process to end,
+// a registry row that causes the panic would keep every tenant down.
+func (w *MultiTenantWorker) tryRefresh(ctx context.Context, wg *sync.WaitGroup, tenantContexts map[string]context.CancelFunc, mu *sync.Mutex) {
+	if err := workerjob.Protect(ctx, func(ctx context.Context) error {
+		w.refreshTenants(ctx, wg, tenantContexts, mu)
+		return nil
+	}); err != nil {
+		w.restarts.Add(ctx, 1, metric.WithAttributes(attribute.String("component", "tenants")))
 	}
 }
 

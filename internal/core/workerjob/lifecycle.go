@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
@@ -26,8 +27,12 @@ func Protect(ctx context.Context, run func(context.Context) error) (err error) {
 	defer func() {
 		if value := recover(); value != nil {
 			err = fmt.Errorf("panic: %v", value)
-			logger.Error(ctx, "background task panicked",
-				"tenant_id", tenant.GetTenantID(ctx), "panic", fmt.Sprint(value), "stack", string(debug.Stack()))
+			fields := []any{"panic", fmt.Sprint(value), "stack", string(debug.Stack())}
+			// The logger names the tenant itself when the work runs as a user.
+			if appctx.GetUser(ctx) == nil {
+				fields = append(fields, "tenant_id", tenant.GetTenantID(ctx))
+			}
+			logger.Error(ctx, "background task panicked", fields...)
 		}
 	}()
 	return run(ctx)

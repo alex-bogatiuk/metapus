@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	tenantcore "github.com/alex-bogatiuk/metapus/internal/core/tenant"
+	"github.com/alex-bogatiuk/metapus/internal/core/workerjob"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
@@ -118,6 +119,32 @@ func (mp *ManagedPool) release() {
 	mp.refCount.Add(-1)
 }
 
+// block records the registry's verdict and returns the previous one.
+func (mp *ManagedPool) block(rejection error) (previous error) {
+	mp.mu.Lock()
+	defer mp.mu.Unlock()
+	previous, mp.blocked = mp.blocked, rejection
+	// A held request can outlive a schema change and its rollback.
+	// Leave that request its snapshot, but never reuse it on readmission.
+	if rejection != nil {
+		mp.columns = nil
+	}
+	return previous
+}
+
+// closeIfIdle marks the pool closed unless somebody holds a reference or it
+// is closed already, and calls remove under the lock.
+func (mp *ManagedPool) closeIfIdle(remove func()) bool {
+	mp.mu.Lock()
+	defer mp.mu.Unlock()
+	if mp.closed || mp.refCount.Load() > 0 {
+		return false
+	}
+	mp.closed = true
+	remove()
+	return true
+}
+
 // errPoolClosing is returned when the tenant's pool kept closing under
 // Acquire: each lookup found a pool that was being evicted.
 var errPoolClosing = errors.New("tenant pool is closing")
@@ -144,7 +171,8 @@ type Manager struct {
 
 // NewManager creates a new multi-tenant connection manager.
 func NewManager(cfg ManagerConfig, registry tenantcore.Registry, expected tenantcore.Schema, log *logger.Logger) *Manager {
-	ctx, cancel := context.WithCancel(context.Background())
+	log = log.WithComponent("tenant-manager")
+	ctx, cancel := context.WithCancel(logger.WithLogger(context.Background(), log))
 
 	m := &Manager{
 		config:   cfg,
@@ -152,22 +180,20 @@ func NewManager(cfg ManagerConfig, registry tenantcore.Registry, expected tenant
 		expected: expected,
 		ctx:      ctx,
 		cancel:   cancel,
-		log:      log.WithComponent("tenant-manager"),
+		log:      log,
 	}
 
 	// Start background workers
 	if cfg.PoolIdleTimeout > 0 {
-		m.wg.Add(1)
-		go m.evictionLoop()
+		m.wg.Go(func() { m.runEvery(cfg.PoolIdleTimeout/2, m.evictIdlePools) })
 	}
 
 	if cfg.HealthCheckPeriod > 0 {
-		m.wg.Add(1)
-		go m.healthCheckLoop()
+		m.wg.Go(func() { m.runEvery(cfg.HealthCheckPeriod, m.checkPoolsHealth) })
 	}
 
 	if cfg.StatusCheckPeriod > 0 {
-		m.wg.Go(m.statusCheckLoop)
+		m.wg.Go(func() { m.runEvery(cfg.StatusCheckPeriod, m.checkTenantStatuses) })
 	}
 
 	m.log.Info("multi-tenant manager started",
@@ -261,24 +287,23 @@ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool
 			defer cancel()
 		}
 
-		// Reserve pool slot (pre-increment to prevent TOCTOU race).
-		// If we fail to create the pool or another goroutine wins LoadOrStore,
-		// we rollback by decrementing.
+		// Reserve pool slot (pre-increment to prevent TOCTOU race). It is given
+		// back unless this call stores the pool, after a panic as well: the
+		// caller tries again, and lost slots would add up to the limit.
 		newCount := m.poolCount.Add(1)
+		stored := false
+		defer func() {
+			if !stored {
+				m.poolCount.Add(-1)
+			}
+		}()
 		if m.config.MaxTotalPools > 0 && int(newCount) > m.config.MaxTotalPools {
-			m.poolCount.Add(-1)
 			return nil, fmt.Errorf("%w (%d)", tenantcore.ErrMaxPoolLimit, m.config.MaxTotalPools)
-		}
-
-		// rollbackSlot releases the reserved slot if we failed to use it.
-		rollbackSlot := func() {
-			m.poolCount.Add(-1)
 		}
 
 		// Get tenant info from registry
 		tenant, err := m.registry.GetByID(createCtx, tenantID)
 		if err != nil {
-			rollbackSlot()
 			if errors.Is(err, tenantcore.ErrTenantNotFound) {
 				return nil, err
 			}
@@ -286,7 +311,6 @@ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool
 		}
 
 		if err := m.poolRejection(tenant); err != nil {
-			rollbackSlot()
 			if errors.Is(err, tenantcore.ErrSchemaMismatch) {
 				return nil, fmt.Errorf("%w: got %s, expected %s", err, tenant.Schema().Versions(), m.expected.Versions())
 			}
@@ -298,7 +322,6 @@ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool
 
 		poolCfg, err := pgxpool.ParseConfig(dsn)
 		if err != nil {
-			rollbackSlot()
 			return nil, fmt.Errorf("parse dsn for tenant %s: %w", tenantID, err)
 		}
 
@@ -316,14 +339,12 @@ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool
 
 		pool, err := pgxpool.NewWithConfig(createCtx, poolCfg)
 		if err != nil {
-			rollbackSlot()
 			return nil, fmt.Errorf("create pool for tenant %s: %w", tenantID, err)
 		}
 
 		// Verify connection
 		if err := pool.Ping(createCtx); err != nil {
 			pool.Close()
-			rollbackSlot()
 			return nil, fmt.Errorf("ping tenant %s: %w", tenantID, err)
 		}
 
@@ -339,9 +360,9 @@ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool
 		if loaded {
 			// Another goroutine created pool first, close ours and return theirs
 			pool.Close()
-			rollbackSlot() // release our reserved slot
 			return actual.(*ManagedPool), nil
 		}
+		stored = true
 
 		m.log.Info("created pool for tenant",
 			"tenant_id", tenantID,
@@ -358,11 +379,11 @@ func (m *Manager) createPool(ctx context.Context, tenantID string) (*ManagedPool
 	return v.(*ManagedPool), nil
 }
 
-// evictionLoop closes idle pools periodically.
-func (m *Manager) evictionLoop() {
-	defer m.wg.Done()
-
-	ticker := time.NewTicker(m.config.PoolIdleTimeout / 2)
+// runEvery calls pass each period until the manager closes. A pass compares
+// the open pools with the current state from the beginning, so one that
+// panicked is logged and left to the next, like one that failed.
+func (m *Manager) runEvery(period time.Duration, pass func()) {
+	ticker := time.NewTicker(period)
 	defer ticker.Stop()
 
 	for {
@@ -370,7 +391,7 @@ func (m *Manager) evictionLoop() {
 		case <-m.ctx.Done():
 			return
 		case <-ticker.C:
-			m.evictIdlePools()
+			_ = workerjob.Protect(m.ctx, func(context.Context) error { pass(); return nil })
 		}
 	}
 }
@@ -401,23 +422,6 @@ func (m *Manager) evictIdlePools() {
 
 		return true
 	})
-}
-
-// healthCheckLoop monitors pool health.
-func (m *Manager) healthCheckLoop() {
-	defer m.wg.Done()
-
-	ticker := time.NewTicker(m.config.HealthCheckPeriod)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-m.ctx.Done():
-			return
-		case <-ticker.C:
-			m.checkPoolsHealth()
-		}
-	}
 }
 
 // checkPoolsHealth pings all pools and closes unhealthy ones.
@@ -456,21 +460,6 @@ func (m *Manager) checkPoolsHealth() {
 	})
 }
 
-// statusCheckLoop detects suspensions, deletions and schema changes.
-func (m *Manager) statusCheckLoop() {
-	ticker := time.NewTicker(m.config.StatusCheckPeriod)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-m.ctx.Done():
-			return
-		case <-ticker.C:
-			m.checkTenantStatuses()
-		}
-	}
-}
-
 // checkTenantStatuses compares the open pools with the registry's active
 // tenants. When the registry does not answer, the pools keep their last known
 // state: an outage of the meta database must not stop working tenants.
@@ -502,15 +491,7 @@ func (m *Manager) checkTenantStatuses() {
 
 	for tenantID, mp := range open {
 		rejection := m.poolRejection(active[tenantID])
-		mp.mu.Lock()
-		previous := mp.blocked
-		mp.blocked = rejection
-		// A held request can outlive a schema change and its rollback.
-		// Leave that request its snapshot, but never reuse it on readmission.
-		if rejection != nil {
-			mp.columns = nil
-		}
-		mp.mu.Unlock()
+		previous := mp.block(rejection)
 		if previous != rejection {
 			if errors.Is(rejection, tenantcore.ErrSchemaMismatch) {
 				m.log.Errorw("tenant pool blocked by schema change", "tenant_id", tenantID,
@@ -529,16 +510,12 @@ func (m *Manager) checkTenantStatuses() {
 // health check and the status check may reach the same pool: only the first
 // closes it and gives its slot back.
 func (m *Manager) closeIdlePool(tenantID string, mp *ManagedPool, reason string) bool {
-	mp.mu.Lock()
-	if mp.closed || mp.refCount.Load() > 0 {
-		mp.mu.Unlock()
-		return false
-	}
-	mp.closed = true
 	// Removed under the lock, so an Acquire that saw the closed pool finds
 	// the map without it when it looks again.
-	removed := m.pools.CompareAndDelete(tenantID, mp)
-	mp.mu.Unlock()
+	var removed bool
+	if !mp.closeIfIdle(func() { removed = m.pools.CompareAndDelete(tenantID, mp) }) {
+		return false
+	}
 
 	mp.pool.Close()
 	if removed {
@@ -662,7 +639,11 @@ func (m *Manager) PrewarmPools(ctx context.Context) error {
 		go func(tenant *tenantcore.Tenant) {
 			defer wg.Done()
 
-			if _, err := m.GetPool(ctx, tenant.ID); err != nil {
+			err := workerjob.Protect(tenantcore.WithTenant(ctx, tenant), func(ctx context.Context) error {
+				_, err := m.GetPool(ctx, tenant.ID)
+				return err
+			})
+			if err != nil {
 				errCh <- fmt.Errorf("prewarm %s: %w", tenant.ID, err)
 			}
 		}(t)

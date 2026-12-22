@@ -3,11 +3,14 @@ package tenantdb
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	tenantcore "github.com/alex-bogatiuk/metapus/internal/core/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
 // statusRegistry lists the tenants active returns and knows none by ID.
@@ -91,4 +94,22 @@ func TestPoolOpenedDuringTheStatusCheckIsKept(t *testing.T) {
 	_, release, err := m.Acquire(t.Context(), "late")
 	require.NoError(t, err)
 	release()
+}
+
+func TestPanickedStatusCheckIsRepeated(t *testing.T) {
+	log, err := logger.New(logger.Config{Level: "fatal"})
+	require.NoError(t, err)
+	var calls atomic.Int32
+	m := NewManager(ManagerConfig{StatusCheckPeriod: time.Millisecond}, statusRegistry{active: func() ([]string, error) {
+		if calls.Add(1) == 1 {
+			panic("registry defect")
+		}
+		return nil, nil
+	}}, tenantcore.Schema{}, log)
+	t.Cleanup(m.Close)
+	storedPool(t, m, "a")
+
+	require.Eventually(t, func() bool { _, ok := m.pools.Load("a"); return !ok }, 5*time.Second, time.Millisecond,
+		"the next check closes the pool of the suspended tenant")
+	require.GreaterOrEqual(t, calls.Load(), int32(2))
 }

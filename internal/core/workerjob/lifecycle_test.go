@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
@@ -32,6 +34,14 @@ func TestProtectReportsPanicAndLogsItsStack(t *testing.T) {
 	require.Contains(t, string(written), "background task panicked")
 	require.Contains(t, string(written), "tenant-1")
 	require.Contains(t, string(written), "workerjob.explode", "the stack names the function that panicked")
+
+	// The logger adds the tenant of a user, and one record must not name it twice.
+	require.NoError(t, os.Truncate(path, 0))
+	ctx = appctx.WithUser(ctx, &appctx.UserContext{UserID: "user-1", TenantID: "tenant-1"})
+	require.Error(t, Protect(ctx, func(context.Context) error { explode(); return nil }))
+	written, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(string(written), `"tenant_id"`))
 }
 
 func TestProtectKeepsErrorsOfWork(t *testing.T) {
