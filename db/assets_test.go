@@ -2,6 +2,7 @@ package dbassets
 
 import (
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -107,12 +108,18 @@ func TestEmbeddedMigrationsAreConsistent(t *testing.T) {
 	missing, err := ConfigurationMigrations("no_such_configuration")
 	require.NoError(t, err)
 	require.Nil(t, missing)
+	missing, err = ConfigurationMetaMigrations("trade")
+	require.NoError(t, err)
+	require.Nil(t, missing, "trade keeps nothing in the metadata database")
 }
 
 func TestMigrationHistoriesAreNumberedWithoutGaps(t *testing.T) {
 	configurations, err := fs.Glob(Files, "configuration/*")
 	require.NoError(t, err)
-	for _, dir := range append([]string{"migrations", "meta"}, configurations...) {
+	metaParts, err := fs.Glob(Files, "configuration/*/meta")
+	require.NoError(t, err)
+	require.NotEmpty(t, metaParts)
+	for _, dir := range slices.Concat([]string{"migrations", "meta"}, configurations, metaParts) {
 		t.Run(dir, func(t *testing.T) {
 			source, err := fs.Sub(Files, dir)
 			require.NoError(t, err)

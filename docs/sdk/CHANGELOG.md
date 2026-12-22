@@ -2,6 +2,10 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 11.10.0 — 2026-12-22
+
+- `configuration.MetaMigrator` — необязательный метод `MetaMigrations()` конфигурации: её таблицы в мета-базе со своей историей миграций ([правила](../../db/migrations/README.md#мета-база)). `configuration.EmbeddedMetaMigrations` отдаёт встроенные `db/configuration/<имя>/meta/`, `migration.MetaSource` и `sdktest.NewMetaDatabase` готовят мета-базу в тестах. Сервер и воркер при старте сверяют версии мета-базы и не запускаются на неподготовленной. Конфигурация крипто требует SDK 11.10.0: ей теперь принадлежат `merchant_api_key_index`, `public_checkout_refs` и `checkout_domains`.
+
 ## 11.7.0 — 2026-12-21
 
 - `AutoDocument.Print(build, forms...)` даёт декларативному документу [печатные формы](../systems/printing-system.md): маршруты печати, кнопку на форме и собственный шаблон тенанта. `registry.PrintDataBuilder[PT]` заполняет форму из проекции чтения документа. Для форм: `printing.HorizontalSignatures` и `printing.PrintSignatureBlock`, `render.FormatMoney`, `types.CheckedAddInt64`, `postgres.CurrencyUnits` (код и знаки после запятой валют) и `postgres.TenantLocation` (часовой пояс тенанта, по которому называется день документа). «Торговля» 6.2.0 требует SDK 11.7.0: печатают расходная накладная и заказ покупателя.

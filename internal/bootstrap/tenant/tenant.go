@@ -61,7 +61,7 @@ func Main(cfg configuration.Configuration, opts ...launch.Option) {
 	case "list":
 		listTenants(ctx)
 	case "init-meta":
-		initMeta(ctx)
+		initMeta(ctx, app)
 	case "migrate":
 		if err := migrateTenants(ctx, app); err != nil {
 			fmt.Fprintf(os.Stderr, "Migration failed: %v\n", err)
@@ -87,7 +87,7 @@ Usage:
   tenant <command> [options]
 
 Commands:
-  init-meta Initialize meta database structure
+  init-meta Create or upgrade the meta database for this binary's configuration
   create    Create a new tenant of this binary's configuration
   list      List all tenants
   migrate   Run migrations for tenant(s) of this binary's configuration
@@ -141,7 +141,7 @@ func getAdminDSN() (string, error) {
 	return u.String(), nil
 }
 
-func initMeta(ctx context.Context) {
+func initMeta(ctx context.Context, app application) {
 	// 1. Ensure the tenants database exists
 	adminDSN, err := getAdminDSN()
 	if err != nil {
@@ -177,9 +177,9 @@ func initMeta(ctx context.Context) {
 	}
 	adminPool.Close()
 
-	// 2. Apply the meta schema from its single goose migration source.
+	// 2. Apply the platform's meta schema, then the configuration's part of it.
 	fmt.Println("Applying meta database migrations...")
-	output, err := migration.RunMeta(metaDSN)
+	output, err := migration.RunMeta(metaDSN, configuration.MetaSources(app.cfg)...)
 	if output != "" {
 		fmt.Print(output)
 	}

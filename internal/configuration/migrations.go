@@ -2,6 +2,7 @@ package configuration
 
 import (
 	"fmt"
+	"io/fs"
 
 	dbassets "github.com/alex-bogatiuk/metapus/db"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
@@ -28,6 +29,32 @@ func MigrationOptions(cfg Configuration, extensions ...func(*v1.FactoryRegistry)
 		migration.WithAccumulationRegisters(AccumulationSchemas(cfg, extensions...)),
 		migration.WithInformationRegisters(InformationSchemas(cfg, extensions...)),
 	)
+}
+
+// MetaMigrator is a configuration with tables in the metadata database: what
+// its processes look up before they know the tenant, such as the owner of an
+// API key. Everything else belongs to the tenant database.
+type MetaMigrator interface {
+	// MetaMigrations are the configuration's migrations of the metadata
+	// database, files named NNNNN_name.sql at the root, applied after the
+	// platform's in a history of their own. They may refer to the platform's
+	// tables. One metadata database can serve several configurations: a table
+	// name starts with what it belongs to.
+	MetaMigrations() fs.FS
+}
+
+// MetaSources are the parts of the metadata database that the layers of cfg
+// own (MetaMigrator), the base's first.
+func MetaSources(cfg Configuration) []migration.MetaSource {
+	var sources []migration.MetaSource
+	for _, layer := range Stack(cfg) {
+		if m, ok := layer.(MetaMigrator); ok {
+			if files := m.MetaMigrations(); files != nil {
+				sources = append(sources, migration.MetaSource{Configuration: layer.Name(), Files: files})
+			}
+		}
+	}
+	return sources
 }
 
 // AccumulationSchemas are the declarative accumulation registers of the

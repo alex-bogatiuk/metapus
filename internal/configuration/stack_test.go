@@ -229,6 +229,24 @@ func TestTheTenantSchemaHoldsTheBaseAndTheAddOn(t *testing.T) {
 	require.Len(t, configuration.MigrationOptions(shop), len(configuration.MigrationOptions(base))+1, "the add-on's migrations have a history of their own")
 }
 
+type metaBase struct{ layer }
+
+func (metaBase) MetaMigrations() fs.FS { return migrations("00001") }
+
+func TestTheMetadataDatabaseHoldsThePartsOfTheLayers(t *testing.T) {
+	t.Parallel()
+	var log []string
+	base, shop := stack(&log)
+	require.Empty(t, configuration.MetaSources(shop), "a configuration without meta tables adds nothing")
+
+	shop.base = metaBase{base}
+	for _, app := range []configuration.Configuration{shop, configuration.MustAssemble(shop), configuration.WithRegister(configuration.MustAssemble(shop), func(*v1.FactoryRegistry) {})} {
+		sources := configuration.MetaSources(app)
+		require.Len(t, sources, 1, "an assembled application keeps the parts of its layers")
+		require.Equal(t, "store", sources[0].Configuration)
+	}
+}
+
 type movementBase struct{ layer }
 
 func (b movementBase) Register(reg *v1.FactoryRegistry) {

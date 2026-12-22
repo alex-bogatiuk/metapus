@@ -25,6 +25,8 @@ type (
 	// Versioned is a base configuration with the version add-ons are built for.
 	AddOn     = core.AddOn
 	Versioned = core.Versioned
+	// MetaMigrator is a configuration with tables in the metadata database.
+	MetaMigrator = core.MetaMigrator
 
 	ServerEnv = core.ServerEnv
 	Server    = core.Server
@@ -46,6 +48,12 @@ func None() Configuration { return none.New() }
 // platform embeds from db/configuration/<name>/, for a configuration kept in
 // the platform's repository. One kept in its own repository embeds its own.
 func EmbeddedMigrations(name string) (fs.FS, error) { return dbassets.ConfigurationMigrations(name) }
+
+// EmbeddedMetaMigrations is EmbeddedMigrations for the metadata database:
+// db/configuration/<name>/meta/, what MetaMigrator returns.
+func EmbeddedMetaMigrations(name string) (fs.FS, error) {
+	return dbassets.ConfigurationMetaMigrations(name)
+}
 
 // Assemble checks and assembles the base and optional add-on as one configuration.
 func Assemble(cfg Configuration) (Configuration, error) { return core.Assemble(cfg) }

@@ -26,7 +26,7 @@ type cryptoConfiguration struct{ services Services }
 func (cryptoConfiguration) Name() string { return CryptoName }
 
 // APIVersion declares the platform SDK version used by the crypto configuration.
-func (cryptoConfiguration) APIVersion() string { return "11.2.0" }
+func (cryptoConfiguration) APIVersion() string { return "11.10.0" }
 
 func (c cryptoConfiguration) Register(reg *v1.FactoryRegistry) { register(reg, c.services) }
 
@@ -37,6 +37,10 @@ func (cryptoConfiguration) RouteContracts() []contracts.Bundle {
 func (cryptoConfiguration) Migrations() fs.FS {
 	return cryptoschema.Migrations()
 }
+
+// MetaMigrations are the tables that find the tenant of a merchant API key, a
+// checkout link or a checkout domain (configuration.MetaMigrator).
+func (cryptoConfiguration) MetaMigrations() fs.FS { return cryptoschema.MetaMigrations() }
 
 func (cryptoConfiguration) IntegrationCatalog() *integrations.Catalog {
 	return cryptointegrations.Catalog()

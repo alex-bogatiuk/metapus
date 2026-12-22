@@ -49,7 +49,7 @@ configurations/automotive/                надстройка «Автобиз�
 pkg/sdk/                                 публичный API платформы — фасад из алиасов и обёрток
 extensions/                              клиентские модули, регистрируются в extensions/register.go
 db/migrations | db/configuration/<база> | db/configuration/<надстройка> | db/extensions/<модуль>   истории миграций
-db/meta/                                 метабаза: тенанты, их база (configuration) и надстройка (addon)
+db/meta/                                 метабаза: тенанты, их база (configuration) и надстройка (addon); таблицы конфигурации — db/configuration/<имя>/meta
 frontend/{components,lib,hooks,stores,types}   платформа; frontend/configuration/<имя>/ — база или надстройка (manifest "base")
 ```
 

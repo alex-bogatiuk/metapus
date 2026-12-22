@@ -18,6 +18,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/cryptoschema"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/migration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
@@ -53,10 +54,20 @@ func roleConnection(t *testing.T, script, name string) *pgx.Conn {
 	_, err = sdktest.Migrate(address.String(), cryptoschema.Migration())
 	require.NoError(t, err)
 
+	return connectAsRole(t, address.String(), script, name, role)
+}
+
+// connectAsRole applies script to the database at dsn as its owner, for the
+// login role role in place of name, and connects as that role.
+func connectAsRole(t *testing.T, dsn, script, name, role string) *pgx.Conn {
+	t.Helper()
+	ctx := t.Context()
+	address, err := url.Parse(dsn)
+	require.NoError(t, err)
 	_, file, _, _ := runtime.Caller(0)
 	sql, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../../../../deployments/postgres/"+script))
 	require.NoError(t, err)
-	owner, err := pgx.Connect(ctx, address.String())
+	owner, err := pgx.Connect(ctx, dsn)
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(context.Background()) }()
 	_, err = owner.Exec(ctx, strings.ReplaceAll(string(sql), name, role))
@@ -174,6 +185,41 @@ func TestApprovalSignerDatabaseRoleWritesOnlyApprovals(t *testing.T) {
 	}
 	for _, statement := range allowed {
 		_, err := signer.Exec(ctx, statement)
+		require.NoError(t, err, statement)
+	}
+}
+
+// The processing worker resolves checkout domains and writes checkout
+// references in the metadata database, and never learns whose API keys exist.
+func TestWorkerMetaDatabaseRole(t *testing.T) {
+	ctx := t.Context()
+	meta := sdktest.NewMetaDatabase(t, migration.MetaSource{Configuration: cryptoschema.Name, Files: cryptoschema.MetaMigrations()})
+	role := "worker_meta_" + id.Compact(id.New())
+	_, err := meta.Exec(ctx, "CREATE ROLE "+role+" LOGIN PASSWORD 'worker-test'")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = meta.Exec(context.Background(), "DROP OWNED BY "+role)
+		_, _ = meta.Exec(context.Background(), "DROP ROLE "+role)
+	})
+	worker := connectAsRole(t, meta.Config().ConnString(), "worker-role-meta.sql", "metapus_worker", role)
+	for _, statement := range []string{
+		"SELECT count(*) FROM merchant_api_key_index",
+		"SELECT count(*) FROM tenant_audit",
+		"UPDATE tenants SET status = status",
+		"UPDATE checkout_domains SET status = status",
+	} {
+		_, err := worker.Exec(ctx, statement)
+		var pgErr *pgconn.PgError
+		require.True(t, errors.As(err, &pgErr) && pgErr.Code == "42501", "%s: want permission denied, got %v", statement, err)
+	}
+	for _, statement := range []string{
+		"SELECT count(*) FROM tenants",
+		"SELECT count(*) FROM checkout_domains",
+		"UPDATE public_checkout_refs SET status = status",
+		"DELETE FROM public_checkout_refs",
+		"SELECT max(version_id) FROM goose_db_version_crypto",
+	} {
+		_, err := worker.Exec(ctx, statement)
 		require.NoError(t, err, statement)
 	}
 }

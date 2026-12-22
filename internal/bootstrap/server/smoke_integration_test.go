@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
@@ -37,7 +38,7 @@ func TestServerStartsWithTheEmptyConfiguration(t *testing.T) {
 	for key, value := range map[string]string{
 		"APP_ENV":                  "development",
 		"APP_PORT":                 strconv.Itoa(port),
-		"META_DATABASE_URL":        dsn,
+		"META_DATABASE_URL":        testsupport.NewMetaDatabase(t).Config().ConnString(),
 		"TENANT_DB_USER":           conn.User,
 		"TENANT_DB_PASSWORD":       conn.Password,
 		"JWT_SECRET":               "smoke-jwt-secret",
@@ -54,6 +55,13 @@ func TestServerStartsWithTheEmptyConfiguration(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	// A database that init-meta has not prepared is refused at startup.
+	unprepared := settings
+	unprepared.MetaDatabaseURL = dsn
+	refusal, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	require.ErrorContains(t, run(refusal, unprepared, Build{Version: "smoke"}, none.New(), nil, log), "run init-meta")
+
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, settings, Build{Version: "smoke"}, none.New(), nil, log) }()
 

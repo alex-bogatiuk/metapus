@@ -24,6 +24,16 @@ func Migrations() fs.FS {
 	return migrations
 }
 
+// MetaMigrations returns the crypto configuration's migrations of the metadata
+// database (db/configuration/crypto/meta).
+func MetaMigrations() fs.FS {
+	migrations, err := configuration.EmbeddedMetaMigrations(Name)
+	if err != nil || migrations == nil {
+		panic(fmt.Sprintf("crypto meta migrations: %v", err)) // embedded at build time
+	}
+	return migrations
+}
+
 // ExpectedVersion is the highest version of the crypto migrations: the crypto
 // schema version this binary expects every tenant database to be at.
 var ExpectedVersion = func() int {

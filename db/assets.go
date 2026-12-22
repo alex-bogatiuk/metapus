@@ -17,10 +17,11 @@ import (
 
 // Files contains the platform's tenant migrations (migrations/), each
 // configuration's tenant migrations (configuration/<name>/), the client
-// extension modules' tenant migrations (extensions/<module>/) and the
-// control-plane meta migrations (meta/).
+// extension modules' tenant migrations (extensions/<module>/), the
+// control-plane meta migrations (meta/) and each configuration's part of them
+// (configuration/<name>/meta/).
 //
-//go:embed migrations/*.sql meta/*.sql configuration/*/*.sql extensions
+//go:embed migrations/*.sql meta/*.sql configuration/*/*.sql configuration/*/meta/*.sql extensions
 var Files embed.FS
 
 var migrationName = regexp.MustCompile(`^(\d{5})_[a-z0-9_]+\.sql$`)
@@ -37,7 +38,19 @@ func PlatformMigrations() (fs.FS, error) { return checkedDir(Files, "migrations"
 // ConfigurationMigrations returns the tenant migrations of configuration
 // name, or nil when it ships none.
 func ConfigurationMigrations(name string) (fs.FS, error) {
-	dir := path.Join("configuration", name)
+	return optionalDir(path.Join("configuration", name))
+}
+
+// MetaMigrations returns the platform's migrations of the metadata database.
+func MetaMigrations() (fs.FS, error) { return checkedDir(Files, "meta") }
+
+// ConfigurationMetaMigrations returns configuration name's migrations of the
+// metadata database, or nil when it ships none.
+func ConfigurationMetaMigrations(name string) (fs.FS, error) {
+	return optionalDir(path.Join("configuration", name, "meta"))
+}
+
+func optionalDir(dir string) (fs.FS, error) {
 	if _, err := fs.Stat(Files, dir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

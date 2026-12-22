@@ -16,8 +16,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
 )
 
-// NewMetaDatabase creates a fresh, migrated metadata database.
-func NewMetaDatabase(t *testing.T) *pgxpool.Pool {
+// NewMetaDatabase creates a fresh metadata database migrated with the
+// platform's migrations and those of configurations.
+func NewMetaDatabase(t *testing.T, configurations ...migration.MetaSource) *pgxpool.Pool {
 	t.Helper()
 	adminDSN := os.Getenv("METAPUS_TEST_ADMIN_DSN")
 	require.NotEmpty(t, adminDSN, "METAPUS_TEST_ADMIN_DSN must identify the disposable test cluster")
@@ -31,7 +32,7 @@ func NewMetaDatabase(t *testing.T) *pgxpool.Pool {
 	target, err := url.Parse(adminDSN)
 	require.NoError(t, err)
 	target.Path = "/" + name
-	output, err := migration.RunMeta(target.String())
+	output, err := migration.RunMeta(target.String(), configurations...)
 	require.NoError(t, err, output)
 	pool, err := pgxpool.New(t.Context(), target.String())
 	require.NoError(t, err)

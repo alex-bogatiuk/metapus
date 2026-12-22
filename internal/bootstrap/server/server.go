@@ -30,6 +30,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/pdfrender"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/security_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	ws "github.com/alex-bogatiuk/metapus/internal/infrastructure/websocket"
@@ -100,6 +101,9 @@ func run(ctx context.Context, cfg config, build Build, app configuration.Configu
 
 	if err := metaPool.Ping(ctx); err != nil {
 		return fmt.Errorf("ping meta database: %w", err)
+	}
+	if err := migration.CheckMeta(ctx, metaPool, configuration.MetaSources(app)...); err != nil {
+		return err
 	}
 	log.Info("meta database connection established")
 

@@ -9,7 +9,7 @@ import (
 )
 
 func TestZeroBalancesAreRemoved(t *testing.T) {
-	db, err := openTenantDB(scratchDatabase(t))
+	db, err := openSession(scratchDatabase(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	sources, err := tenantSources(options{})

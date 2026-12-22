@@ -30,7 +30,7 @@ func TestRunAllProvidersUseOnlyTheirSQLSources(t *testing.T) {
 		return nil
 	}, nil)
 	const sql = "-- +goose Up\nSELECT 1;\n-- +goose Down\nSELECT 1;\n"
-	source := tenantSource{
+	source := migrationSource{
 		name: "probe", table: ConfigurationVersionTable("probe"),
 		files: fstest.MapFS{
 			"00001_first.sql":  {Data: []byte(sql)},
@@ -52,9 +52,18 @@ func TestRunAllProvidersUseOnlyTheirSQLSources(t *testing.T) {
 		{Type: goose.TypeSQL, Path: "00002_second.sql", Version: 2},
 	}, provider.ListSources())
 
-	meta, err := metaProvider(db)
+	sources, err := metaSources([]MetaSource{{Configuration: "probe", Files: source.files}})
+	require.NoError(t, err)
+	require.Len(t, sources, 2)
+	meta, err := sources[0].provider(db)
 	require.NoError(t, err)
 	require.Equal(t, []*goose.Source{
 		{Type: goose.TypeSQL, Path: "00001_tenants.sql", Version: 1},
 	}, meta.ListSources())
+	require.Equal(t, ConfigurationVersionTable("probe"), sources[1].table)
+	_, err = metaSources([]MetaSource{{Configuration: "platform", Files: source.files}})
+	require.Error(t, err)
 }
+
+// openDB is a connection pool of a test, without the migration run's session.
+func openDB(dsn string) (*sql.DB, error) { return sql.Open("pgx", dsn) }

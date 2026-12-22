@@ -24,19 +24,8 @@ func TestEachMigrationDirectionIsOneGooseStatement(t *testing.T) {
 	require.Contains(t, core, "CREATE TRIGGER trg_sys_idempotency_guard")
 }
 
-func TestPublicCheckoutMetaSchemaExists(t *testing.T) {
-	sql := readSQL(t, "db", "meta", "00001_tenants.sql")
-
-	require.Contains(t, sql, "CREATE TABLE public_checkout_refs")
-	require.Regexp(t, `(?m)^\s*ref_hash\s+CHAR\(64\)\s+PRIMARY KEY`, sql)
-	require.Contains(t, sql, "CONSTRAINT uq_public_checkout_refs_resource UNIQUE (tenant_id, resource_type, resource_id)")
-	require.Contains(t, sql, "CHECK (status IN ('reserved', 'active', 'disabled'))")
-	require.Contains(t, sql, "CREATE TABLE checkout_domains")
-	require.Regexp(t, `(?m)^\s*host\s+VARCHAR\(255\)\s+PRIMARY KEY`, sql)
-}
-
 func TestMigrationsDeclareFinalSchemaWithoutTransitionalDDL(t *testing.T) {
-	for _, pattern := range []string{"migrations/*.sql", "configuration/*/*.sql", "extensions/*/*.sql", "meta/*.sql"} {
+	for _, pattern := range []string{"migrations/*.sql", "configuration/*/*.sql", "extensions/*/*.sql", "meta/*.sql", "configuration/*/meta/*.sql"} {
 		files, err := fs.Glob(dbassets.Files, pattern)
 		require.NoError(t, err)
 		if pattern != "extensions/*/*.sql" {
@@ -49,7 +38,7 @@ func TestMigrationsDeclareFinalSchemaWithoutTransitionalDDL(t *testing.T) {
 				up, _, ok := strings.Cut(string(raw), "-- +goose Down")
 				require.True(t, ok)
 				for line := range strings.Lines(up) {
-					require.False(t, isTransitionalDDL(line, pattern == "meta/*.sql"), "%s", line)
+					require.False(t, isTransitionalDDL(line, strings.HasSuffix(pattern, "meta/*.sql")), "%s", line)
 				}
 			})
 		}
@@ -159,14 +148,4 @@ func tenantMigrationFiles(t *testing.T) []string {
 		files = append(files, matches...)
 	}
 	return files
-}
-
-func readSQL(t *testing.T, parts ...string) string {
-	t.Helper()
-
-	pathParts := append([]string{"..", "..", "..", "..", ".."}, parts...)
-	path := filepath.Join(pathParts...)
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	return string(data)
 }

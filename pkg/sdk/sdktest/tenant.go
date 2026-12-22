@@ -60,6 +60,14 @@ func (t *Tenant) Context(user appctx.UserContext) context.Context {
 	return t.tenant.Context(user)
 }
 
+// NewMetaDatabase creates a fresh metadata database in the integration test
+// cluster (METAPUS_TEST_ADMIN_DSN), migrated as init-meta migrates it with the
+// given configurations' parts.
+func NewMetaDatabase(t *testing.T, configurations ...migration.MetaSource) *pgxpool.Pool {
+	t.Helper()
+	return testsupport.NewMetaDatabase(t, configurations...)
+}
+
 // NewExchangeRateDatabase creates a fresh empty database in the test
 // cluster (METAPUS_TEST_ADMIN_DSN) and returns its DSN;
 // the test migrates it itself (migration.RunAll).

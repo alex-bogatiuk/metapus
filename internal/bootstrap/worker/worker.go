@@ -41,6 +41,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/security_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
@@ -119,6 +120,9 @@ func Main(build Build, app configuration.Configuration, opts ...launch.Option) {
 		log.Fatalw("failed to connect to meta database", "error", err)
 	}
 	defer metaPool.Close()
+	if err := migration.CheckMeta(ctx, metaPool, configuration.MetaSources(app)...); err != nil {
+		log.Fatalw("the meta database does not match this binary", "error", err)
+	}
 
 	expectedSchema, err := configuration.ExpectedSchema(app)
 	if err != nil {

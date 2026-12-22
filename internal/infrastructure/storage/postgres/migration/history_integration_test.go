@@ -173,7 +173,7 @@ func TestRunRefusesADatabaseOfAnotherConfiguration(t *testing.T) {
 
 func TestRunRefusesToContinueAfterLosingItsSession(t *testing.T) {
 	dsn := scratchDatabase(t)
-	migrator, err := openTenantDB(dsn)
+	migrator, err := openSession(dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = migrator.Close() })
 	control, err := openDB(dsn)
@@ -182,7 +182,7 @@ func TestRunRefusesToContinueAfterLosingItsSession(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	require.NoError(t, lockTenantMigrations(ctx, migrator))
+	require.NoError(t, lockMigrations(ctx, migrator))
 	var pid int
 	require.NoError(t, migrator.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
 	var terminated bool
@@ -195,7 +195,7 @@ func TestRunRefusesToContinueAfterLosingItsSession(t *testing.T) {
 	require.Error(t, err)
 	for range 2 {
 		_, err = migrator.ExecContext(ctx, `SELECT 1`)
-		require.ErrorContains(t, err, "tenant migration session was lost")
+		require.ErrorContains(t, err, "migration session was lost")
 	}
 
 	result, err := Run(dsn, WithConfiguration("none", nil))

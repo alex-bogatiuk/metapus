@@ -69,16 +69,20 @@ func TestPlatformCodeDoesNotQueryConfigurationTables(t *testing.T) {
 }
 
 // TestPlatformMigrationsDoNotNameConfigurationTables keeps the platform's
-// migrations independent of every configuration: tenants of any
-// configuration get them, and a configuration's migrations build on the
+// migrations, of tenant databases and of the metadata database, independent of
+// every configuration: tenants of any configuration get them, and a configuration's migrations build on the
 // platform's, never the other way round.
 func TestPlatformMigrationsDoNotNameConfigurationTables(t *testing.T) {
 	t.Parallel()
 	repoRoot := repositoryRoot(t)
 	tablePattern := configurationTablePattern(t, repoRoot)
-	migrations, err := filepath.Glob(filepath.Join(repoRoot, "db", "migrations", "*.sql"))
-	require.NoError(t, err)
-	require.NotEmpty(t, migrations)
+	var migrations []string
+	for _, dir := range []string{"migrations", "meta"} {
+		files, err := filepath.Glob(filepath.Join(repoRoot, "db", dir, "*.sql"))
+		require.NoError(t, err)
+		require.NotEmpty(t, files, dir)
+		migrations = append(migrations, files...)
+	}
 	for _, path := range migrations {
 		raw, err := os.ReadFile(path)
 		require.NoError(t, err)
@@ -125,12 +129,16 @@ func repositoryRoot(t *testing.T) string {
 }
 
 // configurationTablePattern matches the name of any table or view that a
-// configuration migration (db/configuration/<name>/) creates.
+// configuration migration (db/configuration/<name>/ and its meta/) creates.
 func configurationTablePattern(t *testing.T, repoRoot string) *regexp.Regexp {
 	t.Helper()
 	migrations, err := filepath.Glob(filepath.Join(repoRoot, "db", "configuration", "*", "*.sql"))
 	require.NoError(t, err)
 	require.NotEmpty(t, migrations)
+	meta, err := filepath.Glob(filepath.Join(repoRoot, "db", "configuration", "*", "meta", "*.sql"))
+	require.NoError(t, err)
+	require.NotEmpty(t, meta)
+	migrations = append(migrations, meta...)
 	tables := map[string]bool{}
 	for _, path := range migrations {
 		raw, err := os.ReadFile(path)

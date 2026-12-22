@@ -84,31 +84,42 @@ func permissionCodes(cfg configuration.Configuration) []string {
 
 func checkMigrations(t *testing.T, cfg configuration.Configuration) {
 	t.Helper()
-	shipped := sqlFiles(t, dbassets.Files, path.Join("configuration", cfg.Name()))
-	migrations := cfg.Migrations()
+	checkHistory(t, cfg.Name(), cfg.Name(), cfg.Migrations())
+	var meta fs.FS
+	if m, ok := cfg.(configuration.MetaMigrator); ok {
+		meta = m.MetaMigrations()
+	}
+	checkHistory(t, cfg.Name(), path.Join(cfg.Name(), "meta"), meta)
+}
+
+// checkHistory verifies one migration history of the configuration, whose
+// files the repository may hold in db/configuration/<dir>.
+func checkHistory(t *testing.T, name, dir string, migrations fs.FS) {
+	t.Helper()
+	shipped := sqlFiles(t, dbassets.Files, path.Join("configuration", dir))
 	if migrations == nil {
-		require.Emptyf(t, shipped, "db/configuration/%s holds migrations, but the configuration returns none", cfg.Name())
+		require.Emptyf(t, shipped, "db/configuration/%s holds migrations, but configuration %s returns none", dir, name)
 		return
 	}
 	own := sqlFiles(t, migrations, ".")
 	// A configuration in the platform's repository ships its migrations in
-	// db/configuration/<name>/; one in its own repository embeds its own.
+	// db/configuration/<dir>/; one in its own repository embeds its own.
 	if len(shipped) > 0 {
-		require.Equalf(t, shipped, own, "the configuration's migrations must be db/configuration/%s", cfg.Name())
+		require.Equalf(t, shipped, own, "the configuration's migrations must be db/configuration/%s", dir)
 	}
 	require.NotEmptyf(t, own, "the configuration returns migrations without a NNNNN_name.sql file")
-	require.NoError(t, dbassets.CheckContiguousVersions(cfg.Name(), migrations))
+	require.NoError(t, dbassets.CheckContiguousVersions(name, migrations))
 
 	// The configuration's migrations have a goose history of their own; the
 	// versions from dbassets.FirstExtensionMigration are the extension
 	// modules'.
-	for _, name := range own {
-		version, err := strconv.Atoi(name[:5])
+	for _, file := range own {
+		version, err := strconv.Atoi(file[:5])
 		require.NoError(t, err)
-		require.Lessf(t, version, dbassets.FirstExtensionMigration, "%s: a configuration's migration version is below %d", name, dbassets.FirstExtensionMigration)
-		raw, err := fs.ReadFile(migrations, name)
+		require.Lessf(t, version, dbassets.FirstExtensionMigration, "%s: a configuration's migration version is below %d", file, dbassets.FirstExtensionMigration)
+		raw, err := fs.ReadFile(migrations, file)
 		require.NoError(t, err)
-		require.NoErrorf(t, dbassets.CheckMigrationFormat(string(raw)), "%s", name)
+		require.NoErrorf(t, dbassets.CheckMigrationFormat(string(raw)), "%s", file)
 	}
 }
 

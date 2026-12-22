@@ -16,6 +16,8 @@ import (
 type (
 	// Option configures Run.
 	Option = core.Option
+	// MetaSource is a configuration's part of the metadata database.
+	MetaSource = core.MetaSource
 )
 
 const (

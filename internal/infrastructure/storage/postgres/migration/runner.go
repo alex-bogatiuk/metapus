@@ -10,6 +10,8 @@
 //   - its optional add-on's, in a separate goose_db_version_<name>;
 //   - the client extension modules' (db/extensions/<module>), versions
 //     10000+, in goose_db_version_extensions.
+//
+// The metadata database has histories of its own (RunMeta).
 package migration
 
 import (
@@ -39,11 +41,16 @@ const (
 	ExtensionsVersionTable = "goose_db_version_extensions"
 )
 
-// configurationName matches configuration.ValidName.
 var configurationName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
+// validConfigurationName is configuration.ValidName.
+func validConfigurationName(name string) bool {
+	return configurationName.MatchString(name) && name != "platform" && name != "extensions"
+}
+
 // ConfigurationVersionTable is the goose history of configuration name's
-// migrations in a tenant database.
+// migrations in a tenant database and of its meta migrations in the metadata
+// database.
 func ConfigurationVersionTable(name string) string { return "goose_db_version_" + name }
 
 // WithConfiguration makes Run apply configuration name's tenant migrations
@@ -94,13 +101,13 @@ func Run(dsn string, opts ...Option) (result Result, err error) {
 	}
 	result.Schema.Configuration = o.configuration
 	result.Schema.AddOn = o.addOn
-	if o.configuration != "" && (!configurationName.MatchString(o.configuration) || o.configuration == "platform" || o.configuration == "extensions") {
+	if o.configuration != "" && !validConfigurationName(o.configuration) {
 		return result, fmt.Errorf("invalid configuration name %q", o.configuration)
 	}
-	if o.addOn != "" && (o.configuration == "" || !configurationName.MatchString(o.addOn) || o.addOn == "platform" || o.addOn == "extensions" || o.addOn == o.configuration) {
+	if o.addOn != "" && (o.configuration == "" || !validConfigurationName(o.addOn) || o.addOn == o.configuration) {
 		return result, fmt.Errorf("invalid add-on %q of configuration %q", o.addOn, o.configuration)
 	}
-	db, err := openTenantDB(dsn)
+	db, err := openSession(dsn)
 	if err != nil {
 		return result, err
 	}
@@ -110,14 +117,10 @@ func Run(dsn string, opts ...Option) (result Result, err error) {
 	defer func() { result.Output = out.String() }()
 	ctx := context.Background()
 
-	if err := lockTenantMigrations(ctx, db); err != nil {
+	if err := lockMigrations(ctx, db); err != nil {
 		return result, err
 	}
-	defer func() {
-		if _, unlockErr := db.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtext('metapus_migrations'))`); unlockErr != nil {
-			err = errors.Join(err, fmt.Errorf("unlock tenant migrations: %w", unlockErr))
-		}
-	}()
+	defer func() { err = errors.Join(err, unlockMigrations(ctx, db)) }()
 
 	if o.configuration != "" {
 		if err := refuseOtherConfigurations(ctx, db, o.configuration, o.addOn); err != nil {
@@ -141,24 +144,9 @@ func Run(dsn string, opts ...Option) (result Result, err error) {
 		return result, err
 	}
 	for _, source := range sources {
-		provider, err := source.provider(db)
+		version, err := source.apply(ctx, db, &out)
 		if err != nil {
 			return result, err
-		}
-		results, uperr := provider.Up(ctx)
-		for _, r := range results {
-			if r.Error != nil {
-				fmt.Fprintf(&out, "[%s] migration %d FAILED: %v\n", source.name, r.Source.Version, r.Error)
-			} else {
-				fmt.Fprintf(&out, "[%s] migration %d applied (%.2fms)\n", source.name, r.Source.Version, r.Duration.Seconds()*1000)
-			}
-		}
-		if uperr != nil {
-			return result, fmt.Errorf("%s migrations: %w", source.name, uperr)
-		}
-		version, err := provider.GetDBVersion(ctx)
-		if err != nil {
-			return result, fmt.Errorf("%s schema version: %w", source.name, err)
 		}
 		switch source.table {
 		case PlatformVersionTable:
@@ -192,45 +180,9 @@ func Run(dsn string, opts ...Option) (result Result, err error) {
 	return result, nil
 }
 
-// RunMeta initializes and upgrades the control-plane metadata database.
-func RunMeta(dsn string) (output string, err error) {
-	db, err := openDB(dsn)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = db.Close() }()
-	provider, err := metaProvider(db)
-	if err != nil {
-		return "", err
-	}
-	var out strings.Builder
-	results, err := provider.Up(context.Background())
-	for _, r := range results {
-		fmt.Fprintf(&out, "[meta] migration %d applied (%.2fms)\n", r.Source.Version, r.Duration.Seconds()*1000)
-	}
-	if err != nil {
-		return out.String(), fmt.Errorf("meta migrations: %w", err)
-	}
-	return out.String(), nil
-}
-
-// metaProvider runs the metadata database's SQL migrations and nothing a
-// binary registered with goose globally.
-func metaProvider(db *sql.DB) (*goose.Provider, error) {
-	source, err := fs.Sub(dbassets.Files, "meta")
-	if err != nil {
-		return nil, err
-	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, source, goose.WithDisableGlobalRegistry(true))
-	if err != nil {
-		return nil, fmt.Errorf("create goose provider for meta: %w", err)
-	}
-	return provider, nil
-}
-
-// tenantSource is one migration source of a tenant database with its goose
+// migrationSource is one migration source of a database with its goose
 // history.
-type tenantSource struct {
+type migrationSource struct {
 	name  string
 	table string
 	files fs.FS
@@ -239,7 +191,7 @@ type tenantSource struct {
 	outOfOrder bool
 }
 
-func (s tenantSource) provider(db *sql.DB) (*goose.Provider, error) {
+func (s migrationSource) provider(db *sql.DB) (*goose.Provider, error) {
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, s.files,
 		goose.WithTableName(s.table), goose.WithAllowOutofOrder(s.outOfOrder), goose.WithDisableGlobalRegistry(true))
 	if err != nil {
@@ -248,27 +200,52 @@ func (s tenantSource) provider(db *sql.DB) (*goose.Provider, error) {
 	return provider, nil
 }
 
+// apply applies the source's pending migrations, listing them in out, and
+// returns the version the database is at.
+func (s migrationSource) apply(ctx context.Context, db *sql.DB, out *strings.Builder) (int64, error) {
+	provider, err := s.provider(db)
+	if err != nil {
+		return 0, err
+	}
+	results, uperr := provider.Up(ctx)
+	for _, r := range results {
+		if r.Error != nil {
+			fmt.Fprintf(out, "[%s] migration %d FAILED: %v\n", s.name, r.Source.Version, r.Error)
+		} else {
+			fmt.Fprintf(out, "[%s] migration %d applied (%.2fms)\n", s.name, r.Source.Version, r.Duration.Seconds()*1000)
+		}
+	}
+	if uperr != nil {
+		return 0, fmt.Errorf("%s migrations: %w", s.name, uperr)
+	}
+	version, err := provider.GetDBVersion(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("%s schema version: %w", s.name, err)
+	}
+	return version, nil
+}
+
 // tenantSources lists a tenant database's migration sources in the order
 // they apply: the platform's, the configuration's, the add-on's, the
 // extension modules'.
-func tenantSources(o options) ([]tenantSource, error) {
+func tenantSources(o options) ([]migrationSource, error) {
 	platform, err := dbassets.PlatformMigrations()
 	if err != nil {
 		return nil, err
 	}
-	sources := []tenantSource{{name: "platform", table: PlatformVersionTable, files: platform}}
+	sources := []migrationSource{{name: "platform", table: PlatformVersionTable, files: platform}}
 	if o.configurationSource != nil {
-		sources = append(sources, tenantSource{name: o.configuration, table: ConfigurationVersionTable(o.configuration), files: o.configurationSource})
+		sources = append(sources, migrationSource{name: o.configuration, table: ConfigurationVersionTable(o.configuration), files: o.configurationSource})
 	}
 	if o.addOn != "" && o.addOnSource != nil {
-		sources = append(sources, tenantSource{name: o.addOn, table: ConfigurationVersionTable(o.addOn), files: o.addOnSource})
+		sources = append(sources, migrationSource{name: o.addOn, table: ConfigurationVersionTable(o.addOn), files: o.addOnSource})
 	}
 	extensions, err := dbassets.ExtensionMigrations()
 	if err != nil {
 		return nil, err
 	}
 	if names, _ := fs.Glob(extensions, "*.sql"); len(names) > 0 {
-		sources = append(sources, tenantSource{name: "extensions", table: ExtensionsVersionTable, files: extensions, outOfOrder: true})
+		sources = append(sources, migrationSource{name: "extensions", table: ExtensionsVersionTable, files: extensions, outOfOrder: true})
 	}
 	return sources, nil
 }
@@ -327,19 +304,19 @@ func ensureHistory(ctx context.Context, db *sql.DB, table string) error {
 	return tx.Commit()
 }
 
-// openTenantDB gives goose and the other migration steps one private session.
+// openSession gives goose and the other migration steps one private session.
 // The DSN must pin a PostgreSQL backend for the whole run: connect directly
 // or use PgBouncer in session pooling mode.
 // A replacement connection would lose the lock and invalidate the history check.
-func openTenantDB(dsn string) (*sql.DB, error) {
+func openSession(dsn string) (*sql.DB, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open tenant migration database: %w", err)
+		return nil, fmt.Errorf("open migration database: %w", err)
 	}
 	var connected atomic.Bool
 	db := stdlib.OpenDB(*cfg, stdlib.OptionBeforeConnect(func(context.Context, *pgx.ConnConfig) error {
 		if connected.Swap(true) {
-			return errors.New("tenant migration session was lost")
+			return errors.New("migration session was lost")
 		}
 		return nil
 	}))
@@ -347,26 +324,23 @@ func openTenantDB(dsn string) (*sql.DB, error) {
 	return db, nil
 }
 
-func lockTenantMigrations(ctx context.Context, db *sql.DB) error {
+func lockMigrations(ctx context.Context, db *sql.DB) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("connect for tenant migrations: %w", err)
+		return fmt.Errorf("connect for migrations: %w", err)
 	}
 	_, lockErr := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext('metapus_migrations'))`)
 	// Return the session to the private pool so goose can use the same
 	// connection and acquire its transaction-level SQL locks on it.
 	if err := errors.Join(lockErr, conn.Close()); err != nil {
-		return fmt.Errorf("lock tenant migrations: %w", err)
+		return fmt.Errorf("lock migrations: %w", err)
 	}
 	return nil
 }
 
-// openDB creates a database/sql connection for goose.
-// Uses pgx stdlib adapter under the hood.
-func openDB(dsn string) (*sql.DB, error) {
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
+func unlockMigrations(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtext('metapus_migrations'))`); err != nil {
+		return fmt.Errorf("unlock migrations: %w", err)
 	}
-	return db, nil
+	return nil
 }
