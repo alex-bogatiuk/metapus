@@ -13,6 +13,7 @@ import type { ComponentType } from "react"
 import type { LucideIcon } from "lucide-react"
 import type { SettingsSection } from "@/stores/useSettingsStore"
 import {
+  Clock,
   Gauge,
   Coins,
   LockKeyhole,
@@ -20,7 +21,7 @@ import {
 
 // ── Types ───────────────────────────────────────────────────────────────
 
-export type FieldType = "switch" | "select" | "number" | "text" | "reference" | "date"
+export type FieldType = "switch" | "select" | "number" | "text" | "reference" | "date" | "timezone"
 
 export interface SelectOption {
   value: string
@@ -101,6 +102,27 @@ export const settingsSections: SettingSectionDef[] = [
       },
     ],
     saveHint: "Изменения применятся к следующим пакетным операциям",
+  },
+  {
+    id: "general",
+    title: "Часовой пояс",
+    description: "Границы суток в учёте",
+    icon: Clock,
+    category: "general",
+    groups: [
+      {
+        label: "Календарь",
+        fields: [
+          {
+            key: "timezone",
+            label: "Часовой пояс",
+            description: "Определяет, когда начинаются и заканчиваются сутки в отчётах, отборах списков, печатных формах и дате запрета изменения. Время запуска автоматизаций по расписанию остаётся в UTC.",
+            type: "timezone",
+          },
+        ],
+      },
+    ],
+    saveHint: "Документы около полуночи могут попасть в соседний день отчётов и закрытого периода",
   },
   {
     id: "periodLock",

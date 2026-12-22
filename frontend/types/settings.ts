@@ -20,6 +20,8 @@ export function defaultPerformanceSettings(): PerformanceSettings {
 // ── Combined ────────────────────────────────────────────────────────────
 
 export interface SystemSettings {
+  /** The IANA timezone that names the tenant's calendar day. */
+  general: { timezone: string }
   exchangeRates: { sourceId: string | null }
   performance: PerformanceSettings
   /** The last closed day (YYYY-MM-DD in the tenant timezone), "" when none. */
@@ -30,6 +32,7 @@ export interface SystemSettings {
 
 export function defaultSystemSettings(): SystemSettings {
   return {
+    general: { timezone: "UTC" },
     exchangeRates: { sourceId: null },
     performance: defaultPerformanceSettings(),
     periodLock: { date: "" },

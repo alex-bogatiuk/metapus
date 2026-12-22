@@ -149,6 +149,20 @@ func (r *SettingsRepo) updateSection(ctx context.Context, section string, data j
 	txm := MustGetTxManager(ctx)
 	q := txm.GetQuerier(ctx)
 
+	if section == "general" {
+		var general settings.GeneralSettings
+		if err := json.Unmarshal(data, &general); err != nil {
+			return nil, apperror.NewInvalidRequest(err)
+		}
+		if err := general.Validate(); err != nil {
+			return nil, err
+		}
+		var err error
+		data, err = json.Marshal(general)
+		if err != nil {
+			return nil, fmt.Errorf("marshal general settings: %w", err)
+		}
+	}
 	if section == "exchangeRates" {
 		var rates settings.ExchangeRatesSettings
 		if err := json.Unmarshal(data, &rates); err != nil {

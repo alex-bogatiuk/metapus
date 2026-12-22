@@ -4,8 +4,10 @@
 package settings
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"time"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
 // Settings represents the tenant-wide system configuration.
@@ -30,7 +32,8 @@ type Settings struct {
 // GeneralSettings holds tenant-wide general configuration.
 type GeneralSettings struct {
 	// Timezone is an IANA timezone identifier, e.g. "Asia/Shanghai", "Europe/Moscow".
-	// Used as the default timezone for scheduled operations (report distribution, etc.).
+	// It names the calendar day in reports, list filters, print forms and the
+	// period lock, and the period of a report sent by an automation.
 	Timezone string `json:"timezone"`
 }
 
@@ -39,6 +42,17 @@ func DefaultGeneral() GeneralSettings {
 	return GeneralSettings{
 		Timezone: "UTC",
 	}
+}
+
+// Validate refuses a timezone that is not an IANA name: its readers would
+// silently fall back to UTC. "Local" is the server's own zone, not a tenant's.
+func (g GeneralSettings) Validate() error {
+	if g.Timezone != "" && g.Timezone != "Local" {
+		if _, err := time.LoadLocation(g.Timezone); err == nil {
+			return nil
+		}
+	}
+	return apperror.NewValidation("Выберите часовой пояс из списка").WithDetail("timezone", g.Timezone)
 }
 
 // ── Performance ─────────────────────────────────────────────────────────

@@ -15,6 +15,7 @@ import type { SettingValue } from "@/lib/schemas/settings"
 
 import { useCallback } from "react"
 import { ReferenceField } from "@/components/shared/reference-field"
+import { TimezonePicker } from "@/components/shared/timezone-picker"
 import { Input } from "@/components/ui/input"
 import { DatePicker } from "@/components/ui/date-picker"
 import { Switch } from "@/components/ui/switch"
@@ -107,6 +108,18 @@ function FieldRow({ field, value, onChange }: FieldRowProps) {
   switch (field.type) {
     case "reference":
       return <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1fr)_280px]"><FieldLabel field={field} /><ReferenceField value={typeof value === "string" ? value : ""} apiEndpoint={field.apiEndpoint!} onChange={id => onChange(field.key, id || null)} /></div>
+
+    case "timezone":
+      return (
+        <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_280px] sm:gap-4">
+          <FieldLabel field={field} />
+          <TimezonePicker
+            value={typeof value === "string" ? value : ""}
+            onChange={zone => onChange(field.key, zone)}
+            aria-label={field.label}
+          />
+        </div>
+      )
 
     case "switch":
       return (

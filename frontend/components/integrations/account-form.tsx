@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { CalendarClock, Check, ChevronDown, ChevronsUpDown, HelpCircle, LockKeyhole, Plus, Trash2 } from "lucide-react"
+import { CalendarClock, Check, ChevronDown, HelpCircle, LockKeyhole, Plus, Trash2 } from "lucide-react"
 import { useIntegrationProviders } from "@/hooks/useIntegrationProviders"
 import { useCatalogForm } from "@/hooks/useCatalogForm"
 import { useCloseTab } from "@/hooks/useCloseTab"
@@ -11,10 +11,12 @@ import { useShortcut } from "@/hooks/useShortcut"
 import { usePermissions } from "@/hooks/use-permissions"
 import { createTabStateKey, useTabStateStore } from "@/stores/useTabStateStore"
 import { integrationAccounts } from "@/lib/api/integrations"
+import { validTimezone } from "@/lib/timezones"
 import { cn } from "@/lib/utils"
-import { credentialProfile, emptyCredentialKeys, expiryInputValue, expiryRequestValue, integrationCredentialFieldRules, nextQuotaPeriod, normalizeCredentialKey, prepareCredentialKeys, quotaTimezones, validQuotaTimezone, type CredentialKey } from "@/lib/integrations/account-settings"
+import { credentialProfile, emptyCredentialKeys, expiryInputValue, expiryRequestValue, integrationCredentialFieldRules, nextQuotaPeriod, normalizeCredentialKey, prepareCredentialKeys, type CredentialKey } from "@/lib/integrations/account-settings"
 import type { EntityFormProps } from "@/lib/entity-registry"
 import type * as Wire from "@/types/generated/http-contracts"
+import { TimezonePicker } from "@/components/shared/timezone-picker"
 import { FormToolbar } from "@/components/shared/form-toolbar"
 import { Field, FieldGroup, FieldLabel, FieldDescription, FieldError, FieldSet, FieldLegend } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -22,8 +24,6 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog"
@@ -55,8 +55,6 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
   const [normalized, setNormalized] = useState<Record<number, boolean>>({})
   const [savedConfigured, setSavedConfigured] = useState<boolean | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
-  const [zoneOpen, setZoneOpen] = useState(false)
-  const [zoneSearch, setZoneSearch] = useState("")
   const [pendingSelection, setPendingSelection] = useState<{ kind: string; provider: string } | null>(null)
   const [confirmation, setConfirmation] = useState<"delete" | "discard" | "leave" | null>(null)
   const [resetting, setResetting] = useState(false)
@@ -115,7 +113,7 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
         const day = Number(s.resetDay)
         return Number.isInteger(day) && day >= 1 && day <= 31 ? null : "Укажите целое число от 1 до 31."
       } },
-      { field: "resetTimezone", validate: s => validQuotaTimezone(s.resetTimezone) ? null : "Выберите часовой пояс из списка." },
+      { field: "resetTimezone", validate: s => validTimezone(s.resetTimezone) ? null : "Выберите часовой пояс из списка." },
       ...integrationCredentialFieldRules<State>({
         providers: registry.providers, isNew: !id || id === "new", replacing: keyAction === "replace", secretDraft,
       }),
@@ -131,7 +129,6 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
   const editingKeys = keyAction === "replace" || !configured
   const busy = form.saving || resetting || !registry.data || !!registry.error
   const upcoming = definition?.quotaPolicy === "package" ? "Без календарного сброса" : definition?.quotaPolicy === "daily_utc" ? "Ежедневно, 00:00 UTC" : nextQuotaPeriod(Number(form.f.resetDay), form.f.resetTimezone)
-  const timezoneOptions = quotaTimezones(form.f.resetTimezone).filter(zone => zone.toLowerCase().includes(zoneSearch.trim().toLowerCase()))
 
   const change = (patch: Partial<State>) => { metadataChanged.current = true; form.update(patch); form.handleChange() }
   const beginKeyEdit = () => { if (keyAction === "keep") dirtyBeforeKeys.current = isDirty; setKeyAction("replace"); form.handleChange() }
@@ -241,7 +238,7 @@ export default function IntegrationAccountForm({ id, entityName }: EntityFormPro
           {form.f.credentialsExpiresAt && Date.parse(form.f.credentialsExpiresAt) <= Date.now() && <Alert variant="destructive"><AlertTitle>Срок действия истёк</AlertTitle><AlertDescription>Для восстановления сохраните новый ключ и новую дату окончания.</AlertDescription></Alert>}
         </FieldSet> : <FieldSet disabled={!canWrite || busy} className="gap-4"><FieldLegend>Период квоты</FieldLegend>{definition?.quotaPolicy === "monthly" && <FieldGroup className="grid gap-4 md:grid-cols-2">
           <Field className="gap-2" data-invalid={!!form.fieldErrors.resetDay}><FieldLabel htmlFor="integration-resetDay">День обновления квоты</FieldLabel><Input id="integration-resetDay" type="number" min={1} max={31} step={1} inputMode="numeric" value={form.f.resetDay} {...form.fieldProps("resetDay")} aria-invalid={!!form.fieldErrors.resetDay} aria-describedby={form.fieldErrors.resetDay ? "integration-resetDay-error" : "integration-day-help"} onChange={e => change({ resetDay: e.target.value })}/><FieldDescription id="integration-day-help">Число месяца от 1 до 31.</FieldDescription>{fieldError("resetDay")}</Field>
-          <Field className="gap-2" data-field="resetTimezone" data-invalid={!!form.fieldErrors.resetTimezone}><FieldLabel htmlFor="integration-timezone">Часовой пояс провайдера</FieldLabel><Popover open={zoneOpen} onOpenChange={value => { setZoneOpen(value); setZoneSearch("") }}><PopoverTrigger asChild><Button type="button" id="integration-timezone" variant="outline" role="combobox" aria-expanded={zoneOpen} aria-invalid={!!form.fieldErrors.resetTimezone} className="w-full justify-between"><span className="truncate">{form.f.resetTimezone}</span><ChevronsUpDown data-icon="inline-end"/></Button></PopoverTrigger><PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] p-0"><Command shouldFilter={false}><CommandInput placeholder="Поиск часового пояса…" aria-label="Поиск часового пояса" value={zoneSearch} onValueChange={setZoneSearch}/><CommandList><CommandEmpty>Часовой пояс не найден</CommandEmpty><CommandGroup>{timezoneOptions.map(zone => <CommandItem key={zone} value={zone} onSelect={() => { change({ resetTimezone: zone }); setZoneOpen(false); setZoneSearch("") }}>{zone === form.f.resetTimezone && <Check data-icon="inline-start"/>}{zone}</CommandItem>)}</CommandGroup></CommandList></Command></PopoverContent></Popover><FieldDescription>Определяет местное время начала периода.</FieldDescription>{fieldError("resetTimezone")}</Field>
+          <Field className="gap-2" data-field="resetTimezone" data-invalid={!!form.fieldErrors.resetTimezone}><FieldLabel htmlFor="integration-timezone">Часовой пояс провайдера</FieldLabel><TimezonePicker id="integration-timezone" value={form.f.resetTimezone} onChange={zone => change({ resetTimezone: zone })} aria-invalid={!!form.fieldErrors.resetTimezone}/><FieldDescription>Определяет местное время начала периода.</FieldDescription>{fieldError("resetTimezone")}</Field>
         </FieldGroup>}
           <div className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/50 p-4" aria-live="polite"><CalendarClock className="size-5 shrink-0 text-muted-foreground" aria-hidden="true"/><div className="flex min-w-0 flex-1 flex-col gap-1"><p className="text-xs text-muted-foreground">Следующий период</p><p className="break-words text-sm font-medium tabular-nums">{definition?.quotaPolicy !== "monthly" ? upcoming : upcoming ? `${upcoming} · ${form.f.resetTimezone}` : "Укажите корректный день и часовой пояс"}</p></div>{isDirty && <Badge variant="outline">После записи</Badge>}</div>
           <FieldDescription>{definition?.quotaPolicy === "package" ? "Проверки расходуются из приобретённого пакета. Новый месяц не восстанавливает остаток." : definition?.quotaPolicy === "daily_utc" ? "Провайдер обновляет суточную квоту в 00:00 UTC. Дата оплаты подписки на этот период не влияет." : "Период начинается ежемесячно в 00:00. Если выбранного числа нет в месяце, используется последний день месяца."}</FieldDescription>

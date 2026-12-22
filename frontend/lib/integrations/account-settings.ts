@@ -1,4 +1,5 @@
 import type { FieldRule } from "@/hooks/useFormValidation"
+import { validTimezone } from "@/lib/timezones"
 import type { IntegrationProviderResponse, IntegrationCredentialProfileResponse } from "@/types/generated/http-contracts"
 
 export interface CredentialKey {
@@ -117,19 +118,9 @@ export function integrationCredentialFieldRules<T extends { provider: string }>(
   return rules
 }
 
-export function validQuotaTimezone(timezone: string): boolean {
-  try { new Intl.DateTimeFormat("en", { timeZone: timezone }).format(); return !!timezone }
-  catch { return false }
-}
-
-export function quotaTimezones(current: string): string[] {
-  const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : ["Europe/Moscow", "Europe/London", "America/New_York", "Asia/Dubai"]
-  return [...new Set(["UTC", ...(validQuotaTimezone(current) ? [current] : []), ...zones])]
-}
-
 /** Display a local midnight, without converting it through the browser timezone. */
 export function nextQuotaPeriod(day: number, timezone: string, now = new Date()): string | null {
-  if (!Number.isInteger(day) || day < 1 || day > 31 || !validQuotaTimezone(timezone)) return null
+  if (!Number.isInteger(day) || day < 1 || day > 31 || !validTimezone(timezone)) return null
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en", { timeZone: timezone, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(now).map(part => [part.type, part.value]))
   let year = Number(parts.year), month = Number(parts.month)
   const anchor = Math.min(day, new Date(Date.UTC(year, month, 0)).getUTCDate())
