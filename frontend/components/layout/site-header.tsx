@@ -179,9 +179,9 @@ export function SiteHeader() {
 
     return (
         <>
-            <header className="relative flex h-12 shrink-0 items-center gap-1 border-b border-border bg-workspace-surface pr-2">
-                {/* Sidebar trigger + Separator */}
-                <div className="flex h-full items-center pl-2">
+            <header className="relative flex h-12 shrink-0 items-center gap-1 border-b border-border bg-workspace-surface pr-2 md:pl-4">
+                {/* Mobile only: on desktop the sidebar toggles from its edge (SidebarRail) */}
+                <div className="flex h-full items-center pl-2 md:hidden">
                     <SidebarTrigger className="h-7 w-7 shrink-0 text-muted-foreground" />
                     <div className="mx-2 h-4 w-px bg-border" />
                 </div>
