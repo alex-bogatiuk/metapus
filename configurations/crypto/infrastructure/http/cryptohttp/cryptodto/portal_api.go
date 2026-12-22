@@ -3,7 +3,6 @@ package cryptodto
 import "github.com/alex-bogatiuk/metapus/configurations/crypto/application/portalapp"
 
 // HTTP names preserve the wire contract while the application owns the query models.
-type PortalSummaryResponse = portalapp.PortalSummaryResponse
 type PortalCurrencyItem = portalapp.PortalCurrencyItem
 type PortalChartPoint = portalapp.PortalChartPoint
 type PortalMerchantItem = portalapp.PortalMerchantItem
@@ -51,5 +50,3 @@ type PortalRotateDepositAddressResponse = portalapp.PortalRotateDepositAddressRe
 type PortalDepositAddressListResponse = portalapp.PortalDepositAddressListResponse
 type PortalCreateDepositAddressRequest = portalapp.PortalCreateDepositAddressRequest
 type PortalCreateDepositAddressResponse = portalapp.PortalCreateDepositAddressResponse
-
-type PortalReceiptTotal = portalapp.PortalReceiptTotal

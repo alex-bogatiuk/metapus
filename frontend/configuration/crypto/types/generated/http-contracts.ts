@@ -1993,16 +1993,6 @@ export type PortalPaymentLinkListResponse = {
   "total": number
 }
 
-export type PortalReceiptTotal = {
-  "tokenId": string
-  "networkId": string
-  "symbol": string
-  "decimalPlaces": number
-  "totalMinor": string
-  "received24hMinor": string
-  "change24hPct": string
-}
-
 export type PortalRefundablePaymentResponse = {
   "paymentId": string
   "invoiceId": string
@@ -2047,13 +2037,6 @@ export type PortalRotateDepositAddressResponse = {
 export type PortalSettingsResponse = {
   "defaultTtlMinutes": number
   "singlePaymentPerInvoice": boolean
-}
-
-export type PortalSummaryResponse = {
-  "totalInvoices": number
-  "paidInvoices": number
-  "pendingInvoices": number
-  "receiptTotals": Array<PortalReceiptTotal>
 }
 
 export type PortalTimelineEvent = {

@@ -286,7 +286,6 @@ func (m *Module) registerMerchantPublicRoutes(rc v1.RouteContext) {
 
 			dashboard := portalV1.Group("/dashboard")
 			{
-				dashboard.GET("/summary", portalHandler.GetSummary)
 				dashboard.GET("/currencies", portalHandler.GetCurrencies)
 				dashboard.GET("/chart", portalHandler.GetChart)
 				dashboard.GET("/funnel", portalHandler.GetFunnel)

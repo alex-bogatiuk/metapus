@@ -11,11 +11,6 @@ export const portalApi = {
     merchants: () =>
         portalFetch<Wire.PortalMerchantListResponse>("/merchants"),
 
-    summary: (merchantId?: string) => {
-        const qs = merchantId ? `?merchant_id=${encodeURIComponent(merchantId)}` : ""
-        return portalFetch<Wire.PortalSummaryResponse>(`/dashboard/summary${qs}`)
-    },
-
     currencies: (merchantId?: string) => {
         const qs = merchantId ? `?merchant_id=${encodeURIComponent(merchantId)}` : ""
         return portalFetch<Wire.PortalCurrencyListResponse>(`/dashboard/currencies${qs}`)

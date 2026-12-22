@@ -118,8 +118,11 @@ test("invoice network and token selectors require explicit choice and scope by n
 })
 
 test("portal rejects numeric money and malformed list envelopes before returning to stores", async () => {
-  globalThis.fetch = async () => Response.json({ totalInvoices: 0, paidInvoices: 0, pendingInvoices: 0, receiptTotals: [{tokenId: ids.wallet, networkId: ids.merchant, symbol: "ETH", decimalPlaces: 18, totalMinor: 42, received24hMinor: "0", change24hPct: "0.00"}] })
-  await expect(cryptoApi.portal.summary(ids.merchant)).rejects.toThrow()
+  const currency = { tokenId: ids.token, networkId: ids.merchant, symbol: "ETH", network: "Ethereum", decimalPlaces: 18, count: 1, totalMinor: "42", invoiceSharePct: "100.00" }
+  globalThis.fetch = async () => Response.json({ items: [currency] })
+  expect(await cryptoApi.portal.currencies(ids.merchant)).toEqual({ items: [currency] })
+  globalThis.fetch = async () => Response.json({ items: [{ ...currency, totalMinor: 42 }] })
+  await expect(cryptoApi.portal.currencies(ids.merchant)).rejects.toThrow()
   globalThis.fetch = async () => Response.json({ items: [null], total: 1 })
   await expect(cryptoApi.portal.invoices()).rejects.toThrow()
   await expect(cryptoApi.merchantApiKeys.list(ids.merchant)).rejects.toThrow()

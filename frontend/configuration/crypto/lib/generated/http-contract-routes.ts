@@ -202,7 +202,6 @@ export const httpRoutes = [
   { scope: "api", method: "GET", path: "/admin/dashboard/finance", request: null, requestFields: null, response: Wire.AdminDashboardFinanceResponseSchema },
   { scope: "api", method: "GET", path: "/admin/dashboard/analytics", request: null, requestFields: null, response: Wire.AdminDashboardAnalyticsResponseSchema },
   { scope: "portal", method: "GET", path: "/merchants", request: null, requestFields: null, response: Wire.PortalMerchantListResponseSchema },
-  { scope: "portal", method: "GET", path: "/dashboard/summary", request: null, requestFields: null, response: Wire.PortalSummaryResponseSchema },
   { scope: "portal", method: "GET", path: "/dashboard/currencies", request: null, requestFields: null, response: Wire.PortalCurrencyListResponseSchema },
   { scope: "portal", method: "GET", path: "/dashboard/chart", request: null, requestFields: null, response: Wire.PortalChartResponseSchema },
   { scope: "portal", method: "GET", path: "/dashboard/funnel", request: null, requestFields: null, response: Wire.PortalFunnelResponseSchema },

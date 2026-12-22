@@ -1995,16 +1995,6 @@ export const PortalPaymentLinkListResponseSchema: z.ZodType<Wire.PortalPaymentLi
   "total": z.number().int(),
 }))
 
-export const PortalReceiptTotalSchema: z.ZodType<Wire.PortalReceiptTotal> = z.lazy(() => z.object({
-  "tokenId": z.string(),
-  "networkId": z.string(),
-  "symbol": z.string(),
-  "decimalPlaces": z.number().int(),
-  "totalMinor": z.string(),
-  "received24hMinor": z.string(),
-  "change24hPct": z.string(),
-}))
-
 export const PortalRefundablePaymentResponseSchema: z.ZodType<Wire.PortalRefundablePaymentResponse> = z.lazy(() => z.object({
   "paymentId": z.string(),
   "invoiceId": z.string(),
@@ -2049,13 +2039,6 @@ export const PortalRotateDepositAddressResponseSchema: z.ZodType<Wire.PortalRota
 export const PortalSettingsResponseSchema: z.ZodType<Wire.PortalSettingsResponse> = z.lazy(() => z.object({
   "defaultTtlMinutes": z.number().int(),
   "singlePaymentPerInvoice": z.boolean(),
-}))
-
-export const PortalSummaryResponseSchema: z.ZodType<Wire.PortalSummaryResponse> = z.lazy(() => z.object({
-  "totalInvoices": z.number().int(),
-  "paidInvoices": z.number().int(),
-  "pendingInvoices": z.number().int(),
-  "receiptTotals": z.array(PortalReceiptTotalSchema),
 }))
 
 export const PortalTimelineEventSchema: z.ZodType<Wire.PortalTimelineEvent> = z.lazy(() => z.object({

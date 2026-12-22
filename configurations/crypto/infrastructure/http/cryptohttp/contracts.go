@@ -144,8 +144,6 @@ func contracts() []spec.Contract {
 		spec.Response[cryptodto.PortalPaymentLinkItem]("PortalPaymentLinkItem"),
 		spec.Response[cryptodto.PortalPaymentLinkListResponse]("PortalPaymentLinkListResponse"),
 		spec.Response[cryptodto.PortalSettingsResponse]("PortalSettingsResponse"),
-		spec.Response[cryptodto.PortalSummaryResponse]("PortalSummaryResponse"),
-		spec.Response[cryptodto.PortalReceiptTotal]("PortalReceiptTotal"),
 		spec.Response[cryptodto.PortalTimelineEvent]("PortalTimelineEvent"),
 		spec.Response[cryptodto.PortalTimelineEventMetadata]("PortalTimelineEventMetadata"),
 		spec.Response[cryptodto.PortalTokenBalance]("PortalTokenBalance"),
@@ -202,7 +200,6 @@ func routes() []spec.RouteContract {
 	add("api", "GET", "/admin/dashboard/analytics", "", "AdminDashboardAnalyticsResponse")
 	portal := func(method, path, request, response string) { add("portal", method, path, request, response) }
 	portal("GET", "/merchants", "", "PortalMerchantListResponse")
-	portal("GET", "/dashboard/summary", "", "PortalSummaryResponse")
 	portal("GET", "/dashboard/currencies", "", "PortalCurrencyListResponse")
 	portal("GET", "/dashboard/chart", "", "PortalChartResponse")
 	portal("GET", "/dashboard/funnel", "", "PortalFunnelResponse")

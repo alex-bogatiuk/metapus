@@ -8,24 +8,6 @@ import (
 	"time"
 )
 
-// PortalSummaryResponse contains dashboard summary for a merchant.
-// PortalReceiptTotal retains each asset's raw unit and network identity.
-type PortalReceiptTotal struct {
-	TokenID          string `json:"tokenId"`
-	NetworkID        string `json:"networkId"`
-	Symbol           string `json:"symbol"`
-	DecimalPlaces    int    `json:"decimalPlaces"`
-	TotalMinor       string `json:"totalMinor"`
-	Received24hMinor string `json:"received24hMinor"`
-	Change24hPct     string `json:"change24hPct"`
-}
-type PortalSummaryResponse struct {
-	TotalInvoices   int                  `json:"totalInvoices"`
-	PaidInvoices    int                  `json:"paidInvoices"`
-	PendingInvoices int                  `json:"pendingInvoices"`
-	ReceiptTotals   []PortalReceiptTotal `json:"receiptTotals"`
-}
-
 // PortalCurrencyItem represents currency breakdown for a merchant.
 type PortalCurrencyItem struct {
 	TokenID         string `json:"tokenId"`

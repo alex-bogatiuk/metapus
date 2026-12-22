@@ -151,24 +151,6 @@ func (h *PortalHandler) ListMerchants(c *gin.Context) {
 	c.JSON(http.StatusOK, cryptodto.PortalMerchantListResponse{Items: items})
 }
 
-// GetSummary handles GET /portal/v1/dashboard/summary
-func (h *PortalHandler) GetSummary(c *gin.Context) {
-	mid, err := parseActiveMerchant(c)
-	if err != nil {
-		_ = c.Error(err)
-		c.Abort()
-		return
-	}
-
-	summary, err := h.repo.GetSummary(c.Request.Context(), mid)
-	if err != nil {
-		_ = c.Error(err)
-		c.Abort()
-		return
-	}
-	c.JSON(http.StatusOK, summary)
-}
-
 // GetCurrencies handles GET /portal/v1/dashboard/currencies
 func (h *PortalHandler) GetCurrencies(c *gin.Context) {
 	mid, err := parseActiveMerchant(c)

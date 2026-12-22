@@ -54,46 +54,6 @@ func scopeIDs(ctx context.Context, activeMerchantID *id.ID) []id.ID {
 	return ids
 }
 
-// GetSummary keeps invoice counts and posted receipts in their own asset units.
-func (r *DashboardRepo) GetSummary(ctx context.Context, activeMerchantID *id.ID) (*portalapp.PortalSummaryResponse, error) {
-	ids := scopeIDs(ctx, activeMerchantID)
-	q := querier(ctx)
-	result := &portalapp.PortalSummaryResponse{ReceiptTotals: []portalapp.PortalReceiptTotal{}}
-	err := q.QueryRow(ctx, `SELECT COUNT(*),
- COUNT(*) FILTER(WHERE status IN ('confirmed','completed')),
- COUNT(*) FILTER(WHERE status IN ('created','partially_paid','paid'))
- FROM doc_crypto_invoices WHERE merchant_id=ANY($1) AND _deleted_at IS NULL`, ids).
-		Scan(&result.TotalInvoices, &result.PaidInvoices, &result.PendingInvoices)
-	if err != nil {
-		return nil, fmt.Errorf("portal invoice summary: %w", err)
-	}
-	rows, err := q.Query(ctx, `SELECT p.token_id,t.network_id,t.symbol,t.decimal_places,
- COALESCE(SUM(p.amount),0),
- COALESCE(SUM(p.amount) FILTER(WHERE COALESCE(p.confirmed_at,p.date)>=NOW()-INTERVAL '24 hours'),0),
- COALESCE(SUM(p.amount) FILTER(WHERE COALESCE(p.confirmed_at,p.date)>=NOW()-INTERVAL '48 hours' AND COALESCE(p.confirmed_at,p.date)<NOW()-INTERVAL '24 hours'),0)
- FROM doc_crypto_payments p JOIN cat_tokens t ON t.id=p.token_id
- WHERE p.merchant_id=ANY($1) AND p.posted AND p.canonicality='canonical'
- AND p.status IN ('confirmed','settled') AND p._deleted_at IS NULL AND NOT p.deletion_mark
- GROUP BY p.token_id,t.network_id,t.symbol,t.decimal_places ORDER BY p.token_id`, ids)
-	if err != nil {
-		return nil, fmt.Errorf("portal receipt totals: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var item portalapp.PortalReceiptTotal
-		var tokenID, networkID id.ID
-		var total, current, previous types.RawAmount
-		if err := rows.Scan(&tokenID, &networkID, &item.Symbol, &item.DecimalPlaces, &total, &current, &previous); err != nil {
-			return nil, fmt.Errorf("portal receipt total: %w", err)
-		}
-		item.TokenID, item.NetworkID = tokenID.String(), networkID.String()
-		item.TotalMinor, item.Received24hMinor = total.String(), current.String()
-		item.Change24hPct = portalapp.ReceiptChangePercent(current, previous)
-		result.ReceiptTotals = append(result.ReceiptTotals, item)
-	}
-	return result, rows.Err()
-}
-
 // GetCurrencies returns currency breakdown for the scoped merchants.
 func (r *DashboardRepo) GetCurrencies(ctx context.Context, activeMerchantID *id.ID) ([]portalapp.PortalCurrencyItem, error) {
 	ids := scopeIDs(ctx, activeMerchantID)
