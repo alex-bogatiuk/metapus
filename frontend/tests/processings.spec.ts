@@ -174,3 +174,41 @@ test("Повтор после ответа «уже выполняется» и�
     expect(keys[0]).toBeTruthy()
     expect(keys[1]).toBe(keys[0])
 })
+
+test("Макет ценников показывается без запуска и уходит на печать", async ({ page }) => {
+    await setup(page)
+    await page.route("**/api/v1/processings/probe", route => json(route, {
+        ...meta, fields: [],
+        tableParts: [{ name: "items", label: "Товары", columns: [
+            { name: "itemId", type: "reference", label: "Номенклатура", referenceType: "item", required: true },
+            { name: "quantity", type: "integer", label: "Экземпляров", default: "1", required: true },
+        ] }],
+        commands: [{ key: "layout", label: "Показать макет", mode: "view", permission: "", preview: true, sensitive: false }],
+    } satisfies ProcessingMetadataResponse))
+    await page.route("**/commands/layout/preview", route => json(route, {
+        message: "Ценники: 1.", page: "<!DOCTYPE html><title>Ценники</title><script>document.title='ran'</script><p>Масло 5W-30</p>",
+    }))
+    await page.goto(item.url)
+    await expect(page.getByRole("button", { name: /Предпросмотр/ })).toHaveCount(0)
+    await expect(page.getByRole("region", { name: "Мои запуски" })).toHaveCount(0)
+    await page.getByRole("button", { name: /Добавить строку/ }).first().click()
+    const sent = page.waitForRequest("**/commands/layout/preview")
+    await page.getByRole("button", { name: "Показать макет" }).click()
+    expect((await sent).postDataJSON()).toMatchObject({ items: [{ quantity: 1 }] })
+    await expect(page.getByText("Ценники: 1.")).toBeVisible()
+    const layout = page.getByTitle("Макет для печати")
+    await expect(layout).toHaveAttribute("sandbox", "")
+    await expect(layout.contentFrame().getByText("Масло 5W-30")).toBeVisible()
+    // The printing frame leaves as soon as printing ends, so it is noted when it appears.
+    const printed = await page.evaluateHandle(() => {
+        const frames: { title: string; sandbox: string | null; html: string }[] = []
+        new MutationObserver(changes => changes.forEach(change => change.addedNodes.forEach(node => {
+            if (node instanceof HTMLIFrameElement) frames.push({ title: node.title, sandbox: node.getAttribute("sandbox"), html: node.srcdoc })
+        }))).observe(document.body, { childList: true })
+        return frames
+    })
+    await page.getByRole("button", { name: "Печать", exact: true }).click()
+    await expect.poll(() => printed.jsonValue()).toEqual([
+        { title: "Печатная форма", sandbox: "allow-same-origin allow-modals", html: expect.stringContaining("Масло 5W-30") },
+    ])
+})

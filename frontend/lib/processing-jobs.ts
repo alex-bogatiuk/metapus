@@ -9,6 +9,11 @@ export function jobStatusLabel(status: string): string {
     return labels[status] ?? status
 }
 
+/** A command that runs as a job; the others answer at once ("sync", or "view" that only shows). */
+export function isBackground(command: { mode: string }): boolean {
+    return command.mode !== "sync" && command.mode !== "view"
+}
+
 /** An active run still changes, so its screen keeps polling. */
 export function isActiveJob(status: string): boolean {
     return status === "queued" || status === "running" || status === "cancel_requested"

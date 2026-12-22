@@ -46,6 +46,7 @@ var ContractExtension = registry.Extend[contract.Contract, contract_trade.Contra
 
 func register(reg *registry.Registry) {
 	registerMoney(reg)
+	registerLabels(reg)
 	reg.RegisterCatalog(registry.Catalog[item.Item](registry.Presentation{
 		Singular: "Номенклатура", Plural: "Номенклатура", NewLabel: "Новая позиция", Genitive: "позицию номенклатуры",
 	}))

@@ -28,6 +28,13 @@ type (
 	// PrintTotalLine is a label-value pair in the totals section.
 	PrintTotalLine      = core.PrintTotalLine
 	PrintSignatureBlock = core.PrintSignatureBlock
+	// Labels is a set of labels or price tags of one format; render.Labels
+	// makes a page of it.
+	Labels = core.Labels
+	// Label is one label with its copies.
+	Label = core.Label
+	// LabelFormat is a label's size and its place on paper.
+	LabelFormat = core.LabelFormat
 )
 
 const (
@@ -36,6 +43,15 @@ const (
 	// TableTemplate is the platform template that renders the form label and
 	// PrintData.Table on an A4 page.
 	TableTemplate = core.TableTemplate
+	// MaxLabels bounds the labels printed at once, copies included.
+	MaxLabels = core.MaxLabels
+)
+
+var (
+	// LabelRoll is the 58 × 40 mm label of a thermal printer.
+	LabelRoll = core.LabelRoll
+	// LabelSheet lays 21 price tags on an A4 page.
+	LabelSheet = core.LabelSheet
 )
 
 // NewPrintFormRegistry creates an empty registry. Document registrations

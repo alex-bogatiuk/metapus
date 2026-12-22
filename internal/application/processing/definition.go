@@ -31,8 +31,11 @@ type Command[P any] struct {
 	Key, Label string
 	Restricted bool // additionally require processing:<key>:<command>
 	Sensitive  bool // require fresh action-specific step-up on execution
-	Preview    Handler[P]
-	Run        Handler[P]
+	// Preview answers in a read-only transaction and stores nothing. A command
+	// with neither Run nor Background only shows its Preview: a page to print,
+	// a calculation.
+	Preview Handler[P]
+	Run     Handler[P]
 	// Background and Run are mutually exclusive. Mode defaults to Atomic.
 	Background func(context.Context, operation.Run[P]) (Result, error)
 	Mode       operation.Mode
@@ -46,7 +49,13 @@ type Command[P any] struct {
 type Result struct {
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data,omitzero"`
+	// Page is a self-contained HTML page the form shows and prints, such as
+	// labels. It is shown in a frame that runs no scripts.
+	Page string `json:"page,omitzero"`
 }
+
+// ModeView marks a command that only shows its Preview.
+const ModeView = "view"
 
 // Output serializes a typed, already authorized result for a custom form.
 func Output[T any](message string, data T) (Result, error) {
@@ -132,13 +141,17 @@ func (d Definition[P]) compile(check validator) *entry {
 	}
 	seen := map[string]bool{}
 	for _, cmd := range d.Commands {
+		view := cmd.Run == nil && cmd.Background == nil
 		if !identifier.MatchString(cmd.Key) || seen[cmd.Key] || strings.TrimSpace(cmd.Label) == "" ||
-			utf8.RuneCountInString(d.Label+cmd.Label) > 190 || (cmd.Run == nil) == (cmd.Background == nil) ||
-			(cmd.Run != nil && (cmd.Mode != "" || cmd.QueueKey != nil)) || (cmd.Restricted && cmd.Key == "run") {
+			utf8.RuneCountInString(d.Label+cmd.Label) > 190 || (cmd.Run != nil && cmd.Background != nil) ||
+			(cmd.Background == nil && (cmd.Mode != "" || cmd.QueueKey != nil)) || (view && (cmd.Preview == nil || cmd.Sensitive)) || (cmd.Restricted && cmd.Key == "run") {
 			panic("invalid processing command: " + d.Key + "." + cmd.Key)
 		}
 		seen[cmd.Key] = true
 		a := &Action{owner: e.summary, Info: CommandInfo{Key: cmd.Key, Label: cmd.Label, Preview: cmd.Preview != nil, Sensitive: cmd.Sensitive, Mode: "sync"}}
+		if view {
+			a.Info.Mode = ModeView
+		}
 		if cmd.Restricted {
 			a.Info.Permission = "processing:" + d.Key + ":" + cmd.Key
 		}

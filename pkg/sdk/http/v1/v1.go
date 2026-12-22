@@ -8,6 +8,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	core "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
@@ -131,4 +132,10 @@ func RegisterCatalogRoutes(group *gin.RouterGroup, handler core.CatalogRouteHand
 //	RegisterDocumentRoutes(documents.Group("/crypto-invoices"), handler, "document:crypto_invoice", InferDocumentCapabilities(handler))
 func RegisterDocumentRoutes(group *gin.RouterGroup, handler core.DocumentRouteHandler, permission string, caps metadata.DocumentCapabilities) {
 	core.RegisterDocumentRoutes(group, handler, permission, caps)
+}
+
+// RegisterProcessingRoutes registers the routes of every declared processing.
+// checker confirms the runs of sensitive commands; events records them.
+func RegisterProcessingRoutes(group *gin.RouterGroup, factories *registry.Registry, checker middleware.StepUpChecker, events middleware.DirectEventWriter) {
+	core.RegisterProcessingRoutes(group, factories, checker, events)
 }

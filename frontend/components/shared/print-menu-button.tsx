@@ -12,10 +12,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { assertCurrentSession, getSessionGeneration, onScopeReset } from "@/lib/auth-scope"
+import { assertCurrentSession, getSessionGeneration } from "@/lib/auth-scope"
 import { usePrintForms } from "@/hooks/usePrintForms"
 import type { PrintFormSummary } from "@/types/print"
 import { downloadBlob } from "@/lib/download"
+import { printPage } from "@/lib/print-page"
 
 // ── Print execution ────────────────────────────────────────────────────
 
@@ -47,32 +48,7 @@ async function executePrint(
   if (output === "html") {
     const html = await res.text()
     assertCurrentSession(generation)
-    // A sandboxed iframe without scripts, not document.write: user data in
-    // print templates cannot run. It stays invisible, since only the print
-    // dialog shows it, and leaves once printing ends.
-    const iframe = document.createElement("iframe")
-    iframe.title = "Печатная форма"
-    iframe.style.cssText = "position: fixed; width: 0; height: 0; border: 0; visibility: hidden"
-    iframe.setAttribute("sandbox", "allow-same-origin allow-modals")
-    iframe.srcdoc = html
-    document.body.appendChild(iframe)
-
-    let disposeReset = () => {}
-    const cleanup = () => {
-      iframe.remove()
-      window.removeEventListener("focus", cleanup)
-      disposeReset()
-    }
-    disposeReset = onScopeReset(cleanup)
-    iframe.onload = () => {
-      assertCurrentSession(generation)
-      const frame = iframe.contentWindow
-      if (!frame) return cleanup()
-      frame.addEventListener("afterprint", cleanup, { once: true })
-      // Browsers that skip afterprint still hand focus back to the page.
-      window.addEventListener("focus", cleanup)
-      frame.print()
-    }
+    printPage(html)
   } else {
     const blob = await res.blob()
     assertCurrentSession(generation)

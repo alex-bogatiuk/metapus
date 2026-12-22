@@ -14,11 +14,12 @@ import { processingForm, type ProcessingFormProps } from "@/lib/processing-forms
 import { withFieldDefaults } from "@/lib/field-defaults"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 import type { ProcessingResultResponse } from "@/types/generated/http-contracts"
-import { jobUrl } from "@/lib/processing-jobs"
+import { isBackground, jobUrl } from "@/lib/processing-jobs"
 import { createTabStateKey, useTabStateStore } from "@/stores/useTabStateStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 import { JobList } from "./job-list"
 import { JobPanel } from "./job-panel"
+import { ResultPage } from "./result-page"
 
 type Outcome = { error: string } | { preview: boolean; result: ProcessingResultResponse }
 
@@ -76,9 +77,9 @@ function StandardForm({ meta, values, onChange, disabled, execute }: ProcessingF
                 {meta.commands.map(cmd => (
                     <div key={cmd.key} className="max-w-sm space-y-2">
                         <div className="flex items-center gap-2">
-                            {cmd.preview && <Button variant="outline" disabled={disabled}
+                            {cmd.preview && cmd.mode !== "view" && <Button variant="outline" disabled={disabled}
                                 aria-label={`Предпросмотр — ${cmd.label}`} onClick={() => execute(cmd.key, true)}>Предпросмотр</Button>}
-                            <Button disabled={disabled} onClick={() => execute(cmd.key)}>{cmd.label}</Button>
+                            <Button disabled={disabled} onClick={() => execute(cmd.key, cmd.mode === "view")}>{cmd.label}</Button>
                         </div>
                         {cancellation[cmd.mode] && <p className="text-xs text-muted-foreground">{cancellation[cmd.mode]}</p>}
                     </div>
@@ -92,7 +93,7 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
     const router = useRouter()
     const search = useSearchParams()
     const job = search.get("job")
-    const command = meta.commands.find(c => c.key === search.get("command") && c.mode !== "sync")
+    const command = meta.commands.find(c => c.key === search.get("command") && isBackground(c))
     const tabId = usePathname()
     const [values, setValues] = useTabState(valuesKey, withFieldDefaults({}, meta.fields))
     const [outcome, setOutcome] = useTabState(outcomeKey, null)
@@ -146,10 +147,11 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
                     {output && <section role="status" className="space-y-2 rounded-lg border p-4">
                         <h2 className="font-medium">{output.preview ? "Предпросмотр" : "Результат"}</h2>
                         <p>{output.result.message}</p>
+                        {output.result.page && <ResultPage html={output.result.page} />}
                         {Form === StandardForm && output.result.data !== undefined &&
                             <pre className="overflow-auto text-xs">{JSON.stringify(output.result.data, null, 2)}</pre>}
                     </section>}
-                    {meta.commands.some(c => c.mode !== "sync") && <JobList meta={meta} />}
+                    {meta.commands.some(isBackground) && <JobList meta={meta} />}
                 </>}
         </main>
     )

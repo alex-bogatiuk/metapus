@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { processingsApi, type ProcessingMetadata } from "@/lib/api/processings"
 import { isActiveJob, jobStatusLabel } from "@/lib/processing-jobs"
 import type { ProcessingCommandInfo } from "@/types/generated/http-contracts"
+import { ResultPage } from "./result-page"
 
 type JobProps = { meta: ProcessingMetadata; command: ProcessingCommandInfo; id: string }
 
@@ -60,6 +61,7 @@ export function JobPanel(props: JobProps) {
             {data.errorMessage && <p role="alert" className="text-destructive">{data.errorMessage}</p>}
             {progress.errorCount > 0 && <JobErrors {...props} count={progress.errorCount} />}
             {result.message && <p>{result.message}</p>}
+            {result.page && <ResultPage html={result.page} />}
             {result.data !== undefined && <pre className="overflow-auto text-xs">{JSON.stringify(result.data, null, 2)}</pre>}
             {errorText && <p role="alert">{errorText}</p>}
             {isActiveJob(status)

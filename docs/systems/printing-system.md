@@ -60,6 +60,16 @@
 
 Заголовок — название формы и «№ <номер> от <дата>»; дата — день документа в часовом поясе тенанта (`postgres.TenantLocation`). Реквизиты: организация, покупатель, склад, договор, плательщик (если задан). Таблица: №, номенклатура, количество (без лишних нулей), цена, сумма. Итог — сумма строк с проверкой переполнения и кодом валюты; суммы точные, по знакам после запятой валюты (`postgres.CurrencyUnits`). Подписи: «Отпустил» и «Получил» у накладной, «Менеджер» и «Покупатель» у заказа. Поля, которые читателю не видны, и ссылки, которые он не может прочитать через `readaccess`, печатаются как «скрыто».
 
+### Этикетки и ценники
+
+Этикетки печатает не документ, а [обработка](../METADATA.md#обработки): её команда только с `Preview` возвращает страницу в `Result.Page`.
+
+- **Данные.** `printing.Labels` содержит формат и список `printing.Label`: название, строки, цену, подпись и число экземпляров. Значения уже отформатированы и проверены на доступ, как в `PrintTable`.
+- **Форматы.** `printing.LabelRoll` — 58 × 40 мм, одна этикетка на страницу принтера этикеток. `printing.LabelSheet` — 63 × 39 мм, 21 штука на листе A4 с линиями реза. Свой формат задаёт `printing.LabelFormat`.
+- **Страница.** `render.Labels(labels)` строит её шаблоном `labels.gohtml` с той же политикой безопасности, что у печатных форм. За один раз печатается не больше `printing.MaxLabels` (1000) этикеток.
+
+В «Торговле» так устроена обработка «Печать ценников и этикеток» (`print_labels`, `configurations/trade/infrastructure/printforms/labels.go`). Товары и вид цен читаются через `readaccess`, цена — действующая на момент печати. Товар без цены на ценник не попадает, и сообщение его называет. Если вид цен хранит цены без НДС, это напечатано рядом с ценой. Пользователю нужны права `processing:print_labels:run`, чтение номенклатуры и, для цен, чтение видов цен. Политика полей, скрывающая цену в установке цен, закрывает её и здесь. [Свой шаблон тенанта](#7-свой-шаблон-тенанта) на этикетки не действует.
+
 ## 6. Frontend
 
 `AutoForm` показывает `PrintMenuButton` в слоте `printMenu` у `FormToolbar`, только если `capabilities.printForms === true` и документ сохранён. Кнопка загружает формы через `GET /api/v1/document/{routePrefix}/print-forms` (`usePrintForms`, кэш на сессию) и предлагает 🖨 HTML, 📄 PDF, 📃 DOCX. Тип `PrintFormSummary` — алиас сгенерированного контракта.
@@ -105,9 +115,11 @@ internal/infrastructure/http/v1/auto_print.go — AutoDocument.Print
 configurations/trade/infrastructure/printforms/ — формы «Торговли»
 internal/infrastructure/printing/templates/ — base.gohtml (styles, table_form), table.gohtml (страница с таблицей)
 internal/infrastructure/printing/docx_renderer.go — DOCX
+internal/domain/printing/labels.go, internal/infrastructure/printing/labels.go — этикетки
 internal/infrastructure/http/v1/handlers/print.go — DocumentPrintHandler
 configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers/crypto_invoice_print.go — данные формы инвойса
 frontend/components/shared/print-menu-button.tsx, frontend/hooks/usePrintForms.ts — UI
+frontend/lib/print-page.ts — печать готовой страницы из фрейма без скриптов
 frontend/app/(main)/admin/print-templates/page.tsx, frontend/hooks/usePrintTemplates.ts — шаблоны тенанта
 ```
 

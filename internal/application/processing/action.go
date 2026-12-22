@@ -77,6 +77,9 @@ func (a *Action) Invoke(ctx context.Context, raw json.RawMessage, key string, co
 	if err := a.Authorize(ctx); err != nil {
 		return Response{}, err
 	}
+	if a.Info.Mode == ModeView {
+		return Response{}, apperror.NewNotFound("run", a.Info.Key)
+	}
 	if strings.TrimSpace(key) == "" || len(key) > 200 {
 		return Response{}, apperror.NewValidation("Нужен корректный Idempotency-Key")
 	}

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'">
+  <title>{{.Title}}</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    @page { size: {{.PageWidth}}mm {{.PageHeight}}mm; margin: {{.Margin}}mm; }
+    body { font-family: Arial, 'Helvetica Neue', sans-serif; font-size: 8pt; line-height: 1.2; color: #000; background: #fff; }
+    .page { display: grid; grid-template-columns: repeat({{.Columns}}, {{.Format.Width}}mm); grid-auto-rows: {{.Format.Height}}mm; break-after: page; }
+    .page:last-child { break-after: auto; }
+    .label { display: flex; flex-direction: column; gap: 0.7mm; padding: 2mm; overflow: hidden; }
+    .sheet .label { border: 0.2mm dashed #999; }
+    .title { flex: 0 1 auto; min-height: 2.4em; font-size: 9pt; font-weight: bold; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+    .line { flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .price { flex: none; margin-top: auto; font-size: 17pt; font-weight: bold; line-height: 1.1; white-space: nowrap; }
+    .footer { flex: none; font-size: 7pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    @media screen {
+      body { padding: 4mm; background: #eee; }
+      .page { width: max-content; margin-bottom: 4mm; background: #fff; box-shadow: 0 0 0 0.3mm #ccc; }
+    }
+  </style>
+</head>
+<body{{if .Format.Sheet}} class="sheet"{{end}}>
+{{range .Pages}}<div class="page">
+{{range .}}<div class="label"><div class="title">{{.Title}}</div>{{range .Lines}}{{if .}}<div class="line">{{.}}</div>{{end}}{{end}}{{with .Price}}<div class="price">{{.}}</div>{{end}}{{with .Footer}}<div class="footer">{{.}}</div>{{end}}</div>
+{{end}}</div>
+{{end}}</body>
+</html>

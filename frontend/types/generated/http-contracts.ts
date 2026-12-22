@@ -1961,6 +1961,7 @@ export type ProcessingParametersRequest = JsonValue
 export type ProcessingResultResponse = {
   "message": string
   "data"?: JsonValue
+  "page"?: string
 }
 
 export type ProcessingRunResponse = {

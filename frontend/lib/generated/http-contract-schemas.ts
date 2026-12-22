@@ -1965,6 +1965,7 @@ export const ProcessingParametersRequestSchema: z.ZodType<Wire.ProcessingParamet
 export const ProcessingResultResponseSchema: z.ZodType<Wire.ProcessingResultResponse> = z.lazy(() => z.object({
   "message": z.string(),
   "data": jsonValueSchema.optional(),
+  "page": z.string().optional(),
 }))
 
 export const ProcessingRunResponseSchema: z.ZodType<Wire.ProcessingRunResponse> = z.lazy(() => z.object({

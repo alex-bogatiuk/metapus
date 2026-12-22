@@ -57,6 +57,8 @@ func TestProcessingDeclarationFailsEarly(t *testing.T) {
 		"missing_handler":      {{Key: "check", Label: "Проверка"}},
 		"mixed":                {{Key: "check", Label: "Проверка", Run: run, Background: job}},
 		"mode":                 {{Key: "check", Label: "Проверка", Background: job, Mode: "unknown"}},
+		"view_mode":            {{Key: "check", Label: "Проверка", Preview: run, Mode: operation.Atomic}},
+		"sensitive_view":       {{Key: "check", Label: "Проверка", Preview: run, Sensitive: true}},
 		"sync_queue":           {{Key: "check", Label: "Проверка", Run: run, QueueKey: func(context.Context, p) string { return "" }}},
 		"permission_collision": {{Key: "run", Label: "Пуск", Run: run, Restricted: true}},
 		"invalid_route":        {{Key: "a/b", Label: "Пуск", Run: run}},
@@ -122,4 +124,24 @@ func TestProcessingNamesTheWrongParameter(t *testing.T) {
 	}
 	_, err = action.Preview(ctx, json.RawMessage(`{"name":"a",`+items+`}`))
 	require.NoError(t, err)
+}
+
+// A command with only a preview shows its result and has nothing to run.
+func TestProcessingViewCommand(t *testing.T) {
+	type p struct{}
+	reg := NewFactoryRegistry()
+	reg.RegisterProcessing(processing.Definition[p]{Key: "labels", Label: "Этикетки", Subsystem: "Склад",
+		Commands: []processing.Command[p]{{Key: "layout", Label: "Макет", Preview: func(context.Context, p) (processing.Result, error) {
+			return processing.Result{Page: "<!DOCTYPE html>"}, nil
+		}}}})
+	ctx := appctx.WithUser(t.Context(), &appctx.UserContext{IsAdmin: true})
+	action, err := reg.processings.Lookup(ctx, "labels", "layout")
+	require.NoError(t, err)
+	require.Equal(t, processing.ModeView, action.Info.Mode)
+	require.Empty(t, ProcessingQueues(reg, nil))
+	result, err := action.Preview(ctx, json.RawMessage("{}"))
+	require.NoError(t, err)
+	require.Equal(t, "<!DOCTYPE html>", result.Page)
+	_, err = action.Invoke(ctx, json.RawMessage("{}"), "key", nil, nil)
+	require.True(t, apperror.IsNotFound(err), "%v", err)
 }
