@@ -25,7 +25,7 @@
 | `pkg/sdk/posting` | регистры в проведении: `Module`, `RegisterVisitor`, `RegisterRecorder`, `PostingValidator`, `MovementSet` |
 | `pkg/sdk/registers/accumulation` | декларативные регистры накопления: `New[M]` по структуре движения, `Source` документа, контроль отрицательных остатков (`NonNegative`, `Shortage`) и свой контроль регистра (`Register.Control`), запросы `Balances`, `BalancesAt`, `Turnovers` |
 | `pkg/sdk/registers/information` | регистры сведений: `New[R]` по структуре записи, периодичность, независимые (`Set`, `Delete`) и подчинённые документу (`Record`), срез последних `SliceLast` |
-| `pkg/sdk/registers` | хранение движений в PostgreSQL: `AccumulationStore` декларативных регистров, `BaseAccumulationRepo` для написанных вручную |
+| `pkg/sdk/registers` | хранение движений регистров, написанных вручную: `BaseAccumulationRepo`. Декларативные регистры хранит сама платформа |
 | `pkg/sdk/configuration` | контракт `Configuration` и части процессов: `Server`, `Worker`, `SeedEnv`, маршруты outbox, компоненты, очистки |
 | `pkg/sdk/integrations`, `contracts` | каталог интеграций, потребители пулов, HTTP-контракты собственных маршрутов |
 | `pkg/sdk/sdktest` | только для тестов. `Check` — контрактная проверка конфигурации; фикстуры своей базы: `Migrate`, `OpenPool`, `NewTxManager`, `WithPool`; с тегом `integration`: `NewTenant` — свежий тенант с её миграциями, `NewTenantWithMigrations` — то же для тестов внутри пакетов конфигурации, `NewMetaDatabase` — свежая мета-база, `NewExchangeRateDatabase` — пустая база в тестовом кластере (`METAPUS_TEST_ADMIN_DSN`); без тега: `NewRouter` — роутер платформы с тестовыми заглушками, через `RouteModule` отдаёт реестр метаданных с полями расширений |

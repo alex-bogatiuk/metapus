@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
@@ -30,7 +31,7 @@ func (ownedPartModel) EntityDefinition() entity.Definition {
 type ownedBase struct{ configuration.Configuration }
 
 func (ownedBase) Name() string       { return "owned_base" }
-func (ownedBase) APIVersion() string { return "11.0.0" }
+func (ownedBase) APIVersion() string { return sdk.APIVersion }
 func (ownedBase) Version() string    { return "1.0.0" }
 func (ownedBase) Register(reg *registry.Registry) {
 	reg.RegisterCatalog(registry.Catalog[ownedPartMake](metadata.Presentation{Singular: "Марка"}))

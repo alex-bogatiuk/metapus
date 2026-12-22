@@ -23,8 +23,6 @@
 package accumulation
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/core/entity"
-	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	core "github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 )
 
@@ -71,10 +69,3 @@ const (
 // New declares the register def with movements of type M; it panics when
 // the description is wrong.
 func New[M any](def Definition) *Register[M] { return core.New[M](def) }
-
-// Install adds registers to a posting engine, for tests that post without
-// the server (bind them first: Register.Bind(registers.NewAccumulationStore())).
-// The server installs and binds the registered ones itself.
-func Install(engine *posting.Engine, registers ...Declared) []entity.MovementProvider {
-	return core.Install(engine, registers...)
-}

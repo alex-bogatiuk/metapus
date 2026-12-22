@@ -186,7 +186,7 @@ func (e *Engine) checkAdditionalVisitorName(name string) {
 }
 
 func panicDuplicateVisitor(name string) {
-	panic(fmt.Sprintf("posting visitor %q is already installed. Use AddVisitor for custom visitors and InstallRegisters, accumulation.Install, or information.Install for the shared register visitor", name))
+	panic(fmt.Sprintf("posting visitor %q is already installed. Use AddVisitor for custom visitors and InstallRegisters for the shared register visitor", name))
 }
 
 // AddRecorder registers an additional register recorder.

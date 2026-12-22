@@ -21,8 +21,6 @@
 package information
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/core/entity"
-	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	core "github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 )
 
@@ -65,10 +63,3 @@ const (
 // New declares the register def with records of type R; it panics when the
 // description is wrong.
 func New[R any](def Definition) *Register[R] { return core.New[R](def) }
-
-// Install adds the Recorder registers to a posting engine, for tests that
-// post without the server (bind them first:
-// Register.Bind(registers.NewInformationStore())).
-func Install(engine *posting.Engine, registers ...Declared) []entity.MovementProvider {
-	return core.Install(engine, registers...)
-}

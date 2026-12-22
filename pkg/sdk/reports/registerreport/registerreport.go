@@ -6,7 +6,6 @@
 package registerreport
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	core "github.com/alex-bogatiuk/metapus/internal/domain/reports/registerreport"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
 )
@@ -18,17 +17,4 @@ type Register = core.Register
 // permission report:<key>:read.
 func Dataset(key, name string, reg Register, view schema.RegisterView) *schema.Dataset {
 	return core.Dataset(key, name, reg, view)
-}
-
-// Source is a dataset's base source: the view of reg.
-func Source(reg Register, view schema.RegisterView) schema.Source { return core.Source(reg, view) }
-
-// Fields are the dataset fields of the view of s.
-func Fields(s *accumulation.Schema, view schema.RegisterView) []schema.Field {
-	return core.Fields(s, view)
-}
-
-// Filters are the view's period parameters.
-func Filters(s *accumulation.Schema, view schema.RegisterView) []schema.FilterDef {
-	return core.Filters(s, view)
 }

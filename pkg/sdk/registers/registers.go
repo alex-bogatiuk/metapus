@@ -1,4 +1,5 @@
-// Package registers stores accumulation register movements in PostgreSQL.
+// Package registers stores the movements of hand-written accumulation
+// registers in PostgreSQL. The platform stores declarative ones itself.
 package registers
 
 import (
@@ -6,21 +7,6 @@ import (
 
 	core "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
 )
-
-// AccumulationStore keeps the movements and balances of declarative
-// accumulation registers in PostgreSQL. The registry binds registered
-// registers to it; a test that posts without the server binds them itself.
-type AccumulationStore = core.AccumulationStore
-
-// NewAccumulationStore creates the store of declarative registers.
-func NewAccumulationStore() *AccumulationStore { return core.NewAccumulationStore() }
-
-// InformationStore keeps the records of declarative information registers
-// in PostgreSQL; the registry binds registered registers to it.
-type InformationStore = core.InformationStore
-
-// NewInformationStore creates the store of information registers.
-func NewInformationStore() *InformationStore { return core.NewInformationStore() }
 
 type (
 	// BaseAccumulationRepo writes a register's movements (COPY inside the

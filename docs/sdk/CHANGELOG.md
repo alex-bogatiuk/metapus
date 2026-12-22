@@ -2,6 +2,15 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 12.0.0 — 2026-12-22
+
+Удалены части SDK, которыми не пользуется ни одна конфигурация.
+
+- `registers.AccumulationStore`, `registers.InformationStore` и их конструкторы удалены. Декларативные регистры привязывает к хранилищу реестр.
+- `accumulation.Install` и `information.Install` удалены. Движок воркера или теста собирает `v1.InstallRegisters` из реестра.
+- `registerreport.Source`, `Fields` и `Filters` удалены. Набор данных по регистру объявляет `registerreport.Dataset`.
+- «Торговля и сервис», «Автобизнес» и крипто объявляют SDK 12.0.0.
+
 ## 11.10.0 — 2026-12-22
 
 - `configuration.MetaMigrator` — необязательный метод `MetaMigrations()` конфигурации: её таблицы в мета-базе со своей историей миграций ([правила](../../db/migrations/README.md#мета-база)). `configuration.EmbeddedMetaMigrations` отдаёт встроенные `db/configuration/<имя>/meta/`, `migration.MetaSource` и `sdktest.NewMetaDatabase` готовят мета-базу в тестах. Сервер и воркер при старте сверяют версии мета-базы и не запускаются на неподготовленной. Конфигурация крипто требует SDK 11.10.0: ей теперь принадлежат `merchant_api_key_index`, `public_checkout_refs` и `checkout_domains`.

@@ -149,7 +149,7 @@ func TestEngineRefusesADuplicateVisitor(t *testing.T) {
 			engine := NewEngine(nil)
 			tt.giveFirst(engine, &postingTestRegister{name: "stock"})
 			require.PanicsWithValue(t,
-				`posting visitor "stock" is already installed. Use AddVisitor for custom visitors and InstallRegisters, accumulation.Install, or information.Install for the shared register visitor`,
+				`posting visitor "stock" is already installed. Use AddVisitor for custom visitors and InstallRegisters for the shared register visitor`,
 				func() { tt.giveSecond(engine, &postingTestRegister{name: "stock"}) })
 			require.NotPanics(t, func() { tt.giveSecond(engine, &postingTestRegister{name: "prices"}) })
 		})
