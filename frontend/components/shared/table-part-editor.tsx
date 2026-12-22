@@ -83,6 +83,19 @@ const NUMERIC = new Set(["integer", "number", "decimal", "money"])
 const PAGE_ROWS = 10
 const CURRENT_CELL = "shadow-[inset_0_0_0_1px_hsl(var(--ring))]"
 const ERROR_CELL = "shadow-[inset_0_0_0_1px_hsl(var(--destructive))] bg-destructive/5"
+/**
+ * The cell being typed in, as in Excel: the cell itself is the field. It has
+ * one square frame, thicker than that of a selected cell, on the field colour.
+ */
+const OPEN_CELL = "bg-field shadow-[inset_0_0_0_2px_hsl(var(--cell-frame))]"
+/** The same with inputs in every cell: the one with the focus or an open picker. */
+const FOCUSED_CELL = cn(
+    "focus-within:bg-field focus-within:shadow-[inset_0_0_0_2px_hsl(var(--cell-frame))] focus-within:after:hidden",
+    "has-[[aria-expanded=true]]:bg-field has-[[aria-expanded=true]]:shadow-[inset_0_0_0_2px_hsl(var(--cell-frame))]",
+)
+const HOVERED_CELL = "[&:hover:not(:focus-within)]:shadow-[inset_0_0_0_1px_hsl(var(--input))]"
+/** An entry that is not a value turns the frame red. */
+const CELL_FRAME = "[--cell-frame:var(--ring)] has-[[aria-invalid=true]]:[--cell-frame:var(--destructive)]"
 /** Width of the № column, px. */
 const NUMBER_COLUMN = 44
 /** Auto-fit bounds of a column, px. */
@@ -100,15 +113,19 @@ const SELECTED_BG = "bg-[color:color-mix(in_srgb,hsl(var(--accent))_55%,hsl(var(
 const CURRENT_BG = "bg-accent"
 
 /**
- * In-cell editors without a frame until hovered or focused (as in Google
- * Sheets and Airtable): the grid reads as data, not as a stack of inputs.
+ * Editors in a cell have no frame, fill or corners of their own: the cell
+ * draws the only frame. Their text stands where the cell's text does, so
+ * opening a cell does not move it.
  */
-const QUIET_EDITORS = cn(
-    "[&_input]:border-transparent [&_input]:bg-transparent [&_input]:shadow-none hover:[&_input]:border-input",
-    "[&_input:focus-visible]:border-ring [&_input:focus-visible]:bg-field",
-    "[&_[role=combobox]]:border-transparent [&_[role=combobox]]:bg-transparent [&_[role=combobox]]:shadow-none hover:[&_[role=combobox]]:border-input",
-    // One type size across the line: a picker reads like the text and numbers beside it.
-    "[&_[role=combobox]]:text-sm",
+const CELL_EDITORS = cn(
+    "[&_:is(input,[role=combobox],[data-empty])]:rounded-none [&_:is(input,[role=combobox],[data-empty])]:border-0",
+    "[&_:is(input,[role=combobox],[data-empty])]:bg-transparent [&_:is(input,[role=combobox],[data-empty])]:shadow-none",
+    "[&_:is(input,[role=combobox],[data-empty])]:pl-2 [&_[role=combobox]]:pr-2",
+    "[&_:is(input,[role=combobox],[data-empty]):focus]:ring-0 [&_:is([role=combobox],[data-empty]):hover]:bg-transparent",
+    // The placeholder of a composite reference without a type.
+    "[&_div.border]:rounded-none [&_div.border]:border-0 [&_div.border]:px-2",
+    // One type across the line: a picker or a date reads like the text and numbers beside it.
+    "[&_[role=combobox]]:text-sm [&_input]:font-sans",
     "[&_[role=combobox]_svg]:opacity-0 hover:[&_[role=combobox]_svg]:opacity-100 focus-within:[&_[role=combobox]_svg]:opacity-100",
 )
 
@@ -234,7 +251,9 @@ function NumberCellInput({ value, integer, disabled, money = null, onValue }: {
     }
     return (
         <Input type="text" inputMode="decimal" autoComplete="off" value={draft ?? shown} disabled={disabled}
-            aria-invalid={draft !== null && draft.trim() !== "" && parseNumberText(draft) === null && evaluateNumberInput(draft, start, integer) === null}
+            // An expression still being typed ("500*") is not an error yet.
+            aria-invalid={draft !== null && draft.trim() !== "" && !/[-+*/(.,]\s*$/.test(draft)
+                && parseNumberText(draft) === null && evaluateNumberInput(draft, start, integer) === null}
             onChange={(event) => {
                 const text = event.target.value
                 if (draft === null) setStart(parseNumberText(shown))
@@ -291,7 +310,8 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
     const compact = useCompactMode()
     // 32 px lines (28 in compact mode): editors 28/24 px high in 2 px of padding.
     const rowHeight = compact ? "h-7" : "h-8"
-    const editorHeight = compact ? "[&_input]:h-6" : "[&_input]:h-7"
+    const editorHeight = compact ? "[&_:is(input,[role=combobox],[data-empty],div.border)]:h-6"
+        : "[&_:is(input,[role=combobox],[data-empty],div.border)]:h-7"
     const allColumns = useMemo(
         () => part.columns.filter((column) => !hiddenColumns.has(column.name) && !LINE_IDENTITY_COLUMNS.has(column.name)),
         [part.columns, hiddenColumns],
@@ -1464,10 +1484,12 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                                             withTotals(<td key={column.name} data-current-cell={isCurrentCell ? "true" : undefined} data-editing={isEditing ? "true" : undefined}
                                                 style={placeStyle} data-match={matchState(key, column.name)}
                                                 title={missing ? `Заполните «${column.label || column.name}»` : undefined}
-                                                className={cn(place, rowHeight, editorHeight, QUIET_EDITORS, "px-0.5 py-0.5", NUMERIC.has(column.type) && "[&_input]:text-right [&_input]:tabular-nums",
+                                                className={cn(place, rowHeight, editorHeight, CELL_EDITORS, CELL_FRAME, "py-0", column.type === "boolean" ? "px-2" : "px-0",
+                                                    NUMERIC.has(column.type) && "[&_input]:pr-2 [&_input]:text-right [&_input]:tabular-nums",
                                                     // Inputs get the same red dashed mark of a required gap as text cells.
                                                     missing && !isEditing && MISSING_MARK, missing && !isEditing && !frozen && "relative",
-                                                    isCurrentCell && CURRENT_CELL, isErrorCell && ERROR_CELL)}
+                                                    isCurrentCell ? CURRENT_CELL : HOVERED_CELL, isErrorCell && ERROR_CELL,
+                                                    isEditing ? OPEN_CELL : FOCUSED_CELL)}
                                                 data-field={`${part.name}.${index}.${column.name}`} {...selectHandlers}>
                                                 {renderEditor(column, row, index, { compact: true, isEditing, isGhost })}
                                             </td>)
