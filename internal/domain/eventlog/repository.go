@@ -40,3 +40,11 @@ type Reader interface {
 	// GetStats returns aggregated counts by severity for the given time range.
 	GetStats(ctx context.Context, filter StatsFilter) (Stats, error)
 }
+
+// ChangeReader reads the history of one object with the recorded values. Its
+// caller checks the right to read the object.
+type ChangeReader interface {
+	// ListChanges returns the latest events of one type about the object,
+	// newest first, with Event.Changes.
+	ListChanges(ctx context.Context, eventType EventType, entityType string, entityID id.ID, limit int) ([]Event, error)
+}

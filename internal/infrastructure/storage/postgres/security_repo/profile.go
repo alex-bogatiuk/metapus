@@ -3,10 +3,12 @@ package security_repo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/Masterminds/squirrel"
 	"github.com/georgysavva/scany/v2/pgxscan"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
@@ -247,73 +249,79 @@ func (r *ProfileRepo) Update(ctx context.Context, profile *security_profile.Secu
 // ─── Delete ──────────────────────────────────────────────────────────
 
 func (r *ProfileRepo) Delete(ctx context.Context, profileID id.ID) error {
-	querier := r.getTxManager(ctx).GetQuerier(ctx)
-
-	var isSystem bool
-	if err := querier.QueryRow(ctx, `SELECT is_system FROM auth_security_profiles WHERE id = $1`, profileID).Scan(&isSystem); err == nil && isSystem {
-		return apperror.NewBusinessRule("CANNOT_DELETE_SYSTEM_PROFILE", "Cannot delete system security profile")
-	}
-
-	q, args, err := r.Builder().
-		Delete("auth_security_profiles").
-		Where(squirrel.Eq{"id": profileID, "is_system": false}).
-		ToSql()
-	if err != nil {
-		return fmt.Errorf("build delete query: %w", err)
-	}
-
-	if _, err := querier.Exec(ctx, q, args...); err != nil {
+	if _, err := r.getTxManager(ctx).GetQuerier(ctx).Exec(ctx,
+		`DELETE FROM auth_security_profiles WHERE id = $1 AND NOT is_system`, profileID); err != nil {
 		return fmt.Errorf("delete profile: %w", err)
 	}
 	return nil
 }
 
-// ─── AssignToUser / RemoveFromUser ───────────────────────────────────
+// ─── Locks ───────────────────────────────────────────────────────────
 
-func (r *ProfileRepo) AssignToUser(ctx context.Context, userID, profileID id.ID) error {
-	txm := r.getTxManager(ctx)
-	return txm.RunInTransaction(ctx, func(ctx context.Context) error {
-		querier := txm.GetQuerier(ctx)
-
-		if _, err := querier.Exec(ctx,
-			`DELETE FROM auth_user_security_profiles WHERE user_id = $1 AND profile_id <> $2`,
-			userID, profileID,
-		); err != nil {
-			return fmt.Errorf("clear previous user profiles: %w", err)
-		}
-
-		q, args, err := r.Builder().
-			Insert("auth_user_security_profiles").
-			Columns("user_id", "profile_id").
-			Values(userID, profileID).
-			Suffix("ON CONFLICT (user_id, profile_id) DO NOTHING").
-			ToSql()
-		if err != nil {
-			return fmt.Errorf("build assign query: %w", err)
-		}
-
-		if _, err := querier.Exec(ctx, q, args...); err != nil {
-			return fmt.Errorf("assign profile to user: %w", err)
-		}
-		return nil
-	})
+// Lock reads the profile after its row is locked: dimensions, policies and
+// rules change only under this lock, so a statement run after it sees them all.
+func (r *ProfileRepo) Lock(ctx context.Context, profileID id.ID) (*security_profile.SecurityProfile, error) {
+	var found bool
+	err := r.getTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
+		`SELECT TRUE FROM auth_security_profiles WHERE id = $1 FOR UPDATE`, profileID).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, apperror.NewNotFound("security_profiles", profileID.String())
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock profile: %w", err)
+	}
+	return r.GetByID(ctx, profileID)
 }
 
-func (r *ProfileRepo) RemoveFromUser(ctx context.Context, userID, profileID id.ID) error {
-	querier := r.getTxManager(ctx).GetQuerier(ctx)
-
-	q, args, err := r.Builder().
-		Delete("auth_user_security_profiles").
-		Where(squirrel.Eq{"user_id": userID, "profile_id": profileID}).
-		ToSql()
+func (r *ProfileRepo) LockUser(ctx context.Context, userID id.ID) (string, error) {
+	var email string
+	err := r.getTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
+		`SELECT email FROM auth_users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", apperror.NewNotFound("user", userID.String())
+	}
 	if err != nil {
-		return fmt.Errorf("build remove query: %w", err)
+		return "", fmt.Errorf("lock user: %w", err)
 	}
+	return email, nil
+}
 
-	if _, err := querier.Exec(ctx, q, args...); err != nil {
-		return fmt.Errorf("remove profile from user: %w", err)
+// ─── Users of a profile ──────────────────────────────────────────────
+
+func (r *ProfileRepo) ReleaseUsers(ctx context.Context, profileID id.ID) ([]string, error) {
+	var emails []string
+	if err := pgxscan.Select(ctx, r.getTxManager(ctx).GetQuerier(ctx), &emails, `
+		WITH released AS (DELETE FROM auth_user_security_profiles WHERE profile_id = $1 RETURNING user_id)
+		SELECT u.email FROM released JOIN auth_users u ON u.id = released.user_id ORDER BY u.email`, profileID); err != nil {
+		return nil, fmt.Errorf("release profile users: %w", err)
 	}
-	return nil
+	return emails, nil
+}
+
+func (r *ProfileRepo) AssignToUser(ctx context.Context, userID, profileID id.ID) (replaced []security_profile.ProfileBrief, assigned bool, err error) {
+	querier := r.getTxManager(ctx).GetQuerier(ctx)
+	if err := pgxscan.Select(ctx, querier, &replaced, `
+		WITH replaced AS (DELETE FROM auth_user_security_profiles WHERE user_id = $1 AND profile_id <> $2 RETURNING profile_id)
+		SELECT p.id, p.code, p.name FROM replaced JOIN auth_security_profiles p ON p.id = replaced.profile_id ORDER BY p.code`,
+		userID, profileID); err != nil {
+		return nil, false, fmt.Errorf("clear previous user profiles: %w", err)
+	}
+	tag, err := querier.Exec(ctx, `
+		INSERT INTO auth_user_security_profiles (user_id, profile_id) VALUES ($1, $2)
+		ON CONFLICT (user_id, profile_id) DO NOTHING`, userID, profileID)
+	if err != nil {
+		return nil, false, fmt.Errorf("assign profile to user: %w", err)
+	}
+	return replaced, tag.RowsAffected() > 0, nil
+}
+
+func (r *ProfileRepo) RemoveFromUser(ctx context.Context, userID, profileID id.ID) (bool, error) {
+	tag, err := r.getTxManager(ctx).GetQuerier(ctx).Exec(ctx,
+		`DELETE FROM auth_user_security_profiles WHERE user_id = $1 AND profile_id = $2`, userID, profileID)
+	if err != nil {
+		return false, fmt.Errorf("remove profile from user: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // ─── Internal helpers ────────────────────────────────────────────────

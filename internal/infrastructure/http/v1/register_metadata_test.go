@@ -12,7 +12,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+	"github.com/alex-bogatiuk/metapus/internal/core/tx"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
@@ -23,7 +25,7 @@ import (
 
 type fixtureRateRoutes struct{}
 
-func (fixtureRateRoutes) RoutePrefix() string                         { return "fixture-rates" }
+func (fixtureRateRoutes) RoutePrefix() string                           { return "fixture-rates" }
 func (fixtureRateRoutes) RegisterRoutes(*gin.RouterGroup, RouterConfig) {}
 
 type fixtureKeyedRoutes struct{ fixtureRateRoutes }
@@ -101,6 +103,22 @@ func (r *registerProfiles) GetByID(context.Context, id.ID) (*security_profile.Se
 	return r.saved, nil
 }
 
+// scopeTx runs a command without a database.
+type scopeTx struct{}
+
+func (scopeTx) RunInTransaction(ctx context.Context, fn func(context.Context) error) error {
+	ctx, scope := tx.WithCommitScope(ctx)
+	if err := fn(ctx); err != nil {
+		return err
+	}
+	scope.Commit(ctx)
+	return nil
+}
+
+type discardJournal struct{ security_profile.Journal }
+
+func (discardJournal) Write(context.Context, eventlog.Event) error { return nil }
+
 func TestRegisterMetadataContract(t *testing.T) {
 	type movement struct {
 		entity.MovementBase
@@ -114,7 +132,9 @@ func TestRegisterMetadataContract(t *testing.T) {
 	router.Use(middleware.ErrorHandler())
 	registerMetaRoutes(router.Group(""), reg)
 	profiles := &registerProfiles{}
-	router.POST("/security/profiles", handlers.NewSecurityProfileHandler(profiles, nil, nil, reg).Create)
+	router.POST("/security/profiles", handlers.NewSecurityProfileHandler(profiles, security_profile.NewService(security_profile.ServiceDeps{
+		Profiles: profiles, Tx: scopeTx{}, Journal: discardJournal{}, Fields: reg,
+	})).Create)
 	request := func(method, path, body string, want int) []byte {
 		t.Helper()
 		rec := httptest.NewRecorder()

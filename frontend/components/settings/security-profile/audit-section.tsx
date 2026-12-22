@@ -1,5 +1,6 @@
 "use client"
 
+import { LoadError } from "@/components/shared/load-error"
 import { Badge } from "@/components/ui/badge"
 import { api } from "@/lib/api"
 import { formatAuditChanges, getActionLabel } from "@/lib/audit-format"
@@ -15,25 +16,37 @@ import { useEffect, useState } from "react"
 export function AuditSection({ profileId }: { profileId: string }) {
   const [entries, setEntries] = useState<AuditEntryResponse[]>([])
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let cancelled = false
     api.security.profiles.auditHistory(profileId, 100).then((res) => {
-      if (!cancelled) {
-        setEntries(res.items ?? [])
-        setLoading(false)
-      }
+      if (cancelled) return
+      setEntries(res.items ?? [])
+      setFailed(false)
     }).catch(() => {
+      if (!cancelled) setFailed(true)
+    }).finally(() => {
       if (!cancelled) setLoading(false)
     })
     return () => { cancelled = true }
-  }, [profileId])
+  }, [profileId, attempt])
 
   if (loading) {
     return (
       <div className="flex items-center justify-center py-8">
         <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
       </div>
+    )
+  }
+
+  if (failed) {
+    return (
+      <LoadError
+        message="Не удалось загрузить журнал изменений."
+        retry={async () => { setLoading(true); setAttempt((n) => n + 1) }}
+      />
     )
   }
 
@@ -75,7 +88,7 @@ export function AuditSection({ profileId }: { profileId: string }) {
                       line.variant === "neutral" && "text-muted-foreground",
                     )}
                   >
-                    <span className="truncate">{line.text}</span>
+                    <span className="min-w-0 break-words">{line.text}</span>
                   </div>
                 ))}
               </div>

@@ -14,8 +14,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/core/tx"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/currency"
+	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
@@ -51,6 +53,28 @@ func (s *ruleStore) GetByID(context.Context, id.ID) (*security_profile.PolicyRul
 	return &rule, nil
 }
 
+type lockedProfile struct{ security_profile.Repository }
+
+func (lockedProfile) Lock(_ context.Context, profileID id.ID) (*security_profile.SecurityProfile, error) {
+	return &security_profile.SecurityProfile{ID: profileID}, nil
+}
+
+// scopeTx runs a command without a database.
+type scopeTx struct{}
+
+func (scopeTx) RunInTransaction(ctx context.Context, fn func(context.Context) error) error {
+	ctx, scope := tx.WithCommitScope(ctx)
+	if err := fn(ctx); err != nil {
+		return err
+	}
+	scope.Commit(ctx)
+	return nil
+}
+
+type discardJournal struct{ security_profile.Journal }
+
+func (discardJournal) Write(context.Context, eventlog.Event) error { return nil }
+
 func ruleRouter(t *testing.T) *gin.Engine {
 	t.Helper()
 	reg := metadata.NewRegistry()
@@ -67,7 +91,11 @@ func ruleRouter(t *testing.T) *gin.Engine {
 	engine, err := security.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(engine.Stop)
-	h := handlers.NewPolicyRuleHandler(&ruleStore{}, engine, nil, reg).WithReadOnlyEntities(func(key string) bool { return key == "probe_debts" })
+	rules := &ruleStore{}
+	service := security_profile.NewService(security_profile.ServiceDeps{
+		Profiles: lockedProfile{}, Rules: rules, Tx: scopeTx{}, Journal: discardJournal{}, Fields: reg, Programs: engine,
+	})
+	h := handlers.NewPolicyRuleHandler(rules, service, engine, reg).WithReadOnlyEntities(func(key string) bool { return key == "probe_debts" })
 	router := gin.New()
 	router.Use(middleware.ErrorHandler())
 	group := router.Group("/security")

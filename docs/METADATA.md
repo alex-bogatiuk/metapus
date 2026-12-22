@@ -1307,7 +1307,7 @@ reg.RegisterProcessing(registry.Processing[Params]{
 | Уведомления | Пользователь, событие, содержимое, прочтение | `sys_notifications`; [realtime-notifications.md](systems/realtime-notifications.md) |
 | Фоновые задания | Имя задания, статус, начало, окончание, результат / ошибка | `sys_worker_jobs`; [worker-reliability.md](operations/worker-reliability.md) |
 | Настройки пользователя и списков | Пользователь, ключ настройки, конфигурация представления | `sys_user_preferences`, `sys_list_views`; [settings-system.md](systems/settings-system.md) |
-| Аудит и события | Объект, действие, автор, момент, детали | `sys_audit`, `sys_event_log`; [infrastructure-layer.md](systems/infrastructure-layer.md) |
+| Аудит и события | Объект, действие, автор, момент, детали | `sys_event_log`; [infrastructure-layer.md](systems/infrastructure-layer.md#журнал-событий) |
 | Надёжная доставка | Исходящие события, попытки, статус, повтор; ключи идемпотентности | `sys_outbox`, `sys_outbox_dlq`, `sys_idempotency`, `sys_merchant_events`, `sys_webhook_delivery_jobs`, `sys_webhook_deliveries` |
 
 ## Источники и актуализация

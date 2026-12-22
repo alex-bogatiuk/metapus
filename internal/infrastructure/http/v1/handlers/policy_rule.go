@@ -18,9 +18,9 @@ import (
 // PolicyRuleHandler handles CRUD operations for CEL policy rules.
 type PolicyRuleHandler struct {
 	BaseHandler
-	repo            security_profile.PolicyRuleRepository
-	policyEngine    *security.PolicyEngine
-	profileProvider security_profile.ProfileProvider
+	repo         security_profile.PolicyRuleRepository
+	service      *security_profile.Service
+	policyEngine *security.PolicyEngine
 	// readOnly reports an entity that is only read: a register.
 	readOnly func(entity string) bool
 	registry *metadata.Registry
@@ -31,6 +31,14 @@ type PolicyRuleHandler struct {
 func (h *PolicyRuleHandler) WithReadOnlyEntities(readOnly func(entity string) bool) *PolicyRuleHandler {
 	h.readOnly = readOnly
 	return h
+}
+
+// check validates a rule that is about to be saved.
+func (h *PolicyRuleHandler) check(c *gin.Context, rule *security_profile.PolicyRule) error {
+	if err := h.validate(c, rule); err != nil {
+		return err
+	}
+	return h.checkExpression(rule.EntityName, rule.Expression)
 }
 
 // validate checks a rule's invariants and its entity's actions.
@@ -44,15 +52,11 @@ func (h *PolicyRuleHandler) validate(c *gin.Context, rule *security_profile.Poli
 	return nil
 }
 
-// NewPolicyRuleHandler creates a new PolicyRuleHandler. registry tells the
-// document fields a rule's expression may name.
-func NewPolicyRuleHandler(repo security_profile.PolicyRuleRepository, engine *security.PolicyEngine, provider security_profile.ProfileProvider, registry *metadata.Registry) *PolicyRuleHandler {
-	return &PolicyRuleHandler{
-		repo:            repo,
-		policyEngine:    engine,
-		profileProvider: provider,
-		registry:        registry,
-	}
+// NewPolicyRuleHandler creates a new PolicyRuleHandler: repo lists rules,
+// service changes them. registry tells the document fields a rule's expression
+// may name.
+func NewPolicyRuleHandler(repo security_profile.PolicyRuleRepository, service *security_profile.Service, engine *security.PolicyEngine, registry *metadata.Registry) *PolicyRuleHandler {
+	return &PolicyRuleHandler{repo: repo, service: service, policyEngine: engine, registry: registry}
 }
 
 // checkExpression refuses an expression that does not compile to bool or
@@ -140,26 +144,18 @@ func (h *PolicyRuleHandler) Create(c *gin.Context) {
 
 	rule := req.ToDomain(profileID)
 
-	// Validate domain invariants
-	if err := h.validate(c, rule); err != nil {
+	if err := h.check(c, rule); err != nil {
 		h.Error(c, err)
 		return
 	}
 
-	if err := h.checkExpression(rule.EntityName, rule.Expression); err != nil {
+	created, err := h.service.CreateRule(c.Request.Context(), rule)
+	if err != nil {
 		h.Error(c, err)
 		return
 	}
 
-	if err := h.repo.Create(c.Request.Context(), rule); err != nil {
-		h.Error(c, err)
-		return
-	}
-
-	// Invalidate all cached profiles (new rule affects users assigned to this profile)
-	h.invalidateAllProfiles()
-
-	c.JSON(http.StatusCreated, dto.FromPolicyRule(rule))
+	c.JSON(http.StatusCreated, dto.FromPolicyRule(created))
 }
 
 // List lists all rules for a profile.
@@ -183,13 +179,12 @@ func (h *PolicyRuleHandler) List(c *gin.Context) {
 // Get retrieves a single rule.
 // GET /api/v1/security/profiles/:profileId/rules/:ruleId
 func (h *PolicyRuleHandler) Get(c *gin.Context) {
-	ruleID, err := id.Parse(c.Param("ruleId"))
-	if err != nil {
-		h.Error(c, apperror.NewValidation("invalid ruleId"))
+	profileID, ruleID, ok := h.ruleParams(c)
+	if !ok {
 		return
 	}
 
-	rule, err := h.repo.GetByID(c.Request.Context(), ruleID)
+	rule, err := h.service.Rule(c.Request.Context(), profileID, ruleID)
 	if err != nil {
 		h.Error(c, err)
 		return
@@ -201,9 +196,8 @@ func (h *PolicyRuleHandler) Get(c *gin.Context) {
 // Update modifies an existing rule.
 // PUT /api/v1/security/profiles/:profileId/rules/:ruleId
 func (h *PolicyRuleHandler) Update(c *gin.Context) {
-	ruleID, err := id.Parse(c.Param("ruleId"))
-	if err != nil {
-		h.Error(c, apperror.NewValidation("invalid ruleId"))
+	profileID, ruleID, ok := h.ruleParams(c)
+	if !ok {
 		return
 	}
 
@@ -212,37 +206,14 @@ func (h *PolicyRuleHandler) Update(c *gin.Context) {
 		return
 	}
 
-	// Fetch existing rule
-	rule, err := h.repo.GetByID(c.Request.Context(), ruleID)
+	rule, err := h.service.UpdateRule(c.Request.Context(), profileID, ruleID, func(rule *security_profile.PolicyRule) error {
+		req.ApplyTo(rule)
+		return h.check(c, rule)
+	})
 	if err != nil {
 		h.Error(c, err)
 		return
 	}
-
-	// Apply partial updates
-	req.ApplyTo(rule)
-
-	// Validate domain invariants
-	if err := h.validate(c, rule); err != nil {
-		h.Error(c, err)
-		return
-	}
-
-	if err := h.checkExpression(rule.EntityName, rule.Expression); err != nil {
-		h.Error(c, err)
-		return
-	}
-
-	if err := h.repo.Update(c.Request.Context(), rule); err != nil {
-		h.Error(c, err)
-		return
-	}
-
-	// Invalidate cached program for this rule
-	h.policyEngine.InvalidateCache(rule.ID.String())
-
-	// Invalidate all cached profiles (updated rule affects users assigned to this profile)
-	h.invalidateAllProfiles()
 
 	h.OK(c, dto.FromPolicyRule(rule))
 }
@@ -250,22 +221,15 @@ func (h *PolicyRuleHandler) Update(c *gin.Context) {
 // Delete removes a rule.
 // DELETE /api/v1/security/profiles/:profileId/rules/:ruleId
 func (h *PolicyRuleHandler) Delete(c *gin.Context) {
-	ruleID, err := id.Parse(c.Param("ruleId"))
-	if err != nil {
-		h.Error(c, apperror.NewValidation("invalid ruleId"))
+	profileID, ruleID, ok := h.ruleParams(c)
+	if !ok {
 		return
 	}
 
-	if err := h.repo.Delete(c.Request.Context(), ruleID); err != nil {
+	if err := h.service.DeleteRule(c.Request.Context(), profileID, ruleID); err != nil {
 		h.Error(c, err)
 		return
 	}
-
-	// Invalidate cached program
-	h.policyEngine.InvalidateCache(ruleID.String())
-
-	// Invalidate all cached profiles (deleted rule affects users assigned to this profile)
-	h.invalidateAllProfiles()
 
 	h.Success(c, "rule deleted")
 }
@@ -347,9 +311,17 @@ func (h *PolicyRuleHandler) TestExpression(c *gin.Context) {
 	})
 }
 
-// invalidateAllProfiles clears the entire profile cache (e.g., after rule CRUD).
-func (h *PolicyRuleHandler) invalidateAllProfiles() {
-	if h.profileProvider != nil {
-		h.profileProvider.InvalidateAll()
+// ruleParams reads the profile and the rule from the path.
+func (h *PolicyRuleHandler) ruleParams(c *gin.Context) (profileID, ruleID id.ID, ok bool) {
+	profileID, err := id.Parse(c.Param("profileId"))
+	if err != nil {
+		h.Error(c, apperror.NewValidation("invalid profileId"))
+		return id.ID{}, id.ID{}, false
 	}
+	ruleID, err = id.Parse(c.Param("ruleId"))
+	if err != nil {
+		h.Error(c, apperror.NewValidation("invalid ruleId"))
+		return id.ID{}, id.ID{}, false
+	}
+	return profileID, ruleID, true
 }

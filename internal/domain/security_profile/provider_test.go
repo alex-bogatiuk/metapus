@@ -12,6 +12,7 @@ import (
 
 // mockRepo implements Repository for testing.
 type mockRepo struct {
+	Repository
 	mu        sync.Mutex
 	profiles  map[id.ID]*SecurityProfile // profileID → profile
 	userMap   map[id.ID]id.ID            // userID → profileID
@@ -51,8 +52,6 @@ func (r *mockRepo) List(_ context.Context) ([]*SecurityProfile, error) { return 
 func (r *mockRepo) Create(_ context.Context, _ *SecurityProfile) error { return nil }
 func (r *mockRepo) Update(_ context.Context, _ *SecurityProfile) error { return nil }
 func (r *mockRepo) Delete(_ context.Context, _ id.ID) error            { return nil }
-func (r *mockRepo) AssignToUser(_ context.Context, _, _ id.ID) error   { return nil }
-func (r *mockRepo) RemoveFromUser(_ context.Context, _, _ id.ID) error { return nil }
 
 func TestCachedProfileProvider_CacheHit(t *testing.T) {
 	repo := newMockRepo()

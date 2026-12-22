@@ -11,6 +11,8 @@
 --   * read only: withdrawal and treasury addresses, refund destinations,
 --     tokens, networks, merchants, RPC endpoints, approval signing jobs,
 --     the migration versions;
+--   * the event log: append and read, never change or delete, and without the
+--     values of access settings (column changes), which only their history shows;
 --   * withdrawal and treasury documents: read, and UPDATE only of status and
 --     settlement columns, never of the merchant, token, amount, destination,
 --     source or approval.
@@ -38,6 +40,12 @@ BEGIN
         ELSIF t.tablename = ANY (read_only) OR t.tablename LIKE 'reg\_money\_movement\_signing\_jobs%'
               OR t.tablename LIKE 'goose\_db\_version%' THEN
             EXECUTE format('GRANT SELECT ON %I TO metapus_worker', t.tablename);
+        ELSIF t.tablename LIKE 'sys\_event\_log%' THEN
+            EXECUTE format('GRANT INSERT ON %I TO metapus_worker', t.tablename);
+            FOR c IN SELECT column_name FROM information_schema.columns
+                     WHERE table_schema = 'public' AND table_name = t.tablename AND column_name <> 'changes' LOOP
+                EXECUTE format('GRANT SELECT (%I) ON %I TO metapus_worker', c.column_name, t.tablename);
+            END LOOP;
         ELSIF t.tablename = ANY (documents) THEN
             EXECUTE format('GRANT SELECT ON %I TO metapus_worker', t.tablename);
             FOR c IN SELECT column_name FROM information_schema.columns

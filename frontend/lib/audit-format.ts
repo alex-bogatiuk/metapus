@@ -15,8 +15,8 @@ const FIELD_LABELS: Record<string, string> = {
   name: "Название",
   description: "Описание",
   dimensions: "Доступ к данным",
+  entityDimensions: "Доступ к данным по объектам",
   fieldPolicies: "Скрытие полей",
-  action: "Действие",
   userId: "Пользователь",
   enabled: "Активность",
   expression: "CEL-выражение",
@@ -24,7 +24,7 @@ const FIELD_LABELS: Record<string, string> = {
   priority: "Приоритет",
   entityName: "Сущность",
   actions: "Действия",
-  ruleName: "Название правила",
+  userEmails: "Профиль снят с пользователей",
 }
 
 // ── Action → human-readable description ─────────────────────────────────
@@ -92,54 +92,44 @@ export function formatAuditChanges(
 
   // ── Special action handlers ───────────────────────────────────────────
 
+  const text = (key: string) => String(changes[key] ?? "")
+
   if (action === "assign_user") {
-    const email = changes["userEmail"] ?? changes["userId"] ?? ""
-    return [{ text: `Назначен пользователь «${email}»`, variant: "added" }]
+    const previous = changes["previousProfile"] ? ` вместо профиля «${text("previousProfile")}»` : ""
+    return [{ text: `Назначен пользователь «${text("userEmail")}»${previous}`, variant: "added" }]
   }
 
   if (action === "remove_user") {
-    const email = changes["userEmail"] ?? changes["userId"] ?? ""
-    return [{ text: `Снят пользователь «${email}»`, variant: "removed" }]
+    const next = changes["newProfile"] ? `: назначен профиль «${text("newProfile")}»` : ""
+    return [{ text: `Снят пользователь «${text("userEmail")}»${next}`, variant: "removed" }]
   }
-
-  if (action === "add_rule") {
-    const name = changes["ruleName"] ?? changes["name"] ?? "—"
-    const entity = resolveEntityLabel(String(changes["entityName"] ?? ""))
-    const effect = changes["effect"] === "deny" ? "Запретить" : "Разрешить"
-    return [{ text: `Добавлено условие «${name}» (${effect}) для ${entity}`, variant: "added" }]
-  }
-
-  if (action === "delete_rule") {
-    const name = changes["ruleName"] ?? changes["name"] ?? "—"
-    return [{ text: `Удалено условие «${name}»`, variant: "removed" }]
-  }
-
-  if (action === "update_rule") {
-    const name = changes["ruleName"] ?? changes["name"] ?? "—"
-    const lines: AuditEventLine[] = [{ text: `Изменено условие «${name}»`, variant: "changed" }]
-    appendFieldDiffs(changes, lines, ["ruleName", "name", "action"])
-    return lines
-  }
-
-  if (action === "create") {
-    const name = changes["name"] ?? ""
-    return [{ text: `Создан профиль «${name}»`, variant: "added" }]
-  }
-
-  if (action === "delete") {
-    const name = changes["name"] ?? ""
-    return [{ text: `Удалён профиль «${name}»`, variant: "removed" }]
-  }
-
-  // ── Generic update: produce per-field event lines ─────────────────────
 
   const lines: AuditEventLine[] = []
-  appendFieldDiffs(changes, lines, ["action"])
+  switch (action) {
+    case "create":
+      lines.push({ text: `Создан профиль «${text("name")}»`, variant: "added" })
+      break
+    case "delete":
+      lines.push({ text: `Удалён профиль «${text("name")}»`, variant: "removed" })
+      break
+    case "add_rule":
+      lines.push({ text: `Добавлено условие «${text("ruleName")}»`, variant: "added" })
+      break
+    case "update_rule":
+      lines.push({ text: `Изменено условие «${text("ruleName")}»`, variant: "changed" })
+      break
+    case "delete_rule":
+      lines.push({ text: `Удалено условие «${text("ruleName")}»`, variant: "removed" })
+      break
+  }
+  const isUpdate = action === "update" || action === "update_rule"
+  // The heading of the other records already gives the name.
+  appendFieldLines(changes, lines, ["ruleId", "ruleName", ...(isUpdate ? [] : ["name"])])
   return lines
 }
 
-/** Append human-readable lines for each changed field in a diff object */
-function appendFieldDiffs(
+/** Append a line for each recorded field: a {old, new} pair or a plain value */
+function appendFieldLines(
   changes: JsonObject,
   lines: AuditEventLine[],
   skipKeys: string[],
@@ -150,7 +140,7 @@ function appendFieldDiffs(
     const label = getFieldLabel(key)
 
     // Diff format: { old: ..., new: ... }
-    if (val && typeof val === "object" && ("old" in val || "new" in val)) {
+    if (val && typeof val === "object" && "old" in val && "new" in val) {
       const diff = val as { old?: JsonValue; new?: JsonValue }
       const oldStr = formatValue(key, diff.old)
       const newStr = formatValue(key, diff.new)
@@ -159,6 +149,9 @@ function appendFieldDiffs(
         lines.push({ text: `${label}: установлено «${newStr}»`, variant: "added" })
       } else if (oldStr !== "—" && newStr === "—") {
         lines.push({ text: `${label}: убрано (было «${oldStr}»)`, variant: "removed" })
+      } else if (oldStr === newStr) {
+        // Lists are summed up by their size, which one swapped item keeps.
+        lines.push({ text: `${label}: изменён состав («${newStr}»)`, variant: "changed" })
       } else {
         lines.push({ text: `${label}: «${oldStr}» → «${newStr}»`, variant: "changed" })
       }
@@ -172,19 +165,18 @@ function appendFieldDiffs(
 
 /** Format a single value into a short human-readable string */
 function formatValue(key: string, value: JsonValue | undefined): string {
-  if (value === null || value === undefined) return "—"
+  if (value === null || value === undefined || value === "") return "—"
 
   // Boolean-like
   if (key === "enabled") return value ? "Включено" : "Отключено"
   if (key === "effect") return value === "deny" ? "Запретить" : "Разрешить"
 
-  // Complex JSON objects
-  if (typeof value === "string" && key === "dimensions") {
-    return formatDimensionsSummary(value)
+  if (key === "dimensions") return formatDimensions(value)
+  if (key === "entityDimensions") {
+    return Object.entries(value).map(([entity, dimensions]) => `${resolveEntityLabel(entity)} (${formatDimensions(dimensions)})`).join("; ")
   }
-  if (typeof value === "string" && key === "fieldPolicies") {
-    return formatPoliciesSummary(value)
-  }
+  if (key === "fieldPolicies") return formatPolicies(value)
+  if (Array.isArray(value)) return value.length > 0 ? value.join(", ") : "—"
 
   // Entity name
   if (key === "entityName" && typeof value === "string") {
@@ -194,35 +186,22 @@ function formatValue(key: string, value: JsonValue | undefined): string {
   return String(value)
 }
 
-function formatDimensionsSummary(jsonStr: string): string {
-  try {
-    const parsed = JSON.parse(jsonStr) as Record<string, string[]>
-    const parts = Object.entries(parsed).map(([k, v]) => {
-      const label = DIM_LABELS[k] ?? useMetadataStore.getState().getEntity(k)?.presentation.plural.toLowerCase() ?? k
-      const count = Array.isArray(v) ? v.length : 0
-      return `${label}: ${count}`
-    })
-    return parts.length > 0 ? parts.join(", ") : "без ограничений"
-  } catch {
-    return jsonStr.length > 60 ? jsonStr.slice(0, 57) + "…" : jsonStr
-  }
+/** Dimension → number of allowed records. */
+function formatDimensions(value: JsonValue): string {
+  return Object.entries(value ?? {}).map(([key, ids]) => {
+    const label = DIM_LABELS[key] ?? useMetadataStore.getState().getEntity(key)?.presentation.plural.toLowerCase() ?? key
+    return `${label}: ${Array.isArray(ids) ? ids.length : 0}`
+  }).join(", ")
 }
 
-function formatPoliciesSummary(jsonStr: string): string {
-  try {
-    const parsed = JSON.parse(jsonStr)
-    if (Array.isArray(parsed)) {
-      if (parsed.length === 0) return "без ограничений"
-      return `${parsed.length} ${pluralPolicies(parsed.length)}`
-    }
-    return jsonStr.length > 60 ? jsonStr.slice(0, 57) + "…" : jsonStr
-  } catch {
-    return jsonStr.length > 60 ? jsonStr.slice(0, 57) + "…" : jsonStr
-  }
+/** "entity:action" → allowed fields, table parts. */
+function formatPolicies(value: JsonValue): string {
+  const keys = Object.keys(value ?? {})
+  const entities = [...new Set(keys.map((key) => resolveEntityLabel(key.slice(0, key.lastIndexOf(":")))))]
+  return `${keys.length} ${pluralPolicies(keys.length)} (${entities.join(", ")})`
 }
 
 function pluralPolicies(n: number): string {
-  if (n === 1) return "ограничение"
-  if (n >= 2 && n <= 4) return "ограничения"
-  return "ограничений"
+  const form = new Intl.PluralRules("ru").select(n)
+  return form === "one" ? "ограничение" : form === "few" ? "ограничения" : "ограничений"
 }

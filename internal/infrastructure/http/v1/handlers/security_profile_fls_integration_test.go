@@ -21,6 +21,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/currency"
+	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
@@ -81,7 +82,9 @@ func TestFieldPolicyFromEditorHidesMultiWordFields(t *testing.T) {
 	v1.RegisterCatalogRoutes(router.Group("/currencies"), catalog, "currency")
 	meta := handlers.NewMetadataHandler(reg)
 	router.GET("/meta/:name", meta.GetEntity)
-	profileHandler := handlers.NewSecurityProfileHandler(profiles, nil, nil, reg)
+	profileHandler := handlers.NewSecurityProfileHandler(profiles, security_profile.NewService(security_profile.ServiceDeps{
+		Profiles: profiles, Tx: tenant.Tx, Journal: postgres.NewEventLogRepo(), Fields: reg,
+	}))
 	router.POST("/security/profiles", profileHandler.Create)
 
 	principal := appctx.UserContext{UserID: id.New().String(), Permissions: []string{"currency:read"}, IsAdmin: false}

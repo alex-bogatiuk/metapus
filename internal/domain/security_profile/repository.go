@@ -34,6 +34,14 @@ type Repository interface {
 	// Returns nil (no error) if the user has no assigned profile.
 	GetByUserID(ctx context.Context, userID id.ID) (*SecurityProfile, error)
 
+	// Lock locks a profile until the end of the transaction and returns it as
+	// it is under the lock.
+	Lock(ctx context.Context, profileID id.ID) (*SecurityProfile, error)
+
+	// LockUser locks a user until the end of the transaction, so that their
+	// assignments change one at a time, and returns their email.
+	LockUser(ctx context.Context, userID id.ID) (string, error)
+
 	// List returns all profiles (admin panel).
 	List(ctx context.Context) ([]*SecurityProfile, error)
 
@@ -46,9 +54,14 @@ type Repository interface {
 	// Delete removes a profile (cascade deletes dimensions, field policies, user mappings).
 	Delete(ctx context.Context, profileID id.ID) error
 
-	// AssignToUser links a user to a security profile.
-	AssignToUser(ctx context.Context, userID, profileID id.ID) error
+	// ReleaseUsers unlinks every user of a profile and returns their emails.
+	ReleaseUsers(ctx context.Context, profileID id.ID) ([]string, error)
 
-	// RemoveFromUser unlinks a user from a security profile.
-	RemoveFromUser(ctx context.Context, userID, profileID id.ID) error
+	// AssignToUser makes the profile the only one of the user. It returns the
+	// profiles it replaced and whether the user did not have this one yet.
+	AssignToUser(ctx context.Context, userID, profileID id.ID) (replaced []ProfileBrief, assigned bool, err error)
+
+	// RemoveFromUser unlinks a user from a security profile and tells whether
+	// they had it.
+	RemoveFromUser(ctx context.Context, userID, profileID id.ID) (bool, error)
 }

@@ -139,10 +139,14 @@ type Event struct {
 	EntityNumber string
 	Message      string
 	Details      map[string]any
-	TraceID      string
-	RequestID    string
-	DurationMs   *int
-	CreatedAt    time.Time
+	// Changes holds old and new values that only the history of the object
+	// itself may show. The general journal (Reader) never returns it: reading
+	// the journal does not require the right to read the object.
+	Changes    map[string]any
+	TraceID    string
+	RequestID  string
+	DurationMs *int
+	CreatedAt  time.Time
 }
 
 // ---------------------------------------------------------------------------

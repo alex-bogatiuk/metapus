@@ -23,9 +23,6 @@ CREATE TYPE outbox_status AS ENUM ('pending', 'processing', 'published', 'failed
 
 CREATE TYPE idempotency_status AS ENUM ('pending', 'success', 'failed');
 
--- sys_audit (partitioned)
-CREATE TYPE audit_action AS ENUM ('create', 'update', 'delete');
-
 
 -- ---- Functions ----
 CREATE OR REPLACE FUNCTION gen_random_uuid_v7()
@@ -204,27 +201,6 @@ CREATE INDEX idx_idempotency_resource
     WHERE resource_type <> '' AND resource_id <> '';
 COMMENT ON TABLE sys_idempotency IS 'Durable application command results. Financial command identities are never deleted.';
 
-CREATE TABLE sys_audit (
-    id                 UUID         NOT NULL DEFAULT gen_random_uuid_v7(),
-    entity_type        VARCHAR(50)  NOT NULL,
-    entity_id          UUID         NOT NULL,
-    action             audit_action NOT NULL,
-    user_id            VARCHAR(50),
-    user_email         VARCHAR(255),
-    changes            JSONB,
-    changes_compressed BYTEA,
-    compression_algo   VARCHAR(10)  NOT NULL DEFAULT 'zstd',
-    metadata           JSONB,
-    created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (id, created_at)
-) PARTITION BY RANGE (created_at
-);
-CREATE INDEX idx_audit_entity ON sys_audit (entity_type, entity_id, created_at DESC);
-CREATE INDEX idx_audit_user   ON sys_audit (user_id, created_at DESC);
-COMMENT ON TABLE sys_audit IS 'Immutable audit log of all data changes';
-
-CREATE TABLE sys_audit_default PARTITION OF sys_audit DEFAULT;
-
 -- sys_event_log (partitioned)
 CREATE TABLE sys_event_log (
     id           UUID         NOT NULL DEFAULT gen_random_uuid_v7(),
@@ -240,6 +216,7 @@ CREATE TABLE sys_event_log (
     entity_number VARCHAR(50),
     message      TEXT         NOT NULL,
     details      JSONB,
+    changes      JSONB,
     trace_id     VARCHAR(36),
     request_id   VARCHAR(36),
     duration_ms  INT,
@@ -254,12 +231,25 @@ CREATE INDEX idx_event_log_severity ON sys_event_log (severity, created_at DESC)
 CREATE INDEX idx_event_log_trace    ON sys_event_log (trace_id, created_at ASC) WHERE trace_id IS NOT NULL;
 CREATE INDEX idx_event_log_message_trgm ON sys_event_log USING gin (message gin_trgm_ops);
 CREATE INDEX idx_event_log_entity_number ON sys_event_log (entity_number, created_at DESC) WHERE entity_number IS NOT NULL;
-COMMENT ON TABLE sys_event_log IS 'System event log — unified journal (analogue of 1C ЖурналРегистрации)';
+COMMENT ON TABLE sys_event_log IS 'System event log — unified append-only journal (analogue of 1C ЖурналРегистрации)';
+COMMENT ON COLUMN sys_event_log.changes IS 'Old and new values, shown only in the history of the object itself, never in the general journal';
 
 CREATE TABLE sys_event_log_default PARTITION OF sys_event_log DEFAULT;
 
+-- Entries are facts. Expired ones leave with their partition (DETACH/DROP),
+-- which row triggers do not stop.
+CREATE OR REPLACE FUNCTION fn_sys_event_log_append_only() RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'event log entries cannot be changed or deleted';
+END;
+$$ LANGUAGE plpgsql;
+
 
 -- ---- Triggers ----
+CREATE TRIGGER trg_sys_event_log_append_only
+    BEFORE UPDATE OR DELETE ON sys_event_log
+    FOR EACH ROW EXECUTE FUNCTION fn_sys_event_log_append_only();
+
 CREATE TRIGGER trg_sys_sequences_updated_at
     BEFORE UPDATE ON sys_sequences
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -274,19 +264,17 @@ CREATE TRIGGER trg_sys_idempotency_guard
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 DROP TABLE sys_event_log_default;
 DROP TABLE sys_event_log;
-DROP TABLE sys_audit_default;
-DROP TABLE sys_audit;
 DROP TABLE sys_idempotency;
 DROP TABLE sys_outbox_dlq;
 DROP TABLE sys_outbox_default;
 DROP TABLE sys_outbox;
 DROP TABLE sys_sequences;
+DROP FUNCTION fn_sys_event_log_append_only();
 DROP FUNCTION fn_sys_idempotency_guard();
 DROP FUNCTION soft_delete_with_timestamp();
 DROP FUNCTION update_txid_column();
 DROP FUNCTION update_updated_at_column();
 DROP FUNCTION gen_random_uuid_v7();
-DROP TYPE audit_action;
 DROP TYPE idempotency_status;
 DROP TYPE outbox_status;
 DROP EXTENSION btree_gist;

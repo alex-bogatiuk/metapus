@@ -94,6 +94,12 @@ func TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch(t *testing.T) {
 		"UPDATE cat_merchants SET name = name",
 		"DELETE FROM goose_db_version_platform",
 		"DELETE FROM goose_db_version_crypto",
+		"UPDATE sys_event_log SET message = message",
+		"DELETE FROM sys_event_log",
+		"UPDATE sys_event_log_default SET message = message",
+		"DELETE FROM sys_event_log_default",
+		"SELECT changes FROM sys_event_log",
+		"SELECT changes FROM sys_event_log_default",
 	}
 	for _, statement := range denied {
 		_, err := worker.Exec(ctx, statement)
@@ -107,6 +113,8 @@ func TestWorkerDatabaseRoleDeniesWhatTheWorkerMustNotTouch(t *testing.T) {
 		"UPDATE doc_withdrawal_requests SET status = status, version = version WHERE false",
 		"UPDATE doc_treasury_withdrawals SET tx_hash = tx_hash, settlement_status = settlement_status WHERE false",
 		"DELETE FROM sys_outbox WHERE false",
+		"INSERT INTO sys_event_log (category, event_type, message, details, changes) VALUES ('background', 'test', 'test', '{}', NULL)",
+		"SELECT id, event_type, message, details FROM sys_event_log",
 		// Row locks posting and webhook delivery take.
 		"SELECT 1 FROM cat_blockchain_networks FOR SHARE",
 		"SELECT 1 FROM cat_merchants FOR UPDATE SKIP LOCKED",

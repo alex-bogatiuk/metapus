@@ -67,22 +67,26 @@ func (r *EventLogRepo) execInsert(ctx context.Context, exec interface {
 	if err != nil {
 		return fmt.Errorf("eventlog: marshal details: %w", err)
 	}
+	changesJSON, err := marshalDetails(event.Changes)
+	if err != nil {
+		return fmt.Errorf("eventlog: marshal changes: %w", err)
+	}
 
 	sql := `
 		INSERT INTO sys_event_log (
 			id, category, severity, event_type, source, session_id,
 			user_id, client_ip,
 			entity_type, entity_id, entity_number,
-			message, details,
+			message, details, changes,
 			trace_id, request_id, duration_ms,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8,
 			$9, $10, $11,
-			$12, $13,
-			$14, $15, $16,
-			$17
+			$12, $13, $14,
+			$15, $16, $17,
+			$18
 		)
 	`
 
@@ -90,7 +94,7 @@ func (r *EventLogRepo) execInsert(ctx context.Context, exec interface {
 		event.ID, event.Category, event.Severity, event.EventType, event.Source, nilIfEmpty(event.SessionID),
 		nilIfEmpty(event.UserID), parseIP(event.ClientIP),
 		nilIfEmpty(event.EntityType), event.EntityID, nilIfEmpty(event.EntityNumber),
-		event.Message, detailsJSON,
+		event.Message, detailsJSON, changesJSON,
 		nilIfEmpty(event.TraceID), nilIfEmpty(event.RequestID), event.DurationMs,
 		event.CreatedAt,
 	)
@@ -114,16 +118,16 @@ func (r *EventLogRepo) WriteBatch(ctx context.Context, events []eventlog.Event) 
 			id, category, severity, event_type, source, session_id,
 			user_id, client_ip,
 			entity_type, entity_id, entity_number,
-			message, details,
+			message, details, changes,
 			trace_id, request_id, duration_ms,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8,
 			$9, $10, $11,
-			$12, $13,
-			$14, $15, $16,
-			$17
+			$12, $13, $14,
+			$15, $16, $17,
+			$18
 		)
 	`
 
@@ -142,12 +146,16 @@ func (r *EventLogRepo) WriteBatch(ctx context.Context, events []eventlog.Event) 
 		if err != nil {
 			return fmt.Errorf("eventlog: marshal details batch[%d]: %w", i, err)
 		}
+		changesJSON, err := marshalDetails(event.Changes)
+		if err != nil {
+			return fmt.Errorf("eventlog: marshal changes batch[%d]: %w", i, err)
+		}
 
 		b.Queue(sql,
 			event.ID, event.Category, event.Severity, event.EventType, event.Source, nilIfEmpty(event.SessionID),
 			nilIfEmpty(event.UserID), parseIP(event.ClientIP),
 			nilIfEmpty(event.EntityType), event.EntityID, nilIfEmpty(event.EntityNumber),
-			event.Message, detailsJSON,
+			event.Message, detailsJSON, changesJSON,
 			nilIfEmpty(event.TraceID), nilIfEmpty(event.RequestID), event.DurationMs,
 			event.CreatedAt,
 		)
@@ -399,6 +407,50 @@ func (r *EventLogRepo) GetByTraceID(ctx context.Context, traceID string) ([]even
 
 	querier := MustGetTxManager(ctx).GetQuerier(ctx)
 	return r.scanEvents(ctx, querier, sqlStr, args)
+}
+
+// ListChanges returns the latest events of one type about an object, newest
+// first. It is the only read that returns the recorded values (Event.Changes).
+func (r *EventLogRepo) ListChanges(ctx context.Context, eventType eventlog.EventType, entityType string, entityID id.ID, limit int) ([]eventlog.Event, error) {
+	rows, err := MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
+		SELECT e.id, e.user_id, COALESCE(u.email, e.user_id), e.details, e.changes, e.created_at
+		FROM sys_event_log e
+		LEFT JOIN auth_users u ON u.id::text = e.user_id
+		WHERE e.entity_type = $1 AND e.entity_id = $2 AND e.event_type = $3
+		ORDER BY e.created_at DESC, e.id DESC
+		LIMIT $4`, entityType, entityID, eventType, limit)
+	if err != nil {
+		return nil, fmt.Errorf("eventlog: query changes: %w", err)
+	}
+	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (eventlog.Event, error) {
+		event := eventlog.Event{EventType: eventType, EntityType: entityType, EntityID: &entityID}
+		var userID, userEmail *string
+		var details, changes []byte
+		if err := row.Scan(&event.ID, &userID, &userEmail, &details, &changes, &event.CreatedAt); err != nil {
+			return event, err
+		}
+		if userID != nil {
+			event.UserID = *userID
+		}
+		if userEmail != nil {
+			event.UserEmail = *userEmail
+		}
+		if details != nil {
+			if err := json.Unmarshal(details, &event.Details); err != nil {
+				return event, fmt.Errorf("details of %s: %w", event.ID, err)
+			}
+		}
+		if changes != nil {
+			if err := json.Unmarshal(changes, &event.Changes); err != nil {
+				return event, fmt.Errorf("changes of %s: %w", event.ID, err)
+			}
+		}
+		return event, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("eventlog: read changes: %w", err)
+	}
+	return events, nil
 }
 
 // GetStats returns aggregated counts by severity.
