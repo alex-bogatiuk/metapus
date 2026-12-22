@@ -226,6 +226,17 @@ test("a goods receipt line keeps its unit price", async ({ page }) => {
   await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "125", amount: "250" }] }])
 })
 
+test("a new goods receipt starts in the base currency its columns show", async ({ page }) => {
+  const writes = await setup(page, "/documents/goods-receipts/new")
+  await expect(field(page, "currencyId").getByRole("combobox")).toContainText("RUB")
+  await expect(page.locator('[data-table-part="goods"]')).toContainText("RUB")
+  await chooseDate(page)
+  await choose(page, "supplierId", supplier.name)
+  await choose(page, "warehouseId", warehouse.name)
+  await save(page).click()
+  await expect.poll(() => writes).toMatchObject([{ currencyId: ids.network }])
+})
+
 const invoicePath = "/documents/goods-receipts/" + ids.outflow
 const currencyError = "Не удалось загрузить точность валюты"
 

@@ -19,6 +19,8 @@ export interface TablePartInlinePickerProps {
     endpoint: string
     inDocument: ReadonlyMap<string, string>
     disabled?: boolean
+    /** Takes the height its flex column gives it (from md up) instead of a fixed one. */
+    fill?: boolean
     onSetQuantity: (item: { id: string; name: string; code?: string }, quantity: string | null) => void
 }
 
@@ -41,6 +43,7 @@ export function TablePartInlinePicker({
     endpoint,
     inDocument,
     disabled = false,
+    fill = false,
     onSetQuantity,
 }: TablePartInlinePickerProps) {
     const integer = target.quantity?.type === "integer"
@@ -174,6 +177,7 @@ export function TablePartInlinePicker({
         <div
             className={cn(
                 "grid h-[420px] grid-cols-1",
+                fill && "md:h-auto md:min-h-0 md:flex-1 md:grid-rows-[minmax(0,1fr)]",
                 hasTree && "md:grid-cols-[200px_minmax(0,1fr)]",
             )}
             onKeyDown={(event) => {

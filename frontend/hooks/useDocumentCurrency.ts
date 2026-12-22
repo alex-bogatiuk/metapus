@@ -22,7 +22,7 @@ export interface DocumentCurrency {
 let baseCurrency: { generation: number; id: string | null } | null = null
 let baseRequest: Promise<string | null> | null = null
 
-function loadBaseCurrency(): Promise<string | null> {
+export function loadBaseCurrency(): Promise<string | null> {
     const generation = getSessionGeneration()
     if (baseCurrency?.generation === generation) return Promise.resolve(baseCurrency.id)
     if (!baseRequest) {
@@ -59,14 +59,19 @@ function useBaseCurrencyId(enabled: boolean) {
     }
 }
 
+/** The field that names a document's currency: currencyId, or the first currency reference. */
+export function documentCurrencyField(fields: readonly MetadataField[] | undefined): MetadataField | undefined {
+    const isCurrency = (field: MetadataField) => field.type === "reference" && field.referenceType === "currency"
+    return fields?.find((field) => field.name === "currencyId" && isCurrency(field)) ?? fields?.find(isCurrency)
+}
+
 /**
  * Returns the currency field (currencyId or the first currency reference),
  * its resolved unit, loading status and retry action. An empty field uses
  * the base currency. A null currency means the unit is still unknown.
  */
 export function useDocumentCurrency(fields: readonly MetadataField[] | undefined, values: JsonObject) {
-    const isCurrency = (field: MetadataField) => field.type === "reference" && field.referenceType === "currency"
-    const field = fields?.find((f) => f.name === "currencyId" && isCurrency(f)) ?? fields?.find(isCurrency)
+    const field = documentCurrencyField(fields)
     const own = field ? values[field.name] : undefined
     const ownId = typeof own === "string" && own ? own : undefined
     const base = useBaseCurrencyId(!ownId)

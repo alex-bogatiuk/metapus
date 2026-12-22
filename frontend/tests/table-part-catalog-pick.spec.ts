@@ -44,7 +44,7 @@ const itemMeta = {
 }
 const issuePath = `/api/v1/document/goods-issue/${issue.id}`
 
-async function open(page: Page, writes: UpdateGoodsIssueRequest[], hierarchical = false) {
+async function open(page: Page, writes: UpdateGoodsIssueRequest[], hierarchical = false, stored: GoodsIssueResponse = issue) {
   await installSession(page, admin)
   await page.route("**/api/v1/**", (route) => {
     const request = route.request()
@@ -62,7 +62,7 @@ async function open(page: Page, writes: UpdateGoodsIssueRequest[], hierarchical 
       writes.push(body)
       return json(route, { ...issue, version: issue.version + 1 })
     }
-    if (pathname === issuePath) return json(route, issue)
+    if (pathname === issuePath) return json(route, stored)
     if (pathname === "/api/v1/resolve-refs") return json(route, [])
     return json(route, commonAPIResponse(pathname, admin) ?? [])
   })
@@ -71,6 +71,8 @@ async function open(page: Page, writes: UpdateGoodsIssueRequest[], hierarchical 
 }
 
 const held = (page: Page, item: { name: string }) => page.getByRole("textbox", { name: `Количество «${item.name}»` })
+// «3 строки» or «Строка 1 из 3» at the end of the part's command bar.
+const lineCount = (page: Page) => page.getByRole("toolbar", { name: "Команды: Товары" })
 
 test("a quantity typed in the catalog sets what the document holds and keeps the item's lines apart", async ({ page }) => {
   const writes: UpdateGoodsIssueRequest[] = []
@@ -99,7 +101,8 @@ test("a quantity typed in the catalog sets what the document holds and keeps the
   await expect(held(page, oil)).toHaveValue("8")
 
   await page.getByRole("button", { name: /^Строки/ }).click()
-  await expect(page.getByRole("button", { name: "Строки (3)" })).toHaveAttribute("aria-pressed", "true")
+  await expect(page.getByRole("button", { name: "Строки", exact: true })).toHaveAttribute("aria-pressed", "true")
+  await expect(lineCount(page)).toContainText(/(^|\D)3( строки)?$/)
   await expect(page.locator('td[data-field="goods.0.quantity"] input')).toHaveValue("2")
   await expect(page.locator('td[data-field="goods.1.quantity"] input')).toHaveValue("6")
   await expect(page.locator('td[data-field="goods.2.quantity"] input')).toHaveValue("2.5")
@@ -126,7 +129,7 @@ test("taking back what was added gives the lines as they were", async ({ page })
   await expect(held(page, oil)).toHaveValue("2")
   await page.getByRole("button", { name: /^Строки/ }).click()
   // Less came off the last line until it was gone; the first one stays whole.
-  await expect(page.getByRole("button", { name: "Строки (2)" })).toBeVisible()
+  await expect(lineCount(page)).toContainText(/(^|\D)2( строки)?$/)
   await expect(page.locator('td[data-field="goods.0.quantity"] input')).toHaveValue("2")
 })
 
@@ -142,7 +145,49 @@ test("the «Подбор» window still moves its cart into the document", async
   await expect(dialog).toBeHidden()
   // The bolt the document has grows its own line.
   await expect(page.locator('td[data-field="goods.1.quantity"] input')).toHaveValue("2")
-  await expect(page.getByRole("button", { name: "Строки (3)" })).toBeVisible()
+  await expect(lineCount(page)).toContainText(/(^|\D)3( строки)?$/)
+})
+
+// The lines are the document's main content: they take the height the
+// requisites leave, and the totals stay on the screen.
+const lines = issue.goods ?? []
+const long: GoodsIssueResponse = {
+  ...issue,
+  goods: Array.from({ length: 40 }, (_, index) => ({ ...lines[index % 3], lineId: `l${index + 1}`, lineNo: index + 1 })),
+}
+const totals = (page: Page) => page.locator('[data-table-part="goods"] tfoot td').first()
+
+test("the totals of a long part are on the screen without scrolling the form", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page, [], false, long)
+  await expect(totals(page)).toBeInViewport({ ratio: 1 })
+  await expect(page.locator('[data-field="goods.8.quantity"]')).toBeInViewport({ ratio: 1 })
+  await expect(page.locator('[data-field="goods.39.quantity"]')).not.toBeInViewport()
+  // The wheel over the lines moves the lines.
+  await page.locator('[data-field="goods.1.quantity"]').hover()
+  await page.mouse.wheel(0, 5000)
+  await expect(page.locator('[data-field="goods.39.quantity"]')).toBeInViewport({ ratio: 1 })
+  await expect(totals(page)).toBeInViewport({ ratio: 1 })
+})
+
+test("on a low screen the wheel over the lines reaches the totals", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 420 })
+  await open(page, [])
+  await expect(totals(page)).not.toBeInViewport({ ratio: 1 })
+  await page.locator('[data-table-part="goods"] thead').hover()
+  await page.mouse.wheel(0, 5000)
+  await expect(totals(page)).toBeInViewport({ ratio: 1 })
+})
+
+test("rare line commands sit in the part's menu", async ({ page }) => {
+  const writes: UpdateGoodsIssueRequest[] = []
+  await open(page, writes)
+  await page.locator('[data-table-part="goods"] tbody tr').first().locator("td").first().click()
+  await page.getByRole("button", { name: "Ещё команды: Товары" }).click()
+  await page.getByRole("menuitem", { name: /^Переместить вниз/ }).click()
+  await page.getByRole("button", { name: "Записать", exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].goods?.map((line) => line.lineId)).toEqual(["l2", "l1", "l3"])
 })
 
 test("profile catalog picker opening", async ({ page }) => {

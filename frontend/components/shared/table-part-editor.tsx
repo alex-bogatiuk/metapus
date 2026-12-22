@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpDown, ChevronDown, ChevronUp, ClipboardCopy, Columns3, CopyPlus, PackagePlus, PanelRight, Plus, Search, Trash2, Undo2, X } from "lucide-react"
+import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpDown, ChevronDown, ChevronUp, ClipboardCopy, Columns3, CopyPlus, MoreHorizontal, PackagePlus, PanelRight, Plus, Search, Trash2, Undo2, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -10,7 +10,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu"
 import {
     DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
-    DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
+    DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { TablePartLinePanel } from "@/components/shared/table-part-line-panel"
 import { useRowMotion } from "@/hooks/useRowMotion"
@@ -57,6 +57,12 @@ export interface TablePartEditorProps {
     hiddenColumns: ReadonlySet<string>
     /** On a tab the tab names the part, so the editor shows no title of its own. */
     bare?: boolean
+    /**
+     * The part takes the height its flex column gives it, so the totals stay on
+     * the screen whatever the number of lines. Below md, and without it, the
+     * grid is capped by the screen's height.
+     */
+    fill?: boolean
     onChange: (rows: JsonObject[]) => void
     /** Renders a non-reference editor (the form's own field inputs). */
     renderInput: (column: MetadataField, value: JsonValue | undefined, onChange: (value: JsonValue) => void) => React.ReactNode
@@ -280,7 +286,7 @@ function cellText(row: JsonObject, column: MetadataField, currency?: DocumentCur
  * Delete (Cmd+Backspace) removes the selected lines, Insert adds one, F9
  * copies the selected lines and Ctrl/Cmd+Shift+↑/↓ moves the current one.
  */
-export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null }: TablePartEditorProps) {
+export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null }: TablePartEditorProps) {
     const cellMode = useTablePartCellMode()
     const compact = useCompactMode()
     // 32 px lines (28 in compact mode): editors 28/24 px high in 2 px of padding.
@@ -1120,18 +1126,22 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
     }
 
     return (
-        <section ref={sectionRef} className={bare ? "space-y-2" : "mt-8 space-y-2"} aria-label={title} data-table-part={part.name}
+        <section ref={sectionRef} className={cn("space-y-2", !bare && !fill && "mt-8", fill && "md:flex md:min-h-0 md:flex-1 md:flex-col")} aria-label={title} data-table-part={part.name}
             {...(canScan ? { [SCAN_TARGET_ATTR]: "" } : {})}>
             {!bare && (
                 <div className="flex items-baseline gap-2">
                     <h3 className="text-sm font-semibold">{title}</h3>
-                    <span className="text-xs tabular-nums text-muted-foreground">{rows.length || ""}</span>
+                    {/* An editable part counts its lines in the command bar. */}
+                    {!editable && <span className="text-xs tabular-nums text-muted-foreground">{rows.length || ""}</span>}
                 </div>
             )}
             <div
                 ref={gridRef}
                 // overflow-clip, not hidden: revealing a cell must scroll the grid, never shift the frame.
-                className={cn("overflow-clip rounded-md border bg-card text-sm shadow-control", cellMode && "outline-none focus-visible:ring-1 focus-visible:ring-ring")}
+                className={cn("overflow-clip rounded-md border bg-card text-sm shadow-control",
+                    // As tall as its lines while they fit; the catalog takes all the height, so a search does not resize it.
+                    fill && "md:flex md:min-h-0 md:flex-col", fill && showInlinePicker && "md:flex-1",
+                    cellMode && "outline-none focus-visible:ring-1 focus-visible:ring-ring")}
                 onPaste={onGridPaste}
                 onKeyDownCapture={(event) => {
                     if (showInlinePicker) return
@@ -1149,12 +1159,12 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                     // and act on the selected lines (else the current one).
                     <TooltipProvider delayDuration={400}>
                         <div role="toolbar" aria-label={`Команды: ${title}`}
-                            className="flex flex-wrap items-center gap-0.5 gap-y-1 border-b bg-muted/30 px-1.5 py-1">
+                            className="flex shrink-0 flex-wrap items-center gap-0.5 gap-y-1 border-b bg-muted/30 px-1.5 py-1">
                             {canPick && (
                                 <>
                                     {/* The part's lines, or its catalog to pick from in the form itself. */}
                                     <div className="mr-1 inline-flex items-center rounded-md border bg-muted/50 p-0.5" role="group" aria-label={`Вид: ${title}`}>
-                                        {([[false, `Строки${rows.length > 0 ? ` (${rows.length})` : ""}`], [true, "Каталог"]] as const).map(([inline, caption]) => (
+                                        {([[false, "Строки"], [true, "Каталог"]] as const).map(([inline, caption]) => (
                                             <button key={caption} type="button" aria-pressed={showInlinePicker === inline}
                                                 className={cn(
                                                     "h-6 rounded px-2 text-xs font-medium transition-colors",
@@ -1180,46 +1190,52 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                             )}
                             <CommandButton label={hasMany ? "Скопировать строки" : "Скопировать строку"} shortcut={cellMode ? "F9" : undefined}
                                 icon={<CopyPlus className="h-3.5 w-3.5" />} disabled={disabled || !hasTarget} onClick={duplicateLines} />
-                            <CommandButton label="Заполнить выделенные значением текущей строки" shortcut={cellMode ? "Ctrl+D" : undefined}
-                                icon={<ArrowDownToLine className="h-3.5 w-3.5" />} disabled={disabled || !fillTarget} onClick={fillLines} />
-                            <span className="mx-1 h-4 w-px bg-border" aria-hidden />
-                            <CommandButton label="Переместить вверх" shortcut={cellMode ? "Ctrl+Shift+↑" : undefined}
-                                icon={<ArrowUp className="h-3.5 w-3.5" />} disabled={disabled || !movedLines(-1)} onClick={() => moveLines(-1)} />
-                            <CommandButton label="Переместить вниз" shortcut={cellMode ? "Ctrl+Shift+↓" : undefined}
-                                icon={<ArrowDown className="h-3.5 w-3.5" />} disabled={disabled || !movedLines(1)} onClick={() => moveLines(1)} />
-                            <DropdownMenu>
-                                <Tooltip>
-                                    <TooltipTrigger asChild>
-                                        <DropdownMenuTrigger asChild>
-                                            <Button type="button" variant="ghost" size="sm" className="h-7 w-7 px-0" aria-label="Упорядочить строки"
-                                                disabled={disabled || rows.length < 2} onMouseDown={(event) => event.preventDefault()}>
-                                                <ArrowUpDown className="h-3.5 w-3.5" />
-                                            </Button>
-                                        </DropdownMenuTrigger>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="bottom">Упорядочить строки по колонке</TooltipContent>
-                                </Tooltip>
-                                <DropdownMenuContent align="start" className="w-56" onCloseAutoFocus={(event) => { if (cellMode) { event.preventDefault(); focusGrid() } }}>
-                                    <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Упорядочить строки по</DropdownMenuLabel>
-                                    {columns.map((column) => (
-                                        <DropdownMenuSub key={column.name}>
-                                            <DropdownMenuSubTrigger>{column.label || column.name}</DropdownMenuSubTrigger>
-                                            <DropdownMenuSubContent>
-                                                <DropdownMenuItem onSelect={() => orderBy(column, "asc")}>По возрастанию</DropdownMenuItem>
-                                                <DropdownMenuItem onSelect={() => orderBy(column, "desc")}>По убыванию</DropdownMenuItem>
-                                            </DropdownMenuSubContent>
-                                        </DropdownMenuSub>
-                                    ))}
-                                </DropdownMenuContent>
-                            </DropdownMenu>
-                            <span className="mx-1 h-4 w-px bg-border" aria-hidden />
                             <CommandButton label={hasMany ? "Удалить строки" : "Удалить строку"} shortcut={cellMode ? "Del" : undefined} destructive
                                 icon={<Trash2 className="h-3.5 w-3.5" />} disabled={disabled || !hasTarget} onClick={deleteLines} />
                             <span className="mx-1 h-4 w-px bg-border" aria-hidden />
                             <CommandButton label={history.length ? `Отменить: ${history[history.length - 1].label}` : "Отменить"} shortcut={cellMode ? "Ctrl+Z" : undefined}
                                 icon={<Undo2 className="h-3.5 w-3.5" />} disabled={disabled || !history.length} onClick={undo} />
-                            <CommandButton label="Открыть строку: все её поля" shortcut={cellMode ? "Shift+Enter" : undefined}
-                                icon={<PanelRight className="h-3.5 w-3.5" />} disabled={panelLine === -1} onClick={() => openLine()} />
+                            {/* Commands of a line used now and then; the shortcuts and the line's own menu have them too. */}
+                            <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                    <Button type="button" variant="ghost" size="sm" className="h-7 gap-1.5 px-2 text-xs font-normal" aria-label={`Ещё команды: ${title}`}
+                                        onMouseDown={(event) => event.preventDefault()}>
+                                        Ещё
+                                        <MoreHorizontal className="h-3.5 w-3.5" />
+                                    </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="start" className="min-w-60 whitespace-nowrap" onCloseAutoFocus={(event) => { if (cellMode) { event.preventDefault(); focusGrid() } }}>
+                                    <DropdownMenuItem disabled={panelLine === -1} onSelect={() => openLine()}>
+                                        <PanelRight className="mr-2 h-3.5 w-3.5" />Открыть строку{cellMode && <DropdownMenuShortcut className="pl-6">Shift+Enter</DropdownMenuShortcut>}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem disabled={disabled || !fillTarget} onSelect={fillLines}>
+                                        <ArrowDownToLine className="mr-2 h-3.5 w-3.5" />Заполнить выделенные{cellMode && <DropdownMenuShortcut className="pl-6">Ctrl+D</DropdownMenuShortcut>}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem disabled={disabled || !movedLines(-1)} onSelect={() => moveLines(-1)}>
+                                        <ArrowUp className="mr-2 h-3.5 w-3.5" />Переместить вверх{cellMode && <DropdownMenuShortcut className="pl-6">Ctrl+Shift+↑</DropdownMenuShortcut>}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem disabled={disabled || !movedLines(1)} onSelect={() => moveLines(1)}>
+                                        <ArrowDown className="mr-2 h-3.5 w-3.5" />Переместить вниз{cellMode && <DropdownMenuShortcut className="pl-6">Ctrl+Shift+↓</DropdownMenuShortcut>}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSub>
+                                        <DropdownMenuSubTrigger disabled={disabled || rows.length < 2} className="data-[disabled]:pointer-events-none data-[disabled]:opacity-50">
+                                            <ArrowUpDown className="mr-2 h-3.5 w-3.5" />Упорядочить по колонке
+                                        </DropdownMenuSubTrigger>
+                                        <DropdownMenuSubContent>
+                                            {columns.map((column) => (
+                                                <DropdownMenuSub key={column.name}>
+                                                    <DropdownMenuSubTrigger>{column.label || column.name}</DropdownMenuSubTrigger>
+                                                    <DropdownMenuSubContent>
+                                                        <DropdownMenuItem onSelect={() => orderBy(column, "asc")}>По возрастанию</DropdownMenuItem>
+                                                        <DropdownMenuItem onSelect={() => orderBy(column, "desc")}>По убыванию</DropdownMenuItem>
+                                                    </DropdownMenuSubContent>
+                                                </DropdownMenuSub>
+                                            ))}
+                                        </DropdownMenuSubContent>
+                                    </DropdownMenuSub>
+                                </DropdownMenuContent>
+                            </DropdownMenu>
                             <div className="ml-auto flex items-center gap-0.5">
                                 {gaps.length > 0 && !searchOpen && (
                                     <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={nextGap}
@@ -1314,13 +1330,19 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                         endpoint={pickEndpoint}
                         inDocument={inDocumentMap}
                         disabled={disabled}
+                        fill={fill}
                         onSetQuantity={handleInlineSetQuantity}
                     />
                 ) : (
                 /* The grid scrolls on its own once it is taller than the screen, as a
                     1C table part does: the column header and the totals stay in view,
-                    and sideways scrolling keeps № and the item column in place. */
-                <div ref={scrollRef} className="max-h-[max(18rem,calc(100dvh-15rem))] overflow-auto overscroll-contain">
+                    and sideways scrolling keeps № and the item column in place.
+                    Overscroll is held sideways only (it would go back in history):
+                    held downwards too, the wheel stopped at the grid's end and
+                    never reached what the page had below. */
+                <div ref={scrollRef} className={cn("overflow-auto overscroll-x-contain", fill
+                    ? "max-md:max-h-[max(18rem,calc(100dvh-15rem))] md:min-h-0"
+                    : "max-h-[max(18rem,calc(100dvh-15rem))]")}>
                 <table className={cn("w-full table-fixed border-separate border-spacing-0", isResizing && "select-none")} style={{ minWidth: tableWidth }}>
                     <colgroup>
                         <col style={{ width: NUMBER_COLUMN }} />

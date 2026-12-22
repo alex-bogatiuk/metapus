@@ -348,10 +348,10 @@ export function ReferenceField({
 
   const globalCompact = useCompactMode()
   // compact prop = table cell context; globalCompact = user preference.
-  // Table cell: h-7 normal → h-6 compact. Form field: h-9 normal → h-7 compact.
+  // Table cell: h-7 normal → h-6 compact. Form field: h-8 normal, as the other inputs → h-7 compact.
   const triggerHeight = compact
     ? (globalCompact ? "h-6" : "h-7")
-    : (globalCompact ? "h-7" : "h-9")
+    : (globalCompact ? "h-7" : "h-8")
   const textSize = compact ? "text-xs" : "text-sm"
 
   return (
@@ -373,7 +373,7 @@ export function ReferenceField({
           aria-readonly={readOnly}
           data-has-value={value ? "true" : undefined}
           className={cn(
-            "w-full justify-between font-normal overflow-hidden",
+            "group/reference relative w-full justify-between font-normal overflow-hidden",
             triggerHeight,
             textSize,
             !value && "text-muted-foreground",
@@ -381,7 +381,7 @@ export function ReferenceField({
             className,
           )}
         >
-          <span className="truncate flex-1 text-left">
+          <span className="truncate flex-1 text-left" title={displayText || undefined}>
             {resolving && !resolvedName ? (
               <span className="inline-flex items-center gap-1 text-muted-foreground">
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -390,7 +390,10 @@ export function ReferenceField({
               displayText || placeholder
             )}
           </span>
-          <span className="flex items-center gap-0.5 shrink-0 ml-1">
+          <span className="flex items-center gap-0.5 shrink-0 ml-1 bg-inherit">
+            {/* A form field gives its width to the value: the commands lie over its
+                end while the pointer is on it. A touch screen has no hover, so they stay. */}
+            <span className={compact ? "contents" : "absolute inset-y-0 right-6 flex items-center gap-0.5 bg-inherit px-1 opacity-0 transition-opacity group-hover/reference:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:opacity-100"}>
             {value && !disabled && referenceUrl && (
               <div
                 role="button"
@@ -429,6 +432,7 @@ export function ReferenceField({
                 <X className="h-3.5 w-3.5 text-muted-foreground/60 hover:text-destructive" />
               </div>
             )}
+            </span>
             {!readOnly && <ChevronsUpDown className="h-3 w-3 text-muted-foreground/60" />}
           </span>
         </Button>

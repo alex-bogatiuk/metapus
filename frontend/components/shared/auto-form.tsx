@@ -95,8 +95,9 @@ import { resolveRefEndpoint } from "@/lib/reference-endpoint"
 import { TablePartEditor } from "@/components/shared/table-part-editor"
 import { LineInputError, checkRequiredCells, isEditableColumn } from "@/lib/table-part-rows"
 import { applyFormulas, formulaLabel, hasFormulas } from "@/lib/formula"
-import { useDocumentCurrency, type DocumentCurrency } from "@/hooks/useDocumentCurrency"
+import { documentCurrencyField, loadBaseCurrency, useDocumentCurrency, type DocumentCurrency } from "@/hooks/useDocumentCurrency"
 import { moneyText } from "@/lib/grid-paste"
+import { cn } from "@/lib/utils"
 import { formatSummaryNumber } from "@/lib/selection-summary"
 
 // Set only for user edits. Reads and restored drafts already carry minor
@@ -161,6 +162,13 @@ export interface AutoFormFieldContext {
 
 /** System/auto-managed fields that should not appear in the form */
 /** Tab value of the "Дополнительно" zone when table parts are on tabs. */
+/**
+ * Requisites of a document with lines: one column, two or four by the form's
+ * own width. Never three: an amount would part from its currency.
+ */
+const DENSE_FIELD_GRID = "grid grid-cols-1 gap-x-4 gap-y-3 [@container(min-width:28rem)_and_(max-width:51.99rem)]:grid-cols-2 [@container(min-width:52rem)]:grid-cols-4"
+/** Takes the height left in the form's column, and no less than some five lines with the header and the totals. */
+const FILL_COLUMN = "md:flex md:min-h-72 md:shrink-0 md:grow md:basis-0 md:flex-col"
 const EXTRA_TAB = "__extra"
 
 const HIDDEN_FIELDS = new Set([
@@ -539,6 +547,16 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 // A new record starts with the defaults of the fields its create
                 // request accepts; a copy keeps its source's values, empty ones too.
                 const accepted = formRequestFieldNames("POST", basePath)
+                // Lines are priced in the base currency until another is chosen, and
+                // their columns say so: a required currency starts with it. Payments
+                // have no lines; their currency is that of the cash desk or account.
+                const pricedIn = isNew && isDocument && !copyFromId && metaData.tableParts?.some((part) => part.columns.some(editableMoney))
+                    ? documentCurrencyField(metaData.fields) : undefined
+                const fillCurrency = async (data: JsonObject): Promise<JsonObject> => {
+                    if (!pricedIn?.required || data[pricedIn.name] || !isWritableField(pricedIn, accepted)) return data
+                    const base = await loadBaseCurrency()
+                    return base ? { ...data, [pricedIn.name]: base } : data
+                }
                 const fillDefaults = (data: JsonObject) => copyFromId ? data
                     : withFieldDefaults(data, metaData.fields.filter((field) => field.calc || isWritableField(field, accepted)))
 
@@ -577,10 +595,14 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     for (const field of metaData.fields) {
                         if (field.type === "reference" && copiedData[field.name] === NIL_ID) delete copiedData[field.name]
                     }
-                    finishRead(fillDefaults(copiedData), ticket, true)
+                    const filled = await fillCurrency(fillDefaults(copiedData))
+                    if (cancelled) return
+                    finishRead(filled, ticket, true)
                 } else if (isNew && !hasCachedFormData) {
-                    const initial = fillDefaults(metaData.owner && ownerFromURL ? { ownerId: ownerFromURL } : {})
-                    if (Object.keys(initial).length > 0) finishRead(initial, startRead())
+                    const ticket = startRead()
+                    const initial = await fillCurrency(fillDefaults(metaData.owner && ownerFromURL ? { ownerId: ownerFromURL } : {}))
+                    if (cancelled) return
+                    if (Object.keys(initial).length > 0) finishRead(initial, ticket)
                 }
             } catch (err) {
                 if (!cancelled) {
@@ -1026,6 +1048,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         .map((f) => withReachableStatuses(f, meta.statuses, typeof storedStatus === "string" ? storedStatus : undefined))
     const tableParts = meta.tableParts ?? []
     const layout = planFormLayout({ kind: entityType, fields: editableFields, partCount: tableParts.length, accepted: formRequestFields })
+    // A document with lines: the lines get the screen, the requisites step aside.
+    const partsFill = isDocument && tableParts.length > 0
     const activeTab = activePart ?? tableParts[0]?.name ?? EXTRA_TAB
     // M7: autoFocus on the first editable non-boolean field of a new entity, in layout order
     const firstEditable = isNew && !formReadOnly
@@ -1065,7 +1089,9 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         const fieldError = fieldErrors[field.name]
         const errorId = fieldError ? `${field.name}-error` : undefined
         return (
-            <div key={field.name} className={wide ? "md:col-span-2" : ""} data-field={field.name} onBlur={() => handleBlur(field.name, formData)}>
+            <div key={field.name} className={cn(wide && "md:col-span-2",
+                // The type and the object of a composite reference need two of the narrow columns.
+                partsFill && field.type === "typed_ref" && (field.allowedRefTypes?.length ?? 0) > 1 && "[@container(min-width:28rem)]:col-span-2")} data-field={field.name} onBlur={() => handleBlur(field.name, formData)}>
                 <Label htmlFor={field.name} className="text-xs text-muted-foreground">
                     {field.label || field.name}
                     {field.required && !fieldReadOnly && <>{" "}<span className="text-destructive">*</span></>}
@@ -1143,6 +1169,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 disabled={saving}
                 hiddenColumns={HIDDEN_FIELDS}
                 bare={bare}
+                fill={partsFill}
                 onChange={(rows) => handleFieldChange(tp.name, rows)}
                 renderInput={(column, value, onChange) => fieldToInput(column, value, (_, next) => onChange(next), saving, false)}
                 widthsKey={`${entityName}.${tp.name}`}
@@ -1242,6 +1269,15 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         })),
     ]
 
+    const fieldGrid = partsFill ? DENSE_FIELD_GRID : "grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2"
+    // Without a heading of its own the first group continues the number and the date.
+    const joinedGroup = partsFill && layout.groups[0] && !layout.groups[0].title ? layout.groups[0] : undefined
+    const wideFields = layout.wide.length > 0 && (
+        <div className={cn("grid grid-cols-1 gap-y-4", partsFill && "max-w-6xl")} data-form-zone="wide">
+            {layout.wide.map((field) => renderFieldBlock(field))}
+        </div>
+    )
+
     return (
         <div className={hasFormContent ? "relative flex h-full flex-col" : "relative flex h-full flex-col animate-skeleton-fade-in"}>
             {error && (
@@ -1300,10 +1336,15 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
 
             {/* The form's content keeps the panel's width (Radix lays the viewport's
                 content out as a table that grows to its widest child), so a wide
-                table part scrolls sideways inside its own frame, not the page. */}
-            <ScrollArea className="flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0">
-                <div className="p-6">
-                    <div className="max-w-3xl space-y-6">
+                table part scrolls sideways inside its own frame, not the page.
+                A document's lines are its main content: its requisites go in up to
+                four columns, the lines take the height left and the comment closes
+                the form. The page scrolls only when the lines would get too little. */}
+            <ScrollArea className={cn("flex-1 [&_[data-radix-scroll-area-viewport]>div]:!min-w-0", partsFill
+                ? "[&_[data-radix-scroll-area-viewport]>div]:!flex [&_[data-radix-scroll-area-viewport]>div]:!min-h-full [&_[data-radix-scroll-area-viewport]>div]:!flex-col"
+                : "[&_[data-radix-scroll-area-viewport]>div]:!block")}>
+                <div className={partsFill ? "flex flex-1 flex-col gap-4 px-6 py-4" : "p-6"}>
+                    <div className={partsFill ? "max-w-6xl space-y-4 [container-type:inline-size]" : "max-w-3xl space-y-6"}>
                         {hasReasonedActions && formData.status === "pending_approval" && customFormActions.some((action) => !actionAvailability?.[action.key]?.allowed) && <Alert>
                             <AlertTitle>Ограничения принятия решения</AlertTitle>
                             <AlertDescription>{customFormActions.filter((action) => !actionAvailability?.[action.key]?.allowed).map((action) => <p key={action.key}>{action.label}: {decisionUnavailableReason(actionAvailability?.[action.key])}</p>)}</AlertDescription>
@@ -1317,35 +1358,39 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                             <AlertDescription>Решение принято другим оператором. Версия политики: {String(formData.decisionPolicyVersion)}.</AlertDescription>
                         </Alert>}
                         {/* Auto-generated fields, placed by lib/form-layout */}
-                        {layout.header.length > 0 && (
-                            <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2" data-form-zone="header">
+                        {joinedGroup ? (
+                            <div className={fieldGrid}>
+                                <div className="contents" data-form-zone="header">{layout.header.map((field) => renderFieldBlock(field))}</div>
+                                <div className="contents" data-form-group={joinedGroup.key}>{joinedGroup.fields.map((field) => renderFieldBlock(field, !!field.calc))}</div>
+                            </div>
+                        ) : layout.header.length > 0 && (
+                            <div className={fieldGrid} data-form-zone="header">
                                 {layout.header.map((field) => renderFieldBlock(field))}
                             </div>
                         )}
-                        {layout.groups.map((group) => (
+                        {layout.groups.filter((group) => group !== joinedGroup).map((group) => (
                             <section key={group.key} aria-label={group.title} className="space-y-3" data-form-group={group.key}>
                                 {group.title && <h3 className="border-b pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{group.title}</h3>}
-                                <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
+                                <div className={fieldGrid}>
                                     {group.fields.map((field) => renderFieldBlock(field, !!field.calc))}
                                 </div>
                             </section>
                         ))}
-                        {layout.wide.length > 0 && (
-                            <div className="grid grid-cols-1 gap-y-4" data-form-zone="wide">
-                                {layout.wide.map((field) => renderFieldBlock(field))}
-                            </div>
-                        )}
+                        {!partsFill && wideFields}
                     </div>
 
                     {/* Table parts take the full width of the form, as in 1C and SAP:
                         the header fields stay a readable column, the grid gets room
                         for its columns. "Дополнительно" goes back to the column. */}
-                    <div className="space-y-6">
+                    <div className={partsFill ? "contents" : "space-y-6"}>
                         {layout.partsMode === "inline" && (
                             <>
-                                {tableParts.map((tp) => renderTablePart(tp, false))}
+                                <div className={partsFill ? cn("space-y-2", FILL_COLUMN) : "space-y-6"}>
+                                    {tableParts.map((tp) => renderTablePart(tp, false))}
+                                </div>
+                                {partsFill && wideFields}
                                 {layout.extra.length > 0 && (
-                                    <Collapsible className="mt-6 max-w-3xl rounded border" data-form-zone="extra">
+                                    <Collapsible className={cn("max-w-3xl rounded border", !partsFill && "mt-6")} data-form-zone="extra">
                                         <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium">
                                             <ChevronRight className="h-3.5 w-3.5 transition-transform group-data-[state=open]:rotate-90" />
                                             Дополнительно <span className="text-muted-foreground">({layout.extra.length})</span>
@@ -1360,8 +1405,9 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                             </>
                         )}
                         {layout.partsMode === "tabs" && (
-                            <Tabs value={activeTab} onValueChange={setActivePart} data-form-zone="parts" className="mt-6">
-                                <TabsList>
+                            <Tabs value={activeTab} onValueChange={setActivePart} data-form-zone="parts"
+                                className={partsFill ? activeTab === EXTRA_TAB ? undefined : FILL_COLUMN : "mt-6"}>
+                                <TabsList className={partsFill ? "shrink-0 self-start" : undefined}>
                                     {tableParts.map((tp) => {
                                         const count = Array.isArray(formData[tp.name]) ? (formData[tp.name] as JsonValue[]).length : 0
                                         return (
@@ -1379,7 +1425,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                                     )}
                                 </TabsList>
                                 {tableParts.map((tp) => (
-                                    <TabsContent key={tp.name} value={tp.name} className="mt-3">
+                                    <TabsContent key={tp.name} value={tp.name}
+                                        className={cn("mt-3", partsFill && "md:min-h-0 md:flex-1 md:flex-col md:data-[state=active]:flex")}>
                                         {renderTablePart(tp, true)}
                                     </TabsContent>
                                 ))}
@@ -1390,6 +1437,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                                 )}
                             </Tabs>
                         )}
+                        {partsFill && layout.partsMode === "tabs" && wideFields}
                     </div>
 
                     {!isDocument && <SubordinateSections ownerKey={meta.key} ownerLabel={meta.presentation.singular} ownerId={isNew ? undefined : id} />}

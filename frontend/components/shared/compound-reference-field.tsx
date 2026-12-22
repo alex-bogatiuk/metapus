@@ -73,7 +73,7 @@ export function CompoundReferenceField({
         onChange(id ? { refType: selected, refId: id } : null, display)
     }
 
-    const height = compact ? "h-7" : "h-9"
+    const height = compact ? "h-7" : "h-8"
     const textSize = compact ? "text-xs" : "text-sm"
 
     return (
