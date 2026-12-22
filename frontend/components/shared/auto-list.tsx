@@ -17,7 +17,7 @@ import type { JsonObject } from "@/lib/json-value"
  *   - Infinite scroll (ScrollSentinel)
  *   - FilterSidebar (metadata-driven)
  *   - Column Chooser (metadata catalog + overlay presentation)
- *   - Enum Badge rendering via enumEntity column marker
+ *   - Enum labels via the enumEntity column marker: plain text, framed only for a document's status
  */
 
 import React, { useMemo, useCallback, useEffect, useState } from "react"
@@ -40,6 +40,7 @@ import { registerFromMetadata } from "@/lib/entity-registry-defaults"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useEnumFormatter } from "@/hooks/useEntityFiltersMeta"
 import { CatalogListPage, type CatalogListViewsConfig } from "@/components/shared/catalog-list-page"
+import { FadeText } from "@/components/ui/fade-text"
 import { DataTableSkeleton } from "@/components/shared/data-table-skeleton"
 import { createTabStateKey } from "@/stores/useTabStateStore"
 import type { ListPageWindow } from "@/lib/list-window"
@@ -74,6 +75,8 @@ interface AutoListProps {
  */
 function useResolvedColumns(
     rawColumns: AutoListColumn[],
+    /** The document's status: the one enum that stays framed, to be found at a glance. */
+    statusKey?: string,
 ): Column<DynamicRow>[] {
     // Collect unique enumEntity values for batch resolution
     const enumEntities = useMemo(
@@ -114,7 +117,7 @@ function useResolvedColumns(
                 }
             }
 
-            // Priority 2: enumEntity → Badge with resolved label
+            // Priority 2: enumEntity → the resolved label
             if (col.enumEntity) {
                 const fmt = formatters.get(col.enumEntity)
                 return {
@@ -127,9 +130,21 @@ function useResolvedColumns(
                     render: (item) => {
                         const raw = String(getFieldValue(item, col.key) ?? "")
                         const label = fmt ? fmt(col.key, raw) : raw
-                        return React.createElement("span", {
-                            className: "inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors border-border",
-                        }, label)
+                        if (col.key === statusKey) return (
+                            <span className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[10px] font-semibold">{label}</span>
+                        )
+                        return (
+                            <FadeText
+                                className="text-xs text-muted-foreground"
+                                // The full text as a hint, only while the column cuts it.
+                                onMouseEnter={(event) => {
+                                    const cell = event.currentTarget
+                                    cell.title = cell.dataset.overflow ? label : ""
+                                }}
+                            >
+                                {label || "—"}
+                            </FadeText>
+                        )
                     },
                 }
             }
@@ -154,7 +169,7 @@ function useResolvedColumns(
                 },
             }
         }),
-    [rawColumns, formatters])
+    [rawColumns, formatters, statusKey])
 }
 
 export default function AutoList({ entityName, entityType, routePrefix, renderSelectionPanel, additionalColumns, additionalFilterFields, transformParams }: AutoListProps) {
@@ -240,7 +255,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
     )
 
     // Convert to DataTable Column[] with enum resolution
-    const columns = useResolvedColumns(rawColumns)
+    const columns = useResolvedColumns(rawColumns, entityType === "document" ? metaStatuses?.field ?? "status" : undefined)
 
     // Build generic fetcher from entityType + routePrefix
     const prepareQuery = useCallback((params?: CursorListParams) => {

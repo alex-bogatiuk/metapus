@@ -54,12 +54,12 @@ const columnOverlayConfigs: Record<string, ColumnOverlayConfig> = {
     Counterparty: {
         defaultVisibleKeys: ["code", "name", "type", "legalForm", "inn", "phone"],
         listColumns: [
-            { key: "code", label: "Код", sortable: true, width: 100, render: cellCode },
-            { key: "name", label: "Наименование", sortable: true, width: 280, render: cellName },
-            { key: "type", label: "Тип", sortable: true, width: 120, enumEntity: "Counterparty" },
-            { key: "legalForm", label: "Правовая форма", sortable: true, width: 140, enumEntity: "Counterparty" },
-            { key: "inn", label: "ИНН", sortable: false, width: 130, render: cellMono("inn") },
-            { key: "phone", label: "Телефон", sortable: false, width: 140, render: cellMuted("phone") },
+            { key: "code", label: "Код", sortable: true, width: 115, render: cellCode },
+            { key: "name", label: "Наименование", sortable: true, width: 260, render: cellName },
+            { key: "type", label: "Тип", sortable: true, width: 185, enumEntity: "Counterparty" },
+            { key: "legalForm", label: "Правовая форма", sortable: true, width: 150, enumEntity: "Counterparty" },
+            { key: "inn", label: "ИНН", sortable: false, width: 120, render: cellMono("inn") },
+            { key: "phone", label: "Телефон", sortable: false, width: 155, render: cellMuted("phone") },
             { key: "email", label: "Email", sortable: false, width: 180, render: cellMuted("email") },
             { key: "contactPerson", label: "Контактное лицо", sortable: false, width: 180, render: cellMuted("contactPerson") },
             { key: "fullName", label: "Полное наименование", sortable: false, width: 250, render: cellTruncated("fullName", 250) },

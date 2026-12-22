@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
-import { commonAPIResponse, ids, installSession, json } from "./helpers"
+import { commonAPIResponse, counterpartyMeta, ids, installSession, json } from "./helpers"
 
 const meta = {
   key: "currency", name: "Currency", type: "catalog", routePrefix: "currencies",
@@ -63,4 +63,37 @@ test("copying inside a search field is not taken over by the list", async ({ pag
   await search.selectText()
   await page.keyboard.press("ControlOrMeta+c")
   await expect.poll(() => clipboard(page)).toBe("query")
+})
+
+test("a catalog's enum values are plain text that fits its column and hints when the column cuts it", async ({ page }) => {
+  await installSession(page)
+  const partner = { id: ids.merchant, name: "АО Партнёр", code: "CP", type: "both", legalForm: "company", inn: "7700000202", isFolder: false, deletionMark: false, version: 1 }
+  const filters = counterpartyMeta.fields.map(({ name, type, ...field }) => ({ ...field, key: name, fieldType: type }))
+  await page.route("**/api/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === "/api/v1/meta/entities") return json(route, [counterpartyMeta])
+    if (path.startsWith("/api/v1/meta/")) return json(route, path.endsWith("/filters") ? filters : counterpartyMeta)
+    const common = commonAPIResponse(path)
+    if (common !== undefined) return json(route, common)
+    if (path === "/api/v1/catalog/counterparties") return json(route, { items: [partner], totalCount: 1, hasMore: false, hasPrev: false })
+    if (path.includes("list-views")) return json(route, [])
+    return json(route, { items: [], total: 0 })
+  })
+  await page.goto("/catalogs/counterparties")
+  const cell = page.locator(`[data-row-id="${partner.id}"] td[data-column-key="type"]`)
+  const text = cell.getByText("Покупатель и Поставщик", { exact: true })
+  await expect(text).toHaveCSS("border-top-width", "0px")
+  await expect(text).not.toHaveAttribute("data-overflow")
+  await text.hover()
+  await expect(text).toHaveAttribute("title", "")
+
+  const edge = page.locator('th:has-text("Тип") .cursor-col-resize')
+  const box = (await edge.boundingBox())!
+  await page.mouse.move(box.x + 2, box.y + 10)
+  await page.mouse.down()
+  await page.mouse.move(box.x - 78, box.y + 10, { steps: 4 })
+  await page.mouse.up()
+  await expect(text).toHaveAttribute("data-overflow", "true")
+  await text.hover()
+  await expect(text).toHaveAttribute("title", "Покупатель и Поставщик")
 })

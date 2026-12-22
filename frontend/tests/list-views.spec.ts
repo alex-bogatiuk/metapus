@@ -1108,3 +1108,23 @@ test("list projection sends sorted fields, skips reload on reorder, reloads arou
   await page.keyboard.press("Escape")
   await expect(page.getByRole("cell", { name: "in_progress" })).toBeVisible()
 })
+
+test("a document list frames only the status, other enum values are plain text", async ({ page }) => {
+  await open(page, listPath, () => ({ items: [{ ...order(1, "in_progress"), description: "urgent" }] }), {
+    meta: {
+      fields: [
+        { name: "number", type: "string", label: "Номер" },
+        { name: "status", type: "enum", label: "Статус", enumValues: [{ value: "in_progress", label: "В работе" }] },
+        { name: "description", type: "enum", label: "Срочность", enumValues: [{ value: "urgent", label: "Срочно" }] },
+      ],
+    },
+  })
+  await page.route("**/api/v1/me/preferences", (route) => json(route, {
+    ...commonAPIResponse("/api/v1/me/preferences", admin),
+    listColumns: { customer_order: ["number", "status", "description"] },
+  }))
+  await page.reload()
+  const row = page.locator(`tr[data-row-id="${order(1, "open").id}"]`)
+  await expect(row.getByText("in_progress", { exact: true })).toHaveCSS("border-top-width", "1px")
+  await expect(row.getByText("urgent", { exact: true })).toHaveCSS("border-top-width", "0px")
+})
